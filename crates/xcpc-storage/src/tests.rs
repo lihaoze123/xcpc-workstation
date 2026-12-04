@@ -2877,3 +2877,42 @@ fn list_editorials_filters_empty_extracts_excerpt_and_sorts() {
     );
     assert!(alpha.updated_at < beta.updated_at);
 }
+
+#[test]
+fn training_bindings_round_trip_and_read_only() {
+    use xcpc_domain::{BoundProblem, ContestBinding, TrainingBindings};
+
+    let (dir, ws) = workspace();
+    assert_eq!(
+        ws.read_training_bindings().unwrap(),
+        TrainingBindings::default()
+    );
+
+    let mut bindings = TrainingBindings::default();
+    let mut binding = ContestBinding {
+        url: "https://codeforces.com/gym/104090".into(),
+        ..Default::default()
+    };
+    binding.problems.insert(
+        "A".into(),
+        BoundProblem {
+            url: "https://codeforces.com/gym/104090/problem/A".into(),
+            platform: Some("codeforces".into()),
+            id: Some("104090A".into()),
+            manual: false,
+        },
+    );
+    bindings.contests.insert("board::c1".into(), binding);
+    ws.write_training_bindings(&bindings).unwrap();
+    assert_eq!(ws.read_training_bindings().unwrap(), bindings);
+    assert!(dir.path().join("training/bindings.json").is_file());
+
+    let ro = Workspace::open(dir.path(), true).unwrap();
+    assert_eq!(ro.read_training_bindings().unwrap(), bindings);
+    assert_eq!(
+        ro.write_training_bindings(&TrainingBindings::default())
+            .unwrap_err()
+            .code(),
+        "read_only"
+    );
+}

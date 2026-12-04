@@ -706,6 +706,41 @@ impl Source {
     pub fn matches_source(&self, other: &Source) -> bool {
         self.matches(&other.platform, &other.id)
     }
+
+    /// Stable identity of a problem from a board contest (VP): platform [`BOARD_PLATFORM`],
+    /// id `<board_contest_id>/<label>`. Every VP of the same contest shares it.
+    pub fn board(contest_id: &str, label: &str) -> Self {
+        Self {
+            platform: BOARD_PLATFORM.to_owned(),
+            id: format!("{}/{}", contest_id.trim(), label.trim()),
+            url: None,
+            difficulty: None,
+        }
+    }
+
+    /// `(board_contest_id, label)` when this is a board problem identity.
+    pub fn board_parts(&self) -> Option<(&str, &str)> {
+        if !self.platform.trim().eq_ignore_ascii_case(BOARD_PLATFORM) {
+            return None;
+        }
+        split_board_id(self.id.trim())
+    }
+}
+
+/// Platform of board-contest (VP) problem identities, see [`Source::board`].
+pub const BOARD_PLATFORM: &str = "board";
+
+fn split_board_id(id: &str) -> Option<(&str, &str)> {
+    let (contest, label) = id.rsplit_once('/')?;
+    (!contest.is_empty() && !label.is_empty()).then_some((contest, label))
+}
+
+/// Parses the textual problem reference `board:<board_contest_id>/<label>` (as accepted by
+/// CLI / MCP training tools) into a [`Source`].
+pub fn parse_board_problem_ref(text: &str) -> Option<Source> {
+    let rest = text.trim().strip_prefix("board:")?;
+    let (contest, label) = split_board_id(rest.trim())?;
+    Some(Source::board(contest, label))
 }
 
 /// `contest.toml`.
@@ -1640,6 +1675,50 @@ impl TrainingLogEntry {
     }
 }
 
+/// `training/bindings.json`: board contests (VP) linked to an online judge contest, so OJ sync
+/// can mark their problems upsolved. Keyed by board contest id.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrainingBindings {
+    #[serde(default)]
+    pub contests: BTreeMap<String, ContestBinding>,
+}
+
+/// One board contest bound to an OJ contest URL; `problems` maps board labels to OJ problems.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContestBinding {
+    pub url: String,
+    #[serde(default)]
+    pub problems: BTreeMap<String, BoundProblem>,
+}
+
+/// An OJ problem bound to a board label. `platform` + `id` are set when an OJ plugin recognises
+/// `url`; otherwise the binding is only a link.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BoundProblem {
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platform: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// Set by the user on this row (kept when the contest is re-bound).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub manual: bool,
+}
+
+impl BoundProblem {
+    /// The OJ identity, when the URL was recognised.
+    pub fn source(&self) -> Option<Source> {
+        let platform = self.platform.as_deref()?.trim();
+        let id = self.id.as_deref()?.trim();
+        (!platform.is_empty() && !id.is_empty()).then(|| Source {
+            platform: platform.to_owned(),
+            id: id.to_owned(),
+            url: Some(self.url.clone()),
+            difficulty: None,
+        })
+    }
+}
+
 /// Summary metadata for a workspace problem with a non-empty `editorial.md`,
 /// used to populate the Training Dashboard's Editorials (`题解`) tab.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1715,6 +1794,31 @@ pub fn derive_training_status(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn board_problem_identity_round_trips() {
+        let src = Source::board("plugin:x/icpc::2025-shenyang", "F");
+        assert_eq!(src.platform, "board");
+        assert_eq!(src.id, "plugin:x/icpc::2025-shenyang/F");
+        assert_eq!(
+            src.board_parts(),
+            Some(("plugin:x/icpc::2025-shenyang", "F"))
+        );
+        assert_eq!(
+            parse_board_problem_ref(" board:plugin:x/icpc::2025-shenyang/F "),
+            Some(src.clone())
+        );
+        assert!(src.matches("BOARD", "plugin:x/icpc::2025-shenyang/f"));
+        assert_eq!(parse_board_problem_ref("board:F"), None);
+        assert_eq!(parse_board_problem_ref("cf-1999a"), None);
+        let cf = Source {
+            platform: "codeforces".into(),
+            id: "1999/A".into(),
+            url: None,
+            difficulty: None,
+        };
+        assert_eq!(cf.board_parts(), None);
+    }
 
     #[test]
     fn problem_toml_round_trips_with_sources_and_reserved_fields() {

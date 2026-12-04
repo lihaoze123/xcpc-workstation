@@ -621,8 +621,6 @@ pub struct VpSession {
     pub penalty_minutes: u64,
     #[serde(default)]
     pub notes_md: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub synced_workspace: Option<String>,
 }
 
 /// Single submission recorded for a VP virtual team.

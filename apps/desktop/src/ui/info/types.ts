@@ -339,7 +339,6 @@ export interface VpSession {
   solved_count: number;
   penalty_minutes: number;
   notes_md: string;
-  synced_workspace?: string | null;
 }
 
 export interface VpRun {
@@ -356,15 +355,6 @@ export interface VpFinishSummary {
   session: VpSession;
   standings: BoardStandings;
   upsolve_recommendations: UpsolveRecommendation[];
-}
-
-export interface VpTrainingSyncReport {
-  session_id: string;
-  workspace: string;
-  entries_appended: number;
-  ac_count: number;
-  attempted_count: number;
-  todo_count: number;
 }
 
 export interface BoardCacheClearReport {

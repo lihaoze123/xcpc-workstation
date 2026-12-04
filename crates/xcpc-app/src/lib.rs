@@ -8,6 +8,7 @@ pub mod cache;
 pub mod clipboard;
 pub mod info;
 mod plugins;
+pub mod practice;
 pub mod prefs;
 pub mod snapshot;
 mod snippets;
@@ -1420,6 +1421,26 @@ impl AppController {
 
     /// Records a manual training log entry (workspace check-in or standalone) into
     /// `training/logs.jsonl`, optionally creating a linked library problem.
+    /// 训练 → 做题: VP groups (status per problem) and loose problems.
+    pub fn training_practice(&self) -> JsonReportResultJs {
+        self.state.training_practice()
+    }
+
+    /// Binds a VP'd contest to an OJ contest URL in `training/bindings.json` (empty URL unbinds).
+    pub fn training_bind_contest(&self, contest_id: String, url: String) -> JsonReportResultJs {
+        self.state.training_bind_contest(&contest_id, &url)
+    }
+
+    /// Binds one VP problem to an OJ problem URL by hand (empty URL drops the row's binding).
+    pub fn training_bind_problem(
+        &self,
+        contest_id: String,
+        label: String,
+        url: String,
+    ) -> JsonReportResultJs {
+        self.state.training_bind_problem(&contest_id, &label, &url)
+    }
+
     pub fn training_log_record(&self, req_json: String) -> ManualLogResultJs {
         self.state.training_log_record(&req_json)
     }
@@ -2084,12 +2105,6 @@ impl AppController {
     /// Deletes a VP session and its runs.
     pub fn info_delete_vp_session(&self, session_id: String) -> ActionResult {
         self.state.info_delete_vp_session(&session_id)
-    }
-
-    /// Syncs a VP session's AC / attempted / recommended upsolve problems to the active workspace's
-    /// `training/logs.jsonl` (requires an open writable workspace).
-    pub fn info_sync_vp_to_training(&self, session_id: String) -> JsonReportResultJs {
-        self.state.info_sync_vp_to_training(&session_id)
     }
 
     // ---- Phase 9C: Offline Algorithm Wiki & Knowledge Packs ----------------------------

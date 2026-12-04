@@ -2334,10 +2334,6 @@ export const en: Record<MessageKey, string> = {
 
   "info.vp.review.notesTitle": "Review Notes",
   "info.vp.review.notesPlaceholder": "Write down contest strategy, bottlenecks, and topics to practice…",
-  "info.vp.review.syncTraining": "Sync to training log",
-  "info.vp.review.alreadySynced": "Synced",
-  "info.vp.review.disabledNoWorkspace": "Open a workspace to sync training logs",
-  "info.vp.review.disabledReadOnly": "Current workspace is read-only",
   "info.board.formal": "Contest",
   "info.board.warmup": "Warmup",
   "info.board.freezeOption": "Simulate freeze",

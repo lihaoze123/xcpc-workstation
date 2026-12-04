@@ -40,7 +40,6 @@ import {
   isWarmupContest,
   pairBoardWarmups,
   computeVpProgress,
-  evaluateTrainingSyncGuard,
   extractBoardYears,
   filterBoardContests,
   filterStandingsRows,
@@ -792,12 +791,6 @@ describe("Phase 9B Boards & Local VP logic", () => {
       [1, "gold"],
       [3, "silver"],
     ]);
-  });
-
-  test("guards training sync", () => {
-    expect(evaluateTrainingSyncGuard("", false)).toEqual({ allowed: false, reason: "no_workspace" });
-    expect(evaluateTrainingSyncGuard("/tmp/ws", true)).toEqual({ allowed: false, reason: "read_only" });
-    expect(evaluateTrainingSyncGuard("/tmp/ws", false)).toEqual({ allowed: true });
   });
 
   test("renders one rank column, star ranks, medal line, official-only toggle, and reactive <If> VP transition", async () => {

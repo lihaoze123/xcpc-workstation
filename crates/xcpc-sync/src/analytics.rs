@@ -5,7 +5,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use xcpc_domain::{
-    ProblemMeta, ProblemSource, RatingBand, TrainingLogEntry, TrainingLogStatus, TrainingStatus,
+    BOARD_PLATFORM, ProblemMeta, ProblemSource, RatingBand, SyncedProblemStatus, TrainingLogEntry,
+    TrainingLogStatus, TrainingStatus, derive_training_status,
 };
 use xcpc_plugin::DifficultyKind;
 use xcpc_storage::Workspace;
@@ -1253,7 +1254,10 @@ pub fn query_submissions_with_resolver(
                 );
             }
             for rec in resolved_manual.into_values() {
-                if rec.latest_status == TrainingLogStatus::Clear {
+                // VP results live in 做题, not in the OJ submission stream.
+                if rec.latest_status == TrainingLogStatus::Clear
+                    || rec.canonical_key.0 == BOARD_PLATFORM
+                {
                     continue;
                 }
                 let manual_solved = matches!(
@@ -1562,6 +1566,96 @@ pub(crate) fn is_ac_verdict(verdict: &str) -> bool {
     v.eq_ignore_ascii_case("AC") || v.eq_ignore_ascii_case("OK")
 }
 
+/// A problem the user put into 做题 outside any VP (manual add, submissions, sheets, skill tree),
+/// resolved from `training/logs.jsonl` and merged with synced OJ status.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PracticeLogItem {
+    /// Stable `<platform>:<key>` identity (lowercase).
+    pub key: String,
+    pub platform: String,
+    pub problem_key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rating: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub library_problem_id: Option<String>,
+    pub status: TrainingStatus,
+    /// Unix seconds of the event that (re-)added it.
+    pub added_at: i64,
+    /// Unix seconds of its latest status event.
+    pub updated_at: i64,
+}
+
+/// Lists the non-VP problems currently in 做题 (latest event is not `clear`), newest first.
+/// `board:` identities are skipped; VP groups are assembled by the caller.
+pub fn practice_log_items(db: &SyncDb, workspace: &Workspace) -> Result<Vec<PracticeLogItem>> {
+    let logs = workspace.read_training_logs()?;
+    if logs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let submissions = db.list_submissions(None)?;
+    let summaries = db.list_summaries()?;
+    let mut solved_set = build_summary_solved_set(&summaries);
+    let mut oj_known_keys: HashSet<(String, String)> = solved_set.clone();
+    let mut oj_url_to_key: HashMap<String, (String, String)> = HashMap::new();
+    for sub in &submissions {
+        let pk = (
+            sub.platform.trim().to_ascii_lowercase(),
+            sub.problem_key.trim().to_ascii_lowercase(),
+        );
+        oj_known_keys.insert(pk.clone());
+        if let Some(ref url) = sub.problem_url {
+            let norm = normalize_url(url);
+            if !norm.is_empty() {
+                oj_url_to_key.entry(norm).or_insert_with(|| pk.clone());
+            }
+        }
+        if is_ac_verdict(&sub.verdict) {
+            solved_set.insert(pk);
+        }
+    }
+    let (problems_by_id, source_map) = load_workspace_problem_maps(workspace)?;
+    let resolved = resolve_manual_log_problems(
+        &logs,
+        &problems_by_id,
+        &source_map,
+        &oj_known_keys,
+        &oj_url_to_key,
+    );
+
+    let mut items: Vec<PracticeLogItem> = resolved
+        .into_values()
+        .filter(|rec| rec.canonical_key.0 != BOARD_PLATFORM)
+        .filter_map(|rec| {
+            let manual = rec.latest_status.to_training_status()?;
+            let synced = SyncedProblemStatus {
+                ac: solved_set.contains(&rec.canonical_key),
+                attempted: oj_known_keys.contains(&rec.canonical_key),
+            };
+            let library_problem_id = rec.problem_id.clone().or_else(|| {
+                lookup_library_problem_id(&source_map, &rec.canonical_key.0, &rec.canonical_key.1)
+            });
+            Some(PracticeLogItem {
+                key: format!("{}:{}", rec.canonical_key.0, rec.canonical_key.1),
+                platform: rec.display_platform,
+                problem_key: rec.display_key,
+                title: rec.title,
+                url: rec.url,
+                rating: rec.rating,
+                library_problem_id,
+                status: derive_training_status(synced, Some(manual)),
+                added_at: rec.added_at.unwrap_or(rec.latest_at),
+                updated_at: rec.latest_at,
+            })
+        })
+        .collect();
+    items.sort_by(|a, b| b.added_at.cmp(&a.added_at).then_with(|| a.key.cmp(&b.key)));
+    Ok(items)
+}
+
 fn current_unix_secs() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -1742,6 +1836,8 @@ struct ResolvedManualProblem {
     tags: Vec<String>,
     latest_status: TrainingLogStatus,
     latest_at: i64,
+    /// When the problem was (re-)added: the first event after the latest `clear`.
+    added_at: Option<i64>,
     effective_ac_at: Option<i64>,
     attempt_count: u64,
 }
@@ -1935,6 +2031,7 @@ fn resolve_manual_log_problems(
                 tags: ctx.tags.clone(),
                 latest_status: entry.status,
                 latest_at: ts,
+                added_at: None,
                 effective_ac_at: None,
                 attempt_count: 0,
             });
@@ -1963,7 +2060,9 @@ fn resolve_manual_log_problems(
 
         if entry.status == TrainingLogStatus::Clear {
             rec.effective_ac_at = None;
+            rec.added_at = None;
         } else {
+            rec.added_at.get_or_insert(ts);
             rec.attempt_count += 1;
             if is_ac {
                 rec.effective_ac_at = Some(ts);

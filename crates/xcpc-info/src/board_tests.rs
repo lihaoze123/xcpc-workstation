@@ -727,7 +727,7 @@ fn sqlite_migration_v5_to_v6_cache_clear_and_full_vp_lifecycle() {
 
     let mut svc = InfoService::open(&db_path).expect("migrate v5 -> latest");
     assert_eq!(svc.db().schema_version().unwrap(), SCHEMA_VERSION);
-    assert_eq!(SCHEMA_VERSION, 9);
+    assert_eq!(SCHEMA_VERSION, 10);
     assert!(svc.get_source("feed:legacy").unwrap().is_some());
 
     // Register plugin board source and ingest index + full data
@@ -804,15 +804,11 @@ fn sqlite_migration_v5_to_v6_cache_clear_and_full_vp_lifecycle() {
     assert_eq!(finished.upsolve_recommendations.len(), 1);
     assert_eq!(finished.upsolve_recommendations[0].problem_label, "C");
 
-    // Notes & synced workspace
+    // Notes
     let noted = svc
         .update_vp_notes(&session.id, "Need to upsolve C (segment tree).")
         .unwrap();
     assert_eq!(noted.notes_md, "Need to upsolve C (segment tree).");
-    let synced = svc
-        .mark_vp_synced_workspace(&session.id, "/home/user/ws")
-        .unwrap();
-    assert_eq!(synced.synced_workspace.as_deref(), Some("/home/user/ws"));
 
     // Clear board cache: removes .json.gz files & resets DB cache flags, but preserves VP history!
     let cleared = svc.clear_board_cache().unwrap();
@@ -1011,4 +1007,35 @@ fn plugin_board_index_keeps_group_order_and_prunes_dropped_contests() {
         })
         .unwrap();
     assert_eq!(by_short.len(), 1);
+}
+
+#[test]
+fn v9_vp_sessions_drop_dead_columns_on_upgrade() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("info.db");
+    {
+        let db = InfoDb::open(&db_path).unwrap();
+        drop(db);
+        // Rebuild a v9-shaped vp_sessions table carrying the legacy columns.
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        conn.execute_batch(
+            "DROP TABLE vp_sessions;
+             CREATE TABLE vp_sessions (
+                id TEXT PRIMARY KEY, contest_id TEXT NOT NULL, contest_title TEXT NOT NULL,
+                team_name TEXT NOT NULL, started_at INTEGER NOT NULL, ended_at INTEGER,
+                elapsed_seconds INTEGER NOT NULL DEFAULT 0, apply_freeze INTEGER NOT NULL DEFAULT 1,
+                rule_set TEXT NOT NULL DEFAULT 'original', oj_bindings_json TEXT NOT NULL DEFAULT '[]',
+                final_rank INTEGER, final_medal TEXT, solved_count INTEGER NOT NULL DEFAULT 0,
+                penalty_minutes INTEGER NOT NULL DEFAULT 0, notes_md TEXT NOT NULL DEFAULT '',
+                synced_workspace TEXT);
+             INSERT INTO vp_sessions (id, contest_id, contest_title, team_name, started_at, synced_workspace)
+             VALUES ('vp:old', 'c', 'Old Contest', 'me', 1700000000, '/ws');",
+        )
+        .unwrap();
+        conn.pragma_update(None, "user_version", 9).unwrap();
+    }
+    let db = InfoDb::open(&db_path).unwrap();
+    assert_eq!(db.schema_version().unwrap(), SCHEMA_VERSION);
+    let session = db.get_vp_session("vp:old").unwrap().unwrap();
+    assert_eq!(session.contest_title, "Old Contest");
 }

@@ -155,7 +155,7 @@ title: MCP 服务接入
 | 工具名 | 只读 | 说明与核心参数 |
 | :--- | :---: | :--- |
 | `get_training_dashboard` | 是 | 读取融合 `oj_sync.db` 与当前工作区的训练统计（`window: "30d" \| "90d" \| "year" \| "all"`, 可选 `heatmap_year`, `tag_min_rating`） |
-| `set_training_status` | 否 | 向 `training/logs.jsonl` 追加工作区题目的手动状态变更并返回派生结果（`problem_id`, `status`, 可选 `platform` + `source_id`） |
+| `set_training_status` | 否 | 向 `training/logs.jsonl` 追加题目的手动状态变更并返回派生结果（`problem_id`, `status`, 可选 `platform` + `source_id`）；VP 题用 `board:<比赛 ID>/<题号>` 作为 `problem_id` |
 | `ingest_problem` | 否 | 按 URL 或 `(platform, problem_key)` 将外部 OJ 题目收入工作区题库，自动去重并补全元数据（可选 `id`, `title`, `tags`, `rating`, `initial_status`） |
 | `log_training_record` | 否 | 追加手动训练记录（支持工作区题目或独立外站/离线条目） |
 | `get_training_progression` | 是 | 读取全量历史派生的算法技能树 0–100 熟练度、激活题单、具体推荐题目（`recommended_problems`）与里程碑成就进度（可选 `preset`） |

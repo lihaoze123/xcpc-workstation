@@ -15,7 +15,7 @@
 2. **防剧透本地 VP 模拟赛**：提供独立的防剧透选赛入口，任选一场历史赛站开启 5 小时倒计时模拟赛，按当前经过时间动态重算真实赛场实时排名与各题过题数（可选还原最后 1 小时封榜），配备经典封榜窗口进度条，还原真实跟榜体感。
 3. **零依赖手动记分**：置顶的本队行就是记分面板，点某题格子（或按题号键）弹出浮层一键 `+AC` / `+WA`，浮层内可改时间、删误触（按「做减法」原则移除外部 OJ 自动同步，保持轻量离线闭环）。
 4. **开放源扩展、零 Core 硬编码**：Core 原生内置三套国际/社区开放榜单协议解析器——**RankLand（`.srk.json` v0.3.14，MIT）**、**XCPCIO 静态协议**（`contest_list.json` + `config.json`/`team.json`/`run.json`）与 **CLICS Contest API**（DOMjudge `/api/v4` 及本地 Contest Package）；非标准外榜（如 `rank.iccpc.cn`/CSGOJ、Codeforces Gym、QOJ、牛客）统一隔离在 QuickJS `info_source` 插件层。官方榜单目录索引（如 `rankland-index`）以插件形式按需在线拉取，**严禁将 AGPL-3.0 的 `srk-collection` 仓库数据打包进主程序本体**。
-5. **与「训练」无感衔接**：VP 成绩、逐题时间轴与复盘笔记自动保存在用户全局历史中，支持一键同步写入当前工作区的 `training/logs.jsonl`，避免误污染非训练工作区。
+5. **与「训练」无感衔接**：VP 成绩、逐题时间轴与复盘笔记自动保存在用户全局历史中；VP 结束时赛中 AC 的题以稳定标识 `board:<contest_id>/<题号>` 静默写入当前工作区的 `training/logs.jsonl`（未打开工作区或只读时跳过），该场全部题进入「训练 → 做题」（Phase 10，见 [phase-10-training-notes-authoring.md](../phase-10-training-notes-authoring.md) §2）。
 6. **VP 赛制与封榜灵活度**：「开始 VP」默认按原比赛规则并模拟封榜，旁边的「选项」菜单可切换赛制（「跟随原比赛」「ICPC / 传统 CCPC」「CCPC 2026」）与是否封榜（`usesFreeze`）；倍速与 ±5 分钟校正收在 VP 顶栏的 `⋯` 菜单里。终榜只按原比赛规则展示，不提供赛制切换与封榜态开关。
 
 ### 1.2 明确不做
@@ -119,8 +119,7 @@ CREATE TABLE vp_sessions (
     final_medal       TEXT,                    -- gold | silver | bronze | honorable | null
     solved_count      INTEGER NOT NULL DEFAULT 0,
     penalty_minutes   INTEGER NOT NULL DEFAULT 0,
-    notes_md          TEXT NOT NULL DEFAULT '',
-    synced_workspace  TEXT                     -- 已同步到的工作区标识（可重复显式同步）
+    notes_md          TEXT NOT NULL DEFAULT ''
 );
 
 -- 3. VP 虚拟队提交记录（手动快捷记分落表）
@@ -151,7 +150,7 @@ CREATE INDEX idx_vp_runs_session ON vp_runs(session_id, timestamp_seconds);
 3. **赛后复盘与写入训练**：
    - 时间用尽自动结束，或点「结束」并确认提前结束后，自动揭榜（解除封榜、锁定最终虚拟排名与对应奖牌档位），展示逐题赛时表现与未过题按真实赛场过题率排序的「建议补题顺序」；
    - 用户可在右侧抽屉撰写复盘笔记（停止输入 1 秒或失焦后自动保存）；
-   - 点击 **「同步到训练日志」** 时（完成后原位显示「已同步」），将本场 VP 摘要及赛时 AC / 待补题条目原子追加到当前打开工作区的 `training/logs.jsonl`（若当前未打开工作区或处于 `--read-only`，按钮置灰并提示原因）。
+   - 结束时自动把赛中 AC 的题以 `board:<contest_id>/<题号>` 写入当前工作区 `training/logs.jsonl`（静默；已是已过 / 已补的题不重复写；未打开工作区或只读时跳过），不再提供「同步到训练日志」按钮与 `sync-training` 子命令（Phase 10）。
 
 ---
 
@@ -169,9 +168,8 @@ xcpc info board import-local <dir-or-zip>
 # 本地 VP
 xcpc info vp start <contest-id> [--team <name>] [--no-freeze] [--rule-set <original|icpc|ccpc2026>]
 xcpc info vp submit <session-id> <problem-label> <AC|WA|TLE|MLE|RE|CE> [--at <minutes>]
-xcpc info vp finish <session-id>
+xcpc info vp finish <session-id>   # 带可写工作区时同时写入赛中 AC
 xcpc info vp list [--json]
-xcpc info vp sync-training <session-id>
 ```
 
 ### 6.2 只读 MCP 工具增量

@@ -1858,7 +1858,7 @@ fn migration_v9_clears_legacy_published_at_equal_to_fetched_at() {
     }
 
     let db = InfoDb::open(&db_path).unwrap();
-    assert_eq!(db.schema_version().unwrap(), 9);
+    assert_eq!(db.schema_version().unwrap(), crate::SCHEMA_VERSION);
     let undated = db.get_item("feed:legacy::u1").unwrap().unwrap();
     let dated = db.get_item("feed:legacy::d1").unwrap().unwrap();
     assert_eq!(undated.published_at, None);

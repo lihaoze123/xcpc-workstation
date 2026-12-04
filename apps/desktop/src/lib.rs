@@ -2797,6 +2797,28 @@ impl Preview {
         self.app.training_log_record(req_json).into()
     }
 
+    /// 训练 → 做题: VP groups (status per problem) and loose problems.
+    pub fn training_practice(&self) -> JsonReportResultJs {
+        self.app.training_practice().into()
+    }
+
+    /// Binds a VP'd contest to an OJ contest URL (empty URL unbinds).
+    pub fn training_bind_contest(&self, contest_id: String, url: String) -> JsonReportResultJs {
+        self.app.training_bind_contest(contest_id, url).into()
+    }
+
+    /// Binds one VP problem to an OJ problem URL by hand (empty URL drops it).
+    pub fn training_bind_problem(
+        &self,
+        contest_id: String,
+        label: String,
+        url: String,
+    ) -> JsonReportResultJs {
+        self.app
+            .training_bind_problem(contest_id, label, url)
+            .into()
+    }
+
     /// Opens an external `http://` or `https://` URL in the user's default browser.
     pub fn open_external_url(url: String) -> ActionResult {
         xcpc_app::AppController::open_external_url(url).into()
@@ -4609,11 +4631,6 @@ impl Preview {
     /// Deletes a VP session and its runs.
     pub fn info_delete_vp_session(&self, session_id: String) -> ActionResult {
         self.app.info_delete_vp_session(session_id).into()
-    }
-
-    /// Syncs a VP session to the active workspace's `training/logs.jsonl`.
-    pub fn info_sync_vp_to_training(&self, session_id: String) -> JsonReportResultJs {
-        self.app.info_sync_vp_to_training(session_id).into()
     }
 
     // ── Phase 9C: Offline Algorithm Wiki & Knowledge Packs ───────────────────

@@ -1062,6 +1062,38 @@ fn mcp_training_tools_end_to_end_and_read_only_guard() {
     assert_eq!(st["structuredContent"]["status"], "upsolved");
     assert_eq!(st["structuredContent"]["synced"]["ac"], true);
 
+    // VP problems are addressed by their stable `board:` identity, no library problem needed.
+    let board = client.call_tool(
+        "set_training_status",
+        serde_json::json!({
+            "problem_id": "board:local::icpc-2025-shenyang/F",
+            "status": "todo",
+        }),
+    );
+    assert_ne!(board["isError"], true);
+    assert_eq!(
+        board["structuredContent"]["problem_id"],
+        "board:local::icpc-2025-shenyang/F"
+    );
+    assert_eq!(board["structuredContent"]["status"], "todo");
+    let board_log = client.call_tool(
+        "log_training_record",
+        serde_json::json!({
+            "problem_id": "board:local::icpc-2025-shenyang/F",
+            "status": "upsolved",
+        }),
+    );
+    assert_ne!(board_log["isError"], true);
+    let last = std::fs::read_to_string(ws.path().join("training/logs.jsonl"))
+        .unwrap()
+        .lines()
+        .last()
+        .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
+        .unwrap();
+    assert_eq!(last["source"]["platform"], "board");
+    assert_eq!(last["source"]["id"], "local::icpc-2025-shenyang/F");
+    assert_eq!(last["status"], "upsolved");
+
     // 4. `ingest_problem` from synced `(platform, problem_key)` enriches & creates, then deduplicates
     let ing1 = client.call_tool(
         "ingest_problem",

@@ -719,7 +719,7 @@ enum SyncCommand {
 enum TrainingCommand {
     /// Record a manual training status change for a problem and show its derived status.
     Status {
-        /// Problem ID (slug under problems/).
+        /// Problem ID (slug under problems/), or `board:<board_contest_id>/<label>` for a VP problem.
         problem_id: String,
         /// Status to record (`todo`, `attempted`, `ac`, `upsolved`, or `clear`).
         status: TrainingStatusArg,
@@ -1389,7 +1389,7 @@ pub(crate) fn open_workspace(cli: &Cli) -> Result<Workspace, Fatal> {
     Ok(ws)
 }
 
-fn open_workspace_optional(cli: &Cli) -> Result<Option<Workspace>, Fatal> {
+pub(crate) fn open_workspace_optional(cli: &Cli) -> Result<Option<Workspace>, Fatal> {
     match (&cli.workspace, std::env::var_os("XCPC_WORKSPACE")) {
         (Some(dir), _) => Ok(Some(Workspace::open(dir, cli.read_only)?)),
         (None, Some(dir)) => Ok(Some(Workspace::open(dir, cli.read_only)?)),
@@ -5117,8 +5117,38 @@ fn run_training(cli: &Cli, action: &TrainingCommand) -> Result<ExitCode, Fatal> 
             if ws.is_read_only() {
                 return Err(xcpc_storage::Error::ReadOnly.into());
             }
-            let problem = ws.load_problem(problem_id)?;
             let log_status = status.into_log_status();
+            if let Some(board) = xcpc_domain::parse_board_problem_ref(problem_id) {
+                let entry = TrainingLogEntry::for_problem(
+                    xcpc_sync::now_rfc3339_utc(),
+                    None,
+                    Some(board.clone()),
+                    log_status,
+                );
+                ws.append_training_log(&entry)?;
+                let logs = ws.read_training_logs()?;
+                let derived =
+                    xcpc_domain::resolve_manual_status(&logs, "", std::slice::from_ref(&board))
+                        .unwrap_or_default();
+                let id = format!("board:{}", board.id);
+                if cli.json {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&json!({
+                            "ok": true,
+                            "problem_id": id,
+                            "recorded": log_status,
+                            "status": derived,
+                            "at": entry.at,
+                        }))
+                        .expect("serializable")
+                    );
+                } else {
+                    println!("{id}\trecorded={log_status}\tstatus={derived}");
+                }
+                return Ok(ExitCode::SUCCESS);
+            }
+            let problem = ws.load_problem(problem_id)?;
             let entry = TrainingLogEntry::for_problem(
                 xcpc_sync::now_rfc3339_utc(),
                 Some(problem.id.clone()),

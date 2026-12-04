@@ -8,12 +8,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::str::FromStr;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use xcpc_domain::{TrainingLogEntry, TrainingLogStatus};
 use xcpc_info::{
     BoardContestData, BoardContestMeta, BoardContestQuery, BoardMedalConfig, BoardRuleSet,
     BoardRun, BoardRunStatus, BoardTeam, ContentFormat, CustomNavInput, CustomNavPatch,
@@ -24,8 +22,8 @@ use xcpc_info::{
     MAX_BOARD_BYTES, MAX_SYNC_CONCURRENCY, NavCategoryInput,
     NavColumnLabels as InfoNavColumnLabels, NavEntryInput, NavLayout, NavPayloadInput, NavQuery,
     SourceKind, StandingsOptions, SyncResult, SyncStatus, WikiNoteInput, WikiPackKind,
-    WikiSearchQuery, compute_standings, default_problem_label, fetch_clics_contest_remote,
-    fetch_xcpcio_contest_remote, parse_declarative_descriptor, parse_srk_bytes, team_timeline,
+    WikiSearchQuery, compute_standings, fetch_clics_contest_remote, fetch_xcpcio_contest_remote,
+    parse_declarative_descriptor, parse_srk_bytes, team_timeline,
 };
 use xcpc_plugin::{
     CredentialStore, DeclarativeFeedMode as PluginDeclarativeMode, HttpClient,
@@ -36,12 +34,11 @@ use xcpc_plugin::{
     UreqHttpClient, load_info_pack_from_dir,
 };
 use xcpc_storage::Workspace;
-use xcpc_sync::now_rfc3339_utc;
 
 use crate::state::State;
 use crate::types::{ActionResult, JsonReportResultJs};
 
-fn ok_json<T: Serialize>(value: &T) -> JsonReportResultJs {
+pub(crate) fn ok_json<T: Serialize>(value: &T) -> JsonReportResultJs {
     match serde_json::to_string(value) {
         Ok(report_json) => JsonReportResultJs {
             ok: true,
@@ -54,7 +51,7 @@ fn ok_json<T: Serialize>(value: &T) -> JsonReportResultJs {
     }
 }
 
-fn err_json(code: impl Into<String>, message: impl Into<String>) -> JsonReportResultJs {
+pub(crate) fn err_json(code: impl Into<String>, message: impl Into<String>) -> JsonReportResultJs {
     JsonReportResultJs {
         ok: false,
         report_json: None,
@@ -64,7 +61,7 @@ fn err_json(code: impl Into<String>, message: impl Into<String>) -> JsonReportRe
     }
 }
 
-fn info_err_code(err: &InfoError) -> &'static str {
+pub(crate) fn info_err_code(err: &InfoError) -> &'static str {
     match err {
         InfoError::NotFound(_) => "not_found",
         InfoError::InvalidUrl(_) => "invalid_url",
@@ -1117,7 +1114,9 @@ pub fn open_info_service_in_dir(data_dir: &Path) -> Result<InfoService, InfoErro
 }
 
 impl State {
-    fn open_info_service(&self) -> Result<(std::path::PathBuf, InfoService), (String, String)> {
+    pub(crate) fn open_info_service(
+        &self,
+    ) -> Result<(std::path::PathBuf, InfoService), (String, String)> {
         let dir = self
             .effective_data_dir()
             .map_err(|e| ("data_dir".to_owned(), e))?;
@@ -2240,7 +2239,10 @@ impl State {
             return err_json(info_err_code(&e), e.to_string());
         }
         match svc.finish_vp(session_id, elapsed_seconds) {
-            Ok(summary) => ok_json(&summary),
+            Ok(summary) => {
+                self.record_vp_acs_silently(&svc, session_id);
+                ok_json(&summary)
+            }
             Err(e) => err_json(info_err_code(&e), e.to_string()),
         }
     }
@@ -2267,30 +2269,6 @@ impl State {
                 ActionResult::err("not_found", format!("VP session not found: {session_id}"))
             }
             Err(e) => ActionResult::err(info_err_code(&e), e.to_string()),
-        }
-    }
-
-    pub fn info_sync_vp_to_training(&self, session_id: &str) -> JsonReportResultJs {
-        let ws = {
-            let core = self.core.lock().unwrap();
-            core.workspace.clone()
-        };
-        let Some(ws) = ws else {
-            return err_json(
-                "no_workspace",
-                "no workspace is open; open a workspace before syncing VP to training logs",
-            );
-        };
-        let (_, svc) = match self.open_info_service() {
-            Ok(pair) => pair,
-            Err((code, msg)) => return err_json(code, msg),
-        };
-        match sync_vp_to_training_workspace(&svc, &ws, session_id) {
-            Ok(report) => {
-                self.revision.fetch_add(1, Ordering::AcqRel);
-                ok_json(&report)
-            }
-            Err((code, msg)) => err_json(code, msg),
         }
     }
 
@@ -2765,17 +2743,6 @@ pub struct VpUpdateRunPatch {
     pub status: Option<String>,
 }
 
-/// Report returned by `info_sync_vp_to_training`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct VpTrainingSyncReport {
-    pub session_id: String,
-    pub workspace: String,
-    pub entries_appended: usize,
-    pub ac_count: usize,
-    pub attempted_count: usize,
-    pub todo_count: usize,
-}
-
 /// Ensures full `BoardContestData` (`meta + teams + runs`) is cached locally, lazily fetching
 /// either via native protocol parsers (`srk` / `xcpcio` / `clics`) or `PluginManager::fetch_board_contest`.
 pub fn ensure_board_contest_data_loaded_with_host(
@@ -2880,179 +2847,6 @@ pub fn ensure_board_contest_data_loaded_with_host(
         plugin_board_contest_to_data(&source.id, &summary.id, Some(&summary.meta), &plugin_data);
     svc.ingest_plugin_board_data(&data)?;
     Ok(data)
-}
-
-/// Atomically appends a VP session's AC, attempted, and top recommended upsolve problems to the
-/// given workspace's `training/logs.jsonl`, respecting read-only mode, and marks the VP session
-/// as synced to that workspace.
-pub fn sync_vp_to_training_workspace(
-    svc: &InfoService,
-    ws: &Workspace,
-    session_id: &str,
-) -> Result<VpTrainingSyncReport, (String, String)> {
-    if ws.is_read_only() {
-        return Err((
-            "read_only".to_owned(),
-            "workspace is read-only; cannot sync VP results to training/logs.jsonl".to_owned(),
-        ));
-    }
-
-    let session = svc
-        .get_vp_session(session_id)
-        .map_err(|e| (info_err_code(&e).to_owned(), e.to_string()))?
-        .ok_or_else(|| {
-            (
-                "not_found".to_owned(),
-                format!("VP session not found: {session_id}"),
-            )
-        })?;
-    let runs = svc
-        .list_vp_runs(session_id)
-        .map_err(|e| (info_err_code(&e).to_owned(), e.to_string()))?;
-    let summary = svc
-        .get_board_contest_meta(&session.contest_id)
-        .map_err(|e| (info_err_code(&e).to_owned(), e.to_string()))?;
-    let mut meta = summary.as_ref().map(|s| s.meta.clone());
-    if let Some(ref mut m) = meta {
-        m.ensure_problem_labels();
-    }
-
-    let label_for = |idx: usize| -> String {
-        meta.as_ref()
-            .and_then(|m| m.problem_labels.get(idx).cloned())
-            .unwrap_or_else(|| default_problem_label(idx))
-    };
-    let contest_url = meta
-        .as_ref()
-        .and_then(|m| m.extra.get("url"))
-        .and_then(Value::as_str)
-        .map(ToOwned::to_owned);
-
-    // Aggregate per-problem VP runs
-    let mut ac_first_sec: BTreeMap<usize, u64> = BTreeMap::new();
-    let mut attempt_counts: BTreeMap<usize, u32> = BTreeMap::new();
-    for run in &runs {
-        *attempt_counts.entry(run.problem_index).or_insert(0) += 1;
-        if run.status.is_accepted() {
-            ac_first_sec
-                .entry(run.problem_index)
-                .and_modify(|prev| {
-                    if run.timestamp_seconds < *prev {
-                        *prev = run.timestamp_seconds;
-                    }
-                })
-                .or_insert(run.timestamp_seconds);
-        }
-    }
-
-    let now_ts = now_rfc3339_utc();
-    let mut entries: Vec<TrainingLogEntry> = Vec::new();
-    let mut ac_count = 0usize;
-    let mut attempted_count = 0usize;
-    let mut todo_count = 0usize;
-
-    // 1. AC problems
-    for (&prob_idx, &sec) in &ac_first_sec {
-        let label = label_for(prob_idx);
-        entries.push(TrainingLogEntry {
-            at: now_ts.clone(),
-            problem_id: None,
-            source: None,
-            status: TrainingLogStatus::Ac,
-            title: Some(format!("{} - Problem {label}", session.contest_title)),
-            url: contest_url.clone(),
-            platform: Some("vp".to_owned()),
-            rating: None,
-            tags: vec!["vp".to_owned()],
-            note: Some(format!(
-                "VP {} ({}) AC at {}m",
-                session.team_name,
-                session.id,
-                sec / 60
-            )),
-        });
-        ac_count += 1;
-    }
-
-    // 2. Attempted but unsolved problems
-    for (&prob_idx, &tries) in &attempt_counts {
-        if ac_first_sec.contains_key(&prob_idx) {
-            continue;
-        }
-        let label = label_for(prob_idx);
-        entries.push(TrainingLogEntry {
-            at: now_ts.clone(),
-            problem_id: None,
-            source: None,
-            status: TrainingLogStatus::Attempted,
-            title: Some(format!("{} - Problem {label}", session.contest_title)),
-            url: contest_url.clone(),
-            platform: Some("vp".to_owned()),
-            rating: None,
-            tags: vec!["vp".to_owned(), "upsolve".to_owned()],
-            note: Some(format!(
-                "VP {} ({}) attempted ({tries} tries)",
-                session.team_name, session.id
-            )),
-        });
-        attempted_count += 1;
-    }
-
-    // 3. Top unattempted recommended upsolve problems (when contest data is cached locally)
-    if summary.as_ref().is_some_and(|s| s.is_cached)
-        && let Ok(standings) = svc.compute_vp_standings(session_id, None, None, None)
-    {
-        for rec in standings
-            .upsolve_recommendations
-            .iter()
-            .filter(|r| {
-                !ac_first_sec.contains_key(&r.problem_index)
-                    && !attempt_counts.contains_key(&r.problem_index)
-                    && r.solve_rate > 0.0
-            })
-            .take(3)
-        {
-            entries.push(TrainingLogEntry {
-                at: now_ts.clone(),
-                problem_id: None,
-                source: None,
-                status: TrainingLogStatus::Todo,
-                title: Some(format!(
-                    "{} - Problem {}",
-                    session.contest_title, rec.problem_label
-                )),
-                url: contest_url.clone(),
-                platform: Some("vp".to_owned()),
-                rating: None,
-                tags: vec!["vp".to_owned(), "upsolve".to_owned()],
-                note: Some(format!(
-                    "VP {} ({}) recommended upsolve ({:.0}% solve rate)",
-                    session.team_name,
-                    session.id,
-                    rec.solve_rate * 100.0
-                )),
-            });
-            todo_count += 1;
-        }
-    }
-
-    for entry in &entries {
-        ws.append_training_log(entry)
-            .map_err(|e| (e.code().to_owned(), e.to_string()))?;
-    }
-
-    let ws_id = ws.root().display().to_string();
-    svc.mark_vp_synced_workspace(session_id, &ws_id)
-        .map_err(|e| (info_err_code(&e).to_owned(), e.to_string()))?;
-
-    Ok(VpTrainingSyncReport {
-        session_id: session.id,
-        workspace: ws_id,
-        entries_appended: entries.len(),
-        ac_count,
-        attempted_count,
-        todo_count,
-    })
 }
 
 #[cfg(test)]
@@ -3835,6 +3629,177 @@ module.exports = {{ fetchBoardIndex, fetchBoardContest }};
     }
 
     #[test]
+    fn practice_groups_vp_problems_with_bindings_and_oj_upsolve() {
+        use crate::info::open_info_service_in_dir;
+        use xcpc_domain::{ProblemSource, TrainingLogEntry, TrainingLogStatus, TrainingStatus};
+        use xcpc_info::{BoardRuleSet, BoardRunStatus};
+        use xcpc_plugin::PluginManager;
+        use xcpc_sync::SyncDb;
+
+        let data_dir = temp_dir("xcpc-app-practice-data");
+        let ws_dir = temp_dir("xcpc-app-practice-ws");
+        let plugin_src = temp_dir("xcpc-app-practice-oj");
+        xcpc_storage::init_workspace(&ws_dir).unwrap();
+        let ws = xcpc_storage::Workspace::open(&ws_dir, false).unwrap();
+        std::fs::write(
+            plugin_src.join("manifest.toml"),
+            "id = \"mock-oj\"\nname = \"Mock OJ\"\nversion = \"1.0.0\"\nentry = \"index.js\"\ncapabilities = [\"oj_source\"]\n",
+        )
+        .unwrap();
+        std::fs::write(
+            plugin_src.join("index.js"),
+            r#"
+function parseProblemUrl(url) {
+  const m = /^https:\/\/oj\.example\/contest\/(\d+)\/problem\/([A-Z])$/.exec(url);
+  if (!m) return null;
+  return { platform: "mock-oj", problem_id: m[1] + m[2], contest_id: m[1], problem_index: m[2], url };
+}
+module.exports = { parseProblemUrl };
+"#,
+        )
+        .unwrap();
+        let ctrl = AppController::new(Some(data_dir.display().to_string()));
+        assert!(ctrl.state.install_plugin_from_path(&plugin_src, false).ok);
+
+        let srk_file = data_dir.join("practice.srk.json");
+        std::fs::write(&srk_file, SAMPLE_SRK_JSON).unwrap();
+        let svc = open_info_service_in_dir(&data_dir).unwrap();
+        let contest_id = svc.import_local_board(&srk_file).unwrap().id;
+        let session = svc
+            .start_vp(&contest_id, "me", false, BoardRuleSet::default())
+            .unwrap();
+        svc.add_vp_run(&session.id, 0, 600, BoardRunStatus::Ac, None, None)
+            .unwrap();
+        svc.add_vp_run(&session.id, 1, 900, BoardRunStatus::Wa, None, None)
+            .unwrap();
+        svc.finish_vp(&session.id, None).unwrap();
+
+        // Only A is written, once.
+        assert_eq!(
+            crate::practice::record_vp_acs(&svc, &ws, &session.id),
+            Ok(1)
+        );
+        assert_eq!(
+            crate::practice::record_vp_acs(&svc, &ws, &session.id),
+            Ok(0)
+        );
+
+        // Bind the contest; B is re-bound by hand to a page no plugin recognises.
+        let pm = PluginManager::new(&data_dir);
+        let bound = crate::practice::bind_contest(
+            &svc,
+            &ws,
+            &pm,
+            &data_dir,
+            &contest_id,
+            "https://oj.example/contest/77/",
+        )
+        .unwrap();
+        let binding = &bound.contests[&contest_id];
+        assert_eq!(binding.url, "https://oj.example/contest/77");
+        assert_eq!(binding.problems["C"].id.as_deref(), Some("77C"));
+        crate::practice::bind_problem(&ws, &pm, &data_dir, &contest_id, "B", "https://x.example/b")
+            .unwrap();
+        let rebound = crate::practice::bind_contest(
+            &svc,
+            &ws,
+            &pm,
+            &data_dir,
+            &contest_id,
+            "https://oj.example/contest/77",
+        )
+        .unwrap();
+        assert!(rebound.contests[&contest_id].problems["B"].manual);
+        assert_eq!(
+            rebound.contests[&contest_id].problems["B"].url,
+            "https://x.example/b"
+        );
+
+        // OJ sync pulled an AC for the bound C → upsolved.
+        let mut db = SyncDb::open(&data_dir).unwrap();
+        db.upsert_submissions(
+            "mock-oj",
+            &[xcpc_plugin::OjSubmission {
+                submission_id: "s1".into(),
+                handle: "me".into(),
+                contest_id: Some("77".into()),
+                problem_index: Some("C".into()),
+                problem_key: "77C".into(),
+                problem_title: "C".into(),
+                problem_url: None,
+                raw_rating: None,
+                normalized_rating: None,
+                tags: vec![],
+                verdict: "AC".into(),
+                language: None,
+                submitted_at: 1_800_000_000,
+            }],
+            "2026-12-04T00:00:00Z",
+        )
+        .unwrap();
+        // A loose problem added by hand.
+        ws.append_training_log(&TrainingLogEntry {
+            title: Some("N-choice".into()),
+            ..TrainingLogEntry::for_problem(
+                "2026-12-04T00:00:00Z",
+                None,
+                Some(ProblemSource {
+                    platform: "atcoder".into(),
+                    id: "abc300_a".into(),
+                    url: None,
+                    difficulty: None,
+                }),
+                TrainingLogStatus::Todo,
+            )
+        })
+        .unwrap();
+
+        let view = crate::practice::practice_view(&svc, &ws, &db).unwrap();
+        assert_eq!(view.vp_groups.len(), 1);
+        let group = &view.vp_groups[0];
+        assert!(!group.active);
+        assert_eq!((group.done, group.total), (2, 3));
+        let rows: Vec<(&str, TrainingStatus)> = group
+            .problems
+            .iter()
+            .map(|p| (p.label.as_str(), p.status))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("B", TrainingStatus::Attempted),
+                ("A", TrainingStatus::Ac),
+                ("C", TrainingStatus::Upsolved),
+            ]
+        );
+        assert_eq!(group.problems[0].key, format!("board:{contest_id}/B"));
+        assert!(group.problems[0].manual_binding);
+        assert_eq!(
+            group.problems[2].url.as_deref(),
+            Some("https://oj.example/contest/77/problem/C")
+        );
+        // The VP's AC stays out of the loose list.
+        assert_eq!(view.loose.len(), 1);
+        assert_eq!(view.loose[0].key, "atcoder:abc300_a");
+        assert!(view.done.is_empty());
+
+        // A manual status wins over the VP result; clearing falls back to it.
+        ws.append_training_log(&TrainingLogEntry::for_problem(
+            "2026-12-04T01:00:00Z",
+            None,
+            Some(ProblemSource::board(&contest_id, "B")),
+            TrainingLogStatus::Upsolved,
+        ))
+        .unwrap();
+        let view = crate::practice::practice_view(&svc, &ws, &db).unwrap();
+        assert_eq!(view.vp_groups[0].done, 3);
+
+        let _ = std::fs::remove_dir_all(&data_dir);
+        let _ = std::fs::remove_dir_all(&ws_dir);
+        let _ = std::fs::remove_dir_all(&plugin_src);
+    }
+
+    #[test]
     fn vp_lifecycle_oj_sync_dedup_and_training_log_guards() {
         let data_dir = temp_dir("xcpc-app-vp-data");
         let ws_dir = temp_dir("xcpc-app-vp-ws");
@@ -4044,6 +4009,8 @@ module.exports = {{ syncSummary, syncSubmissions }};
         assert_eq!(vp_st_val["virtual_row"]["team_name"], "DreamTeam");
         assert_eq!(vp_st_val["virtual_row"]["solved"], 1);
 
+        // Finishing with a writable workspace open records the VP's AC problems silently.
+        ctrl.switch(xcpc_storage::Workspace::open(&ws_dir, false).unwrap());
         let fin = ctrl.info_finish_vp(session_id.clone(), None);
         assert!(fin.ok, "{:?}", fin.error);
         let fin_val: Value = serde_json::from_str(fin.report_json.as_deref().unwrap()).unwrap();
@@ -4060,42 +4027,22 @@ module.exports = {{ syncSummary, syncSubmissions }};
             ctrl.info_update_vp_notes(session_id.clone(), "Need to upsolve B & C".to_owned());
         assert!(notes.ok, "{:?}", notes.error);
 
-        // 5. Training log sync guards: no_workspace, then read_only, then writable.
-        let no_ws = ctrl.info_sync_vp_to_training(session_id.clone());
-        assert!(!no_ws.ok);
-        assert_eq!(no_ws.code.as_deref(), Some("no_workspace"));
-
-        let ro_ws = xcpc_storage::Workspace::open(&ws_dir, true).unwrap();
-        ctrl.switch(ro_ws);
-        let ro_res = ctrl.info_sync_vp_to_training(session_id.clone());
-        assert!(!ro_res.ok);
-        assert_eq!(ro_res.code.as_deref(), Some("read_only"));
-
-        let rw_ws = xcpc_storage::Workspace::open(&ws_dir, false).unwrap();
-        ctrl.switch(rw_ws);
-        let rw_res = ctrl.info_sync_vp_to_training(session_id.clone());
-        assert!(rw_res.ok, "{:?}", rw_res.error);
-        let sync_rep: Value = serde_json::from_str(rw_res.report_json.as_deref().unwrap()).unwrap();
-        assert_eq!(sync_rep["ac_count"], 1);
-        assert_eq!(sync_rep["attempted_count"], 1);
-        assert_eq!(sync_rep["todo_count"], 1);
-        assert_eq!(sync_rep["entries_appended"], 3);
-
-        // Verify training/logs.jsonl actually has 3 valid entries.
+        // 5. Only the VP's AC (A) is written, keyed by its stable board identity.
         let check_ws = xcpc_storage::Workspace::open(&ws_dir, true).unwrap();
         let logs = check_ws.read_training_logs().unwrap();
-        assert_eq!(logs.len(), 3);
+        assert_eq!(logs.len(), 1);
         assert_eq!(logs[0].status, xcpc_domain::TrainingLogStatus::Ac);
-        assert_eq!(logs[1].status, xcpc_domain::TrainingLogStatus::Attempted);
-        assert_eq!(logs[2].status, xcpc_domain::TrainingLogStatus::Todo);
+        assert_eq!(
+            logs[0].source,
+            Some(xcpc_domain::ProblemSource::board(&contest_id, "A"))
+        );
 
-        // Verify synced_workspace persisted and survives clear_board_cache.
+        // VP history survives clear_board_cache.
         assert!(ctrl.info_clear_board_cache().ok);
         let got_sess = ctrl.info_get_vp_session(session_id.clone());
         assert!(got_sess.ok);
         let sess_val: Value =
             serde_json::from_str(got_sess.report_json.as_deref().unwrap()).unwrap();
-        assert!(sess_val["synced_workspace"].is_string());
         assert_eq!(sess_val["notes_md"], "Need to upsolve B & C");
 
         // Delete VP session.

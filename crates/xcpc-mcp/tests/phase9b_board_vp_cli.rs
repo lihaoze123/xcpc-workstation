@@ -218,7 +218,7 @@ fn board_and_vp_cli_and_readonly_mcp_end_to_end() {
     );
     assert_eq!(show_b_json["standings"]["rows"][0]["team_name"], "Alpha");
 
-    // 4. VP lifecycle via CLI: start -> submit -> sync-oj -> finish -> list -> sync-training.
+    // 4. VP lifecycle via CLI: start -> submit -> finish (records ACs into the workspace) -> list.
     let vp_start = run_xcpc(
         None,
         &data_dir,
@@ -277,7 +277,7 @@ fn board_and_vp_cli_and_readonly_mcp_end_to_end() {
     assert!(vp_sub2.status.success());
 
     let vp_fin = run_xcpc(
-        None,
+        Some(&ws_dir),
         &data_dir,
         &["info", "vp", "finish", &session_id, "--json"],
     );
@@ -295,36 +295,13 @@ fn board_and_vp_cli_and_readonly_mcp_end_to_end() {
     let vp_list_json = parse_json_stdout(&vp_list);
     assert_eq!(vp_list_json["sessions"].as_array().unwrap().len(), 1);
 
-    // sync-training respects --read-only.
-    let sync_ro = run_xcpc(
-        Some(&ws_dir),
-        &data_dir,
-        &[
-            "--read-only",
-            "info",
-            "vp",
-            "sync-training",
-            &session_id,
-            "--json",
-        ],
-    );
-    assert!(!sync_ro.status.success());
-
-    // sync-training succeeds on writable workspace.
-    let sync_rw = run_xcpc(
-        Some(&ws_dir),
-        &data_dir,
-        &["info", "vp", "sync-training", &session_id, "--json"],
-    );
-    assert!(
-        sync_rw.status.success(),
-        "stderr: {}",
-        String::from_utf8_lossy(&sync_rw.stderr)
-    );
-    let sync_rw_json = parse_json_stdout(&sync_rw);
-    assert_eq!(sync_rw_json["report"]["ac_count"], 1);
-    assert_eq!(sync_rw_json["report"]["attempted_count"], 1);
-    assert_eq!(sync_rw_json["report"]["todo_count"], 1);
+    // Finishing recorded the VP's AC (A) under its stable board identity.
+    let logs = std::fs::read_to_string(ws_dir.join("training/logs.jsonl")).unwrap();
+    assert_eq!(logs.lines().count(), 1);
+    let entry: serde_json::Value = serde_json::from_str(logs.trim()).unwrap();
+    assert_eq!(entry["status"], "ac");
+    assert_eq!(entry["source"]["platform"], "board");
+    assert_eq!(entry["source"]["id"], format!("{contest_id}/A"));
 
     // 5. Verify all 3 strictly read-only MCP tools under `--read-only`.
     let responses = mcp_roundtrip(

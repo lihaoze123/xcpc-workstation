@@ -25,7 +25,7 @@ use crate::wiki_model::{
 };
 
 pub const DB_FILENAME: &str = "info.db";
-pub const SCHEMA_VERSION: i32 = 9;
+pub const SCHEMA_VERSION: i32 = 10;
 
 const MIGRATION_V7_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS wiki_doc_registry (
@@ -77,6 +77,10 @@ const MIGRATION_V8_SQL: &str = "ALTER TABLE board_contests DROP COLUMN category;
 /// Clear legacy fallback timestamps where undated items copied `fetched_at` into `published_at`.
 const MIGRATION_V9_SQL: &str =
     "UPDATE info_items SET published_at = NULL WHERE published_at = fetched_at;";
+
+/// Phase 10: OJ bindings moved to the workspace (`training/bindings.json`); VP results go to
+/// training automatically, so the per-session sync marker is gone too.
+const MIGRATION_V10_DROPPED_VP_COLUMNS: [&str; 2] = ["oj_bindings_json", "synced_workspace"];
 
 const MIGRATION_V5_SQL: &str = "ALTER TABLE info_sources ADD COLUMN filter_json TEXT;";
 
@@ -399,6 +403,22 @@ impl InfoDb {
                 tx.execute_batch(MIGRATION_V9_SQL)?;
             }
             tx.pragma_update(None, "user_version", 9)?;
+            tx.commit()?;
+            version = 9;
+        }
+
+        if version < 10 {
+            let tx = self.conn.transaction()?;
+            let existing: Vec<String> = tx
+                .prepare("SELECT name FROM pragma_table_info('vp_sessions')")?
+                .query_map([], |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            for column in MIGRATION_V10_DROPPED_VP_COLUMNS {
+                if existing.iter().any(|c| c == column) {
+                    tx.execute_batch(&format!("ALTER TABLE vp_sessions DROP COLUMN {column};"))?;
+                }
+            }
+            tx.pragma_update(None, "user_version", 10)?;
             tx.commit()?;
         }
 
@@ -1979,10 +1999,10 @@ impl InfoDb {
             r#"
             INSERT INTO vp_sessions (
                 id, contest_id, contest_title, team_name, started_at, ended_at,
-                elapsed_seconds, apply_freeze, rule_set, oj_bindings_json,
+                elapsed_seconds, apply_freeze, rule_set,
                 final_rank, final_medal, solved_count, penalty_minutes,
-                notes_md, synced_workspace
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, '[]', ?10, ?11, ?12, ?13, ?14, ?15)
+                notes_md
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
             "#,
             params![
                 session.id,
@@ -1999,7 +2019,6 @@ impl InfoDb {
                 i64::from(session.solved_count),
                 session.penalty_minutes as i64,
                 session.notes_md,
-                session.synced_workspace,
             ],
         )?;
         Ok(())
@@ -2011,9 +2030,9 @@ impl InfoDb {
             .query_row(
                 r#"
                 SELECT id, contest_id, contest_title, team_name, started_at, ended_at,
-                       elapsed_seconds, apply_freeze, rule_set, oj_bindings_json,
+                       elapsed_seconds, apply_freeze, rule_set,
                        final_rank, final_medal, solved_count, penalty_minutes,
-                       notes_md, synced_workspace
+                       notes_md
                 FROM vp_sessions
                 WHERE id = ?1
                 "#,
@@ -2038,9 +2057,9 @@ impl InfoDb {
             let mut stmt = self.conn.prepare(
                 r#"
                 SELECT id, contest_id, contest_title, team_name, started_at, ended_at,
-                       elapsed_seconds, apply_freeze, rule_set, oj_bindings_json,
+                       elapsed_seconds, apply_freeze, rule_set,
                        final_rank, final_medal, solved_count, penalty_minutes,
-                       notes_md, synced_workspace
+                       notes_md
                 FROM vp_sessions
                 WHERE contest_id = ?1
                 ORDER BY started_at DESC, id DESC
@@ -2053,9 +2072,9 @@ impl InfoDb {
             let mut stmt = self.conn.prepare(
                 r#"
                 SELECT id, contest_id, contest_title, team_name, started_at, ended_at,
-                       elapsed_seconds, apply_freeze, rule_set, oj_bindings_json,
+                       elapsed_seconds, apply_freeze, rule_set,
                        final_rank, final_medal, solved_count, penalty_minutes,
-                       notes_md, synced_workspace
+                       notes_md
                 FROM vp_sessions
                 ORDER BY started_at DESC, id DESC
                 "#,
@@ -2167,24 +2186,6 @@ impl InfoDb {
         let rows = self.conn.execute(
             "UPDATE vp_sessions SET notes_md = ?2 WHERE id = ?1",
             params![session_id, notes_md],
-        )?;
-        if rows == 0 {
-            return Err(InfoError::NotFound(format!(
-                "VP session not found: {session_id}"
-            )));
-        }
-        self.get_vp_session(session_id)?
-            .ok_or_else(|| InfoError::NotFound(format!("VP session not found: {session_id}")))
-    }
-
-    pub fn mark_vp_synced_workspace(
-        &self,
-        session_id: &str,
-        workspace_id: &str,
-    ) -> Result<VpSession> {
-        let rows = self.conn.execute(
-            "UPDATE vp_sessions SET synced_workspace = ?2 WHERE id = ?1",
-            params![session_id, workspace_id],
         )?;
         if rows == 0 {
             return Err(InfoError::NotFound(format!(
@@ -2790,8 +2791,8 @@ fn row_to_board_contest(
 fn row_to_vp_session(row: &rusqlite::Row<'_>) -> rusqlite::Result<Result<VpSession>> {
     let rule_raw: String = row.get(8)?;
     let rule_set = BoardRuleSet::from_str(&rule_raw).unwrap_or_default();
-    let final_rank: Option<i64> = row.get(10)?;
-    let final_medal_raw: Option<String> = row.get(11)?;
+    let final_rank: Option<i64> = row.get(9)?;
+    let final_medal_raw: Option<String> = row.get(10)?;
     let final_medal = final_medal_raw
         .as_deref()
         .and_then(|s| BoardMedal::from_str(s).ok());
@@ -2808,10 +2809,9 @@ fn row_to_vp_session(row: &rusqlite::Row<'_>) -> rusqlite::Result<Result<VpSessi
         rule_set,
         final_rank: final_rank.map(|r| r.max(0) as usize),
         final_medal,
-        solved_count: row.get::<_, i64>(12)?.max(0) as u32,
-        penalty_minutes: row.get::<_, i64>(13)?.max(0) as u64,
-        notes_md: row.get(14)?,
-        synced_workspace: row.get(15)?,
+        solved_count: row.get::<_, i64>(11)?.max(0) as u32,
+        penalty_minutes: row.get::<_, i64>(12)?.max(0) as u64,
+        notes_md: row.get(13)?,
     }))
 }
 

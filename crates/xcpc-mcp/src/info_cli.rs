@@ -15,7 +15,7 @@ use xcpc_info::{
 };
 use xcpc_plugin::{PluginManager, SystemKeyringStore, UreqHttpClient};
 
-use crate::{Cli, Fatal, open_workspace, resolve_data_dir};
+use crate::{Cli, Fatal, open_workspace_optional, resolve_data_dir};
 
 #[derive(Subcommand)]
 pub(crate) enum InfoCommand {
@@ -358,6 +358,7 @@ pub(crate) enum InfoVpCommand {
         at: Option<u64>,
     },
     /// Finish a VP session, locking final rank/medal and returning upsolve recommendations.
+    /// With a writable workspace, its AC problems are recorded in `training/logs.jsonl`.
     Finish {
         /// VP session ID.
         session_id: String,
@@ -370,12 +371,6 @@ pub(crate) enum InfoVpCommand {
         /// Maximum number of sessions to return.
         #[arg(long)]
         limit: Option<usize>,
-    },
-    /// Sync a VP session's AC / attempted / recommended upsolve problems to workspace `training/logs.jsonl`.
-    #[command(name = "sync-training")]
-    SyncTraining {
-        /// VP session ID.
-        session_id: String,
     },
 }
 
@@ -1420,6 +1415,11 @@ pub(crate) fn run_info(cli: &Cli, action: &InfoCommand) -> Result<ExitCode, Fata
                 )
                 .map_err(info_fatal)?;
                 let summary = svc.finish_vp(session_id, None).map_err(info_fatal)?;
+                if let Ok(Some(ws)) = open_workspace_optional(cli)
+                    && !ws.is_read_only()
+                {
+                    let _ = xcpc_app::practice::record_vp_acs(&svc, &ws, session_id);
+                }
                 if cli.json {
                     println!(
                         "{}",
@@ -1484,42 +1484,6 @@ pub(crate) fn run_info(cli: &Cli, action: &InfoCommand) -> Result<ExitCode, Fata
                             s.id, status, s.contest_title, s.team_name, rank, s.solved_count, medal
                         );
                     }
-                }
-                Ok(ExitCode::SUCCESS)
-            }
-            InfoVpCommand::SyncTraining { session_id } => {
-                let ws = open_workspace(cli)?;
-                let report = xcpc_app::info::sync_vp_to_training_workspace(&svc, &ws, session_id)
-                    .map_err(|(code, message)| Fatal {
-                    code: match code.as_str() {
-                        "read_only" => "read_only",
-                        "not_found" => "not_found",
-                        "validation" => "validation",
-                        _ => "error",
-                    },
-                    message,
-                    human: None,
-                    exit_code: 2,
-                })?;
-                if cli.json {
-                    println!(
-                        "{}",
-                        serde_json::to_string_pretty(&json!({
-                            "ok": true,
-                            "report": report,
-                        }))
-                        .expect("serializable")
-                    );
-                } else {
-                    println!(
-                        "Synced VP {} to {} (appended={}, ac={}, attempted={}, todo={})",
-                        report.session_id,
-                        report.workspace,
-                        report.entries_appended,
-                        report.ac_count,
-                        report.attempted_count,
-                        report.todo_count
-                    );
                 }
                 Ok(ExitCode::SUCCESS)
             }

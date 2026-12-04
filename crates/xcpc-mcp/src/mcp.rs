@@ -32,7 +32,7 @@ use xcpc_convert::publish::{self, Kind, Target};
 use xcpc_domain::{
     ContestMetaPatch, GroupFilter, Language, LimitsPatch, OverridePatch, Patch, ProblemMetaPatch,
     ProblemSource, SearchQuery, SyncedProblemStatus, TemplateOptionValue, TemplateOptionsPatch,
-    TrainingLogEntry, TrainingLogStatus,
+    TrainingLogEntry, TrainingLogStatus, parse_board_problem_ref, resolve_manual_status,
 };
 use xcpc_engine::{Engine, FontOptions};
 use xcpc_storage::{Workspace, WorkspaceIndex};
@@ -1916,6 +1916,37 @@ impl Server {
             .map(|s| s.trim().to_owned())
             .filter(|s| !s.is_empty());
 
+        if let Some(board) = parse_board_problem_ref(&problem_id) {
+            if platform.is_some() || source_id.is_some() {
+                return Err(fail(
+                    "invalid_arguments",
+                    "`platform` / `source_id` do not apply to a `board:` problem",
+                ));
+            }
+            let entry = TrainingLogEntry::for_problem(
+                xcpc_sync::now_rfc3339_utc(),
+                None,
+                Some(board.clone()),
+                log_status,
+            );
+            self.ws
+                .append_training_log(&entry)
+                .map_err(|e| fail(e.code(), e.to_string()))?;
+            let logs = self
+                .ws
+                .read_training_logs()
+                .map_err(|e| fail(e.code(), e.to_string()))?;
+            let status =
+                resolve_manual_status(&logs, "", std::slice::from_ref(&board)).unwrap_or_default();
+            return Ok(structured(json!({
+                "ok": true,
+                "problem_id": format!("board:{}", board.id),
+                "recorded": log_status,
+                "status": status,
+                "at": entry.at,
+            })));
+        }
+
         let problem = self
             .ws
             .load_problem(&problem_id)
@@ -3200,7 +3231,7 @@ fn training_tools() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "problem_id": { "type": "string", "description": "Workspace problem ID (slug under problems/)." },
+                    "problem_id": { "type": "string", "description": "Workspace problem ID (slug under problems/), or `board:<board_contest_id>/<label>` for a VP problem." },
                     "status": { "type": "string", "enum": ["todo", "attempted", "ac", "upsolved", "clear"], "description": "Training status to record." },
                     "platform": { "type": "string", "description": "Optional external OJ platform (must be paired with `source_id`; defaults to problem's first `[[source]]`)." },
                     "source_id": { "type": "string", "description": "Optional external problem key/ID (must be paired with `platform`)." },
@@ -3240,7 +3271,7 @@ fn training_tools() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "problem_id": { "type": "string", "description": "Optional existing workspace problem ID (slug under problems/)." },
+                    "problem_id": { "type": "string", "description": "Optional existing workspace problem ID (slug under problems/), or `board:<board_contest_id>/<label>` for a VP problem." },
                     "title": { "type": "string", "description": "Problem title (required for standalone logs unless resolved from URL or problem_id)." },
                     "url": { "type": "string", "description": "Optional external problem URL (offline-resolved via enabled plugins when recognized)." },
                     "platform": { "type": "string", "description": "Optional platform label (e.g. codeforces, luogu, local)." },

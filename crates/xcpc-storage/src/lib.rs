@@ -25,8 +25,8 @@ pub use xcpc_domain::EditorialSummary;
 use xcpc_domain::{
     ContestItem, ContestMeta, Language, MAX_CONTEST_PROBLEMS, MAX_GROUP_NAME_CHARS, Problem,
     ProblemMeta, ProblemSource, Sample, SampleInventory, Statement, SyncedProblemStatus,
-    TemplateOptionValue, TemplateOptionsMap, TextFile, TrainingLogEntry, TrainingStatus, check_id,
-    derive_training_status, normalize_group_name, resolve_manual_status,
+    TemplateOptionValue, TemplateOptionsMap, TextFile, TrainingBindings, TrainingLogEntry,
+    TrainingStatus, check_id, derive_training_status, normalize_group_name, resolve_manual_status,
 };
 
 pub mod assets;
@@ -68,6 +68,9 @@ pub const WORKSPACE_FILE: &str = "workspace.toml";
 
 /// Workspace-relative path of the append-only training status log (`training/logs.jsonl`).
 pub const TRAINING_LOGS_REL_PATH: &str = "training/logs.jsonl";
+
+/// Workspace-relative path of the board-contest → OJ contest bindings (`training/bindings.json`).
+pub const TRAINING_BINDINGS_REL_PATH: &str = "training/bindings.json";
 
 /// Static workspace-level `AGENTS.md` written by [`init_workspace`] when absent.
 /// Once created, it belongs to the user and is never overwritten.
@@ -695,6 +698,29 @@ impl Workspace {
         updated.push_str(&line);
         updated.push('\n');
         self.write(TRAINING_LOGS_REL_PATH, updated.as_bytes())
+    }
+
+    /// Reads `training/bindings.json` (empty when absent).
+    pub fn read_training_bindings(&self) -> Result<TrainingBindings> {
+        match self.read_text(TRAINING_BINDINGS_REL_PATH) {
+            Ok(text) => serde_json::from_str(&text).map_err(|e| Error::Invalid {
+                path: TRAINING_BINDINGS_REL_PATH.to_owned(),
+                message: e.to_string(),
+            }),
+            Err(Error::NotFound(_)) => Ok(TrainingBindings::default()),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Atomically replaces `training/bindings.json` (refused when read-only).
+    pub fn write_training_bindings(&self, bindings: &TrainingBindings) -> Result<()> {
+        self.check_writable(TRAINING_BINDINGS_REL_PATH)?;
+        let mut text = serde_json::to_string_pretty(bindings).map_err(|e| Error::Invalid {
+            path: TRAINING_BINDINGS_REL_PATH.to_owned(),
+            message: e.to_string(),
+        })?;
+        text.push('\n');
+        self.write(TRAINING_BINDINGS_REL_PATH, text.as_bytes())
     }
 
     /// Scans workspace problems and returns summaries for every problem whose

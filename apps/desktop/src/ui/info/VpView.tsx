@@ -11,17 +11,16 @@
 import { cleanup, colorScheme, computed, effect, keymap, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { t } from "../i18n";
-import { Btn, createTransientFlag, DelayedSpinner, FOCUS_RING, IconBtn, tip } from "../kit";
+import { Btn, DelayedSpinner, FOCUS_RING, IconBtn, tip } from "../kit";
 import { DetailHeader } from "../layout";
 import { AppMenu, MoreTrigger, type MenuEntry } from "../Menu";
 import { DialogHeader, Modal } from "../Modal";
 import { oklchToHex } from "../oklch";
-import { bumpInfoRevision, info, preview, refresh } from "../store";
+import { bumpInfoRevision, preview, refresh } from "../store";
 import { showToast } from "../Toast";
 import { CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
 import {
   computeVpProgress,
-  evaluateTrainingSyncGuard,
   formatClockHms,
   formatRunTimestamp,
   isVpFinished,
@@ -31,7 +30,7 @@ import {
   vpRemainingSeconds,
 } from "./infoLogic";
 import { isPodiumMedal, medalAccentStyle, medalLabel, StandingsTable, type PinnedRowConfig } from "./StandingsTable";
-import type { BoardRunStatus, BoardStandings, VpFinishSummary, VpRun, VpSession, VpTrainingSyncReport } from "./types";
+import type { BoardRunStatus, BoardStandings, VpFinishSummary, VpRun, VpSession } from "./types";
 
 const SPEEDS = [1, 2, 5, 10] as const;
 const NOTES_DRAWER_W = 320;
@@ -64,8 +63,6 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
   const notesOpen = signal(false);
   const notesDraft = signal("");
   const notesDirty = signal(false);
-  const syncedFlag = createTransientFlag(1600);
-  const syncingTraining = signal(false);
 
   const finished = computed(() => isVpFinished(session()));
   const durationSeconds = computed(() => standings()?.duration_seconds ?? 18000);
@@ -79,7 +76,6 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
     if (st && st.problem_stats.length > 0) return st.problem_stats.map((p) => p.label);
     return resolveProblemLabels(undefined, 13);
   });
-  const trainingGuard = computed(() => evaluateTrainingSyncGuard(info().root, info().readOnly));
 
   let standingsRequestSeq = 0;
   let lastPersistedElapsed = 0;
@@ -215,6 +211,8 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
       }
       openProblemIdx.set(null);
       finishConfirmOpen.set(false);
+      // Finishing records the VP's AC problems in training.
+      refresh();
       bumpInfoRevision();
     } finally {
       finishing.set(false);
@@ -243,24 +241,6 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
     notesTimer = setTimeout(saveNotesNow, NOTES_SAVE_DELAY_MS);
   }
 
-  function handleSyncTraining() {
-    if (!trainingGuard().allowed || syncingTraining() || !props.sessionId) return;
-    syncingTraining.set(true);
-    try {
-      const res = preview.infoSyncVpToTraining(props.sessionId);
-      if (!res.ok) {
-        showToast({ tone: "issues", text: res.error ?? t("info.vp.review.syncTraining") });
-        return;
-      }
-      parseInfoReport<VpTrainingSyncReport | null>(res, null);
-      syncedFlag.trigger();
-      loadSessionAndRuns();
-      refresh();
-      bumpInfoRevision();
-    } finally {
-      syncingTraining.set(false);
-    }
-  }
 
   effect(() => {
     if (!props.sessionId) return;
@@ -366,11 +346,6 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
     return map;
   });
 
-  const trainingDisabledReason = computed(() => {
-    const g = trainingGuard();
-    if (g.allowed) return null;
-    return g.reason === "no_workspace" ? t("info.vp.review.disabledNoWorkspace") : t("info.vp.review.disabledReadOnly");
-  });
 
   const frozenTint = () => oklchToHex({ l: colorScheme() === "dark" ? 0.74 : 0.5, c: 0.09, h: 235 });
   const freezeSegmentBg = () => oklchToHex({ l: colorScheme() === "dark" ? 0.42 : 0.86, c: 0.05, h: 235 });
@@ -535,15 +510,6 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
                   {t("info.vp.review.penaltyValue", { penalty: session()?.penalty_minutes ?? 0 })}
                 </Text>
               </View>
-              <Btn
-                testID="vp-sync-training-btn"
-                variant="outline"
-                icon={syncedFlag.active() || session()?.synced_workspace ? "check" : "upload"}
-                label={syncedFlag.active() || session()?.synced_workspace ? t("info.vp.review.alreadySynced") : t("info.vp.review.syncTraining")}
-                disabled={!trainingGuard().allowed || syncingTraining()}
-                tooltip={trainingDisabledReason() ? tip(trainingDisabledReason()!) : undefined}
-                onPress={handleSyncTraining}
-              />
               <IconBtn
                 testID="vp-notes-toggle"
                 icon="panelRight"

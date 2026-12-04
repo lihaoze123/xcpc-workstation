@@ -14,10 +14,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub use analytics::{
     ContestCalendarItem, ContestsQuery, DifficultyBucket, DifficultyTrendPoint, HeatmapCell,
     PlatformAccountMetric, PlatformDifficultyStats, PlatformRatingSeries, PlatformTierCount,
-    RatingPoint, SubmissionViewRow, SubmissionsPage, SubmissionsQuery, TagStat, TimeWindow,
-    TrainingDashboard, TrainingDashboardQuery, TrainingKpi, WorkspaceBacklogItem,
-    compute_training_dashboard, compute_training_dashboard_with_resolver, query_contests,
-    query_submissions, query_submissions_with_resolver,
+    PracticeLogItem, RatingPoint, SubmissionViewRow, SubmissionsPage, SubmissionsQuery, TagStat,
+    TimeWindow, TrainingDashboard, TrainingDashboardQuery, TrainingKpi, WorkspaceBacklogItem,
+    compute_training_dashboard, compute_training_dashboard_with_resolver, practice_log_items,
+    query_contests, query_submissions, query_submissions_with_resolver,
 };
 pub use config::{CONFIG_FILENAME, PlatformDifficultyPriority, SyncConfig};
 pub use db::{
@@ -41,7 +41,7 @@ pub use progression::{
 };
 pub use scheduler::{
     PlatformSyncReport, ResolvedProblemUrl, SyncEngine, SyncOptions, SyncReport,
-    suggest_problem_slug, suggest_problem_slug_with_prefix,
+    resolve_problem_url_offline, suggest_problem_slug, suggest_problem_slug_with_prefix,
 };
 pub use sheets::{
     BoundSheetSectionRef, LoadedProblemSheet, PluginProblemSheet, ProblemSheetItemState,

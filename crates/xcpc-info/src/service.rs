@@ -1318,7 +1318,6 @@ impl InfoService {
             solved_count: 0,
             penalty_minutes: 0,
             notes_md: String::new(),
-            synced_workspace: None,
         };
         self.db.insert_vp_session(&session)?;
         Ok(session)
@@ -1489,14 +1488,6 @@ impl InfoService {
 
     pub fn update_vp_notes(&self, session_id: &str, notes_md: &str) -> Result<VpSession> {
         self.db.update_vp_notes(session_id, notes_md)
-    }
-
-    pub fn mark_vp_synced_workspace(
-        &self,
-        session_id: &str,
-        workspace_id: &str,
-    ) -> Result<VpSession> {
-        self.db.mark_vp_synced_workspace(session_id, workspace_id)
     }
 
     pub fn delete_vp_session(&self, session_id: &str) -> Result<bool> {

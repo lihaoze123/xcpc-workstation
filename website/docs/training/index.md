@@ -73,7 +73,8 @@ xcpc sync --platform atcoder --full
 | :--- | :--- | :--- | :--- | :---: |
 | `<dataDir>/sync_config.json` | 全局（跨工作区共享） | JSON | 各平台 Handle、`auto_sync_on_startup`、最近同步时间 `last_synced_at` | 否 |
 | `<dataDir>/oj_sync.db` | 全局（跨工作区共享） | SQLite（WAL 模式） | 可重建的外部 OJ 缓存：账号、Rating 历史、提交记录、题目元数据、赛程日历 | 否 |
-| `<workspace>/training/logs.jsonl` | 当前工作区 | JSON Lines（追加写入） | 手动状态变更、无题库关联的离线/外站做题记录与备注 | 按需 |
+| `<workspace>/training/logs.jsonl` | 当前工作区 | JSON Lines（追加写入） | 手动状态变更、无题库关联的离线/外站做题记录与备注；VP 题以 `board:<比赛 ID>/<题号>` 标识 | 按需 |
+| `<workspace>/training/bindings.json` | 当前工作区 | JSON | VP 比赛与 OJ 比赛的绑定，OJ 同步到已绑定题的 AC 后该题自动记为已补 | 按需 |
 | `<workspace>/problems/<id>/problem.toml` | 当前工作区 | TOML | 题目本体元数据与外部身份 `[[source]]`，**永不写入训练状态** | 是 |
 
 ### 全局数据目录（`<dataDir>`）定位规则

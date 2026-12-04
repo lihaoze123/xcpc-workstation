@@ -2332,10 +2332,6 @@ export const zhCN = {
 
   "info.vp.review.notesTitle": "复盘笔记",
   "info.vp.review.notesPlaceholder": "记录赛时策略、卡题原因与待补知识点…",
-  "info.vp.review.syncTraining": "同步到训练日志",
-  "info.vp.review.alreadySynced": "已同步",
-  "info.vp.review.disabledNoWorkspace": "请先打开一个工作区后再同步训练日志",
-  "info.vp.review.disabledReadOnly": "当前工作区为只读模式，无法写入训练日志",
   "info.board.formal": "正式赛",
   "info.board.warmup": "热身赛",
   "info.board.freezeOption": "模拟封榜",

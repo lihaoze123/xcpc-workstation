@@ -1432,3 +1432,96 @@ fn unknown_timestamp_submissions_excluded_from_trend_and_years_but_counted_in_to
     );
     assert!(luogu.trend.iter().all(|pt| pt.period.starts_with("2026-")));
 }
+
+#[test]
+fn practice_log_items_skip_board_and_cleared_and_merge_oj_status() {
+    use crate::practice_log_items;
+
+    let dir = TempDir::new().unwrap();
+    init_workspace(dir.path()).unwrap();
+    let ws = Workspace::open(dir.path(), false).unwrap();
+    let mut db = SyncDb::open_in_memory().unwrap();
+    db.upsert_submissions(
+        "codeforces",
+        &[make_sub(
+            "codeforces",
+            "1",
+            "1999A",
+            "A+B Again?",
+            Some(800),
+            &["math"],
+            "AC",
+            2_000,
+        )],
+        "2026-11-24T10:00:00Z",
+    )
+    .unwrap();
+
+    let cf = ProblemSource {
+        platform: "codeforces".into(),
+        id: "1999A".into(),
+        url: None,
+        difficulty: None,
+    };
+    let log = |at: &str, source: ProblemSource, status, title: &str| TrainingLogEntry {
+        title: Some(title.into()),
+        ..TrainingLogEntry::for_problem(at, None, Some(source), status)
+    };
+    for entry in [
+        log(
+            "2026-12-01T00:00:00Z",
+            cf.clone(),
+            TrainingLogStatus::Todo,
+            "A+B Again?",
+        ),
+        log(
+            "2026-12-02T00:00:00Z",
+            ProblemSource::board("c1", "F"),
+            TrainingLogStatus::Ac,
+            "F",
+        ),
+        log(
+            "2026-12-03T00:00:00Z",
+            ProblemSource {
+                platform: "atcoder".into(),
+                id: "abc300_a".into(),
+                url: None,
+                difficulty: None,
+            },
+            TrainingLogStatus::Todo,
+            "N-choice",
+        ),
+        log(
+            "2026-12-04T00:00:00Z",
+            ProblemSource {
+                platform: "atcoder".into(),
+                id: "abc300_b".into(),
+                url: None,
+                difficulty: None,
+            },
+            TrainingLogStatus::Todo,
+            "Gone",
+        ),
+        log(
+            "2026-12-04T01:00:00Z",
+            ProblemSource {
+                platform: "atcoder".into(),
+                id: "abc300_b".into(),
+                url: None,
+                difficulty: None,
+            },
+            TrainingLogStatus::Clear,
+            "Gone",
+        ),
+    ] {
+        ws.append_training_log(&entry).unwrap();
+    }
+
+    let items = practice_log_items(&db, &ws).unwrap();
+    let keys: Vec<&str> = items.iter().map(|i| i.key.as_str()).collect();
+    assert_eq!(keys, ["atcoder:abc300_a", "codeforces:1999a"]);
+    assert_eq!(items[0].status, TrainingStatus::Todo);
+    // Added as todo, then accepted on the OJ.
+    assert_eq!(items[1].status, TrainingStatus::Ac);
+    assert_eq!(items[1].title.as_deref(), Some("A+B Again?"));
+}

@@ -206,7 +206,10 @@ pub fn log_training_record(
     let mut entry_problem_id: Option<String> = None;
     let mut library_problem_id: Option<String> = None;
 
-    if let Some(pid) = req_problem_id {
+    if let Some(board) = req_problem_id.and_then(xcpc_domain::parse_board_problem_ref) {
+        source = Some(board);
+        final_platform = None;
+    } else if let Some(pid) = req_problem_id {
         let problem = workspace.load_problem(pid)?;
         if source.is_none() {
             source = problem.meta.sources.first().cloned();

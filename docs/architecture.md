@@ -181,7 +181,8 @@ xcpc-workspace/
 │       ├── assets/           # 比赛专属配图/封面徽标
 │       └── snapshot/         # 仅在冻结后存在：每题源文件副本 + 生效 `template.typ`/preamble/合并参数 + 当时的两本 PDF（进 Git）
 └── training/
-    └── logs.jsonl            # 追加写入的极简状态事件（进 Git，仅记状态变更）
+    ├── logs.jsonl            # 追加写入的极简状态事件（进 Git，仅记状态变更；VP 题以 `board:<contest>/<题号>` 标识）
+    └── bindings.json         # VP 比赛 → OJ 比赛绑定（原子写入），供 OJ 同步自动核销补题
 ```
 
 - 工作区的根目录以 `workspace.toml` 为标志（Phase 1 可以是空文件）。`xcpc` 依次用 `--workspace`、`XCPC_WORKSPACE`、当前目录向上查找来确定工作区，桌面端用后两者。

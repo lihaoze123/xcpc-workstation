@@ -82,6 +82,9 @@
 
 - **比赛级绑定**：VP 组头提供「关联 OJ 比赛」，粘贴一次 CF Gym / QOJ 等比赛 URL，题号按字母自动一一对应；个别不对应的题可在行上单独改链接。
 - 绑定存于工作区 `training/bindings.json`（原子写入），删除 `vp_sessions.oj_bindings_json` 死列。
+- 比赛 URL 到逐题的映射不在 Core 硬编码站点：按 `<比赛 URL>/problem/<题号>` 生成候选，交给已启用 OJ 插件的离线 `parseProblemUrl` 识别；识别成功的题记下 `(platform, id)`，识别不了的题不记，行上链接退回比赛页。行上手动改的链接标为手动，重新绑定比赛时保留。
+- 核销在运行时派生，不写日志：题的状态先看 `training/logs.jsonl` 中最新的手动事件，没有则看 VP 提交（过 → 已过，交过未过 → 尝试中，否则待补）；绑定题在 `oj_sync.db` 中有 AC 且状态未到已过 / 已补时记为已补。
+- VP 结束时（GUI 或带工作区的 `xcpc info vp finish`），赛中 AC 的题静默写入 `ac`，已是已过 / 已补的不重复写；`at` 取开赛时间加该题首次 AC 用时。
 - OJ 同步拉到已绑定题的 AC 后自动标为「已补」（后台静默）。仅 OJ 同步支持的平台可核销，其余仅作外链，静默降级、不提示。
 
 ## 3. 训练 → 提交
@@ -154,6 +157,6 @@ F 题卡在区间合并的边界，#dp #线段树 应该先离散化。
 每批结束本地全量检查通过后 `jj commit`，不推送，验收后再推。
 
 1. **导航与骨架**：§1 全部（侧栏自定义、出题合并、赛程迁移、训练顶栏、总览「下一场」、题库去训练状态）与 §5。
-2. **做题数据层**：`board:` 题目标识、`training/bindings.json` 与自动核销、VP AC 自动入账、删除「同步到训练」与 `oj_bindings_json`。
+2. **做题数据层**（已完成，待验收）：`board:` 题目标识、`training/bindings.json` 与自动核销、VP AC 自动入账、删除「同步到训练」与 `oj_bindings_json`；Core 提供 `training_practice`（做题分组视图）、`training_bind_contest`、`training_bind_problem`，供第 3 批界面使用。
 3. **做题 UI**：§2.3–2.4 列表与 VP 详情迁入、§3 提交 tab、题单 / 技能树「加入做题」、手工记录入口迁移。
 4. **笔记**：§4 全部，含对外文档站（`website/docs/` 与 `website/docs-en/`）同步。

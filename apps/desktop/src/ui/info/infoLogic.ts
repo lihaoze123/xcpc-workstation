@@ -826,17 +826,6 @@ export function formatContestDate(unixSecs: number | null | undefined): string {
   return `${y}-${m}-${day}`;
 }
 
-export type TrainingSyncGuard =
-  | { allowed: true }
-  | { allowed: false; reason: "no_workspace" | "read_only" };
-
-/** Checks whether a finished VP session can be synced to the active workspace's training logs. */
-export function evaluateTrainingSyncGuard(workspaceRoot: string, readOnly: boolean): TrainingSyncGuard {
-  if (!workspaceRoot.trim()) return { allowed: false, reason: "no_workspace" };
-  if (readOnly) return { allowed: false, reason: "read_only" };
-  return { allowed: true };
-}
-
 /** Generates default problem labels (`A`, `B`, ..., `M`) when metadata labels are absent. */
 export function resolveProblemLabels(labels: readonly string[] | undefined, count: number): string[] {
   if (labels && labels.length >= count && count > 0) return labels.slice(0, count);

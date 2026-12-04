@@ -598,7 +598,7 @@ pub(crate) fn resolve_problem_url_with_manager(
 
 /// Offline-safe URL resolver: parses known OJ URLs via enabled `oj_source` plugins and
 /// enriches from `<data_dir>/oj_sync.db` cache only, never issuing network requests.
-pub(crate) fn resolve_problem_url_offline(
+pub fn resolve_problem_url_offline(
     pm: &PluginManager,
     data_dir: &Path,
     url: &str,

@@ -155,7 +155,7 @@ The tables below list all 64 tools exposed by `xcpc mcp`, grouped by functional 
 | Tool Name | Read-Only | Description & Core Parameters |
 | :--- | :---: | :--- |
 | `get_training_dashboard` | Yes | Read aggregated training analytics combining `oj_sync.db` and the current workspace (`window: "30d" \| "90d" \| "year" \| "all"`, optional `heatmap_year`, `tag_min_rating`) |
-| `set_training_status` | No | Append a manual status update for a workspace problem to `training/logs.jsonl` and return the derived status (`problem_id`, `status`, optional `platform` + `source_id`) |
+| `set_training_status` | No | Append a manual status update to `training/logs.jsonl` and return the derived status (`problem_id`, `status`, optional `platform` + `source_id`); address a VP problem as `board:<contest-id>/<label>` |
 | `ingest_problem` | No | Add an external OJ problem to the workspace library by URL or `(platform, problem_key)`, deduplicating automatically and filling metadata (optional `id`, `title`, `tags`, `rating`, `initial_status`) |
 | `log_training_record` | No | Append a manual training entry (linked to a workspace problem or standalone external/offline record) |
 | `get_training_progression` | Yes | Read full-history algorithm skill tree 0–100 proficiency, active problem sheets, concrete recommended problems (`recommended_problems`), and milestone achievement progress (optional `preset`) |
