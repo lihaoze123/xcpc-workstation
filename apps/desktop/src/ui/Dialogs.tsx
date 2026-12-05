@@ -29,6 +29,7 @@ import {
   startBatchExportTask,
   type UiError,
 } from "./store";
+import { showToast } from "./Toast";
 
 import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, RADIUS, SPACE } from "./tokens";
 const message = (e: UiError | undefined) => {
@@ -221,8 +222,11 @@ function NewProblem(props: { open: boolean; addTo?: string; initialGroup?: strin
     if (targetGroup) {
       const gRes = preview.batchSetGroup([createdId], targetGroup);
       if (!gRes.ok && gRes.succeeded === 0) {
-        refresh();
-        return error.set({ code: gRes.code, error: gRes.error });
+        const itemErr = gRes.items.find((i) => i.status === "failed");
+        showToast({
+          tone: "issues",
+          text: errorCopy(gRes.code ?? itemErr?.code, gRes.error ?? itemErr?.message).message,
+        });
       }
     }
     if (props.addTo) {

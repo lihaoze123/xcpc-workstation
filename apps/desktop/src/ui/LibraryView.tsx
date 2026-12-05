@@ -781,6 +781,7 @@ export function LibraryView(props: { active: boolean }) {
           <Btn
             testID="library-group-empty-show-all"
             variant="outline"
+            icon="libraryBig"
             label={t("library.emptyGroupShowAll")}
             onPress={clearFilters}
           />
