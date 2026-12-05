@@ -3,14 +3,15 @@
 
 import { batch, cleanup, computed, effect, Scroll, signal, Text, untracked, View, type InputRef, type KeyEvent, type ViewRef } from "nsh";
 import { Input } from "nsh/base";
-import { Btn, Chip, DelayedSpinner, FOCUS_RING, Segmented, TruncText } from "./kit";
+import { Btn, Chevron, Chip, DelayedSpinner, FOCUS_RING, Segmented, TruncText } from "./kit";
 import { SectionEmpty } from "./layout";
 import type { ResolvedProblemUrlJs } from "xcpc-workstation/native";
 import { t } from "./i18n";
 import { ErrorDisplay } from "./ErrorDisplay";
 import { DialogHeader, Modal } from "./Modal";
 import { Icon } from "./Icon";
-import { errorCopy, filterAddableContests, partitionBatchDelete, suggestDuplicateId, validId } from "./logic";
+import { errorCopy, filterAddableContests, partitionBatchDelete, resolveNewProblemGroupSelection, suggestDuplicateId, validId } from "./logic";
+import { AppMenu, type MenuEntry } from "./Menu";
 import { PickProblemsBody } from "./PickProblemsModal";
 import { MONO } from "./theme";
 import {
@@ -22,6 +23,7 @@ import {
   openStudio,
   preview,
   refresh,
+  revision,
   selectedContest,
   selectedProblem,
   startBatchExportTask,
@@ -103,7 +105,7 @@ function Form(props: { head: any; submit: string; onSubmit: () => void; children
   );
 }
 
-function NewProblem(props: { addTo?: string }) {
+function NewProblem(props: { open: boolean; addTo?: string; initialGroup?: string }) {
   const url = signal("");
   const id = signal("");
   const title = signal("");
@@ -113,6 +115,32 @@ function NewProblem(props: { addTo?: string }) {
   const resolved = signal<ResolvedProblemUrlJs | undefined>(undefined);
   const urlError = signal<string | undefined>(undefined);
   const error = signal<UiError | undefined>(undefined);
+  const selectedGroup = signal<string | null>(props.initialGroup ?? null);
+  effect(() => {
+    const isOpen = props.open;
+    const nextGroup = props.initialGroup ?? null;
+    if (!isOpen) return;
+    untracked(() => {
+      selectedGroup.set(nextGroup);
+    });
+  });
+  const availableGroups = computed(() => {
+    if (!props.open) return [];
+    void revision();
+    return preview.workspaceFacets().groups;
+  });
+  const groupMenuEntries = computed<MenuEntry[]>(() => {
+    const selected = selectedGroup();
+    const groups = availableGroups();
+    const entries: MenuEntry[] = [
+      { id: "__none__", label: t("dialogs.newProblem.groupNone"), checked: selected === null },
+    ];
+    if (groups.length > 0) entries.push({ separator: true, id: "sep-groups" });
+    for (const g of groups) {
+      entries.push({ id: `g:${g.name}`, label: g.name, note: String(g.count), checked: selected === g.name });
+    }
+    return entries;
+  });
   let idInput: InputRef | undefined;
   let urlTimer: number | undefined;
   let resolveSeq = 0;
@@ -188,6 +216,14 @@ function NewProblem(props: { addTo?: string }) {
     } else {
       const res = preview.createProblem(pid, title().trim() || pid);
       if (!res.ok) return error.set(errorOf(res));
+    }
+    const targetGroup = selectedGroup();
+    if (targetGroup) {
+      const gRes = preview.batchSetGroup([createdId], targetGroup);
+      if (!gRes.ok && gRes.succeeded === 0) {
+        refresh();
+        return error.set({ code: gRes.code, error: gRes.error });
+      }
     }
     if (props.addTo) {
       const c = info().contests.find((x) => x.id === props.addTo);
@@ -312,6 +348,34 @@ function NewProblem(props: { addTo?: string }) {
         }
         onSubmit={submit}
       />
+      <If when={availableGroups().length > 0 || selectedGroup() !== null}>
+        <View style={{ gap: SPACE[6] }}>
+          <Text style={{ fontSize: FONT_SIZE.caption, fontWeight: FONT_WEIGHT.semibold }} class="text-foreground">
+            {t("dialogs.newProblem.groupLabel")}
+          </Text>
+          <AppMenu
+            entries={groupMenuEntries()}
+            minWidth={240}
+            onSelect={(choice) => selectedGroup.set(resolveNewProblemGroupSelection(choice, selectedGroup()))}
+            trigger={
+              <View
+                testID="new-problem-group-select"
+                class={`h-8 px-2.5 rounded-md border border-border bg-muted hover:bg-accent/60 ${FOCUS_RING}`}
+                style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8], ...colorTransition() }}
+              >
+                <Icon name="folder" size="sm" tone="muted-foreground" />
+                <TruncText
+                  style={{ flex: 1, minWidth: 0, fontSize: FONT_SIZE.body, numberOfLines: 1, textOverflow: "ellipsis" }}
+                  class="text-foreground"
+                >
+                  {selectedGroup() ?? t("dialogs.newProblem.groupNone")}
+                </TruncText>
+                <Chevron size="sm" tone="muted-foreground" />
+              </View>
+            }
+          />
+        </View>
+      </If>
     </Form>
   );
 }
@@ -1535,6 +1599,7 @@ export function Dialogs(props: { onJumpContest?: (contestId: string) => void } =
 
   // Cache last active payload so Modal's 140 ms exit fade does not flash blank labels.
   const lastAddTo = signal<string | undefined>(undefined);
+  const lastNewProblemGroup = signal<string | undefined>(undefined);
   const lastDuplicateProblemId = signal("");
   const lastWithProblem = signal<string | undefined>(undefined);
   const lastAddProblemId = signal("");
@@ -1546,8 +1611,10 @@ export function Dialogs(props: { onJumpContest?: (contestId: string) => void } =
   effect(() => {
     const cur = d();
     if (!cur) return;
-    if (cur.kind === "newProblem") lastAddTo.set(cur.addTo);
-    else if (cur.kind === "duplicateProblem") lastDuplicateProblemId.set(cur.problemId);
+    if (cur.kind === "newProblem") {
+      lastAddTo.set(cur.addTo);
+      lastNewProblemGroup.set(cur.group);
+    } else if (cur.kind === "duplicateProblem") lastDuplicateProblemId.set(cur.problemId);
     else if (cur.kind === "newContest") lastWithProblem.set(cur.withProblem);
     else if (cur.kind === "addToContest") lastAddProblemId.set(cur.problemId);
     else if (cur.kind === "pickProblems") lastPickContestId.set(cur.contestId);
@@ -1567,7 +1634,7 @@ export function Dialogs(props: { onJumpContest?: (contestId: string) => void } =
   return (
     <>
       <Modal open={d()?.kind === "newProblem"} onClose={close} testID="dialog-new-problem">
-        <NewProblem addTo={lastAddTo()} />
+        <NewProblem open={d()?.kind === "newProblem"} addTo={lastAddTo()} initialGroup={lastNewProblemGroup()} />
       </Modal>
       <Modal open={d()?.kind === "duplicateProblem"} onClose={close} testID="dialog-duplicate-problem">
         <DuplicateProblem open={d()?.kind === "duplicateProblem"} problemId={lastDuplicateProblemId()} />

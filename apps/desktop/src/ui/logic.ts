@@ -12,6 +12,28 @@ import type {
 } from "xcpc-workstation/native";
 import { t } from "./i18n";
 
+export type SidebarGroupSelection =
+  | { kind: "all" }
+  | { kind: "ungrouped" }
+  | { kind: "named"; name: string };
+
+export function resolveActiveGroupName(selection: SidebarGroupSelection): string | undefined {
+  return selection.kind === "named" ? selection.name : undefined;
+}
+
+export function isNamedGroupEmptyState(opts: {
+  workspaceEmpty: boolean;
+  selection: SidebarGroupSelection;
+  hasSearchOrFacetFilter: boolean;
+}): boolean {
+  return !opts.workspaceEmpty && opts.selection.kind === "named" && !opts.hasSearchOrFacetFilter;
+}
+
+export function resolveNewProblemGroupSelection(choice: string, current: string | null): string | null {
+  if (choice === "__none__") return null;
+  return choice.startsWith("g:") ? choice.slice(2) : current;
+}
+
 // ── Preview geometry ─────────────────────────────────────────────────────────
 
 export const GAP = 16; // points between pages, at zoom 1

@@ -21,9 +21,12 @@ import {
   applyRowSelection,
   EMPTY_SELECTION,
   groupProblems,
+  isNamedGroupEmptyState,
+  resolveActiveGroupName,
   TIER_RANGES,
   type LibraryGroupBy,
   type SelectionState,
+  type SidebarGroupSelection,
   type TierName,
 } from "./logic";
 import { anchorOrigin, colorTransition, overlayTransform, overlayTransition, popupEndingStyle, popupStartingStyle, type AnchorPlacement } from "./tokens";
@@ -57,7 +60,7 @@ import {
   type ImportAppliedReport,
   type RegisteredImporter,
 } from "./tools/types";
-import { GroupSidebar, type SidebarGroupSelection } from "./library/GroupSidebar";
+import { GroupSidebar } from "./library/GroupSidebar";
 import {
   DEFAULT_LIBRARY_SORT,
   LibraryListRow,
@@ -237,6 +240,10 @@ export function LibraryView(props: { active: boolean }) {
   });
 
   const readOnly = () => info().readOnly;
+  const activeGroupName = () => resolveActiveGroupName(sidebarGroup());
+  const openNewProblem = (group?: string) => {
+    if (!readOnly()) dialog.set({ kind: "newProblem", group: group ?? activeGroupName() });
+  };
 
   const rev = activeRevision(() => props.active);
 
@@ -418,13 +425,14 @@ export function LibraryView(props: { active: boolean }) {
     libraryGroupBy() !== "none" ||
     sortKey() !== DEFAULT_LIBRARY_SORT;
 
-  const filtered = () =>
+  const hasSearchOrFacetFilter = () =>
     inputText().trim() !== "" ||
     queryText().trim() !== "" ||
     tags().length > 0 ||
     tier() !== undefined ||
-    platform() !== undefined ||
-    sidebarGroup().kind !== "all";
+    platform() !== undefined;
+
+  const filtered = () => hasSearchOrFacetFilter() || sidebarGroup().kind !== "all";
 
   const visibleSelected = computed(() => {
     const id = selectedProblem();
@@ -545,7 +553,7 @@ export function LibraryView(props: { active: boolean }) {
       setSearch("");
     }
   }, { when: "notEditing" });
-  keymap.bind("mod+n", () => props.active && !readOnly() && dialog.set({ kind: "newProblem" }));
+  keymap.bind("mod+n", () => props.active && openNewProblem());
   keymap.bind("mod+f", () => props.active && search?.focus());
 
   const moveIdsToGroup = (ids: string[], group: string | null) => {
@@ -707,7 +715,7 @@ export function LibraryView(props: { active: boolean }) {
 
   const handleAddMenuSelect = (id: string) => {
     if (id === "newProblem") {
-      if (!readOnly()) dialog.set({ kind: "newProblem" });
+      openNewProblem();
     } else if (id === "importPolygon") {
       if (!readOnly() && !importingPolygon()) void importPolygon();
     } else if (id.startsWith("imp:")) {
@@ -747,7 +755,38 @@ export function LibraryView(props: { active: boolean }) {
   });
 
   const emptyElement = () =>
-    filtered() ? (
+    isNamedGroupEmptyState({
+      workspaceEmpty: workspaceEmpty(),
+      selection: sidebarGroup(),
+      hasSearchOrFacetFilter: hasSearchOrFacetFilter(),
+    }) ? (
+      <EmptyState
+        testID="library-group-empty"
+        icon="folder"
+        title={t("library.emptyGroupTitle", { name: activeGroupName()! })}
+        hint={readOnly() ? t("common.readOnlyWorkspaceHint") : t("library.emptyGroupHint")}
+        action={
+          readOnly() ? undefined : (
+            <Btn
+              testID="library-group-empty-new-problem"
+              variant="primary"
+              icon="plus"
+              label={t("library.newProblem")}
+              onPress={() => openNewProblem()}
+              tooltip={tip(t("library.newProblem"), "mod+n")}
+            />
+          )
+        }
+        secondary={
+          <Btn
+            testID="library-group-empty-show-all"
+            variant="outline"
+            label={t("library.emptyGroupShowAll")}
+            onPress={clearFilters}
+          />
+        }
+      />
+    ) : filtered() ? (
       <FilterEmpty message={t("library.emptyFilteredTitle")} onClear={clearFilters} />
     ) : (
       <EmptyState
@@ -761,7 +800,7 @@ export function LibraryView(props: { active: boolean }) {
               menuTestID="library-empty-new-more"
               label={t("library.newProblem")}
               icon="plus"
-              onPress={() => dialog.set({ kind: "newProblem" })}
+              onPress={() => openNewProblem()}
               tooltip={tip(t("library.newProblem"), "mod+n")}
               menuEntries={emptyImportMenuEntries()}
               onMenuSelect={handleAddMenuSelect}
@@ -791,6 +830,7 @@ export function LibraryView(props: { active: boolean }) {
           groups={facets().groups}
           readOnly={readOnly()}
           onNewGroup={() => dialog.set({ kind: "newGroup" })}
+          onNewProblemInGroup={(name) => openNewProblem(name)}
           onRenameGroup={(name) => dialog.set({ kind: "renameGroup", name })}
           onDeleteGroup={(name) => dialog.set({ kind: "deleteGroup", name })}
         >
@@ -1041,7 +1081,7 @@ export function LibraryView(props: { active: boolean }) {
                   <View
                     testID="library-new-problem"
                     disabled={readOnly()}
-                    onPress={() => !readOnly() && dialog.set({ kind: "newProblem" })}
+                    onPress={() => openNewProblem()}
                     tooltip={tip(readOnly() ? t("library.readOnlyCannotCreate") : t("library.newProblem"), readOnly() ? undefined : "mod+n")}
                     class={readOnly() ? "" : `hover:bg-muted active:bg-accent ${FOCUS_RING}`}
                     style={{

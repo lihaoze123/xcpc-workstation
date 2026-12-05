@@ -8,10 +8,41 @@ import {
   errorCopy,
   groupProblems,
   headerCheckboxState,
+  isNamedGroupEmptyState,
   partitionBatchDelete,
+  resolveActiveGroupName,
+  resolveNewProblemGroupSelection,
   type PaletteActionInput,
 } from "./logic";
 import { DEFAULT_LIBRARY_SORT, formatRowTags, sortLibraryRows } from "./library/cells";
+
+describe("Group-aware problem creation", () => {
+  test("only a named sidebar group preselects a group", () => {
+    expect(resolveActiveGroupName({ kind: "all" })).toBe(undefined);
+    expect(resolveActiveGroupName({ kind: "ungrouped" })).toBe(undefined);
+    expect(resolveActiveGroupName({ kind: "named", name: "动态规划" })).toBe("动态规划");
+  });
+
+  test("an empty result shows the group state only for an unfiltered named group in a nonempty workspace", () => {
+    const opts = {
+      workspaceEmpty: false,
+      selection: { kind: "named", name: "动态规划" } as const,
+      hasSearchOrFacetFilter: false,
+    };
+    expect(isNamedGroupEmptyState(opts)).toBe(true);
+    expect(isNamedGroupEmptyState({ ...opts, hasSearchOrFacetFilter: true })).toBe(false);
+    expect(isNamedGroupEmptyState({ ...opts, workspaceEmpty: true })).toBe(false);
+    expect(isNamedGroupEmptyState({ ...opts, selection: { kind: "all" } })).toBe(false);
+    expect(isNamedGroupEmptyState({ ...opts, selection: { kind: "ungrouped" } })).toBe(false);
+  });
+
+  test("choosing another group or Ungrouped replaces the current selection", () => {
+    expect(resolveNewProblemGroupSelection("g:图论", "动态规划")).toBe("图论");
+    expect(resolveNewProblemGroupSelection("__none__", "图论")).toBe(null);
+    expect(resolveNewProblemGroupSelection("g:__none__", null)).toBe("__none__");
+    expect(resolveNewProblemGroupSelection("sep-groups", "图论")).toBe("图论");
+  });
+});
 
 function makeProblem(overrides: Partial<ProblemSummaryJs> & { id: string }): ProblemSummaryJs {
   return {

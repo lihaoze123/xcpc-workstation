@@ -8,12 +8,8 @@ import type { GroupSummaryJs } from "xcpc-workstation/native";
 import { t } from "../i18n";
 import { tip } from "../kit";
 import { createListMotion, SidebarAction, SidebarRow, WithSidebar } from "../layout";
+import type { SidebarGroupSelection } from "../logic";
 import { SPACE } from "../tokens";
-
-export type SidebarGroupSelection =
-  | { kind: "all" }
-  | { kind: "ungrouped" }
-  | { kind: "named"; name: string };
 
 export function GroupSidebar(props: {
   open: boolean;
@@ -24,6 +20,7 @@ export function GroupSidebar(props: {
   groups: readonly GroupSummaryJs[];
   readOnly: boolean;
   onNewGroup: () => void;
+  onNewProblemInGroup?: (name: string) => void;
   onRenameGroup: (name: string) => void;
   onDeleteGroup: (name: string) => void;
   children?: JSX.Element;
@@ -35,6 +32,16 @@ export function GroupSidebar(props: {
     const ro = props.readOnly;
     void DesktopMenu.popup(
       [
+        ...(props.onNewProblemInGroup
+          ? [
+              {
+                label: t("library.sidebar.newProblemInGroup"),
+                disabled: ro,
+                onSelect: () => props.onNewProblemInGroup?.(name),
+              },
+              { type: "separator" as const },
+            ]
+          : []),
         {
           label: t("library.sidebar.renameGroup"),
           disabled: ro,

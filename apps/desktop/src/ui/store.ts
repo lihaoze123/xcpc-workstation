@@ -1171,7 +1171,7 @@ export const studioActions = signal<StudioActions | undefined>(undefined);
 
 /** Requests the views answer: a new/duplicate problem, new contest, adding/picking problems, deleting one, groups, or batch ops. */
 export const dialog = signal<
-  | { kind: "newProblem"; addTo?: string }
+  | { kind: "newProblem"; addTo?: string; group?: string }
   | { kind: "duplicateProblem"; problemId: string }
   | { kind: "newContest"; withProblem?: string }
   | { kind: "addToContest"; problemId: string }
