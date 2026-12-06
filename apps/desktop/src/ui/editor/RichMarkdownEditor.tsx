@@ -24,7 +24,6 @@ import {
   replaceSuggestion,
   RichEditor,
   RichEditorPlugin,
-  setNode,
   setSuggestionOpen,
   setTextSelection,
   type RichEditorClasses,
@@ -37,6 +36,7 @@ import { FOCUS_RING, tip } from "../kit";
 import { INLINE_CODE_CLASS, MONO, SANS } from "../theme";
 import { CONTROL, hoverHighlightTransition, FONT_SIZE, LINE_HEIGHT, RADIUS, READING, SPACE, TYPE } from "../tokens";
 import { BubbleMenuBar } from "./BubbleMenuBar";
+import { mathEditRequest } from "./MathNodeViews";
 import { SourceEditor, type SourceEditorRef } from "./SourceEditor";
 import {
   applyMathInputRules,
@@ -45,6 +45,7 @@ import {
   buildEditorPlugins,
   MENTION_SUGGESTION_KEY,
   SLASH_SUGGESTION_KEY,
+  TRIGGER_PREFIXES,
 } from "./extensions";
 import { markdownToRichDoc, richDocToMarkdown } from "./markdownCodec";
 import {
@@ -295,6 +296,21 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
     return md && loaded.text.endsWith("\n") ? `${md}\n` : md;
   };
 
+  // Enter on a selected formula opens it (the arrows only select it, see `MathNodeViews`).
+  let mathSeq = 0;
+  const mathEnterPlugin = new RichEditorPlugin("xcpc-math-enter");
+  mathEnterPlugin.captureKeys(["Enter"], () => {
+    const sel = session.selection;
+    const pos = Math.min(sel.anchor ?? 0, sel.head ?? 0);
+    mathEditRequest.set({ editor: session, pos, seq: ++mathSeq });
+  });
+  mathEnterPlugin.capturing = false;
+  const syncMathEnterCapture = () => {
+    const sel = session.selection;
+    const type = sel.type === "node" ? session.nodeAt(Math.min(sel.anchor ?? 0, sel.head ?? 0))?.type : undefined;
+    mathEnterPlugin.capturing = type === "inlineMath" || type === "blockMath";
+  };
+
   const parseOpts = () => (props.enableTags ? { parseInlineTags: true } : undefined);
   const initialDoc = markdownToRichDoc(lastMarkdown, parseOpts());
   const session = createRichEditor({
@@ -304,7 +320,7 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
       enableMention: props.enableMention,
     }),
     plugins: buildEditorPlugins({
-      extraPlugins: [submitPlugin, cancelPlugin],
+      extraPlugins: [submitPlugin, cancelPlugin, mathEnterPlugin],
     }),
     doc: initialDoc,
     editable: !props.readOnly,
@@ -435,6 +451,7 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
     syncMentionSuggestion();
     syncRangeSelected();
     syncCancelCapture();
+    syncMathEnterCapture();
   }
 
   const offUpdate = session.on("update", () => {
@@ -572,7 +589,8 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
         sourceEditorRef?.insert(`\`\`\`${lang}\n\n\`\`\``);
         return;
       }
-      session.run(setNode("codeBlock", { language: lang }));
+      // A block of its own at the caret: the paragraph there keeps its text.
+      session.run(insertContent({ type: "codeBlock", attrs: { language: lang } }));
       session.focus();
     },
     triggerMention() {
@@ -583,7 +601,10 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
       }
       richRef?.focus();
       session.focus();
-      richRef?.insertText("@");
+      // `@` opens its menu after a space or the start of a line: after other text, a space first.
+      const at = session.selection.head ?? 0;
+      const before = at > 0 ? session.textBetween(at - 1, at, "\n") : "";
+      richRef?.insertText(before === "" || /\s/.test(before) || TRIGGER_PREFIXES.includes(before) ? "@" : " @");
     },
     isFocused() {
       if (disposed) return false;
@@ -608,6 +629,7 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
     offTransaction();
     submitPlugin.dispose();
     cancelPlugin.dispose();
+    mathEnterPlugin.dispose();
     session.dispose();
   });
 

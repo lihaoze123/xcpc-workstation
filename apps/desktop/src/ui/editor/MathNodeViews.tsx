@@ -67,6 +67,9 @@ function resolveNodeAnchor(props: RichNodeViewProps): Bounds | null {
   }
 }
 
+/** Enter on a selected formula: the editor asks the formula at `pos` to open (`RichMarkdownEditor`). */
+export const mathEditRequest = signal<{ editor: RichNodeViewProps["editor"]; pos: number; seq: number } | null>(null);
+
 /** Inline math atom node view (`$...$`). */
 export function InlineMathNodeView(props: RichNodeViewProps) {
   const editing = signal(false);
@@ -140,11 +143,12 @@ export function InlineMathNodeView(props: RichNodeViewProps) {
     closeEditor(true);
   }
 
-  // Open the floating popover when the node becomes selected via keyboard or click.
+  // Selected (the arrows reach it), it only shows as selected; a click or Enter opens it. A new,
+  // empty one opens at once.
   effect(() => {
     const sel = props.selected;
     if (sel) {
-      if (!untracked(editing) && !suppressSelectedReopen && props.editor.isEditable) {
+      if (!untracked(editing) && !suppressSelectedReopen && props.editor.isEditable && !readNodeLatex(props).trim()) {
         untracked(() => openEditor());
       }
     } else {
@@ -152,6 +156,13 @@ export function InlineMathNodeView(props: RichNodeViewProps) {
       if (untracked(editing)) {
         untracked(() => closeEditor(false));
       }
+    }
+  });
+
+  effect(() => {
+    const req = mathEditRequest();
+    if (req && req.editor === props.editor && req.pos === props.getPos() && !untracked(editing)) {
+      untracked(() => openEditor());
     }
   });
 
@@ -374,15 +385,23 @@ export function BlockMathNodeView(props: RichNodeViewProps) {
     props.editor.focus();
   }
 
-  // Expand immediately when newly inserted with empty latex or when node-selected.
+  // Expands at once when new and empty; selected by the arrows it only shows as selected, and a
+  // click or Enter expands it.
   effect(() => {
     const sel = props.selected;
     if (sel) {
-      if (!untracked(editing) && !suppressSelectedReopen && props.editor.isEditable) {
+      if (!untracked(editing) && !suppressSelectedReopen && props.editor.isEditable && !readNodeLatex(props).trim()) {
         untracked(() => openEditor());
       }
     } else {
       suppressSelectedReopen = false;
+    }
+  });
+
+  effect(() => {
+    const req = mathEditRequest();
+    if (req && req.editor === props.editor && req.pos === props.getPos() && !untracked(editing)) {
+      untracked(() => openEditor());
     }
   });
 

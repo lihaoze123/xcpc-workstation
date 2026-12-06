@@ -23,6 +23,10 @@ import { BlockMathNodeView, InlineMathNodeView } from "./MathNodeViews";
 import { InlineTagNodeView } from "./TagNodeView";
 
 export const SLASH_SUGGESTION_KEY = "slash";
+
+/** What may stand before `/` or `@` for it to open its menu: a space, or the CJK punctuation and
+ *  full-width space Chinese prose has in place of spaces (`1/2`, `a@b` stay text). */
+export const TRIGGER_PREFIXES = [" ", "\u3000", "，", "。", "、", "；", "：", "？", "！", "（", "）", "“", "”", "《", "》"];
 export const MENTION_SUGGESTION_KEY = "mention";
 
 /** Inline math atom node (`$...$`) with `attrs: { latex: string }`. */
@@ -109,9 +113,10 @@ export function buildEditorExtensions(options: {
         suggestion({
           key: SLASH_SUGGESTION_KEY,
           char: "/",
-          allowedPrefixes: [" "],
+          allowedPrefixes: TRIGGER_PREFIXES,
           allowSpaces: false,
-          captureKeys: ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Enter", "Tab"],
+          // Left and Right still move the caret (and leave the query) while the menu is up.
+          captureKeys: ["ArrowUp", "ArrowDown", "Enter", "Tab"],
         }),
       ];
       if (options.enableMention) {
@@ -119,7 +124,7 @@ export function buildEditorExtensions(options: {
           suggestion({
             key: MENTION_SUGGESTION_KEY,
             char: "@",
-            allowedPrefixes: [" "],
+            allowedPrefixes: TRIGGER_PREFIXES,
             allowSpaces: false,
             captureKeys: ["ArrowUp", "ArrowDown", "Enter", "Tab"],
           }),
