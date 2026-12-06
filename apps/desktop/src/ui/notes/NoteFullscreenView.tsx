@@ -8,7 +8,7 @@
 
 import { cleanup, computed, Scroll, signal, Text, untracked, View } from "nsh";
 import { insertContent, ResizablePanel, ResizablePanelGroup, type EditorRef } from "nsh/base";
-import { RichMarkdownEditor, type MentionTriggerState, type RichMarkdownEditorRef } from "../editor";
+import { PAPER_MARGIN, RichMarkdownEditor, type MentionTriggerState, type RichMarkdownEditorRef } from "../editor";
 import { Icon } from "../Icon";
 import { locale, t } from "../i18n";
 import { formatAbsoluteDateTime, formatRelativeTime } from "../info/infoLogic";
@@ -402,7 +402,7 @@ export function NoteFullscreenView(props: {
         >
           <View style={{ width: "100%", maxWidth: PAPER_COLUMN_W, flex: 1, minHeight: 0, gap: SPACE[12] }}>
             <If when={Boolean(currentNote())}>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8], paddingLeft: SPACE[32] }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8], paddingLeft: PAPER_MARGIN }}>
                 <If when={Boolean(currentNote()?.pinned)}>
                   <View tooltip={tip(t("notes.card.pinned"))} style={{ flexShrink: 0 }}>
                     <Icon name="pin" size="sm" tone="muted-foreground" />
@@ -465,7 +465,7 @@ export function NoteFullscreenView(props: {
             style={{
               width: "100%",
               maxWidth: sourceMode() ? undefined : PAPER_COLUMN_W,
-              paddingLeft: sourceMode() ? SPACE[0] : SPACE[32],
+              paddingLeft: sourceMode() ? SPACE[0] : PAPER_MARGIN,
               flexDirection: "row",
               alignItems: "center",
               gap: SPACE[8],

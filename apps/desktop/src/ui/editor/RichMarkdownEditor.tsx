@@ -63,6 +63,16 @@ import {
   type RichMarkdownEditorRef,
 } from "./types";
 
+// After upstream `nsh-gallery-ui`'s `richEditorClasses` (the Block editor demo's base): roomy
+// paragraphs, tight large headings, a quiet quote, code on the muted fill with no border, indented
+// lists. Heading sizes keep upstream's ratios against our 14pt paper body; no italic quote (CJK has
+// no true italic) and no press scale on the checkbox (design-system §8).
+//
+// Rhythm comes from the blocks' own margins: in NSH 0.7.1 the `content` part's `gap` spaces the
+// content box's children, and the blocks sit in one wrapper inside it, so a `gap` there never
+// reaches them. A paragraph ends with a 6pt margin (also the step between list items, whose
+// lists take no gap of their own), headings open a section with a larger top margin, and boxed
+// blocks stand 6pt off the text around them.
 const RICH_CLASSES: RichEditorClasses = {
   root: "bg-transparent text-foreground",
   caret: "bg-foreground",
@@ -71,32 +81,36 @@ const RICH_CLASSES: RichEditorClasses = {
   selectedNode: "rounded-md",
   dropCursor: "bg-primary rounded-full",
   listMarker: "text-muted-foreground",
-  taskCheckbox: "border border-border rounded-xs checked:bg-primary checked:border-primary",
+  taskCheckbox:
+    "size-4 mr-2 mt-1 rounded border border-border cursor-pointer transition duration-150 ease-out hover:border-foreground/40 hover:bg-foreground/5 checked:bg-primary checked:border-primary checked:hover:bg-primary/80",
   nodes: {
-    "heading[level=1]": "text-2xl font-bold tracking-tight text-foreground leading-tight",
-    "heading[level=2]": "text-xl font-semibold tracking-tight text-foreground leading-snug",
-    "heading[level=3]": "text-base font-semibold text-foreground leading-snug",
-    "heading[level=4]": "text-sm font-semibold text-foreground leading-snug",
-    paragraph: "text-foreground leading-relaxed",
-    blockquote: "border-l-2 border-border pl-3.5 text-muted-foreground",
-    codeBlock: "bg-muted/60 border border-border/60 rounded-lg px-3.5 py-2.5 text-foreground",
-    horizontalRule: "h-px bg-border my-1",
-    bulletList: "pl-5 gap-1",
-    orderedList: "pl-5 gap-1",
-    taskList: "pl-1 gap-1",
-    table: "my-1",
-    tableHeader: "bg-muted/50 border border-border px-2.5 py-1.5 font-semibold text-left",
-    tableCell: "border border-border px-2.5 py-1.5",
+    "heading[level=1]": "mt-3 mb-2 text-2xl font-bold tracking-tight text-foreground leading-tight",
+    "heading[level=2]": "mt-4 mb-1.5 text-xl font-semibold tracking-tight text-foreground leading-snug",
+    "heading[level=3]": "mt-3 mb-1 text-lg font-semibold text-foreground leading-snug",
+    "heading[level=4]": "mt-2 mb-1 text-base font-semibold text-foreground leading-snug",
+    paragraph: "mb-1.5 text-foreground leading-relaxed",
+    blockquote: "mb-1.5 border-l-2 border-border pl-4 text-muted-foreground",
+    codeBlock: "my-1.5 bg-muted rounded-lg px-4 py-3 text-foreground",
+    blockMath: "my-1.5",
+    horizontalRule: "h-px bg-border my-3",
+    bulletList: "pl-6",
+    orderedList: "pl-6",
+    table: "my-1.5",
+    tableHeader: "bg-muted/50 border border-border px-2.5 pt-1.5 font-semibold text-left",
+    tableCell: "border border-border px-2.5 pt-1.5",
   },
   marks: {
     bold: "font-semibold",
     italic: "italic",
-    code: "bg-muted/80 rounded px-1 py-0.5 text-foreground",
+    code: "bg-muted rounded px-1 text-foreground",
     highlight: "bg-primary/25 rounded",
     strike: "line-through text-muted-foreground",
     link: "text-primary underline",
   },
 };
+
+/** The block paper's left margin, where the `+` handle stands; hosts align their header rows to it. */
+export const PAPER_MARGIN = SPACE[48];
 
 /** Blocks that are items of a list: each gets its own `+` handle, as in upstream BlockEditorDemo. */
 const HANDLE_ITEMS = new Set(["listItem", "taskItem"]);
@@ -566,7 +580,7 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
         buttonTop = Math.round(lineRect.origin.y + (lineRect.size.height - CONTROL.sm) / 2);
       }
     }
-    const buttonLeft = Math.max(SPACE[4], Math.round(topRect.origin.x - CONTROL.sm - SPACE[6]));
+    const buttonLeft = Math.max(SPACE[0], Math.round(topRect.origin.x - CONTROL.sm - SPACE[12]));
     return { pos: target.start, left: buttonLeft, top: buttonTop };
   }
 
@@ -657,14 +671,14 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
       listMarker: bodyTypo,
       content: isBlock
         ? {
-            gap: SPACE[8],
-            paddingLeft: SPACE[32],
-            paddingRight: SPACE[8],
+            // Upstream `pl-16 pr-10 py-8`, on our scale: the margin holds the `+` with a 12pt gap
+            // to the text (see `computeHandleAtPos`). Block spacing is in `RICH_CLASSES`.
+            paddingLeft: PAPER_MARGIN,
+            paddingRight: SPACE[32],
             paddingTop: SPACE[4],
             paddingBottom: SPACE[32],
           }
         : {
-            gap: SPACE[4],
             paddingHorizontal: SPACE[4],
             paddingVertical: SPACE[4],
           },

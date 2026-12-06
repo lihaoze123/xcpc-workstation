@@ -1,6 +1,6 @@
 // Public barrel for `<RichMarkdownEditor>` (Phase 10.6).
 
-export { RichMarkdownEditor } from "./RichMarkdownEditor";
+export { PAPER_MARGIN, RichMarkdownEditor } from "./RichMarkdownEditor";
 export { BubbleMenuBar } from "./BubbleMenuBar";
 export { createImageNodeView } from "./ImageNodeView";
 export { BlockMathNodeView, InlineMathNodeView } from "./MathNodeViews";

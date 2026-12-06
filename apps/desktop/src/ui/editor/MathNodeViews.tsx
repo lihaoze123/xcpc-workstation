@@ -178,11 +178,9 @@ export function InlineMathNodeView(props: RichNodeViewProps) {
       style={{
         flexDirection: "row",
         alignItems: "center",
-        paddingLeft: SPACE[4],
-        paddingRight: SPACE[4],
-        paddingTop: SPACE[2],
-        paddingBottom: SPACE[2],
-        borderRadius: RADIUS.sm,
+        // Sits in the line like text: a hairline of room for the selected outline, no gap of its own.
+        paddingHorizontal: SPACE[2],
+        borderRadius: RADIUS.xs,
         ...colorTransition(),
       }}
     >
