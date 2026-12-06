@@ -575,9 +575,9 @@
 3. **笔记增强、召回与跨空间对称**：frontmatter 新增可选 `pinned: true` 置顶；保留 Memos 时间流，编辑器补齐 `/` 斜杠命令、左下角 `+`（图片/附件）与右下角「全屏」按钮（全屏支持纯阅读及左右分栏实时预览）；笔记接入 `Cmd+K` 全局搜索并支持卡片 `⋯`「沉淀为算法模板 / 公式卡」；补齐搜索防抖与 `NotesIndex` mtime 缓存、修复散题回跳；算法库补 `<NotesEntry>`、「复制单文件」提至一级按钮、`BundlerModal` 持久化配置。
 4. **纯选手上手与心智清理**：新增一键进入默认个人空间（如 `~/XCPC`）；无工作区允许只读浏览 `信息`；新建「刷题训练」工作区自动隐藏「出题」侧栏并惰性创建 `problems/`/`contests/`；`Cmd+K` 与快捷键速查随隐藏「出题」收敛；调整设置项顺序并明示工作区/全局数据边界；提供「选手常用推荐包」一键批量装配（单次权限确认）与官方插件源镜像回退。
 
-## Phase 10.6：全站原生 RichEditor 与 Block Editor 升级（待排期）
+## Phase 10.6：全站原生 RichEditor 与 Block Editor 升级（已完成，v0.10.0-rc.0）
 
-2026-12-06 `/grill-me` 对齐定稿，排在 Phase 10.5 之后、Phase 11 之前，规格见 [specs/phase-10.6-rich-markdown-editor.md](./specs/phase-10.6-rich-markdown-editor.md)。将全站 Markdown 编辑升级为 NSH 0.7.1 原生 `<RichEditor>`（ProseMirror / Tiptap）底座：
+2026-12-06 落地验收，规格归档见 [archive/specs/phase-10.6-rich-markdown-editor.md](./archive/specs/phase-10.6-rich-markdown-editor.md)。将全站 Markdown 编辑升级为原生 `<RichEditor>`（ProseMirror / Tiptap）底座并配套升级至 NSH 0.8.1：
 
 1. **按场景分流形态（基于 NSH 官方 Gallery Block editor 示例复用）**：笔记短输入与算法库说明采用**流式 RichEditor**（Typora 风，零左侧边缘噪音）；全屏笔记长复盘与出题题面/题解采用精简 **Block Editor**（基于 `contentLayer` 仅保留左侧 `+` 块插入按钮，去掉 `⋮⋮` 拖拽手柄）。全屏笔记富文本态为居中单栏专注纸面，源码态按需左右分栏预览。
 2. **数学公式与 XCPC 专用节点**：行内 `$…$` 点击浮出紧凑 TeX 气泡编辑（零横向跳动），块级 `$$…$$` 原地展开为「TeX + 实时预览」双层块（NSH 原生 KaTeX 零延迟渲染）；完整支持 ```` ```typst ```` 原始块、图片 `{width=NN%}` 快捷调宽、原生表格、`bubbleMenu` 与原生 `suggestion`（`/` 与 `@`）。
