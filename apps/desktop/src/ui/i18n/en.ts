@@ -60,12 +60,9 @@ export const en: Record<MessageKey, string> = {
 
   // ── Brand / No Workspace Page ──────────────────────────────────────────────
   "brand.quickStart": "Quick Start",
-  "brand.quickStartDesc": "Default personal space: {path}",
-  "brand.chooseFolder": "Choose Folder",
+  "brand.chooseFolder": "Choose folder",
   "brand.newWorkspace": "New Workspace",
-  "brand.openExistingFolder": "Open Existing Folder",
-  "brand.recommendedPack": "Recommended Pack",
-  "brand.workspaceBoundaryHint": "Use one long-lived workspace for personal practice, and separate repositories for team problem authoring. Practice logs, notes, and snippets stay in the workspace; OJ accounts, sync data, and extensions are shared globally.",
+  "brand.openExistingFolder": "Open existing",
   "brand.recentWorkspaces": "Recent",
   "brand.lastWorkspaceMissing": "Previous workspace is no longer available",
   "brand.madeWithLove": "Made with ♥ by chumeng",

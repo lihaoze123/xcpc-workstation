@@ -25,18 +25,15 @@ import { ErrorDisplay } from "./ErrorDisplay";
 import { t } from "./i18n";
 import { Icon } from "./Icon";
 import { Btn, FOCUS_RING, tip } from "./kit";
-import { abbreviateHome, pathBase, shortcutForSpace } from "./logic";
+import { abbreviateHome, pathBase } from "./logic";
 
 // Documented exception (§8.5): brand intro stagger uses an exponential ease-out curve.
 const EASE_EXPO_CURVE = Easing.bezier(0.16, 1, 0.3, 1);
 import { formatAppVersion, readAboutInfo } from "./SettingsView";
 import {
   defaultPersonalWorkspaceDir,
-  goSpace,
   info,
-  navOpts,
   openError,
-  openGetMore,
   openRecent,
   pickWorkspace,
   preview,
@@ -205,10 +202,8 @@ export function NoWorkspaceView(props: NoWorkspaceViewProps) {
 
   const personalDirRaw = defaultPersonalWorkspaceDir();
   const personalDirLabel = personalDirRaw ? abbreviateHome(personalDirRaw) : "~/XCPC";
-  const btnStyle = { width: 280, height: ROW.table, borderRadius: RADIUS.md };
-  const halfBtnStyle = { flex: 1, minWidth: 0, height: ROW.table, borderRadius: RADIUS.md };
+  const btnStyle = { width: 240, height: ROW.table, borderRadius: RADIUS.md };
   const versionText = props.version ?? formatAppVersion(readAboutInfo());
-  const noWsNavOpts = () => ({ ...navOpts(), hasWorkspace: false });
 
   const recentWorkspaces = computed<string[]>(() => {
     void workspaceVersion();
@@ -260,10 +255,9 @@ export function NoWorkspaceView(props: NoWorkspaceViewProps) {
           </Text>
         </View>
 
-        <View style={{ marginTop: SPACE[32], width: 280, gap: SPACE[8] }}>
+        <View style={{ marginTop: SPACE[32], width: 240, alignItems: "center", gap: SPACE[12] }}>
           <View
             style={{
-              gap: SPACE[4],
               pointerEvents: !props.replayOnly && visibleStage() >= 1 ? "auto" : "none",
               opacity: opacities[1],
               transform: [{ translateY: offsets[1] }],
@@ -275,22 +269,17 @@ export function NoWorkspaceView(props: NoWorkspaceViewProps) {
               size="md"
               label={t("brand.quickStart")}
               onPress={handleQuickStart}
-              tooltip={props.replayOnly ? undefined : tip(personalDirRaw || personalDirLabel)}
+              tooltip={props.replayOnly ? undefined : tip(personalDirLabel)}
               style={btnStyle}
               textStyle={{ fontSize: FONT_SIZE.body, fontWeight: FONT_WEIGHT.semibold }}
             />
-            <Text
-              testID="quick-start-path"
-              style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption, textAlign: "center", numberOfLines: 1, textOverflow: "ellipsis" }}
-              class="text-muted-foreground"
-            >
-              {t("brand.quickStartDesc", { path: personalDirLabel })}
-            </Text>
           </View>
           <View
             style={{
               flexDirection: "row",
-              gap: SPACE[8],
+              alignItems: "center",
+              justifyContent: "center",
+              gap: SPACE[16],
               pointerEvents: !props.replayOnly && visibleStage() >= 2 ? "auto" : "none",
               opacity: opacities[2],
               transform: [{ translateY: offsets[2] }],
@@ -298,86 +287,22 @@ export function NoWorkspaceView(props: NoWorkspaceViewProps) {
           >
             <Btn
               testID="new-workspace"
-              variant="outline"
-              size="md"
+              variant="ghost"
+              size="sm"
               label={t("brand.chooseFolder")}
               onPress={handleNew}
-              style={halfBtnStyle}
-              textStyle={{ fontSize: FONT_SIZE.caption, fontWeight: FONT_WEIGHT.semibold }}
+              textStyle={{ fontSize: FONT_SIZE.caption, fontWeight: FONT_WEIGHT.regular }}
             />
             <Btn
               testID="open-workspace"
-              variant="outline"
-              size="md"
+              variant="ghost"
+              size="sm"
               label={t("brand.openExistingFolder")}
               onPress={handleOpen}
               tooltip={props.replayOnly ? undefined : tip(t("brand.openExistingFolder"), "mod+o")}
-              style={halfBtnStyle}
-              textStyle={{ fontSize: FONT_SIZE.caption, fontWeight: FONT_WEIGHT.semibold }}
+              textStyle={{ fontSize: FONT_SIZE.caption, fontWeight: FONT_WEIGHT.regular }}
             />
           </View>
-          <If when={!props.replayOnly}>
-            <View
-              style={{
-                marginTop: SPACE[6],
-                flexDirection: "row",
-                flexWrap: "wrap",
-                justifyContent: "center",
-                gap: SPACE[6],
-                pointerEvents: visibleStage() >= 2 ? "auto" : "none",
-                opacity: opacities[3],
-                transform: [{ translateY: offsets[3] }],
-              }}
-            >
-              <Btn
-                testID="no-workspace-info"
-                variant="ghost"
-                size="sm"
-                icon="compass"
-                label={t("space.info")}
-                tooltip={tip(t("space.info"), shortcutForSpace("info", noWsNavOpts()))}
-                onPress={() => {
-                  snapToFinal();
-                  goSpace("info");
-                }}
-              />
-              <Btn
-                testID="no-workspace-tools"
-                variant="ghost"
-                size="sm"
-                icon="wrench"
-                label={t("space.tools")}
-                tooltip={tip(t("space.tools"), shortcutForSpace("tools", noWsNavOpts()))}
-                onPress={() => {
-                  snapToFinal();
-                  goSpace("tools");
-                }}
-              />
-              <Btn
-                testID="no-workspace-settings"
-                variant="ghost"
-                size="sm"
-                icon="settings"
-                label={t("space.settings")}
-                tooltip={tip(t("space.settings"), shortcutForSpace("settings", noWsNavOpts()))}
-                onPress={() => {
-                  snapToFinal();
-                  goSpace("settings");
-                }}
-              />
-              <Btn
-                testID="no-workspace-recommended-pack"
-                variant="ghost"
-                size="sm"
-                icon="sparkles"
-                label={t("brand.recommendedPack")}
-                onPress={() => {
-                  snapToFinal();
-                  openGetMore("oj");
-                }}
-              />
-            </View>
-          </If>
         </View>
 
         <If when={!props.replayOnly && recentWorkspaces().length > 0}>
@@ -482,10 +407,6 @@ export function NoWorkspaceView(props: NoWorkspaceViewProps) {
               !props.replayOnly && info().lastWorkspaceMissing ? (
                 <Text style={{ fontSize: FONT_SIZE.caption, textAlign: "center" }} class="text-secondary-foreground">
                   {t("brand.lastWorkspaceMissing")}
-                </Text>
-              ) : !props.replayOnly ? (
-                <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption, textAlign: "center" }} class="text-muted-foreground">
-                  {t("brand.workspaceBoundaryHint")}
                 </Text>
               ) : null
             }

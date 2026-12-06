@@ -58,12 +58,9 @@ export const zhCN = {
 
   // ── Brand / No Workspace Page ──────────────────────────────────────────────
   "brand.quickStart": "快速开始",
-  "brand.quickStartDesc": "默认个人空间：{path}",
-  "brand.chooseFolder": "选择文件夹新建",
+  "brand.chooseFolder": "选择文件夹",
   "brand.newWorkspace": "新建工作区",
-  "brand.openExistingFolder": "打开已有文件夹",
-  "brand.recommendedPack": "推荐扩展包",
-  "brand.workspaceBoundaryHint": "个人刷题建议长期使用单一工作区，多人出题单独建仓。做题记录、笔记与算法模板随工作区保存，OJ 账号、同步记录与扩展全局共享。",
+  "brand.openExistingFolder": "打开已有",
   "brand.recentWorkspaces": "最近打开",
   "brand.lastWorkspaceMissing": "上次的工作区已不存在",
   "brand.madeWithLove": "chumeng 用 ♥ 制作",
