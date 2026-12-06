@@ -1,6 +1,6 @@
 // 小窗的样例列表 (Phase 11C §4.4, 2026-12-07 第三轮对齐)：一行一个样例（编号靠左；耗时、✓/✗、结果缩写靠右），
 // 整行点击展开 / 收起；展开只看输入 / 期望 / 实际三块纯文本（上下排列，适合窄窗；输出差异标注
-// 推迟到远期），调试输出默认折叠。编辑、删除在悬停才出现的行 `⋯` 菜单，
+// 推迟到远期），调试输出默认折叠。编辑、删除在行的右键菜单，
 // 末尾「+ 添加样例」原位打开上下两个输入框。
 
 import { computed, Scroll, signal, Text, View } from "nsh";
@@ -8,7 +8,7 @@ import { Input } from "nsh/base";
 import { t } from "../i18n";
 import { Icon } from "../Icon";
 import { Btn, FOCUS_RING } from "../kit";
-import { AppMenu } from "../Menu";
+import { Menu as DesktopMenu } from "nsh/desktop";
 import { MONO } from "../theme";
 import { colorTransition, CONTROL, FONT_SIZE, LINE_HEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
 import {
@@ -56,7 +56,7 @@ export function verdictCode(v: string): string {
 function RowMark(props: { result?: CaseResult; testID: string }) {
   const tone = () => (props.result ? verdictTone(props.result.verdict) : undefined);
   return (
-    <View testID={props.testID} style={{ width: 16, flexShrink: 0, alignItems: "center" }}>
+    <View testID={props.testID} style={{ width: 16, flexShrink: 0, alignItems: "flex-end" }}>
       <If when={tone() && tone() !== "muted"}>
         <Icon name={tone() === "ok" ? "check" : "x"} size="sm" tone={tone() === "ok" ? "chart-2" : "destructive"} />
       </If>
@@ -65,15 +65,19 @@ function RowMark(props: { result?: CaseResult; testID: string }) {
 }
 
 function CodeBlock(props: { label: string; text: string; testID?: string }) {
+  // Fit the content: the trailing newline every sample file ends with is not a line to show.
+  const body = () => props.text.replace(/\n+$/, "");
   return (
-    <View style={{ gap: SPACE[4] }}>
-      <Text style={{ ...TYPE.caption, numberOfLines: 1 }} class="text-muted-foreground">
-        {props.label}
-      </Text>
-      <View selectable class="bg-muted" style={{ borderRadius: RADIUS.sm, padding: SPACE[8], maxHeight: 200 }}>
-        <Scroll style={{ maxHeight: 184 }}>
+    <View style={{ gap: SPACE[2] }}>
+      <If when={props.label}>
+        <Text style={{ ...TYPE.caption, numberOfLines: 1 }} class="text-muted-foreground">
+          {props.label}
+        </Text>
+      </If>
+      <View selectable class="bg-muted" style={{ borderRadius: RADIUS.xs, paddingHorizontal: SPACE[8], paddingVertical: SPACE[4], maxHeight: 200 }}>
+        <Scroll style={{ maxHeight: 192 }}>
           <Text testID={props.testID} style={{ fontFamily: MONO, fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-foreground">
-            {props.text.length > 0 ? props.text : " "}
+            {body().length > 0 ? body() : " "}
           </Text>
         </Scroll>
       </View>
@@ -152,7 +156,7 @@ function SampleEditor(props: { initial?: BenchSample; onDone: () => void; testID
 function SampleBody(props: { sample: BenchSample; result?: CaseResult; testID: string }) {
   const r = () => props.result;
   return (
-    <View style={{ gap: SPACE[8], paddingHorizontal: SPACE[8], paddingBottom: SPACE[8] }}>
+    <View style={{ gap: SPACE[6], paddingHorizontal: SPACE[8], paddingBottom: SPACE[8] }}>
       <CodeBlock label={t("bench.input")} text={props.sample.input} testID={`${props.testID}-input`} />
       <CodeBlock label={t("bench.expected")} text={props.sample.expected ?? ""} testID={`${props.testID}-expected`} />
       <If when={r()}>
@@ -174,8 +178,18 @@ function SampleRow(props: { sample: BenchSample; open: boolean; onToggle: () => 
       <View
         testID={`${id()}-row`}
         onPress={props.onToggle}
-        class={`group hover:bg-muted ${FOCUS_RING}`}
-        style={{ height: CONTROL.lg, paddingLeft: SPACE[8], paddingRight: SPACE[2], borderRadius: RADIUS.sm, flexDirection: "row", alignItems: "center", gap: SPACE[8], ...colorTransition() }}
+        onContextMenu={(e) =>
+          void DesktopMenu.popup(
+            [
+              { label: t("bench.editSample"), onSelect: () => editing.set(true) },
+              { type: "separator" as const },
+              { label: t("bench.deleteSample"), destructive: true, onSelect: () => deleteSample(props.sample.name) },
+            ],
+            { x: e.pagePosition.x, y: e.pagePosition.y },
+          )
+        }
+        class={`hover:bg-muted ${FOCUS_RING}`}
+        style={{ height: CONTROL.lg, paddingLeft: SPACE[8], paddingRight: SPACE[8], borderRadius: RADIUS.sm, flexDirection: "row", alignItems: "center", gap: SPACE[8], ...colorTransition() }}
       >
         <Text style={{ ...TYPE.body, fontVariant: ["tabular-nums"], width: 28, flexShrink: 0, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-foreground">
           {sampleLabel(props.sample.name)}
@@ -184,27 +198,12 @@ function SampleRow(props: { sample: BenchSample; open: boolean; onToggle: () => 
         <Text style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], flexShrink: 0, numberOfLines: 1 }} class="text-muted-foreground">
           {result() ? `${result()!.cpu_time_ms}ms` : ""}
         </Text>
+        <If when={result() && verdictCode(result()!.verdict)}>
+          <Text testID={`${id()}-verdict`} style={{ ...TYPE.caption, flexShrink: 0, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-muted-foreground">
+            {result() ? verdictCode(result()!.verdict) : ""}
+          </Text>
+        </If>
         <RowMark result={result()} testID={`${id()}-mark`} />
-        <Text testID={`${id()}-verdict`} style={{ ...TYPE.caption, minWidth: 32, flexShrink: 0, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-muted-foreground">
-          {result() ? verdictCode(result()!.verdict) : ""}
-        </Text>
-        <AppMenu
-          entries={[
-            { id: "edit", label: t("bench.editSample"), icon: "pencil" },
-            { id: "delete", label: t("bench.deleteSample"), icon: "trash", destructive: true },
-          ]}
-          align="end"
-          minWidth={140}
-          onSelect={(sel) => {
-            if (sel === "edit") editing.set(true);
-            else if (sel === "delete") deleteSample(props.sample.name);
-          }}
-          trigger={
-            <View testID={`${id()}-more`} class={`opacity-0 group-hover:opacity-100 hover:bg-accent ${FOCUS_RING}`} style={{ width: CONTROL.sm, height: CONTROL.sm, borderRadius: RADIUS.xs, alignItems: "center", justifyContent: "center", ...colorTransition() }}>
-              <Icon name="ellipsis" size="sm" tone="muted-foreground" />
-            </View>
-          }
-        />
       </View>
       <If
         when={editing()}

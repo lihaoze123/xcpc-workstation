@@ -209,7 +209,7 @@ function BottomBar() {
           if (setBenchStatus(id as PracticeStatus | "clear")) saved.trigger();
         }}
         trigger={
-          <View testID="bench-status" class={`border border-border hover:bg-muted ${FOCUS_RING}`} style={{ height: CONTROL.md, paddingHorizontal: SPACE[8], borderRadius: RADIUS.sm, flexDirection: "row", alignItems: "center", gap: SPACE[6], ...colorTransition() }}>
+          <View testID="bench-status" class={`hover:bg-muted ${FOCUS_RING}`} style={{ height: CONTROL.md, paddingHorizontal: SPACE[8], borderRadius: RADIUS.sm, flexDirection: "row", alignItems: "center", gap: SPACE[6], ...colorTransition() }}>
             <Icon name={saved.active() ? "check" : "circle"} size="sm" tone={saved.active() ? "chart-2" : "muted-foreground"} />
             <Text style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-foreground">
               {benchStatus() === "none" ? t("bench.notInPractice") : t(`training.practice.status.${benchStatus() as Exclude<PracticeStatus, "none">}`)}
@@ -247,7 +247,10 @@ export function BenchMiniContent() {
     <View testID="bench-mini" class="bg-background" style={{ flex: 1, minHeight: 0, flexDirection: "column" }}>
       <TitleBar
         leading={<TitleLine />}
+        hoverGroup
         trailing={
+          // Unpinned, the pin waits for the title bar to be hovered; pinned, it stays as a reminder.
+          <View class={benchMiniPinned() ? undefined : "opacity-0 group-hover:opacity-100 transition-opacity"}>
           <IconBtn
             testID="bench-pin"
             icon={benchMiniPinned() ? "pinOff" : "pin"}
@@ -256,6 +259,7 @@ export function BenchMiniContent() {
             tooltip={tip(benchMiniPinned() ? t("bench.unpin") : t("bench.pin"))}
             onPress={() => setPinned(!benchMiniPinned())}
           />
+          </View>
         }
       />
       <If

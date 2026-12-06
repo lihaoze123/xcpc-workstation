@@ -47,7 +47,15 @@ export function useWindowTitle(title: () => string) {
   });
 }
 
-export function TitleBar(props: { leading?: JSX.Element; center?: JSX.Element; trailing?: JSX.Element; inset?: number; borderless?: boolean }) {
+export function TitleBar(props: {
+  leading?: JSX.Element;
+  center?: JSX.Element;
+  trailing?: JSX.Element;
+  inset?: number;
+  borderless?: boolean;
+  /** Makes the bar a hover `group`, so trailing controls can show only while the bar is hovered. */
+  hoverGroup?: boolean;
+}) {
   const pad = props.inset ?? 12;
   const secondary = isSecondaryWindow();
   if (!secondary) {
@@ -61,7 +69,7 @@ export function TitleBar(props: { leading?: JSX.Element; center?: JSX.Element; t
   }
   const content = (
     <>
-      <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: SPACE[8], paddingLeft: pad, paddingRight: pad }}>
+      <View class={props.hoverGroup ? "group" : undefined} style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: SPACE[8], paddingLeft: pad, paddingRight: pad }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6], flexShrink: 1, minWidth: 0, overflow: "hidden" }}>{props.leading}</View>
         <View style={{ flex: 1, minWidth: 4 }} />
         <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6], flexShrink: 0 }}>{props.trailing}</View>
