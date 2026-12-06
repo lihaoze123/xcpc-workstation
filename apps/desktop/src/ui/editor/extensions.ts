@@ -20,6 +20,7 @@ import {
 } from "nsh/base";
 import { createImageNodeView } from "./ImageNodeView";
 import { BlockMathNodeView, InlineMathNodeView } from "./MathNodeViews";
+import { InlineTagNodeView } from "./TagNodeView";
 
 export const SLASH_SUGGESTION_KEY = "slash";
 export const MENTION_SUGGESTION_KEY = "mention";
@@ -55,6 +56,23 @@ export const BlockMathExtension: RichExtension = defineExtension({
     renderText: "$$\n{latex}\n$$",
   },
   addNodeView: () => BlockMathNodeView,
+});
+
+/** Inline `#tag` badge atom node with `attrs: { tag: string }`. */
+export const InlineTagExtension: RichExtension = defineExtension({
+  name: "inlineTag",
+  priority: 50,
+  node: {
+    group: "inline",
+    inline: true,
+    atom: true,
+    selectable: true,
+    attrs: {
+      tag: { default: "" },
+    },
+    renderText: "#{tag}",
+  },
+  addNodeView: () => InlineTagNodeView,
 });
 
 /** Builds the complete extension stack for `<RichMarkdownEditor>`. */
@@ -126,6 +144,7 @@ export function buildEditorExtensions(options: {
     ExtendedImage,
     InlineMathExtension,
     BlockMathExtension,
+    InlineTagExtension,
   ];
 }
 
@@ -257,5 +276,85 @@ export function applyMathInputRules(session: RichEditorSession): boolean {
     }
   }
 
+  return false;
+}
+
+const TAG_CHAR_RE = /[\p{L}\p{N}_/-]/u;
+
+function isValidNoteTag(raw: string): string | null {
+  const trimmed = raw.replace(/[/-]+$/, "");
+  if (!trimmed) return null;
+  if (/^[0-9]+$/.test(trimmed)) return null;
+  return trimmed;
+}
+
+/**
+ * Converts typed `#tag` into a restrained `inlineTag` badge node on Space or Enter,
+ * matching `xcpc-storage`'s `extract_note_tags` rules.
+ */
+export function applyTagInputRules(session: RichEditorSession): boolean {
+  if (!session.isEditable || session.composing) return false;
+  const sel = session.selection;
+  if (sel.type !== "text" || typeof sel.anchor !== "number" || sel.anchor !== sel.head) {
+    return false;
+  }
+
+  const pos = sel.anchor;
+  const resolved = resolvePos(session, pos);
+  if (!resolved) return false;
+  if (resolved.parent === "codeBlock") return false;
+
+  const textBefore = session.textBetween(resolved.start, pos, "");
+
+  // 1. Space after `#tag` -> replace `#tag ` with `[inlineTag, " "]`.
+  const spaceMatch = textBefore.match(/(^|[^\p{L}\p{N}_/\-#&])#([\p{L}\p{N}_/-]+) $/u);
+  if (spaceMatch) {
+    const tag = isValidNoteTag(spaceMatch[2]);
+    if (tag) {
+      const tokenLen = spaceMatch[2].length + 2; // `#` + raw + ` `
+      const from = pos - tokenLen;
+      const suffix = spaceMatch[2].slice(tag.length);
+      if (from >= resolved.start) {
+        return session.run(
+          insertContentAt({ from, to: pos }, [
+            { type: "inlineTag", attrs: { tag } },
+            { type: "text", text: `${suffix} ` },
+          ]),
+        );
+      }
+    }
+  }
+
+  // 2. Enter after `#tag` -> caret is at start of a new empty paragraph; convert trailing `#tag` in previous paragraph.
+  if (resolved.parent === "paragraph" && resolved.depth === 1 && textBefore === "" && resolved.start === resolved.end) {
+    const prevEnd = resolved.start - 1;
+    if (prevEnd >= 2) {
+      const prevInside = resolvePos(session, prevEnd - 1);
+      if (prevInside && prevInside.parent !== "codeBlock") {
+        const prevText = session.textBetween(prevInside.start, prevInside.end, "");
+        const endMatch = prevText.match(/(^|[^\p{L}\p{N}_/\-#&])#([\p{L}\p{N}_/-]+)$/u);
+        if (endMatch) {
+          const tag = isValidNoteTag(endMatch[2]);
+          if (tag) {
+            const rawLen = endMatch[2].length + 1; // `#` + raw
+            const from = prevInside.end - rawLen;
+            const suffix = endMatch[2].slice(tag.length);
+            if (from >= prevInside.start) {
+              const replacement = suffix
+                ? [{ type: "inlineTag", attrs: { tag } }, { type: "text", text: suffix }]
+                : [{ type: "inlineTag", attrs: { tag } }];
+              const applied = session.run(
+                insertContentAt({ from, to: prevInside.end }, replacement, { updateSelection: false }),
+              );
+              if (applied) return true;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Keep TAG_CHAR_RE referenced for future inline scanning parity.
+  void TAG_CHAR_RE;
   return false;
 }

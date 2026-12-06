@@ -420,6 +420,7 @@ export function NoteFullscreenView(props: {
               mode="block"
               slashScope="general"
               enableMention={!props.readOnly}
+              enableTags
               active={() => props.active() && !sourceMode()}
               autoFocus={!props.readOnly}
               defaultValue={draftText}

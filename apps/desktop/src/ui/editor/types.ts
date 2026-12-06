@@ -49,6 +49,8 @@ export interface RichMarkdownEditorProps {
   publishLanguage?: PublishLanguage;
   /** Enables native `@` suggestion plugin and emits state via `onMentionState`. */
   enableMention?: boolean;
+  /** Enables restrained inline `#tag` badge rendering and Space/Enter conversion (Notes). */
+  enableTags?: boolean;
   onMentionState?: (state: MentionTriggerState | null) => void;
   /** Resolves a Markdown image `src` (e.g. `./assets/a.png`) to a displayable URI/path. */
   resolveImageSrc?: (src: string) => string | undefined;

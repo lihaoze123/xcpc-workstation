@@ -6,11 +6,16 @@ export type TableAlign = "left" | "center" | "right" | null;
 // Public API
 // ============================================================================
 
+export interface MarkdownParseOptions {
+  /** Parse inline `#tag` tokens into `inlineTag` badge nodes (used in Notes). */
+  parseInlineTags?: boolean;
+}
+
 /**
  * Parse Markdown (GFM + LaTeX math + image `{width=...}` attributes) into a
  * ProseMirror / NSH `RichNodeJSON` document.
  */
-export function markdownToRichDoc(markdown: string): RichNodeJSON {
+export function markdownToRichDoc(markdown: string, options?: MarkdownParseOptions): RichNodeJSON {
   const normalized = markdown.replace(/\r\n?/g, "\n");
   if (normalized.trim().length === 0) {
     return emptyDoc();
@@ -20,7 +25,59 @@ export function markdownToRichDoc(markdown: string): RichNodeJSON {
   if (blocks.length === 0) {
     return emptyDoc();
   }
-  return { type: "doc", content: blocks };
+  const doc: RichNodeJSON = { type: "doc", content: blocks };
+  return options?.parseInlineTags ? promoteInlineTagsInNode(doc) : doc;
+}
+
+const INLINE_TAG_SCAN_RE = /(^|[^\p{L}\p{N}_/\-#&])#([\p{L}\p{N}_/-]+)/gu;
+
+function splitTextWithInlineTags(text: string, marks?: RichMarkJSON[]): RichNodeJSON[] {
+  if (!text.includes("#")) {
+    return marks && marks.length > 0 ? [{ type: "text", text, marks }] : [{ type: "text", text }];
+  }
+  const out: RichNodeJSON[] = [];
+  let cursor = 0;
+  INLINE_TAG_SCAN_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = INLINE_TAG_SCAN_RE.exec(text)) !== null) {
+    const prefix = m[1] ?? "";
+    const raw = m[2] ?? "";
+    const tag = raw.replace(/[/-]+$/, "");
+    if (!tag || /^[0-9]+$/.test(tag)) continue;
+    const hashIdx = m.index + prefix.length;
+    const tagEnd = hashIdx + 1 + tag.length;
+    if (hashIdx > cursor) {
+      const before = text.slice(cursor, hashIdx);
+      out.push(marks && marks.length > 0 ? { type: "text", text: before, marks } : { type: "text", text: before });
+    }
+    out.push({ type: "inlineTag", attrs: { tag } });
+    cursor = tagEnd;
+  }
+  if (cursor < text.length) {
+    const rest = text.slice(cursor);
+    out.push(marks && marks.length > 0 ? { type: "text", text: rest, marks } : { type: "text", text: rest });
+  }
+  return out;
+}
+
+function promoteInlineTagsInNode(node: RichNodeJSON): RichNodeJSON {
+  if (node.type === "codeBlock" || !node.content || node.content.length === 0) {
+    return node;
+  }
+  const nextContent: RichNodeJSON[] = [];
+  for (const child of node.content) {
+    if (child.type === "text" && typeof child.text === "string") {
+      const hasSkipMark = child.marks?.some((m) => m.type === "code" || m.type === "link");
+      if (hasSkipMark) {
+        nextContent.push(child);
+      } else {
+        nextContent.push(...splitTextWithInlineTags(child.text, child.marks));
+      }
+    } else {
+      nextContent.push(promoteInlineTagsInNode(child));
+    }
+  }
+  return { ...node, content: nextContent };
 }
 
 /**
@@ -1708,6 +1765,12 @@ function serializeInlineNodes(nodes: RichNodeJSON[]): string {
     if (node.type === "inlineMath") {
       const latex = String(node.attrs?.latex ?? "");
       out += `$${latex}$`;
+      continue;
+    }
+
+    if (node.type === "inlineTag") {
+      const tag = String(node.attrs?.tag ?? "").trim();
+      if (tag) out += `#${tag}`;
       continue;
     }
 

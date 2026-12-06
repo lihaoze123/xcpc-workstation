@@ -262,6 +262,7 @@ function NoteComposer(props: {
         mode="stream"
         slashScope="general"
         enableMention
+        enableTags
         active={props.active}
         minHeight={68}
         maxHeight={360}

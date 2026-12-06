@@ -40,6 +40,7 @@ import { colorTransition, CONTROL, FONT_SIZE, LINE_HEIGHT, RADIUS, SPACE } from 
 import { BubbleMenuBar } from "./BubbleMenuBar";
 import {
   applyMathInputRules,
+  applyTagInputRules,
   buildEditorExtensions,
   buildEditorPlugins,
   MENTION_SUGGESTION_KEY,
@@ -224,7 +225,8 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
   });
   cancelPlugin.capturing = Boolean(props.onCancel);
 
-  const initialDoc = markdownToRichDoc(lastMarkdown);
+  const parseOpts = () => (props.enableTags ? { parseInlineTags: true } : undefined);
+  const initialDoc = markdownToRichDoc(lastMarkdown, parseOpts());
   const session = createRichEditor({
     extensions: buildEditorExtensions({
       getResolveImageSrc: () => props.resolveImageSrc,
@@ -356,7 +358,7 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
     if (disposed) return;
     if (!convertingMath && !suppressEmit) {
       convertingMath = true;
-      const converted = applyMathInputRules(session);
+      const converted = applyMathInputRules(session) || (props.enableTags ? applyTagInputRules(session) : false);
       convertingMath = false;
       if (converted) return;
     }
@@ -411,7 +413,7 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
       sourceEditorRef?.setValue(ext);
     } else {
       suppressEmit = true;
-      session.setContent(markdownToRichDoc(ext), "json");
+      session.setContent(markdownToRichDoc(ext, parseOpts()), "json");
       suppressEmit = false;
       rev.set(untracked(rev) + 1);
     }
@@ -435,7 +437,7 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
     } else {
       // Source -> Rich: atomically load latest markdown into ProseMirror session.
       suppressEmit = true;
-      session.setContent(markdownToRichDoc(lastMarkdown), "json");
+      session.setContent(markdownToRichDoc(lastMarkdown, parseOpts()), "json");
       suppressEmit = false;
       rev.set(untracked(rev) + 1);
     }
@@ -472,7 +474,7 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
         sourceEditorRef?.setValue(md);
       } else {
         suppressEmit = true;
-        session.setContent(markdownToRichDoc(md), "json");
+        session.setContent(markdownToRichDoc(md, parseOpts()), "json");
         suppressEmit = false;
         rev.set(untracked(rev) + 1);
       }
