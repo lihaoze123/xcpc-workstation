@@ -25,6 +25,7 @@ import {
   hasActiveSubmissionsFilter,
   isHiddenInternalTag,
   platformDisplayName,
+  practiceCanonicalKey,
   verdictDisplayLabel,
   verdictTone,
   type SubmissionsFilter,
@@ -109,6 +110,10 @@ export function SubmissionsTab(props: {
   platforms: readonly string[];
   filter: SubmissionsFilter;
   hasConfiguredAccounts?: boolean;
+  /** Lowercase canonical keys currently open in 「做题」 (Phase 10.5 §1.5). */
+  inPracticeKeys?: ReadonlySet<string>;
+  /** Opens the recent official contest upsolve importer (Phase 10.5 §2.2). */
+  onOpenImportContest?: () => void;
   /** Test seam for 「加入做题」. */
   submitRecord?: (reqJson: string) => { ok: boolean; error?: string | null };
   onFilterChange: (next: SubmissionsFilter) => void;
@@ -484,6 +489,16 @@ export function SubmissionsTab(props: {
 
           <View style={{ flex: 1 }} />
 
+          <If when={!info().readOnly && Boolean(props.onOpenImportContest)}>
+            <Btn
+              testID="submissions-import-contest-btn"
+              label={t("training.practice.importOfficialContest")}
+              icon="listPlus"
+              variant="outline"
+              onPress={() => props.onOpenImportContest?.()}
+            />
+          </If>
+
           <Segmented
             items={modeItems()}
             value={currentMode()}
@@ -522,6 +537,12 @@ export function SubmissionsTab(props: {
                   const libId = () => row().library_problem_id;
                   const readOnly = () => info().readOnly;
                   const isHovered = () => hoveredRowKey() === key();
+                  const alreadyInPractice = () => {
+                    const set = props.inPracticeKeys;
+                    if (!set || set.size === 0) return false;
+                    const ck = practiceCanonicalKey(row().platform, row().problem_key, row().library_problem_id);
+                    return Boolean(ck && set.has(ck));
+                  };
                   return (
                     <View>
                       <If when={idx() > 0}>
@@ -625,8 +646,17 @@ export function SubmissionsTab(props: {
                           </Text>
                         </View>
 
-                        {/* Hover-only 「加入做题」 on unsolved rows; a weak 「在出题中打开」 for library problems (Phase 10 §1.4 / §3) */}
+                        {/* Hover-only 「加入做题」 on unsolved rows (or muted 「已在做题」 when already queued); a weak 「在出题中打开」 for library problems */}
                         <View style={{ width: 200, flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: SPACE[4], flexShrink: 0 }}>
+                          <If when={!row().solved && !isLocal() && alreadyInPractice()}>
+                            <Text
+                              testID={`submission-in-practice-${row().problem_key}`}
+                              style={{ fontSize: FONT_SIZE.micro, numberOfLines: 1, textOverflow: "ellipsis", flexShrink: 0 }}
+                              class="text-muted-foreground"
+                            >
+                              {t("training.practice.alreadyInPractice")}
+                            </Text>
+                          </If>
                           <View
                             style={{
                               flexDirection: "row",
@@ -637,7 +667,7 @@ export function SubmissionsTab(props: {
                               ...colorTransition(),
                             }}
                           >
-                            <If when={!row().solved && !isLocal() && !readOnly()}>
+                            <If when={!row().solved && !isLocal() && !readOnly() && !alreadyInPractice()}>
                               <Btn
                                 testID={`submission-add-${row().problem_key}`}
                                 label={t("training.practice.addToPractice")}

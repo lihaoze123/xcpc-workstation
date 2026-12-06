@@ -435,7 +435,7 @@ function App() {
 
   const noWorkspaceShell = (
     <If
-      when={space() === "tools" || space() === "settings"}
+      when={space() === "info" || space() === "tools" || space() === "settings"}
       else={
         <View style={{ flex: 1 }}>
           <TitleBar borderless />
@@ -468,10 +468,15 @@ function App() {
         <View style={{ flex: 1, flexDirection: "row", minHeight: 0 }}>
           <NavRail
             space={space()}
-            opts={{ hasWorkspace: false }}
+            opts={navOpts()}
             onChange={(next) => traceInteraction("nav.space", () => goSpace(next), { space: next })}
           />
           <InsetPanel flushLeft>
+            <SpaceStage visible={space() === "info"} variant="space">
+              <If when={spaceEnabled("info")}>
+                <InfoView active={space() === "info"} />
+              </If>
+            </SpaceStage>
             <SpaceStage visible={space() === "tools"} variant="space">
               <ToolsView active={space() === "tools"} />
             </SpaceStage>

@@ -10,7 +10,8 @@ import { t } from "./i18n";
 import { Btn, FieldLabel, FOCUS_RING, IconBtn, Segmented, tip, TruncText } from "./kit";
 import { abbreviateHome } from "./logic";
 import { Modal } from "./Modal";
-import { goAuthoring, goSpace, info, openRecent, preview, refresh } from "./store";
+import { canHideSpace, goAuthoring, goSpace, info, openRecent, preview, refresh, setSpaceHidden, spaceHidden } from "./store";
+import { showToast } from "./Toast";
 import { MONO } from "./theme";
 import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE } from "./tokens";
 import { zhEn } from "./training/locale";
@@ -59,14 +60,8 @@ export function NewWorkspaceModal(props: { open: boolean; onClose: () => void })
 
   const intentHint = () =>
     intent() === "training"
-      ? zhEn(
-          "绑定 OJ 账号同步提交，追踪技能树与刷题进度。",
-          "Connect OJ accounts to sync submissions and track your skill tree.",
-        )
-      : zhEn(
-          "撰写题面与题解、组卷排版并导出 PDF 或数据包。",
-          "Write statements and editorials, compose contests, and export PDFs.",
-        );
+      ? t("newWorkspace.intentTrainingHint")
+      : t("newWorkspace.intentAuthoringHint");
 
   const canSubmit = () => parentDir().trim().length > 0 && !creating();
 
@@ -102,7 +97,10 @@ export function NewWorkspaceModal(props: { open: boolean; onClose: () => void })
     creating.set(true);
     err.set(undefined);
     try {
-      const res = preview.initWorkspace(targetPath, template);
+      const res =
+        intent() === "training" && typeof preview.initTrainingWorkspace === "function"
+          ? preview.initTrainingWorkspace(targetPath, null)
+          : preview.initWorkspace(targetPath, template);
       if (!res.root) {
         err.set(res.error || t("ctx.newWorkspace"));
         return;
@@ -112,8 +110,18 @@ export function NewWorkspaceModal(props: { open: boolean; onClose: () => void })
       } else {
         refresh();
       }
-      if (intent() === "training") goSpace("training");
-      else goAuthoring("problems");
+      if (intent() === "training") {
+        if (!spaceHidden("authoring") && canHideSpace("authoring")) {
+          setSpaceHidden("authoring", true);
+          showToast({ tone: "info", text: t("newWorkspace.authoringHiddenHint") });
+        }
+        goSpace("training");
+      } else {
+        if (spaceHidden("authoring")) {
+          setSpaceHidden("authoring", false);
+        }
+        goAuthoring("problems");
+      }
       props.onClose();
     } catch (e) {
       err.set(e instanceof Error ? e.message : String(e));

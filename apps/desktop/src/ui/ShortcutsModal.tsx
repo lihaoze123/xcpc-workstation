@@ -6,13 +6,13 @@ import { computed, platform, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { t, type MessageKey } from "./i18n";
 import { Icon } from "./Icon";
-import { IconBtn, Kbd, keyLabel, TruncText } from "./kit";
+import { FOCUS_RING, IconBtn, Kbd, keyLabel, TruncText } from "./kit";
 import { FilterEmpty } from "./layout";
 import { shortcutForSpace, type NavOpts, type Space } from "./logic";
 import { Modal } from "./Modal";
-import { navOpts } from "./store";
+import { navOpts, spaceHidden } from "./store";
 
-import { CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, ROW, SPACE } from "./tokens";
+import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, ROW, SPACE } from "./tokens";
 export interface ShortcutItem {
   readonly id: string;
   readonly label: string;
@@ -286,6 +286,16 @@ function GestureKbd(props: { label: string }) {
  * Reusable shortcut reference list with top search filter and
  * grouped rounded cards. Embeds cleanly in Settings → 快捷键 or inside `ShortcutsModal`.
  */
+const AUTHORING_SHORTCUT_GROUPS: ReadonlySet<string> = new Set(["workspace", "editor", "preview"]);
+
+function isAuthoringHiddenSafe(): boolean {
+  try {
+    return spaceHidden("authoring");
+  } catch {
+    return false;
+  }
+}
+
 export function ShortcutsList(props: {
   query?: string;
   onQueryChange?: (q: string) => void;
@@ -298,8 +308,23 @@ export function ShortcutsList(props: {
     internalQuery.set(next);
     props.onQueryChange?.(next);
   };
+  const expandedAuthoring = signal<Record<string, boolean>>({});
 
   const groups = computed(() => filterShortcutGroups(query()));
+
+  const isGroupCollapsible = (groupId: string) =>
+    AUTHORING_SHORTCUT_GROUPS.has(groupId) && isAuthoringHiddenSafe();
+
+  const isGroupExpanded = (groupId: string) => {
+    if (query().trim().length > 0) return true;
+    if (!isGroupCollapsible(groupId)) return true;
+    return Boolean(expandedAuthoring()[groupId]);
+  };
+
+  const toggleGroup = (groupId: string) => {
+    const cur = expandedAuthoring();
+    expandedAuthoring.set({ ...cur, [groupId]: !cur[groupId] });
+  };
 
   const listContent = (
     <View style={{ gap: SPACE[24] }}>
@@ -314,54 +339,105 @@ export function ShortcutsList(props: {
         }
       >
         <Each of={groups()} key={(g) => g.id}>
-          {(group) => (
-            <View style={{ gap: SPACE[8] }}>
-              <Text
-                style={{ fontSize: FONT_SIZE.strong, lineHeight: LINE_HEIGHT.strong, fontWeight: FONT_WEIGHT.semibold }}
-                class="text-foreground"
-              >
-                {group().title}
-              </Text>
-              <View style={{ gap: SPACE[4] }}>
-                <Each of={group().items} key={(it) => it.id}>
-                  {(item) => (
-                    <View
-                      style={{
-                        height: ROW.menu,
-                        flexDirection: "row",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        gap: SPACE[12],
-                      }}
+          {(group) => {
+            const collapsible = () => isGroupCollapsible(group().id);
+            const expanded = () => isGroupExpanded(group().id);
+            return (
+              <View style={{ gap: SPACE[8] }}>
+                <If
+                  when={collapsible()}
+                  else={
+                    <Text
+                      style={{ fontSize: FONT_SIZE.strong, lineHeight: LINE_HEIGHT.strong, fontWeight: FONT_WEIGHT.semibold }}
+                      class="text-foreground"
                     >
-                      <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8], flexShrink: 1, minWidth: 0 }}>
-                        <TruncText style={{ fontSize: FONT_SIZE.body, lineHeight: LINE_HEIGHT.body, flexShrink: 1, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-foreground">
-                          {item().label}
-                        </TruncText>
-                        {item().context && (
-                          <View
-                            style={{ height: 18, paddingLeft: SPACE[6], paddingRight: SPACE[6], borderRadius: RADIUS.xs, justifyContent: "center", flexShrink: 0 }} // token-exempt: compact inline keycap height
-                            class="bg-muted"
-                          >
-                            <Text style={{ fontSize: FONT_SIZE.micro, lineHeight: LINE_HEIGHT.micro }} class="text-muted-foreground">
-                              {item().context}
-                            </Text>
-                          </View>
-                        )}
-                      </View>
-                      <View style={{ flexShrink: 0 }}>
-                        {item().keys ? (
-                          <Kbd keys={item().keys!} />
-                        ) : item().gesture ? (
-                          <GestureKbd label={formatGesture(item().gesture!)} />
-                        ) : null}
-                      </View>
+                      {group().title}
+                    </Text>
+                  }
+                >
+                  <View
+                    testID={`shortcuts-group-toggle-${group().id}`}
+                    onPress={() => toggleGroup(group().id)}
+                    class={`hover:bg-muted active:bg-accent ${FOCUS_RING}`}
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: SPACE[8],
+                      height: CONTROL.md,
+                      paddingLeft: SPACE[6],
+                      paddingRight: SPACE[8],
+                      marginLeft: -SPACE[6],
+                      borderRadius: RADIUS.sm,
+                      ...colorTransition(),
+                    }}
+                  >
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6], flexShrink: 1, minWidth: 0 }}>
+                      <Icon name={expanded() ? "chevronDown" : "chevronRight"} size="sm" tone="muted-foreground" />
+                      <Text
+                        style={{
+                          fontSize: FONT_SIZE.strong,
+                          lineHeight: LINE_HEIGHT.strong,
+                          fontWeight: FONT_WEIGHT.semibold,
+                          numberOfLines: 1,
+                          textOverflow: "ellipsis",
+                        }}
+                        class="text-secondary-foreground"
+                      >
+                        {group().title}
+                      </Text>
                     </View>
-                  )}
-                </Each>
+                    <Text
+                      style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption, fontVariant: ["tabular-nums"], flexShrink: 0 }}
+                      class="text-muted-foreground"
+                    >
+                      {group().items.length}
+                    </Text>
+                  </View>
+                </If>
+                <If when={expanded()}>
+                  <View style={{ gap: SPACE[4] }}>
+                    <Each of={group().items} key={(it) => it.id}>
+                      {(item) => (
+                        <View
+                          style={{
+                            height: ROW.menu,
+                            flexDirection: "row",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: SPACE[12],
+                          }}
+                        >
+                          <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8], flexShrink: 1, minWidth: 0 }}>
+                            <TruncText style={{ fontSize: FONT_SIZE.body, lineHeight: LINE_HEIGHT.body, flexShrink: 1, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-foreground">
+                              {item().label}
+                            </TruncText>
+                            {item().context && (
+                              <View
+                                style={{ height: 18, paddingLeft: SPACE[6], paddingRight: SPACE[6], borderRadius: RADIUS.xs, justifyContent: "center", flexShrink: 0 }} // token-exempt: compact inline keycap height
+                                class="bg-muted"
+                              >
+                                <Text style={{ fontSize: FONT_SIZE.micro, lineHeight: LINE_HEIGHT.micro }} class="text-muted-foreground">
+                                  {item().context}
+                                </Text>
+                              </View>
+                            )}
+                          </View>
+                          <View style={{ flexShrink: 0 }}>
+                            {item().keys ? (
+                              <Kbd keys={item().keys!} />
+                            ) : item().gesture ? (
+                              <GestureKbd label={formatGesture(item().gesture!)} />
+                            ) : null}
+                          </View>
+                        </View>
+                      )}
+                    </Each>
+                  </View>
+                </If>
               </View>
-            </View>
-          )}
+            );
+          }}
         </Each>
       </If>
     </View>

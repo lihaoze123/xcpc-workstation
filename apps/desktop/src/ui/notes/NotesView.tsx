@@ -1,50 +1,60 @@
-// 笔记 (Phase 10 §4.2): a Memos-style timeline over the workspace's `notes/*.md`.
-// - Left sidebar (collapsible): search, then tags with counts (a tag narrows the timeline).
-// - Main column (~720pt, centered): the composer (Markdown editor growing from 3 rows, `mod+Enter`
-//   publishes, pasted images go to `notes/assets/`, `@` links an object), then the notes newest
-//   first: Core-rendered `TextView` cards, tall ones folded, link chips that open their object.
-// - A card edits in place (double-click or hover 「编辑」): it saves itself as you type,
-//   `mod+Enter` / `Escape` leave editing.
-// - Entered from an object (做题, a wiki page, a skill, a VP review), the timeline shows only the
-//   notes about it under a context chip, and a note written there links it.
+// 笔记 (Phase 10 §4 / Phase 10.5 §3): a Memos-style timeline over the workspace's `notes/*.md`.
+// - Left sidebar (collapsible): 150ms debounced search, "All notes", conditional "Pinned N"
+//   filter (only when pinned > 0), and tags with counts.
+// - Main column (~720pt, centered): composer with `/` slash commands, `@` link picker, `+` local
+//   image/attachment import, and fullscreen toggle; then notes (pinned first, newest first) with
+//   Core-rendered `TextView`, fold toggle, link chips, pin/unpin, promote-to-snippet, and
+//   fullscreen reading / split-pane live-preview editor overlay.
 
-import { batch, cleanup, colorScheme, computed, effect, Image, openUrl, Scroll, signal, Text, untracked, View, type Bounds, type JSX } from "nsh";
-import { TextView, type TextViewImage } from "nsh/base";
+import { batch, cleanup, computed, effect, Scroll, signal, Text, untracked, View, type Bounds } from "nsh";
+import type { EditorRef } from "nsh/base";
 import { Icon } from "../Icon";
 import { locale, t } from "../i18n";
-import { formatAbsoluteDateTime, formatRelativeTime, isSafeExternalUrl } from "../info/infoLogic";
-import { MissingImage, naturalSize, READER_TEXT_CLASSES, READER_TEXT_STYLES } from "../info/WikiReader";
-import { inkWikiFormulas } from "../info/wikiLogic";
+import { formatAbsoluteDateTime, formatRelativeTime } from "../info/infoLogic";
 import { Btn, FOCUS_RING, IconBtn, SearchInput, tip } from "../kit";
 import { FilterEmpty, SectionEmpty, SidebarRow, SidebarToggle, Toolbar, WithSidebar } from "../layout";
-import { AppMenu } from "../Menu";
+import { AppMenu, type MenuEntry } from "../Menu";
 import { DialogHeader, Modal } from "../Modal";
 import { MarkdownEditor } from "../studio/MarkdownEditor";
+import { SlashPopover } from "../studio/SlashPopover";
 import {
   activeRevision,
   clearNotesContext,
-  focusPracticeContest,
-  goInfoWiki,
   info,
-  jumpToSkillNode,
-  jumpToSnippet,
+  newSnippetSeed,
   notesContext,
-  openVp,
+  openNewSnippetModal,
   refresh,
+  selectedSnippetSlug,
   setSidebarOpen,
   sidebarOpen,
+  snippetsRevision,
 } from "../store";
-import { token } from "../theme";
 import { showToast } from "../Toast";
 import { colorTransition, CONTROL, FONT_SIZE, GUTTER, LINE_HEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
-import { LINK_ICON, labelText } from "./linkUi";
+import { createCompactSlash } from "./compactSlash";
+import { LinkChip } from "./LinkChip";
+import { LINK_ICON, labelText, openNoteLink } from "./linkUi";
 import { MentionPopover } from "./MentionPopover";
-import { notesDelete, notesImportImage, notesList, notesReadAsset, notesWrite } from "./notesBridge";
+import { NoteFullscreenView } from "./NoteFullscreenView";
+import { NoteMarkdownView } from "./noteImages";
+import {
+  notesDelete,
+  notesImportImage,
+  notesList,
+  notesSetPinned,
+  notesWrite,
+  notesWriteSnippetFile,
+  pickAndImportNoteAsset,
+} from "./notesBridge";
+import { clearNoteOpenRequest, noteOpenRequest } from "./notesNav";
+import { extractSnippetSeedFromNote } from "./promoteSnippet";
 import {
   contextDraftLink,
   linkKey,
   linkPairs,
   linksFromDraft,
+  NOTE_LINK_KINDS,
   type DraftLink,
   type NoteLinkKind,
   type NoteLinkLabel,
@@ -52,106 +62,19 @@ import {
   type NoteView,
 } from "./types";
 
+export { LinkChip } from "./LinkChip";
+
 /** The reading column's width (spec §4.2: about 720pt). */
 const COLUMN_W = 720;
 /** A card taller than this folds behind 「展开」. */
 const FOLD_H = 360;
 const PAGE = 30;
 const SAVE_DELAY_MS = 800;
+const SEARCH_DEBOUNCE_MS = 150;
 
 function unixOf(iso: string): number {
   const ms = Date.parse(iso);
   return Number.isFinite(ms) ? Math.floor(ms / 1000) : 0;
-}
-
-/** Opens the object a link chip names. */
-function openLink(kind: NoteLinkKind, target: string, label: NoteLinkLabel | undefined) {
-  switch (kind) {
-    case "problems":
-      if (label?.contest_id) focusPracticeContest(label.contest_id);
-      else if (label?.url && isSafeExternalUrl(label.url)) void openUrl(label.url).catch(() => {});
-      return;
-    case "vps":
-      openVp(target);
-      return;
-    case "wikis":
-      goInfoWiki({ docUid: target });
-      return;
-    case "skills":
-      jumpToSkillNode(target);
-      return;
-    case "snippets":
-      jumpToSnippet(target);
-      return;
-  }
-}
-
-// ── Images ───────────────────────────────────────────────────────────────────
-
-const imageCache = new Map<string, { uri: string; width: number; height: number } | null>();
-
-function renderNoteImage(image: TextViewImage): JSX.Element {
-  let loaded = imageCache.get(image.src);
-  if (loaded === undefined) {
-    const uri = notesReadAsset(image.src);
-    if (uri) {
-      const size = naturalSize(uri) ?? { width: COLUMN_W, height: Math.round(COLUMN_W / 2) };
-      const scale = Math.min(1, (COLUMN_W - 2 * SPACE[16]) / size.width);
-      loaded = { uri, width: Math.round(size.width * scale), height: Math.round(size.height * scale) };
-    } else {
-      loaded = null;
-    }
-    imageCache.set(image.src, loaded);
-  }
-  if (!loaded) return <MissingImage label={image.alt ?? ""} />;
-  return (
-    <Image
-      src={loaded.uri}
-      style={{ width: loaded.width, height: loaded.height, maxWidth: "100%", objectFit: "contain", borderRadius: RADIUS.sm }}
-    />
-  );
-}
-
-// ── Chips ────────────────────────────────────────────────────────────────────
-
-/** A linked object: kind icon and name; opens it, or (in the composer) drops it with ×. */
-export function LinkChip(props: {
-  kind: NoteLinkKind;
-  label: string;
-  missing?: boolean;
-  onPress?: () => void;
-  onRemove?: () => void;
-  testID?: string;
-}) {
-  return (
-    <View
-      testID={props.testID}
-      onPress={props.onPress}
-      class={props.onPress ? `border border-border hover:bg-muted ${FOCUS_RING}` : "border border-border"}
-      style={{
-        height: CONTROL.sm,
-        maxWidth: 260,
-        paddingLeft: SPACE[6],
-        paddingRight: props.onRemove ? SPACE[2] : SPACE[8],
-        borderRadius: RADIUS.sm,
-        flexDirection: "row",
-        alignItems: "center",
-        gap: SPACE[4],
-        ...colorTransition(),
-      }}
-    >
-      <Icon name={LINK_ICON[props.kind]} size="sm" tone="muted-foreground" />
-      <Text
-        style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption, numberOfLines: 1, textOverflow: "ellipsis", minWidth: 0, flexShrink: 1 }}
-        class={props.missing ? "text-muted-foreground line-through" : "text-secondary-foreground"}
-      >
-        {props.label}
-      </Text>
-      <If when={Boolean(props.onRemove)}>
-        <IconBtn size="sm" icon="x" tone="muted-foreground" tooltip={tip(t("notes.link.remove"))} onPress={() => props.onRemove?.()} />
-      </If>
-    </View>
-  );
 }
 
 // ── Composer ─────────────────────────────────────────────────────────────────
@@ -167,11 +90,12 @@ function NoteComposer(props: {
   /** Links a new note starts with (the context's). */
   initialLinks?: DraftLink[];
   onDone: (note?: NoteView) => void;
+  onOpenFullscreen: (draft: { note?: NoteView; body: string; links: DraftLink[] }) => void;
   testID?: string;
 }) {
   const editing = Boolean(props.note);
   let text = props.note?.body ?? "";
-  let editorRef: { setValue(v: string): void; focus(): void } | undefined;
+  let editorRef: EditorRef | undefined;
   const empty = signal(text.trim().length === 0);
   const links = signal<DraftLink[]>(
     props.note
@@ -200,7 +124,12 @@ function NoteComposer(props: {
     }
     if (!dirty || !props.note || !text.trim()) return undefined;
     dirty = false;
-    const res = notesWrite({ id: props.note.id, body: text, links: linksFromDraft(untracked(links)) });
+    const res = notesWrite({
+      id: props.note.id,
+      body: text,
+      links: linksFromDraft(untracked(links)),
+      pinned: props.note.pinned,
+    });
     if (!res.ok) {
       showToast({ tone: "issues", text: res.error ?? t("notes.saveFailed") });
       return undefined;
@@ -220,12 +149,14 @@ function NoteComposer(props: {
 
   /** Leaves editing, saving what is pending. */
   function finish() {
+    slash.close();
     const saved = save();
     refresh();
     props.onDone(saved);
   }
 
   function publish() {
+    slash.close();
     if (editing) {
       finish();
       return;
@@ -256,6 +187,47 @@ function NoteComposer(props: {
     scheduleSave();
   }
 
+  async function handlePickAsset() {
+    const res = await pickAndImportNoteAsset({
+      title: t("notes.composer.insertAsset"),
+    });
+    if (res.cancelled) return;
+    if (!res.ok || !res.markdown) {
+      showToast({ tone: "issues", text: res.error ?? t("notes.asset.importFailed") });
+      return;
+    }
+    if (editorRef) {
+      editorRef.insert(res.markdown);
+      editorRef.focus();
+    } else {
+      text = text ? `${text}\n${res.markdown}` : res.markdown;
+      empty.set(text.trim().length === 0);
+      scheduleSave();
+    }
+  }
+
+  const slash = createCompactSlash({
+    getEditor: () => editorRef,
+    getText: () => text,
+    onInsertImage: handlePickAsset,
+  });
+
+  function openFullscreen() {
+    slash.close();
+    const saved = editing ? save() : undefined;
+    props.onOpenFullscreen({
+      note: saved ?? props.note,
+      body: text,
+      links: untracked(links),
+    });
+    if (!editing) {
+      text = "";
+      empty.set(true);
+      editorRef?.setValue("");
+      links.set([...(props.initialLinks ?? [])]);
+    }
+  }
+
   return (
     <View
       testID={props.testID}
@@ -278,22 +250,43 @@ function NoteComposer(props: {
           text = v;
           empty.set(v.trim().length === 0);
           scheduleSave();
+          slash.syncFromEditor(v);
         }}
         onPasteImage={(ext, bytes) => {
           const res = notesImportImage(ext, bytes);
           if (res.error) showToast({ tone: "issues", text: res.error });
           return res.rel ?? null;
         }}
+        onInsertImage={handlePickAsset}
         onSubmit={publish}
         onCancel={editing ? finish : undefined}
-        onMentionTrigger={(anchor, remove) => mention.set({ anchor, remove })}
+        onMentionTrigger={(anchor, remove) => {
+          slash.close();
+          mention.set({ anchor, remove });
+        }}
       />
-      <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8], minHeight: CONTROL.sm }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6], minHeight: CONTROL.sm }}>
+        <IconBtn
+          testID={editing ? "notes-card-editor-add-asset" : "notes-composer-add-asset"}
+          size="sm"
+          icon="plus"
+          tone="muted-foreground"
+          tooltip={tip(t("notes.composer.insertAsset"))}
+          onPress={() => void handlePickAsset()}
+        />
         <View style={{ flex: 1, minWidth: 0, flexDirection: "row", flexWrap: "wrap", gap: SPACE[6] }}>
           <Each of={links()} key={(l) => linkKey(l.kind, l.target)}>
             {(l) => <LinkChip kind={l().kind} label={labelText(l().label)} onRemove={() => removeLink(l())} />}
           </Each>
         </View>
+        <IconBtn
+          testID={editing ? "notes-card-editor-fullscreen" : "notes-composer-fullscreen"}
+          size="sm"
+          icon="bookOpen"
+          tone="muted-foreground"
+          tooltip={tip(t("notes.fullscreen.open"))}
+          onPress={openFullscreen}
+        />
         <If
           when={editing}
           else={
@@ -328,6 +321,24 @@ function NoteComposer(props: {
           />
         )}
       </If>
+      <If when={Boolean(slash.state() && slash.anchor())}>
+        <SlashPopover
+          anchor={slash.anchor()!}
+          query={slash.state()!.query}
+          items={slash.state()!.items}
+          activeIndex={slash.activeIndex()}
+          navSeq={slash.navSeq()}
+          onQueryChange={slash.updateQuery}
+          onActiveChange={(idx) => slash.activeIndex.set(idx)}
+          onSelect={slash.accept}
+          onSubmit={slash.acceptSelected}
+          onCancel={slash.cancel}
+          onEmptyBackspace={slash.emptyBackspace}
+          onLeadingSpace={slash.leadingSpace}
+          onPointerInteract={() => {}}
+          onBlurOutside={() => slash.close()}
+        />
+      </If>
     </View>
   );
 }
@@ -339,20 +350,36 @@ function NoteCard(props: {
   labels: Record<string, NoteLinkLabel>;
   readOnly: boolean;
   onEdit: () => void;
+  onFullscreen: () => void;
+  onTogglePin: () => void;
+  onPromoteSnippet: () => void;
   onDelete: () => void;
 }) {
   const expanded = signal(false);
   const fullHeight = signal(0);
   const folds = () => fullHeight() > FOLD_H;
-  /** Formula ink for the appearance shown (see `inkWikiFormulas`). */
-  const ink = computed(() => {
-    void colorScheme();
-    return token("foreground") || null;
-  });
-  const blocks = computed(() => inkWikiFormulas(props.note.render.blocks, ink()));
-  const footnotes = computed(() => (props.note.render.footnotes ?? []).map((f) => ({ ...f, children: inkWikiFormulas(f.children, ink()) })));
   const created = () => unixOf(props.note.created);
   const chips = computed(() => linkPairs(props.note.links));
+
+  const menuEntries = computed<MenuEntry[]>(() => [
+    {
+      id: "pin",
+      label: props.note.pinned ? t("notes.card.unpin") : t("notes.card.pin"),
+      icon: props.note.pinned ? "pinOff" : "pin",
+    },
+    {
+      id: "fullscreen",
+      label: t("notes.fullscreen.open"),
+      icon: "bookOpen",
+    },
+    {
+      id: "promote",
+      label: t("notes.card.promoteSnippet"),
+      icon: "sparkles",
+    },
+    { separator: true, id: "sep" },
+    { id: "delete", label: t("notes.card.delete"), icon: "trash", destructive: true },
+  ]);
 
   return (
     <View
@@ -365,19 +392,7 @@ function NoteCard(props: {
     >
       <View style={{ maxHeight: expanded() ? undefined : FOLD_H, overflow: "hidden" }}>
         <View onLayout={(e) => fullHeight.set(e.bounds.size.height)}>
-          <TextView
-            document={{ blocks: blocks(), footnotes: footnotes() }}
-            selectable
-            classes={READER_TEXT_CLASSES}
-            styles={READER_TEXT_STYLES}
-            onLinkPress={(e) => {
-              if (isSafeExternalUrl(e.url)) void openUrl(e.url).catch(() => {});
-            }}
-            renderImage={renderNoteImage}
-            renderCustom={(node) =>
-              node.name === "blockedImage" ? <MissingImage label={node.attributes?.label ?? ""} url={node.attributes?.url ?? null} /> : <View />
-            }
-          />
+          <NoteMarkdownView doc={() => props.note.render} maxWidth={COLUMN_W} />
         </View>
       </View>
       <If when={folds()}>
@@ -393,6 +408,11 @@ function NoteCard(props: {
         </View>
       </If>
       <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8], minHeight: CONTROL.sm }}>
+        <If when={Boolean(props.note.pinned)}>
+          <View testID={`note-card-pin-badge-${props.note.id}`} tooltip={tip(t("notes.card.pinned"))} style={{ flexShrink: 0 }}>
+            <Icon name="pin" size="sm" tone="muted-foreground" />
+          </View>
+        </If>
         <View tooltip={tip(formatAbsoluteDateTime(created()))} style={{ flexShrink: 0 }}>
           <Text style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], numberOfLines: 1 }} class="text-muted-foreground">
             {formatRelativeTime(created(), locale())}
@@ -407,25 +427,35 @@ function NoteCard(props: {
                   kind={c().kind}
                   label={labelText(label()?.label) || c().target}
                   missing={label()?.missing}
-                  onPress={label()?.missing ? undefined : () => openLink(c().kind, c().target, label())}
+                  onPress={label()?.missing ? undefined : () => openNoteLink(c().kind, c().target, label())}
                 />
               );
             }}
           </Each>
         </View>
-        <If when={!props.readOnly}>
-          <View class="opacity-0 group-hover:opacity-100" style={{ flexDirection: "row", alignItems: "center", gap: SPACE[2], flexShrink: 0 }}>
+        <View class="opacity-0 group-hover:opacity-100" style={{ flexDirection: "row", alignItems: "center", gap: SPACE[2], flexShrink: 0 }}>
+          <IconBtn
+            testID={`note-card-fullscreen-${props.note.id}`}
+            size="sm"
+            icon="bookOpen"
+            tooltip={tip(t("notes.fullscreen.open"))}
+            onPress={props.onFullscreen}
+          />
+          <If when={!props.readOnly}>
             <IconBtn testID={`note-card-edit-${props.note.id}`} size="sm" icon="pencil" tooltip={tip(t("notes.card.edit"))} onPress={props.onEdit} />
             <AppMenu
               align="end"
-              entries={[{ id: "delete", label: t("notes.card.delete"), icon: "trash", destructive: true }]}
+              entries={menuEntries()}
               onSelect={(id) => {
-                if (id === "delete") props.onDelete();
+                if (id === "pin") props.onTogglePin();
+                else if (id === "fullscreen") props.onFullscreen();
+                else if (id === "promote") props.onPromoteSnippet();
+                else if (id === "delete") props.onDelete();
               }}
               trigger={<IconBtn testID={`note-card-more-${props.note.id}`} size="sm" icon="ellipsis" tooltip={tip(t("notes.card.more"))} />}
             />
-          </View>
-        </If>
+          </If>
+        </View>
       </View>
     </View>
   );
@@ -433,15 +463,50 @@ function NoteCard(props: {
 
 // ── The space ────────────────────────────────────────────────────────────────
 
+interface FullscreenState {
+  note?: NoteView;
+  initialBody?: string;
+  initialLinks?: DraftLink[];
+  initialMode: "read" | "edit";
+}
+
 export function NotesView(props: { active: boolean }) {
   const rev = activeRevision(() => props.active);
-  const query = signal("");
+  const queryInput = signal("");
+  const debouncedQuery = signal("");
   const tag = signal<string | undefined>(undefined);
+  const pinnedOnly = signal(false);
+  const linkKind = signal<NoteLinkKind | undefined>(undefined);
   const limit = signal(PAGE);
   const editingId = signal<string | undefined>(undefined);
   const deleting = signal<NoteView | undefined>(undefined);
+  const fullscreen = signal<FullscreenState | undefined>(undefined);
+  const pendingPromote = signal<{ noteId: string; baseRev: number; notesContent: string } | undefined>(undefined);
   const readOnly = () => info().readOnly;
   const context = () => notesContext()?.link;
+  let searchTimer: ReturnType<typeof setTimeout> | undefined;
+  let lastHandledOpenSeq = 0;
+
+  // 150ms debounced search: input stays instantaneous while backend queries are throttled.
+  function onSearchChange(v: string) {
+    queryInput.set(v);
+    if (searchTimer !== undefined) {
+      clearTimeout(searchTimer);
+      searchTimer = undefined;
+    }
+    if (!v.trim()) {
+      debouncedQuery.set("");
+      return;
+    }
+    searchTimer = setTimeout(() => {
+      searchTimer = undefined;
+      debouncedQuery.set(v);
+    }, SEARCH_DEBOUNCE_MS);
+  }
+
+  cleanup(() => {
+    if (searchTimer !== undefined) clearTimeout(searchTimer);
+  });
 
   // A new context starts from the top of its notes.
   effect(() => {
@@ -450,13 +515,99 @@ export function NotesView(props: { active: boolean }) {
       batch(() => {
         limit.set(PAGE);
         editingId.set(undefined);
+        fullscreen.set(undefined);
       }),
     );
   });
 
   const data = computed<NotesListResult>(() => {
     void rev();
-    return notesList({ query: query() || undefined, tag: tag(), link: context(), limit: limit() });
+    return notesList({
+      query: debouncedQuery() || undefined,
+      tag: tag(),
+      link: context(),
+      link_kind: linkKind(),
+      pinned: pinnedOnly() ? true : undefined,
+      limit: limit(),
+    });
+  });
+
+  const pinnedCount = () => data().pinned ?? 0;
+
+  // If the last pinned note is unpinned while viewing the pinned filter, return to all notes.
+  effect(() => {
+    if (pinnedOnly() && pinnedCount() === 0) {
+      untracked(() => pinnedOnly.set(false));
+    }
+  });
+
+  // Honor external open-note requests (e.g. CommandPalette clicking a note search result).
+  effect(() => {
+    const req = noteOpenRequest();
+    if (!req || req.seq === lastHandledOpenSeq) return;
+    lastHandledOpenSeq = req.seq;
+    untracked(() => {
+      clearNoteOpenRequest();
+      const currentList = data().notes;
+      let target = currentList.find((n) => n.id === req.id);
+      if (!target) {
+        const broad = notesList({ limit: 200 });
+        target = broad.notes.find((n) => n.id === req.id);
+      }
+      if (!target) return;
+      if (req.fullscreen) {
+        editingId.set(undefined);
+        fullscreen.set({ note: target, initialMode: req.mode });
+      } else {
+        batch(() => {
+          queryInput.set("");
+          debouncedQuery.set("");
+          tag.set(undefined);
+          pinnedOnly.set(false);
+          linkKind.set(undefined);
+          fullscreen.set(undefined);
+        });
+      }
+    });
+  });
+
+  // Complete snippet promotion once `NewSnippetModal` creates the snippet:
+  // persist note markdown into `notes.md` and link `snippets:<slug>` back onto the note.
+  effect(() => {
+    const pending = pendingPromote();
+    if (!pending) return;
+    const sRev = snippetsRevision();
+    const modalSeed = newSnippetSeed();
+    untracked(() => {
+      if (sRev > pending.baseRev) {
+        const slug = selectedSnippetSlug();
+        pendingPromote.set(undefined);
+        if (!slug) return;
+        if (pending.notesContent) {
+          notesWriteSnippetFile(slug, "notes.md", pending.notesContent);
+        }
+        const curNote =
+          data().notes.find((n) => n.id === pending.noteId) ??
+          notesList({ limit: 200 }).notes.find((n) => n.id === pending.noteId);
+        if (curNote) {
+          const existing = curNote.links.snippets ?? [];
+          if (!existing.includes(slug)) {
+            const nextLinks = { ...curNote.links, snippets: [...existing, slug] };
+            notesWrite({
+              id: curNote.id,
+              body: curNote.body,
+              links: nextLinks,
+              pinned: curNote.pinned,
+            });
+            refresh();
+          }
+        }
+        showToast({ tone: "success", text: t("notes.promote.linked", { slug }) });
+      } else if (modalSeed === undefined) {
+        // Modal was closed without creating a snippet.
+        pendingPromote.set(undefined);
+      }
+    });
   });
 
   const contextLabel = () => {
@@ -476,7 +627,30 @@ export function NotesView(props: { active: boolean }) {
     return draft ? [draft] : [];
   });
 
-  const filtered = () => Boolean(query() || tag() || context());
+  const filtered = () => Boolean(debouncedQuery() || tag() || pinnedOnly() || linkKind() || context());
+
+  function togglePin(note: NoteView) {
+    const res = notesSetPinned(note.id, !note.pinned);
+    if (!res.ok) {
+      showToast({ tone: "issues", text: res.error ?? t("notes.pinFailed") });
+      return;
+    }
+    refresh();
+  }
+
+  function promoteToSnippet(note: NoteView) {
+    const seed = extractSnippetSeedFromNote(note);
+    pendingPromote.set({
+      noteId: note.id,
+      baseRev: untracked(snippetsRevision),
+      notesContent: seed.notesContent,
+    });
+    openNewSnippetModal({
+      code: seed.code,
+      title: seed.title,
+      sourceProblem: seed.sourceProblem,
+    });
+  }
 
   function confirmDelete() {
     const n = deleting();
@@ -484,16 +658,58 @@ export function NotesView(props: { active: boolean }) {
     if (!n) return;
     const res = notesDelete(n.id);
     if (!res.ok) showToast({ tone: "issues", text: res.error ?? t("notes.deleteFailed") });
-    else refresh();
+    else {
+      if (untracked(fullscreen)?.note?.id === n.id) fullscreen.set(undefined);
+      refresh();
+    }
   }
+
+  const linkKindMenuEntries = computed<MenuEntry[]>(() => [
+    { id: "all", label: t("notes.filter.allLinks"), checked: !linkKind() },
+    { separator: true, id: "sep" },
+    ...NOTE_LINK_KINDS.map((k) => ({
+      id: k,
+      label: t(`notes.kind.${k}`),
+      icon: LINK_ICON[k],
+      checked: linkKind() === k,
+    })),
+  ]);
 
   const sidebar = (
     <>
       <Toolbar>
-        <SearchInput testID="notes-search" value={query()} onChange={(v) => query.set(v)} placeholder={t("notes.search")} style={{ flex: 1, minWidth: 0 }} />
+        <SearchInput testID="notes-search" value={queryInput()} onChange={onSearchChange} placeholder={t("notes.search")} style={{ flex: 1, minWidth: 0 }} />
       </Toolbar>
       <Scroll style={{ flex: 1, minHeight: 0 }} contentStyle={{ paddingHorizontal: SPACE[8], paddingTop: SPACE[8], paddingBottom: SPACE[12], gap: SPACE[2] }}>
-        <SidebarRow testID="notes-tag-all" icon="notebookPen" label={t("notes.allNotes")} count={data().all} active={!tag()} onPress={() => tag.set(undefined)} />
+        <SidebarRow
+          testID="notes-tag-all"
+          icon="notebookPen"
+          label={t("notes.allNotes")}
+          count={data().all}
+          active={!tag() && !pinnedOnly()}
+          onPress={() =>
+            batch(() => {
+              tag.set(undefined);
+              pinnedOnly.set(false);
+            })
+          }
+        />
+        <If when={pinnedCount() > 0}>
+          <SidebarRow
+            testID="notes-filter-pinned"
+            icon="pin"
+            label={t("notes.pinned")}
+            count={pinnedCount()}
+            active={pinnedOnly()}
+            onPress={() =>
+              batch(() => {
+                const next = !pinnedOnly();
+                pinnedOnly.set(next);
+                if (next) tag.set(undefined);
+              })
+            }
+          />
+        </If>
         <Each of={data().tags} key={(x) => x.tag}>
           {(x) => (
             <SidebarRow
@@ -502,7 +718,13 @@ export function NotesView(props: { active: boolean }) {
               label={x().tag}
               count={x().count}
               active={tag() === x().tag}
-              onPress={() => tag.set(tag() === x().tag ? undefined : x().tag)}
+              onPress={() =>
+                batch(() => {
+                  const next = tag() === x().tag ? undefined : x().tag;
+                  tag.set(next);
+                  if (next) pinnedOnly.set(false);
+                })
+              }
             />
           )}
         </Each>
@@ -512,89 +734,176 @@ export function NotesView(props: { active: boolean }) {
 
   return (
     <View testID="notes-view" style={{ flex: 1, minHeight: 0, flexDirection: "row" }}>
-      <WithSidebar open={sidebarOpen("notes")} width="wide" testID="notes-sidebar" sidebar={sidebar}>
-        <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
-          <Toolbar>
-            <SidebarToggle testID="notes-sidebar-toggle" open={sidebarOpen("notes")} onToggle={() => setSidebarOpen("notes", !sidebarOpen("notes"))} />
-          </Toolbar>
-          <Scroll
-            testID="notes-scroll"
-            style={{ flex: 1, minHeight: 0 }}
-            scrollEventThrottle={100}
-            onScroll={(e) => {
-              const nearEnd = e.offset.y + e.size.height >= e.contentSize.height - 600;
-              if (nearEnd && untracked(data).notes.length < untracked(data).total) limit.set(untracked(limit) + PAGE);
-            }}
-            contentStyle={{ paddingHorizontal: GUTTER, paddingTop: SPACE[4], paddingBottom: SPACE[48], alignItems: "center" }}
-          >
-            <View style={{ width: "100%", maxWidth: COLUMN_W, gap: SPACE[12] }}>
-              <If when={!readOnly()}>
-                <NoteComposer testID="notes-composer" active={() => props.active && !editingId()} initialLinks={initialLinks()} onDone={() => {}} />
-              </If>
-
-              <If when={Boolean(context())}>
-                <View testID="notes-context" style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8], minHeight: CONTROL.md }}>
-                  <View
-                    class="bg-accent"
-                    style={{ height: CONTROL.sm, maxWidth: 360, paddingLeft: SPACE[8], paddingRight: SPACE[2], borderRadius: RADIUS.sm, flexDirection: "row", alignItems: "center", gap: SPACE[4] }}
-                  >
-                    <Icon name={contextKind() === "contest" ? "trophy" : LINK_ICON[(contextKind() ?? "problems") as NoteLinkKind]} size="sm" tone="secondary-foreground" />
-                    <Text style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis", minWidth: 0, flexShrink: 1 }} class="text-foreground">
-                      {labelText(contextLabel()?.label) || (context() ?? "")}
-                    </Text>
-                    <IconBtn testID="notes-context-clear" size="sm" icon="x" tone="muted-foreground" tooltip={tip(t("notes.context.clear"))} onPress={clearNotesContext} />
-                  </View>
-                </View>
-              </If>
-
-              <If
-                when={data().notes.length > 0}
-                else={
-                  filtered() ? (
-                    <FilterEmpty
-                      message={t("notes.filterEmpty")}
-                      onClear={() =>
-                        batch(() => {
-                          query.set("");
-                          tag.set(undefined);
-                          clearNotesContext();
+      <If
+        when={fullscreen()}
+        else={
+          <WithSidebar open={sidebarOpen("notes")} width="wide" testID="notes-sidebar" sidebar={sidebar}>
+            <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
+              <Toolbar>
+                <SidebarToggle testID="notes-sidebar-toggle" open={sidebarOpen("notes")} onToggle={() => setSidebarOpen("notes", !sidebarOpen("notes"))} />
+                <View style={{ flex: 1 }} />
+                <AppMenu
+                  align="end"
+                  entries={linkKindMenuEntries()}
+                  onSelect={(id) => linkKind.set(id === "all" ? undefined : (id as NoteLinkKind))}
+                  trigger={
+                    <View
+                      testID="notes-link-kind-filter"
+                      class={
+                        linkKind()
+                          ? `bg-accent border border-border hover:bg-muted ${FOCUS_RING}`
+                          : `border border-transparent hover:bg-muted ${FOCUS_RING}`
+                      }
+                      style={{
+                        height: CONTROL.sm,
+                        paddingHorizontal: SPACE[8],
+                        borderRadius: RADIUS.sm,
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: SPACE[4],
+                        ...colorTransition(),
+                      }}
+                    >
+                      <Icon
+                        name={linkKind() ? LINK_ICON[linkKind()!] : "link"}
+                        size="sm"
+                        tone={linkKind() ? "foreground" : "muted-foreground"}
+                      />
+                      <Text
+                        style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption, numberOfLines: 1, textOverflow: "ellipsis" }}
+                        class={linkKind() ? "text-foreground" : "text-secondary-foreground"}
+                      >
+                        {linkKind() ? t(`notes.kind.${linkKind()!}`) : t("notes.filter.byLink")}
+                      </Text>
+                      <Icon name="chevronDown" size="sm" tone="muted-foreground" />
+                    </View>
+                  }
+                />
+              </Toolbar>
+              <Scroll
+                testID="notes-scroll"
+                style={{ flex: 1, minHeight: 0 }}
+                scrollEventThrottle={100}
+                onScroll={(e) => {
+                  const nearEnd = e.offset.y + e.size.height >= e.contentSize.height - 600;
+                  if (nearEnd && untracked(data).notes.length < untracked(data).total) limit.set(untracked(limit) + PAGE);
+                }}
+                contentStyle={{ paddingHorizontal: GUTTER, paddingTop: SPACE[4], paddingBottom: SPACE[48], alignItems: "center" }}
+              >
+                <View style={{ width: "100%", maxWidth: COLUMN_W, gap: SPACE[12] }}>
+                  <If when={!readOnly()}>
+                    <NoteComposer
+                      testID="notes-composer"
+                      active={() => props.active && !editingId() && !fullscreen()}
+                      initialLinks={initialLinks()}
+                      onDone={() => {}}
+                      onOpenFullscreen={(draft) =>
+                        fullscreen.set({
+                          note: draft.note,
+                          initialBody: draft.body,
+                          initialLinks: draft.links,
+                          initialMode: "edit",
                         })
                       }
                     />
-                  ) : (
-                    <SectionEmpty message={t("notes.empty")} />
-                  )
-                }
-              >
-                <Each of={data().notes} key={(n) => n.id}>
-                  {(n) => (
-                    <If
-                      when={editingId() === n().id}
-                      else={
-                        <NoteCard
-                          note={n()}
-                          labels={data().labels}
-                          readOnly={readOnly()}
-                          onEdit={() => editingId.set(n().id)}
-                          onDelete={() => deleting.set(n())}
+                  </If>
+
+                  <If when={Boolean(context())}>
+                    <View testID="notes-context" style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8], minHeight: CONTROL.md }}>
+                      <View
+                        class="bg-accent"
+                        style={{ height: CONTROL.sm, maxWidth: 360, paddingLeft: SPACE[8], paddingRight: SPACE[2], borderRadius: RADIUS.sm, flexDirection: "row", alignItems: "center", gap: SPACE[4] }}
+                      >
+                        <Icon name={contextKind() === "contest" ? "trophy" : LINK_ICON[(contextKind() ?? "problems") as NoteLinkKind]} size="sm" tone="secondary-foreground" />
+                        <Text style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis", minWidth: 0, flexShrink: 1 }} class="text-foreground">
+                          {labelText(contextLabel()?.label) || (context() ?? "")}
+                        </Text>
+                        <IconBtn testID="notes-context-clear" size="sm" icon="x" tone="muted-foreground" tooltip={tip(t("notes.context.clear"))} onPress={clearNotesContext} />
+                      </View>
+                    </View>
+                  </If>
+
+                  <If
+                    when={data().notes.length > 0}
+                    else={
+                      filtered() ? (
+                        <FilterEmpty
+                          message={t("notes.filterEmpty")}
+                          onClear={() =>
+                            batch(() => {
+                              queryInput.set("");
+                              debouncedQuery.set("");
+                              tag.set(undefined);
+                              pinnedOnly.set(false);
+                              linkKind.set(undefined);
+                              clearNotesContext();
+                            })
+                          }
                         />
-                      }
-                    >
-                      <NoteComposer
-                        testID="notes-card-editor"
-                        active={() => props.active}
-                        note={n()}
-                        labels={data().labels}
-                        onDone={() => editingId.set(undefined)}
-                      />
-                    </If>
-                  )}
-                </Each>
-              </If>
+                      ) : (
+                        <SectionEmpty message={t("notes.empty")} />
+                      )
+                    }
+                  >
+                    <Each of={data().notes} key={(n) => n.id}>
+                      {(n) => (
+                        <If
+                          when={editingId() === n().id}
+                          else={
+                            <NoteCard
+                              note={n()}
+                              labels={data().labels}
+                              readOnly={readOnly()}
+                              onEdit={() => editingId.set(n().id)}
+                              onFullscreen={() => fullscreen.set({ note: n(), initialMode: "read" })}
+                              onTogglePin={() => togglePin(n())}
+                              onPromoteSnippet={() => promoteToSnippet(n())}
+                              onDelete={() => deleting.set(n())}
+                            />
+                          }
+                        >
+                          <NoteComposer
+                            testID="notes-card-editor"
+                            active={() => props.active && !fullscreen()}
+                            note={n()}
+                            labels={data().labels}
+                            onDone={() => editingId.set(undefined)}
+                            onOpenFullscreen={(draft) => {
+                              editingId.set(undefined);
+                              fullscreen.set({
+                                note: draft.note ?? n(),
+                                initialBody: draft.body,
+                                initialLinks: draft.links,
+                                initialMode: "edit",
+                              });
+                            }}
+                          />
+                        </If>
+                      )}
+                    </Each>
+                  </If>
+                </View>
+              </Scroll>
             </View>
-          </Scroll>
-        </View>
-      </WithSidebar>
+          </WithSidebar>
+        }
+      >
+        {(fs) => (
+          <NoteFullscreenView
+            active={() => props.active}
+            note={fs().note}
+            labels={() => data().labels}
+            initialBody={fs().initialBody}
+            initialLinks={fs().initialLinks}
+            initialMode={fs().initialMode}
+            readOnly={readOnly()}
+            onBack={() => fullscreen.set(undefined)}
+            onTogglePin={togglePin}
+            onPromoteSnippet={promoteToSnippet}
+            onDelete={(n) => deleting.set(n)}
+          />
+        )}
+      </If>
 
       <Modal open={Boolean(deleting())} onClose={() => deleting.set(undefined)} width={400} testID="notes-delete-modal">
         <View style={{ padding: SPACE[20], gap: SPACE[16] }}>
@@ -608,4 +917,3 @@ export function NotesView(props: { active: boolean }) {
     </View>
   );
 }
-

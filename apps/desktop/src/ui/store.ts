@@ -454,7 +454,7 @@ export type SettingsSection =
   | "editor"
   | "shortcuts"
   | "about";
-export const settingsSection = signal<SettingsSection>("workspace");
+export const settingsSection = signal<SettingsSection>("accounts");
 /** Category filter of Settings → Extensions (Phase 9D §5.1). */
 export const extensionsFilter = signal<ExtFilter>("all");
 
@@ -644,6 +644,9 @@ export function goSpace(next: Space) {
     studio.set(undefined);
     activeSnippetStudio.set(undefined);
     activeTrdStudio.set(undefined);
+    if (target === "settings" && !hasWorkspace() && (settingsSection() === "workspace" || settingsSection() === "layout")) {
+      settingsSection.set("accounts");
+    }
     space.set(target);
   });
   savePrefs({ lastSpace: target, lastTarget: null, lastId: null, lastLabel: null });
@@ -996,6 +999,35 @@ export async function newWorkspace(template?: string, opts?: { initialSpace?: Sp
   if (adopt(preview.initWorkspace(picked.path, template ?? null), t("ctx.newWorkspace")) && opts?.initialSpace) {
     goSpace(opts.initialSpace);
   }
+}
+
+/** Default path for the one-click personal training workspace (e.g. `~/XCPC`). */
+export function defaultPersonalWorkspaceDir(): string {
+  try {
+    return typeof preview.defaultPersonalWorkspaceDir === "function" ? preview.defaultPersonalWorkspaceDir() : "";
+  } catch {
+    return "";
+  }
+}
+
+/** Opens or initializes the default personal training workspace (`~/XCPC`) in one click. */
+export function quickStartPersonalWorkspace(): { ok: boolean; hidAuthoring: boolean } {
+  if (typeof preview.quickStartPersonalWorkspace !== "function") {
+    return { ok: false, hidAuthoring: false };
+  }
+  const next = preview.quickStartPersonalWorkspace();
+  if (!adopt(next, t("ctx.newWorkspace"))) {
+    return { ok: false, hidAuthoring: false };
+  }
+  let hidAuthoring = false;
+  if (next.problems.length === 0 && next.contests.length === 0 && !spaceHidden("authoring") && canHideSpace("authoring")) {
+    setSpaceHidden("authoring", true);
+    hidAuthoring = true;
+  }
+  if (!spaceHidden("training")) {
+    goSpace("training");
+  }
+  return { ok: true, hidAuthoring };
 }
 
 /** Opens a workspace from the recent list. */

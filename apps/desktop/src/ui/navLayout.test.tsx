@@ -1,4 +1,5 @@
 import { describe, expect, open, test } from "nsh/test";
+import { spaceVisible, visibleSpaces } from "./logic";
 
 describe("Settings → 侧栏 (Phase 10 §1.2)", () => {
   test("lists spaces in rail order, hides one, and never lets tools or the last space be switched off", async () => {
@@ -23,5 +24,13 @@ describe("Settings → 侧栏 (Phase 10 §1.2)", () => {
     for (const sp of ["training", "notes", "info"]) await app.press(`id:settings-nav-switch-${sp}`);
     expect(app.enabled("id:settings-nav-switch-authoring")).toBe(false);
     expect(app.texts().filter((s) => /^Ctrl\+\d$/.test(s))).toEqual(["Ctrl+1", "Ctrl+2"]);
+  });
+
+  test("allows read-only info browsing without an open workspace", () => {
+    const opts = { hasWorkspace: false };
+    expect(spaceVisible("info", opts)).toBe(true);
+    expect(spaceVisible("training", opts)).toBe(false);
+    expect(spaceVisible("notes", opts)).toBe(false);
+    expect(visibleSpaces(opts)).toEqual(["info", "tools", "settings"]);
   });
 });

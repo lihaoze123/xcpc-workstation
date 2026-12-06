@@ -5,7 +5,7 @@
 
 import { cleanup, Clipboard, computed, effect, signal, Text, View } from "nsh";
 import { Command, type CommandEntry, type CommandItem, type CommandRef } from "nsh/base";
-import { t } from "./i18n";
+import { t, resolveLocalized } from "./i18n";
 import { Kbd, TruncText } from "./kit";
 import { Icon, type IconName } from "./Icon";
 import { FilterEmpty } from "./layout";
@@ -27,6 +27,8 @@ import {
   type PluginCommandAction,
   type RegisteredPluginCommand,
 } from "./tools/types";
+import type { NotesListResult } from "./notes/types";
+import { openNoteById } from "./notes/notesNav";
 import {
   activeSnippetStudio,
   activeTrdStudio,
@@ -208,8 +210,8 @@ function actions(): Action[] {
       keywords: ["new", "problem", "create", "新建", "题目", "xinjian", "timu"],
       shortcut: "mod+n",
       run: () => dialog.set({ kind: "newProblem", addTo: contest && !frozen && !archived ? target!.id : undefined }),
-      when: hasWorkspace,
-      contextWhen: () => inStudio || curSpace === "problems" || curSpace === "contests" || curSpace === "training",
+      when: () => hasWorkspace() && spaceEnabled("authoring"),
+      contextWhen: () => inStudio || curSpace === "problems" || curSpace === "contests",
     },
     {
       id: "a:new-contest",
@@ -219,8 +221,8 @@ function actions(): Action[] {
       keywords: ["new", "contest", "create", "新建", "比赛", "xinjian", "bisai"],
       shortcut: "mod+shift+n",
       run: () => dialog.set({ kind: "newContest" }),
-      when: hasWorkspace,
-      contextWhen: () => !inStudio && (curSpace === "contests" || curSpace === "training"),
+      when: () => hasWorkspace() && spaceEnabled("authoring"),
+      contextWhen: () => !inStudio && curSpace === "contests",
     },
     { id: "a:new-group", category: "context", icon: "folderPlus", label: t("palette.action.newGroup"), keywords: ["new", "group", "folder", "create", "新建", "分组", "xinjian", "fenzu"], run: () => dialog.set({ kind: "newGroup" }), when: () => hasWorkspace() && !info().readOnly, contextWhen: () => !inStudio && curSpace === "problems" },
     {
@@ -285,21 +287,21 @@ function actions(): Action[] {
       contextWhen: () => !inStudio && curSpace === "snippets",
     },
     // ── Navigation / Jump actions ────────────────────────────────────────────
-    { id: "a:space-problems", category: "nav", icon: "libraryBig", label: t("authoring.tab.problems"), keywords: ["problems", "library", "authoring", "题库", "出题", "tiku"], run: () => goAuthoring("problems"), when: () => hasWorkspace() && spaceEnabled("authoring") },
-    { id: "a:space-contests", category: "nav", icon: "trophy", label: t("authoring.tab.contests"), keywords: ["contests", "authoring", "比赛", "出题", "bisai"], run: () => goAuthoring("contests"), when: () => hasWorkspace() && spaceEnabled("authoring") },
-    { id: "a:space-snippets", category: "nav", icon: "codeXml", label: t("space.snippets"), keywords: ["snippets", "trd", "algorithms", "算法库", "模板册", "suanfaku"], shortcut: spaceShortcut("snippets"), run: () => goSpace("snippets"), when: () => hasWorkspace() && spaceEnabled("snippets") },
     { id: "a:space-training", category: "nav", icon: "activity", label: t("space.training"), keywords: ["training", "dashboard", "calendar", "submissions", "训练", "看板", "xunlian"], shortcut: spaceShortcut("training"), run: () => goSpace("training"), when: () => hasWorkspace() && spaceEnabled("training") },
     { id: "a:space-notes", category: "nav", icon: "notebookPen", label: t("space.notes"), keywords: ["notes", "memo", "journal", "笔记", "复盘", "biji"], shortcut: spaceShortcut("notes"), run: () => goSpace("notes"), when: () => hasWorkspace() && spaceEnabled("notes") },
-    { id: "a:space-info", category: "nav", icon: "compass", label: t("space.info"), keywords: ["info", "feed", "rss", "directory", "nav", "信息", "动态", "导航", "xinxi", "dongtai", "daohang"], shortcut: spaceShortcut("info"), run: () => goSpace("info"), when: () => hasWorkspace() && spaceEnabled("info") },
-    { id: "a:info-nav", category: "nav", icon: "globe", label: t("palette.action.infoNav"), keywords: ["info", "nav", "directory", "links", "bookmark", "信息", "导航", "链接", "daohang"], run: () => goInfo("nav"), when: () => hasWorkspace() && spaceEnabled("info") },
-    { id: "a:info-feed", category: "nav", icon: "rss", label: t("palette.action.infoFeed"), keywords: ["info", "feed", "rss", "news", "blog", "信息", "动态", "订阅", "dongtai"], run: () => goInfo("feed"), when: () => hasWorkspace() && spaceEnabled("info") },
-    { id: "a:info-board", category: "nav", icon: "trophy", label: t("palette.action.infoBoard"), keywords: ["info", "board", "standings", "vp", "xcpcio", "srk", "榜单", "模拟赛", "bangdan"], run: () => goInfo("board"), when: () => hasWorkspace() && spaceEnabled("info") },
-    { id: "a:info-wiki", category: "nav", icon: "bookOpen", label: t("palette.action.infoWiki"), keywords: ["info", "wiki", "oi-wiki", "cp-algorithms", "knowledge", "百科", "算法百科", "baike"], run: () => goInfo("wiki"), when: () => hasWorkspace() && spaceEnabled("info") },
+    { id: "a:space-info", category: "nav", icon: "compass", label: t("space.info"), keywords: ["info", "feed", "rss", "directory", "nav", "信息", "动态", "导航", "xinxi", "dongtai", "daohang"], shortcut: spaceShortcut("info"), run: () => goSpace("info"), when: () => spaceEnabled("info") },
+    { id: "a:info-wiki", category: "nav", icon: "bookOpen", label: t("palette.action.infoWiki"), keywords: ["info", "wiki", "oi-wiki", "cp-algorithms", "knowledge", "百科", "算法百科", "baike"], run: () => goInfo("wiki"), when: () => spaceEnabled("info") },
+    { id: "a:info-board", category: "nav", icon: "trophy", label: t("palette.action.infoBoard"), keywords: ["info", "board", "standings", "vp", "xcpcio", "srk", "榜单", "模拟赛", "bangdan"], run: () => goInfo("board"), when: () => spaceEnabled("info") },
+    { id: "a:info-nav", category: "nav", icon: "globe", label: t("palette.action.infoNav"), keywords: ["info", "nav", "directory", "links", "bookmark", "信息", "导航", "链接", "daohang"], run: () => goInfo("nav"), when: () => spaceEnabled("info") },
+    { id: "a:info-feed", category: "nav", icon: "rss", label: t("palette.action.infoFeed"), keywords: ["info", "feed", "rss", "news", "blog", "信息", "动态", "订阅", "dongtai"], run: () => goInfo("feed"), when: () => spaceEnabled("info") },
+    { id: "a:space-snippets", category: "nav", icon: "codeXml", label: t("space.snippets"), keywords: ["snippets", "trd", "algorithms", "算法库", "模板册", "suanfaku"], shortcut: spaceShortcut("snippets"), run: () => goSpace("snippets"), when: () => hasWorkspace() && spaceEnabled("snippets") },
+    { id: "a:space-problems", category: "nav", icon: "libraryBig", label: t("authoring.tab.problems"), keywords: ["problems", "library", "authoring", "题库", "出题", "tiku"], run: () => goAuthoring("problems"), when: () => hasWorkspace() && spaceEnabled("authoring") },
+    { id: "a:space-contests", category: "nav", icon: "trophy", label: t("authoring.tab.contests"), keywords: ["contests", "authoring", "比赛", "出题", "bisai"], run: () => goAuthoring("contests"), when: () => hasWorkspace() && spaceEnabled("authoring") },
     // Source actions belong to 导航 / 动态 / 榜单, 「管理知识库」 to 百科 (Phase 9D §4.5); run from the
     // other segment (found by a query), they switch to where they act.
-    { id: "a:info-refresh", category: "context", icon: "refreshCw", label: t("palette.action.infoRefresh"), keywords: ["info", "refresh", "sync", "feed", "刷新", "信息源", "同步", "shuaxin"], run: () => goInfo(infoSubTab() === "wiki" || infoSubTab() === "schedule" ? "nav" : undefined, { triggerSync: true }), when: () => hasWorkspace() && spaceEnabled("info"), contextWhen: () => !inStudio && curSpace === "info" && infoSubTab() !== "wiki" && infoSubTab() !== "schedule" },
-    { id: "a:info-manage-sources", category: "context", icon: "slidersHorizontal", label: t("palette.action.infoManageSources"), keywords: ["info", "source", "sources", "rss", "opml", "manage", "管理", "信息源", "订阅源", "guanli"], run: () => goInfo(infoSubTab() === "wiki" || infoSubTab() === "schedule" ? "nav" : undefined, { openSourceManager: true }), when: () => hasWorkspace() && spaceEnabled("info"), contextWhen: () => !inStudio && curSpace === "info" && infoSubTab() !== "wiki" && infoSubTab() !== "schedule" },
-    { id: "a:info-manage-wiki", category: "context", icon: "slidersHorizontal", label: t("palette.action.infoManageWiki"), keywords: ["info", "wiki", "knowledge", "pack", "library", "manage", "百科", "知识库", "知识包", "管理", "guanli", "zhishiku"], run: () => { goInfo("wiki"); wikiManagerOpen.set(true); }, when: () => hasWorkspace() && spaceEnabled("info"), contextWhen: () => !inStudio && curSpace === "info" && infoSubTab() === "wiki" },
+    { id: "a:info-refresh", category: "context", icon: "refreshCw", label: t("palette.action.infoRefresh"), keywords: ["info", "refresh", "sync", "feed", "刷新", "信息源", "同步", "shuaxin"], run: () => goInfo(infoSubTab() === "wiki" || infoSubTab() === "schedule" ? "nav" : undefined, { triggerSync: true }), when: () => spaceEnabled("info"), contextWhen: () => !inStudio && curSpace === "info" && infoSubTab() !== "wiki" && infoSubTab() !== "schedule" },
+    { id: "a:info-manage-sources", category: "context", icon: "slidersHorizontal", label: t("palette.action.infoManageSources"), keywords: ["info", "source", "sources", "rss", "opml", "manage", "管理", "信息源", "订阅源", "guanli"], run: () => goInfo(infoSubTab() === "wiki" || infoSubTab() === "schedule" ? "nav" : undefined, { openSourceManager: true }), when: () => spaceEnabled("info"), contextWhen: () => !inStudio && curSpace === "info" && infoSubTab() !== "wiki" && infoSubTab() !== "schedule" },
+    { id: "a:info-manage-wiki", category: "context", icon: "slidersHorizontal", label: t("palette.action.infoManageWiki"), keywords: ["info", "wiki", "knowledge", "pack", "library", "manage", "百科", "知识库", "知识包", "管理", "guanli", "zhishiku"], run: () => { goInfo("wiki"); wikiManagerOpen.set(true); }, when: () => spaceEnabled("info"), contextWhen: () => !inStudio && curSpace === "info" && infoSubTab() === "wiki" },
     { id: "a:space-tools", category: "nav", icon: "wrench", label: t("space.tools"), keywords: ["tools", "toolbox", "plugin", "extension", "工具", "扩展", "插件", "gongju"], shortcut: spaceShortcut("tools"), run: () => goSpace("tools") },
     { id: "a:space-settings", category: "nav", icon: "settings", label: t("space.settings"), keywords: ["settings", "preferences", "设置", "shezhi"], shortcut: spaceShortcut("settings"), run: () => goSpace("settings") },
     { id: "a:appearance", category: "nav", icon: "palette", label: t("palette.action.appearance"), keywords: ["appearance", "theme", "dark", "light", "language", "外观", "主题", "语言", "waiguan", "yuyan"], run: () => goSettings("appearance") },
@@ -616,7 +618,7 @@ function PaletteBody(props: { anchored: boolean; width: number }) {
   }
 
   const wikiHits = computed<WikiPaletteHit[]>(() => {
-    if (!paletteOpen() || !hasWorkspace() || !spaceEnabled("info") || actionMode()) return [];
+    if (!paletteOpen() || !spaceEnabled("info") || actionMode()) return [];
     const pref = wikiPrefix();
     const multiPack = wikiListPacks().length > 1;
     if (pref) {
@@ -647,11 +649,75 @@ function PaletteBody(props: { anchored: boolean; width: number }) {
     return wikiHitRows(wikiSearch(q, { limit: 5 }), "doc", multiPack);
   });
 
+  interface NotePaletteHit {
+    id: string;
+    noteId: string;
+    label: string;
+    meta?: string;
+    pinned?: boolean;
+    group: string;
+  }
+
+  const noteHits = computed<NotePaletteHit[]>(() => {
+    if (!paletteOpen() || !hasWorkspace() || !spaceEnabled("notes") || actionMode() || wikiPrefix()) return [];
+    if (typeof preview.notesList !== "function") return [];
+    void workspaceVersion();
+    const q = query().trim();
+    try {
+      const req: { query?: string; limit: number } = { limit: q ? 6 : 3 };
+      if (q) req.query = q;
+      const res = preview.notesList(JSON.stringify(req));
+      if (!res?.ok || !res.reportJson) return [];
+      const parsed = JSON.parse(res.reportJson) as NotesListResult;
+      const notes = parsed.notes ?? [];
+      const labels = parsed.labels ?? {};
+      return notes.map((n) => {
+        const firstLine =
+          n.body
+            .split(/\r?\n/)
+            .map((line) => line.replace(/^[\s#>*\-]+/, "").trim())
+            .find((line) => line.length > 0) ?? n.id;
+        const metaParts: string[] = [];
+        const date = n.created?.slice(0, 10);
+        if (date) metaParts.push(date);
+        for (const tag of (n.tags ?? []).slice(0, 2)) {
+          metaParts.push(`#${tag}`);
+        }
+        if (metaParts.length < 3) {
+          for (const [kind, targets] of Object.entries(n.links ?? {})) {
+            if (!targets || targets.length === 0) continue;
+            const entry = labels[`${kind}:${targets[0]}`];
+            const text = entry
+              ? typeof entry.label === "string"
+                ? entry.label
+                : resolveLocalized(entry.label)
+              : targets[0];
+            if (text) {
+              metaParts.push(text);
+              break;
+            }
+          }
+        }
+        return {
+          id: `n:${n.id}`,
+          noteId: n.id,
+          label: firstLine,
+          meta: metaParts.length > 0 ? metaParts.join("  ") : undefined,
+          pinned: Boolean(n.pinned),
+          group: t("palette.group.notes"),
+        };
+      });
+    } catch {
+      return [];
+    }
+  });
+
   const allActions = computed(() => (paletteOpen() ? actions() : []));
   const actionById = computed(() => new Map(allActions().map((a) => [a.id, a])));
   const jumpById = computed(() => new Map(jumps().map((h) => [`j:${h.visitKey}`, h])));
   const snipHitById = computed(() => new Map(snippetHits().map((h) => [h.id, h])));
   const wikiHitById = computed(() => new Map(wikiHits().map((h) => [h.id, h])));
+  const noteHitById = computed(() => new Map(noteHits().map((h) => [h.id, h])));
 
   const built = computed(() =>
     buildPaletteItems(query(), jumps(), allActions(), activeContest(), {
@@ -662,7 +728,8 @@ function PaletteBody(props: { anchored: boolean; width: number }) {
   const items = computed<CommandItem[]>(() => {
     const q = query().trim();
     if (!q && !actionMode()) {
-      // D-12 default ordering: Recent problems/contests -> Current-page context actions -> Navigate.
+      // Default ordering: in a contest studio show contest problems first; otherwise boost
+      // recent notes, then authoring recents (only when authoring is enabled), then context actions & navigate.
       const out: CommandItem[] = [];
       const curContest = activeContest();
       const allJumps = jumps();
@@ -679,8 +746,13 @@ function PaletteBody(props: { anchored: boolean; width: number }) {
           out.push({ id: `j:${h.visitKey}`, label: h.title, group: t("palette.group.recent"), shortcut: null });
         }
       } else {
-        for (const h of allJumps.slice(0, 5)) {
-          out.push({ id: `j:${h.visitKey}`, label: h.title, group: t("palette.group.recent"), shortcut: null });
+        for (const n of noteHits().slice(0, 3)) {
+          out.push({ id: n.id, label: n.label, group: n.group, shortcut: null });
+        }
+        if (spaceEnabled("authoring")) {
+          for (const h of allJumps.slice(0, 4)) {
+            out.push({ id: `j:${h.visitKey}`, label: h.title, group: t("palette.group.recent"), shortcut: null });
+          }
         }
       }
       const acts = allActions();
@@ -706,6 +778,12 @@ function PaletteBody(props: { anchored: boolean; width: number }) {
     if (wikiPrefix()) {
       return wikiItems;
     }
+    const noteItems: CommandItem[] = noteHits().map((n) => ({
+      id: n.id,
+      label: n.label,
+      group: n.group,
+      shortcut: null,
+    }));
     const snipItems: CommandItem[] = snippetHits().map((x) => ({
       id: x.id,
       label: x.label,
@@ -718,18 +796,23 @@ function PaletteBody(props: { anchored: boolean; width: number }) {
       group: x.groupLabel,
       shortcut: x.shortcut ?? null,
     }));
-    return q.length > 0 ? [...snipItems, ...baseItems, ...wikiItems] : baseItems;
+    return q.length > 0 ? [...noteItems, ...snipItems, ...baseItems, ...wikiItems] : baseItems;
   });
 
   function select(id: string) {
-    // Capture action / jump / wiki hit BEFORE close() sets paletteOpen(false), which clears maps.
+    // Capture action / jump / wiki / note hit BEFORE close() sets paletteOpen(false), which clears maps.
     const action = id.startsWith("a:") ? actionById().get(id) : undefined;
     const wikiHit = id.startsWith("w:") ? wikiHitById().get(id) : undefined;
+    const noteHit = id.startsWith("n:") ? noteHitById().get(id) : undefined;
     const hit =
-      !id.startsWith("s:") && !id.startsWith("t:") && !id.startsWith("a:") && !id.startsWith("w:")
+      !id.startsWith("s:") && !id.startsWith("t:") && !id.startsWith("a:") && !id.startsWith("w:") && !id.startsWith("n:")
         ? jumpById().get(id)
         : undefined;
     close();
+    if (noteHit) {
+      openNoteById(noteHit.noteId, true);
+      return;
+    }
     if (wikiHit) {
       goInfoWiki({ docUid: wikiHit.docUid, anchor: wikiHit.anchor });
       return;
@@ -758,7 +841,10 @@ function PaletteBody(props: { anchored: boolean; width: number }) {
   const hitOf = (id: string) => jumpById().get(id);
   const snipHitOf = (id: string) => snipHitById().get(id);
   const wikiHitOf = (id: string) => wikiHitById().get(id);
+  const noteHitOf = (id: string) => noteHitById().get(id);
   const meta = (id: string) => {
+    const nh = noteHitOf(id);
+    if (nh) return nh.meta;
     const wh = wikiHitOf(id);
     if (wh) return wh.meta;
     const sh = snipHitOf(id);
@@ -767,6 +853,10 @@ function PaletteBody(props: { anchored: boolean; width: number }) {
     return hit && hit.kind !== "contest_item" ? hit.id : undefined;
   };
   const lead = (id: string) => {
+    const nh = noteHitOf(id);
+    if (nh) {
+      return <Icon name="notebookPen" size="md" />;
+    }
     const wh = wikiHitOf(id);
     if (wh) {
       return <Icon name={wh.kind === "skill" ? "activity" : "bookOpen"} size="md" />;

@@ -566,7 +566,7 @@
 4. **笔记（Memos 式）**：一条 memo 一个 `notes/<时间戳>.md`，frontmatter 仅 `created / updated / links`，正文行内 `#tag`；单栏时间流 + 顶部输入框 + 原地编辑，`@` 添加关联；从做题、百科、技能树带上下文筛选跳入；删除 `info.db` 的 `wiki_notes` 与 `notes_md`（不迁移）；`xcpc notes list|show --json` 与 `list_notes / read_note / write_note`。
 5. **做减法**：移除「百科代码块存为算法库草稿」与 `snippets/drafts/` 遗留。
 
-## Phase 10.5：纯选手闭环修复与体验收敛（待实施）
+## Phase 10.5：纯选手闭环修复与体验收敛（已完成）
 
 2026-12-06 Swarm 全维审计 + `/grill-me` 对齐定稿，规格见 [specs/phase-10.5-competitor-loop-polish.md](./specs/phase-10.5-competitor-loop-polish.md)。在不新增重量级模块的前提下，修掉 Phase 10 暴露的数据/状态硬伤，补齐纯选手高频断链并清理残留的出题人心智：
 

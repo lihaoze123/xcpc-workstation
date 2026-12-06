@@ -6,10 +6,11 @@ Pick the track that matches what you want to do first — you can get up and run
 
 ### 1. Create a Personal Workspace &amp; Sync OJs
 
-1. Launch **XCPC Workstation**, click **New Workspace** → **Training**, and choose an empty folder. The app opens directly into the **Training** space.
-2. Enter your Codeforces / AtCoder handles in the onboarding card or **Settings → Accounts**. To add Luogu, NowCoder, or QOJ, click **Add OJ…** at the bottom to install the official extension in place and complete built-in web sign-in if required.
-3. Once verified, incremental sync starts automatically. Open **Training → Overview** for your past-year heatmap, native difficulty distribution &amp; trend, tag breakdown, and Rating curves, and **Training → Progression** for the Algorithm Skill Tree, problem sheets, and achievements.
-4. In **Training → Submissions**, click **Add to Library** on any problem you want to review to save its statement and samples locally for personal editorial notes.
+1. Launch **XCPC Workstation** and click **Quick Start** on the welcome page to initialize and open your default personal space (e.g. `~/XCPC`; you can also choose a custom folder or open an existing workspace). Use one long-lived workspace for personal practice and separate repositories for team problem authoring; choosing **Practice &amp; Training** hides the **Authoring** space from the sidebar automatically (re-enable anytime under **Settings → Sidebar**). Even without a workspace open, you can browse **Info** read-only (schedule, standings, directory, and installed offline wiki).
+2. From the welcome page or the top of the **Get More** dialog, use **Competitor Recommended Pack** to install popular OJ sync plugins, open scoreboard sources, the OI-wiki offline pack, and Graph Editor in one click with a single combined permission confirmation.
+3. Enter your Codeforces / AtCoder handles in the onboarding card or **Settings → Accounts**. To add Luogu, NowCoder, or QOJ individually, click **Add OJ…** at the bottom to install the official extension in place and complete built-in web sign-in if required.
+4. Once verified, incremental sync starts automatically. Open **Training → Overview** for your past-year heatmap, native difficulty distribution &amp; trend, tag breakdown, and Rating curves, and **Training → Progression** for the Algorithm Skill Tree, problem sheets, and achievements.
+5. In **Training → Submissions**, click **Add to Library** on any problem you want to review to save its statement and samples locally for personal editorial notes.
 
 ### 2. Set Up the Info Hub (Local VP, Offline Wiki &amp; Feeds)
 
@@ -35,8 +36,8 @@ Pick the track that matches what you want to do first — you can get up and run
 3. Switch to the Studio **Build** view to run test matrices, stress tests, interactive &amp; OI subtask verification, or export lossless **XCPC packages (`.xcpc.zip`)**, **Hydro**, or **DOMjudge** packages.
 
 !!! tip "Command Palette, Themes &amp; Extensions"
-    - Press ++ctrl+k++ (++cmd+k++ on macOS) to jump to problems, contests, wiki articles (`oi:` / `cp:` / `skill:`), or type `>` for actions; press ++ctrl+slash++ for all shortcuts.
-    - Open **Settings → Appearance** to hot-switch English / Simplified Chinese and **9 built-in light/dark color presets**; open **Settings → Extensions** to manage all plugins in one place.
+    - Press ++ctrl+k++ (++cmd+k++ on macOS) to jump to problems, contests, notes, algorithm snippets, wiki articles (`oi:` / `cp:` / `skill:`), or type `>` for actions; press ++ctrl+slash++ for all shortcuts.
+    - Open **Settings → Appearance** to hot-switch English / Simplified Chinese and **9 built-in light/dark color presets**; open **Settings → Extensions** to manage all plugins and official repository mirror settings in one place.
 
 ---
 

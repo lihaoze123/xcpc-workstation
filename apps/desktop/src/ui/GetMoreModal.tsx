@@ -7,6 +7,7 @@
 import { computed, effect, Scroll, signal, Text, View } from "nsh";
 import type { PluginSummaryJs } from "xcpc-workstation/native";
 import {
+  batchInstallingPack,
   buildExtensionRows,
   busyStages,
   catalogItems,
@@ -15,10 +16,13 @@ import {
   ensureCatalog,
   inGetMoreScope,
   installCatalogEntry,
+  installRecommendedPack,
   installedPlugins,
   loadingCatalog,
+  recommendedPackRows,
   repoErrors,
   trustInstalledPlugin,
+  trustInstalledPluginsBatch,
   type ExtensionRow,
 } from "./extensionCatalog";
 import { t, type MessageKey } from "./i18n";
@@ -31,7 +35,7 @@ import { PluginTrustModal } from "./PluginTrustModal";
 import { cachedPluginsOverview, getMoreScope, openExtensions, type GetMoreScope } from "./store";
 import { cardFadeImage } from "./theme";
 import { showToast } from "./Toast";
-import { FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, SPACE, TYPE } from "./tokens";
+import { FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE, TYPE } from "./tokens";
 
 /** The list keeps one height while loading, empty or full, so the dialog never resizes. */
 const LIST_HEIGHT = 320;
@@ -60,6 +64,7 @@ export function getMoreRowAction(row: ExtensionRow): RowAction {
 export function GetMoreModal() {
   const lastScope = signal<GetMoreScope>({ category: "tool" });
   const pendingTrust = signal<ExtendedPluginSummary | undefined>(undefined);
+  const pendingBatchTrust = signal<readonly ExtendedPluginSummary[] | undefined>(undefined);
 
   const open = computed(() => getMoreScope() !== undefined);
   effect(() => {
@@ -75,6 +80,20 @@ export function GetMoreModal() {
   const rows = computed(() =>
     buildExtensionRows(catalogItems(), installedPlugins()).filter((r) => inGetMoreScope(r, scope())),
   );
+
+  const packRows = computed(() => recommendedPackRows(catalogItems(), installedPlugins()));
+  const packActionableCount = computed(
+    () => packRows().filter((r) => getMoreRowAction(r) !== "installed").length,
+  );
+
+  const runRecommendedPack = async () => {
+    const targets = packRows();
+    if (targets.length === 0) return;
+    const res = await installRecommendedPack(targets);
+    if (res.pendingTrust.length > 0) {
+      pendingBatchTrust.set(res.pendingTrust);
+    }
+  };
 
   const emptyMessage = () =>
     repoErrors().length > 0
@@ -113,6 +132,89 @@ export function GetMoreModal() {
       <Modal open={open()} onClose={close} width={520} testID="get-more-modal">
         <View style={{ padding: SPACE[20], gap: SPACE[16] }}>
           <DialogHeader icon="download" title={t(getMoreTitleKey(scope()))} />
+
+          <If when={packRows().length > 0}>
+            <View
+              testID="get-more-recommended-pack"
+              class="bg-muted/50 border border-border"
+              style={{ borderRadius: RADIUS.md, padding: SPACE[12], gap: SPACE[8] }}
+            >
+              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: SPACE[12] }}>
+                <View style={{ flex: 1, minWidth: 0, gap: SPACE[2] }}>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6] }}>
+                    <Icon name="sparkles" size="sm" tone="primary" />
+                    <Text
+                      style={{
+                        fontSize: FONT_SIZE.body,
+                        lineHeight: LINE_HEIGHT.body,
+                        fontWeight: FONT_WEIGHT.semibold,
+                        numberOfLines: 1,
+                        textOverflow: "ellipsis",
+                      }}
+                      class="text-foreground"
+                    >
+                      {t("getMore.packTitle")}
+                    </Text>
+                  </View>
+                  <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-secondary-foreground">
+                    {t("getMore.packDesc")}
+                  </Text>
+                </View>
+                <If
+                  when={packActionableCount() > 0}
+                  else={
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[4], flexShrink: 0 }}>
+                      <Icon name="check" size="sm" tone="muted-foreground" />
+                      <Text style={{ ...TYPE.caption, numberOfLines: 1 }} class="text-muted-foreground">
+                        {t("getMore.packAllInstalled")}
+                      </Text>
+                    </View>
+                  }
+                >
+                  <Btn
+                    testID="get-more-install-pack"
+                    variant="primary"
+                    size="sm"
+                    disabled={batchInstallingPack()}
+                    label={batchInstallingPack() ? t("getMore.packInstalling") : t("getMore.packInstallBtn")}
+                    onPress={() => void runRecommendedPack()}
+                    style={{ flexShrink: 0 }}
+                  />
+                </If>
+              </View>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: SPACE[6] }}>
+                <Each of={packRows()} key={(r) => r.id}>
+                  {(r) => {
+                    const done = () => getMoreRowAction(r()) === "installed";
+                    return (
+                      <View
+                        class="bg-card border border-border"
+                        style={{
+                          height: 22, // token-exempt: compact inline pill badge
+                          paddingLeft: SPACE[8],
+                          paddingRight: SPACE[8],
+                          borderRadius: RADIUS.xs,
+                          flexDirection: "row",
+                          alignItems: "center",
+                          gap: SPACE[4],
+                        }}
+                      >
+                        <If when={done()}>
+                          <Icon name="check" size="sm" tone="muted-foreground" />
+                        </If>
+                        <Text
+                          style={{ fontSize: FONT_SIZE.micro, numberOfLines: 1, textOverflow: "ellipsis" }}
+                          class={done() ? "text-muted-foreground" : "text-foreground"}
+                        >
+                          {r().name}
+                        </Text>
+                      </View>
+                    );
+                  }}
+                </Each>
+              </View>
+            </View>
+          </If>
 
           <View
             testID="get-more-list"
@@ -241,13 +343,19 @@ export function GetMoreModal() {
 
       <PluginTrustModal
         plugin={pendingTrust()}
+        plugins={pendingBatchTrust()}
         onConfirm={(plugin: PluginSummaryJs) => {
           pendingTrust.set(undefined);
           trustInstalledPlugin(plugin);
         }}
+        onConfirmBatch={(plugins: readonly PluginSummaryJs[]) => {
+          pendingBatchTrust.set(undefined);
+          trustInstalledPluginsBatch(plugins);
+        }}
         onCancel={() => {
-          if (!pendingTrust()) return;
+          if (!pendingTrust() && !pendingBatchTrust()) return;
           pendingTrust.set(undefined);
+          pendingBatchTrust.set(undefined);
           deferTrustToast();
         }}
       />

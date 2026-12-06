@@ -28,15 +28,18 @@ import {
   isPracticeDone,
   platformDisplayName,
   practiceMatches,
+  type BindContestReport,
   type PracticeBoardProblem,
+  type PracticeContestGroup,
   type PracticeLogItem,
   type PracticeStatus,
   type PracticeView,
   type PracticeVpGroup,
 } from "./types";
+import { runningVpRemaining, runningVpSession } from "./vpSessionStore";
 
 type SetStatus = (key: string, status: PracticeStatus | "clear") => void;
-type BindResult = { ok: boolean; error?: string | null };
+type BindResult = { ok: boolean; error?: string | null; reportJson?: string | null };
 
 const STATUS_ORDER: readonly Exclude<PracticeStatus, "none">[] = ["todo", "attempted", "ac", "upsolved"];
 
@@ -94,6 +97,9 @@ function PracticeRow(props: {
   title?: string | null;
   platform?: string | null;
   rating?: number | null;
+  difficultyLabel?: string | null;
+  difficultyLabelEn?: string | null;
+  difficultyColor?: string | null;
   status: PracticeStatus;
   url?: string | null;
   /** Weak trailing text (「来自 <题单名>」). */
@@ -180,8 +186,15 @@ function PracticeRow(props: {
         {props.platform ? platformDisplayName(props.platform, isEn()) : ""}
       </Text>
       <View style={{ width: 56, flexShrink: 0, alignItems: "flex-end" }}>
-        <If when={props.rating != null}>
-          <RatingBadge tone="oj" rating={props.rating} platform={props.platform ?? undefined} />
+        <If when={props.rating != null || Boolean(props.difficultyLabel)}>
+          <RatingBadge
+            tone="oj"
+            rating={props.rating}
+            platform={props.platform ?? undefined}
+            label={props.difficultyLabel}
+            labelEn={props.difficultyLabelEn}
+            color={props.difficultyColor}
+          />
         </If>
       </View>
       <View style={{ width: 64, flexShrink: 0, alignItems: "flex-end" }}>
@@ -301,7 +314,10 @@ interface SourceGroup {
   updated_at: number;
 }
 
-type Group = { kind: "vp"; id: string; updated_at: number; g: PracticeVpGroup } | { kind: "source"; id: string; updated_at: number; s: SourceGroup };
+type Group =
+  | { kind: "vp"; id: string; updated_at: number; g: PracticeVpGroup }
+  | { kind: "contest"; id: string; updated_at: number; c: PracticeContestGroup }
+  | { kind: "source"; id: string; updated_at: number; s: SourceGroup };
 
 /** Groups loose problems by the sheet they came from (else 「其他」), newest activity first. */
 export function groupLooseBySource(items: readonly PracticeLogItem[], sheetOf: (key: string) => string | undefined, otherTitle: string): SourceGroup[] {
@@ -354,6 +370,7 @@ export function PracticeTab(props: {
   bindProblem?: (contestId: string, label: string, url: string) => BindResult;
 }) {
   const expanded = signal<ReadonlySet<string>>(new Set());
+  const inContestAcOpen = signal<ReadonlySet<string>>(new Set());
   const showRemoved = signal<ReadonlySet<string>>(new Set());
   const doneOpen = signal(false);
   const bindTarget = signal<{ kind: "contest" | "problem"; contestId: string; label?: string; current: string } | null>(null);
@@ -361,25 +378,38 @@ export function PracticeTab(props: {
   const searching = () => Boolean(props.query.trim());
 
   const vpGroups = computed(() => props.data?.vp_groups ?? []);
+  const contestGroups = computed(() => props.data?.contest_groups ?? []);
   const isFinished = (g: PracticeVpGroup) => !g.active && g.done >= g.total;
+  const isContestFinished = (c: PracticeContestGroup) => c.total > 0 && c.done >= c.total;
   const groupMatches = (g: PracticeVpGroup) => practiceMatches(props.query, g.title, g.short_title);
-  const problemMatches = (g: PracticeVpGroup, p: PracticeBoardProblem) => groupMatches(g) || practiceMatches(props.query, p.label);
+  const problemMatches = (g: PracticeVpGroup, p: PracticeBoardProblem) =>
+    groupMatches(g) || practiceMatches(props.query, p.label, p.title, p.problem_key);
+  const contestMatches = (c: PracticeContestGroup) => practiceMatches(props.query, c.title, c.platform, c.contest_id);
   /** Open rows only; a finished round lists its solved rows once expanded (or while searching). */
   const visibleProblems = (g: PracticeVpGroup) =>
     g.problems.filter((p) => (isFinished(g) || !isPracticeDone(p.status)) && problemMatches(g, p));
+  const visibleInContestAc = (g: PracticeVpGroup) =>
+    (g.in_contest_ac ?? []).filter((p) => problemMatches(g, p));
   const visibleRemoved = (g: PracticeVpGroup) =>
     showRemoved().has(g.contest_id) ? g.removed.filter((p) => problemMatches(g, p)) : [];
   const itemMatches = (it: PracticeLogItem) => practiceMatches(props.query, it.title, it.problem_key, props.sheetOf?.(it.key));
+  const visibleContestProblems = (c: PracticeContestGroup) =>
+    c.problems.filter((it) => (isContestFinished(c) || !isPracticeDone(it.status)) && (contestMatches(c) || itemMatches(it)));
   const sourceGroups = computed(() =>
     groupLooseBySource((props.data?.loose ?? []).filter(itemMatches), props.sheetOf ?? (() => undefined), t("training.practice.other")),
   );
-  /** Active VP first, then every round or source by latest activity; fully upsolved rounds sink. */
+  /** Active VP first, then every round, official contest, or source by latest activity; fully upsolved rounds sink. */
   const openGroups = computed<Group[]>(() => {
     const out: Group[] = [];
     for (const g of vpGroups()) {
       if (isFinished(g)) continue;
-      if (!g.active && searching() && visibleProblems(g).length === 0) continue;
+      if (!g.active && searching() && visibleProblems(g).length === 0 && visibleInContestAc(g).length === 0) continue;
       out.push({ kind: "vp", id: g.contest_id, updated_at: g.updated_at, g });
+    }
+    for (const c of contestGroups()) {
+      if (isContestFinished(c)) continue;
+      if (searching() && visibleContestProblems(c).length === 0) continue;
+      out.push({ kind: "contest", id: c.key, updated_at: c.updated_at, c });
     }
     for (const s of sourceGroups()) out.push({ kind: "source", id: s.id, updated_at: s.updated_at, s });
     const rank = (x: Group) => (x.kind === "vp" && x.g.active ? 1 : 0);
@@ -388,12 +418,15 @@ export function PracticeTab(props: {
   const finishedGroups = computed(() =>
     vpGroups().filter((g) => isFinished(g) && (!searching() || visibleProblems(g).length > 0)),
   );
+  const finishedContestGroups = computed(() =>
+    contestGroups().filter((c) => isContestFinished(c) && (!searching() || visibleContestProblems(c).length > 0)),
+  );
   const done = computed(() => (props.data?.done ?? []).filter(itemMatches));
   const isEmpty = computed(() => {
     const d = props.data;
-    return !d || (d.vp_groups.length === 0 && d.loose.length === 0 && d.done.length === 0);
+    return !d || (d.vp_groups.length === 0 && (d.contest_groups?.length ?? 0) === 0 && d.loose.length === 0 && d.done.length === 0);
   });
-  const noMatches = computed(() => openGroups().length + finishedGroups().length + done().length === 0);
+  const noMatches = computed(() => openGroups().length + finishedGroups().length + finishedContestGroups().length + done().length === 0);
 
   const toggleIn = (sig: typeof expanded, id: string) => {
     const next = new Set(sig());
@@ -420,7 +453,25 @@ export function PracticeTab(props: {
       target.kind === "contest"
         ? (props.bindContest ?? ((c, u) => preview.trainingBindContest(c, u)))(target.contestId, url)
         : (props.bindProblem ?? ((c, l, u) => preview.trainingBindProblem(c, l, u)))(target.contestId, target.label ?? "", url);
-    if (res.ok) props.onChanged();
+    if (res.ok) {
+      if (target.kind === "contest" && url.trim() && res.reportJson) {
+        try {
+          const report = JSON.parse(res.reportJson) as BindContestReport;
+          if (report.total > 0) {
+            showToast({
+              tone: report.matched >= report.total ? "success" : "info",
+              text:
+                report.matched >= report.total
+                  ? t("training.practice.bindContestMatchedAll", { matched: report.matched, total: report.total })
+                  : t("training.practice.bindContestMatchedPartial", { matched: report.matched, total: report.total }),
+            });
+          }
+        } catch {
+          // Ignore malformed report JSON in tests.
+        }
+      }
+      props.onChanged();
+    }
     return res;
   };
 
@@ -484,8 +535,12 @@ export function PracticeTab(props: {
     <PracticeRow
       testID={`practice-row-${q.g.contest_id}-${q.p.label}`}
       label={q.p.label}
-      title={null}
+      title={q.p.title ?? null}
       platform={q.p.platform}
+      rating={q.p.rating ?? null}
+      difficultyLabel={q.p.difficulty_label}
+      difficultyLabelEn={q.p.difficulty_label_en}
+      difficultyColor={q.p.difficulty_color}
       status={q.p.status}
       url={q.p.url}
       noteKey={`problems:${q.p.key}`}
@@ -533,6 +588,13 @@ export function PracticeTab(props: {
 
   const VpGroup = (q: { g: PracticeVpGroup }) => {
     const collapsed = () => isFinished(q.g) && !expanded().has(q.g.contest_id) && !searching();
+    const acList = () => visibleInContestAc(q.g);
+    const acExpanded = () =>
+      inContestAcOpen().has(q.g.contest_id) || (searching() && acList().length > 0 && visibleProblems(q.g).length === 0);
+    const liveRemaining = () =>
+      runningVpSession()?.id === q.g.session.id
+        ? runningVpRemaining()
+        : vpRemainingSeconds(q.g.session.elapsed_seconds, q.g.duration_seconds);
     return (
       <View
         testID={`practice-group-${q.g.contest_id}`}
@@ -554,7 +616,7 @@ export function PracticeTab(props: {
               {q.g.short_title || q.g.title}
             </TruncText>
             <Text style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], flexShrink: 0, numberOfLines: 1 }} class="text-muted-foreground">
-              {t("training.practice.remaining", { time: formatClockHms(vpRemainingSeconds(q.g.session.elapsed_seconds, q.g.duration_seconds)) })}
+              {t("training.practice.remaining", { time: formatClockHms(liveRemaining()) })}
             </Text>
           </View>
         </If>
@@ -579,10 +641,105 @@ export function PracticeTab(props: {
             <Each of={visibleProblems(q.g)} key={(p) => p.key}>
               {(p) => <BoardRow g={q.g} p={p()} />}
             </Each>
+            <If when={!isFinished(q.g) && acList().length > 0}>
+              <View style={{ gap: SPACE[2] }}>
+                <View
+                  testID={`practice-in-contest-ac-toggle-${q.g.contest_id}`}
+                  onPress={() => toggleIn(inContestAcOpen, q.g.contest_id)}
+                  class={`hover:bg-muted ${FOCUS_RING}`}
+                  style={{
+                    height: CONTROL.md,
+                    paddingLeft: SPACE[8],
+                    paddingRight: SPACE[8],
+                    borderRadius: RADIUS.sm,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: SPACE[6],
+                    ...colorTransition(),
+                  }}
+                >
+                  <Icon name={acExpanded() ? "chevronDown" : "chevronRight"} size="sm" tone="muted-foreground" />
+                  <Text style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], numberOfLines: 1, textOverflow: "ellipsis" }} class="text-muted-foreground">
+                    {t("training.practice.inContestAc", { count: acList().length })}
+                  </Text>
+                </View>
+                <If when={acExpanded()}>
+                  <Each of={acList()} key={(p) => p.key}>
+                    {(p) => <BoardRow g={q.g} p={p()} />}
+                  </Each>
+                </If>
+              </View>
+            </If>
             <Each of={visibleRemoved(q.g)} key={(p) => p.key}>
               {(p) => <RemovedRow g={q.g} p={p()} />}
             </Each>
           </If>
+        </If>
+      </View>
+    );
+  };
+
+  const ContestGroup = (q: { c: PracticeContestGroup }) => {
+    const collapsed = () => isContestFinished(q.c) && !expanded().has(q.c.key) && !searching();
+    const openKeys = () => q.c.problems.filter((p) => !isPracticeDone(p.status)).map((p) => p.key);
+    const menuEntries = computed<MenuEntry[]>(() => [
+      { id: "removeRest", label: t("training.practice.removeRest"), icon: "x" as const, disabled: props.readOnly || openKeys().length === 0 },
+    ]);
+    return (
+      <View
+        testID={`practice-contest-${q.c.key}`}
+        ref={(r: ViewRef) => groupRefs.set(q.c.key, r)}
+        style={{ gap: SPACE[2] }}
+      >
+        <GroupHeader
+          testID={`practice-contest-header-${q.c.key}`}
+          title={q.c.title}
+          meta={
+            <If
+              when={!collapsed()}
+              else={
+                <Text style={{ ...TYPE.caption, flexShrink: 0, numberOfLines: 1 }} class="text-muted-foreground">
+                  {t("training.practice.allUpsolved")}
+                </Text>
+              }
+            >
+              <Text style={{ ...TYPE.caption, flexShrink: 0, numberOfLines: 1 }} class="text-muted-foreground">
+                {platformDisplayName(q.c.platform, isEn())}
+              </Text>
+              <Text testID={`practice-contest-progress-${q.c.key}`} style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], flexShrink: 0, numberOfLines: 1 }} class="text-muted-foreground">
+                {t("training.practice.progress", { progress: progressText(q.c.done, q.c.total) })}
+              </Text>
+            </If>
+          }
+          actions={
+            <If when={!collapsed()}>
+              <If when={notesEnabled()}>
+                <Btn
+                  testID={`practice-contest-notes-${q.c.key}`}
+                  variant="ghost"
+                  size="sm"
+                  label={noteCount(q.c.key) > 0 ? t("notes.entry.review", { count: noteCount(q.c.key) }) : t("notes.entry.reviewEmpty")}
+                  onPress={() => openNotes({ link: q.c.key })}
+                />
+              </If>
+              <AppMenu
+                entries={menuEntries()}
+                align="end"
+                minWidth={200}
+                onSelect={(id) => {
+                  if (id === "removeRest") props.onSetStatusMany(openKeys().map((key) => ({ key, status: "clear" as const })));
+                }}
+                trigger={<GroupMoreTrigger testID={`practice-contest-more-${q.c.key}`} />}
+              />
+            </If>
+          }
+          collapsed={collapsed()}
+          onToggle={isContestFinished(q.c) ? () => toggleIn(expanded, q.c.key) : undefined}
+        />
+        <If when={!collapsed()}>
+          <Each of={visibleContestProblems(q.c)} key={(it) => it.key}>
+            {(it) => <LooseRow it={it()} inSheet />}
+          </Each>
         </If>
       </View>
     );
@@ -626,16 +783,29 @@ export function PracticeTab(props: {
 
             <Each of={openGroups()} key={(g) => `${g.kind}:${g.id}`}>
               {(g) => (
-                <If when={g().kind === "vp"} else={<SourceGroupView s={(g() as Extract<Group, { kind: "source" }>).s} />}>
+                <If
+                  when={g().kind === "vp"}
+                  else={
+                    <If
+                      when={g().kind === "contest"}
+                      else={<SourceGroupView s={(g() as Extract<Group, { kind: "source" }>).s} />}
+                    >
+                      <ContestGroup c={(g() as Extract<Group, { kind: "contest" }>).c} />
+                    </If>
+                  }
+                >
                   <VpGroup g={(g() as Extract<Group, { kind: "vp" }>).g} />
                 </If>
               )}
             </Each>
 
-            <If when={finishedGroups().length > 0}>
+            <If when={finishedGroups().length > 0 || finishedContestGroups().length > 0}>
               <View style={{ gap: SPACE[4] }}>
                 <Each of={finishedGroups()} key={(g) => g.contest_id}>
                   {(g) => <VpGroup g={g()} />}
+                </Each>
+                <Each of={finishedContestGroups()} key={(c) => c.key}>
+                  {(c) => <ContestGroup c={c()} />}
                 </Each>
               </View>
             </If>

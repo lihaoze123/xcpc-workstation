@@ -1,5 +1,16 @@
 import { describe, expect, open, test } from "nsh/test";
-import { resolveLocalized } from "./i18n";
+import { en, resolveLocalized, zhCN } from "./i18n";
+import { resolveOverviewNextProblem } from "./training/OverviewTab";
+import {
+  attachVpSession,
+  clearRunningVp,
+  hasRunningVp,
+  markVpFinished,
+  runningVpElapsed,
+  runningVpPaused,
+  runningVpRemaining,
+  setVpPaused,
+} from "./training/vpSessionStore";
 import { spaceName, windowTitle } from "./logic";
 import { goSpace, info, setSpaceHidden, space } from "./store";
 import {
@@ -33,6 +44,7 @@ import {
 import { computeTierAxisPadL, drawableTrend, MIN_TREND_SAMPLES, pickYearTicks } from "./training/DifficultyTrendCard";
 import {
   buildRollingHeatmapGrid,
+  collectInPracticeKeys,
   DEFAULT_SUBMISSIONS_FILTER,
   drilldownFromBucket,
   drilldownFromTag,
@@ -43,6 +55,7 @@ import {
   groupContestsByTime,
   hasActiveSubmissionsFilter,
   heatmapLevel,
+  type PracticeView,
   heatmapLevelColor,
   heatmapThresholds,
   isHiddenInternalTag,
@@ -1292,5 +1305,245 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
 
     // Short 4-year span in a 320px plot shows every whole year.
     expect(pickYearTicks(2022, 2026, 320)).toEqual([2023, 2024, 2025, 2026]);
+  });
+
+  test("Phase 10.5 Wave 2: vpSessionStore keeps background VP clock running without rewinding and stops on finish", () => {
+    clearRunningVp();
+    try {
+      const liveSession = {
+        id: "vp-bg-1",
+        contest_id: "icpc-2025",
+        contest_title: "ICPC 2025 Regional",
+        team_name: "My Team",
+        started_at: 1700000000,
+        ended_at: null,
+        elapsed_seconds: 120,
+        apply_freeze: true,
+        rule_set: "icpc" as const,
+        solved_count: 1,
+        penalty_minutes: 30,
+      };
+      attachVpSession(liveSession, 18000);
+      expect(hasRunningVp()).toBe(true);
+      expect(runningVpElapsed()).toBe(120);
+      expect(runningVpRemaining()).toBe(17880);
+
+      // Re-attaching with a stale lower elapsed_seconds must not rewind the clock.
+      runningVpElapsed.set(200);
+      attachVpSession({ ...liveSession, elapsed_seconds: 120 }, 18000);
+      expect(runningVpElapsed()).toBe(200);
+
+      setVpPaused(true);
+      expect(runningVpPaused()).toBe(true);
+      setVpPaused(false);
+      expect(runningVpPaused()).toBe(false);
+
+      markVpFinished({ ...liveSession, ended_at: 1700018000, elapsed_seconds: 18000 });
+      expect(hasRunningVp()).toBe(false);
+    } finally {
+      clearRunningVp();
+    }
+  });
+
+  test("Phase 10.5 Wave 2: resolveOverviewNextProblem prioritizes running VP > recent group > loose > skill tree", () => {
+    const prog = {
+      recommended_problems: [
+        {
+          domain_id: "dp",
+          node_id: "knapsack",
+          node_name: { zh: "背包", en: "Knapsack" },
+          sheet_id: "s1",
+          section_id: "sec1",
+          platform: "codeforces",
+          problem_key: "100A",
+          title: "Skill Fallback",
+          url: "https://codeforces.com/problemset/problem/100/A",
+          required: true,
+        },
+      ],
+    } as unknown as TrainingProgression;
+
+    // 4. Fallback to skill tree when practice is empty
+    const p4 = resolveOverviewNextProblem(undefined, null, prog);
+    expect(p4?.kind).toBe("skill");
+    expect(p4?.primary).toContain("100A");
+
+    // 3. Loose unsolved queue beats skill tree
+    const looseOnly: PracticeView = {
+      vp_groups: [],
+      contest_groups: [],
+      loose: [
+        {
+          key: "codeforces:1999b",
+          platform: "codeforces",
+          problem_key: "1999B",
+          title: "Loose Head",
+          status: "todo",
+          added_at: 100,
+          updated_at: 100,
+        },
+      ],
+      done: [],
+    };
+    const p3 = resolveOverviewNextProblem(looseOnly, null, prog);
+    expect(p3?.kind).toBe("practice");
+    expect(p3?.primary).toContain("1999B");
+
+    // 2. Most recently updated unfinished official contest / VP group beats loose
+    const withGroups: PracticeView = {
+      ...looseOnly,
+      contest_groups: [
+        {
+          key: "contest:codeforces:2000",
+          platform: "codeforces",
+          contest_id: "2000",
+          title: "CF Round 966",
+          done: 1,
+          total: 2,
+          updated_at: 500,
+          problems: [
+            {
+              key: "codeforces:2000d",
+              platform: "codeforces",
+              problem_key: "2000D",
+              title: "Right Left Wrong",
+              status: "todo",
+              added_at: 500,
+              updated_at: 500,
+            },
+          ],
+        },
+      ],
+    };
+    const p2 = resolveOverviewNextProblem(withGroups, null, prog);
+    expect(p2?.kind).toBe("practice");
+    expect(p2?.primary).toContain("2000D");
+
+    // 1. Running VP beats everything
+    const p1 = resolveOverviewNextProblem(
+      withGroups,
+      {
+        id: "vp-live",
+        contest_id: "c1",
+        contest_title: "ICPC Xian",
+        team_name: "Team",
+        started_at: 1700000000,
+        ended_at: null,
+        elapsed_seconds: 60,
+        apply_freeze: true,
+        rule_set: "icpc",
+        solved_count: 0,
+        penalty_minutes: 0,
+      },
+      prog,
+    );
+    expect(p1?.kind).toBe("vp");
+    expect(p1?.primary).toBe("ICPC Xian");
+  });
+
+  test("Phase 10.5 Wave 2: collectInPracticeKeys gathers open loose, contest_groups, and bound vp_groups keys only", () => {
+    const view: PracticeView = {
+      vp_groups: [
+        {
+          contest_id: "c1",
+          title: "Contest 1",
+          session: {
+            id: "s1",
+            contest_id: "c1",
+            contest_title: "Contest 1",
+            team_name: "T",
+            started_at: 1,
+            ended_at: 2,
+            elapsed_seconds: 1,
+            apply_freeze: true,
+            rule_set: "icpc",
+            solved_count: 1,
+            penalty_minutes: 10,
+          },
+          active: false,
+          duration_seconds: 18000,
+          done: 1,
+          total: 2,
+          problems: [
+            {
+              key: "board:c1/A",
+              label: "A",
+              index: 0,
+              status: "ac",
+              platform: "codeforces",
+              problem_key: "1999A",
+              manual_binding: false,
+              vp_status: "ac",
+            },
+            {
+              key: "board:c1/B",
+              label: "B",
+              index: 1,
+              status: "todo",
+              platform: "codeforces",
+              problem_key: "1999B",
+              manual_binding: false,
+              vp_status: "todo",
+            },
+          ],
+          removed: [],
+          updated_at: 2,
+        },
+      ],
+      contest_groups: [
+        {
+          key: "contest:atcoder:abc350",
+          platform: "atcoder",
+          contest_id: "abc350",
+          title: "ABC 350",
+          done: 0,
+          total: 1,
+          updated_at: 3,
+          problems: [
+            {
+              key: "atcoder:abc350_d",
+              platform: "atcoder",
+              problem_key: "abc350_d",
+              status: "attempted",
+              added_at: 3,
+              updated_at: 3,
+            },
+          ],
+        },
+      ],
+      loose: [
+        {
+          key: "luogu:P1001",
+          platform: "luogu",
+          problem_key: "P1001",
+          status: "todo",
+          added_at: 4,
+          updated_at: 4,
+        },
+      ],
+      done: [],
+    };
+    const keys = collectInPracticeKeys(view);
+    expect(keys.has("codeforces:1999b")).toBe(true);
+    expect(keys.has("codeforces:1999a")).toBe(false);
+    expect(keys.has("atcoder:abc350_d")).toBe(true);
+    expect(keys.has("luogu:p1001")).toBe(true);
+  });
+
+  test("Phase 10.5 Wave 2: bilingual training.practice.* and training.manualLog.* i18n keys have no · or | anti-patterns", () => {
+    const keys = Object.keys(zhCN).filter(
+      (k) => k.startsWith("training.practice.") || k.startsWith("training.manualLog."),
+    );
+    expect(keys.length).toBeGreaterThan(40);
+    for (const k of keys) {
+      const zhVal = zhCN[k as keyof typeof zhCN];
+      const enVal = en[k as keyof typeof en];
+      expect(zhVal).toBeTruthy();
+      expect(enVal).toBeTruthy();
+      expect(zhVal.includes("·")).toBe(false);
+      expect(enVal.includes("·")).toBe(false);
+      expect(zhVal.includes("|")).toBe(false);
+      expect(enVal.includes("|")).toBe(false);
+    }
   });
 });

@@ -40,6 +40,7 @@ import {
   ensureToolchainLoaded,
   errorOf,
   globalLastSyncedAt,
+  hasWorkspace,
   info,
   notifyPluginsChanged,
   openError,
@@ -48,6 +49,7 @@ import {
   pickWorkspace,
   pluginsRevision,
   preview,
+  quickStartPersonalWorkspace,
   refresh,
   refreshPluginsOverview,
   refreshToolchain,
@@ -56,6 +58,7 @@ import {
   selectThemePreset,
   setGlobalLastSyncedAt,
   settingsSection,
+  spaceHidden,
   syncPrefsCache,
   toolchainAdvancedOpen,
   toolchainState,
@@ -109,18 +112,35 @@ import {
 
 import { NavLayoutPane } from "./NavLayoutPane";
 import { CONTROL, FONT_SIZE, FONT_WEIGHT, ICON_SIZE, LINE_HEIGHT, RADIUS, ROW, SPACE } from "./tokens";
-const NAV_ITEMS: readonly { id: SettingsSection; labelKey: MessageKey; icon: IconName }[] = [
-  { id: "workspace", labelKey: "settings.nav.workspace", icon: "folder" },
-  { id: "layout", labelKey: "settings.nav.layout", icon: "fileText" },
-  { id: "toolchain", labelKey: "settings.nav.toolchain", icon: "terminal" },
+interface SettingsNavItem {
+  readonly id: SettingsSection;
+  readonly labelKey: MessageKey;
+  readonly icon: IconName;
+  readonly subdued?: boolean;
+}
+
+const BASE_NAV_ITEMS: readonly SettingsNavItem[] = [
   { id: "accounts", labelKey: "settings.nav.accounts", icon: "circleUser" },
   { id: "extensions", labelKey: "settings.nav.extensions", icon: "package" },
   { id: "appearance", labelKey: "settings.nav.appearance", icon: "palette" },
   { id: "sidebar", labelKey: "settings.nav.sidebar", icon: "panelLeft" },
   { id: "editor", labelKey: "settings.nav.editor", icon: "squareCode" },
+  { id: "workspace", labelKey: "settings.nav.workspace", icon: "folder" },
+  { id: "toolchain", labelKey: "settings.nav.toolchain", icon: "terminal" },
+  { id: "layout", labelKey: "settings.nav.layout", icon: "fileText" },
   { id: "shortcuts", labelKey: "settings.nav.shortcuts", icon: "keyboard" },
   { id: "about", labelKey: "settings.nav.about", icon: "info" },
 ];
+
+export function orderedSettingsNavItems(authoringHidden: boolean): readonly SettingsNavItem[] {
+  if (!authoringHidden) return BASE_NAV_ITEMS;
+  const withoutLayout = BASE_NAV_ITEMS.filter((it) => it.id !== "layout");
+  const layoutItem = BASE_NAV_ITEMS.find((it) => it.id === "layout")!;
+  const aboutIdx = withoutLayout.findIndex((it) => it.id === "about");
+  const next = [...withoutLayout];
+  next.splice(aboutIdx >= 0 ? aboutIdx : next.length, 0, { ...layoutItem, subdued: true });
+  return next;
+}
 
 const NAV_ITEM_HEIGHT = CONTROL.lg;
 const NAV_ITEM_GAP = 4;
@@ -323,9 +343,35 @@ function WorkspacePane(props: { active: boolean }) {
   return (
     <View style={{ gap: SPACE[32] }}>
       <Section title={t("settings.workspace.title")} description={t("settings.workspace.desc")}>
-        <SectionRow first trailing={<Btn label={t("common.revealInFolder")} icon="folderOpen" onPress={() => void reveal()} />}>
-          <Folder path={info().root} note={info().readOnly ? t("common.readOnly") : undefined} />
-        </SectionRow>
+        <If
+          when={Boolean(info().root)}
+          else={
+            <SectionRow
+              first
+              trailing={
+                <Btn
+                  label={t("brand.quickStart")}
+                  variant="primary"
+                  size="sm"
+                  onPress={() => {
+                    const res = quickStartPersonalWorkspace();
+                    if (res.ok && res.hidAuthoring) {
+                      showToast({ tone: "info", text: t("newWorkspace.authoringHiddenHint") });
+                    }
+                  }}
+                />
+              }
+            >
+              <Text style={{ fontSize: FONT_SIZE.body, lineHeight: LINE_HEIGHT.body }} class="text-secondary-foreground">
+                {t("settings.workspace.noneOpen")}
+              </Text>
+            </SectionRow>
+          }
+        >
+          <SectionRow first trailing={<Btn label={t("common.revealInFolder")} icon="folderOpen" onPress={() => void reveal()} />}>
+            <Folder path={info().root} note={info().readOnly ? t("common.readOnly") : undefined} />
+          </SectionRow>
+        </If>
         <If when={recent().length > 0}>
           <View style={{ gap: SPACE[6] }}>
             <Text style={{ fontSize: FONT_SIZE.caption }} class="text-muted-foreground">
@@ -1905,9 +1951,11 @@ export function AboutPane(props?: { devShell?: boolean }) {
 
 export function SettingsView(props: { active?: boolean } = {}) {
   const isActive = () => props.active ?? true;
+  const navItems = computed(() => orderedSettingsNavItems(spaceHidden("authoring")));
+
   const active = () => settingsSection();
-  const activeIndex = () => Math.max(0, NAV_ITEMS.findIndex((it) => it.id === active()));
-  const activeNavItem = () => NAV_ITEMS[activeIndex()] ?? NAV_ITEMS[0];
+  const activeIndex = () => Math.max(0, navItems().findIndex((it) => it.id === active()));
+  const activeNavItem = () => navItems()[activeIndex()] ?? navItems()[0]!;
 
   return (
     <View style={{ flex: 1, flexDirection: "row" }} class="bg-card">
@@ -1937,9 +1985,10 @@ export function SettingsView(props: { active?: boolean } = {}) {
                 ...indicatorTransition(),
               }}
             />
-            <Each of={NAV_ITEMS} key={(it) => it.id}>
+            <Each of={navItems()} key={(it) => it.id}>
               {(item) => {
                 const selected = () => active() === item().id;
+                const subdued = () => Boolean(item().subdued && !selected());
                 return (
                   <View
                     testID={`settings-nav-${item().id}`}
@@ -1953,6 +2002,7 @@ export function SettingsView(props: { active?: boolean } = {}) {
                       flexDirection: "row",
                       alignItems: "center",
                       gap: SPACE[8],
+                      opacity: subdued() ? 0.65 : 1,
                       ...colorTransition(),
                     }}
                   >
@@ -1966,8 +2016,10 @@ export function SettingsView(props: { active?: boolean } = {}) {
                         fontSize: FONT_SIZE.body,
                         lineHeight: LINE_HEIGHT.body,
                         fontWeight: selected() ? FONT_WEIGHT.semibold : FONT_WEIGHT.regular,
+                        numberOfLines: 1,
+                        textOverflow: "ellipsis",
                       }}
-                      class={selected() ? "text-foreground" : "text-secondary-foreground"}
+                      class={selected() ? "text-foreground" : subdued() ? "text-muted-foreground" : "text-secondary-foreground"}
                     >
                       {t(item().labelKey)}
                     </Text>

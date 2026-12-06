@@ -40,11 +40,12 @@ describe("Phase 10 NavRail order, hiding and dynamic shortcuts", () => {
     expect(shortcutForSpace("authoring", opts)).toBe("mod+4");
   });
 
-  test("shows only tools and settings when no workspace is open", () => {
+  test("shows info, tools and settings when no workspace is open", () => {
     const opts = { hasWorkspace: false };
-    expect(visibleSpaces(opts)).toEqual(["tools", "settings"]);
-    expect(shortcutForSpace("tools", opts)).toBe("mod+1");
-    expect(shortcutForSpace("settings", opts)).toBe("mod+2");
+    expect(visibleSpaces(opts)).toEqual(["info", "tools", "settings"]);
+    expect(shortcutForSpace("info", opts)).toBe("mod+1");
+    expect(shortcutForSpace("tools", opts)).toBe("mod+2");
+    expect(shortcutForSpace("settings", opts)).toBe("mod+3");
   });
 });
 

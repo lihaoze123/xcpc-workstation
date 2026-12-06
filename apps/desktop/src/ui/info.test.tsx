@@ -835,9 +835,14 @@ describe("Phase 9B Boards & Local VP logic", () => {
     await app.waitFor("id:harness-board-root");
   });
 
-  test("has complete zh-CN and en i18n coverage for Phase 9B board & VP keys", () => {
+  test("has complete zh-CN and en i18n coverage for Phase 9B board & VP and Phase 10.5 schedule keys", () => {
     const keys = Object.keys(zhCN).filter(
-      (k) => k.startsWith("info.board.") || k.startsWith("info.vp.") || k === "info.tab.board" || k === "palette.action.infoBoard",
+      (k) =>
+        k.startsWith("info.board.") ||
+        k.startsWith("info.vp.") ||
+        k.startsWith("info.schedule.") ||
+        k === "info.tab.board" ||
+        k === "palette.action.infoBoard",
     );
     expect(keys.length).toBeGreaterThan(70);
     for (const k of keys) {

@@ -42,6 +42,7 @@ import {
   TYPE,
 } from "../tokens";
 import { ProblemRow } from "./ProblemRow";
+import { practiceCanonicalKey } from "./types";
 import {
   wikiLinkSkill,
   wikiListPacks,
@@ -232,6 +233,8 @@ export function SkillTreePane(props: {
   selectedDomainId: string;
   selectedNodeId: string | null;
   readOnly?: boolean;
+  /** Lowercase canonical keys currently open in 「做题」 (Phase 10.5 §1.5). */
+  inPracticeKeys?: ReadonlySet<string>;
   onSelectDomain: (domainId: string) => void;
   onSelectNode: (nodeId: string | null) => void;
   onSetNodeStatus: (nodeId: string, status: SkillManualStatus) => void;
@@ -622,6 +625,10 @@ export function SkillTreePane(props: {
                           dense
                           item={{ ...rec(), solved: false }}
                           readOnly={props.readOnly || !props.onToggleSheetItemAc}
+                          inPractice={(() => {
+                            const ck = practiceCanonicalKey(rec().platform, rec().problem_key, rec().problem_id);
+                            return Boolean(ck && props.inPracticeKeys?.has(ck));
+                          })()}
                           onToggleAc={() => toggleItemAc({ ...rec(), solved: false })}
                           onOpenExternal={openExternal}
                           onOpenLibrary={props.onOpenProblemEditorial}
@@ -797,6 +804,10 @@ export function SkillTreePane(props: {
                             dense
                             item={item()}
                             readOnly={props.readOnly || !props.onToggleSheetItemAc}
+                            inPractice={(() => {
+                              const ck = practiceCanonicalKey(item().platform, item().problem_key, item().problem_id);
+                              return Boolean(ck && props.inPracticeKeys?.has(ck));
+                            })()}
                             onToggleAc={() => toggleItemAc(item())}
                             onOpenExternal={openExternal}
                             onOpenLibrary={props.onOpenProblemEditorial}

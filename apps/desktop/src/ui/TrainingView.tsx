@@ -4,11 +4,14 @@
 // 补题 | 提交; on 补题 the topbar adds its search and primary 「+ 添加」. A VP opens over the
 // whole space from 做题.
 
-import { computed, effect, signal, untracked, View } from "nsh";
+import { computed, effect, signal, Text, untracked, View } from "nsh";
+import type { ResolvedProblemUrlJs } from "xcpc-workstation/native";
 import { resolveLocalized, t } from "./i18n";
+import { Icon } from "./Icon";
 import { Btn, Chevron, FOCUS_RING, IconBtn, SearchInput, tip, TruncText } from "./kit";
 import { SpaceTabs, SubTabs } from "./layout";
 import { AppMenu, type MenuEntry } from "./Menu";
+import { formatClockHms } from "./info/infoLogic";
 import { VpView } from "./info/VpView";
 import {
   activeVpSessionId,
@@ -33,6 +36,7 @@ import { showToast } from "./Toast";
 import { AchievementsPane } from "./training/AchievementsPane";
 import { isEn, zhEn } from "./training/locale";
 import { loadContestCalendar } from "./info/ScheduleView";
+import { ImportContestUpsolveModal } from "./training/ImportContestUpsolveModal";
 import { ManualLogModal } from "./training/ManualLogModal";
 import { parseJsonOpt, type OjMetaSpec } from "./training/difficulty";
 import type { OnboardingOjSource } from "./training/OnboardingEmptyState";
@@ -70,6 +74,7 @@ import { ProgressionErrorState, ProgressionWarningBar } from "./training/Progres
 import { SkillTreePane } from "./training/SkillTreePane";
 import { SubmissionsTab } from "./training/SubmissionsTab";
 import {
+  collectInPracticeKeys,
   registerPlatformDisplayNames,
   DEFAULT_SUBMISSIONS_FILTER,
   drilldownFromBucket,
@@ -81,14 +86,21 @@ import {
   type HeatmapCell,
   type PracticeStatus,
   type PracticeView,
+  type RecentOfficialContest,
   type SubmissionsFilter,
   type SubmissionsPage,
   type TimeWindow,
   type TrainingDashboardData,
   type TrainingTab,
 } from "./training/types";
+import {
+  attachVpSession,
+  hasRunningVp,
+  runningVpRemaining,
+  runningVpSession,
+} from "./training/vpSessionStore";
 
-import { colorTransition, CONTROL, RADIUS, SPACE, TYPE } from "./tokens";
+import { colorTransition, CONTROL, FONT_WEIGHT, RADIUS, SPACE, TYPE } from "./tokens";
 const PAGE_LIMIT = 50;
 
 const EMPTY_SUBMISSIONS_PAGE: SubmissionsPage = {
@@ -155,8 +167,15 @@ export interface TrainingViewProps {
   fetchContests?: (platform: string | null, includeFinished: boolean) => ContestCalendarItem[];
   fetchPractice?: () => PracticeView | undefined;
   setPracticeStatus?: (key: string, status: PracticeStatus | "clear") => { ok: boolean; error?: string | null };
-  bindContest?: (contestId: string, url: string) => { ok: boolean; error?: string | null };
+  bindContest?: (contestId: string, url: string) => { ok: boolean; error?: string | null; reportJson?: string | null };
   bindProblem?: (contestId: string, label: string, url: string) => { ok: boolean; error?: string | null };
+  fetchRecentOfficialContests?: () => RecentOfficialContest[];
+  importContestUpsolve?: (
+    platform: string,
+    contestId: string,
+    contestName: string,
+  ) => { ok: boolean; reportJson?: string | null; error?: string | null };
+  resolveProblemUrl?: (url: string) => Promise<ResolvedProblemUrlJs>;
 }
 
 function mergeHeatmapCells(prev: readonly HeatmapCell[], current: readonly HeatmapCell[]): HeatmapCell[] {
@@ -189,6 +208,7 @@ export function TrainingView(props: TrainingViewProps) {
   const ojSources = signal<OnboardingOjSource[]>([]);
 
   const manualLogOpen = signal(false);
+  const importContestOpen = signal(false);
   const practice = signal<PracticeView | undefined>(undefined);
   const practiceQuery = signal("");
   const practiceSubTab = signal<"upsolve" | "submissions">("upsolve");
@@ -577,24 +597,36 @@ export function TrainingView(props: TrainingViewProps) {
 
   const loadPractice = () => {
     try {
+      let next: PracticeView | undefined;
       if (props.fetchPractice) {
-        practice.set(props.fetchPractice());
-        return;
+        next = props.fetchPractice();
+        practice.set(next);
+      } else {
+        const res = preview.trainingPractice();
+        if (res.ok && res.reportJson) {
+          next = JSON.parse(res.reportJson) as PracticeView;
+          practice.set(next);
+        } else if (res.error) {
+          showToast({ tone: "issues", text: res.error });
+        }
       }
-      const res = preview.trainingPractice();
-      if (res.ok && res.reportJson) practice.set(JSON.parse(res.reportJson) as PracticeView);
-      else if (res.error) showToast({ tone: "issues", text: res.error });
+      const activeVp = next?.vp_groups.find((g) => g.active);
+      if (activeVp) {
+        attachVpSession(activeVp.session, activeVp.duration_seconds);
+      }
     } catch {
       // Ignore in headless tests without a native workspace.
     }
   };
+
+  const inPracticeKeys = computed(() => collectInPracticeKeys(practice()));
 
   effect(() => {
     void revision();
     void workspaceVersion();
     void pluginsRevision();
     void reloadTick();
-    if (!props.active || tab() !== "practice" || practiceSubTab() !== "upsolve") return;
+    if (!props.active) return;
     loadPractice();
   });
 
@@ -930,15 +962,62 @@ export function TrainingView(props: TrainingViewProps) {
                   placeholder={t("training.practice.search")}
                   style={{ width: isNarrowToolbar() ? 160 : 220, flexShrink: 1, minWidth: 120 }}
                 />
-                <Btn
-                  testID="training-manual-log-btn"
-                  label={isNarrowToolbar() ? undefined : t("training.practice.add")}
-                  tooltip={isNarrowToolbar() ? tip(t("training.practice.add"), undefined, "bottom") : undefined}
-                  icon="plus"
-                  variant="primary"
-                  disabled={readOnly()}
-                  onPress={() => manualLogOpen.set(true)}
-                />
+                <If
+                  when={!readOnly()}
+                  else={
+                    <Btn
+                      testID="training-manual-log-btn"
+                      label={isNarrowToolbar() ? undefined : t("training.practice.add")}
+                      tooltip={isNarrowToolbar() ? tip(t("training.practice.add"), undefined, "bottom") : undefined}
+                      icon="plus"
+                      variant="primary"
+                      disabled
+                      onPress={() => {}}
+                    />
+                  }
+                >
+                  <AppMenu
+                    entries={[
+                      { id: "manual", label: t("training.practice.addSingleProblem"), icon: "plus" },
+                      { id: "import-contest", label: t("training.practice.importOfficialContest"), icon: "listPlus" },
+                    ]}
+                    align="end"
+                    minWidth={220}
+                    onSelect={(id) => {
+                      if (id === "manual") manualLogOpen.set(true);
+                      else if (id === "import-contest") importContestOpen.set(true);
+                    }}
+                    trigger={
+                      <View
+                        testID="training-manual-log-btn"
+                        tooltip={isNarrowToolbar() ? tip(t("training.practice.add"), undefined, "bottom") : undefined}
+                        class={`bg-primary hover:opacity-92 active:opacity-85 ${FOCUS_RING}`}
+                        style={{
+                          height: CONTROL.md,
+                          paddingLeft: SPACE[8],
+                          paddingRight: SPACE[8],
+                          borderRadius: RADIUS.sm,
+                          flexDirection: "row",
+                          alignItems: "center",
+                          gap: SPACE[4],
+                          flexShrink: 0,
+                          ...colorTransition(),
+                        }}
+                      >
+                        <Icon name="plus" size="sm" tone="primary-foreground" />
+                        <If when={!isNarrowToolbar()}>
+                          <Text
+                            style={{ ...TYPE.caption, fontWeight: FONT_WEIGHT.semibold, numberOfLines: 1, textOverflow: "ellipsis" }}
+                            class="text-primary-foreground"
+                          >
+                            {t("training.practice.add")}
+                          </Text>
+                        </If>
+                        <Icon name="chevronDown" size="sm" tone="primary-foreground" />
+                      </View>
+                    }
+                  />
+                </If>
               </If>
           </>
         }
@@ -953,6 +1032,8 @@ export function TrainingView(props: TrainingViewProps) {
           <OverviewTab
             data={dashboard()}
             progression={progression()}
+            practice={practice()}
+            runningVp={hasRunningVp() ? runningVpSession() : null}
             ojSources={ojSources()}
             hasConfiguredAccounts={hasConfiguredAccounts()}
             window={windowVal()}
@@ -962,6 +1043,18 @@ export function TrainingView(props: TrainingViewProps) {
             tagName={tagDisplayName}
             onOpenSkillTree={openSkillTree}
             onOpenAchievements={openAchievements}
+            onOpenVp={(id) => {
+              activeVpSessionId.set(id);
+              practiceSubTab.set("upsolve");
+              tab.set("practice");
+            }}
+            onOpenPractice={(contestId) => {
+              practiceSubTab.set("upsolve");
+              if (contestId) {
+                practiceFocus.set({ contestId, seq: Date.now() });
+              }
+              tab.set("practice");
+            }}
             onOpenManualLog={() => manualLogOpen.set(true)}
             nextContest={nextContest()}
             onOpenSchedule={() => goInfo("schedule")}
@@ -981,6 +1074,54 @@ export function TrainingView(props: TrainingViewProps) {
             value={practiceSubTab()}
             onChange={(sub) => practiceSubTab.set(sub)}
           />
+          <If when={!vpOpen() && hasRunningVp()}>
+            {() => {
+              const s = runningVpSession()!;
+              return (
+                <View
+                  testID="training-running-vp-bar"
+                  class="bg-primary/8 border-b border-border"
+                  style={{
+                    height: CONTROL.lg + SPACE[4],
+                    paddingLeft: SPACE[20],
+                    paddingRight: SPACE[20],
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: SPACE[12],
+                    flexShrink: 0,
+                  }}
+                >
+                  <Icon name="play" size="sm" tone="primary" />
+                  <Text
+                    style={{ ...TYPE.caption, fontWeight: FONT_WEIGHT.semibold, flexShrink: 0, numberOfLines: 1, textOverflow: "ellipsis" }}
+                    class="text-primary"
+                  >
+                    {t("training.practice.runningVp")}
+                  </Text>
+                  <TruncText
+                    style={{ ...TYPE.body, flex: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }}
+                    class="text-foreground"
+                  >
+                    {s.contest_title || s.contest_id}
+                  </TruncText>
+                  <Text
+                    testID="training-running-vp-remaining"
+                    style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], flexShrink: 0, numberOfLines: 1 }}
+                    class="text-muted-foreground"
+                  >
+                    {t("training.practice.remaining", { time: formatClockHms(runningVpRemaining()) })}
+                  </Text>
+                  <Btn
+                    testID="training-running-vp-resume"
+                    size="sm"
+                    variant="primary"
+                    label={t("info.board.resumeVp")}
+                    onPress={() => activeVpSessionId.set(s.id)}
+                  />
+                </View>
+              );
+            }}
+          </If>
         </If>
 
         <If when={tab() === "practice" && practiceSubTab() === "upsolve"}>
@@ -1072,6 +1213,7 @@ export function TrainingView(props: TrainingViewProps) {
               selectedDomainId={selectedDomainId()}
               selectedNodeId={selectedNodeId()}
               readOnly={readOnly()}
+              inPracticeKeys={inPracticeKeys()}
               onSelectDomain={(domId) => selectedDomainId.set(domId)}
               onSelectNode={(nodeId) => selectedNodeId.set(nodeId)}
               onSetNodeStatus={handleSetSkillStatus}
@@ -1091,6 +1233,8 @@ export function TrainingView(props: TrainingViewProps) {
               selectedSheetId={selectedSheetId()}
               focusedSectionId={focusedSectionId()}
               readOnly={readOnly()}
+              inPracticeKeys={inPracticeKeys()}
+              resolveProblemUrl={props.resolveProblemUrl}
               onSelectSheet={(sid) => selectedSheetId.set(sid)}
               onFocusSection={(secId) => focusedSectionId.set(secId)}
               onJumpToSkillNode={jumpToSkillNodeFromSheet}
@@ -1117,6 +1261,8 @@ export function TrainingView(props: TrainingViewProps) {
             platforms={knownSubmissionPlatforms()}
             filter={subFilter()}
             hasConfiguredAccounts={hasConfiguredAccounts()}
+            inPracticeKeys={inPracticeKeys()}
+            onOpenImportContest={() => importContestOpen.set(true)}
             submitRecord={props.submitManualLog}
             onFilterChange={(next) => {
               subFilter.set(next);
@@ -1148,6 +1294,7 @@ export function TrainingView(props: TrainingViewProps) {
         open={manualLogOpen()}
         onClose={() => manualLogOpen.set(false)}
         submitRecord={props.submitManualLog}
+        resolveProblemUrl={props.resolveProblemUrl}
         onSaved={() => {
           reloadTick.set(reloadTick() + 1);
           void loadProgression({ notifyNew: true }).then((progRes) => {
@@ -1158,6 +1305,17 @@ export function TrainingView(props: TrainingViewProps) {
               });
             }
           });
+        }}
+      />
+
+      <ImportContestUpsolveModal
+        open={importContestOpen()}
+        onClose={() => importContestOpen.set(false)}
+        fetchRecentContests={props.fetchRecentOfficialContests}
+        importContest={props.importContestUpsolve}
+        onImported={() => {
+          practiceSubTab.set("upsolve");
+          reloadTick.set(reloadTick() + 1);
         }}
       />
     </View>

@@ -38,6 +38,8 @@ export function ProblemRow(props: {
   /** Narrow contexts (inspector): caption type, no note. */
   dense?: boolean;
   readOnly?: boolean;
+  /** True when the problem is already queued in 「做题」 (Phase 10.5 §1.5). */
+  inPractice?: boolean;
   onToggleAc?: () => void;
   onOpenExternal?: (url: string) => void;
   onOpenLibrary?: (problemId: string) => void;
@@ -49,7 +51,8 @@ export function ProblemRow(props: {
   const synced = () => item().solved && item().solved_by_oj === true;
   const canToggle = () => !props.readOnly && !synced() && !!props.onToggleAc;
   const noteText = () => (props.dense ? "" : resolveLocalized(item().note));
-  const canAdd = () => !item().solved && !!props.onAddToPractice && !props.readOnly;
+  const canAdd = () => !item().solved && !props.inPractice && !!props.onAddToPractice && !props.readOnly;
+  const showInPractice = () => !item().solved && Boolean(props.inPractice);
   const rowAction = (): (() => void) | undefined => {
     const it = item();
     if (it.library_problem_id && props.onOpenLibrary) {
@@ -98,6 +101,15 @@ export function ProblemRow(props: {
         >
           {item().title || keyLabel()}
         </TruncText>
+        <If when={showInPractice()}>
+          <Text
+            testID={`${props.testID}-in-practice`}
+            style={[TYPE.micro, { flexShrink: 0, numberOfLines: 1, textOverflow: "ellipsis" }]}
+            class="text-muted-foreground"
+          >
+            {t("training.practice.alreadyInPractice")}
+          </Text>
+        </If>
         <If when={canAdd()}>
           <View
             class={focusWithin() ? "" : "opacity-0 group-hover:opacity-100"}

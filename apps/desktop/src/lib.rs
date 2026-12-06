@@ -238,11 +238,7 @@ impl Preview {
     }
 
     /// Initializes a training-first workspace at `path` (lazy `problems/` and `contests/`).
-    pub fn init_training_workspace(
-        &self,
-        path: String,
-        template: Option<String>,
-    ) -> WorkspaceInfo {
+    pub fn init_training_workspace(&self, path: String, template: Option<String>) -> WorkspaceInfo {
         self.app.init_training_workspace(path, template).into()
     }
 

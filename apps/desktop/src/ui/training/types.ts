@@ -757,7 +757,7 @@ export function formatSyncTimestamp(iso: string | null | undefined, neverText: s
 /** A problem's status in 做题 (`none` only before it enters). */
 export type PracticeStatus = "none" | "todo" | "attempted" | "ac" | "upsolved";
 
-/** A problem added to 做题 by hand (or from 提交 / 题单 / 技能树). */
+/** A problem added to 做题 by hand (or from 提交 / 题单 / 技能树 / 正式赛补题). */
 export interface PracticeLogItem {
   key: string;
   platform: string;
@@ -769,6 +769,63 @@ export interface PracticeLogItem {
   status: PracticeStatus;
   added_at: number;
   updated_at: number;
+  contest_id?: string | null;
+  contest_name?: string | null;
+}
+
+/** One official OJ contest imported for upsolving (Phase 10.5 §2.2). */
+export interface PracticeContestGroup {
+  /** Stable group key: `contest:<platform>:<contest_id>`. */
+  key: string;
+  platform: string;
+  contest_id: string;
+  title: string;
+  done: number;
+  total: number;
+  problems: PracticeLogItem[];
+  updated_at: number;
+}
+
+/** Result returned by `trainingBindContest` (Phase 10.5 §1.4). */
+export interface BindContestReport {
+  matched: number;
+  total: number;
+  unmatched_labels: string[];
+  binding?: unknown;
+}
+
+/** One unsolved problem inside a recent official contest (Phase 10.5 §2.2). */
+export interface RecentContestProblem {
+  platform: string;
+  problem_key: string;
+  title?: string | null;
+  url?: string | null;
+  raw_rating?: number | null;
+  difficulty_label?: string | null;
+  difficulty_label_en?: string | null;
+  difficulty_color?: string | null;
+}
+
+/** One recent official OJ contest with unsolved problems (Phase 10.5 §2.2). */
+export interface RecentOfficialContest {
+  platform: string;
+  contest_id: string;
+  contest_name: string;
+  at: number;
+  date: string;
+  solved_count: number;
+  unsolved_count: number;
+  unsolved_problems: RecentContestProblem[];
+}
+
+/** Result returned by `trainingImportContestUpsolve` (Phase 10.5 §2.2). */
+export interface ImportContestUpsolveResult {
+  key: string;
+  platform: string;
+  contest_id: string;
+  contest_name: string;
+  imported: number;
+  skipped: number;
 }
 
 /** One problem of a VP'd contest. */
@@ -781,6 +838,12 @@ export interface PracticeBoardProblem {
   solved_count?: number | null;
   url?: string | null;
   platform?: string | null;
+  problem_key?: string | null;
+  title?: string | null;
+  rating?: number | null;
+  difficulty_label?: string | null;
+  difficulty_label_en?: string | null;
+  difficulty_color?: string | null;
   manual_binding: boolean;
   /** What the VP runs alone say (restoring a removed problem writes this back). */
   vp_status: PracticeStatus;
@@ -800,6 +863,8 @@ export interface PracticeVpGroup {
   total: number;
   binding_url?: string | null;
   problems: PracticeBoardProblem[];
+  /** In-contest AC problems for unfinished VP groups (Phase 10.5 §2.1). */
+  in_contest_ac?: PracticeBoardProblem[];
   /** Problems removed from this round: in neither `done` nor `total`. */
   removed: PracticeBoardProblem[];
   /** Unix seconds of the round's latest activity. */
@@ -808,12 +873,52 @@ export interface PracticeVpGroup {
 
 export interface PracticeView {
   vp_groups: PracticeVpGroup[];
+  contest_groups?: PracticeContestGroup[];
   loose: PracticeLogItem[];
   done: PracticeLogItem[];
 }
 
 export function isPracticeDone(status: PracticeStatus): boolean {
   return status === "ac" || status === "upsolved";
+}
+
+/** Canonical lowercase key for matching problems across 提交 / 题单 / 做题. */
+export function practiceCanonicalKey(
+  platform: string | null | undefined,
+  problemKey: string | null | undefined,
+  libraryProblemId?: string | null,
+): string | null {
+  const p = (platform ?? "").trim().toLowerCase();
+  const k = (problemKey ?? "").trim().toLowerCase();
+  if (p && k) return `${p}:${k}`;
+  const lid = (libraryProblemId ?? "").trim().toLowerCase();
+  if (lid) return `local:${lid}`;
+  return null;
+}
+
+/** Set of lowercase keys currently open in 「做题」 (for 「已在做题」 deduplication, Phase 10.5 §1.5). */
+export function collectInPracticeKeys(view: PracticeView | undefined): ReadonlySet<string> {
+  const set = new Set<string>();
+  if (!view) return set;
+  const addItem = (it: PracticeLogItem) => {
+    if (isPracticeDone(it.status)) return;
+    set.add(it.key.trim().toLowerCase());
+    const ck = practiceCanonicalKey(it.platform, it.problem_key, it.library_problem_id);
+    if (ck) set.add(ck);
+  };
+  for (const it of view.loose) addItem(it);
+  for (const cg of view.contest_groups ?? []) {
+    for (const it of cg.problems) addItem(it);
+  }
+  for (const vp of view.vp_groups) {
+    for (const p of vp.problems) {
+      if (isPracticeDone(p.status)) continue;
+      set.add(p.key.trim().toLowerCase());
+      const ck = practiceCanonicalKey(p.platform, p.problem_key);
+      if (ck) set.add(ck);
+    }
+  }
+  return set;
 }
 
 /** Case-insensitive match of the search box against a problem's visible text. */

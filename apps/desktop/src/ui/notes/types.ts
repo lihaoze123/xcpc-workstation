@@ -14,6 +14,7 @@ export interface NoteView {
   updated: string;
   links: NoteLinks;
   tags: string[];
+  pinned?: boolean;
   body: string;
   render: FeedRenderDoc;
 }
@@ -37,9 +38,22 @@ export interface NotesListResult {
   total: number;
   /** Notes in the workspace. */
   all: number;
+  /** Total pinned notes in the workspace. */
+  pinned?: number;
   tags: { tag: string; count: number }[];
   /** `<kind>:<target>` (and the context link) → what its chip shows. */
   labels: Record<string, NoteLinkLabel>;
+}
+
+export interface NoteAssetImportResult {
+  ok: boolean;
+  cancelled?: boolean;
+  rel_path?: string;
+  file_name?: string;
+  is_image?: boolean;
+  size?: number;
+  markdown?: string;
+  error?: string | null;
 }
 
 export interface NoteLinkCandidate {

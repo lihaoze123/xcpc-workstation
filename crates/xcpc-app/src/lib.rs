@@ -251,11 +251,7 @@ impl AppController {
 
     /// Initializes a training-first workspace at `path` without pre-creating empty
     /// `problems/` or `contests/` directories, and switches to it.
-    pub fn init_training_workspace(
-        &self,
-        path: String,
-        template: Option<String>,
-    ) -> WorkspaceInfo {
+    pub fn init_training_workspace(&self, path: String, template: Option<String>) -> WorkspaceInfo {
         match xcpc_storage::init_training_workspace(&path, template.as_deref()) {
             Ok(ws) => self.switch(ws),
             Err(e) => WorkspaceInfo {

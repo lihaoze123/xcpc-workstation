@@ -87,13 +87,68 @@ function CategoryTag(props: { category: ExtCategory }) {
 
 const repos = (): PluginRepoConfigJs[] => cachedPluginsOverview()?.repos ?? [];
 
+interface OfficialRepoMirrorConfig {
+  mirror_url?: string | null;
+  default_mirror_url: string;
+  effective_mirror_url?: string | null;
+  prefer_mirror: boolean;
+}
+
+function readOfficialMirrorConfig(): OfficialRepoMirrorConfig {
+  const fallback: OfficialRepoMirrorConfig = {
+    mirror_url: null,
+    default_mirror_url: "https://ghfast.top/",
+    effective_mirror_url: "https://ghfast.top/",
+    prefer_mirror: false,
+  };
+  try {
+    if (typeof preview.getOfficialPluginRepoMirror !== "function") return fallback;
+    const res = preview.getOfficialPluginRepoMirror();
+    if (!res?.ok || !res.reportJson) return fallback;
+    const parsed = JSON.parse(res.reportJson) as Partial<OfficialRepoMirrorConfig>;
+    return {
+      mirror_url: parsed.mirror_url ?? null,
+      default_mirror_url: parsed.default_mirror_url || fallback.default_mirror_url,
+      effective_mirror_url: parsed.effective_mirror_url ?? null,
+      prefer_mirror: Boolean(parsed.prefer_mirror),
+    };
+  } catch {
+    return fallback;
+  }
+}
+
 export function ExtensionsPane() {
   ensureCatalog();
 
   const newRepoUrl = signal("");
+  const initialMirror = readOfficialMirrorConfig();
+  const mirrorPrefer = signal(initialMirror.prefer_mirror);
+  const mirrorUrlInput = signal(initialMirror.mirror_url ?? "");
+  const defaultMirrorUrl = signal(initialMirror.default_mirror_url);
   const pendingRemoveRepo = signal<PluginRepoConfigJs | undefined>(undefined);
   const pendingTrustPlugin = signal<ExtendedPluginSummary | undefined>(undefined);
   const pendingUninstall = signal<ExtendedPluginSummary | undefined>(undefined);
+
+  const saveMirrorConfig = async (nextUrl: string | null, nextPrefer: boolean, toastText?: string) => {
+    if (typeof preview.setOfficialPluginRepoMirror !== "function") return;
+    const res = preview.setOfficialPluginRepoMirror(nextUrl, nextPrefer);
+    if (!res.ok) {
+      showToast({ tone: "issues", text: formatPluginError(res.error) });
+      return;
+    }
+    if (res.reportJson) {
+      try {
+        const parsed = JSON.parse(res.reportJson) as Partial<OfficialRepoMirrorConfig>;
+        mirrorPrefer.set(Boolean(parsed.prefer_mirror));
+        mirrorUrlInput.set(parsed.mirror_url ?? "");
+        if (parsed.default_mirror_url) defaultMirrorUrl.set(parsed.default_mirror_url);
+      } catch {
+        // Keep optimistic UI state on parse error.
+      }
+    }
+    if (toastText) showToast({ tone: "success", text: toastText });
+    await loadCatalog();
+  };
 
   const hasOfficialRepo = computed(() => repos().some(isOfficialRepo));
   const resolvedRepoName = (repo: PluginRepoConfigJs): string | undefined => {
@@ -491,6 +546,66 @@ export function ExtensionsPane() {
 
       <Section separated title={t("ext.reposTitle")} description={t("ext.reposDesc")}>
         <View testID="repo-manager-panel" style={{ gap: SPACE[12] }}>
+          <View
+            testID="official-repo-mirror-card"
+            class="bg-muted/40 border border-border"
+            style={{ borderRadius: RADIUS.md, padding: SPACE[12], gap: SPACE[8] }}
+          >
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: SPACE[12] }}>
+              <View style={{ flex: 1, minWidth: 0, gap: SPACE[2] }}>
+                <Text style={{ fontSize: FONT_SIZE.body, lineHeight: LINE_HEIGHT.body, fontWeight: FONT_WEIGHT.semibold }} class="text-foreground">
+                  {t("ext.mirror.title")}
+                </Text>
+                <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-secondary-foreground">
+                  {t("ext.mirror.desc")}
+                </Text>
+              </View>
+              <Switch
+                testID="official-repo-mirror-switch"
+                checked={mirrorPrefer()}
+                onChange={(e) => {
+                  const val = mirrorUrlInput().trim();
+                  void saveMirrorConfig(val === "" ? null : val, e.checked, t("ext.mirror.saved"));
+                }}
+                trackClass="w-8 h-[18px] rounded-full bg-input checked:bg-primary transition-colors duration-[120ms]"
+                thumbClass="size-[14px] m-[2px] rounded-full bg-white shadow-sm checked:translate-x-[14px] transition-transform duration-[120ms]"
+              />
+            </View>
+            <View style={{ flexDirection: "row", gap: SPACE[8], alignItems: "center" }}>
+              <Input
+                testID="official-repo-mirror-input"
+                value={mirrorUrlInput()}
+                placeholder={defaultMirrorUrl()}
+                autoCapitalize="none"
+                autoCorrect={false}
+                onChange={(e) => mirrorUrlInput.set(e.value)}
+                onSubmit={() => {
+                  const val = mirrorUrlInput().trim();
+                  void saveMirrorConfig(val === "" ? null : val, mirrorPrefer(), t("ext.mirror.saved"));
+                }}
+                class="h-8 px-2.5 rounded-md border border-border bg-card text-[12px] text-foreground placeholder:text-muted-foreground focus:border-primary focus:ring-1 focus:ring-inset focus:ring-ring transition-colors"
+                style={{ flex: 1, fontFamily: MONO }}
+              />
+              <Btn
+                testID="official-repo-mirror-save"
+                variant="outline"
+                size="sm"
+                label={t("common.save")}
+                onPress={() => {
+                  const val = mirrorUrlInput().trim();
+                  void saveMirrorConfig(val === "" ? null : val, mirrorPrefer(), t("ext.mirror.saved"));
+                }}
+              />
+              <Btn
+                testID="official-repo-mirror-reset"
+                variant="ghost"
+                size="sm"
+                label={t("ext.mirror.reset")}
+                onPress={() => void saveMirrorConfig(null, mirrorPrefer(), t("ext.mirror.resetDone"))}
+              />
+            </View>
+          </View>
+
           <View style={{ flexDirection: "row", gap: SPACE[8], alignItems: "center" }}>
             <Input
               testID="repo-url-input"

@@ -1,4 +1,5 @@
 import { describe, expect, open, test } from "nsh/test";
+import { orderedSettingsNavItems } from "./SettingsView";
 import { THEME_PRESETS } from "./theme";
 
 describe("SettingsView AppearancePane theme presets (Phase 8G-3)", () => {
@@ -90,5 +91,24 @@ describe("SettingsView AppearancePane theme presets (Phase 8G-3)", () => {
     await app.waitUntil(() => app.texts().some((line) => line.includes("读写文件失败")));
     expect(app.accessibility("id:theme-preset-default")?.checked).toBe("true");
     expect(app.accessibility("id:theme-preset-rose-blush")?.checked).toBe("false");
+  });
+});
+
+describe("SettingsView navigation ordering (Phase 10.5 §4.2)", () => {
+  test("places accounts, extensions, and appearance ahead of workspace, layout, and toolchain", () => {
+    const ids = orderedSettingsNavItems(false).map((it) => it.id);
+    expect(ids.slice(0, 3)).toEqual(["accounts", "extensions", "appearance"]);
+    expect(ids.indexOf("appearance")).toBeLessThan(ids.indexOf("workspace"));
+    expect(ids.indexOf("appearance")).toBeLessThan(ids.indexOf("toolchain"));
+    expect(ids.indexOf("appearance")).toBeLessThan(ids.indexOf("layout"));
+  });
+
+  test("demotes and subdues layout when authoring space is hidden", () => {
+    const items = orderedSettingsNavItems(true);
+    const ids = items.map((it) => it.id);
+    expect(ids.indexOf("layout")).toBeGreaterThan(ids.indexOf("shortcuts"));
+    expect(ids.indexOf("layout")).toBeLessThan(ids.indexOf("about"));
+    const layout = items.find((it) => it.id === "layout");
+    expect(layout?.subdued).toBe(true);
   });
 });

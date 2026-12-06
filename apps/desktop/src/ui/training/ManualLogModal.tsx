@@ -3,17 +3,18 @@
 
 import { cleanup, computed, effect, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
-import type { ProblemSummaryJs } from "xcpc-workstation/native";
+import type { ProblemSummaryJs, ResolvedProblemUrlJs } from "xcpc-workstation/native";
 import { t } from "../i18n";
 import { Icon } from "../Icon";
-import { Btn, FieldLabel, FOCUS_RING, IconBtn, RatingBadge, Segmented, TruncText } from "../kit";
+import { Btn, Chip, DelayedSpinner, FieldLabel, FOCUS_RING, IconBtn, RatingBadge, Segmented, TruncText } from "../kit";
 import { DialogHeader, Modal } from "../Modal";
 import { colorTransition } from "../tokens";
 import { preview, refresh } from "../store";
 import { popoverShadow } from "../theme";
-import type { ManualLogStatus } from "./types";
+import { isEn } from "./locale";
+import { platformDisplayName, type ManualLogStatus } from "./types";
 
-import { CONTROL, FONT_SIZE, FONT_WEIGHT, RADIUS, SPACE } from "../tokens";
+import { CONTROL, FONT_SIZE, FONT_WEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
 export interface ManualLogModalProps {
   open: boolean;
   onClose: () => void;
@@ -23,6 +24,8 @@ export interface ManualLogModalProps {
     libraryProblemId?: string | null;
     error?: string | null;
   };
+  /** Test seam for real-time offline URL resolution (Phase 10.5 §2.3). */
+  resolveProblemUrl?: (url: string) => Promise<ResolvedProblemUrlJs>;
 }
 
 function todayDateString(): string {
@@ -69,11 +72,62 @@ export function ManualLogModal(props: ManualLogModalProps) {
   const dateInput = signal(todayDateString());
   const noteInput = signal("");
   const showSuggestions = signal(false);
+  const showMore = signal(false);
+  const resolvingUrl = signal(false);
+  const resolvedUrl = signal<ResolvedProblemUrlJs | null>(null);
+  const urlResolveFailed = signal(false);
   const errorMsg = signal("");
   const saving = signal(false);
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
+  let resolveTimer: ReturnType<typeof setTimeout> | undefined;
+  let resolveSeq = 0;
 
-  cleanup(() => clearTimeout(searchTimer));
+  cleanup(() => {
+    clearTimeout(searchTimer);
+    clearTimeout(resolveTimer);
+  });
+
+  const scheduleUrlResolve = (raw: string) => {
+    clearTimeout(resolveTimer);
+    const trimmed = raw.trim();
+    if (!looksLikeUrl(trimmed)) {
+      resolvingUrl.set(false);
+      resolvedUrl.set(null);
+      urlResolveFailed.set(false);
+      return;
+    }
+    const seq = ++resolveSeq;
+    resolvingUrl.set(true);
+    urlResolveFailed.set(false);
+    resolveTimer = setTimeout(() => {
+      const resolver = props.resolveProblemUrl ?? ((u: string) => preview.resolveProblemUrl(u));
+      if (typeof resolver !== "function") {
+        resolvingUrl.set(false);
+        return;
+      }
+      void resolver(trimmed)
+        .then((res) => {
+          if (seq !== resolveSeq) return;
+          resolvingUrl.set(false);
+          if (res.ok) {
+            resolvedUrl.set(res);
+            urlResolveFailed.set(false);
+            if (res.rating != null && !ratingInput().trim()) ratingInput.set(String(res.rating));
+            if (res.tags && res.tags.length > 0 && !tagsInput().trim()) tagsInput.set(res.tags.join(", "));
+            if (res.url) urlInput.set(res.url);
+          } else {
+            resolvedUrl.set(null);
+            urlResolveFailed.set(true);
+          }
+        })
+        .catch(() => {
+          if (seq !== resolveSeq) return;
+          resolvingUrl.set(false);
+          resolvedUrl.set(null);
+          urlResolveFailed.set(true);
+        });
+    }, 180);
+  };
 
   const setProblemQuery = (val: string, immediate = false) => {
     problemInput.set(val);
@@ -92,6 +146,8 @@ export function ManualLogModal(props: ManualLogModalProps) {
   effect(() => {
     if (props.open) {
       clearTimeout(searchTimer);
+      clearTimeout(resolveTimer);
+      resolveSeq += 1;
       problemInput.set("");
       debouncedProblemInput.set("");
       linkedProblemId.set(undefined);
@@ -102,6 +158,10 @@ export function ManualLogModal(props: ManualLogModalProps) {
       dateInput.set(todayDateString());
       noteInput.set("");
       showSuggestions.set(false);
+      showMore.set(false);
+      resolvingUrl.set(false);
+      resolvedUrl.set(null);
+      urlResolveFailed.set(false);
       errorMsg.set("");
       saving.set(false);
     }
@@ -171,8 +231,13 @@ export function ManualLogModal(props: ManualLogModalProps) {
     }
 
     const isUrlInProblemField = !pid && looksLikeUrl(rawProblem);
-    const effectiveUrl = rawUrl || (isUrlInProblemField ? rawProblem : null);
-    const effectiveTitle = pid || isUrlInProblemField ? null : rawProblem || null;
+    const meta = resolvedUrl();
+    const effectiveUrl = rawUrl || (isUrlInProblemField ? (meta?.url || rawProblem) : null);
+    const effectiveTitle = pid
+      ? null
+      : isUrlInProblemField
+        ? (meta?.title || null)
+        : rawProblem || null;
     const parsedTags = parseTagsInput(tagsInput());
     const effectiveAt = formatDateToRfc3339(dateInput());
     const effectiveNote = noteInput().trim() || null;
@@ -181,9 +246,12 @@ export function ManualLogModal(props: ManualLogModalProps) {
       status: status(),
     };
     if (pid) payload.problem_id = pid;
+    if (meta?.ok && meta.platform) payload.platform = meta.platform;
+    if (meta?.ok && meta.problemKey) payload.problem_key = meta.problemKey;
     if (effectiveTitle) payload.title = effectiveTitle;
     if (effectiveUrl) payload.url = effectiveUrl;
     if (parsedRating !== null) payload.rating = parsedRating;
+    else if (meta?.ok && meta.rating != null) payload.rating = meta.rating;
     if (parsedTags.length > 0) payload.tags = parsedTags;
     if (effectiveAt) payload.at = effectiveAt;
     if (effectiveNote) payload.note = effectiveNote;
@@ -282,8 +350,11 @@ export function ManualLogModal(props: ManualLogModalProps) {
                   if (linkedProblemId()) {
                     linkedProblemId.set(undefined);
                   }
-                  if (looksLikeUrl(val) && !urlInput().trim()) {
+                  if (looksLikeUrl(val)) {
                     urlInput.set(val.trim());
+                    scheduleUrlResolve(val);
+                  } else {
+                    scheduleUrlResolve("");
                   }
                   showSuggestions.set(true);
                 }}
@@ -296,6 +367,8 @@ export function ManualLogModal(props: ManualLogModalProps) {
                   onPress={() => {
                     setProblemQuery("", true);
                     linkedProblemId.set(undefined);
+                    urlInput.set("");
+                    scheduleUrlResolve("");
                     showSuggestions.set(true);
                   }}
                 />
@@ -367,6 +440,64 @@ export function ManualLogModal(props: ManualLogModalProps) {
           </View>
         </View>
 
+        {/* Live offline URL resolution preview card (Phase 10.5 §2.3) */}
+        <If when={resolvingUrl() || Boolean(resolvedUrl()) || urlResolveFailed()}>
+          <View
+            testID="manual-log-url-preview"
+            class="bg-muted/50 border border-border/70"
+            style={{
+              padding: SPACE[12],
+              borderRadius: RADIUS.sm,
+              gap: SPACE[6],
+            }}
+          >
+            <If when={resolvingUrl()}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
+                <DelayedSpinner active size={14} />
+                <Text style={TYPE.caption} class="text-muted-foreground">
+                  {t("training.manualLog.urlResolveLoading")}
+                </Text>
+              </View>
+            </If>
+            <If when={!resolvingUrl() && Boolean(resolvedUrl())}>
+              {() => {
+                const meta = resolvedUrl()!;
+                return (
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8], flexWrap: "wrap" }}>
+                    <If when={meta.platform}>
+                      <Chip label={platformDisplayName(meta.platform!, isEn())} />
+                    </If>
+                    <If when={meta.problemKey}>
+                      <Text
+                        style={{ ...TYPE.caption, fontWeight: FONT_WEIGHT.semibold, fontVariant: ["tabular-nums"], numberOfLines: 1 }}
+                        class="text-foreground"
+                      >
+                        {meta.problemKey}
+                      </Text>
+                    </If>
+                    <If when={meta.title}>
+                      <TruncText
+                        style={{ ...TYPE.body, flex: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }}
+                        class="text-foreground"
+                      >
+                        {meta.title}
+                      </TruncText>
+                    </If>
+                    <If when={meta.rating != null}>
+                      <RatingBadge tone="oj" rating={meta.rating} platform={meta.platform} />
+                    </If>
+                  </View>
+                );
+              }}
+            </If>
+            <If when={!resolvingUrl() && !resolvedUrl() && urlResolveFailed()}>
+              <Text style={TYPE.caption} class="text-muted-foreground">
+                {t("training.manualLog.urlResolveFailed")}
+              </Text>
+            </If>
+          </View>
+        </If>
+
         {/* Required: Status segmented control (full-width matching inputs, Phase 8E §5) */}
         <View style={{ gap: SPACE[6] }}>
           <FieldLabel label={t("training.manualLog.statusLabel")} />
@@ -378,8 +509,32 @@ export function ManualLogModal(props: ManualLogModalProps) {
           />
         </View>
 
-        {/* Optional compact grid */}
+        {/* Optional manual fields: collapsed by default (Phase 10.5 §2.3) */}
         <View style={{ gap: SPACE[12] }}>
+          <View
+            testID="manual-log-more-toggle"
+            onPress={() => showMore.set(!showMore())}
+            class={`hover:bg-muted ${FOCUS_RING}`}
+            style={{
+              height: CONTROL.md,
+              paddingLeft: SPACE[4],
+              paddingRight: SPACE[8],
+              borderRadius: RADIUS.sm,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: SPACE[6],
+              alignSelf: "flex-start",
+              ...colorTransition(),
+            }}
+          >
+            <Icon name={showMore() ? "chevronDown" : "chevronRight"} size="sm" tone="muted-foreground" />
+            <Text style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-muted-foreground">
+              {showMore() ? t("training.manualLog.hideMoreFields") : t("training.manualLog.moreFields")}
+            </Text>
+          </View>
+
+          <If when={showMore()}>
+            <View style={{ gap: SPACE[12] }}>
           {/* Row 1: Rating + Date */}
           <View style={{ flexDirection: "row", gap: SPACE[8] }}>
             <View style={{ flex: 1, gap: SPACE[4] }}>
@@ -478,6 +633,8 @@ export function ManualLogModal(props: ManualLogModalProps) {
               />
             </View>
           </View>
+            </View>
+          </If>
         </View>
 
         {/* Fixed error slot */}

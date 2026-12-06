@@ -10,18 +10,20 @@ title: Notes
 
 ## Writing a Note
 
-- The composer at the top takes Markdown and formulas (`$…$`, `$$…$$`), starts at 3 rows and grows with its text; press ++ctrl+enter++ (++cmd+enter++ on macOS) to publish.
-- Pasted images are saved to `notes/assets/` and referenced by relative path.
+- The composer at the top takes Markdown and formulas (`$…$`, `$$…$$`), starts at 3 rows and grows with its text; press ++ctrl+enter++ (++cmd+enter++ on macOS) to publish. Type `/` to open the slash command menu for display math, code blocks, tables, and matrices.
+- Pasted images or files chosen via the bottom-left `+` button are saved to `notes/assets/` and referenced by relative path.
 - The editor follows **Settings → Editor** (Vim mode, fonts) and previews the formula under the caret.
 - **Tags** are written inline: `#dp`, `#segment-tree`. A `#` inside code or math is not a tag.
 - **Links**: type `@` in the text: recent problems and VPs come first, and typing searches every kind; pick a problem (from Practice), a VP, a wiki page, a skill, or a snippet. Links appear as chips under the composer and are never written into the text; × removes one.
 
-## Browsing & Editing
+## Browsing, Fullscreen &amp; Recall
 
-- Notes are listed newest first; long notes fold, and **Show more** expands them.
-- Link chips open their object: a VP opens its standings, a problem jumps to its round in **Training → Practice** or opens the problem page, and wiki pages, skills, and snippets open in the Wiki, the Skill Tree, and Snippets.
+- Notes are listed pinned-first, then newest-first; long notes fold, and **Show more** expands them. Use the card's `⋯` menu to **Pin / Unpin** (`pinned: true` in frontmatter); when pinned notes exist, the sidebar shows a **Pinned N** quick filter.
+- Click **Fullscreen** on the composer or any card to switch to fullscreen reading (clean document typography with formulas, code highlighting, and link chips) or **side-by-side live preview editing** (with `/` slash commands, `@` links, `+` image insert, and atomic autosave).
+- Use **Save as Algorithm Snippet / Formula Card** in the card's `⋯` menu to extract code or prose into a new snippet and automatically link `snippets:<slug>` back to the note.
+- Link chips open their object: a VP opens its standings, a problem jumps back to **Training → Practice** when still in your queue (or opens the external problem URL otherwise), and wiki pages, skills, and snippets open in the Wiki, the Skill Tree, and Snippets.
 - Double-click a card, or hover and press **Edit**, to edit it in place; it saves as you type, and ++ctrl+enter++ or ++esc++ ends editing. The card's `⋯` menu deletes a note (after confirmation; its images stay).
-- The collapsible sidebar holds full-text search and the tag list; pressing a tag shows only notes carrying it.
+- The collapsible sidebar holds full-text search (supporting space-separated multi-term AND queries and link-kind filtering) and the tag list. The global command palette (++ctrl+k++ / ++cmd+k++) also searches notes by summary, `#tag`, and linked object names and opens them directly.
 
 ## Entering from Other Spaces
 

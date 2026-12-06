@@ -92,7 +92,33 @@ export const catalogItems = signal<CatalogEntryItem[]>([]);
 export const repoErrors = signal<RepoFetchError[]>([]);
 export const loadingCatalog = signal(false);
 export const busyStages = signal<Record<string, string>>({});
+export const batchInstallingPack = signal(false);
 let catalogLoadedOnce = false;
+
+/** Official plugin IDs included in the one-click competitor recommended pack (Phase 10.5 §4.3). */
+export const COMPETITOR_RECOMMENDED_IDS: readonly string[] = [
+  "luogu",
+  "nowcoder",
+  "qoj",
+  "rankland-index",
+  "oi-wiki",
+  "graph-editor",
+];
+
+/** Returns the recommended pack rows present in the catalog (or already installed), in canonical order. */
+export function recommendedPackRows(
+  catalog: readonly CatalogEntryItem[],
+  installed: readonly ExtendedPluginSummary[],
+): ExtensionRow[] {
+  const all = buildExtensionRows(catalog, installed);
+  const byId = new Map(all.map((r) => [r.id, r]));
+  const out: ExtensionRow[] = [];
+  for (const id of COMPETITOR_RECOMMENDED_IDS) {
+    const row = byId.get(id);
+    if (row && (row.catalog || row.installed)) out.push(row);
+  }
+  return out;
+}
 
 export const installedPlugins = (): ExtendedPluginSummary[] =>
   (cachedPluginsOverview()?.plugins ?? []) as ExtendedPluginSummary[];
@@ -254,6 +280,110 @@ export function trustInstalledPlugin(plugin: PluginSummaryJs) {
     showToast({ tone: "success", text: t("ext.trustedAndEnabled", { name: plugin.name }) });
   } else if (res.error) {
     showToast({ tone: "issues", text: formatPluginError(res.error) });
+  }
+}
+
+/** Trusts and enables multiple installed plugins in a single batch confirmation (Phase 10.5 §4.3). */
+export function trustInstalledPluginsBatch(plugins: readonly PluginSummaryJs[]): boolean {
+  const ids = plugins.map((p) => p.id).filter(Boolean);
+  if (ids.length === 0) return true;
+  let ok = true;
+  let errorMsg: string | null | undefined;
+  if (typeof preview.trustPluginsBatch === "function") {
+    const res = preview.trustPluginsBatch(ids);
+    ok = res.ok;
+    errorMsg = res.error;
+  } else {
+    for (const id of ids) {
+      const res = preview.trustPlugin(id);
+      if (!res.ok) {
+        ok = false;
+        errorMsg = res.error;
+      }
+    }
+  }
+  refreshPluginsOverview(true);
+  notifyPluginsChanged(ids);
+  if (ok) {
+    showToast({ tone: "success", text: t("ext.trustedAndEnabledBatch", { count: ids.length }) });
+  } else if (errorMsg) {
+    showToast({ tone: "issues", text: formatPluginError(errorMsg) });
+  }
+  return ok;
+}
+
+export interface BatchPackInstallResult {
+  pendingTrust: ExtendedPluginSummary[];
+  installedCount: number;
+  enabledCount: number;
+  failedCount: number;
+}
+
+/** Installs missing entries and enables disabled trusted entries of the recommended pack, returning any awaiting trust. */
+export async function installRecommendedPack(rows: readonly ExtensionRow[]): Promise<BatchPackInstallResult> {
+  if (batchInstallingPack()) {
+    return { pendingTrust: [], installedCount: 0, enabledCount: 0, failedCount: 0 };
+  }
+  batchInstallingPack.set(true);
+  const changedIds: string[] = [];
+  let installedCount = 0;
+  let enabledCount = 0;
+  let failedCount = 0;
+  try {
+    for (const row of rows) {
+      const inst = row.installed;
+      if (!inst && row.catalog) {
+        setBusyStage(row.id, t("ext.downloading"));
+        try {
+          const res = await preview.installPluginFromRepo(row.catalog.repoUrl, row.id);
+          if (res.ok) {
+            if (res.overview) cachedPluginsOverview.set(res.overview);
+            installedCount += 1;
+            changedIds.push(row.id);
+          } else {
+            failedCount += 1;
+          }
+        } catch {
+          failedCount += 1;
+        } finally {
+          setBusyStage(row.id, undefined);
+        }
+      } else if (inst && !isPendingTrust(inst) && !inst.enabled) {
+        const res = preview.setPluginEnabled(inst.id, true);
+        if (res.ok) {
+          enabledCount += 1;
+          changedIds.push(inst.id);
+        } else {
+          failedCount += 1;
+        }
+      }
+    }
+    refreshPluginsOverview(true);
+    if (changedIds.length > 0) notifyPluginsChanged(changedIds);
+    const refreshedById = new Map(installedPlugins().map((p) => [p.id, p]));
+    const pendingTrust: ExtendedPluginSummary[] = [];
+    for (const row of rows) {
+      const latest = refreshedById.get(row.id);
+      if (latest && isPendingTrust(latest)) {
+        pendingTrust.push(latest);
+      }
+    }
+    if (pendingTrust.length === 0) {
+      if (installedCount + enabledCount > 0) {
+        showToast({
+          tone: failedCount > 0 ? "info" : "success",
+          text:
+            failedCount > 0
+              ? t("getMore.packPartialToast", { ok: installedCount + enabledCount, failed: failedCount })
+              : t("getMore.packDoneToast", { count: installedCount + enabledCount }),
+        });
+      } else if (failedCount > 0) {
+        showToast({ tone: "issues", text: t("getMore.packFailedToast") });
+      }
+    }
+    return { pendingTrust, installedCount, enabledCount, failedCount };
+  } finally {
+    batchInstallingPack.set(false);
   }
 }
 

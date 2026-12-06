@@ -1,6 +1,10 @@
-// Tests for 笔记 (Phase 10 §4): link helpers and the space's timeline, tags, context and delete.
+// Tests for 笔记 (Phase 10 §4 / 10.5 §3): link helpers, snippet seed extraction, loose-problem jump,
+// timeline, pinning, link-kind filter, fullscreen reading & split-pane editing, and delete.
 
 import { describe, expect, open, test } from "nsh/test";
+import { resolveProblemJump } from "./notes/linkUi";
+import { setNotesBridgeOverride } from "./notes/notesBridge";
+import { extractSnippetSeedFromNote } from "./notes/promoteSnippet";
 import { contextDraftLink, linkPairs, linksFromDraft } from "./notes/types";
 
 describe("笔记 link helpers", () => {
@@ -24,6 +28,60 @@ describe("笔记 link helpers", () => {
       { kind: "skills", target: "dp" },
     ]);
   });
+
+  test("extractSnippetSeedFromNote prefers C++ code blocks and falls back to formula title", () => {
+    const withCode = extractSnippetSeedFromNote({
+      body: "线段树区间加 #ds\n```cpp\nstruct SegTree {};\n```\n",
+      links: { problems: ["cf:1900E"] },
+    });
+    expect(withCode.code).toBe("struct SegTree {};");
+    expect(withCode.title).toBeUndefined();
+    expect(withCode.sourceProblem).toBe("cf:1900E");
+    expect(withCode.notesContent).toContain("线段树区间加");
+
+    const formulaOnly = extractSnippetSeedFromNote({
+      body: "## 莫比乌斯反演 #math\n$$\\sum_{d|n} \\mu(d) = [n=1]$$",
+      links: {},
+    });
+    expect(formulaOnly.code).toBeUndefined();
+    expect(formulaOnly.title).toBe("莫比乌斯反演");
+    expect(formulaOnly.notesContent).toContain("\\mu(d)");
+  });
+
+  test("resolveProblemJump routes loose practice problems back to Practice before external URL", () => {
+    setNotesBridgeOverride({
+      trainingPractice: () => ({
+        ok: true,
+        reportJson: JSON.stringify({
+          vp_groups: [],
+          loose: [
+            {
+              key: "codeforces:1900E",
+              platform: "codeforces",
+              problem_key: "1900E",
+              status: "todo",
+              added_at: 1,
+              updated_at: 1,
+            },
+          ],
+          done: [],
+        }),
+      }),
+    });
+    expect(
+      resolveProblemJump("codeforces:1900E", {
+        label: "CF 1900E",
+        url: "https://codeforces.com/problemset/problem/1900/E",
+      }),
+    ).toEqual({ kind: "practice" });
+    expect(
+      resolveProblemJump("codeforces:9999Z", {
+        label: "CF 9999Z",
+        url: "https://codeforces.com/problemset/problem/9999/Z",
+      }),
+    ).toEqual({ kind: "url", url: "https://codeforces.com/problemset/problem/9999/Z" });
+    setNotesBridgeOverride(null);
+  });
 });
 
 describe("笔记 space", () => {
@@ -35,12 +93,72 @@ describe("笔记 space", () => {
     expect(app.texts()).toContain("沈阳站 F");
     // An empty composer cannot publish.
     expect(app.enabled("id:notes-publish")).toBe(false);
+    // Zero pinned notes: sidebar pinned filter does not take space.
+    expect(app.shows("id:notes-filter-pinned")).toBe(false);
 
     await app.press("id:notes-tag-graph");
     expect(app.count("id:note-card-20261204-143000")).toBe(0);
     expect(app.count("id:note-card-20261203-090000")).toBe(1);
     await app.press("id:notes-tag-all");
     expect(app.count("id:note-card-20261204-143000")).toBe(1);
+  });
+
+  test("pinning shows badge and sidebar filter, and unpinning hides it again", async () => {
+    const app = await open("./notesTestHarness.tsx", { width: 1100, height: 760, platform: "linux" });
+    expect(app.shows("id:notes-filter-pinned")).toBe(false);
+
+    await app.hover("id:note-card-20261203-090000");
+    await app.press("id:note-card-more-20261203-090000");
+    await app.press("text:置顶");
+    await app.waitFor("id:notes-filter-pinned");
+    expect(app.shows("id:note-card-pin-badge-20261203-090000")).toBe(true);
+
+    await app.press("id:notes-filter-pinned");
+    expect(app.count("id:note-card-20261203-090000")).toBe(1);
+    expect(app.count("id:note-card-20261204-143000")).toBe(0);
+
+    await app.hover("id:note-card-20261203-090000");
+    await app.press("id:note-card-more-20261203-090000");
+    await app.press("text:取消置顶");
+    await app.waitUntil(() => !app.shows("id:notes-filter-pinned"));
+    expect(app.count("id:note-card-20261204-143000")).toBe(1);
+  });
+
+  test("link-kind filter narrows notes by linked object kind", async () => {
+    const app = await open("./notesTestHarness.tsx", { width: 1100, height: 760, platform: "linux" });
+    await app.press("id:notes-link-kind-filter");
+    await app.press("text:百科");
+    await app.waitUntil(() => app.count("id:note-card-20261204-143000") === 0);
+    expect(app.count("id:note-card-20261203-090000")).toBe(1);
+
+    await app.press("id:notes-link-kind-filter");
+    await app.press("text:全部关联");
+    await app.waitUntil(() => app.count("id:note-card-20261204-143000") === 1);
+  });
+
+  test("fullscreen read mode switches to split-pane live edit and returns to timeline", async () => {
+    const app = await open("./notesTestHarness.tsx", { width: 1100, height: 760, platform: "linux" });
+    await app.hover("id:note-card-20261204-143000");
+    await app.press("id:note-card-fullscreen-20261204-143000");
+    await app.waitFor("id:notes-fullscreen-reader");
+    expect(app.shows("id:notes-fullscreen-edit")).toBe(true);
+
+    await app.press("id:notes-fullscreen-edit");
+    await app.waitFor("id:notes-fullscreen-editor-pane");
+    expect(app.shows("id:notes-fullscreen-preview")).toBe(true);
+    expect(app.shows("id:notes-fullscreen-add-asset")).toBe(true);
+
+    await app.press("id:notes-fullscreen-back");
+    await app.waitFor("id:notes-composer");
+  });
+
+  test("openNoteById opens the target note in fullscreen read mode", async () => {
+    const app = await open("./notesTestHarness.tsx", { width: 1100, height: 760, platform: "linux" });
+    await app.press("id:harness-open-by-id");
+    await app.waitFor("id:notes-fullscreen-reader");
+    expect(app.texts()).toContain("线段树");
+    await app.press("id:notes-fullscreen-back");
+    await app.waitFor("id:notes-composer");
   });
 
   test("entered from a VP round, shows only its notes under a context chip that a new note will link", async () => {

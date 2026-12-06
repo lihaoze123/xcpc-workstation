@@ -10,6 +10,7 @@
 
 import { cleanup, colorScheme, computed, effect, keymap, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
+import { Preview } from "xcpc-workstation/native";
 import { t } from "../i18n";
 import { Btn, DelayedSpinner, FOCUS_RING, IconBtn, tip } from "../kit";
 import { DetailHeader } from "../layout";
@@ -20,6 +21,21 @@ import { bumpInfoRevision, notesEnabled, openNotes, preview, refresh } from "../
 import { noteCount } from "../notes/notesBridge";
 import { showToast } from "../Toast";
 import { CONTROL, FONT_SIZE, FONT_WEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
+import type { PracticeView } from "../training/types";
+import {
+  adjustVpElapsed,
+  attachVpSession,
+  markVpFinished,
+  persistVpElapsed,
+  runningVpElapsed,
+  runningVpPaused,
+  runningVpSession,
+  runningVpSpeed,
+  setVpDuration,
+  setVpPaused,
+  setVpSpeed,
+  subscribeVpTick,
+} from "../training/vpSessionStore";
 import {
   computeVpProgress,
   formatClockHms,
@@ -45,9 +61,8 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
   /** The contest left its source (the source was removed): nothing to retry. */
   const contestGone = signal(false);
 
-  const elapsed = signal(0);
-  const paused = signal(false);
-  const speed = signal<number>(1);
+  const localElapsed = signal(0);
+  const problemUrls = signal<Record<string, string>>({});
 
   const openProblemIdx = signal<number | null>(null);
   const editingRunId = signal<string | null>(null);
@@ -60,6 +75,10 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
   const finishing = signal(false);
 
   const finished = computed(() => isVpFinished(session()));
+  const attachedToBg = computed(() => !finished() && runningVpSession()?.id === props.sessionId);
+  const elapsed = computed(() => (attachedToBg() ? runningVpElapsed() : localElapsed()));
+  const paused = computed(() => (attachedToBg() ? runningVpPaused() : false));
+  const speed = computed(() => (attachedToBg() ? runningVpSpeed() : 1));
   /** Notes about this round (any of its VPs or problems). */
   const notesCount = () => noteCount(`contest:${session()?.contest_id ?? ""}`);
   const durationSeconds = computed(() => standings()?.duration_seconds ?? 18000);
@@ -75,7 +94,30 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
   });
 
   let standingsRequestSeq = 0;
-  let lastPersistedElapsed = 0;
+
+  function loadBoundProblemUrls(contestId: string | undefined) {
+    if (!contestId) {
+      problemUrls.set({});
+      return;
+    }
+    try {
+      const res = preview.trainingPractice();
+      if (!res.ok || !res.reportJson) return;
+      const view = JSON.parse(res.reportJson) as PracticeView;
+      const group = view.vp_groups.find((g) => g.contest_id === contestId);
+      if (!group) {
+        problemUrls.set({});
+        return;
+      }
+      const map: Record<string, string> = {};
+      for (const p of [...group.problems, ...(group.in_contest_ac ?? []), ...group.removed]) {
+        if (p.label && p.url) map[p.label] = p.url;
+      }
+      problemUrls.set(map);
+    } catch {
+      // Headless tests or no workspace open: ignore.
+    }
+  }
 
   /** `syncClock` only on first load: later reloads must not pull the running clock back to its last saved value. */
   function loadSessionAndRuns(syncClock = false) {
@@ -83,10 +125,13 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
     const loaded = parseInfoReport<VpSession | null>(preview.infoGetVpSession(props.sessionId), null);
     if (loaded) {
       session.set(loaded);
-      if (syncClock || isVpFinished(loaded)) {
-        elapsed.set(loaded.elapsed_seconds);
-        lastPersistedElapsed = loaded.elapsed_seconds;
+      if (isVpFinished(loaded)) {
+        localElapsed.set(loaded.elapsed_seconds);
+        markVpFinished(loaded);
+      } else if (syncClock || runningVpSession()?.id !== loaded.id) {
+        attachVpSession(loaded, standings()?.duration_seconds);
       }
+      loadBoundProblemUrls(loaded.contest_id);
     }
     runs.set(parseInfoReport<VpRun[]>(preview.infoListVpRuns(props.sessionId), []));
   }
@@ -106,7 +151,10 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
         return;
       }
       const next = parseInfoReport<BoardStandings | null>(res, null);
-      if (next) standings.set(next);
+      if (next) {
+        standings.set(next);
+        setVpDuration(props.sessionId, next.duration_seconds);
+      }
     } finally {
       if (seq === standingsRequestSeq) loadingStandings.set(false);
     }
@@ -114,14 +162,12 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
 
   function persistElapsed(nextSec: number, refreshBoard = false) {
     const clamped = Math.max(0, Math.min(durationSeconds(), Math.floor(nextSec)));
-    elapsed.set(clamped);
-    if (clamped !== lastPersistedElapsed && props.sessionId) {
-      const res = preview.infoUpdateVpElapsed(props.sessionId, clamped);
-      if (res.ok) {
-        const updated = parseInfoReport<VpSession | null>(res, null);
-        if (updated) session.set(updated);
-        lastPersistedElapsed = clamped;
-      }
+    if (attachedToBg()) {
+      adjustVpElapsed(props.sessionId, clamped);
+      const updated = runningVpSession();
+      if (updated) session.set(updated);
+    } else {
+      localElapsed.set(clamped);
     }
     if (refreshBoard) void recomputeStandings();
   }
@@ -129,8 +175,8 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
   function togglePause() {
     if (finished()) return;
     const next = !paused();
-    paused.set(next);
-    if (next) persistElapsed(elapsed(), true);
+    setVpPaused(next);
+    if (next) void recomputeStandings();
   }
 
   function recordRun(problemIndex: number, status: BoardRunStatus) {
@@ -197,8 +243,8 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
       if (summary) {
         session.set(summary.session);
         standings.set(summary.standings);
-        elapsed.set(summary.session.elapsed_seconds);
-        lastPersistedElapsed = summary.session.elapsed_seconds;
+        localElapsed.set(summary.session.elapsed_seconds);
+        markVpFinished(summary.session);
       } else {
         loadSessionAndRuns();
         void recomputeStandings();
@@ -232,25 +278,13 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
     filterTimer = setTimeout(() => void recomputeStandings(), 120);
   });
 
-  // Monotonic clock while running; persisted every 15 ticks and refreshes the board.
+  // Refresh standings whenever the background clock persists a periodic tick.
   effect(() => {
-    if (finished() || paused() || !session()) return;
-    let lastTickMs = Date.now();
-    let ticksSinceSync = 0;
-    const id = setInterval(() => {
-      const now = Date.now();
-      const deltaRealSec = Math.max(0, (now - lastTickMs) / 1000);
-      lastTickMs = now;
-      const step = Math.max(1, Math.round(deltaRealSec * speed()));
-      const next = Math.min(durationSeconds(), elapsed() + step);
-      elapsed.set(next);
-      ticksSinceSync += 1;
-      if (ticksSinceSync >= 15 || next >= durationSeconds()) {
-        ticksSinceSync = 0;
-        persistElapsed(next, true);
-      }
-    }, 1000);
-    cleanup(() => clearInterval(id));
+    if (finished() || !session()) return;
+    const unsub = subscribeVpTick(() => {
+      if (attachedToBg()) void recomputeStandings();
+    });
+    cleanup(unsub);
   });
 
   // Time up: the VP ends by itself and opens the review.
@@ -261,8 +295,9 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
 
   cleanup(() => {
     if (filterTimer) clearTimeout(filterTimer);
-    if (!finished() && props.sessionId && elapsed() !== lastPersistedElapsed) {
-      preview.infoUpdateVpElapsed(props.sessionId, elapsed());
+    // Keep the background clock ticking when navigating away; only flush current elapsed.
+    if (!finished() && attachedToBg()) {
+      persistVpElapsed();
     }
   });
 
@@ -453,7 +488,7 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
                 align="end"
                 minWidth={168}
                 onSelect={(id) => {
-                  if (id.startsWith("speed:")) speed.set(Number.parseInt(id.slice(6), 10) || 1);
+                  if (id.startsWith("speed:")) setVpSpeed(Number.parseInt(id.slice(6), 10) || 1);
                   else if (id === "minus5") persistElapsed(elapsed() - 300, true);
                   else if (id === "plus5") persistElapsed(elapsed() + 300, true);
                 }}
@@ -544,6 +579,11 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
               onTeamQueryChange={(v) => teamQuery.set(v)}
               loading={loadingStandings()}
               pinned={pinned()}
+              problemUrls={problemUrls()}
+              onOpenProblemUrl={(url) => {
+                const res = Preview.openExternalUrl(url);
+                if (!res.ok && res.error) showToast({ tone: "issues", text: res.error });
+              }}
             />
           </If>
         </View>

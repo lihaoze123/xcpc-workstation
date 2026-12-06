@@ -10,7 +10,7 @@
 import { computed, effect, signal, View } from "nsh";
 import { t } from "../i18n";
 import { Btn, createTransientFlag, DelayedSpinner, IconBtn, tip } from "../kit";
-import { CONTROL } from "../tokens";
+import { CONTROL, SPACE } from "../tokens";
 import { SpaceTabs } from "../layout";
 import {
   activeVpSessionId,
@@ -25,6 +25,7 @@ import {
   infoSubTab,
   infoSyncTrigger,
   preview,
+  refresh,
 } from "../store";
 import { showToast } from "../Toast";
 import { BoardView } from "./BoardView";
@@ -46,8 +47,35 @@ export function InfoView(props: { active: boolean }) {
     return (tab === "wiki" || tab === "schedule" ? "nav" : tab) as AddMode;
   });
   const refreshedFlag = createTransientFlag(1600);
+  const scheduleSyncing = signal(false);
+  const scheduleRefreshedFlag = createTransientFlag(1600);
   let silentSyncedOnce = false;
   let lastHandledSyncTrigger = infoSyncTrigger();
+
+  async function runScheduleSync(silent: boolean) {
+    if (scheduleSyncing()) return;
+    if (!silent) scheduleSyncing.set(true);
+    try {
+      const report = await preview.syncOj(null, false);
+      if (report.error) {
+        if (!silent) {
+          showToast({ tone: "issues", text: report.error || t("info.schedule.syncFailed") });
+        }
+        return;
+      }
+      refresh();
+      if (!silent) scheduleRefreshedFlag.trigger();
+    } catch (err) {
+      if (!silent) {
+        showToast({
+          tone: "issues",
+          text: err instanceof Error ? err.message : t("info.schedule.syncFailed"),
+        });
+      }
+    } finally {
+      if (!silent) scheduleSyncing.set(false);
+    }
+  }
 
   function loadSources() {
     const res = preview.infoListSources(null, false);
@@ -193,6 +221,19 @@ export function InfoView(props: { active: boolean }) {
                 onPress={openManager}
               />
             </If>
+            <If when={infoSubTab() === "schedule"}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
+                <DelayedSpinner active={scheduleSyncing()} size={14} />
+                <Btn
+                  testID="info-toolbar-sync-schedule"
+                  variant="outline"
+                  icon={scheduleRefreshedFlag.active() ? "check" : "refreshCw"}
+                  label={t("info.schedule.sync")}
+                  disabled={scheduleSyncing()}
+                  onPress={() => void runScheduleSync(false)}
+                />
+              </View>
+            </If>
             <If when={infoSubTab() === "wiki"}>
               <Btn
                 testID="info-toolbar-wiki-manage"
@@ -227,7 +268,10 @@ export function InfoView(props: { active: boolean }) {
           />
         </If>
         <If when={infoSubTab() === "schedule"}>
-          <ScheduleView active={props.active && infoSubTab() === "schedule"} />
+          <ScheduleView
+            active={props.active && infoSubTab() === "schedule"}
+            onSilentSync={() => void runScheduleSync(true)}
+          />
         </If>
         <If when={boardMounted()}>
           {/* Stacked and hidden, not `display: none` (which tears down the native views and their scroll offsets). */}

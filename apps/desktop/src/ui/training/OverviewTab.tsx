@@ -10,6 +10,7 @@ import { FOCUS_RING, Segmented, tip, TruncText } from "../kit";
 import { showToast } from "../Toast";
 import { PanelAnchorSpacer } from "../layout";
 import { CONTROL, LINE_HEIGHT, RADIUS, SPACE, TOOLBAR, TYPE } from "../tokens";
+import type { VpSession } from "../info/types";
 import { DifficultyTrendCard } from "./DifficultyTrendCard";
 import { TagDistributionCard } from "./DistributionsRow";
 import { HeatmapCard } from "./HeatmapCard";
@@ -18,7 +19,15 @@ import { OnboardingEmptyState, type OnboardingOjSource } from "./OnboardingEmpty
 import { SECTION_GAP, SECTION_HEAD_GAP, SectionTitle } from "./OverviewSection";
 import type { TrainingProgression } from "./progressionLogic";
 import { RatingChartCard } from "./RatingChartCard";
-import { formatCountdown, type ContestCalendarItem, type DifficultyBucket, type TimeWindow, type TrainingDashboardData } from "./types";
+import {
+  formatCountdown,
+  isPracticeDone,
+  type ContestCalendarItem,
+  type DifficultyBucket,
+  type PracticeView,
+  type TimeWindow,
+  type TrainingDashboardData,
+} from "./types";
 
 
 /** One header cell: caption label, display number, caption sub line. 0 looks like any number. */
@@ -102,15 +111,118 @@ function BandSegment(props: { label: string; onPress?: () => void; testID?: stri
 /** The clickable text of a band column: foreground, link color while its column is hovered. */
 const BAND_LINK = "text-foreground group-hover:text-ring";
 
+type NextProblemCandidate =
+  | { kind: "vp"; sessionId: string; primary: string; secondary: string }
+  | { kind: "practice"; primary: string; secondary: string; url?: string | null; contestId?: string }
+  | { kind: "skill"; primary: string; secondary: string; url?: string | null; domainId: string; nodeId: string };
+
+/** Resolves 「下一题」 with strict priority (Phase 10.5 §2.3):
+ *  1. Running VP
+ *  2. Head unsolved problem of the most recently active unfinished VP or official contest group
+ *  3. Head of loose unsolved queue
+ *  4. Skill tree `recommended_problems[0]` fallback
+ */
+export function resolveOverviewNextProblem(
+  practice: PracticeView | undefined,
+  runningVp: VpSession | null | undefined,
+  progression: TrainingProgression | undefined,
+): NextProblemCandidate | undefined {
+  // 1. Running VP
+  if (runningVp && runningVp.ended_at == null) {
+    return {
+      kind: "vp",
+      sessionId: runningVp.id,
+      primary: runningVp.contest_title || runningVp.contest_id,
+      secondary: t("training.practice.runningVp"),
+    };
+  }
+  const activeVpGroup = practice?.vp_groups.find((g) => g.active);
+  if (activeVpGroup) {
+    return {
+      kind: "vp",
+      sessionId: activeVpGroup.session.id,
+      primary: activeVpGroup.short_title || activeVpGroup.title,
+      secondary: t("training.practice.runningVp"),
+    };
+  }
+
+  // 2. Most recently active unfinished VP or official contest group head unsolved problem
+  let bestGroup: { updatedAt: number; candidate: NextProblemCandidate } | undefined;
+  for (const g of practice?.vp_groups ?? []) {
+    if (g.active || g.done >= g.total) continue;
+    const head = g.problems.find((p) => !isPracticeDone(p.status));
+    if (!head) continue;
+    if (!bestGroup || g.updated_at > bestGroup.updatedAt) {
+      bestGroup = {
+        updatedAt: g.updated_at,
+        candidate: {
+          kind: "practice",
+          primary: [head.label, head.title].filter(Boolean).join(" "),
+          secondary: g.short_title || g.title,
+          url: head.url,
+          contestId: g.contest_id,
+        },
+      };
+    }
+  }
+  for (const cg of practice?.contest_groups ?? []) {
+    if (cg.done >= cg.total) continue;
+    const head = cg.problems.find((p) => !isPracticeDone(p.status));
+    if (!head) continue;
+    if (!bestGroup || cg.updated_at > bestGroup.updatedAt) {
+      bestGroup = {
+        updatedAt: cg.updated_at,
+        candidate: {
+          kind: "practice",
+          primary: [head.problem_key, head.title].filter(Boolean).join(" "),
+          secondary: cg.title,
+          url: head.url,
+          contestId: cg.key,
+        },
+      };
+    }
+  }
+  if (bestGroup) return bestGroup.candidate;
+
+  // 3. Loose unsolved queue head
+  const looseHead = practice?.loose.find((it) => !isPracticeDone(it.status));
+  if (looseHead) {
+    return {
+      kind: "practice",
+      primary: [looseHead.problem_key, looseHead.title].filter(Boolean).join(" "),
+      secondary: t("training.tab.practice"),
+      url: looseHead.url,
+    };
+  }
+
+  // 4. Skill tree fallback
+  const rec = progression?.recommended_problems[0];
+  if (rec) {
+    return {
+      kind: "skill",
+      primary: [rec.problem_key ?? rec.problem_id, rec.title].filter(Boolean).join(" "),
+      secondary: resolveLocalized(rec.node_name) || rec.node_id,
+      url: rec.url,
+      domainId: rec.domain_id,
+      nodeId: rec.node_id,
+    };
+  }
+  return undefined;
+}
+
 function ProgressBand(props: {
   progression: TrainingProgression;
+  practice?: PracticeView;
+  runningVp?: VpSession | null;
   onOpenSkillTree?: (opts?: { domainId?: string; nodeId?: string }) => void;
   onOpenAchievements?: () => void;
+  onOpenVp?: (sessionId: string) => void;
+  onOpenPractice?: (contestId?: string) => void;
 }) {
   const p = () => props.progression;
   const lit = () => p().tree_summary.lit_nodes;
   const total = () => p().tree_summary.total_nodes;
-  const next = () => p().recommended_problems[0];
+  const next = () => resolveOverviewNextProblem(props.practice, props.runningVp, p());
   const ach = () => p().achievement_summary;
   const latest = () => {
     const id = ach().latest_unlocked_id;
@@ -124,16 +236,29 @@ function ProgressBand(props: {
     props.onOpenSkillTree?.(node ? { domainId: node.domain, nodeId: node.id } : undefined);
   };
   const openNext = () => {
-    const rec = next();
-    if (!rec) {
+    const cand = next();
+    if (!cand) {
       props.onOpenSkillTree?.();
       return;
     }
-    if (rec.url) {
-      const res = Preview.openExternalUrl(rec.url);
+    if (cand.kind === "vp") {
+      props.onOpenVp?.(cand.sessionId);
+      return;
+    }
+    if (cand.kind === "practice") {
+      if (cand.url) {
+        const res = Preview.openExternalUrl(cand.url);
+        if (!res.ok && res.error) showToast({ tone: "issues", text: res.error });
+      } else {
+        props.onOpenPractice?.(cand.contestId);
+      }
+      return;
+    }
+    if (cand.url) {
+      const res = Preview.openExternalUrl(cand.url);
       if (!res.ok && res.error) showToast({ tone: "issues", text: res.error });
     } else {
-      props.onOpenSkillTree?.({ domainId: rec.domain_id, nodeId: rec.node_id });
+      props.onOpenSkillTree?.({ domainId: cand.domainId, nodeId: cand.nodeId });
     }
   };
 
@@ -157,13 +282,13 @@ function ProgressBand(props: {
             </Text>
           }
         >
-          {(rec) => (
+          {(cand) => (
             <>
               <TruncText style={[TYPE.body, { flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }]} class={BAND_LINK}>
-                {[rec().problem_key ?? rec().problem_id, rec().title].filter(Boolean).join(" ")}
+                {cand().primary}
               </TruncText>
               <TruncText style={[TYPE.caption, { flexShrink: 2, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }]} class="text-muted-foreground">
-                {resolveLocalized(rec().node_name) || rec().node_id}
+                {cand().secondary}
               </TruncText>
             </>
           )}
@@ -187,6 +312,8 @@ function ProgressBand(props: {
 export function OverviewTab(props: {
   data: TrainingDashboardData | undefined;
   progression?: TrainingProgression;
+  practice?: PracticeView;
+  runningVp?: VpSession | null;
   ojSources?: readonly OnboardingOjSource[];
   hasConfiguredAccounts?: boolean;
   window: TimeWindow;
@@ -197,6 +324,8 @@ export function OverviewTab(props: {
   tagName?: (tag: string) => string | undefined;
   onOpenSkillTree?: (opts?: { domainId?: string; nodeId?: string }) => void;
   onOpenAchievements?: () => void;
+  onOpenVp?: (sessionId: string) => void;
+  onOpenPractice?: (contestId?: string) => void;
   onAccountConfigured?: () => void;
   onOpenManualLog?: () => void;
   /** The next upcoming OJ contest; pressing the line opens 信息 → 赛程. */
@@ -283,8 +412,12 @@ export function OverviewTab(props: {
                     {(prog) => (
                       <ProgressBand
                         progression={prog()}
+                        practice={props.practice}
+                        runningVp={props.runningVp}
                         onOpenSkillTree={props.onOpenSkillTree}
                         onOpenAchievements={props.onOpenAchievements}
+                        onOpenVp={props.onOpenVp}
+                        onOpenPractice={props.onOpenPractice}
                       />
                     )}
                   </If>

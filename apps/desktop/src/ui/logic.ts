@@ -237,7 +237,7 @@ export type Space = TopSpace | "settings";
 export const DEFAULT_SPACE_ORDER: readonly TopSpace[] = ["training", "notes", "info", "snippets", "authoring", "tools"];
 
 /** Spaces that need an open workspace. */
-const WORKSPACE_SPACES: ReadonlySet<Space> = new Set<Space>(["training", "notes", "info", "snippets", "authoring"]);
+const WORKSPACE_SPACES: ReadonlySet<Space> = new Set<Space>(["training", "notes", "snippets", "authoring"]);
 
 /** Spaces that can never be hidden. */
 export function isPinnedSpace(s: Space): boolean {
@@ -313,7 +313,7 @@ export function windowTitle(state: {
   studio?: { problemTitle?: string; label?: string; contestName?: string };
 }): string {
   if (!state.workspace) {
-    if (state.space === "tools" || state.space === "settings") {
+    if (state.space === "info" || state.space === "tools" || state.space === "settings") {
       return `${spaceName(state.space)} — ${APP_NAME}`;
     }
     return APP_NAME;

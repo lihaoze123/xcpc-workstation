@@ -5,15 +5,16 @@
 //   sections separated by whitespace only, unified ProblemRow rows, attribution footer.
 // - Lightweight workspace sheet modals (New Sheet, Add Section, Add Problem).
 
-import { computed, effect, Scroll, signal, Text, untracked, View, type ScrollRef } from "nsh";
+import { cleanup, computed, effect, Scroll, signal, Text, untracked, View, type ScrollRef } from "nsh";
 import { Input } from "nsh/base";
-import { Preview } from "xcpc-workstation/native";
+import { Preview, type ResolvedProblemUrlJs } from "xcpc-workstation/native";
 import { Icon } from "../Icon";
 import { resolveLocalized, t } from "../i18n";
 import { Btn, Chevron, Chip, FieldLabel, FOCUS_RING, SearchInput, Segmented, TruncText } from "../kit";
 import { FilterEmpty, PageLoading } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
 import { DialogHeader, Modal } from "../Modal";
+import { preview } from "../store";
 import { showToast } from "../Toast";
 import {
   colorTransition,
@@ -44,6 +45,7 @@ import {
   type TrainingProgression,
 } from "./progressionLogic";
 import { PROBLEM_ROW_H, ProblemRow } from "./ProblemRow";
+import { practiceCanonicalKey } from "./types";
 
 const SHEETS_RAIL_W = 188;
 const SECTION_HEADER_H = CONTROL.md;
@@ -82,6 +84,10 @@ export function ProblemSheetsPane(props: {
   selectedSheetId: string;
   focusedSectionId: string | null;
   readOnly?: boolean;
+  /** Lowercase canonical keys currently open in 「做题」 (Phase 10.5 §1.5). */
+  inPracticeKeys?: ReadonlySet<string>;
+  /** Optional test seam for offline URL resolution (Phase 10.5 §2.3). */
+  resolveProblemUrl?: (url: string) => Promise<ResolvedProblemUrlJs>;
   onSelectSheet: (sheetId: string) => void;
   onFocusSection: (sectionId: string | null) => void;
   onJumpToSkillNode: (nodeId: string) => void;
@@ -123,6 +129,32 @@ export function ProblemSheetsPane(props: {
   const itemRequired = signal(true);
   const itemNote = signal("");
   const itemError = signal("");
+  let urlResolveTimer: ReturnType<typeof setTimeout> | undefined;
+  let urlResolveSeq = 0;
+
+  cleanup(() => clearTimeout(urlResolveTimer));
+
+  const handleItemUrlChange = (raw: string) => {
+    itemUrl.set(raw);
+    clearTimeout(urlResolveTimer);
+    const trimmed = raw.trim();
+    if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) return;
+    const seq = ++urlResolveSeq;
+    urlResolveTimer = setTimeout(() => {
+      const resolver = props.resolveProblemUrl ?? ((u: string) => preview.resolveProblemUrl(u));
+      if (typeof resolver !== "function") return;
+      void resolver(trimmed)
+        .then((res) => {
+          if (seq !== urlResolveSeq || !res.ok) return;
+          if (res.platform) itemPlatform.set(res.platform);
+          if (res.problemKey) itemKey.set(res.problemKey);
+          if (res.title) itemTitle.set(res.title);
+          if (res.url) itemUrl.set(res.url);
+          itemError.set("");
+        })
+        .catch(() => {});
+    }, 180);
+  };
 
   let mainScroll: ScrollRef | undefined;
   /** Offset of the section list inside the scroll content (measured; it is always on screen). */
@@ -680,6 +712,10 @@ export function ProblemSheetsPane(props: {
                                         testID={`sheet-item-row-${sheetItemKey(item())}`}
                                         item={item()}
                                         readOnly={props.readOnly}
+                                        inPractice={(() => {
+                                          const ck = practiceCanonicalKey(item().platform, item().problem_key, item().problem_id);
+                                          return Boolean(ck && props.inPracticeKeys?.has(ck));
+                                        })()}
                                         onToggleAc={() => toggleAc(item())}
                                         onOpenExternal={openExternal}
                                         onOpenLibrary={props.onOpenProblemEditorial}
@@ -937,7 +973,10 @@ export function ProblemSheetsPane(props: {
                 <Input
                   testID="add-item-url-input"
                   value={itemUrl()}
-                  onChange={(e) => itemUrl.set(e.value)}
+                  placeholder="https://…"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  onChange={(e) => handleItemUrlChange(e.value)}
                   class="bg-muted border border-border text-foreground"
                   style={{ height: CONTROL.md, paddingLeft: SPACE[8], paddingRight: SPACE[8], borderRadius: RADIUS.sm, fontSize: FONT_SIZE.body }}
                 />

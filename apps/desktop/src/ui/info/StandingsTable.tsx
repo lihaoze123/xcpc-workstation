@@ -17,7 +17,7 @@
 import { colorScheme, computed, createAnimatedValue, List, Scroll, signal, Text, View, type AnimatedNode, type JSX } from "nsh";
 import { Input, Popover, Switch } from "nsh/base";
 import { t } from "../i18n";
-import { DelayedSpinner, FOCUS_RING, SearchInput, TruncText } from "../kit";
+import { DelayedSpinner, FOCUS_RING, SearchInput, tip, TruncText } from "../kit";
 import { oklchToHex, withAlpha } from "../oklch";
 import { popoverShadow } from "../theme";
 import {
@@ -474,6 +474,9 @@ export function StandingsTable(props: {
   selectedTeamId?: string | null;
   onSelectTeam?: (row: BoardRow) => void;
   pinned?: PinnedRowConfig | null;
+  /** Optional map of problem label -> bound external OJ URL (Phase 10.5 §1.2). */
+  problemUrls?: Readonly<Record<string, string>>;
+  onOpenProblemUrl?: (url: string, label: string) => void;
   /** Controls at the right end of the filter bar. */
   trailing?: JSX.Element;
 }) {
@@ -551,12 +554,29 @@ export function StandingsTable(props: {
             </View>
             <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[4] }}>
               {props.standings.problem_stats.map((stat) => {
+                const url = props.problemUrls?.[stat.label];
+                const canOpen = Boolean(url && props.onOpenProblemUrl);
                 return (
-                  <View style={{ width: COL_PROB_W, alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                  <View
+                    testID={`board-col-problem-${stat.label}`}
+                    onPress={canOpen ? () => props.onOpenProblemUrl?.(url!, stat.label) : undefined}
+                    tooltip={canOpen ? tip(t("info.vp.openProblemTooltip", { label: stat.label })) : undefined}
+                    class={canOpen ? `hover:bg-accent ${FOCUS_RING}` : undefined}
+                    style={{
+                      width: COL_PROB_W,
+                      height: HEADER_H - SPACE[6],
+                      borderRadius: RADIUS.xs,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      flexShrink: 0,
+                      cursor: canOpen ? "pointer" : undefined,
+                      ...colorTransition(),
+                    }}
+                  >
                     <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[4] }}>
                       <Text
                         style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.micro, fontWeight: FONT_WEIGHT.semibold, numberOfLines: 1 }}
-                        class="text-foreground"
+                        class={canOpen ? "text-primary" : "text-foreground"}
                       >
                         {stat.label}
                       </Text>

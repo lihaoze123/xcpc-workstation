@@ -1,21 +1,29 @@
-// 笔记 (Phase 10 §4): typed calls into Core's notes (`notes/*.md`), and the per-object note
-// counts the entry points show (做题 rows and VP groups, wiki pages, skills, VP review).
+// 笔记 (Phase 10 §4 / 10.5 §3): typed calls into Core's notes (`notes/*.md`), asset import,
+// live markdown rendering, and the per-object note counts the entry points show.
 // `setNotesBridgeOverride` lets headless tests stand in for the native host.
 
 import { computed } from "nsh";
-import type { ActionResult, JsonReportResultJs } from "xcpc-workstation/native";
+import type { ActionResult, DialogLabelsJs, JsonReportResultJs } from "xcpc-workstation/native";
 import { parseInfoReport } from "../info/infoLogic";
+import type { FeedRenderDoc } from "../info/types";
 import { notesEnabled, preview, revision } from "../store";
-import type { NoteLinkCandidates, NoteLinks, NoteView, NotesListResult } from "./types";
+import type { PracticeView } from "../training/types";
+import type { NoteAssetImportResult, NoteLinkCandidates, NoteLinkKind, NoteLinks, NoteView, NotesListResult } from "./types";
 
 export interface NotesBridgeHost {
   notesList?: (reqJson: string) => JsonReportResultJs;
   notesWrite?: (reqJson: string) => JsonReportResultJs;
+  notesSetPinned?: (id: string, pinned: boolean) => JsonReportResultJs;
   notesDelete?: (id: string) => ActionResult;
   notesLinkCounts?: () => JsonReportResultJs;
   notesLinkCandidates?: (query: string) => JsonReportResultJs;
   notesImportImage?: (ext: string, bytes: Uint8Array) => string;
+  notesImportAssetFile?: (sourcePath: string) => JsonReportResultJs;
+  pickAndImportNoteAsset?: (labels?: DialogLabelsJs | null) => Promise<JsonReportResultJs>;
+  notesRenderMarkdown?: (text: string) => JsonReportResultJs;
   notesReadAsset?: (rel: string) => JsonReportResultJs;
+  trainingPractice?: () => JsonReportResultJs;
+  writeSnippetFile?: (slug: string, fileName: string, content: string) => ActionResult;
 }
 
 let override: NotesBridgeHost | null = null;
@@ -29,9 +37,19 @@ function host(): NotesBridgeHost {
   return override ?? (preview as unknown as NotesBridgeHost);
 }
 
-const EMPTY_LIST: NotesListResult = { notes: [], total: 0, all: 0, tags: [], labels: {} };
+const EMPTY_LIST: NotesListResult = { notes: [], total: 0, all: 0, pinned: 0, tags: [], labels: {} };
+const EMPTY_DOC: FeedRenderDoc = { blocks: [] };
 
-export function notesList(req: { query?: string; tag?: string; link?: string; limit?: number }): NotesListResult {
+export interface NotesListRequest {
+  query?: string;
+  tag?: string;
+  link?: string;
+  link_kind?: NoteLinkKind;
+  pinned?: boolean;
+  limit?: number;
+}
+
+export function notesList(req: NotesListRequest): NotesListResult {
   const fn = host().notesList;
   if (typeof fn !== "function") return EMPTY_LIST;
   try {
@@ -41,10 +59,21 @@ export function notesList(req: { query?: string; tag?: string; link?: string; li
   }
 }
 
-export function notesWrite(req: { id?: string; body: string; links?: NoteLinks }): { ok: boolean; note?: NoteView; error?: string | null } {
+export function notesWrite(req: { id?: string; body: string; links?: NoteLinks; pinned?: boolean }): {
+  ok: boolean;
+  note?: NoteView;
+  error?: string | null;
+} {
   const fn = host().notesWrite;
   if (typeof fn !== "function") return { ok: false, error: "unavailable" };
   const res = fn.call(host(), JSON.stringify(req));
+  return { ok: res.ok, note: parseInfoReport<NoteView | undefined>(res, undefined), error: res.error };
+}
+
+export function notesSetPinned(id: string, pinned: boolean): { ok: boolean; note?: NoteView; error?: string | null } {
+  const fn = host().notesSetPinned;
+  if (typeof fn !== "function") return { ok: false, error: "unavailable" };
+  const res = fn.call(host(), id, pinned);
   return { ok: res.ok, note: parseInfoReport<NoteView | undefined>(res, undefined), error: res.error };
 }
 
@@ -75,12 +104,72 @@ export function notesImportImage(ext: string, bytes: Uint8Array): { rel?: string
   }
 }
 
+function parseAssetResult(res: JsonReportResultJs): NoteAssetImportResult {
+  if (!res.ok) return { ok: false, error: res.error };
+  const payload = parseInfoReport<Omit<NoteAssetImportResult, "ok" | "error"> | null>(res, null);
+  if (!payload) return { ok: false, error: res.error ?? "invalid_response" };
+  return { ok: true, ...payload };
+}
+
+/** Imports a local image or attachment file by path into `notes/assets/`. */
+export function notesImportAssetFile(sourcePath: string): NoteAssetImportResult {
+  const fn = host().notesImportAssetFile;
+  if (typeof fn !== "function") return { ok: false, error: "unavailable" };
+  try {
+    return parseAssetResult(fn.call(host(), sourcePath));
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/** Opens the system file picker and imports the chosen image/attachment into `notes/assets/`. */
+export async function pickAndImportNoteAsset(labels?: DialogLabelsJs | null): Promise<NoteAssetImportResult> {
+  const fn = host().pickAndImportNoteAsset;
+  if (typeof fn !== "function") return { ok: false, error: "unavailable" };
+  try {
+    const res = await fn.call(host(), labels ?? null);
+    return parseAssetResult(res);
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/** Renders arbitrary Markdown (with KaTeX and syntax highlighting) for live split-pane preview. */
+export function notesRenderMarkdown(text: string): FeedRenderDoc {
+  if (!text.trim()) return EMPTY_DOC;
+  const fn = host().notesRenderMarkdown;
+  if (typeof fn !== "function") return EMPTY_DOC;
+  try {
+    return parseInfoReport<FeedRenderDoc>(fn.call(host(), text), EMPTY_DOC);
+  } catch {
+    return EMPTY_DOC;
+  }
+}
+
 /** A note image as a data URI (null when missing). */
 export function notesReadAsset(rel: string): string | null {
   const fn = host().notesReadAsset;
   if (typeof fn !== "function") return null;
   const payload = parseInfoReport<{ mime_type: string; base64: string } | null>(fn.call(host(), rel), null);
   return payload ? `data:${payload.mime_type};base64,${payload.base64}` : null;
+}
+
+/** Loads the current 做题 practice list to verify whether a loose problem is in the queue. */
+export function notesTrainingPractice(): PracticeView | null {
+  const fn = host().trainingPractice;
+  if (typeof fn !== "function") return null;
+  try {
+    return parseInfoReport<PracticeView | null>(fn.call(host()), null);
+  } catch {
+    return null;
+  }
+}
+
+/** Writes a file inside `snippets/<slug>/` (used when promoting a note to a snippet / formula card). */
+export function notesWriteSnippetFile(slug: string, fileName: string, content: string): ActionResult {
+  const fn = host().writeSnippetFile;
+  if (typeof fn !== "function") return { ok: false, error: "unavailable" } as ActionResult;
+  return fn.call(host(), slug, fileName, content);
 }
 
 /** How many notes link each object (`<kind>:<target>`, `contest:<id>`), refreshed with the workspace. */
