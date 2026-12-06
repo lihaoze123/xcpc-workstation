@@ -628,25 +628,33 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
 
   const richStyles = (): RichEditorStyles => {
     const isBlock = props.mode === "block";
-    const bodyTypo = {
-      fontFamily: SANS,
-      fontSize: FONT_SIZE.body,
-      lineHeight: LINE_HEIGHT.body,
-    };
+    // Fullscreen paper (`block`) uses comfortable reading scale (14/24, 1.71 line-height);
+    // inline stream composer matches the 13/19 body scale of timeline cards.
+    const bodyTypo = isBlock
+      ? {
+          fontFamily: SANS,
+          fontSize: FONT_SIZE.strong,
+          lineHeight: LINE_HEIGHT.title,
+        }
+      : {
+          fontFamily: SANS,
+          fontSize: FONT_SIZE.body,
+          lineHeight: LINE_HEIGHT.body,
+        };
     return {
       root: bodyTypo,
       placeholder: bodyTypo,
       listMarker: bodyTypo,
       content: isBlock
         ? {
-            gap: SPACE[12],
+            gap: SPACE[8],
             paddingLeft: SPACE[32],
             paddingRight: SPACE[8],
             paddingTop: SPACE[4],
-            paddingBottom: SPACE[16],
+            paddingBottom: SPACE[32],
           }
         : {
-            gap: SPACE[6],
+            gap: SPACE[4],
             paddingHorizontal: SPACE[4],
             paddingVertical: SPACE[4],
           },

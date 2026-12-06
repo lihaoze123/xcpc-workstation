@@ -425,7 +425,7 @@ export function NoteFullscreenView(props: {
             width: "100%",
             alignItems: "center",
             paddingHorizontal: GUTTER,
-            paddingTop: SPACE[20],
+            paddingTop: SPACE[32],
           }}
         >
           <View style={{ width: "100%", maxWidth: PAPER_COLUMN_W, flex: 1, minHeight: 0, gap: SPACE[12] }}>
@@ -479,34 +479,44 @@ export function NoteFullscreenView(props: {
       <If when={showFooter()}>
         <View
           testID="notes-fullscreen-footer"
-          class="border-t border-border bg-card"
+          class={sourceMode() ? "border-t border-border bg-card" : "border-t border-border/50 bg-transparent"}
           style={{
-            paddingHorizontal: SPACE[12],
+            width: "100%",
+            alignItems: sourceMode() ? "stretch" : "center",
+            paddingHorizontal: sourceMode() ? SPACE[12] : GUTTER,
             paddingVertical: SPACE[8],
             minHeight: CONTROL.lg,
-            flexDirection: "row",
-            alignItems: "center",
-            gap: SPACE[8],
           }}
         >
-          <If when={!props.readOnly}>
-            <NoteInsertMenu testID="notes-fullscreen-add-asset" onAction={handleInsertAction} />
-          </If>
-          <View style={{ flex: 1, minWidth: 0, flexDirection: "row", flexWrap: "wrap", gap: SPACE[6] }}>
-            <Each of={links()} key={(l) => linkKey(l.kind, l.target)}>
-              {(l) => {
-                const lbl = () => props.labels()[linkKey(l().kind, l().target)];
-                return (
-                  <LinkChip
-                    kind={l().kind}
-                    label={labelText(lbl()?.label ?? l().label) || l().target}
-                    missing={lbl()?.missing}
-                    onPress={lbl()?.missing ? undefined : () => openNoteLink(l().kind, l().target, lbl())}
-                    onRemove={props.readOnly ? undefined : () => removeLink(l())}
-                  />
-                );
-              }}
-            </Each>
+          <View
+            style={{
+              width: "100%",
+              maxWidth: sourceMode() ? undefined : PAPER_COLUMN_W,
+              paddingLeft: sourceMode() ? SPACE[0] : SPACE[32],
+              flexDirection: "row",
+              alignItems: "center",
+              gap: SPACE[8],
+            }}
+          >
+            <If when={!props.readOnly}>
+              <NoteInsertMenu testID="notes-fullscreen-add-asset" onAction={handleInsertAction} />
+            </If>
+            <View style={{ flex: 1, minWidth: 0, flexDirection: "row", flexWrap: "wrap", gap: SPACE[6] }}>
+              <Each of={links()} key={(l) => linkKey(l.kind, l.target)}>
+                {(l) => {
+                  const lbl = () => props.labels()[linkKey(l().kind, l().target)];
+                  return (
+                    <LinkChip
+                      kind={l().kind}
+                      label={labelText(lbl()?.label ?? l().label) || l().target}
+                      missing={lbl()?.missing}
+                      onPress={lbl()?.missing ? undefined : () => openNoteLink(l().kind, l().target, lbl())}
+                      onRemove={props.readOnly ? undefined : () => removeLink(l())}
+                    />
+                  );
+                }}
+              </Each>
+            </View>
           </View>
         </View>
       </If>
