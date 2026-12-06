@@ -581,11 +581,32 @@ function fetchProblem(_ctx, problemId) {
   };
 }
 
+function buildContestProblemUrl(contestUrl, label) {
+  if (typeof contestUrl !== "string" || typeof label !== "string") {
+    return null;
+  }
+  const trimmedUrl = contestUrl.trim();
+  const trimmedLabel = label.trim().toUpperCase();
+  if (!trimmedLabel) {
+    return null;
+  }
+  const m = trimmedUrl.match(
+    /^https?:\/\/(?:www\.|m\.)?codeforces\.com\/(contest|gym)\/(\d+)(?:[/?#].*)?$/i
+  );
+  if (!m) {
+    return null;
+  }
+  const kind = m[1].toLowerCase();
+  const cid = m[2];
+  return "https://codeforces.com/" + kind + "/" + cid + "/problem/" + trimmedLabel;
+}
+
 module.exports = {
   verify,
   syncAccount,
   syncSubmissions,
   fetchContests,
   parseProblemUrl,
+  buildContestProblemUrl,
   fetchProblem,
 };

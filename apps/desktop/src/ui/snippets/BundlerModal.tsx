@@ -1,7 +1,7 @@
 // Single-File C++ Bundler Modal: pick a local .cpp file or paste C++ source, manage -I
 // include dirs, toggle compact mode, inspect live bundled output, copy or save as.
 
-import { Clipboard, effect, Scroll, signal, Text, View } from "nsh";
+import { Clipboard, effect, Scroll, signal, Storage, Text, View } from "nsh";
 import { Editor, Switch } from "nsh/base";
 import { Preview } from "xcpc-workstation/native";
 import { Icon } from "../Icon";
@@ -11,7 +11,12 @@ import { SectionEmpty } from "../layout";
 import { Modal } from "../Modal";
 import { bundlerModalOpen, preview } from "../store";
 import { MONO, monoFont } from "../theme";
-import { parseJsonPayload } from "./snippetLogic";
+import {
+  BUNDLER_PREFS_STORAGE_KEY,
+  parseBundlerPrefs,
+  parseJsonPayload,
+  serializeBundlerPrefs,
+} from "./snippetLogic";
 import type { BundleResult } from "./types";
 
 import { CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE } from "../tokens";
@@ -25,8 +30,44 @@ export function BundlerModal() {
   const errorText = signal<string | undefined>(undefined);
   const copied = createTransientFlag(1600);
   const saved = createTransientFlag(1600);
+  const reloaded = createTransientFlag(1400);
 
-  function runBundle() {
+  let hydrated = false;
+  async function hydratePrefs() {
+    if (hydrated) return;
+    try {
+      const raw = await Storage.getItem(BUNDLER_PREFS_STORAGE_KEY);
+      if (raw) {
+        const prefs = parseBundlerPrefs(raw);
+        includeDirs.set(prefs.includeDirs);
+        compact.set(prefs.compact);
+        if (prefs.filePath) {
+          filePath.set(prefs.filePath);
+          mode.set("file");
+        }
+      }
+    } catch {
+      // Headless test environments may not expose Storage.
+    } finally {
+      hydrated = true;
+    }
+  }
+  void hydratePrefs();
+
+  function persistPrefs(next?: { filePath?: string; includeDirs?: string[]; compact?: boolean }) {
+    const payload = serializeBundlerPrefs({
+      filePath: next?.filePath ?? filePath(),
+      includeDirs: next?.includeDirs ?? includeDirs(),
+      compact: next?.compact ?? compact(),
+    });
+    try {
+      void Storage.setItem(BUNDLER_PREFS_STORAGE_KEY, payload).catch(() => {});
+    } catch {
+      // Headless test environments may not expose Storage.
+    }
+  }
+
+  function runBundle(): boolean {
     const dirs = includeDirs();
     const isCompact = compact();
     if (mode() === "file" && filePath().trim()) {
@@ -35,26 +76,29 @@ export function BundlerModal() {
       if (parsed) {
         result.set(parsed);
         errorText.set(undefined);
+        return true;
       } else {
         result.set(undefined);
         errorText.set(res.error ?? t("snippets.error.bundleFailed"));
+        return false;
       }
-      return;
     }
     const src = sourceText();
     if (!src.trim()) {
       result.set(undefined);
       errorText.set(undefined);
-      return;
+      return false;
     }
     const res = preview.bundleLocalSourceJson(src, null, dirs, isCompact);
     const parsed = parseJsonPayload<BundleResult>(res);
     if (parsed) {
       result.set(parsed);
       errorText.set(undefined);
+      return true;
     } else {
       result.set(undefined);
       errorText.set(res.error ?? t("snippets.error.bundleFailed"));
+      return false;
     }
   }
 
@@ -73,8 +117,15 @@ export function BundlerModal() {
       title: t("snippets.bundler.pickFile"),
     });
     if (picked.cancelled || picked.paths.length === 0) return;
+    const nextPath = picked.paths[0];
     mode.set("file");
-    filePath.set(picked.paths[0]);
+    filePath.set(nextPath);
+    persistPrefs({ filePath: nextPath });
+  }
+
+  function reloadFile() {
+    if (mode() !== "file" || !filePath().trim()) return;
+    if (runBundle()) reloaded.trigger();
   }
 
   async function addIncludeDir() {
@@ -83,12 +134,16 @@ export function BundlerModal() {
     });
     if (picked.cancelled || !picked.path) return;
     if (!includeDirs().includes(picked.path)) {
-      includeDirs.set([...includeDirs(), picked.path]);
+      const next = [...includeDirs(), picked.path];
+      includeDirs.set(next);
+      persistPrefs({ includeDirs: next });
     }
   }
 
   function removeIncludeDir(dir: string) {
-    includeDirs.set(includeDirs().filter((d) => d !== dir));
+    const next = includeDirs().filter((d) => d !== dir);
+    includeDirs.set(next);
+    persistPrefs({ includeDirs: next });
   }
 
   function copyOutput() {
@@ -143,7 +198,10 @@ export function BundlerModal() {
             </Text>
             <Switch
               checked={compact()}
-              onChange={(e) => compact.set(e.checked)}
+              onChange={(e) => {
+                compact.set(e.checked);
+                persistPrefs({ compact: e.checked });
+              }}
               trackClass="w-8 h-[18px] rounded-full bg-input checked:bg-primary transition-colors duration-[120ms]"
               thumbClass="size-[14px] m-[2px] rounded-full bg-primary-foreground shadow-sm checked:translate-x-[14px] transition-transform duration-[120ms]"
             />
@@ -166,7 +224,7 @@ export function BundlerModal() {
                   }}
                   class="bg-muted"
                 >
-                  <Text style={{ fontSize: FONT_SIZE.caption, fontFamily: MONO }} class="text-secondary-foreground">
+                  <Text style={{ fontSize: FONT_SIZE.caption, fontFamily: MONO, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-secondary-foreground">
                     {dir()}
                   </Text>
                   <IconBtn icon="x" size="sm" onPress={() => removeIncludeDir(dir())} />
@@ -197,12 +255,21 @@ export function BundlerModal() {
             >
               {filePath()}
             </TruncText>
+            <Btn
+              testID="bundler-reload-btn"
+              size="sm"
+              variant="outline"
+              icon={reloaded.active() ? "check" : "refreshCw"}
+              label={reloaded.active() ? t("snippets.bundler.reloaded") : t("snippets.bundler.reload")}
+              onPress={reloadFile}
+            />
             <IconBtn
               icon="x"
               size="sm"
               onPress={() => {
                 filePath.set("");
                 mode.set("paste");
+                persistPrefs({ filePath: "" });
               }}
             />
           </View>

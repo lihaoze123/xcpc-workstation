@@ -2098,6 +2098,8 @@ export const zhCN = {
   "snippets.bundler.copyOutput": "复制单文件代码",
   "snippets.bundler.saveAs": "另存为",
   "snippets.bundler.saved": "已保存",
+  "snippets.bundler.reload": "重新读取并打包",
+  "snippets.bundler.reloaded": "已重新读取",
   "snippets.bundler.inlinedCount": "已内联 {count} 个文件",
   "snippets.trd.count": "{count} 本模板册",
   "snippets.trd.emptyTitle": "还没有模板册",

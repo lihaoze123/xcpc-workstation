@@ -5962,3 +5962,189 @@ fn builtin_xcpc_official_end_to_end() {
             .is_err()
     );
 }
+
+#[test]
+fn builtin_codeforces_and_atcoder_build_contest_problem_url() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let pm = PluginManager::new(dir.path());
+    let http: Arc<dyn crate::HttpClient> = Arc::new(MockHttpClient::new(|_| ok_json("{}")));
+    let creds: Arc<dyn CredentialStore> = Arc::new(MemoryCredentialStore::new());
+
+    // Codeforces contest & gym
+    let cf = pm.load_plugin("codeforces").unwrap();
+    let cf_ctx = HostContext {
+        manifest: cf.info.manifest.clone(),
+        http_client: Arc::clone(&http),
+        credentials: Arc::clone(&creds),
+        kv: Arc::new(KvStore::in_memory()),
+        workspace: None,
+        workspace_writer: None,
+        limits: SandboxLimits::default(),
+    };
+    let cf_client = OjPluginClient::new(&cf.entry_source, &cf_ctx);
+    assert!(cf_client.supports("buildContestProblemUrl").unwrap());
+    assert_eq!(
+        cf_client
+            .build_contest_problem_url("https://codeforces.com/gym/105000", "a")
+            .unwrap()
+            .as_deref(),
+        Some("https://codeforces.com/gym/105000/problem/A")
+    );
+    assert_eq!(
+        cf_client
+            .build_contest_problem_url("https://codeforces.com/contest/1999/standings", "C1")
+            .unwrap()
+            .as_deref(),
+        Some("https://codeforces.com/contest/1999/problem/C1")
+    );
+    assert_eq!(
+        cf_client
+            .build_contest_problem_url("https://atcoder.jp/contests/abc350", "A")
+            .unwrap(),
+        None
+    );
+
+    // AtCoder regular & hyphenated contests
+    let at = pm.load_plugin("atcoder").unwrap();
+    let at_ctx = HostContext {
+        manifest: at.info.manifest.clone(),
+        http_client: Arc::clone(&http),
+        credentials: Arc::clone(&creds),
+        kv: Arc::new(KvStore::in_memory()),
+        workspace: None,
+        workspace_writer: None,
+        limits: SandboxLimits::default(),
+    };
+    let at_client = OjPluginClient::new(&at.entry_source, &at_ctx);
+    assert!(at_client.supports("buildContestProblemUrl").unwrap());
+    assert_eq!(
+        at_client
+            .build_contest_problem_url("https://atcoder.jp/contests/abc350", "A")
+            .unwrap()
+            .as_deref(),
+        Some("https://atcoder.jp/contests/abc350/tasks/abc350_a")
+    );
+    assert_eq!(
+        at_client
+            .build_contest_problem_url(
+                "https://atcoder.jp/contests/code-festival-2017-quala/tasks",
+                "B"
+            )
+            .unwrap()
+            .as_deref(),
+        Some(
+            "https://atcoder.jp/contests/code-festival-2017-quala/tasks/code_festival_2017_quala_b"
+        )
+    );
+    assert_eq!(
+        at_client
+            .build_contest_problem_url("https://codeforces.com/contest/1999", "A")
+            .unwrap(),
+        None
+    );
+}
+
+#[test]
+fn official_repo_mirror_fallback_and_preference_order() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let pm = PluginManager::new(dir.path());
+
+    // Default mirror config is populated.
+    let initial = pm.get_official_repo_mirror().unwrap();
+    assert!(!initial.prefer_mirror);
+    assert!(initial.effective_mirror_url.is_some());
+
+    // Configure custom mirror prefix.
+    let custom = pm
+        .set_official_repo_mirror(Some("https://mirror.example.cn/".to_string()), false)
+        .unwrap();
+    assert_eq!(
+        custom.effective_mirror_url.as_deref(),
+        Some("https://mirror.example.cn/")
+    );
+    assert!(!custom.prefer_mirror);
+
+    // 1. Primary fails (HTTP 502) -> automatically falls back to mirror.
+    let seen_urls = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let seen_clone = Arc::clone(&seen_urls);
+    let http_fallback = MockHttpClient::new(move |req| {
+        seen_clone.lock().unwrap().push(req.url.clone());
+        if req.url.starts_with("https://mirror.example.cn/") {
+            Ok(HttpResponse {
+                status: 200,
+                headers: BTreeMap::new(),
+                body: r#"{"name":"XCPC Official","plugins":[]}"#.to_string(),
+                body_base64: None,
+            })
+        } else {
+            Ok(HttpResponse {
+                status: 502,
+                headers: BTreeMap::new(),
+                body: "Bad Gateway".to_string(),
+                body_base64: None,
+            })
+        }
+    });
+    let cat = pm
+        .fetch_repo_catalog(crate::OFFICIAL_PLUGIN_REPO_URL, &http_fallback)
+        .unwrap();
+    assert_eq!(cat.name, "XCPC Official");
+    let attempts = seen_urls.lock().unwrap().clone();
+    assert_eq!(attempts.len(), 2);
+    assert_eq!(attempts[0], crate::OFFICIAL_PLUGIN_REPO_URL);
+    assert_eq!(
+        attempts[1],
+        format!(
+            "https://mirror.example.cn/{}",
+            crate::OFFICIAL_PLUGIN_REPO_URL
+        )
+    );
+
+    // 2. With prefer_mirror = true: mirror is tried first, falls back to primary on failure.
+    pm.set_official_repo_mirror(Some("https://mirror.example.cn/".to_string()), true)
+        .unwrap();
+    let seen_urls2 = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let seen_clone2 = Arc::clone(&seen_urls2);
+    let http_mirror_first = MockHttpClient::new(move |req| {
+        seen_clone2.lock().unwrap().push(req.url.clone());
+        if req.url == crate::OFFICIAL_PLUGIN_REPO_URL {
+            Ok(HttpResponse {
+                status: 200,
+                headers: BTreeMap::new(),
+                body: r#"{"name":"XCPC Official","plugins":[]}"#.to_string(),
+                body_base64: None,
+            })
+        } else {
+            Ok(HttpResponse {
+                status: 503,
+                headers: BTreeMap::new(),
+                body: "Unavailable".to_string(),
+                body_base64: None,
+            })
+        }
+    });
+    let cat2 = pm
+        .fetch_repo_catalog(crate::OFFICIAL_PLUGIN_REPO_URL, &http_mirror_first)
+        .unwrap();
+    assert_eq!(cat2.name, "XCPC Official");
+    let attempts2 = seen_urls2.lock().unwrap().clone();
+    assert_eq!(attempts2.len(), 2);
+    assert_eq!(
+        attempts2[0],
+        format!(
+            "https://mirror.example.cn/{}",
+            crate::OFFICIAL_PLUGIN_REPO_URL
+        )
+    );
+    assert_eq!(attempts2[1], crate::OFFICIAL_PLUGIN_REPO_URL);
+
+    // 3. Adding/removing another repo preserves mirror settings.
+    pm.add_repo("https://community.example.org/index.json", None)
+        .unwrap();
+    let after = pm.get_official_repo_mirror().unwrap();
+    assert_eq!(
+        after.mirror_url.as_deref(),
+        Some("https://mirror.example.cn/")
+    );
+    assert!(after.prefer_mirror);
+}

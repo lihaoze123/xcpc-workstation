@@ -223,3 +223,63 @@ export function parseJsonPayload<T>(res: { ok: boolean; reportJson?: string | nu
     return undefined;
   }
 }
+
+export const BUNDLER_PREFS_STORAGE_KEY = "xcpc.bundler.prefs.v1";
+
+export interface BundlerPrefs {
+  filePath: string;
+  includeDirs: string[];
+  compact: boolean;
+}
+
+const DEFAULT_BUNDLER_PREFS: BundlerPrefs = {
+  filePath: "",
+  includeDirs: [],
+  compact: false,
+};
+
+/** Parses persisted BundlerModal preferences, normalizing and ignoring corrupt payloads. */
+export function parseBundlerPrefs(raw: string | null | undefined): BundlerPrefs {
+  if (!raw) return { ...DEFAULT_BUNDLER_PREFS, includeDirs: [] };
+  try {
+    const parsed = JSON.parse(raw) as Partial<BundlerPrefs> | null;
+    if (!parsed || typeof parsed !== "object") {
+      return { ...DEFAULT_BUNDLER_PREFS, includeDirs: [] };
+    }
+    const filePath = typeof parsed.filePath === "string" ? parsed.filePath.trim() : "";
+    const compact = typeof parsed.compact === "boolean" ? parsed.compact : false;
+    const seen = new Set<string>();
+    const includeDirs: string[] = [];
+    if (Array.isArray(parsed.includeDirs)) {
+      for (const item of parsed.includeDirs) {
+        if (typeof item !== "string") continue;
+        const trimmed = item.trim();
+        if (trimmed && !seen.has(trimmed)) {
+          seen.add(trimmed);
+          includeDirs.push(trimmed);
+        }
+      }
+    }
+    return { filePath, includeDirs, compact };
+  } catch {
+    return { ...DEFAULT_BUNDLER_PREFS, includeDirs: [] };
+  }
+}
+
+/** Serializes BundlerModal preferences for NSH Storage persistence. */
+export function serializeBundlerPrefs(prefs: BundlerPrefs): string {
+  const seen = new Set<string>();
+  const includeDirs: string[] = [];
+  for (const dir of prefs.includeDirs) {
+    const trimmed = dir.trim();
+    if (trimmed && !seen.has(trimmed)) {
+      seen.add(trimmed);
+      includeDirs.push(trimmed);
+    }
+  }
+  return JSON.stringify({
+    filePath: prefs.filePath.trim(),
+    includeDirs,
+    compact: Boolean(prefs.compact),
+  });
+}

@@ -1760,6 +1760,39 @@ pub fn resolve_manual_status(
     manual
 }
 
+/// Prefix used in [`TrainingLogEntry::note`] to tag official OJ contest upsolve groups
+/// (`contest_group:<platform>:<contest_id>|<contest_name>`).
+pub const CONTEST_GROUP_NOTE_PREFIX: &str = "contest_group:";
+
+/// Encodes official contest upsolve group metadata into a [`TrainingLogEntry::note`] value.
+pub fn encode_contest_group_note(platform: &str, contest_id: &str, contest_name: &str) -> String {
+    let p = platform.trim().to_ascii_lowercase();
+    let cid = contest_id.trim();
+    let name = contest_name.trim().replace(['\n', '\r'], " ");
+    if name.is_empty() {
+        format!("{CONTEST_GROUP_NOTE_PREFIX}{p}:{cid}")
+    } else {
+        format!("{CONTEST_GROUP_NOTE_PREFIX}{p}:{cid}|{name}")
+    }
+}
+
+/// Parses official contest upsolve group metadata from [`TrainingLogEntry::note`].
+/// Returns `(platform, contest_id, contest_name)`.
+pub fn parse_contest_group_note(note: &str) -> Option<(String, String, String)> {
+    let rest = note.trim().strip_prefix(CONTEST_GROUP_NOTE_PREFIX)?;
+    let (head, name) = match rest.split_once('|') {
+        Some((h, n)) => (h, n.trim().to_owned()),
+        None => (rest, String::new()),
+    };
+    let (platform, contest_id) = head.split_once(':')?;
+    let p = platform.trim().to_ascii_lowercase();
+    let cid = contest_id.trim().to_owned();
+    if p.is_empty() || cid.is_empty() {
+        return None;
+    }
+    Some((p, cid, name))
+}
+
 /// Derives the effective [`TrainingStatus`] by merging synced OJ submission status with the
 /// latest manual override from `training/logs.jsonl`.
 ///
@@ -1772,13 +1805,35 @@ pub fn derive_training_status(
     synced: SyncedProblemStatus,
     manual: Option<TrainingStatus>,
 ) -> TrainingStatus {
+    derive_training_status_with_timestamps(synced, None, manual, None)
+}
+
+/// Timestamp-aware derivation of effective [`TrainingStatus`] (Phase 10.5 §1.5).
+///
+/// When the latest manual event in `training/logs.jsonl` is `Todo` or `Attempted` and its
+/// timestamp (`manual_at`) is strictly later than the latest AC submission timestamp in
+/// `oj_sync.db` (`synced_last_ac_at`, or `None` when only an untimestamped summary AC exists),
+/// the explicit manual status is respected (supporting re-solving / upsolving a teammate's AC).
+/// Once a newer AC submission arrives (`synced_last_ac_at >= manual_at`), it automatically
+/// resolves back to `Ac` (or `Upsolved` if manually marked).
+pub fn derive_training_status_with_timestamps(
+    synced: SyncedProblemStatus,
+    synced_last_ac_at: Option<i64>,
+    manual: Option<TrainingStatus>,
+    manual_at: Option<i64>,
+) -> TrainingStatus {
     let manual = manual.unwrap_or(TrainingStatus::None);
     if synced.ac {
         if manual == TrainingStatus::Upsolved {
-            TrainingStatus::Upsolved
-        } else {
-            TrainingStatus::Ac
+            return TrainingStatus::Upsolved;
         }
+        if matches!(manual, TrainingStatus::Todo | TrainingStatus::Attempted)
+            && let Some(m_at) = manual_at
+            && synced_last_ac_at.is_none_or(|ac_at| m_at > ac_at)
+        {
+            return manual;
+        }
+        TrainingStatus::Ac
     } else if synced.attempted {
         match manual {
             TrainingStatus::Ac | TrainingStatus::Upsolved => manual,
@@ -2614,5 +2669,94 @@ score = [20, 40]
         ] {
             assert_eq!(derive_training_status(none_synced, Some(manual)), manual);
         }
+    }
+
+    #[test]
+    fn derive_training_status_with_timestamps_respects_newer_manual_open_state() {
+        let ac_synced = SyncedProblemStatus {
+            ac: true,
+            attempted: true,
+        };
+        // Manual todo/attempted newer than last OJ AC -> respected.
+        assert_eq!(
+            derive_training_status_with_timestamps(
+                ac_synced,
+                Some(1_000),
+                Some(TrainingStatus::Todo),
+                Some(2_000),
+            ),
+            TrainingStatus::Todo
+        );
+        assert_eq!(
+            derive_training_status_with_timestamps(
+                ac_synced,
+                Some(1_000),
+                Some(TrainingStatus::Attempted),
+                Some(2_000),
+            ),
+            TrainingStatus::Attempted
+        );
+        // Untimestamped summary AC + timestamped manual todo -> respected.
+        assert_eq!(
+            derive_training_status_with_timestamps(
+                ac_synced,
+                None,
+                Some(TrainingStatus::Todo),
+                Some(2_000),
+            ),
+            TrainingStatus::Todo
+        );
+        // Newer AC arrives (>= manual_at) -> auto-resolves to Ac.
+        assert_eq!(
+            derive_training_status_with_timestamps(
+                ac_synced,
+                Some(2_000),
+                Some(TrainingStatus::Todo),
+                Some(2_000),
+            ),
+            TrainingStatus::Ac
+        );
+        assert_eq!(
+            derive_training_status_with_timestamps(
+                ac_synced,
+                Some(3_000),
+                Some(TrainingStatus::Attempted),
+                Some(2_000),
+            ),
+            TrainingStatus::Ac
+        );
+        // Manual Upsolved always yields Upsolved when synced AC.
+        assert_eq!(
+            derive_training_status_with_timestamps(
+                ac_synced,
+                Some(1_000),
+                Some(TrainingStatus::Upsolved),
+                Some(2_000),
+            ),
+            TrainingStatus::Upsolved
+        );
+    }
+
+    #[test]
+    fn contest_group_note_round_trips() {
+        let encoded =
+            encode_contest_group_note("Codeforces", "1999", "Codeforces Round 964 (Div. 4)");
+        assert_eq!(
+            encoded,
+            "contest_group:codeforces:1999|Codeforces Round 964 (Div. 4)"
+        );
+        assert_eq!(
+            parse_contest_group_note(&encoded),
+            Some((
+                "codeforces".to_owned(),
+                "1999".to_owned(),
+                "Codeforces Round 964 (Div. 4)".to_owned()
+            ))
+        );
+        assert_eq!(
+            parse_contest_group_note("contest_group:atcoder:abc350"),
+            Some(("atcoder".to_owned(), "abc350".to_owned(), String::new()))
+        );
+        assert_eq!(parse_contest_group_note("just a regular note"), None);
     }
 }

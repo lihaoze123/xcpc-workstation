@@ -27,7 +27,7 @@ If you scaffold a project with `xcpc plugin init <dir> --vite`, this dependency 
 ## Breaking Changes in `v0.4.0`
 
 - **Removed `OjSourcePlugin.normalizeRating`**: Cross-platform difficulty conversion is replaced by declarative native scales in `manifest.toml` (`[difficulty]`, optional `[rating]`, and optional `[oj]`) paired with the host's three-tier z-index priority system. `oj_source` plugins now report native `raw_rating` values in `OjSubmission` and `OjProblemDetail` without converting ratings.
-- **Aligned `OjSourcePlugin` & OJ payload types with Core**: `OjSubmission`, `OjProblemDetail`, `OjAccountSync`, `OjContest`, `ParsedProblemUrl`, `syncSubmissions(ctx, cursor?)`, `fetchContests(ctx)`, and `fetchProblem(ctx, id)` now match the Rust QuickJS runtime contract in `xcpc-plugin`.
+- **Aligned `OjSourcePlugin` & OJ payload types with Core**: `OjSubmission`, `OjProblemDetail`, `OjAccountSync`, `OjContest`, `ParsedProblemUrl`, `syncSubmissions(ctx, cursor?)`, `fetchContests(ctx)`, `buildContestProblemUrl(contestUrl, label)`, and `fetchProblem(ctx, id)` match the Rust QuickJS runtime contract in `xcpc-plugin`.
 
 ## Minimal Vite Configuration
 

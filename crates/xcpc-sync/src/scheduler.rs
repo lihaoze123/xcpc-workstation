@@ -620,6 +620,69 @@ pub fn resolve_problem_url_offline(
     resolve_problem_url_inner(pm, data_dir, &http, &creds, url, false, false)
 }
 
+/// Offline-safe contest problem URL builder (Phase 10.5 §1.4): queries enabled `oj_source`
+/// plugins' optional `buildContestProblemUrl(contestUrl, label)` hook without network access.
+/// Returns `Ok(None)` if no plugin claims the contest URL (caller may fall back to
+/// `{contest_url}/problem/{label}`).
+pub fn build_contest_problem_url_offline(
+    pm: &PluginManager,
+    contest_url: &str,
+    label: &str,
+) -> Result<Option<String>> {
+    let trimmed_url = contest_url.trim();
+    let trimmed_label = label.trim();
+    if trimmed_url.is_empty() || trimmed_label.is_empty() {
+        return Ok(None);
+    }
+
+    struct OfflineHttpClient;
+    impl HttpClient for OfflineHttpClient {
+        fn send(
+            &self,
+            _req: &xcpc_plugin::HttpRequest,
+        ) -> std::result::Result<xcpc_plugin::HttpResponse, xcpc_plugin::PluginError> {
+            Err(xcpc_plugin::PluginError::PermissionDenied {
+                plugin_id: "offline".into(),
+                permission: "network".into(),
+            })
+        }
+    }
+    let http: Arc<dyn HttpClient> = Arc::new(OfflineHttpClient);
+    let creds: Arc<dyn CredentialStore> = Arc::new(SystemKeyringStore::new());
+
+    for plugin in pm.list_plugins()? {
+        if !plugin.enabled
+            || plugin.pending_trust
+            || !plugin
+                .manifest
+                .capabilities
+                .contains(&PluginCapability::OjSource)
+        {
+            continue;
+        }
+        let platform_id = plugin.manifest.id.clone();
+        let loaded = pm.load_plugin(&platform_id)?;
+        let kv = Arc::new(pm.kv_store(&platform_id)?);
+        let host_ctx = HostContext {
+            manifest: loaded.info.manifest.clone(),
+            http_client: Arc::clone(&http),
+            credentials: Arc::clone(&creds),
+            kv,
+            workspace: None,
+            workspace_writer: None,
+            limits: SandboxLimits::default(),
+        };
+        let client = OjPluginClient::new(&loaded.entry_source, &host_ctx);
+        if !client.supports("buildContestProblemUrl")? {
+            continue;
+        }
+        if let Some(built) = client.build_contest_problem_url(trimmed_url, trimmed_label)? {
+            return Ok(Some(built));
+        }
+    }
+    Ok(None)
+}
+
 fn resolve_problem_url_inner(
     pm: &PluginManager,
     data_dir: &Path,

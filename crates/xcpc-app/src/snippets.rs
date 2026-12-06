@@ -161,10 +161,15 @@ impl State {
         };
         let status = snippet_verify_status(&ws, slug);
         let report = load_snippet_verify_report(&ws, slug);
+        let notes_render = detail
+            .notes
+            .as_ref()
+            .map(|n| xcpc_info::render_note_markdown(&n.text));
         ok_json(&serde_json::json!({
             "detail": detail,
             "status": status.as_str(),
             "report": report,
+            "notes_render": notes_render,
         }))
     }
 

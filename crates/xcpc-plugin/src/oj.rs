@@ -222,6 +222,31 @@ impl<'a> OjPluginClient<'a> {
         }
     }
 
+    /// Optional hook: maps `(contestUrl, label)` (e.g. `("https://atcoder.jp/contests/abc350", "A")`)
+    /// to a canonical problem URL (`"https://atcoder.jp/contests/abc350/tasks/abc350_a"`).
+    /// Returns `Ok(None)` when the plugin does not recognise `contest_url`.
+    pub fn build_contest_problem_url(
+        &self,
+        contest_url: &str,
+        label: &str,
+    ) -> Result<Option<String>> {
+        let arg0 = serde_json::Value::String(contest_url.to_string());
+        let arg1 = serde_json::Value::String(label.to_string());
+        let res = PluginRuntime::call_function(
+            self.source,
+            "buildContestProblemUrl",
+            &[arg0, arg1],
+            self.host_ctx,
+        )?;
+        if res.value.is_null() {
+            Ok(None)
+        } else {
+            let s: String = serde_json::from_value(res.value)?;
+            let trimmed = s.trim();
+            Ok((!trimmed.is_empty()).then(|| trimmed.to_owned()))
+        }
+    }
+
     pub fn fetch_problem(&self, ctx: &OjContext, id: &str) -> Result<Option<OjProblemDetail>> {
         let arg0 = serde_json::to_value(ctx)?;
         let arg1 = serde_json::Value::String(id.to_string());

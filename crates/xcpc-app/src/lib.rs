@@ -249,6 +249,42 @@ impl AppController {
         }
     }
 
+    /// Initializes a training-first workspace at `path` without pre-creating empty
+    /// `problems/` or `contests/` directories, and switches to it.
+    pub fn init_training_workspace(
+        &self,
+        path: String,
+        template: Option<String>,
+    ) -> WorkspaceInfo {
+        match xcpc_storage::init_training_workspace(&path, template.as_deref()) {
+            Ok(ws) => self.switch(ws),
+            Err(e) => WorkspaceInfo {
+                error: Some(e.human_message()),
+                ..self.workspace()
+            },
+        }
+    }
+
+    /// Default path for the one-click personal training workspace (`~/XCPC`).
+    pub fn default_personal_workspace_dir(&self) -> String {
+        let base = std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::path::PathBuf::from("."));
+        base.join("XCPC").to_string_lossy().into_owned()
+    }
+
+    /// Opens `~/XCPC` if it is already an XCPC workspace, or initializes it as a
+    /// training-first workspace and switches to it.
+    pub fn quick_start_personal_workspace(&self) -> WorkspaceInfo {
+        let dir = self.default_personal_workspace_dir();
+        let p = std::path::Path::new(&dir);
+        if p.join("workspace.toml").is_file() {
+            return self.open_workspace(dir, false);
+        }
+        self.init_training_workspace(dir, None)
+    }
+
     /// Initializes the built-in example workspace at `dir` (3 curated problems + 2 contests)
     /// in the requested language (`"en"` / `"english"` or `"zh"` / `"chinese"`, default Chinese)
     /// and switches to it.
@@ -1211,6 +1247,10 @@ impl AppController {
         self.state.trust_plugin(&id)
     }
 
+    pub fn trust_plugins_batch(&self, ids: Vec<String>) -> ActionResult {
+        self.state.trust_plugins_batch(&ids)
+    }
+
     /// Re-scans `<dataDir>/plugins/` and returns the refreshed plugins overview.
     pub fn reload_plugins(&self) -> PluginsOverviewJs {
         self.state.get_plugins_overview()
@@ -1234,6 +1274,19 @@ impl AppController {
     /// Restores the official plugin repository subscription if it was removed.
     pub fn restore_official_plugin_repo(&self) -> ActionResult {
         self.state.restore_official_plugin_repo()
+    }
+
+    pub fn get_official_plugin_repo_mirror(&self) -> JsonReportResultJs {
+        self.state.get_official_plugin_repo_mirror()
+    }
+
+    pub fn set_official_plugin_repo_mirror(
+        &self,
+        mirror_url: Option<String>,
+        prefer_mirror: bool,
+    ) -> JsonReportResultJs {
+        self.state
+            .set_official_plugin_repo_mirror(mirror_url, prefer_mirror)
     }
 
     /// Sets (or clears when empty) the single OJ handle for `platform`.
@@ -1437,9 +1490,14 @@ impl AppController {
         self.state.notes_read(&id)
     }
 
-    /// 笔记: creates or rewrites a note (`{ id?, body, links? }`).
+    /// 笔记: creates or rewrites a note (`{ id?, body, links?, pinned? }`).
     pub fn notes_write(&self, req_json: String) -> JsonReportResultJs {
         self.state.notes_write(&req_json)
+    }
+
+    /// 笔记: pins or unpins a note.
+    pub fn notes_set_pinned(&self, id: String, pinned: bool) -> JsonReportResultJs {
+        self.state.notes_set_pinned(&id, pinned)
     }
 
     /// 笔记: deletes a note.
@@ -1460,6 +1518,32 @@ impl AppController {
     /// 笔记: saves a pasted image under `notes/assets/`, returning `assets/<name>`.
     pub fn notes_import_image(&self, ext: String, bytes: Vec<u8>) -> Result<String, String> {
         self.state.notes_import_image(&ext, &bytes)
+    }
+
+    /// 笔记: imports a local image or attachment into `notes/assets/`.
+    pub fn notes_import_asset_file(&self, source_path: String) -> JsonReportResultJs {
+        self.state.notes_import_asset_file(&source_path)
+    }
+
+    /// 笔记: renders arbitrary markdown (with KaTeX) for live split-pane preview.
+    pub fn notes_render_markdown(&self, text: String) -> JsonReportResultJs {
+        let doc = xcpc_info::render_note_markdown(&text);
+        match serde_json::to_string(&doc) {
+            Ok(json) => JsonReportResultJs {
+                ok: true,
+                report_json: Some(json),
+                markdown: None,
+                error: None,
+                code: None,
+            },
+            Err(e) => JsonReportResultJs {
+                ok: false,
+                report_json: None,
+                markdown: None,
+                error: Some(e.to_string()),
+                code: Some("serialize".into()),
+            },
+        }
     }
 
     /// 笔记: an image a note shows, as base64.
@@ -1485,6 +1569,21 @@ impl AppController {
     /// Sets a 做题 problem's status by key (`board:<contest>/<label>` or a loose problem's key).
     pub fn training_practice_set_status(&self, key: String, status: String) -> ActionResult {
         self.state.training_practice_set_status(&key, &status)
+    }
+
+    pub fn training_recent_official_contests(&self, limit: Option<u32>) -> JsonReportResultJs {
+        self.state
+            .training_recent_official_contests(limit.map(|n| n as usize))
+    }
+
+    pub fn training_import_contest_upsolve(
+        &self,
+        platform: String,
+        contest_id: String,
+        contest_name: Option<String>,
+    ) -> JsonReportResultJs {
+        self.state
+            .training_import_contest_upsolve(&platform, &contest_id, contest_name.as_deref())
     }
 
     pub fn training_log_record(&self, req_json: String) -> ManualLogResultJs {

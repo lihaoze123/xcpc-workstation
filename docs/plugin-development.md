@@ -550,7 +550,7 @@ module.exports = { verify, syncSummary };
 
 > **原生难度与三层优先级**：自 SDK `v0.4.0` 起已移除 `normalizeRating`，插件只需在 `manifest.toml` 声明 `[difficulty]`（连续 `kind = "rating"` 或离散 `kind = "tiers"`）与可选 `[rating]`，并在 `OjSubmission` / `OjProblemDetail` 中原样上报 `raw_rating`。桌面端始终使用平台原生标签与颜色展示难度，不暴露优先级配置或单题覆写界面；Core、CLI（`xcpc training priority` / `submissions --sort-by`）与 MCP 仍按 **单题覆写（`oj_sync.db`）→ 用户平台级覆写（`sync_config.json`）→ 插件 `[difficulty]` 默认值** 解析整数权重 `effective_priority`，用于跨平台排序、热力图当日最难题判定与成就难度阈值（绝不作为换算分展示，也不写入工作区内容文件）。
 >
-> 完整 OJ 导出钩子（`verify` / `syncAccount` / `syncSummary` / `syncSubmissions` / `fetchContests` / `parseProblemUrl` / `fetchProblem`）、`[difficulty]` / `[rating]` / `[oj]` 清单说明，以及 `commands`、`importer`、`exporter`、`workspace_read`/`workspace_write`、`host.render`、`host.archive` 参考见 [`website/docs/plugins/oj-and-extensions.md`](../website/docs/plugins/oj-and-extensions.md)。
+> 完整 OJ 导出钩子（`verify` / `syncAccount` / `syncSummary` / `syncSubmissions` / `fetchContests` / `parseProblemUrl` / `buildContestProblemUrl` / `fetchProblem`）、`[difficulty]` / `[rating]` / `[oj]` 清单说明，以及 `commands`、`importer`、`exporter`、`workspace_read`/`workspace_write`、`host.render`、`host.archive` 参考见 [`website/docs/plugins/oj-and-extensions.md`](../website/docs/plugins/oj-and-extensions.md)。
 
 ### 4.6 信息源插件（`info_source`）
 

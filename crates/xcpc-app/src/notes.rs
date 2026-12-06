@@ -13,7 +13,7 @@ use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use xcpc_info::{FeedRenderDoc, InfoService, WikiSearchQuery, render_note_markdown};
-use xcpc_storage::{Note, NoteLinks, NotesIndex, Workspace};
+use xcpc_storage::{Note, NoteAssetImport, NoteLinks, NotesIndex, Workspace, is_link_kind_alias};
 use xcpc_sync::SyncDb;
 
 use crate::info::{err_json, ok_json};
@@ -60,6 +60,12 @@ struct ListRequest {
     /// A `<kind>:<target>` key or `contest:<board_contest_id>`; a bare target matches any kind.
     #[serde(default)]
     link: Option<String>,
+    /// Optional link kind prefix (`problem`, `contest`, `vp`, `wiki`, `skill`, `snippets`, `board`).
+    #[serde(default)]
+    link_kind: Option<String>,
+    /// Optional pinned filter (`true` = only pinned, `false` = only unpinned).
+    #[serde(default)]
+    pinned: Option<bool>,
     #[serde(default)]
     limit: Option<usize>,
 }
@@ -71,6 +77,18 @@ struct WriteRequest {
     body: String,
     #[serde(default)]
     links: Option<NoteLinks>,
+    #[serde(default)]
+    pinned: Option<bool>,
+}
+
+/// Filter criteria for [`select_notes_filtered`].
+#[derive(Debug, Default, Clone, Copy)]
+pub struct NotesFilter<'a> {
+    pub query: &'a str,
+    pub tag: Option<&'a str>,
+    pub link: Option<&'a str>,
+    pub link_kind: Option<&'a str>,
+    pub pinned: Option<bool>,
 }
 
 /// Splits `problems:board:c/F` into `("problems", "board:c/F")`; `None` for a bare target.
@@ -102,6 +120,12 @@ fn touches_contest(note: &Note, contest_id: &str, sessions: &HashSet<String>) ->
 }
 
 fn matches_link(note: &Note, link: &str, sessions: &HashSet<String>) -> bool {
+    if let Some((prefix, rest)) = link.split_once(':')
+        && rest.trim().is_empty()
+        && is_link_kind_alias(prefix)
+    {
+        return note.matches_link_kind(prefix);
+    }
     match split_link(link) {
         Some(("contest", cid)) => touches_contest(note, cid, sessions),
         Some((kind, target)) => note.links.of(kind).iter().any(|t| t == target),
@@ -120,8 +144,9 @@ pub fn contest_sessions(svc: &InfoService, link: Option<&str>) -> HashSet<String
     }
 }
 
-/// The notes (newest first) whose body contains `query` (case-insensitive), carrying `tag`, and
-/// linking `link` (`<kind>:<target>`, `contest:<id>` with its VP `sessions`, or a bare target).
+/// The notes (pinned first, then newest first) matching `query` (multi-word AND across body,
+/// `#tag`s, and linked objects), carrying `tag`, and linking `link` (`<kind>:<target>`,
+/// `contest:<id>` with its VP `sessions`, a `<kind>:` prefix, or a bare target).
 pub fn select_notes<'a>(
     index: &'a NotesIndex,
     query: &str,
@@ -129,16 +154,39 @@ pub fn select_notes<'a>(
     link: Option<&str>,
     sessions: &HashSet<String>,
 ) -> Vec<&'a Note> {
-    let query = query.trim().to_lowercase();
-    let tag = tag
+    select_notes_filtered(
+        index,
+        &NotesFilter {
+            query,
+            tag,
+            link,
+            link_kind: None,
+            pinned: None,
+        },
+        sessions,
+    )
+}
+
+/// Full filter variant of [`select_notes`], adding `link_kind` and `pinned` filters while
+/// preserving pinned-first + newest-first order.
+pub fn select_notes_filtered<'a>(
+    index: &'a NotesIndex,
+    filter: &NotesFilter<'_>,
+    sessions: &HashSet<String>,
+) -> Vec<&'a Note> {
+    let tag = filter
+        .tag
         .map(|t| t.trim().trim_start_matches('#'))
         .filter(|t| !t.is_empty());
-    let link = link.map(str::trim).filter(|l| !l.is_empty());
+    let link = filter.link.map(str::trim).filter(|l| !l.is_empty());
+    let link_kind = filter.link_kind.map(str::trim).filter(|k| !k.is_empty());
     index
         .notes
         .iter()
-        .filter(|n| lower_contains(&n.body, &query))
+        .filter(|n| filter.pinned.is_none_or(|p| n.pinned == p))
+        .filter(|n| n.matches_query(filter.query))
         .filter(|n| tag.is_none_or(|t| n.tags.iter().any(|x| x == t)))
+        .filter(|n| link_kind.is_none_or(|k| n.matches_link_kind(k)))
         .filter(|n| link.is_none_or(|l| matches_link(n, l, sessions)))
         .collect()
 }
@@ -380,11 +428,15 @@ impl State {
                 .unwrap_or_default(),
             _ => HashSet::new(),
         };
-        let matched = select_notes(
+        let matched = select_notes_filtered(
             &index,
-            req.query.as_deref().unwrap_or(""),
-            req.tag.as_deref(),
-            req.link.as_deref(),
+            &NotesFilter {
+                query: req.query.as_deref().unwrap_or(""),
+                tag: req.tag.as_deref(),
+                link: req.link.as_deref(),
+                link_kind: req.link_kind.as_deref(),
+                pinned: req.pinned,
+            },
             &sessions,
         );
         let total = matched.len();
@@ -439,6 +491,7 @@ impl State {
             "notes": notes,
             "total": total,
             "all": index.notes.len(),
+            "pinned": index.pinned_count(),
             "tags": tags,
             "labels": labels,
         }))
@@ -456,7 +509,7 @@ impl State {
         }
     }
 
-    /// Creates (`id` absent) or rewrites a note: `{ id?, body, links? }`.
+    /// Creates (`id` absent) or rewrites a note: `{ id?, body, links?, pinned? }`.
     pub fn notes_write(&self, req_json: &str) -> JsonReportResultJs {
         let req: WriteRequest = match serde_json::from_str(req_json) {
             Ok(r) => r,
@@ -467,7 +520,22 @@ impl State {
             Err((code, msg)) => return err_json(code, msg),
         };
         let id = req.id.as_deref().map(str::trim).filter(|s| !s.is_empty());
-        match ws.write_note(id, &req.body, req.links.as_ref()) {
+        match ws.write_note_with_pinned(id, &req.body, req.links.as_ref(), req.pinned) {
+            Ok(note) => {
+                self.revision.fetch_add(1, Ordering::AcqRel);
+                ok_json(&note_view(note))
+            }
+            Err(e) => err_json(e.code(), e.to_string()),
+        }
+    }
+
+    /// Pins or unpins an existing note (`pinned: true` in frontmatter, omitted when `false`).
+    pub fn notes_set_pinned(&self, id: &str, pinned: bool) -> JsonReportResultJs {
+        let ws = match self.notes_workspace() {
+            Ok(ws) => ws,
+            Err((code, msg)) => return err_json(code, msg),
+        };
+        match ws.set_note_pinned(id.trim(), pinned) {
             Ok(note) => {
                 self.revision.fetch_add(1, Ordering::AcqRel);
                 ok_json(&note_view(note))
@@ -517,6 +585,51 @@ impl State {
         };
         ws.write_note_asset(&paste_timestamp_stem(), &ext, bytes)
             .map_err(|e| e.to_string())
+    }
+
+    /// Atomically copies a local image or attachment file into `notes/assets/` and returns
+    /// `{ rel_path, file_name, is_image, size, markdown }` for the note editor's `+` button.
+    pub fn notes_import_asset_file(&self, source_path: &str) -> JsonReportResultJs {
+        let ws = match self.notes_workspace() {
+            Ok(ws) => ws,
+            Err((code, msg)) => return err_json(code, msg),
+        };
+        let src = source_path.trim();
+        if src.is_empty() {
+            return err_json("invalid_arguments", "source path is empty");
+        }
+        match ws.import_note_asset_file(src) {
+            Ok(imported) => {
+                self.revision.fetch_add(1, Ordering::AcqRel);
+                let markdown = if imported.is_image {
+                    format!("![]({})", imported.rel_path)
+                } else {
+                    format!("[{}]({})", imported.file_name, imported.rel_path)
+                };
+                ok_json(&json!({
+                    "rel_path": imported.rel_path,
+                    "file_name": imported.file_name,
+                    "is_image": imported.is_image,
+                    "size": imported.size,
+                    "markdown": markdown,
+                }))
+            }
+            Err(e) => err_json(e.code(), e.to_string()),
+        }
+    }
+
+    /// Atomically writes raw bytes of an image or attachment into `notes/assets/`.
+    pub fn notes_import_asset_bytes(
+        &self,
+        file_name: &str,
+        bytes: &[u8],
+    ) -> Result<NoteAssetImport, String> {
+        let ws = self.notes_workspace().map_err(|(_, m)| m)?;
+        let imported = ws
+            .import_note_asset_bytes(file_name, bytes)
+            .map_err(|e| e.to_string())?;
+        self.revision.fetch_add(1, Ordering::AcqRel);
+        Ok(imported)
     }
 
     /// An image a note shows (`assets/<name>`), as base64.
@@ -700,6 +813,7 @@ mod tests {
             id: id.to_owned(),
             created: "2026-12-04T14:30:00+08:00".to_owned(),
             updated: "2026-12-04T14:30:00+08:00".to_owned(),
+            pinned: false,
             links,
             tags: Vec::new(),
             body: "x".to_owned(),
@@ -743,5 +857,72 @@ mod tests {
         assert_eq!(counts["contest:c2"], 1);
         assert_eq!(counts["problems:board:c1/F"], 1);
         assert_eq!(counts["vps:s1"], 1);
+    }
+
+    #[test]
+    fn select_notes_filtered_supports_pinned_multi_word_and_link_kind() {
+        let mut pinned_old = note(
+            "a",
+            NoteLinks {
+                problems: vec!["board:c1/F".into()],
+                ..Default::default()
+            },
+        );
+        pinned_old.created = "2026-12-01T10:00:00+08:00".to_owned();
+        pinned_old.pinned = true;
+        pinned_old.tags = vec!["dp".to_owned()];
+        pinned_old.body = "树形 DP 复盘 #dp".to_owned();
+
+        let mut unpinned_new = note(
+            "b",
+            NoteLinks {
+                wikis: vec!["oi-wiki/graph/dsu".into()],
+                ..Default::default()
+            },
+        );
+        unpinned_new.created = "2026-12-05T10:00:00+08:00".to_owned();
+        unpinned_new.tags = vec!["graph".to_owned()];
+        unpinned_new.body = "并查集按秩合并 #graph".to_owned();
+
+        let index = NotesIndex::new(vec![unpinned_new, pinned_old]);
+        let empty = HashSet::new();
+
+        // Pinned note is ordered first despite older timestamp.
+        let all = select_notes(&index, "", None, None, &empty);
+        assert_eq!(
+            all.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(),
+            vec!["a", "b"]
+        );
+
+        // Multi-word AND across body + tag + link.
+        let hits = select_notes(&index, "#dp board:c1", None, None, &empty);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].id, "a");
+
+        // Link-kind prefix in `link` and `link_kind`.
+        assert_eq!(
+            select_notes(&index, "", None, Some("wiki:"), &empty)[0].id,
+            "b"
+        );
+        let only_pinned = select_notes_filtered(
+            &index,
+            &NotesFilter {
+                pinned: Some(true),
+                ..Default::default()
+            },
+            &empty,
+        );
+        assert_eq!(only_pinned.len(), 1);
+        assert_eq!(only_pinned[0].id, "a");
+        let by_kind = select_notes_filtered(
+            &index,
+            &NotesFilter {
+                link_kind: Some("board"),
+                ..Default::default()
+            },
+            &empty,
+        );
+        assert_eq!(by_kind.len(), 1);
+        assert_eq!(by_kind[0].id, "a");
     }
 }

@@ -2,12 +2,12 @@
 // library (wide `Sidebar` keeping its search toolbar) beside the selected snippet, and the TRD
 // list (standard `Sidebar`, 「+ 新建模板册」 in its bottom row) with a collapsible Archived section.
 
-import { cleanup, Clipboard, colorScheme, computed, effect, keymap, Scroll, signal, Text, View } from "nsh";
-import { Editor, Popover, ResizablePanel, ResizablePanelGroup } from "nsh/base";
+import { cleanup, Clipboard, colorScheme, computed, effect, keymap, openUrl, Scroll, signal, Text, View } from "nsh";
+import { Editor, Popover, ResizablePanel, ResizablePanelGroup, TextView } from "nsh/base";
 import type { PreviewRequest } from "xcpc-workstation/native";
 import { Icon } from "../Icon";
 import { t, type MessageKey } from "../i18n";
-import { Btn, Chevron, Chip, DelayedSpinner, FOCUS_RING, IconBtn, Lock, SearchInput, Segmented, tip, TruncText } from "../kit";
+import { Btn, Chevron, Chip, createTransientFlag, DelayedSpinner, FOCUS_RING, IconBtn, Lock, SearchInput, Segmented, tip, TruncText } from "../kit";
 import {
   Collapsible,
   createListMotion,
@@ -22,10 +22,13 @@ import {
   WithSidebar,
 } from "../layout";
 import { StatusMark } from "../studio/StatusSlot";
+import { isSafeExternalUrl } from "../info/infoLogic";
+import { MissingImage, READER_TEXT_CLASSES, READER_TEXT_STYLES } from "../info/WikiReader";
 import { wikiResolveSkill } from "../info/wikiBridge";
-import { extractWikiRefsFromText } from "../info/wikiLogic";
+import { extractWikiRefsFromText, inkWikiFormulas, parseWikiUri } from "../info/wikiLogic";
 import { AppMenu, MoreTrigger, type MenuEntry } from "../Menu";
 import { Modal } from "../Modal";
+import { NotesEntry } from "../notes/NotesEntry";
 import { PreviewCanvas, type CanvasController } from "../studio/PreviewCanvas";
 import { showToast } from "../Toast";
 import {
@@ -37,6 +40,7 @@ import {
   info,
   jumpToProblem,
   newTrdModalOpen,
+  notesEnabled,
   openNewSnippetModal,
   openSnippetStudio,
   openTrdStudio,
@@ -49,7 +53,7 @@ import {
   snippetsSubTab,
   spaceEnabled,
 } from "../store";
-import { editorFontSize, editorLineHeight, MONO, monoFont, popoverShadow } from "../theme";
+import { editorFontSize, editorLineHeight, MONO, monoFont, popoverShadow, token } from "../theme";
 import {
   filterSnippets,
   parseJsonPayload,
@@ -687,6 +691,7 @@ function SnippetDetailPane(props: {
   const detailTab = signal<"code" | "notes">("code");
   const verifying = signal(false);
   const showVerifySpinner = signal(false);
+  const copiedFlag = createTransientFlag(1500);
   let verifySpinTimer: ReturnType<typeof setTimeout> | undefined;
   let canvasCtrl: CanvasController | undefined;
 
@@ -729,7 +734,7 @@ function SnippetDetailPane(props: {
     const parsed = parseJsonPayload<{ code: string }>(res);
     if (parsed?.code) {
       void Clipboard.writeText(parsed.code);
-      showToast({ tone: "success", text: t("snippets.action.copied") });
+      copiedFlag.trigger();
     } else if (res.error) {
       showToast({ tone: "issues", text: res.error });
     }
@@ -790,10 +795,21 @@ function SnippetDetailPane(props: {
     text: "",
   }));
 
+  const ink = computed(() => {
+    void colorScheme();
+    return token("foreground") || null;
+  });
+  const notesRender = computed(() => payload()?.notes_render ?? null);
+  const noteBlocks = computed(() => {
+    const doc = notesRender();
+    return doc ? inkWikiFormulas(doc.blocks, ink()) : [];
+  });
+  const noteFootnotes = computed(() => {
+    const doc = notesRender();
+    return (doc?.footnotes ?? []).map((f) => ({ ...f, children: inkWikiFormulas(f.children, ink()) }));
+  });
+
   const moreEntries = computed<MenuEntry[]>(() => [
-    ...(hasCode()
-      ? [{ id: "copySingleFile", label: t("snippets.action.copySingleFile"), icon: "copy" as const }]
-      : []),
     { id: "bundler", label: t("snippets.bundler"), icon: "combine" },
     { separator: true, id: "sep-rev" },
     { id: "reveal", label: t("common.revealInFolder"), icon: "folderOpen" },
@@ -860,6 +876,14 @@ function SnippetDetailPane(props: {
               <Btn variant="primary" icon="pencil" label={t("common.edit")} onPress={() => openSnippetStudio(props.slug)} />
               <If when={hasCode()}>
                 <Btn
+                  testID="snippet-copy-single-file-btn"
+                  variant="outline"
+                  icon={copiedFlag.active() ? "check" : "copy"}
+                  label={copiedFlag.active() ? t("snippets.action.copied") : t("snippets.action.copySingleFile")}
+                  onPress={copyBundled}
+                  style={{ minWidth: 108 }}
+                />
+                <Btn
                   variant="outline"
                   icon={showVerifySpinner() ? undefined : "play"}
                   label={verifying() ? t("snippets.action.verifying") : t("snippets.action.verify")}
@@ -874,8 +898,7 @@ function SnippetDetailPane(props: {
                 align="end"
                 entries={moreEntries()}
                 onSelect={(id) => {
-                  if (id === "copySingleFile") copyBundled();
-                  else if (id === "bundler") bundlerModalOpen.set(true);
+                  if (id === "bundler") bundlerModalOpen.set(true);
                   else if (id === "reveal") void preview.revealInFolder(`snippets/${props.slug}`);
                   else if (id === "delete" && detail()) {
                     props.onRequestDelete({
@@ -899,8 +922,8 @@ function SnippetDetailPane(props: {
           }
         />
 
-        {/* S-6: Compact inline relation row directly under header (hidden when empty) */}
-        <If when={hasRelations()}>
+        {/* S-6: Compact inline notes & relation row directly under header (hidden when empty) */}
+        <If when={hasRelations() || notesEnabled()}>
           <View
             style={{
               paddingLeft: GUTTER,
@@ -912,6 +935,7 @@ function SnippetDetailPane(props: {
               gap: SPACE[12],
             }}
           >
+            <NotesEntry testID="snippet-detail-notes" link={`snippets:${props.slug}`} />
             <If when={deps().length > 0}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6] }}>
                 <Text style={{ fontSize: FONT_SIZE.caption }} class="text-muted-foreground">
@@ -1044,20 +1068,56 @@ function SnippetDetailPane(props: {
           <If
             when={detailTab() === "code" || !hasNotes()}
             else={
-              <Editor
-                style={{ flex: 1 }}
-                value={detail()?.notes?.text ?? ""}
-                language="markdown"
-                softWrap
-                readOnly
-                fontFamily={monoFont()}
-                fontSize={editorFontSize()}
-                lineHeight={Math.round(editorFontSize() * editorLineHeight())}
-                activeLine={false}
-                scrollBeyondLastLine={24}
-                class="bg-card"
-                classes={{ gutter: "pl-2 pr-1", content: "pl-2 pt-2" }}
-              />
+              <If
+                when={noteBlocks().length > 0}
+                else={
+                  <Editor
+                    style={{ flex: 1 }}
+                    value={detail()?.notes?.text ?? ""}
+                    language="markdown"
+                    softWrap
+                    readOnly
+                    fontFamily={monoFont()}
+                    fontSize={editorFontSize()}
+                    lineHeight={Math.round(editorFontSize() * editorLineHeight())}
+                    activeLine={false}
+                    scrollBeyondLastLine={24}
+                    class="bg-card"
+                    classes={{ gutter: "pl-2 pr-1", content: "pl-2 pt-2" }}
+                  />
+                }
+              >
+                <Scroll
+                  style={{ flex: 1 }}
+                  contentStyle={{ paddingHorizontal: GUTTER, paddingTop: SPACE[16], paddingBottom: SPACE[24] }}
+                >
+                  <View testID="snippet-notes-rendered" style={{ maxWidth: 720, width: "100%" }}>
+                    <TextView
+                      document={{ blocks: noteBlocks(), footnotes: noteFootnotes() }}
+                      selectable
+                      classes={READER_TEXT_CLASSES}
+                      styles={READER_TEXT_STYLES}
+                      onLinkPress={(e) => {
+                        const wiki = parseWikiUri(e.url);
+                        if (wiki && spaceEnabled("info")) {
+                          goInfoWiki({ packId: wiki.packId, relPath: wiki.relPath, anchor: wiki.anchor });
+                          return;
+                        }
+                        if (isSafeExternalUrl(e.url)) void openUrl(e.url).catch(() => {});
+                      }}
+                      codeBlockActions={[{ id: "copy", label: t("info.feed.copyCode") }]}
+                      renderCodeBlockAction={() => <Icon name="copy" size="sm" tone="secondary-foreground" />}
+                      renderCustom={(node) =>
+                        node.name === "blockedImage" ? (
+                          <MissingImage label={node.attributes?.label ?? ""} url={node.attributes?.url ?? null} />
+                        ) : (
+                          <View />
+                        )
+                      }
+                    />
+                  </View>
+                </Scroll>
+              </If>
             }
           >
             <If when={Boolean(totalHash())}>

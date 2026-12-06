@@ -236,6 +236,7 @@ module.exports = {
 | `syncSubmissions` | `ctx: { handle: string }, cursor: string \| null` | `{ submissions: OjSubmission[], next_cursor?: string \| null }` | 增量拉取提交记录；`OjSubmission` 包含 `submission_id`、`handle`、`contest_id?`、`problem_index?`、`problem_key`、`problem_title`、`problem_url?`、`raw_rating?`（平台原生数值或分档整数）、`tags?`、`verdict`（归一化为 `"AC" \| "WA" \| "TLE" \| "MLE" \| "RE" \| "CE" \| "PE" \| "OTHER"`）、`language?`、`submitted_at`（Unix 秒）。 |
 | `fetchContests` | `ctx: { handle: string }` | `OjContest[]` | 返回即将开始或进行中的比赛列表；`OjContest = { contest_id, name, start_time, duration_sec, format?, url? }`（时间戳单位为秒）。 |
 | `parseProblemUrl` | `url: string` | `{ platform, problem_id, contest_id?, problem_index?, url } \| null` | 从剪贴板或题目来源链接中识别平台与题号。 |
+| `buildContestProblemUrl` | `contestUrl: string, label: string` | `string \| null` | 可选（纯离线）：将比赛级链接与题号标签（如 `"A"`）拼装为该平台对应的题目链接（例如 AtCoder 的 `/contests/<cid>/tasks/<cid>_<a>`）；未导出或返回 `null` 时宿主回退至 `{contestUrl}/problem/{label}`。 |
 | `fetchProblem` | `ctx: { handle: string }, id: string` | `{ problem_id, title, url?, raw_rating?, tags?, statement_md?, samples? } \| null` | 可选：按题号抓取题面元数据与样例（`raw_rating` 原样返回平台原生难度值）。 |
 
 ### 联调与信任授权

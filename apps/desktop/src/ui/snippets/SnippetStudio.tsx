@@ -11,6 +11,7 @@ import { Btn, Chip, createTransientFlag, DelayedSpinner, IconBtn, Segmented, tip
 import { SectionEmpty } from "../layout";
 import { InsetPanel } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
+import { NotesEntry } from "../notes/NotesEntry";
 import { PreviewCanvas, type CanvasController } from "../studio/PreviewCanvas";
 import { TitleBar } from "../TitleBar";
 import { showToast } from "../Toast";
@@ -227,6 +228,10 @@ export function SnippetStudio(props: { active: boolean }) {
     }
   });
 
+  effect(() => {
+    if (!props.active) flushSave();
+  });
+
   cleanup(() => {
     flushSave();
     clearTimeout(verifySpinTimer);
@@ -435,11 +440,16 @@ export function SnippetStudio(props: { active: boolean }) {
                   paddingRight: SPACE[12],
                   flexDirection: "row",
                   alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: SPACE[8],
                   borderBottomWidth: 1,
                 }}
                 class="border-border"
               >
                 <Segmented items={tabItems()} value={tab()} onChange={(v) => tab.set(v)} itemWidth={68} underline />
+                <If when={!!slug()}>
+                  <NotesEntry testID="snippet-studio-notes" link={`snippets:${slug()}`} />
+                </If>
               </View>
 
               <View style={{ flex: 1, position: "relative" }}>

@@ -14,9 +14,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub use analytics::{
     ContestCalendarItem, ContestsQuery, DifficultyBucket, DifficultyTrendPoint, HeatmapCell,
     PlatformAccountMetric, PlatformDifficultyStats, PlatformRatingSeries, PlatformTierCount,
-    PracticeLogItem, RatingPoint, SubmissionViewRow, SubmissionsPage, SubmissionsQuery, TagStat,
-    TimeWindow, TrainingDashboard, TrainingDashboardQuery, TrainingKpi, WorkspaceBacklogItem,
-    compute_training_dashboard, compute_training_dashboard_with_resolver,
+    PracticeLogItem, RatingPoint, RecentContestProblem, RecentOfficialContest, SubmissionViewRow,
+    SubmissionsPage, SubmissionsQuery, TagStat, TimeWindow, TrainingDashboard,
+    TrainingDashboardQuery, TrainingKpi, WorkspaceBacklogItem, compute_training_dashboard,
+    compute_training_dashboard_with_resolver, list_recent_official_contests,
     parse_rfc3339_to_unix_secs, practice_log_items, query_contests, query_submissions,
     query_submissions_with_resolver, set_practice_status,
 };
@@ -42,7 +43,8 @@ pub use progression::{
 };
 pub use scheduler::{
     PlatformSyncReport, ResolvedProblemUrl, SyncEngine, SyncOptions, SyncReport,
-    resolve_problem_url_offline, suggest_problem_slug, suggest_problem_slug_with_prefix,
+    build_contest_problem_url_offline, resolve_problem_url_offline, suggest_problem_slug,
+    suggest_problem_slug_with_prefix,
 };
 pub use sheets::{
     BoundSheetSectionRef, LoadedProblemSheet, PluginProblemSheet, ProblemSheetItemState,

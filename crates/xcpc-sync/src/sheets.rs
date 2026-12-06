@@ -401,6 +401,35 @@ pub fn add_workspace_sheet_item(
     Ok(sheet)
 }
 
+/// Resolves the status to write when unchecking AC on a problem sheet item (Phase 10.5 §1.5):
+/// if the problem was explicitly in the practice queue (`todo` or `attempted`) before being
+/// marked `ac`/`upsolved` (after any prior `clear`), restore that open status instead of
+/// silently removing it from the practice queue with `clear`.
+fn restore_status_on_uncheck(
+    logs: &[TrainingLogEntry],
+    problem_id: Option<&str>,
+    source: Option<&ProblemSource>,
+) -> TrainingLogStatus {
+    let pid = problem_id.unwrap_or("");
+    let sources: &[ProblemSource] = match source {
+        Some(s) => std::slice::from_ref(s),
+        None => &[],
+    };
+    let mut restored = TrainingLogStatus::Clear;
+    for entry in logs {
+        if !entry.matches_problem(pid, sources) {
+            continue;
+        }
+        match entry.status {
+            TrainingLogStatus::Todo => restored = TrainingLogStatus::Todo,
+            TrainingLogStatus::Attempted => restored = TrainingLogStatus::Attempted,
+            TrainingLogStatus::Clear => restored = TrainingLogStatus::Clear,
+            TrainingLogStatus::Ac | TrainingLogStatus::Upsolved => {}
+        }
+    }
+    restored
+}
+
 /// Toggles a problem sheet item's local AC status by appending to `training/logs.jsonl`.
 ///
 /// Enforces read-only mode and workspace safety boundaries via [`Workspace::append_training_log`].
@@ -445,13 +474,16 @@ pub fn toggle_sheet_item_ac(
         ));
     }
 
+    let status = if req.solved {
+        TrainingLogStatus::Ac
+    } else {
+        let logs = workspace.read_training_logs()?;
+        restore_status_on_uncheck(&logs, problem_id.as_deref(), source.as_ref())
+    };
+
     let entry = TrainingLogEntry {
         at: crate::now_rfc3339_utc(),
-        status: if req.solved {
-            TrainingLogStatus::Ac
-        } else {
-            TrainingLogStatus::Clear
-        },
+        status,
         problem_id,
         source,
         title: req

@@ -2916,3 +2916,38 @@ fn training_bindings_round_trip_and_read_only() {
         "read_only"
     );
 }
+
+#[test]
+fn init_training_workspace_lazily_creates_authoring_dirs() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("competitor-ws");
+    let ws = init_training_workspace(&target, None).unwrap();
+
+    // Base workspace files exist, but empty problems/ and contests/ are NOT created upfront.
+    assert!(target.join("workspace.toml").is_file());
+    assert!(target.join("templates").is_dir());
+    assert!(target.join(".gitignore").is_file());
+    assert!(target.join("AGENTS.md").is_file());
+    assert!(!target.join("problems").exists());
+    assert!(!target.join("contests").exists());
+
+    // Listing and indexing work seamlessly when problems/ and contests/ are absent.
+    assert!(ws.list_problems().unwrap().is_empty());
+    assert!(ws.list_contests().unwrap().is_empty());
+    let index = WorkspaceIndex::scan(&ws).unwrap();
+    assert!(index.problems().is_empty());
+    assert!(index.contests().is_empty());
+
+    // Creating a problem lazily creates problems/<id>/...
+    let prob = ws.create_problem("a-plus-b", "A + B").unwrap();
+    assert_eq!(prob.id, "a-plus-b");
+    assert!(target.join("problems/a-plus-b/problem.toml").is_file());
+    assert!(!target.join("contests").exists());
+
+    // Composing a contest lazily creates contests/<id>/contest.toml
+    let contest = ws
+        .compose_contest("round-1", &["a-plus-b".into()], None)
+        .unwrap();
+    assert_eq!(contest.id, "round-1");
+    assert!(target.join("contests/round-1/contest.toml").is_file());
+}

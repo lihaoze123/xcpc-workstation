@@ -237,6 +237,25 @@ impl Preview {
         self.app.init_workspace(path, template).into()
     }
 
+    /// Initializes a training-first workspace at `path` (lazy `problems/` and `contests/`).
+    pub fn init_training_workspace(
+        &self,
+        path: String,
+        template: Option<String>,
+    ) -> WorkspaceInfo {
+        self.app.init_training_workspace(path, template).into()
+    }
+
+    /// Default path for the one-click personal training workspace (`~/XCPC`).
+    pub fn default_personal_workspace_dir(&self) -> String {
+        self.app.default_personal_workspace_dir()
+    }
+
+    /// Opens or initializes `~/XCPC` as a training-first workspace and switches to it.
+    pub fn quick_start_personal_workspace(&self) -> WorkspaceInfo {
+        self.app.quick_start_personal_workspace().into()
+    }
+
     /// Initializes the built-in example workspace at `dir` (3 curated problems + 2 contests)
     /// in the requested language (`"en"` / `"english"` or `"zh"` / `"chinese"`, default Chinese)
     /// and switches to it.
@@ -2321,6 +2340,11 @@ impl Preview {
         self.app.trust_plugin(id).into()
     }
 
+    /// Trusts multiple installed plugins in a single batch confirmation (Phase 10.5 §4.3).
+    pub fn trust_plugins_batch(&self, ids: Vec<String>) -> ActionResult {
+        self.app.trust_plugins_batch(ids).into()
+    }
+
     /// Re-scans `<dataDir>/plugins/` and returns the refreshed plugins overview.
     pub fn reload_plugins(&self) -> PluginsOverviewJs {
         self.app.reload_plugins().into()
@@ -2432,6 +2456,22 @@ impl Preview {
     /// Restores the official plugin repository subscription if it was removed.
     pub fn restore_official_plugin_repo(&self) -> ActionResult {
         self.app.restore_official_plugin_repo().into()
+    }
+
+    /// Returns the official plugin repository mirror configuration and effective mirror URL.
+    pub fn get_official_plugin_repo_mirror(&self) -> JsonReportResultJs {
+        self.app.get_official_plugin_repo_mirror().into()
+    }
+
+    /// Configures the official plugin repository mirror URL/prefix and preference order.
+    pub fn set_official_plugin_repo_mirror(
+        &self,
+        mirror_url: Option<String>,
+        prefer_mirror: bool,
+    ) -> JsonReportResultJs {
+        self.app
+            .set_official_plugin_repo_mirror(mirror_url, prefer_mirror)
+            .into()
     }
 
     /// Fetches a decentralized plugin repository's `index.json` catalog off the UI thread.
@@ -2802,9 +2842,14 @@ impl Preview {
         self.app.notes_list(req_json).into()
     }
 
-    /// 笔记: creates or rewrites a note (`{ id?, body, links? }` as JSON).
+    /// 笔记: creates or rewrites a note (`{ id?, body, links?, pinned? }` as JSON).
     pub fn notes_write(&self, req_json: String) -> JsonReportResultJs {
         self.app.notes_write(req_json).into()
+    }
+
+    /// 笔记: pins or unpins a note.
+    pub fn notes_set_pinned(&self, id: String, pinned: bool) -> JsonReportResultJs {
+        self.app.notes_set_pinned(id, pinned).into()
     }
 
     /// 笔记: deletes a note.
@@ -2827,6 +2872,83 @@ impl Preview {
         self.app
             .notes_import_image(ext, bytes)
             .map_err(JsError::Error)
+    }
+
+    /// 笔记: imports a local image or attachment into `notes/assets/`.
+    pub fn notes_import_asset_file(&self, source_path: String) -> JsonReportResultJs {
+        self.app.notes_import_asset_file(source_path).into()
+    }
+
+    /// 笔记: opens a system file picker and imports the selected image/attachment into `notes/assets/`.
+    pub async fn pick_and_import_note_asset(
+        this: Instance<Self>,
+        labels: Option<DialogLabelsJs>,
+    ) -> JsonReportResultJs {
+        if this.is_disposed() {
+            return JsonReportResultJs {
+                ok: false,
+                report_json: None,
+                markdown: None,
+                error: Some("disposed".into()),
+                code: Some("disposed".into()),
+            };
+        }
+        let start = this.with(|p| p.app.state.workspace_root());
+        let title = label_or(
+            labels.as_ref().and_then(|l| l.title.as_deref()),
+            "选择图片或附件",
+        );
+        let button = label_or(
+            labels.as_ref().and_then(|l| l.button_label.as_deref()),
+            "插入",
+        );
+        let mut dialog = OpenDialog::files().title(title).button_label(button);
+        if let Some(dir) = start {
+            dialog = dialog.directory(dir);
+        }
+        match pick_paths(dialog).await {
+            Ok(Some(paths)) => {
+                let Some(path) = paths.into_iter().next() else {
+                    return JsonReportResultJs {
+                        ok: true,
+                        report_json: Some(r#"{"cancelled":true}"#.into()),
+                        markdown: None,
+                        error: None,
+                        code: None,
+                    };
+                };
+                let src = path.to_string_lossy().into_owned();
+                if this.is_disposed() {
+                    return JsonReportResultJs {
+                        ok: false,
+                        report_json: None,
+                        markdown: None,
+                        error: Some("disposed".into()),
+                        code: Some("disposed".into()),
+                    };
+                }
+                this.with(|p| p.app.notes_import_asset_file(src).into())
+            }
+            Ok(None) => JsonReportResultJs {
+                ok: true,
+                report_json: Some(r#"{"cancelled":true}"#.into()),
+                markdown: None,
+                error: None,
+                code: None,
+            },
+            Err(e) => JsonReportResultJs {
+                ok: false,
+                report_json: None,
+                markdown: None,
+                error: Some(e),
+                code: Some("dialog".into()),
+            },
+        }
+    }
+
+    /// 笔记: renders arbitrary markdown (with KaTeX) for live split-pane preview.
+    pub fn notes_render_markdown(&self, text: String) -> JsonReportResultJs {
+        self.app.notes_render_markdown(text).into()
     }
 
     /// 笔记: an image a note shows (`assets/<name>`), as base64.
@@ -2858,6 +2980,23 @@ impl Preview {
     ) -> JsonReportResultJs {
         self.app
             .training_bind_problem(contest_id, label, url)
+            .into()
+    }
+
+    /// Lists recent official OJ contests with unsolved problems (Phase 10.5 §2.2).
+    pub fn training_recent_official_contests(&self, limit: Option<u32>) -> JsonReportResultJs {
+        self.app.training_recent_official_contests(limit).into()
+    }
+
+    /// Imports unsolved problems of a recent official OJ contest as an upsolve group (Phase 10.5 §2.2).
+    pub fn training_import_contest_upsolve(
+        &self,
+        platform: String,
+        contest_id: String,
+        contest_name: Option<String>,
+    ) -> JsonReportResultJs {
+        self.app
+            .training_import_contest_upsolve(platform, contest_id, contest_name)
             .into()
     }
 

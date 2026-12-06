@@ -6,7 +6,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use xcpc_domain::{
     BOARD_PLATFORM, ProblemMeta, ProblemSource, RatingBand, SyncedProblemStatus, TrainingLogEntry,
-    TrainingLogStatus, TrainingStatus, derive_training_status,
+    TrainingLogStatus, TrainingStatus, derive_training_status_with_timestamps,
+    parse_contest_group_note,
 };
 use xcpc_plugin::DifficultyKind;
 use xcpc_storage::Workspace;
@@ -434,6 +435,7 @@ pub fn compute_training_dashboard_with_resolver(
     let source_to_problem = ws_info.source_map;
     let problems_by_id = ws_info.problems_by_id;
     let manual_logs = ws_info.logs;
+    let board_bindings = ws_info.board_bindings;
     let workspace_backlog = ws_info.backlog;
     let library_todo_count = ws_info.todo_count;
     let library_attempted_count = ws_info.attempted_count;
@@ -456,7 +458,8 @@ pub fn compute_training_dashboard_with_resolver(
     let mut window_ac_set: HashSet<(String, String)> = HashSet::new();
     let mut window_submissions = 0u64;
     let mut all_ac_set: HashSet<(String, String)> = HashSet::new();
-    let mut all_ac_days: BTreeSet<i64> = BTreeSet::new();
+    let mut all_ac_day_keys: BTreeMap<i64, HashSet<(String, String)>> = BTreeMap::new();
+    let mut oj_earliest_ac: HashMap<(String, String), i64> = HashMap::new();
     let mut years_set: BTreeSet<i32> = BTreeSet::new();
     years_set.insert(current_year);
 
@@ -523,7 +526,14 @@ pub fn compute_training_dashboard_with_resolver(
                 .insert(k_lower.clone());
             all_ac_set.insert(pk.clone());
             if has_known_time {
-                all_ac_days.insert(sub_day);
+                all_ac_day_keys
+                    .entry(sub_day)
+                    .or_default()
+                    .insert(pk.clone());
+                oj_earliest_ac
+                    .entry(pk.clone())
+                    .and_modify(|prev| *prev = (*prev).min(sub.submitted_at))
+                    .or_insert(sub.submitted_at);
             }
         }
 
@@ -712,6 +722,11 @@ pub fn compute_training_dashboard_with_resolver(
             &oj_known_keys,
             &oj_url_to_key,
         );
+
+        // Merge manual/board AC records that map to the same canonical OJ key via `training/bindings.json`,
+        // retaining the earliest AC timestamp (Phase 10.5 §1.3).
+        let mut merged_manual_acs: HashMap<(String, String), (ResolvedManualProblem, i64)> =
+            HashMap::new();
         for rec in resolved_manual.into_values() {
             if rec.latest_status == TrainingLogStatus::Clear {
                 continue;
@@ -724,8 +739,95 @@ pub fn compute_training_dashboard_with_resolver(
             ) {
                 continue;
             }
-            if oj_solved_keys.contains(&rec.canonical_key) {
-                // Already solved in `oj_sync.db`; never double-count.
+            let effective_key = if rec.canonical_key.0 == BOARD_PLATFORM {
+                board_bindings
+                    .get(&rec.canonical_key)
+                    .cloned()
+                    .unwrap_or_else(|| rec.canonical_key.clone())
+            } else {
+                rec.canonical_key.clone()
+            };
+            let at = rec.effective_ac_at.unwrap_or(rec.latest_at);
+            match merged_manual_acs.entry(effective_key) {
+                std::collections::hash_map::Entry::Vacant(v) => {
+                    v.insert((rec, at));
+                }
+                std::collections::hash_map::Entry::Occupied(mut o) => {
+                    let (existing_rec, existing_at) = o.get_mut();
+                    let pick_new = match (*existing_at > 0, at > 0) {
+                        (true, true) => at < *existing_at,
+                        (false, true) => true,
+                        _ => false,
+                    };
+                    if pick_new {
+                        *existing_at = at;
+                        *existing_rec = rec;
+                    }
+                }
+            }
+        }
+
+        for (effective_key, (rec, at)) in merged_manual_acs {
+            let has_known_time = at > 0;
+            let ac_day = at.div_euclid(SECS_PER_DAY);
+            let (ac_year, ac_month, _) = days_to_ymd(ac_day);
+
+            if oj_solved_keys.contains(&effective_key) {
+                // Already solved in `oj_sync.db`: never double-count total/local AC.
+                // If this local/VP AC happened strictly earlier than the earliest OJ AC,
+                // preserve the earliest AC timestamp in KPI windows, streaks, and heatmap.
+                if has_known_time
+                    && oj_earliest_ac
+                        .get(&effective_key)
+                        .is_none_or(|&oj_at| at < oj_at)
+                {
+                    years_set.insert(ac_year);
+                    // Remove from later OJ AC days so the problem is counted once at its earliest AC.
+                    for (&day, keys) in all_ac_day_keys.iter_mut() {
+                        if day > ac_day {
+                            keys.remove(&effective_key);
+                        }
+                    }
+                    all_ac_day_keys
+                        .entry(ac_day)
+                        .or_default()
+                        .insert(effective_key.clone());
+
+                    for (&day, cell) in heatmap_days.iter_mut() {
+                        if day > ac_day {
+                            cell.ac_keys.remove(&effective_key);
+                        }
+                    }
+                    let in_heatmap = match query.heatmap_year {
+                        Some(y) => ac_year == y,
+                        None => ac_day >= rolling_heatmap_start && ac_day <= today_day,
+                    };
+                    if in_heatmap {
+                        let cell = heatmap_days.entry(ac_day).or_insert_with(|| DayAgg {
+                            ac_keys: HashSet::new(),
+                            submission_count: 0,
+                            top: None,
+                        });
+                        cell.ac_keys.insert(effective_key.clone());
+                    }
+
+                    today_ac_set.remove(&effective_key);
+                    week_ac_set.remove(&effective_key);
+                    month_ac_set.remove(&effective_key);
+                    window_ac_set.remove(&effective_key);
+                    if ac_day == today_day {
+                        today_ac_set.insert(effective_key.clone());
+                    }
+                    if at >= week_cutoff {
+                        week_ac_set.insert(effective_key.clone());
+                    }
+                    if at >= month_cutoff {
+                        month_ac_set.insert(effective_key.clone());
+                    }
+                    if window_cutoff.is_none_or(|c| at >= c) {
+                        window_ac_set.insert(effective_key);
+                    }
+                }
                 continue;
             }
 
@@ -733,14 +835,13 @@ pub fn compute_training_dashboard_with_resolver(
             total_ac += 1;
             total_submissions += 1;
 
-            let pk = rec.canonical_key;
-            let at = rec.effective_ac_at.unwrap_or(rec.latest_at);
-            let has_known_time = at > 0;
-            let ac_day = at.div_euclid(SECS_PER_DAY);
-            let (ac_year, ac_month, _) = days_to_ymd(ac_day);
+            let pk = effective_key;
             if has_known_time {
                 years_set.insert(ac_year);
-                all_ac_days.insert(ac_day);
+                all_ac_day_keys
+                    .entry(ac_day)
+                    .or_default()
+                    .insert(pk.clone());
             }
             all_ac_set.insert(pk.clone());
 
@@ -829,6 +930,11 @@ pub fn compute_training_dashboard_with_resolver(
     }
 
     // Compute streaks.
+    let all_ac_days: BTreeSet<i64> = all_ac_day_keys
+        .iter()
+        .filter(|(_, keys)| !keys.is_empty())
+        .map(|(&day, _)| day)
+        .collect();
     let (streak_days, longest_streak_days) = compute_streaks(&all_ac_days, today_day);
 
     // Build heatmap cells (sorted ascending by date).
@@ -1587,6 +1693,12 @@ pub struct PracticeLogItem {
     pub added_at: i64,
     /// Unix seconds of its latest status event.
     pub updated_at: i64,
+    /// Official contest ID when imported as part of an official contest upsolve group (Phase 10.5 §2.2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contest_id: Option<String>,
+    /// Official contest display name when imported as part of an official contest upsolve group.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contest_name: Option<String>,
 }
 
 /// Lists the non-VP problems currently in 做题 (latest event is not `clear`), newest first.
@@ -1598,6 +1710,7 @@ pub fn practice_log_items(db: &SyncDb, workspace: &Workspace) -> Result<Vec<Prac
     }
     let PracticeResolution {
         solved_set,
+        latest_ac_at,
         oj_known_keys,
         oj_url_to_key,
         problems_by_id,
@@ -1620,9 +1733,15 @@ pub fn practice_log_items(db: &SyncDb, workspace: &Workspace) -> Result<Vec<Prac
                 ac: solved_set.contains(&rec.canonical_key),
                 attempted: oj_known_keys.contains(&rec.canonical_key),
             };
+            let synced_ac_at = latest_ac_at.get(&rec.canonical_key).copied();
+            let manual_at = (rec.latest_at > 0).then_some(rec.latest_at);
             let library_problem_id = rec.problem_id.clone().or_else(|| {
                 lookup_library_problem_id(&source_map, &rec.canonical_key.0, &rec.canonical_key.1)
             });
+            let (contest_id, contest_name) = match rec.contest_group {
+                Some((_, cid, cname)) => (Some(cid), (!cname.is_empty()).then_some(cname)),
+                None => (None, None),
+            };
             Some(PracticeLogItem {
                 key: format!("{}:{}", rec.canonical_key.0, rec.canonical_key.1),
                 platform: rec.display_platform,
@@ -1631,9 +1750,16 @@ pub fn practice_log_items(db: &SyncDb, workspace: &Workspace) -> Result<Vec<Prac
                 url: rec.url,
                 rating: rec.rating,
                 library_problem_id,
-                status: derive_training_status(synced, Some(manual)),
+                status: derive_training_status_with_timestamps(
+                    synced,
+                    synced_ac_at,
+                    Some(manual),
+                    manual_at,
+                ),
                 added_at: rec.added_at.unwrap_or(rec.latest_at),
                 updated_at: rec.latest_at,
+                contest_id,
+                contest_name,
             })
         })
         .collect();
@@ -1644,6 +1770,7 @@ pub fn practice_log_items(db: &SyncDb, workspace: &Workspace) -> Result<Vec<Prac
 /// What resolving `training/logs.jsonl` entries to canonical problems needs.
 struct PracticeResolution {
     solved_set: HashSet<(String, String)>,
+    latest_ac_at: HashMap<(String, String), i64>,
     oj_known_keys: HashSet<(String, String)>,
     oj_url_to_key: HashMap<String, (String, String)>,
     problems_by_id: HashMap<String, ProblemMeta>,
@@ -1655,6 +1782,7 @@ impl PracticeResolution {
         let submissions = db.list_submissions(None)?;
         let summaries = db.list_summaries()?;
         let mut solved_set = build_summary_solved_set(&summaries);
+        let mut latest_ac_at: HashMap<(String, String), i64> = HashMap::new();
         let mut oj_known_keys: HashSet<(String, String)> = solved_set.clone();
         let mut oj_url_to_key: HashMap<String, (String, String)> = HashMap::new();
         for sub in &submissions {
@@ -1670,12 +1798,19 @@ impl PracticeResolution {
                 }
             }
             if is_ac_verdict(&sub.verdict) {
-                solved_set.insert(pk);
+                solved_set.insert(pk.clone());
+                if sub.submitted_at > 0 {
+                    latest_ac_at
+                        .entry(pk)
+                        .and_modify(|prev| *prev = (*prev).max(sub.submitted_at))
+                        .or_insert(sub.submitted_at);
+                }
             }
         }
         let (problems_by_id, source_map) = load_workspace_problem_maps(workspace)?;
         Ok(Self {
             solved_set,
+            latest_ac_at,
             oj_known_keys,
             oj_url_to_key,
             problems_by_id,
@@ -1714,14 +1849,243 @@ pub fn set_practice_status(
     let Some(latest) = latest else {
         return Ok(false);
     };
+    let preserved_note = latest
+        .note
+        .as_deref()
+        .filter(|n| parse_contest_group_note(n).is_some())
+        .map(str::to_owned);
     let entry = TrainingLogEntry {
         at: crate::now_rfc3339_utc(),
         status,
-        note: None,
+        note: preserved_note,
         ..latest.clone()
     };
     workspace.append_training_log(&entry)?;
     Ok(true)
+}
+
+/// One unsolved problem inside a recent official OJ contest (Phase 10.5 §2.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecentContestProblem {
+    pub platform: String,
+    pub problem_key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem_index: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rating: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub difficulty_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub difficulty_label_en: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub difficulty_color: Option<String>,
+    pub attempt_count: u64,
+    pub already_in_practice: bool,
+}
+
+/// One recent official OJ contest aggregated from `oj_submissions.contest_id` that still has
+/// unsolved problems (Phase 10.5 §2.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecentOfficialContest {
+    pub platform: String,
+    pub contest_id: String,
+    pub contest_name: String,
+    /// Unix seconds of the latest submission in this contest.
+    pub at: i64,
+    /// UTC `YYYY-MM-DD` date string.
+    pub date: String,
+    pub solved_count: usize,
+    pub unsolved_count: usize,
+    pub unsolved_problems: Vec<RecentContestProblem>,
+}
+
+/// Aggregates recent official OJ contests from `oj_submissions.contest_id` that have at least one
+/// unsolved problem, ordered newest first (Phase 10.5 §2.2).
+pub fn list_recent_official_contests(
+    db: &SyncDb,
+    workspace: Option<&Workspace>,
+    resolver: &DifficultyResolver,
+    limit: Option<usize>,
+) -> Result<Vec<RecentOfficialContest>> {
+    let submissions = db.list_submissions(None)?;
+    let summaries = db.list_summaries()?;
+    let mut global_solved = build_summary_solved_set(&summaries);
+    for sub in &submissions {
+        if is_ac_verdict(&sub.verdict) {
+            global_solved.insert((
+                sub.platform.trim().to_ascii_lowercase(),
+                sub.problem_key.trim().to_ascii_lowercase(),
+            ));
+        }
+    }
+
+    // Lookup contest display names from rating history and contest calendar cache.
+    let mut contest_names: HashMap<(String, String), String> = HashMap::new();
+    for c in db.list_contests()? {
+        let p = c.platform.trim().to_ascii_lowercase();
+        let cid = c.contest_id.trim().to_owned();
+        if !p.is_empty() && !cid.is_empty() && !c.name.trim().is_empty() {
+            contest_names.insert((p, cid), c.name.trim().to_owned());
+        }
+    }
+    for r in db.list_rating_history(None)? {
+        let p = r.platform.trim().to_ascii_lowercase();
+        let cid = r.contest_id.trim().to_owned();
+        if !p.is_empty() && !cid.is_empty() && !r.contest_name.trim().is_empty() {
+            contest_names.insert((p, cid), r.contest_name.trim().to_owned());
+        }
+    }
+
+    let in_practice_keys: HashSet<String> = match workspace {
+        Some(ws) => practice_log_items(db, ws)?
+            .into_iter()
+            .map(|item| item.key.to_ascii_lowercase())
+            .collect(),
+        None => HashSet::new(),
+    };
+
+    struct ProblemAgg {
+        problem_key: String,
+        problem_index: Option<String>,
+        title: Option<String>,
+        url: Option<String>,
+        rating: Option<i64>,
+        attempt_count: u64,
+        solved: bool,
+    }
+    struct ContestAgg {
+        platform: String,
+        contest_id: String,
+        latest_at: i64,
+        problems: HashMap<String, ProblemAgg>,
+    }
+
+    let mut contests: HashMap<(String, String), ContestAgg> = HashMap::new();
+    for sub in &submissions {
+        let Some(raw_cid) = sub
+            .contest_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let p = sub.platform.trim().to_ascii_lowercase();
+        let k_lower = sub.problem_key.trim().to_ascii_lowercase();
+        if p.is_empty() || k_lower.is_empty() {
+            continue;
+        }
+        let solved = global_solved.contains(&(p.clone(), k_lower.clone()));
+        let contest = contests
+            .entry((p.clone(), raw_cid.to_owned()))
+            .or_insert_with(|| ContestAgg {
+                platform: p.clone(),
+                contest_id: raw_cid.to_owned(),
+                latest_at: sub.submitted_at,
+                problems: HashMap::new(),
+            });
+        if sub.submitted_at > contest.latest_at {
+            contest.latest_at = sub.submitted_at;
+        }
+        let prob = contest
+            .problems
+            .entry(k_lower)
+            .or_insert_with(|| ProblemAgg {
+                problem_key: sub.problem_key.clone(),
+                problem_index: sub.problem_index.clone(),
+                title: sub.problem_title.clone(),
+                url: sub.problem_url.clone(),
+                rating: sub.raw_rating,
+                attempt_count: 0,
+                solved,
+            });
+        prob.attempt_count += 1;
+        prob.solved |= solved;
+        if prob.problem_index.is_none() && sub.problem_index.is_some() {
+            prob.problem_index = sub.problem_index.clone();
+        }
+        if prob.title.is_none() && sub.problem_title.is_some() {
+            prob.title = sub.problem_title.clone();
+        }
+        if prob.url.is_none() && sub.problem_url.is_some() {
+            prob.url = sub.problem_url.clone();
+        }
+        if prob.rating.is_none() && sub.raw_rating.is_some() {
+            prob.rating = sub.raw_rating;
+        }
+    }
+
+    let mut out: Vec<RecentOfficialContest> = Vec::new();
+    for ((p, cid), agg) in contests {
+        let mut solved_count = 0usize;
+        let mut unsolved_problems: Vec<RecentContestProblem> = Vec::new();
+        for (k_lower, prob) in agg.problems {
+            if prob.solved {
+                solved_count += 1;
+                continue;
+            }
+            let display = resolver.resolve_display(&p, prob.rating);
+            let practice_key = format!("{p}:{k_lower}");
+            unsolved_problems.push(RecentContestProblem {
+                platform: p.clone(),
+                problem_key: prob.problem_key,
+                problem_index: prob.problem_index,
+                title: prob.title,
+                url: prob.url,
+                rating: prob.rating,
+                difficulty_label: display.as_ref().map(|d| d.label.clone()),
+                difficulty_label_en: display.as_ref().and_then(|d| d.label_en.clone()),
+                difficulty_color: display.as_ref().map(|d| d.color.clone()),
+                attempt_count: prob.attempt_count,
+                already_in_practice: in_practice_keys.contains(&practice_key),
+            });
+        }
+        if unsolved_problems.is_empty() {
+            continue;
+        }
+        unsolved_problems.sort_by(|a, b| {
+            a.problem_index
+                .as_deref()
+                .unwrap_or("")
+                .cmp(b.problem_index.as_deref().unwrap_or(""))
+                .then_with(|| a.problem_key.cmp(&b.problem_key))
+        });
+        let contest_name = contest_names
+            .get(&(p.clone(), cid.clone()))
+            .cloned()
+            .unwrap_or_else(|| format!("{} {}", platform_abbrev(&p), cid));
+        let (y, m, d) = days_to_ymd(agg.latest_at.div_euclid(SECS_PER_DAY));
+        let date = if agg.latest_at > 0 {
+            format!("{y:04}-{m:02}-{d:02}")
+        } else {
+            String::new()
+        };
+        let unsolved_count = unsolved_problems.len();
+        out.push(RecentOfficialContest {
+            platform: agg.platform,
+            contest_id: agg.contest_id,
+            contest_name,
+            at: agg.latest_at,
+            date,
+            solved_count,
+            unsolved_count,
+            unsolved_problems,
+        });
+    }
+
+    out.sort_by(|a, b| {
+        b.at.cmp(&a.at)
+            .then_with(|| a.platform.cmp(&b.platform))
+            .then_with(|| a.contest_id.cmp(&b.contest_id))
+    });
+    if let Some(max_items) = limit {
+        out.truncate(max_items);
+    }
+    Ok(out)
 }
 
 fn current_unix_secs() -> i64 {
@@ -1891,6 +2255,7 @@ struct ManualEntryContext {
     url: Option<String>,
     rating: Option<i64>,
     tags: Vec<String>,
+    contest_group: Option<(String, String, String)>,
 }
 
 struct ResolvedManualProblem {
@@ -1902,6 +2267,7 @@ struct ResolvedManualProblem {
     url: Option<String>,
     rating: Option<i64>,
     tags: Vec<String>,
+    contest_group: Option<(String, String, String)>,
     latest_status: TrainingLogStatus,
     latest_at: i64,
     /// When the problem was (re-)added: the first event after the latest `clear`.
@@ -2058,6 +2424,7 @@ fn resolve_manual_entry_context(
         url,
         rating,
         tags,
+        contest_group: entry.note.as_deref().and_then(parse_contest_group_note),
     })
 }
 
@@ -2097,6 +2464,7 @@ fn resolve_manual_log_problems(
                 url: ctx.url.clone(),
                 rating: ctx.rating,
                 tags: ctx.tags.clone(),
+                contest_group: ctx.contest_group.clone(),
                 latest_status: entry.status,
                 latest_at: ts,
                 added_at: None,
@@ -2119,6 +2487,9 @@ fn resolve_manual_log_problems(
         if !ctx.tags.is_empty() {
             rec.tags = ctx.tags;
         }
+        if ctx.contest_group.is_some() {
+            rec.contest_group = ctx.contest_group;
+        }
         if rec.display_platform == "local" && ctx.display_platform != "local" {
             rec.display_platform = ctx.display_platform;
         }
@@ -2129,6 +2500,7 @@ fn resolve_manual_log_problems(
         if entry.status == TrainingLogStatus::Clear {
             rec.effective_ac_at = None;
             rec.added_at = None;
+            rec.contest_group = None;
         } else {
             rec.added_at.get_or_insert(ts);
             rec.attempt_count += 1;
@@ -2158,6 +2530,7 @@ struct WorkspaceTrainingInfo {
     source_map: HashMap<(String, String), String>,
     problems_by_id: HashMap<String, ProblemMeta>,
     logs: Vec<TrainingLogEntry>,
+    board_bindings: HashMap<(String, String), (String, String)>,
     backlog: Vec<WorkspaceBacklogItem>,
     todo_count: u64,
     attempted_count: u64,
@@ -2191,6 +2564,23 @@ fn collect_workspace_training_info(
         .collect();
     let synced_map = db.get_problems_sync_statuses(&lookup_items)?;
     let logs = workspace.read_training_logs()?;
+    let bindings = workspace.read_training_bindings()?;
+    let mut board_bindings = HashMap::new();
+    for (contest_id, cb) in &bindings.contests {
+        for (label, bound) in &cb.problems {
+            if let Some(src) = bound.source() {
+                let board_key = (
+                    BOARD_PLATFORM.to_owned(),
+                    format!("{}/{}", contest_id.trim(), label.trim()).to_ascii_lowercase(),
+                );
+                let oj_key = (
+                    src.platform.trim().to_ascii_lowercase(),
+                    src.id.trim().to_ascii_lowercase(),
+                );
+                board_bindings.insert(board_key, oj_key);
+            }
+        }
+    }
     let derived = Workspace::derive_problem_training_statuses(
         &logs,
         problems.iter().map(|(id, meta)| {
@@ -2252,6 +2642,7 @@ fn collect_workspace_training_info(
         source_map,
         problems_by_id,
         logs,
+        board_bindings,
         backlog,
         todo_count,
         attempted_count,

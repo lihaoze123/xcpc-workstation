@@ -559,17 +559,28 @@ impl SyncDb {
         &self,
         sources: &[ProblemSource],
     ) -> Result<SyncedProblemStatus> {
+        Ok(self.get_problem_sync_status_with_ac_at(sources)?.0)
+    }
+
+    /// Like [`SyncDb::get_problem_sync_status`], also returning the latest AC submission
+    /// timestamp (`submitted_at > 0`) found in `oj_submissions` for `sources`.
+    pub fn get_problem_sync_status_with_ac_at(
+        &self,
+        sources: &[ProblemSource],
+    ) -> Result<(SyncedProblemStatus, Option<i64>)> {
         if sources.is_empty() {
-            return Ok(SyncedProblemStatus::default());
+            return Ok((SyncedProblemStatus::default(), None));
         }
 
         let mut status = SyncedProblemStatus::default();
+        let mut latest_ac_at: Option<i64> = None;
         let mut summary_cache: HashMap<String, HashSet<String>> = HashMap::new();
 
         let mut sub_stmt = self.conn.prepare_cached(
             "SELECT
                 MAX(CASE WHEN UPPER(verdict) IN ('AC', 'OK') THEN 1 ELSE 0 END),
-                COUNT(1)
+                COUNT(1),
+                MAX(CASE WHEN UPPER(verdict) IN ('AC', 'OK') AND submitted_at > 0 THEN submitted_at ELSE NULL END)
              FROM oj_submissions
              WHERE LOWER(platform) = ?1 AND LOWER(problem_key) = ?2",
         )?;
@@ -585,47 +596,49 @@ impl SyncDb {
                 continue;
             }
 
-            let (has_ac, count): (Option<i64>, i64) = sub_stmt
+            let (has_ac, count, max_ac_at): (Option<i64>, i64, Option<i64>) = sub_stmt
                 .query_row(params![&platform, &key], |row| {
-                    Ok((row.get(0)?, row.get(1)?))
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
                 })?;
             if has_ac.unwrap_or(0) > 0 {
                 status.ac = true;
                 status.attempted = true;
-                return Ok(status);
-            }
-            if count > 0 {
+                if let Some(ts) = max_ac_at {
+                    latest_ac_at = Some(latest_ac_at.map_or(ts, |prev| prev.max(ts)));
+                }
+            } else if count > 0 {
                 status.attempted = true;
             }
 
-            if !summary_cache.contains_key(&platform) {
-                let mut set = HashSet::new();
-                let mut rows = sum_stmt.query(params![&platform])?;
-                while let Some(row) = rows.next()? {
-                    let json_str: String = row.get(0)?;
-                    if let Ok(keys) = serde_json::from_str::<Vec<String>>(&json_str) {
-                        for k in keys {
-                            let norm = k.trim().to_ascii_lowercase();
-                            if !norm.is_empty() {
-                                set.insert(norm);
+            if !status.ac {
+                if !summary_cache.contains_key(&platform) {
+                    let mut set = HashSet::new();
+                    let mut rows = sum_stmt.query(params![&platform])?;
+                    while let Some(row) = rows.next()? {
+                        let json_str: String = row.get(0)?;
+                        if let Ok(keys) = serde_json::from_str::<Vec<String>>(&json_str) {
+                            for k in keys {
+                                let norm = k.trim().to_ascii_lowercase();
+                                if !norm.is_empty() {
+                                    set.insert(norm);
+                                }
                             }
                         }
                     }
+                    summary_cache.insert(platform.clone(), set);
                 }
-                summary_cache.insert(platform.clone(), set);
-            }
 
-            if summary_cache
-                .get(&platform)
-                .is_some_and(|keys| keys.contains(&key))
-            {
-                status.ac = true;
-                status.attempted = true;
-                return Ok(status);
+                if summary_cache
+                    .get(&platform)
+                    .is_some_and(|keys| keys.contains(&key))
+                {
+                    status.ac = true;
+                    status.attempted = true;
+                }
             }
         }
 
-        Ok(status)
+        Ok((status, latest_ac_at))
     }
 
     /// Fast batch lookup of synced status for many problems (for the library view).

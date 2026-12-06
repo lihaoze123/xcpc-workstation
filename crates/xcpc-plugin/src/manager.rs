@@ -23,6 +23,9 @@ pub const OFFICIAL_PLUGIN_REPO_URL: &str =
     "https://github.com/lihaoze123/xcpc-plugins/releases/download/official-latest/index.json";
 pub const LEGACY_OFFICIAL_PLUGIN_REPO_URL: &str =
     "https://raw.githubusercontent.com/lihaoze123/xcpc-plugins/main/index.json";
+/// Default China-accessible mirror proxy prefix for the official GitHub plugin repository.
+pub const OFFICIAL_PLUGIN_REPO_MIRROR_URL: &str = "https://ghfast.top/";
+pub const OFFICIAL_PLUGIN_REPO_MIRROR_ENV: &str = "XCPC_OFFICIAL_PLUGIN_REPO_MIRROR";
 pub const OFFICIAL_PLUGIN_SDK_PACKAGE: &str = "@xcpc-workstation/plugin-sdk";
 pub const OFFICIAL_PLUGIN_SDK_VERSION: &str = "^0.5.0";
 pub const OFFICIAL_PLUGIN_REPO_NAME: &str = "XCPC Official";
@@ -37,6 +40,75 @@ pub fn official_repo_url() -> String {
         }
     }
     OFFICIAL_PLUGIN_REPO_URL.to_string()
+}
+
+/// Returns the default official plugin repository mirror URL/prefix, honoring
+/// `XCPC_OFFICIAL_PLUGIN_REPO_MIRROR` if set.
+pub fn default_official_repo_mirror_url() -> String {
+    if let Ok(raw) = std::env::var(OFFICIAL_PLUGIN_REPO_MIRROR_ENV) {
+        return raw.trim().to_string();
+    }
+    OFFICIAL_PLUGIN_REPO_MIRROR_URL.to_string()
+}
+
+/// Applies a configured mirror URL or proxy prefix to a GitHub-hosted official repo URL.
+///
+/// - If `mirror` ends with `.json`, it is used directly when `target_url` ends with `.json`;
+///   for `.zip` downloads, if `mirror` embeds `https://github.com/`, the proxy prefix before
+///   `https://github.com/` is reused, otherwise the `.json` filename is replaced with the
+///   target asset filename.
+/// - Otherwise `mirror` is treated as a URL proxy prefix (e.g. `https://ghfast.top/`) and
+///   prepended to `https://github.com/...` URLs.
+pub fn apply_official_repo_mirror(target_url: &str, mirror: &str) -> Option<String> {
+    let target = target_url.trim();
+    let mirror = mirror.trim();
+    if target.is_empty() || mirror.is_empty() {
+        return None;
+    }
+    if mirror.ends_with(".json") {
+        if target.ends_with(".json") {
+            return (mirror != target).then(|| mirror.to_string());
+        }
+        if let Some(pos) = mirror.find("https://github.com/") {
+            let prefix = &mirror[..pos];
+            if !prefix.is_empty() && target.starts_with("https://github.com/") {
+                return Some(format!("{prefix}{target}"));
+            }
+        }
+        if let (Some((mirror_dir, _)), Some((_, file_name))) =
+            (mirror.rsplit_once('/'), target.rsplit_once('/'))
+            && !file_name.is_empty()
+        {
+            return Some(format!("{mirror_dir}/{file_name}"));
+        }
+        return None;
+    }
+    if target.starts_with("https://github.com/") {
+        let prefix = if mirror.ends_with('/') {
+            mirror.to_string()
+        } else {
+            format!("{mirror}/")
+        };
+        let candidate = format!("{prefix}{target}");
+        return (candidate != target).then_some(candidate);
+    }
+    None
+}
+
+/// Configuration and effective state of the official plugin repository mirror (Phase 10.5 §4.3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OfficialRepoMirrorConfig {
+    /// Explicit user-configured mirror URL or proxy prefix (`None` = use default; `Some("")` = disabled).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mirror_url: Option<String>,
+    /// Built-in / env-var default mirror URL or proxy prefix.
+    pub default_mirror_url: String,
+    /// Effective mirror URL or proxy prefix currently active (`None` when disabled).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effective_mirror_url: Option<String>,
+    /// When `true`, try the mirror first and fall back to primary GitHub on failure;
+    /// when `false`, try primary GitHub first and fall back to the mirror on failure.
+    pub prefer_mirror: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -212,6 +284,13 @@ pub struct PluginRepoConfig {
 struct PluginReposFile {
     #[serde(default)]
     repos: Vec<PluginRepoConfig>,
+    /// Optional user-configured mirror URL or proxy prefix for the official plugin repo.
+    /// `None` uses the default mirror; `Some("")` disables mirror fallback.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    official_mirror: Option<String>,
+    /// When `true`, prefer the official repo mirror first and fall back to primary GitHub.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    prefer_official_mirror: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1107,17 +1186,21 @@ impl PluginManager {
 
     // --- Decentralized Repo Subscriptions ---
 
-    pub fn list_repos(&self) -> Result<Vec<PluginRepoConfig>> {
+    fn load_repos_file(&self) -> Result<PluginReposFile> {
         let path = self.repos_path();
         if !path.exists() {
-            return Ok(vec![PluginRepoConfig {
-                url: official_repo_url(),
-                name: Some(OFFICIAL_PLUGIN_REPO_NAME.to_string()),
-            }]);
+            return Ok(PluginReposFile {
+                repos: vec![PluginRepoConfig {
+                    url: official_repo_url(),
+                    name: Some(OFFICIAL_PLUGIN_REPO_NAME.to_string()),
+                }],
+                official_mirror: None,
+                prefer_official_mirror: false,
+            });
         }
         let raw = std::fs::read_to_string(&path)?;
         if raw.trim().is_empty() {
-            return Ok(Vec::new());
+            return Ok(PluginReposFile::default());
         }
         let mut file: PluginReposFile = serde_json::from_str(&raw)?;
         let mut migrated = false;
@@ -1140,60 +1223,146 @@ impl PluginManager {
                 }
             }
             file.repos = deduped;
-            let bytes = serde_json::to_vec_pretty(&file)?;
-            let _ = write_atomic(&path, &bytes);
+            let _ = self.save_repos_file(&file);
         }
-        Ok(file.repos)
+        Ok(file)
+    }
+
+    fn save_repos_file(&self, file: &PluginReposFile) -> Result<()> {
+        let bytes = serde_json::to_vec_pretty(file)?;
+        write_atomic(&self.repos_path(), &bytes)
+    }
+
+    pub fn list_repos(&self) -> Result<Vec<PluginRepoConfig>> {
+        Ok(self.load_repos_file()?.repos)
     }
 
     pub fn add_repo(&self, url: impl Into<String>, name: Option<String>) -> Result<()> {
         let url = url.into().trim().to_string();
         validate_repo_url(&url)?;
-        let mut repos = self.list_repos()?;
-        if let Some(existing) = repos.iter_mut().find(|r| r.url == url) {
+        let mut file = self.load_repos_file()?;
+        if let Some(existing) = file.repos.iter_mut().find(|r| r.url == url) {
             if name.is_some() {
                 existing.name = name;
             }
         } else {
-            repos.push(PluginRepoConfig { url, name });
+            file.repos.push(PluginRepoConfig { url, name });
         }
-        let bytes = serde_json::to_vec_pretty(&PluginReposFile { repos })?;
-        write_atomic(&self.repos_path(), &bytes)
+        self.save_repos_file(&file)
     }
 
     pub fn remove_repo(&self, url: &str) -> Result<bool> {
-        let mut repos = self.list_repos()?;
-        let before = repos.len();
-        repos.retain(|r| r.url != url);
-        if repos.len() == before {
+        let mut file = self.load_repos_file()?;
+        let before = file.repos.len();
+        file.repos.retain(|r| r.url != url);
+        if file.repos.len() == before {
             return Ok(false);
         }
-        let bytes = serde_json::to_vec_pretty(&PluginReposFile { repos })?;
-        write_atomic(&self.repos_path(), &bytes)?;
+        self.save_repos_file(&file)?;
         Ok(true)
     }
 
     /// Ensures the official plugin repository is subscribed (prepended at index 0 if missing).
     /// Returns `true` if the official repo was restored, `false` if it was already present.
     pub fn restore_official_repo(&self) -> Result<bool> {
-        let mut repos = self.list_repos()?;
+        let mut file = self.load_repos_file()?;
         let url = official_repo_url();
-        if repos.iter().any(|r| r.url == url) {
+        if file.repos.iter().any(|r| r.url == url) {
             return Ok(false);
         }
-        repos.insert(
+        file.repos.insert(
             0,
             PluginRepoConfig {
                 url,
                 name: Some(OFFICIAL_PLUGIN_REPO_NAME.to_string()),
             },
         );
-        let bytes = serde_json::to_vec_pretty(&PluginReposFile { repos })?;
-        write_atomic(&self.repos_path(), &bytes)?;
+        self.save_repos_file(&file)?;
         Ok(true)
     }
 
+    /// Returns the official plugin repository mirror configuration and effective mirror URL.
+    pub fn get_official_repo_mirror(&self) -> Result<OfficialRepoMirrorConfig> {
+        let file = self.load_repos_file()?;
+        let default_mirror = default_official_repo_mirror_url();
+        let effective = match file.official_mirror.as_deref() {
+            Some(s) => {
+                let t = s.trim();
+                (!t.is_empty()).then(|| t.to_string())
+            }
+            None => (!default_mirror.is_empty()).then(|| default_mirror.clone()),
+        };
+        Ok(OfficialRepoMirrorConfig {
+            mirror_url: file.official_mirror,
+            default_mirror_url: default_mirror,
+            effective_mirror_url: effective,
+            prefer_mirror: file.prefer_official_mirror,
+        })
+    }
+
+    /// Configures the official plugin repository mirror URL/prefix and preference order.
+    ///
+    /// - `mirror_url = None`: revert to built-in / env-var default mirror.
+    /// - `mirror_url = Some("")`: explicitly disable mirror fallback.
+    /// - `mirror_url = Some("https://...")`: use custom mirror URL or proxy prefix.
+    pub fn set_official_repo_mirror(
+        &self,
+        mirror_url: Option<String>,
+        prefer_mirror: bool,
+    ) -> Result<OfficialRepoMirrorConfig> {
+        let normalized = match mirror_url {
+            None => None,
+            Some(raw) => {
+                let trimmed = raw.trim().to_string();
+                if !trimmed.is_empty() {
+                    validate_repo_url(&trimmed)?;
+                }
+                Some(trimmed)
+            }
+        };
+        let mut file = self.load_repos_file()?;
+        file.official_mirror = normalized;
+        file.prefer_official_mirror = prefer_mirror;
+        self.save_repos_file(&file)?;
+        self.get_official_repo_mirror()
+    }
+
+    fn official_candidate_urls(&self, url: &str) -> Vec<String> {
+        let trimmed = url.trim();
+        let is_official_index =
+            trimmed == OFFICIAL_PLUGIN_REPO_URL || trimmed == official_repo_url();
+        let is_official_asset =
+            trimmed.starts_with("https://github.com/lihaoze123/xcpc-plugins/releases/download/");
+        if !is_official_index && !is_official_asset {
+            return vec![trimmed.to_string()];
+        }
+        let cfg = self.get_official_repo_mirror().ok();
+        let mirror_candidate = cfg
+            .as_ref()
+            .and_then(|c| c.effective_mirror_url.as_deref())
+            .and_then(|m| apply_official_repo_mirror(trimmed, m));
+        let prefer_mirror = cfg.as_ref().is_some_and(|c| c.prefer_mirror);
+        match mirror_candidate {
+            Some(mirror_url) if prefer_mirror => vec![mirror_url, trimmed.to_string()],
+            Some(mirror_url) => vec![trimmed.to_string(), mirror_url],
+            None => vec![trimmed.to_string()],
+        }
+    }
+
     pub fn fetch_repo_catalog(&self, url: &str, http: &dyn HttpClient) -> Result<RepoCatalog> {
+        let candidates = self.official_candidate_urls(url);
+        let mut last_err: Option<PluginError> = None;
+        for candidate in candidates {
+            match self.fetch_repo_catalog_single(&candidate, http) {
+                Ok(catalog) => return Ok(catalog),
+                Err(err) => last_err = Some(err),
+            }
+        }
+        Err(last_err
+            .unwrap_or_else(|| PluginError::Http(format!("failed to fetch repo catalog {url}"))))
+    }
+
+    fn fetch_repo_catalog_single(&self, url: &str, http: &dyn HttpClient) -> Result<RepoCatalog> {
         const MAX_REPO_REDIRECTS: usize = 5;
         let mut current_url = url.to_string();
         for hop in 0..=MAX_REPO_REDIRECTS {
@@ -1248,11 +1417,11 @@ impl PluginManager {
     /// Fetches all subscribed plugin repositories, returning both aggregated plugins and per-repo fetch errors.
     /// Backfills missing/URL-default repo display names from fetched catalog names and persists `plugin_repos.json`.
     pub fn fetch_all_repo_catalogs(&self, http: &dyn HttpClient) -> Result<AggregatedRepoCatalog> {
-        let mut repos = self.list_repos()?;
+        let mut file = self.load_repos_file()?;
         let mut repos_updated = false;
         let mut plugins = Vec::new();
         let mut errors = Vec::new();
-        for repo in &mut repos {
+        for repo in &mut file.repos {
             match self.fetch_repo_catalog(&repo.url, http) {
                 Ok(catalog) => {
                     let catalog_name = catalog.name.trim();
@@ -1283,10 +1452,24 @@ impl PluginManager {
             }
         }
         if repos_updated {
-            let bytes = serde_json::to_vec_pretty(&PluginReposFile { repos })?;
-            let _ = write_atomic(&self.repos_path(), &bytes);
+            let _ = self.save_repos_file(&file);
         }
         Ok(AggregatedRepoCatalog { plugins, errors })
+    }
+
+    fn download_repo_asset_bytes(&self, url: &str, http: &dyn HttpClient) -> Result<Vec<u8>> {
+        let candidates = self.official_candidate_urls(url);
+        let mut last_err: Option<PluginError> = None;
+        for candidate in candidates {
+            validate_repo_url(&candidate)?;
+            match http.get_bytes(&candidate) {
+                Ok(bytes) => return Ok(bytes),
+                Err(err) => last_err = Some(err),
+            }
+        }
+        Err(last_err.unwrap_or_else(|| {
+            PluginError::Http(format!("failed to download plugin archive {url}"))
+        }))
     }
 
     pub fn install_from_repo_entry(
@@ -1295,7 +1478,7 @@ impl PluginManager {
         http: &dyn HttpClient,
     ) -> Result<InstalledPlugin> {
         validate_repo_url(&entry.download_url)?;
-        let zip_bytes = http.get_bytes(&entry.download_url)?;
+        let zip_bytes = self.download_repo_asset_bytes(&entry.download_url, http)?;
         self.install_from_zip_bytes_inner(&zip_bytes, Some(&entry.sha256), Some(&entry.id), None)
     }
 
@@ -1308,7 +1491,7 @@ impl PluginManager {
     ) -> Result<InstalledPlugin> {
         validate_repo_url(repo_url)?;
         validate_repo_url(&entry.download_url)?;
-        let zip_bytes = http.get_bytes(&entry.download_url)?;
+        let zip_bytes = self.download_repo_asset_bytes(&entry.download_url, http)?;
         self.install_from_zip_bytes_inner(
             &zip_bytes,
             Some(&entry.sha256),

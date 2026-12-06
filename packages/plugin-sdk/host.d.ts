@@ -518,6 +518,15 @@ export interface OjSourcePlugin {
   parseProblemUrl?(
     url: string,
   ): ParsedProblemUrl | null | Promise<ParsedProblemUrl | null>;
+  /**
+   * Optional offline hook: builds a platform problem URL from a contest URL and problem label
+   * (e.g. `("https://atcoder.jp/contests/abc350", "A")` -> `"https://atcoder.jp/contests/abc350/tasks/abc350_a"`).
+   * Return `null` if the contest URL does not belong to this platform.
+   */
+  buildContestProblemUrl?(
+    contestUrl: string,
+    label: string,
+  ): string | null | Promise<string | null>;
   fetchProblem?(
     ctx: OjContext,
     id: string,

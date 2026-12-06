@@ -2100,6 +2100,8 @@ export const en: Record<MessageKey, string> = {
   "snippets.bundler.copyOutput": "Copy Bundled Code",
   "snippets.bundler.saveAs": "Save As",
   "snippets.bundler.saved": "Saved",
+  "snippets.bundler.reload": "Reload & Bundle",
+  "snippets.bundler.reloaded": "Reloaded",
   "snippets.bundler.inlinedCount": "Inlined {count} file(s)",
   "snippets.trd.count": "{count} handbooks",
   "snippets.trd.emptyTitle": "No handbooks yet",

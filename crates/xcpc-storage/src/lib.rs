@@ -17,7 +17,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use sha2::{Digest, Sha256};
@@ -62,8 +62,8 @@ pub use example::{
 };
 pub use index::{IndexedFrozenItem, WorkspaceIndex};
 pub use notes::{
-    NOTE_LINK_KINDS, NOTES_ASSETS_DIR, NOTES_DIR, Note, NoteLinks, NotesIndex, check_note_id,
-    extract_note_tags,
+    MAX_NOTE_ASSET_BYTES, NOTE_LINK_KINDS, NOTES_ASSETS_DIR, NOTES_DIR, Note, NoteAssetImport,
+    NoteLinks, NotesIndex, check_note_id, extract_note_tags, is_link_kind_alias, is_note_image_ext,
 };
 pub use snippets::DEFAULT_HASH_INTERVAL;
 pub use watcher::{SelfWriteTracker, WatchEvent, WorkspaceWatcher};
@@ -437,6 +437,17 @@ pub fn content_hash(bytes: &[u8]) -> String {
     out
 }
 
+/// Options for [`init_workspace_with_options`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct InitWorkspaceOptions<'a> {
+    /// Optional default template written to `workspace.toml` (e.g. `"olymp-classic"`).
+    pub template: Option<&'a str>,
+    /// When `true` (e.g. practice-focused competitor workspace), skip creating empty
+    /// `problems/` and `contests/` directories upfront; they are created lazily when a
+    /// problem or contest is first created.
+    pub lazy_authoring_dirs: bool,
+}
+
 /// Initializes an XCPC workspace at `dir` (creating `dir` if needed).
 ///
 /// Creates `workspace.toml` (only if absent), `problems/`, `contests/`, `.gitignore`
@@ -450,14 +461,45 @@ pub fn init_workspace_with_template(
     dir: impl AsRef<Path>,
     template: Option<&str>,
 ) -> Result<Workspace> {
+    init_workspace_with_options(
+        dir,
+        &InitWorkspaceOptions {
+            template,
+            lazy_authoring_dirs: false,
+        },
+    )
+}
+
+/// Initializes a training/competitor workspace at `dir` without eagerly creating empty
+/// `problems/` and `contests/` directories (Phase 10.5 §4.2).
+pub fn init_training_workspace(dir: impl AsRef<Path>, template: Option<&str>) -> Result<Workspace> {
+    init_workspace_with_options(
+        dir,
+        &InitWorkspaceOptions {
+            template,
+            lazy_authoring_dirs: true,
+        },
+    )
+}
+
+/// Initializes an XCPC workspace at `dir` according to `options`.
+pub fn init_workspace_with_options(
+    dir: impl AsRef<Path>,
+    options: &InitWorkspaceOptions<'_>,
+) -> Result<Workspace> {
     let dir = dir.as_ref();
     fs::create_dir_all(dir).map_err(|e| io(dir.display(), e))?;
-    for sub in ["problems", "contests", "templates"] {
+    let subdirs: &[&str] = if options.lazy_authoring_dirs {
+        &["templates"]
+    } else {
+        &["problems", "contests", "templates"]
+    };
+    for sub in subdirs {
         let p = dir.join(sub);
         fs::create_dir_all(&p).map_err(|e| io(p.display(), e))?;
     }
 
-    let selected_tpl = template.map(str::trim).filter(|s| !s.is_empty());
+    let selected_tpl = options.template.map(str::trim).filter(|s| !s.is_empty());
     let ws_file = dir.join(WORKSPACE_FILE);
     if fs::symlink_metadata(&ws_file).is_err() {
         let content = match selected_tpl {
@@ -607,6 +649,7 @@ pub struct Workspace {
     root: PathBuf,
     read_only: bool,
     self_writes: Option<SelfWriteTracker>,
+    notes_cache: Arc<Mutex<notes::NotesCache>>,
 }
 
 impl Workspace {
@@ -621,6 +664,7 @@ impl Workspace {
             root,
             read_only,
             self_writes: None,
+            notes_cache: Arc::new(Mutex::new(notes::NotesCache::default())),
         })
     }
 
@@ -1289,6 +1333,7 @@ impl Workspace {
             root: self.root.clone(),
             read_only: self.read_only,
             self_writes: Some(tracker),
+            notes_cache: Arc::clone(&self.notes_cache),
         }
     }
 

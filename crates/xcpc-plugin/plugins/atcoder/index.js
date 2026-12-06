@@ -636,11 +636,32 @@ function fetchProblem(_ctx, problemId) {
   };
 }
 
+function buildContestProblemUrl(contestUrl, label) {
+  if (typeof contestUrl !== "string" || typeof label !== "string") {
+    return null;
+  }
+  const trimmedUrl = contestUrl.trim();
+  const trimmedLabel = label.trim().toLowerCase();
+  if (!trimmedLabel) {
+    return null;
+  }
+  const m = trimmedUrl.match(
+    /^https?:\/\/atcoder\.jp\/contests\/([^/?#]+)(?:[/?#].*)?$/i
+  );
+  if (!m) {
+    return null;
+  }
+  const cid = m[1].toLowerCase();
+  const taskPrefix = cid.replace(/-/g, "_");
+  return "https://atcoder.jp/contests/" + cid + "/tasks/" + taskPrefix + "_" + trimmedLabel;
+}
+
 module.exports = {
   verify,
   syncAccount,
   syncSubmissions,
   fetchContests,
   parseProblemUrl,
+  buildContestProblemUrl,
   fetchProblem,
 };

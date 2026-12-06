@@ -572,6 +572,33 @@ impl State {
         }
     }
 
+    /// Marks multiple installed plugins as trusted in a single batch confirmation (Phase 10.5 §4.3).
+    pub fn trust_plugins_batch(&self, ids: &[String]) -> ActionResult {
+        let dir = match self.effective_data_dir() {
+            Ok(d) => d,
+            Err(err) => return ActionResult::err("data_dir", err),
+        };
+        let pm = PluginManager::new(dir);
+        let mut trusted_any = false;
+        for id in ids {
+            let id = id.trim();
+            if id.is_empty() {
+                continue;
+            }
+            match pm.trust_plugin(id) {
+                Ok(()) => {
+                    trusted_any = true;
+                    self.handle_info_plugin_trusted(id);
+                }
+                Err(e) => return ActionResult::err(e.code(), e.to_string()),
+            }
+        }
+        if trusted_any {
+            self.sync_engine_plugin_mounts();
+        }
+        ActionResult::ok()
+    }
+
     pub fn export_builtin_plugin(&self, id: &str) -> ExportPluginResultJs {
         let dir = match self.effective_data_dir() {
             Ok(d) => d,
@@ -676,6 +703,34 @@ impl State {
         match pm.restore_official_repo() {
             Ok(_) => ActionResult::ok(),
             Err(e) => ActionResult::err(e.code(), e.to_string()),
+        }
+    }
+
+    pub fn get_official_plugin_repo_mirror(&self) -> JsonReportResultJs {
+        let dir = match self.effective_data_dir() {
+            Ok(d) => d,
+            Err(err) => return crate::info::err_json("data_dir", err),
+        };
+        let pm = PluginManager::new(dir);
+        match pm.get_official_repo_mirror() {
+            Ok(cfg) => crate::info::ok_json(&cfg),
+            Err(e) => crate::info::err_json(e.code(), e.to_string()),
+        }
+    }
+
+    pub fn set_official_plugin_repo_mirror(
+        &self,
+        mirror_url: Option<String>,
+        prefer_mirror: bool,
+    ) -> JsonReportResultJs {
+        let dir = match self.effective_data_dir() {
+            Ok(d) => d,
+            Err(err) => return crate::info::err_json("data_dir", err),
+        };
+        let pm = PluginManager::new(dir);
+        match pm.set_official_repo_mirror(mirror_url, prefer_mirror) {
+            Ok(cfg) => crate::info::ok_json(&cfg),
+            Err(e) => crate::info::err_json(e.code(), e.to_string()),
         }
     }
 

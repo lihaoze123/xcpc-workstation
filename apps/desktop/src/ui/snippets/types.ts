@@ -1,5 +1,6 @@
 // TypeScript models for Phase 5 Snippets, C++ Bundler, and Living TRD JSON payloads.
 
+import type { FeedRenderDoc } from "../info/types";
 import type { TemplateInfo, TemplateOptionsByTemplate } from "../templates";
 
 export type SnippetVerifyStatus = "unverified" | "passed" | "failed" | "stale";
@@ -108,6 +109,8 @@ export interface SnippetDetailPayload {
   detail: SnippetDetail;
   status: SnippetVerifyStatus;
   report?: SnippetVerifyReport | null;
+  /** Core-rendered `TextView` document for `notes.md` (Markdown + KaTeX). */
+  notes_render?: FeedRenderDoc | null;
 }
 
 export interface SnippetVerifyJobState {

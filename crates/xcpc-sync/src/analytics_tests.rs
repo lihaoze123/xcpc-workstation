@@ -1451,7 +1451,7 @@ fn practice_log_items_skip_board_and_cleared_and_merge_oj_status() {
             Some(800),
             &["math"],
             "AC",
-            2_000,
+            crate::parse_rfc3339_to_unix_secs("2026-12-02T00:00:00Z").unwrap(),
         )],
         "2026-11-24T10:00:00Z",
     )
@@ -1565,4 +1565,378 @@ fn add_to_practice_keeps_existing_status_and_set_practice_status_moves_loose_pro
     assert!(set_practice_status(&db, &ws, "CODEFORCES:1900A", TrainingLogStatus::Clear).unwrap());
     assert!(practice_log_items(&db, &ws).unwrap().is_empty());
     assert!(!set_practice_status(&db, &ws, "codeforces:1", TrainingLogStatus::Todo).unwrap());
+}
+
+#[test]
+fn vp_bound_problem_deduplicates_against_oj_ac_and_keeps_earliest_timestamp() {
+    use crate::parse_rfc3339_to_unix_secs;
+    use xcpc_domain::{BoundProblem, ContestBinding, TrainingBindings};
+
+    let dir = TempDir::new().unwrap();
+    init_workspace(dir.path()).unwrap();
+    let ws = Workspace::open(dir.path(), false).unwrap();
+
+    let mut db = SyncDb::open_in_memory().unwrap();
+    let config = SyncConfig::default();
+
+    // Day 1: 2026-06-01T10:00:00Z = 1780308000
+    // Day 2 (today): 2026-06-02T10:00:00Z = 1780394400
+    let day1 = parse_rfc3339_to_unix_secs("2026-06-01T10:00:00Z").unwrap();
+    let day2 = parse_rfc3339_to_unix_secs("2026-06-02T10:00:00Z").unwrap();
+
+    // OJ AC on Day 2 for CF Gym 105000A, and OJ AC on Day 1 for CF Gym 105000B.
+    db.upsert_submissions(
+        "codeforces",
+        &[
+            make_sub(
+                "codeforces",
+                "s1",
+                "105000A",
+                "Gym A",
+                Some(1800),
+                &[],
+                "AC",
+                day2,
+            ),
+            make_sub(
+                "codeforces",
+                "s2",
+                "105000B",
+                "Gym B",
+                Some(1900),
+                &[],
+                "AC",
+                day1,
+            ),
+        ],
+        "2026-06-02T10:05:00Z",
+    )
+    .unwrap();
+
+    // Bind board:icpc-2025/A -> codeforces:105000A, board:icpc-2025/B -> codeforces:105000B.
+    let mut bindings = TrainingBindings::default();
+    let mut cb = ContestBinding {
+        url: "https://codeforces.com/gym/105000".into(),
+        problems: Default::default(),
+    };
+    cb.problems.insert(
+        "A".into(),
+        BoundProblem {
+            url: "https://codeforces.com/gym/105000/problem/A".into(),
+            platform: Some("codeforces".into()),
+            id: Some("105000A".into()),
+            manual: false,
+        },
+    );
+    cb.problems.insert(
+        "B".into(),
+        BoundProblem {
+            url: "https://codeforces.com/gym/105000/problem/B".into(),
+            platform: Some("codeforces".into()),
+            id: Some("105000B".into()),
+            manual: false,
+        },
+    );
+    bindings.contests.insert("icpc-2025".into(), cb);
+    ws.write_training_bindings(&bindings).unwrap();
+
+    // VP AC for A on Day 1 (earlier than OJ AC on Day 2!)
+    // VP AC for B on Day 2 (later than OJ AC on Day 1!)
+    // VP AC for C (unbound) on Day 2
+    ws.append_training_log(&TrainingLogEntry::for_problem(
+        "2026-06-01T10:00:00Z",
+        None,
+        Some(ProblemSource::board("icpc-2025", "A")),
+        TrainingLogStatus::Ac,
+    ))
+    .unwrap();
+    ws.append_training_log(&TrainingLogEntry::for_problem(
+        "2026-06-02T10:00:00Z",
+        None,
+        Some(ProblemSource::board("icpc-2025", "B")),
+        TrainingLogStatus::Ac,
+    ))
+    .unwrap();
+    ws.append_training_log(&TrainingLogEntry::for_problem(
+        "2026-06-02T11:00:00Z",
+        None,
+        Some(ProblemSource::board("icpc-2025", "C")),
+        TrainingLogStatus::Ac,
+    ))
+    .unwrap();
+
+    let dash = compute_training_dashboard(
+        &db,
+        &config,
+        Some(&ws),
+        &TrainingDashboardQuery {
+            window: TimeWindow::All,
+            heatmap_year: Some(2026),
+            now_unix: Some(day2 + 7200),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    // 2 OJ ACs (105000A, 105000B) + 1 unbound VP AC (C) = 3 total, NOT 5.
+    assert_eq!(dash.kpi.total_ac, 3);
+    assert_eq!(dash.local_solved_count, 1);
+    // Earliest AC for A is Day 1, B is Day 1, C is Day 2 -> today (Day 2) has only C (1 AC).
+    assert_eq!(dash.kpi.today_ac, 1);
+    assert_eq!(dash.kpi.month_ac, 3);
+
+    let day1_cell = dash
+        .heatmap
+        .iter()
+        .find(|c| c.date == "2026-06-01")
+        .unwrap();
+    let day2_cell = dash
+        .heatmap
+        .iter()
+        .find(|c| c.date == "2026-06-02")
+        .unwrap();
+    assert_eq!(day1_cell.ac_count, 2); // A (moved to earliest Day 1) + B (Day 1)
+    assert_eq!(day2_cell.ac_count, 1); // C only (A moved to Day 1, B skipped)
+}
+
+#[test]
+fn practice_log_items_respects_newer_manual_open_state_and_auto_resolves_on_newer_ac() {
+    use crate::{parse_rfc3339_to_unix_secs, practice_log_items};
+
+    let dir = TempDir::new().unwrap();
+    init_workspace(dir.path()).unwrap();
+    let ws = Workspace::open(dir.path(), false).unwrap();
+    let mut db = SyncDb::open_in_memory().unwrap();
+
+    let t1 = parse_rfc3339_to_unix_secs("2026-06-01T10:00:00Z").unwrap();
+    let t3 = parse_rfc3339_to_unix_secs("2026-06-03T10:00:00Z").unwrap();
+
+    // Old AC at t1.
+    db.upsert_submissions(
+        "codeforces",
+        &[make_sub(
+            "codeforces",
+            "s1",
+            "1999A",
+            "A+B Again?",
+            Some(800),
+            &[],
+            "AC",
+            t1,
+        )],
+        "2026-06-01T10:01:00Z",
+    )
+    .unwrap();
+
+    // User manually marks Todo at t2 > t1 (e.g. re-solving / upsolving).
+    ws.append_training_log(&TrainingLogEntry::for_problem(
+        "2026-06-02T10:00:00Z",
+        None,
+        Some(ProblemSource {
+            platform: "codeforces".into(),
+            id: "1999A".into(),
+            url: None,
+            difficulty: None,
+        }),
+        TrainingLogStatus::Todo,
+    ))
+    .unwrap();
+
+    let items = practice_log_items(&db, &ws).unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].status, TrainingStatus::Todo);
+
+    // Newer AC arrives at t3 > t2 -> auto-resolves to Ac.
+    db.upsert_submissions(
+        "codeforces",
+        &[make_sub(
+            "codeforces",
+            "s2",
+            "1999A",
+            "A+B Again?",
+            Some(800),
+            &[],
+            "AC",
+            t3,
+        )],
+        "2026-06-03T10:01:00Z",
+    )
+    .unwrap();
+    let items_after = practice_log_items(&db, &ws).unwrap();
+    assert_eq!(items_after[0].status, TrainingStatus::Ac);
+}
+
+#[test]
+fn toggle_sheet_item_ac_preserves_existing_practice_queue_status_on_uncheck() {
+    use crate::{ToggleSheetItemAcRequest, practice_log_items, toggle_sheet_item_ac};
+
+    let dir = TempDir::new().unwrap();
+    init_workspace(dir.path()).unwrap();
+    let ws = Workspace::open(dir.path(), false).unwrap();
+    let db = SyncDb::open_in_memory().unwrap();
+
+    let src = ProblemSource {
+        platform: "luogu".into(),
+        id: "P1001".into(),
+        url: None,
+        difficulty: None,
+    };
+    // Problem was explicitly in practice queue as Attempted.
+    ws.append_training_log(&TrainingLogEntry::for_problem(
+        "2026-06-01T10:00:00Z",
+        None,
+        Some(src.clone()),
+        TrainingLogStatus::Attempted,
+    ))
+    .unwrap();
+
+    let req = |solved| ToggleSheetItemAcRequest {
+        platform: Some("luogu".into()),
+        problem_key: Some("P1001".into()),
+        problem_id: None,
+        title: Some("A+B".into()),
+        url: None,
+        rating: None,
+        solved,
+    };
+    // Check AC in sheet, then uncheck AC -> should restore Attempted, not Clear.
+    let e_ac = toggle_sheet_item_ac(&ws, &req(true)).unwrap();
+    assert_eq!(e_ac.status, TrainingLogStatus::Ac);
+
+    let e_uncheck = toggle_sheet_item_ac(&ws, &req(false)).unwrap();
+    assert_eq!(e_uncheck.status, TrainingLogStatus::Attempted);
+
+    let items = practice_log_items(&db, &ws).unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].status, TrainingStatus::Attempted);
+
+    // Another problem never in practice queue: check AC then uncheck -> Clear.
+    let req2 = |solved| ToggleSheetItemAcRequest {
+        platform: Some("luogu".into()),
+        problem_key: Some("P1002".into()),
+        problem_id: None,
+        title: Some("Pawn".into()),
+        url: None,
+        rating: None,
+        solved,
+    };
+    toggle_sheet_item_ac(&ws, &req2(true)).unwrap();
+    let e_clear = toggle_sheet_item_ac(&ws, &req2(false)).unwrap();
+    assert_eq!(e_clear.status, TrainingLogStatus::Clear);
+    let items2 = practice_log_items(&db, &ws).unwrap();
+    assert_eq!(items2.len(), 1);
+    assert_eq!(items2[0].key, "luogu:p1001");
+}
+
+#[test]
+fn recent_official_contests_aggregates_unsolved_and_preserves_contest_group_note() {
+    use crate::{
+        DifficultyResolver, list_recent_official_contests, parse_rfc3339_to_unix_secs,
+        practice_log_items, set_practice_status,
+    };
+    use xcpc_domain::encode_contest_group_note;
+
+    let dir = TempDir::new().unwrap();
+    init_workspace(dir.path()).unwrap();
+    let ws = Workspace::open(dir.path(), false).unwrap();
+    let mut db = SyncDb::open_in_memory().unwrap();
+    let resolver = DifficultyResolver::from_builtin_and_db(&SyncConfig::default(), &db).unwrap();
+
+    let t = parse_rfc3339_to_unix_secs("2026-06-05T14:00:00Z").unwrap();
+    let mut s_a = make_sub(
+        "codeforces",
+        "1",
+        "1999A",
+        "A+B Again?",
+        Some(800),
+        &[],
+        "AC",
+        t,
+    );
+    s_a.contest_id = Some("1999".into());
+    s_a.problem_index = Some("A".into());
+    let mut s_b = make_sub(
+        "codeforces",
+        "2",
+        "1999B",
+        "Card Game",
+        Some(1000),
+        &[],
+        "WA",
+        t + 60,
+    );
+    s_b.contest_id = Some("1999".into());
+    s_b.problem_index = Some("B".into());
+    let mut s_c = make_sub(
+        "codeforces",
+        "3",
+        "1999C",
+        "Showering",
+        Some(1100),
+        &[],
+        "TLE",
+        t + 120,
+    );
+    s_c.contest_id = Some("1999".into());
+    s_c.problem_index = Some("C".into());
+
+    db.upsert_submissions("codeforces", &[s_a, s_b, s_c], "2026-06-05T15:00:00Z")
+        .unwrap();
+    db.upsert_contests(
+        "codeforces",
+        &[xcpc_plugin::OjContest {
+            contest_id: "1999".into(),
+            name: "Codeforces Round 964 (Div. 4)".into(),
+            start_time: t,
+            duration_sec: 7200,
+            format: Some("ICPC".into()),
+            url: Some("https://codeforces.com/contest/1999".into()),
+        }],
+        "2026-06-05T15:00:00Z",
+    )
+    .unwrap();
+
+    let recent = list_recent_official_contests(&db, Some(&ws), &resolver, Some(10)).unwrap();
+    assert_eq!(recent.len(), 1);
+    assert_eq!(recent[0].platform, "codeforces");
+    assert_eq!(recent[0].contest_id, "1999");
+    assert_eq!(recent[0].contest_name, "Codeforces Round 964 (Div. 4)");
+    assert_eq!(recent[0].solved_count, 1);
+    assert_eq!(recent[0].unsolved_count, 2);
+    assert_eq!(recent[0].unsolved_problems[0].problem_key, "1999B");
+    assert_eq!(recent[0].unsolved_problems[1].problem_key, "1999C");
+
+    // Import into logs with contest_group note and verify set_practice_status preserves it.
+    let entry = TrainingLogEntry {
+        title: Some("Card Game".into()),
+        note: Some(encode_contest_group_note(
+            "codeforces",
+            "1999",
+            "Codeforces Round 964 (Div. 4)",
+        )),
+        ..TrainingLogEntry::for_problem(
+            "2026-06-05T16:00:00Z",
+            None,
+            Some(ProblemSource {
+                platform: "codeforces".into(),
+                id: "1999B".into(),
+                url: None,
+                difficulty: None,
+            }),
+            TrainingLogStatus::Todo,
+        )
+    };
+    ws.append_training_log(&entry).unwrap();
+
+    assert!(
+        set_practice_status(&db, &ws, "codeforces:1999b", TrainingLogStatus::Upsolved).unwrap()
+    );
+    let items = practice_log_items(&db, &ws).unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].contest_id.as_deref(), Some("1999"));
+    assert_eq!(
+        items[0].contest_name.as_deref(),
+        Some("Codeforces Round 964 (Div. 4)")
+    );
+    assert_eq!(items[0].status, TrainingStatus::Upsolved);
 }
