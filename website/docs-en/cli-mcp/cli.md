@@ -26,7 +26,7 @@ The following flags may be placed before or after any subcommand:
 | Exit Code | Meaning | Typical Causes |
 | :---: | :--- | :--- |
 | `0` | Success | Command completed normally; all compilation, validation, and gate checks passed |
-| `1` | Document, check, or judge failure | Typst compile error, `xcpc-lint` error, `package build` / `snippet verify` verification failure, freeze gate blocked, etc. |
+| `1` | Document, check, or judge failure | Typst compile error, `xcpc-lint` error, `package build` / `snippet verify` verification failure, `xcpc run` compile error or non-AC verdict, `xcpc stress` counterexample captured, freeze gate blocked, etc. |
 | `2` | Argument, workspace, I/O, or permission error | Invalid arguments, workspace not found, missing target file, `--read-only` write rejection, frozen contest/TRD, conflict, or unconfirmed destructive action |
 
 In `--json` mode, fatal errors that exit with code `2` emit a uniform JSON error object on `stdout`:
@@ -148,6 +148,19 @@ In `--json` mode, fatal errors that exit with code `2` emit a uniform JSON error
 | `xcpc tool list` / `xcpc tool run <plugin>:<tool>` | List or run offline tools provided by enabled plugins headlessly; supports `--input key=value` and `--input-json <JSON>` |
 | `xcpc mcp` | Start the MCP server over `stdin`/`stdout` (typically with `-w <DIR>` and optional `--read-only`); see [MCP Server Integration](./mcp.md) |
 
+### 7. Local Practice, Running & Stress Testing
+
+All commands below work globally without a workspace. When invoked inside a workspace, they automatically inherit `snippets/` as an include directory, `practice/` as the default practice root, and global compiler overrides:
+
+| Command | Purpose & Key Options |
+| :--- | :--- |
+| `xcpc run [file.cpp]` | Compile and run local sample tests for a C++ source file. Inside a practice problem directory, zero-argument invocation automatically reads `main.cpp`, `samples/`, and `meta.toml`. Automatically hits the `bits/stdc++.h.gch` precompiled header cache (`--no-pch` to skip), defines `-DLOCAL`, separates `stderr` debug output from `stdout`, reports per-case verdict, time, and memory, and prints line-level diffs on WA. Supports `--samples <DIR>`, `--problem <SLUG>` (use workspace `problems/<slug>/samples/`), `--checker <NAME>` (`wcmp`/`ncmp`/`fcmp`/`lcmp`/`rcmp4`/`rcmp6`/`rcmp9`/`yesno`/`nyesno`), `--tl <MS>` (default `2000`), `--ml <MB>` (default `256`), `--std <c++17\|c++20\|c++23>` (default `c++20`), `--compiler <PATH>`, `--sanitize` (ASan + UBSan), `-I/--include-dir <DIR>` (repeatable), `--bundle` (expand local `#include "..."` directives into a single self-contained C++ file), `--copy` (copy bundled source to clipboard; requires `--bundle`), and `--json`; exits with code `1` on compile error or any non-AC verdict |
+| `xcpc stress [sol.cpp] [brute.cpp] [gen.cpp]` | Run bounded randomized stress testing for a local C++ solution. Inside a practice problem directory, zero-argument invocation defaults to `main.cpp`, `stress/brute.cpp`, and `stress/gen.cpp`. Supports `--args <ARGS>` (arguments passed to the generator before the seed), `--checker <NAME>` (overrides `meta.toml` and default `wcmp`), `--max-iter <N>` (default `100`), `--timeout <S>` (default `30`), `--tl <MS>`, `--ml <MB>`, `--std <c++17\|c++20\|c++23>`, `--compiler <PATH>`, `--sanitize`, `--no-pch`, `-I/--include-dir <DIR>`, `--save-hack <PATH>` (write captured counterexample to a file or directory such as `samples/`), `--save-to-samples` (append counterexample as the next numbered sample in `<problem_dir>/samples/`), and `--json`; saving counterexamples respects `--read-only`, and exits with code `1` on compile error or when a counterexample is captured |
+| `xcpc practice open <url-or-key>` | Open or create a one-problem-per-directory workspace (`meta.toml`, `samples/`, and `main.cpp`; never overwrites an existing `main.cpp`) from an OJ URL or short key (e.g. `codeforces:1999A`, `vp:icpc/A`). Supports `--dir <ROOT>`, `--title <TITLE>`, and `--json`; respects `--read-only` |
+| `xcpc practice new <slug>` | Create a custom single-problem practice directory (`meta.toml`, `samples/`, and `main.cpp`). Supports `--title <TITLE>`, `--platform <NAME>` (default `custom`), `--dir <ROOT>`, and `--json`; respects `--read-only` |
+| `xcpc practice list` | List practice problem directories grouped by top-level folder. Supports `--dir <ROOT>`, `--group <PREFIX>` (filter by group or relative path prefix), and `--json` |
+| `xcpc practice listen` | Start a local Competitive Companion browser extension listener strictly bound to `127.0.0.1:<port>` (default `10043`; supports `--port 0` for an ephemeral port), writing `meta.toml` and samples per problem directory without overwriting an existing `main.cpp`. Supports `--port <PORT>`, `--dir <ROOT>`, `--once` (receive a single payload and exit cleanly), and `--json`; respects `--read-only` |
+
 ---
 
 ## Common Pipeline Examples
@@ -201,4 +214,21 @@ xcpc env pch build
 
 # 3. Losslessly generate or update VS Code and clangd configs for a target directory
 xcpc env setup --editor all --dir ./my-contest
+```
+
+### 5. Local Practice, Sample Run & Stress Testing
+
+```bash
+# 1. Start the local Competitive Companion listener (exit after receiving one problem)
+xcpc practice listen --once
+
+# 2. Or open/create a practice directory by OJ key (never overwrites an existing main.cpp)
+xcpc practice open codeforces:1999A
+
+# 3. Inside the problem directory, run samples with zero arguments, sanitize, and bundle to clipboard
+xcpc run --sanitize
+xcpc run --bundle --copy
+
+# 4. Run stress testing with default main.cpp + stress/brute.cpp + stress/gen.cpp and save hacks to samples
+xcpc stress --max-iter 200 --save-to-samples
 ```

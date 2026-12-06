@@ -916,7 +916,7 @@ fn confirm_or_fail(id: &str, kind: &str) -> Result<(), Fatal> {
     Ok(())
 }
 
-fn copy_to_clipboard(text: &str) -> Result<(), Fatal> {
+pub(crate) fn copy_to_clipboard(text: &str) -> Result<(), Fatal> {
     let candidates: &[(&str, &[&str])] = &[
         ("wl-copy", &[]),
         ("xclip", &["-selection", "clipboard"]),

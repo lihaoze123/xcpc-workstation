@@ -4568,3 +4568,63 @@ fn env_assistant_works_without_and_with_workspace() {
         Some(expected_snippets.to_string_lossy().as_ref())
     );
 }
+
+#[test]
+fn prefs_practice_config_persists_and_is_backwards_compatible() {
+    let data = TempDir::new("prefs-practice-compat");
+
+    // 1. Legacy prefs.json without `practice` loads defaults cleanly.
+    std::fs::write(
+        data.0.join("prefs.json"),
+        r#"{"splitRatio": 0.6, "language": "zh-CN", "frecency": {}}"#,
+    )
+    .unwrap();
+    let loaded_legacy = crate::prefs::load_practice_config(Some(&data.0));
+    assert_eq!(loaded_legacy, xcpc_storage::PracticeConfig::default());
+
+    // 2. Partial `practice` object fills remaining fields with defaults.
+    std::fs::write(
+        data.0.join("prefs.json"),
+        r#"{"splitRatio": 0.6, "practice": {"root_dir": "~/cp"}}"#,
+    )
+    .unwrap();
+    let loaded_partial = crate::prefs::load_practice_config(Some(&data.0));
+    assert_eq!(loaded_partial.root_dir.as_deref(), Some("~/cp"));
+    assert_eq!(
+        loaded_partial.path_template_contest,
+        "{platform}/{contest}/{index}"
+    );
+    assert_eq!(
+        loaded_partial
+            .platform_aliases
+            .get("codeforces")
+            .map(String::as_str),
+        Some("cf")
+    );
+
+    // 3. save_practice_config persists atomically and preserves other prefs fields.
+    let mut custom = xcpc_storage::PracticeConfig {
+        root_dir: Some("~/my-cp".to_owned()),
+        path_template_single: "{platform}/single/{id}".to_owned(),
+        ..Default::default()
+    };
+    custom
+        .platform_aliases
+        .insert("codeforces".to_owned(), "cf-dir".to_owned());
+    custom
+        .skeleton_by_platform
+        .insert("codeforces".to_owned(), "// custom cf\n".to_owned());
+    crate::prefs::save_practice_config(Some(&data.0), custom.clone());
+
+    let reloaded = crate::prefs::load_practice_config(Some(&data.0));
+    assert_eq!(reloaded, custom);
+
+    // 4. Frontend save_prefs does not clobber persisted practice config.
+    let app = Preview::new(Some(data.0.display().to_string()));
+    let mut ui_prefs = app.load_prefs();
+    ui_prefs.split_ratio = 0.45;
+    app.save_prefs(ui_prefs);
+
+    let after_ui_save = crate::prefs::load_practice_config(Some(&data.0));
+    assert_eq!(after_ui_save, custom);
+}

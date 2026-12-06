@@ -26,7 +26,7 @@ title: 命令行手册（CLI）
 | 退出码 | 含义 | 典型场景 |
 | :---: | :--- | :--- |
 | `0` | 执行成功 | 命令正常完成，所有编译、校验与门禁通过 |
-| `1` | 文档、校验或评测失败 | Typst 编译报错、`xcpc-lint` 存在 Error、`package build` / `snippet verify` 验收未通过、冻结阻断等 |
+| `1` | 文档、校验或评测失败 | Typst 编译报错、`xcpc-lint` 存在 Error、`package build` / `snippet verify` 验收未通过、`xcpc run` 编译错误或非 AC、`xcpc stress` 抓到反例、冻结阻断等 |
 | `2` | 参数、工作区、I/O 或权限错误 | 参数不合法、找不到工作区、目标文件不存在、工作区处于 `--read-only`、比赛或 TRD 已冻结、冲突或未确认危险操作 |
 
 在 `--json` 模式下，发生退出码为 `2` 的致命错误时，`stdout` 会返回统一格式的错误对象：
@@ -148,6 +148,19 @@ title: 命令行手册（CLI）
 | `xcpc tool list` / `xcpc tool run <plugin>:<tool>` | 列出或无头运行已启用插件提供的离线工具，支持 `--input key=value` 与 `--input-json <JSON>` |
 | `xcpc mcp` | 在 `stdin`/`stdout` 上启动 MCP 服务器（通常配合 `-w <DIR>` 与可选 `--read-only` 使用），参见[MCP 服务接入](./mcp.md) |
 
+### 7. 本地做题、运行与对拍
+
+以下命令均支持脱离工作区全局独立运行；位于工作区内时自动继承 `snippets/` 头文件路径、默认做题根目录（`practice/`）与全局编译器配置：
+
+| 命令 | 用途与主要参数 |
+| :--- | :--- |
+| `xcpc run [file.cpp]` | 编译并运行 C++ 源码的本地样例测试。在做题目录内可直接零参数运行（自动读取 `main.cpp`、`samples/` 与 `meta.toml`）；自动命中 `bits/stdc++.h.gch` 预编译头缓存（`--no-pch` 跳过），编译时注入 `-DLOCAL`，并将 `stderr` 调试输出与标准输出分离展示；输出各测试点 Verdict、耗时与内存，WA 时展示行级 Diff。支持 `--samples <DIR>`、`--problem <SLUG>`（读取工作区 `problems/<slug>/samples/`）、`--checker <NAME>`（`wcmp`/`ncmp`/`fcmp`/`lcmp`/`rcmp4`/`rcmp6`/`rcmp9`/`yesno`/`nyesno`）、`--tl <MS>`（默认 `2000`）、`--ml <MB>`（默认 `256`）、`--std <c++17\|c++20\|c++23>`（默认 `c++20`）、`--compiler <PATH>`、`--sanitize`（ASan + UBSan）、`-I/--include-dir <DIR>`（可重复）、`--bundle`（展开本地 `#include "..."` 为单文件自包含源码）、`--copy`（配合 `--bundle` 复制至剪贴板）与 `--json`；编译错误或存在非 AC 测试点时退出码返回 `1` |
+| `xcpc stress [sol.cpp] [brute.cpp] [gen.cpp]` | 对本地 C++ 解法执行有界随机对拍。在做题目录内可直接零参数运行（默认使用 `main.cpp`、`stress/brute.cpp` 与 `stress/gen.cpp`）。支持 `--args <ARGS>`（传给生成器的前置参数）、`--checker <NAME>`（默认读取 `meta.toml` 或 `wcmp`）、`--max-iter <N>`（默认 `100`）、`--timeout <S>`（默认 `30`）、`--tl <MS>`、`--ml <MB>`、`--std <c++17\|c++20\|c++23>`、`--compiler <PATH>`、`--sanitize`、`--no-pch`、`-I/--include-dir <DIR>`、`--save-hack <PATH>`（将反例写入指定路径或目录如 `samples/`）、`--save-to-samples`（将反例按序号追加至 `<problem_dir>/samples/`）与 `--json`；写入反例遵守 `--read-only`，编译错误或抓到反例时退出码返回 `1` |
+| `xcpc practice open <url-or-key>` | 按「一题一目录」结构创建或打开做题目录（生成 `meta.toml`、`samples/` 与 `main.cpp`，绝不覆盖已有 `main.cpp`），支持外部 OJ URL 或短键（如 `codeforces:1999A`、`vp:icpc/A`）。支持 `--dir <ROOT>`、`--title <TITLE>` 与 `--json`，遵守 `--read-only` |
+| `xcpc practice new <slug>` | 创建自定义单题做题目录（生成 `meta.toml`、`samples/` 与 `main.cpp`）。支持 `--title <TITLE>`、`--platform <NAME>`（默认 `custom`）、`--dir <ROOT>` 与 `--json`，遵守 `--read-only` |
+| `xcpc practice list` | 按顶级目录分组列出做题目录。支持 `--dir <ROOT>`、`--group <PREFIX>`（按分组或路径前缀筛选）与 `--json` |
+| `xcpc practice listen` | 启动本地 Competitive Companion 浏览器插件接收器，严格绑定 `127.0.0.1:<port>`（默认 `10043`，支持 `--port 0` 自动分配端口），收到题目后按「一题一目录」落盘 `meta.toml` 与样例而不覆盖已有 `main.cpp`。支持 `--port <PORT>`、`--dir <ROOT>`、`--once`（接收单个题目后正常退出）与 `--json`，遵守 `--read-only` |
+
 ---
 
 ## 典型组合示例
@@ -201,4 +214,21 @@ xcpc env pch build
 
 # 3. 为目标目录无损生成或更新 VS Code 与 clangd 配置
 xcpc env setup --editor all --dir ./my-contest
+```
+
+### 5. 本地做题、样例运行与对拍
+
+```bash
+# 1. 启动本地 Competitive Companion 接收器（接收单个题目后退出）
+xcpc practice listen --once
+
+# 2. 或手动按 OJ 标识创建做题目录（不覆盖已有 main.cpp）
+xcpc practice open codeforces:1999A
+
+# 3. 进入做题目录后零参数运行样例、启用 Sanitizer 并在 AC 后展开单文件复制到剪贴板
+xcpc run --sanitize
+xcpc run --bundle --copy
+
+# 4. 使用默认 main.cpp + stress/brute.cpp + stress/gen.cpp 执行对拍并自动将反例入样
+xcpc stress --max-iter 200 --save-to-samples
 ```

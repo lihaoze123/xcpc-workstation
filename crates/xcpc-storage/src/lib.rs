@@ -39,6 +39,7 @@ mod example_packages;
 mod example_snippets;
 pub mod index;
 pub mod notes;
+pub mod practice;
 pub mod snippets;
 pub mod watcher;
 
@@ -64,6 +65,16 @@ pub use index::{IndexedFrozenItem, WorkspaceIndex};
 pub use notes::{
     MAX_NOTE_ASSET_BYTES, NOTE_LINK_KINDS, NOTES_ASSETS_DIR, NOTES_DIR, Note, NoteAssetImport,
     NoteLinks, NotesIndex, check_note_id, extract_note_tags, is_link_kind_alias, is_note_image_ext,
+};
+pub use practice::{
+    CompanionBatch, CompanionListener, CompanionTask, CompanionTest, DEFAULT_COMPANION_PORT,
+    DEFAULT_PRACTICE_CHECKER, DEFAULT_PRACTICE_MEMORY_LIMIT_MB, DEFAULT_PRACTICE_SKELETON,
+    DEFAULT_PRACTICE_TIME_LIMIT_MS, PRACTICE_META_FILE, ParsedPracticeTarget, PracticeConfig,
+    PracticeMeta, PracticeProblemEntry, PracticeProblemSpec, PracticeTargetKind,
+    detect_practice_dir, expand_tilde, ingest_companion_task, listen_companion_once,
+    listen_companion_with_callback, open_or_create_practice_problem, parse_practice_target,
+    read_practice_meta, render_practice_rel_path, save_hack_to_samples, scan_practice_problems,
+    write_practice_meta,
 };
 pub use snippets::DEFAULT_HASH_INTERVAL;
 pub use watcher::{SelfWriteTracker, WatchEvent, WorkspaceWatcher};

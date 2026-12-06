@@ -28,7 +28,7 @@ pub(crate) enum CppStdArg {
 }
 
 impl CppStdArg {
-    fn into_std(self) -> CppStd {
+    pub(crate) fn into_std(self) -> CppStd {
         match self {
             Self::Cpp17 => CppStd::Cpp17,
             Self::Cpp20 => CppStd::Cpp20,
@@ -148,7 +148,7 @@ fn read_prefs_cxx_override() -> Option<PathBuf> {
     }
 }
 
-fn resolve_cxx_override(compiler: Option<&Path>) -> Option<PathBuf> {
+pub(crate) fn resolve_cxx_override(compiler: Option<&Path>) -> Option<PathBuf> {
     compiler
         .map(Path::to_path_buf)
         .or_else(read_prefs_cxx_override)

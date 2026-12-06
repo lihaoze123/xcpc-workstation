@@ -34,6 +34,8 @@ pub(crate) struct StoredPrefs {
     /// Set when the user explicitly closes the active workspace so the next launch
     /// stays on the brand page instead of auto-reopening `recent_workspaces[0]`.
     pub(crate) workspace_closed: bool,
+    /// Phase 11B personal practice directory layout, platform aliases, and C++ skeleton config.
+    pub practice: xcpc_storage::PracticeConfig,
 }
 
 impl StoredPrefs {
@@ -146,6 +148,11 @@ impl StoredPrefs {
     ) {
         self.app.library_checker_mirror_url = normalize_cxx_override(mirror_url);
         self.app.library_checker_local_repo_path = normalize_cxx_override(local_repo_path);
+    }
+
+    /// Updates the persisted practice directory / skeleton configuration.
+    pub(crate) fn set_practice_config(&mut self, config: xcpc_storage::PracticeConfig) {
+        self.practice = config;
     }
 
     /// Records a visit to `key` at the current wall-clock time.
@@ -416,12 +423,17 @@ fn parse_prefs_json(text: &str) -> Option<StoredPrefs> {
         .get("workspaceClosed")
         .and_then(JsonValue::as_bool)
         .unwrap_or(false);
+    let practice = obj
+        .get("practice")
+        .and_then(|v| serde_json::from_value::<xcpc_storage::PracticeConfig>(v.clone()).ok())
+        .unwrap_or_default();
 
     Some(StoredPrefs {
         app,
         frecency,
         window_state,
         workspace_closed,
+        practice,
     })
 }
 
@@ -514,6 +526,11 @@ fn serialize_prefs_json(prefs: &StoredPrefs) -> String {
     if let Some(ref window_state) = prefs.window_state {
         root["windowState"] = window_state.clone();
     }
+    if prefs.practice != xcpc_storage::PracticeConfig::default()
+        && let Ok(practice_val) = serde_json::to_value(&prefs.practice)
+    {
+        root["practice"] = practice_val;
+    }
 
     let mut frec = empty_json_object();
     let mut keys: Vec<&String> = prefs.frecency.keys().collect();
@@ -531,6 +548,20 @@ fn serialize_prefs_json(prefs: &StoredPrefs) -> String {
         "{}\n",
         serde_json::to_string_pretty(&root).unwrap_or_default()
     )
+}
+
+/// Loads the persisted [`xcpc_storage::PracticeConfig`] from `<data_dir>/prefs.json`,
+/// returning defaults when absent or unreadable.
+pub fn load_practice_config(data_dir: Option<&Path>) -> xcpc_storage::PracticeConfig {
+    StoredPrefs::load(data_dir).practice
+}
+
+/// Atomically persists `config` into `<data_dir>/prefs.json` without disturbing other
+/// preference fields.
+pub fn save_practice_config(data_dir: Option<&Path>, config: xcpc_storage::PracticeConfig) {
+    let mut stored = StoredPrefs::load(data_dir);
+    stored.set_practice_config(config);
+    stored.persist(data_dir);
 }
 
 /// Generates a ready-to-paste MCP client JSON configuration snippet pointing at `root`.

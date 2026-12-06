@@ -38,6 +38,7 @@ mod info_cli;
 mod info_mcp;
 mod mcp;
 mod notes_mcp;
+mod practice_cli;
 mod trd_cli;
 mod trd_mcp;
 mod views;
@@ -286,6 +287,15 @@ enum Command {
     Env {
         #[command(subcommand)]
         action: env_cli::EnvCommand,
+    },
+    /// Compile and run a standalone C++ solution against samples (works outside a workspace).
+    Run(practice_cli::RunArgs),
+    /// Run 3-file C++ stress testing (`sol.cpp`, `brute.cpp`, `gen.cpp`) and capture counterexamples.
+    Stress(practice_cli::StressArgs),
+    /// Manage personal practice problem directories (`open`, `new`, `list`, `listen`).
+    Practice {
+        #[command(subcommand)]
+        action: practice_cli::PracticeCommand,
     },
     /// List the workspace's problems and contests.
     List,
@@ -1888,6 +1898,9 @@ fn run(cli: &Cli) -> Result<ExitCode, Fatal> {
         Command::Notes { action } => run_notes(cli, action),
         Command::Info { action } => info_cli::run_info(cli, action),
         Command::Env { action } => env_cli::run_env(cli, action),
+        Command::Run(args) => practice_cli::run_cpp(cli, args),
+        Command::Stress(args) => practice_cli::run_stress(cli, args),
+        Command::Practice { action } => practice_cli::run_practice(cli, action),
     }
 }
 

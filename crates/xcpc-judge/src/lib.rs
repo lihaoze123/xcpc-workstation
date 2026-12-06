@@ -10,6 +10,7 @@ pub mod error;
 pub mod external;
 pub mod ops;
 pub mod package;
+pub mod practice;
 pub mod report;
 pub mod runner;
 pub mod sanitize;
@@ -64,6 +65,15 @@ pub use package::{
     find_sample_grader_source, has_explicit_checker, load_latest_report, load_verified_report,
     load_verified_report_in, report_path_for, resolve_checker_spec, sanitizer_report_path_for,
     verified_report_path_for, verified_report_path_in,
+};
+pub use practice::{
+    DEFAULT_PRACTICE_CHECKER, DEFAULT_PRACTICE_MEMORY_LIMIT_MB, DEFAULT_PRACTICE_TIME_LIMIT_MS,
+    DEFAULT_STRESS_MAX_ITERATIONS, DEFAULT_STRESS_TIMEOUT_SECS, DiffKind, DiffLine,
+    PracticeCaseResult, PracticeCaseVerdict, PracticeCompileOptions, PracticeCompileResult,
+    PracticeCounterexample, PracticeRunReport, PracticeRunRequest, PracticeSampleCase,
+    PracticeStressReport, PracticeStressRequest, WINDOWS_LARGE_STACK_FLAG, compile_practice_cpp,
+    compute_line_diff, discover_sample_cases, natural_cmp, practice_compile_flags_for_target,
+    resolve_hack_paths, run_cpp_samples, run_cpp_stress,
 };
 pub use report::{
     BuildMode, BuildReport, DirtyInputIssue, GateResult, GateStatus, InteractionTranscript,
