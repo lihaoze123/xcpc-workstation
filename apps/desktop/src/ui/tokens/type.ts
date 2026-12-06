@@ -53,3 +53,17 @@ export const TYPE: Record<FontSizeToken, TextStyle> = {
 };
 
 export type TypeToken = keyof typeof TYPE;
+
+/**
+ * The editing paper's reading scale (笔记, 出题工作室, 代码模板 in block mode). Outside the UI
+ * table above, like the code editor's user-set size (design-system §2.1): long-form prose reads
+ * at 15/26, headings open sections on their own steps, code sits a step under the prose.
+ */
+export const READING = {
+  body: { fontSize: 15, lineHeight: 26 },
+  h1: { fontSize: 26, lineHeight: 34 },
+  h2: { fontSize: 20, lineHeight: 28 },
+  h3: { fontSize: 17, lineHeight: 26 },
+  h4: { fontSize: 15, lineHeight: 26 },
+  code: { fontSize: 13, lineHeight: 20 },
+} as const satisfies Record<string, TextStyle>;

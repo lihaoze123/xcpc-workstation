@@ -5,6 +5,7 @@ export {
   FONT_SIZE,
   FONT_WEIGHT,
   LINE_HEIGHT,
+  READING,
   TYPE,
   type FontSizeToken,
   type FontWeightToken,

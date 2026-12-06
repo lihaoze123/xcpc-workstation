@@ -1,5 +1,5 @@
 // Fullscreen focused WYSIWYG paper & split-pane source fallback for 笔记 (Phase 10.6).
-// - Default mode: single-column centered paper (780pt) running `<RichMarkdownEditor mode="block">`
+// - Default mode: single-column centered paper (`PAPER_COLUMN`) running `<RichMarkdownEditor mode="block">`
 //   with auto-save (automatically `readOnly` in read-only workspaces).
 // - Source fallback: one-click toggle to `<ResizablePanelGroup>` with `<MarkdownEditor>` on the
 //   left and debounced Core `<NoteMarkdownView>` live preview on the right, atomically syncing
@@ -8,7 +8,7 @@
 
 import { cleanup, computed, Scroll, signal, Text, untracked, View } from "nsh";
 import { insertContent, ResizablePanel, ResizablePanelGroup, type EditorRef } from "nsh/base";
-import { PAPER_MARGIN, RichMarkdownEditor, type MentionTriggerState, type RichMarkdownEditorRef } from "../editor";
+import { PAPER_COLUMN, PAPER_MARGIN, RichMarkdownEditor, type MentionTriggerState, type RichMarkdownEditorRef } from "../editor";
 import { Icon } from "../Icon";
 import { locale, t } from "../i18n";
 import { formatAbsoluteDateTime, formatRelativeTime } from "../info/infoLogic";
@@ -34,7 +34,6 @@ import {
   type NoteView,
 } from "./types";
 
-const PAPER_COLUMN_W = 780;
 const SAVE_DELAY_MS = 800;
 const PREVIEW_DEBOUNCE_MS = 150;
 
@@ -400,7 +399,7 @@ export function NoteFullscreenView(props: {
             paddingTop: SPACE[32],
           }}
         >
-          <View style={{ width: "100%", maxWidth: PAPER_COLUMN_W, flex: 1, minHeight: 0, gap: SPACE[12] }}>
+          <View style={{ width: "100%", maxWidth: PAPER_COLUMN, flex: 1, minHeight: 0, gap: SPACE[12] }}>
             <If when={Boolean(currentNote())}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8], paddingLeft: PAPER_MARGIN }}>
                 <If when={Boolean(currentNote()?.pinned)}>
@@ -464,7 +463,7 @@ export function NoteFullscreenView(props: {
           <View
             style={{
               width: "100%",
-              maxWidth: sourceMode() ? undefined : PAPER_COLUMN_W,
+              maxWidth: sourceMode() ? undefined : PAPER_COLUMN,
               paddingLeft: sourceMode() ? SPACE[0] : PAPER_MARGIN,
               flexDirection: "row",
               alignItems: "center",

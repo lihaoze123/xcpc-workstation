@@ -36,8 +36,8 @@ import {
 import { Icon } from "../Icon";
 import { FOCUS_RING, tip } from "../kit";
 import { MarkdownEditor, type MarkdownEditorActions } from "../studio/MarkdownEditor";
-import { MONO, SANS } from "../theme";
-import { CONTROL, hoverHighlightTransition, FONT_SIZE, LINE_HEIGHT, RADIUS, SPACE } from "../tokens";
+import { INLINE_CODE_CLASS, MONO, SANS } from "../theme";
+import { CONTROL, hoverHighlightTransition, FONT_SIZE, LINE_HEIGHT, RADIUS, READING, SPACE, TYPE } from "../tokens";
 import { BubbleMenuBar } from "./BubbleMenuBar";
 import {
   applyMathInputRules,
@@ -63,16 +63,16 @@ import {
   type RichMarkdownEditorRef,
 } from "./types";
 
-// After upstream `nsh-gallery-ui`'s `richEditorClasses` (the Block editor demo's base): roomy
-// paragraphs, tight large headings, a quiet quote, code on the muted fill with no border, indented
-// lists. Heading sizes keep upstream's ratios against our 14pt paper body; no italic quote (CJK has
-// no true italic) and no press scale on the checkbox (design-system §8).
+// After upstream `nsh-gallery-ui`'s `richEditorClasses` (the Block editor demo's base), set on
+// the paper's reading scale (`READING`): 15/26 prose with a 12pt step between paragraphs, headings
+// that open a section with a wide top margin and sit close to their text, code a step under the
+// prose. Only the 400 and 600 weights (design-system §2.1); no italic quote (CJK has no true
+// italic) and no press scale on the checkbox (§8).
 //
 // Rhythm comes from the blocks' own margins: in NSH 0.7.1 the `content` part's `gap` spaces the
 // content box's children, and the blocks sit in one wrapper inside it, so a `gap` there never
-// reaches them. A paragraph ends with a 6pt margin (also the step between list items, whose
-// lists take no gap of their own), headings open a section with a larger top margin, and boxed
-// blocks stand 6pt off the text around them.
+// reaches them. The first block takes no top margin and the last no bottom one, so a list item's
+// or a quote's paragraph sits flush and the item steps 4pt to the next.
 const RICH_CLASSES: RichEditorClasses = {
   root: "bg-transparent text-foreground",
   caret: "bg-foreground",
@@ -84,25 +84,66 @@ const RICH_CLASSES: RichEditorClasses = {
   taskCheckbox:
     "size-4 mr-2 mt-1 rounded border border-border cursor-pointer transition duration-150 ease-out hover:border-foreground/40 hover:bg-foreground/5 checked:bg-primary checked:border-primary checked:hover:bg-primary/80",
   nodes: {
-    "heading[level=1]": "mt-3 mb-2 text-2xl font-bold tracking-tight text-foreground leading-tight",
-    "heading[level=2]": "mt-4 mb-1.5 text-xl font-semibold tracking-tight text-foreground leading-snug",
-    "heading[level=3]": "mt-3 mb-1 text-lg font-semibold text-foreground leading-snug",
-    "heading[level=4]": "mt-2 mb-1 text-base font-semibold text-foreground leading-snug",
-    paragraph: "mb-1.5 text-foreground leading-relaxed",
-    blockquote: "mb-1.5 border-l-2 border-border pl-4 text-muted-foreground",
-    codeBlock: "my-1.5 bg-muted rounded-lg px-4 py-3 text-foreground",
-    blockMath: "my-1.5",
-    horizontalRule: "h-px bg-border my-3",
-    bulletList: "pl-6",
-    orderedList: "pl-6",
-    table: "my-1.5",
-    tableHeader: "bg-muted/50 border border-border px-2.5 pt-1.5 font-semibold text-left",
-    tableCell: "border border-border px-2.5 pt-1.5",
+    "heading[level=1]": "mt-8 mb-3 first:mt-0 font-semibold tracking-tight text-foreground",
+    "heading[level=2]": "mt-7 mb-2 first:mt-0 font-semibold tracking-tight text-foreground",
+    "heading[level=3]": "mt-5 mb-1.5 first:mt-0 font-semibold text-foreground",
+    "heading[level=4]": "mt-4 mb-1 first:mt-0 font-semibold text-foreground",
+    paragraph: "mb-3 last:mb-0 text-foreground",
+    listItem: "mb-1 last:mb-0",
+    taskItem: "mb-1 last:mb-0",
+    blockquote: "mb-3 border-l-2 border-border pl-4 text-muted-foreground",
+    codeBlock: "mb-3 bg-muted rounded-lg px-4 py-3 text-foreground",
+    blockMath: "mb-3",
+    horizontalRule: "h-px bg-border my-6",
+    bulletList: "mb-3 pl-6",
+    orderedList: "mb-3 pl-6",
+    table: "mb-3",
+    tableHeader: "bg-muted/50 border border-border px-3 py-1.5 font-semibold text-left",
+    tableCell: "border border-border px-3 py-1.5",
   },
   marks: {
     bold: "font-semibold",
     italic: "italic",
-    code: "bg-muted rounded px-1 text-foreground",
+    code: `${INLINE_CODE_CLASS} px-1.5`,
+    highlight: "bg-primary/25 rounded",
+    strike: "line-through text-muted-foreground",
+    link: "text-primary underline",
+  },
+};
+
+/** The stream composer's classes: the paper's on its tighter 13/19 body. */
+const STREAM_CLASSES: RichEditorClasses = {
+  root: "bg-transparent text-foreground",
+  caret: "bg-foreground",
+  selection: "bg-primary/20",
+  placeholder: "text-muted-foreground/55",
+  selectedNode: "rounded-md",
+  dropCursor: "bg-primary rounded-full",
+  listMarker: "text-muted-foreground",
+  taskCheckbox:
+    "size-4 mr-2 mt-1 rounded border border-border cursor-pointer transition duration-150 ease-out hover:border-foreground/40 hover:bg-foreground/5 checked:bg-primary checked:border-primary checked:hover:bg-primary/80",
+  nodes: {
+    "heading[level=1]": "mt-4 mb-1.5 first:mt-0 font-semibold tracking-tight text-foreground",
+    "heading[level=2]": "mt-4 mb-1.5 first:mt-0 font-semibold tracking-tight text-foreground",
+    "heading[level=3]": "mt-3 mb-1 first:mt-0 font-semibold text-foreground",
+    "heading[level=4]": "mt-2 mb-1 first:mt-0 font-semibold text-foreground",
+    paragraph: "mb-2 last:mb-0 text-foreground",
+    listItem: "mb-0.5 last:mb-0",
+    taskItem: "mb-0.5 last:mb-0",
+    blockquote: "mb-2 border-l-2 border-border pl-4 text-muted-foreground",
+    codeBlock: "mb-2 bg-muted rounded-lg px-3 py-2 text-foreground",
+    blockMath: "mb-2",
+    horizontalRule: "h-px bg-border my-3",
+    bulletList: "mb-2 pl-6",
+    orderedList: "mb-2 pl-6",
+    table: "mb-2",
+    tableHeader: "bg-muted/50 border border-border px-3 py-1.5 font-semibold text-left",
+    tableCell: "border border-border px-3 py-1.5",
+  },
+  marks: {
+    bold: "font-semibold",
+    italic: "italic",
+    code: `${INLINE_CODE_CLASS} px-1`,
     highlight: "bg-primary/25 rounded",
     strike: "line-through text-muted-foreground",
     link: "text-primary underline",
@@ -111,6 +152,8 @@ const RICH_CLASSES: RichEditorClasses = {
 
 /** The block paper's left margin, where the `+` handle stands; hosts align their header rows to it. */
 export const PAPER_MARGIN = SPACE[48];
+/** The paper's column: a 720pt text measure between even margins; hosts center it. */
+export const PAPER_COLUMN = 720 + 2 * PAPER_MARGIN;
 
 /** Blocks that are items of a list: each gets its own `+` handle, as in upstream BlockEditorDemo. */
 const HANDLE_ITEMS = new Set(["listItem", "taskItem"]);
@@ -652,31 +695,27 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
 
   const richStyles = (): RichEditorStyles => {
     const isBlock = props.mode === "block";
-    // Fullscreen paper (`block`) uses comfortable reading scale (14/24, 1.71 line-height);
-    // inline stream composer matches the 13/19 body scale of timeline cards.
+    // The paper (`block`) reads at `READING`; the inline stream composer matches the 13/19 body
+    // of the timeline cards it sits among.
     const bodyTypo = isBlock
-      ? {
-          fontFamily: SANS,
-          fontSize: FONT_SIZE.strong,
-          lineHeight: LINE_HEIGHT.title,
-        }
-      : {
-          fontFamily: SANS,
-          fontSize: FONT_SIZE.body,
-          lineHeight: LINE_HEIGHT.body,
-        };
+      ? { fontFamily: SANS, ...READING.body }
+      : { fontFamily: SANS, fontSize: FONT_SIZE.body, lineHeight: LINE_HEIGHT.body };
+    const codeTypo = isBlock
+      ? { fontFamily: MONO, ...READING.code }
+      : { fontFamily: MONO, fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption };
     return {
       root: bodyTypo,
       placeholder: bodyTypo,
       listMarker: bodyTypo,
       content: isBlock
         ? {
-            // Upstream `pl-16 pr-10 py-8`, on our scale: the margin holds the `+` with a 12pt gap
-            // to the text (see `computeHandleAtPos`). Block spacing is in `RICH_CLASSES`.
+            // Upstream `pl-16 pr-10 py-8`, on our scale and even on both sides: the left margin
+            // holds the `+` with a 12pt gap to the text (see `computeHandleAtPos`). Block spacing
+            // is in `RICH_CLASSES`.
             paddingLeft: PAPER_MARGIN,
-            paddingRight: SPACE[32],
-            paddingTop: SPACE[4],
-            paddingBottom: SPACE[32],
+            paddingRight: PAPER_MARGIN,
+            paddingTop: SPACE[16],
+            paddingBottom: SPACE[48],
           }
         : {
             paddingHorizontal: SPACE[4],
@@ -687,14 +726,15 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
         blockquote: bodyTypo,
         tableHeader: bodyTypo,
         tableCell: bodyTypo,
-        "heading[level=1]": { fontFamily: SANS },
-        "heading[level=2]": { fontFamily: SANS },
-        "heading[level=3]": { fontFamily: SANS },
-        "heading[level=4]": { fontFamily: SANS },
-        codeBlock: { fontFamily: MONO, fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption },
+        "heading[level=1]": { fontFamily: SANS, ...(isBlock ? READING.h1 : TYPE.title) },
+        "heading[level=2]": { fontFamily: SANS, ...(isBlock ? READING.h2 : TYPE.strong) },
+        "heading[level=3]": { fontFamily: SANS, ...(isBlock ? READING.h3 : TYPE.strong) },
+        "heading[level=4]": { fontFamily: SANS, ...(isBlock ? READING.h4 : TYPE.body) },
+        codeBlock: codeTypo,
       },
       marks: {
-        code: { fontFamily: MONO, fontSize: FONT_SIZE.caption },
+        // Inline code a step under the prose (its ink is in `INLINE_CODE_CLASS`).
+        code: { fontFamily: MONO, fontSize: codeTypo.fontSize },
       },
     };
   };
@@ -764,7 +804,7 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
           editable={!props.readOnly}
           placeholder={props.placeholder}
           autoFocus={props.autoFocus}
-          classes={RICH_CLASSES}
+          classes={props.mode === "block" ? RICH_CLASSES : STREAM_CLASSES}
           styles={richStyles()}
           style={{ flex: 1, width: "100%" }}
           onContentSizeChange={(e) => {
