@@ -15,26 +15,27 @@ import {
 import type { SnippetSummaryItem, TrdChapter, TrdPreflightIssue, TrdSummaryItem } from "./snippets/types";
 
 describe("Phase 10 NavRail order, hiding and dynamic shortcuts", () => {
-  test("defaults to 训练 / 信息 / 算法库 / 出题 / 工具 with settings last", () => {
+  test("defaults to 训练 / 笔记 / 信息 / 算法库 / 出题 / 工具 with settings last", () => {
     const opts = { hasWorkspace: true };
-    expect(visibleSpaces(opts)).toEqual(["training", "info", "snippets", "authoring", "tools", "settings"]);
+    expect(visibleSpaces(opts)).toEqual(["training", "notes", "info", "snippets", "authoring", "tools", "settings"]);
     expect(shortcutForSpace("training", opts)).toBe("mod+1");
-    expect(shortcutForSpace("authoring", opts)).toBe("mod+4");
-    expect(shortcutForSpace("settings", opts)).toBe("mod+6");
+    expect(shortcutForSpace("notes", opts)).toBe("mod+2");
+    expect(shortcutForSpace("authoring", opts)).toBe("mod+5");
+    expect(shortcutForSpace("settings", opts)).toBe("mod+7");
   });
 
   test("follows the user's order, appending spaces it does not mention and dropping stale ids", () => {
-    expect(orderedTopSpaces(["authoring", "bogus", "training"])).toEqual(["authoring", "training", "info", "snippets", "tools"]);
+    expect(orderedTopSpaces(["authoring", "bogus", "training"])).toEqual(["authoring", "training", "notes", "info", "snippets", "tools"]);
     const opts = { hasWorkspace: true, order: ["tools", "authoring"] };
-    expect(visibleSpaces(opts)).toEqual(["tools", "authoring", "training", "info", "snippets", "settings"]);
+    expect(visibleSpaces(opts)).toEqual(["tools", "authoring", "training", "notes", "info", "snippets", "settings"]);
     expect(shortcutForSpace("tools", opts)).toBe("mod+1");
   });
 
   test("hides spaces and shifts shortcuts, but never hides tools or settings", () => {
     const opts = { hasWorkspace: true, hidden: ["snippets", "tools", "settings"] };
-    expect(visibleSpaces(opts)).toEqual(["training", "info", "authoring", "tools", "settings"]);
+    expect(visibleSpaces(opts)).toEqual(["training", "notes", "info", "authoring", "tools", "settings"]);
     expect(shortcutForSpace("snippets", opts)).toBeUndefined();
-    expect(shortcutForSpace("authoring", opts)).toBe("mod+3");
+    expect(shortcutForSpace("authoring", opts)).toBe("mod+4");
   });
 
   test("shows only tools and settings when no workspace is open", () => {

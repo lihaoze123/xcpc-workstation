@@ -7,7 +7,7 @@ use crate::service::InfoService;
 use crate::wiki_kpack::{
     build_kpack, build_kpack_with_limit, import_kpack, parse_and_validate_kpack_manifest,
 };
-use crate::wiki_model::{WikiLayoutFlavor, WikiNoteInput, WikiSearchQuery};
+use crate::wiki_model::{WikiLayoutFlavor, WikiSearchQuery};
 use crate::wiki_nav::{parse_literate_nav, parse_mkdocs_yml, parse_zensical_toml};
 use crate::wiki_parser::{
     WikiParseContext, apply_mitex_compat_preamble, expand_snippets, normalize_math_delimiters,
@@ -434,7 +434,6 @@ fn incremental_sync_snippet_invalidation_redirect_uid_and_orphaned_notes() {
     assert_eq!(rep2[0].files_parsed, 0);
     assert_eq!(rep2[0].files_skipped_stat, 2);
 
-    // Attach personal notes to both docs
     let seg_uid = svc
         .wiki_resolve_doc_by_path(&pack.pack_id, "ds/seg.md")
         .unwrap()
@@ -443,23 +442,6 @@ fn incremental_sync_snippet_invalidation_redirect_uid_and_orphaned_notes() {
         .wiki_resolve_doc_by_path(&pack.pack_id, "ds/temp.md")
         .unwrap()
         .unwrap();
-
-    svc.wiki_upsert_note(&WikiNoteInput {
-        note_id: None,
-        doc_uid: seg_uid.clone(),
-        anchor_id: Some("实现".to_string()),
-        body_md: "注意 4 倍空间".to_string(),
-        tags: vec!["踩坑".to_string()],
-    })
-    .unwrap();
-    svc.wiki_upsert_note(&WikiNoteInput {
-        note_id: None,
-        doc_uid: temp_uid.clone(),
-        anchor_id: None,
-        body_md: "重要笔记不应丢失".to_string(),
-        tags: vec![],
-    })
-    .unwrap();
 
     // Modify included snippet file -> consumer `ds/seg.md` must be invalidated & re-parsed
     fs::write(
@@ -486,7 +468,7 @@ fn incremental_sync_snippet_invalidation_redirect_uid_and_orphaned_notes() {
     assert_eq!(rep4[0].docs_migrated_uid, 1);
     assert_eq!(rep4[0].docs_removed_or_orphaned, 1);
 
-    // Moved doc inherited original `seg_uid` and still has its note!
+    // Moved doc inherited original `seg_uid`.
     let new_uid = svc
         .wiki_resolve_doc_by_path(&pack.pack_id, "ds/segment-tree.md")
         .unwrap()
@@ -498,15 +480,9 @@ fn incremental_sync_snippet_invalidation_redirect_uid_and_orphaned_notes() {
         .unwrap();
     assert_eq!(old_redirect_uid, seg_uid);
 
-    let seg_notes = svc.wiki_get_notes(Some(&seg_uid), None, None).unwrap();
-    assert_eq!(seg_notes.len(), 1);
-    assert_eq!(seg_notes[0].body_md, "注意 4 倍空间");
-
-    // Deleted doc's note survives with `orphaned` status!
-    let temp_notes = svc.wiki_get_notes(Some(&temp_uid), None, None).unwrap();
-    assert_eq!(temp_notes.len(), 1);
-    assert_eq!(temp_notes[0].doc_status.as_str(), "orphaned");
-    assert_eq!(temp_notes[0].body_md, "重要笔记不应丢失");
+    // The deleted doc stays registered as `orphaned`.
+    let temp_reg = svc.db.get_wiki_doc_registry(&temp_uid).unwrap().unwrap();
+    assert_eq!(temp_reg.status.as_str(), "orphaned");
 }
 
 #[test]
@@ -957,14 +933,6 @@ fn mount_rejects_folders_without_markdown_and_relocate_keeps_identity() {
         .unwrap()[0]
         .doc_uid
         .clone();
-    svc.wiki_upsert_note(&WikiNoteInput {
-        note_id: None,
-        doc_uid: doc_uid.clone(),
-        anchor_id: None,
-        body_md: "记住容量倒序".to_string(),
-        tags: vec![],
-    })
-    .unwrap();
 
     // The folder moves: listed as missing, skipped by sync-all, still readable.
     let moved = dir.path().join("notes-moved");
@@ -981,8 +949,6 @@ fn mount_rejects_folders_without_markdown_and_relocate_keeps_identity() {
     let (relocated, _) = svc.wiki_relocate_pack(&pack.pack_id, &moved).unwrap();
     assert_eq!(relocated.pack_id, pack.pack_id);
     assert!(!svc.wiki_list_packs().unwrap()[0].root_missing);
-    let notes = svc.wiki_get_notes(Some(&doc_uid), None, None).unwrap();
-    assert_eq!(notes.len(), 1);
     assert_eq!(svc.wiki_get_doc(&doc_uid).unwrap().title, "背包");
 }
 

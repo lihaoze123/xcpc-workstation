@@ -5,10 +5,10 @@
 //   problem letter opens its popover, Enter records AC, W records WA. Time up ends the VP and
 //   opens the review; ending early asks once.
 // - Review (`ended_at != null`): the unfrozen standings with one summary line (rank, medal,
-//   solved, penalty) and notes in a right drawer that save themselves. What to upsolve lives in
-//   训练 → 做题 (Phase 10 §2.3), where this view opens.
+//   solved, penalty) and an entry to the round's review notes (笔记, Phase 10 §4.4). What to
+//   upsolve lives in 训练 → 做题 (Phase 10 §2.3), where this view opens.
 
-import { cleanup, colorScheme, computed, effect, keymap, Scroll, signal, Text, View } from "nsh";
+import { cleanup, colorScheme, computed, effect, keymap, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { t } from "../i18n";
 import { Btn, DelayedSpinner, FOCUS_RING, IconBtn, tip } from "../kit";
@@ -16,9 +16,10 @@ import { DetailHeader } from "../layout";
 import { AppMenu, MoreTrigger, type MenuEntry } from "../Menu";
 import { DialogHeader, Modal } from "../Modal";
 import { oklchToHex } from "../oklch";
-import { bumpInfoRevision, preview, refresh } from "../store";
+import { bumpInfoRevision, notesEnabled, openNotes, preview, refresh } from "../store";
+import { noteCount } from "../notes/notesBridge";
 import { showToast } from "../Toast";
-import { CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
+import { CONTROL, FONT_SIZE, FONT_WEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
 import {
   computeVpProgress,
   formatClockHms,
@@ -33,8 +34,6 @@ import { isPodiumMedal, medalAccentStyle, medalLabel, StandingsTable, type Pinne
 import type { BoardRunStatus, BoardStandings, VpFinishSummary, VpRun, VpSession } from "./types";
 
 const SPEEDS = [1, 2, 5, 10] as const;
-const NOTES_DRAWER_W = 320;
-const NOTES_SAVE_DELAY_MS = 1000;
 const PROGRESS_H = 3;
 
 export function VpView(props: { sessionId: string; active: boolean; onBack: () => void }) {
@@ -60,11 +59,9 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
   const finishConfirmOpen = signal(false);
   const finishing = signal(false);
 
-  const notesOpen = signal(false);
-  const notesDraft = signal("");
-  const notesDirty = signal(false);
-
   const finished = computed(() => isVpFinished(session()));
+  /** Notes about this round (any of its VPs or problems). */
+  const notesCount = () => noteCount(`contest:${session()?.contest_id ?? ""}`);
   const durationSeconds = computed(() => standings()?.duration_seconds ?? 18000);
   const frozenSeconds = computed(() => standings()?.frozen_seconds ?? 3600);
   const remaining = computed(() => vpRemainingSeconds(elapsed(), durationSeconds()));
@@ -90,7 +87,6 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
         elapsed.set(loaded.elapsed_seconds);
         lastPersistedElapsed = loaded.elapsed_seconds;
       }
-      if (!notesDirty()) notesDraft.set(loaded.notes_md ?? "");
     }
     runs.set(parseInfoReport<VpRun[]>(preview.infoListVpRuns(props.sessionId), []));
   }
@@ -203,8 +199,6 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
         standings.set(summary.standings);
         elapsed.set(summary.session.elapsed_seconds);
         lastPersistedElapsed = summary.session.elapsed_seconds;
-        notesDraft.set(summary.session.notes_md ?? "");
-        notesDirty.set(false);
       } else {
         loadSessionAndRuns();
         void recomputeStandings();
@@ -222,23 +216,6 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
   function requestFinish() {
     if (remaining() > 0) finishConfirmOpen.set(true);
     else void finishVp();
-  }
-
-  let notesTimer: ReturnType<typeof setTimeout> | undefined;
-  function saveNotesNow() {
-    if (notesTimer) clearTimeout(notesTimer);
-    notesTimer = undefined;
-    if (!notesDirty() || !props.sessionId) return;
-    const res = preview.infoUpdateVpNotes(props.sessionId, notesDraft());
-    if (!res.ok) {
-      showToast({ tone: "issues", text: res.error ?? t("info.vp.review.notesSaveFailed") });
-      return;
-    }
-    notesDirty.set(false);
-  }
-  function scheduleNotesSave() {
-    if (notesTimer) clearTimeout(notesTimer);
-    notesTimer = setTimeout(saveNotesNow, NOTES_SAVE_DELAY_MS);
   }
 
 
@@ -284,7 +261,6 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
 
   cleanup(() => {
     if (filterTimer) clearTimeout(filterTimer);
-    saveNotesNow();
     if (!finished() && props.sessionId && elapsed() !== lastPersistedElapsed) {
       preview.infoUpdateVpElapsed(props.sessionId, elapsed());
     }
@@ -439,7 +415,6 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
             tooltip={tip(t("info.vp.backToBoards"))}
             onPress={() => {
               if (!finished()) persistElapsed(elapsed(), false);
-              saveNotesNow();
               props.onBack();
             }}
           />
@@ -504,16 +479,19 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
                   {t("info.vp.review.penaltyValue", { penalty: session()?.penalty_minutes ?? 0 })}
                 </Text>
               </View>
-              <IconBtn
-                testID="vp-notes-toggle"
-                icon="panelRight"
-                tone={notesOpen() ? "foreground" : "muted-foreground"}
-                tooltip={tip(notesOpen() ? t("info.vp.review.hideNotes") : t("info.vp.review.showNotes"))}
-                onPress={() => {
-                  if (notesOpen()) saveNotesNow();
-                  notesOpen.set(!notesOpen());
-                }}
-              />
+              <If when={notesEnabled()}>
+                <Btn
+                  testID="vp-notes-entry"
+                  size="sm"
+                  variant="ghost"
+                  icon="notebookPen"
+                  label={notesCount() > 0 ? t("notes.entry.review", { count: notesCount() }) : t("notes.entry.reviewEmpty")}
+                  onPress={() => {
+                    const cid = session()?.contest_id;
+                    if (cid) openNotes({ link: `contest:${cid}` });
+                  }}
+                />
+              </If>
             </If>
           </>
         }
@@ -570,30 +548,6 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
           </If>
         </View>
 
-        <If when={finished() && notesOpen()}>
-          <View testID="vp-notes-drawer" class="border-l border-border bg-card" style={{ width: NOTES_DRAWER_W, flexShrink: 0, padding: SPACE[12], gap: SPACE[8] }}>
-            <Text style={{ ...TYPE.caption, fontWeight: FONT_WEIGHT.semibold }} class="text-secondary-foreground">
-              {t("info.vp.review.notesTitle")}
-            </Text>
-            <Scroll style={{ flex: 1 }}>
-              <Input
-                testID="vp-notes-input"
-                multiline
-                autoFocus
-                value={notesDraft()}
-                placeholder={t("info.vp.review.notesPlaceholder")}
-                onChange={(e) => {
-                  notesDraft.set(e.value);
-                  notesDirty.set(true);
-                  scheduleNotesSave();
-                }}
-                onBlur={saveNotesNow}
-                class="bg-transparent text-foreground placeholder:text-muted-foreground"
-                style={{ minHeight: 240, fontSize: FONT_SIZE.body, lineHeight: LINE_HEIGHT.body }}
-              />
-            </Scroll>
-          </View>
-        </If>
       </View>
 
       <Modal open={finishConfirmOpen()} onClose={() => finishConfirmOpen.set(false)} width={400} testID="vp-finish-confirm-modal">

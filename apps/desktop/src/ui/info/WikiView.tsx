@@ -8,7 +8,6 @@
 //   and relocating report indexing progress in the toast; packs sync quietly in the background
 
 import {
-  cleanup,
   computed,
   effect,
   keymap,
@@ -260,9 +259,6 @@ function SearchHitRow(props: { hit: WikiSearchHit; query: string; showPack: bool
         >
           {props.hit.title}
         </TruncText>
-        <If when={props.hit.has_personal_note}>
-          <Icon name="filePenLine" size="sm" tone="muted-foreground" />
-        </If>
         <If when={props.showPack}>
           <Text style={{ ...TYPE.caption, flexShrink: 0, numberOfLines: 1 }} class="text-muted-foreground">
             {props.hit.pack_name}
@@ -393,10 +389,8 @@ export function WikiView(props: { active: boolean }) {
   const activeTabId = signal<string | null>(null);
   const currentDoc = signal<WikiDoc | null>(null);
   const docSkillLinks = signal<SkillWikiLink[]>([]);
-  /** Bumped to ask the reader to scroll to the note / open in-page find. */
-  const noteRequest = signal(0);
+  /** Bumped to ask the reader to open in-page find. */
   const findRequest = signal(0);
-  let flushReaderNote: (() => void) | null = null;
   /** Where each tab's page was left (scroll offset by tab and page). */
   const tabScrollY = new Map<string, number>();
   let searchInput: { focus: () => void } | null = null;
@@ -524,7 +518,6 @@ export function WikiView(props: { active: boolean }) {
   }
 
   function loadDocument(docUid: string, opts?: { anchor?: string | null; newTab?: boolean }) {
-    flushReaderNote?.();
     const doc = wikiGetDoc(docUid);
     if (!doc) return;
 
@@ -575,7 +568,6 @@ export function WikiView(props: { active: boolean }) {
   }
 
   function handleNewTab() {
-    flushReaderNote?.();
     const created = createEmptyWikiTab(t("info.wiki.untitledTab"), activePackId());
     tabs.set([...tabs(), created]);
     activeTabId.set(created.id);
@@ -587,7 +579,6 @@ export function WikiView(props: { active: boolean }) {
 
   function handleSwitchTab(tabId: string) {
     if (tabId === activeTabId()) return;
-    flushReaderNote?.();
     const target = tabs().find((tb) => tb.id === tabId);
     if (!target) return;
     activeTabId.set(tabId);
@@ -596,7 +587,6 @@ export function WikiView(props: { active: boolean }) {
   }
 
   function handleCloseTab(tabId: string) {
-    if (tabId === activeTabId()) flushReaderNote?.();
     const res = closeWikiTab(tabs(), activeTabId(), tabId);
     tabs.set(res.tabs);
     activeTabId.set(res.activeTabId);
@@ -863,7 +853,6 @@ export function WikiView(props: { active: boolean }) {
     { when: "notEditing" },
   );
 
-  cleanup(() => flushReaderNote?.());
 
   const packMenuEntries = computed<MenuEntry[]>(() =>
     packs().map((p) => ({
@@ -1074,13 +1063,6 @@ export function WikiView(props: { active: boolean }) {
                   tooltip={tip(t("info.wiki.inPageSearchPlaceholder"), "mod+f")}
                   onPress={() => findRequest.set(findRequest() + 1)}
                 />
-                <IconBtn
-                  testID="wiki-note-jump"
-                  icon="filePenLine"
-                  disabled={!currentDoc()}
-                  tooltip={tip(t("info.wiki.note.jump"))}
-                  onPress={() => noteRequest.set(noteRequest() + 1)}
-                />
               </View>
             </View>
 
@@ -1099,7 +1081,6 @@ export function WikiView(props: { active: boolean }) {
               viewKey={viewKey()}
               restoreY={tabScrollY.get(viewKey()) ?? 0}
               onScrollY={(y) => tabScrollY.set(untracked(viewKey), y)}
-              noteRequest={noteRequest()}
               findRequest={findRequest()}
               onOpenSnippet={(slug) => jumpToSnippet(slug)}
               onLinkSkill={handleLinkSkill}
@@ -1107,9 +1088,6 @@ export function WikiView(props: { active: boolean }) {
               onOpenAncestor={openAncestor}
               onOpenPage={openPage}
               onOpenWikiLink={(packId, relPath, anchor) => openByPath(packId, relPath, anchor)}
-              registerNoteFlush={(flush) => {
-                flushReaderNote = flush;
-              }}
             />
           </View>
         </WithSidebar>

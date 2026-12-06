@@ -102,7 +102,7 @@ describe("Phase 9C Wiki URI, Prefix Routing & Pure Logic", () => {
   test("parses Zeal/Dash-style command palette prefixes and resolves pack hints", () => {
     expect(parseWikiPalettePrefix("oi:线段树")).toEqual({ mode: "pack", packHint: "oi", query: "线段树" });
     expect(parseWikiPalettePrefix("cp:dinic")).toEqual({ mode: "pack", packHint: "cp", query: "dinic" });
-    expect(parseWikiPalettePrefix("note:模逆元")).toEqual({ mode: "note", query: "模逆元" });
+    expect(parseWikiPalettePrefix("note:模逆元")).toBeNull();
     expect(parseWikiPalettePrefix("skill:graph.flow")).toEqual({ mode: "skill", query: "graph.flow" });
     expect(parseWikiPalettePrefix("segment tree")).toBeNull();
 
@@ -259,7 +259,8 @@ describe("Phase 9C WikiView Headless UI", () => {
     expect(app.accessibility("id:wiki-section-区间修改")).not.toBeNull();
     expect(app.accessibility("id:wiki-tabs")).not.toBeNull();
     expect(app.accessibility("id:wiki-blocked-image")).not.toBeNull();
-    expect(app.accessibility("id:wiki-note-add")).not.toBeNull();
+    // No note block in the page: notes live in 笔记 (the entry needs an open workspace).
+    expect(app.accessibility("id:wiki-note")).toBeNull();
     expect(app.accessibility("id:wiki-tasl-footer")).not.toBeNull();
     expect(app.accessibility("id:wiki-next")).not.toBeNull();
 

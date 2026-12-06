@@ -619,8 +619,6 @@ pub struct VpSession {
     pub final_medal: Option<BoardMedal>,
     pub solved_count: u32,
     pub penalty_minutes: u64,
-    #[serde(default)]
-    pub notes_md: String,
 }
 
 /// Single submission recorded for a VP virtual team.

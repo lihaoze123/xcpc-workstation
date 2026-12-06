@@ -64,7 +64,7 @@ pub use declarative::{
 pub use error::{InfoError, Result};
 pub use favicon::{FaviconStore, IconData, IconRequest, load_bundled_icon, normalize_icon};
 pub use feed::{ParsedFeed, parse_feed};
-pub use feed_render::{FeedRenderDoc, render_feed_markdown};
+pub use feed_render::{FeedRenderDoc, render_feed_markdown, render_note_markdown};
 pub use fetch::{FetchOptions, FetchOutcome, Fetcher, HttpFetcher};
 pub use model::{
     ContentFormat, CustomNavEntry, CustomNavInput, CustomNavPatch, DEFAULT_RETENTION_LIMIT,
@@ -99,10 +99,9 @@ pub use wiki_model::{
     KPACK_MAX_BYTES, KPACK_MAX_ENTRIES, KPACK_MAX_UNCOMPRESSED_BYTES, KpackBuildReport,
     KpackManifest, SkillWikiLink, TaslAttribution, WIKI_EXCERPT_MAX_CHARS, WIKI_MAX_SNIPPET_DEPTH,
     WikiAssetData, WikiCodeBlock, WikiDoc, WikiDocRegistryEntry, WikiDocStatus, WikiDocToc,
-    WikiLayoutFlavor, WikiMathDiagnostic, WikiMathFormula, WikiNavNode, WikiNote, WikiNoteInput,
-    WikiPack, WikiPackKind, WikiRedirect, WikiRedirectSource, WikiSearchHit, WikiSearchQuery,
-    WikiSection, WikiSectionMeta, WikiSkillResolution, WikiSyncReport, estimate_tokens,
-    normalize_rel_path,
+    WikiLayoutFlavor, WikiMathDiagnostic, WikiMathFormula, WikiNavNode, WikiPack, WikiPackKind,
+    WikiRedirect, WikiRedirectSource, WikiSearchHit, WikiSearchQuery, WikiSection, WikiSectionMeta,
+    WikiSkillResolution, WikiSyncReport, estimate_tokens, normalize_rel_path,
 };
 pub use wiki_nav::{
     ParsedPackConfig, build_flat_dir_nav, detect_cp_redirect_stub, detect_pack_config,

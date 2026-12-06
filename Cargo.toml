@@ -66,3 +66,4 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 quick-xml = "0.38"
 encoding_rs = "0.8"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+serde_yaml = "0.9"

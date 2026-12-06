@@ -36,6 +36,7 @@ mod guides;
 mod info_cli;
 mod info_mcp;
 mod mcp;
+mod notes_mcp;
 mod trd_cli;
 mod trd_mcp;
 mod views;
@@ -270,6 +271,11 @@ enum Command {
         #[command(subcommand)]
         action: TrainingCommand,
     },
+    /// Read the workspace's notes (`notes/*.md`).
+    Notes {
+        #[command(subcommand)]
+        action: NotesCommand,
+    },
     /// Manage Info Hub sources, dynamic feeds, navigation links, and OPML.
     Info {
         #[command(subcommand)]
@@ -281,6 +287,25 @@ enum Command {
     Fonts,
     /// Serve MCP on stdin and stdout.
     Mcp,
+}
+
+#[derive(Subcommand)]
+enum NotesCommand {
+    /// List notes, newest first.
+    List {
+        /// Only notes carrying this tag (without `#`).
+        #[arg(long)]
+        tag: Option<String>,
+        /// Only notes linking this object: `<kind>:<target>` (e.g. `problems:board:<contest>/F`),
+        /// `contest:<board_contest_id>` for a whole VP round, or a bare target.
+        #[arg(long)]
+        link: Option<String>,
+    },
+    /// Show one note.
+    Show {
+        /// Note id (its file stem under `notes/`).
+        id: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1854,8 +1879,52 @@ fn run(cli: &Cli) -> Result<ExitCode, Fatal> {
         ),
         Command::Trd { action } => trd_cli::run_trd(cli, action),
         Command::Training { action } => run_training(cli, action),
+        Command::Notes { action } => run_notes(cli, action),
         Command::Info { action } => info_cli::run_info(cli, action),
     }
+}
+
+fn run_notes(cli: &Cli, action: &NotesCommand) -> Result<ExitCode, Fatal> {
+    let ws = open_workspace(cli)?;
+    match action {
+        NotesCommand::List { tag, link } => {
+            let index = ws.notes_index()?;
+            let sessions = notes_mcp::link_sessions(link.as_deref());
+            let notes = xcpc_app::notes::select_notes(
+                &index,
+                "",
+                tag.as_deref(),
+                link.as_deref(),
+                &sessions,
+            );
+            if cli.json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&json!({ "ok": true, "notes": notes }))
+                        .expect("serializable")
+                );
+            } else {
+                for n in notes {
+                    let first = n.body.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
+                    println!("{}\t{}", n.id, first);
+                }
+            }
+        }
+        NotesCommand::Show { id } => {
+            let note = ws.read_note(id)?;
+            if cli.json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&json!({ "ok": true, "note": note }))
+                        .expect("serializable")
+                );
+            } else {
+                println!("{}\n", note.created);
+                println!("{}", note.body);
+            }
+        }
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 fn split_plugin_ref<'a>(raw: &'a str, label: &str) -> Result<(&'a str, &'a str), Fatal> {

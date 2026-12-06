@@ -65,7 +65,7 @@ XCPC 选手在日常刷题、组队模拟赛与区域赛备赛中，高频依赖
 - **FR-201 三大开放协议离线看榜**：Core 原生内置 **RankLand（`.srk.json` v0.3.14）**、**XCPCIO 静态协议**（宽容反序列化兼容历史方言）与 **CLICS Contest API**（DOMjudge `/api/v4` 及本地包）；`rank.iccpc.cn`/CSGOJ、CF Gym、QOJ、牛客统一隔离在 QuickJS `info_source` 插件层；毫秒级过滤学校/队伍/分组、查一血与金银铜奖牌线。
 - **FR-202 统一选赛与防剧透 5h 本地 VP**：「榜单」只有一个赛站选择器（按年分组、热身赛折叠），详情区提供「开始 VP」与「查看终榜」两个动作，终榜仅在主动查看时加载；终榜/VP/复盘共用一张表（单列 `#`，「仅正式队」切换为正式队排名）；VP 按经过时间实时重算排名与过题率，配备封榜窗口进度条，「选项」菜单可切换赛制（跟随原比赛 / ICPC / CCPC 2026）与 1h 封榜（`usesFreeze`），`⋯` 菜单提供倍速与 ±5 分钟校正。
 - **FR-203 零依赖手动记分**：点置顶本队行的题目格子（或按题号键）弹出浮层一键 `+AC` / `+WA`，浮层内可改时间与删除误触，彻底脱离外部 OJ 自动同步，保持轻量离线闭环。
-- **FR-204 复盘与「训练」可控联动**：结束后自动揭榜、按真实过题率生成建议补题顺序、支持复盘笔记；永久保存在用户全局历史中，支持一键同步写入当前工作区 `training/logs.jsonl`（不污染无关工作区）。
+- **FR-204 复盘与「训练」可控联动**：结束后自动揭榜、按真实过题率生成建议补题顺序（复盘笔记自 Phase 10 起在「笔记」空间）；永久保存在用户全局历史中，支持一键同步写入当前工作区 `training/logs.jsonl`（不污染无关工作区）。
 - **FR-205 CLI 与只读 MCP 扩展**：`xcpc info board` / `xcpc info vp` 子命令 + `info_list_boards`、`info_get_board_summary`、`info_list_vp_sessions` 三个只读 MCP 工具。
 
 ### 4.3 Phase 3：离线算法百科引擎
@@ -73,7 +73,7 @@ XCPC 选手在日常刷题、组队模拟赛与区域赛备赛中，高频依赖
 - **FR-301 本地直挂一等公民 + `.tar.zst` 知识包**：直接挂载本地 `git clone --depth=1` 的 OI-wiki / CP-Algorithms / 个人笔记仓库；支持导入纯声明式 `.kpack.tar.zst`（`64 MiB` 门禁超限自动拆媒体包、CC BY-SA 4.0 TASL 四要素署名、严禁混编 CC BY-NC-SA 4.0 的 USACO Guide）。
 - **FR-302 纯 Rust 五阶段零运行时解析**：容错 `mkdocs.yml`（丢弃 `!!python/...`、`!ENV`，支持 `literate-nav`）+ `--8<--` 安全展开（防穿越、禁 URL 拉取）+ 递归缩进状态机处理 `!!!`/`???`/`???+`/`===` + `mitex` 兼容 Preamble 与逐公式独立降级 + 本地配图沙箱与外链图拦截。
 - **FR-303 三层混合中文全文检索与无感增量同步**：`algo_aliases` 别名/标题瞬时路由 + 外部内容 FTS5 `trigram`（禁用 SQL 触发器，Rust WAL 显式事务维护）+ 纯 Rust 预切分 CJK Bigram/ASCII 辅助表；增量同步执行 `Stat → Hash → Parse` 与 `snippet_deps` 反向依赖失效追踪；支持 Zeal/Dash 风格 `Cmd+K` 前缀直达（`oi:`、`cp:`、`note:`、`skill:`）。
-- **FR-304 抗重构三方联动**：`<dataDir>/info.db` 维护逻辑 `doc_uid` + `pack_redirects` 传递闭包，确保上游搬迁时 `skill_wiki_links` 与词条级 `wiki_notes` 不失联；代码块支持「一键存为板子草稿」落 `snippets/drafts/` 并自动附带回链与 CC BY-SA 署名；提供 5 个渐进式只读 MCP 工具（`wiki_search`、`wiki_get_toc`、`wiki_get_section`、`wiki_get_notes`、`wiki_resolve_skill`）按 H2/H3 切片治理上下文窗口。
+- **FR-304 抗重构三方联动**：`<dataDir>/info.db` 维护逻辑 `doc_uid` + `pack_redirects` 传递闭包，确保上游搬迁时 `skill_wiki_links` 不失联（个人笔记 Phase 10 起改存工作区 `notes/`）；代码块支持「一键存为板子草稿」落 `snippets/drafts/` 并自动附带回链与 CC BY-SA 署名；提供 5 个渐进式只读 MCP 工具（`wiki_search`、`wiki_get_toc`、`wiki_get_section`、`wiki_resolve_skill`）按 H2/H3 切片治理上下文窗口。
 
 ---
 

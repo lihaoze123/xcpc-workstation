@@ -25,6 +25,7 @@ nav = [
     { "Views & Manual Logs" = "training/dashboard.md" },
     { "Progression: Skill Tree, Sheets & Achievements" = "training/progression.md" },
   ] },
+  { "Notes" = "notes/index.md" },
   { "Info Hub" = [
     "info/index.md",
     { "Directory & Feed Reader" = "info/nav-and-feed.md" },

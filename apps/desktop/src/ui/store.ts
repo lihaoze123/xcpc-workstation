@@ -267,7 +267,7 @@ export let splitRatio = clampRatio(prefs.splitRatio);
 export const splitRatioSignal = signal(splitRatio);
 
 /** Views with a collapsible left `Sidebar` (Phase 8F-Refine G-3); each remembers its own state. */
-export type SidebarView = "library" | "contests" | "snippets" | "trd" | "tools" | "wiki";
+export type SidebarView = "library" | "contests" | "snippets" | "trd" | "tools" | "wiki" | "notes";
 
 /** Persisted set of views whose sidebar is collapsed (default: all open). */
 const collapsedSidebars = signal<ReadonlySet<string>>(new Set(prefs.collapsedSidebars ?? []));
@@ -867,6 +867,29 @@ export function jumpToSnippet(slug: string) {
     space.set("snippets");
   });
   savePrefs({ lastSpace: "snippets", lastTarget: null, lastId: null, lastLabel: null });
+}
+
+// ── 笔记 (Phase 10 §4) ───────────────────────────────────────────────────────
+
+/** The object the timeline is narrowed to (`<kind>:<target>` or `contest:<id>`); `seq` changes per request. */
+export const notesContext = signal<{ link: string; seq: number } | undefined>(undefined);
+let notesContextSeq = 0;
+
+/** Whether the notes entry points (做题, wiki pages, skills, VP review) show. */
+export function notesEnabled(): boolean {
+  return hasWorkspace() && spaceEnabled("notes");
+}
+
+/** Opens 笔记, narrowed to the notes about `link` (or the whole timeline without it). */
+export function openNotes(opts?: { link?: string }) {
+  if (!notesEnabled()) return;
+  notesContext.set(opts?.link ? { link: opts.link, seq: ++notesContextSeq } : undefined);
+  goSpace("notes");
+}
+
+/** Leaves the timeline's narrowing. */
+export function clearNotesContext() {
+  notesContext.set(undefined);
 }
 
 /** Controls the collapsible "Advanced" block in Settings -> Toolchain (e.g. expanded when jumping from offline Library Checker toast). */

@@ -38,6 +38,7 @@ mod example_en;
 mod example_packages;
 mod example_snippets;
 pub mod index;
+pub mod notes;
 pub mod snippets;
 pub mod watcher;
 
@@ -60,6 +61,10 @@ pub use example::{
     init_example_workspace_with_template,
 };
 pub use index::{IndexedFrozenItem, WorkspaceIndex};
+pub use notes::{
+    NOTE_LINK_KINDS, NOTES_ASSETS_DIR, NOTES_DIR, Note, NoteLinks, NotesIndex, check_note_id,
+    extract_note_tags,
+};
 pub use snippets::DEFAULT_HASH_INTERVAL;
 pub use watcher::{SelfWriteTracker, WatchEvent, WorkspaceWatcher};
 

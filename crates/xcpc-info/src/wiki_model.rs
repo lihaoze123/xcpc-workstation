@@ -342,10 +342,6 @@ pub struct WikiDocToc {
     #[serde(default)]
     pub skill_links: Vec<SkillWikiLink>,
     #[serde(default)]
-    pub note_count: usize,
-    #[serde(default)]
-    pub notes_summary: Vec<String>,
-    #[serde(default)]
     pub sections: Vec<WikiSectionMeta>,
 }
 
@@ -377,8 +373,6 @@ pub struct WikiDoc {
     pub upstream_url: Option<String>,
     #[serde(default)]
     pub skill_links: Vec<SkillWikiLink>,
-    #[serde(default)]
-    pub notes: Vec<WikiNote>,
     /// The reader's block tree (`TextViewDocument` sections), built from `body_md`.
     #[serde(default)]
     pub render: crate::wiki_render::WikiRenderDoc,
@@ -392,8 +386,6 @@ pub struct WikiSearchQuery {
     pub pack_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skill_node_id: Option<String>,
-    #[serde(default)]
-    pub include_notes: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<usize>,
 }
@@ -410,7 +402,6 @@ pub struct WikiSearchHit {
     pub section_id: String,
     pub excerpt: String,
     pub est_tokens: usize,
-    pub has_personal_note: bool,
     pub score: f64,
     /// Where the query matched in the best section: `title`, `heading` or `body`.
     #[serde(default)]
@@ -513,38 +504,6 @@ pub struct WikiRedirect {
     pub source: WikiRedirectSource,
 }
 
-/// User personal note attached to a wiki document or section anchor (stored in `info.db`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WikiNote {
-    pub note_id: String,
-    pub doc_uid: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub anchor_id: Option<String>,
-    pub body_md: String,
-    #[serde(default)]
-    pub tags: Vec<String>,
-    pub updated_at: i64,
-    #[serde(default)]
-    pub doc_status: WikiDocStatus,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub doc_title: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pack_id: Option<String>,
-}
-
-/// Input payload for creating or updating a personal wiki note.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WikiNoteInput {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub note_id: Option<String>,
-    pub doc_uid: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub anchor_id: Option<String>,
-    pub body_md: String,
-    #[serde(default)]
-    pub tags: Vec<String>,
-}
-
 /// N:M bidirectional link between a skill tree node (`builtin:xcpc-default`) and a wiki doc.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SkillWikiLink {
@@ -575,8 +534,6 @@ pub struct WikiSkillResolution {
     pub skill_node_id: String,
     #[serde(default)]
     pub docs: Vec<WikiDocToc>,
-    #[serde(default)]
-    pub notes: Vec<WikiNote>,
 }
 
 /// Summary report returned after incremental wiki sync.

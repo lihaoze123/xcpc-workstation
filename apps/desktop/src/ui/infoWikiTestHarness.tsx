@@ -4,7 +4,7 @@
 
 import { mount, signal, View } from "nsh";
 import { languagePref } from "./i18n";
-import type { WikiDoc, WikiNavNode, WikiNote, WikiPack } from "./info/types";
+import type { WikiDoc, WikiNavNode, WikiPack } from "./info/types";
 import { setWikiBridgeOverride } from "./info/wikiBridge";
 import { WikiView } from "./info/WikiView";
 import { Btn } from "./kit";
@@ -130,7 +130,6 @@ const SAMPLE_DOC_SEG: WikiDoc = {
       origin: "builtin",
     },
   ],
-  notes: [],
 };
 
 const SAMPLE_DOC_BIT: WikiDoc = {
@@ -153,11 +152,9 @@ const SAMPLE_DOC_BIT: WikiDoc = {
     ],
   },
   skill_links: [],
-  notes: [],
 };
 
 const mountedMode = signal(false);
-const notesStore: WikiNote[] = [];
 
 setWikiBridgeOverride({
   infoWikiListPacks: () => ({ ok: true, reportJson: JSON.stringify(mountedMode() ? [SAMPLE_PACK, SAMPLE_PLUGIN_PACK] : []) }),
@@ -174,21 +171,6 @@ setWikiBridgeOverride({
     ok: true,
     reportJson: JSON.stringify(docUid === "doc-seg" ? SAMPLE_DOC_SEG.skill_links : []),
   }),
-  infoWikiGetNotes: (docUid) => ({
-    ok: true,
-    reportJson: JSON.stringify(notesStore.filter((n) => !docUid || n.doc_uid === docUid)),
-  }),
-  infoWikiUpsertNote: (docUid, anchorId, bodyMd) => {
-    const note: WikiNote = {
-      note_id: `note-${docUid}`,
-      doc_uid: docUid,
-      anchor_id: anchorId ?? null,
-      body_md: bodyMd ?? "",
-      updated_at: 1700000100,
-    };
-    notesStore.splice(0, notesStore.length, note);
-    return { ok: true, reportJson: JSON.stringify(note) };
-  },
   infoWikiSearch: (query) => ({
     ok: true,
     reportJson: JSON.stringify(
@@ -204,7 +186,6 @@ setWikiBridgeOverride({
               section_id: "区间修改",
               excerpt: "线段树的懒标记下传。",
               est_tokens: 10,
-              has_personal_note: false,
               score: 1,
               match_kind: "heading",
               more_matches: 2,

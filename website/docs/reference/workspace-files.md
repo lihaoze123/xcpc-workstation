@@ -411,3 +411,19 @@ line_height = 22
 [radius]
 base = 8
 ```
+
+---
+
+## 11. `notes/<id>.md`（笔记）
+
+位于工作区 `notes/`，一条笔记一个 Markdown 文件，文件名（不含 `.md`）即笔记 ID；应用新建的笔记以创建时间命名（`YYYYMMDD-HHmmss.md`），粘贴的图片保存在 `notes/assets/`。
+
+### 字段说明
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `created` | `string` | 否 | 创建时间（ISO-8601）。缺省时取文件名中的时间，再退回文件修改时间。 |
+| `updated` | `string` | 否 | 最后编辑时间（ISO-8601），由应用在保存时更新。 |
+| `links` | `table` | 否 | 关联对象，各项均为字符串数组且可省略：`problems`（`board:<比赛>/<题号>` 或 `<平台>:<题号>`）、`vps`（VP 会话 ID）、`wikis`（百科 `doc_uid`）、`skills`（技能节点 ID）、`snippets`（算法模板 slug）。 |
+
+标签写在正文中（`#tag`，代码与公式除外）；frontmatter 中已有的 `tags` 会合并读取，应用不写入。其余未知字段在保存时原样保留。详见[笔记](../notes/index.md)。

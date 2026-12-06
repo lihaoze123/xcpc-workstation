@@ -34,6 +34,7 @@ pub fn render_feed_markdown(content_md: &str, article_url: Option<&str>) -> Feed
     let (blocks, footnotes) = render_blocks(content_md, true, true);
     let ctx = Ctx {
         base: base.as_ref(),
+        local_images: false,
     };
     FeedRenderDoc {
         blocks: ctx.blocks(blocks),
@@ -47,8 +48,39 @@ pub fn render_feed_markdown(content_md: &str, article_url: Option<&str>) -> Feed
     }
 }
 
+/// Builds a note's document (Phase 10 §4.2): like an article, except that images under the
+/// note's own `assets/` stay images (the app loads them from `notes/assets/`), and single
+/// newlines stay line breaks.
+pub fn render_note_markdown(body_md: &str) -> FeedRenderDoc {
+    let (blocks, footnotes) = render_blocks(body_md, true, true);
+    let ctx = Ctx {
+        base: None,
+        local_images: true,
+    };
+    FeedRenderDoc {
+        blocks: ctx.blocks(blocks),
+        footnotes: footnotes
+            .into_iter()
+            .map(|f| RenderFootnote {
+                children: ctx.blocks(f.children),
+                ..f
+            })
+            .collect(),
+    }
+}
+
+/// `assets/<name>` with a plain file name (no scheme, no `..`, no sub-directories).
+fn is_note_asset(src: &str) -> bool {
+    src.strip_prefix("assets/")
+        .or_else(|| src.strip_prefix("./assets/"))
+        .is_some_and(|name| {
+            !name.is_empty() && !name.starts_with('.') && !name.contains(['/', '\\', ':'])
+        })
+}
+
 struct Ctx<'a> {
     base: Option<&'a Url>,
+    local_images: bool,
 }
 
 impl Ctx<'_> {
@@ -135,6 +167,10 @@ impl Ctx<'_> {
                         // its text stays, the link goes.
                         None => out.extend(content),
                     }
+                }
+                RenderInline::Image { src, alt } if self.local_images && is_note_asset(&src) => {
+                    let src = src.trim_start_matches("./").to_owned();
+                    out.push(RenderInline::Image { src, alt });
                 }
                 RenderInline::Image { src, alt } => {
                     let mut attributes = BTreeMap::new();

@@ -16,7 +16,7 @@
    - **纯声明式 `knowledge_pack` 插件**：零 JS、免 `pending_trust` 信任弹窗，采用 `.tar.zst` 固实压缩与 `64 MiB` 门禁（超限自动拆分媒体伴生包），附带 CC BY-SA 4.0 TASL 署名元数据与可选 `skill_nodes` 映射表。
 2. **纯 Rust 零外部运行时解析**：基于现有 `pulldown-cmark` + `mitex` + `rusqlite`（FTS5）完成 `mkdocs.yml` / `literate-nav` 解析、OI-wiki 高频静态语法子集渲染与本地数学公式渲染，离线毫秒级首屏。
 3. **中文算法场景三层混合检索**：规避 SQLite FTS5 `unicode61` 中文零召回与 `trigram` 最短 3 字符盲区，以「竞赛别名/标题直达 + 外部内容 `trigram` + 纯 Rust 预切分 CJK Bigram/ASCII 无内容辅助表」实现 1 字符到长句全覆盖。
-4. **个人批注与抗重构三方联动**：词条级/小节级个人笔记独立存 `<dataDir>/info.db` 永不回写上游；通过逻辑 `doc_uid` + `pack_redirects` 传递闭包抵御上游目录重构；双向打通「训练 → 成长」技能树、`snippets/drafts/` 一键存板子草稿（含署名）与 5 个渐进式只读 MCP 工具。
+4. **抗重构三方联动**（个人笔记自 Phase 10 起统一在「笔记」空间，落盘工作区 `notes/`，词条页尾只留「记一笔 / 笔记 N」入口，见 [phase-10-training-notes-authoring.md](../phase-10-training-notes-authoring.md) §4）：通过逻辑 `doc_uid` + `pack_redirects` 传递闭包抵御上游目录重构；双向打通「训练 → 成长」技能树、`snippets/drafts/` 一键存板子草稿（含署名）与 4 个渐进式只读 MCP 工具。
 
 ### 1.2 明确不做（Non-Goals）
 
@@ -33,7 +33,7 @@
 ## 2. 信息架构与交互体验
 
 - **顶部分段**：`动态 | 导航 | 榜单 | 百科`（仍归属左侧「信息」槽位，不新增一级导航）。
-- **主界面骨架**：左侧树状目录（可折叠；阅读栏不足 560pt 时收起，展开后浮在正文上方）+ 正文阅读区（共享内嵌面板，1px `--border-subtle` 分隔，无嵌套卡片）。不设右侧面板：关联技能与算法库入口在标题下方一行，个人笔记在正文末尾，署名页脚之后是上一篇 / 下一篇（见 [9c-polish.md](./9c-polish.md) S-2、P-3、P-13）。
+- **主界面骨架**：左侧树状目录（可折叠；阅读栏不足 560pt 时收起，展开后浮在正文上方）+ 正文阅读区（共享内嵌面板，1px `--border-subtle` 分隔，无嵌套卡片）。不设右侧面板：关联技能与算法库入口在标题下方一行，正文末尾是「记一笔 / 笔记 N」入口（Phase 10），署名页脚之后是上一篇 / 下一篇（见 [9c-polish.md](./9c-polish.md) S-2、P-3、P-13）。
 - **高效键盘流（对标 Zeal / Dash / DevDocs）**：
   - 全局命令栏（`Cmd+K`）支持包前缀直达语法：`oi:线段树`、`cp:dinic`、`note:模逆元`、`skill:graph.flow`；
   - 支持多标签页（`Cmd+T` / `Cmd+W`，两个以上标签才显示标签栏）、页内查找（`Cmd+F` / `/`，浮层，`Enter` / `Shift+Enter` 跳转）、上一篇 / 下一篇（`[` / `]`）、面包屑（祖先）跳转与深浅色统一排版。
@@ -120,15 +120,7 @@ CREATE TABLE skill_wiki_links (
     PRIMARY KEY (skill_node_id, target_doc_uid)
 );
 
--- 4. 词条级 / 小节级个人批注
-CREATE TABLE wiki_notes (
-    note_id     TEXT PRIMARY KEY,
-    doc_uid     TEXT NOT NULL REFERENCES wiki_doc_registry(doc_uid),
-    anchor_id   TEXT,
-    body_md     TEXT NOT NULL,
-    tags_json   TEXT NOT NULL DEFAULT '[]',
-    updated_at  INTEGER NOT NULL
-);
+-- （原 4. wiki_notes 个人批注表已于 Phase 10 删除，笔记改存工作区 notes/）
 ```
 
 ### 5.2 三层混合中文全文检索（零 FFI、零词典依赖）
@@ -143,7 +135,7 @@ CREATE TABLE wiki_notes (
 
 1. **三层短路（`Stat → Hash → Parse`）**：并发扫描目录（跳过 `.git`/`node_modules`），`(rel_path, mtime_ns, byte_size)` 未变直接跳过；变动文件校验内容哈希（SHA-256），仅内容真变才进入解析；
 2. **`--8<--` 反向依赖失效**：维护 `snippet_deps(pack_id, target_rel_path, consumer_doc_path)`，任意被引用源码变动自动标脏所有关联 `.md`；
-3. **逻辑身份继承**：检测到删+增时，依次查询 `pack_redirects` 与 `(title_norm, content_fingerprint)` 自动继承原 `doc_uid`，彻底删页时将关联 `wiki_notes` 标为 `orphaned` 永久保留；
+3. **逻辑身份继承**：检测到删+增时，依次查询 `pack_redirects` 与 `(title_norm, content_fingerprint)` 自动继承原 `doc_uid`，彻底删页时将其注册项标为 `orphaned` 保留身份（技能映射不失联）；
 4. **空闲温和合并**：单事务原子提交后，空闲窗口异步执行 `INSERT INTO chunks_fts_trigram(chunks_fts_trigram) VALUES('merge', 16)`。
 
 ---
@@ -163,11 +155,10 @@ CREATE TABLE wiki_notes (
 
 | 工具名 | 核心参数 | 返回与上下文控制策略 |
 | :--- | :--- | :--- |
-| `wiki_search` | `query`、`pack_id?`、`skill_node_id?`、`include_notes?`、`limit`（默认 8） | 仅返回轻量元数据与 ≤180 字摘录（`doc_uid`、`title`、`heading_path`、`section_id`、`est_tokens`、`has_personal_note`），**严禁返回全文** |
-| `wiki_get_toc` | `doc_uid` | 返回标题、许可署名、关联 `skill_nodes`、个人笔记摘要及完整 H2/H3 大纲（含每节 `est_tokens` 与 `code_languages`） |
+| `wiki_search` | `query`、`pack_id?`、`skill_node_id?`、`limit`（默认 8） | 仅返回轻量元数据与 ≤180 字摘录（`doc_uid`、`title`、`heading_path`、`section_id`、`est_tokens`），**严禁返回全文** |
+| `wiki_get_toc` | `doc_uid` | 返回标题、许可署名、关联 `skill_nodes` 及完整 H2/H3 大纲（含每节 `est_tokens` 与 `code_languages`） |
 | `wiki_get_section` | `doc_uid`、`section_id`、`include_intro?`（默认 `true`）、`code_lang?`（如 `"cpp"` / `"none"`）、`max_chars?` | 按需返回单节正文；支持按语言过滤多语言选项卡或仅拉数学推导，严控 Token 上限 |
-| `wiki_get_notes` | `doc_uid?`、`skill_node_id?`、`query?` | 专门检索 `<dataDir>/info.db` 中的个人批注与踩坑记录 |
-| `wiki_resolve_skill` | `skill_node_id` | 从技能节点一站式返回关联百科章节大纲、个人笔记摘要与本地 `snippets/` 模板路径 |
+| `wiki_resolve_skill` | `skill_node_id` | 从技能节点一站式返回关联百科章节大纲与本地 `snippets/` 模板路径 |
 
 ---
 

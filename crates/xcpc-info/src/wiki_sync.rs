@@ -187,7 +187,7 @@ struct DiskMdFile {
 /// 1. Stat -> Hash -> Parse short-circuit
 /// 2. `--8<--` reverse dependency invalidation via `snippet_deps`
 /// 3. Logical `doc_uid` inheritance via `pack_redirects` & `(title_norm, content_fingerprint)`;
-///    preserve `wiki_notes` by marking deleted docs `orphaned`
+///    keep deleted docs registered as `orphaned`
 /// 4. Idle FTS5 segment merge
 pub fn sync_wiki_pack(
     info_db: &mut InfoDb,
@@ -483,7 +483,7 @@ pub fn sync_wiki_pack(
         active_path_to_uid.insert(file.rel_path.clone(), doc_uid);
     }
 
-    // Mark truly deleted (uninherited) docs as `orphaned` in info.db so `wiki_notes` survive permanently
+    // Mark truly deleted (uninherited) docs as `orphaned` in info.db so their identities (and skill links) survive
     for del_path in &deleted_paths {
         if let Some(reg) = reg_by_path.get(del_path)
             && !inherited_uids.contains(&reg.doc_uid)

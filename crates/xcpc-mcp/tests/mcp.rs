@@ -179,7 +179,7 @@ fn tools_list_has_all_ten_tools_and_no_unfreeze() {
 
     let list = client.request("tools/list", json!({}));
     let tools = list["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 65);
+    assert_eq!(tools.len(), 67);
 
     let mut read_only_map = std::collections::BTreeMap::new();
     for tool in tools {
@@ -224,7 +224,8 @@ fn tools_list_has_all_ten_tools_and_no_unfreeze() {
         "wiki_search",
         "wiki_get_toc",
         "wiki_get_section",
-        "wiki_get_notes",
+        "list_notes",
+        "read_note",
         "wiki_resolve_skill",
     ] {
         assert_eq!(
@@ -234,6 +235,7 @@ fn tools_list_has_all_ten_tools_and_no_unfreeze() {
         );
     }
     for write_tool in [
+        "write_note",
         "export_pdf",
         "add_template",
         "manage_groups",

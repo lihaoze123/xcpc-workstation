@@ -21,8 +21,8 @@ use xcpc_info::{
     Fetcher, HttpFetcher, InfoError, InfoService, InfoSource, LocalizedText as InfoLocalizedText,
     MAX_BOARD_BYTES, MAX_SYNC_CONCURRENCY, NavCategoryInput,
     NavColumnLabels as InfoNavColumnLabels, NavEntryInput, NavLayout, NavPayloadInput, NavQuery,
-    SourceKind, StandingsOptions, SyncResult, SyncStatus, WikiNoteInput, WikiPackKind,
-    WikiSearchQuery, compute_standings, fetch_clics_contest_remote, fetch_xcpcio_contest_remote,
+    SourceKind, StandingsOptions, SyncResult, SyncStatus, WikiPackKind, WikiSearchQuery,
+    compute_standings, fetch_clics_contest_remote, fetch_xcpcio_contest_remote,
     parse_declarative_descriptor, parse_srk_bytes, team_timeline,
 };
 use xcpc_plugin::{
@@ -2247,17 +2247,6 @@ impl State {
         }
     }
 
-    pub fn info_update_vp_notes(&self, session_id: &str, notes_md: &str) -> JsonReportResultJs {
-        let (_, svc) = match self.open_info_service() {
-            Ok(pair) => pair,
-            Err((code, msg)) => return err_json(code, msg),
-        };
-        match svc.update_vp_notes(session_id, notes_md) {
-            Ok(session) => ok_json(&session),
-            Err(e) => err_json(info_err_code(&e), e.to_string()),
-        }
-    }
-
     pub fn info_delete_vp_session(&self, session_id: &str) -> ActionResult {
         let (_, svc) = match self.open_info_service() {
             Ok(pair) => pair,
@@ -2435,80 +2424,11 @@ impl State {
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(ToOwned::to_owned),
-            include_notes: true,
             limit,
         };
         match svc.wiki_search(&q) {
             Ok(hits) => ok_json(&hits),
             Err(e) => err_json(info_err_code(&e), e.to_string()),
-        }
-    }
-
-    pub fn info_wiki_get_notes(
-        &self,
-        doc_uid: Option<&str>,
-        skill_node_id: Option<&str>,
-        query: Option<&str>,
-    ) -> JsonReportResultJs {
-        let (_, svc) = match self.open_info_service() {
-            Ok(pair) => pair,
-            Err((code, msg)) => return err_json(code, msg),
-        };
-        match svc.wiki_get_notes(
-            doc_uid.map(str::trim).filter(|s| !s.is_empty()),
-            skill_node_id.map(str::trim).filter(|s| !s.is_empty()),
-            query.map(str::trim).filter(|s| !s.is_empty()),
-        ) {
-            Ok(notes) => ok_json(&notes),
-            Err(e) => err_json(info_err_code(&e), e.to_string()),
-        }
-    }
-
-    pub fn info_wiki_upsert_note(
-        &self,
-        doc_uid: &str,
-        anchor_id: Option<&str>,
-        body_md: &str,
-        tags_json: Option<&str>,
-    ) -> JsonReportResultJs {
-        let (_, svc) = match self.open_info_service() {
-            Ok(pair) => pair,
-            Err((code, msg)) => return err_json(code, msg),
-        };
-        let tags: Vec<String> = match tags_json.map(str::trim).filter(|s| !s.is_empty()) {
-            Some(raw) => match serde_json::from_str::<Vec<String>>(raw) {
-                Ok(v) => v,
-                Err(e) => {
-                    return err_json("invalid_arguments", format!("invalid tags_json: {e}"));
-                }
-            },
-            None => Vec::new(),
-        };
-        let input = WikiNoteInput {
-            note_id: None,
-            doc_uid: doc_uid.to_owned(),
-            anchor_id: anchor_id
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(ToOwned::to_owned),
-            body_md: body_md.to_owned(),
-            tags,
-        };
-        match svc.wiki_upsert_note(&input) {
-            Ok(note) => ok_json(&note),
-            Err(e) => err_json(info_err_code(&e), e.to_string()),
-        }
-    }
-
-    pub fn info_wiki_delete_note(&self, note_id: &str) -> ActionResult {
-        let (_, svc) = match self.open_info_service() {
-            Ok(pair) => pair,
-            Err((code, msg)) => return ActionResult::err(code, msg),
-        };
-        match svc.wiki_delete_note(note_id) {
-            Ok(true) => ActionResult::ok(),
-            Ok(false) => ActionResult::err("not_found", format!("wiki note not found: {note_id}")),
-            Err(e) => ActionResult::err(info_err_code(&e), e.to_string()),
         }
     }
 
@@ -2556,7 +2476,6 @@ impl State {
         ok_json(&json!({
             "skill_node_id": res.skill_node_id,
             "docs": res.docs,
-            "notes": res.notes,
             "proficiency": proficiency,
             "level": level,
             "skill_name": skill_name,
@@ -4002,7 +3921,7 @@ module.exports = {{ syncSummary, syncSubmissions }};
         );
         assert!(add_b.ok, "{:?}", add_b.error);
 
-        // 4. Live VP standings & finish & notes.
+        // 4. Live VP standings & finish.
         let vp_st = ctrl.info_compute_vp_standings(session_id.clone(), None, None, None);
         assert!(vp_st.ok, "{:?}", vp_st.error);
         let vp_st_val: Value = serde_json::from_str(vp_st.report_json.as_deref().unwrap()).unwrap();
@@ -4023,10 +3942,6 @@ module.exports = {{ syncSummary, syncSubmissions }};
                 .is_empty()
         );
 
-        let notes =
-            ctrl.info_update_vp_notes(session_id.clone(), "Need to upsolve B & C".to_owned());
-        assert!(notes.ok, "{:?}", notes.error);
-
         // 5. Only the VP's AC (A) is written, keyed by its stable board identity.
         let check_ws = xcpc_storage::Workspace::open(&ws_dir, true).unwrap();
         let logs = check_ws.read_training_logs().unwrap();
@@ -4043,7 +3958,7 @@ module.exports = {{ syncSummary, syncSubmissions }};
         assert!(got_sess.ok);
         let sess_val: Value =
             serde_json::from_str(got_sess.report_json.as_deref().unwrap()).unwrap();
-        assert_eq!(sess_val["notes_md"], "Need to upsolve B & C");
+        assert!(sess_val.get("notes_md").is_none());
 
         // Delete VP session.
         assert!(ctrl.info_delete_vp_session(session_id).ok);
@@ -4159,27 +4074,6 @@ struct SegTree {
         assert!(!hits.is_empty());
         assert_eq!(hits[0]["doc_uid"], doc_uid);
 
-        // 5. Personal notes CRUD.
-        let note_res = ctrl.info_wiki_upsert_note(
-            doc_uid.clone(),
-            Some("区间求和".to_owned()),
-            "注意开 4 倍空间".to_owned(),
-            Some(r#"["pitfall","ds"]"#.to_owned()),
-        );
-        assert!(note_res.ok, "{:?}", note_res.error);
-        let note_id = serde_json::from_str::<Value>(note_res.report_json.as_deref().unwrap())
-            .unwrap()["note_id"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-
-        let notes_res =
-            ctrl.info_wiki_get_notes(Some(doc_uid.clone()), None, Some("4 倍".to_owned()));
-        assert!(notes_res.ok, "{:?}", notes_res.error);
-        let notes: Vec<Value> =
-            serde_json::from_str(notes_res.report_json.as_deref().unwrap()).unwrap();
-        assert_eq!(notes.len(), 1);
-
         // 6. Skill resolution & doc skill links enriched with workspace proficiency & snippets.
         let rw_ws = xcpc_storage::Workspace::open(&ws_dir, false).unwrap();
         ctrl.switch(rw_ws);
@@ -4223,7 +4117,7 @@ struct SegTree {
             ctrl.info_wiki_unlink_skill("custom-user-skill".to_owned(), doc_uid.clone());
         assert!(unlink_res.ok, "{:?}", unlink_res.error);
 
-        // 9. Knowledge pack plugin disable immediately removes from wiki_index while preserving notes,
+        // 9. Knowledge pack plugin disable immediately removes from wiki_index,
         //    and re-enable restores it cleanly.
         let plugin_pack = packs
             .iter()
@@ -4252,8 +4146,7 @@ struct SegTree {
                 .any(|p| p["pack_id"] == plugin_pack_id)
         );
 
-        // 10. Delete note & remove pack.
-        assert!(ctrl.info_wiki_delete_note(note_id).ok);
+        // 10. Remove pack.
         assert!(ctrl.info_wiki_remove_pack(pack_id).ok);
 
         let _ = std::fs::remove_dir_all(&data_dir);

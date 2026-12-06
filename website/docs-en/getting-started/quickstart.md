@@ -17,7 +17,7 @@ Pick the track that matches what you want to do first — you can get up and run
    - **Directory**: Click **Get More** to install curated directory packs, or click **Add** to maintain personal links and copyable group IDs.
    - **Feeds**: Official announcements and release notes are built in; click **Add Feed** to subscribe to any blog or community RSS / Atom / JSON Feed with `j` / `k` keyboard reading.
    - **Boards**: Install a standings source via **Get More** or import local `.srk.json` / XCPCIO / CLICS files. Open any contest's spoiler-free page and click **Start VP** to simulate a 5-hour frozen contest and sync your upsolve notes to training logs afterward.
-   - **Wiki**: Install an offline knowledge pack via **Get More**, or mount a local `git clone` of OI-wiki / CP-Algorithms in **Manage Knowledge Bases** for millisecond search, personal notes, and one-click Save as Snippet Draft.
+   - **Wiki**: Install an offline knowledge pack via **Get More**, or mount a local `git clone` of OI-wiki / CP-Algorithms in **Manage Knowledge Bases** for millisecond search; quick records and reviews go to the **Notes** space, where `@` links problems, VPs, and wiki pages.
 
 ### 3. Curate Algorithm Snippets &amp; TRD
 
@@ -35,7 +35,7 @@ Pick the track that matches what you want to do first — you can get up and run
 3. Switch to the Studio **Build** view to run test matrices, stress tests, interactive &amp; OI subtask verification, or export lossless **XCPC packages (`.xcpc.zip`)**, **Hydro**, or **DOMjudge** packages.
 
 !!! tip "Command Palette, Themes &amp; Extensions"
-    - Press ++ctrl+k++ (++cmd+k++ on macOS) to jump to problems, contests, wiki articles (`oi:` / `cp:` / `note:` / `skill:`), or type `>` for actions; press ++ctrl+slash++ for all shortcuts.
+    - Press ++ctrl+k++ (++cmd+k++ on macOS) to jump to problems, contests, wiki articles (`oi:` / `cp:` / `skill:`), or type `>` for actions; press ++ctrl+slash++ for all shortcuts.
     - Open **Settings → Appearance** to hot-switch English / Simplified Chinese and **9 built-in light/dark color presets**; open **Settings → Extensions** to manage all plugins in one place.
 
 ---

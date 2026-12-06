@@ -4,23 +4,23 @@ describe("Settings → 侧栏 (Phase 10 §1.2)", () => {
   test("lists spaces in rail order, hides one, and never lets tools or the last space be switched off", async () => {
     const app = await open("./navLayoutHarness.tsx", { width: 680, height: 480, platform: "linux" });
 
-    for (const sp of ["training", "info", "snippets", "authoring", "tools"]) {
+    for (const sp of ["training", "notes", "info", "snippets", "authoring", "tools"]) {
       expect(app.shows(`id:settings-nav-row-${sp}`)).toBe(true);
     }
     expect(app.shows("id:settings-nav-row-settings")).toBe(false);
 
     const before = app.texts().filter((s) => /^Ctrl\+\d$/.test(s));
-    expect(before).toEqual(["Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4", "Ctrl+5"]);
+    expect(before).toEqual(["Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4", "Ctrl+5", "Ctrl+6"]);
     await app.press("id:settings-nav-switch-snippets");
     // The hidden space loses its key; the rest close up.
     const after = app.texts().filter((s) => /^Ctrl\+\d$/.test(s));
-    expect(after).toEqual(["Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4"]);
+    expect(after).toEqual(["Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4", "Ctrl+5"]);
 
     // 工具 is pinned: its switch is disabled.
     expect(app.enabled("id:settings-nav-switch-tools")).toBe(false);
 
     // Hide everything else but one: the last hideable space stays on.
-    for (const sp of ["training", "info"]) await app.press(`id:settings-nav-switch-${sp}`);
+    for (const sp of ["training", "notes", "info"]) await app.press(`id:settings-nav-switch-${sp}`);
     expect(app.enabled("id:settings-nav-switch-authoring")).toBe(false);
     expect(app.texts().filter((s) => /^Ctrl\+\d$/.test(s))).toEqual(["Ctrl+1", "Ctrl+2"]);
   });

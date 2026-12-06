@@ -8,7 +8,6 @@
 // - in-page find floats over the top-right corner (no layout shift)
 
 import {
-  cleanup,
   colorScheme,
   computed,
   effect,
@@ -36,18 +35,19 @@ import {
   type TextViewLinkPressEvent,
   type TextViewStyles,
 } from "nsh/base";
-import { locale, resolveLocalized, t } from "../i18n";
+import { resolveLocalized, t } from "../i18n";
 import { Icon } from "../Icon";
-import { createTransientFlag, FOCUS_RING, IconBtn, tip, TruncText } from "../kit";
+import { FOCUS_RING, IconBtn, tip, TruncText } from "../kit";
 import { AppMenu } from "../Menu";
 import { jumpToSkillNode } from "../store";
 import { withAlpha } from "../oklch";
 import { MONO, popoverShadow, token } from "../theme";
 import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
 import type { SkillNodeState } from "../training/progressionLogic";
-import { formatRelativeTime, isSafeExternalUrl } from "./infoLogic";
-import type { SkillWikiLink, TaslAttribution, WikiDoc, WikiNote, WikiPack } from "./types";
-import { wikiDeleteNote, wikiGetNotes, wikiReadAsset, wikiUpsertNote } from "./wikiBridge";
+import { isSafeExternalUrl } from "./infoLogic";
+import type { SkillWikiLink, TaslAttribution, WikiDoc, WikiPack } from "./types";
+import { wikiReadAsset } from "./wikiBridge";
+import { NotesEntry } from "../notes/NotesEntry";
 import {
   assetPayloadToDataUri,
   highlightWikiSections,
@@ -105,7 +105,7 @@ function decodeBase64Prefix(b64: string, maxChars: number): string {
 }
 
 /** The natural size of a PNG / SVG data URI (null when unknown). */
-function naturalSize(uri: string): { width: number; height: number } | null {
+export function naturalSize(uri: string): { width: number; height: number } | null {
   const comma = uri.indexOf(",");
   const header = comma > 0 ? uri.slice(0, comma) : "";
   const mime = header.match(/^data:([^;,]+)/i)?.[1]?.toLowerCase() ?? "";
@@ -478,116 +478,6 @@ function SkillLinksRow(props: {
   );
 }
 
-// ── The reader's note ────────────────────────────────────────────────────────
-
-function WikiNoteBlock(props: { docUid: string; initial: WikiNote[]; registerFlush: (flush: () => void) => void }) {
-  const notes = signal<WikiNote[]>(props.initial);
-  const draft = signal(props.initial[0]?.body_md ?? "");
-  const editing = signal(props.initial.length > 0);
-  const dirty = signal(false);
-  const saved = createTransientFlag(1400);
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let inputRef: InputRef | null = null;
-
-  function flush() {
-    if (timer !== undefined) {
-      clearTimeout(timer);
-      timer = undefined;
-    }
-    if (!dirty()) return;
-    dirty.set(false);
-    const body = draft();
-    const existing = notes()[0];
-    if (!body.trim() && existing) {
-      const res = wikiDeleteNote(existing.note_id);
-      if (res.ok) notes.set(wikiGetNotes({ docUid: props.docUid }));
-      return;
-    }
-    if (!body.trim()) return;
-    const res = wikiUpsertNote(props.docUid, body, { anchorId: null, tags: [] });
-    if (res.ok) {
-      notes.set(wikiGetNotes({ docUid: props.docUid }));
-      saved.trigger();
-    }
-  }
-  props.registerFlush(flush);
-  cleanup(() => flush());
-
-  const orphaned = () => notes().some((n) => n.doc_status === "orphaned");
-
-  return (
-    <View testID="wiki-note" style={{ gap: SPACE[8] }}>
-      <If
-        when={editing()}
-        else={
-          <View
-            testID="wiki-note-add"
-            onPress={() => {
-              editing.set(true);
-              setTimeout(() => inputRef?.focus(), 0);
-            }}
-            class={`group ${FOCUS_RING}`}
-            style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6], height: CONTROL.md, alignSelf: "flex-start" }}
-          >
-            <Icon name="filePenLine" size="sm" tone="secondary-foreground" />
-            <Text style={TYPE.body} class="text-secondary-foreground group-hover:text-foreground">
-              {t("info.wiki.note.add")}
-            </Text>
-          </View>
-        }
-      >
-        <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8], height: CONTROL.sm }}>
-          <Text style={{ ...TYPE.body, fontWeight: FONT_WEIGHT.semibold }} class="text-foreground">
-            {t("info.wiki.note.title")}
-          </Text>
-          {/* Fixed slot: the transient confirmation never moves the title. */}
-          <View style={{ minWidth: 48 }}>
-            <If when={saved.active()}>
-              <Text style={TYPE.caption} class="text-muted-foreground">
-                {t("info.wiki.note.saved")}
-              </Text>
-            </If>
-          </View>
-          <View style={{ flex: 1 }} />
-          <If when={Boolean(notes()[0]?.updated_at)}>
-            <Text style={{ ...TYPE.caption, fontVariant: ["tabular-nums"] }} class="text-muted-foreground">
-              {formatRelativeTime(notes()[0]?.updated_at ?? 0, locale())}
-            </Text>
-          </If>
-        </View>
-        <If when={orphaned()}>
-          <Text style={TYPE.caption} class="text-muted-foreground">
-            {t("info.wiki.note.orphaned")}
-          </Text>
-        </If>
-        <View class="border border-border" style={{ borderRadius: RADIUS.md, paddingHorizontal: SPACE[12], paddingVertical: SPACE[8] }}>
-          <Input
-            ref={(r) => {
-              inputRef = r;
-            }}
-            testID="wiki-note-input"
-            multiline
-            value={draft()}
-            placeholder={t("info.wiki.note.placeholder")}
-            onChange={(e) => {
-              draft.set(e.value);
-              dirty.set(true);
-              if (timer !== undefined) clearTimeout(timer);
-              timer = setTimeout(() => {
-                timer = undefined;
-                flush();
-              }, 800);
-            }}
-            onBlur={() => flush()}
-            class="bg-transparent text-foreground placeholder:text-muted-foreground"
-            style={{ minHeight: 96, fontSize: FONT_SIZE.body, lineHeight: LINE_HEIGHT.body }}
-          />
-        </View>
-      </If>
-    </View>
-  );
-}
-
 // ── Attribution & previous / next ────────────────────────────────────────────
 
 function WikiFooter(props: { doc: WikiDoc; pack: WikiPack | undefined }) {
@@ -692,8 +582,6 @@ export interface WikiReaderProps {
   restoreY: number;
   /** Reports the scroll offset as the reader scrolls, for `restoreY`. */
   onScrollY: (y: number) => void;
-  /** Bumped by the view to scroll to the note (toolbar button). */
-  noteRequest: number;
   /** Bumped by the view to open in-page find (Cmd+F). */
   findRequest: number;
   onOpenSnippet: (slug: string) => void;
@@ -702,13 +590,10 @@ export interface WikiReaderProps {
   onOpenAncestor: (crumb: WikiBreadcrumb) => void;
   onOpenPage: (page: WikiNavPage) => void;
   onOpenWikiLink: (packId: string, relPath: string, anchor: string | null) => void;
-  /** The reader's note flush, so the view saves it before switching documents. */
-  registerNoteFlush: (flush: () => void) => void;
 }
 
 export function WikiReader(props: WikiReaderProps) {
   let scrollRef: ScrollRef | null = null;
-  let noteRef: ViewRef | null = null;
   let footnotesRef: ViewRef | null = null;
   let findInputRef: InputRef | null = null;
   const sectionRefs = new Map<string, ViewRef>();
@@ -792,14 +677,6 @@ export function WikiReader(props: WikiReaderProps) {
       if (anchor || sameView) scrollToSection(anchor);
       else scrollRef?.scrollTo({ y: restoreY, animated: false });
     }, 0);
-  });
-
-  let lastNoteRequest = props.noteRequest;
-  effect(() => {
-    const req = props.noteRequest;
-    if (req === lastNoteRequest) return;
-    lastNoteRequest = req;
-    noteRef?.reveal({ vertical: "center", animated: false });
   });
 
   function openFind() {
@@ -1006,22 +883,7 @@ export function WikiReader(props: WikiReaderProps) {
             </If>
           </View>
 
-          <View
-            ref={(r) => {
-              noteRef = r;
-            }}
-          >
-            {/* Keyed by page: the note's draft and timers belong to one page. */}
-            <Each of={[props.doc!.doc_uid]} key={(uid) => uid}>
-              {() => (
-                <WikiNoteBlock
-                  docUid={props.doc!.doc_uid}
-                  initial={props.doc!.notes ?? []}
-                  registerFlush={props.registerNoteFlush}
-                />
-              )}
-            </Each>
-          </View>
+          <NotesEntry testID="wiki-notes-entry" link={`wikis:${props.doc!.doc_uid}`} />
 
           <WikiFooter doc={props.doc!} pack={props.pack} />
 

@@ -209,7 +209,9 @@ impl Server {
             "wiki_search" => self.tool_wiki_search(obj),
             "wiki_get_toc" => self.tool_wiki_get_toc(obj),
             "wiki_get_section" => self.tool_wiki_get_section(obj),
-            "wiki_get_notes" => self.tool_wiki_get_notes(obj),
+            "list_notes" => self.tool_list_notes(obj),
+            "read_note" => self.tool_read_note(obj),
+            "write_note" => self.tool_write_note(obj),
             "wiki_resolve_skill" => self.tool_wiki_resolve_skill(obj),
             _ => Err(None),
         }
@@ -2458,7 +2460,9 @@ fn is_known_tool(name: &str) -> bool {
             | "wiki_search"
             | "wiki_get_toc"
             | "wiki_get_section"
-            | "wiki_get_notes"
+            | "list_notes"
+            | "read_note"
+            | "write_note"
             | "wiki_resolve_skill"
     )
 }
@@ -3124,6 +3128,9 @@ fn tools() -> Value {
     if let Some(info) = crate::info_mcp::info_tools().as_array() {
         all.extend(info.iter().cloned());
     }
+    if let Some(notes) = crate::notes_mcp::notes_tools().as_array() {
+        all.extend(notes.iter().cloned());
+    }
     Value::Array(all)
 }
 
@@ -3716,8 +3723,10 @@ mod tests {
                 "wiki_search",
                 "wiki_get_toc",
                 "wiki_get_section",
-                "wiki_get_notes",
                 "wiki_resolve_skill",
+                "list_notes",
+                "read_note",
+                "write_note",
             ]
         );
         assert!(

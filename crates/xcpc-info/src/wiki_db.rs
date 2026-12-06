@@ -857,7 +857,6 @@ impl WikiIndexDb {
         raw_query: &str,
         pack_id: Option<&str>,
         allowed_doc_uids: Option<&HashSet<String>>,
-        noted_doc_uids: &HashSet<String>,
         limit: usize,
     ) -> Result<Vec<WikiSearchHit>> {
         let trimmed = raw_query.trim();
@@ -1107,7 +1106,6 @@ impl WikiIndexDb {
                 section_id: section_id.clone(),
                 excerpt: build_search_excerpt(body, &query_variants, WIKI_EXCERPT_MAX_CHARS),
                 est_tokens,
-                has_personal_note: noted_doc_uids.contains(&doc_uid),
                 score,
                 match_kind: match_kind.to_string(),
                 more_matches: 0,

@@ -19,6 +19,9 @@ image.workspace = true
 png.workspace = true
 resvg.workspace = true
 tiny-skia.workspace = true
+pulldown-cmark.workspace = true
+chrono.workspace = true
+serde_yaml.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

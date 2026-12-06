@@ -1317,7 +1317,6 @@ impl InfoService {
             final_medal: None,
             solved_count: 0,
             penalty_minutes: 0,
-            notes_md: String::new(),
         };
         self.db.insert_vp_session(&session)?;
         Ok(session)
@@ -1484,10 +1483,6 @@ impl InfoService {
             standings,
             upsolve_recommendations,
         })
-    }
-
-    pub fn update_vp_notes(&self, session_id: &str, notes_md: &str) -> Result<VpSession> {
-        self.db.update_vp_notes(session_id, notes_md)
     }
 
     pub fn delete_vp_session(&self, session_id: &str) -> Result<bool> {

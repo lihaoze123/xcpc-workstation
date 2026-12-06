@@ -839,7 +839,7 @@ describe("Phase 9B Boards & Local VP logic", () => {
     const keys = Object.keys(zhCN).filter(
       (k) => k.startsWith("info.board.") || k.startsWith("info.vp.") || k === "info.tab.board" || k === "palette.action.infoBoard",
     );
-    expect(keys.length).toBeGreaterThan(80);
+    expect(keys.length).toBeGreaterThan(70);
     for (const k of keys) {
       const zhVal = zhCN[k as keyof typeof zhCN];
       const enVal = en[k as keyof typeof en];

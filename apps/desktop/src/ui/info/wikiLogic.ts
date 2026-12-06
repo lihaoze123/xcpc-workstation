@@ -82,22 +82,20 @@ export function extractWikiRefsFromText(text: string | null | undefined): Parsed
 
 export type WikiPalettePrefix =
   | { mode: "pack"; packHint: "oi" | "cp"; query: string }
-  | { mode: "note"; query: string }
   | { mode: "skill"; query: string };
 
 /**
  * Parses Zeal/Dash-style prefixes in the global command palette:
- * `oi:<q>`, `cp:<q>`, `note:<q>`, `skill:<q>`.
+ * `oi:<q>`, `cp:<q>`, `skill:<q>`.
  */
 export function parseWikiPalettePrefix(rawQuery: string): WikiPalettePrefix | null {
   const trimmed = rawQuery.trimStart();
-  const match = trimmed.match(/^(oi|cp|note|skill):(.*)$/i);
+  const match = trimmed.match(/^(oi|cp|skill):(.*)$/i);
   if (!match) return null;
   const prefix = match[1].toLowerCase();
   const query = match[2].trim();
   if (prefix === "oi") return { mode: "pack", packHint: "oi", query };
   if (prefix === "cp") return { mode: "pack", packHint: "cp", query };
-  if (prefix === "note") return { mode: "note", query };
   return { mode: "skill", query };
 }
 

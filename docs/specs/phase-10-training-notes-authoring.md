@@ -161,4 +161,7 @@ F 题卡在区间合并的边界，#dp #线段树 应该先离散化。
 1. **导航与骨架**：§1 全部（侧栏自定义、出题合并、赛程迁移、训练顶栏、总览「下一场」、题库去训练状态）与 §5。
 2. **做题数据层**（已完成，待验收）：`board:` 题目标识、`training/bindings.json` 与自动核销、VP AC 自动入账、删除「同步到训练」与 `oj_bindings_json`；Core 提供 `training_practice`（做题分组视图）、`training_bind_contest`、`training_bind_problem`，供第 3 批界面使用。
 3. **做题 UI**（已完成，按 2026-12-06 修订返工，待验收）：§2.3–2.4 列表与 VP 详情迁入、§3 提交 tab、题单 / 技能树「加入做题」、手工记录入口迁移。题单 / 技能树行与提交 tab 原「加入题库」入口一并改为「加入做题」（§1.4 题库回归纯出题）；VP 复盘的建议补题角标删除（由组内排序取代）。行上「笔记」与组头「复盘笔记 N」随第 4 批落地，VP 页笔记抽屉同批删除。
-4. **笔记**：§4 全部，含对外文档站（`website/docs/` 与 `website/docs-en/`）同步。
+4. **笔记**（已完成，待验收）：§4 全部，含对外文档站（`website/docs/` 与 `website/docs-en/`）同步。实施细节：
+   - Core：`xcpc-storage::notes`（落盘、frontmatter 无损保留、`#tag` 提取跳过代码与公式、正向 / 反向索引）；`xcpc-app::notes` 提供时间流、标签计数、关联名称、`@` 候选与各入口计数。关联键写作 `<kind>:<target>`；一场 VP 整体为 `contest:<board_contest_id>`（覆盖关联了该场任一 VP 或任一题的笔记），在该上下文里发布的笔记挂该场最近一次 VP。
+   - 原地编辑边打字边原子保存，`mod+Enter` / `Esc` 退出编辑（「取消」= 退出编辑态）；删除只在 GUI（卡片 `⋯`，二次确认），MCP 不提供。
+   - `info.db` 升到 Schema v11：删除 `wiki_notes` 表与 `vp_sessions.notes_md` 列；`wiki_search` 去掉 `include_notes` / `has_personal_note`，`wiki_get_toc` 去掉笔记摘要，MCP `wiki_get_notes` 与命令面板 `note:` 前缀一并删除。

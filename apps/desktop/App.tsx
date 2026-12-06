@@ -23,6 +23,7 @@ import { formatAppVersion, readAboutInfo, SettingsView } from "./src/ui/Settings
 import { ShortcutsModal, shortcutsOpen } from "./src/ui/ShortcutsModal";
 import { BundlerModal } from "./src/ui/snippets/BundlerModal";
 import { NewSnippetModal, NewTrdModal } from "./src/ui/snippets/NewSnippetModal";
+import { NotesView } from "./src/ui/notes/NotesView";
 import { SnippetsView } from "./src/ui/snippets/SnippetsView";
 import { SnippetStudio } from "./src/ui/snippets/SnippetStudio";
 import { TrdStudio } from "./src/ui/snippets/TrdStudio";
@@ -399,6 +400,11 @@ function App() {
           <SpaceStage visible={space() === "training"} variant="space">
             <If when={spaceEnabled("training")}>
               <TrainingView active={!inAnyStudio() && space() === "training"} />
+            </If>
+          </SpaceStage>
+          <SpaceStage visible={space() === "notes"} variant="space">
+            <If when={spaceEnabled("notes")}>
+              <NotesView active={!inAnyStudio() && space() === "notes"} />
             </If>
           </SpaceStage>
           <SpaceStage visible={space() === "info"} variant="space">

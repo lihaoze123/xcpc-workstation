@@ -2797,6 +2797,43 @@ impl Preview {
         self.app.training_log_record(req_json).into()
     }
 
+    /// 笔记: the timeline (`{ query?, tag?, link?, limit? }` as JSON), tag counts and link names.
+    pub fn notes_list(&self, req_json: String) -> JsonReportResultJs {
+        self.app.notes_list(req_json).into()
+    }
+
+    /// 笔记: creates or rewrites a note (`{ id?, body, links? }` as JSON).
+    pub fn notes_write(&self, req_json: String) -> JsonReportResultJs {
+        self.app.notes_write(req_json).into()
+    }
+
+    /// 笔记: deletes a note.
+    pub fn notes_delete(&self, id: String) -> ActionResult {
+        self.app.notes_delete(id).into()
+    }
+
+    /// 笔记: how many notes link each object (`{ "<kind>:<target>": n, "contest:<id>": n }`).
+    pub fn notes_link_counts(&self) -> JsonReportResultJs {
+        self.app.notes_link_counts().into()
+    }
+
+    /// 笔记: the `@` picker's candidates for `query`, grouped by kind.
+    pub fn notes_link_candidates(&self, query: String) -> JsonReportResultJs {
+        self.app.notes_link_candidates(query).into()
+    }
+
+    /// 笔记: saves a pasted image under `notes/assets/`, returning `assets/<name>`.
+    pub fn notes_import_image(&self, ext: String, bytes: Vec<u8>) -> Result<String, JsError> {
+        self.app
+            .notes_import_image(ext, bytes)
+            .map_err(JsError::Error)
+    }
+
+    /// 笔记: an image a note shows (`assets/<name>`), as base64.
+    pub fn notes_read_asset(&self, rel: String) -> JsonReportResultJs {
+        self.app.notes_read_asset(rel).into()
+    }
+
     /// 训练 → 做题: VP groups (status per problem) and loose problems.
     pub fn training_practice(&self) -> JsonReportResultJs {
         self.app.training_practice().into()
@@ -4628,11 +4665,6 @@ impl Preview {
         })
     }
 
-    /// Updates post-contest Markdown review notes for a VP session.
-    pub fn info_update_vp_notes(&self, session_id: String, notes_md: String) -> JsonReportResultJs {
-        self.app.info_update_vp_notes(session_id, notes_md).into()
-    }
-
     /// Deletes a VP session and its runs.
     pub fn info_delete_vp_session(&self, session_id: String) -> ActionResult {
         self.app.info_delete_vp_session(session_id).into()
@@ -4913,37 +4945,7 @@ impl Preview {
             .into()
     }
 
-    /// Lists personal wiki notes filtered by optional `doc_uid`, `skill_node_id`, and `query`.
-    pub fn info_wiki_get_notes(
-        &self,
-        doc_uid: Option<String>,
-        skill_node_id: Option<String>,
-        query: Option<String>,
-    ) -> JsonReportResultJs {
-        self.app
-            .info_wiki_get_notes(doc_uid, skill_node_id, query)
-            .into()
-    }
-
-    /// Creates or updates a personal note attached to a wiki document or section anchor.
-    pub fn info_wiki_upsert_note(
-        &self,
-        doc_uid: String,
-        anchor_id: Option<String>,
-        body_md: String,
-        tags_json: Option<String>,
-    ) -> JsonReportResultJs {
-        self.app
-            .info_wiki_upsert_note(doc_uid, anchor_id, body_md, tags_json)
-            .into()
-    }
-
-    /// Deletes a personal wiki note by ID.
-    pub fn info_wiki_delete_note(&self, note_id: String) -> ActionResult {
-        self.app.info_wiki_delete_note(note_id).into()
-    }
-
-    /// Resolves a skill node to its linked wiki docs, personal notes, workspace proficiency, and snippets.
+    /// Resolves a skill node to its linked wiki docs, workspace proficiency, and snippets.
     pub fn info_wiki_resolve_skill(&self, skill_node_id: String) -> JsonReportResultJs {
         self.app.info_wiki_resolve_skill(skill_node_id).into()
     }

@@ -727,7 +727,7 @@ fn sqlite_migration_v5_to_v6_cache_clear_and_full_vp_lifecycle() {
 
     let mut svc = InfoService::open(&db_path).expect("migrate v5 -> latest");
     assert_eq!(svc.db().schema_version().unwrap(), SCHEMA_VERSION);
-    assert_eq!(SCHEMA_VERSION, 10);
+    assert_eq!(SCHEMA_VERSION, 11);
     assert!(svc.get_source("feed:legacy").unwrap().is_some());
 
     // Register plugin board source and ingest index + full data
@@ -803,12 +803,6 @@ fn sqlite_migration_v5_to_v6_cache_clear_and_full_vp_lifecycle() {
     assert_eq!(finished.session.final_medal, Some(BoardMedal::Gold));
     assert_eq!(finished.upsolve_recommendations.len(), 1);
     assert_eq!(finished.upsolve_recommendations[0].problem_label, "C");
-
-    // Notes
-    let noted = svc
-        .update_vp_notes(&session.id, "Need to upsolve C (segment tree).")
-        .unwrap();
-    assert_eq!(noted.notes_md, "Need to upsolve C (segment tree).");
 
     // Clear board cache: removes .json.gz files & resets DB cache flags, but preserves VP history!
     let cleared = svc.clear_board_cache().unwrap();
@@ -1038,4 +1032,13 @@ fn v9_vp_sessions_drop_dead_columns_on_upgrade() {
     assert_eq!(db.schema_version().unwrap(), SCHEMA_VERSION);
     let session = db.get_vp_session("vp:old").unwrap().unwrap();
     assert_eq!(session.contest_title, "Old Contest");
+    let conn = rusqlite::Connection::open(&db_path).unwrap();
+    let columns: Vec<String> = conn
+        .prepare("SELECT name FROM pragma_table_info('vp_sessions')")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert!(!columns.iter().any(|c| c == "notes_md"));
 }

@@ -9,7 +9,6 @@ import type {
   WikiAssetPayload,
   WikiDoc,
   WikiNavNode,
-  WikiNote,
   WikiPack,
   WikiSearchHit,
   WikiSkillResolution,
@@ -36,18 +35,6 @@ export interface WikiBridgeHost {
     skillNodeId?: string | null,
     limit?: number | null,
   ) => JsonReportResultJs;
-  infoWikiGetNotes?: (
-    docUid?: string | null,
-    skillNodeId?: string | null,
-    query?: string | null,
-  ) => JsonReportResultJs;
-  infoWikiUpsertNote?: (
-    docUid: string,
-    anchorId?: string | null,
-    bodyMd?: string,
-    tagsJson?: string | null,
-  ) => JsonReportResultJs;
-  infoWikiDeleteNote?: (noteId: string) => ActionResult;
   infoWikiResolveSkill?: (skillNodeId: string) => JsonReportResultJs;
   infoWikiGetSkillLinksForDoc?: (docUid: string) => JsonReportResultJs;
   infoWikiLinkSkill?: (
@@ -231,37 +218,6 @@ export function wikiSearch(
   } catch {
     return [];
   }
-}
-
-export function wikiGetNotes(opts?: { docUid?: string | null; skillNodeId?: string | null; query?: string | null }): WikiNote[] {
-  const fn = host().infoWikiGetNotes;
-  if (typeof fn !== "function") return [];
-  try {
-    return parseInfoReport<WikiNote[]>(
-      fn.call(host(), opts?.docUid ?? null, opts?.skillNodeId ?? null, opts?.query ?? null),
-      [],
-    );
-  } catch {
-    return [];
-  }
-}
-
-export function wikiUpsertNote(
-  docUid: string,
-  bodyMd: string,
-  opts?: { anchorId?: string | null; tags?: string[] },
-): { ok: boolean; note?: WikiNote; error?: string | null } {
-  const fn = host().infoWikiUpsertNote;
-  if (typeof fn !== "function") return { ok: false, error: "unavailable" };
-  const tagsJson = JSON.stringify(opts?.tags ?? []);
-  const res = fn.call(host(), docUid, opts?.anchorId ?? null, bodyMd, tagsJson);
-  return { ok: res.ok, note: parseInfoReport<WikiNote | undefined>(res, undefined), error: res.error };
-}
-
-export function wikiDeleteNote(noteId: string): ActionResult {
-  const fn = host().infoWikiDeleteNote;
-  if (typeof fn !== "function") return { ok: false, error: "unavailable" };
-  return fn.call(host(), noteId);
 }
 
 export function wikiResolveSkill(skillNodeId: string): WikiSkillResolution | null {

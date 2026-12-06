@@ -7,6 +7,7 @@
 pub mod cache;
 pub mod clipboard;
 pub mod info;
+pub mod notes;
 mod plugins;
 pub mod practice;
 pub mod prefs;
@@ -1426,6 +1427,46 @@ impl AppController {
         self.state.training_practice()
     }
 
+    /// 笔记: the timeline (`{ query?, tag?, link?, limit? }`), tag counts and link names.
+    pub fn notes_list(&self, req_json: String) -> JsonReportResultJs {
+        self.state.notes_list(&req_json)
+    }
+
+    /// 笔记: one note.
+    pub fn notes_read(&self, id: String) -> JsonReportResultJs {
+        self.state.notes_read(&id)
+    }
+
+    /// 笔记: creates or rewrites a note (`{ id?, body, links? }`).
+    pub fn notes_write(&self, req_json: String) -> JsonReportResultJs {
+        self.state.notes_write(&req_json)
+    }
+
+    /// 笔记: deletes a note.
+    pub fn notes_delete(&self, id: String) -> ActionResult {
+        self.state.notes_delete(&id)
+    }
+
+    /// 笔记: how many notes link each object.
+    pub fn notes_link_counts(&self) -> JsonReportResultJs {
+        self.state.notes_link_counts()
+    }
+
+    /// 笔记: the `@` picker's candidates for `query`.
+    pub fn notes_link_candidates(&self, query: String) -> JsonReportResultJs {
+        self.state.notes_link_candidates(&query)
+    }
+
+    /// 笔记: saves a pasted image under `notes/assets/`, returning `assets/<name>`.
+    pub fn notes_import_image(&self, ext: String, bytes: Vec<u8>) -> Result<String, String> {
+        self.state.notes_import_image(&ext, &bytes)
+    }
+
+    /// 笔记: an image a note shows, as base64.
+    pub fn notes_read_asset(&self, rel: String) -> JsonReportResultJs {
+        self.state.notes_read_asset(&rel)
+    }
+
     /// Binds a VP'd contest to an OJ contest URL in `training/bindings.json` (empty URL unbinds).
     pub fn training_bind_contest(&self, contest_id: String, url: String) -> JsonReportResultJs {
         self.state.training_bind_contest(&contest_id, &url)
@@ -2102,11 +2143,6 @@ impl AppController {
         self.state.info_finish_vp(&session_id, elapsed_seconds)
     }
 
-    /// Updates post-contest Markdown review notes for a VP session.
-    pub fn info_update_vp_notes(&self, session_id: String, notes_md: String) -> JsonReportResultJs {
-        self.state.info_update_vp_notes(&session_id, &notes_md)
-    }
-
     /// Deletes a VP session and its runs.
     pub fn info_delete_vp_session(&self, session_id: String) -> ActionResult {
         self.state.info_delete_vp_session(&session_id)
@@ -2181,42 +2217,7 @@ impl AppController {
             .info_wiki_search(&query, pack_id.as_deref(), skill_node_id.as_deref(), limit)
     }
 
-    /// Lists personal wiki notes filtered by optional `doc_uid`, `skill_node_id`, and `query`.
-    pub fn info_wiki_get_notes(
-        &self,
-        doc_uid: Option<String>,
-        skill_node_id: Option<String>,
-        query: Option<String>,
-    ) -> JsonReportResultJs {
-        self.state.info_wiki_get_notes(
-            doc_uid.as_deref(),
-            skill_node_id.as_deref(),
-            query.as_deref(),
-        )
-    }
-
-    /// Creates or updates a personal note attached to a wiki document or section anchor.
-    pub fn info_wiki_upsert_note(
-        &self,
-        doc_uid: String,
-        anchor_id: Option<String>,
-        body_md: String,
-        tags_json: Option<String>,
-    ) -> JsonReportResultJs {
-        self.state.info_wiki_upsert_note(
-            &doc_uid,
-            anchor_id.as_deref(),
-            &body_md,
-            tags_json.as_deref(),
-        )
-    }
-
-    /// Deletes a personal wiki note by ID.
-    pub fn info_wiki_delete_note(&self, note_id: String) -> ActionResult {
-        self.state.info_wiki_delete_note(&note_id)
-    }
-
-    /// Resolves a skill node to its linked wiki docs, personal notes, workspace proficiency, and snippets.
+    /// Resolves a skill node to its linked wiki docs, workspace proficiency, and snippets.
     pub fn info_wiki_resolve_skill(&self, skill_node_id: String) -> JsonReportResultJs {
         self.state.info_wiki_resolve_skill(&skill_node_id)
     }

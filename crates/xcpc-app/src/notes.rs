@@ -1,0 +1,747 @@
+//! 笔记 (Phase 10 §4): the notes timeline over `notes/*.md`, the objects notes link (with the
+//! names the UI shows for them), the `@` picker's candidates, and the counts the entry points
+//! show (做题 rows and VP groups, wiki pages, skills).
+//!
+//! Link targets travel as `<kind>:<target>` keys (`problems:board:<contest>/F`,
+//! `vps:<session>`, `wikis:<doc_uid>`, `skills:<node>`, `snippets:<slug>`); a VP round as a whole
+//! is `contest:<board_contest_id>`: the notes linking any of its VPs or any of its problems.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::atomic::Ordering;
+
+use base64::Engine as _;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use xcpc_info::{FeedRenderDoc, InfoService, WikiSearchQuery, render_note_markdown};
+use xcpc_storage::{Note, NoteLinks, NotesIndex, Workspace};
+use xcpc_sync::SyncDb;
+
+use crate::info::{err_json, ok_json};
+use crate::practice::practice_view;
+use crate::state::{State, normalize_image_ext, paste_timestamp_stem};
+use crate::types::{ActionResult, JsonReportResultJs};
+
+/// One note as the timeline shows it.
+#[derive(Debug, Clone, Serialize)]
+pub struct NoteView {
+    #[serde(flatten)]
+    pub note: Note,
+    /// The body as `TextView` blocks.
+    pub render: FeedRenderDoc,
+}
+
+/// What a link chip shows and where it leads.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct LinkLabel {
+    /// A string, or a `{ zh, en }` map for skills.
+    pub label: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sub: Option<String>,
+    /// Web page of an OJ problem.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// The board contest of a VP or of a VP problem.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub contest_id: Option<String>,
+    /// A VP round's latest VP (what a note written in its context links).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    /// The object is gone (a deleted VP, an unmounted wiki page, ...): the chip still shows.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub missing: bool,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct ListRequest {
+    #[serde(default)]
+    query: Option<String>,
+    #[serde(default)]
+    tag: Option<String>,
+    /// A `<kind>:<target>` key or `contest:<board_contest_id>`; a bare target matches any kind.
+    #[serde(default)]
+    link: Option<String>,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct WriteRequest {
+    #[serde(default)]
+    id: Option<String>,
+    body: String,
+    #[serde(default)]
+    links: Option<NoteLinks>,
+}
+
+/// Splits `problems:board:c/F` into `("problems", "board:c/F")`; `None` for a bare target.
+fn split_link(key: &str) -> Option<(&str, &str)> {
+    let (kind, target) = key.split_once(':')?;
+    (xcpc_storage::NOTE_LINK_KINDS.contains(&kind) || kind == "contest").then_some((kind, target))
+}
+
+fn link_key(kind: &str, target: &str) -> String {
+    format!("{kind}:{target}")
+}
+
+/// The board contest of a `board:<contest>/<label>` problem.
+fn board_contest(problem: &str) -> Option<&str> {
+    problem
+        .strip_prefix("board:")?
+        .rsplit_once('/')
+        .map(|(c, _)| c)
+}
+
+/// Whether `note` is about the VP round `contest_id` (`sessions` are its VPs).
+fn touches_contest(note: &Note, contest_id: &str, sessions: &HashSet<String>) -> bool {
+    note.links.vps.iter().any(|s| sessions.contains(s))
+        || note
+            .links
+            .problems
+            .iter()
+            .any(|p| board_contest(p) == Some(contest_id))
+}
+
+fn matches_link(note: &Note, link: &str, sessions: &HashSet<String>) -> bool {
+    match split_link(link) {
+        Some(("contest", cid)) => touches_contest(note, cid, sessions),
+        Some((kind, target)) => note.links.of(kind).iter().any(|t| t == target),
+        None => note.links.iter().any(|(_, t)| t == link),
+    }
+}
+
+/// The VP sessions of the board contest a `contest:<id>` link names (empty for other links).
+pub fn contest_sessions(svc: &InfoService, link: Option<&str>) -> HashSet<String> {
+    match link.and_then(split_link) {
+        Some(("contest", cid)) => svc
+            .list_vp_sessions(Some(cid), None)
+            .map(|ss| ss.into_iter().map(|s| s.id).collect())
+            .unwrap_or_default(),
+        _ => HashSet::new(),
+    }
+}
+
+/// The notes (newest first) whose body contains `query` (case-insensitive), carrying `tag`, and
+/// linking `link` (`<kind>:<target>`, `contest:<id>` with its VP `sessions`, or a bare target).
+pub fn select_notes<'a>(
+    index: &'a NotesIndex,
+    query: &str,
+    tag: Option<&str>,
+    link: Option<&str>,
+    sessions: &HashSet<String>,
+) -> Vec<&'a Note> {
+    let query = query.trim().to_lowercase();
+    let tag = tag
+        .map(|t| t.trim().trim_start_matches('#'))
+        .filter(|t| !t.is_empty());
+    let link = link.map(str::trim).filter(|l| !l.is_empty());
+    index
+        .notes
+        .iter()
+        .filter(|n| lower_contains(&n.body, &query))
+        .filter(|n| tag.is_none_or(|t| n.tags.iter().any(|x| x == t)))
+        .filter(|n| link.is_none_or(|l| matches_link(n, l, sessions)))
+        .collect()
+}
+
+fn is_done(status: xcpc_domain::TrainingStatus) -> bool {
+    matches!(
+        status,
+        xcpc_domain::TrainingStatus::Ac | xcpc_domain::TrainingStatus::Upsolved
+    )
+}
+
+fn note_view(note: Note) -> NoteView {
+    let render = render_note_markdown(&note.body);
+    NoteView { note, render }
+}
+
+fn mime_for(name: &str) -> &'static str {
+    match name
+        .rsplit('.')
+        .next()
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("png") => "image/png",
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("webp") => "image/webp",
+        Some("gif") => "image/gif",
+        Some("svg") => "image/svg+xml",
+        _ => "application/octet-stream",
+    }
+}
+
+fn lower_contains(hay: &str, needle_lower: &str) -> bool {
+    needle_lower.is_empty() || hay.to_lowercase().contains(needle_lower)
+}
+
+fn localized_strings(v: &Value) -> Vec<String> {
+    match v {
+        Value::String(s) => vec![s.clone()],
+        Value::Object(m) => m
+            .values()
+            .filter_map(|v| v.as_str().map(str::to_owned))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Lazily loaded names of the objects notes link.
+struct Names<'a> {
+    state: &'a State,
+    ws: &'a Workspace,
+    svc: Option<InfoService>,
+    practice: Option<Option<crate::practice::PracticeView>>,
+    skills: Option<Vec<(String, Value)>>,
+}
+
+impl<'a> Names<'a> {
+    fn new(state: &'a State, ws: &'a Workspace) -> Self {
+        Self {
+            state,
+            ws,
+            svc: state.open_info_service().ok().map(|(_, svc)| svc),
+            practice: None,
+            skills: None,
+        }
+    }
+
+    fn practice(&mut self) -> Option<&crate::practice::PracticeView> {
+        if self.practice.is_none() {
+            let view = (|| {
+                let svc = self.svc.as_ref()?;
+                let dir = self.state.effective_data_dir().ok()?;
+                let db = SyncDb::open(&dir).ok()?;
+                practice_view(svc, self.ws, &db).ok()
+            })();
+            self.practice = Some(view);
+        }
+        self.practice.as_ref().and_then(Option::as_ref)
+    }
+
+    fn skills(&mut self) -> &[(String, Value)] {
+        if self.skills.is_none() {
+            let nodes = self
+                .state
+                .compute_current_progression(None)
+                .map(|p| {
+                    p.nodes
+                        .into_iter()
+                        .map(|n| (n.id, serde_json::to_value(n.name).unwrap_or(Value::Null)))
+                        .collect()
+                })
+                .unwrap_or_default();
+            self.skills = Some(nodes);
+        }
+        self.skills.as_deref().unwrap_or(&[])
+    }
+
+    fn contest_title(&self, contest_id: &str) -> Option<String> {
+        let meta = self
+            .svc
+            .as_ref()?
+            .get_board_contest_meta(contest_id)
+            .ok()??
+            .meta;
+        Some(meta.short_title.unwrap_or(meta.title))
+    }
+
+    fn label(&mut self, kind: &str, target: &str) -> LinkLabel {
+        let missing = |label: &str| LinkLabel {
+            label: Value::String(label.to_owned()),
+            missing: true,
+            ..Default::default()
+        };
+        match kind {
+            "problems" => {
+                if let Some(cid) = board_contest(target) {
+                    let letter = target.rsplit('/').next().unwrap_or(target);
+                    return match self.contest_title(cid) {
+                        Some(title) => LinkLabel {
+                            label: Value::String(format!("{title} {letter}")),
+                            contest_id: Some(cid.to_owned()),
+                            ..Default::default()
+                        },
+                        None => missing(target),
+                    };
+                }
+                let item = self.practice().and_then(|v| {
+                    v.loose
+                        .iter()
+                        .chain(v.done.iter())
+                        .find(|i| i.key == target)
+                        .cloned()
+                });
+                match item {
+                    Some(item) => LinkLabel {
+                        label: Value::String(
+                            item.title
+                                .clone()
+                                .unwrap_or_else(|| item.problem_key.clone()),
+                        ),
+                        sub: Some(item.platform.clone()),
+                        url: item.url.clone(),
+                        ..Default::default()
+                    },
+                    None => LinkLabel {
+                        label: Value::String(target.to_owned()),
+                        ..Default::default()
+                    },
+                }
+            }
+            "vps" => {
+                let session = self
+                    .svc
+                    .as_ref()
+                    .and_then(|s| s.get_vp_session(target).ok().flatten());
+                match session {
+                    Some(s) => LinkLabel {
+                        label: Value::String(
+                            self.contest_title(&s.contest_id)
+                                .unwrap_or_else(|| s.contest_title.clone()),
+                        ),
+                        sub: Some(
+                            xcpc_sync::unix_secs_to_rfc3339_utc(s.started_at)[..10].to_owned(),
+                        ),
+                        contest_id: Some(s.contest_id),
+                        ..Default::default()
+                    },
+                    None => missing(target),
+                }
+            }
+            "wikis" => match self.svc.as_ref().and_then(|s| s.wiki_get_toc(target).ok()) {
+                Some(toc) => LinkLabel {
+                    label: Value::String(toc.title),
+                    ..Default::default()
+                },
+                None => missing(target),
+            },
+            "skills" => match self.skills().iter().find(|(id, _)| id == target) {
+                Some((_, name)) => LinkLabel {
+                    label: name.clone(),
+                    ..Default::default()
+                },
+                None => missing(target),
+            },
+            "snippets" => match self.ws.load_snippet(target) {
+                Ok(detail) => LinkLabel {
+                    label: Value::String(detail.meta.title),
+                    ..Default::default()
+                },
+                Err(_) => missing(target),
+            },
+            _ => missing(target),
+        }
+    }
+}
+
+impl State {
+    fn notes_workspace(&self) -> Result<Workspace, (String, String)> {
+        let ws = self.core.lock().unwrap().workspace.clone();
+        ws.ok_or_else(|| ("no_workspace".to_owned(), "no workspace is open".to_owned()))
+    }
+
+    /// The VP session ids of each board contest (empty without `info.db`).
+    fn vp_sessions_by_contest(&self) -> HashMap<String, HashSet<String>> {
+        let mut out: HashMap<String, HashSet<String>> = HashMap::new();
+        if let Ok((_, svc)) = self.open_info_service()
+            && let Ok(sessions) = svc.list_vp_sessions(None, None)
+        {
+            for s in sessions {
+                out.entry(s.contest_id).or_default().insert(s.id);
+            }
+        }
+        out
+    }
+
+    /// The timeline: notes matching `query` / `tag` / `link`, newest first (at most `limit`),
+    /// with every tag's count and the names of the objects the shown notes link.
+    pub fn notes_list(&self, req_json: &str) -> JsonReportResultJs {
+        let req: ListRequest = if req_json.trim().is_empty() {
+            ListRequest::default()
+        } else {
+            match serde_json::from_str(req_json) {
+                Ok(r) => r,
+                Err(e) => return err_json("invalid_arguments", e.to_string()),
+            }
+        };
+        let ws = match self.notes_workspace() {
+            Ok(ws) => ws,
+            Err((code, msg)) => return err_json(code, msg),
+        };
+        let index = match ws.notes_index() {
+            Ok(i) => i,
+            Err(e) => return err_json(e.code(), e.to_string()),
+        };
+        let sessions = match req.link.as_deref().and_then(split_link) {
+            Some(("contest", cid)) => self
+                .vp_sessions_by_contest()
+                .remove(cid)
+                .unwrap_or_default(),
+            _ => HashSet::new(),
+        };
+        let matched = select_notes(
+            &index,
+            req.query.as_deref().unwrap_or(""),
+            req.tag.as_deref(),
+            req.link.as_deref(),
+            &sessions,
+        );
+        let total = matched.len();
+        let shown: Vec<Note> = matched
+            .into_iter()
+            .take(req.limit.unwrap_or(usize::MAX))
+            .cloned()
+            .collect();
+
+        let mut names = Names::new(self, &ws);
+        let mut labels: BTreeMap<String, LinkLabel> = BTreeMap::new();
+        for note in &shown {
+            for (kind, target) in note.links.iter() {
+                let key = link_key(kind, target);
+                if let std::collections::btree_map::Entry::Vacant(slot) = labels.entry(key) {
+                    slot.insert(names.label(kind, target));
+                }
+            }
+        }
+        if let Some(link) = req.link.as_deref() {
+            let label = match split_link(link) {
+                Some(("contest", cid)) => LinkLabel {
+                    label: Value::String(
+                        names.contest_title(cid).unwrap_or_else(|| cid.to_owned()),
+                    ),
+                    contest_id: Some(cid.to_owned()),
+                    session_id: names.svc.as_ref().and_then(|svc| {
+                        svc.list_vp_sessions(Some(cid), Some(1))
+                            .ok()?
+                            .into_iter()
+                            .next()
+                            .map(|s| s.id)
+                    }),
+                    ..Default::default()
+                },
+                Some((kind, target)) => names.label(kind, target),
+                None => LinkLabel {
+                    label: Value::String(link.to_owned()),
+                    ..Default::default()
+                },
+            };
+            labels.insert(link.to_owned(), label);
+        }
+
+        let tags: Vec<Value> = index
+            .tag_counts()
+            .into_iter()
+            .map(|(tag, count)| json!({ "tag": tag, "count": count }))
+            .collect();
+        let notes: Vec<NoteView> = shown.into_iter().map(note_view).collect();
+        ok_json(&json!({
+            "notes": notes,
+            "total": total,
+            "all": index.notes.len(),
+            "tags": tags,
+            "labels": labels,
+        }))
+    }
+
+    /// One note (CLI `notes show`, MCP `read_note`).
+    pub fn notes_read(&self, id: &str) -> JsonReportResultJs {
+        let ws = match self.notes_workspace() {
+            Ok(ws) => ws,
+            Err((code, msg)) => return err_json(code, msg),
+        };
+        match ws.read_note(id) {
+            Ok(note) => ok_json(&note),
+            Err(e) => err_json(e.code(), e.to_string()),
+        }
+    }
+
+    /// Creates (`id` absent) or rewrites a note: `{ id?, body, links? }`.
+    pub fn notes_write(&self, req_json: &str) -> JsonReportResultJs {
+        let req: WriteRequest = match serde_json::from_str(req_json) {
+            Ok(r) => r,
+            Err(e) => return err_json("invalid_arguments", e.to_string()),
+        };
+        let ws = match self.notes_workspace() {
+            Ok(ws) => ws,
+            Err((code, msg)) => return err_json(code, msg),
+        };
+        let id = req.id.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        match ws.write_note(id, &req.body, req.links.as_ref()) {
+            Ok(note) => {
+                self.revision.fetch_add(1, Ordering::AcqRel);
+                ok_json(&note_view(note))
+            }
+            Err(e) => err_json(e.code(), e.to_string()),
+        }
+    }
+
+    /// Deletes a note (GUI only; MCP has no delete).
+    pub fn notes_delete(&self, id: &str) -> ActionResult {
+        let ws = match self.notes_workspace() {
+            Ok(ws) => ws,
+            Err((code, msg)) => return ActionResult::err(code, msg),
+        };
+        match ws.delete_note(id) {
+            Ok(()) => {
+                self.revision.fetch_add(1, Ordering::AcqRel);
+                ActionResult::ok()
+            }
+            Err(e) => ActionResult::err(e.code(), e.to_string()),
+        }
+    }
+
+    /// How many notes link each object: `{ "<kind>:<target>": n, "contest:<id>": n }`.
+    pub fn notes_link_counts(&self) -> JsonReportResultJs {
+        let ws = match self.notes_workspace() {
+            Ok(ws) => ws,
+            Err((code, msg)) => return err_json(code, msg),
+        };
+        let index = match ws.notes_index() {
+            Ok(i) => i,
+            Err(e) => return err_json(e.code(), e.to_string()),
+        };
+        ok_json(&link_counts(&index, &self.vp_sessions_by_contest()))
+    }
+
+    /// Saves a pasted image under `notes/assets/` and returns the body's path for it.
+    pub fn notes_import_image(&self, ext: &str, bytes: &[u8]) -> Result<String, String> {
+        let ws = self.notes_workspace().map_err(|(_, m)| m)?;
+        if bytes.is_empty() {
+            return Err("image bytes are empty".to_owned());
+        }
+        let ext = if ext.trim().is_empty() {
+            "png".to_owned()
+        } else {
+            normalize_image_ext(ext)?
+        };
+        ws.write_note_asset(&paste_timestamp_stem(), &ext, bytes)
+            .map_err(|e| e.to_string())
+    }
+
+    /// An image a note shows (`assets/<name>`), as base64.
+    pub fn notes_read_asset(&self, rel: &str) -> JsonReportResultJs {
+        let ws = match self.notes_workspace() {
+            Ok(ws) => ws,
+            Err((code, msg)) => return err_json(code, msg),
+        };
+        let name = rel.trim().trim_start_matches("./");
+        let Some(file) = name.strip_prefix("assets/") else {
+            return err_json("invalid", format!("not a note image: {rel}"));
+        };
+        if file.is_empty() || file.starts_with('.') || file.contains(['/', '\\']) {
+            return err_json("invalid", format!("not a note image: {rel}"));
+        }
+        match ws.read_bytes(&format!("{}/{file}", xcpc_storage::NOTES_ASSETS_DIR)) {
+            Ok(bytes) => ok_json(&json!({
+                "mime_type": mime_for(file),
+                "base64": base64::engine::general_purpose::STANDARD.encode(bytes),
+            })),
+            Err(e) => err_json(e.code(), e.to_string()),
+        }
+    }
+
+    /// The `@` picker. With `query`: every kind searched (problems in 做题, VPs, wiki pages,
+    /// skills, snippets), at most 8 per kind with how many more match. Without: a few recent
+    /// objects only (open problems in 做题, the latest VP rounds).
+    pub fn notes_link_candidates(&self, query: &str) -> JsonReportResultJs {
+        let ws = match self.notes_workspace() {
+            Ok(ws) => ws,
+            Err((code, msg)) => return err_json(code, msg),
+        };
+        let q = query.trim().to_lowercase();
+        let browsing = q.is_empty();
+        let limit = if browsing { 3 } else { 8 };
+        let mut names = Names::new(self, &ws);
+        let item = |target: &str, label: Value, sub: Option<String>| json!({ "target": target, "label": label, "sub": sub });
+        let mut groups: Vec<Value> = Vec::new();
+        let mut push = |kind: &str, mut items: Vec<Value>| {
+            if items.is_empty() {
+                return;
+            }
+            let more = items.len().saturating_sub(limit);
+            items.truncate(limit);
+            groups.push(json!({ "kind": kind, "items": items, "more": more }));
+        };
+
+        // Problems in 做题: VP problems, then loose ones; browsing shows only open ones.
+        let mut problems = Vec::new();
+        if let Some(view) = names.practice().cloned() {
+            for g in &view.vp_groups {
+                let title = g.short_title.clone().unwrap_or_else(|| g.title.clone());
+                for p in g.problems.iter().chain(g.removed.iter()) {
+                    if browsing && is_done(p.status) {
+                        continue;
+                    }
+                    let label = format!("{title} {}", p.label);
+                    if lower_contains(&label, &q) {
+                        problems.push(item(&p.key, Value::String(label), None));
+                    }
+                }
+            }
+            let done = view.done.iter().filter(|_| !browsing);
+            for i in view.loose.iter().chain(done) {
+                let label = i.title.clone().unwrap_or_else(|| i.problem_key.clone());
+                if lower_contains(&label, &q) || lower_contains(&i.key, &q) {
+                    problems.push(item(&i.key, Value::String(label), Some(i.platform.clone())));
+                }
+            }
+        }
+        push("problems", problems);
+
+        // VP rounds, newest first: one per contest (its latest VP).
+        let mut vps = Vec::new();
+        if let Some(svc) = names.svc.as_ref()
+            && let Ok(sessions) = svc.list_vp_sessions(None, None)
+        {
+            let mut seen = HashSet::new();
+            for s in sessions {
+                if !seen.insert(s.contest_id.clone()) {
+                    continue;
+                }
+                let title = names
+                    .contest_title(&s.contest_id)
+                    .unwrap_or_else(|| s.contest_title.clone());
+                if lower_contains(&title, &q) {
+                    let date = xcpc_sync::unix_secs_to_rfc3339_utc(s.started_at)[..10].to_owned();
+                    vps.push(item(&s.id, Value::String(title), Some(date)));
+                }
+            }
+        }
+        push("vps", vps);
+
+        if browsing {
+            return ok_json(&json!({ "groups": groups }));
+        }
+
+        // Wiki pages.
+        let mut wikis = Vec::new();
+        if let Some(svc) = names.svc.as_ref()
+            && let Ok(hits) = svc.wiki_search(&WikiSearchQuery {
+                query: query.trim().to_owned(),
+                limit: Some(50),
+                ..Default::default()
+            })
+        {
+            let mut seen = HashSet::new();
+            for h in hits {
+                if seen.insert(h.doc_uid.clone()) {
+                    wikis.push(item(&h.doc_uid, Value::String(h.title), Some(h.pack_name)));
+                }
+            }
+        }
+        push("wikis", wikis);
+
+        // Skills.
+        let skills: Vec<Value> = names
+            .skills()
+            .iter()
+            .filter(|(id, name)| {
+                lower_contains(id, &q)
+                    || localized_strings(name)
+                        .iter()
+                        .any(|s| lower_contains(s, &q))
+            })
+            .map(|(id, name)| item(id, name.clone(), None))
+            .collect();
+        push("skills", skills);
+
+        // Snippets.
+        let mut snippets = Vec::new();
+        for slug in ws.list_snippets().unwrap_or_default() {
+            let Ok(detail) = ws.load_snippet(&slug) else {
+                continue;
+            };
+            if lower_contains(&detail.meta.title, &q) || lower_contains(&slug, &q) {
+                snippets.push(item(&slug, Value::String(detail.meta.title), None));
+            }
+        }
+        push("snippets", snippets);
+
+        ok_json(&json!({ "groups": groups }))
+    }
+}
+
+/// Counts per linked object, plus one per VP round (each note counted once per round).
+fn link_counts(
+    index: &NotesIndex,
+    sessions_by_contest: &HashMap<String, HashSet<String>>,
+) -> BTreeMap<String, usize> {
+    let mut out: BTreeMap<String, usize> = index
+        .link_counts()
+        .map(|(k, t, n)| (link_key(k, t), n))
+        .collect();
+    let contest_of_session: HashMap<&str, &str> = sessions_by_contest
+        .iter()
+        .flat_map(|(c, ss)| ss.iter().map(move |s| (s.as_str(), c.as_str())))
+        .collect();
+    for note in &index.notes {
+        let mut rounds: HashSet<&str> = HashSet::new();
+        rounds.extend(
+            note.links
+                .vps
+                .iter()
+                .filter_map(|s| contest_of_session.get(s.as_str()).copied()),
+        );
+        rounds.extend(note.links.problems.iter().filter_map(|p| board_contest(p)));
+        for c in rounds {
+            *out.entry(link_key("contest", c)).or_default() += 1;
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn note(id: &str, links: NoteLinks) -> Note {
+        Note {
+            id: id.to_owned(),
+            created: "2026-12-04T14:30:00+08:00".to_owned(),
+            updated: "2026-12-04T14:30:00+08:00".to_owned(),
+            links,
+            tags: Vec::new(),
+            body: "x".to_owned(),
+        }
+    }
+
+    #[test]
+    fn contest_context_covers_vps_and_board_problems() {
+        let sessions: HashSet<String> = ["s1".to_owned()].into();
+        let by_vp = note(
+            "a",
+            NoteLinks {
+                vps: vec!["s1".into()],
+                ..Default::default()
+            },
+        );
+        let by_problem = note(
+            "b",
+            NoteLinks {
+                problems: vec!["board:c1/F".into()],
+                ..Default::default()
+            },
+        );
+        let other = note(
+            "c",
+            NoteLinks {
+                problems: vec!["board:c2/F".into(), "codeforces:1a".into()],
+                ..Default::default()
+            },
+        );
+        assert!(matches_link(&by_vp, "contest:c1", &sessions));
+        assert!(matches_link(&by_problem, "contest:c1", &sessions));
+        assert!(!matches_link(&other, "contest:c1", &sessions));
+        assert!(matches_link(&other, "problems:codeforces:1a", &sessions));
+        assert!(matches_link(&other, "codeforces:1a", &sessions));
+        assert!(matches_link(&other, "board:c2/F", &sessions));
+
+        let index = NotesIndex::new(vec![by_vp, by_problem, other]);
+        let counts = link_counts(&index, &HashMap::from([("c1".to_owned(), sessions)]));
+        assert_eq!(counts["contest:c1"], 2);
+        assert_eq!(counts["contest:c2"], 1);
+        assert_eq!(counts["problems:board:c1/F"], 1);
+        assert_eq!(counts["vps:s1"], 1);
+    }
+}

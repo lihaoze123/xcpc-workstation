@@ -24,6 +24,7 @@ import { Preview } from "xcpc-workstation/native";
 import { Icon } from "../Icon";
 import { resolveLocalized, t } from "../i18n";
 import { Btn, Chip, FOCUS_RING, IconBtn, RatingBadge, tip, TruncText } from "../kit";
+import { NotesEntry } from "../notes/NotesEntry";
 import { PageLoading } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
 import { cardShadow, popoverShadow, skillTreePalette, token } from "../theme";
@@ -768,6 +769,8 @@ export function SkillTreePane(props: {
                 )}
               </If>
             </View>
+
+            <NotesEntry testID="skill-inspector-notes" link={`skills:${sel().id}`} />
 
             {/* 2. Sheet problems (main body) */}
             <Each of={selectedBoundSections()} key={(b) => `${b.ref.sheet_id}:${b.ref.section_id}`}>

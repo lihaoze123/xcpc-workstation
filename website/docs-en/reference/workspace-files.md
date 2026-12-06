@@ -411,3 +411,19 @@ line_height = 22
 [radius]
 base = 8
 ```
+
+---
+
+## 11. `notes/<id>.md` (Notes)
+
+Located under the workspace's `notes/`, one Markdown file per note; the file stem is the note's ID. Notes created by the app are named after their creation time (`YYYYMMDD-HHmmss.md`), and pasted images go to `notes/assets/`.
+
+### Fields
+
+| Field | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `created` | `string` | No | Creation time (ISO-8601). When absent, the time in the file name is used, then the file's modification time. |
+| `updated` | `string` | No | Time of the last edit (ISO-8601), updated by the app on save. |
+| `links` | `table` | No | Linked objects; each list holds strings and may be omitted: `problems` (`board:<contest>/<label>` or `<platform>:<key>`), `vps` (VP session IDs), `wikis` (wiki `doc_uid`s), `skills` (skill node IDs), `snippets` (snippet slugs). |
+
+Tags are written inline in the body (`#tag`, outside code and math); an existing frontmatter `tags` field is read as well but never written by the app. Any other field is kept as it is on save. See [Notes](../notes/index.md).

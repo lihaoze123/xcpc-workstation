@@ -180,6 +180,7 @@ xcpc-workspace/
 │       ├── template.typ      # 可选：单场比赛专属模板（存在即优先于 `contest.toml` 的 `template`）
 │       ├── assets/           # 比赛专属配图/封面徽标
 │       └── snapshot/         # 仅在冻结后存在：每题源文件副本 + 生效 `template.typ`/preamble/合并参数 + 当时的两本 PDF（进 Git）
+├── notes/                    # 笔记（Phase 10 §4）：一条一个 `<YYYYMMDD-HHmmss>.md`（frontmatter 仅 created / updated / links，正文行内 #tag；未知字段原样保留），配图在 `notes/assets/`
 └── training/
     ├── logs.jsonl            # 追加写入的极简状态事件（进 Git，仅记状态变更；VP 题以 `board:<contest>/<题号>` 标识）
     └── bindings.json         # VP 比赛 → OJ 比赛绑定（原子写入），供 OJ 同步自动核销补题
@@ -235,6 +236,7 @@ flowchart LR
 | 题目包 | `inspect_package`、`inspect_test_case`（只读，`--read-only` 可用）、`init_package`、`build_package`（`verify`/`debug` 双模式、结构化报告与门禁）、`stress_package`（有界对拍与反例摘要）；后三者在 `--read-only` 下不可用 | Phase 3A |
 | 生态数据包 | `import_polygon`（导入 Polygon 单题/整场 ZIP，受 `--read-only` 限制）、`export_oj_package`（导出 DOMjudge / Hydro 最小集合 ZIP，写入工作区 `build/`，受 `--read-only` 限制） | Phase 3B |
 | 训练 | `get_training_dashboard`（只读）、`set_training_status`、`ingest_problem`（后两者 `--read-only` 禁用） | Phase 4B |
+| 笔记 | `list_notes`、`read_note`（只读）、`write_note`（新建或按 id 覆盖，原子写入，`--read-only` 禁用）；不提供删除 | Phase 10 |
 
 **MCP 没有解冻工具**，解冻只能由人在 GUI 或 CLI 中完成。
 

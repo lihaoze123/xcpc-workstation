@@ -12,9 +12,8 @@ use crate::wiki_kpack::{
 };
 use crate::wiki_model::{
     KpackBuildReport, KpackManifest, SkillWikiLink, WikiAssetData, WikiCodeBlock, WikiDoc,
-    WikiDocToc, WikiNavNode, WikiNote, WikiNoteInput, WikiPack, WikiPackKind, WikiSearchHit,
-    WikiSearchQuery, WikiSection, WikiSkillResolution, WikiSyncReport, estimate_tokens,
-    normalize_rel_path,
+    WikiDocToc, WikiNavNode, WikiPack, WikiPackKind, WikiSearchHit, WikiSearchQuery, WikiSection,
+    WikiSkillResolution, WikiSyncReport, estimate_tokens, normalize_rel_path,
 };
 use crate::wiki_nav::detect_pack_config;
 use crate::wiki_sync::sync_wiki_pack;
@@ -367,7 +366,7 @@ impl InfoService {
     }
 
     /// Point a mounted pack at its folder's new location (moved or re-cloned), keeping its
-    /// `pack_id`, documents' identities and notes, then sync it.
+    /// `pack_id` and documents' identities, then sync it.
     pub fn wiki_relocate_pack(
         &mut self,
         pack_id: &str,
@@ -418,13 +417,13 @@ impl InfoService {
         self.wiki_index.get_pack_nav(pack_id)
     }
 
-    /// Remove a wiki pack from the index (preserving user `wiki_notes` as `orphaned` in `info.db`).
+    /// Remove a wiki pack from the index (its registry entries stay as `orphaned` in `info.db`).
     pub fn wiki_remove_pack(&mut self, pack_id: &str) -> Result<bool> {
         let existing = self.wiki_index.get_pack(pack_id)?;
         let Some(pack) = existing else {
             return Ok(false);
         };
-        // Never delete user notes: mark registry docs orphaned in info.db
+        // Keep registry docs as orphaned in info.db (skill links still name them)
         self.db.mark_pack_docs_orphaned(pack_id)?;
         let removed = self.wiki_index.remove_pack(pack_id)?;
 
@@ -487,7 +486,6 @@ impl InfoService {
     /// Returns lightweight metadata & <= 180-char excerpts (never full document text).
     pub fn wiki_search(&self, query: &WikiSearchQuery) -> Result<Vec<WikiSearchHit>> {
         let limit = query.limit.unwrap_or(8).clamp(1, 50);
-        let noted_uids = self.db.doc_uids_with_wiki_notes()?;
 
         let allowed_uids: Option<HashSet<String>> = if let Some(ref sid) = query.skill_node_id {
             let links = self.db.list_skill_wiki_links_for_skill(sid)?;
@@ -496,61 +494,12 @@ impl InfoService {
             None
         };
 
-        let mut hits = self.wiki_index.search_hybrid(
+        self.wiki_index.search_hybrid(
             &query.query,
             query.pack_id.as_deref(),
             allowed_uids.as_ref(),
-            &noted_uids,
             limit,
-        )?;
-
-        if query.include_notes && !query.query.trim().is_empty() {
-            let matching_notes = self.db.list_wiki_notes(
-                None,
-                query.skill_node_id.as_deref(),
-                Some(&query.query),
-            )?;
-            let mut seen_docs: HashSet<String> = hits.iter().map(|h| h.doc_uid.clone()).collect();
-            for note in matching_notes {
-                if hits.len() >= limit {
-                    break;
-                }
-                if seen_docs.contains(&note.doc_uid) {
-                    continue;
-                }
-                if let Some(file) = self.wiki_index.get_file_by_uid(&note.doc_uid)? {
-                    if let Some(ref pid) = query.pack_id
-                        && &file.pack_id != pid
-                    {
-                        continue;
-                    }
-                    let pack_name = self
-                        .wiki_index
-                        .get_pack(&file.pack_id)?
-                        .map(|p| p.name)
-                        .unwrap_or_else(|| file.pack_id.clone());
-                    let excerpt: String = note.body_md.chars().take(180).collect();
-                    seen_docs.insert(note.doc_uid.clone());
-                    hits.push(WikiSearchHit {
-                        doc_uid: file.doc_uid,
-                        pack_id: file.pack_id,
-                        pack_name,
-                        rel_path: file.rel_path,
-                        title: file.title.clone(),
-                        heading_path: file.title,
-                        section_id: note.anchor_id.unwrap_or_else(|| "intro".to_string()),
-                        excerpt,
-                        est_tokens: estimate_tokens(&note.body_md),
-                        has_personal_note: true,
-                        score: 0.01,
-                        match_kind: "note".to_string(),
-                        more_matches: 0,
-                    });
-                }
-            }
-        }
-
-        Ok(hits)
+        )
     }
 
     /// Resolve a `xcpc-wiki://<pack_id>/<rel_path>` target to its `doc_uid`, following `pack_redirects`.
@@ -573,7 +522,7 @@ impl InfoService {
         Ok(None)
     }
 
-    /// Return document outline, attribution, linked skills, and personal notes summary (`wiki_get_toc`).
+    /// Return document outline, attribution, and linked skills (`wiki_get_toc`).
     pub fn wiki_get_toc(&self, doc_uid: &str) -> Result<WikiDocToc> {
         let file = self
             .wiki_index
@@ -582,12 +531,6 @@ impl InfoService {
         let pack = self.wiki_index.get_pack(&file.pack_id)?;
         let sections = self.wiki_index.list_section_metas_for_doc(doc_uid)?;
         let skill_links = self.db.list_skill_wiki_links_for_doc(doc_uid)?;
-        let notes = self.db.list_wiki_notes(Some(doc_uid), None, None)?;
-        let notes_summary: Vec<String> = notes
-            .iter()
-            .take(5)
-            .map(|n| n.body_md.chars().take(120).collect())
-            .collect();
 
         let upstream_url = pack
             .as_ref()
@@ -604,8 +547,6 @@ impl InfoService {
             attribution: pack.and_then(|p| p.attribution),
             upstream_url,
             skill_links,
-            note_count: notes.len(),
-            notes_summary,
             sections,
         })
     }
@@ -704,7 +645,6 @@ impl InfoService {
         let pack = self.wiki_index.get_pack(&file.pack_id)?;
         let sections = self.wiki_index.list_section_metas_for_doc(doc_uid)?;
         let skill_links = self.db.list_skill_wiki_links_for_doc(doc_uid)?;
-        let notes = self.db.list_wiki_notes(Some(doc_uid), None, None)?;
         let upstream_url = pack
             .as_ref()
             .and_then(|p| build_upstream_doc_url(p, &file.rel_path));
@@ -726,7 +666,6 @@ impl InfoService {
             attribution: pack.and_then(|p| p.attribution),
             upstream_url,
             skill_links,
-            notes,
             render,
         })
     }
@@ -816,36 +755,8 @@ impl InfoService {
     }
 
     // -----------------------------------------------------------------------
-    // Personal Notes & Skill Tree Linkage
+    // Skill Tree Linkage
     // -----------------------------------------------------------------------
-
-    pub fn wiki_get_notes(
-        &self,
-        doc_uid: Option<&str>,
-        skill_node_id: Option<&str>,
-        query: Option<&str>,
-    ) -> Result<Vec<WikiNote>> {
-        self.db.list_wiki_notes(doc_uid, skill_node_id, query)
-    }
-
-    pub fn wiki_upsert_note(&self, input: &WikiNoteInput) -> Result<WikiNote> {
-        if input.doc_uid.trim().is_empty() {
-            return Err(InfoError::Validation(
-                "wiki note doc_uid must not be empty".to_string(),
-            ));
-        }
-        if self.db.get_wiki_doc_registry(&input.doc_uid)?.is_none() {
-            return Err(InfoError::NotFound(format!(
-                "wiki document not registered: {}",
-                input.doc_uid
-            )));
-        }
-        self.db.upsert_wiki_note(input, now_unix_secs())
-    }
-
-    pub fn wiki_delete_note(&self, note_id: &str) -> Result<bool> {
-        self.db.delete_wiki_note(note_id)
-    }
 
     pub fn wiki_resolve_skill(&self, skill_node_id: &str) -> Result<WikiSkillResolution> {
         let links = self.db.list_skill_wiki_links_for_skill(skill_node_id)?;
@@ -855,11 +766,9 @@ impl InfoService {
                 docs.push(toc);
             }
         }
-        let notes = self.db.list_wiki_notes(None, Some(skill_node_id), None)?;
         Ok(WikiSkillResolution {
             skill_node_id: skill_node_id.to_string(),
             docs,
-            notes,
         })
     }
 

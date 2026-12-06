@@ -7055,7 +7055,7 @@ fn record_tree_mtime(
 
 const ALLOWED_IMAGE_EXTS: &[&str] = &["png", "jpg", "jpeg", "svg", "webp", "pdf"];
 
-fn normalize_image_ext(raw: &str) -> Result<String, String> {
+pub(crate) fn normalize_image_ext(raw: &str) -> Result<String, String> {
     let ext = raw.trim().trim_start_matches('.').to_ascii_lowercase();
     if ALLOWED_IMAGE_EXTS.contains(&ext.as_str()) {
         Ok(ext)
@@ -7089,7 +7089,7 @@ fn sanitize_asset_stem(raw: &str) -> String {
     }
 }
 
-fn paste_timestamp_stem() -> String {
+pub(crate) fn paste_timestamp_stem() -> String {
     let secs = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());

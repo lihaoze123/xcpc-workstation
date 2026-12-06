@@ -1630,7 +1630,6 @@ pub(crate) fn run_info(cli: &Cli, action: &InfoCommand) -> Result<ExitCode, Fata
                         query: query.clone(),
                         pack_id: pack.clone(),
                         skill_node_id: skill.clone(),
-                        include_notes: true,
                         limit: *limit,
                     })
                     .map_err(info_fatal)?;
@@ -1647,15 +1646,9 @@ pub(crate) fn run_info(cli: &Cli, action: &InfoCommand) -> Result<ExitCode, Fata
                     println!("No wiki results for '{query}'.");
                 } else {
                     for h in &hits {
-                        let note_flag = if h.has_personal_note { " [note]" } else { "" };
                         println!(
-                            "{}\t{}\t{} ({}){} — {}",
-                            h.doc_uid,
-                            h.section_id,
-                            h.heading_path,
-                            h.pack_id,
-                            note_flag,
-                            h.excerpt
+                            "{}\t{}\t{} ({}) — {}",
+                            h.doc_uid, h.section_id, h.heading_path, h.pack_id, h.excerpt
                         );
                     }
                 }

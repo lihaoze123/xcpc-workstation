@@ -21,6 +21,7 @@ const ITEM_GAP = 4;
 /** Nav icon of each space (shared with Settings → 侧栏). */
 export const SPACE_ICON: Record<Space, IconName> = {
   training: "activity",
+  notes: "notebookPen",
   info: "compass",
   snippets: "codeXml",
   authoring: "pencilRuler",

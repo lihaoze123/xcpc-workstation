@@ -23,6 +23,7 @@ nav = [
     { "数据视图与记录" = "training/dashboard.md" },
     { "成长：技能树、题单与成就" = "training/progression.md" },
   ] },
+  { "笔记" = "notes/index.md" },
   { "信息中心" = [
     "info/index.md",
     { "资源导航与动态阅读" = "info/nav-and-feed.md" },

@@ -213,7 +213,7 @@ describe("Training space helpers & drill-down state", () => {
       info.set({ ...prevInfo, root: "/tmp/ws" });
       setSpaceHidden("training", true);
       goSpace("training");
-      expect(space()).toBe("info");
+      expect(space()).toBe("notes");
 
       setSpaceHidden("training", false);
       goSpace("training");

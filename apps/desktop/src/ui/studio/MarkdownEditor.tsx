@@ -143,6 +143,18 @@ export function MarkdownEditor(props: {
   onVimModeChange?: (mode: VimMode | undefined) => void;
   onVimEscape?: () => void;
   onChange: (value: string) => void;
+  /** A composer that grows with its text (笔记): no gutter or active line, from `minRows` up to
+   * `maxRows`; no slash menu, empty-line hint, heading or find shortcuts, and its formatting keys
+   * bind only while it has the focus. */
+  compact?: { minRows: number; maxRows: number };
+  /** `mod+Enter` while focused. */
+  onSubmit?: () => void;
+  /** `Escape` while focused (outside Vim). */
+  onCancel?: () => void;
+  /** An `@` just typed (at a line start or after a space, outside code and math): `removeTrigger`
+   * deletes that `@` and gives the focus back. */
+  onMentionTrigger?: (anchor: Bounds, removeTrigger: () => void) => void;
+  autoFocus?: boolean;
 }) {
   let editor: EditorRef | undefined;
   let findInput: InputRef | undefined;
@@ -159,6 +171,8 @@ export function MarkdownEditor(props: {
   let slashPointerInteractAt = 0;
   let slashBlurTimer: number | undefined;
   let dismissedSlash: { line: number; startColumn: number } | undefined;
+  /** The `@` (line, column) already reported, so moving around it does not report it again. */
+  let reportedMention: { line: number; column: number } | undefined;
   let emptyHintTimer: number | undefined;
   let emptyHintRaf: number | undefined;
   const focused = signal(false);
@@ -343,6 +357,7 @@ export function MarkdownEditor(props: {
   function scheduleEmptyLineHint(pos: EditorPosition | undefined) {
     clearEmptyLineHint();
     if (
+      props.compact ||
       props.readOnly ||
       props.hidden ||
       !untracked(focused) ||
@@ -482,9 +497,52 @@ export function MarkdownEditor(props: {
     closeSlash();
   });
 
+  /** Reports an `@` typed just before the caret (`onMentionTrigger`), once per `@`. */
+  function syncMention(pos: EditorPosition | undefined) {
+    const ed = editor;
+    if (!props.onMentionTrigger || !ed || props.readOnly) return;
+    // The reported `@` was deleted (or the text replaced): a new `@` there is new.
+    if (reportedMention && (lines()[reportedMention.line] ?? "")[reportedMention.column] !== "@") {
+      reportedMention = undefined;
+    }
+    if (!pos || pos.column < 1) return;
+    const lineStr = lines()[pos.line] ?? "";
+    if (lineStr[pos.column - 1] !== "@") return;
+    const before = pos.column >= 2 ? lineStr[pos.column - 2] : "";
+    if (before && !/\s/.test(before)) return;
+    const at = { line: pos.line, column: pos.column - 1 };
+    if (reportedMention && reportedMention.line === at.line && reportedMention.column === at.column) return;
+    let spans = untracked(mdSpans);
+    if (frame !== undefined) {
+      cancelAnimationFrame(frame);
+      frame = undefined;
+      spans = Preview.markdownSpans(text);
+      mdSpans.set(spans);
+    }
+    if (isInMathOrCodeContext(spans, at)) return;
+    reportedMention = at;
+    void ed.caretBounds().then((cb) => {
+      if (!cb || editor !== ed) return;
+      props.onMentionTrigger?.(cb.pageBounds, () => {
+        const cur = lines()[at.line] ?? "";
+        if (cur[at.column] === "@") {
+          applyEdit(ed, [{ range: { start: at, end: { line: at.line, column: at.column + 1 } }, text: "" }]);
+          ed.setSelections([{ anchor: at, head: at }]);
+        }
+        reportedMention = undefined;
+        ed.focus();
+      });
+    });
+  }
+
   /** Synchronously evaluates whether the caret is on a valid `/query` trigger and updates `slashState`. */
   function syncSlashState(pos: EditorPosition | undefined) {
     const ed = editor;
+    if (props.compact) {
+      closeSlash();
+      syncMention(pos);
+      return;
+    }
     if (!ed || props.readOnly || props.hidden || !untracked(focused) || !pos) {
       closeSlash();
       return;
@@ -1182,6 +1240,25 @@ export function MarkdownEditor(props: {
   const canFormat = () => props.active() && !props.hidden && focused() && !props.readOnly;
   effect(() => {
     if (!props.active() || props.hidden) return;
+    // A composer leaves the app's `mod+1..N` and `mod+f` alone, and binds only while focused.
+    if (props.compact) {
+      if (!focused() || props.readOnly) return;
+      const unbind = keymap.bind(
+        {
+          "mod+b": () => void wrap("**"),
+          "mod+shift+i": () => void wrap("*"),
+          "mod+`": () => void wrap("`"),
+          "mod+m": () => void wrap("$"),
+          "mod+shift+m": () => void block("$$\n\n$$", { line: 1, column: 0 }),
+          "mod+shift+8": () => void toggleLinePrefix("ul"),
+          "mod+shift+7": () => void toggleLinePrefix("ol"),
+          "mod+shift+.": () => void toggleLinePrefix("quote"),
+        },
+        { when: "always" },
+      );
+      cleanup(unbind);
+      return;
+    }
     const unbind = keymap.bind(
       {
         "mod+1": () => canFormat() && void toggleHeading(1),
@@ -1200,6 +1277,17 @@ export function MarkdownEditor(props: {
       },
       { when: "always" },
     );
+    cleanup(unbind);
+  });
+
+  // A composer's submit (`mod+Enter`, over the editor's insert-line-below) and cancel (`Escape`).
+  effect(() => {
+    if (!props.compact || !props.active() || !focused()) return;
+    const table: Record<string, () => void> = {};
+    if (props.onSubmit) table["mod+enter"] = () => props.onSubmit?.();
+    if (props.onCancel && !vimActive()) table.escape = () => props.onCancel?.();
+    if (Object.keys(table).length === 0) return;
+    const unbind = keymap.bind(table, { when: "always", overFocused: true });
     cleanup(unbind);
   });
 
@@ -1312,7 +1400,7 @@ export function MarkdownEditor(props: {
 
   return (
     <View
-      style={{ flex: 1 }}
+      style={props.compact ? undefined : { flex: 1 }}
       onLayout={(e) => {
         editorHeight = e.bounds.size.height;
       }}
@@ -1432,13 +1520,17 @@ export function MarkdownEditor(props: {
           </If>
         </View>
       </If>
-      <View style={{ flex: 1, position: "relative", overflow: "hidden" }}>
+      <View style={props.compact ? { position: "relative" } : { flex: 1, position: "relative", overflow: "hidden" }}>
         <Editor
           ref={(r) => {
             editor = r;
             props.onRef(r);
           }}
-          style={{ flex: 1 }}
+          style={props.compact ? undefined : { flex: 1 }}
+          minRows={props.compact?.minRows}
+          maxRows={props.compact?.maxRows}
+          autoFocus={props.autoFocus}
+          lineNumbers={props.compact ? false : undefined}
           defaultValue={props.defaultValue}
           placeholder={props.placeholder}
           language="markdown"
@@ -1452,13 +1544,13 @@ export function MarkdownEditor(props: {
           fontFamily={editorMono()}
           fontSize={editorFontSize()}
           lineHeight={Math.round(editorFontSize() * editorLineHeight())}
-          activeLine
+          activeLine={!props.compact}
           search={searchObj()}
           decorations={allDecorations()}
           diagnostics={props.diagnostics}
-          class="bg-card"
+          class={props.compact ? "bg-transparent" : "bg-card"}
           classes={{
-            content: "pl-3 pr-5 pt-3",
+            content: props.compact ? "px-0 py-0" : "pl-3 pr-5 pt-3",
             gutter: "pl-2.5 pr-2",
             activeLine: colorScheme() === "dark" ? "bg-accent/55" : "bg-muted/45",
             lineNumber: colorScheme() === "dark" ? "text-muted-foreground/80" : "text-muted-foreground/45",
@@ -1478,7 +1570,7 @@ export function MarkdownEditor(props: {
                 ? { width: vimNormalCaretWidth(), borderRadius: 1.5 } // token-exempt: vim block caret radius
                 : { width: 2, borderRadius: 1 }, // token-exempt: 2px vim line caret radius
           }}
-          scrollBeyondLastLine={120}
+          scrollBeyondLastLine={props.compact ? false : 120}
           onFocus={() => {
             if (slashBlurTimer !== undefined) {
               clearTimeout(slashBlurTimer);

@@ -230,14 +230,14 @@ export function revealState(status: ExportBookStatusJs | undefined, book: Book):
 // ── Titles ───────────────────────────────────────────────────────────────────
 
 /** A nav rail space above the bottom-pinned settings. */
-export type TopSpace = "training" | "info" | "snippets" | "authoring" | "tools";
+export type TopSpace = "training" | "notes" | "info" | "snippets" | "authoring" | "tools";
 export type Space = TopSpace | "settings";
 
 /** Default top-to-bottom nav rail order (Phase 10 §1.2). */
-export const DEFAULT_SPACE_ORDER: readonly TopSpace[] = ["training", "info", "snippets", "authoring", "tools"];
+export const DEFAULT_SPACE_ORDER: readonly TopSpace[] = ["training", "notes", "info", "snippets", "authoring", "tools"];
 
 /** Spaces that need an open workspace. */
-const WORKSPACE_SPACES: ReadonlySet<Space> = new Set<Space>(["training", "info", "snippets", "authoring"]);
+const WORKSPACE_SPACES: ReadonlySet<Space> = new Set<Space>(["training", "notes", "info", "snippets", "authoring"]);
 
 /** Spaces that can never be hidden. */
 export function isPinnedSpace(s: Space): boolean {
@@ -292,6 +292,8 @@ export function spaceName(s: Space): string {
       return t("space.snippets");
     case "training":
       return t("space.training");
+    case "notes":
+      return t("space.notes");
     case "info":
       return t("space.info");
     case "tools":

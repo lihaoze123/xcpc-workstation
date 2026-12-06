@@ -4,8 +4,9 @@
 //   a round lists only problems left to upsolve. Fully upsolved rounds fold into one row each
 //   below, then 最近补完.
 // - Rows (40pt): label, title, platform, rating, status pill. No algorithm tags (spoilers).
-//   Pressing a row opens the problem in the browser; hovering shows 「标为已补」 and, on VP
-//   problems, 「改链接」. The pill opens the four statuses and 「移出」.
+//   Pressing a row opens the problem in the browser; hovering shows 「标为已补」, 「笔记」 and, on
+//   VP problems, 「改链接」. The pill opens the four statuses and 「移出」. A row's note count and a
+//   round's 「复盘笔记 N」 open 笔记 on the notes about it (Phase 10 §4.4).
 
 import { computed, effect, Scroll, signal, Text, View, type JSX, type ViewRef } from "nsh";
 import { Input } from "nsh/base";
@@ -18,7 +19,8 @@ import { Btn, FieldLabel, FOCUS_RING, IconBtn, RatingBadge, tip, TruncText } fro
 import { EmptyState, FilterEmpty } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
 import { DialogHeader, Modal } from "../Modal";
-import { preview } from "../store";
+import { noteCount } from "../notes/notesBridge";
+import { notesEnabled, openNotes, preview } from "../store";
 import { showToast } from "../Toast";
 import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, RADIUS, ROW, SPACE, TOOLBAR, TYPE } from "../tokens";
 import { isEn } from "./locale";
@@ -97,6 +99,8 @@ function PracticeRow(props: {
   /** Weak trailing text (「来自 <题单名>」). */
   from?: string;
   libraryProblemId?: string | null;
+  /** `problems:<key>`: the row's notes (count and 「笔记」). */
+  noteKey?: string;
   readOnly: boolean;
   onSet: (s: PracticeStatus | "clear") => void;
   onEditLink?: () => void;
@@ -104,6 +108,7 @@ function PracticeRow(props: {
 }) {
   const done = () => isPracticeDone(props.status);
   const focusWithin = signal(false);
+  const notes = () => (props.noteKey ? noteCount(props.noteKey) : 0);
   return (
     <View
       testID={props.testID}
@@ -147,6 +152,27 @@ function PracticeRow(props: {
         </If>
         <If when={!props.readOnly && !done()}>
           <IconBtn testID={`${props.testID}-upsolve`} icon="check" size="sm" tone="muted-foreground" tooltip={tip(t("training.practice.markUpsolved"))} onPress={() => props.onSet("upsolved")} />
+        </If>
+        <If when={props.noteKey && notesEnabled()}>
+          <IconBtn testID={`${props.testID}-notes`} icon="notebookPen" size="sm" tone="muted-foreground" tooltip={tip(t("notes.entry.empty"))} onPress={() => openNotes({ link: props.noteKey })} />
+        </If>
+      </View>
+
+      {/* Note count: a fixed slot, empty at zero. */}
+      <View style={{ width: 36, flexShrink: 0, alignItems: "flex-end" }}>
+        <If when={notes() > 0}>
+          <View
+            testID={`${props.testID}-note-count`}
+            onPress={() => openNotes({ link: props.noteKey })}
+            tooltip={tip(t("notes.entry.count", { count: notes() }))}
+            class={`hover:bg-accent ${FOCUS_RING}`}
+            style={{ height: CONTROL.sm, paddingHorizontal: SPACE[4], borderRadius: RADIUS.xs, flexDirection: "row", alignItems: "center", gap: SPACE[2], ...colorTransition() }}
+          >
+            <Icon name="notebookPen" size="sm" tone="muted-foreground" />
+            <Text style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], numberOfLines: 1 }} class="text-muted-foreground">
+              {String(notes())}
+            </Text>
+          </View>
         </If>
       </View>
 
@@ -430,6 +456,15 @@ export function PracticeTab(props: {
     return (
       <>
         <Btn testID={`practice-group-standings-${q.g.contest_id}`} variant="ghost" size="sm" label={t("training.practice.standings")} onPress={() => props.onOpenVp(q.g.session.id)} />
+        <If when={notesEnabled()}>
+          <Btn
+            testID={`practice-group-notes-${q.g.contest_id}`}
+            variant="ghost"
+            size="sm"
+            label={noteCount(`contest:${q.g.contest_id}`) > 0 ? t("notes.entry.review", { count: noteCount(`contest:${q.g.contest_id}`) }) : t("notes.entry.reviewEmpty")}
+            onPress={() => openNotes({ link: `contest:${q.g.contest_id}` })}
+          />
+        </If>
         <AppMenu
           entries={entries()}
           align="end"
@@ -453,6 +488,7 @@ export function PracticeTab(props: {
       platform={q.p.platform}
       status={q.p.status}
       url={q.p.url}
+      noteKey={`problems:${q.p.key}`}
       readOnly={props.readOnly}
       onSet={(s) => props.onSetStatus(q.p.key, s)}
       onEditLink={() => bindTarget.set({ kind: "problem", contestId: q.g.contest_id, label: q.p.label, current: q.p.manual_binding ? (q.p.url ?? "") : "" })}
@@ -488,6 +524,7 @@ export function PracticeTab(props: {
       url={q.it.url}
       from={q.inSheet ? undefined : props.sheetOf?.(q.it.key)}
       libraryProblemId={q.it.library_problem_id}
+      noteKey={`problems:${q.it.key}`}
       readOnly={props.readOnly}
       onSet={(s) => props.onSetStatus(q.it.key, s)}
       onOpenLibrary={props.onOpenLibrary}

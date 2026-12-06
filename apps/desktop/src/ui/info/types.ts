@@ -338,7 +338,6 @@ export interface VpSession {
   final_medal?: BoardMedal | null;
   solved_count: number;
   penalty_minutes: number;
-  notes_md: string;
 }
 
 export interface VpRun {
@@ -448,8 +447,6 @@ export interface WikiDocToc {
   attribution?: TaslAttribution | null;
   upstream_url?: string | null;
   skill_links?: SkillWikiLink[];
-  note_count: number;
-  notes_summary?: string[];
   sections?: WikiSectionMeta[];
 }
 
@@ -469,7 +466,6 @@ export interface WikiDoc {
   attribution?: TaslAttribution | null;
   upstream_url?: string | null;
   skill_links?: SkillWikiLink[];
-  notes?: WikiNote[];
   /** The reader's document: `TextView` blocks split into H2/H3 sections (Core `wiki_render`). */
   render?: WikiRenderDoc;
 }
@@ -497,24 +493,11 @@ export interface WikiSearchHit {
   section_id: string;
   excerpt: string;
   est_tokens: number;
-  has_personal_note: boolean;
   score: number;
-  /** Where the query matched in the best section: `title`, `heading`, `body` (or `note`). */
-  match_kind?: "title" | "heading" | "body" | "note";
+  /** Where the query matched in the best section: `title`, `heading` or `body`. */
+  match_kind?: "title" | "heading" | "body";
   /** Other sections of the same document that matched. */
   more_matches?: number;
-}
-
-export interface WikiNote {
-  note_id: string;
-  doc_uid: string;
-  anchor_id?: string | null;
-  body_md: string;
-  tags?: string[];
-  updated_at: number;
-  doc_status?: WikiDocStatus;
-  doc_title?: string | null;
-  pack_id?: string | null;
 }
 
 export interface SkillWikiLink {
@@ -530,7 +513,6 @@ export interface SkillWikiLink {
 export interface WikiSkillResolution {
   skill_node_id: string;
   docs: WikiDocToc[];
-  notes: WikiNote[];
 }
 
 export interface WikiSyncReport {

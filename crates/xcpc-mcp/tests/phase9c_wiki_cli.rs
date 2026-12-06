@@ -1,6 +1,7 @@
 //! Integration tests for Phase 9C Offline Algorithm Wiki CLI (`xcpc info wiki ...`),
 //! `xcpc plugin init --kind knowledge-pack`, and the 5 strictly read-only progressive MCP tools
-//! (`wiki_search`, `wiki_get_toc`, `wiki_get_section`, `wiki_get_notes`, `wiki_resolve_skill`).
+//! (`wiki_search`, `wiki_get_toc`, `wiki_get_section`, `wiki_resolve_skill`), plus the notes
+//! CLI (`xcpc notes`) and MCP tools (`list_notes`, `read_note`, `write_note`).
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -218,18 +219,32 @@ license_url = "https://creativecommons.org/licenses/by-sa/4.0/"
     assert!(body.contains("int query"));
     assert!(!body.contains("def query"));
 
-    // Seed a personal note via InfoService directly so `wiki_get_notes` has data to return.
-    {
-        let svc = xcpc_info::InfoService::open(data_dir.join(xcpc_info::DB_FILENAME)).unwrap();
-        svc.wiki_upsert_note(&xcpc_info::WikiNoteInput {
-            note_id: None,
-            doc_uid: doc_uid.clone(),
-            anchor_id: Some(sec_id.clone()),
-            body_md: "线段树记得开 4N 数组".to_owned(),
-            tags: vec!["ds".to_owned()],
-        })
-        .unwrap();
-    }
+    // Seed a note linking the wiki page, then read it back through the CLI.
+    std::fs::create_dir_all(ws.join("notes")).unwrap();
+    std::fs::write(
+        ws.join("notes/20261204-143000.md"),
+        format!(
+            "---
+created: 2026-12-04T14:30:00+08:00
+links:
+  wikis: [\"{doc_uid}\"]
+---
+
+线段树记得开 4N 数组 #ds
+"
+        ),
+    )
+    .unwrap();
+    let (ok, val, err) = run_xcpc(&ws, &data_dir, &["notes", "list", "--tag", "ds"]);
+    assert!(ok, "notes list failed: {val} / {err}");
+    assert_eq!(val["notes"].as_array().unwrap().len(), 1);
+    let link = format!("wikis:{doc_uid}");
+    let (ok, val, _) = run_xcpc(&ws, &data_dir, &["notes", "list", "--link", &link]);
+    assert!(ok);
+    assert_eq!(val["notes"][0]["tags"][0], "ds");
+    let (ok, val, err) = run_xcpc(&ws, &data_dir, &["notes", "show", "20261204-143000"]);
+    assert!(ok, "notes show failed: {val} / {err}");
+    assert_eq!(val["note"]["body"], "线段树记得开 4N 数组 #ds");
 
     // 5. Verify all 5 read-only progressive MCP tools under `--read-only`.
     let mut child = Command::new(xcpc_bin())
@@ -286,7 +301,6 @@ license_url = "https://creativecommons.org/licenses/by-sa/4.0/"
     );
     assert_ne!(r_toc["result"]["isError"], true, "{r_toc}");
     assert_eq!(r_toc["result"]["structuredContent"]["title"], "线段树");
-    assert_eq!(r_toc["result"]["structuredContent"]["note_count"], 1);
 
     // 5c. wiki_get_section
     let r_sec = rpc(
@@ -310,23 +324,32 @@ license_url = "https://creativecommons.org/licenses/by-sa/4.0/"
             .contains("区间查询")
     );
 
-    // 5d. wiki_get_notes
+    // 5d. list_notes / read_note, and write_note refused under `--read-only`
     let r_notes = rpc(
         5,
         "tools/call",
         json!({
-            "name": "wiki_get_notes",
+            "name": "list_notes",
             "arguments": { "query": "4N" }
         }),
     );
     assert_ne!(r_notes["result"]["isError"], true, "{r_notes}");
-    assert_eq!(
-        r_notes["result"]["structuredContent"]["notes"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
+    assert_eq!(r_notes["result"]["structuredContent"]["total"], 1);
+    let r_read = rpc(
+        51,
+        "tools/call",
+        json!({ "name": "read_note", "arguments": { "id": "20261204-143000" } }),
     );
+    assert_eq!(
+        r_read["result"]["structuredContent"]["note"]["links"]["wikis"][0],
+        doc_uid.as_str()
+    );
+    let r_write = rpc(
+        52,
+        "tools/call",
+        json!({ "name": "write_note", "arguments": { "body": "x" } }),
+    );
+    assert_eq!(r_write["result"]["isError"], true, "{r_write}");
 
     // 5e. wiki_resolve_skill
     let r_skill = rpc(

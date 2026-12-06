@@ -556,7 +556,7 @@
 
 **不做**（Phase 9 整体）：在 Core 硬编码第三方站点清单/RSS/榜单 CDN/百科正文、内置通用浏览器或外链网页 iframe、自动拉取正文外链图片、Legado 式 JSON 内嵌任意 JS 规则、原网页正文抓取（Readability）、赛前战力预测 / Elo 排行、重型现场滚榜演出器（Resolver）、代选手向外部 OJ 提交代码、内置 MDX/JSX 编译器、本地编译 TikZ/Graphviz、向量数据库/本地 Embedding、上游百科编辑器或 Git PR、将百科正文塞进 TRD PDF。
 
-## Phase 10：训练、做题、笔记与出题职责收敛（实施中，第一批已发布 `v0.10.0-beta.1`，第二批做题数据层与第三批做题 UI 已完成待验收）
+## Phase 10：训练、做题、笔记与出题职责收敛（实施中，第一批已发布 `v0.10.0-beta.1`，第二批做题数据层、第三批做题 UI 与第四批笔记已完成待验收）
 
 2026-12-04 `/grill-me` 二次对齐确认，规格见 [specs/phase-10-training-notes-authoring.md](./specs/phase-10-training-notes-authoring.md)。按「我的 / 外部 / 生产」重划空间职责：
 

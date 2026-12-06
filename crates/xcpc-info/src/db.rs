@@ -20,12 +20,11 @@ use crate::model::{
 use crate::sanitize::{build_summary, sanitize_content};
 use crate::security::{compute_stable_item_key, short_hash, validate_external_url};
 use crate::wiki_model::{
-    SkillWikiLink, WikiDocRegistryEntry, WikiDocStatus, WikiNote, WikiNoteInput, WikiRedirect,
-    WikiRedirectSource,
+    SkillWikiLink, WikiDocRegistryEntry, WikiDocStatus, WikiRedirect, WikiRedirectSource,
 };
 
 pub const DB_FILENAME: &str = "info.db";
-pub const SCHEMA_VERSION: i32 = 10;
+pub const SCHEMA_VERSION: i32 = 11;
 
 const MIGRATION_V7_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS wiki_doc_registry (
@@ -60,15 +59,6 @@ CREATE TABLE IF NOT EXISTS skill_wiki_links (
 );
 CREATE INDEX IF NOT EXISTS idx_skill_wiki_links_doc ON skill_wiki_links(target_doc_uid);
 
-CREATE TABLE IF NOT EXISTS wiki_notes (
-    note_id     TEXT PRIMARY KEY,
-    doc_uid     TEXT NOT NULL REFERENCES wiki_doc_registry(doc_uid) ON DELETE CASCADE,
-    anchor_id   TEXT,
-    body_md     TEXT NOT NULL,
-    tags_json   TEXT NOT NULL DEFAULT '[]',
-    updated_at  INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_wiki_notes_doc ON wiki_notes(doc_uid, updated_at DESC);
 "#;
 
 /// Board browse paths come from the source (`meta_json.group`), not a keyword-inferred column.
@@ -81,6 +71,11 @@ const MIGRATION_V9_SQL: &str =
 /// Phase 10: OJ bindings moved to the workspace (`training/bindings.json`); VP results go to
 /// training automatically, so the per-session sync marker is gone too.
 const MIGRATION_V10_DROPPED_VP_COLUMNS: [&str; 2] = ["oj_bindings_json", "synced_workspace"];
+
+/// Phase 10 §4.5: notes moved to the workspace (`notes/`); wiki and VP notes are dropped as they
+/// are, without conversion.
+const MIGRATION_V11_SQL: &str = "DROP TABLE IF EXISTS wiki_notes;";
+const MIGRATION_V11_DROPPED_VP_COLUMNS: [&str; 1] = ["notes_md"];
 
 const MIGRATION_V5_SQL: &str = "ALTER TABLE info_sources ADD COLUMN filter_json TEXT;";
 
@@ -419,6 +414,23 @@ impl InfoDb {
                 }
             }
             tx.pragma_update(None, "user_version", 10)?;
+            tx.commit()?;
+            version = 10;
+        }
+
+        if version < 11 {
+            let tx = self.conn.transaction()?;
+            tx.execute_batch(MIGRATION_V11_SQL)?;
+            let existing: Vec<String> = tx
+                .prepare("SELECT name FROM pragma_table_info('vp_sessions')")?
+                .query_map([], |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            for column in MIGRATION_V11_DROPPED_VP_COLUMNS {
+                if existing.iter().any(|c| c == column) {
+                    tx.execute_batch(&format!("ALTER TABLE vp_sessions DROP COLUMN {column};"))?;
+                }
+            }
+            tx.pragma_update(None, "user_version", 11)?;
             tx.commit()?;
         }
 
@@ -2000,9 +2012,8 @@ impl InfoDb {
             INSERT INTO vp_sessions (
                 id, contest_id, contest_title, team_name, started_at, ended_at,
                 elapsed_seconds, apply_freeze, rule_set,
-                final_rank, final_medal, solved_count, penalty_minutes,
-                notes_md
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+                final_rank, final_medal, solved_count, penalty_minutes
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
             "#,
             params![
                 session.id,
@@ -2018,7 +2029,6 @@ impl InfoDb {
                 session.final_medal.map(BoardMedal::as_str),
                 i64::from(session.solved_count),
                 session.penalty_minutes as i64,
-                session.notes_md,
             ],
         )?;
         Ok(())
@@ -2031,8 +2041,7 @@ impl InfoDb {
                 r#"
                 SELECT id, contest_id, contest_title, team_name, started_at, ended_at,
                        elapsed_seconds, apply_freeze, rule_set,
-                       final_rank, final_medal, solved_count, penalty_minutes,
-                       notes_md
+                       final_rank, final_medal, solved_count, penalty_minutes
                 FROM vp_sessions
                 WHERE id = ?1
                 "#,
@@ -2058,8 +2067,7 @@ impl InfoDb {
                 r#"
                 SELECT id, contest_id, contest_title, team_name, started_at, ended_at,
                        elapsed_seconds, apply_freeze, rule_set,
-                       final_rank, final_medal, solved_count, penalty_minutes,
-                       notes_md
+                       final_rank, final_medal, solved_count, penalty_minutes
                 FROM vp_sessions
                 WHERE contest_id = ?1
                 ORDER BY started_at DESC, id DESC
@@ -2073,8 +2081,7 @@ impl InfoDb {
                 r#"
                 SELECT id, contest_id, contest_title, team_name, started_at, ended_at,
                        elapsed_seconds, apply_freeze, rule_set,
-                       final_rank, final_medal, solved_count, penalty_minutes,
-                       notes_md
+                       final_rank, final_medal, solved_count, penalty_minutes
                 FROM vp_sessions
                 ORDER BY started_at DESC, id DESC
                 "#,
@@ -2182,20 +2189,6 @@ impl InfoDb {
             .ok_or_else(|| InfoError::NotFound(format!("VP session not found: {session_id}")))
     }
 
-    pub fn update_vp_notes(&self, session_id: &str, notes_md: &str) -> Result<VpSession> {
-        let rows = self.conn.execute(
-            "UPDATE vp_sessions SET notes_md = ?2 WHERE id = ?1",
-            params![session_id, notes_md],
-        )?;
-        if rows == 0 {
-            return Err(InfoError::NotFound(format!(
-                "VP session not found: {session_id}"
-            )));
-        }
-        self.get_vp_session(session_id)?
-            .ok_or_else(|| InfoError::NotFound(format!("VP session not found: {session_id}")))
-    }
-
     pub fn delete_vp_session(&self, session_id: &str) -> Result<bool> {
         let rows = self
             .conn
@@ -2287,7 +2280,7 @@ impl InfoDb {
     }
 
     // -----------------------------------------------------------------------
-    // Wiki Private Data (doc_registry, pack_redirects, skill_wiki_links, wiki_notes)
+    // Wiki Private Data (doc_registry, pack_redirects, skill_wiki_links)
     // -----------------------------------------------------------------------
 
     pub fn upsert_wiki_doc_registry(&self, entry: &WikiDocRegistryEntry) -> Result<()> {
@@ -2559,161 +2552,6 @@ impl InfoDb {
         }
         Ok(out)
     }
-
-    pub fn upsert_wiki_note(&self, input: &WikiNoteInput, now: i64) -> Result<WikiNote> {
-        let note_id = input
-            .note_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(ToOwned::to_owned)
-            .unwrap_or_else(|| {
-                let seed = format!(
-                    "{}:{}:{}:{}",
-                    input.doc_uid,
-                    input.anchor_id.as_deref().unwrap_or(""),
-                    now,
-                    short_hash(&input.body_md)
-                );
-                format!("wn_{}", short_hash(&seed))
-            });
-        let anchor_id = input
-            .anchor_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(ToOwned::to_owned);
-        let tags_json = serde_json::to_string(&input.tags)?;
-
-        self.conn.execute(
-            r#"
-            INSERT INTO wiki_notes (note_id, doc_uid, anchor_id, body_md, tags_json, updated_at)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-            ON CONFLICT(note_id) DO UPDATE SET
-                anchor_id = excluded.anchor_id,
-                body_md = excluded.body_md,
-                tags_json = excluded.tags_json,
-                updated_at = excluded.updated_at
-            "#,
-            params![
-                note_id,
-                input.doc_uid,
-                anchor_id,
-                input.body_md,
-                tags_json,
-                now
-            ],
-        )?;
-
-        let reg = self.get_wiki_doc_registry(&input.doc_uid)?;
-        Ok(WikiNote {
-            note_id,
-            doc_uid: input.doc_uid.clone(),
-            anchor_id,
-            body_md: input.body_md.clone(),
-            tags: input.tags.clone(),
-            updated_at: now,
-            doc_status: reg.as_ref().map_or(WikiDocStatus::Active, |r| r.status),
-            doc_title: reg.as_ref().map(|r| {
-                if r.first_h1.is_empty() {
-                    r.title_norm.clone()
-                } else {
-                    r.first_h1.clone()
-                }
-            }),
-            pack_id: reg.map(|r| r.pack_id),
-        })
-    }
-
-    pub fn delete_wiki_note(&self, note_id: &str) -> Result<bool> {
-        let changed = self.conn.execute(
-            "DELETE FROM wiki_notes WHERE note_id = ?1",
-            params![note_id],
-        )?;
-        Ok(changed > 0)
-    }
-
-    pub fn list_wiki_notes(
-        &self,
-        doc_uid: Option<&str>,
-        skill_node_id: Option<&str>,
-        query: Option<&str>,
-    ) -> Result<Vec<WikiNote>> {
-        let mut sql = String::from(
-            r#"
-            SELECT DISTINCT n.note_id, n.doc_uid, n.anchor_id, n.body_md, n.tags_json, n.updated_at,
-                   r.status, r.first_h1, r.title_norm, r.pack_id
-            FROM wiki_notes n
-            LEFT JOIN wiki_doc_registry r ON r.doc_uid = n.doc_uid
-            "#,
-        );
-        let mut p: Vec<rusqlite::types::Value> = Vec::new();
-        if let Some(sid) = skill_node_id {
-            sql.push_str(" INNER JOIN skill_wiki_links l ON l.target_doc_uid = n.doc_uid");
-            sql.push_str(" WHERE l.skill_node_id = ?");
-            p.push(rusqlite::types::Value::Text(sid.to_string()));
-        } else {
-            sql.push_str(" WHERE 1=1");
-        }
-        if let Some(uid) = doc_uid {
-            sql.push_str(" AND n.doc_uid = ?");
-            p.push(rusqlite::types::Value::Text(uid.to_string()));
-        }
-        if let Some(q) = query.map(str::trim).filter(|s| !s.is_empty()) {
-            let pat = format!(
-                "%{}%",
-                q.replace('\\', "\\\\")
-                    .replace('%', "\\%")
-                    .replace('_', "\\_")
-            );
-            sql.push_str(" AND (n.body_md LIKE ? ESCAPE '\\' OR n.tags_json LIKE ? ESCAPE '\\')");
-            p.push(rusqlite::types::Value::Text(pat.clone()));
-            p.push(rusqlite::types::Value::Text(pat));
-        }
-        sql.push_str(" ORDER BY n.updated_at DESC, n.note_id ASC");
-
-        let mut stmt = self.conn.prepare(&sql)?;
-        let rows = stmt.query_map(rusqlite::params_from_iter(p), |row| {
-            let tags_raw: String = row.get(4)?;
-            let tags: Vec<String> = serde_json::from_str(&tags_raw).unwrap_or_default();
-            let status_s: Option<String> = row.get(6)?;
-            let doc_status = status_s
-                .as_deref()
-                .and_then(|s| s.parse().ok())
-                .unwrap_or(WikiDocStatus::Active);
-            let first_h1: Option<String> = row.get(7)?;
-            let title_norm: Option<String> = row.get(8)?;
-            let doc_title = first_h1.filter(|s| !s.is_empty()).or(title_norm);
-            Ok(WikiNote {
-                note_id: row.get(0)?,
-                doc_uid: row.get(1)?,
-                anchor_id: row.get(2)?,
-                body_md: row.get(3)?,
-                tags,
-                updated_at: row.get(5)?,
-                doc_status,
-                doc_title,
-                pack_id: row.get(9)?,
-            })
-        })?;
-        let mut out = Vec::new();
-        for r in rows {
-            out.push(r?);
-        }
-        Ok(out)
-    }
-
-    pub fn doc_uids_with_wiki_notes(&self) -> Result<HashSet<String>> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT DISTINCT doc_uid FROM wiki_notes")?;
-        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
-        let mut set = HashSet::new();
-        for r in rows {
-            set.insert(r?);
-        }
-        Ok(set)
-    }
 }
 
 fn row_to_wiki_doc_registry(
@@ -2811,7 +2649,6 @@ fn row_to_vp_session(row: &rusqlite::Row<'_>) -> rusqlite::Result<Result<VpSessi
         final_medal,
         solved_count: row.get::<_, i64>(11)?.max(0) as u32,
         penalty_minutes: row.get::<_, i64>(12)?.max(0) as u64,
-        notes_md: row.get(13)?,
     }))
 }
 

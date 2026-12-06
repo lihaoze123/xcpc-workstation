@@ -19,7 +19,7 @@ import { showToast } from "./Toast";
 import { parseJsonPayload } from "./snippets/snippetLogic";
 import type { SnippetListPayload, TrdSummaryItem } from "./snippets/types";
 import { runSnippetVerifyJob } from "./snippets/verifyJob";
-import { wikiGetNotes, wikiListPacks, wikiResolveSkill, wikiSearch } from "./info/wikiBridge";
+import { wikiListPacks, wikiResolveSkill, wikiSearch } from "./info/wikiBridge";
 import type { WikiSearchHit } from "./info/types";
 import { parseWikiPalettePrefix, resolvePackIdByHint } from "./info/wikiLogic";
 import {
@@ -289,6 +289,7 @@ function actions(): Action[] {
     { id: "a:space-contests", category: "nav", icon: "trophy", label: t("authoring.tab.contests"), keywords: ["contests", "authoring", "比赛", "出题", "bisai"], run: () => goAuthoring("contests"), when: () => hasWorkspace() && spaceEnabled("authoring") },
     { id: "a:space-snippets", category: "nav", icon: "codeXml", label: t("space.snippets"), keywords: ["snippets", "trd", "algorithms", "算法库", "模板册", "suanfaku"], shortcut: spaceShortcut("snippets"), run: () => goSpace("snippets"), when: () => hasWorkspace() && spaceEnabled("snippets") },
     { id: "a:space-training", category: "nav", icon: "activity", label: t("space.training"), keywords: ["training", "dashboard", "calendar", "submissions", "训练", "看板", "xunlian"], shortcut: spaceShortcut("training"), run: () => goSpace("training"), when: () => hasWorkspace() && spaceEnabled("training") },
+    { id: "a:space-notes", category: "nav", icon: "notebookPen", label: t("space.notes"), keywords: ["notes", "memo", "journal", "笔记", "复盘", "biji"], shortcut: spaceShortcut("notes"), run: () => goSpace("notes"), when: () => hasWorkspace() && spaceEnabled("notes") },
     { id: "a:space-info", category: "nav", icon: "compass", label: t("space.info"), keywords: ["info", "feed", "rss", "directory", "nav", "信息", "动态", "导航", "xinxi", "dongtai", "daohang"], shortcut: spaceShortcut("info"), run: () => goSpace("info"), when: () => hasWorkspace() && spaceEnabled("info") },
     { id: "a:info-nav", category: "nav", icon: "globe", label: t("palette.action.infoNav"), keywords: ["info", "nav", "directory", "links", "bookmark", "信息", "导航", "链接", "daohang"], run: () => goInfo("nav"), when: () => hasWorkspace() && spaceEnabled("info") },
     { id: "a:info-feed", category: "nav", icon: "rss", label: t("palette.action.infoFeed"), keywords: ["info", "feed", "rss", "news", "blog", "信息", "动态", "订阅", "dongtai"], run: () => goInfo("feed"), when: () => hasWorkspace() && spaceEnabled("info") },
@@ -579,7 +580,7 @@ function PaletteBody(props: { anchored: boolean; width: number }) {
 
   interface WikiPaletteHit {
     id: string;
-    kind: "doc" | "note" | "skill";
+    kind: "doc" | "skill";
     docUid: string;
     anchor?: string;
     label: string;
@@ -589,7 +590,7 @@ function PaletteBody(props: { anchored: boolean; width: number }) {
 
   const wikiPrefix = computed(() => parseWikiPalettePrefix(query()));
 
-  /** One palette row per page: the matched section (or a note mark, or the pack) as meta. */
+  /** One palette row per page: the matched section (or the pack) as meta. */
   function wikiHitRows(hits: WikiSearchHit[], kind: WikiPaletteHit["kind"], multiPack: boolean): WikiPaletteHit[] {
     return hits.map((h, i) => {
       const title = h.title.trim();
@@ -608,7 +609,7 @@ function PaletteBody(props: { anchored: boolean; width: number }) {
         docUid: h.doc_uid,
         anchor: h.section_id !== "intro" ? h.section_id : undefined,
         label: h.title,
-        meta: h.match_kind === "note" ? t("info.wiki.noteMatch") : section || (multiPack ? h.pack_name : undefined),
+        meta: section || (multiPack ? h.pack_name : undefined),
         group: t("palette.group.wiki"),
       };
     });
@@ -623,18 +624,6 @@ function PaletteBody(props: { anchored: boolean; width: number }) {
         const packId = resolvePackIdByHint(wikiListPacks(), pref.packHint);
         if (!pref.query) return [];
         return wikiHitRows(wikiSearch(pref.query, { packId, limit: 10 }), "doc", false);
-      }
-      if (pref.mode === "note") {
-        const notes = wikiGetNotes({ query: pref.query || null }).slice(0, 10);
-        return notes.map((n, i) => ({
-          id: `w:n:${i}:${n.note_id}`,
-          kind: "note",
-          docUid: n.doc_uid,
-          anchor: n.anchor_id ?? undefined,
-          label: n.doc_title || n.body_md.split("\n")[0]?.slice(0, 60) || n.doc_uid,
-          meta: n.body_md.split("\n")[0]?.slice(0, 48),
-          group: t("palette.group.wiki"),
-        }));
       }
       if (pref.mode === "skill") {
         if (!pref.query) return [];
@@ -780,7 +769,7 @@ function PaletteBody(props: { anchored: boolean; width: number }) {
   const lead = (id: string) => {
     const wh = wikiHitOf(id);
     if (wh) {
-      return <Icon name={wh.kind === "note" ? "filePenLine" : wh.kind === "skill" ? "activity" : "bookOpen"} size="md" />;
+      return <Icon name={wh.kind === "skill" ? "activity" : "bookOpen"} size="md" />;
     }
     const sh = snipHitOf(id);
     if (sh) {

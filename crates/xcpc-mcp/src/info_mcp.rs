@@ -18,7 +18,7 @@ use crate::mcp::{
     Server, ToolErr, fail, opt_bool, opt_str, reject_unknown_keys, req_str, structured,
 };
 
-fn resolve_info_db_path() -> Result<std::path::PathBuf, ToolErr> {
+pub(crate) fn resolve_info_db_path() -> Result<std::path::PathBuf, ToolErr> {
     let dir = xcpc_sync::default_data_dir().ok_or_else(|| {
         fail(
             "data_dir",
@@ -28,7 +28,7 @@ fn resolve_info_db_path() -> Result<std::path::PathBuf, ToolErr> {
     Ok(dir.join(DB_FILENAME))
 }
 
-fn opt_usize(args: &Map<String, Value>, key: &str) -> Result<Option<usize>, String> {
+pub(crate) fn opt_usize(args: &Map<String, Value>, key: &str) -> Result<Option<usize>, String> {
     match args.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::Number(n)) => n
@@ -409,13 +409,7 @@ impl Server {
     pub(crate) fn tool_wiki_search(&mut self, args: &Map<String, Value>) -> Result<Value, ToolErr> {
         reject_unknown_keys(
             args,
-            &[
-                "query",
-                "pack_id",
-                "skill_node_id",
-                "include_notes",
-                "limit",
-            ],
+            &["query", "pack_id", "skill_node_id", "limit"],
             "wiki_search",
         )
         .map_err(|m| fail("invalid_arguments", m))?;
@@ -428,9 +422,6 @@ impl Server {
             .map_err(|m| fail("invalid_arguments", m))?
             .map(|s| s.trim().to_owned())
             .filter(|s| !s.is_empty());
-        let include_notes = opt_bool(args, "include_notes")
-            .map_err(|m| fail("invalid_arguments", m))?
-            .unwrap_or(false);
         let limit = opt_usize(args, "limit")
             .map_err(|m| fail("invalid_arguments", m))?
             .unwrap_or(8)
@@ -446,7 +437,6 @@ impl Server {
                 query,
                 pack_id,
                 skill_node_id,
-                include_notes,
                 limit: Some(limit),
             })
             .map_err(|e| fail("db", e.to_string()))?;
@@ -524,44 +514,6 @@ impl Server {
         ))
     }
 
-    pub(crate) fn tool_wiki_get_notes(
-        &mut self,
-        args: &Map<String, Value>,
-    ) -> Result<Value, ToolErr> {
-        reject_unknown_keys(
-            args,
-            &["doc_uid", "skill_node_id", "query"],
-            "wiki_get_notes",
-        )
-        .map_err(|m| fail("invalid_arguments", m))?;
-        let doc_uid = opt_str(args, "doc_uid")
-            .map_err(|m| fail("invalid_arguments", m))?
-            .map(|s| s.trim().to_owned())
-            .filter(|s| !s.is_empty());
-        let skill_node_id = opt_str(args, "skill_node_id")
-            .map_err(|m| fail("invalid_arguments", m))?
-            .map(|s| s.trim().to_owned())
-            .filter(|s| !s.is_empty());
-        let query = opt_str(args, "query")
-            .map_err(|m| fail("invalid_arguments", m))?
-            .map(|s| s.trim().to_owned())
-            .filter(|s| !s.is_empty());
-
-        let db_path = resolve_info_db_path()?;
-        if !db_path.exists() {
-            return Ok(structured(json!({ "notes": [] })));
-        }
-        let svc = InfoService::open(&db_path).map_err(|e| fail("db", e.to_string()))?;
-        let notes = svc
-            .wiki_get_notes(
-                doc_uid.as_deref(),
-                skill_node_id.as_deref(),
-                query.as_deref(),
-            )
-            .map_err(wiki_tool_err)?;
-        Ok(structured(json!({ "notes": notes })))
-    }
-
     pub(crate) fn tool_wiki_resolve_skill(
         &mut self,
         args: &Map<String, Value>,
@@ -572,14 +524,14 @@ impl Server {
             req_str(args, "skill_node_id").map_err(|m| fail("invalid_arguments", m))?;
 
         let db_path = resolve_info_db_path()?;
-        let (docs, notes) = if db_path.exists() {
+        let docs = if db_path.exists() {
             let svc = InfoService::open(&db_path).map_err(|e| fail("db", e.to_string()))?;
             let res = svc
                 .wiki_resolve_skill(&skill_node_id)
                 .map_err(wiki_tool_err)?;
-            (res.docs, res.notes)
+            res.docs
         } else {
-            (Vec::new(), Vec::new())
+            Vec::new()
         };
 
         let snippets = xcpc_app::info::find_workspace_snippets_for_skill(
@@ -592,7 +544,6 @@ impl Server {
         Ok(structured(json!({
             "skill_node_id": skill_node_id,
             "docs": docs,
-            "notes": notes,
             "snippets": snippets,
         })))
     }
@@ -844,10 +795,6 @@ pub(crate) fn info_tools() -> Value {
                         "type": "string",
                         "description": "Optional skill tree node ID filter (e.g. `segtree`)."
                     },
-                    "include_notes": {
-                        "type": "boolean",
-                        "description": "When true, also include matching personal notes from `<dataDir>/info.db`."
-                    },
                     "limit": {
                         "type": "integer",
                         "minimum": 1,
@@ -907,30 +854,6 @@ pub(crate) fn info_tools() -> Value {
                     }
                 },
                 "required": ["doc_uid", "section_id"],
-                "additionalProperties": false
-            },
-            "annotations": { "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true }
-        },
-        {
-            "name": "wiki_get_notes",
-            "title": "List personal wiki notes",
-            "description": "Read-only query over personal wiki annotations and pitfall notes stored in `<dataDir>/info.db`, filtered by optional `doc_uid`, `skill_node_id`, or text `query`.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "doc_uid": {
-                        "type": "string",
-                        "description": "Optional logical wiki document UID filter."
-                    },
-                    "skill_node_id": {
-                        "type": "string",
-                        "description": "Optional skill tree node ID filter."
-                    },
-                    "query": {
-                        "type": "string",
-                        "description": "Optional substring filter over note body and tags."
-                    }
-                },
                 "additionalProperties": false
             },
             "annotations": { "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true }

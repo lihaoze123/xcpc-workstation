@@ -44,7 +44,6 @@ function makeSamplePractice(): PracticeView {
     final_medal: "silver" as const,
     solved_count: 2,
     penalty_minutes: 300,
-    notes_md: "",
   };
   const p = (label: string, index: number, status: PracticeStatus, solved: number) => ({
     key: `board:icpc-sy/${label}`,

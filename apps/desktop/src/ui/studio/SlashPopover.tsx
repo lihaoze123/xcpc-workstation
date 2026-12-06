@@ -321,12 +321,12 @@ export function matchesSlashCommand(cmd: SlashCommand, query: string): boolean {
   return false;
 }
 
-interface TintPalette {
+export interface TintPalette {
   bg: string;
   fg: string;
 }
 
-function tintPalette(tint: SlashTint, dark: boolean): TintPalette {
+export function tintPalette(tint: SlashTint, dark: boolean): TintPalette {
   switch (tint) {
     case "ochre":
       return dark
