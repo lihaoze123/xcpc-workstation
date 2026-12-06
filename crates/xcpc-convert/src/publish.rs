@@ -5,7 +5,7 @@
 //! with an [`Engine`] rooted at the workspace and reports diagnostics in workspace
 //! files (`problems/a/statement.md:3:5`), where the problems start, and overflows.
 //! [`check`] combines conversion, compilation, overflow checks and `xcpc-lint` into one
-//! deduplicated [`Report`]; [`locate_point`] maps preview coordinates back to Markdown;
+//! deduplicated [`Report`]; [`freeze_contest`] atomically commits snapshots;
 //! [`freeze_contest`] validates, builds PDFs and atomically archives a contest snapshot.
 
 use std::collections::{BTreeMap, HashSet};
@@ -536,14 +536,6 @@ pub struct Report {
     pub problems: Vec<Pages>,
     pub diagnostics: Vec<Diagnostic>,
     pub compile_ms: u64,
-}
-
-/// A 1-based location inside a workspace Markdown source file.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct SourceLocation {
-    pub file: String,
-    pub line: usize,
-    pub column: usize,
 }
 
 /// Result of [`freeze_contest`].
@@ -1134,27 +1126,6 @@ fn check_inner(
     );
     report.ok = compiled.is_some() && !report.diagnostics.iter().any(Diagnostic::is_error);
     Ok((compiled, Some(doc), report))
-}
-
-/// Maps a point `(x_pt, y_pt)` (typographic points from the top-left of 0-based `page`)
-/// on a rendered preview page back to its Markdown source file, line and column (1-based).
-///
-/// Expects `engine` to currently hold `doc.source` (as set by [`compile`] or [`check`]).
-pub fn locate_point(
-    engine: &Engine,
-    compiled: &Compiled,
-    doc: &Document,
-    page: usize,
-    x_pt: f64,
-    y_pt: f64,
-) -> Option<SourceLocation> {
-    let offset = engine.locate_point(compiled, page, x_pt, y_pt)?;
-    let (file, line, column) = doc.map.locate(offset)?;
-    Some(SourceLocation {
-        file: file.to_owned(),
-        line,
-        column,
-    })
 }
 
 /// Validates, compiles, exports PDFs and atomically freezes `contest_id`.

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { matchInlineMathRule } from "./extensions";
 import { markdownToRichDoc, richDocToMarkdown } from "./markdownCodec";
 
 // The codec's cases live with it in Rust (`xcpc-convert` `rich_doc::tests`); these check the bridge.
@@ -16,5 +17,31 @@ describe("markdownCodec bridge", () => {
     expect(markdownToRichDoc("复盘 #dp").content?.[0].content).toEqual([{ type: "text", text: "复盘 #dp" }]);
     expect(markdownToRichDoc("")).toEqual({ type: "doc", content: [{ type: "paragraph" }] });
     expect(richDocToMarkdown({ type: "doc", content: [{ type: "paragraph" }] })).toBe("");
+  });
+});
+
+describe("matchInlineMathRule", () => {
+  test("matches valid inline formulas", () => {
+    expect(matchInlineMathRule("复杂度 $O(n \\log n)$")).toBe("O(n \\log n)");
+    expect(matchInlineMathRule("$a + b = c$")).toBe("a + b = c");
+    expect(matchInlineMathRule("$10^9 + 7$")).toBe("10^9 + 7");
+    expect(matchInlineMathRule("$0$")).toBe("0");
+    expect(matchInlineMathRule("$\\text{答案}$")).toBe("\\text{答案}");
+  });
+
+  test("rejects currency amounts, whitespace boundaries, and escaped dollars", () => {
+    expect(matchInlineMathRule("价格 $100 和 $")).toBe(null);
+    expect(matchInlineMathRule("price is $5 to $")).toBe(null);
+    expect(matchInlineMathRule("价格 $5,$")).toBe(null);
+    expect(matchInlineMathRule("价格 $5/$")).toBe(null);
+    expect(matchInlineMathRule("价格 $5-$")).toBe(null);
+    expect(matchInlineMathRule("预算 $100到$")).toBe(null);
+    expect(matchInlineMathRule("预算 $100元、$")).toBe(null);
+    expect(matchInlineMathRule("转义 \\$x$")).toBe(null);
+    expect(matchInlineMathRule("转义 $x\\$")).toBe(null);
+    expect(matchInlineMathRule("$$x$")).toBe(null);
+    expect(matchInlineMathRule("$ x$")).toBe(null);
+    expect(matchInlineMathRule("$x $")).toBe(null);
+    expect(matchInlineMathRule("$x$", "5")).toBe(null);
   });
 });

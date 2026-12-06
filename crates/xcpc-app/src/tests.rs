@@ -427,44 +427,6 @@ fn compile_returns_lint_diagnostics_and_problem_page_ranges() {
 }
 
 #[test]
-fn locate_click_maps_preview_point_to_markdown_source() {
-    let preview = fixture_preview();
-    // Before compiling anything, locate_click returns None.
-    assert!(preview.locate_click(0, 100.0, 200.0).is_none());
-
-    let req = contest_request("", "");
-    let latest = AtomicU64::new(1);
-    let token = CancelToken {
-        generation: 1,
-        latest: &latest,
-    };
-    let res = preview.state.run(&req, 1.0, &[page_view(1)], token);
-    assert!(res.error.is_none());
-
-    // Probe body area of page 1 (0-based, Problem A) to verify reverse click-to-source.
-    let mut hit = None;
-    for y in (120..500).step_by(12) {
-        for x in (80..450).step_by(30) {
-            if let Some(loc) = preview.locate_click(1, f64::from(x), f64::from(y)) {
-                hit = Some(loc);
-                break;
-            }
-        }
-        if hit.is_some() {
-            break;
-        }
-    }
-    let loc = hit.expect("expected locate_click to resolve a point inside problem A body");
-    assert_eq!(loc.file, "problems/contest-zh-a/statement.md");
-    assert!(loc.line >= 1);
-    assert!(loc.column >= 1);
-
-    // Out-of-bounds page and top margin return None.
-    assert!(preview.locate_click(99, 100.0, 200.0).is_none());
-    assert!(preview.locate_click(1, 50.0, 5.0).is_none());
-}
-
-#[test]
 fn read_and_save_enforce_content_hash_conflict_detection() {
     let (dir, preview) = init_temp_preview("hash-conflict");
     assert!(preview.create_problem("p1".into(), "Hash Test".into()).ok);
@@ -1586,16 +1548,6 @@ fn ui_methods_do_not_block_while_compiler_lock_is_held() {
     let prefs = preview.load_prefs();
     preview.save_prefs(prefs);
 
-    // `locate_click` must fail-fast (`None`) rather than blocking while `compiler` is busy.
-    assert!(preview.locate_click(0, 120.0, 180.0).is_none());
-
-    // `locate_source` for the pre-indexed active file still succeeds from `snapshot`!
-    let loc = preview.locate_source("problems/p1/statement.md".into(), 3);
-    assert!(
-        loc.is_some(),
-        "pre-indexed active file should locate without blocking on compiler"
-    );
-
     // Same-text `save()` succeeds without blocking and preserves the compiled snapshot!
     let rev_before = preview.state.revision();
     let saved = preview.save("problems/p1/statement.md".into(), md.into(), None);
@@ -1623,68 +1575,6 @@ fn ui_methods_do_not_block_while_compiler_lock_is_held() {
             )
             .ok
     );
-}
-
-#[test]
-fn locate_source_maps_markdown_lines_and_falls_back_across_contest_problems() {
-    let preview = fixture_preview();
-    // Before compiling, locate_source returns None.
-    assert!(
-        preview
-            .locate_source("problems/contest-zh-a/statement.md".into(), 1)
-            .is_none()
-    );
-
-    let a_file = preview.read("problems/contest-zh-a/statement.md".into());
-    let req = contest_request("problems/contest-zh-a/statement.md", &a_file.text);
-    let latest = AtomicU64::new(1);
-    let token = CancelToken {
-        generation: 1,
-        latest: &latest,
-    };
-    let res = preview.state.run(&req, 1.0, &[page_view(0)], token);
-    assert!(res.error.is_none());
-    assert_eq!(res.starts.len(), 3);
-
-    // Active file (Problem A) was pre-indexed during compile on page 1 (0-based).
-    let a_top = preview
-        .locate_source("problems/contest-zh-a/statement.md".into(), 1)
-        .expect("Problem A line 1 should map");
-    assert_eq!(a_top.page, res.starts[0].page);
-    assert!(a_top.exact);
-    assert!(a_top.y_pt > 0.0);
-
-    let a_later = preview
-        .locate_source("problems/contest-zh-a/statement.md".into(), 12)
-        .expect("Problem A later line should map");
-    assert!(
-        a_later.page > a_top.page || (a_later.page == a_top.page && a_later.y_pt >= a_top.y_pt),
-        "later line ({a_later:?}) should not be above earlier line ({a_top:?})"
-    );
-
-    // Another problem in the same contest (Problem C) is lazily indexed when compiler is idle.
-    let c_loc = preview
-        .locate_source("problems/contest-zh-c/statement.md".into(), 1)
-        .expect("Problem C should map");
-    assert!(c_loc.page >= res.starts[2].page);
-    assert!(c_loc.exact);
-
-    // Wrong book kind (editorial while viewing statements) returns None.
-    assert!(
-        preview
-            .locate_source("problems/contest-zh-a/editorial.md".into(), 1)
-            .is_none()
-    );
-
-    // When compiler is busy and a problem (Problem B) has not been lazily indexed yet,
-    // locate_source falls back immediately to Problem B's start page (`exact == false`).
-    let _compiler_guard = preview.state.compiler.lock().unwrap();
-    let b_fallback = preview
-        .locate_source("problems/contest-zh-b/statement.md".into(), 5)
-        .expect("Problem B should fall back to start page when compiler is busy");
-    assert_eq!(b_fallback.page, res.starts[1].page);
-    assert_eq!(b_fallback.y_pt, 0.0);
-    assert!(!b_fallback.exact);
 }
 
 #[test]

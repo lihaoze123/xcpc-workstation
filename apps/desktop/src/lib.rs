@@ -37,15 +37,15 @@ pub use crate::types::{
     PluginPickFileResultJs, PluginPickFilesResultJs, PluginPickedFileJs, PluginRenderPngResultJs,
     PluginRepoCatalogJs, PluginRepoConfigJs, PluginSummaryJs, PluginUiHtmlJs, PluginWatchEventJs,
     PluginWorkspaceResultJs, PluginsOverviewJs, PolygonImportResultJs, PreviewDiagnostic,
-    PreviewLayer, PreviewLocationJs, PreviewPage, PreviewRequest, PreviewResult, PreviewStart,
-    PreviewView, ProblemAssetJs, ProblemDetailJs, ProblemMetaPatchJs, ProblemSearchQuery,
-    ProblemSourceJs, ProblemSummaryJs, RatingBucketJs, RepoCatalogResultJs, RepoFetchErrorJs,
-    RepoPluginEntryJs, RepoPluginPermissionJs, ResolvedProblemUrlJs, SamplePairJs,
-    SavePackageFileResultJs, SaveReportResultJs, SaveResult, SourceLocationJs, SyncReportJs,
-    TagCountJs, TestCasePreviewJs, ThemeColorEntryJs, ThemeOverridesJs, ToolchainStatusJs,
-    TraceExportResultJs, TraceStatusJs, TrainingSubmissionsQueryJs, UnfreezeDiffResultJs,
-    UnfreezeProblemDiffJs, VerifyPluginResultJs, WatchEventJs, WebFetchRequestJs, WorkspaceContest,
-    WorkspaceFacets, WorkspaceFile, WorkspaceInfo, WorkspaceItem, WorkspaceProblem,
+    PreviewLayer, PreviewPage, PreviewRequest, PreviewResult, PreviewStart, PreviewView,
+    ProblemAssetJs, ProblemDetailJs, ProblemMetaPatchJs, ProblemSearchQuery, ProblemSourceJs,
+    ProblemSummaryJs, RatingBucketJs, RepoCatalogResultJs, RepoFetchErrorJs, RepoPluginEntryJs,
+    RepoPluginPermissionJs, ResolvedProblemUrlJs, SamplePairJs, SavePackageFileResultJs,
+    SaveReportResultJs, SaveResult, SyncReportJs, TagCountJs, TestCasePreviewJs, ThemeColorEntryJs,
+    ThemeOverridesJs, ToolchainStatusJs, TraceExportResultJs, TraceStatusJs,
+    TrainingSubmissionsQueryJs, UnfreezeDiffResultJs, UnfreezeProblemDiffJs, VerifyPluginResultJs,
+    WatchEventJs, WebFetchRequestJs, WorkspaceContest, WorkspaceFacets, WorkspaceFile,
+    WorkspaceInfo, WorkspaceItem, WorkspaceProblem,
 };
 
 /// The crate's UI set (`nsh.json` `"rust"`).
@@ -632,21 +632,6 @@ impl Preview {
         })
         .await
         .unwrap_or_default()
-    }
-
-    /// Maps a click at `(xPt, yPt)` (typographic points from the top-left of 0-based `page`)
-    /// on the currently cached preview back to its 1-based Markdown source location.
-    /// Returns `null` immediately without blocking if a compilation is in flight.
-    pub fn locate_click(&self, page: u32, x_pt: f64, y_pt: f64) -> Option<SourceLocationJs> {
-        self.app.locate_click(page, x_pt, y_pt).map(Into::into)
-    }
-
-    /// Maps a 1-based `line` in workspace-relative `file` (e.g. `"problems/a/statement.md"`)
-    /// to its position `(page, yPt)` in the currently cached preview. Never blocks on an
-    /// active compilation; falls back to the problem's first page when exact anchors are
-    /// unavailable.
-    pub fn locate_source(&self, file: String, line: u32) -> Option<PreviewLocationJs> {
-        self.app.locate_source(file, line).map(Into::into)
     }
 
     /// Where `text`'s Markdown structure lies (headings, emphasis, math, code, markup), as

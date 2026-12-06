@@ -8,7 +8,7 @@
 
 import { batch, cleanup, computed, effect, Scroll, signal, Text, untracked, View } from "nsh";
 import { insertContent } from "nsh/base";
-import { RichMarkdownEditor, type MentionTriggerState, type RichMarkdownEditorRef } from "../editor";
+import { RichMarkdownEditor, type RichMarkdownEditorRef } from "../editor";
 import { Icon } from "../Icon";
 import { locale, t } from "../i18n";
 import { formatAbsoluteDateTime, formatRelativeTime } from "../info/infoLogic";
@@ -105,7 +105,6 @@ function NoteComposer(props: {
         }))
       : [...(props.initialLinks ?? [])],
   );
-  const mention = signal<MentionTriggerState | null>(null);
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   let dirty = false;
 
@@ -148,14 +147,12 @@ function NoteComposer(props: {
 
   /** Leaves editing, saving what is pending. */
   function finish() {
-    mention.set(null);
     const saved = save();
     refresh();
     props.onDone(saved);
   }
 
   function publish() {
-    mention.set(null);
     if (editing) {
       finish();
       return;
@@ -235,7 +232,6 @@ function NoteComposer(props: {
   }
 
   function openFullscreen() {
-    mention.set(null);
     const saved = editing ? save() : undefined;
     const bodySnapshot = text;
     const linksSnapshot = untracked(links);
@@ -287,7 +283,17 @@ function NoteComposer(props: {
         onInsertImage={handlePickAsset}
         onSubmit={publish}
         onCancel={editing ? finish : undefined}
-        onMentionState={(state) => mention.set(state)}
+        renderMentionMenu={(state) => (
+          <MentionPopover
+            caretX={state.anchor?.origin.x ?? 0}
+            initialQuery={state.query}
+            onSelect={(link) => {
+              state.replace("");
+              addLink(link);
+            }}
+            onCancel={() => state.dismiss()}
+          />
+        )}
       />
       <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6], minHeight: CONTROL.sm }}>
         <NoteInsertMenu
@@ -324,23 +330,6 @@ function NoteComposer(props: {
           <Btn size="sm" variant="ghost" label={t("notes.composer.done")} tooltip={tip(t("notes.composer.done"), "mod+enter")} onPress={publish} />
         </If>
       </View>
-      <If when={Boolean(mention()?.anchor)}>
-        <MentionPopover
-          anchor={mention()!.anchor!}
-          initialQuery={mention()!.query}
-          onSelect={(link) => {
-            const cur = untracked(mention);
-            mention.set(null);
-            cur?.replace("");
-            addLink(link);
-          }}
-          onCancel={() => {
-            const cur = untracked(mention);
-            mention.set(null);
-            cur?.dismiss();
-          }}
-        />
-      </If>
     </View>
   );
 }

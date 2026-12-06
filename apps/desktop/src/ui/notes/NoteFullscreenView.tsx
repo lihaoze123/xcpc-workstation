@@ -7,7 +7,7 @@
 
 import { cleanup, computed, signal, Text, untracked, View } from "nsh";
 import { insertContent } from "nsh/base";
-import { PAPER_COLUMN, PAPER_MARGIN, RichMarkdownEditor, SourceModeToggle, type MentionTriggerState, type RichMarkdownEditorRef } from "../editor";
+import { PAPER_COLUMN, PAPER_MARGIN, RichMarkdownEditor, SourceModeToggle, type RichMarkdownEditorRef } from "../editor";
 import { Icon } from "../Icon";
 import { locale, t } from "../i18n";
 import { formatAbsoluteDateTime, formatRelativeTime } from "../info/infoLogic";
@@ -67,7 +67,6 @@ export function NoteFullscreenView(props: {
           }))
         : [],
   );
-  const mention = signal<MentionTriggerState | null>(null);
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   let dirty = Boolean(props.note && props.initialBody !== undefined && props.initialBody !== props.note.body);
 
@@ -109,7 +108,6 @@ export function NoteFullscreenView(props: {
   });
 
   function handleBack() {
-    mention.set(null);
     void saveNow();
     props.onBack();
   }
@@ -308,7 +306,17 @@ export function NoteFullscreenView(props: {
             }}
             onInsertImage={handlePickAsset}
             onSubmit={publishNew}
-            onMentionState={(state) => mention.set(state)}
+            renderMentionMenu={(state) => (
+              <MentionPopover
+                caretX={state.anchor?.origin.x ?? 0}
+                initialQuery={state.query}
+                onSelect={(link) => {
+                  state.replace("");
+                  addLink(link);
+                }}
+                onCancel={() => state.dismiss()}
+              />
+            )}
             style={{ flex: 1, minHeight: 0 }}
           />
         </View>
@@ -354,24 +362,6 @@ export function NoteFullscreenView(props: {
             </View>
           </View>
         </View>
-      </If>
-
-      <If when={Boolean(mention()?.anchor)}>
-        <MentionPopover
-          anchor={mention()!.anchor!}
-          initialQuery={mention()!.query}
-          onSelect={(link) => {
-            const cur = untracked(mention);
-            mention.set(null);
-            cur?.replace("");
-            addLink(link);
-          }}
-          onCancel={() => {
-            const cur = untracked(mention);
-            mention.set(null);
-            cur?.dismiss();
-          }}
-        />
       </If>
     </View>
   );

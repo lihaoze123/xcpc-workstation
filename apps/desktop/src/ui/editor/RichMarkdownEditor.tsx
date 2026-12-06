@@ -252,6 +252,10 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
   const slashItems = signal<readonly RichSlashItem[]>([]);
   const slashActiveIndex = signal(0);
   const slashNavSeq = signal(0);
+  // The `@` mention picker: open while the mention suggestion is active; floats in `bubbleMenu`
+  // when `renderMentionMenu` is provided so its anchor stays in the document scroll flow.
+  const mentionOpen = signal(false);
+  let latestMention: MentionTriggerState | null = null;
   // A range of text is selected: the format bar shows and the `+` handle goes.
   const rangeSelected = signal(false);
   const hoveredBlock = signal<HoveredBlock | null>(null);
@@ -417,12 +421,14 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
   }
 
   function syncMentionSuggestion() {
-    if (!props.enableMention || !props.onMentionState) return;
+    if (!props.enableMention || (!props.onMentionState && !props.renderMentionMenu)) return;
     const st = session.suggestion(MENTION_SUGGESTION_KEY);
     if (!st || !st.active) {
       if (mentionWasActive) {
         mentionWasActive = false;
-        props.onMentionState(null);
+        latestMention = null;
+        if (untracked(mentionOpen)) mentionOpen.set(false);
+        props.onMentionState?.(null);
       }
       return;
     }
@@ -443,7 +449,9 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
         session.focus();
       },
     };
-    props.onMentionState(state);
+    latestMention = state;
+    if (!untracked(mentionOpen)) mentionOpen.set(true);
+    props.onMentionState?.(state);
   }
 
   function syncSuggestions() {
@@ -516,6 +524,8 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
       hoveredBlock.set(null);
       if (mentionWasActive) {
         mentionWasActive = false;
+        latestMention = null;
+        if (untracked(mentionOpen)) mentionOpen.set(false);
         props.onMentionState?.(null);
       }
       lastMarkdown = currentMarkdown();
@@ -696,9 +706,9 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
   }
 
   // The handle shows for the block under the pointer, unless a menu or the format bar is up.
-  const handleShown = () => hoveredBlock() !== null && !slashOpen() && !rangeSelected();
+  const handleShown = () => hoveredBlock() !== null && !slashOpen() && !mentionOpen() && !rangeSelected();
 
-  /** What floats by the caret or the selection: the `/` menu, else the format bar (upstream `bubble`). */
+  /** What floats by the caret or the selection: the `/` menu, `@` mention menu, else the format bar. */
   const bubble = () => {
     if (slashOpen()) {
       return (
@@ -714,6 +724,9 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
           onSelect={(item) => pickSlashItem(item)}
         />
       );
+    }
+    if (mentionOpen() && props.renderMentionMenu && latestMention) {
+      return props.renderMentionMenu(latestMention);
     }
     if (!rangeSelected()) return undefined;
     return <BubbleMenuBar session={session} revision={rev} />;
@@ -765,15 +778,17 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
     };
   };
 
+  const streamDefaultMinHeight = CONTROL.lg + SPACE[12];
+
   const containerHeightStyle = () => {
     if (props.mode !== "stream") return { flex: 1 };
-    const minH = props.minHeight ?? 44;
+    const minH = props.minHeight ?? streamDefaultMinHeight;
     const maxH = props.maxHeight;
     const measured = contentHeight();
     if (measured === undefined) {
       return { minHeight: minH, overflow: "hidden" as const, ...(maxH !== undefined ? { maxHeight: maxH } : {}) };
     }
-    const clamped = Math.max(minH, maxH !== undefined ? Math.min(measured + 12, maxH) : measured + 12);
+    const clamped = Math.max(minH, maxH !== undefined ? Math.min(measured + SPACE[12], maxH) : measured + SPACE[12]);
     return {
       height: clamped,
       minHeight: minH,
@@ -846,7 +861,7 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
             });
           }}
           bubbleMenu={bubble()}
-          bubbleMenuPlacement={slashOpen() ? "bottom" : "top"}
+          bubbleMenuPlacement={slashOpen() || mentionOpen() ? "bottom" : "top"}
           bubbleMenuOffset={SPACE[6]}
           contentLayer={
             props.mode === "block" && !props.readOnly ? (

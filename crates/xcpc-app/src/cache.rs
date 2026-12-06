@@ -252,19 +252,10 @@ pub fn pixel_cache_stats() -> PixelCacheStats {
     PIXELS.lock().map(|cache| cache.stats()).unwrap_or_default()
 }
 
-/// One sampled mapping from a 1-based Markdown line to a 0-based preview page and vertical
-/// offset (`y_pt`, typographic points from top of page).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct SourceAnchor {
-    pub(crate) line: u32,
-    pub(crate) page: u32,
-    pub(crate) y_pt: f64,
-}
-
 /// Lightweight, UI-thread-accessible snapshot of the latest compiled preview.
 ///
-/// Kept outside `CompilerState`'s mutex so `export_status`, `save` cache-preservation checks,
-/// and `locate_source` never block on an active Typst compilation or rasterization.
+/// Kept outside `CompilerState`'s mutex so `export_status` and `save` cache-preservation
+/// checks never block on an active Typst compilation or rasterization.
 pub(crate) struct CachedSnapshot {
     pub(crate) request: PreviewRequest,
     pub(crate) revision: u64,
@@ -272,13 +263,9 @@ pub(crate) struct CachedSnapshot {
     /// (either compiled with no unsaved overlay, or `save()` wrote the exact same text).
     pub(crate) matches_disk: Arc<AtomicBool>,
     pub(crate) doc_source: String,
-    pub(crate) problems: Vec<publish::Pages>,
-    /// Forward-locate anchors per normalized workspace-relative file path, sorted by `line`.
-    pub(crate) anchors: Mutex<HashMap<String, Vec<SourceAnchor>>>,
 }
 
-/// Cached compilation result reused across view/scale changes and `Ctrl+click` source
-/// lookup until invalidated.
+/// Cached compilation result reused across view/scale changes until invalidated.
 pub(crate) struct CachedCompile {
     pub(crate) request: PreviewRequest,
     pub(crate) revision: u64,

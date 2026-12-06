@@ -22,7 +22,6 @@ use typst_layout::PagedDocument;
 
 mod fingerprint;
 pub mod fragment;
-mod locate;
 mod overflow;
 mod packages;
 mod schema;
@@ -1115,18 +1114,6 @@ impl Engine {
         import_path: &str,
     ) -> Result<xcpc_domain::TemplateSchema, Vec<Diagnostic>> {
         schema::validate_module(self, import_path)
-    }
-
-    /// Resolves a point `(x_pt, y_pt)` (typographic points from the top-left of 0-based
-    /// `page`) to the corresponding byte offset in the main source (`/main.typ`).
-    pub fn locate_point(
-        &self,
-        compiled: &Compiled,
-        page: usize,
-        x_pt: f64,
-        y_pt: f64,
-    ) -> Option<usize> {
-        locate::point(&self.main, compiled, page, x_pt, y_pt)
     }
 
     fn diagnostics(&self, list: &[SourceDiagnostic]) -> Vec<Diagnostic> {

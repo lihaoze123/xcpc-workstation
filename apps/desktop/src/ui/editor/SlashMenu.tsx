@@ -39,10 +39,12 @@ import {
   CONTROL,
   FONT_SIZE,
   FONT_WEIGHT,
+  inner,
   LINE_HEIGHT,
   overlayTransform,
   overlayTransition,
   RADIUS,
+  ROW,
   SPACE,
 } from "../tokens";
 import { edText, type SlashScope } from "./types";
@@ -447,9 +449,9 @@ export function executeSlashItem(
   session.focus();
 }
 
-const ROW_HEIGHT = 40;
-const ROW_GAP = 2;
-const MAX_LIST_HEIGHT = 320;
+const ROW_HEIGHT = ROW.list;
+const ROW_GAP = SPACE[2];
+const MAX_LIST_HEIGHT = 8 * ROW.list;
 const MENU_WIDTH = 276;
 /** Gap kept between the menu and the window's right edge when it is moved to start at the `/`. */
 const EDGE_MARGIN = SPACE[12];
@@ -551,7 +553,7 @@ export function SlashMenu(props: {
                     height: ROW_HEIGHT,
                     paddingLeft: SPACE[8],
                     paddingRight: SPACE[12],
-                    borderRadius: RADIUS.md,
+                    borderRadius: inner(RADIUS.lg, SPACE[6]),
                     flexDirection: "row",
                     alignItems: "center",
                     gap: SPACE[8],

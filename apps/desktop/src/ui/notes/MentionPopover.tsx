@@ -2,7 +2,7 @@
 // that fuzzy-searches the objects a note can link (problems in 做题, VPs, wiki pages, skills,
 // snippets), grouped by kind. Choosing one adds a link chip; nothing is written into the text.
 
-import { cleanup, colorScheme, computed, effect, keymap, Overlay, Scroll, signal, Text, untracked, View, type Bounds, type InputRef, type ScrollRef } from "nsh";
+import { cleanup, colorScheme, computed, effect, keymap, Scroll, signal, Text, untracked, View, windowSize, type InputRef, type ScrollRef } from "nsh";
 import { Input } from "nsh/base";
 import { Icon } from "../Icon";
 import { t, type MessageKey } from "../i18n";
@@ -10,13 +10,15 @@ import { FOCUS_RING, TruncText } from "../kit";
 import { SectionEmpty } from "../layout";
 import { tintPalette, type SlashTint } from "../editor/slashTint";
 import { popoverShadow } from "../theme";
-import { anchorOrigin, colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, overlayTransform, overlayTransition, RADIUS, SPACE, type AnchorPlacement } from "../tokens";
+import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, inner, LINE_HEIGHT, overlayTransform, overlayTransition, RADIUS, ROW, SPACE } from "../tokens";
 import { LINK_ICON, labelText } from "./linkUi";
 import { notesLinkCandidates } from "./notesBridge";
 import type { DraftLink, NoteLinkKind } from "./types";
 
-const ROW_H = 40;
-const LIST_MAX_H = 320;
+const MENU_WIDTH = 300;
+const EDGE_MARGIN = SPACE[12];
+const ROW_H = ROW.list;
+const LIST_MAX_H = 8 * ROW.list;
 
 const KIND_TINT: Record<NoteLinkKind, SlashTint> = {
   problems: "amber",
@@ -35,7 +37,8 @@ const KIND_LABEL: Record<NoteLinkKind, MessageKey> = {
 };
 
 export function MentionPopover(props: {
-  anchor: Bounds;
+  /** Caret x in window points, used to left-align the menu under `@` inside `bubbleMenu`. */
+  caretX: number;
   initialQuery?: string;
   onSelect: (link: DraftLink) => void;
   onCancel: () => void;
@@ -43,7 +46,6 @@ export function MentionPopover(props: {
   const query = signal(props.initialQuery ?? "");
   const activeIndex = signal(0);
   const shown = signal(false);
-  const placement = signal<AnchorPlacement>("bottom");
   let inputRef: InputRef | undefined;
   let scrollRef: ScrollRef | undefined;
   let blurTimer: ReturnType<typeof setTimeout> | undefined;
@@ -102,28 +104,32 @@ export function MentionPopover(props: {
   });
 
   const dark = () => colorScheme() === "dark";
+  // `RichEditor`'s `bubbleMenu` centers on the caret; shift right by half the menu width
+  // (clamped to the window's right edge) so the left edge aligns with `@`.
+  const shift = () =>
+    Math.max(0, Math.min(MENU_WIDTH / 2, windowSize().width - EDGE_MARGIN - props.caretX - MENU_WIDTH / 2));
+  const scale = () => overlayTransform(shown());
 
   return (
-    <Overlay anchor={props.anchor} placement="bottom" align="start" offset={6} margin={10} onPosition={(e) => placement.set(e.placement)}>
-      <View
-        testID="mention-popover"
-        onResponderGrant={() => {
-          pointerAt = Date.now();
-          return false;
-        }}
-        class="bg-popover border border-border"
-        style={{
-          width: 300,
-          borderRadius: RADIUS.lg,
-          padding: SPACE[6],
-          overflow: "hidden",
-          boxShadow: popoverShadow(),
-          transformOrigin: anchorOrigin(placement(), "start"),
-          opacity: shown() ? 1 : 0,
-          transform: overlayTransform(shown()),
-          ...overlayTransition(shown()),
-        }}
-      >
+    <View
+      testID="mention-popover"
+      onResponderGrant={() => {
+        pointerAt = Date.now();
+        return false;
+      }}
+      class="bg-popover border border-border"
+      style={{
+        width: MENU_WIDTH,
+        borderRadius: RADIUS.lg,
+        padding: SPACE[6],
+        overflow: "hidden",
+        boxShadow: popoverShadow(),
+        transformOrigin: "top left",
+        opacity: shown() ? 1 : 0,
+        transform: `translateX(${shift()}px)${scale() ? ` ${scale()}` : ""}`,
+        ...overlayTransition(shown()),
+      }}
+    >
         <View
           class="border-b border-border/70"
           style={{ flexDirection: "row", alignItems: "center", height: CONTROL.md, paddingLeft: SPACE[8], paddingRight: SPACE[6], marginBottom: SPACE[4], gap: SPACE[4] }}
@@ -196,9 +202,9 @@ export function MentionPopover(props: {
                           onPress={() => choose(index())}
                           onMouseEnter={() => activeIndex.set(index())}
                           class={active() ? `bg-accent ${FOCUS_RING}` : `hover:bg-accent ${FOCUS_RING}`}
-                          style={{ height: ROW_H, paddingLeft: SPACE[8], paddingRight: SPACE[12], borderRadius: RADIUS.md, flexDirection: "row", alignItems: "center", gap: SPACE[8], ...colorTransition() }}
+                          style={{ height: ROW_H, paddingLeft: SPACE[8], paddingRight: SPACE[12], borderRadius: inner(RADIUS.lg, SPACE[6]), flexDirection: "row", alignItems: "center", gap: SPACE[8], ...colorTransition() }}
                         >
-                          <View style={{ width: 26, height: CONTROL.sm, borderRadius: RADIUS.sm, backgroundColor: palette().bg, alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                          <View style={{ width: CONTROL.sm, height: CONTROL.sm, borderRadius: RADIUS.sm, backgroundColor: palette().bg, alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
                             <Icon name={LINK_ICON[g().kind]} size="sm" color={palette().fg} />
                           </View>
                           <TruncText
@@ -222,6 +228,5 @@ export function MentionPopover(props: {
           </If>
         </Scroll>
       </View>
-    </Overlay>
   );
 }

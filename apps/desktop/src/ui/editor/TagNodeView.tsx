@@ -4,13 +4,20 @@
 
 import { Text, View } from "nsh";
 import type { RichNodeViewProps } from "nsh/base";
-import { colorTransition, FONT_SIZE, LINE_HEIGHT, RADIUS, SPACE } from "../tokens";
+import { colorTransition, FONT_SIZE, LINE_HEIGHT, RADIUS, READING, SPACE } from "../tokens";
+import type { RichEditorMode } from "./types";
 
-export function InlineTagNodeView(props: RichNodeViewProps) {
+function renderInlineTag(props: RichNodeViewProps, mode: RichEditorMode) {
   const tag = () => {
     const raw = props.node.attrs?.tag;
     return typeof raw === "string" ? raw : "";
   };
+  // Align with the editor's typography scale: a step under the prose in both modes
+  // (`READING.code` 13/20 on the 15/26 paper; `caption` 12/16 on the 13/19 stream).
+  const textTypo =
+    mode === "block"
+      ? { fontSize: READING.code.fontSize, lineHeight: READING.code.lineHeight }
+      : { fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption };
 
   return (
     <View
@@ -25,15 +32,14 @@ export function InlineTagNodeView(props: RichNodeViewProps) {
         alignItems: "center",
         paddingHorizontal: SPACE[6],
         paddingVertical: SPACE[2],
-        borderRadius: RADIUS.sm,
+        borderRadius: RADIUS.xs,
         gap: SPACE[2],
         ...colorTransition(),
       }}
     >
       <Text
         style={{
-          fontSize: FONT_SIZE.caption,
-          lineHeight: LINE_HEIGHT.caption,
+          ...textTypo,
           numberOfLines: 1,
         }}
         class="text-muted-foreground"
@@ -42,8 +48,7 @@ export function InlineTagNodeView(props: RichNodeViewProps) {
       </Text>
       <Text
         style={{
-          fontSize: FONT_SIZE.caption,
-          lineHeight: LINE_HEIGHT.caption,
+          ...textTypo,
           numberOfLines: 1,
           textOverflow: "ellipsis",
         }}
@@ -53,4 +58,14 @@ export function InlineTagNodeView(props: RichNodeViewProps) {
       </Text>
     </View>
   );
+}
+
+export function createInlineTagNodeView(mode: RichEditorMode = "block") {
+  return function InlineTagNodeViewForMode(props: RichNodeViewProps) {
+    return renderInlineTag(props, mode);
+  };
+}
+
+export function InlineTagNodeView(props: RichNodeViewProps) {
+  return renderInlineTag(props, "block");
 }

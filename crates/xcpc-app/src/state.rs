@@ -21,8 +21,7 @@ use xcpc_storage::{
 };
 
 use crate::cache::{
-    CachedCompile, CachedSnapshot, CancelToken, NEXT_PREVIEW_ID, PIXELS, SourceAnchor,
-    rasterize_cached,
+    CachedCompile, CachedSnapshot, CancelToken, NEXT_PREVIEW_ID, PIXELS, rasterize_cached,
 };
 use crate::prefs::{StoredPrefs, mcp_config_snippet, now_epoch_secs};
 use crate::snapshot;
@@ -35,13 +34,12 @@ use crate::types::{
     JsonReportResultJs, MathPreviewJs, NormalizeDirtyResultJs, OverridePatchJs,
     PackageBuildStatusJs, PackageCreateResultJs, PackageFileContentJs, PackageInitResultJs,
     PackageInspectionResultJs, PdfFreshnessJs, PolygonImportResultJs, PreviewDiagnostic,
-    PreviewLocationJs, PreviewRequest, PreviewResult, PreviewStart, PreviewView, ProblemAssetJs,
-    ProblemDetailJs, ProblemMetaPatchJs, ProblemSearchQuery, ProblemSummaryJs, RatingBucketJs,
-    SamplePairJs, SavePackageFileResultJs, SaveResult, SourceLocationJs, TagCountJs,
-    TestCasePreviewJs, ToolchainStatusJs, UnfreezeDiffResultJs, UnfreezeProblemDiffJs,
-    WatchEventJs, WorkspaceContest, WorkspaceFacets, WorkspaceFile, WorkspaceInfo, WorkspaceItem,
-    WorkspaceProblem, diff_kind_str, extract_report, first_error, limits_to_js,
-    parse_namespaced_options_json, source_to_js,
+    PreviewRequest, PreviewResult, PreviewStart, PreviewView, ProblemAssetJs, ProblemDetailJs,
+    ProblemMetaPatchJs, ProblemSearchQuery, ProblemSummaryJs, RatingBucketJs, SamplePairJs,
+    SavePackageFileResultJs, SaveResult, TagCountJs, TestCasePreviewJs, ToolchainStatusJs,
+    UnfreezeDiffResultJs, UnfreezeProblemDiffJs, WatchEventJs, WorkspaceContest, WorkspaceFacets,
+    WorkspaceFile, WorkspaceInfo, WorkspaceItem, WorkspaceProblem, diff_kind_str, extract_report,
+    first_error, limits_to_js, parse_namespaced_options_json, source_to_js,
 };
 
 /// Compacts the process heap and, when `trim_ws` is true (genuine idle after leaving Studio),
@@ -966,15 +964,11 @@ impl State {
             let page_count = compiled.page_count();
             let matches_disk = Arc::new(AtomicBool::new(request.path.is_empty()));
 
-            // Forward-locate anchors (`Mod+Shift+L`) are indexed lazily on demand in
-            // `locate_source` rather than walking every page 38-114x on each keystroke.
             let snap = Arc::new(CachedSnapshot {
                 request: request.clone(),
                 revision: rev,
                 matches_disk: matches_disk.clone(),
                 doc_source: doc.source.clone(),
-                problems: report.problems.clone(),
-                anchors: Mutex::new(HashMap::new()),
             });
 
             let switching_target = compiler.cached.as_ref().is_some_and(|prev| {
@@ -1027,91 +1021,6 @@ impl State {
         result.diagnostics = diagnostics;
         result.starts = starts;
         result
-    }
-
-    pub fn locate_click(&self, page: u32, x_pt: f64, y_pt: f64) -> Option<SourceLocationJs> {
-        let Ok(compiler) = self.compiler.try_lock() else {
-            return None;
-        };
-        let cached = compiler.cached.as_ref()?;
-        if cached.revision != self.revision() {
-            return None;
-        }
-        let loc = publish::locate_point(
-            &compiler.engine,
-            &cached.compiled,
-            &cached.doc,
-            page as usize,
-            x_pt,
-            y_pt,
-        )?;
-        Some(SourceLocationJs {
-            file: loc.file,
-            line: loc.line as u32,
-            column: loc.column as u32,
-        })
-    }
-
-    /// Maps a 1-based line inside workspace-relative `file` to its position `(page, yPt)`
-    /// in the currently cached preview. Never blocks on an active compilation.
-    pub fn locate_source(&self, file: &str, line: u32) -> Option<PreviewLocationJs> {
-        let norm_file = normalize_ws_rel(file);
-        if norm_file.is_empty() {
-            return None;
-        }
-        let rev = self.revision();
-        let snap = {
-            let guard = self.snapshot.lock().unwrap();
-            guard.as_ref().filter(|s| s.revision == rev).cloned()
-        }?;
-
-        if !file_matches_book_kind(&norm_file, snap.request.kind()) {
-            return None;
-        }
-
-        let target_line = line.max(1);
-        let fallback_page = problem_pages_for_file(&snap.problems, &norm_file)
-            .map(|p| p.first.saturating_sub(1) as u32);
-
-        // Fast path: anchors already indexed for this file (always true for active editor file).
-        if let Some(anchors) = snap.anchors.lock().unwrap().get(&norm_file) {
-            return interpolate_anchor(anchors, target_line).or_else(|| {
-                fallback_page.map(|page| PreviewLocationJs {
-                    page,
-                    y_pt: 0.0,
-                    exact: false,
-                })
-            });
-        }
-
-        // Lazy indexing for another file in the same compiled book (non-blocking `try_lock`).
-        if let Ok(compiler) = self.compiler.try_lock()
-            && let Some(cached) = compiler.cached.as_ref().filter(|c| c.revision == rev)
-        {
-            let anchors = sample_file_anchors(
-                &compiler.engine,
-                &cached.compiled,
-                &cached.doc,
-                &snap.problems,
-                &norm_file,
-            );
-            let result = interpolate_anchor(&anchors, target_line);
-            snap.anchors.lock().unwrap().insert(norm_file, anchors);
-            return result.or_else(|| {
-                fallback_page.map(|page| PreviewLocationJs {
-                    page,
-                    y_pt: 0.0,
-                    exact: false,
-                })
-            });
-        }
-
-        // Compiler busy: fall back immediately to the problem's first page.
-        fallback_page.map(|page| PreviewLocationJs {
-            page,
-            y_pt: 0.0,
-            exact: false,
-        })
     }
 
     pub fn export(&self, request: &PreviewRequest) -> WorkspaceFile {
@@ -6365,137 +6274,6 @@ fn is_overlayable_markdown_path(norm: &str) -> bool {
     name == "statement.md"
         || name == "editorial.md"
         || (name.starts_with("statement.") && name.ends_with(".md"))
-}
-
-fn file_matches_book_kind(norm: &str, kind: Kind) -> bool {
-    let Some(name) = norm.rsplit('/').next() else {
-        return false;
-    };
-    match kind {
-        Kind::Statements => {
-            name == "statement.md" || (name.starts_with("statement.") && name.ends_with(".md"))
-        }
-        Kind::Editorial => name == "editorial.md",
-    }
-}
-
-fn problem_pages_for_file<'a>(
-    problems: &'a [publish::Pages],
-    norm_file: &str,
-) -> Option<&'a publish::Pages> {
-    if let Some(rest) = norm_file.strip_prefix("problems/") {
-        let id = rest.split('/').next()?;
-        return problems.iter().find(|p| p.id == id);
-    }
-    if let Some((_, rest)) = norm_file.split_once("/snapshot/") {
-        let label = rest.split('/').next()?;
-        return problems.iter().find(|p| p.label == label);
-    }
-    None
-}
-
-/// Samples rendered points across the pages belonging to `norm_file` via
-/// `publish::locate_point` and returns deduplicated `(line, page, y_pt)` anchors sorted
-/// by ascending 1-based line number.
-fn sample_file_anchors(
-    engine: &Engine,
-    compiled: &Compiled,
-    doc: &xcpc_convert::Document,
-    problems: &[publish::Pages],
-    norm_file: &str,
-) -> Vec<SourceAnchor> {
-    const SAMPLE_STEP_PT: f64 = 20.0;
-    const TOP_MARGIN_PT: f64 = 48.0;
-    const BOTTOM_MARGIN_PT: f64 = 40.0;
-
-    let page_count = compiled.page_count();
-    if page_count == 0 {
-        return Vec::new();
-    }
-    let page_range = match problem_pages_for_file(problems, norm_file) {
-        Some(p) => {
-            let start = p.first.saturating_sub(1).min(page_count);
-            let end = start.saturating_add(p.count.max(1)).min(page_count);
-            start..end
-        }
-        None => 0..page_count.min(32),
-    };
-
-    let mut by_line: BTreeMap<u32, (u32, f64)> = BTreeMap::new();
-    for page_idx in page_range {
-        let Some((width, height)) = compiled.page_size(page_idx) else {
-            continue;
-        };
-        let xs = [width * 0.25, width * 0.5, width * 0.15];
-        let y_end = (height - BOTTOM_MARGIN_PT).max(TOP_MARGIN_PT);
-        let mut y = TOP_MARGIN_PT;
-        while y <= y_end {
-            for &x in &xs {
-                if let Some(loc) = publish::locate_point(engine, compiled, doc, page_idx, x, y)
-                    && normalize_ws_rel(&loc.file) == norm_file
-                {
-                    let line = (loc.line as u32).max(1);
-                    by_line.entry(line).or_insert((page_idx as u32, y));
-                    break;
-                }
-            }
-            y += SAMPLE_STEP_PT;
-        }
-    }
-
-    by_line
-        .into_iter()
-        .map(|(line, (page, y_pt))| SourceAnchor { line, page, y_pt })
-        .collect()
-}
-
-fn interpolate_anchor(anchors: &[SourceAnchor], line: u32) -> Option<PreviewLocationJs> {
-    if anchors.is_empty() {
-        return None;
-    }
-    match anchors.binary_search_by_key(&line, |a| a.line) {
-        Ok(i) => Some(PreviewLocationJs {
-            page: anchors[i].page,
-            y_pt: anchors[i].y_pt,
-            exact: true,
-        }),
-        Err(0) => Some(PreviewLocationJs {
-            page: anchors[0].page,
-            y_pt: anchors[0].y_pt,
-            exact: true,
-        }),
-        Err(i) if i >= anchors.len() => {
-            let last = anchors[anchors.len() - 1];
-            Some(PreviewLocationJs {
-                page: last.page,
-                y_pt: last.y_pt,
-                exact: true,
-            })
-        }
-        Err(i) => {
-            let prev = anchors[i - 1];
-            let next = anchors[i];
-            if prev.page == next.page && next.line > prev.line {
-                let t = f64::from(line - prev.line) / f64::from(next.line - prev.line);
-                Some(PreviewLocationJs {
-                    page: prev.page,
-                    y_pt: prev.y_pt + (next.y_pt - prev.y_pt) * t,
-                    exact: true,
-                })
-            } else {
-                let chosen = if line - prev.line <= next.line - line {
-                    prev
-                } else {
-                    next
-                };
-                Some(PreviewLocationJs {
-                    page: chosen.page,
-                    y_pt: chosen.y_pt,
-                    exact: true,
-                })
-            }
-        }
-    }
 }
 
 impl State {

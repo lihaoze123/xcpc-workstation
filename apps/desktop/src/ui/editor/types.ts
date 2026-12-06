@@ -1,6 +1,6 @@
 // Shared types and bilingual label helper for `<RichMarkdownEditor>` (Phase 10.6).
 
-import type { Bounds, StyleProp, ViewStyle } from "nsh";
+import type { Bounds, JSX, StyleProp, ViewStyle } from "nsh";
 import type { RichEditorSession, RichNodeJSON, RichRange } from "nsh/base";
 import { locale } from "../i18n";
 import type { PublishLanguage } from "./slashTint";
@@ -49,11 +49,13 @@ export interface RichMarkdownEditorProps {
   slashScope?: SlashScope;
   /** Publishing language for bilingual authoring snippets (`"chinese" | "english"`). */
   publishLanguage?: PublishLanguage;
-  /** Enables native `@` suggestion plugin and emits state via `onMentionState`. */
+  /** Enables native `@` suggestion plugin and emits state via `onMentionState` / `renderMentionMenu`. */
   enableMention?: boolean;
   /** Enables restrained inline `#tag` badge rendering and Space/Enter conversion (Notes). */
   enableTags?: boolean;
   onMentionState?: (state: MentionTriggerState | null) => void;
+  /** Renders the `@` picker inside `RichEditor`'s `bubbleMenu` so it follows scrolling natively. */
+  renderMentionMenu?: (state: MentionTriggerState) => JSX.Element;
   /** Resolves a Markdown image `src` (e.g. `./assets/a.png`) to a displayable URI/path. */
   resolveImageSrc?: (src: string) => string | undefined;
   /** Invoked when the user triggers image insertion from `/` or `+` menu. */

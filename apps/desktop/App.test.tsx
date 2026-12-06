@@ -195,23 +195,12 @@ test("supersedes older in-flight compile calls with the latest generation", asyn
   expect(latest.pages[0].layers.length).toBe(1);
 });
 
-test("exposes Phase 2 search, detail, stats, fuzzy jump, locateClick and MCP snippet", async () => {
+test("exposes Phase 2 search, detail, stats, fuzzy jump and MCP snippet", async () => {
   const preview = open();
   const compiled = await preview.compile(contest(), 1, inView([1]));
   expect(compiled.starts[0].id).toBe("contest-zh-a");
   expect(compiled.starts[0].first).toBe(2);
   expect(compiled.starts[0].count >= 1).toBe(true);
-
-  // Locate a body point on page 1 (0-based, Problem A) back to Markdown.
-  let hit = null;
-  for (let y = 120; y < 500 && !hit; y += 16) {
-    for (let x = 80; x < 450 && !hit; x += 32) {
-      hit = preview.locateClick(1, x, y);
-    }
-  }
-  expect(hit !== null).toBe(true);
-  expect(hit!.file).toBe(A);
-  expect(hit!.line >= 1 && hit!.column >= 1).toBe(true);
 
   // Problem library search, facets, and details.
   const all = preview.searchProblems({});

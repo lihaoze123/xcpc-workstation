@@ -143,29 +143,6 @@ pub struct PreviewResult {
     pub rendered: u32,
 }
 
-/// A 1-based location inside a workspace Markdown source file, returned by `locateClick`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct SourceLocationJs {
-    /// Workspace-relative file path (e.g. `"problems/a/statement.md"`).
-    pub file: String,
-    /// 1-based line number.
-    pub line: u32,
-    /// 1-based column number.
-    pub column: u32,
-}
-
-/// A position on a rendered preview page, returned by `locateSource`.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct PreviewLocationJs {
-    /// 0-based page index into `PreviewResult.pages`.
-    pub page: u32,
-    /// Vertical offset from the top of `page`, in typographic points.
-    pub y_pt: f64,
-    /// True when the position came from a mapped source anchor rather than a
-    /// problem-start fallback.
-    pub exact: bool,
-}
-
 // ---- Workspace, files & file watching --------------------------------------------------
 
 /// A problem of the workspace.

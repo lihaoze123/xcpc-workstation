@@ -121,29 +121,6 @@ pub struct PreviewResult {
     pub rendered: u32,
 }
 
-/// A 1-based location inside a workspace Markdown source file, returned by `locateClick`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, JsObject)]
-pub struct SourceLocationJs {
-    /// Workspace-relative file path (e.g. `"problems/a/statement.md"`).
-    pub file: String,
-    /// 1-based line number.
-    pub line: u32,
-    /// 1-based column number.
-    pub column: u32,
-}
-
-/// A position on a rendered preview page, returned by `locateSource`.
-#[derive(Debug, Clone, Default, PartialEq, JsObject)]
-pub struct PreviewLocationJs {
-    /// 0-based page index into `PreviewResult.pages`.
-    pub page: u32,
-    /// Vertical offset from the top of `page`, in typographic points.
-    pub y_pt: f64,
-    /// True when the position came from a mapped source anchor rather than a
-    /// problem-start fallback.
-    pub exact: bool,
-}
-
 // ---- Workspace, files & file watching --------------------------------------------------
 
 /// A problem of the workspace.
@@ -2296,46 +2273,6 @@ impl From<PreviewResult> for xcpc_app::PreviewResult {
             compile_ms: v.compile_ms,
             render_ms: v.render_ms,
             rendered: v.rendered,
-        }
-    }
-}
-
-impl From<xcpc_app::SourceLocationJs> for SourceLocationJs {
-    fn from(v: xcpc_app::SourceLocationJs) -> Self {
-        Self {
-            file: v.file,
-            line: v.line,
-            column: v.column,
-        }
-    }
-}
-
-impl From<SourceLocationJs> for xcpc_app::SourceLocationJs {
-    fn from(v: SourceLocationJs) -> Self {
-        Self {
-            file: v.file,
-            line: v.line,
-            column: v.column,
-        }
-    }
-}
-
-impl From<xcpc_app::PreviewLocationJs> for PreviewLocationJs {
-    fn from(v: xcpc_app::PreviewLocationJs) -> Self {
-        Self {
-            page: v.page,
-            y_pt: v.y_pt,
-            exact: v.exact,
-        }
-    }
-}
-
-impl From<PreviewLocationJs> for xcpc_app::PreviewLocationJs {
-    fn from(v: PreviewLocationJs) -> Self {
-        Self {
-            page: v.page,
-            y_pt: v.y_pt,
-            exact: v.exact,
         }
     }
 }

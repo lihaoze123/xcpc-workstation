@@ -360,21 +360,6 @@ impl AppController {
         self.state.save(path, text, expected_hash)
     }
 
-    /// Maps a click at `(xPt, yPt)` (typographic points from the top-left of 0-based `page`)
-    /// on the currently cached preview back to its 1-based Markdown source location.
-    /// Returns `null` immediately without blocking if a compilation is in flight.
-    pub fn locate_click(&self, page: u32, x_pt: f64, y_pt: f64) -> Option<SourceLocationJs> {
-        self.state.locate_click(page, x_pt, y_pt)
-    }
-
-    /// Maps a 1-based `line` in workspace-relative `file` (e.g. `"problems/a/statement.md"`)
-    /// to its position `(page, yPt)` in the currently cached preview. Never blocks on an
-    /// active compilation; falls back to the problem's first page when exact anchors are
-    /// unavailable.
-    pub fn locate_source(&self, file: String, line: u32) -> Option<PreviewLocationJs> {
-        self.state.locate_source(&file, line)
-    }
-
     /// Where `text`'s Markdown structure lies (headings, emphasis, math, code, markup), as
     /// the conversion reads it, for the editor to style its source.
     pub fn markdown_spans(text: String) -> Vec<MarkdownSpanJs> {

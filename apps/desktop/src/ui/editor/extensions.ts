@@ -20,7 +20,7 @@ import {
 } from "nsh/base";
 import { createImageNodeView } from "./ImageNodeView";
 import { BlockMathNodeView, InlineMathNodeView } from "./MathNodeViews";
-import { InlineTagNodeView } from "./TagNodeView";
+import { createInlineTagNodeView, InlineTagNodeView } from "./TagNodeView";
 
 export const SLASH_SUGGESTION_KEY = "slash";
 
@@ -134,6 +134,22 @@ export function buildEditorExtensions(options: {
     },
   });
 
+  const ConfiguredInlineTag = defineExtension({
+    name: "inlineTag",
+    priority: 50,
+    node: {
+      group: "inline",
+      inline: true,
+      atom: true,
+      selectable: true,
+      attrs: {
+        tag: { default: "" },
+      },
+      renderText: "#{tag}",
+    },
+    addNodeView: () => createInlineTagNodeView(options.mode ?? "block"),
+  });
+
   return [
     SuggestionExtension,
     StarterKit.configure({
@@ -149,7 +165,7 @@ export function buildEditorExtensions(options: {
     ExtendedImage,
     InlineMathExtension,
     BlockMathExtension,
-    InlineTagExtension,
+    ConfiguredInlineTag,
   ];
 }
 
@@ -190,11 +206,63 @@ function resolvePos(session: RichEditorSession, pos: number): ResolvedPosShape |
   }
 }
 
+function isEscaped(text: string, index: number): boolean {
+  let backslashes = 0;
+  for (let i = index - 1; i >= 0 && text[i] === "\\"; i -= 1) {
+    backslashes += 1;
+  }
+  return backslashes % 2 === 1;
+}
+
+/**
+ * Matches a completed `$...$` inline math token at the end of `textBefore`, following
+ * Pandoc / `pulldown-cmark` `ENABLE_MATH` boundary rules plus currency guards so typing
+ * prices like `$5 and $10`, `$5,$10`, or `$100到$200` is not misrecognized as math.
+ */
+export function matchInlineMathRule(textBefore: string, textAfter = ""): string | null {
+  const closeIdx = textBefore.length - 1;
+  if (closeIdx < 2 || textBefore[closeIdx] !== "$") return null;
+  if (isEscaped(textBefore, closeIdx)) return null;
+  // Trailing `$$` is display math, never inline math.
+  if (textBefore[closeIdx - 1] === "$") return null;
+  // Closing `$` immediately followed by an ASCII digit is currency, not math (Pandoc rule).
+  if (/^\d/.test(textAfter)) return null;
+
+  // Find the nearest unescaped single `$` on the same line.
+  let openIdx = -1;
+  for (let i = closeIdx - 1; i >= 0; i -= 1) {
+    const ch = textBefore[i];
+    if (ch === "\n") break;
+    if (ch === "$" && !isEscaped(textBefore, i)) {
+      if (i > 0 && textBefore[i - 1] === "$") return null;
+      openIdx = i;
+      break;
+    }
+  }
+  if (openIdx < 0) return null;
+
+  const latex = textBefore.slice(openIdx + 1, closeIdx);
+  if (latex.length === 0) return null;
+  // Pandoc / pulldown-cmark: neither side of `$...$` may touch whitespace.
+  if (/^\s|\s$/.test(latex)) return null;
+  // Guard currency ranges/lists typed without spaces before the next digit arrives:
+  // e.g. `$5,$`, `$5/$`, `$5-$`, `$100到$`, `$100元、$`.
+  if (/^\d[\d.,]*[,，、；;：:/／\-–—~～]$/.test(latex)) return null;
+  if (
+    /^\d/.test(latex) &&
+    /[\p{Script=Han}]/u.test(latex) &&
+    !/\\(?:text|mathrm|mathbf|mathit|operatorname|mbox)\s*\{/.test(latex)
+  ) {
+    return null;
+  }
+  return latex;
+}
+
 /**
  * Checks whether the caret just completed a math input rule and atomically converts it:
  * - `$$ ` at the start of a paragraph -> `blockMath` (selected so it expands immediately)
  * - `$$` followed by Enter (previous top-level paragraph is `$$` and current paragraph is empty) -> `blockMath`
- * - `$...$` (non-empty, single-line, not preceded by `$`) -> `inlineMath`
+ * - `$...$` (Pandoc / `pulldown-cmark` boundary rules + currency guards) -> `inlineMath`
  *
  * Returns `true` when a conversion transaction was applied.
  */
@@ -209,6 +277,7 @@ export function applyMathInputRules(session: RichEditorSession): boolean {
   const resolved = resolvePos(session, pos);
   if (!resolved) return false;
   if (resolved.parent === "codeBlock") return false;
+  if (session.isActive("code")) return false;
 
   const textBefore = session.textBetween(resolved.start, pos, "");
 
@@ -263,21 +332,19 @@ export function applyMathInputRules(session: RichEditorSession): boolean {
     }
   }
 
-  // 3. Inline math via `$...$` (excluding `$$` and empty `$ $`).
-  const inlineMatch = textBefore.match(/(?:^|[^$])\$([^$\n]+)\$$/);
-  if (inlineMatch) {
-    const latex = inlineMatch[1];
-    if (latex.trim().length > 0) {
-      const tokenLen = latex.length + 2; // `$` + latex + `$`
-      const from = pos - tokenLen;
-      if (from >= resolved.start) {
-        return session.run(
-          insertContentAt(
-            { from, to: pos },
-            { type: "inlineMath", attrs: { latex } },
-          ),
-        );
-      }
+  // 3. Inline math via `$...$` (Pandoc / pulldown-cmark rules + currency guards).
+  const textAfter = pos < resolved.end ? session.textBetween(pos, Math.min(resolved.end, pos + 1), "") : "";
+  const latex = matchInlineMathRule(textBefore, textAfter);
+  if (latex !== null) {
+    const tokenLen = latex.length + 2; // `$` + latex + `$`
+    const from = pos - tokenLen;
+    if (from >= resolved.start) {
+      return session.run(
+        insertContentAt(
+          { from, to: pos },
+          { type: "inlineMath", attrs: { latex } },
+        ),
+      );
     }
   }
 

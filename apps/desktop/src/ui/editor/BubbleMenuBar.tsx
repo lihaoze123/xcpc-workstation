@@ -284,7 +284,7 @@ export function BubbleMenuBar(props: {
 
           <View
             class="bg-border/70"
-            style={{ width: 1, height: 16, marginHorizontal: SPACE[2] }}
+            style={{ width: 1, height: SPACE[16], marginHorizontal: SPACE[2] }}
           />
 
           <ActionBtn
