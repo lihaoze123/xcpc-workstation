@@ -52,6 +52,7 @@ import {
   importWarnings,
   info,
   jumpToContest,
+  closeWorkspace,
   navOpts,
   newWorkspaceModalOpen,
   openError,
@@ -282,8 +283,13 @@ function App() {
       ...(recents.length > 0 ? [{ separator: true as const, id: "sep-recent" }] : []),
       { id: "open", label: t("shell.openOtherWorkspace"), icon: "folderOpen", keys: "mod+o" },
       { id: "new", label: t("shell.newWorkspaceEllipsis"), icon: "folderPlus" },
-      { separator: true as const, id: "sep-reveal" },
-      { id: "reveal", label: t("common.revealInFolder"), icon: "folder" },
+      ...(cur
+        ? [
+            { separator: true as const, id: "sep-reveal" },
+            { id: "reveal", label: t("common.revealInFolder"), icon: "folder" as const },
+            { id: "close", label: t("settings.workspace.close"), icon: "x" as const },
+          ]
+        : []),
     ];
   });
 
@@ -292,6 +298,7 @@ function App() {
     else if (id === "open") void pickWorkspace();
     else if (id === "new") requestNewWorkspace();
     else if (id === "reveal" && info().root) void preview.revealInFolder(info().root);
+    else if (id === "close") closeWorkspace();
   };
 
   const shell = (
