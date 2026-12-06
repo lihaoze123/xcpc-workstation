@@ -3063,6 +3063,177 @@ impl Preview {
             .into()
     }
 
+    // ---- Phase 11C: practice workbench & Competitive Companion receiver ---------------
+
+    /// 设置 → 做题: `{ config, root }`.
+    pub fn practice_settings(&self) -> JsonReportResultJs {
+        self.app.practice_settings().into()
+    }
+
+    /// Saves the practice settings (`PracticeConfig` JSON) and re-syncs the receiver.
+    pub fn set_practice_settings(&self, json: String) -> JsonReportResultJs {
+        self.app.set_practice_settings(json).into()
+    }
+
+    /// Starts / stops the receiver to match the settings; `{ running, ports }`.
+    pub fn companion_sync(&self) -> JsonReportResultJs {
+        match serde_json::to_string(&self.app.companion_sync()) {
+            Ok(json) => xcpc_app::JsonReportResultJs::ok(Some(json), None).into(),
+            Err(e) => JsonReportResultJs::err("internal", e.to_string()),
+        }
+    }
+
+    /// Long-polls the receiver's next event (JSON), or `null` after ~25 s of quiet.
+    pub async fn next_companion_event(this: Instance<Self>) -> Option<String> {
+        if this.is_disposed() {
+            return None;
+        }
+        let weak = this.with(|p| Arc::downgrade(&p.app.state));
+        blocking(move || {
+            let state = weak.upgrade()?;
+            state.companion_next_event_json(std::time::Duration::from_secs(25))
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+
+    /// 训练 → 做题 → 本地: `{ root, problems }`.
+    pub fn practice_local_list(&self) -> JsonReportResultJs {
+        self.app.practice_local_list().into()
+    }
+
+    /// Opens (creating on first use) a practice directory: `{ target, title?, url? }`.
+    pub fn practice_open(&self, req_json: String) -> JsonReportResultJs {
+        self.app.practice_open(req_json).into()
+    }
+
+    /// The workbench's detail for one directory.
+    pub fn practice_detail(&self, dir: String) -> JsonReportResultJs {
+        self.app.practice_detail(dir).into()
+    }
+
+    /// Writes a sample (`name` null → next `NN`); returns the refreshed detail.
+    pub fn practice_save_sample(
+        &self,
+        dir: String,
+        name: Option<String>,
+        input: String,
+        expected: String,
+    ) -> JsonReportResultJs {
+        self.app
+            .practice_save_sample(dir, name, input, expected)
+            .into()
+    }
+
+    /// Deletes a sample; returns the refreshed detail.
+    pub fn practice_delete_sample(&self, dir: String, name: String) -> JsonReportResultJs {
+        self.app.practice_delete_sample(dir, name).into()
+    }
+
+    /// Patches `meta.toml` (`checker`, limits, `elapsed_seconds`).
+    pub fn practice_update_meta(&self, dir: String, patch_json: String) -> JsonReportResultJs {
+        self.app.practice_update_meta(dir, patch_json).into()
+    }
+
+    /// Saves the code box into `main.cpp` (conflict when changed on disk).
+    pub fn practice_save_source(
+        &self,
+        dir: String,
+        text: String,
+        expected_hash: Option<String>,
+    ) -> JsonReportResultJs {
+        self.app
+            .practice_save_source(dir, text, expected_hash)
+            .into()
+    }
+
+    /// `main.cpp`'s modification stamp (`""` when missing).
+    pub fn practice_source_stamp(&self, dir: String) -> String {
+        self.app.practice_source_stamp(dir)
+    }
+
+    /// Creates `stress/brute.cpp` / `gen.cpp` starters when missing.
+    pub fn practice_stress_init(&self, dir: String) -> JsonReportResultJs {
+        self.app.practice_stress_init(dir).into()
+    }
+
+    /// Expands `main.cpp`'s snippet includes into one file (`{ code, ... }`).
+    pub fn practice_bundle(&self, dir: String) -> JsonReportResultJs {
+        self.app.practice_bundle(dir).into()
+    }
+
+    /// Opens `main.cpp` (or `file`) in the configured external editor.
+    pub fn practice_open_editor(&self, dir: String, file: Option<String>) -> JsonReportResultJs {
+        self.app.practice_open_editor(dir, file).into()
+    }
+
+    /// Records the problem as `ac` / `upsolved` in 做题.
+    pub fn practice_mark(&self, dir: String, status: String) -> JsonReportResultJs {
+        self.app.practice_mark(dir, status).into()
+    }
+
+    /// Compiles `main.cpp` and runs every sample off the UI thread.
+    pub async fn practice_run_async(
+        this: Instance<Self>,
+        dir: String,
+        sanitize: bool,
+    ) -> JsonReportResultJs {
+        if this.is_disposed() {
+            return JsonReportResultJs::err("disposed", "preview disposed");
+        }
+        let state = this.with(|p| p.app.state.clone());
+        blocking(move || state.practice_run(&dir, sanitize).into())
+            .await
+            .unwrap_or_else(|e| JsonReportResultJs::err("io", format!("run task failed: {e}")))
+    }
+
+    /// Stress-tests `main.cpp` against `stress/brute.cpp` off the UI thread.
+    pub async fn practice_stress_async(
+        this: Instance<Self>,
+        dir: String,
+        max_iterations: u32,
+    ) -> JsonReportResultJs {
+        if this.is_disposed() {
+            return JsonReportResultJs::err("disposed", "preview disposed");
+        }
+        let state = this.with(|p| p.app.state.clone());
+        blocking(move || state.practice_stress(&dir, max_iterations).into())
+            .await
+            .unwrap_or_else(|e| JsonReportResultJs::err("io", format!("stress task failed: {e}")))
+    }
+
+    /// Waits off the UI thread until `main.cpp`'s stamp differs from `stamp` (a save), or
+    /// `timeout_ms` passes; returns the current stamp.
+    pub async fn practice_wait_source_change(
+        this: Instance<Self>,
+        dir: String,
+        stamp: String,
+        timeout_ms: u32,
+    ) -> String {
+        if this.is_disposed() {
+            return stamp;
+        }
+        let weak = this.with(|p| Arc::downgrade(&p.app.state));
+        blocking(move || {
+            let deadline =
+                std::time::Instant::now() + std::time::Duration::from_millis(u64::from(timeout_ms));
+            loop {
+                let Some(state) = weak.upgrade() else {
+                    return stamp;
+                };
+                let now = state.practice_source_stamp(&dir);
+                drop(state);
+                if now != stamp || std::time::Instant::now() >= deadline {
+                    return now;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(150));
+            }
+        })
+        .await
+        .unwrap_or_default()
+    }
+
     /// Lists recent official OJ contests with unsolved problems (Phase 10.5 §2.2).
     pub fn training_recent_official_contests(&self, limit: Option<u32>) -> JsonReportResultJs {
         self.app.training_recent_official_contests(limit).into()

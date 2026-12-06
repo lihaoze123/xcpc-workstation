@@ -37,6 +37,7 @@ import jetBrainsMonoSemiBoldFontUrl from "./src/ui/fonts/JetBrainsMono-SemiBold.
 import { fontsReady, popoverShadow, uiFontSource } from "./src/ui/theme";
 import { TITLE_BAR, TitleBar, useWindowTitle } from "./src/ui/TitleBar";
 import { bindDiagnosticsLifecycle, openDiagnosticsWindow } from "./src/ui/o11y/windowManager";
+import { startCompanion } from "./src/ui/practice/companionStore";
 import { syncTraceStatus, traceInteraction } from "./src/ui/trace";
 import { hydrateUpdaterPrefs, scheduleStartupUpdateCheck } from "./src/ui/updater";
 import {
@@ -270,6 +271,7 @@ function App() {
   }, { when: "always" });
 
   bindDiagnosticsLifecycle();
+  startCompanion();
   startWatch();
   startPluginWatch();
 

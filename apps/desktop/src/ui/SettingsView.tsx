@@ -25,6 +25,7 @@ import { ExtensionsPane } from "./ExtensionsPane";
 import { languagePref, locale, resolveLocalized, t, type LanguagePref, type MessageKey } from "./i18n";
 import { Icon, type IconName } from "./Icon";
 import { Btn, createTransientFlag, FOCUS_RING, IconBtn, Segmented, tip, TruncText } from "./kit";
+import { PracticeSettingsSections } from "./practice/PracticeSettings";
 import { Collapsible, DetailHeader, GUTTER, Section, SectionRow } from "./layout";
 import { abbreviateHome, pathBase } from "./logic";
 import { AppMenu, MoreTrigger, type MenuEntry } from "./Menu";
@@ -2003,6 +2004,8 @@ export function ToolchainPane(props: ToolchainPaneProps = {}) {
           </If>
         </Section>
       </View>
+
+      <PracticeSettingsSections pickFolder={pickFolderCall} />
 
       <View style={{ gap: SPACE[8] }}>
         <View

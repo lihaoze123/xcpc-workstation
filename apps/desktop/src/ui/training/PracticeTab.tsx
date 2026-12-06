@@ -4,8 +4,8 @@
 //   a round lists only problems left to upsolve. Fully upsolved rounds fold into one row each
 //   below, then 最近补完.
 // - Rows (40pt): label, title, platform, rating, status pill. No algorithm tags (spoilers).
-//   Pressing a row opens the problem in the browser; hovering shows 「标为已补」, 「笔记」 and, on
-//   VP problems, 「改链接」. The pill opens the four statuses and 「移出」. A row's note count and a
+//   Pressing a row opens it in the workbench (Phase 11C); hovering shows 「打开网页」, 「标为已补」,
+//   「笔记」 and, on VP problems, 「改链接」. The pill opens the four statuses and 「移出」. A row's note count and a
 //   round's 「复盘笔记 N」 open 笔记 on the notes about it (Phase 10 §4.4).
 
 import { computed, effect, Scroll, signal, Text, View, type JSX, type ViewRef } from "nsh";
@@ -111,8 +111,11 @@ function PracticeRow(props: {
   onSet: (s: PracticeStatus | "clear") => void;
   onEditLink?: () => void;
   onOpenLibrary?: (id: string) => void;
+  /** Opens the row in the workbench; without it a press opens the page. */
+  onOpen?: () => void;
 }) {
   const done = () => isPracticeDone(props.status);
+  const press = () => (props.onOpen ? props.onOpen : props.url ? () => openExternal(props.url) : undefined);
   const focusWithin = signal(false);
   const notes = () => (props.noteKey ? noteCount(props.noteKey) : 0);
   return (
@@ -120,8 +123,8 @@ function PracticeRow(props: {
       testID={props.testID}
       onFocusIn={() => focusWithin.set(true)}
       onFocusOut={() => focusWithin.set(false)}
-      onPress={props.url ? () => openExternal(props.url) : undefined}
-      class={`group hover:bg-muted ${props.url ? FOCUS_RING : ""}`}
+      onPress={press()}
+      class={`group hover:bg-muted ${press() ? FOCUS_RING : ""}`}
       style={{
         height: ROW.list,
         paddingLeft: SPACE[8],
@@ -130,7 +133,7 @@ function PracticeRow(props: {
         flexDirection: "row",
         alignItems: "center",
         gap: SPACE[12],
-        cursor: props.url ? "pointer" : undefined,
+        cursor: press() ? "pointer" : undefined,
         ...colorTransition(),
       }}
     >
@@ -152,6 +155,9 @@ function PracticeRow(props: {
       <View class={focusWithin() ? "" : "opacity-0 group-hover:opacity-100"} style={{ flexDirection: "row", alignItems: "center", gap: SPACE[4], flexShrink: 0, ...colorTransition() }}>
         <If when={props.libraryProblemId && props.onOpenLibrary}>
           <Btn testID={`${props.testID}-library`} variant="ghost" size="sm" label={t("training.practice.openInAuthoring")} onPress={() => props.onOpenLibrary?.(props.libraryProblemId!)} />
+        </If>
+        <If when={props.onOpen && props.url}>
+          <IconBtn testID={`${props.testID}-page`} icon="externalLink" size="sm" tone="muted-foreground" tooltip={tip(t("bench.openPage"))} onPress={() => openExternal(props.url)} />
         </If>
         <If when={!props.readOnly && props.onEditLink}>
           <IconBtn testID={`${props.testID}-link`} icon="link" size="sm" tone="muted-foreground" tooltip={tip(t("training.practice.editLink"))} onPress={() => props.onEditLink?.()} />
@@ -368,6 +374,8 @@ export function PracticeTab(props: {
   onChanged: () => void;
   bindContest?: (contestId: string, url: string) => BindResult;
   bindProblem?: (contestId: string, label: string, url: string) => BindResult;
+  /** Opens a row in the workbench (Phase 11C). */
+  onOpenBench?: (req: BenchOpenRequest) => void;
 }) {
   const expanded = signal<ReadonlySet<string>>(new Set());
   const inContestAcOpen = signal<ReadonlySet<string>>(new Set());
@@ -547,6 +555,17 @@ export function PracticeTab(props: {
       readOnly={props.readOnly}
       onSet={(s) => props.onSetStatus(q.p.key, s)}
       onEditLink={() => bindTarget.set({ kind: "problem", contestId: q.g.contest_id, label: q.p.label, current: q.p.manual_binding ? (q.p.url ?? "") : "" })}
+      onOpen={
+        props.onOpenBench
+          ? () =>
+              props.onOpenBench?.({
+                target: `vp:${q.g.contest_id}/${q.p.label}`,
+                title: q.p.title ?? undefined,
+                url: q.p.url ?? undefined,
+                markKey: q.p.key,
+              })
+          : undefined
+      }
     />
   );
 
@@ -583,6 +602,17 @@ export function PracticeTab(props: {
       readOnly={props.readOnly}
       onSet={(s) => props.onSetStatus(q.it.key, s)}
       onOpenLibrary={props.onOpenLibrary}
+      onOpen={
+        props.onOpenBench
+          ? () =>
+              props.onOpenBench?.({
+                target: q.it.url || `${q.it.platform}:${q.it.problem_key}`,
+                title: q.it.title ?? undefined,
+                url: q.it.url ?? undefined,
+                markKey: q.it.key,
+              })
+          : undefined
+      }
     />
   );
 
@@ -837,6 +867,16 @@ export function PracticeTab(props: {
       <BindUrlModal target={bindTarget()} onClose={() => bindTarget.set(null)} onSubmit={bind} />
     </View>
   );
+}
+
+/** What opening a 做题 row in the workbench needs (Phase 11C). */
+export interface BenchOpenRequest {
+  /** URL, `<platform>:<key>` or `vp:<contest>/<label>`. */
+  target: string;
+  title?: string;
+  url?: string;
+  /** The row's 做题 key: 「标为已补」 writes there. */
+  markKey: string;
 }
 
 /** What 「加入做题」 needs from a row in 提交 / 题单 / 技能树. */

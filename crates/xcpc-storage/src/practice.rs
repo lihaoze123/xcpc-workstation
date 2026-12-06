@@ -130,6 +130,17 @@ pub struct PracticeConfig {
     pub skeleton_default: String,
     /// Per-platform C++ skeleton template overrides (keyed by platform name or alias).
     pub skeleton_by_platform: BTreeMap<String, String>,
+    /// Whether the desktop Competitive Companion receiver runs (off by default).
+    pub companion_enabled: bool,
+    /// Ports the receiver listens on, all on `127.0.0.1` (default `[10043]`).
+    pub companion_ports: Vec<u16>,
+    /// What the desktop does after receiving one problem: `"notify"`, `"open"` (switch to
+    /// the workbench) or `"editor"` (open `main.cpp` in the external editor).
+    pub companion_action: String,
+    /// External editor preset: `"vscode"`, `"cursor"`, `"nvim"`, `"clion"` or `"custom"`.
+    pub editor_preset: String,
+    /// Custom editor command template with `{file}` / `{dir}` placeholders (`"custom"` preset).
+    pub editor_command: String,
 }
 
 impl Default for PracticeConfig {
@@ -142,6 +153,11 @@ impl Default for PracticeConfig {
             platform_aliases: default_platform_aliases(),
             skeleton_default: default_skeleton(),
             skeleton_by_platform: BTreeMap::new(),
+            companion_enabled: false,
+            companion_ports: vec![DEFAULT_COMPANION_PORT],
+            companion_action: "notify".to_owned(),
+            editor_preset: "vscode".to_owned(),
+            editor_command: String::new(),
         }
     }
 }
@@ -164,6 +180,20 @@ impl PracticeConfig {
             Some(ws) => ws.join("practice"),
             None => PathBuf::from("practice"),
         }
+    }
+
+    /// The receiver's ports: configured ones deduplicated in order, `[10043]` when none.
+    pub fn effective_companion_ports(&self) -> Vec<u16> {
+        let mut out: Vec<u16> = Vec::new();
+        for &p in &self.companion_ports {
+            if p != 0 && !out.contains(&p) {
+                out.push(p);
+            }
+        }
+        if out.is_empty() {
+            out.push(DEFAULT_COMPANION_PORT);
+        }
+        out
     }
 
     /// Maps a canonical platform name (e.g. `"codeforces"`) to its configured short directory

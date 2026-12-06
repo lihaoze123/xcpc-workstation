@@ -1,0 +1,945 @@
+//! Phase 11C: the practice workbench's Core side (训练 → 做题 → 本地 / 工作台 / 小窗).
+//!
+//! Every call takes a problem directory the GUI got from [`State::practice_local_list`] or
+//! [`State::practice_open`]; it must sit inside the practice root and hold `meta.toml`, so the
+//! GUI can never reach outside it. Writes are atomic and refused on a read-only workspace.
+//! Compilation and runs go through `xcpc-judge`'s pure C++ practice core (PCH, `-DLOCAL`,
+//! `-I <workspace>/snippets`, separate `stderr`, ASan/UBSan, stress).
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::Ordering;
+
+use serde::{Deserialize, Serialize};
+use xcpc_judge::{
+    PracticeRunRequest, PracticeSampleCase, PracticeStressRequest, discover_sample_cases,
+};
+use xcpc_storage::{
+    CompanionTask, PRACTICE_META_FILE, PracticeConfig, PracticeMeta, PracticeProblemEntry,
+    PracticeProblemSpec, Workspace, ingest_companion_task, open_or_create_practice_problem,
+    read_practice_meta, save_hack_to_samples, scan_practice_problems, write_atomic,
+    write_practice_meta,
+};
+
+use crate::companion::CompanionProblem;
+use crate::info::{err_json, ok_json};
+use crate::state::State;
+use crate::types::JsonReportResultJs;
+
+/// Starter brute force written by 「对拍」 when `stress/brute.cpp` is missing.
+pub const STRESS_BRUTE_TEMPLATE: &str = r#"#include <bits/stdc++.h>
+using namespace std;
+
+// 暴力解：写一个确定正确的慢解法。
+int main() {
+    ios::sync_with_stdio(false);
+    cin.tie(nullptr);
+
+    return 0;
+}
+"#;
+
+/// Starter generator written by 「对拍」 when `stress/gen.cpp` is missing. The seed arrives
+/// as the last command-line argument.
+pub const STRESS_GEN_TEMPLATE: &str = r#"#include <bits/stdc++.h>
+using namespace std;
+
+// 数据生成器：种子是最后一个命令行参数。
+int main(int argc, char** argv) {
+    mt19937 rng(argc > 1 ? atoi(argv[argc - 1]) : 0);
+    auto rnd = [&](int l, int r) { return uniform_int_distribution<int>(l, r)(rng); };
+
+    int n = rnd(1, 10);
+    printf("%d\n", n);
+    for (int i = 0; i < n; i++) printf("%d%c", rnd(1, 100), " \n"[i == n - 1]);
+    return 0;
+}
+"#;
+
+/// The practice root and settings, as 设置 shows them.
+#[derive(Debug, Clone, Serialize)]
+pub struct PracticeSettingsView {
+    pub config: PracticeConfig,
+    /// The effective root (`root_dir`, else `<workspace>/practice`); `None` when neither exists.
+    pub root: Option<PathBuf>,
+}
+
+/// One local problem plus its 做题 status key.
+#[derive(Debug, Clone, Serialize)]
+pub struct LocalPracticeEntry {
+    #[serde(flatten)]
+    pub entry: PracticeProblemEntry,
+    /// The `training/logs.jsonl` identity this directory maps to (lowercase).
+    pub log_key: String,
+}
+
+/// 训练 → 做题 → 本地.
+#[derive(Debug, Clone, Serialize)]
+pub struct LocalPracticeList {
+    pub root: Option<PathBuf>,
+    pub problems: Vec<LocalPracticeEntry>,
+}
+
+/// One sample as the workbench edits it.
+#[derive(Debug, Clone, Serialize)]
+pub struct BenchSample {
+    pub name: String,
+    pub input: String,
+    pub expected: Option<String>,
+}
+
+/// `main.cpp` for the light code box, with a hash to detect external edits.
+#[derive(Debug, Clone, Serialize)]
+pub struct BenchSource {
+    pub text: String,
+    pub hash: String,
+}
+
+/// Everything the workbench shows for one directory.
+#[derive(Debug, Clone, Serialize)]
+pub struct BenchDetail {
+    #[serde(flatten)]
+    pub entry: LocalPracticeEntry,
+    pub samples: Vec<BenchSample>,
+    pub source: Option<BenchSource>,
+    pub has_brute: bool,
+    pub has_gen: bool,
+}
+
+/// 「打开做题」 from a 做题 row or a typed URL / key.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct PracticeOpenRequest {
+    /// URL, `<platform>:<key>`, `vp:<contest>/<label>` or a custom slug.
+    pub target: String,
+    pub title: Option<String>,
+    pub url: Option<String>,
+}
+
+/// Fields the workbench changes in `meta.toml`.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct PracticeMetaPatch {
+    pub checker: Option<String>,
+    pub time_limit_ms: Option<u32>,
+    pub memory_limit_mb: Option<u32>,
+    pub elapsed_seconds: Option<u64>,
+}
+
+const CHECKERS: [&str; 5] = ["wcmp", "rcmp6", "ncmp", "lcmp", "yesno"];
+
+/// The `training/logs.jsonl` key a practice `problem_key` maps to: lowercase, with local VP
+/// problems (`vp:<contest>/<label>`) under their board identity (`board:<contest>/<label>`).
+pub fn practice_log_key(problem_key: &str) -> String {
+    let lower = problem_key.trim().to_ascii_lowercase();
+    match lower.strip_prefix("vp:") {
+        Some(rest) => format!("board:{rest}"),
+        None => lower,
+    }
+}
+
+fn local_entry(entry: PracticeProblemEntry) -> LocalPracticeEntry {
+    let log_key = practice_log_key(&entry.meta.problem_key);
+    LocalPracticeEntry { entry, log_key }
+}
+
+fn content_hash(text: &str) -> String {
+    // FNV-1a: enough to notice an external edit between load and save.
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in text.as_bytes() {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{h:016x}")
+}
+
+fn valid_sample_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+fn entry_for_dir(root: &Path, dir: &Path) -> Result<PracticeProblemEntry, JsonReportResultJs> {
+    let meta = read_practice_meta(dir).map_err(storage_err)?;
+    let rel = dir.strip_prefix(root).unwrap_or(dir);
+    let rel_path = rel
+        .components()
+        .filter_map(|c| match c {
+            std::path::Component::Normal(s) => Some(s.to_string_lossy().into_owned()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("/");
+    let group = rel_path.split('/').next().unwrap_or("").to_owned();
+    let sample_count = std::fs::read_dir(dir.join("samples"))
+        .map(|rd| {
+            rd.flatten()
+                .filter(|e| e.path().extension().and_then(|x| x.to_str()) == Some("in"))
+                .count()
+        })
+        .unwrap_or(0);
+    Ok(PracticeProblemEntry {
+        dir: dir.to_path_buf(),
+        rel_path,
+        group,
+        meta,
+        sample_count,
+        has_main_cpp: dir.join("main.cpp").is_file(),
+        main_cpp_created: false,
+        has_stress: dir.join("stress").is_dir(),
+    })
+}
+
+fn storage_err(e: xcpc_storage::Error) -> JsonReportResultJs {
+    err_json(e.code(), e.to_string())
+}
+
+fn judge_err(e: xcpc_judge::JudgeError) -> JsonReportResultJs {
+    err_json(e.code(), e.human_message())
+}
+
+/// Builds the external editor command for `preset` (`{file}` / `{dir}` substituted).
+/// Returns `None` when the preset is unknown or the custom template is empty.
+pub fn editor_command(
+    preset: &str,
+    custom: &str,
+    file: &Path,
+    dir: &Path,
+) -> Option<(String, Vec<String>)> {
+    let f = file.to_string_lossy().into_owned();
+    let d = dir.to_string_lossy().into_owned();
+    let gui = |bin: &str, args: Vec<String>| -> (String, Vec<String>) {
+        if cfg!(windows) {
+            // `code` / `cursor` are `.cmd` shims on Windows.
+            let mut all = vec!["/C".to_owned(), bin.to_owned()];
+            all.extend(args);
+            ("cmd".to_owned(), all)
+        } else {
+            (bin.to_owned(), args)
+        }
+    };
+    match preset.trim() {
+        "vscode" | "" => Some(gui("code", vec![d, f])),
+        "cursor" => Some(gui("cursor", vec![d, f])),
+        "clion" => Some(gui("clion", vec![f])),
+        "nvim" => Some(terminal_command(&["nvim".to_owned(), f])),
+        "custom" => {
+            let parts = split_command_template(custom);
+            let mut it = parts
+                .into_iter()
+                .map(|p| p.replace("{file}", &f).replace("{dir}", &d));
+            let program = it.next()?;
+            Some((program, it.collect()))
+        }
+        _ => None,
+    }
+}
+
+/// Wraps a terminal program (Neovim) in the platform's terminal emulator.
+fn terminal_command(cmd: &[String]) -> (String, Vec<String>) {
+    if cfg!(windows) {
+        let mut args = vec!["/C".to_owned(), "start".to_owned(), String::new()];
+        args.extend(cmd.iter().cloned());
+        return ("cmd".to_owned(), args);
+    }
+    if cfg!(target_os = "macos") {
+        let line = cmd
+            .iter()
+            .map(|a| format!("'{}'", a.replace('\'', "'\\''")))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let script = format!(
+            "tell application \"Terminal\" to do script \"{}\"",
+            line.replace('\\', "\\\\").replace('"', "\\\"")
+        );
+        return ("osascript".to_owned(), vec!["-e".to_owned(), script]);
+    }
+    let term = std::env::var("TERMINAL")
+        .ok()
+        .filter(|t| !t.trim().is_empty())
+        .or_else(|| {
+            [
+                "kitty",
+                "alacritty",
+                "wezterm",
+                "foot",
+                "ghostty",
+                "gnome-terminal",
+                "konsole",
+                "xterm",
+            ]
+            .into_iter()
+            .find(|t| which(t))
+            .map(str::to_owned)
+        })
+        .unwrap_or_else(|| "xterm".to_owned());
+    let name = Path::new(&term)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut args = match name.as_str() {
+        "wezterm" => vec!["start".to_owned(), "--".to_owned()],
+        "gnome-terminal" => vec!["--".to_owned()],
+        "kitty" | "foot" => Vec::new(),
+        _ => vec!["-e".to_owned()],
+    };
+    args.extend(cmd.iter().cloned());
+    (term, args)
+}
+
+fn which(bin: &str) -> bool {
+    std::env::var_os("PATH")
+        .is_some_and(|paths| std::env::split_paths(&paths).any(|p| p.join(bin).is_file()))
+}
+
+/// Splits a command template on whitespace, keeping `"double"` / `'single'` quoted parts whole.
+pub fn split_command_template(raw: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut quote: Option<char> = None;
+    let mut has = false;
+    for c in raw.chars() {
+        match quote {
+            Some(q) if c == q => quote = None,
+            Some(_) => cur.push(c),
+            None if c == '"' || c == '\'' => {
+                quote = Some(c);
+                has = true;
+            }
+            None if c.is_whitespace() => {
+                if has || !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                    has = false;
+                }
+            }
+            None => cur.push(c),
+        }
+    }
+    if has || !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+impl State {
+    /// The saved practice settings (`prefs.json` → `practice`).
+    pub fn practice_config(&self) -> PracticeConfig {
+        self.core.lock().unwrap().prefs.practice.clone()
+    }
+
+    fn practice_ws(&self) -> Option<Workspace> {
+        self.core.lock().unwrap().workspace.clone()
+    }
+
+    /// The effective practice root: `root_dir`, else `<workspace>/practice`, else none.
+    pub fn practice_root(&self) -> Option<PathBuf> {
+        let config = self.practice_config();
+        let has_custom = config
+            .root_dir
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty());
+        let ws = self.practice_ws();
+        if !has_custom && ws.is_none() {
+            return None;
+        }
+        Some(config.resolve_root_dir(ws.as_ref().map(Workspace::root)))
+    }
+
+    fn practice_root_or_err(&self) -> Result<PathBuf, JsonReportResultJs> {
+        self.practice_root().ok_or_else(|| {
+            err_json(
+                "no_practice_root",
+                "请先打开工作区，或在设置里指定做题目录。",
+            )
+        })
+    }
+
+    fn practice_writable(&self) -> Result<(), JsonReportResultJs> {
+        if self.practice_ws().is_some_and(|ws| ws.is_read_only()) {
+            return Err(err_json(
+                "read_only",
+                "工作区以只读方式打开，不能修改做题目录。",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Resolves a GUI-supplied directory: inside the practice root and holding `meta.toml`.
+    fn practice_dir(&self, raw: &str) -> Result<(PathBuf, PathBuf), JsonReportResultJs> {
+        let root = self.practice_root_or_err()?;
+        let not_found = || err_json("not_found", "做题目录不存在或已被移走。");
+        let dir = std::fs::canonicalize(raw.trim()).map_err(|_| not_found())?;
+        let root_c = std::fs::canonicalize(&root).map_err(|_| not_found())?;
+        if !dir.starts_with(&root_c) {
+            return Err(err_json("outside_root", "该目录不在做题目录内。"));
+        }
+        if !dir.join(PRACTICE_META_FILE).is_file() {
+            return Err(not_found());
+        }
+        Ok((root_c, dir))
+    }
+
+    /// 设置 → 做题: the settings and the effective root.
+    pub fn practice_settings(&self) -> JsonReportResultJs {
+        ok_json(&PracticeSettingsView {
+            config: self.practice_config(),
+            root: self.practice_root(),
+        })
+    }
+
+    /// Saves the practice settings (`PracticeConfig` JSON). The caller re-syncs the receiver.
+    pub fn set_practice_settings(&self, json: &str) -> JsonReportResultJs {
+        let mut config: PracticeConfig = match serde_json::from_str(json) {
+            Ok(c) => c,
+            Err(e) => return err_json("invalid_config", format!("设置格式不对：{e}")),
+        };
+        if !matches!(
+            config.companion_action.as_str(),
+            "notify" | "open" | "editor"
+        ) {
+            config.companion_action = "notify".to_owned();
+        }
+        config.companion_ports = config.effective_companion_ports();
+        if config.skeleton_default.trim().is_empty() {
+            config.skeleton_default = PracticeConfig::default().skeleton_default;
+        }
+        {
+            let mut core = self.core.lock().unwrap();
+            core.prefs.set_practice_config(config);
+            core.prefs.persist(self.data_dir.as_deref());
+        }
+        self.practice_settings()
+    }
+
+    /// 训练 → 做题 → 本地: every problem directory under the root.
+    pub fn practice_local_list(&self) -> JsonReportResultJs {
+        let Some(root) = self.practice_root() else {
+            return ok_json(&LocalPracticeList {
+                root: None,
+                problems: Vec::new(),
+            });
+        };
+        match scan_practice_problems(&root) {
+            Ok(list) => ok_json(&LocalPracticeList {
+                root: Some(root),
+                problems: list.into_iter().map(local_entry).collect(),
+            }),
+            Err(e) => storage_err(e),
+        }
+    }
+
+    /// Opens (creating on first use) the directory for a 做题 row or a typed target.
+    pub fn practice_open(&self, req_json: &str) -> JsonReportResultJs {
+        let req: PracticeOpenRequest = match serde_json::from_str(req_json) {
+            Ok(r) => r,
+            Err(e) => return err_json("invalid_request", e.to_string()),
+        };
+        if req.target.trim().is_empty() {
+            return err_json("invalid_request", "缺少题目链接或编号。");
+        }
+        let root = match self.practice_root_or_err() {
+            Ok(r) => r,
+            Err(e) => return e,
+        };
+        let config = self.practice_config();
+        // An existing directory opens even on a read-only workspace.
+        let parsed = xcpc_storage::parse_practice_target(&req.target);
+        if let Ok(rel) = xcpc_storage::render_practice_rel_path(&config, &parsed) {
+            let dir = root.join(rel);
+            if dir.join(PRACTICE_META_FILE).is_file() {
+                return match self.practice_dir(&dir.to_string_lossy()) {
+                    Ok((root_c, dir_c)) => self.practice_detail_at(&root_c, &dir_c),
+                    Err(e) => e,
+                };
+            }
+        }
+        if let Err(e) = self.practice_writable() {
+            return e;
+        }
+        let spec = PracticeProblemSpec {
+            target: req.target.clone(),
+            title: req.title.clone(),
+            url: req.url.clone(),
+            ..Default::default()
+        };
+        match open_or_create_practice_problem(&root, &config, &spec) {
+            Ok(entry) => match self.practice_dir(&entry.dir.to_string_lossy()) {
+                Ok((root_c, dir_c)) => self.practice_detail_at(&root_c, &dir_c),
+                Err(e) => e,
+            },
+            Err(e) => storage_err(e),
+        }
+    }
+
+    /// The workbench's view of one directory.
+    pub fn practice_detail(&self, dir: &str) -> JsonReportResultJs {
+        match self.practice_dir(dir) {
+            Ok((root, dir)) => self.practice_detail_at(&root, &dir),
+            Err(e) => e,
+        }
+    }
+
+    fn practice_detail_at(&self, root: &Path, dir: &Path) -> JsonReportResultJs {
+        let entry = match entry_for_dir(root, dir) {
+            Ok(e) => e,
+            Err(e) => return e,
+        };
+        let samples = discover_sample_cases(&dir.join("samples"))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|c| BenchSample {
+                name: c.name,
+                input: c.input,
+                expected: c.expected,
+            })
+            .collect();
+        let source = std::fs::read_to_string(dir.join("main.cpp"))
+            .ok()
+            .map(|text| BenchSource {
+                hash: content_hash(&text),
+                text,
+            });
+        ok_json(&BenchDetail {
+            entry: local_entry(entry),
+            samples,
+            source,
+            has_brute: dir.join("stress").join("brute.cpp").is_file(),
+            has_gen: dir.join("stress").join("gen.cpp").is_file(),
+        })
+    }
+
+    /// Writes one sample (`name` `None` → the next free `NN`). Returns the refreshed detail.
+    pub fn practice_save_sample(
+        &self,
+        dir: &str,
+        name: Option<&str>,
+        input: &str,
+        expected: &str,
+    ) -> JsonReportResultJs {
+        let (root, dir) = match self.practice_dir(dir) {
+            Ok(p) => p,
+            Err(e) => return e,
+        };
+        if let Err(e) = self.practice_writable() {
+            return e;
+        }
+        match name.map(str::trim).filter(|s| !s.is_empty()) {
+            None => {
+                if let Err(e) =
+                    save_hack_to_samples(&dir, &sample_text(input), &sample_text(expected))
+                {
+                    return storage_err(e);
+                }
+            }
+            Some(n) => {
+                if !valid_sample_name(n) {
+                    return err_json("invalid_name", "样例名只能包含字母、数字、- 和 _。");
+                }
+                let samples = dir.join("samples");
+                if let Err(e) = std::fs::create_dir_all(&samples) {
+                    return err_json("io", e.to_string());
+                }
+                if let Err(e) = write_atomic(
+                    &samples.join(format!("{n}.in")),
+                    sample_text(input).as_bytes(),
+                ) {
+                    return err_json("io", e.to_string());
+                }
+                let ans = samples.join(format!("{n}.ans"));
+                if expected.trim().is_empty() {
+                    let _ = std::fs::remove_file(&ans);
+                } else if let Err(e) = write_atomic(&ans, sample_text(expected).as_bytes()) {
+                    return err_json("io", e.to_string());
+                }
+                // A legacy `.out` would shadow nothing but confuse; drop it once `.ans` is written.
+                let _ = std::fs::remove_file(samples.join(format!("{n}.out")));
+            }
+        }
+        self.practice_detail_at(&root, &dir)
+    }
+
+    /// Deletes one sample's `.in` / `.ans` / `.out`.
+    pub fn practice_delete_sample(&self, dir: &str, name: &str) -> JsonReportResultJs {
+        let (root, dir) = match self.practice_dir(dir) {
+            Ok(p) => p,
+            Err(e) => return e,
+        };
+        if let Err(e) = self.practice_writable() {
+            return e;
+        }
+        if !valid_sample_name(name.trim()) {
+            return err_json("invalid_name", "样例名不合法。");
+        }
+        let samples = dir.join("samples");
+        for ext in ["in", "ans", "out"] {
+            let _ = std::fs::remove_file(samples.join(format!("{}.{ext}", name.trim())));
+        }
+        self.practice_detail_at(&root, &dir)
+    }
+
+    /// Updates checker, limits or the stopwatch total in `meta.toml`.
+    pub fn practice_update_meta(&self, dir: &str, patch_json: &str) -> JsonReportResultJs {
+        let (_, dir) = match self.practice_dir(dir) {
+            Ok(p) => p,
+            Err(e) => return e,
+        };
+        if let Err(e) = self.practice_writable() {
+            return e;
+        }
+        let patch: PracticeMetaPatch = match serde_json::from_str(patch_json) {
+            Ok(p) => p,
+            Err(e) => return err_json("invalid_request", e.to_string()),
+        };
+        let mut meta: PracticeMeta = match read_practice_meta(&dir) {
+            Ok(m) => m,
+            Err(e) => return storage_err(e),
+        };
+        if let Some(c) = patch.checker.as_deref().map(str::trim) {
+            if !CHECKERS.contains(&c) {
+                return err_json("invalid_checker", format!("不支持的 checker：{c}"));
+            }
+            meta.checker = c.to_owned();
+        }
+        if let Some(tl) = patch.time_limit_ms.filter(|v| (1..=60_000).contains(v)) {
+            meta.time_limit_ms = tl;
+        }
+        if let Some(ml) = patch.memory_limit_mb.filter(|v| (1..=8192).contains(v)) {
+            meta.memory_limit_mb = ml;
+        }
+        if let Some(sec) = patch.elapsed_seconds {
+            meta.elapsed_seconds = sec;
+        }
+        meta.updated_at = xcpc_sync::now_rfc3339_utc();
+        match write_practice_meta(&dir, &meta) {
+            Ok(()) => ok_json(&meta),
+            Err(e) => storage_err(e),
+        }
+    }
+
+    /// Saves the code box into `main.cpp`, refusing when it changed on disk since `expected_hash`.
+    pub fn practice_save_source(
+        &self,
+        dir: &str,
+        text: &str,
+        expected_hash: Option<&str>,
+    ) -> JsonReportResultJs {
+        let (_, dir) = match self.practice_dir(dir) {
+            Ok(p) => p,
+            Err(e) => return e,
+        };
+        if let Err(e) = self.practice_writable() {
+            return e;
+        }
+        let path = dir.join("main.cpp");
+        if let Some(expected) = expected_hash.filter(|h| !h.is_empty()) {
+            let current = std::fs::read_to_string(&path).unwrap_or_default();
+            if content_hash(&current) != expected {
+                return err_json("conflict", "main.cpp 已在外部改动，请先重新载入。");
+            }
+        }
+        match write_atomic(&path, text.as_bytes()) {
+            Ok(()) => ok_json(&BenchSource {
+                hash: content_hash(text),
+                text: text.to_owned(),
+            }),
+            Err(e) => err_json("io", e.to_string()),
+        }
+    }
+
+    /// `main.cpp`'s modification stamp (`""` when missing), for save-triggered runs.
+    pub fn practice_source_stamp(&self, dir: &str) -> String {
+        let Ok((_, dir)) = self.practice_dir(dir) else {
+            return String::new();
+        };
+        source_stamp(&dir)
+    }
+
+    fn practice_include_dirs(&self) -> Vec<PathBuf> {
+        self.practice_ws()
+            .map(|ws| ws.root().join("snippets"))
+            .filter(|p| p.is_dir())
+            .into_iter()
+            .collect()
+    }
+
+    fn cxx_override(&self) -> Option<PathBuf> {
+        self.core
+            .lock()
+            .unwrap()
+            .prefs
+            .app
+            .cxx_override
+            .clone()
+            .map(PathBuf::from)
+    }
+
+    /// Compiles `main.cpp` and runs every sample (`sanitize` → ASan/UBSan build).
+    pub fn practice_run(&self, dir: &str, sanitize: bool) -> JsonReportResultJs {
+        let (_, dir) = match self.practice_dir(dir) {
+            Ok(p) => p,
+            Err(e) => return e,
+        };
+        let meta = match read_practice_meta(&dir) {
+            Ok(m) => m,
+            Err(e) => return storage_err(e),
+        };
+        let samples_dir = dir.join("samples");
+        let req = PracticeRunRequest {
+            source_file: dir.join("main.cpp"),
+            samples_dir: samples_dir.is_dir().then_some(samples_dir),
+            inline_cases: Vec::<PracticeSampleCase>::new(),
+            checker: meta.checker.clone(),
+            time_limit_ms: u64::from(meta.time_limit_ms),
+            memory_limit_mb: u64::from(meta.memory_limit_mb),
+            sanitize,
+            include_dirs: self.practice_include_dirs(),
+            cxx_override: self.cxx_override(),
+            ..Default::default()
+        };
+        match xcpc_judge::run_cpp_samples(&req, None) {
+            Ok(report) => ok_json(&report),
+            Err(e) => judge_err(e),
+        }
+    }
+
+    /// Creates `stress/brute.cpp` / `stress/gen.cpp` from starters when missing (never overwrites).
+    pub fn practice_stress_init(&self, dir: &str) -> JsonReportResultJs {
+        let (root, dir) = match self.practice_dir(dir) {
+            Ok(p) => p,
+            Err(e) => return e,
+        };
+        if let Err(e) = self.practice_writable() {
+            return e;
+        }
+        let stress = dir.join("stress");
+        if let Err(e) = std::fs::create_dir_all(&stress) {
+            return err_json("io", e.to_string());
+        }
+        for (name, body) in [
+            ("brute.cpp", STRESS_BRUTE_TEMPLATE),
+            ("gen.cpp", STRESS_GEN_TEMPLATE),
+        ] {
+            let p = stress.join(name);
+            if std::fs::symlink_metadata(&p).is_err()
+                && let Err(e) = write_atomic(&p, body.as_bytes())
+            {
+                return err_json("io", e.to_string());
+            }
+        }
+        self.practice_detail_at(&root, &dir)
+    }
+
+    /// Stress-tests `main.cpp` against `stress/brute.cpp` with `stress/gen.cpp`.
+    pub fn practice_stress(&self, dir: &str, max_iterations: u32) -> JsonReportResultJs {
+        let (_, dir) = match self.practice_dir(dir) {
+            Ok(p) => p,
+            Err(e) => return e,
+        };
+        let meta = match read_practice_meta(&dir) {
+            Ok(m) => m,
+            Err(e) => return storage_err(e),
+        };
+        let stress = dir.join("stress");
+        let req = PracticeStressRequest {
+            solution: dir.join("main.cpp"),
+            brute: stress.join("brute.cpp"),
+            generator: stress.join("gen.cpp"),
+            checker: meta.checker.clone(),
+            max_iterations: max_iterations.clamp(1, 10_000),
+            time_limit_ms: u64::from(meta.time_limit_ms),
+            memory_limit_mb: u64::from(meta.memory_limit_mb),
+            include_dirs: self.practice_include_dirs(),
+            cxx_override: self.cxx_override(),
+            ..Default::default()
+        };
+        match xcpc_judge::run_cpp_stress(&req, None) {
+            Ok(report) => ok_json(&report),
+            Err(e) => judge_err(e),
+        }
+    }
+
+    /// Expands `main.cpp`'s `#include "<snippet>"`s into one file for submitting.
+    pub fn practice_bundle(&self, dir: &str) -> JsonReportResultJs {
+        let (_, dir) = match self.practice_dir(dir) {
+            Ok(p) => p,
+            Err(e) => return e,
+        };
+        let include_dirs = self
+            .practice_include_dirs()
+            .into_iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
+        self.bundle_local_file_json(&dir.join("main.cpp").to_string_lossy(), include_dirs, true)
+    }
+
+    /// Opens `main.cpp` (or `file`, relative to the directory) in the configured editor.
+    pub fn practice_open_editor(&self, dir: &str, file: Option<&str>) -> JsonReportResultJs {
+        let (_, dir) = match self.practice_dir(dir) {
+            Ok(p) => p,
+            Err(e) => return e,
+        };
+        let rel = file
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("main.cpp");
+        let target = dir.join(rel);
+        let inside = std::fs::canonicalize(&target).is_ok_and(|t| t.starts_with(&dir));
+        if !inside {
+            return err_json("not_found", format!("{rel} 不存在。"));
+        }
+        let config = self.practice_config();
+        let Some((program, args)) =
+            editor_command(&config.editor_preset, &config.editor_command, &target, &dir)
+        else {
+            return err_json("no_editor", "请先在设置里填写编辑器命令。");
+        };
+        let spawned = Command::new(&program)
+            .args(&args)
+            .current_dir(&dir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+        match spawned {
+            Ok(mut child) => {
+                // Reap it in the background so it never lingers as a zombie.
+                std::thread::spawn(move || {
+                    let _ = child.wait();
+                });
+                ok_json(&serde_json::json!({ "program": program }))
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => err_json(
+                "editor_not_found",
+                format!("找不到编辑器命令 {program}，请在设置里检查。"),
+            ),
+            Err(e) => err_json("io", format!("无法启动 {program}：{e}")),
+        }
+    }
+
+    /// Records the directory's problem as 已过 (`ac`) or 已补 (`upsolved`) in 做题.
+    pub fn practice_mark(&self, dir: &str, status: &str) -> JsonReportResultJs {
+        let (_, dir) = match self.practice_dir(dir) {
+            Ok(p) => p,
+            Err(e) => return e,
+        };
+        if !matches!(status, "ac" | "upsolved" | "attempted" | "todo") {
+            return err_json("invalid_status", format!("不支持的状态：{status}"));
+        }
+        let meta = match read_practice_meta(&dir) {
+            Ok(m) => m,
+            Err(e) => return storage_err(e),
+        };
+        let res = self.training_log_record(&log_request_json(&meta, status, false));
+        if res.ok {
+            ok_json(&serde_json::json!({ "log_key": practice_log_key(&meta.problem_key) }))
+        } else {
+            err_json("training", res.error.unwrap_or_default())
+        }
+    }
+
+    /// Saves a Competitive Companion task and lists it in 做题 as 待补 (unless it has a status).
+    pub(crate) fn practice_ingest_companion(
+        &self,
+        task: &CompanionTask,
+    ) -> Result<CompanionProblem, String> {
+        if self.practice_ws().is_some_and(|ws| ws.is_read_only()) {
+            return Err("工作区以只读方式打开".to_owned());
+        }
+        let root = self
+            .practice_root()
+            .ok_or_else(|| "请先打开工作区，或在设置里指定做题目录".to_owned())?;
+        let config = self.practice_config();
+        let entry = ingest_companion_task(&root, &config, task).map_err(|e| e.to_string())?;
+        // Board / VP problems are tracked by their VP; record OJ problems only.
+        if entry.meta.platform != "vp" && self.practice_ws().is_some() {
+            let _ = self.training_log_record(&log_request_json(&entry.meta, "todo", true));
+        }
+        self.revision.fetch_add(1, Ordering::AcqRel);
+        Ok(CompanionProblem::from(&entry))
+    }
+}
+
+/// Normalizes a sample to `\n` line ends with one trailing newline (empty stays empty).
+fn sample_text(s: &str) -> String {
+    let s = s.replace("\r\n", "\n");
+    if s.is_empty() || s.ends_with('\n') {
+        s
+    } else {
+        format!("{s}\n")
+    }
+}
+
+fn source_stamp(dir: &Path) -> String {
+    let Ok(md) = std::fs::metadata(dir.join("main.cpp")) else {
+        return String::new();
+    };
+    let mtime = md
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    format!("{mtime}:{}", md.len())
+}
+
+fn log_request_json(meta: &PracticeMeta, status: &str, keep_existing: bool) -> String {
+    let mut req = serde_json::json!({ "status": status });
+    if keep_existing {
+        req["keep_existing"] = true.into();
+    }
+    if let Some(url) = meta.url.as_deref().filter(|u| !u.trim().is_empty()) {
+        req["url"] = url.into();
+    }
+    if !meta.title.trim().is_empty() {
+        req["title"] = meta.title.trim().into();
+    }
+    if meta.platform == "vp" {
+        // `board:<contest>/<label>` is a board problem reference.
+        req["problem_id"] = practice_log_key(&meta.problem_key).into();
+    } else if let Some((platform, key)) = meta.problem_key.split_once(':') {
+        req["platform"] = platform.into();
+        req["problem_key"] = key.into();
+    }
+    req.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn log_keys_follow_training_identities() {
+        assert_eq!(practice_log_key("codeforces:1999A"), "codeforces:1999a");
+        assert_eq!(practice_log_key("vp:icpc-sh/A"), "board:icpc-sh/a");
+    }
+
+    #[test]
+    fn custom_editor_template_substitutes_paths() {
+        let (prog, args) = editor_command(
+            "custom",
+            "zed --add \"{dir}\" '{file}'",
+            Path::new("/p/a b/main.cpp"),
+            Path::new("/p/a b"),
+        )
+        .unwrap();
+        assert_eq!(prog, "zed");
+        assert_eq!(args, ["--add", "/p/a b", "/p/a b/main.cpp"]);
+        assert!(editor_command("custom", "  ", Path::new("f"), Path::new("d")).is_none());
+        assert!(editor_command("emacs", "", Path::new("f"), Path::new("d")).is_none());
+    }
+
+    #[test]
+    fn split_template_keeps_empty_quoted_args() {
+        assert_eq!(split_command_template("a '' b"), ["a", "", "b"]);
+    }
+
+    #[test]
+    fn sample_names_are_restricted() {
+        assert!(valid_sample_name("01"));
+        assert!(valid_sample_name("hack_2"));
+        assert!(!valid_sample_name("../x"));
+        assert!(!valid_sample_name(""));
+    }
+}

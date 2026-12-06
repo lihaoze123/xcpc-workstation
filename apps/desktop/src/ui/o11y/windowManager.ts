@@ -4,6 +4,7 @@ import { cleanup, platform } from "nsh";
 import { Application, currentWindow, isAvailable as desktopAvailable, Window, type WindowRef } from "nsh/desktop";
 import { t } from "../i18n";
 import { flushAllBeforeQuit, preview } from "../store";
+import { closeBenchMini } from "../practice/miniWindow";
 import { DiagnosticsWindowContent } from "./DiagnosticsWindow";
 import {
   diagnosticsOpen,
@@ -180,7 +181,10 @@ export function bindDiagnosticsLifecycle(): void {
       const mainWin = currentWindow();
       const dispose = bindMainWindowLifecycle(mainWin, Application, platform.os === "macos", {
         flushBeforeQuit: flushAllBeforeQuit,
-        closeDiagnostics: closeDiagnosticsWindow,
+        closeDiagnostics: () => {
+          closeDiagnosticsWindow();
+          closeBenchMini();
+        },
       });
       cleanup(dispose);
     } catch {

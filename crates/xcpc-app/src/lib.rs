@@ -6,10 +6,12 @@
 
 pub mod cache;
 pub mod clipboard;
+pub mod companion;
 pub mod info;
 pub mod notes;
 mod plugins;
 pub mod practice;
+pub mod practice_bench;
 pub mod prefs;
 pub mod snapshot;
 mod snippets;
@@ -1613,6 +1615,88 @@ impl AppController {
     /// Sets a 做题 problem's status by key (`board:<contest>/<label>` or a loose problem's key).
     pub fn training_practice_set_status(&self, key: String, status: String) -> ActionResult {
         self.state.training_practice_set_status(&key, &status)
+    }
+
+    // ---- Phase 11C: practice workbench & Competitive Companion receiver ------------------
+
+    /// 设置 → 做题: the practice settings and the effective root.
+    pub fn practice_settings(&self) -> JsonReportResultJs {
+        self.state.practice_settings()
+    }
+
+    /// Saves the practice settings and starts / stops the receiver to match.
+    pub fn set_practice_settings(&self, json: String) -> JsonReportResultJs {
+        let res = self.state.set_practice_settings(&json);
+        if res.ok {
+            self.state.companion_sync();
+        }
+        res
+    }
+
+    /// The receiver's status after matching it to the saved settings.
+    pub fn companion_sync(&self) -> crate::companion::CompanionStatus {
+        self.state.companion_sync()
+    }
+
+    pub fn practice_local_list(&self) -> JsonReportResultJs {
+        self.state.practice_local_list()
+    }
+
+    pub fn practice_open(&self, req_json: String) -> JsonReportResultJs {
+        self.state.practice_open(&req_json)
+    }
+
+    pub fn practice_detail(&self, dir: String) -> JsonReportResultJs {
+        self.state.practice_detail(&dir)
+    }
+
+    pub fn practice_save_sample(
+        &self,
+        dir: String,
+        name: Option<String>,
+        input: String,
+        expected: String,
+    ) -> JsonReportResultJs {
+        self.state
+            .practice_save_sample(&dir, name.as_deref(), &input, &expected)
+    }
+
+    pub fn practice_delete_sample(&self, dir: String, name: String) -> JsonReportResultJs {
+        self.state.practice_delete_sample(&dir, &name)
+    }
+
+    pub fn practice_update_meta(&self, dir: String, patch_json: String) -> JsonReportResultJs {
+        self.state.practice_update_meta(&dir, &patch_json)
+    }
+
+    pub fn practice_save_source(
+        &self,
+        dir: String,
+        text: String,
+        expected_hash: Option<String>,
+    ) -> JsonReportResultJs {
+        self.state
+            .practice_save_source(&dir, &text, expected_hash.as_deref())
+    }
+
+    pub fn practice_source_stamp(&self, dir: String) -> String {
+        self.state.practice_source_stamp(&dir)
+    }
+
+    pub fn practice_stress_init(&self, dir: String) -> JsonReportResultJs {
+        self.state.practice_stress_init(&dir)
+    }
+
+    pub fn practice_bundle(&self, dir: String) -> JsonReportResultJs {
+        self.state.practice_bundle(&dir)
+    }
+
+    pub fn practice_open_editor(&self, dir: String, file: Option<String>) -> JsonReportResultJs {
+        self.state.practice_open_editor(&dir, file.as_deref())
+    }
+
+    pub fn practice_mark(&self, dir: String, status: String) -> JsonReportResultJs {
+        self.state.practice_mark(&dir, &status)
     }
 
     pub fn training_recent_official_contests(&self, limit: Option<u32>) -> JsonReportResultJs {

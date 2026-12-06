@@ -312,6 +312,13 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
     expect(app.shows("id:practice-search")).toBe(true);
     expect(app.shows("id:training-manual-log-btn")).toBe(true);
 
+    // 做题 → 本地 (Phase 11C) keeps the search, drops 「+ 添加」, and offers to turn on receiving
+    await app.press("id:practice-subtab-local");
+    await app.waitFor("id:practice-local");
+    expect(app.shows("id:practice-search")).toBe(true);
+    expect(app.shows("id:training-manual-log-btn")).toBe(false);
+    expect(app.shows("id:practice-local-empty")).toBe(true);
+
     // 做题 → 提交 (Phase 10: submissions live under 做题) drops them
     await app.press("id:practice-subtab-submissions");
     expect(app.shows("id:training-sync-btn")).toBe(true);

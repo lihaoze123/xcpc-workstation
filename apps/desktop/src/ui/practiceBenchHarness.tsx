@@ -1,0 +1,86 @@
+// Headless harness for `practice.test.tsx` (Phase 11C workbench): seeds the shared bench state
+// with a fixed problem and run report, so rendering and interactions never touch a compiler.
+
+import { mount, View } from "nsh";
+import { languagePref } from "./i18n";
+import { benchDetail, benchReport, type BenchDetail, type RunReport } from "./practice/benchStore";
+import { BenchMiniContent } from "./practice/miniWindow";
+import { Workbench } from "./practice/Workbench";
+import { ToastHost } from "./Toast";
+
+languagePref.set("zh-CN");
+
+const detail: BenchDetail = {
+  dir: "/tmp/practice/cf/1999/A",
+  rel_path: "cf/1999/A",
+  group: "cf",
+  meta: {
+    title: "Two Sums",
+    url: "https://codeforces.com/contest/1999/problem/A",
+    platform: "codeforces",
+    contest: "1999",
+    index: "A",
+    problem_key: "codeforces:1999A",
+    time_limit_ms: 2000,
+    memory_limit_mb: 256,
+    checker: "wcmp",
+    elapsed_seconds: 125,
+  },
+  sample_count: 2,
+  has_main_cpp: true,
+  has_stress: false,
+  log_key: "codeforces:1999a",
+  samples: [
+    { name: "01", input: "1 2\n", expected: "3\n" },
+    { name: "02", input: "2 2\n", expected: "4\n" },
+  ],
+  source: { text: "int main(){}\n", hash: "x" },
+  has_brute: false,
+  has_gen: false,
+};
+
+const report: RunReport = {
+  ok: false,
+  verdict: "WA",
+  sanitize: false,
+  total_cases: 2,
+  passed_cases: 1,
+  max_cpu_time_ms: 18,
+  max_memory_kib: 3200,
+  cases: [
+    { index: 0, name: "01", verdict: "AC", cpu_time_ms: 15, wall_time_ms: 16, peak_memory_kib: 3100, input: "1 2\n", expected: "3\n", stdout: "3\n", stderr: "", checker_message: "", diff: [] },
+    {
+      index: 1,
+      name: "02",
+      verdict: "WA",
+      cpu_time_ms: 18,
+      wall_time_ms: 19,
+      peak_memory_kib: 3200,
+      input: "2 2\n",
+      expected: "4\n",
+      stdout: "5\n",
+      stderr: "dbg: a=2\ndbg: b=2\n",
+      checker_message: "expected 4, found 5",
+      diff: [{ kind: "changed", expected_line: 1, actual_line: 1, expected: "4", actual: "5" }],
+    },
+  ],
+};
+
+benchDetail.set(detail);
+benchReport.set(report);
+
+export default function PracticeBenchHarness() {
+  return (
+    <View style={{ flex: 1, flexDirection: "row" }} class="bg-card">
+      <View style={{ flex: 1 }}>
+        <Workbench readOnly={false} onBack={() => benchDetail.set(undefined)} />
+      </View>
+      <View testID="harness-mini" style={{ width: 380 }}>
+        <BenchMiniContent />
+      </View>
+      <ToastHost />
+    </View>
+  );
+}
+
+mount(PracticeBenchHarness);

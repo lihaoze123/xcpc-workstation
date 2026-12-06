@@ -20,7 +20,9 @@ import {
   goInfoWiki,
   info,
   jumpToSnippet,
+  openPracticeBench,
   openStudio,
+  practiceBenchDir,
   pluginsRevision,
   preview,
   refresh,
@@ -41,7 +43,10 @@ import { ManualLogModal } from "./training/ManualLogModal";
 import { parseJsonOpt, type OjMetaSpec } from "./training/difficulty";
 import type { OnboardingOjSource } from "./training/OnboardingEmptyState";
 import { OverviewTab } from "./training/OverviewTab";
-import { addToPractice, PracticeTab } from "./training/PracticeTab";
+import { addToPractice, PracticeTab, type BenchOpenRequest } from "./training/PracticeTab";
+import { activateBench, closeBench, parseRes, type BenchDetail } from "./practice/benchStore";
+import { LocalTab } from "./practice/LocalTab";
+import { Workbench } from "./practice/Workbench";
 import { ProblemSheetsPane } from "./training/ProblemSheetsPane";
 import {
   addWorkspaceProblemSheetItem,
@@ -211,7 +216,7 @@ export function TrainingView(props: TrainingViewProps) {
   const importContestOpen = signal(false);
   const practice = signal<PracticeView | undefined>(undefined);
   const practiceQuery = signal("");
-  const practiceSubTab = signal<"upsolve" | "submissions">("upsolve");
+  const practiceSubTab = signal<"upsolve" | "local" | "submissions">("upsolve");
   const practiceFocus = signal<{ contestId: string; seq: number } | undefined>(undefined);
   const syncing = signal(false);
   const reloadTick = signal(0);
@@ -592,6 +597,7 @@ export function TrainingView(props: TrainingViewProps) {
       practiceSubTab.set("upsolve");
       practiceFocus.set({ contestId: req.contestId, seq: req.seq });
     }
+    if (req.practiceSub) practiceSubTab.set(req.practiceSub);
     tab.set(req.tab);
   });
 
@@ -620,6 +626,31 @@ export function TrainingView(props: TrainingViewProps) {
   };
 
   const inPracticeKeys = computed(() => collectInPracticeKeys(practice()));
+
+  // ── Phase 11C: the workbench over 做题 ──────────────────────────────────────
+  const benchOpen = computed(() => tab() === "practice" && Boolean(practiceBenchDir()));
+  effect(() => activateBench(practiceBenchDir()));
+  const leaveBench = () => {
+    closeBench();
+    reloadTick.set(reloadTick() + 1);
+  };
+  /** 做题 status by key, for 本地's done marks. */
+  const practiceStatusByKey = computed(() => {
+    const m = new Map<string, PracticeStatus>();
+    const d = practice();
+    if (!d) return m;
+    for (const it of [...d.loose, ...d.done, ...(d.contest_groups ?? []).flatMap((c) => c.problems)]) m.set(it.key.toLowerCase(), it.status);
+    for (const g of d.vp_groups) for (const p of [...g.problems, ...(g.in_contest_ac ?? [])]) m.set(p.key.toLowerCase(), p.status);
+    return m;
+  });
+  const openBenchFromRow = (req: BenchOpenRequest) => {
+    const res = parseRes<BenchDetail>(preview.practiceOpen(JSON.stringify({ target: req.target, title: req.title, url: req.url })));
+    if (!res.ok) {
+      showToast({ tone: "issues", text: res.error });
+      return;
+    }
+    openPracticeBench(res.data.dir, { key: req.markKey, status: "upsolved" });
+  };
 
   effect(() => {
     void revision();
@@ -880,6 +911,7 @@ export function TrainingView(props: TrainingViewProps) {
 
   const practiceSubItems = computed(() => [
     { value: "upsolve" as const, label: t("training.practice.sub.upsolve"), testID: "practice-subtab-upsolve" },
+    { value: "local" as const, label: t("training.practice.sub.local"), testID: "practice-subtab-local" },
     { value: "submissions" as const, label: t("training.practice.sub.submissions"), testID: "practice-subtab-submissions" },
   ]);
 
@@ -954,7 +986,7 @@ export function TrainingView(props: TrainingViewProps) {
                 />
               </If>
 
-              <If when={tab() === "practice" && practiceSubTab() === "upsolve"}>
+              <If when={!benchOpen() && tab() === "practice" && practiceSubTab() !== "submissions"}>
                 <SearchInput
                   testID="practice-search"
                   value={practiceQuery()}
@@ -962,6 +994,8 @@ export function TrainingView(props: TrainingViewProps) {
                   placeholder={t("training.practice.search")}
                   style={{ width: isNarrowToolbar() ? 160 : 220, flexShrink: 1, minWidth: 120 }}
                 />
+              </If>
+              <If when={!benchOpen() && tab() === "practice" && practiceSubTab() === "upsolve"}>
                 <If
                   when={!readOnly()}
                   else={
@@ -1066,7 +1100,11 @@ export function TrainingView(props: TrainingViewProps) {
           />
         </If>
 
-        <If when={tab() === "practice"}>
+        <If when={benchOpen()}>
+          <Workbench readOnly={readOnly()} onBack={leaveBench} />
+        </If>
+
+        <If when={tab() === "practice" && !benchOpen()}>
           <SubTabs
             testID="practice-subtabs"
             bordered
@@ -1124,7 +1162,17 @@ export function TrainingView(props: TrainingViewProps) {
           </If>
         </If>
 
-        <If when={tab() === "practice" && practiceSubTab() === "upsolve"}>
+        <If when={tab() === "practice" && !benchOpen() && practiceSubTab() === "local"}>
+          <LocalTab
+            query={practiceQuery()}
+            readOnly={readOnly()}
+            statusOf={(key) => practiceStatusByKey().get(key)}
+            onOpen={(dir) => openPracticeBench(dir)}
+            onClearQuery={() => practiceQuery.set("")}
+          />
+        </If>
+
+        <If when={tab() === "practice" && !benchOpen() && practiceSubTab() === "upsolve"}>
           <PracticeTab
             data={practice()}
             query={practiceQuery()}
@@ -1141,6 +1189,7 @@ export function TrainingView(props: TrainingViewProps) {
             onChanged={() => reloadTick.set(reloadTick() + 1)}
             bindContest={props.bindContest}
             bindProblem={props.bindProblem}
+            onOpenBench={openBenchFromRow}
           />
         </If>
 
@@ -1255,7 +1304,7 @@ export function TrainingView(props: TrainingViewProps) {
           </If>
         </If>
 
-        <If when={tab() === "practice" && practiceSubTab() === "submissions"}>
+        <If when={tab() === "practice" && !benchOpen() && practiceSubTab() === "submissions"}>
           <SubmissionsTab
             page={submissions()}
             platforms={knownSubmissionPlatforms()}

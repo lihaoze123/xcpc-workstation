@@ -4628,3 +4628,176 @@ fn prefs_practice_config_persists_and_is_backwards_compatible() {
     let after_ui_save = crate::prefs::load_practice_config(Some(&data.0));
     assert_eq!(after_ui_save, custom);
 }
+
+// ---- Phase 11C: practice workbench & Competitive Companion receiver ----------------------
+
+fn practice_app(label: &str) -> (TempDir, TempDir, Preview) {
+    let data = TempDir::new(&format!("{label}-data"));
+    let ws = TempDir::new(&format!("{label}-ws"));
+    let app = Preview::new(Some(data.0.display().to_string()));
+    let info = app.init_training_workspace(ws.0.display().to_string(), None);
+    assert!(info.error.is_none(), "init error: {:?}", info.error);
+    (data, ws, app)
+}
+
+fn report(res: &crate::types::JsonReportResultJs) -> JsonValue {
+    assert!(res.ok, "error: {:?} {:?}", res.code, res.error);
+    serde_json::from_str(res.report_json.as_deref().unwrap()).unwrap()
+}
+
+#[test]
+fn practice_workbench_open_edit_samples_meta_and_source() {
+    let (_data, ws, app) = practice_app("bench");
+    let opened = report(&app.practice_open(
+        r#"{"target":"https://codeforces.com/contest/1999/problem/A","title":"Two Sums"}"#.into(),
+    ));
+    assert_eq!(opened["rel_path"], "cf/1999/A");
+    assert_eq!(opened["log_key"], "codeforces:1999a");
+    assert_eq!(opened["meta"]["title"], "Two Sums");
+    let dir = opened["dir"].as_str().unwrap().to_owned();
+    assert!(dir.starts_with(&ws.0.canonicalize().unwrap().display().to_string()));
+    let hash = opened["source"]["hash"].as_str().unwrap().to_owned();
+
+    // New sample → 01; then overwrite it by name; then add another and delete it.
+    let d = report(&app.practice_save_sample(dir.clone(), None, "1 2".into(), "3".into()));
+    assert_eq!(d["samples"][0]["name"], "01");
+    assert_eq!(d["samples"][0]["input"], "1 2\n");
+    let d = report(&app.practice_save_sample(
+        dir.clone(),
+        Some("01".into()),
+        "2 2".into(),
+        "4\n".into(),
+    ));
+    assert_eq!(d["samples"][0]["expected"], "4\n");
+    let d = report(&app.practice_save_sample(dir.clone(), None, "5 5".into(), "".into()));
+    assert_eq!(d["samples"].as_array().unwrap().len(), 2);
+    let d = report(&app.practice_delete_sample(dir.clone(), "02".into()));
+    assert_eq!(d["samples"].as_array().unwrap().len(), 1);
+    assert!(
+        !app.practice_save_sample(dir.clone(), Some("../x".into()), "".into(), "".into())
+            .ok
+    );
+
+    // Meta: checker validated, stopwatch total kept.
+    let m = report(&app.practice_update_meta(
+        dir.clone(),
+        r#"{"checker":"ncmp","elapsed_seconds":95}"#.into(),
+    ));
+    assert_eq!(m["checker"], "ncmp");
+    assert_eq!(m["elapsed_seconds"], 95);
+    assert!(
+        !app.practice_update_meta(dir.clone(), r#"{"checker":"evil"}"#.into())
+            .ok
+    );
+
+    // Source: saving with the loaded hash works; a stale hash is a conflict.
+    let stamp0 = app.practice_source_stamp(dir.clone());
+    assert!(!stamp0.is_empty());
+    let s =
+        report(&app.practice_save_source(dir.clone(), "int main(){}\n".into(), Some(hash.clone())));
+    assert_ne!(s["hash"], hash);
+    let stale = app.practice_save_source(dir.clone(), "x".into(), Some(hash));
+    assert_eq!(stale.code.as_deref(), Some("conflict"));
+
+    // Stress starters are created once and never overwritten.
+    let d = report(&app.practice_stress_init(dir.clone()));
+    assert_eq!(d["has_brute"], true);
+    assert_eq!(d["has_gen"], true);
+
+    // Re-opening the same target keeps main.cpp.
+    let again = report(&app.practice_open(r#"{"target":"cf:1999A"}"#.into()));
+    assert_eq!(again["source"]["text"], "int main(){}\n");
+
+    // Listed under 本地.
+    let list = report(&app.practice_local_list());
+    assert_eq!(list["problems"].as_array().unwrap().len(), 1);
+    assert_eq!(list["problems"][0]["group"], "cf");
+}
+
+#[test]
+fn practice_workbench_refuses_dirs_outside_the_root() {
+    let (_data, ws, app) = practice_app("bench-outside");
+    std::fs::create_dir_all(ws.0.join("practice")).unwrap();
+    let outside = TempDir::new("bench-outside-dir");
+    std::fs::write(outside.0.join("meta.toml"), "title = \"x\"\n").unwrap();
+    let res = app.practice_detail(outside.0.display().to_string());
+    assert_eq!(res.code.as_deref(), Some("outside_root"));
+    let res = app.practice_detail(ws.0.join("practice/nope").display().to_string());
+    assert!(!res.ok);
+}
+
+#[test]
+fn practice_mark_records_training_status() {
+    let (_data, _ws, app) = practice_app("bench-mark");
+    let opened = report(&app.practice_open(r#"{"target":"luogu:P1001","title":"A+B"}"#.into()));
+    let dir = opened["dir"].as_str().unwrap().to_owned();
+    let marked = report(&app.practice_mark(dir, "ac".into()));
+    assert_eq!(marked["log_key"], "luogu:p1001");
+    let view = report(&app.training_practice());
+    let done = view["done"].as_array().unwrap();
+    assert!(done.iter().any(|it| it["key"] == "luogu:p1001"), "{view}");
+}
+
+#[test]
+fn companion_receiver_ingests_posted_task_and_lists_it_as_todo() {
+    use std::io::{Read, Write};
+    let (_data, ws, app) = practice_app("companion");
+    // Pick a free port, then enable the receiver on it.
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let mut settings = report(&app.practice_settings())["config"].clone();
+    settings["companion_enabled"] = true.into();
+    settings["companion_ports"] = serde_json::json!([port]);
+    assert!(app.set_practice_settings(settings.to_string()).ok);
+    let status = app.companion_sync();
+    assert!(status.running, "{status:?}");
+
+    let body = serde_json::json!({
+        "name": "A. Two Sums",
+        "group": "Codeforces Round 999",
+        "url": "https://codeforces.com/contest/1999/problem/A",
+        "timeLimit": 1000,
+        "memoryLimit": 256,
+        "tests": [{"input": "1 2\n", "output": "3\n"}],
+    })
+    .to_string();
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    write!(
+        stream,
+        "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+        body.len(),
+        body
+    )
+    .unwrap();
+    let mut resp = String::new();
+    let _ = stream.read_to_string(&mut resp);
+    assert!(resp.starts_with("HTTP/1.1 200"), "{resp}");
+
+    match app.state.companion.next_event(Duration::from_secs(5)) {
+        Some(crate::companion::CompanionEvent::Received {
+            problems, batch, ..
+        }) => {
+            assert!(!batch);
+            assert_eq!(problems[0].rel_path, "cf/1999/A");
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+    assert!(ws.0.join("practice/cf/1999/A/samples/01.in").is_file());
+    let view = report(&app.training_practice());
+    assert!(
+        view["loose"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|it| it["key"] == "codeforces:1999a"),
+        "{view}"
+    );
+
+    // Disabling stops it.
+    settings["companion_enabled"] = false.into();
+    assert!(app.set_practice_settings(settings.to_string()).ok);
+    assert!(!app.companion_sync().running);
+}

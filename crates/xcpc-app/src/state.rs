@@ -261,6 +261,8 @@ pub struct State {
     pub(crate) startup_sync_triggered: AtomicBool,
     /// Watches `<dataDir>/plugins/` and registered linked dev plugin directories for hot reload.
     pub(crate) plugin_watcher: Mutex<Option<crate::plugins::PluginFileWatcher>>,
+    /// Phase 11C Competitive Companion receiver (off until enabled in 设置).
+    pub(crate) companion: crate::companion::CompanionService,
 }
 
 impl Drop for State {
@@ -273,6 +275,7 @@ impl Drop for State {
         }
         self.stop_batch_task();
         self.stop_plugin_watcher();
+        self.companion.stop();
         xcpc_trace::flush_if_env_configured();
         if let Ok(mut core) = self.core.lock() {
             core.watch_session = None;
@@ -351,6 +354,7 @@ impl State {
             credentials: Arc::new(xcpc_plugin::SystemKeyringStore::new()),
             startup_sync_triggered: AtomicBool::new(false),
             plugin_watcher: Mutex::new(None),
+            companion: crate::companion::CompanionService::default(),
         };
 
         if let Some(ws) = workspace {

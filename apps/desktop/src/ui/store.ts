@@ -788,6 +788,8 @@ export interface TrainingRouteRequest {
   sectionId?: string;
   /** 做题: the VP group to scroll to. */
   contestId?: string;
+  /** 做题: the sub-page to show. */
+  practiceSub?: "upsolve" | "local";
   seq: number;
 }
 
@@ -803,6 +805,26 @@ function routeTraining(req: Omit<TrainingRouteRequest, "seq">) {
     space.set("training");
   });
   savePrefs({ lastSpace: "training", lastTarget: null, lastId: null, lastLabel: null });
+}
+
+/** 训练 → 做题's workbench (Phase 11C): the open problem directory, if any. */
+export const practiceBenchDir = signal<string | undefined>(undefined);
+/** Where the workbench's 「标为已过」 writes when opened from a 做题 row (its key and done status). */
+export const practiceBenchMark = signal<{ key: string; status: "ac" | "upsolved" } | undefined>(undefined);
+
+/** Opens a practice directory in 训练 → 做题's workbench. */
+export function openPracticeBench(dir: string, mark?: { key: string; status: "ac" | "upsolved" }) {
+  batch(() => {
+    practiceBenchMark.set(mark);
+    practiceBenchDir.set(dir);
+  });
+  if (!spaceHidden("training")) routeTraining({ tab: "practice" });
+}
+
+/** Shows 训练 → 做题 → 本地 (after a batch of problems arrived). */
+export function openPracticeLocal() {
+  practiceBenchDir.set(undefined);
+  if (!spaceHidden("training")) routeTraining({ tab: "practice", practiceSub: "local" });
 }
 
 /** Opens a VP (Phase 10 §2.4): over 训练 → 做题, or over the board when 训练 is hidden. */
