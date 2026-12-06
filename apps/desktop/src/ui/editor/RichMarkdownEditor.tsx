@@ -244,7 +244,9 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
     const children = doc.content ?? [];
     if (children.length !== 1) return false;
     const first = children[0];
-    return first?.type === "paragraph" && (!first.content || first.content.length === 0);
+    if (first?.type !== "paragraph") return false;
+    if (!first.content || first.content.length === 0) return true;
+    return first.content.every((c) => c.type === "text" && (!c.text || c.text.length === 0));
   }
 
   const showPlaceholder = () => {
@@ -360,6 +362,7 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
     }
     rev.set(untracked(rev) + 1);
     syncSuggestions();
+    syncHandleToCaret();
     if (suppressEmit) return;
     const md = richDocToMarkdown(session.getJSON());
     if (md !== lastMarkdown) {
@@ -372,11 +375,24 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
     if (disposed) return;
     rev.set(untracked(rev) + 1);
     syncSuggestions();
+    syncHandleToCaret();
   });
 
   const offTransaction = session.on("transaction", () => {
     if (disposed) return;
     syncSuggestions();
+  });
+
+  const offFocus = session.on("focus", () => {
+    if (disposed) return;
+    syncHandleToCaret();
+  });
+
+  const offBlur = session.on("blur", () => {
+    if (disposed) return;
+    if (untracked(slashMenu)?.source !== "plus") {
+      hoveredBlock.set(null);
+    }
   });
 
   // Sync `readOnly` and shortcut plugin capture flags reactively.
@@ -531,10 +547,72 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
     offUpdate();
     offSelection();
     offTransaction();
+    offFocus();
+    offBlur();
     submitPlugin.dispose();
     cancelPlugin.dispose();
     session.dispose();
   });
+
+  function computeHandleAtPos(pos: number): HoveredBlock | null {
+    const target = handleTarget(session, pos);
+    if (!target) return null;
+    const rect = rectToBounds(session.nodeRect(target.start));
+    const topRect =
+      (target.top === target.start ? rect : rectToBounds(session.nodeRect(target.top))) ?? rect;
+    if (!rect || !topRect) return null;
+
+    // Center the 24px `+` button against the first line of text (works for paragraph, H1-H4, and multi-line blocks).
+    let buttonTop = rect.origin.y;
+    if (!LEAF_BLOCKS.has(target.type)) {
+      const lineRect = rectToBounds(session.coordsAtPos(firstInlinePos(session, target.start)));
+      if (lineRect && lineRect.size.height > 0) {
+        buttonTop = Math.round(lineRect.origin.y + (lineRect.size.height - CONTROL.sm) / 2);
+      }
+    }
+    const buttonLeft = Math.max(SPACE[4], Math.round(topRect.origin.x - CONTROL.sm - SPACE[6]));
+    return {
+      pos: target.start,
+      end: target.end,
+      left: buttonLeft,
+      top: buttonTop,
+      height: rect.size.height,
+    };
+  }
+
+  function applyHandle(next: HoveredBlock | null) {
+    if (!next) {
+      if (untracked(hoveredBlock) !== null) hoveredBlock.set(null);
+      return;
+    }
+    const prev = untracked(hoveredBlock);
+    if (
+      prev &&
+      prev.pos === next.pos &&
+      Math.abs(prev.top - next.top) < 1 &&
+      Math.abs(prev.left - next.left) < 1
+    ) {
+      return;
+    }
+    hoveredBlock.set(next);
+  }
+
+  function syncHandleToCaret() {
+    if (disposed || props.mode !== "block" || props.readOnly) return;
+    if (untracked(slashMenu)) return;
+    const sel = session.selection;
+    if (sel.type === "text" && sel.anchor !== sel.head) {
+      applyHandle(null);
+      return;
+    }
+    const pos = typeof sel.head === "number" ? sel.head : typeof sel.anchor === "number" ? sel.anchor : null;
+    if (pos === null) return;
+    try {
+      applyHandle(computeHandleAtPos(pos));
+    } catch {
+      // Ignore transient positions before layout measurement.
+    }
+  }
 
   // Track hovered block in `block` mode using upstream `BlockEditorDemo`'s `handleTarget`
   // and align `+` vertically to the exact center of the block's first line of text.
@@ -544,39 +622,7 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
     const pos = session.posAtPageCoords(e.pagePosition);
     if (pos === null || pos === undefined) return;
     try {
-      const target = handleTarget(session, pos);
-      if (!target) return;
-      const rect = rectToBounds(session.nodeRect(target.start));
-      const topRect =
-        (target.top === target.start ? rect : rectToBounds(session.nodeRect(target.top))) ?? rect;
-      if (!rect || !topRect) return;
-
-      // Center the 24px `+` button against the first line of text (works for paragraph, H1-H4, and multi-line blocks).
-      let buttonTop = rect.origin.y;
-      if (!LEAF_BLOCKS.has(target.type)) {
-        const lineRect = rectToBounds(session.coordsAtPos(firstInlinePos(session, target.start)));
-        if (lineRect && lineRect.size.height > 0) {
-          buttonTop = Math.round(lineRect.origin.y + (lineRect.size.height - CONTROL.sm) / 2);
-        }
-      }
-      const buttonLeft = Math.max(SPACE[4], Math.round(topRect.origin.x - CONTROL.sm - SPACE[6]));
-
-      const prev = untracked(hoveredBlock);
-      if (
-        prev &&
-        prev.pos === target.start &&
-        Math.abs(prev.top - buttonTop) < 1 &&
-        Math.abs(prev.left - buttonLeft) < 1
-      ) {
-        return;
-      }
-      hoveredBlock.set({
-        pos: target.start,
-        end: target.end,
-        left: buttonLeft,
-        top: buttonTop,
-        height: rect.size.height,
-      });
+      applyHandle(computeHandleAtPos(pos));
     } catch {
       // Ignore transient positions during rapid edits.
     }
@@ -699,7 +745,10 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
       style={[{ position: "relative" }, containerHeightStyle(), props.style]}
       onMouseMove={(e) => handleMouseMove(e)}
       onMouseLeave={() => {
-        if (untracked(slashMenu)?.source !== "plus") {
+        if (untracked(slashMenu)?.source === "plus") return;
+        if (session.isFocused) {
+          syncHandleToCaret();
+        } else {
           hoveredBlock.set(null);
         }
       }}
@@ -742,7 +791,7 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
           testID="rich-editor-host"
           editor={session}
           editable={!props.readOnly}
-          placeholder={showPlaceholder() ? (props.placeholder ?? null) : null}
+          placeholder={showPlaceholder() ? (props.placeholder ?? "") : ""}
           autoFocus={props.autoFocus}
           classes={RICH_CLASSES}
           styles={richStyles()}
