@@ -58,6 +58,7 @@
 
 - **磁盘格式零变更**：磁盘上仍是纯 `.md`（`statement*.md`、`editorial.md`、`notes/*.md`、`snippets/*/notes.md`），不写入 ProseMirror JSON，完全兼容 Git、外部编辑器与 MCP Agent。
 - **外部修改无损同步**：外部（如 MCP Agent 或外部编辑器）修改 `.md` 经 `notify` 触发时，无未保存改动原地刷新 `<RichEditor>` 文档，有未保存改动走现有冲突二选一提示。
+- **编解码在 Rust Core**：Markdown ⇄ 编辑器文档（ProseMirror JSON）由 `crates/xcpc-convert/src/rich_doc.rs` 完成：读取复用题面管线的 `pulldown-cmark` 方言（GFM + 数学，去掉编辑器 schema 没有的上下标），只在方言留作文本的地方做薄胶水（`==高亮==`、笔记 `#tag`、图片尾随 `{width=…}`、独占行的 `$$…$$` 提升为块级公式）；写出为规范 Markdown 并按方言转义。前端 `markdownCodec.ts` 只经 `Preview.richDocFromMarkdown` / `Preview.richDocToMarkdown` 桥接，不在 TypeScript 中解析 Markdown。
 - **往返保真回归测试**：在迁移前建立专门的 Markdown 往返测试集，覆盖全部 `tests/fixtures/olymp-ref/` 基准题面、含 ```` ```typst ```` 原始块、复杂行内/块级公式、GFM 表格、`{width=NN%}` 图片、列表嵌套与中文混排，确保「解析 → 编辑无关段落 → 序列化」不破坏既有语法与 Typst 编译结果。
 
 ---

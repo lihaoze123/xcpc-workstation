@@ -74,6 +74,19 @@ impl AppController {
         }
     }
 
+    /// Markdown as the rich editor's document (JSON), `#tag`s as badges when asked.
+    pub fn rich_doc_from_markdown(markdown: &str, inline_tags: bool) -> String {
+        let opts = xcpc_convert::rich_doc::RichDocOptions { inline_tags };
+        xcpc_convert::rich_doc::markdown_to_rich_doc(markdown, opts).to_string()
+    }
+
+    /// The rich editor's document (JSON) as canonical Markdown; unreadable JSON is empty.
+    pub fn rich_doc_to_markdown(doc_json: &str) -> String {
+        serde_json::from_str(doc_json)
+            .map(|doc| xcpc_convert::rich_doc::rich_doc_to_markdown(&doc))
+            .unwrap_or_default()
+    }
+
     /// The workspace of the test fixture `contest-zh`.
     pub fn fixture() -> String {
         concat!(

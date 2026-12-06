@@ -79,6 +79,16 @@ impl Preview {
         xcpc_app::AppController::fixture()
     }
 
+    /// Markdown as the rich editor's document (JSON); `#tag`s as badges when `inline_tags`.
+    pub fn rich_doc_from_markdown(markdown: String, inline_tags: bool) -> String {
+        xcpc_app::AppController::rich_doc_from_markdown(&markdown, inline_tags)
+    }
+
+    /// The rich editor's document (JSON) as canonical Markdown.
+    pub fn rich_doc_to_markdown(doc_json: String) -> String {
+        xcpc_app::AppController::rich_doc_to_markdown(&doc_json)
+    }
+
     /// Syncs Linux GTK4 overlaid window-control ink color with the active light/dark theme.
     pub fn set_window_chrome_dark(dark: bool) {
         linux_chrome::set_window_chrome_dark(dark);

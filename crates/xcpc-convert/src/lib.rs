@@ -15,6 +15,7 @@ use xcpc_domain::{
 pub mod assets;
 mod markdown;
 pub mod publish;
+pub mod rich_doc;
 mod spans;
 pub mod trd;
 
