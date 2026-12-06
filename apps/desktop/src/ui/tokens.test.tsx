@@ -11,7 +11,6 @@ import {
   applyThemeOverrides,
   BASE_DARK_THEME,
   BASE_LIGHT_THEME,
-  EDITOR_INK_DARK,
   hasCustomColorOverrides,
   hexTierPalette,
   MONO,
@@ -333,12 +332,6 @@ describe("Dark mode WCAG contrast invariants (dark-mode-ui-polish §3)", () => {
     expect(contrastRatio(white, BASE_DARK_THEME.primary)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(white, BASE_DARK_THEME["sidebar-primary"])).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(white, BASE_DARK_THEME["chart-5"])).toBeGreaterThanOrEqual(4.5);
-  });
-
-  test("EDITOR_INK_DARK.codeComment meets WCAG AA >= 4.5:1 on dark card", () => {
-    const hexMatch = /text-\[(#[0-9a-fA-F]{6})\]/.exec(EDITOR_INK_DARK.codeComment);
-    expect(hexMatch).not.toBeNull();
-    expect(contrastRatio(hexMatch![1], BASE_DARK_THEME.card)).toBeGreaterThanOrEqual(4.5);
   });
 
   test("SOLID_FOCUS_RING (primary-foreground/85) meets WCAG 1.4.11 >= 3.0:1 on solid primary and danger buttons", () => {

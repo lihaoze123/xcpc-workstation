@@ -42,13 +42,13 @@ import {
   editorFontSize,
   editorLigatures,
   editorLineHeight,
-  editorVimMode,
+  editorSourceMode,
   normalizeThemePresetId,
   setAppearanceMode,
   setEditorFontSize,
   setEditorLigatures,
   setEditorLineHeight,
-  setEditorVimMode,
+  setEditorSourceMode,
   type AppearanceMode,
   type AppearancePrefs,
   type ThemeOverridesInput,
@@ -1130,7 +1130,7 @@ export function persistAppearancePrefs(): void {
     editorFontSize: editorFontSize(),
     editorLineHeight: editorLineHeight(),
     editorLigatures: editorLigatures(),
-    editorVimMode: editorVimMode(),
+    editorSourceMode: editorSourceMode(),
   };
   try {
     void Storage.setItem(APPEARANCE_STORAGE_KEY, JSON.stringify(payload)).catch(() => {});
@@ -1159,8 +1159,8 @@ export function updateEditorLigatures(enabled: boolean): void {
   persistAppearancePrefs();
 }
 
-export function updateEditorVimMode(enabled: boolean): void {
-  setEditorVimMode(enabled);
+export function updateEditorSourceMode(enabled: boolean): void {
+  setEditorSourceMode(enabled);
   persistAppearancePrefs();
 }
 

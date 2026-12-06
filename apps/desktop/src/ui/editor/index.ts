@@ -30,3 +30,5 @@ export {
   type SlashScope,
 } from "./types";
 export { markdownToRichDoc, richDocToMarkdown } from "./markdownCodec";
+export { SourceModeToggle } from "./SourceModeToggle";
+export { SourceEditor, type SourceEditorRef } from "./SourceEditor";

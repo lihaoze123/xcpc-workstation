@@ -32,7 +32,7 @@ import {
   tintPalette,
   type PublishLanguage,
   type SlashTint,
-} from "../studio/SlashPopover";
+} from "./slashTint";
 import { popoverShadow } from "../theme";
 import {
   colorTransition,

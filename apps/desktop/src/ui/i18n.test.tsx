@@ -13,7 +13,6 @@ import {
 } from "./i18n";
 import { CORE_WORDED_CODES, diffKind, errorCopy, windowTitle } from "./logic";
 import { filterShortcutGroups } from "./ShortcutsModal";
-import { matchesSlashCommand, SLASH_COMMANDS, slashSnippetFor } from "./studio/SlashPopover";
 
 function extractParams(text: string): string[] {
   const names = new Set<string>();
@@ -146,69 +145,6 @@ describe("resolveLocalized 6-step fallback chain", () => {
     expect(resolveLocalized({ en: "", zh: "  " }, "en")).toBe("");
     expect(resolveLocalized(null, "en")).toBe("");
     expect(resolveLocalized(undefined, "zh-CN")).toBe("");
-  });
-});
-
-describe("Slash command snippets follow publishing language with UI locale fallback", () => {
-  test("explicit chinese publishing language emits Chinese snippets regardless of UI locale", () => {
-    try {
-      languagePref.set("en");
-      expect(slashSnippetFor("hint", "chinese")?.template).toBe("## 提示\n\n");
-      expect(slashSnippetFor("interaction", "chinese")?.template).toBe("## 交互方式\n\n");
-      expect(slashSnippetFor("table", "chinese")?.template).toBe("| 列 1 | 列 2 |\n| --- | --- |\n|  |  |");
-      expect(slashSnippetFor("subtasks", "chinese")?.template).toBe(
-        "| 子任务 | 分值 | 特殊性质 |\n| :---: | :---: | --- |\n| 1 | 20 | $n \\le 10$ |\n| 2 | 30 | $n \\le 1000$ |\n| 3 | 50 | 无特殊限制 |",
-      );
-    } finally {
-      resetLocale();
-    }
-  });
-
-  test("explicit english publishing language emits exact spec §4.3.3 English snippets regardless of UI locale", () => {
-    try {
-      languagePref.set("zh-CN");
-      expect(slashSnippetFor("hint", "english")?.template).toBe("## Note\n\n");
-      expect(slashSnippetFor("interaction", "english")?.template).toBe("## Interaction\n\n");
-      expect(slashSnippetFor("table", "english")?.template).toBe("| Column 1 | Column 2 |\n| --- | --- |\n|  |  |");
-      expect(slashSnippetFor("subtasks", "english")?.template).toBe(
-        "| Subtask | Score | Constraints |\n| :---: | :---: | --- |\n| 1 | 20 | $n \\le 10$ |\n| 2 | 30 | $n \\le 1000$ |\n| 3 | 50 | No additional constraints |",
-      );
-    } finally {
-      resetLocale();
-    }
-  });
-
-  test("unspecified publishing language falls back to active UI locale", () => {
-    try {
-      languagePref.set("en");
-      expect(slashSnippetFor("hint", undefined)?.template).toBe("## Note\n\n");
-      expect(slashSnippetFor("interaction", null)?.template).toBe("## Interaction\n\n");
-      expect(slashSnippetFor("table")?.template).toBe("| Column 1 | Column 2 |\n| --- | --- |\n|  |  |");
-      expect(slashSnippetFor("subtasks")?.template).toContain("No additional constraints");
-
-      languagePref.set("zh-CN");
-      expect(slashSnippetFor("hint", undefined)?.template).toBe("## 提示\n\n");
-      expect(slashSnippetFor("interaction", null)?.template).toBe("## 交互方式\n\n");
-      expect(slashSnippetFor("table")?.template).toBe("| 列 1 | 列 2 |\n| --- | --- |\n|  |  |");
-      expect(slashSnippetFor("subtasks")?.template).toContain("无特殊限制");
-    } finally {
-      resetLocale();
-    }
-  });
-
-  test("bilingual and pinyin keywords match in both zh-CN and en UI locales", () => {
-    try {
-      languagePref.set("en");
-      expect(SLASH_COMMANDS.filter((c) => matchesSlashCommand(c, "提示")).map((c) => c.id)).toContain("hint");
-      expect(SLASH_COMMANDS.filter((c) => matchesSlashCommand(c, "tishi")).map((c) => c.id)).toContain("hint");
-      expect(SLASH_COMMANDS.filter((c) => matchesSlashCommand(c, "note")).map((c) => c.id)).toContain("hint");
-
-      languagePref.set("zh-CN");
-      expect(SLASH_COMMANDS.filter((c) => matchesSlashCommand(c, "note")).map((c) => c.id)).toContain("hint");
-      expect(SLASH_COMMANDS.filter((c) => matchesSlashCommand(c, "subtask")).map((c) => c.id)).toContain("subtasks");
-    } finally {
-      resetLocale();
-    }
   });
 });
 

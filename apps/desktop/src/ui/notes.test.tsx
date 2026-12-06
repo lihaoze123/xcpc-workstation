@@ -136,7 +136,7 @@ describe("笔记 space", () => {
     await app.waitUntil(() => app.count("id:note-card-20261204-143000") === 1);
   });
 
-  test("fullscreen opens directly in rich paper mode, toggles to split-pane source mode, and returns to notes", async () => {
+  test("fullscreen opens directly in rich paper mode, toggles to the source editor, and returns to notes", async () => {
     const app = await open("./notesTestHarness.tsx", { width: 1100, height: 760, platform: "linux" });
     await app.hover("id:note-card-20261204-143000");
     await app.press("id:note-card-fullscreen-20261204-143000");
@@ -145,15 +145,14 @@ describe("笔记 space", () => {
     expect(app.shows("id:notes-fullscreen-source-toggle")).toBe(true);
     expect(app.shows("id:notes-fullscreen-add-asset")).toBe(false);
     expect(app.texts()).toContain("返回笔记");
-    await app.hover("id:rich-editor-host");
-    expect(app.shows("id:block-insert-plus")).toBe(true);
+
+    // One column of source, no split preview.
+    await app.press("id:notes-fullscreen-source-toggle");
+    await app.waitFor("id:source-editor");
+    expect(app.shows("id:rich-editor-host")).toBe(false);
 
     await app.press("id:notes-fullscreen-source-toggle");
-    await app.waitFor("id:notes-fullscreen-editor-pane");
-    expect(app.shows("id:notes-fullscreen-preview")).toBe(true);
-
-    await app.press("id:notes-fullscreen-source-toggle");
-    await app.waitFor("id:notes-fullscreen-paper");
+    await app.waitFor("id:rich-editor-host");
 
     await app.press("id:notes-fullscreen-back");
     await app.waitFor("id:notes-composer");

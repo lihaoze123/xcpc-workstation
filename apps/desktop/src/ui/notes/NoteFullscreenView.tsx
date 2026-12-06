@@ -1,30 +1,28 @@
-// Fullscreen focused WYSIWYG paper & split-pane source fallback for 笔记 (Phase 10.6).
-// - Default mode: single-column centered paper (`PAPER_COLUMN`) running `<RichMarkdownEditor mode="block">`
-//   with auto-save (automatically `readOnly` in read-only workspaces).
-// - Source fallback: one-click toggle to `<ResizablePanelGroup>` with `<MarkdownEditor>` on the
-//   left and debounced Core `<NoteMarkdownView>` live preview on the right, atomically syncing
-//   Markdown in both directions.
+// Fullscreen focused paper for 笔记 (Phase 10.6).
+// - A single centered column (`PAPER_COLUMN`) running `<RichMarkdownEditor mode="block">` with
+//   auto-save (automatically `readOnly` in read-only workspaces).
+// - The global source switch (`SourceModeToggle`) shows the same note as its Markdown source,
+//   one full-width column; the text carries over both ways.
 // - Footer bar: 5-item `+` insert menu and linked `LinkChip`s, plus unified `@` `MentionPopover`.
 
-import { cleanup, computed, Scroll, signal, Text, untracked, View } from "nsh";
-import { insertContent, ResizablePanel, ResizablePanelGroup, type EditorRef } from "nsh/base";
-import { PAPER_COLUMN, PAPER_MARGIN, RichMarkdownEditor, type MentionTriggerState, type RichMarkdownEditorRef } from "../editor";
+import { cleanup, computed, signal, Text, untracked, View } from "nsh";
+import { insertContent } from "nsh/base";
+import { PAPER_COLUMN, PAPER_MARGIN, RichMarkdownEditor, SourceModeToggle, type MentionTriggerState, type RichMarkdownEditorRef } from "../editor";
 import { Icon } from "../Icon";
 import { locale, t } from "../i18n";
 import { formatAbsoluteDateTime, formatRelativeTime } from "../info/infoLogic";
-import type { FeedRenderDoc } from "../info/types";
 import { Btn, IconBtn, tip } from "../kit";
 import { Toolbar } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
 import { refresh } from "../store";
-import { MarkdownEditor } from "../studio/MarkdownEditor";
+import { editorSourceMode } from "../theme";
 import { showToast } from "../Toast";
 import { CONTROL, GUTTER, SPACE, TYPE } from "../tokens";
 import { LinkChip } from "./LinkChip";
 import { labelText, openNoteLink } from "./linkUi";
 import { MentionPopover } from "./MentionPopover";
-import { NoteMarkdownView, resolveNoteImageSrc } from "./noteImages";
-import { notesImportImage, notesRenderMarkdown, notesWrite, pickAndImportNoteAsset } from "./notesBridge";
+import { resolveNoteImageSrc } from "./noteImages";
+import { notesImportImage, notesWrite, pickAndImportNoteAsset } from "./notesBridge";
 import {
   linkKey,
   linkPairs,
@@ -35,7 +33,6 @@ import {
 } from "./types";
 
 const SAVE_DELAY_MS = 800;
-const PREVIEW_DEBOUNCE_MS = 150;
 
 function unixOf(iso: string): number {
   const ms = Date.parse(iso);
@@ -56,10 +53,8 @@ export function NoteFullscreenView(props: {
   onNoteSaved?: (note: NoteView) => void;
 }) {
   const currentNote = signal<NoteView | undefined>(props.note);
-  const sourceMode = signal(false);
   let draftText = props.initialBody ?? props.note?.body ?? "";
   let richRef: RichMarkdownEditorRef | undefined;
-  let sourceEditorRef: EditorRef | undefined;
   const empty = signal(draftText.trim().length === 0);
   const links = signal<DraftLink[]>(
     props.initialLinks
@@ -72,14 +67,8 @@ export function NoteFullscreenView(props: {
           }))
         : [],
   );
-  const previewDoc = signal<FeedRenderDoc>(
-    props.note && draftText === props.note.body
-      ? props.note.render
-      : notesRenderMarkdown(draftText),
-  );
   const mention = signal<MentionTriggerState | null>(null);
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
-  let previewTimer: ReturnType<typeof setTimeout> | undefined;
   let dirty = Boolean(props.note && props.initialBody !== undefined && props.initialBody !== props.note.body);
 
   function saveNow(): NoteView | undefined {
@@ -102,7 +91,6 @@ export function NoteFullscreenView(props: {
     }
     if (res.note) {
       currentNote.set(res.note);
-      previewDoc.set(res.note.render);
       props.onNoteSaved?.(res.note);
     }
     refresh();
@@ -116,20 +104,7 @@ export function NoteFullscreenView(props: {
     saveTimer = setTimeout(() => void saveNow(), SAVE_DELAY_MS);
   }
 
-  function schedulePreview(nextText: string) {
-    if (previewTimer !== undefined) clearTimeout(previewTimer);
-    if (!nextText.trim()) {
-      previewDoc.set({ blocks: [] });
-      return;
-    }
-    previewTimer = setTimeout(() => {
-      previewTimer = undefined;
-      previewDoc.set(notesRenderMarkdown(nextText));
-    }, PREVIEW_DEBOUNCE_MS);
-  }
-
   cleanup(() => {
-    if (previewTimer !== undefined) clearTimeout(previewTimer);
     void saveNow();
   });
 
@@ -153,26 +128,8 @@ export function NoteFullscreenView(props: {
     }
     dirty = false;
     currentNote.set(res.note);
-    previewDoc.set(res.note.render);
     props.onNoteSaved?.(res.note);
     refresh();
-  }
-
-  function toggleSourceMode() {
-    if (props.readOnly) return;
-    mention.set(null);
-    const next = !untracked(sourceMode);
-    if (next) {
-      if (richRef) draftText = richRef.getMarkdown();
-      if (previewTimer !== undefined) {
-        clearTimeout(previewTimer);
-        previewTimer = undefined;
-      }
-      previewDoc.set(draftText.trim() ? notesRenderMarkdown(draftText) : { blocks: [] });
-      sourceMode.set(true);
-    } else {
-      sourceMode.set(false);
-    }
   }
 
   function addLink(link: DraftLink) {
@@ -195,19 +152,6 @@ export function NoteFullscreenView(props: {
     if (res.cancelled) return;
     if (!res.ok || (!res.markdown && !res.rel_path)) {
       showToast({ tone: "issues", text: res.error ?? t("notes.asset.importFailed") });
-      return;
-    }
-    if (untracked(sourceMode)) {
-      if (sourceEditorRef && res.markdown) {
-        sourceEditorRef.insert(res.markdown);
-        sourceEditorRef.focus();
-      } else if (res.markdown) {
-        const next = draftText ? `${draftText}\n${res.markdown}` : res.markdown;
-        draftText = next;
-        empty.set(next.trim().length === 0);
-        schedulePreview(next);
-        scheduleSave();
-      }
       return;
     }
     if (richRef) {
@@ -279,14 +223,7 @@ export function NoteFullscreenView(props: {
                 }}
               />
             </If>
-            <Btn
-              testID="notes-fullscreen-source-toggle"
-              size="sm"
-              variant={sourceMode() ? "outline" : "ghost"}
-              icon={sourceMode() ? "fileText" : "codeXml"}
-              label={sourceMode() ? t("notes.fullscreen.richMode") : t("notes.fullscreen.sourceMode")}
-              onPress={toggleSourceMode}
-            />
+            <SourceModeToggle testID="notes-fullscreen-source-toggle" />
             <If
               when={Boolean(currentNote())}
               else={
@@ -317,145 +254,74 @@ export function NoteFullscreenView(props: {
         </If>
       </Toolbar>
 
-      <If
-        when={!sourceMode()}
-        else={
-          <ResizablePanelGroup
-            style={{ flex: 1, minHeight: 0 }}
-            handleClass="bg-border w-px group-hover:bg-primary/50 group-active:bg-primary transition-colors"
-          >
-            <ResizablePanel minSize={280}>
-              <View testID="notes-fullscreen-editor-pane" style={{ flex: 1, minHeight: 0 }}>
-                <MarkdownEditor
-                  active={() => props.active() && sourceMode()}
-                  autoFocus
-                  defaultValue={draftText}
-                  placeholder={t("notes.composer.placeholder")}
-                  readOnly={props.readOnly}
-                  diagnostics={[]}
-                  onRef={(r) => {
-                    sourceEditorRef = r;
-                  }}
-                  onChange={(v) => {
-                    draftText = v;
-                    empty.set(v.trim().length === 0);
-                    schedulePreview(v);
-                    scheduleSave();
-                  }}
-                  onPasteImage={(ext, bytes) => {
-                    const res = notesImportImage(ext, bytes);
-                    if (res.error) showToast({ tone: "issues", text: res.error });
-                    return res.rel ?? null;
-                  }}
-                  onInsertImage={handlePickAsset}
-                  onSubmit={publishNew}
-                  onMentionTrigger={(anchor, remove) =>
-                    mention.set({
-                      active: true,
-                      query: "",
-                      range: { from: 0, to: 0 },
-                      anchor,
-                      replace: () => {
-                        remove();
-                        sourceEditorRef?.focus();
-                      },
-                      dismiss: () => {
-                        sourceEditorRef?.focus();
-                      },
-                    })
-                  }
-                />
-              </View>
-            </ResizablePanel>
-            <ResizablePanel minSize={280}>
-              <Scroll
-                testID="notes-fullscreen-preview"
-                style={{ flex: 1, minHeight: 0 }}
-                contentStyle={{ paddingHorizontal: SPACE[24], paddingVertical: SPACE[20] }}
-              >
-                <If
-                  when={!empty()}
-                  else={
-                    <Text style={{ ...TYPE.body }} class="text-muted-foreground">
-                      {t("notes.fullscreen.previewEmpty")}
-                    </Text>
-                  }
-                >
-                  <NoteMarkdownView doc={() => previewDoc()} maxWidth={720} />
-                </If>
-              </Scroll>
-            </ResizablePanel>
-          </ResizablePanelGroup>
-        }
+      <View
+        testID="notes-fullscreen-paper"
+        style={{
+          flex: 1,
+          minHeight: 0,
+          width: "100%",
+          alignItems: "center",
+          paddingHorizontal: editorSourceMode() ? SPACE[0] : GUTTER,
+          paddingTop: editorSourceMode() ? SPACE[0] : SPACE[32],
+        }}
       >
-        <View
-          testID="notes-fullscreen-paper"
-          style={{
-            flex: 1,
-            minHeight: 0,
-            width: "100%",
-            alignItems: "center",
-            paddingHorizontal: GUTTER,
-            paddingTop: SPACE[32],
-          }}
-        >
-          <View style={{ width: "100%", maxWidth: PAPER_COLUMN, flex: 1, minHeight: 0, gap: SPACE[12] }}>
-            <If when={Boolean(currentNote())}>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8], paddingLeft: PAPER_MARGIN }}>
-                <If when={Boolean(currentNote()?.pinned)}>
-                  <View tooltip={tip(t("notes.card.pinned"))} style={{ flexShrink: 0 }}>
-                    <Icon name="pin" size="sm" tone="muted-foreground" />
-                  </View>
-                </If>
-                <View tooltip={tip(formatAbsoluteDateTime(unixOf(currentNote()!.created)))} style={{ flexShrink: 0 }}>
-                  <Text style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], numberOfLines: 1 }} class="text-muted-foreground">
-                    {formatRelativeTime(unixOf(currentNote()!.created), locale())}
-                  </Text>
+        <View style={{ width: "100%", maxWidth: editorSourceMode() ? undefined : PAPER_COLUMN, flex: 1, minHeight: 0, gap: SPACE[12] }}>
+          <If when={Boolean(currentNote()) && !editorSourceMode()}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8], paddingLeft: PAPER_MARGIN }}>
+              <If when={Boolean(currentNote()?.pinned)}>
+                <View tooltip={tip(t("notes.card.pinned"))} style={{ flexShrink: 0 }}>
+                  <Icon name="pin" size="sm" tone="muted-foreground" />
                 </View>
+              </If>
+              <View tooltip={tip(formatAbsoluteDateTime(unixOf(currentNote()!.created)))} style={{ flexShrink: 0 }}>
+                <Text style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], numberOfLines: 1 }} class="text-muted-foreground">
+                  {formatRelativeTime(unixOf(currentNote()!.created), locale())}
+                </Text>
               </View>
-            </If>
-            <RichMarkdownEditor
-              testID="notes-fullscreen-rich-editor"
-              mode="block"
-              slashScope="general"
-              enableMention={!props.readOnly}
-              enableTags
-              active={() => props.active() && !sourceMode()}
-              autoFocus={!props.readOnly}
-              defaultValue={draftText}
-              placeholder={t("notes.composer.placeholder")}
-              readOnly={props.readOnly}
-              resolveImageSrc={resolveNoteImageSrc}
-              onRef={(r) => {
-                richRef = r;
-              }}
-              onChange={(v) => {
-                draftText = v;
-                empty.set(v.trim().length === 0);
-                scheduleSave();
-              }}
-              onPasteImage={(ext, bytes) => {
-                const res = notesImportImage(ext, bytes);
-                if (res.error) showToast({ tone: "issues", text: res.error });
-                return res.rel ?? null;
-              }}
-              onInsertImage={handlePickAsset}
-              onSubmit={publishNew}
-              onMentionState={(state) => mention.set(state)}
-              style={{ flex: 1, minHeight: 0 }}
-            />
-          </View>
+            </View>
+          </If>
+          <RichMarkdownEditor
+            testID="notes-fullscreen-rich-editor"
+            mode="block"
+            slashScope="general"
+            enableMention={!props.readOnly}
+            enableTags
+            sourceMode={editorSourceMode()}
+            active={props.active}
+            autoFocus={!props.readOnly}
+            defaultValue={draftText}
+            placeholder={t("notes.composer.placeholder")}
+            readOnly={props.readOnly}
+            resolveImageSrc={resolveNoteImageSrc}
+            onRef={(r) => {
+              richRef = r;
+            }}
+            onChange={(v) => {
+              draftText = v;
+              empty.set(v.trim().length === 0);
+              scheduleSave();
+            }}
+            onPasteImage={(ext, bytes) => {
+              const res = notesImportImage(ext, bytes);
+              if (res.error) showToast({ tone: "issues", text: res.error });
+              return res.rel ?? null;
+            }}
+            onInsertImage={handlePickAsset}
+            onSubmit={publishNew}
+            onMentionState={(state) => mention.set(state)}
+            style={{ flex: 1, minHeight: 0 }}
+          />
         </View>
-      </If>
+      </View>
 
       <If when={showFooter()}>
         <View
           testID="notes-fullscreen-footer"
-          class={sourceMode() ? "border-t border-border bg-card" : "border-t border-border/50 bg-transparent"}
+          class="border-t border-border/50 bg-transparent"
           style={{
             width: "100%",
-            alignItems: sourceMode() ? "stretch" : "center",
-            paddingHorizontal: sourceMode() ? SPACE[12] : GUTTER,
+            alignItems: "center",
+            paddingHorizontal: GUTTER,
             paddingVertical: SPACE[8],
             minHeight: CONTROL.lg,
           }}
@@ -463,8 +329,8 @@ export function NoteFullscreenView(props: {
           <View
             style={{
               width: "100%",
-              maxWidth: sourceMode() ? undefined : PAPER_COLUMN,
-              paddingLeft: sourceMode() ? SPACE[0] : PAPER_MARGIN,
+              maxWidth: PAPER_COLUMN,
+              paddingLeft: PAPER_MARGIN,
               flexDirection: "row",
               alignItems: "center",
               gap: SPACE[8],

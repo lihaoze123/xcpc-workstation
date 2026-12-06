@@ -12,22 +12,26 @@
 
 | 形态 | 适用场景 | 交互特征 |
 | :--- | :--- | :--- |
-| **流式 RichEditor**（Typora / Bear 风） | 笔记顶部短输入框、算法库说明（`SnippetStudio` `notes.md`） | 零左侧边缘控件噪音，聚焦连续打字、Markdown 输入规则、`bubbleMenu`、`/` 与 `@`、行内公式/图片所见即所得 |
-| **Block Editor**（精简版，仅留 `+`） | 全屏笔记长复盘、出题工作室题面与题解（`StudioView`） | 在 `<RichEditor contentLayer>` 中悬停左侧仅保留 `+` 块插入按钮（**去掉 `⋮⋮` 拖拽手柄**），点击快捷插入公式块、代码块、图片、表格、章节与提示块 |
+| **流式 RichEditor**（Typora / Bear 风） | 笔记顶部短输入框与时间线卡片内编辑 | 零左侧边缘控件噪音，聚焦连续打字、Markdown 输入规则、`bubbleMenu`、`/` 与 `@`、行内公式/图片所见即所得 |
+| **Block Editor**（精简版，仅留 `+`） | 全屏笔记长复盘、出题工作室题面与题解（`StudioView`）、算法库说明（`SnippetStudio` `notes.md`） | 在 `<RichEditor contentLayer>` 中悬停左侧仅保留 `+` 块插入按钮（**去掉 `⋮⋮` 拖拽手柄**），点击快捷插入公式块、代码块、图片、表格、章节与提示块 |
 
-- **全屏笔记联动**：切入 `<RichEditor>` 后，笔记全屏页**取消「阅读 / 编辑」两态割裂**，直接以居中单栏专注纸面（约 `760–820px`）的所见即所得可编辑 Block Editor 打开并自动保存（只读工作区自动锁定不可编辑）；全屏按钮图标统一为 `maximize2`，左上角返回按钮文案为「返回笔记」（不出现「时间流」等内部术语）；仅当用户在全屏页切换到「源码模式」时提供左右分栏实时预览。
+- **全屏笔记联动**：切入 `<RichEditor>` 后，笔记全屏页**取消「阅读 / 编辑」两态割裂**，直接以居中单栏专注纸面（约 `760–820px`）的所见即所得可编辑 Block Editor 打开并自动保存（只读工作区自动锁定不可编辑）；全屏按钮图标统一为 `maximize2`，左上角返回按钮文案为「返回笔记」（不出现「时间流」等内部术语）；切到源码时是一栏铺满的源码编辑器，不分栏、不带实时预览。
 - **笔记编辑框左下角 `+` 菜单**：改为 5 项实用菜单（插入图片、添加附件、关联题目 / VP / 模板触发 `@`、插入公式块、插入代码块），不做音频/位置/常驻格式栏。
 
 ---
 
-## 2. 一键「富文本 ⇄ 源码」兜底与 Vim 定位
+## 2. 一键「富文本 ⇄ 源码」与源码编辑器
 
-- **默认态**：所有 Markdown 编辑场景默认以 `<RichEditor>` 打开。
-- **源码兜底**：仅长文档场景（全屏笔记、算法库说明 `notes.md`、出题工作室 `StudioView`）在工具栏提供一键切换按钮（及快捷键）「富文本 ⇄ 源码」；笔记顶部短输入框保持干净不放源码按钮，切入全屏后可随时切源码。切到源码态复用现有 `<Editor>` 源码编辑器，承接：
-  - 出题场景精确行列号编译/Lint 诊断定位与极端排版微调；
-  - 现有 Vim 子集键位模式（`<RichEditor>` 富文本态不强塞 Vim 键位）；
-  - 罕见 Markdown / LaTeX / Typst 边缘语法的直接编辑。
-- **状态同步**：切换模式时按当前 Markdown 文本原子同步，保留未保存状态与撤销边界，零闪白。
+> 2026-12-06 第二轮 `/grill-me` 定稿（出题工作室迁移时一并落地）。
+
+- **默认态**：所有 Markdown 编辑场景默认以 `<RichEditor>` 打开，出题工作室也不例外。
+- **一个全局开关**：全屏笔记、算法库说明与出题工作室的工具栏放同一个「源码 / 富文本」切换（`SourceModeToggle`），状态全局只有一个并持久化，三处共享；笔记顶部短输入框不放。
+- **源码编辑器是真正的源码编辑器**（`ui/editor/SourceEditor.tsx`，NSH `<Editor>`）：
+  - **墨色为主、标记变淡**：正文与标题文字用前景色，标题加粗（`600`），`#` `*` `` ` `` `$` `[ ]`、列表与引用标记、链接地址用 `muted` 灰；代码块内部用 NSH 自带的语法色，围栏行用 `muted`。结构取自 Core 的 `pulldown-cmark` 区间（`Preview.markdownSpans`），关掉 NSH 自带的 Markdown 高亮（它把标题染成紫色）。
+  - **版面**：字体、字号、行高、连字照用「设置 → 编辑器」；行号 `muted`，光标所在行的行号提亮为前景色；不显示当前行底色，行号栏不加分隔线；自动折行；不折叠；正文左右各留 `24`、顶部 `16`；铺满编辑区（工作室隐藏预览时富文本纸面居中限宽，源码仍铺满）；代码块所在行不加底色。
+  - **只保留**行号、`Mod+F` 查找替换与字体设置；不再有 Vim、`/` 菜单、`$` 配对、列表续写、打字机滚动、空行提示、诊断波浪线与粘贴图片。
+- **砍掉源码行号联动**：不再有预览 `Ctrl+点击` 跳源码、`Mod+Shift+L` 从光标定位预览、点诊断跳到出错行；诊断仍然列出，带页码的点击后翻到 PDF 对应页。工作室 tab 栏右侧只留「源码 / 富文本」切换，不再放插入按钮与 Vim 徽标（公式、表格、图片、子任务等走 `/` 菜单）。
+- **状态同步**：切换模式时按当前 Markdown 文本原子同步，零闪白。
 
 ---
 
@@ -57,20 +61,21 @@
 ## 4. Markdown 单一事实源与无损往返护栏
 
 - **磁盘格式零变更**：磁盘上仍是纯 `.md`（`statement*.md`、`editorial.md`、`notes/*.md`、`snippets/*/notes.md`），不写入 ProseMirror JSON，完全兼容 Git、外部编辑器与 MCP Agent。
+- **只在真编辑后写回**：打开、切换模式、失焦都不写盘。编辑器记住载入时的原文与其规范写法，文档仍与载入时一致就输出原文（撤销回原样也还原原字节）；第一次真实编辑后整篇按规范格式写出。原文以换行结尾时写回也保留。
 - **外部修改无损同步**：外部（如 MCP Agent 或外部编辑器）修改 `.md` 经 `notify` 触发时，无未保存改动原地刷新 `<RichEditor>` 文档，有未保存改动走现有冲突二选一提示。
-- **编解码在 Rust Core**：Markdown ⇄ 编辑器文档（ProseMirror JSON）由 `crates/xcpc-convert/src/rich_doc.rs` 完成：读取复用题面管线的 `pulldown-cmark` 方言（GFM + 数学，去掉编辑器 schema 没有的上下标），只在方言留作文本的地方做薄胶水（`==高亮==`、笔记 `#tag`、图片尾随 `{width=…}`、独占行的 `$$…$$` 提升为块级公式）；写出为规范 Markdown 并按方言转义。前端 `markdownCodec.ts` 只经 `Preview.richDocFromMarkdown` / `Preview.richDocToMarkdown` 桥接，不在 TypeScript 中解析 Markdown。
+- **编解码在 Rust Core**：Markdown ⇄ 编辑器文档（ProseMirror JSON）由 `crates/xcpc-convert/src/rich_doc.rs` 完成：读取与题面管线完全同一套 `pulldown-cmark` 方言（GFM + 数学 + 上下标；上下标 `^x^` `~x~` 在编辑器里按原样文字显示，写回不转义），只在方言留作文本的地方做薄胶水（`==高亮==`、笔记 `#tag`、图片尾随 `{width=…}`、独占行的 `$$…$$` 提升为块级公式）；写出为规范 Markdown 并按方言转义。前端 `markdownCodec.ts` 只经 `Preview.richDocFromMarkdown` / `Preview.richDocToMarkdown` 桥接，不在 TypeScript 中解析 Markdown。
 - **往返保真回归测试**：在迁移前建立专门的 Markdown 往返测试集，覆盖全部 `tests/fixtures/olymp-ref/` 基准题面、含 ```` ```typst ```` 原始块、复杂行内/块级公式、GFM 表格、`{width=NN%}` 图片、列表嵌套与中文混排，确保「解析 → 编辑无关段落 → 序列化」不破坏既有语法与 Typst 编译结果。
 
 ---
 
 ## 5. 不做（Phase 10.6 边界）
 - 不将 ProseMirror JSON 落盘替代 `.md`；
-- 不在 `<RichEditor>` 富文本态强行实现 Vim 键位（Vim 用户一键切源码态即可）；
+- 不做 Vim 键位（富文本与源码都不做）；
 - 不做协同编辑、评论批注、多栏排版画布等 Notion 重型文档特性。
 
 ---
 
 ## 6. 实施分批建议
 1. **Batch 1（共用 `<RichMarkdownEditor>` 底座 + 往返保真测试）**：基于 NSH `<RichEditor>` 封装统一组件，落地 `stream` / `block` 双模式、行内气泡公式 + 块级双层公式、图片 `{width=NN%}`、```` ```typst ```` 块、原生表格、`bubbleMenu`、`/` 与 `@` `suggestion`、「富文本 ⇄ 源码」切换，并跑通全量 Markdown 往返回归测试。
-2. **Batch 2（笔记与算法库说明接入）**：替换 `NotesView`（顶部流式 + 全屏 Block Editor）与 `SnippetStudio` `notes.md`（流式），完成实机中文 IME / 长文档 / 粘贴图片 / 撤销重做验收。
-3. **Batch 3（出题工作室接入与收口）**：替换 `StudioView` 题面与题解编辑器（Block Editor + 一键切源码 + 与右侧 Typst 预览的诊断和 `Ctrl+点击` 定位衔接），同步更新双语 `website/` 文档与快捷键说明。
+2. **Batch 2（笔记与算法库说明接入）**：替换 `NotesView`（顶部流式 + 全屏 Block Editor）与 `SnippetStudio` `notes.md`（Block Editor），完成实机中文 IME / 长文档 / 粘贴图片 / 撤销重做验收。
+3. **Batch 3（出题工作室接入与收口）**：替换 `StudioView` 题面与题解编辑器（Block Editor + 一键切源码，不做源码行号联动），同步更新双语 `website/` 文档与快捷键说明。

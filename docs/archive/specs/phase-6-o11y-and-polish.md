@@ -44,7 +44,7 @@
 
 升级至 NSH 0.7.1 并去掉 `vim_bridge.rs` 后，在 Linux GTK4 实机上逐项验证：
 
-1. **字体度量与粗体偏移**：取消 [MarkdownEditor.tsx](../../../apps/desktop/src/ui/studio/MarkdownEditor.tsx) 中对 `heading` / `strong` 禁用 `font-bold` 的规避注释，实测中英混排粗体标题的光标落点、选区高亮与拖拽命中是否仍有漂移；
+1. **字体度量与粗体偏移**：取消 `MarkdownEditor.tsx`（Phase 10.6 已删除） 中对 `heading` / `strong` 禁用 `font-bold` 的规避注释，实测中英混排粗体标题的光标落点、选区高亮与拖拽命中是否仍有漂移；
 2. **中文 IME 合成体验**：验证拼音输入法候选框跟随（含 NSH 0.7 `#3088` caret sink 跟随修复）与连续输入稳定性；
 3. **长文档与 Vim 键位**：验证长题面/多题切换时的滚动流畅度、`overFocused: true` 接管后的 Vim 模式切换，以及斜杠命令、公式悬浮预览与诊断浮层坐标。
 

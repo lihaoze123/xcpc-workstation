@@ -68,7 +68,6 @@ import {
   updateEditorFontSize,
   updateEditorLigatures,
   updateEditorLineHeight,
-  updateEditorVimMode,
   updateLanguagePref,
   workspaceVersion,
   type SettingsSection,
@@ -95,7 +94,6 @@ import {
   editorFontSize,
   editorLigatures,
   editorLineHeight,
-  editorVimMode,
   hasCustomColorOverrides,
   MONO,
   THEME_PRESETS,
@@ -1753,27 +1751,6 @@ function EditorPane() {
             </Text>
             <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-muted-foreground">
               {t("settings.editor.ligaturesDesc")}
-            </Text>
-          </View>
-        </SectionRow>
-
-        <SectionRow
-          trailing={
-            <Switch
-              testID="editor-vim-mode"
-              checked={editorVimMode()}
-              onChange={(e) => updateEditorVimMode(e.checked)}
-              trackClass="w-8 h-[18px] rounded-full bg-input checked:bg-primary transition-colors duration-[120ms]"
-              thumbClass="size-[14px] m-[2px] rounded-full bg-white shadow-sm checked:translate-x-[14px] transition-transform duration-[120ms]"
-            />
-          }
-        >
-          <View style={{ gap: SPACE[2] }}>
-            <Text style={{ fontSize: FONT_SIZE.body, lineHeight: LINE_HEIGHT.body, fontWeight: FONT_WEIGHT.semibold }} class="text-foreground">
-              {t("settings.editor.vimMode")}
-            </Text>
-            <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-muted-foreground">
-              {t("settings.editor.vimModeDesc")}
             </Text>
           </View>
         </SectionRow>

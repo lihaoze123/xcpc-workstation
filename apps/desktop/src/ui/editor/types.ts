@@ -1,9 +1,9 @@
 // Shared types and bilingual label helper for `<RichMarkdownEditor>` (Phase 10.6).
 
 import type { Bounds, StyleProp, ViewStyle } from "nsh";
-import type { EditorDiagnostic, RichEditorSession, RichNodeJSON, RichRange } from "nsh/base";
+import type { RichEditorSession, RichNodeJSON, RichRange } from "nsh/base";
 import { locale } from "../i18n";
-import type { PublishLanguage } from "../studio/SlashPopover";
+import type { PublishLanguage } from "./slashTint";
 
 export type RichEditorMode = "stream" | "block";
 
@@ -31,6 +31,8 @@ export interface RichMarkdownEditorRef {
   triggerMention(): void;
   isFocused(): boolean;
   session(): RichEditorSession | null;
+  /** Closes the source mode's find bar: whether it was open. */
+  closeFind(): boolean;
 }
 
 export interface RichMarkdownEditorProps {
@@ -58,11 +60,9 @@ export interface RichMarkdownEditorProps {
   onInsertImage?: () => void | Promise<void>;
   /** Handles pasted image bytes; return the saved relative path to insert an `image` node. */
   onPasteImage?: (ext: string, bytes: Uint8Array) => string | null | Promise<string | null>;
-  /** Controlled source-mode flag. When `true`, renders `<MarkdownEditor>` with atomic sync. */
+  /** Controlled source-mode flag. When `true`, renders `<SourceEditor>` with the text carried over. */
   sourceMode?: boolean;
   onSourceModeChange?: (sourceMode: boolean) => void;
-  /** Diagnostics passed through to `<MarkdownEditor>` in source mode. */
-  diagnostics?: EditorDiagnostic[];
   /** Called on `Mod+Enter` (submit / finish). */
   onSubmit?: () => void;
   /** Called on `Escape` when no popover/inline-editor is open. */
@@ -72,11 +72,8 @@ export interface RichMarkdownEditorProps {
   /** Maximum height in points (especially useful in `stream` mode). */
   maxHeight?: number;
   autoFocus?: boolean;
-  /** Passed to `<MarkdownEditor>` in source mode. Defaults to `() => true`. */
+  /** Whether the editor is the one in view (source mode binds `Mod+F` only then). Defaults to `() => true`. */
   active?: () => boolean;
-  hidden?: boolean;
-  previewHidden?: boolean;
-  typewriter?: boolean;
   ref?: (ref: RichMarkdownEditorRef) => void;
   onRef?: (ref: RichMarkdownEditorRef) => void;
   testID?: string;

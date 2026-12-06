@@ -1,6 +1,6 @@
 # Publishing Studio
 
-The Publishing Studio is the core writing and typesetting environment of XCPC Workstation: the left sidebar shows the problem outline and contest overview, the center pane hosts the Markdown / LaTeX / Typst editor, and the right pane renders a tiled, incremental live preview powered by the native Typst engine. Both single-problem editing and full-contest editing share this same studio interface.
+The Publishing Studio is the core writing and typesetting environment of XCPC Workstation: the left sidebar shows the problem outline and contest overview, the center pane hosts the statement and editorial editor (WYSIWYG by default, one click away from the Markdown source), and the right pane renders a tiled, incremental live preview powered by the native Typst engine. Both single-problem editing and full-contest editing share this same studio interface.
 
 ![XCPC Workstation Publishing Studio: outline sidebar, editor, and live preview](../assets/images/studio.png)
 
@@ -45,21 +45,21 @@ Images must reside inside the current problem directory (storing them under `ass
 
 Images without a `{width=...}` attribute are typeset inline.
 
-## Slash Commands (`/`) & Floating Math Preview
+## Rich Text Editing & Source
+
+### WYSIWYG Statement Paper
+
+Statements and editorials open on a rich text paper by default: headings, lists, tables, and code blocks show as typeset, inline `$...$` and display `$$...$$` math render instantly, and clicking a formula edits its TeX. Hover the `+` to the left of a block to add a block below it with the `/` menu open; selecting text brings up a format bar (bold, italic, inline code, inline math, link).
+
+The file on disk stays the same `.md`: opening it or switching modes never rewrites it. Only a real edit saves, written as canonical Markdown.
 
 ### Slash Command Menu (`/`)
 
-Type `/` at the start of a line or after whitespace to open the slash command popover below the caret, with filtering by English keywords, Chinese keywords, or pinyin initials:
+Type `/` at the start of a line or after whitespace to open the block menu, filtered by Chinese or English keywords and pinyin prefixes: headings, lists, task list, quote, C++ code block, display math, piecewise function (`\begin{cases}`), matrix (`\begin{bmatrix}`), table, image (opens **Assets**), and divider. The Publishing Studio adds the subtask scoring table, the **Note** and **Interaction** sections, and the raw ```` ```typst ```` block. Prose templates (subtasks, notes, interaction) follow the problem's publishing language.
 
-- **Basic (6-item row)**: **Heading 2**, **Heading 3**, **Bulleted List**, **Numbered List**, **Blockquote**, **Inline Math** (`$...$`).
-- **Common**: **Display Math** (`$$...$$`), **Insert Image** (opens **Assets**), **Markdown Table**, **C++ Code Block**.
-- **Statement & Advanced**: **Piecewise Function** (`\begin{cases}`), **Matrix** (`\begin{bmatrix}`), **Subtask Scoring Table**, **Note Section**, **Interaction Section**, **Raw Typst Block** (```` ```typst ````).
+### One-Click Source
 
-Templates that insert prose (tables, subtasks, notes, interaction sections) automatically match the current problem's publishing language (Chinese or English).
-
-### Floating Math Preview
-
-When the caret moves inside an inline (`$...$`) or display (`$$...$$`) math expression, a compact floating preview card appears above the editor so you can verify syntax and rendered output without shifting focus to the full-page PDF preview.
+**Source** at the top right of the editor switches to the Markdown source editor and **Rich text** switches back. The choice is shared by Notes, snippet notes, and the Publishing Studio, and it is remembered. The source editor has line numbers and `Ctrl+F` find and replace; prose and headings are in ink, markers such as `#`, `*`, and `$` are dimmed, and code blocks are syntax-colored. Font, size, line height, and ligatures are under **Settings → Editor**.
 
 ## Samples & Assets
 
@@ -73,12 +73,11 @@ Samples are stored **only in the problem's `samples/` directory** (`01.in` / `01
 
 ### Assets Gallery
 
-Open **Assets** from the editor toolbar or the `/image` slash command to manage images under `problems/<slug>/assets/`: import local images, inspect thumbnails or full-size lightbox previews with pixel dimensions and file sizes, jump to referencing lines in the statement or editorial, safely rename files (automatically updating Markdown references), batch-clean unused files, insert Markdown references at the caret, or apply width presets (`50%` / `75%` / `100%`) to referenced images.
+Open **Assets** from the image item of the `/` menu or the Properties panel to manage images under `problems/<slug>/assets/`: import local images, inspect thumbnails or full-size lightbox previews with pixel dimensions and file sizes, open the statement or editorial that references an image, safely rename files (automatically updating Markdown references), batch-clean unused files, insert Markdown references at the caret, or apply width presets (`50%` / `75%` / `100%`) to referenced images.
 
-## Focus Mode, Practical Vim Subset & Bilingual Writing
+## Focus Mode & Bilingual Writing
 
-- **Focus Mode**: Collapse both the left outline and right preview with one click to leave a centered editing column (760px max width) with typewriter-centered scrolling. Outside **Focus Mode**, you can also toggle the right preview pane independently.
-- **Practical Vim Mode**: Enable built-in **Vim Mode** under **Settings → Editor**. Supports `Normal`, `Insert`, `Visual`, and `Visual-Line` modes, covering core motions (`hjkl`, `w/b/e`, `0/$`, `gg/G`), editing (`i/a/I/A/o/O`, `x`, `dd/yy/p/P`, `u`, `Ctrl+r`), visual operators (`v/V` with `d/y/c`), and inner text objects (`ci`/`di`/`yi` with `w`, `$`, `(`, `)`, `"`, `'`, `` ` ``), while preserving `Ctrl+*` / `Alt+*` application shortcuts (`Ctrl+r` performs redo in Normal mode).
+- **Focus Mode**: Collapse both the left outline and right preview with one click to leave a centered editing paper. Outside **Focus Mode**, you can also toggle the right preview pane independently.
 - **Bilingual Writing**: A single problem directory can hold both `statement.zh.md` and `statement.en.md` (or a single `statement.md`) while sharing one set of `samples/`, limits, and `assets/`. Switch contest language in **Properties → Info** (or the `language` field in `contest.toml`), or pass `--language` when building a single problem via CLI; the engine selects the corresponding statement file and adapts template headings and limit labels automatically.
 
 ## Live Diagnostics & Preflight Checks
@@ -88,4 +87,4 @@ As you edit, the studio continuously runs `xcpc-lint` preflight checks and Typst
 - **Structural & Asset Preflight (`xcpc-lint`)**: Detects missing referenced problems or images (including external URLs or escaping paths), missing template files, unpaired or non-sequential sample numbering (not starting from `01`), missing Input/Output sections (or missing Interaction section for interactive problems, or missing Subtasks section when `[[subtask]]` is declared), and missing `editorial.md` when exporting editorials or finalizing a contest.
 - **Compilation & Layout Overflow Checks**: Detects LaTeX math conversion errors, Typst template or raw-block errors/warnings, and overflow warnings when prose, formulas, graphics, or images exceed the page margins.
 
-Click any diagnostic entry to jump directly to the corresponding Markdown line or preview page.
+Click a diagnostic with a page number to turn the preview to that page.

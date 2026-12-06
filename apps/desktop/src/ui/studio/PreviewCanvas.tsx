@@ -29,7 +29,6 @@ import {
   type PreviewResult,
   type PreviewStart,
   type PreviewView,
-  type SourceLocationJs,
 } from "xcpc-workstation/native";
 import { ErrorDisplay } from "../ErrorDisplay";
 import { Icon, type IconName } from "../Icon";
@@ -208,30 +207,6 @@ function viewFor(
   return out;
 }
 
-function hitPage(
-  list: readonly PageSize[],
-  z: number,
-  left: number,
-  x: number,
-  y: number,
-  topPad: number,
-): { page: number; xPt: number; yPt: number } | null {
-  if (list.length === 0 || z <= 0) return null;
-  const g = pageGap(z);
-  let top = topPad;
-  for (let i = 0; i < list.length; i++) {
-    const h = list[i].height * z;
-    if (y >= top && y <= top + h) {
-      const xPt = (x - left) / z;
-      const yPt = (y - top) / z;
-      if (xPt < 0 || xPt > list[i].width) return null;
-      return { page: i, xPt, yPt };
-    }
-    top += h + g;
-  }
-  return null;
-}
-
 export interface CanvasController {
   /** Typesets the request again (its text changed). */
   compile(): void;
@@ -255,13 +230,12 @@ export function PreviewCanvas(props: {
   request: () => PreviewRequest | undefined;
   controller: (c: CanvasController) => void;
   onResult?: (result: PreviewResult) => void;
-  onLocate?: (loc: SourceLocationJs) => void;
   onDiagnostic?: (d: PreviewDiagnostic) => void;
   /** Room the drawer covers on the right: the HUD centers in what is left. */
   inset?: number;
   /** The floating HUD (the studio's); a glance elsewhere goes without. */
   hud?: boolean;
-  /** Reader mode (§8.1): fit-width continuous vertical scroll, 16pt side margins, 12pt page gap, no HUD/zoom/Ctrl+click jump. */
+  /** Reader mode (§8.1): fit-width continuous vertical scroll, 16pt side margins, 12pt page gap, no HUD/zoom. */
   readerMode?: boolean;
   /** False while hidden (`display: none`): keeps rendered pages warm without compiling or rasterizing. */
   active?: boolean;
@@ -1258,14 +1232,6 @@ export function PreviewCanvas(props: {
     },
   });
 
-  function locate(e: { pagePosition: { x: number; y: number } }) {
-    const at = viewportAt(e.pagePosition);
-    const hit = hitPage(pages(), zoom(), left(), at.x, at.y + scrollY(), topPad());
-    if (!hit) return;
-    const loc = preview.locateClick(hit.page, hit.xPt, hit.yPt);
-    if (loc) props.onLocate?.(loc);
-  }
-
   // Hide HUD smoothly on narrow panes when the Inspector drawer is open so it is never clipped,
   // or after pointer leaves the preview area for 1.5s.
   const hudClipped = computed(() => inset() > 0 && pane().width > 0 && availableWidth() < 320);
@@ -1386,10 +1352,6 @@ export function PreviewCanvas(props: {
             if (isReader() && !hasHud()) return;
             wakeHud();
             zoomPinch(e.delta, e.phase, viewportAt(e.pagePosition));
-          }}
-          onPress={(e) => {
-            if (isReader()) return;
-            if (e.modifiers.control || e.modifiers.platform) locate(e);
           }}
           onMouseMove={(e) => {
             if (isReader()) return;

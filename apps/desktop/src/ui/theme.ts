@@ -544,46 +544,6 @@ export const editorMono = computed(() => {
 /** Reactive monospace font family for read-only code views. */
 export const monoFont = computed(() => (fontsReady() ? MONO : "monospace"));
 
-/**
- * Paper-and-ink semantic highlight classes for `MarkdownEditor`, reactive to `colorScheme()`.
- * Kept restrained on light/dark ink palettes so math commands and fenced code stay legible
- * without turning the statement source into a neon IDE theme.
- */
-export interface EditorInk {
-  readonly mathCommand: string;
-  readonly mathOperator: string;
-  readonly mathDelimiterMatch: string;
-  readonly codeKeyword: string;
-  readonly codeComment: string;
-  readonly codeString: string;
-  readonly codeNumber: string;
-}
-
-const EDITOR_INK_LIGHT: EditorInk = {
-  mathCommand: "text-[#7C5338]",
-  mathOperator: "text-[#9A7456]",
-  mathDelimiterMatch: "font-semibold text-[#7C5338] bg-[#7C5338]/12",
-  codeKeyword: "text-[#1D5A73]",
-  codeComment: "italic text-[#8A8A93]",
-  codeString: "text-[#2B6648]",
-  codeNumber: "text-[#8C5328]",
-};
-
-export const EDITOR_INK_DARK: EditorInk = {
-  mathCommand: "text-[#D4A373]",
-  mathOperator: "text-[#B8936A]",
-  mathDelimiterMatch: "font-semibold text-[#D4A373] bg-[#D4A373]/18",
-  codeKeyword: "text-[#76B5CE]",
-  codeComment: "italic text-[#82828C]",
-  codeString: "text-[#74B894]",
-  codeNumber: "text-[#D69F6E]",
-};
-
-/** Returns the active appearance's paper-and-ink editor syntax classes (reactive). */
-export function editorInk(): EditorInk {
-  return colorScheme() === "dark" ? EDITOR_INK_DARK : EDITOR_INK_LIGHT;
-}
-
 /** Inline code on paper (editor and reader): a muted fill, a hairline rim and a warm ink, a quiet
  *  layer off the prose. */
 export const INLINE_CODE_CLASS = "bg-muted border border-border/60 rounded-md text-[#7A4E33] dark:text-[#D9B48F]";
@@ -737,7 +697,6 @@ export type AppearanceMode = "system" | "light" | "dark";
 export const DEFAULT_EDITOR_FONT_SIZE = 13.5;
 export const DEFAULT_EDITOR_LINE_HEIGHT = 1.55;
 export const DEFAULT_EDITOR_LIGATURES = true;
-export const DEFAULT_EDITOR_VIM_MODE = false;
 
 /** User-selected appearance mode: `"system"`, `"light"`, or `"dark"`. */
 export const appearanceMode = signal<AppearanceMode>("system");
@@ -751,8 +710,9 @@ export const editorLineHeight = signal<number>(DEFAULT_EDITOR_LINE_HEIGHT);
 /** Whether programming ligatures are enabled in the code/statement editor. */
 export const editorLigatures = signal<boolean>(DEFAULT_EDITOR_LIGATURES);
 
-/** Whether practical-subset Vim mode is enabled in the Markdown editor (default off). */
-export const editorVimMode = signal<boolean>(DEFAULT_EDITOR_VIM_MODE);
+/** Whether Markdown shows as its source rather than the rich paper: one switch for 笔记,
+ *  出题工作室 and 代码模板, remembered across launches (default the rich paper). */
+export const editorSourceMode = signal<boolean>(false);
 
 /** Switches the app's appearance immediately via NSH's native `setColorScheme`. */
 export function setAppearanceMode(mode: AppearanceMode): void {
@@ -782,9 +742,9 @@ export function setEditorLigatures(enabled: boolean): void {
   editorLigatures.set(Boolean(enabled));
 }
 
-/** Toggles Vim practical-subset mode in the editor. */
-export function setEditorVimMode(enabled: boolean): void {
-  editorVimMode.set(Boolean(enabled));
+/** Shows Markdown as its source (`true`) or as the rich paper. */
+export function setEditorSourceMode(enabled: boolean): void {
+  editorSourceMode.set(Boolean(enabled));
 }
 
 export interface AppearancePrefs {
@@ -792,7 +752,7 @@ export interface AppearancePrefs {
   editorFontSize?: number;
   editorLineHeight?: number;
   editorLigatures?: boolean;
-  editorVimMode?: boolean;
+  editorSourceMode?: boolean;
 }
 
 /** Applies a batch of persisted appearance & editor typography preferences. */
@@ -802,6 +762,6 @@ export function applyAppearancePrefs(prefs: AppearancePrefs): void {
     if (prefs.editorFontSize !== undefined) setEditorFontSize(prefs.editorFontSize);
     if (prefs.editorLineHeight !== undefined) setEditorLineHeight(prefs.editorLineHeight);
     if (prefs.editorLigatures !== undefined) setEditorLigatures(prefs.editorLigatures);
-    if (prefs.editorVimMode !== undefined) setEditorVimMode(prefs.editorVimMode);
+    if (prefs.editorSourceMode !== undefined) setEditorSourceMode(prefs.editorSourceMode);
   });
 }

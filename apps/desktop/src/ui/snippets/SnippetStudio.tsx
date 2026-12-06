@@ -5,7 +5,7 @@
 import { cleanup, Clipboard, colorScheme, computed, effect, keymap, Scroll, signal, Text, View } from "nsh";
 import { Editor, Input, ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import type { PreviewRequest } from "xcpc-workstation/native";
-import { edText, RichMarkdownEditor, type RichMarkdownEditorRef } from "../editor";
+import { edText, RichMarkdownEditor, SourceModeToggle, type RichMarkdownEditorRef } from "../editor";
 import { Icon } from "../Icon";
 import { t, type MessageKey } from "../i18n";
 import { Btn, Chip, createTransientFlag, DelayedSpinner, IconBtn, Segmented, tip, TruncText } from "../kit";
@@ -29,7 +29,7 @@ import {
   snippetsRevision,
   spaceEnabled,
 } from "../store";
-import { editorFontSize, editorLineHeight, MONO, monoFont } from "../theme";
+import { editorFontSize, editorLineHeight, editorSourceMode, MONO, monoFont } from "../theme";
 import {
   encodeStringPatch,
   parseJsonPayload,
@@ -54,7 +54,6 @@ export function SnippetStudio(props: { active: boolean }) {
   const infoOpen = signal(false);
   const codeText = signal("");
   const notesText = signal("");
-  const notesSourceMode = signal(false);
   const dirtyCode = signal(false);
   const dirtyNotes = signal(false);
   const verifying = signal(false);
@@ -233,7 +232,6 @@ export function SnippetStudio(props: { active: boolean }) {
     if (changed) {
       dirtyCode.set(false);
       dirtyNotes.set(false);
-      notesSourceMode.set(false);
     }
     loadDetail(s, changed);
     if (!changed) {
@@ -462,19 +460,7 @@ export function SnippetStudio(props: { active: boolean }) {
                 <Segmented items={tabItems()} value={tab()} onChange={(v) => tab.set(v)} itemWidth={68} underline />
                 <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6] }}>
                   <If when={tab() === "notes"}>
-                    <Btn
-                      testID="snippet-notes-source-toggle"
-                      variant="ghost"
-                      size="sm"
-                      icon={notesSourceMode() ? "fileText" : "code"}
-                      label={notesSourceMode() ? edText("富文本", "Rich") : edText("源码", "Source")}
-                      tooltip={tip(
-                        notesSourceMode()
-                          ? edText("切换为富文本编辑", "Switch to rich text")
-                          : edText("切换为 Markdown 源码", "Switch to Markdown source"),
-                      )}
-                      onPress={() => notesSourceMode.set(!notesSourceMode())}
-                    />
+                    <SourceModeToggle testID="snippet-notes-source-toggle" />
                   </If>
                   <If when={!!slug()}>
                     <NotesEntry testID="snippet-studio-notes" link={`snippets:${slug()}`} />
@@ -528,27 +514,18 @@ export function SnippetStudio(props: { active: boolean }) {
                 >
                   <RichMarkdownEditor
                     testID="snippet-notes-editor"
-                    mode="stream"
+                    mode="block"
                     slashScope="general"
                     value={notesText()}
-                    sourceMode={notesSourceMode()}
-                    onSourceModeChange={(next) => notesSourceMode.set(next)}
+                    sourceMode={editorSourceMode()}
                     readOnly={info().readOnly || tab() !== "notes"}
                     active={() => props.active && tab() === "notes"}
-                    hidden={tab() !== "notes"}
                     placeholder={edText(
                       "输入算法说明、复杂度分析与易错点… 输入 / 插入块",
                       "Write algorithm notes, complexity, or tips… Type / for blocks",
                     )}
                     class="bg-card"
-                    style={{
-                      flex: 1,
-                      height: "100%",
-                      paddingLeft: notesSourceMode() ? undefined : SPACE[12],
-                      paddingRight: notesSourceMode() ? undefined : SPACE[12],
-                      paddingTop: notesSourceMode() ? undefined : SPACE[8],
-                      paddingBottom: notesSourceMode() ? undefined : SPACE[8],
-                    }}
+                    style={{ flex: 1 }}
                     onRef={(r) => {
                       notesEditorRef = r;
                     }}

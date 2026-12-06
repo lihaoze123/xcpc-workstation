@@ -8,7 +8,7 @@ import { Icon } from "../Icon";
 import { t, type MessageKey } from "../i18n";
 import { FOCUS_RING, TruncText } from "../kit";
 import { SectionEmpty } from "../layout";
-import { tintPalette, type SlashTint } from "../studio/SlashPopover";
+import { tintPalette, type SlashTint } from "../editor/slashTint";
 import { popoverShadow } from "../theme";
 import { anchorOrigin, colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, overlayTransform, overlayTransition, RADIUS, SPACE, type AnchorPlacement } from "../tokens";
 import { LINK_ICON, labelText } from "./linkUi";

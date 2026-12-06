@@ -5,7 +5,7 @@
 // - custom `image` node view with `{width=NN%}` presets + `onPasteFiles` image paste
 // - `bubbleMenu` holds the `/` menu (native slash suggestion) or the selection format bar
 // - block mode: a hover `+` in the margin adds a block below with the `/` menu open in it
-// - seamless atomic switching to `<MarkdownEditor>` when `sourceMode` is true
+// - `sourceMode` swaps in `<SourceEditor>`, the plain Markdown source, with the text carried over
 
 import {
   cleanup,
@@ -27,7 +27,6 @@ import {
   setNode,
   setSuggestionOpen,
   setTextSelection,
-  type EditorRef,
   type RichEditorClasses,
   type RichEditorRef,
   type RichEditorStyles,
@@ -35,10 +34,10 @@ import {
 } from "nsh/base";
 import { Icon } from "../Icon";
 import { FOCUS_RING, tip } from "../kit";
-import { MarkdownEditor, type MarkdownEditorActions } from "../studio/MarkdownEditor";
 import { INLINE_CODE_CLASS, MONO, SANS } from "../theme";
 import { CONTROL, hoverHighlightTransition, FONT_SIZE, LINE_HEIGHT, RADIUS, READING, SPACE, TYPE } from "../tokens";
 import { BubbleMenuBar } from "./BubbleMenuBar";
+import { SourceEditor, type SourceEditorRef } from "./SourceEditor";
 import {
   applyMathInputRules,
   applyTagInputRules,
@@ -239,8 +238,7 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
   let suppressEmit = false;
   let prevSourceMode = Boolean(props.sourceMode);
   let richRef: RichEditorRef | undefined;
-  let sourceEditorRef: EditorRef | undefined;
-  let sourceActions: MarkdownEditorActions | undefined;
+  let sourceEditorRef: SourceEditorRef | undefined;
   let lastSlashKeyCount = 0;
   let mentionWasActive = false;
   let convertingMath = false;
@@ -286,6 +284,17 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
   };
   syncCancelCapture();
 
+  // What was loaded, as given and as the codec writes it back: while the document still writes
+  // as it did when loaded, its text is the loaded one, byte for byte. Opening a file (or the
+  // editor normalizing it) never rewrites it; only a real edit does, and undoing every edit
+  // gives the original bytes back. A file that ends with a newline keeps it.
+  let loaded = { text: lastMarkdown, canonical: "" };
+  const currentMarkdown = () => {
+    const md = richDocToMarkdown(session.getJSON());
+    if (md === loaded.canonical) return loaded.text;
+    return md && loaded.text.endsWith("\n") ? `${md}\n` : md;
+  };
+
   const parseOpts = () => (props.enableTags ? { parseInlineTags: true } : undefined);
   const initialDoc = markdownToRichDoc(lastMarkdown, parseOpts());
   const session = createRichEditor({
@@ -300,6 +309,16 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
     doc: initialDoc,
     editable: !props.readOnly,
   });
+  loaded.canonical = richDocToMarkdown(session.getJSON());
+
+  /** Puts `md` into the rich session as the new loaded text (no change is emitted). */
+  function loadRich(md: string) {
+    suppressEmit = true;
+    session.setContent(markdownToRichDoc(md, parseOpts()), "json");
+    suppressEmit = false;
+    loaded = { text: md, canonical: richDocToMarkdown(session.getJSON()) };
+    rev.set(untracked(rev) + 1);
+  }
 
   let lastSlashQuery: string | null = null;
 
@@ -432,7 +451,7 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
     rev.set(untracked(rev) + 1);
     syncSuggestions();
     if (suppressEmit) return;
-    const md = richDocToMarkdown(session.getJSON());
+    const md = currentMarkdown();
     if (md !== lastMarkdown) {
       lastMarkdown = md;
       props.onChange?.(md);
@@ -464,14 +483,8 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
     const ext = props.value;
     if (ext === undefined || ext === lastMarkdown) return;
     lastMarkdown = ext;
-    if (props.sourceMode) {
-      sourceEditorRef?.setValue(ext);
-    } else {
-      suppressEmit = true;
-      session.setContent(markdownToRichDoc(ext, parseOpts()), "json");
-      suppressEmit = false;
-      rev.set(untracked(rev) + 1);
-    }
+    if (props.sourceMode) sourceEditorRef?.setValue(ext);
+    else loadRich(ext);
   });
 
   // Atomic sync when toggling between rich mode and source mode.
@@ -488,13 +501,10 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
         mentionWasActive = false;
         props.onMentionState?.(null);
       }
-      lastMarkdown = richDocToMarkdown(session.getJSON());
+      lastMarkdown = currentMarkdown();
     } else {
-      // Source -> Rich: atomically load latest markdown into ProseMirror session.
-      suppressEmit = true;
-      session.setContent(markdownToRichDoc(lastMarkdown, parseOpts()), "json");
-      suppressEmit = false;
-      rev.set(untracked(rev) + 1);
+      // Source -> Rich: the source's text is the loaded one.
+      loadRich(lastMarkdown);
     }
   });
 
@@ -520,24 +530,18 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
     },
     getMarkdown() {
       if (disposed || props.sourceMode) return lastMarkdown;
-      return richDocToMarkdown(session.getJSON());
+      return currentMarkdown();
     },
     setMarkdown(md: string) {
       lastMarkdown = md;
       if (disposed) return;
-      if (props.sourceMode) {
-        sourceEditorRef?.setValue(md);
-      } else {
-        suppressEmit = true;
-        session.setContent(markdownToRichDoc(md, parseOpts()), "json");
-        suppressEmit = false;
-        rev.set(untracked(rev) + 1);
-      }
+      if (props.sourceMode) sourceEditorRef?.setValue(md);
+      else loadRich(md);
     },
     insertImage(src: string, alt = "") {
       if (disposed) return;
       if (props.sourceMode) {
-        void sourceActions?.insertImage(src);
+        sourceEditorRef?.insert(`![${alt}](${src})`);
         return;
       }
       session.run(
@@ -551,7 +555,7 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
     insertBlockMath(latex = "") {
       if (disposed) return;
       if (props.sourceMode) {
-        sourceActions?.displayMath();
+        sourceEditorRef?.insert(`$$\n${latex}\n$$`);
         return;
       }
       session.run(
@@ -565,10 +569,7 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
     insertCodeBlock(lang = "cpp") {
       if (disposed) return;
       if (props.sourceMode) {
-        const snippet = `\`\`\`${lang}\n\n\`\`\``;
-        lastMarkdown = lastMarkdown ? `${lastMarkdown}\n\n${snippet}` : snippet;
-        sourceEditorRef?.setValue(lastMarkdown);
-        props.onChange?.(lastMarkdown);
+        sourceEditorRef?.insert(`\`\`\`${lang}\n\n\`\`\``);
         return;
       }
       session.run(setNode("codeBlock", { language: lang }));
@@ -586,11 +587,14 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
     },
     isFocused() {
       if (disposed) return false;
-      if (props.sourceMode) return sourceActions?.isFocused() ?? false;
+      if (props.sourceMode) return sourceEditorRef?.isFocused() ?? false;
       return session.isFocused;
     },
     session() {
       return disposed || props.sourceMode ? null : session;
+    },
+    closeFind() {
+      return Boolean(props.sourceMode) && (sourceEditorRef?.closeFind() ?? false);
     },
   };
 
@@ -767,27 +771,18 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
       <If
         when={!props.sourceMode}
         else={
-          <MarkdownEditor
-            active={props.active ?? (() => true)}
-            hidden={props.hidden}
-            previewHidden={props.previewHidden}
-            typewriter={props.typewriter}
+          <SourceEditor
+            active={props.active}
             defaultValue={lastMarkdown}
             placeholder={props.placeholder}
-            publishLanguage={props.publishLanguage}
-            readOnly={Boolean(props.readOnly)}
-            diagnostics={props.diagnostics ?? []}
+            readOnly={props.readOnly}
             autoFocus={props.autoFocus}
+            compact={props.mode === "stream" ? { minRows: 3, maxRows: 16 } : undefined}
+            onSubmit={props.onSubmit}
+            onCancel={props.onCancel}
             onRef={(r) => {
               sourceEditorRef = r;
             }}
-            onActions={(a) => {
-              sourceActions = a;
-            }}
-            onInsertImage={props.onInsertImage}
-            onPasteImage={props.onPasteImage}
-            onSubmit={props.onSubmit}
-            onCancel={props.onCancel}
             onChange={(md) => {
               lastMarkdown = md;
               props.onChange?.(md);

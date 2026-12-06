@@ -1,14 +1,16 @@
 // The immersive publishing studio (§2.2): the outline of a contest, the editor with its
-// merged single-row tab/toolbar bar (题面 | 样例 | 题解 + 4 compact insert icons), the
-// paper preview, and the publishing drawer.
+// merged single-row tab bar (题面 | 样例 | 题解, and the source/rich switch), the paper preview,
+// and the publishing drawer.
 //
 // The editor stays mounted when switching to 样例 (`display: none/flex`) so undo history,
-// carets, and scroll survive. Typing debounces preview compilation (100 ms single problem,
-// 200 ms contest) and auto-saves after 500 ms with SHA-256 conflict detection. Ctrl+click
-// on the preview locates Markdown source; Mod+Shift+L locates the preview from the caret.
+// carets, and scroll survive. The statement and the editorial edit on the rich paper
+// (`RichMarkdownEditor`, block mode) or as their source, one switch shared with 笔记. A file is
+// written only after a real edit: opening one never rewrites it. Typing debounces preview
+// compilation (100 ms single problem, 200 ms contest) and auto-saves after 500 ms with SHA-256
+// conflict detection.
 
 import { batch, cleanup, Clipboard, computed, effect, keymap, signal, Text, untracked, View, windowSize } from "nsh";
-import { ResizablePanel, ResizablePanelGroup, type EditorDiagnostic, type EditorRef } from "nsh/base";
+import { ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import type {
   ActionResult,
   CleanUnusedAssetsResultJs,
@@ -17,16 +19,16 @@ import type {
   PreviewDiagnostic,
   PreviewRequest,
   PreviewStart,
-  SourceLocationJs,
   WorkspaceFile,
 } from "xcpc-workstation/native";
 import { createFreeze } from "../Contest";
+import { PAPER_COLUMN, RichMarkdownEditor, SourceModeToggle, type RichMarkdownEditorRef } from "../editor";
 import { ErrorDisplay } from "../ErrorDisplay";
 import { locale, t, type MessageKey } from "../i18n";
 import { Btn, FOCUS_RING, IconBtn, Lock, Segmented, tip, TruncText } from "../kit";
 import { EmptyState, InsetPanel } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
-import { adaptiveCompileDelayMs, minimalEdit, ratioOf, type Book } from "../logic";
+import { adaptiveCompileDelayMs, ratioOf, type Book } from "../logic";
 import { setToastBottomLift, showToast } from "../Toast";
 import {
   parseJsonReport,
@@ -62,7 +64,7 @@ import {
 import { afterNextPaint } from "../frame";
 import { isReducedMotion, panelExitMs, panelTransform, panelTransition } from "../tokens";
 import { traceInteraction, traceSpan, traceUntilPaint } from "../trace";
-import { popoverShadow, token } from "../theme";
+import { editorSourceMode, popoverShadow, token } from "../theme";
 import { TitleBar } from "../TitleBar";
 import { AssetsGalleryModal } from "./AssetsGalleryModal";
 import { BuildConsole, type BuildConsoleController } from "./BuildConsole";
@@ -72,9 +74,7 @@ import type { StatusMarkKind } from "./StatusSlot";
 import { markForAuditRow } from "./statusLogic";
 import { ExportButton } from "./ExportButton";
 import { Inspector, INSPECTOR_WIDTH } from "./Inspector";
-import { MarkdownEditor, type MarkdownEditorActions } from "./MarkdownEditor";
 import { InitPackageModal } from "./PackageModals";
-import type { VimMode } from "./vim";
 import { Outline } from "./Outline";
 import { PreviewCanvas, type CanvasController } from "./PreviewCanvas";
 import { Samples } from "./Samples";
@@ -110,24 +110,6 @@ const TAB_DEFS: readonly { value: Tab; labelKey: MessageKey; keys: string }[] = 
   { value: "samples", labelKey: "studio.tab.samples", keys: "alt+2" },
   { value: "editorial", labelKey: "studio.tab.editorial", keys: "alt+3" },
 ];
-
-/** Computes a non-zero-width range on `lineStr` starting at `col` so diagnostics show a visible squiggle and hover target. */
-function diagnosticRange(lineStr: string, line: number, column: number) {
-  const startCol = Math.max(0, Math.min(column, lineStr.length));
-  if (lineStr.length === 0) {
-    return { start: { line, column: 0 }, end: { line, column: 0 } };
-  }
-  // If column is at/past end of line, mark the last character.
-  if (startCol >= lineStr.length) {
-    return { start: { line, column: Math.max(0, lineStr.length - 1) }, end: { line, column: lineStr.length } };
-  }
-  // Extend through a contiguous token (word/command/math run), else to the end of the line (capped at 40 chars).
-  const rest = lineStr.slice(startCol);
-  const tokenMatch = rest.match(/^(?:\\[A-Za-z]+|\$+|\S+)/);
-  const spanLen = tokenMatch ? Math.min(tokenMatch[0].length, 40) : Math.min(rest.length, 24);
-  const endCol = Math.min(lineStr.length, startCol + Math.max(1, spanLen));
-  return { start: { line, column: startCol }, end: { line, column: endCol } };
-}
 
 export function StudioView(props: { active: boolean }) {
   // The studio keeps what it showed while hidden, so coming back is instant.
@@ -317,10 +299,8 @@ export function StudioView(props: { active: boolean }) {
   const exportedSeq = signal(0);
   const lastOjRevealPath = signal<string | undefined>(undefined);
   const notice = signal<UiError | undefined>(undefined);
-  const vimMode = signal<VimMode | undefined>(undefined);
   const freeze = createFreeze();
   let canvas: CanvasController | undefined;
-  let editorActions: MarkdownEditorActions | undefined;
   const buildConsole = signal<BuildConsoleController | undefined>(undefined);
 
   const rev = activeRevision(() => props.active);
@@ -462,15 +442,13 @@ export function StudioView(props: { active: boolean }) {
   const conflict = signal<{ text: string; hash: string } | undefined>(undefined);
   let text = "";
   let dirty = false;
-  let slashActive = false;
   let saveTimer: number | undefined;
   let compileTimer: number | undefined;
-  let editor: EditorRef | undefined;
-  let editorPath = "";
+  let editor: RichMarkdownEditorRef | undefined;
 
-  // One MarkdownEditor per recently opened file (LRU): switching back to a file
-  // is a display flip instead of rebuilding NSH's <Editor> (40-100ms), and each
-  // file keeps its own undo stack, caret and scroll. Hidden ones are inactive.
+  // One editor per recently opened file (LRU): switching back to a file is a
+  // display flip instead of rebuilding the editor, and each file keeps its own
+  // undo stack, caret and scroll. Hidden ones are inactive.
   const EDITOR_SLOTS = 8;
   interface EditorSlot {
     path: string;
@@ -479,9 +457,7 @@ export function StudioView(props: { active: boolean }) {
     /** Its text and disk hash when it was last the current file. */
     text: string;
     hash: string;
-    ref?: EditorRef;
-    actions?: MarkdownEditorActions;
-    vim?: VimMode;
+    ref?: RichMarkdownEditorRef;
   }
   const slots = signal<EditorSlot[]>([]);
   /** A new slot's editor takes the focus when it mounts (the outgoing one had it). */
@@ -497,9 +473,6 @@ export function StudioView(props: { active: boolean }) {
       slots.set([...list.filter((s) => s !== found), found]);
       text = found.text;
       editor = found.ref;
-      editorActions = found.actions;
-      editorPath = found.ref ? f.path : "";
-      vimMode.set(found.vim);
       if (focus) found.ref?.focus();
       // Changed on disk while hidden: bring it up to date as one undoable edit.
       if (f.hash !== found.hash) replaceText(f.text);
@@ -511,8 +484,6 @@ export function StudioView(props: { active: boolean }) {
     slots.set(next);
     text = f.text;
     editor = undefined;
-    editorActions = undefined;
-    editorPath = "";
   }
 
   /**
@@ -526,11 +497,10 @@ export function StudioView(props: { active: boolean }) {
     if (!slot) return false;
     slot.text = text;
     slot.hash = f.hash;
-    const focused = !!slot.actions?.isFocused();
+    const focused = !!slot.ref?.isFocused();
     slot.ref?.blur();
     return focused;
   }
-  let pendingCursor: { path: string; line: number; column: number } | undefined;
   let compileImmediate = false;
 
   let lastKeystrokeAt = 0;
@@ -593,8 +563,6 @@ export function StudioView(props: { active: boolean }) {
         if (!next) {
           text = "";
           editor = undefined;
-          editorActions = undefined;
-          editorPath = "";
           file.set(undefined);
         } else {
           const f = preview.read(next);
@@ -606,27 +574,11 @@ export function StudioView(props: { active: boolean }) {
     });
   });
 
-  /**
-   * Puts `next` into the editor in place: awaits scroll offset before mutating `text`
-   * and aborts if the user typed or switched files during the microtask, eliminating
-   * async edit offset races.
-   */
+  /** Puts `next` into the editor in place (an outside change, or taking the disk's side). */
   function replaceText(next: string, force = false) {
-    if (!editor) {
-      text = next;
-      return;
-    }
-    const ed = editor;
-    const expectedPath = editorPath;
-    void ed.scrollOffset().then((offset) => {
-      if (editor !== ed || editorPath !== expectedPath) return;
-      if (!force && dirty) return;
-      const edit = minimalEdit(text, next);
-      text = next;
-      if (!edit) return;
-      ed.edit([edit]);
-      ed.setScrollOffset(offset);
-    });
+    if (!force && dirty) return;
+    text = next;
+    editor?.setMarkdown(next);
   }
 
   const unwatch = onExternalChange((changed, rescan) => {
@@ -681,34 +633,6 @@ export function StudioView(props: { active: boolean }) {
       notice.set(errorOf(res, t("ctx.save")));
     }
   }
-
-  function applyPending() {
-    const p = pendingCursor;
-    if (!p || !editor || editorPath !== p.path) return;
-    pendingCursor = undefined;
-    const at = { line: Math.max(0, p.line), column: Math.max(0, p.column) };
-    editor.setSelections([{ anchor: at, head: at }]);
-    editor.revealPosition(at, true);
-    editor.focus();
-  }
-
-  const editorDiagnostics = computed<EditorDiagnostic[]>(() => {
-    const curPath = file()?.path;
-    if (!curPath) return [];
-    const ls = text.split("\n");
-    return diagnostics()
-      .filter((d) => d.file === curPath && d.line != null)
-      .map((d) => {
-        const lineIdx = Math.max(0, d.line! - 1);
-        const colIdx = Math.max(0, (d.column ?? 1) - 1);
-        const lineStr = ls[lineIdx] ?? "";
-        return {
-          range: diagnosticRange(lineStr, lineIdx, colIdx),
-          severity: d.severity === "error" ? "error" : "warning",
-          message: d.message,
-        };
-      });
-  });
 
   // ── Preview, export ────────────────────────────────────────────────────────
 
@@ -973,44 +897,41 @@ export function StudioView(props: { active: boolean }) {
     });
   }
 
-  /** Opens the source of `loc` in the editor: its problem, its tab, its line. */
-  function locate(loc: SourceLocationJs) {
+  /** A Markdown image's file on disk: relative to the file's folder, never outside the workspace. */
+  function resolveAssetSrc(filePath: string, src: string): string | undefined {
+    const root = untracked(info).root;
+    const rel = src.trim().replace(/^\.\//, "");
+    if (!root || !rel || /^[a-z]+:/i.test(rel) || rel.startsWith("/") || rel.split("/").includes("..")) return undefined;
+    const dir = filePath.includes("/") ? filePath.slice(0, filePath.lastIndexOf("/") + 1) : "";
+    return `${root}/${dir}${rel}`;
+  }
+
+  /** Opens the file of `loc` in the editor: its problem and its tab. */
+  function openSource(file: string) {
     const t = target();
     if (!t) return;
     let nextTab: Tab | undefined;
     let nextLabel: string | undefined;
     if (t.target === "problem") {
       const p = paths();
-      if (loc.file === p?.statement) nextTab = "statement";
-      else if (loc.file === p?.editorial) nextTab = "editorial";
+      if (file === p?.statement) nextTab = "statement";
+      else if (file === p?.editorial) nextTab = "editorial";
     } else {
       for (const it of contest()?.items ?? []) {
-        if (loc.file === it.statement) [nextTab, nextLabel] = ["statement", it.label];
-        else if (loc.file === it.editorial) [nextTab, nextLabel] = ["editorial", it.label];
+        if (file === it.statement) [nextTab, nextLabel] = ["statement", it.label];
+        else if (file === it.editorial) [nextTab, nextLabel] = ["editorial", it.label];
       }
     }
     if (!nextTab) return;
-    pendingCursor = { path: loc.file, line: loc.line - 1, column: loc.column - 1 };
     batch(() => {
       if (nextLabel) selectLabel(nextLabel, false);
       setTab(nextTab!);
     });
-    applyPending();
   }
 
-  /** Scrolls the preview smoothly to the current caret's line in the active Markdown file. */
-  async function locatePreview() {
-    const f = untracked(file);
-    const curTab = untracked(tab);
-    if (!f || curTab === "samples" || untracked(isAuthoring)) return;
-    const line = (await editorActions?.currentLine()) ?? 1;
-    const loc = preview.locateSource(f.path, line);
-    if (loc) canvas?.scrollToLocation(loc.page, loc.yPt, true);
-  }
-
+  /** A finding on a page turns the preview to it. */
   function finding(d: PreviewDiagnostic) {
-    if (d.file && d.line != null) locate({ file: d.file, line: d.line, column: d.column ?? 1 });
-    else if (d.page != null) canvas?.goPage(d.page);
+    if (d.page != null) canvas?.goPage(d.page);
   }
 
   /** Persists clipboard image bytes into `assets/` and returns the relative path for editor insertion. */
@@ -1103,7 +1024,7 @@ export function StudioView(props: { active: boolean }) {
     if (untracked(readOnly)) return;
     if (untracked(tab) === "samples") setTab("statement");
     compileImmediate = true;
-    void editorActions?.insertImage(relPath);
+    editor?.insertImage(relPath);
   }
 
   function setAssetWidthFromGallery(assetName: string, widthPct: number, docPath?: string | null): ActionResult {
@@ -1266,7 +1187,6 @@ export function StudioView(props: { active: boolean }) {
       "mod+plus": on(() => canvas?.zoomBy(1.25)),
       "mod+minus": on(() => canvas?.zoomBy(1 / 1.25)),
       "mod+0": on(() => canvas?.fitWidth()),
-      "mod+shift+l": on(() => void locatePreview()),
       "mod+shift+f": on(toggleFocusMode),
     },
     { when: "always" },
@@ -1279,7 +1199,7 @@ export function StudioView(props: { active: boolean }) {
       return;
     }
     if (isAuthoring() && buildConsole()?.closePopovers()) return;
-    if (editorActions?.closeFind()) return;
+    if (editor?.closeFind()) return;
     if (canvas?.closeHud()) return;
     if (notice()) {
       notice.set(undefined);
@@ -1572,7 +1492,7 @@ export function StudioView(props: { active: boolean }) {
                 style={{ flex: 1, paddingRight: statementFullInset() }}
                 class="bg-card"
               >
-                {/* Single merged 38pt bar (Statement mode only): 3 crisp tabs on the left, 4 compact insert icons on the right */}
+                {/* Single merged 38pt bar (Statement mode only): 3 crisp tabs on the left, the source/rich switch on the right */}
                 <If when={!isFullConsole()}>
                   <View
                     style={{
@@ -1592,55 +1512,7 @@ export function StudioView(props: { active: boolean }) {
                       when={readOnly()}
                       else={
                         <If when={isMarkdownTab() && !!file()}>
-                          <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[2], flexShrink: 0 }}>
-                            <If when={vimMode()}>
-                              {(m) => (
-                                <View
-                                  testID="vim-mode-badge"
-                                  class={m() === "insert" ? "bg-primary/15" : "bg-muted"}
-                                  style={{
-                                    height: 20, // token-exempt: compact vim mode badge height
-                                    paddingLeft: SPACE[6],
-                                    paddingRight: SPACE[6],
-                                    marginRight: SPACE[4],
-                                    borderRadius: RADIUS.xs,
-                                    justifyContent: "center",
-                                  }}
-                                >
-                                  <Text
-                                    style={{ fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.semibold, letterSpacing: 0.4 }}
-                                    class={m() === "insert" ? "text-ring" : "text-secondary-foreground"}
-                                  >
-                                    {m() === "visual-line" ? "V-LINE" : m().toUpperCase()}
-                                  </Text>
-                                </View>
-                              )}
-                            </If>
-                            <IconBtn
-                              icon="sigma"
-                              size="sm"
-                              tooltip={tip(t("studio.toolbar.inlineMath"), "mod+m")}
-                              onPress={() => editorActions?.inlineMath()}
-                            />
-                            <IconBtn
-                              icon="squareCode"
-                              size="sm"
-                              tooltip={tip(t("studio.toolbar.displayMath"), "mod+shift+m")}
-                              onPress={() => editorActions?.displayMath()}
-                            />
-                            <IconBtn
-                              icon="table"
-                              size="sm"
-                              tooltip={tip(t("studio.toolbar.table"))}
-                              onPress={() => editorActions?.table()}
-                            />
-                            <IconBtn
-                              icon="image"
-                              size="sm"
-                              tooltip={tip(t("studio.toolbar.insertImage"))}
-                              onPress={openAssets}
-                            />
-                          </View>
+                          <SourceModeToggle testID="studio-source-toggle" />
                         </If>
                       }
                     >
@@ -1680,13 +1552,13 @@ export function StudioView(props: { active: boolean }) {
                   </View>
                 </If>
 
-                {/* Keep MarkdownEditor alive across 样例/构建 tab switches to preserve undo stack, caret, and scroll */}
+                {/* Keep the editors alive across 样例/构建 tab switches to preserve undo stack, caret, and scroll */}
                 <View style={{ flex: 1, flexDirection: "row", justifyContent: "center", display: isMarkdownTab() ? "flex" : "none" }}>
                   <View
                     style={{
                       flex: 1,
                       minWidth: 0,
-                      maxWidth: previewHidden() ? 760 : undefined,
+                      maxWidth: previewHidden() && !editorSourceMode() ? PAPER_COLUMN : undefined,
                       position: "relative",
                     }}
                   >
@@ -1694,7 +1566,7 @@ export function StudioView(props: { active: boolean }) {
                       {(slot) => (
                         <View
                           // Stacked, not display:none: NSH tears down a display:none subtree's native
-                          // views, and rebuilding <Editor>'s rows costs as much as a new editor.
+                          // views, and rebuilding an editor costs as much as a new one.
                           style={{
                             position: "absolute",
                             top: 0,
@@ -1705,72 +1577,32 @@ export function StudioView(props: { active: boolean }) {
                             pointerEvents: isCurrentSlot(slot()) ? "auto" : "none",
                           }}
                         >
-                          <MarkdownEditor
-                            active={() => props.active && isCurrentSlot(slot())}
-                            hidden={!isMarkdownTab() || !isCurrentSlot(slot())}
-                            previewHidden={previewHidden()}
-                            typewriter={focusMode()}
+                          <RichMarkdownEditor
+                            mode="block"
+                            slashScope="authoring"
+                            sourceMode={editorSourceMode()}
+                            active={() => props.active && isMarkdownTab() && isCurrentSlot(slot())}
                             publishLanguage={publishLanguage()}
                             onRef={(r) => {
                               const s = slot();
                               s.ref = r;
                               if (!isCurrentSlot(s)) return;
                               editor = r;
-                              editorPath = s.path;
                               if (focusOnMount) r.focus();
                               focusOnMount = false;
-                              queueMicrotask(applyPending);
-                            }}
-                            onActions={(a) => {
-                              const s = slot();
-                              s.actions = a;
-                              if (isCurrentSlot(s)) editorActions = a;
                             }}
                             defaultValue={slot().first.text}
                             placeholder={editorPlaceholder()}
                             // A hidden editor never takes edits (they would not be saved).
                             readOnly={readOnly() || !isCurrentSlot(slot())}
-                            diagnostics={isCurrentSlot(slot()) ? editorDiagnostics() : []}
+                            resolveImageSrc={(src) => resolveAssetSrc(slot().path, src)}
                             onInsertImage={openAssets}
                             onPasteImage={pasteImageBytes}
-                            onVimModeChange={(m) => {
-                              const s = slot();
-                              s.vim = m;
-                              if (isCurrentSlot(s)) vimMode.set(m);
-                            }}
-                            onVimEscape={handleEscape}
-                            onSlashActiveChange={(active) => {
-                              if (!untracked(() => isCurrentSlot(slot()))) return;
-                              slashActive = active;
-                              if (active) {
-                                clearTimeout(saveTimer);
-                                saveTimer = undefined;
-                                clearTimeout(compileTimer);
-                                compileTimer = undefined;
-                              } else if (dirty) {
-                                clearTimeout(saveTimer);
-                                saveTimer = setTimeout(save, SAVE_AFTER);
-                                if (compileImmediate) {
-                                  compileImmediate = false;
-                                  compileNow();
-                                } else {
-                                  scheduleCompile();
-                                }
-                                scheduleStatus();
-                              }
-                            }}
                             onChange={(value) => {
                               if (!untracked(() => isCurrentSlot(slot()))) return;
                               if (value === text) return;
                               text = value;
                               dirty = true;
-                              if (slashActive) {
-                                clearTimeout(saveTimer);
-                                saveTimer = undefined;
-                                clearTimeout(compileTimer);
-                                compileTimer = undefined;
-                                return;
-                              }
                               clearTimeout(saveTimer);
                               saveTimer = setTimeout(save, SAVE_AFTER);
                               if (compileImmediate) {
@@ -1918,7 +1750,6 @@ export function StudioView(props: { active: boolean }) {
                     });
                     scheduleStatus();
                   }}
-                  onLocate={locate}
                   onDiagnostic={finding}
                   inset={inspectorOpen() ? INSPECTOR_WIDTH : 0}
                   active={props.active && !previewHidden()}
@@ -1969,7 +1800,7 @@ export function StudioView(props: { active: boolean }) {
               onRenameAsset={renameAssetFromGallery}
               onDeleteAsset={deleteAssetFromGallery}
               onCleanUnused={cleanUnusedAssetsFromGallery}
-              onLocateReference={(refFile, refLine) => locate({ file: refFile, line: refLine, column: 1 })}
+              onLocateReference={(refFile) => openSource(refFile)}
             />
           </If>
           <InitPackageModal
