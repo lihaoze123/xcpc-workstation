@@ -416,7 +416,6 @@ export function BlockMathNodeView(props: RichNodeViewProps) {
       testID="rich-block-math"
       style={{
         width: "100%",
-        marginVertical: SPACE[6],
       }}
     >
       <If
@@ -524,7 +523,7 @@ export function BlockMathNodeView(props: RichNodeViewProps) {
               class="bg-transparent text-foreground placeholder:text-muted-foreground/50"
               style={{
                 borderWidth: 0,
-                minHeight: 36,
+                minHeight: LINE_HEIGHT.body,
                 maxHeight: 220,
                 fontSize: FONT_SIZE.caption,
                 lineHeight: LINE_HEIGHT.caption,

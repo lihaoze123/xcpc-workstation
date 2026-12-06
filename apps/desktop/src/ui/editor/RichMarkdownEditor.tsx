@@ -66,7 +66,7 @@ const RICH_CLASSES: RichEditorClasses = {
   caret: "bg-foreground",
   selection: "bg-primary/20",
   placeholder: "text-muted-foreground/55",
-  selectedNode: "bg-primary/10 rounded-md",
+  selectedNode: "rounded-md",
   dropCursor: "bg-primary rounded-full",
   listMarker: "text-muted-foreground",
   taskCheckbox: "border border-border rounded-xs checked:bg-primary checked:border-primary",
