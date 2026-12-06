@@ -3,18 +3,18 @@
   "packages": [
     {
       "name": "nsh-icon",
-      "version": "0.2.2",
+      "version": "0.2.4",
       "source": "crates.io",
-      "checksum": "sha256-638773b01e553407287797cc85f42a697ae9f86e5189746a784d18c5eaab37ac",
-      "dir": "nsh-icon/0.2.2",
+      "checksum": "sha256-c00d480508e25545d1ca6bd0e629cf2a334479108089da7a28d8330ccc5d5b28",
+      "dir": "nsh-icon/0.2.4",
       "module": "nsh-icon"
     },
     {
       "name": "nsh-icon-lucide",
-      "version": "0.2.2",
+      "version": "0.2.4",
       "source": "crates.io",
-      "checksum": "sha256-4e19459bd683caf459782a18f318e1a1629255ff2e1e5ddb45a2e0ac962861ad",
-      "dir": "nsh-icon-lucide/0.2.2",
+      "checksum": "sha256-51a28cff789bb4f16dea5f4ba40a0c0be676553d32ec0bef54c0b8019f940846",
+      "dir": "nsh-icon-lucide/0.2.4",
       "module": "nsh-icon-lucide/native",
       "exports": {
         "nsh-icon-lucide": "tsx/index.ts"
@@ -25,10 +25,10 @@
     },
     {
       "name": "nsh-o11y",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "source": "crates.io",
-      "checksum": "sha256-07929ec1d9e3f26c6a259d79d6a132344cc653b1276d7979e9332c91c885fb0f",
-      "dir": "nsh-o11y/0.1.0",
+      "checksum": "sha256-131f36f988400db93f8c34fdd7f56ded3512b6d019f16d769380d993b6f4e1e4",
+      "dir": "nsh-o11y/0.2.0",
       "module": "nsh-o11y/native",
       "exports": {
         "nsh-o11y": "src/index.ts"

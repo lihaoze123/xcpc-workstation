@@ -65,26 +65,26 @@
                 gsettings-desktop-schemas
                 stdenvNoCC
                 ;
-              version = "0.7.1";
+              version = "0.8.1";
               releases = {
                 x86_64-linux = {
                   archive = "nsh-linux-x86_64.tar.gz";
-                  hash = "sha256-BEV606U8kbZu/O5TeWjFr3yQ3yXPYcGNURNezAUeIrM=";
+                  hash = "sha256-PHWsPDOj4bWJqSDnwTiZtBLkAzh+SIL568pdc6FEsHY=";
                 };
                 aarch64-linux = {
                   archive = "nsh-linux-arm64.tar.gz";
-                  hash = "sha256-ARCZMpNCvJYckIneLHwczdYMAXe3fYEoR1aGbCCH67s=";
+                  hash = "sha256-q84pykMWwUeFl4Mnhg03ip5EcBuzyR0UaAc4QRZrpj4=";
                 };
                 aarch64-darwin = {
                   archive = "nsh-macos-arm64.tar.gz";
-                  hash = "sha256-KONJtZwLRulkAQyPhYp4r1200mAS0hPAPRXOKN3/BlA=";
+                  hash = "sha256-nsvyj7fsyoeTwHrdpiLfWq7VG/Fr3RSMmHOHUPLxLFU=";
                 };
               };
               release = releases.${stdenv.hostPlatform.system};
               releaseUrl = "https://github.com/longbridge/nsh/releases/download/v${version}";
               webRuntime = fetchurl {
                 url = "${releaseUrl}/nsh-web.tar.gz";
-                hash = "sha256-qC8xAid1y4gmf6V1SGZcjafbpLYvBEpJRcFzl/8LmdY=";
+                hash = "sha256-xVxmC9ASW7/YA8upUixdk/MpnnfJP9dJ/OK2ctzclNU=";
               };
             in
             stdenvNoCC.mkDerivation {
@@ -119,8 +119,11 @@
               '';
               preFixup = lib.optionalString stdenv.hostPlatform.isLinux ''
                 # wrapGAppsHook normally wraps bin/* only; the native runners need it too.
+                # Skip non-executable linker assets (e.g. `nsh-linux-app.link` in NSH 0.8+).
                 for runner in "$out"/runtime/linux/nsh-linux-*; do
-                  wrapGApp "$runner"
+                  if [ -f "$runner" ] && [ -x "$runner" ]; then
+                    wrapGApp "$runner"
+                  fi
                 done
               '';
 
