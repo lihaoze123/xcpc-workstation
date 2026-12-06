@@ -1,10 +1,11 @@
-// 训练 → 做题 → 补题 (Phase 10 §2.3): one full-width column of groups, no sidebar or inspector.
-// - Groups by source, as peers: each VP'd round, each sheet problems came from, and 「其他」
-//   (added by hand or from 提交 / 技能树). The running VP on top, the rest by latest activity;
-//   a round lists only problems left to upsolve. Fully upsolved rounds fold into one row each
-//   below, then 最近补完.
-// - Rows (40pt): label, title, platform, rating, status pill. No algorithm tags (spoilers).
-//   Pressing a row opens it in the workbench (Phase 11C); hovering shows 「打开网页」, 「标为已补」,
+// 训练 → 做题 → 题目 (Phase 10 §2.3; Phase 11C 2026-12-07 状态管理): one full-width column of groups.
+// - A status filter on top: 待做 (default; 待补 + 尝试中), 已完成 (已过 + 已补), 全部.
+// - Groups by source, as peers: each VP'd round, each official contest, each sheet problems came
+//   from, and 「其他」 (added by hand, from 提交 / 技能树, or received from the browser). The running
+//   VP on top, the rest by latest activity; a group shows only the rows the filter keeps.
+// - Rows (40pt): label, title, a folder mark when it has a practice folder, platform, rating,
+//   status pill. No algorithm tags (spoilers). Pressing a row opens it in the practice window
+//   (creating its folder on first use); hovering shows 「在编辑器里打开」, 「打开题目网页」,
 //   「笔记」 and, on VP problems, 「改链接」. The pill opens the four statuses and 「移出」. A row's note count and a
 //   round's 「复盘笔记 N」 open 笔记 on the notes about it (Phase 10 §4.4).
 
@@ -15,8 +16,8 @@ import { t } from "../i18n";
 import { Icon } from "../Icon";
 import { formatClockHms, formatContestDate, vpRemainingSeconds } from "../info/infoLogic";
 import { isPodiumMedal, medalAccentStyle, medalLabel } from "../info/StandingsTable";
-import { Btn, FieldLabel, FOCUS_RING, IconBtn, RatingBadge, tip, TruncText } from "../kit";
-import { EmptyState, FilterEmpty } from "../layout";
+import { Btn, FieldLabel, FOCUS_RING, IconBtn, RatingBadge, Segmented, tip, TruncText } from "../kit";
+import { EmptyState, FilterEmpty, SectionEmpty } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
 import { DialogHeader, Modal } from "../Modal";
 import { noteCount } from "../notes/notesBridge";
@@ -111,8 +112,12 @@ function PracticeRow(props: {
   onSet: (s: PracticeStatus | "clear") => void;
   onEditLink?: () => void;
   onOpenLibrary?: (id: string) => void;
-  /** Opens the row in the workbench; without it a press opens the page. */
+  /** Opens the row in the practice window; without it a press opens the page. */
   onOpen?: () => void;
+  /** Opens the row in the external editor (and the practice window). */
+  onOpenInEditor?: () => void;
+  /** The row already has a practice folder. */
+  hasFolder?: boolean;
 }) {
   const done = () => isPracticeDone(props.status);
   const press = () => (props.onOpen ? props.onOpen : props.url ? () => openExternal(props.url) : undefined);
@@ -144,6 +149,11 @@ function PracticeRow(props: {
         <TruncText style={{ ...TYPE.body, flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }} class={done() ? "text-muted-foreground" : "text-foreground"}>
           {props.title ?? ""}
         </TruncText>
+        <If when={props.hasFolder}>
+          <View testID={`${props.testID}-folder`} style={{ flexShrink: 0 }}>
+            <Icon name="folder" size="sm" tone="muted-foreground" />
+          </View>
+        </If>
         <If when={props.from}>
           <TruncText style={{ ...TYPE.caption, flexShrink: 2, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-muted-foreground">
             {t("training.practice.fromSheet", { name: props.from ?? "" })}
@@ -155,6 +165,9 @@ function PracticeRow(props: {
       <View class={focusWithin() ? "" : "opacity-0 group-hover:opacity-100"} style={{ flexDirection: "row", alignItems: "center", gap: SPACE[4], flexShrink: 0, ...colorTransition() }}>
         <If when={props.libraryProblemId && props.onOpenLibrary}>
           <Btn testID={`${props.testID}-library`} variant="ghost" size="sm" label={t("training.practice.openInAuthoring")} onPress={() => props.onOpenLibrary?.(props.libraryProblemId!)} />
+        </If>
+        <If when={props.onOpenInEditor}>
+          <IconBtn testID={`${props.testID}-editor`} icon="squareCode" size="sm" tone="muted-foreground" tooltip={tip(t("bench.openEditor"))} onPress={() => props.onOpenInEditor?.()} />
         </If>
         <If when={props.onOpen && props.url}>
           <IconBtn testID={`${props.testID}-page`} icon="externalLink" size="sm" tone="muted-foreground" tooltip={tip(t("bench.openPage"))} onPress={() => openExternal(props.url)} />
@@ -374,13 +387,18 @@ export function PracticeTab(props: {
   onChanged: () => void;
   bindContest?: (contestId: string, url: string) => BindResult;
   bindProblem?: (contestId: string, label: string, url: string) => BindResult;
-  /** Opens a row in the workbench (Phase 11C). */
+  /** Opens a row in the practice window (Phase 11C). */
   onOpenBench?: (req: BenchOpenRequest) => void;
+  /** Opens a row in the external editor and the practice window. */
+  onOpenInEditor?: (req: BenchOpenRequest) => void;
+  /** Whether a row's problem already has a practice folder. */
+  hasFolder?: (key: string) => boolean;
 }) {
+  /** The status filter (Phase 11C): 待做 (default) / 已完成 / 全部. */
+  const filter = signal<PracticeFilter>("todo");
   const expanded = signal<ReadonlySet<string>>(new Set());
   const inContestAcOpen = signal<ReadonlySet<string>>(new Set());
   const showRemoved = signal<ReadonlySet<string>>(new Set());
-  const doneOpen = signal(false);
   const bindTarget = signal<{ kind: "contest" | "problem"; contestId: string; label?: string; current: string } | null>(null);
   const groupRefs = new Map<string, ViewRef>();
   const searching = () => Boolean(props.query.trim());
@@ -393,48 +411,48 @@ export function PracticeTab(props: {
   const problemMatches = (g: PracticeVpGroup, p: PracticeBoardProblem) =>
     groupMatches(g) || practiceMatches(props.query, p.label, p.title, p.problem_key);
   const contestMatches = (c: PracticeContestGroup) => practiceMatches(props.query, c.title, c.platform, c.contest_id);
-  /** Open rows only; a finished round lists its solved rows once expanded (or while searching). */
+  const todo = () => filter() === "todo";
+  /** Whether the filter keeps a row with `status`. */
+  const keeps = (status: PracticeStatus) => filter() === "all" || (filter() === "done") === isPracticeDone(status);
+  /** 待做: open rows only. 已完成 / 全部: the kept rows, solved-in-contest ones included. */
   const visibleProblems = (g: PracticeVpGroup) =>
-    g.problems.filter((p) => (isFinished(g) || !isPracticeDone(p.status)) && problemMatches(g, p));
+    todo()
+      ? g.problems.filter((p) => !isPracticeDone(p.status) && problemMatches(g, p))
+      : [...g.problems, ...(g.in_contest_ac ?? [])].filter((p) => keeps(p.status) && problemMatches(g, p));
   const visibleInContestAc = (g: PracticeVpGroup) =>
     (g.in_contest_ac ?? []).filter((p) => problemMatches(g, p));
   const visibleRemoved = (g: PracticeVpGroup) =>
     showRemoved().has(g.contest_id) ? g.removed.filter((p) => problemMatches(g, p)) : [];
   const itemMatches = (it: PracticeLogItem) => practiceMatches(props.query, it.title, it.problem_key, props.sheetOf?.(it.key));
   const visibleContestProblems = (c: PracticeContestGroup) =>
-    c.problems.filter((it) => (isContestFinished(c) || !isPracticeDone(it.status)) && (contestMatches(c) || itemMatches(it)));
-  const sourceGroups = computed(() =>
-    groupLooseBySource((props.data?.loose ?? []).filter(itemMatches), props.sheetOf ?? (() => undefined), t("training.practice.other")),
-  );
-  /** Active VP first, then every round, official contest, or source by latest activity; fully upsolved rounds sink. */
+    c.problems.filter((it) => keeps(it.status) && (contestMatches(c) || itemMatches(it)));
+  const sourceGroups = computed(() => {
+    const items = filter() === "todo" ? (props.data?.loose ?? []) : filter() === "done" ? (props.data?.done ?? []) : [...(props.data?.loose ?? []), ...(props.data?.done ?? [])];
+    return groupLooseBySource(items.filter(itemMatches), props.sheetOf ?? (() => undefined), t("training.practice.other"));
+  });
+  /** Active VP first, then every round, official contest, or source by latest activity; groups without kept rows drop out. */
   const openGroups = computed<Group[]>(() => {
     const out: Group[] = [];
     for (const g of vpGroups()) {
-      if (isFinished(g)) continue;
-      if (!g.active && searching() && visibleProblems(g).length === 0 && visibleInContestAc(g).length === 0) continue;
+      if (todo() && isFinished(g)) continue;
+      const empty = visibleProblems(g).length === 0 && (!todo() || visibleInContestAc(g).length === 0);
+      if (empty && !(todo() && g.active) && (searching() || !todo())) continue;
       out.push({ kind: "vp", id: g.contest_id, updated_at: g.updated_at, g });
     }
     for (const c of contestGroups()) {
-      if (isContestFinished(c)) continue;
-      if (searching() && visibleContestProblems(c).length === 0) continue;
+      if (todo() && isContestFinished(c)) continue;
+      if ((searching() || !todo()) && visibleContestProblems(c).length === 0) continue;
       out.push({ kind: "contest", id: c.key, updated_at: c.updated_at, c });
     }
     for (const s of sourceGroups()) out.push({ kind: "source", id: s.id, updated_at: s.updated_at, s });
     const rank = (x: Group) => (x.kind === "vp" && x.g.active ? 1 : 0);
     return out.sort((a, b) => rank(b) - rank(a) || b.updated_at - a.updated_at);
   });
-  const finishedGroups = computed(() =>
-    vpGroups().filter((g) => isFinished(g) && (!searching() || visibleProblems(g).length > 0)),
-  );
-  const finishedContestGroups = computed(() =>
-    contestGroups().filter((c) => isContestFinished(c) && (!searching() || visibleContestProblems(c).length > 0)),
-  );
-  const done = computed(() => (props.data?.done ?? []).filter(itemMatches));
   const isEmpty = computed(() => {
     const d = props.data;
     return !d || (d.vp_groups.length === 0 && (d.contest_groups?.length ?? 0) === 0 && d.loose.length === 0 && d.done.length === 0);
   });
-  const noMatches = computed(() => openGroups().length + finishedGroups().length + finishedContestGroups().length + done().length === 0);
+  const noMatches = computed(() => openGroups().length === 0);
 
   const toggleIn = (sig: typeof expanded, id: string) => {
     const next = new Set(sig());
@@ -539,6 +557,21 @@ export function PracticeTab(props: {
     );
   };
 
+  const boardRequest = (g: PracticeVpGroup, p: PracticeBoardProblem): BenchOpenRequest => ({
+    target: `vp:${g.contest_id}/${p.label}`,
+    title: p.title ?? undefined,
+    url: p.url ?? undefined,
+    markKey: p.key,
+    upsolve: true,
+  });
+  const looseRequest = (it: PracticeLogItem): BenchOpenRequest => ({
+    target: it.url || `${it.platform}:${it.problem_key}`,
+    title: it.title ?? undefined,
+    url: it.url ?? undefined,
+    markKey: it.key,
+    upsolve: Boolean(it.contest_id),
+  });
+
   const BoardRow = (q: { g: PracticeVpGroup; p: PracticeBoardProblem }) => (
     <PracticeRow
       testID={`practice-row-${q.g.contest_id}-${q.p.label}`}
@@ -555,17 +588,9 @@ export function PracticeTab(props: {
       readOnly={props.readOnly}
       onSet={(s) => props.onSetStatus(q.p.key, s)}
       onEditLink={() => bindTarget.set({ kind: "problem", contestId: q.g.contest_id, label: q.p.label, current: q.p.manual_binding ? (q.p.url ?? "") : "" })}
-      onOpen={
-        props.onOpenBench
-          ? () =>
-              props.onOpenBench?.({
-                target: `vp:${q.g.contest_id}/${q.p.label}`,
-                title: q.p.title ?? undefined,
-                url: q.p.url ?? undefined,
-                markKey: q.p.key,
-              })
-          : undefined
-      }
+      onOpen={props.onOpenBench ? () => props.onOpenBench?.(boardRequest(q.g, q.p)) : undefined}
+      onOpenInEditor={props.onOpenInEditor ? () => props.onOpenInEditor?.(boardRequest(q.g, q.p)) : undefined}
+      hasFolder={props.hasFolder?.(q.p.key)}
     />
   );
 
@@ -602,22 +627,14 @@ export function PracticeTab(props: {
       readOnly={props.readOnly}
       onSet={(s) => props.onSetStatus(q.it.key, s)}
       onOpenLibrary={props.onOpenLibrary}
-      onOpen={
-        props.onOpenBench
-          ? () =>
-              props.onOpenBench?.({
-                target: q.it.url || `${q.it.platform}:${q.it.problem_key}`,
-                title: q.it.title ?? undefined,
-                url: q.it.url ?? undefined,
-                markKey: q.it.key,
-              })
-          : undefined
-      }
+      onOpen={props.onOpenBench ? () => props.onOpenBench?.(looseRequest(q.it)) : undefined}
+      onOpenInEditor={props.onOpenInEditor ? () => props.onOpenInEditor?.(looseRequest(q.it)) : undefined}
+      hasFolder={props.hasFolder?.(q.it.key)}
     />
   );
 
   const VpGroup = (q: { g: PracticeVpGroup }) => {
-    const collapsed = () => isFinished(q.g) && !expanded().has(q.g.contest_id) && !searching();
+    const collapsed = () => false;
     const acList = () => visibleInContestAc(q.g);
     const acExpanded = () =>
       inContestAcOpen().has(q.g.contest_id) || (searching() && acList().length > 0 && visibleProblems(q.g).length === 0);
@@ -665,13 +682,13 @@ export function PracticeTab(props: {
             }
             actions={<If when={!collapsed()}><GroupActions g={q.g} /></If>}
             collapsed={collapsed()}
-            onToggle={isFinished(q.g) ? () => toggleIn(expanded, q.g.contest_id) : undefined}
+            onToggle={undefined}
           />
           <If when={!collapsed()}>
             <Each of={visibleProblems(q.g)} key={(p) => p.key}>
               {(p) => <BoardRow g={q.g} p={p()} />}
             </Each>
-            <If when={!isFinished(q.g) && acList().length > 0}>
+            <If when={todo() && acList().length > 0}>
               <View style={{ gap: SPACE[2] }}>
                 <View
                   testID={`practice-in-contest-ac-toggle-${q.g.contest_id}`}
@@ -710,7 +727,7 @@ export function PracticeTab(props: {
   };
 
   const ContestGroup = (q: { c: PracticeContestGroup }) => {
-    const collapsed = () => isContestFinished(q.c) && !expanded().has(q.c.key) && !searching();
+    const collapsed = () => false;
     const openKeys = () => q.c.problems.filter((p) => !isPracticeDone(p.status)).map((p) => p.key);
     const menuEntries = computed<MenuEntry[]>(() => [
       { id: "removeRest", label: t("training.practice.removeRest"), icon: "x" as const, disabled: props.readOnly || openKeys().length === 0 },
@@ -764,7 +781,7 @@ export function PracticeTab(props: {
             </If>
           }
           collapsed={collapsed()}
-          onToggle={isContestFinished(q.c) ? () => toggleIn(expanded, q.c.key) : undefined}
+          onToggle={undefined}
         />
         <If when={!collapsed()}>
           <Each of={visibleContestProblems(q.c)} key={(it) => it.key}>
@@ -807,8 +824,23 @@ export function PracticeTab(props: {
           contentStyle={{ alignItems: "center", padding: SPACE[20], paddingTop: SPACE[16], paddingBottom: SPACE[48] }}
         >
           <View style={{ width: "100%", maxWidth: 1120, gap: SPACE[24] }}>
+            <View style={{ flexDirection: "row", marginBottom: -SPACE[8] }}>
+              <Segmented
+                size="sm"
+                autoWidth
+                items={[
+                  { value: "todo" as const, label: t("training.practice.filter.todo"), testID: "practice-filter-todo" },
+                  { value: "done" as const, label: t("training.practice.filter.done"), testID: "practice-filter-done" },
+                  { value: "all" as const, label: t("training.practice.filter.all"), testID: "practice-filter-all" },
+                ]}
+                value={filter()}
+                onChange={(v) => filter.set(v)}
+              />
+            </View>
             <If when={noMatches()}>
-              <FilterEmpty message={t("training.practice.noMatches")} onClear={props.onClearQuery} />
+              <If when={searching()} else={<SectionEmpty message={filter() === "done" ? t("training.practice.filter.doneEmpty") : t("training.practice.filter.todoEmpty")} />}>
+                <FilterEmpty message={t("training.practice.noMatches")} onClear={props.onClearQuery} />
+              </If>
             </If>
 
             <Each of={openGroups()} key={(g) => `${g.kind}:${g.id}`}>
@@ -829,37 +861,6 @@ export function PracticeTab(props: {
               )}
             </Each>
 
-            <If when={finishedGroups().length > 0 || finishedContestGroups().length > 0}>
-              <View style={{ gap: SPACE[4] }}>
-                <Each of={finishedGroups()} key={(g) => g.contest_id}>
-                  {(g) => <VpGroup g={g()} />}
-                </Each>
-                <Each of={finishedContestGroups()} key={(c) => c.key}>
-                  {(c) => <ContestGroup c={c()} />}
-                </Each>
-              </View>
-            </If>
-
-            <If when={done().length > 0}>
-              <View testID="practice-done" style={{ gap: SPACE[2] }}>
-                <GroupHeader
-                  testID="practice-done-header"
-                  title={t("training.practice.recentlyDone")}
-                  meta={
-                    <Text style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], numberOfLines: 1 }} class="text-muted-foreground">
-                      {String(done().length)}
-                    </Text>
-                  }
-                  collapsed={!doneOpen() && !searching()}
-                  onToggle={() => doneOpen.set(!doneOpen())}
-                />
-                <If when={doneOpen() || searching()}>
-                  <Each of={done()} key={(it) => it.key}>
-                    {(it) => <LooseRow it={it()} />}
-                  </Each>
-                </If>
-              </View>
-            </If>
           </View>
         </Scroll>
       </If>
@@ -870,13 +871,17 @@ export function PracticeTab(props: {
 }
 
 /** What opening a 做题 row in the workbench needs (Phase 11C). */
+export type PracticeFilter = "todo" | "done" | "all";
+
 export interface BenchOpenRequest {
   /** URL, `<platform>:<key>` or `vp:<contest>/<label>`. */
   target: string;
   title?: string;
   url?: string;
-  /** The row's 做题 key: 「标为已补」 writes there. */
+  /** The row's 做题 key: the practice window's status menu writes there. */
   markKey: string;
+  /** It is being upsolved (a VP or contest group): 「已补」 comes first. */
+  upsolve: boolean;
 }
 
 /** What 「加入做题」 needs from a row in 提交 / 题单 / 技能树. */

@@ -605,3 +605,35 @@ fn practice_listen_once_receives_companion_post_over_localhost() {
         "NO\n"
     );
 }
+
+/// Phase 11C: inside a workspace, `practice open` lists the problem in 做题 as 待做.
+#[test]
+fn practice_open_in_workspace_records_todo() {
+    let tmp = TempDir::new().unwrap();
+    let ws = tmp.path().join("ws");
+    let data_dir = tmp.path().join("data");
+    let cache_dir = tmp.path().join("cache");
+    std::fs::create_dir_all(&data_dir).unwrap();
+    std::fs::create_dir_all(&cache_dir).unwrap();
+    xcpc_storage::init_training_workspace(ws.to_str().unwrap(), None).unwrap();
+
+    let (code, v, err) = run_xcpc_json(
+        &ws,
+        &data_dir,
+        &cache_dir,
+        &[
+            "-w",
+            ws.to_str().unwrap(),
+            "practice",
+            "open",
+            "luogu:P1001",
+            "--title",
+            "A+B",
+        ],
+    );
+    assert_eq!(code, Some(0), "{v} / {err}");
+    assert_eq!(v["problem"]["rel_path"], "luogu/P1001");
+    let logs = std::fs::read_to_string(ws.join("training/logs.jsonl")).unwrap();
+    assert!(logs.contains("\"todo\""), "{logs}");
+    assert!(logs.contains("P1001"), "{logs}");
+}

@@ -172,6 +172,18 @@ pub(crate) enum PracticeCommand {
     },
 }
 
+/// Lists a freshly opened problem in 训练 → 做题 as 待做 (inside a workspace; best effort).
+fn record_todo(ws: Option<&Workspace>, entry: &PracticeProblemEntry) {
+    if entry.meta.platform == "vp" {
+        return;
+    }
+    if let (Some(ws), Some(data_dir)) = (ws, xcpc_sync::default_data_dir())
+        && let Err(e) = xcpc_app::practice_bench::record_practice_todo(ws, &data_dir, &entry.meta)
+    {
+        eprintln!("warning: could not add the problem to 做题: {e}");
+    }
+}
+
 fn load_practice_config_global() -> PracticeConfig {
     let data_dir = xcpc_sync::default_data_dir();
     xcpc_app::prefs::load_practice_config(data_dir.as_deref())
@@ -942,6 +954,7 @@ pub(crate) fn run_practice(cli: &Cli, action: &PracticeCommand) -> Result<ExitCo
                 ..Default::default()
             };
             let entry = open_or_create_practice_problem(&root, &config, &spec)?;
+            record_todo(ws.as_ref(), &entry);
             if cli.json {
                 let body = json!({
                     "ok": true,
@@ -981,6 +994,7 @@ pub(crate) fn run_practice(cli: &Cli, action: &PracticeCommand) -> Result<ExitCo
                 ..Default::default()
             };
             let entry = open_or_create_practice_problem(&root, &config, &spec)?;
+            record_todo(ws.as_ref(), &entry);
             if cli.json {
                 let body = json!({
                     "ok": true,

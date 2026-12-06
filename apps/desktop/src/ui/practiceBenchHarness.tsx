@@ -1,11 +1,10 @@
-// Headless harness for `practice.test.tsx` (Phase 11C workbench): seeds the shared bench state
+// Headless harness for `practice.test.tsx` (Phase 11C practice window): seeds the shared state
 // with a fixed problem and run report, so rendering and interactions never touch a compiler.
 
-import { mount, View } from "nsh";
+import { mount, Text, View } from "nsh";
 import { languagePref } from "./i18n";
-import { benchDetail, benchReport, type BenchDetail, type RunReport } from "./practice/benchStore";
-import { BenchMiniContent } from "./practice/miniWindow";
-import { Workbench } from "./practice/Workbench";
+import { benchContext, benchDetail, benchReport, benchStatuses, type BenchDetail, type RunReport } from "./practice/benchStore";
+import { BenchMiniContent, benchVerdict } from "./practice/miniWindow";
 import { ToastHost } from "./Toast";
 
 languagePref.set("zh-CN");
@@ -68,14 +67,14 @@ const report: RunReport = {
 
 benchDetail.set(detail);
 benchReport.set(report);
+benchContext.set({ key: "codeforces:1999a", upsolve: true });
+benchStatuses.set(new Map([["codeforces:1999a", "todo"]]));
 
 export default function PracticeBenchHarness() {
   return (
-    <View style={{ flex: 1, flexDirection: "row" }} class="bg-card">
-      <View style={{ flex: 1 }}>
-        <Workbench readOnly={false} onBack={() => benchDetail.set(undefined)} />
-      </View>
-      <View testID="harness-mini" style={{ width: 380 }}>
+    <View style={{ flex: 1 }} class="bg-card">
+      <Text testID="harness-verdict">{benchVerdict()}</Text>
+      <View style={{ flex: 1, width: 360 }}>
         <BenchMiniContent />
       </View>
       <ToastHost />

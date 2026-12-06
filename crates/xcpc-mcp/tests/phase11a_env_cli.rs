@@ -135,8 +135,8 @@ fn env_setup_preserves_existing_configs_and_inherits_workspace_snippets() {
     let files = val["report"]["files"].as_array().expect("files array");
     assert_eq!(
         files.len(),
-        6,
-        "expected 4 vscode + 2 clangd files: {files:?}"
+        7,
+        "expected 5 vscode + 2 clangd files: {files:?}"
     );
 
     // Verify existing user fields were preserved losslessly.

@@ -1,10 +1,11 @@
-// 做题工作台的共享状态 (Phase 11C)：主窗口的工作台和窄侧条小窗读写同一份信号，
-// 所以两边的运行结果、停表和样例永远一致。所有磁盘操作都走 Rust Core。
+// 做题小窗的状态 (Phase 11C, 2026-12-07 对齐)：小窗是唯一的做题界面，这里放它打开的题、
+// 最近一次评测、停表、做题状态与笔记跳转。所有磁盘操作都走 Rust Core。
 
 import { batch, Clipboard, computed, signal, untracked } from "nsh";
-import { Preview } from "xcpc-workstation/native";
+import { Window } from "nsh/desktop";
 import { t } from "../i18n";
-import { practiceBenchDir, practiceBenchMark, preview } from "../store";
+import { bumpPracticeRevision, openNotes, preview } from "../store";
+import type { PracticeStatus } from "../training/types";
 import { showToast } from "../Toast";
 
 // ── Core DTOs ─────────────────────────────────────────────────────────────────
@@ -91,23 +92,6 @@ export interface RunReport {
   cases: CaseResult[];
 }
 
-export interface StressReport {
-  found_counterexample: boolean;
-  timed_out: boolean;
-  iterations_run: number;
-  max_iterations: number;
-  compile_error?: CompileFailure | null;
-  counterexample?: {
-    seed: number;
-    verdict: string;
-    input: string;
-    solution_stdout: string;
-    solution_stderr?: string;
-    brute_stdout: string;
-    diff?: DiffLine[];
-  } | null;
-}
-
 type JsonRes = { ok: boolean; reportJson?: string | null; error?: string | null; code?: string | null };
 
 export function parseRes<T>(res: JsonRes): { ok: true; data: T } | { ok: false; error: string; code?: string } {
@@ -127,15 +111,30 @@ function issue(text: string) {
 
 export const benchDetail = signal<BenchDetail | undefined>(undefined);
 export const benchReport = signal<RunReport | undefined>(undefined);
-/** What is running now: a plain run, a sanitizer run, a stress test. */
-export const benchBusy = signal<"run" | "asan" | "stress" | undefined>(undefined);
-export const benchStress = signal<StressReport | undefined>(undefined);
+/** What is running now: a plain run or a sanitizer run. */
+export const benchBusy = signal<"run" | "asan" | undefined>(undefined);
 /** Re-run samples whenever `main.cpp` is saved (default on). */
 export const benchAutoRun = signal(true);
-/** Where 「标为已过」 writes: a 做题 row's key and its done status, or the directory's own key. */
-export const benchMarkTarget = practiceBenchMark;
-/** Set once the problem is marked done in this session (shows 「记一笔复盘」). */
-export const benchMarked = signal(false);
+/**
+ * Where the problem came from: a 做题 row's key (its status is written there) and whether it
+ * is being upsolved (VP / contest groups put 「已补」 first).
+ */
+export const benchContext = signal<{ key?: string; upsolve: boolean }>({ upsolve: false });
+/** 做题 statuses by lowercase key, pushed by 训练 whenever its list reloads. */
+export const benchStatuses = signal<ReadonlyMap<string, PracticeStatus>>(new Map());
+
+/** The 做题 key the status menu writes. */
+export function benchKey(): string | undefined {
+  const d = benchDetail();
+  if (!d) return undefined;
+  return benchContext().key ?? d.log_key;
+}
+
+/** The problem's current 做题 status (`none` when it is not in 做题). */
+export const benchStatus = computed<PracticeStatus>(() => {
+  const key = benchKey();
+  return (key && benchStatuses().get(key.toLowerCase())) || "none";
+});
 
 // Stopwatch: `base` seconds already saved in meta.toml plus the running span.
 const swBase = signal(0);
@@ -193,66 +192,48 @@ export function pauseStopwatch() {
   persistStopwatch();
 }
 
-export function resetStopwatch() {
-  clearInterval(swTimer);
-  swTimer = undefined;
-  batch(() => {
-    swStartedAt.set(undefined);
-    swBase.set(0);
-  });
-  persistStopwatch();
-}
-
 // ── Loading ──────────────────────────────────────────────────────────────────
 
 let loadedDir: string | undefined;
 let watchToken = 0;
 
-/** Leaves the workbench: saves the stopwatch and stops watching. */
-export function closeBench() {
+/** The window closed: saves the stopwatch and stops watching saves. */
+export function suspendBench() {
   pauseStopwatch();
   watchToken++;
   loadedDir = undefined;
-  batch(() => {
-    practiceBenchDir.set(undefined);
-    benchDetail.set(undefined);
-    benchReport.set(undefined);
-    benchStress.set(undefined);
-    benchMarkTarget.set(undefined);
-    benchMarked.set(false);
-  });
 }
 
 /**
- * Makes the workbench show `dir` (called when 训练 sees `practiceBenchDir` change). Loads the
- * detail, restores the stopwatch total, runs the samples once and starts watching saves.
+ * Shows `dir`: loads it, restores the stopwatch total, runs the samples once and watches
+ * `main.cpp` saves. Returns whether it loaded.
  */
-export function activateBench(dir: string | undefined) {
-  if (dir === loadedDir) return;
+export function activateBench(dir: string, context?: { key?: string; upsolve: boolean }): boolean {
+  if (context) benchContext.set(context);
+  if (dir === loadedDir && untracked(benchDetail)) return true;
   if (loadedDir !== undefined) pauseStopwatch();
   watchToken++;
   loadedDir = dir;
-  if (!dir) return;
   const res = parseRes<BenchDetail>(preview.practiceDetail(dir));
   if (!res.ok) {
     issue(res.error);
-    closeBench();
-    return;
+    loadedDir = undefined;
+    return false;
   }
   batch(() => {
+    if (!context) benchContext.set({ upsolve: false });
     benchDetail.set(res.data);
     benchReport.set(undefined);
-    benchStress.set(undefined);
-    benchMarked.set(false);
     swStartedAt.set(undefined);
     swBase.set(res.data.meta.elapsed_seconds ?? 0);
   });
   swLastSaved = res.data.meta.elapsed_seconds ?? 0;
   if (res.data.samples.length > 0) void runBench(false);
   void watchSaves(dir, watchToken);
+  return true;
 }
 
-/** Reloads the detail (after an external change or a sample edit elsewhere). */
+/** Reloads the detail (after a save outside). */
 export function reloadBench() {
   const d = untracked(benchDetail);
   if (!d) return;
@@ -317,10 +298,11 @@ export function deleteSample(name: string) {
   }
 }
 
-export function updateMeta(patch: Partial<Pick<PracticeMeta, "checker" | "time_limit_ms" | "memory_limit_mb">>) {
+/** Changes the checker, then re-runs. */
+export function setChecker(checker: string) {
   const d = untracked(benchDetail);
   if (!d) return;
-  const res = parseRes<PracticeMeta>(preview.practiceUpdateMeta(d.dir, JSON.stringify(patch)));
+  const res = parseRes<PracticeMeta>(preview.practiceUpdateMeta(d.dir, JSON.stringify({ checker })));
   if (!res.ok) {
     issue(res.error);
     return;
@@ -329,7 +311,7 @@ export function updateMeta(patch: Partial<Pick<PracticeMeta, "checker" | "time_l
   if (untracked(benchReport)) void runBench(false);
 }
 
-/** 复制展开版: expands snippet includes and copies the single file. */
+/** 复制展开后的代码: expands snippet includes and copies the single file. */
 export async function copyBundled(): Promise<boolean> {
   const d = untracked(benchDetail);
   if (!d) return false;
@@ -342,95 +324,56 @@ export async function copyBundled(): Promise<boolean> {
   return true;
 }
 
-export function openInEditor(file?: string) {
-  const d = untracked(benchDetail);
-  if (!d) return;
-  const res = preview.practiceOpenEditor(d.dir, file ?? null);
+export function openInEditor(dir?: string) {
+  const target = dir ?? untracked(benchDetail)?.dir;
+  if (!target) return;
+  const res = preview.practiceOpenEditor(target, null);
   if (!res.ok) issue(res.error || t("bench.failed"));
 }
 
-export function openProblemPage() {
-  const url = untracked(benchDetail)?.meta.url;
-  if (!url) return;
-  const res = Preview.openExternalUrl(url);
-  if (!res.ok && res.error) issue(res.error);
-}
-
-/** 标为已过 / 已补: writes the status into 做题 and pauses the stopwatch. */
-export function markDone(): boolean {
+/**
+ * Writes the 做题 status. 已过 / 已补 pause the stopwatch. Returns whether it saved.
+ */
+export function setBenchStatus(status: PracticeStatus | "clear"): boolean {
   const d = untracked(benchDetail);
-  if (!d) return false;
-  const target = untracked(benchMarkTarget);
-  if (target) {
-    const res = preview.trainingPracticeSetStatus(target.key, target.status);
-    if (!res.ok) {
-      issue(res.error || t("training.practice.saveFailed"));
-      return false;
-    }
+  const key = untracked(benchKey);
+  if (!d || !key) return false;
+  let ok: boolean;
+  let error: string | null | undefined;
+  if (untracked(benchContext).key || status === "clear" || status === "none") {
+    const res = preview.trainingPracticeSetStatus(key, status === "none" ? "clear" : status);
+    ok = res.ok;
+    error = res.error;
   } else {
-    const res = parseRes<{ log_key: string }>(preview.practiceMark(d.dir, "ac"));
-    if (!res.ok) {
-      issue(res.error);
-      return false;
-    }
+    const res = parseRes<{ log_key: string }>(preview.practiceMark(d.dir, status));
+    ok = res.ok;
+    error = res.ok ? undefined : res.error;
   }
-  pauseStopwatch();
-  benchMarked.set(true);
+  if (!ok) {
+    issue(error || t("training.practice.saveFailed"));
+    return false;
+  }
+  const next = new Map(untracked(benchStatuses));
+  if (status === "clear" || status === "none") next.delete(key.toLowerCase());
+  else next.set(key.toLowerCase(), status);
+  benchStatuses.set(next);
+  if (status === "ac" || status === "upsolved") pauseStopwatch();
+  bumpPracticeRevision();
   return true;
 }
 
-/** The note link for 「记一笔复盘」. */
-export function benchNoteKey(): string | undefined {
-  const d = untracked(benchDetail);
-  if (!d) return undefined;
-  return `problems:${untracked(benchMarkTarget)?.key ?? d.log_key}`;
-}
-
-/** Creates the stress starters when missing, then opens them in the editor. */
-export function prepareStress() {
-  const d = untracked(benchDetail);
-  if (!d) return;
-  if (!applyDetail(preview.practiceStressInit(d.dir))) return;
-  openInEditor("stress/brute.cpp");
-  openInEditor("stress/gen.cpp");
-}
-
-export async function runStress(maxIterations: number) {
-  const d = untracked(benchDetail);
-  if (!d || untracked(benchBusy)) return;
-  benchBusy.set("stress");
-  benchStress.set(undefined);
+/** 笔记: the main window's 笔记, narrowed to this problem, with the time spent prefilled. */
+export function openBenchNotes() {
+  const key = untracked(benchKey);
+  if (!key) return;
+  pauseStopwatch();
+  const secs = untracked(stopwatchSeconds);
+  openNotes({ link: `problems:${key}`, body: secs > 0 ? t("bench.notesTime", { time: formatStopwatch(secs) }) : undefined });
   try {
-    const res = parseRes<StressReport>(await preview.practiceStressAsync(d.dir, maxIterations));
-    if (untracked(benchDetail)?.dir !== d.dir) return;
-    if (res.ok) benchStress.set(res.data);
-    else issue(res.error);
-  } finally {
-    benchBusy.set(undefined);
+    Window.get("main")?.focus();
+  } catch {
+    // Headless.
   }
-}
-
-/** 加入样例: saves the stress counterexample (brute output as the answer). */
-export function addCounterexample(): boolean {
-  const ce = untracked(benchStress)?.counterexample;
-  if (!ce) return false;
-  const ok = saveSample(undefined, ce.input, ce.brute_stdout);
-  if (ok) benchStress.set(undefined);
-  return ok;
-}
-
-/** Saves the code box into `main.cpp`; returns the new hash, or `"conflict"`. */
-export function saveSource(text: string, hash: string | undefined): "ok" | "conflict" | "error" {
-  const d = untracked(benchDetail);
-  if (!d) return "error";
-  const res = parseRes<{ text: string; hash: string }>(preview.practiceSaveSource(d.dir, text, hash ?? null));
-  if (!res.ok) {
-    if (res.code === "conflict") return "conflict";
-    issue(res.error);
-    return "error";
-  }
-  benchDetail.set({ ...d, source: res.data });
-  return "ok";
 }
 
 // ── Formatting ───────────────────────────────────────────────────────────────

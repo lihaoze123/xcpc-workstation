@@ -114,6 +114,7 @@ const VSCODE_FILES: &[&str] = &[
     ".vscode/tasks.json",
     ".vscode/launch.json",
     ".vscode/settings.json",
+    ".vscode/extensions.json",
 ];
 
 const CLANGD_FILES: &[&str] = &[".clangd", "compile_flags.txt"];
@@ -198,6 +199,7 @@ pub fn setup_editor_configs(opts: &EditorSetupOptions) -> Result<EditorSetupRepo
             opts.define_local,
             snippets_str.as_deref(),
         )?);
+        files.push(write_vscode_extensions(&opts.target_dir)?);
     }
 
     if matches!(opts.target, EditorTarget::Clangd | EditorTarget::All) {
@@ -312,6 +314,36 @@ fn write_vscode_c_cpp_properties(
     write_json_report(&path, rel, existing_bytes.as_deref(), &Value::Object(root))
 }
 
+/// Where the plain gdb build task puts its binary: the cache, never the problem folder.
+fn debug_binary_path() -> String {
+    let dir = crate::cache::default_cache_root().join("debug");
+    let name = if cfg!(windows) {
+        "${fileBasenameNoExtension}.exe"
+    } else {
+        "${fileBasenameNoExtension}"
+    };
+    format!("{}/{name}", dir.to_string_lossy().replace('\\', "/"))
+}
+
+/// The `xcpc` CLI as tasks call it: its absolute path when on `PATH`, else the bare name.
+fn xcpc_command() -> String {
+    let bin = if cfg!(windows) { "xcpc.exe" } else { "xcpc" };
+    std::env::var_os("PATH")
+        .and_then(|paths| {
+            std::env::split_paths(&paths)
+                .map(|p| p.join(bin))
+                .find(|p| p.is_file())
+        })
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "xcpc".to_owned())
+}
+
+/// Labels of the tasks this generator owns.
+pub const TASK_RUN_SAMPLES: &str = "XCPC: Run samples";
+pub const TASK_SANITIZE: &str = "XCPC: Check bounds & undefined behavior";
+pub const TASK_COPY_BUNDLED: &str = "XCPC: Copy expanded code";
+pub const TASK_BUILD_DEBUG: &str = "XCPC: Build C++";
+
 fn write_vscode_tasks(
     target_dir: &Path,
     compiler: Option<&DetectedCompiler>,
@@ -326,18 +358,70 @@ fn write_vscode_tasks(
     root.entry("version".to_owned())
         .or_insert_with(|| json!("2.0.0"));
 
+    // Compile errors from `xcpc run` carry absolute paths; relative ones resolve from the file.
+    let matcher = json!({
+        "base": "$gcc",
+        "fileLocation": ["autoDetect", "${fileDirname}"]
+    });
+    let xcpc = xcpc_command();
+    // Pin the compiler the desktop found, so a VS Code started with a different `PATH` judges with
+    // the same one as the practice window (and as `c_cpp_properties.json`).
+    let compiler_args: Vec<Value> = compiler
+        .map(|c| vec![json!("--compiler"), json!(c.path)])
+        .unwrap_or_default();
+    let cli_task = |label: &str, mut args: Vec<Value>, default_build: bool| {
+        args.extend(compiler_args.iter().cloned());
+        let mut task = json!({
+            "type": "process",
+            "label": label,
+            "command": xcpc,
+            "args": args,
+            "options": { "cwd": "${fileDirname}" },
+            "presentation": { "reveal": "always", "clear": true, "focus": false },
+            "problemMatcher": matcher.clone()
+        });
+        if default_build {
+            task["group"] = json!({ "kind": "build", "isDefault": true });
+        }
+        task
+    };
+    upsert_named_array_entry(
+        &mut root,
+        "tasks",
+        "label",
+        TASK_RUN_SAMPLES,
+        cli_task(TASK_RUN_SAMPLES, vec![json!("run")], true),
+    );
+    upsert_named_array_entry(
+        &mut root,
+        "tasks",
+        "label",
+        TASK_SANITIZE,
+        cli_task(
+            TASK_SANITIZE,
+            vec![json!("run"), json!("--sanitize")],
+            false,
+        ),
+    );
+    upsert_named_array_entry(
+        &mut root,
+        "tasks",
+        "label",
+        TASK_COPY_BUNDLED,
+        cli_task(
+            TASK_COPY_BUNDLED,
+            vec![json!("run"), json!("--bundle"), json!("--copy")],
+            false,
+        ),
+    );
+
+    // The plain gdb build behind `launch.json`: not the default, binary in the cache.
     let command = compiler
         .map(|c| c.path.as_str())
         .unwrap_or(if cfg!(windows) { "g++.exe" } else { "g++" });
-    let out_program = if cfg!(windows) {
-        "${fileDirname}/${fileBasenameNoExtension}.exe"
-    } else {
-        "${fileDirname}/${fileBasenameNoExtension}"
-    };
-
     let mut args = vec![
         json!("-g"),
-        json!("-O2"),
+        json!("-O0"),
         json!(std.flag()),
         json!("-Wall"),
         json!("-Wextra"),
@@ -351,24 +435,19 @@ fn write_vscode_tasks(
     }
     args.push(json!("${file}"));
     args.push(json!("-o"));
-    args.push(json!(out_program));
-
-    let task = json!({
-        "type": "shell",
-        "label": "XCPC: Build C++",
+    args.push(json!(debug_binary_path()));
+    let mkdir = crate::cache::default_cache_root().join("debug");
+    let _ = std::fs::create_dir_all(&mkdir);
+    let build = json!({
+        "type": "process",
+        "label": TASK_BUILD_DEBUG,
         "command": command,
         "args": args,
-        "options": {
-            "cwd": "${fileDirname}"
-        },
-        "group": {
-            "kind": "build",
-            "isDefault": true
-        },
+        "options": { "cwd": "${fileDirname}" },
+        "group": "build",
         "problemMatcher": ["$gcc"]
     });
-
-    upsert_named_array_entry(&mut root, "tasks", "label", "XCPC: Build C++", task);
+    upsert_named_array_entry(&mut root, "tasks", "label", TASK_BUILD_DEBUG, build);
 
     write_json_report(&path, rel, existing_bytes.as_deref(), &Value::Object(root))
 }
@@ -381,11 +460,7 @@ fn write_vscode_launch(target_dir: &Path, gdb_path: Option<&str>) -> Result<Edit
     root.entry("version".to_owned())
         .or_insert_with(|| json!("0.2.0"));
 
-    let program = if cfg!(windows) {
-        "${fileDirname}/${fileBasenameNoExtension}.exe"
-    } else {
-        "${fileDirname}/${fileBasenameNoExtension}"
-    };
+    let program = debug_binary_path();
     let mi_debugger = gdb_path.unwrap_or(if cfg!(windows) { "gdb.exe" } else { "gdb" });
 
     let config = json!({
@@ -400,7 +475,7 @@ fn write_vscode_launch(target_dir: &Path, gdb_path: Option<&str>) -> Result<Edit
         "externalConsole": false,
         "MIMode": "gdb",
         "miDebuggerPath": mi_debugger,
-        "preLaunchTask": "XCPC: Build C++"
+        "preLaunchTask": TASK_BUILD_DEBUG
     });
 
     upsert_named_array_entry(
@@ -411,6 +486,28 @@ fn write_vscode_launch(target_dir: &Path, gdb_path: Option<&str>) -> Result<Edit
         config,
     );
 
+    write_json_report(&path, rel, existing_bytes.as_deref(), &Value::Object(root))
+}
+
+/// `launch.json` uses the `cppdbg` debugger from the Microsoft C/C++ extension; recommending it
+/// makes VS Code offer the install instead of failing with "debug type not supported".
+const CPPTOOLS_EXTENSION: &str = "ms-vscode.cpptools";
+
+fn write_vscode_extensions(target_dir: &Path) -> Result<EditorFileReport> {
+    let rel = ".vscode/extensions.json";
+    let path = target_dir.join(rel);
+    let (existing_bytes, mut root) = load_jsonc_object(&path)?;
+    let recs = root
+        .entry("recommendations".to_owned())
+        .or_insert_with(|| Value::Array(Vec::new()));
+    if !recs.is_array() {
+        *recs = Value::Array(Vec::new());
+    }
+    if let Some(arr) = recs.as_array_mut()
+        && !arr.iter().any(|v| v.as_str() == Some(CPPTOOLS_EXTENSION))
+    {
+        arr.push(json!(CPPTOOLS_EXTENSION));
+    }
     write_json_report(&path, rel, existing_bytes.as_deref(), &Value::Object(root))
 }
 

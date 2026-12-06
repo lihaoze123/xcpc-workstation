@@ -312,12 +312,8 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
     expect(app.shows("id:practice-search")).toBe(true);
     expect(app.shows("id:training-manual-log-btn")).toBe(true);
 
-    // 做题 → 本地 (Phase 11C) keeps the search, drops 「+ 添加」, and offers to turn on receiving
-    await app.press("id:practice-subtab-local");
-    await app.waitFor("id:practice-local");
-    expect(app.shows("id:practice-search")).toBe(true);
-    expect(app.shows("id:training-manual-log-btn")).toBe(false);
-    expect(app.shows("id:practice-local-empty")).toBe(true);
+    // The receiver toggle sits beside the search (Phase 11C)
+    expect(app.shows("id:companion-toggle")).toBe(true);
 
     // 做题 → 提交 (Phase 10: submissions live under 做题) drops them
     await app.press("id:practice-subtab-submissions");
@@ -476,18 +472,20 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
     const texts = app.texts();
     expect(texts.indexOf("SFOI 洛谷综合题单")).toBeLessThan(texts.indexOf("沈阳站"));
     expect(texts.indexOf("沈阳站")).toBeLessThan(texts.indexOf("其他"));
-    // A fully upsolved round folds into one row
-    expect(app.texts()).toContain("已补完");
-    expect(app.shows("id:practice-row-icpc-hz-A")).toBe(false);
-    await app.press("id:practice-group-header-icpc-hz");
-    expect(app.shows("id:practice-row-icpc-hz-A")).toBe(true);
+    // 待做 (default) leaves a fully upsolved round out; 已完成 shows its rows (Phase 11C)
+    expect(app.shows("id:practice-group-icpc-hz")).toBe(false);
     expect(app.shows("id:practice-item-codeforces:1899b")).toBe(false);
+    await app.press("id:practice-filter-done");
+    expect(app.shows("id:practice-row-icpc-hz-A")).toBe(true);
+    expect(app.shows("id:practice-row-icpc-sy-C")).toBe(false);
+    await app.press("id:practice-filter-todo");
+    expect(app.shows("id:practice-row-icpc-hz-A")).toBe(false);
     // No algorithm tags anywhere
     expect(app.texts().some((s) => s.includes("greedy") || s.includes("dp"))).toBe(false);
 
-    // The status pill: pick 已补 (the expanded 杭州站 row shows an 已补 pill too)
+    // The status pill: pick 已补
     await app.press("id:practice-row-icpc-sy-C-status");
-    await app.press("已补 >> nth=1");
+    await app.press("已补");
     expect(app.texts().join(" ")).toContain("board:icpc-sy/C=upsolved");
     expect(app.texts()).toContain("补题 3/4");
     expect(app.shows("id:practice-row-icpc-sy-C")).toBe(false);
@@ -498,7 +496,8 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
     expect(app.texts().join(" ")).toContain("codeforces:1900a=clear");
     expect(app.shows("id:practice-item-codeforces:1900a")).toBe(false);
 
-    // Search narrows to matching rounds / problems
+    // Search narrows to matching rounds / problems (under 全部, finished rounds included)
+    await app.press("id:practice-filter-all");
     await app.type("id:practice-search", "杭州");
     expect(app.shows("id:practice-group-icpc-sy")).toBe(false);
     expect(app.shows("id:practice-row-icpc-hz-A")).toBe(true);
@@ -516,8 +515,9 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
     const calls = app.texts().join(" ");
     expect(calls).toContain("board:icpc-sy/C=clear");
     expect(calls).toContain("board:icpc-sy/D=clear");
-    // 2/2: the round is done and folds
-    await app.press("id:practice-group-header-icpc-sy");
+    // 2/2: the round is done and leaves 待做; 全部 still shows it
+    expect(app.shows("id:practice-group-icpc-sy")).toBe(false);
+    await app.press("id:practice-filter-all");
     expect(app.texts()).toContain("补题 2/2");
     await app.press("id:practice-group-more-icpc-sy");
     await app.press("显示已移出的题");

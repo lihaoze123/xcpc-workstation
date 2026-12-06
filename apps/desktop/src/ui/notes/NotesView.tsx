@@ -89,6 +89,8 @@ function NoteComposer(props: {
   labels?: Record<string, NoteLinkLabel>;
   /** Links a new note starts with (the context's). */
   initialLinks?: DraftLink[];
+  /** Text a new note starts with (e.g. 「用时 23:41」 from the practice window). */
+  initialBody?: { text: string; seq: number };
   onDone: (note?: NoteView) => void;
   onOpenFullscreen: (draft: { note?: NoteView; body: string; links: DraftLink[] }) => void;
   testID?: string;
@@ -114,6 +116,17 @@ function NoteComposer(props: {
     const initial = props.initialLinks;
     if (editing) return;
     untracked(() => links.set([...(initial ?? [])]));
+  });
+  // …and starts with the context's prefilled text, unless something is already typed.
+  let lastBodySeq = 0;
+  effect(() => {
+    const body = props.initialBody;
+    if (editing || !body || body.seq === lastBodySeq) return;
+    lastBodySeq = body.seq;
+    if (text.trim()) return;
+    text = body.text;
+    empty.set(!text.trim());
+    editorRef?.setMarkdown(text);
   });
 
   function save(): NoteView | undefined {
@@ -812,6 +825,7 @@ export function NotesView(props: { active: boolean }) {
                       testID="notes-composer"
                       active={() => props.active && !editingId() && !fullscreen()}
                       initialLinks={initialLinks()}
+                      initialBody={notesContext()?.body ? { text: notesContext()!.body!, seq: notesContext()!.seq } : undefined}
                       onDone={() => {}}
                       onOpenFullscreen={(draft) =>
                         fullscreen.set({

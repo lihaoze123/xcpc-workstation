@@ -18,54 +18,57 @@ describe("Phase 11C practice workbench helpers", () => {
   });
 });
 
-describe("Phase 11C practice workbench (headless)", () => {
-  test("single column: head, summary, failing sample opens with diff and folded stderr", async () => {
-    const app = await open("./practiceBenchHarness.tsx", { width: 1400, height: 900, platform: "linux" });
-    await app.waitFor("id:practice-bench");
+describe("Phase 11C practice window (headless)", () => {
+  test("narrow layout: one-line title, verdict badge, judge button, failing sample open, icon bottom bar", async () => {
+    const app = await open("./practiceBenchHarness.tsx", { width: 420, height: 900, platform: "linux" });
+    await app.waitFor("id:bench-mini");
     const texts = app.texts();
-    expect(texts).toContain("Two Sums");
-    expect(texts).toContain("cf/1999/A");
-    expect(texts).toContain("通过 1/2");
-    expect(texts).toContain("最长 18ms");
+    expect(texts).toContain("Codeforces 1999A Two Sums");
+    expect(texts).toContain("2s  256MB");
     expect(texts).toContain("00:00");
-    expect(texts).toContain("wcmp");
-    expect(texts).toContain("2s");
-    expect(texts).toContain("256MB");
+    expect(app.texts()).toContain("bad");
+    expect(texts).toContain("答案错误（WA） 1/2");
+    expect(app.shows("id:bench-verdict")).toBe(true);
+    expect(texts).toContain("评测");
+    expect(texts).not.toContain("复制代码");
+    expect(app.shows("id:bench-run-menu")).toBe(false);
+    for (const id of ["bench-copy", "bench-editor", "bench-more"]) expect(app.shows(`id:${id}`)).toBe(true);
+    expect(texts).not.toContain("笔记");
 
-    // The failing sample opens by itself and shows the differing line; stderr stays folded.
-    expect(app.shows("id:practice-bench >> id:bench-sample-02-diff")).toBe(true);
-    expect(app.shows("id:practice-bench >> id:bench-sample-01-diff")).toBe(false);
+    // Rows: number, mark and short code only.
+    expect(texts).toContain("WA");
+    expect(texts).not.toContain("通过");
+
+    // The failing sample opens by itself with plain input / expected / actual; stderr stays folded.
+    expect(app.shows("id:bench-sample-02-actual")).toBe(true);
+    expect(texts).not.toContain("expected 4, found 5");
+    expect(app.shows("id:bench-sample-01-actual")).toBe(false);
     expect(texts).toContain("调试输出 2 行");
-    expect(app.shows("id:practice-bench >> id:bench-sample-02-stderr")).toBe(false);
-    await app.press("id:practice-bench >> id:bench-sample-02-stderr-toggle");
-    await app.waitFor("id:practice-bench >> id:bench-sample-02-stderr");
+    await app.press("id:bench-sample-02-stderr-toggle");
+    await app.waitFor("id:bench-sample-02-stderr");
+    await app.press("id:bench-sample-01-row");
+    await app.waitFor("id:bench-sample-01-actual");
 
-    // Passing sample: press to open, press again to close.
-    await app.press("id:practice-bench >> id:bench-sample-01-row");
-    await app.waitFor("id:practice-bench >> id:bench-sample-01-actual");
-    await app.press("id:practice-bench >> id:bench-sample-01-row");
-    await app.waitUntil(() => !app.shows("id:practice-bench >> id:bench-sample-01-actual"));
-
-    // The mini window shares the same state (compact, read-only).
-    expect(app.count("id:bench-mini")).toBe(1);
-    expect(app.count("id:bench-mini-summary-passed")).toBe(1);
-    expect(app.count("id:bench-sample-02-edit")).toBe(1);
+    // Bottom bar: status menu (upsolving puts 已补 first) and notes.
+    expect(texts).toContain("待补");
+    await app.press("id:bench-status");
+    await app.waitUntil(() => app.texts().includes("移出做题"));
+    const after = app.texts();
+    expect(after.lastIndexOf("已补")).toBeLessThan(after.lastIndexOf("已过"));
   });
 
-  test("stress and code folds open; stress offers to create the starters", async () => {
-    const app = await open("./practiceBenchHarness.tsx", { width: 1400, height: 900, platform: "linux" });
-    await app.waitFor("id:practice-bench");
-    await app.press("id:bench-stress-toggle");
-    await app.waitFor("id:bench-stress-init");
-    expect(app.texts()).toContain("创建 brute.cpp 和 gen.cpp");
-    await app.press("id:bench-code-toggle");
-    await app.waitFor("id:bench-code-input");
-    expect(app.value("id:bench-code-input")).toBe("int main(){}\n");
-    expect(app.enabled("id:bench-code-save")).toBe(false);
+  test("the more menu holds sanitize, checkers, auto-run and the problem page", async () => {
+    const app = await open("./practiceBenchHarness.tsx", { width: 420, height: 900, platform: "linux" });
+    await app.waitFor("id:bench-more");
+    await app.press("id:bench-more");
+    await app.waitUntil(() => app.texts().includes("打开题目网页"));
+    const texts = app.texts();
+    expect(texts.some((x) => x.includes("越界"))).toBe(true);
+    expect(texts.some((x) => x.includes("自动"))).toBe(true);
   });
 
-  test("adding a sample opens an inline editor that cancels cleanly", async () => {
-    const app = await open("./practiceBenchHarness.tsx", { width: 1400, height: 900, platform: "linux" });
+  test("adding a sample opens a stacked inline editor that cancels cleanly", async () => {
+    const app = await open("./practiceBenchHarness.tsx", { width: 420, height: 900, platform: "linux" });
     await app.waitFor("id:bench-add-sample");
     await app.press("id:bench-add-sample");
     await app.waitFor("id:bench-new-sample-input");

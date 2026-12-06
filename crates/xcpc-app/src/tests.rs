@@ -4656,7 +4656,6 @@ fn practice_workbench_open_edit_samples_meta_and_source() {
     assert_eq!(opened["meta"]["title"], "Two Sums");
     let dir = opened["dir"].as_str().unwrap().to_owned();
     assert!(dir.starts_with(&ws.0.canonicalize().unwrap().display().to_string()));
-    let hash = opened["source"]["hash"].as_str().unwrap().to_owned();
 
     // New sample → 01; then overwrite it by name; then add another and delete it.
     let d = report(&app.practice_save_sample(dir.clone(), None, "1 2".into(), "3".into()));
@@ -4690,21 +4689,12 @@ fn practice_workbench_open_edit_samples_meta_and_source() {
             .ok
     );
 
-    // Source: saving with the loaded hash works; a stale hash is a conflict.
-    let stamp0 = app.practice_source_stamp(dir.clone());
-    assert!(!stamp0.is_empty());
-    let s =
-        report(&app.practice_save_source(dir.clone(), "int main(){}\n".into(), Some(hash.clone())));
-    assert_ne!(s["hash"], hash);
-    let stale = app.practice_save_source(dir.clone(), "x".into(), Some(hash));
-    assert_eq!(stale.code.as_deref(), Some("conflict"));
-
-    // Stress starters are created once and never overwritten.
-    let d = report(&app.practice_stress_init(dir.clone()));
-    assert_eq!(d["has_brute"], true);
-    assert_eq!(d["has_gen"], true);
-
     // Re-opening the same target keeps main.cpp.
+    std::fs::write(
+        std::path::Path::new(&dir).join("main.cpp"),
+        "int main(){}\n",
+    )
+    .unwrap();
     let again = report(&app.practice_open(r#"{"target":"cf:1999A"}"#.into()));
     assert_eq!(again["source"]["text"], "int main(){}\n");
 
@@ -4800,4 +4790,19 @@ fn companion_receiver_ingests_posted_task_and_lists_it_as_todo() {
     settings["companion_enabled"] = false.into();
     assert!(app.set_practice_settings(settings.to_string()).ok);
     assert!(!app.companion_sync().running);
+}
+
+#[test]
+fn practice_template_file_drives_new_main_cpp_and_resets() {
+    let (data, _ws, app) = practice_app("bench-template");
+    let tpl = data.0.join("practice/template.cpp");
+    std::fs::create_dir_all(tpl.parent().unwrap()).unwrap();
+    std::fs::write(&tpl, "// {{title}} from my template\n").unwrap();
+    let settings = report(&app.practice_settings());
+    assert_eq!(settings["custom_template"], true);
+    let opened = report(&app.practice_open(r#"{"target":"luogu:P1001","title":"A+B"}"#.into()));
+    assert_eq!(opened["source"]["text"], "// A+B from my template\n");
+    let reset = report(&app.practice_template_reset());
+    assert_eq!(reset["custom_template"], false);
+    assert!(!tpl.exists());
 }

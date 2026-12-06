@@ -3136,26 +3136,9 @@ impl Preview {
         self.app.practice_update_meta(dir, patch_json).into()
     }
 
-    /// Saves the code box into `main.cpp` (conflict when changed on disk).
-    pub fn practice_save_source(
-        &self,
-        dir: String,
-        text: String,
-        expected_hash: Option<String>,
-    ) -> JsonReportResultJs {
-        self.app
-            .practice_save_source(dir, text, expected_hash)
-            .into()
-    }
-
     /// `main.cpp`'s modification stamp (`""` when missing).
     pub fn practice_source_stamp(&self, dir: String) -> String {
         self.app.practice_source_stamp(dir)
-    }
-
-    /// Creates `stress/brute.cpp` / `gen.cpp` starters when missing.
-    pub fn practice_stress_init(&self, dir: String) -> JsonReportResultJs {
-        self.app.practice_stress_init(dir).into()
     }
 
     /// Expands `main.cpp`'s snippet includes into one file (`{ code, ... }`).
@@ -3173,6 +3156,16 @@ impl Preview {
         self.app.practice_mark(dir, status).into()
     }
 
+    /// Opens the `main.cpp` template file in the editor (creating it from the current one).
+    pub fn practice_template_edit(&self) -> JsonReportResultJs {
+        self.app.practice_template_edit().into()
+    }
+
+    /// Goes back to the built-in `main.cpp` template; returns the refreshed settings.
+    pub fn practice_template_reset(&self) -> JsonReportResultJs {
+        self.app.practice_template_reset().into()
+    }
+
     /// Compiles `main.cpp` and runs every sample off the UI thread.
     pub async fn practice_run_async(
         this: Instance<Self>,
@@ -3186,21 +3179,6 @@ impl Preview {
         blocking(move || state.practice_run(&dir, sanitize).into())
             .await
             .unwrap_or_else(|e| JsonReportResultJs::err("io", format!("run task failed: {e}")))
-    }
-
-    /// Stress-tests `main.cpp` against `stress/brute.cpp` off the UI thread.
-    pub async fn practice_stress_async(
-        this: Instance<Self>,
-        dir: String,
-        max_iterations: u32,
-    ) -> JsonReportResultJs {
-        if this.is_disposed() {
-            return JsonReportResultJs::err("disposed", "preview disposed");
-        }
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.practice_stress(&dir, max_iterations).into())
-            .await
-            .unwrap_or_else(|e| JsonReportResultJs::err("io", format!("stress task failed: {e}")))
     }
 
     /// Waits off the UI thread until `main.cpp`'s stamp differs from `stamp` (a save), or

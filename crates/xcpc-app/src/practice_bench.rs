@@ -11,9 +11,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::Ordering;
 
 use serde::{Deserialize, Serialize};
-use xcpc_judge::{
-    PracticeRunRequest, PracticeSampleCase, PracticeStressRequest, discover_sample_cases,
-};
+use xcpc_judge::{PracticeRunRequest, PracticeSampleCase, discover_sample_cases};
 use xcpc_storage::{
     CompanionTask, PRACTICE_META_FILE, PracticeConfig, PracticeMeta, PracticeProblemEntry,
     PracticeProblemSpec, Workspace, ingest_companion_task, open_or_create_practice_problem,
@@ -26,42 +24,14 @@ use crate::info::{err_json, ok_json};
 use crate::state::State;
 use crate::types::JsonReportResultJs;
 
-/// Starter brute force written by 「对拍」 when `stress/brute.cpp` is missing.
-pub const STRESS_BRUTE_TEMPLATE: &str = r#"#include <bits/stdc++.h>
-using namespace std;
-
-// 暴力解：写一个确定正确的慢解法。
-int main() {
-    ios::sync_with_stdio(false);
-    cin.tie(nullptr);
-
-    return 0;
-}
-"#;
-
-/// Starter generator written by 「对拍」 when `stress/gen.cpp` is missing. The seed arrives
-/// as the last command-line argument.
-pub const STRESS_GEN_TEMPLATE: &str = r#"#include <bits/stdc++.h>
-using namespace std;
-
-// 数据生成器：种子是最后一个命令行参数。
-int main(int argc, char** argv) {
-    mt19937 rng(argc > 1 ? atoi(argv[argc - 1]) : 0);
-    auto rnd = [&](int l, int r) { return uniform_int_distribution<int>(l, r)(rng); };
-
-    int n = rnd(1, 10);
-    printf("%d\n", n);
-    for (int i = 0; i < n; i++) printf("%d%c", rnd(1, 100), " \n"[i == n - 1]);
-    return 0;
-}
-"#;
-
 /// The practice root and settings, as 设置 shows them.
 #[derive(Debug, Clone, Serialize)]
 pub struct PracticeSettingsView {
     pub config: PracticeConfig,
     /// The effective root (`root_dir`, else `<workspace>/practice`); `None` when neither exists.
     pub root: Option<PathBuf>,
+    /// The user's `main.cpp` template file is in use (else the built-in one).
+    pub custom_template: bool,
 }
 
 /// One local problem plus its 做题 status key.
@@ -201,15 +171,19 @@ fn judge_err(e: xcpc_judge::JudgeError) -> JsonReportResultJs {
 }
 
 /// Builds the external editor command for `preset` (`{file}` / `{dir}` substituted).
-/// Returns `None` when the preset is unknown or the custom template is empty.
+/// VS Code and Cursor open `folder` (the practice root, so its `.vscode/` applies to every
+/// problem) with `file` focused. Returns `None` when the preset is unknown or the custom
+/// template is empty.
 pub fn editor_command(
     preset: &str,
     custom: &str,
     file: &Path,
     dir: &Path,
+    folder: &Path,
 ) -> Option<(String, Vec<String>)> {
     let f = file.to_string_lossy().into_owned();
     let d = dir.to_string_lossy().into_owned();
+    let root = folder.to_string_lossy().into_owned();
     let gui = |bin: &str, args: Vec<String>| -> (String, Vec<String>) {
         if cfg!(windows) {
             // `code` / `cursor` are `.cmd` shims on Windows.
@@ -221,8 +195,8 @@ pub fn editor_command(
         }
     };
     match preset.trim() {
-        "vscode" | "" => Some(gui("code", vec![d, f])),
-        "cursor" => Some(gui("cursor", vec![d, f])),
+        "vscode" | "" => Some(gui("code", vec![root, f])),
+        "cursor" => Some(gui("cursor", vec![root, f])),
         "clion" => Some(gui("clion", vec![f])),
         "nvim" => Some(terminal_command(&["nvim".to_owned(), f])),
         "custom" => {
@@ -326,7 +300,59 @@ pub fn split_command_template(raw: &str) -> Vec<String> {
 impl State {
     /// The saved practice settings (`prefs.json` → `practice`).
     pub fn practice_config(&self) -> PracticeConfig {
-        self.core.lock().unwrap().prefs.practice.clone()
+        let mut config = self.core.lock().unwrap().prefs.practice.clone();
+        apply_template_file(&mut config, self.data_dir.as_deref());
+        config
+    }
+
+    /// Writes VS Code / clangd configs into the practice root (quietly; failures are ignored,
+    /// the editor still opens).
+    fn practice_editor_setup(&self, folder: &Path) {
+        let mut opts = xcpc_judge::EditorSetupOptions::new(folder);
+        opts.cxx_override = self.cxx_override();
+        opts.snippets_dir = self.practice_include_dirs().into_iter().next();
+        let _ = xcpc_judge::setup_editor_configs(&opts);
+    }
+
+    /// 设置 → 做题 → 「main.cpp 模板」「编辑」: creates the template file from the current
+    /// template when missing, then opens it in the configured editor.
+    pub fn practice_template_edit(&self) -> JsonReportResultJs {
+        let Some(path) = practice_template_path(self.data_dir.as_deref()) else {
+            return err_json("data_dir", "数据目录不可用。");
+        };
+        if !path.is_file() {
+            let text = self.practice_config().skeleton_default;
+            if let Some(parent) = path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            if let Err(e) = write_atomic(&path, text.as_bytes()) {
+                return err_json("io", e.to_string());
+            }
+        }
+        let config = self.practice_config();
+        let parent = path.parent().map(Path::to_path_buf).unwrap_or_default();
+        let preset = match config.editor_preset.as_str() {
+            // Opening the data folder as a VS Code workspace is noise; open the file alone.
+            "vscode" | "cursor" | "" => "custom",
+            other => other,
+        };
+        let custom = match config.editor_preset.as_str() {
+            "cursor" => "cursor {file}".to_owned(),
+            "vscode" | "" => "code {file}".to_owned(),
+            _ => config.editor_command.clone(),
+        };
+        let Some((program, args)) = editor_command(preset, &custom, &path, &parent, &parent) else {
+            return err_json("no_editor", "请先在设置里填写编辑器命令。");
+        };
+        spawn_editor(&program, &args, &parent)
+    }
+
+    /// Deletes the template file so new problems use the built-in template again.
+    pub fn practice_template_reset(&self) -> JsonReportResultJs {
+        if let Some(path) = practice_template_path(self.data_dir.as_deref()) {
+            let _ = std::fs::remove_file(path);
+        }
+        self.practice_settings()
     }
 
     fn practice_ws(&self) -> Option<Workspace> {
@@ -386,6 +412,8 @@ impl State {
         ok_json(&PracticeSettingsView {
             config: self.practice_config(),
             root: self.practice_root(),
+            custom_template: practice_template_path(self.data_dir.as_deref())
+                .is_some_and(|p| p.is_file()),
         })
     }
 
@@ -618,36 +646,6 @@ impl State {
         }
     }
 
-    /// Saves the code box into `main.cpp`, refusing when it changed on disk since `expected_hash`.
-    pub fn practice_save_source(
-        &self,
-        dir: &str,
-        text: &str,
-        expected_hash: Option<&str>,
-    ) -> JsonReportResultJs {
-        let (_, dir) = match self.practice_dir(dir) {
-            Ok(p) => p,
-            Err(e) => return e,
-        };
-        if let Err(e) = self.practice_writable() {
-            return e;
-        }
-        let path = dir.join("main.cpp");
-        if let Some(expected) = expected_hash.filter(|h| !h.is_empty()) {
-            let current = std::fs::read_to_string(&path).unwrap_or_default();
-            if content_hash(&current) != expected {
-                return err_json("conflict", "main.cpp 已在外部改动，请先重新载入。");
-            }
-        }
-        match write_atomic(&path, text.as_bytes()) {
-            Ok(()) => ok_json(&BenchSource {
-                hash: content_hash(text),
-                text: text.to_owned(),
-            }),
-            Err(e) => err_json("io", e.to_string()),
-        }
-    }
-
     /// `main.cpp`'s modification stamp (`""` when missing), for save-triggered runs.
     pub fn practice_source_stamp(&self, dir: &str) -> String {
         let Ok((_, dir)) = self.practice_dir(dir) else {
@@ -704,62 +702,6 @@ impl State {
         }
     }
 
-    /// Creates `stress/brute.cpp` / `stress/gen.cpp` from starters when missing (never overwrites).
-    pub fn practice_stress_init(&self, dir: &str) -> JsonReportResultJs {
-        let (root, dir) = match self.practice_dir(dir) {
-            Ok(p) => p,
-            Err(e) => return e,
-        };
-        if let Err(e) = self.practice_writable() {
-            return e;
-        }
-        let stress = dir.join("stress");
-        if let Err(e) = std::fs::create_dir_all(&stress) {
-            return err_json("io", e.to_string());
-        }
-        for (name, body) in [
-            ("brute.cpp", STRESS_BRUTE_TEMPLATE),
-            ("gen.cpp", STRESS_GEN_TEMPLATE),
-        ] {
-            let p = stress.join(name);
-            if std::fs::symlink_metadata(&p).is_err()
-                && let Err(e) = write_atomic(&p, body.as_bytes())
-            {
-                return err_json("io", e.to_string());
-            }
-        }
-        self.practice_detail_at(&root, &dir)
-    }
-
-    /// Stress-tests `main.cpp` against `stress/brute.cpp` with `stress/gen.cpp`.
-    pub fn practice_stress(&self, dir: &str, max_iterations: u32) -> JsonReportResultJs {
-        let (_, dir) = match self.practice_dir(dir) {
-            Ok(p) => p,
-            Err(e) => return e,
-        };
-        let meta = match read_practice_meta(&dir) {
-            Ok(m) => m,
-            Err(e) => return storage_err(e),
-        };
-        let stress = dir.join("stress");
-        let req = PracticeStressRequest {
-            solution: dir.join("main.cpp"),
-            brute: stress.join("brute.cpp"),
-            generator: stress.join("gen.cpp"),
-            checker: meta.checker.clone(),
-            max_iterations: max_iterations.clamp(1, 10_000),
-            time_limit_ms: u64::from(meta.time_limit_ms),
-            memory_limit_mb: u64::from(meta.memory_limit_mb),
-            include_dirs: self.practice_include_dirs(),
-            cxx_override: self.cxx_override(),
-            ..Default::default()
-        };
-        match xcpc_judge::run_cpp_stress(&req, None) {
-            Ok(report) => ok_json(&report),
-            Err(e) => judge_err(e),
-        }
-    }
-
     /// Expands `main.cpp`'s `#include "<snippet>"`s into one file for submitting.
     pub fn practice_bundle(&self, dir: &str) -> JsonReportResultJs {
         let (_, dir) = match self.practice_dir(dir) {
@@ -776,7 +718,7 @@ impl State {
 
     /// Opens `main.cpp` (or `file`, relative to the directory) in the configured editor.
     pub fn practice_open_editor(&self, dir: &str, file: Option<&str>) -> JsonReportResultJs {
-        let (_, dir) = match self.practice_dir(dir) {
+        let (root, dir) = match self.practice_dir(dir) {
             Ok(p) => p,
             Err(e) => return e,
         };
@@ -790,32 +732,24 @@ impl State {
             return err_json("not_found", format!("{rel} 不存在。"));
         }
         let config = self.practice_config();
-        let Some((program, args)) =
-            editor_command(&config.editor_preset, &config.editor_command, &target, &dir)
-        else {
+        let folder = std::fs::canonicalize(&root).unwrap_or(root);
+        if matches!(config.editor_preset.as_str(), "vscode" | "cursor" | "")
+            && ["tasks.json", "extensions.json"]
+                .iter()
+                .any(|f| !folder.join(".vscode").join(f).is_file())
+        {
+            self.practice_editor_setup(&folder);
+        }
+        let Some((program, args)) = editor_command(
+            &config.editor_preset,
+            &config.editor_command,
+            &target,
+            &dir,
+            &folder,
+        ) else {
             return err_json("no_editor", "请先在设置里填写编辑器命令。");
         };
-        let spawned = Command::new(&program)
-            .args(&args)
-            .current_dir(&dir)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn();
-        match spawned {
-            Ok(mut child) => {
-                // Reap it in the background so it never lingers as a zombie.
-                std::thread::spawn(move || {
-                    let _ = child.wait();
-                });
-                ok_json(&serde_json::json!({ "program": program }))
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => err_json(
-                "editor_not_found",
-                format!("找不到编辑器命令 {program}，请在设置里检查。"),
-            ),
-            Err(e) => err_json("io", format!("无法启动 {program}：{e}")),
-        }
+        spawn_editor(&program, &args, &dir)
     }
 
     /// Records the directory's problem as 已过 (`ac`) or 已补 (`upsolved`) in 做题.
@@ -871,6 +805,64 @@ fn sample_text(s: &str) -> String {
     }
 }
 
+/// `<data_dir>/practice/template.cpp`: the user's `main.cpp` template, edited in their editor.
+pub fn practice_template_path(data_dir: Option<&Path>) -> Option<PathBuf> {
+    let dir = data_dir
+        .map(Path::to_path_buf)
+        .or_else(xcpc_sync::default_data_dir)?;
+    Some(dir.join("practice").join("template.cpp"))
+}
+
+/// Uses the template file, when present and not empty, as the default skeleton.
+pub fn apply_template_file(config: &mut PracticeConfig, data_dir: Option<&Path>) {
+    if let Some(text) = practice_template_path(data_dir)
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .filter(|t| !t.trim().is_empty())
+    {
+        config.skeleton_default = text;
+    }
+}
+
+fn spawn_editor(program: &str, args: &[String], cwd: &Path) -> JsonReportResultJs {
+    let spawned = Command::new(program)
+        .args(args)
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    match spawned {
+        Ok(mut child) => {
+            // Reap it in the background so it never lingers as a zombie.
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+            ok_json(&serde_json::json!({ "program": program }))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => err_json(
+            "editor_not_found",
+            format!("找不到编辑器命令 {program}，请在设置里检查。"),
+        ),
+        Err(e) => err_json("io", format!("无法启动 {program}：{e}")),
+    }
+}
+
+/// Lists a CLI-created practice problem in 做题 as 待做 (keeps any existing status).
+pub fn record_practice_todo(
+    workspace: &Workspace,
+    data_dir: &Path,
+    meta: &PracticeMeta,
+) -> Result<(), String> {
+    if workspace.is_read_only() {
+        return Ok(());
+    }
+    let req: xcpc_sync::ManualLogRequest =
+        serde_json::from_str(&log_request_json(meta, "todo", true)).map_err(|e| e.to_string())?;
+    xcpc_sync::log_training_record(workspace, data_dir, None, &req)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
 fn source_stamp(dir: &Path) -> String {
     let Ok(md) = std::fs::metadata(dir.join("main.cpp")) else {
         return String::new();
@@ -922,12 +914,25 @@ mod tests {
             "zed --add \"{dir}\" '{file}'",
             Path::new("/p/a b/main.cpp"),
             Path::new("/p/a b"),
+            Path::new("/p"),
         )
         .unwrap();
         assert_eq!(prog, "zed");
         assert_eq!(args, ["--add", "/p/a b", "/p/a b/main.cpp"]);
-        assert!(editor_command("custom", "  ", Path::new("f"), Path::new("d")).is_none());
-        assert!(editor_command("emacs", "", Path::new("f"), Path::new("d")).is_none());
+        let none = |preset: &str, cmd: &str| {
+            editor_command(preset, cmd, Path::new("f"), Path::new("d"), Path::new("r")).is_none()
+        };
+        assert!(none("custom", "  "));
+        assert!(none("emacs", ""));
+        let (_, args) = editor_command(
+            "vscode",
+            "",
+            Path::new("/r/a/main.cpp"),
+            Path::new("/r/a"),
+            Path::new("/r"),
+        )
+        .unwrap();
+        assert!(args.contains(&"/r".to_owned()), "{args:?}");
     }
 
     #[test]

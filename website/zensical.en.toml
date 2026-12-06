@@ -23,7 +23,7 @@ nav = [
   { "Training Dashboard" = [
     "training/index.md",
     { "Views & Manual Logs" = "training/dashboard.md" },
-    { "Practice Workbench & Problem Receiving" = "training/practice-workbench.md" },
+    { "Practice Window & Problem Receiving" = "training/practice-workbench.md" },
     { "Progression: Skill Tree, Sheets & Achievements" = "training/progression.md" },
   ] },
   { "Notes" = "notes/index.md" },

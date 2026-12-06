@@ -553,7 +553,9 @@ fn serialize_prefs_json(prefs: &StoredPrefs) -> String {
 /// Loads the persisted [`xcpc_storage::PracticeConfig`] from `<data_dir>/prefs.json`,
 /// returning defaults when absent or unreadable.
 pub fn load_practice_config(data_dir: Option<&Path>) -> xcpc_storage::PracticeConfig {
-    StoredPrefs::load(data_dir).practice
+    let mut config = StoredPrefs::load(data_dir).practice;
+    crate::practice_bench::apply_template_file(&mut config, data_dir);
+    config
 }
 
 /// Atomically persists `config` into `<data_dir>/prefs.json` without disturbing other

@@ -186,7 +186,11 @@ fn vscode_setup_merges_losslessly_and_is_idempotent() {
     opts.snippets_dir = Some(snippets.clone());
 
     let first = setup_editor_configs(&opts).unwrap();
-    assert_eq!(first.files.len(), 4);
+    assert_eq!(first.files.len(), 5);
+    let extensions: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(vscode_dir.join("extensions.json")).unwrap())
+            .unwrap();
+    assert_eq!(extensions["recommendations"][0], "ms-vscode.cpptools");
     assert!(first.files.iter().any(
         |f| f.relative_path == ".vscode/settings.json" && f.status == EditorFileStatus::Updated
     ));
@@ -197,6 +201,36 @@ fn vscode_setup_merges_losslessly_and_is_idempotent() {
             .any(|f| f.relative_path == ".vscode/tasks.json"
                 && f.status == EditorFileStatus::Created)
     );
+
+    // `Ctrl+Shift+B` runs the samples through the CLI; the gdb build stays out of the folder.
+    let tasks: Value =
+        serde_json::from_str(&fs::read_to_string(vscode_dir.join("tasks.json")).unwrap()).unwrap();
+    let tasks = tasks["tasks"].as_array().unwrap();
+    let default_build: Vec<_> = tasks
+        .iter()
+        .filter(|t| t["group"]["isDefault"] == Value::Bool(true))
+        .collect();
+    assert_eq!(default_build.len(), 1);
+    assert_eq!(default_build[0]["label"], super::editor::TASK_RUN_SAMPLES);
+    assert_eq!(default_build[0]["args"][0], "run");
+    // The detected compiler is pinned, so VS Code judges with the same one as the desktop.
+    if let Some(cxx) = first.compiler_path.as_deref() {
+        let args = default_build[0]["args"].as_array().unwrap();
+        assert_eq!(args[args.len() - 2], "--compiler");
+        assert_eq!(args[args.len() - 1], cxx);
+    }
+    let gdb_build = tasks
+        .iter()
+        .find(|t| t["label"] == super::editor::TASK_BUILD_DEBUG)
+        .unwrap();
+    let out = gdb_build["args"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .as_str()
+        .unwrap();
+    assert!(!out.contains("${fileDirname}"), "{out}");
 
     // Verify unrelated user settings & launch configs survived.
     let settings: Value =

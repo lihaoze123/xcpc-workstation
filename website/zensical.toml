@@ -21,7 +21,7 @@ nav = [
   { "训练看板" = [
     "training/index.md",
     { "数据视图与记录" = "training/dashboard.md" },
-    { "做题工作台与接题" = "training/practice-workbench.md" },
+    { "做题小窗与接题" = "training/practice-workbench.md" },
     { "成长：技能树、题单与成就" = "training/progression.md" },
   ] },
   { "笔记" = "notes/index.md" },

@@ -1669,22 +1669,8 @@ impl AppController {
         self.state.practice_update_meta(&dir, &patch_json)
     }
 
-    pub fn practice_save_source(
-        &self,
-        dir: String,
-        text: String,
-        expected_hash: Option<String>,
-    ) -> JsonReportResultJs {
-        self.state
-            .practice_save_source(&dir, &text, expected_hash.as_deref())
-    }
-
     pub fn practice_source_stamp(&self, dir: String) -> String {
         self.state.practice_source_stamp(&dir)
-    }
-
-    pub fn practice_stress_init(&self, dir: String) -> JsonReportResultJs {
-        self.state.practice_stress_init(&dir)
     }
 
     pub fn practice_bundle(&self, dir: String) -> JsonReportResultJs {
@@ -1697,6 +1683,16 @@ impl AppController {
 
     pub fn practice_mark(&self, dir: String, status: String) -> JsonReportResultJs {
         self.state.practice_mark(&dir, &status)
+    }
+
+    /// Opens the `main.cpp` template file in the editor (creating it from the current one).
+    pub fn practice_template_edit(&self) -> JsonReportResultJs {
+        self.state.practice_template_edit()
+    }
+
+    /// Goes back to the built-in `main.cpp` template.
+    pub fn practice_template_reset(&self) -> JsonReportResultJs {
+        self.state.practice_template_reset()
     }
 
     pub fn training_recent_official_contests(&self, limit: Option<u32>) -> JsonReportResultJs {

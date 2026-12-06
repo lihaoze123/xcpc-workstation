@@ -3,9 +3,10 @@
 
 import { signal, untracked } from "nsh";
 import { t } from "../i18n";
-import { openPracticeBench, openPracticeLocal, preview } from "../store";
+import { openPracticeList, preview } from "../store";
 import { showToast } from "../Toast";
-import { parseRes } from "./benchStore";
+import { openInEditor, parseRes } from "./benchStore";
+import { openProblem } from "./miniWindow";
 
 export const SWITCH_TRACK = "w-8 h-[18px] rounded-full bg-input checked:bg-primary transition-colors duration-[120ms]";
 export const SWITCH_THUMB =
@@ -29,6 +30,7 @@ export interface PracticeConfig {
 export interface PracticeSettings {
   config: PracticeConfig;
   root?: string | null;
+  custom_template: boolean;
 }
 
 export interface CompanionStatus {
@@ -103,7 +105,7 @@ function handleEvent(ev: CompanionEvent) {
     showToast({
       tone: "success",
       text: t("companion.receivedBatch", { group: ev.group || ev.problems[0]?.group || "", count: ev.problems.length }),
-      action: { label: t("companion.view"), run: () => openPracticeLocal() },
+      action: { label: t("companion.view"), run: () => openPracticeList() },
       durationMs: 6000,
     });
     return;
@@ -112,15 +114,18 @@ function handleEvent(ev: CompanionEvent) {
   if (!p) return;
   const action = untracked(practiceSettings)?.config.companion_action ?? "notify";
   if (action === "open") {
-    openPracticeBench(p.dir);
-  } else if (action === "editor") {
-    const res = preview.practiceOpenEditor(p.dir, null);
-    if (!res.ok && res.error) showToast({ tone: "issues", text: res.error });
+    openProblem(p.dir);
+    return;
+  }
+  if (action === "editor") {
+    openInEditor(p.dir);
+    openProblem(p.dir);
+    return;
   }
   showToast({
     tone: "success",
     text: t("companion.received", { title: p.title }),
-    action: action === "open" ? undefined : { label: t("companion.open"), run: () => openPracticeBench(p.dir) },
+    action: { label: t("companion.open"), run: () => openProblem(p.dir) },
     durationMs: 5000,
   });
 }

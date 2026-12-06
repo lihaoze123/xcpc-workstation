@@ -20,9 +20,8 @@ import {
   goInfoWiki,
   info,
   jumpToSnippet,
-  openPracticeBench,
   openStudio,
-  practiceBenchDir,
+  practiceRevision,
   pluginsRevision,
   preview,
   refresh,
@@ -44,9 +43,10 @@ import { parseJsonOpt, type OjMetaSpec } from "./training/difficulty";
 import type { OnboardingOjSource } from "./training/OnboardingEmptyState";
 import { OverviewTab } from "./training/OverviewTab";
 import { addToPractice, PracticeTab, type BenchOpenRequest } from "./training/PracticeTab";
-import { activateBench, closeBench, parseRes, type BenchDetail } from "./practice/benchStore";
-import { LocalTab } from "./practice/LocalTab";
-import { Workbench } from "./practice/Workbench";
+import { benchStatuses, openInEditor, parseRes, type BenchDetail, type LocalPracticeEntry } from "./practice/benchStore";
+import { CompanionToggle } from "./practice/CompanionToggle";
+import { practiceLocalRevision } from "./practice/companionStore";
+import { openProblem } from "./practice/miniWindow";
 import { ProblemSheetsPane } from "./training/ProblemSheetsPane";
 import {
   addWorkspaceProblemSheetItem,
@@ -216,7 +216,7 @@ export function TrainingView(props: TrainingViewProps) {
   const importContestOpen = signal(false);
   const practice = signal<PracticeView | undefined>(undefined);
   const practiceQuery = signal("");
-  const practiceSubTab = signal<"upsolve" | "local" | "submissions">("upsolve");
+  const practiceSubTab = signal<"upsolve" | "submissions">("upsolve");
   const practiceFocus = signal<{ contestId: string; seq: number } | undefined>(undefined);
   const syncing = signal(false);
   const reloadTick = signal(0);
@@ -597,7 +597,6 @@ export function TrainingView(props: TrainingViewProps) {
       practiceSubTab.set("upsolve");
       practiceFocus.set({ contestId: req.contestId, seq: req.seq });
     }
-    if (req.practiceSub) practiceSubTab.set(req.practiceSub);
     tab.set(req.tab);
   });
 
@@ -627,14 +626,8 @@ export function TrainingView(props: TrainingViewProps) {
 
   const inPracticeKeys = computed(() => collectInPracticeKeys(practice()));
 
-  // ── Phase 11C: the workbench over 做题 ──────────────────────────────────────
-  const benchOpen = computed(() => tab() === "practice" && Boolean(practiceBenchDir()));
-  effect(() => activateBench(practiceBenchDir()));
-  const leaveBench = () => {
-    closeBench();
-    reloadTick.set(reloadTick() + 1);
-  };
-  /** 做题 status by key, for 本地's done marks. */
+  // ── Phase 11C: the practice window ─────────────────────────────────────────
+  /** 做题 status by lowercase key, shared with the practice window's status menu. */
   const practiceStatusByKey = computed(() => {
     const m = new Map<string, PracticeStatus>();
     const d = practice();
@@ -643,20 +636,48 @@ export function TrainingView(props: TrainingViewProps) {
     for (const g of d.vp_groups) for (const p of [...g.problems, ...(g.in_contest_ac ?? [])]) m.set(p.key.toLowerCase(), p.status);
     return m;
   });
-  const openBenchFromRow = (req: BenchOpenRequest) => {
+  effect(() => benchStatuses.set(practiceStatusByKey()));
+  /** Keys whose problem already has a practice folder (the row's folder mark). */
+  const folderKeys = computed(() => {
+    void practiceLocalRevision();
+    void reloadTick();
+    void workspaceVersion();
+    try {
+      const res = parseRes<{ problems: LocalPracticeEntry[] }>(preview.practiceLocalList());
+      return new Set(res.ok ? res.data.problems.map((p) => p.log_key) : []);
+    } catch {
+      return new Set<string>();
+    }
+  });
+  /** Opens (creating on first use) the row's practice folder; its directory or nothing. */
+  const ensureFolder = (req: BenchOpenRequest): string | undefined => {
     const res = parseRes<BenchDetail>(preview.practiceOpen(JSON.stringify({ target: req.target, title: req.title, url: req.url })));
     if (!res.ok) {
       showToast({ tone: "issues", text: res.error });
-      return;
+      return undefined;
     }
-    openPracticeBench(res.data.dir, { key: req.markKey, status: "upsolved" });
+    practiceLocalRevision.set(practiceLocalRevision() + 1);
+    return res.data.dir;
   };
+  const openRow = (req: BenchOpenRequest) => {
+    const dir = ensureFolder(req);
+    if (dir) openProblem(dir, { key: req.markKey, upsolve: req.upsolve });
+  };
+  const openRowInEditor = (req: BenchOpenRequest) => {
+    const dir = ensureFolder(req);
+    if (!dir) return;
+    openInEditor(dir);
+    openProblem(dir, { key: req.markKey, upsolve: req.upsolve });
+  };
+
 
   effect(() => {
     void revision();
     void workspaceVersion();
     void pluginsRevision();
     void reloadTick();
+    void practiceRevision();
+    void practiceLocalRevision();
     if (!props.active) return;
     loadPractice();
   });
@@ -911,7 +932,6 @@ export function TrainingView(props: TrainingViewProps) {
 
   const practiceSubItems = computed(() => [
     { value: "upsolve" as const, label: t("training.practice.sub.upsolve"), testID: "practice-subtab-upsolve" },
-    { value: "local" as const, label: t("training.practice.sub.local"), testID: "practice-subtab-local" },
     { value: "submissions" as const, label: t("training.practice.sub.submissions"), testID: "practice-subtab-submissions" },
   ]);
 
@@ -986,7 +1006,8 @@ export function TrainingView(props: TrainingViewProps) {
                 />
               </If>
 
-              <If when={!benchOpen() && tab() === "practice" && practiceSubTab() !== "submissions"}>
+              <If when={tab() === "practice" && practiceSubTab() === "upsolve"}>
+                <CompanionToggle readOnly={readOnly()} />
                 <SearchInput
                   testID="practice-search"
                   value={practiceQuery()}
@@ -995,7 +1016,7 @@ export function TrainingView(props: TrainingViewProps) {
                   style={{ width: isNarrowToolbar() ? 160 : 220, flexShrink: 1, minWidth: 120 }}
                 />
               </If>
-              <If when={!benchOpen() && tab() === "practice" && practiceSubTab() === "upsolve"}>
+              <If when={tab() === "practice" && practiceSubTab() === "upsolve"}>
                 <If
                   when={!readOnly()}
                   else={
@@ -1100,11 +1121,7 @@ export function TrainingView(props: TrainingViewProps) {
           />
         </If>
 
-        <If when={benchOpen()}>
-          <Workbench readOnly={readOnly()} onBack={leaveBench} />
-        </If>
-
-        <If when={tab() === "practice" && !benchOpen()}>
+        <If when={tab() === "practice"}>
           <SubTabs
             testID="practice-subtabs"
             bordered
@@ -1162,17 +1179,7 @@ export function TrainingView(props: TrainingViewProps) {
           </If>
         </If>
 
-        <If when={tab() === "practice" && !benchOpen() && practiceSubTab() === "local"}>
-          <LocalTab
-            query={practiceQuery()}
-            readOnly={readOnly()}
-            statusOf={(key) => practiceStatusByKey().get(key)}
-            onOpen={(dir) => openPracticeBench(dir)}
-            onClearQuery={() => practiceQuery.set("")}
-          />
-        </If>
-
-        <If when={tab() === "practice" && !benchOpen() && practiceSubTab() === "upsolve"}>
+        <If when={tab() === "practice" && practiceSubTab() === "upsolve"}>
           <PracticeTab
             data={practice()}
             query={practiceQuery()}
@@ -1189,7 +1196,9 @@ export function TrainingView(props: TrainingViewProps) {
             onChanged={() => reloadTick.set(reloadTick() + 1)}
             bindContest={props.bindContest}
             bindProblem={props.bindProblem}
-            onOpenBench={openBenchFromRow}
+            onOpenBench={openRow}
+            onOpenInEditor={openRowInEditor}
+            hasFolder={(key) => folderKeys().has(key.toLowerCase())}
           />
         </If>
 
@@ -1304,7 +1313,7 @@ export function TrainingView(props: TrainingViewProps) {
           </If>
         </If>
 
-        <If when={tab() === "practice" && !benchOpen() && practiceSubTab() === "submissions"}>
+        <If when={tab() === "practice" && practiceSubTab() === "submissions"}>
           <SubmissionsTab
             page={submissions()}
             platforms={knownSubmissionPlatforms()}

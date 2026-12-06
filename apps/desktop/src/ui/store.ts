@@ -447,6 +447,7 @@ export type SettingsSection =
   | "workspace"
   | "layout"
   | "toolchain"
+  | "practice"
   | "accounts"
   | "extensions"
   | "appearance"
@@ -788,8 +789,6 @@ export interface TrainingRouteRequest {
   sectionId?: string;
   /** 做题: the VP group to scroll to. */
   contestId?: string;
-  /** 做题: the sub-page to show. */
-  practiceSub?: "upsolve" | "local";
   seq: number;
 }
 
@@ -807,24 +806,16 @@ function routeTraining(req: Omit<TrainingRouteRequest, "seq">) {
   savePrefs({ lastSpace: "training", lastTarget: null, lastId: null, lastLabel: null });
 }
 
-/** 训练 → 做题's workbench (Phase 11C): the open problem directory, if any. */
-export const practiceBenchDir = signal<string | undefined>(undefined);
-/** Where the workbench's 「标为已过」 writes when opened from a 做题 row (its key and done status). */
-export const practiceBenchMark = signal<{ key: string; status: "ac" | "upsolved" } | undefined>(undefined);
+/** Bumped when the practice window changes a 做题 status, so 训练 reloads its list. */
+export const practiceRevision = signal(0);
 
-/** Opens a practice directory in 训练 → 做题's workbench. */
-export function openPracticeBench(dir: string, mark?: { key: string; status: "ac" | "upsolved" }) {
-  batch(() => {
-    practiceBenchMark.set(mark);
-    practiceBenchDir.set(dir);
-  });
-  if (!spaceHidden("training")) routeTraining({ tab: "practice" });
+export function bumpPracticeRevision() {
+  practiceRevision.set(untracked(practiceRevision) + 1);
 }
 
-/** Shows 训练 → 做题 → 本地 (after a batch of problems arrived). */
-export function openPracticeLocal() {
-  practiceBenchDir.set(undefined);
-  if (!spaceHidden("training")) routeTraining({ tab: "practice", practiceSub: "local" });
+/** Shows 训练 → 做题 → 题目 (after a whole contest arrived from the browser). */
+export function openPracticeList() {
+  if (!spaceHidden("training")) routeTraining({ tab: "practice" });
 }
 
 /** Opens a VP (Phase 10 §2.4): over 训练 → 做题, or over the board when 训练 is hidden. */
@@ -897,7 +888,7 @@ export function jumpToSnippet(slug: string) {
 // ── 笔记 (Phase 10 §4) ───────────────────────────────────────────────────────
 
 /** The object the timeline is narrowed to (`<kind>:<target>` or `contest:<id>`); `seq` changes per request. */
-export const notesContext = signal<{ link: string; seq: number } | undefined>(undefined);
+export const notesContext = signal<{ link: string; body?: string; seq: number } | undefined>(undefined);
 let notesContextSeq = 0;
 
 /** Whether the notes entry points (做题, wiki pages, skills, VP review) show. */
@@ -906,9 +897,9 @@ export function notesEnabled(): boolean {
 }
 
 /** Opens 笔记, narrowed to the notes about `link` (or the whole timeline without it). */
-export function openNotes(opts?: { link?: string }) {
+export function openNotes(opts?: { link?: string; body?: string }) {
   if (!notesEnabled()) return;
-  notesContext.set(opts?.link ? { link: opts.link, seq: ++notesContextSeq } : undefined);
+  notesContext.set(opts?.link ? { link: opts.link, body: opts.body, seq: ++notesContextSeq } : undefined);
   goSpace("notes");
 }
 

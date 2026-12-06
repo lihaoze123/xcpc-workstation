@@ -1,14 +1,14 @@
 ---
-title: Practice Workbench & Problem Receiving
+title: Practice Window & Problem Receiving
 ---
 
-# Practice Workbench & Problem Receiving
+# Practice Window & Problem Receiving
 
-**Training → Practice** is also your everyday solving companion: receive a problem from the browser in one click, keep its samples and `main.cpp` in a folder, write code in your own editor, re-run the samples on every save, then mark it solved and write a review. Compilation uses the compiler on your machine (see [Installation](../getting-started/installation.md) and the environment check under **Settings → Toolchain & Environment**); only C++ is supported.
+**Training → Practice** is also your everyday solving companion: receive a problem from the browser in one click, keep its samples and `main.cpp` in a folder, write code in your own editor while the practice window beside it judges every save, then set its status and write a review. Compilation uses the compiler on your machine (see [Installation](../getting-started/installation.md) and the environment check under **Settings → Toolchain & Environment**); only C++ is supported.
 
 ## Practice folder
 
-One folder per problem, under the workspace's `practice/` by default. **Settings → Toolchain & Environment → Practice folder** can point it at an existing folder outside the workspace (such as `~/cp`):
+One folder per problem, under the workspace's `practice/` by default. **Settings → Practice** can point it at an existing folder outside the workspace (such as `~/cp`):
 
 ```text
 practice/
@@ -22,34 +22,34 @@ practice/
 └── vp/<contest>/A/
 ```
 
-The `main.cpp` template is edited on the same settings page and supports `{{title}}`, `{{url}}`, `{{platform}}`, `{{id}}` and `{{date}}`. Build outputs and temporary files live in the system cache directory and never enter your Git repository. The command line works too: `xcpc practice open|new|list|listen`, `xcpc run`, `xcpc stress` (see [CLI](../cli-mcp/cli.md)).
+On the same settings page, **Edit** opens the `main.cpp` template file in your editor; it supports `{{title}}`, `{{url}}`, `{{platform}}`, `{{id}}` and `{{date}}`. Build outputs and temporary files live in the system cache directory and never enter your Git repository. The command line works too: `xcpc practice open|new|list|listen`, `xcpc run`, `xcpc stress` (see [CLI](../cli-mcp/cli.md)).
 
 ## Receiving problems from the browser (Competitive Companion)
 
 1. Install the [Competitive Companion](https://github.com/jmerle/competitive-companion) browser extension;
-2. Turn on **Receive problems from the browser extension** at the top of **Training → Practice → Local** or in **Settings → Toolchain & Environment → Practice companion** (off by default; only data from this computer, `127.0.0.1`, is accepted; the default port is `10043`, several ports may be listed, matching the extension's settings);
-3. Click the extension on a problem page: the problem, its samples and `main.cpp` are saved to the practice folder, and it appears in **Upsolve** as To do.
+2. Press the receiving button at the top right of **Training → Practice → Problems**, or turn on **Receive problems from the browser extension** in **Settings → Practice** (off by default; only data from this computer, `127.0.0.1`, is accepted; the default port is `10043`, several ports may be listed, matching the extension's settings);
+3. Click the extension on a problem page: the problem, its samples and `main.cpp` are saved to the practice folder, and it appears in **Problems** as To do.
 
-After receiving one problem the app can **Just notify**, **Open the workbench** or **Open in editor**. When a whole contest arrives at once, every problem is saved quietly and a single summary notice appears; **View** opens **Local**.
+After receiving one problem the app can **Just notify**, **Open the practice window** or **Open in editor** (which also opens the practice window). When a whole contest arrives at once, every problem is saved quietly into a group of its own and a single summary notice appears.
 
-## Local
+## Writing code in VS Code
 
-**Practice → Local** lists every problem in the practice folder, grouped by the first-level folder (Codeforces, AtCoder, Luogu, virtual contests…), with its sample count and whether it is solved. Click a row to open the workbench.
+**Open in editor** opens the **practice root** as the VS Code folder with this problem's `main.cpp` focused; the first time, `.vscode/` and `.clangd` are generated there. Then:
 
-## Practice workbench
+- `Ctrl+Shift+B` (the default build task, "XCPC: Run samples") runs `xcpc run` on the current problem, listing each sample's result, time and differing lines; compile errors go to the Problems panel;
+- Tasks: Run Task also offers "XCPC: Check bounds & undefined behavior" (`xcpc run --sanitize`) and "XCPC: Copy expanded code" (`xcpc run --bundle --copy`);
+- the "XCPC: Debug C++ (GDB)" configuration stays a plain gdb launch (gdb must be installed); its binary goes to the cache directory, never the problem folder. It needs the Microsoft C/C++ extension (`ms-vscode.cpptools`); the generated `extensions.json` makes VS Code offer to install it.
 
-Click a row in **Upsolve** or **Local** to open it; **←** at the top left returns. The workbench is a single column:
+These tasks need the `xcpc` command line on your `PATH`, and they keep using the compiler found when the configuration was generated, the same one the practice window judges with. After changing compilers, press **Regenerate** on the editor configuration row in **Settings → Toolchain & Environment**.
 
-- **Header**: the title and folder, a timer (start / pause by hand; the time spent is saved when you leave), **Run**, copy expanded code (local includes such as `#include "<snippet>/code.hpp"` are inlined into one file ready to paste into the OJ), open in editor, and a `⋯` menu (check for out-of-bounds and undefined behavior, open problem page, pop out side window, run after saving, reset timer). On the right is **Mark solved** (**Mark upsolved** when opened from Upsolve); once marked it becomes **Write a review**, a note linked to this problem.
-- **Summary bar**: passed count, slowest time and memory; on the right, the checker (token by token, reals with 1e-6 error, integer sequence, line by line, YES / NO) and the time and memory limits.
-- **Samples**: one row per sample with its result, time and memory. A failing sample opens by itself, showing the input, expected output, actual output and the differing lines. Debug output written to standard error (such as `cerr` or `dbg(...)`; `LOCAL` is defined at compile time) is folded separately and never affects checking. Hover to edit or delete; **Add sample** is at the end of the list.
-- **Stress test**: create `stress/brute.cpp` and `stress/gen.cpp` in one click the first time (the generator's last command-line argument is the random seed), then **Start** compares your code with the brute force on random inputs. When they differ, the input and both outputs are shown, and **Add as sample** saves it as a new sample.
-- **Code**: a minimal text box to paste code written elsewhere and save it as `main.cpp`; if the file changed outside meanwhile you are asked to reload. There is no completion or debugger; use your own editor for everyday coding.
+## Practice window
 
-**Run after saving** is on by default: saving `main.cpp` in your editor recompiles and runs every sample. Compilation automatically uses the precompiled header, `-DLOCAL`, the workspace's `snippets/` include folder and a large stack on Windows.
+The practice window is the one place to solve: click a row in **Problems** to open it (or switch it to that problem). It is about 360 points wide, first appears at the right edge of the screen, and remembers where you put it. From top to bottom:
 
-Choose the external editor under **Settings → Toolchain & Environment → Practice folder**: VS Code, Cursor, Neovim (opened in a terminal), CLion, or a custom command (`{file}` becomes the file path and `{dir}` the problem folder).
+- **Title bar**: one line with the source, problem ID, title and limits, such as "Luogu P1001 A+B Problem 2s 256MB", and a pin (keep on top) on the right;
+- **Result badge**: a large circle showing not judged, judging, accepted (✓), not accepted (✗) or compile error (`</>`, with the errors below), and a line naming the result, such as "Accepted 3/3" or "Wrong answer (WA) 2/3";
+- **Judge** (`Ctrl+Enter`);
+- **Samples**: one per row (the number, then time, ✓ / ✗ and short verdict on the right); press a row to open or close it, and failing ones open by themselves. An open sample shows input, expected and actual output, and debug output written to standard error folded apart (`LOCAL` is defined at compile time). Hover a row for `⋯` to edit or delete it, and **Add sample** at the end;
+- **Bottom bar**: on the left, the status (To do / Attempted / Solved / Upsolved / Remove from Practice; Solved and Upsolved pause the timer) and the timer (press to start / pause); on the right, four icons: copy code (`Ctrl+Shift+C`; local `#include`s are expanded so it is ready to submit), notes (switches to the main window's notes for this problem, the new note prefilled with the time spent), open in editor, and **More**: the bounds and undefined behavior check, the checker (token by token, reals with 1e-6 error, integer sequence, line by line, YES / NO), **Judge after saving** (on by default) and open the problem page.
 
-## Side window
-
-**Pop out side window** in the workbench's `⋯` menu opens a separate narrow window about 380 points wide, meant to sit beside your editor: the title, timer and results (expand to see differing lines and debug output), with Run, the bounds check, copy expanded code, open in editor, Mark solved and Keep on top. It shares its state with the main window; samples are not edited there.
+Time and memory limits come from the received problem; edit `meta.toml` in the problem folder if needed. Stress testing is command-line only for now (`xcpc stress`).

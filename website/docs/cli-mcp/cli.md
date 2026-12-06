@@ -55,7 +55,7 @@ title: 命令行手册（CLI）
 | `xcpc fonts` | 列出排版引擎当前可见的全部字体族与字重数量 |
 | `xcpc env doctor` | 运行本地 C++ 开发环境结构化体检（编译器与标准支持、`<bits/stdc++.h>`、预编译头缓存、ASan/UBSan、栈大小、`gdb`、`clangd`、编辑器配置与 Competitive Companion 本地端口）；全局独立可用，自动继承工作区 `snippets/` 与全局编译器配置。支持 `--dir <PATH>`（默认工作区根目录或当前目录）、`--compiler <PATH>`、`--std <c++17\|c++20\|c++23>`（默认 `c++20`）、`--port <PORT>`（默认 `10043`）；存在缺失项时退出码返回 `1` |
 | `xcpc env pch <build\|status\|clean>` | 管理 `bits/stdc++.h.gch` 预编译头缓存（全局独立可用，按编译器与编译标志指纹隔离存储）：`build` 支持 `--compiler <PATH>`、`--std <c++17\|c++20\|c++23>`、`--sanitize`（ASan + UBSan 变体）、`--force`（强制重建）；`status` 查看就绪状态与缓存占用；`clean` 清理全部缓存（`--all`，默认）或指定指纹条目（`--fingerprint <FP>`）。`build` 与 `clean` 遵守 `--read-only` |
-| `xcpc env setup` | 生成或无损合并外部编辑器配置（VS Code / Cursor 的 `.vscode/c_cpp_properties.json`、`tasks.json`、`launch.json`、`settings.json`，以及 `clangd` 的 `.clangd` 与 `compile_flags.txt`），保留已有无关字段与配置段；全局独立可用，工作区内自动注入 `snippets/` 头文件路径。支持 `--editor <vscode\|clangd\|all>`（默认 `all`）、`--dir <PATH>`、`--compiler <PATH>`、`--std <c++17\|c++20\|c++23>`，遵守 `--read-only` |
+| `xcpc env setup` | 生成或无损合并外部编辑器配置（VS Code / Cursor 的 `.vscode/c_cpp_properties.json`、`tasks.json`、`launch.json`、`settings.json`、`extensions.json`，以及 `clangd` 的 `.clangd` 与 `compile_flags.txt`），保留已有无关字段与配置段；全局独立可用，工作区内自动注入 `snippets/` 头文件路径。支持 `--editor <vscode\|clangd\|all>`（默认 `all`）、`--dir <PATH>`、`--compiler <PATH>`、`--std <c++17\|c++20\|c++23>`，遵守 `--read-only` |
 
 ### 2. 题库检索、分组与题目管理
 

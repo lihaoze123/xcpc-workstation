@@ -141,6 +141,6 @@
 
 - **环境体检**：检查本地 C++ 编译器与标准支持、`<bits/stdc++.h>`、`bits/stdc++.h.gch` 预编译头缓存、ASan/UBSan、栈大小、`gdb`、`clangd`、编辑器配置状态与 Competitive Companion 本地端口，并提供对应平台的安装命令与原位快捷修复。对应命令：`xcpc env doctor`。
 - **预编译头（PCH）缓存**：自动构建并按编译器与编译标志指纹隔离缓存 `bits/stdc++.h.gch`，在桌面端可查看就绪状态、缓存占用与路径并一键构建/重建或清理。对应命令：`xcpc env pch build|status|clean`。
-- **外部编辑器无损配置**：支持一键为当前工作区或任意自选目录生成/更新 VS Code / Cursor（`.vscode/c_cpp_properties.json`、`tasks.json`、`launch.json`、`settings.json`）与 `clangd`（`.clangd`、`compile_flags.txt`）配置，自动保留已有无关字段与配置段，并在工作区内自动引入 `snippets/` 头文件路径。对应命令：`xcpc env setup`。
+- **外部编辑器无损配置**：支持一键为当前工作区或任意自选目录生成/更新 VS Code / Cursor（`.vscode/c_cpp_properties.json`、`tasks.json`、`launch.json`、`settings.json`、`extensions.json`）与 `clangd`（`.clangd`、`compile_flags.txt`）配置，自动保留已有无关字段与配置段，并在工作区内自动引入 `snippets/` 头文件路径。对应命令：`xcpc env setup`。
 
 完整参数与 `--json` 机器可读输出格式请参阅 [命令行手册（CLI）](../cli-mcp/cli.md)。

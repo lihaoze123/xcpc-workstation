@@ -1,18 +1,19 @@
-// 设置 → 工具链与环境 → 做题伴侣 / 做题目录与骨架 (Phase 11C)：接收器开关、端口与接收后动作；
-// 做题根目录、main.cpp 骨架模板、外部编辑器预设与自定义命令。路径模板和平台短名不在界面上出现
-// （只在 prefs.json 里改）。开关和菜单立即生效，文本字段显式保存。
+// 设置 → 做题 (Phase 11C §4.4, 2026-12-07 对齐)：只有几行——接收开关与端口、收到题后、做题目录、
+// 外部编辑器（选「自定义命令」才展开输入框）、main.cpp 模板（在外部编辑器里编辑模板文件）。
+// 开关和菜单立即生效；端口与命令在回车或失焦时保存。
 
 import { computed, signal, Text, View } from "nsh";
 import { Input, Switch } from "nsh/base";
 import { t } from "../i18n";
-import { Btn, Chevron, createTransientFlag, FOCUS_RING, TruncText, tip } from "../kit";
+import { Btn, Chevron, FOCUS_RING, TruncText, tip } from "../kit";
 import { Section, SectionRow } from "../layout";
-import { AppMenu, type MenuEntry } from "../Menu";
 import { abbreviateHome } from "../logic";
+import { AppMenu, type MenuEntry } from "../Menu";
 import { preview } from "../store";
 import { MONO } from "../theme";
 import { showToast } from "../Toast";
 import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
+import { parseRes } from "./benchStore";
 import {
   companionStatus,
   loadPracticeSettings,
@@ -22,6 +23,7 @@ import {
   SWITCH_THUMB,
   SWITCH_TRACK,
   type PracticeConfig,
+  type PracticeSettings,
 } from "./companionStore";
 
 const ACTIONS = ["notify", "open", "editor"] as const;
@@ -71,9 +73,9 @@ export function parsePorts(raw: string): number[] | undefined {
   return out;
 }
 
-export function PracticeSettingsSections(props: {
+export function PracticePane(props: {
   pickFolder?: (labels?: { title?: string }) => Promise<{ cancelled?: boolean; path?: string | null }>;
-}) {
+} = {}) {
   if (!practiceSettings()) loadPracticeSettings();
   const cfg = () => practiceSettings()?.config;
   const save = (patch: Partial<PracticeConfig>): boolean => {
@@ -85,16 +87,21 @@ export function PracticeSettingsSections(props: {
   };
 
   const portsDraft = signal((cfg()?.companion_ports ?? [10043]).join(", "));
-  const portsSaved = createTransientFlag(1400);
-  const portsValid = () => parsePorts(portsDraft()) !== undefined;
-  const portsDirty = () => portsDraft().trim() !== (cfg()?.companion_ports ?? []).join(", ");
-
-  const skeletonDraft = signal(cfg()?.skeleton_default ?? "");
-  const skeletonSaved = createTransientFlag(1400);
-  const skeletonDirty = () => skeletonDraft() !== (cfg()?.skeleton_default ?? "");
-
+  const portsInvalid = signal(false);
+  const commitPorts = () => {
+    const ports = parsePorts(portsDraft());
+    if (!ports) {
+      portsInvalid.set(true);
+      return;
+    }
+    portsInvalid.set(false);
+    if (ports.join(", ") !== (cfg()?.companion_ports ?? []).join(", ")) save({ companion_ports: ports });
+    portsDraft.set(ports.join(", "));
+  };
   const commandDraft = signal(cfg()?.editor_command ?? "");
-  const commandSaved = createTransientFlag(1400);
+  const commitCommand = () => {
+    if (commandDraft().trim() !== (cfg()?.editor_command ?? "")) save({ editor_command: commandDraft().trim() });
+  };
 
   const actionEntries = computed<MenuEntry[]>(() => ACTIONS.map((a) => ({ id: a, label: t(`settings.practice.action.${a}`), checked: cfg()?.companion_action === a })));
   const editorEntries = computed<MenuEntry[]>(() => EDITORS.map((e) => ({ id: e, label: t(`settings.practice.editor.${e}`), checked: cfg()?.editor_preset === e })));
@@ -105,14 +112,38 @@ export function PracticeSettingsSections(props: {
     const picked = await picker({ title: t("settings.practice.rootLabel") });
     if (!picked.cancelled && picked.path) save({ root_dir: picked.path });
   };
+  const editTemplate = () => {
+    const res = preview.practiceTemplateEdit();
+    if (!res.ok) showToast({ tone: "issues", text: res.error || t("bench.failed") });
+    else loadPracticeSettings();
+  };
+  const resetTemplate = () => {
+    const res = parseRes<PracticeSettings>(preview.practiceTemplateReset());
+    if (res.ok) practiceSettings.set(res.data);
+  };
 
   return (
-    <>
-      <View testID="practice-companion-section">
-        <Section title={t("settings.practice.companionTitle")} description={t("settings.practice.companionDesc")}>
-          <SectionRow
-            first
-            trailing={
+    <View testID="settings-practice-pane" style={{ gap: SPACE[32] }}>
+      <Section title={t("settings.practice.companionTitle")} description={t("settings.practice.companionDesc")}>
+        <SectionRow
+          first
+          trailing={
+            <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[12] }}>
+              <Text style={{ ...TYPE.caption, numberOfLines: 1 }} class="text-muted-foreground">
+                {t("settings.practice.portsLabel")}
+              </Text>
+              <Input
+                testID="settings-companion-ports"
+                value={portsDraft()}
+                onChange={(e) => {
+                  portsDraft.set(e.value);
+                  portsInvalid.set(false);
+                }}
+                onSubmit={commitPorts}
+                onBlur={commitPorts}
+                class={INPUT_CLASS}
+                style={{ height: CONTROL.md, width: 120, borderRadius: RADIUS.sm, paddingHorizontal: SPACE[8], fontSize: FONT_SIZE.caption, fontVariant: ["tabular-nums"] }}
+              />
               <Switch
                 testID="settings-companion-switch"
                 checked={Boolean(cfg()?.companion_enabled)}
@@ -120,174 +151,110 @@ export function PracticeSettingsSections(props: {
                 trackClass={SWITCH_TRACK}
                 thumbClass={SWITCH_THUMB}
               />
-            }
-          >
-            <View style={{ gap: SPACE[2] }}>
-              <Label text={t("settings.practice.companionSwitch")} />
-              <If when={portErrors().length > 0}>
-                <Text testID="settings-companion-error" style={{ ...TYPE.caption }} class="text-destructive">
-                  {portErrors().map((p) => p.error ?? String(p.port)).join("\n")}
-                </Text>
+            </View>
+          }
+        >
+          <View style={{ gap: SPACE[2] }}>
+            <Label text={t("settings.practice.companionSwitch")} />
+            <If when={portsInvalid()}>
+              <Text testID="settings-companion-ports-invalid" style={{ ...TYPE.caption }} class="text-destructive">
+                {t("settings.practice.portsInvalid")}
+              </Text>
+            </If>
+            <If when={portErrors().length > 0}>
+              <Text testID="settings-companion-error" style={{ ...TYPE.caption }} class="text-destructive">
+                {portErrors().map((p) => p.error ?? String(p.port)).join("\n")}
+              </Text>
+            </If>
+          </View>
+        </SectionRow>
+        <SectionRow
+          trailing={
+            <AppMenu
+              entries={actionEntries()}
+              align="end"
+              minWidth={200}
+              onSelect={(id) => save({ companion_action: id })}
+              trigger={<MenuTrigger testID="settings-companion-action" label={t(`settings.practice.action.${(cfg()?.companion_action ?? "notify") as (typeof ACTIONS)[number]}`)} />}
+            />
+          }
+        >
+          <Label text={t("settings.practice.actionLabel")} />
+        </SectionRow>
+      </Section>
+
+      <Section title={t("settings.practice.dirTitle")} description={t("settings.practice.dirDesc")}>
+        <SectionRow
+          first
+          trailing={
+            <View style={{ flexDirection: "row", gap: SPACE[8] }}>
+              <If when={cfg()?.root_dir}>
+                <Btn testID="settings-practice-root-reset" variant="ghost" label={t("settings.practice.rootReset")} onPress={() => save({ root_dir: null })} />
               </If>
+              <Btn testID="settings-practice-root-pick" icon="folderOpen" label={t("settings.practice.rootPick")} onPress={() => void pickRoot()} />
             </View>
-          </SectionRow>
-          <SectionRow
-            trailing={
-              <Btn
-                testID="settings-companion-ports-save"
-                variant={portsDirty() && portsValid() ? "primary" : "outline"}
-                icon={portsSaved.active() ? "check" : undefined}
-                label={portsSaved.active() ? t("settings.toolchain.applied") : t("settings.toolchain.saveOverride")}
-                disabled={!portsDirty() || !portsValid()}
-                onPress={() => {
-                  const ports = parsePorts(portsDraft());
-                  if (ports && save({ companion_ports: ports })) {
-                    portsDraft.set(ports.join(", "));
-                    portsSaved.trigger();
-                  }
-                }}
-                style={{ minWidth: 78 }}
-              />
-            }
-          >
-            <View style={{ gap: SPACE[6] }}>
-              <Label text={t("settings.practice.portsLabel")} hint={t("settings.practice.portsHint")} />
-              <Input
-                testID="settings-companion-ports"
-                value={portsDraft()}
-                onChange={(e) => portsDraft.set(e.value)}
-                class={INPUT_CLASS}
-                style={{ height: CONTROL.lg, maxWidth: 280, borderRadius: RADIUS.sm, paddingHorizontal: SPACE[12], fontSize: FONT_SIZE.caption, fontVariant: ["tabular-nums"] }}
-              />
-            </View>
-          </SectionRow>
-          <SectionRow
-            trailing={
-              <AppMenu
-                entries={actionEntries()}
-                align="end"
-                minWidth={200}
-                onSelect={(id) => save({ companion_action: id })}
-                trigger={<MenuTrigger testID="settings-companion-action" label={t(`settings.practice.action.${(cfg()?.companion_action ?? "notify") as (typeof ACTIONS)[number]}`)} />}
-              />
-            }
-          >
-            <Label text={t("settings.practice.actionLabel")} hint={t("settings.practice.actionHint")} />
-          </SectionRow>
-        </Section>
-      </View>
+          }
+        >
+          <View style={{ gap: SPACE[4], minWidth: 0 }}>
+            <Label text={t("settings.practice.rootLabel")} />
+            <TruncText
+              testID="settings-practice-root"
+              tooltip={tip(practiceSettings()?.root ?? "")}
+              style={{ numberOfLines: 1, textOverflow: "ellipsis", fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption, fontFamily: MONO }}
+              class="text-secondary-foreground"
+            >
+              {practiceSettings()?.root ? abbreviateHome(practiceSettings()?.root ?? "") : t("settings.practice.rootNone")}
+            </TruncText>
+          </View>
+        </SectionRow>
 
-      <View testID="practice-dir-section">
-        <Section title={t("settings.practice.dirTitle")} description={t("settings.practice.dirDesc")}>
-          <SectionRow
-            first
-            trailing={
-              <View style={{ flexDirection: "row", gap: SPACE[8] }}>
-                <If when={cfg()?.root_dir}>
-                  <Btn testID="settings-practice-root-reset" variant="ghost" label={t("settings.practice.rootReset")} onPress={() => save({ root_dir: null })} />
-                </If>
-                <Btn testID="settings-practice-root-pick" icon="folderOpen" label={t("settings.practice.rootPick")} onPress={() => void pickRoot()} />
-              </View>
-            }
-          >
-            <View style={{ gap: SPACE[4], minWidth: 0 }}>
-              <Label text={t("settings.practice.rootLabel")} />
-              <TruncText
-                testID="settings-practice-root"
-                tooltip={tip(practiceSettings()?.root ?? "")}
-                style={{ numberOfLines: 1, textOverflow: "ellipsis", fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption, fontFamily: MONO }}
-                class="text-secondary-foreground"
-              >
-                {practiceSettings()?.root ? abbreviateHome(practiceSettings()?.root ?? "") : t("settings.practice.rootNone")}
-              </TruncText>
-            </View>
-          </SectionRow>
+        <SectionRow
+          trailing={
+            <AppMenu
+              entries={editorEntries()}
+              align="end"
+              minWidth={180}
+              onSelect={(id) => save({ editor_preset: id })}
+              trigger={<MenuTrigger testID="settings-practice-editor" label={t(`settings.practice.editor.${(cfg()?.editor_preset ?? "vscode") as (typeof EDITORS)[number]}`)} />}
+            />
+          }
+        >
+          <Label text={t("settings.practice.editorLabel")} />
+        </SectionRow>
 
+        <If when={cfg()?.editor_preset === "custom"}>
           <SectionRow>
             <View style={{ gap: SPACE[6] }}>
-              <Label text={t("settings.practice.skeletonLabel")} hint={t("settings.practice.skeletonHint")} />
+              <Label text={t("settings.practice.commandLabel")} hint={t("settings.practice.commandHint")} />
               <Input
-                testID="settings-practice-skeleton"
-                multiline
+                testID="settings-practice-command"
+                value={commandDraft()}
+                placeholder="zed {dir} {file}"
                 autoCapitalize="none"
                 autoCorrect={false}
-                value={skeletonDraft()}
-                onChange={(e) => skeletonDraft.set(e.value)}
+                onChange={(e) => commandDraft.set(e.value)}
+                onSubmit={commitCommand}
+                onBlur={commitCommand}
                 class={INPUT_CLASS}
-                style={{ minHeight: 160, maxHeight: 320, borderRadius: RADIUS.sm, padding: SPACE[8], fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption, fontFamily: MONO }}
+                style={{ height: CONTROL.lg, borderRadius: RADIUS.sm, paddingHorizontal: SPACE[12], fontSize: FONT_SIZE.caption, fontFamily: MONO }}
               />
-              <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: SPACE[8] }}>
-                <Btn
-                  testID="settings-practice-skeleton-reset"
-                  variant="ghost"
-                  label={t("settings.practice.skeletonReset")}
-                  onPress={() => {
-                    // An empty template restores the built-in one.
-                    if (save({ skeleton_default: "" })) skeletonDraft.set(cfg()?.skeleton_default ?? "");
-                  }}
-                />
-                <Btn
-                  testID="settings-practice-skeleton-save"
-                  variant={skeletonDirty() ? "primary" : "outline"}
-                  icon={skeletonSaved.active() ? "check" : undefined}
-                  label={skeletonSaved.active() ? t("settings.toolchain.applied") : t("settings.toolchain.saveOverride")}
-                  disabled={!skeletonDirty()}
-                  onPress={() => {
-                    if (save({ skeleton_default: skeletonDraft() })) skeletonSaved.trigger();
-                  }}
-                  style={{ minWidth: 78 }}
-                />
-              </View>
             </View>
           </SectionRow>
+        </If>
 
-          <SectionRow
-            trailing={
-              <AppMenu
-                entries={editorEntries()}
-                align="end"
-                minWidth={180}
-                onSelect={(id) => save({ editor_preset: id })}
-                trigger={<MenuTrigger testID="settings-practice-editor" label={t(`settings.practice.editor.${(cfg()?.editor_preset ?? "vscode") as (typeof EDITORS)[number]}`)} />}
-              />
-            }
-          >
-            <Label text={t("settings.practice.editorLabel")} hint={t("settings.practice.editorHint")} />
-          </SectionRow>
-
-          <If when={cfg()?.editor_preset === "custom"}>
-            <SectionRow
-              trailing={
-                <Btn
-                  testID="settings-practice-command-save"
-                  variant={commandDraft() !== (cfg()?.editor_command ?? "") ? "primary" : "outline"}
-                  icon={commandSaved.active() ? "check" : undefined}
-                  label={commandSaved.active() ? t("settings.toolchain.applied") : t("settings.toolchain.saveOverride")}
-                  disabled={commandDraft() === (cfg()?.editor_command ?? "")}
-                  onPress={() => {
-                    if (save({ editor_command: commandDraft().trim() })) commandSaved.trigger();
-                  }}
-                  style={{ minWidth: 78 }}
-                />
-              }
-            >
-              <View style={{ gap: SPACE[6] }}>
-                <Label text={t("settings.practice.commandLabel")} hint={t("settings.practice.commandHint")} />
-                <Input
-                  testID="settings-practice-command"
-                  value={commandDraft()}
-                  placeholder="zed {dir} {file}"
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  onChange={(e) => commandDraft.set(e.value)}
-                  class={INPUT_CLASS}
-                  style={{ height: CONTROL.lg, borderRadius: RADIUS.sm, paddingHorizontal: SPACE[12], fontSize: FONT_SIZE.caption, fontFamily: MONO }}
-                />
-              </View>
-            </SectionRow>
-          </If>
-        </Section>
-      </View>
-    </>
+        <SectionRow
+          trailing={
+            <View style={{ flexDirection: "row", gap: SPACE[8] }}>
+              <If when={practiceSettings()?.custom_template}>
+                <Btn testID="settings-practice-template-reset" variant="ghost" label={t("settings.practice.templateReset")} onPress={resetTemplate} />
+              </If>
+              <Btn testID="settings-practice-template-edit" icon="squareCode" label={t("settings.practice.templateEdit")} onPress={editTemplate} />
+            </View>
+          }
+        >
+          <Label text={t("settings.practice.templateLabel")} hint={t("settings.practice.templateHint")} />
+        </SectionRow>
+      </Section>
+    </View>
   );
 }
