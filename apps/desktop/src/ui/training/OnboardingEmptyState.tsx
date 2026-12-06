@@ -1,7 +1,7 @@
 // Inline onboarding empty state for Training Overview (Phase 8E-UI C-2):
 // Single "绑定 OJ 账号" card sharing `OjAccountsCard` with Settings → Accounts
 // (listing installed OJs + "添加 OJ…" + auto-sync on verify + needsLogin guidance),
-// plus a subtle text link below for manual logging ("不用 OJ？手动记一题"). The whole form sits at
+// plus a subtle text link below for manual logging ("不用 OJ？手动添加题目"). The whole form sits at
 // the panel anchor and keeps one left alignment axis (Phase 9D G-3).
 
 import { Text, View } from "nsh";
@@ -94,7 +94,7 @@ export function OnboardingEmptyState(props: {
           }}
         >
           <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-muted-foreground">
-            {zhEn("不用 OJ？手动记一题", "Not using an OJ? Log a problem manually")}
+            {zhEn("不用 OJ？手动添加题目", "Not using an OJ? Add problems by hand")}
           </Text>
         </View>
       </View>

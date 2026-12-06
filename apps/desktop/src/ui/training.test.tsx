@@ -283,7 +283,8 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
     expect(app.shows("id:training-window-year")).toBe(true);
     expect(app.shows("id:training-window-all")).toBe(true);
     expect(app.shows("id:training-sync-btn")).toBe(true);
-    expect(app.shows("id:training-manual-log-btn")).toBe(true);
+    // 「+ 添加」 lives on 做题 only (Phase 10 §2.3)
+    expect(app.shows("id:training-manual-log-btn")).toBe(false);
     // Last-synced timestamp lives only in the Sync IconBtn tooltip, never permanently in the toolbar
     expect(app.shows("id:training-last-synced")).toBe(false);
     expect(app.texts().some((s) => s.includes("上次同步"))).toBe(false);
@@ -292,11 +293,17 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
     expect(app.shows("id:training-next-contest")).toBe(true);
     expect(app.texts()).toContain("Codeforces Round 2077 (Div. 2)");
 
-    // Switching to Submissions hides the time-range selector
-    await app.press("id:training-tab-submissions");
+    // 做题 → 补题 has its search and 「+ 添加」; the time range is gone
+    await app.press("id:training-tab-practice");
     expect(app.shows("id:training-window-90d")).toBe(false);
-    expect(app.shows("id:training-sync-btn")).toBe(true);
+    expect(app.shows("id:practice-search")).toBe(true);
     expect(app.shows("id:training-manual-log-btn")).toBe(true);
+
+    // 做题 → 提交 (Phase 10: submissions live under 做题) drops them
+    await app.press("id:practice-subtab-submissions");
+    expect(app.shows("id:training-sync-btn")).toBe(true);
+    expect(app.shows("id:practice-search")).toBe(false);
+    expect(app.shows("id:training-manual-log-btn")).toBe(false);
 
     // Switching back to Overview restores the time-range selector
     await app.press("id:training-tab-overview");
@@ -350,20 +357,22 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
     expect(app.shows("id:submissions-verdict-menu")).toBe(true);
     // Difficulty filter hidden until a single platform is selected
     expect(app.shows("id:submissions-diff-menu")).toBe(false);
-    expect(app.shows("id:submission-ingest-tree-dp-note")).toBe(true);
+    // 「加入做题」 replaces 「加入题库」 (Phase 10 §3)
+    expect(app.shows("id:submission-ingest-tree-dp-note")).toBe(false);
 
     const initialTexts = app.texts();
     // P-1: tags read through skill-tree aliases only; unmatched ones show as the OJ wrote them.
     expect(initialTexts).toContain("greedy");
     expect(initialTexts).toContain("尝试中");
 
-    // Select "未通过" from result dropdown
+    // Select "未通过的题" from result dropdown: one row per problem
     await app.press("id:submissions-verdict-menu");
-    await app.press("未通过");
+    await app.press("未通过的题");
     await new Promise((r) => setTimeout(r, 20));
     const afterFailed = app.texts().find((s) => s.startsWith("{")) ?? "{}";
-    const parsedFailed = JSON.parse(afterFailed) as { unsolvedOnly: boolean; verdict: string };
+    const parsedFailed = JSON.parse(afterFailed) as { unsolvedOnly: boolean; verdict: string; byProblem: boolean };
     expect(parsedFailed.unsolvedOnly).toBe(true);
+    expect(parsedFailed.byProblem).toBe(true);
     expect(parsedFailed.verdict).toBe("");
 
     // Select a single platform -> native difficulty dropdown appears
@@ -381,9 +390,8 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
     expect(parsedDiff.minRating).toBe(1600);
     expect(parsedDiff.maxRating).toBe(1999);
 
-    // Click Open on an already-ingested problem and verify editorial handoff
-    await app.press("id:submission-open-1900A");
-    expect(app.texts()).toContain("cf-1900a:editorial");
+    // A library problem only gets the weak 「在出题中打开」
+    expect(app.shows("id:submission-open-1900A")).toBe(true);
   });
 
   test("TrainingView shell renders 3 tabs, hides Sync when unconfigured, and submits ManualLogModal", async () => {
@@ -396,7 +404,8 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
     expect(app.shows("id:training-view")).toBe(true);
     expect(app.shows("id:training-topbar")).toBe(true);
     expect(app.shows("id:training-tab-overview")).toBe(true);
-    expect(app.shows("id:training-tab-submissions")).toBe(true);
+    expect(app.shows("id:training-tab-practice")).toBe(true);
+    expect(app.shows("id:training-tab-submissions")).toBe(false);
     expect(app.shows("id:training-tab-progression")).toBe(true);
     expect(app.shows("id:training-tab-contests")).toBe(false);
     expect(app.shows("id:training-tab-editorials")).toBe(false);
@@ -420,8 +429,108 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
     expect(payloadText.length).toBeGreaterThan(0);
     const parsed = JSON.parse(payloadText) as Record<string, unknown>;
     expect(parsed.title).toBe("My Custom DP Problem");
-    expect(parsed.status).toBe("ac");
+    // 「添加题目」 defaults to 待补 (Phase 10 §2.2)
+    expect(parsed.status).toBe("todo");
     expect("create_in_library" in parsed).toBe(false);
+  });
+
+  test("做题 groups by source (VP rounds, sheets, 其他) by activity, lists open VP problems only, and sets status", async () => {
+    const app = await open("./training/testHarness.tsx", {
+      width: 960,
+      height: 980,
+      storage: { mode: "practice" },
+    });
+    await app.press("id:training-tab-practice");
+
+    expect(app.shows("id:practice-group-icpc-sy")).toBe(true);
+    expect(app.texts()).toContain("沈阳站");
+    expect(app.texts()).toContain("补题 2/4");
+    expect(app.texts()).toContain("银奖");
+    // A round lists only problems left to upsolve, most solved on site first
+    expect(app.shows("id:practice-row-icpc-sy-C")).toBe(true);
+    expect(app.shows("id:practice-row-icpc-sy-D")).toBe(true);
+    expect(app.shows("id:practice-row-icpc-sy-A")).toBe(false);
+    // A sheet is a group of its own, and peers sort by latest activity (the sheet problem is newest)
+    expect(app.shows("id:practice-source-sheet:SFOI 洛谷综合题单")).toBe(true);
+    expect(app.shows("id:practice-source-other")).toBe(true);
+    const texts = app.texts();
+    expect(texts.indexOf("SFOI 洛谷综合题单")).toBeLessThan(texts.indexOf("沈阳站"));
+    expect(texts.indexOf("沈阳站")).toBeLessThan(texts.indexOf("其他"));
+    // A fully upsolved round folds into one row
+    expect(app.texts()).toContain("已补完");
+    expect(app.shows("id:practice-row-icpc-hz-A")).toBe(false);
+    await app.press("id:practice-group-header-icpc-hz");
+    expect(app.shows("id:practice-row-icpc-hz-A")).toBe(true);
+    expect(app.shows("id:practice-item-codeforces:1899b")).toBe(false);
+    // No algorithm tags anywhere
+    expect(app.texts().some((s) => s.includes("greedy") || s.includes("dp"))).toBe(false);
+
+    // The status pill: pick 已补 (the expanded 杭州站 row shows an 已补 pill too)
+    await app.press("id:practice-row-icpc-sy-C-status");
+    await app.press("已补 >> nth=1");
+    expect(app.texts().join(" ")).toContain("board:icpc-sy/C=upsolved");
+    expect(app.texts()).toContain("补题 3/4");
+    expect(app.shows("id:practice-row-icpc-sy-C")).toBe(false);
+
+    // 「移出」 a loose problem
+    await app.press("id:practice-item-codeforces:1900a-status");
+    await app.press("移出");
+    expect(app.texts().join(" ")).toContain("codeforces:1900a=clear");
+    expect(app.shows("id:practice-item-codeforces:1900a")).toBe(false);
+
+    // Search narrows to matching rounds / problems
+    await app.type("id:practice-search", "杭州");
+    expect(app.shows("id:practice-group-icpc-sy")).toBe(false);
+    expect(app.shows("id:practice-row-icpc-hz-A")).toBe(true);
+  });
+
+  test("做题: removing the rest of a round shrinks it to 已补完, and removed problems come back", async () => {
+    const app = await open("./training/testHarness.tsx", {
+      width: 960,
+      height: 980,
+      storage: { mode: "practice" },
+    });
+    await app.press("id:training-tab-practice");
+    await app.press("id:practice-group-more-icpc-sy");
+    await app.press("移出剩余未补的题");
+    const calls = app.texts().join(" ");
+    expect(calls).toContain("board:icpc-sy/C=clear");
+    expect(calls).toContain("board:icpc-sy/D=clear");
+    // 2/2: the round is done and folds
+    await app.press("id:practice-group-header-icpc-sy");
+    expect(app.texts()).toContain("补题 2/2");
+    await app.press("id:practice-group-more-icpc-sy");
+    await app.press("显示已移出的题");
+    expect(app.shows("id:practice-removed-icpc-sy-C")).toBe(true);
+    await app.press("id:practice-restore-icpc-sy-C");
+    expect(app.texts().join(" ")).toContain("board:icpc-sy/C=attempted");
+    expect(app.texts()).toContain("补题 2/3");
+  });
+
+  test("做题 → 提交 is where submissions live; overview drill-downs land there", async () => {
+    const app = await open("./training/testHarness.tsx", {
+      width: 960,
+      height: 980,
+      storage: { mode: "practice" },
+    });
+    await app.press("id:training-tab-practice");
+    await app.press("id:practice-subtab-submissions");
+    expect(app.shows("id:training-practice")).toBe(false);
+  });
+
+  test("做题 binds a VP contest to an OJ contest URL", async () => {
+    const app = await open("./training/testHarness.tsx", {
+      width: 960,
+      height: 980,
+      storage: { mode: "practice" },
+    });
+    await app.press("id:training-tab-practice");
+    await app.press("id:practice-group-more-icpc-sy");
+    await app.press("关联 OJ 比赛");
+    expect(app.shows("id:practice-bind-modal")).toBe(true);
+    await app.type("id:practice-bind-input", "https://codeforces.com/gym/105578");
+    await app.press("id:practice-bind-save");
+    expect(app.texts().join(" ")).toContain("bind:icpc-sy=https://codeforces.com/gym/105578");
   });
 
   test("信息 → 赛程 renders platform dropdown filter defaulting to 全部平台 (D-7)", async () => {

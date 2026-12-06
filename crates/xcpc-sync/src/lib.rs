@@ -16,8 +16,9 @@ pub use analytics::{
     PlatformAccountMetric, PlatformDifficultyStats, PlatformRatingSeries, PlatformTierCount,
     PracticeLogItem, RatingPoint, SubmissionViewRow, SubmissionsPage, SubmissionsQuery, TagStat,
     TimeWindow, TrainingDashboard, TrainingDashboardQuery, TrainingKpi, WorkspaceBacklogItem,
-    compute_training_dashboard, compute_training_dashboard_with_resolver, practice_log_items,
-    query_contests, query_submissions, query_submissions_with_resolver,
+    compute_training_dashboard, compute_training_dashboard_with_resolver,
+    parse_rfc3339_to_unix_secs, practice_log_items, query_contests, query_submissions,
+    query_submissions_with_resolver, set_practice_status,
 };
 pub use config::{CONFIG_FILENAME, PlatformDifficultyPriority, SyncConfig};
 pub use db::{

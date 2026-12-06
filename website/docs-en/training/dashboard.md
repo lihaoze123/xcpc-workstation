@@ -4,7 +4,7 @@ title: Dashboard Views & Manual Logging
 
 # Dashboard Views & Manual Logging
 
-Switching to the **Training** space in the desktop app presents three sub-views in the top toolbar — **Overview**, **Submissions**, and **Progression** — alongside quick **Sync** and **Log Problem** actions. All core metrics and logging workflows are also exposed via the `xcpc training` CLI and MCP tools.
+Switching to the **Training** space in the desktop app presents three sub-views in the top toolbar — **Overview**, **Practice**, and **Progression** — alongside **Sync**. **Practice** has two sections, **Upsolve** and **Submissions**; **Upsolve** adds search and **+ Add**. All core metrics and logging workflows are also exposed via the `xcpc training` CLI and MCP tools.
 
 ![XCPC Workstation Training Dashboard Overview](../assets/images/training.png)
 
@@ -23,18 +23,31 @@ The Overview is a panoramic dashboard, top to bottom: **header → next contest 
 - **Difficulty & Tags**: the time window on the right of the section title — **90 Days `90d`**, **Past Year `year`**, **All Time `all`** (default All) — **only affects the difficulty bars and the tag table**.
   - **Difficulty**: switch platforms on the right of the sub-title (only platforms with difficulty data are listed); each platform is shown in its native terms. `rating` platforms (Codeforces, AtCoder, …) share one set of bands, `<1200 / 1200–1599 / 1600–1999 / 2000–2399 / 2400–2799 / 2800+`, while `tiers` platforms (such as Luogu) use the plugin's native tiers. Bars use a single brand color and their length shows the count. Below, the trend has one point per month, each summarizing the **past 6 months** of solves as a **median line over a P25–P75 band**; the line is continuous across the full history, and values appear on hover.
   - **Tags**: solved count per tag across platforms; the list matches the height of the Difficulty block and scrolls inside to show every tag.
-  - **Clicking any difficulty bar or tag row** opens **Submissions** with the matching filters.
+  - **Clicking any difficulty bar or tag row** opens **Practice → Submissions** with the matching filters.
 - **OJ section**: one metric tab per platform with a rating (tier dot + platform name / current rating / max rating, sorted by current rating). Below it, the selected platform's rating curve uses a real-time axis with vertical ticks at the tier cutoffs declared in the plugin's `[rating]`; hover or click to read a contest's name, rank, and delta. The section is hidden when no platform has a rating.
 
-### 2. Submissions & One-Click Library Ingestion
+### 2. Practice
 
-Searches external submissions from `oj_sync.db` together with local records in a compact single-row toolbar, ordered reverse-chronologically by submission time. Each record is one row: a gray problem-key column (such as `CF 165D`, `AT agc079_d`, `LG P5594`), the title, tags on the same line (shown through skill-tree aliases, or as the OJ wrote them), the native difficulty (dot + number), the verdict, and the time (the year is omitted within the current year):
+**Practice** brings VP rounds and upsolving together: it is the one place for what to upsolve next, in two sections, **Upsolve** and **Submissions**. **Upsolve** is a single full-width list grouped by source, as peers: one group per VP round, one per problem sheet, and **Other** for problems added by hand or from **Submissions** or the **Skill Tree**. A running VP sits on top; the other groups follow by latest activity, so what you're working on stays near the top.
+
+- **A running VP** shows **Continue VP** and the time left.
+- **VP groups**: the header shows the contest's short name, the date, your rank or medal, and upsolve progress (such as "Upsolved 5/7"), with **Standings** (opens that VP's scoreboard; **←** at the top left returns) and a `⋯` menu (link an OJ contest, remove the remaining problems, show removed problems). Each group lists only the problems left to upsolve, most solved on site first. When you finish a VP under **Info → Boards**, problems solved during the VP are recorded as solved and the rest are left to upsolve, with nothing to tick. **Remove** a problem you won't upsolve and it leaves the round, which also drops it from the progress count. A fully upsolved round folds into one **All upsolved** row at the bottom; click to expand it.
+- **Sheet groups / Other**: newest first.
+- **Recently done**: problems from sheet groups and Other that reached Solved / Upsolved move into a folded group at the bottom.
+
+Each row shows the problem key, title, platform, difficulty, and a status pill, but **never algorithm tags** (no spoilers). Clicking a row opens the problem in your browser; hovering shows **Mark upsolved** (and **Edit link** on VP problems). The status pill switches between To do / Attempted / Solved / Upsolved, or **Remove**s the problem. When a problem matches a workspace library problem through `[[source]]`, hovering also shows **Open in Authoring**, which opens the problem in Studio; **←** at the top left returns to Practice. The toolbar holds only search and **+ Add**.
+
+**Linking an OJ contest**: choose **Link OJ contest** from a VP group's `⋯` menu and paste the contest link once (CF Gym, QOJ, and so on); problems match by letter, recognized offline by your enabled OJ plugins. Use **Edit link** on a row for a problem that doesn't match. Links are saved in the workspace's `training/bindings.json`; once OJ sync finds an accepted submission for a linked problem, it is marked upsolved.
+
+#### Submissions
+
+The second section of Practice, a read-only feed of OJ submissions; clicking a difficulty bar or tag in Overview brings you here with that filter. It searches external submissions from `oj_sync.db` together with local records in a compact single-row toolbar, ordered reverse-chronologically by submission time. Each record is one row: a gray problem-key column (such as `CF 165D`, `AT agc079_d`, `LG P5594`), the title, tags on the same line (shown through skill-tree aliases, or as the OJ wrote them), the native difficulty (dot + number), the verdict, and the time (the year is omitted within the current year):
 
 - **Two modes**:
   - **Submissions (Raw)**: Lists all individual submissions in reverse chronological order;
   - **By Problem**: Aggregates by `(platform, problem_key)`, showing the latest verdict, total attempt count, and solve status.
-- **Compact Single-Row Filter Bar**: Provides free-text search (problem key, title, or contest ID), platform dropdown, verdict dropdown (**All** / **AC** / **Non-AC**), and tag filters carried over from Overview drill-downs. A difficulty filter appears once a single platform is selected (the unified bands for `rating` platforms, native tiers for `tiers` platforms). (The desktop UI does not expose priority sorting or per-problem override controls; use `xcpc training submissions --unsolved` / `--sort-by` in the CLI when needed.)
-- **One-click Add to Library**: Hover any external problem not yet in your workspace and click **Add to Library**. Core deduplicates by `[[source]]`, writes the platform-native difficulty to `[[source]].difficulty` (a numeric string for `rating` platforms or tier label such as `"入门"` for `tiers` platforms) instead of top-level `rating` (reserved for authors), populates the title and tags from `oj_sync.db` (using `[oj].slug_prefix` when declared), and calls the plugin's `fetchProblem` hook to atomically persist `statement.md` (rewriting site-relative links to absolute source URLs) and `samples/01.{in,ans}` into the workspace (gracefully degrading to metadata-only if offline or challenged), with a direct link in the confirmation toast to jump to the **Editorial** tab in Studio. Problems already in the workspace display an **Open** action directly.
+- **Compact Single-Row Filter Bar**: Provides free-text search (problem key, title, or contest ID), platform dropdown, verdict dropdown (**All Verdicts** / **Passed** / **Unsolved Problems**), and tag filters carried over from Overview drill-downs. **Unsolved Problems** shows one row per problem and leaves out problems solved later. A difficulty filter appears once a single platform is selected (the unified bands for `rating` platforms, native tiers for `tiers` platforms). (The desktop UI does not expose priority sorting or per-problem override controls; use `xcpc training submissions --sort-by` in the CLI when needed.)
+- **Add to Practice**: hover an unsolved problem and click **Add to Practice** to put it under **Other** in Upsolve as To do; a problem already in Practice keeps its status. Problems in the library show **Open in Authoring**.
 
 ### 3. Progression
 
@@ -46,9 +59,9 @@ See the dedicated guide for full details, workspace customization (`training/pro
 
 ## Manual Logging & `training/logs.jsonl`
 
-For platforms without automated sync (such as campus OJs, Luogu, offline mock contests, or paper derivations), or when manually annotating upsolve status (such as marking an external AC as `upsolved` or adding a library problem to `todo`), use the **Log Problem** dialog in the top-right corner or the CLI to append records to `<workspace>/training/logs.jsonl`.
+For platforms without automated sync (such as campus OJs, Luogu, offline mock contests, or paper derivations), or when manually annotating upsolve status, use **+ Add** at the top right of **Practice** or the CLI to append records to `<workspace>/training/logs.jsonl`. The dialog defaults to To do; choose Solved to record a problem you already solved offline.
 
-The desktop **Log Problem** dialog supports three input workflows:
+The **Add Problem** dialog supports three input workflows:
 
 1. **Link an existing library problem**: Search workspace problems by keyword and record a status update;
 2. **Paste an external problem URL**: Enabled plugins parse the platform and problem key offline and enrich metadata from `oj_sync.db`;

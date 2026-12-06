@@ -1,10 +1,11 @@
 // Types & helpers for the Phase 4B Training space.
 import { hexToOklch, oklchToHex } from "../oklch";
 import { activeThemePalette } from "../theme";
+import type { BoardMedal, VpSession } from "../info/types";
 
 
 export type TimeWindow = "30d" | "90d" | "year" | "all";
-export type TrainingTab = "overview" | "submissions" | "progression";
+export type TrainingTab = "overview" | "practice" | "progression";
 export type ManualLogStatus = "ac" | "upsolved" | "attempted" | "todo";
 
 export interface ProblemSourceItem {
@@ -749,4 +750,75 @@ export function formatSyncTimestamp(iso: string | null | undefined, neverText: s
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
+// ── 训练 → 做题 (Phase 10 §2) ────────────────────────────────────────────────
+
+/** A problem's status in 做题 (`none` only before it enters). */
+export type PracticeStatus = "none" | "todo" | "attempted" | "ac" | "upsolved";
+
+/** A problem added to 做题 by hand (or from 提交 / 题单 / 技能树). */
+export interface PracticeLogItem {
+  key: string;
+  platform: string;
+  problem_key: string;
+  title?: string | null;
+  url?: string | null;
+  rating?: number | null;
+  library_problem_id?: string | null;
+  status: PracticeStatus;
+  added_at: number;
+  updated_at: number;
+}
+
+/** One problem of a VP'd contest. */
+export interface PracticeBoardProblem {
+  /** `board:<contest_id>/<label>`. */
+  key: string;
+  label: string;
+  index: number;
+  status: PracticeStatus;
+  solved_count?: number | null;
+  url?: string | null;
+  platform?: string | null;
+  manual_binding: boolean;
+  /** What the VP runs alone say (restoring a removed problem writes this back). */
+  vp_status: PracticeStatus;
+}
+
+/** One VP'd contest: all its VPs share the problems' status. */
+export interface PracticeVpGroup {
+  contest_id: string;
+  title: string;
+  short_title?: string | null;
+  session: VpSession;
+  active: boolean;
+  duration_seconds: number;
+  final_rank?: number | null;
+  final_medal?: BoardMedal | null;
+  done: number;
+  total: number;
+  binding_url?: string | null;
+  problems: PracticeBoardProblem[];
+  /** Problems removed from this round: in neither `done` nor `total`. */
+  removed: PracticeBoardProblem[];
+  /** Unix seconds of the round's latest activity. */
+  updated_at: number;
+}
+
+export interface PracticeView {
+  vp_groups: PracticeVpGroup[];
+  loose: PracticeLogItem[];
+  done: PracticeLogItem[];
+}
+
+export function isPracticeDone(status: PracticeStatus): boolean {
+  return status === "ac" || status === "upsolved";
+}
+
+/** Case-insensitive match of the search box against a problem's visible text. */
+export function practiceMatches(query: string, ...texts: (string | null | undefined)[]): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  return texts.some((s) => (s ?? "").toLowerCase().includes(q));
 }

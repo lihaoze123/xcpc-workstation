@@ -1441,6 +1441,11 @@ impl AppController {
         self.state.training_bind_problem(&contest_id, &label, &url)
     }
 
+    /// Sets a 做题 problem's status by key (`board:<contest>/<label>` or a loose problem's key).
+    pub fn training_practice_set_status(&self, key: String, status: String) -> ActionResult {
+        self.state.training_practice_set_status(&key, &status)
+    }
+
     pub fn training_log_record(&self, req_json: String) -> ManualLogResultJs {
         self.state.training_log_record(&req_json)
     }

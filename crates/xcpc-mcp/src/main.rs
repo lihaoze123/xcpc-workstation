@@ -5330,6 +5330,7 @@ fn run_training(cli: &Cli, action: &TrainingCommand) -> Result<ExitCode, Fatal> 
                 status: status.into_log_status(),
                 at: at.clone(),
                 note: note.clone(),
+                ..Default::default()
             };
             let res = xcpc_sync::log_training_record(&ws, &data_dir, None, &req)?;
             if cli.json {

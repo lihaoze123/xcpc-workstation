@@ -20,13 +20,13 @@ use xcpc_info::{BoardMedal, InfoService, VpSession, default_problem_label};
 use xcpc_plugin::PluginManager;
 use xcpc_storage::Workspace;
 use xcpc_sync::{
-    PracticeLogItem, SyncDb, practice_log_items, resolve_problem_url_offline,
-    unix_secs_to_rfc3339_utc,
+    PracticeLogItem, SyncDb, parse_rfc3339_to_unix_secs, practice_log_items,
+    resolve_problem_url_offline, unix_secs_to_rfc3339_utc,
 };
 
 use crate::info::{err_json, info_err_code, ok_json};
 use crate::state::State;
-use crate::types::JsonReportResultJs;
+use crate::types::{ActionResult, JsonReportResultJs};
 
 /// Everything 训练 → 做题 shows.
 #[derive(Debug, Clone, Serialize)]
@@ -63,6 +63,12 @@ pub struct PracticeVpGroup {
     pub binding_url: Option<String>,
     /// Open problems first (most solved on site first), then done ones, by label order.
     pub problems: Vec<PracticeBoardProblem>,
+    /// Problems the user removed from this round (latest manual event `clear`), by label order.
+    /// They count toward neither `done` nor `total`.
+    pub removed: Vec<PracticeBoardProblem>,
+    /// Unix seconds of the round's latest activity (a VP started or ended, a status change),
+    /// for ordering it among the other groups.
+    pub updated_at: i64,
 }
 
 /// One problem of a VP'd contest.
@@ -83,6 +89,8 @@ pub struct PracticeBoardProblem {
     pub platform: Option<String>,
     /// The bound problem was set on this row by hand.
     pub manual_binding: bool,
+    /// What the VP runs alone say (restoring a removed problem writes this back).
+    pub vp_status: TrainingStatus,
 }
 
 fn is_done(status: TrainingStatus) -> bool {
@@ -246,6 +254,22 @@ fn vp_group(
         .expect("a VP group has at least one session");
     let active = header.ended_at.is_none();
     let latest_finished = sessions.iter().find(|s| s.ended_at.is_some());
+    let vp_activity = sessions
+        .iter()
+        .map(|s| s.ended_at.unwrap_or(s.started_at).max(s.started_at))
+        .max()
+        .unwrap_or(0);
+    let log_activity = logs
+        .iter()
+        .filter(|e| {
+            e.source
+                .as_ref()
+                .and_then(ProblemSource::board_parts)
+                .is_some_and(|(c, _)| c == contest_id)
+        })
+        .filter_map(|e| parse_rfc3339_to_unix_secs(&e.at))
+        .max()
+        .unwrap_or(0);
 
     // On-site solve counts need the cached contest data; skip them otherwise.
     let solved_counts: Option<Vec<usize>> = summary
@@ -255,26 +279,32 @@ fn vp_group(
         .map(|st| st.problem_stats.iter().map(|p| p.solved_count).collect());
 
     let binding = bindings.contests.get(&contest_id);
-    let mut problems: Vec<PracticeBoardProblem> = labels
-        .iter()
-        .enumerate()
-        .map(|(index, label)| {
+    let mut removed = Vec::new();
+    let mut problems: Vec<PracticeBoardProblem> = Vec::with_capacity(labels.len());
+    for (index, label) in labels.iter().enumerate() {
+        {
             let source = ProblemSource::board(&contest_id, label);
-            let manual = resolve_manual_status(logs, "", std::slice::from_ref(&source));
+            let latest = latest_manual_event(logs, &source);
             let from_vp = match ac.get(&index) {
                 Some(true) => TrainingStatus::Ac,
                 Some(false) => TrainingStatus::Attempted,
                 None => TrainingStatus::Todo,
             };
-            let mut status = manual.unwrap_or(from_vp);
+            let mut status = latest
+                .and_then(TrainingLogStatus::to_training_status)
+                .unwrap_or(from_vp);
             let bound = binding.and_then(|b| b.problems.get(label));
+            let mut oj_ac = false;
             if let Some(oj) = bound.and_then(BoundProblem::source) {
                 let synced = db
                     .get_problem_sync_status(std::slice::from_ref(&oj))
                     .unwrap_or_default();
+                oj_ac = synced.ac;
                 status = lift_by_oj(status, synced);
             }
-            PracticeBoardProblem {
+            // Removed from the round, unless it got solved on the OJ since.
+            let is_removed = latest == Some(TrainingLogStatus::Clear) && !oj_ac;
+            let row = PracticeBoardProblem {
                 key: format!("board:{}", source.id),
                 label: label.clone(),
                 index,
@@ -286,9 +316,15 @@ fn vp_group(
                     .filter(|u| !u.is_empty()),
                 platform: bound.and_then(|b| b.platform.clone()),
                 manual_binding: bound.is_some_and(|b| b.manual),
+                vp_status: from_vp,
+            };
+            if is_removed {
+                removed.push(row);
+            } else {
+                problems.push(row);
             }
-        })
-        .collect();
+        }
+    }
     problems.sort_by(|a, b| {
         is_done(a.status).cmp(&is_done(b.status)).then_with(|| {
             if is_done(a.status) {
@@ -314,7 +350,20 @@ fn vp_group(
         session: header,
         active,
         problems,
+        removed,
+        updated_at: vp_activity.max(log_activity),
     })
+}
+
+/// The latest manual event on `source` in the logs, `clear` included.
+fn latest_manual_event(
+    logs: &[TrainingLogEntry],
+    source: &ProblemSource,
+) -> Option<TrainingLogStatus> {
+    logs.iter()
+        .rev()
+        .find(|e| e.matches_problem("", std::slice::from_ref(source)))
+        .map(|e| e.status)
 }
 
 /// An OJ AC on a bound problem means it was upsolved (unless it was already solved in the VP).
@@ -427,6 +476,34 @@ pub fn bind_problem(
     Ok(bindings)
 }
 
+/// Sets the status of a 做题 problem by key: `board:<contest>/<label>` for VP problems, else a
+/// loose problem's key. `clear` removes it from 做题.
+pub fn set_practice_status(
+    ws: &Workspace,
+    db: &SyncDb,
+    key: &str,
+    status: TrainingLogStatus,
+) -> Result<(), (String, String)> {
+    let storage = |e: xcpc_storage::Error| (e.code().to_owned(), e.to_string());
+    if ws.is_read_only() {
+        return Err(storage(xcpc_storage::Error::ReadOnly));
+    }
+    if let Some(board) = xcpc_domain::parse_board_problem_ref(key) {
+        let entry =
+            TrainingLogEntry::for_problem(xcpc_sync::now_rfc3339_utc(), None, Some(board), status);
+        return ws.append_training_log(&entry).map_err(storage);
+    }
+    match xcpc_sync::set_practice_status(db, ws, key, status) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err((
+            "not_found".to_owned(),
+            format!("problem not in practice: {key}"),
+        )),
+        Err(xcpc_sync::SyncError::Storage(e)) => Err(storage(e)),
+        Err(e) => Err(("sync".to_owned(), e.to_string())),
+    }
+}
+
 impl State {
     fn practice_workspace(&self) -> Result<Workspace, JsonReportResultJs> {
         let ws = self.core.lock().unwrap().workspace.clone();
@@ -466,6 +543,32 @@ impl State {
         match practice_view(&svc, &ws, &db) {
             Ok(view) => ok_json(&view),
             Err((code, msg)) => err_json(code, msg),
+        }
+    }
+
+    /// Sets a 做题 problem's status (`todo` / `attempted` / `ac` / `upsolved` / `clear`).
+    pub fn training_practice_set_status(&self, key: &str, status: &str) -> ActionResult {
+        let ws = match self.practice_workspace() {
+            Ok(ws) => ws,
+            Err(_) => return ActionResult::err("no_workspace", "no workspace is open"),
+        };
+        let Some(status) = TrainingLogStatus::parse(status) else {
+            return ActionResult::err("invalid", format!("invalid status: {status}"));
+        };
+        let dir = match self.effective_data_dir() {
+            Ok(d) => d,
+            Err(e) => return ActionResult::err("data_dir", e),
+        };
+        let db = match SyncDb::open(&dir) {
+            Ok(db) => db,
+            Err(e) => return ActionResult::err("sync", e.to_string()),
+        };
+        match set_practice_status(&ws, &db, key, status) {
+            Ok(()) => {
+                self.revision.fetch_add(1, Ordering::AcqRel);
+                ActionResult::ok()
+            }
+            Err((code, msg)) => ActionResult::err(code, msg),
         }
     }
 

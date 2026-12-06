@@ -11,9 +11,10 @@ import { Btn, FOCUS_RING, RatingBadge, SearchInput, Segmented, tip, TruncText } 
 import { EmptyState, FilterEmpty } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
 import { colorTransition } from "../tokens";
-import { info, openStudio, preview, refresh } from "../store";
+import { info, openStudio } from "../store";
 import { showToast } from "../Toast";
 import { localizedTierLabel } from "./difficulty";
+import { addToPractice } from "./PracticeTab";
 import { ojPlatformsMetadataMap } from "./difficultyState";
 import { isEn, zhEn } from "./locale";
 import {
@@ -108,16 +109,15 @@ export function SubmissionsTab(props: {
   platforms: readonly string[];
   filter: SubmissionsFilter;
   hasConfiguredAccounts?: boolean;
-  onOpenManualLog?: () => void;
+  /** Test seam for 「加入做题」. */
+  submitRecord?: (reqJson: string) => { ok: boolean; error?: string | null };
   onFilterChange: (next: SubmissionsFilter) => void;
   onPageChange: (offset: number) => void;
   onReload: () => void;
-  onOpenProblem?: (id: string, opts?: { initialTab?: "statement" | "editorial" }) => void;
   /** Skill-tree alias of an OJ tag (`segtree` -> 线段树); unmatched tags show as the OJ wrote them. */
   tagName?: (tag: string) => string | undefined;
 }) {
   const tagLabel = (tag: string) => props.tagName?.(tag) ?? tag;
-  const ingestingKey = signal<string | undefined>(undefined);
   const hoveredRowKey = signal<string | undefined>(undefined);
 
   const patch = (partial: Partial<SubmissionsFilter>) => {
@@ -140,7 +140,8 @@ export function SubmissionsTab(props: {
     if (kind === "passed") {
       patch({ verdict: "AC", unsolvedOnly: false });
     } else if (kind === "failed") {
-      patch({ verdict: "", unsolvedOnly: true });
+      // 「未通过的题」 (Phase 10 §3): one row per problem never accepted.
+      patch({ verdict: "", unsolvedOnly: true, byProblem: true });
     } else {
       patch({ verdict: "", unsolvedOnly: false });
     }
@@ -153,56 +154,18 @@ export function SubmissionsTab(props: {
     });
   };
 
-  const openProblemEditorial = (problemId: string) => {
-    if (props.onOpenProblem) {
-      props.onOpenProblem(problemId, { initialTab: "editorial" });
-    } else {
-      openStudio({
-        target: "problem",
-        id: problemId,
-        initialTab: "editorial",
-      });
-    }
-  };
-
-  const ingestRow = (row: SubmissionViewRow) => {
-    const key = `${row.platform}:${row.problem_key}`;
-    if (ingestingKey() === key) return;
-    ingestingKey.set(key);
-    try {
-      const isLocal = row.platform.trim().toLowerCase() === "local";
-      const res = preview.trainingIngestProblem({
-        url: row.problem_url ?? null,
-        platform: isLocal ? null : row.platform,
-        problemKey: isLocal ? null : row.problem_key,
-        title: row.problem_title ?? (isLocal ? row.problem_key : null),
-        rating: row.raw_rating ?? null,
-        tags: row.tags.length > 0 ? row.tags : null,
-      });
-      if (!res.ok) {
-        showToast({ tone: "issues", text: res.error || t("training.submissions.ingestFailed") });
-        return;
-      }
-      refresh();
-      props.onReload();
-      const pid = res.problemId ?? "";
-      const displayTitle = res.title || pid;
-      showToast({
-        tone: "success",
-        text: res.created
-          ? t("training.submissions.ingestedToast", { title: displayTitle })
-          : t("training.submissions.alreadyInLibraryToast", { title: displayTitle }),
-        action: pid
-          ? {
-              label: t("training.submissions.openEditorial"),
-              run: () => openProblemEditorial(pid),
-            }
-          : undefined,
-        durationMs: 4500,
-      });
-    } finally {
-      ingestingKey.set(undefined);
-    }
+  const addRow = (row: SubmissionViewRow) => {
+    addToPractice(
+      {
+        url: row.problem_url,
+        platform: row.platform,
+        problemKey: row.problem_key,
+        title: row.problem_title,
+        rating: row.raw_rating,
+      },
+      props.submitRecord,
+    );
+    props.onReload();
   };
 
   const openExternal = (url: string | null | undefined) => {
@@ -394,18 +357,6 @@ export function SubmissionsTab(props: {
                 ? t("training.submissions.emptyDescNoAccount")
                 : t("training.submissions.emptyDesc")
             }
-            action={
-              props.hasConfiguredAccounts === false && props.onOpenManualLog ? (
-                <Btn
-                  testID="submissions-empty-manual-log-btn"
-                  label={t("training.manualLog.button")}
-                  icon="plus"
-                  variant="primary"
-                  disabled={info().readOnly}
-                  onPress={props.onOpenManualLog}
-                />
-              ) : undefined
-            }
           />
         }
       >
@@ -567,7 +518,7 @@ export function SubmissionsTab(props: {
               <Each of={props.page.items} key={(r) => `${r.platform}:${r.submission_id}:${r.problem_key}`}>
                 {(row, idx) => {
                   const key = () => `${row().platform}:${row().submission_id}:${row().problem_key}`;
-                  const probKey = () => `${row().platform}:${row().problem_key}`;
+                  const isLocal = () => row().platform.trim().toLowerCase() === "local";
                   const libId = () => row().library_problem_id;
                   const readOnly = () => info().readOnly;
                   const isHovered = () => hoveredRowKey() === key();
@@ -674,45 +625,37 @@ export function SubmissionsTab(props: {
                           </Text>
                         </View>
 
-                        {/* Hover-only "加入题库" text button / already-in-library action slot (D-11) */}
-                        <View style={{ width: 96, flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: SPACE[6], flexShrink: 0 }}>
-                          <If
-                            when={libId()}
-                            else={
-                              <View
-                                style={{
-                                  opacity: isHovered() ? 1 : 0,
-                                  pointerEvents: isHovered() ? "auto" : "none",
-                                  ...colorTransition(),
-                                }}
-                              >
-                                <Btn
-                                  testID={`submission-ingest-${row().problem_key}`}
-                                  label={t("training.submissions.ingest")}
-                                  variant="ghost"
-                                  size="sm"
-                                  disabled={readOnly() || ingestingKey() === probKey()}
-                                  onPress={() => ingestRow(row())}
-                                />
-                              </View>
-                            }
+                        {/* Hover-only 「加入做题」 on unsolved rows; a weak 「在出题中打开」 for library problems (Phase 10 §1.4 / §3) */}
+                        <View style={{ width: 200, flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: SPACE[4], flexShrink: 0 }}>
+                          <View
+                            style={{
+                              flexDirection: "row",
+                              alignItems: "center",
+                              gap: SPACE[4],
+                              opacity: isHovered() ? 1 : 0,
+                              pointerEvents: isHovered() ? "auto" : "none",
+                              ...colorTransition(),
+                            }}
                           >
-                            {(pid) => (
-                              <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6] }}>
-                                <Text style={{ fontSize: FONT_SIZE.caption }} class="text-muted-foreground">
-                                  {zhEn("已在题库", "In library")}
-                                </Text>
-                                <Text
-                                  testID={`submission-open-${row().problem_key}`}
-                                  onPress={() => openProblemEditorial(pid())}
-                                  style={{ fontSize: FONT_SIZE.caption, fontWeight: FONT_WEIGHT.semibold, borderRadius: RADIUS.xs }}
-                                  class={`text-ring hover:opacity-80 ${FOCUS_RING}`}
-                                >
-                                  {t("training.submissions.open")}
-                                </Text>
-                              </View>
-                            )}
-                          </If>
+                            <If when={!row().solved && !isLocal() && !readOnly()}>
+                              <Btn
+                                testID={`submission-add-${row().problem_key}`}
+                                label={t("training.practice.addToPractice")}
+                                variant="ghost"
+                                size="sm"
+                                onPress={() => addRow(row())}
+                              />
+                            </If>
+                            <If when={libId()}>
+                              <Btn
+                                testID={`submission-open-${row().problem_key}`}
+                                label={t("training.practice.openInAuthoring")}
+                                variant="ghost"
+                                size="sm"
+                                onPress={() => openStudio({ target: "problem", id: libId()! })}
+                              />
+                            </If>
+                          </View>
                         </View>
                       </View>
                     </View>

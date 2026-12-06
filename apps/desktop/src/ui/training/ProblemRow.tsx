@@ -1,6 +1,7 @@
-// Shared problem row (Phase 8E §5 / B-7):
+// Shared problem row (Phase 8E §5 / B-7, Phase 10 §2.2):
 //   [✓ or blank]  P1000  Title  [+]  note   [NativeDiff]  Optional
-// Whole row clickable: opens in library if ingested, else ingests (or opens external URL).
+// Whole row clickable: opens in library if it is a library problem, else the external URL.
+// The hover `+` beside the title adds an unsolved problem to 训练 → 做题.
 // No hollow circle: solved shows a check, unsolved shows nothing.
 
 import { signal, Text, View } from "nsh";
@@ -40,7 +41,7 @@ export function ProblemRow(props: {
   onToggleAc?: () => void;
   onOpenExternal?: (url: string) => void;
   onOpenLibrary?: (problemId: string) => void;
-  onIngest?: () => void;
+  onAddToPractice?: () => void;
 }) {
   const focusWithin = signal(false);
   const item = () => props.item;
@@ -48,14 +49,11 @@ export function ProblemRow(props: {
   const synced = () => item().solved && item().solved_by_oj === true;
   const canToggle = () => !props.readOnly && !synced() && !!props.onToggleAc;
   const noteText = () => (props.dense ? "" : resolveLocalized(item().note));
-  const canIngest = () => !item().library_problem_id && !!props.onIngest && !props.readOnly;
+  const canAdd = () => !item().solved && !!props.onAddToPractice && !props.readOnly;
   const rowAction = (): (() => void) | undefined => {
     const it = item();
     if (it.library_problem_id && props.onOpenLibrary) {
       return () => props.onOpenLibrary?.(it.library_problem_id!);
-    }
-    if (!it.library_problem_id && props.onIngest && !props.readOnly) {
-      return () => props.onIngest?.();
     }
     if (it.url && props.onOpenExternal) {
       return () => props.onOpenExternal?.(it.url!);
@@ -92,7 +90,7 @@ export function ProblemRow(props: {
         </Text>
       </If>
 
-      {/* Title + hover `+` right next to the title when not yet in library */}
+      {/* Title + hover `+` (加入做题) right next to the title while unsolved */}
       <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[4], flexShrink: 1, minWidth: 0 }}>
         <TruncText
           style={[props.dense ? TYPE.caption : TYPE.body, { flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }]}
@@ -100,18 +98,18 @@ export function ProblemRow(props: {
         >
           {item().title || keyLabel()}
         </TruncText>
-        <If when={canIngest()}>
+        <If when={canAdd()}>
           <View
             class={focusWithin() ? "" : "opacity-0 group-hover:opacity-100"}
             style={{ flexShrink: 0 }}
           >
             <IconBtn
-              testID={`${props.testID}-ingest`}
+              testID={`${props.testID}-add`}
               icon="plus"
               size="sm"
               tone="muted-foreground"
-              tooltip={tip(t("training.submissions.ingest"))}
-              onPress={() => props.onIngest?.()}
+              tooltip={tip(t("training.practice.addToPractice"))}
+              onPress={() => props.onAddToPractice?.()}
             />
           </View>
         </If>

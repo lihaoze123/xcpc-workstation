@@ -1,14 +1,17 @@
-// Training space shell (Phase 4B+ / Phase 6D §8.4):
-// 52pt `SpaceTabs` (Phase 9D G-1) with underline tabs (Overview | Submissions | Growth) on the left,
-// Overview-only time-range pill Segmented, spinning Sync IconBtn (last-synced in tooltip only),
-// and primary Manual Log ("记一题") button on the right.
+// Training space shell (Phase 4B+ / Phase 6D §8.4 / Phase 10 §2):
+// 52pt `SpaceTabs` (Phase 9D G-1) with underline tabs (Overview | Practice | Growth) on the left
+// and the spinning Sync IconBtn (last-synced in tooltip only) on the right. 做题 has sub-tabs
+// 补题 | 提交; on 补题 the topbar adds its search and primary 「+ 添加」. A VP opens over the
+// whole space from 做题.
 
 import { computed, effect, signal, untracked, View } from "nsh";
 import { resolveLocalized, t } from "./i18n";
-import { Btn, Chevron, FOCUS_RING, IconBtn, tip, TruncText } from "./kit";
+import { Btn, Chevron, FOCUS_RING, IconBtn, SearchInput, tip, TruncText } from "./kit";
 import { SpaceTabs, SubTabs } from "./layout";
 import { AppMenu, type MenuEntry } from "./Menu";
+import { VpView } from "./info/VpView";
 import {
+  activeVpSessionId,
   globalLastSyncedAt,
   goInfo,
   goInfoWiki,
@@ -23,6 +26,7 @@ import {
   setGlobalLastSyncedAt,
   snippetsRevision,
   trainingRouteRequest,
+  vpInTraining,
   workspaceVersion,
 } from "./store";
 import { showToast } from "./Toast";
@@ -33,6 +37,7 @@ import { ManualLogModal } from "./training/ManualLogModal";
 import { parseJsonOpt, type OjMetaSpec } from "./training/difficulty";
 import type { OnboardingOjSource } from "./training/OnboardingEmptyState";
 import { OverviewTab } from "./training/OverviewTab";
+import { addToPractice, PracticeTab } from "./training/PracticeTab";
 import { ProblemSheetsPane } from "./training/ProblemSheetsPane";
 import {
   addWorkspaceProblemSheetItem,
@@ -74,6 +79,8 @@ import {
   type ContestCalendarItem,
   type DifficultyBucket,
   type HeatmapCell,
+  type PracticeStatus,
+  type PracticeView,
   type SubmissionsFilter,
   type SubmissionsPage,
   type TimeWindow,
@@ -146,6 +153,10 @@ export interface TrainingViewProps {
   fetchSubmissions?: (filter: SubmissionsFilter, offset: number) => SubmissionsPage;
   /** The contest calendar, for the overview's 「下一场」 line. */
   fetchContests?: (platform: string | null, includeFinished: boolean) => ContestCalendarItem[];
+  fetchPractice?: () => PracticeView | undefined;
+  setPracticeStatus?: (key: string, status: PracticeStatus | "clear") => { ok: boolean; error?: string | null };
+  bindContest?: (contestId: string, url: string) => { ok: boolean; error?: string | null };
+  bindProblem?: (contestId: string, label: string, url: string) => { ok: boolean; error?: string | null };
 }
 
 function mergeHeatmapCells(prev: readonly HeatmapCell[], current: readonly HeatmapCell[]): HeatmapCell[] {
@@ -178,6 +189,10 @@ export function TrainingView(props: TrainingViewProps) {
   const ojSources = signal<OnboardingOjSource[]>([]);
 
   const manualLogOpen = signal(false);
+  const practice = signal<PracticeView | undefined>(undefined);
+  const practiceQuery = signal("");
+  const practiceSubTab = signal<"upsolve" | "submissions">("upsolve");
+  const practiceFocus = signal<{ contestId: string; seq: number } | undefined>(undefined);
   const syncing = signal(false);
   const reloadTick = signal(0);
   const viewWidth = signal(1120);
@@ -478,36 +493,21 @@ export function TrainingView(props: TrainingViewProps) {
     });
   };
 
-  const handleIngestSheetItem = (item: ProblemSheetItemState) => {
-    const res = preview.trainingIngestProblem({
-      url: item.url ?? null,
-      platform: item.platform ?? null,
-      problemKey: item.problem_key ?? null,
-      title: item.title || null,
-      rating: item.rating ?? null,
-      tags: null,
-    });
-    if (!res.ok) {
-      showToast({ tone: "issues", text: res.error || t("training.submissions.ingestFailed") });
-      return;
+  const handleAddSheetItemToPractice = (item: ProblemSheetItemState) => {
+    if (
+      addToPractice(
+        {
+          url: item.url,
+          platform: item.platform,
+          problemKey: item.problem_key,
+          title: item.title,
+          rating: item.rating,
+        },
+        props.submitManualLog,
+      )
+    ) {
+      reloadTick.set(reloadTick() + 1);
     }
-    refresh();
-    reloadTick.set(reloadTick() + 1);
-    const pid = res.problemId ?? "";
-    const displayTitle = res.title || pid;
-    showToast({
-      tone: "success",
-      text: res.created
-        ? t("training.submissions.ingestedToast", { title: displayTitle })
-        : t("training.submissions.alreadyInLibraryToast", { title: displayTitle }),
-      action: pid
-        ? {
-            label: t("training.submissions.openEditorial"),
-            run: () => openProblemEditorial(pid),
-          }
-        : undefined,
-      durationMs: 4500,
-    });
   };
 
   const handleCreateSheet = async (req: CreateSheetPayload): Promise<boolean> => {
@@ -568,8 +568,77 @@ export function TrainingView(props: TrainingViewProps) {
     if (req.sheetId) selectedSheetId.set(req.sheetId);
     if (req.sectionId !== undefined) focusedSectionId.set(req.sectionId);
     if (req.subTab) progressionSubTab.set(req.subTab);
+    if (req.contestId) {
+      practiceSubTab.set("upsolve");
+      practiceFocus.set({ contestId: req.contestId, seq: req.seq });
+    }
     tab.set(req.tab);
   });
+
+  const loadPractice = () => {
+    try {
+      if (props.fetchPractice) {
+        practice.set(props.fetchPractice());
+        return;
+      }
+      const res = preview.trainingPractice();
+      if (res.ok && res.reportJson) practice.set(JSON.parse(res.reportJson) as PracticeView);
+      else if (res.error) showToast({ tone: "issues", text: res.error });
+    } catch {
+      // Ignore in headless tests without a native workspace.
+    }
+  };
+
+  effect(() => {
+    void revision();
+    void workspaceVersion();
+    void pluginsRevision();
+    void reloadTick();
+    if (!props.active || tab() !== "practice" || practiceSubTab() !== "upsolve") return;
+    loadPractice();
+  });
+
+  const setPracticeStatus = (key: string, status: PracticeStatus | "clear") => {
+    const res = props.setPracticeStatus
+      ? props.setPracticeStatus(key, status)
+      : preview.trainingPracticeSetStatus(key, status);
+    if (!res.ok) {
+      showToast({ tone: "issues", text: res.error || t("training.practice.saveFailed") });
+      return;
+    }
+    reloadTick.set(reloadTick() + 1);
+  };
+
+  const setPracticeStatusMany = (changes: readonly { key: string; status: PracticeStatus | "clear" }[]) => {
+    for (const c of changes) {
+      const res = props.setPracticeStatus
+        ? props.setPracticeStatus(c.key, c.status)
+        : preview.trainingPracticeSetStatus(c.key, c.status);
+      if (!res.ok) {
+        showToast({ tone: "issues", text: res.error || t("training.practice.saveFailed") });
+        break;
+      }
+    }
+    reloadTick.set(reloadTick() + 1);
+  };
+
+  // A loose problem's sheet group: the first sheet that lists it.
+  const sheetByKey = computed(() => {
+    const map = new Map<string, string>();
+    for (const sheet of progression()?.sheets ?? []) {
+      const name = resolveLocalized(sheet.name);
+      for (const sec of sheet.sections) {
+        for (const item of sec.items) {
+          if (!item.platform || !item.problem_key) continue;
+          const key = `${item.platform}:${item.problem_key}`.trim().toLowerCase();
+          if (!map.has(key)) map.set(key, name);
+        }
+      }
+    }
+    return map;
+  });
+
+  const vpOpen = () => Boolean(activeVpSessionId()) && vpInTraining() && tab() === "practice";
 
   // Reload active data when view is active or workspace/filter inputs change.
   effect(() => {
@@ -591,7 +660,7 @@ export function TrainingView(props: TrainingViewProps) {
     void reloadTick();
     void subFilter();
     void subOffset();
-    if (!props.active || tab() !== "submissions") return;
+    if (!props.active || tab() !== "practice" || practiceSubTab() !== "submissions") return;
     loadSubmissions();
   });
 
@@ -697,7 +766,8 @@ export function TrainingView(props: TrainingViewProps) {
   const applyDrilldown = (nextFilter: SubmissionsFilter) => {
     subFilter.set(nextFilter);
     subOffset.set(0);
-    tab.set("submissions");
+    practiceSubTab.set("submissions");
+    tab.set("practice");
   };
 
   const handleDrilldownBucket = (bucket: DifficultyBucket, platform?: string) => {
@@ -766,7 +836,7 @@ export function TrainingView(props: TrainingViewProps) {
 
   const tabItems = computed(() => [
     { value: "overview" as const, label: t("training.tab.overview"), testID: "training-tab-overview" },
-    { value: "submissions" as const, label: t("training.tab.submissions"), testID: "training-tab-submissions" },
+    { value: "practice" as const, label: t("training.tab.practice"), testID: "training-tab-practice" },
     {
       value: "progression" as const,
       label: t("training.tab.progression"),
@@ -774,6 +844,11 @@ export function TrainingView(props: TrainingViewProps) {
       // One dot at a time (8D §9.3): on the tab until the user is inside Growth.
       dot: unreadAchievementsCount() > 0 && tab() !== "progression",
     },
+  ]);
+
+  const practiceSubItems = computed(() => [
+    { value: "upsolve" as const, label: t("training.practice.sub.upsolve"), testID: "practice-subtab-upsolve" },
+    { value: "submissions" as const, label: t("training.practice.sub.submissions"), testID: "practice-subtab-submissions" },
   ]);
 
   const progressionSubItems = computed(() => [
@@ -815,7 +890,7 @@ export function TrainingView(props: TrainingViewProps) {
           viewWidth.set(e.bounds.size.width);
         }
       }}
-      style={{ flex: 1, height: "100%", minHeight: 0, overflow: "hidden", flexDirection: "column" }}
+      style={{ flex: 1, height: "100%", minHeight: 0, overflow: "hidden", flexDirection: "column", position: "relative" }}
       class="bg-card"
     >
       {/* The space's sub-pages (Phase 9D G-1): underline tabs left, page-level controls right */}
@@ -847,11 +922,18 @@ export function TrainingView(props: TrainingViewProps) {
                 />
               </If>
 
-              <If when={!showingOnboarding()}>
+              <If when={tab() === "practice" && practiceSubTab() === "upsolve"}>
+                <SearchInput
+                  testID="practice-search"
+                  value={practiceQuery()}
+                  onChange={(v) => practiceQuery.set(v)}
+                  placeholder={t("training.practice.search")}
+                  style={{ width: isNarrowToolbar() ? 160 : 220, flexShrink: 1, minWidth: 120 }}
+                />
                 <Btn
                   testID="training-manual-log-btn"
-                  label={isNarrowToolbar() ? undefined : t("training.manualLog.button")}
-                  tooltip={isNarrowToolbar() ? tip(t("training.manualLog.button"), undefined, "bottom") : undefined}
+                  label={isNarrowToolbar() ? undefined : t("training.practice.add")}
+                  tooltip={isNarrowToolbar() ? tip(t("training.practice.add"), undefined, "bottom") : undefined}
                   icon="plus"
                   variant="primary"
                   disabled={readOnly()}
@@ -888,6 +970,36 @@ export function TrainingView(props: TrainingViewProps) {
               reloadTick.set(reloadTick() + 1);
               void runSync();
             }}
+          />
+        </If>
+
+        <If when={tab() === "practice"}>
+          <SubTabs
+            testID="practice-subtabs"
+            bordered
+            items={practiceSubItems()}
+            value={practiceSubTab()}
+            onChange={(sub) => practiceSubTab.set(sub)}
+          />
+        </If>
+
+        <If when={tab() === "practice" && practiceSubTab() === "upsolve"}>
+          <PracticeTab
+            data={practice()}
+            query={practiceQuery()}
+            readOnly={readOnly()}
+            sheetOf={(key) => sheetByKey().get(key.toLowerCase())}
+            focus={practiceFocus()}
+            onSetStatus={setPracticeStatus}
+            onSetStatusMany={setPracticeStatusMany}
+            onOpenVp={(id) => activeVpSessionId.set(id)}
+            onOpenLibrary={(id) => openStudio({ target: "problem", id })}
+            onAdd={() => manualLogOpen.set(true)}
+            onBrowseBoards={() => goInfo("board")}
+            onClearQuery={() => practiceQuery.set("")}
+            onChanged={() => reloadTick.set(reloadTick() + 1)}
+            bindContest={props.bindContest}
+            bindProblem={props.bindProblem}
           />
         </If>
 
@@ -965,7 +1077,7 @@ export function TrainingView(props: TrainingViewProps) {
               onSetNodeStatus={handleSetSkillStatus}
               onSetDomainStatus={handleSetDomainSkillStatus}
               onToggleSheetItemAc={handleToggleSheetItemAc}
-              onIngestSheetItem={handleIngestSheetItem}
+              onAddSheetItemToPractice={handleAddSheetItemToPractice}
               onOpenSheetSection={openSheetSection}
               onDrilldownNode={handleDrilldownSkillNode}
               onOpenSnippet={openSnippet}
@@ -983,7 +1095,7 @@ export function TrainingView(props: TrainingViewProps) {
               onFocusSection={(secId) => focusedSectionId.set(secId)}
               onJumpToSkillNode={jumpToSkillNodeFromSheet}
               onToggleItemAc={handleToggleSheetItemAc}
-              onIngestItem={handleIngestSheetItem}
+              onAddItemToPractice={handleAddSheetItemToPractice}
               onOpenProblemEditorial={openProblemEditorial}
               onCreateSheet={handleCreateSheet}
               onAddSection={handleAddSheetSection}
@@ -999,25 +1111,38 @@ export function TrainingView(props: TrainingViewProps) {
           </If>
         </If>
 
-        <If when={tab() === "submissions"}>
+        <If when={tab() === "practice" && practiceSubTab() === "submissions"}>
           <SubmissionsTab
             page={submissions()}
             platforms={knownSubmissionPlatforms()}
             filter={subFilter()}
             hasConfiguredAccounts={hasConfiguredAccounts()}
-            onOpenManualLog={() => manualLogOpen.set(true)}
+            submitRecord={props.submitManualLog}
             onFilterChange={(next) => {
               subFilter.set(next);
               subOffset.set(0);
             }}
             onPageChange={(nextOffset) => subOffset.set(nextOffset)}
             onReload={() => reloadTick.set(reloadTick() + 1)}
-            onOpenProblem={props.onOpenProblem}
             tagName={tagDisplayName}
           />
         </If>
 
       </View>
+
+      {/* A VP covers the whole space (Phase 10 §2.4); 「←」 returns to 做题. */}
+      <If when={vpOpen()}>
+        <View class="bg-card" style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0 }}>
+          <VpView
+            sessionId={activeVpSessionId() ?? ""}
+            active={props.active}
+            onBack={() => {
+              activeVpSessionId.set(null);
+              reloadTick.set(reloadTick() + 1);
+            }}
+          />
+        </View>
+      </If>
 
       <ManualLogModal
         open={manualLogOpen()}

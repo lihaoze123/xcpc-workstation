@@ -2113,6 +2113,7 @@ impl Server {
             status,
             at,
             note,
+            ..Default::default()
         };
         let res =
             xcpc_sync::log_training_record(&self.ws, &data_dir, None, &req).map_err(sync_err)?;

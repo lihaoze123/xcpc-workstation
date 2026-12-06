@@ -5,8 +5,8 @@
 //   problem letter opens its popover, Enter records AC, W records WA. Time up ends the VP and
 //   opens the review; ending early asks once.
 // - Review (`ended_at != null`): the unfrozen standings with one summary line (rank, medal,
-//   solved, penalty), upsolve order as numbered badges on the problem headers, notes in a
-//   right drawer that save themselves, and an explicit sync to the workspace training log.
+//   solved, penalty) and notes in a right drawer that save themselves. What to upsolve lives in
+//   训练 → 做题 (Phase 10 §2.3), where this view opens.
 
 import { cleanup, colorScheme, computed, effect, keymap, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
@@ -339,12 +339,6 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
     return virtualRow()?.medal === "gold" ? t("info.vp.inGold") : "";
   });
 
-  const upsolveOrder = computed(() => {
-    const map = new Map<number, number>();
-    if (!finished()) return map;
-    (safeStandings()?.upsolve_recommendations ?? []).forEach((r, i) => map.set(r.problem_index, i + 1));
-    return map;
-  });
 
 
   const frozenTint = () => oklchToHex({ l: colorScheme() === "dark" ? 0.74 : 0.5, c: 0.09, h: 235 });
@@ -572,7 +566,6 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
               onTeamQueryChange={(v) => teamQuery.set(v)}
               loading={loadingStandings()}
               pinned={pinned()}
-              upsolveOrder={upsolveOrder()}
             />
           </If>
         </View>

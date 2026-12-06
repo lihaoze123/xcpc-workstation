@@ -236,7 +236,7 @@ export function SkillTreePane(props: {
   onSetNodeStatus: (nodeId: string, status: SkillManualStatus) => void;
   onSetDomainStatus?: (domainId: string, status: SkillManualStatus) => void;
   onToggleSheetItemAc?: (req: ToggleSheetItemAcRequest) => void;
-  onIngestSheetItem?: (item: ProblemSheetItemState) => void;
+  onAddSheetItemToPractice?: (item: ProblemSheetItemState) => void;
   onOpenSheetSection?: (sheetId: string, sectionId: string) => void;
   onDrilldownNode: (node: SkillNodeState) => void;
   onOpenSnippet?: (slug: string) => void;
@@ -624,10 +624,10 @@ export function SkillTreePane(props: {
                           onToggleAc={() => toggleItemAc({ ...rec(), solved: false })}
                           onOpenExternal={openExternal}
                           onOpenLibrary={props.onOpenProblemEditorial}
-                          onIngest={
-                            props.onIngestSheetItem
+                          onAddToPractice={
+                            props.onAddSheetItemToPractice
                               ? () =>
-                                  props.onIngestSheetItem?.({
+                                  props.onAddSheetItemToPractice?.({
                                     platform: rec().platform ?? null,
                                     problem_key: rec().problem_key ?? null,
                                     problem_id: rec().problem_id ?? null,
@@ -797,7 +797,7 @@ export function SkillTreePane(props: {
                             onToggleAc={() => toggleItemAc(item())}
                             onOpenExternal={openExternal}
                             onOpenLibrary={props.onOpenProblemEditorial}
-                            onIngest={props.onIngestSheetItem ? () => props.onIngestSheetItem?.(item()) : undefined}
+                            onAddToPractice={props.onAddSheetItemToPractice ? () => props.onAddSheetItemToPractice?.(item()) : undefined}
                           />
                         )}
                       </Each>

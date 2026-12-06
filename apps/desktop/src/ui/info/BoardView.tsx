@@ -6,7 +6,8 @@
 // - Contest (`boardOpenContestId`): spoiler-free facts only, 「开始 VP」 (options beside it) and
 //   「查看终榜」 side by side, then my VPs of it. Standings load only after 「查看终榜」.
 // - Standings: the shared table; pressing a team opens its submission timeline in a right drawer.
-// - A VP (`activeVpSessionId`) covers the space; leaving it returns to its contest page.
+// - A VP opens over 训练 → 做题 (Phase 10 §2.4); my VPs of a contest jump to its group there.
+//   Only with 训练 hidden does a VP (`activeVpSessionId`) cover this space instead.
 // Each deeper level stacks over the one below, which stays mounted (hidden) so going back keeps
 // its scroll position; every level has only a 「←」 at its top left.
 
@@ -16,7 +17,16 @@ import { Icon } from "../Icon";
 import { Btn, DelayedSpinner, FOCUS_RING, IconBtn, SearchInput, Segmented, tip, TruncText } from "../kit";
 import { DetailHeader, EmptyState, FilterEmpty, SubTabs } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
-import { activeVpSessionId, boardFocusContestId, boardOpenContestId, infoRevision, preview } from "../store";
+import {
+  activeVpSessionId,
+  boardFocusContestId,
+  boardOpenContestId,
+  focusPracticeContest,
+  infoRevision,
+  openVp as openVpSession,
+  preview,
+  vpInTraining,
+} from "../store";
 import { showToast } from "../Toast";
 import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, GUTTER, LINE_HEIGHT, RADIUS, SPACE, TOOLBAR, TYPE } from "../tokens";
 import {
@@ -179,11 +189,19 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
     showWarmup.set(false);
   }
 
-  /** Opens a VP; leaving it lands on its contest's page. */
+  /** Opens a VP in 训练 → 做题 (or here, leaving it on its contest's page, with 训练 hidden). */
   function openVp(s: VpSession) {
-    openContestPage(s.contest_id);
-    closeStandings();
-    activeVpSessionId.set(s.id);
+    if (!vpInTraining()) {
+      openContestPage(s.contest_id);
+      closeStandings();
+    }
+    openVpSession(s.id);
+  }
+
+  /** A VP record: the running one reopens, a finished one jumps to its group in 做题. */
+  function openSession(s: VpSession) {
+    if (vpInTraining() && isVpFinished(s)) focusPracticeContest(s.contest_id);
+    else openVp(s);
   }
 
   // A fresh local import opens its page.
@@ -224,7 +242,7 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
         return;
       }
       loadDirectory();
-      activeVpSessionId.set(session.id);
+      openVp(session);
     } finally {
       starting.set(false);
     }
@@ -547,7 +565,7 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
                 <View
                   testID={`board-session-${s.id}`}
                   class={`hover:bg-muted ${FOCUS_RING}`}
-                  onPress={() => openVp(s)}
+                  onPress={() => openSession(s)}
                   style={{ flexDirection: "row", alignItems: "center", gap: SPACE[12], height: CONTROL.lg, paddingLeft: SPACE[8], paddingRight: SPACE[4], marginLeft: -SPACE[8], borderRadius: RADIUS.sm, ...colorTransition() }}
                 >
                   <Text style={{ ...TYPE.body, fontVariant: ["tabular-nums"], width: 92, flexShrink: 0, numberOfLines: 1 }} class="text-secondary-foreground">
@@ -675,7 +693,7 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
   );
 
   const contestOpen = () => Boolean(openEntry());
-  const vpOpen = () => Boolean(activeVpSessionId());
+  const vpOpen = () => Boolean(activeVpSessionId()) && !vpInTraining();
 
   return (
     <View style={{ flex: 1, minHeight: 0, position: "relative" }} testID="info-board-view">

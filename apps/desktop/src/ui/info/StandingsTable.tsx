@@ -49,7 +49,6 @@ const SEARCH_W = 220;
 const ROW_MIN_H = 44;
 /** The medal / VP accent bar at the start of each row. */
 const ACCENT_W = 3;
-const BADGE_SIZE = 14;
 const HEADER_H = 44;
 const FILTER_BAR_H = CONTROL.lg + SPACE[8];
 const MEDAL_TIERS = ["gold", "silver", "bronze"] as const;
@@ -475,8 +474,6 @@ export function StandingsTable(props: {
   selectedTeamId?: string | null;
   onSelectTeam?: (row: BoardRow) => void;
   pinned?: PinnedRowConfig | null;
-  /** Problem index → 1-based upsolve order (review only). */
-  upsolveOrder?: ReadonlyMap<number, number>;
   /** Controls at the right end of the filter bar. */
   trailing?: JSX.Element;
 }) {
@@ -554,7 +551,6 @@ export function StandingsTable(props: {
             </View>
             <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[4] }}>
               {props.standings.problem_stats.map((stat) => {
-                const order = props.upsolveOrder?.get(stat.problem_index);
                 return (
                   <View style={{ width: COL_PROB_W, alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
                     <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[4] }}>
@@ -564,17 +560,6 @@ export function StandingsTable(props: {
                       >
                         {stat.label}
                       </Text>
-                      {order != null ? (
-                        <View
-                          testID={`board-upsolve-badge-${stat.label}`}
-                          class="bg-primary/15"
-                          style={{ minWidth: BADGE_SIZE, height: BADGE_SIZE, borderRadius: RADIUS.full, paddingHorizontal: SPACE[2], alignItems: "center", justifyContent: "center" }}
-                        >
-                          <Text style={{ fontSize: FONT_SIZE.micro, lineHeight: BADGE_SIZE, fontWeight: FONT_WEIGHT.semibold, fontVariant: ["tabular-nums"] }} class="text-primary">
-                            {String(order)}
-                          </Text>
-                        </View>
-                      ) : null}
                     </View>
                     <Text
                       style={{ fontSize: FONT_SIZE.micro, lineHeight: LINE_HEIGHT.micro, fontVariant: ["tabular-nums"], numberOfLines: 1 }}

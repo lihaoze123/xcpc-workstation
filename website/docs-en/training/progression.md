@@ -43,7 +43,7 @@ Problem Sheets unify three sources in ascending order of precedence:
 
 - **Strict solve counting**: The sheet sidebar, section headers, and overall progress always count **solved problems / total problems** (independent of skill-tree inference).
 - **Runtime AC derivation**: Per-problem AC status is derived at runtime from `oj_sync.db`, the workspace library, and `training/logs.jsonl` — personal progress is never written into `training/sheets/*.toml`.
-- **Streamlined practice loop**: Rows display native difficulty dots and labels from synced metadata. Clicking a row opens an existing workspace problem or ingests an external one in a single click, alongside one-click local AC toggling, external problem links, and bidirectional navigation between sheet sections and skill tree nodes.
+- **Streamlined practice loop**: Rows display native difficulty dots and labels from synced metadata. Clicking a row opens a workspace library problem, or else the problem's OJ page. Hover an unsolved problem and click **+** to add it to Practice (under a group named after the sheet), alongside one-click local AC toggling and bidirectional navigation between sheet sections and skill tree nodes.
 
 ---
 

@@ -1525,3 +1525,44 @@ fn practice_log_items_skip_board_and_cleared_and_merge_oj_status() {
     assert_eq!(items[1].status, TrainingStatus::Ac);
     assert_eq!(items[1].title.as_deref(), Some("A+B Again?"));
 }
+
+#[test]
+fn add_to_practice_keeps_existing_status_and_set_practice_status_moves_loose_problems() {
+    use crate::{practice_log_items, set_practice_status};
+
+    let dir = TempDir::new().unwrap();
+    init_workspace(dir.path()).unwrap();
+    let ws = Workspace::open(dir.path(), false).unwrap();
+    let data_dir = TempDir::new().unwrap();
+    let db = SyncDb::open_in_memory().unwrap();
+    let add = |status| ManualLogRequest {
+        platform: Some("codeforces".into()),
+        problem_key: Some("1900A".into()),
+        title: Some("Cover in Water".into()),
+        status,
+        keep_existing: true,
+        ..Default::default()
+    };
+
+    // 「加入做题」 by platform + key (no URL to resolve).
+    log_training_record(&ws, data_dir.path(), None, &add(TrainingLogStatus::Todo)).unwrap();
+    let items = practice_log_items(&db, &ws).unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].key, "codeforces:1900a");
+    assert_eq!(items[0].status, TrainingStatus::Todo);
+
+    // Moved on to 尝试中; adding again must not reset it.
+    assert!(
+        set_practice_status(&db, &ws, "codeforces:1900a", TrainingLogStatus::Attempted).unwrap()
+    );
+    log_training_record(&ws, data_dir.path(), None, &add(TrainingLogStatus::Todo)).unwrap();
+    let items = practice_log_items(&db, &ws).unwrap();
+    assert_eq!(items[0].status, TrainingStatus::Attempted);
+    assert_eq!(items[0].title.as_deref(), Some("Cover in Water"));
+    assert_eq!(ws.read_training_logs().unwrap().len(), 2);
+
+    // 「移出」, then an unknown key.
+    assert!(set_practice_status(&db, &ws, "CODEFORCES:1900A", TrainingLogStatus::Clear).unwrap());
+    assert!(practice_log_items(&db, &ws).unwrap().is_empty());
+    assert!(!set_practice_status(&db, &ws, "codeforces:1", TrainingLogStatus::Todo).unwrap());
+}

@@ -64,11 +64,17 @@ pub struct ManualLogRequest {
     pub url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub platform: Option<String>,
+    /// OJ problem key, with `platform`: identifies the problem when `url` does not resolve.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rating: Option<i32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
     pub status: TrainingLogStatus,
+    /// 「加入做题」: write nothing when the problem already has a status in the logs.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep_existing: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -82,9 +88,11 @@ impl Default for ManualLogRequest {
             title: None,
             url: None,
             platform: None,
+            problem_key: None,
             rating: None,
             tags: Vec::new(),
             status: TrainingLogStatus::Ac,
+            keep_existing: false,
             at: None,
             note: None,
         }
@@ -175,6 +183,24 @@ pub fn log_training_record(
         difficulty: None,
     });
 
+    if source.is_none()
+        && let (Some(platform), Some(key)) = (
+            req_platform.as_deref(),
+            req.problem_key
+                .as_deref()
+                .map(str::trim)
+                .filter(|k| !k.is_empty()),
+        )
+        && platform != "local"
+    {
+        source = Some(ProblemSource {
+            platform: platform.to_owned(),
+            id: key.to_owned(),
+            url: req_url.map(str::to_owned),
+            difficulty: None,
+        });
+    }
+
     let mut final_platform = req_platform
         .or_else(|| {
             resolved
@@ -240,6 +266,19 @@ pub fn log_training_record(
     };
 
     entry.validate().map_err(SyncError::InvalidInput)?;
+    if req.keep_existing {
+        let logs = workspace.read_training_logs()?;
+        let pid = entry.problem_id.as_deref().unwrap_or("");
+        let sources: Vec<ProblemSource> = entry.source.iter().cloned().collect();
+        if (!pid.is_empty() || !sources.is_empty())
+            && xcpc_domain::resolve_manual_status(&logs, pid, &sources).is_some()
+        {
+            return Ok(ManualLogResult {
+                entry,
+                library_problem_id,
+            });
+        }
+    }
     workspace.append_training_log(&entry)?;
 
     Ok(ManualLogResult {

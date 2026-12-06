@@ -1596,28 +1596,13 @@ pub fn practice_log_items(db: &SyncDb, workspace: &Workspace) -> Result<Vec<Prac
     if logs.is_empty() {
         return Ok(Vec::new());
     }
-    let submissions = db.list_submissions(None)?;
-    let summaries = db.list_summaries()?;
-    let mut solved_set = build_summary_solved_set(&summaries);
-    let mut oj_known_keys: HashSet<(String, String)> = solved_set.clone();
-    let mut oj_url_to_key: HashMap<String, (String, String)> = HashMap::new();
-    for sub in &submissions {
-        let pk = (
-            sub.platform.trim().to_ascii_lowercase(),
-            sub.problem_key.trim().to_ascii_lowercase(),
-        );
-        oj_known_keys.insert(pk.clone());
-        if let Some(ref url) = sub.problem_url {
-            let norm = normalize_url(url);
-            if !norm.is_empty() {
-                oj_url_to_key.entry(norm).or_insert_with(|| pk.clone());
-            }
-        }
-        if is_ac_verdict(&sub.verdict) {
-            solved_set.insert(pk);
-        }
-    }
-    let (problems_by_id, source_map) = load_workspace_problem_maps(workspace)?;
+    let PracticeResolution {
+        solved_set,
+        oj_known_keys,
+        oj_url_to_key,
+        problems_by_id,
+        source_map,
+    } = PracticeResolution::load(db, workspace)?;
     let resolved = resolve_manual_log_problems(
         &logs,
         &problems_by_id,
@@ -1654,6 +1639,89 @@ pub fn practice_log_items(db: &SyncDb, workspace: &Workspace) -> Result<Vec<Prac
         .collect();
     items.sort_by(|a, b| b.added_at.cmp(&a.added_at).then_with(|| a.key.cmp(&b.key)));
     Ok(items)
+}
+
+/// What resolving `training/logs.jsonl` entries to canonical problems needs.
+struct PracticeResolution {
+    solved_set: HashSet<(String, String)>,
+    oj_known_keys: HashSet<(String, String)>,
+    oj_url_to_key: HashMap<String, (String, String)>,
+    problems_by_id: HashMap<String, ProblemMeta>,
+    source_map: HashMap<(String, String), String>,
+}
+
+impl PracticeResolution {
+    fn load(db: &SyncDb, workspace: &Workspace) -> Result<Self> {
+        let submissions = db.list_submissions(None)?;
+        let summaries = db.list_summaries()?;
+        let mut solved_set = build_summary_solved_set(&summaries);
+        let mut oj_known_keys: HashSet<(String, String)> = solved_set.clone();
+        let mut oj_url_to_key: HashMap<String, (String, String)> = HashMap::new();
+        for sub in &submissions {
+            let pk = (
+                sub.platform.trim().to_ascii_lowercase(),
+                sub.problem_key.trim().to_ascii_lowercase(),
+            );
+            oj_known_keys.insert(pk.clone());
+            if let Some(ref url) = sub.problem_url {
+                let norm = normalize_url(url);
+                if !norm.is_empty() {
+                    oj_url_to_key.entry(norm).or_insert_with(|| pk.clone());
+                }
+            }
+            if is_ac_verdict(&sub.verdict) {
+                solved_set.insert(pk);
+            }
+        }
+        let (problems_by_id, source_map) = load_workspace_problem_maps(workspace)?;
+        Ok(Self {
+            solved_set,
+            oj_known_keys,
+            oj_url_to_key,
+            problems_by_id,
+            source_map,
+        })
+    }
+}
+
+/// Sets the 做题 status of a loose problem (its `PracticeLogItem::key`; `clear` removes it):
+/// appends a copy of the problem's latest log entry with the new status, so the new event
+/// resolves to the same problem. Returns `false` when no entry matches `key`.
+pub fn set_practice_status(
+    db: &SyncDb,
+    workspace: &Workspace,
+    key: &str,
+    status: TrainingLogStatus,
+) -> Result<bool> {
+    if workspace.is_read_only() {
+        return Err(xcpc_storage::Error::ReadOnly.into());
+    }
+    let logs = workspace.read_training_logs()?;
+    let r = PracticeResolution::load(db, workspace)?;
+    let key = key.trim();
+    let latest = logs.iter().rev().find(|entry| {
+        resolve_manual_entry_context(
+            entry,
+            &r.problems_by_id,
+            &r.source_map,
+            &r.oj_known_keys,
+            &r.oj_url_to_key,
+        )
+        .is_some_and(|ctx| {
+            format!("{}:{}", ctx.canonical_key.0, ctx.canonical_key.1).eq_ignore_ascii_case(key)
+        })
+    });
+    let Some(latest) = latest else {
+        return Ok(false);
+    };
+    let entry = TrainingLogEntry {
+        at: crate::now_rfc3339_utc(),
+        status,
+        note: None,
+        ..latest.clone()
+    };
+    workspace.append_training_log(&entry)?;
+    Ok(true)
 }
 
 fn current_unix_secs() -> i64 {
@@ -2389,7 +2457,7 @@ pub(crate) fn ymd_to_unix_secs(year: i32, month: u32, day: u32) -> i64 {
 
 /// Parses an RFC 3339 timestamp (e.g. `2026-11-24T12:34:56Z`, `2026-11-24T20:34:56+08:00`,
 /// with optional fractional seconds) or `YYYY-MM-DD` date into Unix seconds (UTC).
-pub(crate) fn parse_rfc3339_to_unix_secs(raw: &str) -> Option<i64> {
+pub fn parse_rfc3339_to_unix_secs(raw: &str) -> Option<i64> {
     let s = raw.trim();
     if s.len() < 10 {
         return None;

@@ -14,6 +14,7 @@ import { CONTROL } from "../tokens";
 import { SpaceTabs } from "../layout";
 import {
   activeVpSessionId,
+  vpInTraining,
   boardOpenContestId,
   bumpInfoRevision,
   openGetMore,
@@ -126,7 +127,9 @@ export function InfoView(props: { active: boolean }) {
   effect(() => {
     if (infoSubTab() === "board") boardMounted.set(true);
   });
-  const boardDeep = computed(() => infoSubTab() === "board" && Boolean(boardOpenContestId() || activeVpSessionId()));
+  const boardDeep = computed(
+    () => infoSubTab() === "board" && Boolean(boardOpenContestId() || (activeVpSessionId() && !vpInTraining())),
+  );
 
   const canRefresh = computed(
     () =>

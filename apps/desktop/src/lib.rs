@@ -2802,6 +2802,11 @@ impl Preview {
         self.app.training_practice().into()
     }
 
+    /// Sets a 做题 problem's status by key (`board:<contest>/<label>` or a loose problem's key).
+    pub fn training_practice_set_status(&self, key: String, status: String) -> ActionResult {
+        self.app.training_practice_set_status(key, status).into()
+    }
+
     /// Binds a VP'd contest to an OJ contest URL (empty URL unbinds).
     pub fn training_bind_contest(&self, contest_id: String, url: String) -> JsonReportResultJs {
         self.app.training_bind_contest(contest_id, url).into()

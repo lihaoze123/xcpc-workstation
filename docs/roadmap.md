@@ -556,12 +556,12 @@
 
 **不做**（Phase 9 整体）：在 Core 硬编码第三方站点清单/RSS/榜单 CDN/百科正文、内置通用浏览器或外链网页 iframe、自动拉取正文外链图片、Legado 式 JSON 内嵌任意 JS 规则、原网页正文抓取（Readability）、赛前战力预测 / Elo 排行、重型现场滚榜演出器（Resolver）、代选手向外部 OJ 提交代码、内置 MDX/JSX 编译器、本地编译 TikZ/Graphviz、向量数据库/本地 Embedding、上游百科编辑器或 Git PR、将百科正文塞进 TRD PDF。
 
-## Phase 10：训练、做题、笔记与出题职责收敛（实施中，第一批已发布 `v0.10.0-beta.1`，第二批做题数据层已完成待验收）
+## Phase 10：训练、做题、笔记与出题职责收敛（实施中，第一批已发布 `v0.10.0-beta.1`，第二批做题数据层与第三批做题 UI 已完成待验收）
 
 2026-12-04 `/grill-me` 二次对齐确认，规格见 [specs/phase-10-training-notes-authoring.md](./specs/phase-10-training-notes-authoring.md)。按「我的 / 外部 / 生产」重划空间职责：
 
 1. **一级导航**：默认 `训练 / 笔记 / 信息 / 算法库 / 出题 / 工具` + 底部 `设置`，用户可在设置「侧栏」小节拖拽排序与开关（各模块分散开关收口于此）；「题库 + 比赛」合并为「出题」（`题库 | 比赛`），题库去掉全部训练状态；「训练 → 比赛日历」移至「信息 → 赛程」；删除「训练 → 题解」。
-2. **训练 → 做题**：训练顶栏 `总览 | 做题 | 提交 | 成长`。「做题」按场分组统一 VP 与补题（VP 全部题自动入组、AC 静默入账、未过即待补；零散组收手动、提交、题单与技能树加入的题），不显示算法标签；VP 详情页从看榜迁入；VP 题用 `board:<contest>/<题号>` 稳定标识；比赛级 OJ 绑定（`training/bindings.json`）自动核销；状态收敛为 `todo / attempted / ac / upsolved`。
+2. **训练 → 做题**：训练顶栏 `总览 | 做题 | 成长`，做题内 `补题 | 提交`。「补题」按来源平级分组（每场 VP、每个题单、其他）并按最近活动排序，统一 VP 与补题（VP 全部题自动入组、AC 静默入账、未过即待补，「移出」即从该场排除），不显示算法标签；VP 详情页从看榜迁入；VP 题用 `board:<contest>/<题号>` 稳定标识；比赛级 OJ 绑定（`training/bindings.json`）自动核销；状态收敛为 `todo / attempted / ac / upsolved`。
 3. **提交**：只读流水 +「只看未通过」+「加入做题」。
 4. **笔记（Memos 式）**：一条 memo 一个 `notes/<时间戳>.md`，frontmatter 仅 `created / updated / links`，正文行内 `#tag`；单栏时间流 + 顶部输入框 + 原地编辑，`@` 添加关联；从做题、百科、技能树带上下文筛选跳入；删除 `info.db` 的 `wiki_notes` 与 `notes_md`（不迁移）；`xcpc notes list|show --json` 与 `list_notes / read_note / write_note`。
 5. **做减法**：移除「百科代码块存为算法库草稿」与 `snippets/drafts/` 遗留。

@@ -259,6 +259,7 @@ const EMPTY_STATE_HINT_KEYS: readonly MessageKey[] = [
   "training.editorials.emptyDesc",
   "training.submissions.emptyDesc",
   "training.submissions.emptyDescNoAccount",
+  "training.practice.emptyHint",
   "info.nav.empty.desc",
   "info.feed.emptyNoSources.desc",
   "info.board.emptyDesc",

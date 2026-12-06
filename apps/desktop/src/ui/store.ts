@@ -783,11 +783,41 @@ export interface TrainingRouteRequest {
   nodeId?: string;
   sheetId?: string;
   sectionId?: string;
+  /** 做题: the VP group to scroll to. */
+  contestId?: string;
   seq: number;
 }
 
 let trainingRouteSeq = 0;
 export const trainingRouteRequest = signal<TrainingRouteRequest | undefined>(undefined);
+
+function routeTraining(req: Omit<TrainingRouteRequest, "seq">) {
+  batch(() => {
+    studio.set(undefined);
+    activeSnippetStudio.set(undefined);
+    activeTrdStudio.set(undefined);
+    trainingRouteRequest.set({ ...req, seq: ++trainingRouteSeq });
+    space.set("training");
+  });
+  savePrefs({ lastSpace: "training", lastTarget: null, lastId: null, lastLabel: null });
+}
+
+/** Opens a VP (Phase 10 §2.4): over 训练 → 做题, or over the board when 训练 is hidden. */
+export function openVp(sessionId: string) {
+  activeVpSessionId.set(sessionId);
+  if (!spaceHidden("training")) routeTraining({ tab: "practice" });
+}
+
+/** Whether VPs open in 训练 → 做题 (else the board hosts them). */
+export function vpInTraining(): boolean {
+  return !spaceHidden("training");
+}
+
+/** Jumps to a VP'd contest's group in 训练 → 做题. */
+export function focusPracticeContest(contestId: string) {
+  if (spaceHidden("training")) return;
+  routeTraining({ tab: "practice", contestId });
+}
 
 /** Navigates directly to Training -> Progression -> Achievements (e.g. from a Toast action). */
 export function openTrainingAchievements() {

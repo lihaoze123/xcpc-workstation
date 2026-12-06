@@ -26,7 +26,7 @@ Some external OJ platforms (such as Luogu, NowCoder, and QOJ) require a signed-i
 
 ### Managing Account Handles
 
-Each platform maintains one primary account handle, stored in the global configuration file `<dataDir>/sync_config.json`. You can configure handles from the **Training** onboarding view (paired with a quick **No OJ? Log a problem manually** link below it), under **Settings → Accounts**, or via the CLI. In the desktop app, once an account passes verification, the resolved identity (e.g. `handle (UID …)`) is shown beside the input and **the platform syncs automatically**, reporting progress and results via the bottom-right single-slot toast:
+Each platform maintains one primary account handle, stored in the global configuration file `<dataDir>/sync_config.json`. You can configure handles from the **Training** onboarding view (paired with a quick **Not using an OJ? Add problems by hand** link below it), under **Settings → Accounts**, or via the CLI. In the desktop app, once an account passes verification, the resolved identity (e.g. `handle (UID …)`) is shown beside the input and **the platform syncs automatically**, reporting progress and results via the bottom-right single-slot toast:
 
 ```bash
 # View the currently configured handle

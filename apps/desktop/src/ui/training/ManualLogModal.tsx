@@ -1,6 +1,5 @@
-// Modal for manually recording a training problem (workspace check-in or standalone log).
-// Supports free title, pasted OJ URL, or live workspace problem autocomplete, plus optional
-// rating, tags, URL, date, and note, with "Save" or "Save & Write Editorial".
+// 「添加题目」 (训练 → 做题, Phase 10 §2.2): a pasted OJ URL (resolved offline for title and
+// rating), a free title, or a workspace problem, recorded as 待补 or, for an offline AC, 已过.
 
 import { cleanup, computed, effect, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
@@ -63,7 +62,7 @@ export function ManualLogModal(props: ManualLogModalProps) {
   const problemInput = signal("");
   const debouncedProblemInput = signal("");
   const linkedProblemId = signal<string | undefined>(undefined);
-  const status = signal<ManualLogStatus>("ac");
+  const status = signal<ManualLogStatus>("todo");
   const ratingInput = signal("");
   const tagsInput = signal("");
   const urlInput = signal("");
@@ -96,7 +95,7 @@ export function ManualLogModal(props: ManualLogModalProps) {
       problemInput.set("");
       debouncedProblemInput.set("");
       linkedProblemId.set(undefined);
-      status.set("ac");
+      status.set("todo");
       ratingInput.set("");
       tagsInput.set("");
       urlInput.set("");
@@ -145,10 +144,8 @@ export function ManualLogModal(props: ManualLogModalProps) {
   };
 
   const statusItems = computed(() => [
-    { value: "ac" as const, label: t("training.manualLog.statusAc"), testID: "manual-log-status-ac" },
-    { value: "upsolved" as const, label: t("training.manualLog.statusUpsolved"), testID: "manual-log-status-upsolved" },
-    { value: "attempted" as const, label: t("training.manualLog.statusAttempted"), testID: "manual-log-status-attempted" },
     { value: "todo" as const, label: t("training.manualLog.statusTodo"), testID: "manual-log-status-todo" },
+    { value: "ac" as const, label: t("training.manualLog.statusAc"), testID: "manual-log-status-ac" },
   ]);
 
   const submit = () => {

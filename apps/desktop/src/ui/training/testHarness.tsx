@@ -23,10 +23,130 @@ import {
   type SubmissionsFilter,
   type SubmissionsPage,
   type TimeWindow,
+  type PracticeStatus,
+  type PracticeView,
   type TrainingDashboardData,
 } from "./types";
 
 import { FONT_SIZE, SPACE } from "../tokens";
+function makeSamplePractice(): PracticeView {
+  const session = {
+    id: "vp-1",
+    contest_id: "icpc-sy",
+    contest_title: "2025 ICPC 沈阳站",
+    team_name: "我",
+    started_at: 1764460800,
+    ended_at: 1764478800,
+    elapsed_seconds: 18000,
+    apply_freeze: true,
+    rule_set: "icpc" as const,
+    final_rank: 42,
+    final_medal: "silver" as const,
+    solved_count: 2,
+    penalty_minutes: 300,
+    notes_md: "",
+  };
+  const p = (label: string, index: number, status: PracticeStatus, solved: number) => ({
+    key: `board:icpc-sy/${label}`,
+    label,
+    index,
+    status,
+    solved_count: solved,
+    url: null,
+    platform: null,
+    manual_binding: false,
+    vp_status: status === "ac" ? ("ac" as const) : status === "attempted" ? ("attempted" as const) : ("todo" as const),
+  });
+  return {
+    vp_groups: [
+      {
+        contest_id: "icpc-sy",
+        title: "2025 ICPC 沈阳站",
+        short_title: "沈阳站",
+        session,
+        active: false,
+        duration_seconds: 18000,
+        final_rank: 42,
+        final_medal: "silver",
+        done: 2,
+        total: 4,
+        binding_url: null,
+        problems: [p("C", 2, "attempted", 120), p("D", 3, "todo", 30), p("A", 0, "ac", 300), p("B", 1, "ac", 250)],
+        removed: [],
+        updated_at: 1764478800,
+      },
+      {
+        contest_id: "icpc-hz",
+        title: "2024 ICPC 杭州站",
+        short_title: "杭州站",
+        session: { ...session, id: "vp-0", contest_id: "icpc-hz", contest_title: "2024 ICPC 杭州站" },
+        active: false,
+        duration_seconds: 18000,
+        done: 1,
+        total: 1,
+        problems: [{ ...p("A", 0, "upsolved", 10), key: "board:icpc-hz/A" }],
+        removed: [],
+        updated_at: 1764000000,
+      },
+    ],
+    loose: [
+      {
+        key: "codeforces:1900a",
+        platform: "codeforces",
+        problem_key: "1900A",
+        title: "Cover in Water",
+        url: "https://codeforces.com/problemset/problem/1900/A",
+        rating: 800,
+        status: "todo",
+        added_at: 1764460800,
+        updated_at: 1764460800,
+      },
+      {
+        key: "luogu:p3374",
+        platform: "luogu",
+        problem_key: "P3374",
+        title: "树状数组 1",
+        url: "https://www.luogu.com.cn/problem/P3374",
+        status: "todo",
+        added_at: 1764500000,
+        updated_at: 1764500000,
+      },
+    ],
+    done: [
+      {
+        key: "codeforces:1899b",
+        platform: "codeforces",
+        problem_key: "1899B",
+        title: "250 Thousand Tons of TNT",
+        rating: 1100,
+        status: "upsolved",
+        added_at: 1764300000,
+        updated_at: 1764400000,
+      },
+    ],
+  };
+}
+
+function applyPracticeStatus(view: PracticeView, key: string, status: PracticeStatus | "clear"): PracticeView {
+  const next = status === "clear" ? "none" : status;
+  return {
+    ...view,
+    vp_groups: view.vp_groups.map((g) => {
+      const all = [...g.problems, ...g.removed].map((p) => (p.key === key ? { ...p, status: next } : p));
+      const problems = all.filter((p) => p.status !== "none");
+      const removed = all.filter((p) => p.status === "none");
+      return {
+        ...g,
+        problems,
+        removed,
+        total: problems.length,
+        done: problems.filter((p) => p.status === "ac" || p.status === "upsolved").length,
+      };
+    }),
+    loose: view.loose.filter((it) => it.key !== key || status === "todo" || status === "attempted"),
+  };
+}
+
 function makeSampleDashboard(): TrainingDashboardData {
   return {
     window: "all",
@@ -545,9 +665,41 @@ function TrainingTestHarness() {
   const submittedManualLog = signal("");
   let liveProgression = makeSampleProgression();
   const markedSeenCount = signal(0);
+  const livePractice = signal<PracticeView>(makeSamplePractice());
+  const practiceCalls = signal<string[]>([]);
 
   return (
     <View style={{ flex: 1, height: "100%", minHeight: 0, overflow: "hidden", flexDirection: "column" }} class="bg-background">
+      <If when={mode() === "practice"}>
+        <View style={{ flex: 1, height: "100%", minHeight: 0, overflow: "hidden", flexDirection: "column" }}>
+          <Text testID="harness-practice-calls" style={{ fontSize: FONT_SIZE.micro }} class="text-foreground">
+            {practiceCalls().join(" ")}
+          </Text>
+          <TrainingView
+            active
+            fetchDashboard={() => makeSampleDashboard()}
+            fetchProgression={() => liveProgression}
+            fetchOjSources={() => [{ id: "codeforces", name: "Codeforces", handle: "tourist" }]}
+            fetchContests={() => []}
+            fetchSubmissions={() => ({ total: 0, offset: 0, limit: 50, items: [] })}
+            fetchPractice={() => livePractice()}
+            setPracticeStatus={(key, status) => {
+              practiceCalls.set([...practiceCalls(), `${key}=${status}`]);
+              livePractice.set(applyPracticeStatus(livePractice(), key, status));
+              return { ok: true };
+            }}
+            bindContest={(contestId, url) => {
+              practiceCalls.set([...practiceCalls(), `bind:${contestId}=${url}`]);
+              return { ok: true };
+            }}
+            bindProblem={(contestId, label, url) => {
+              practiceCalls.set([...practiceCalls(), `bind:${contestId}/${label}=${url}`]);
+              return { ok: true };
+            }}
+          />
+        </View>
+      </If>
+
       <If when={mode() === "shell"}>
         <View style={{ flex: 1, height: "100%", minHeight: 0, overflow: "hidden", flexDirection: "column" }}>
           <Text testID="harness-manual-log-payload" style={{ fontSize: FONT_SIZE.micro }} class="text-foreground">
@@ -761,8 +913,9 @@ function TrainingTestHarness() {
             onFilterChange={(next) => filter.set(next)}
             onPageChange={() => {}}
             onReload={() => {}}
-            onOpenProblem={(id, opts) => {
-              openedRecord.set(`${id}:${opts?.initialTab ?? ""}`);
+            submitRecord={(reqJson) => {
+              openedRecord.set(reqJson);
+              return { ok: true };
             }}
           />
         </View>

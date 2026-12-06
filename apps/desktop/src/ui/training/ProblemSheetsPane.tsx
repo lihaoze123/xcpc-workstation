@@ -86,7 +86,7 @@ export function ProblemSheetsPane(props: {
   onFocusSection: (sectionId: string | null) => void;
   onJumpToSkillNode: (nodeId: string) => void;
   onToggleItemAc: (req: ToggleSheetItemAcRequest) => void;
-  onIngestItem?: (item: ProblemSheetItemState) => void;
+  onAddItemToPractice?: (item: ProblemSheetItemState) => void;
   onOpenProblemEditorial?: (problemId: string) => void;
   onCreateSheet: (req: CreateSheetPayload) => Promise<boolean>;
   onAddSection: (sheetId: string, sec: UpsertSheetSectionPayload) => Promise<boolean>;
@@ -683,7 +683,7 @@ export function ProblemSheetsPane(props: {
                                         onToggleAc={() => toggleAc(item())}
                                         onOpenExternal={openExternal}
                                         onOpenLibrary={props.onOpenProblemEditorial}
-                                        onIngest={props.onIngestItem ? () => props.onIngestItem?.(item()) : undefined}
+                                        onAddToPractice={props.onAddItemToPractice ? () => props.onAddItemToPractice?.(item()) : undefined}
                                       />
                                     )}
                                   </Each>
