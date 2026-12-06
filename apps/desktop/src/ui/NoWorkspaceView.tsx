@@ -38,6 +38,7 @@ import {
   pickWorkspace,
   preview,
   quickStartPersonalWorkspace,
+  removeRecentWorkspace,
   requestNewWorkspace,
   workspaceVersion,
 } from "./store";
@@ -333,55 +334,80 @@ export function NoWorkspaceView(props: NoWorkspaceViewProps) {
             <Each of={recentWorkspaces()} key={(p) => p}>
               {(path) => (
                 <View
-                  testID={`brand-recent-${pathBase(path())}`}
-                  onPress={() => {
-                    if (props.replayOnly || visibleStage() < 2) {
-                      snapToFinal();
-                      return;
-                    }
-                    snapToFinal();
-                    openRecent(path());
-                  }}
-                  tooltip={tip(path())}
-                  class={`hover:bg-muted active:bg-accent ${FOCUS_RING}`}
+                  class="hover:bg-muted"
                   style={{
                     paddingLeft: SPACE[8],
-                    paddingRight: SPACE[8],
-                    paddingTop: SPACE[6],
-                    paddingBottom: SPACE[6],
+                    paddingRight: SPACE[4],
+                    paddingTop: SPACE[4],
+                    paddingBottom: SPACE[4],
                     borderRadius: RADIUS.sm,
                     flexDirection: "row",
                     alignItems: "center",
-                    gap: SPACE[8],
+                    gap: SPACE[4],
                     ...colorTransition(),
                   }}
                 >
-                  <Icon name="folder" size="sm" tone="muted-foreground" />
-                  <View style={{ flex: 1, minWidth: 0, gap: SPACE[2] }}>
-                    <Text
-                      style={{
-                        fontSize: FONT_SIZE.body,
-                        lineHeight: LINE_HEIGHT.caption,
-                        fontWeight: FONT_WEIGHT.semibold,
-                        numberOfLines: 1,
-                        textOverflow: "ellipsis",
-                      }}
-                      class="text-foreground"
-                    >
-                      {pathBase(path())}
-                    </Text>
-                    <Text
-                      style={{
-                        fontSize: FONT_SIZE.caption,
-                        lineHeight: LINE_HEIGHT.caption,
-                        numberOfLines: 1,
-                        textOverflow: "ellipsis",
-                      }}
-                      class="text-secondary-foreground"
-                    >
-                      {truncateMiddle(abbreviateHome(path()), 42)}
-                    </Text>
+                  <View
+                    testID={`brand-recent-${pathBase(path())}`}
+                    onPress={() => {
+                      if (props.replayOnly || visibleStage() < 2) {
+                        snapToFinal();
+                        return;
+                      }
+                      snapToFinal();
+                      openRecent(path());
+                    }}
+                    tooltip={tip(path())}
+                    class={`active:bg-accent ${FOCUS_RING}`}
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      paddingTop: SPACE[2],
+                      paddingBottom: SPACE[2],
+                      borderRadius: RADIUS.sm,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: SPACE[8],
+                    }}
+                  >
+                    <Icon name="folder" size="sm" tone="muted-foreground" />
+                    <View style={{ flex: 1, minWidth: 0, gap: SPACE[2] }}>
+                      <Text
+                        style={{
+                          fontSize: FONT_SIZE.body,
+                          lineHeight: LINE_HEIGHT.caption,
+                          fontWeight: FONT_WEIGHT.semibold,
+                          numberOfLines: 1,
+                          textOverflow: "ellipsis",
+                        }}
+                        class="text-foreground"
+                      >
+                        {pathBase(path())}
+                      </Text>
+                      <Text
+                        style={{
+                          fontSize: FONT_SIZE.caption,
+                          lineHeight: LINE_HEIGHT.caption,
+                          numberOfLines: 1,
+                          textOverflow: "ellipsis",
+                        }}
+                        class="text-secondary-foreground"
+                      >
+                        {truncateMiddle(abbreviateHome(path()), 42)}
+                      </Text>
+                    </View>
                   </View>
+                  <Btn
+                    testID={`brand-remove-recent-${pathBase(path())}`}
+                    icon="x"
+                    variant="ghost"
+                    size="sm"
+                    tooltip={tip(t("settings.workspace.removeRecent"))}
+                    onPress={() => {
+                      snapToFinal();
+                      removeRecentWorkspace(path());
+                    }}
+                  />
                 </View>
               )}
             </Each>

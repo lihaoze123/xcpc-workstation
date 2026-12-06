@@ -347,6 +347,7 @@ export const en: Record<MessageKey, string> = {
   "palette.action.about": "About",
   "palette.action.switchWorkspace": "Switch Workspace",
   "palette.action.newWorkspace": "New Workspace",
+  "palette.action.closeWorkspace": "Close Workspace",
 
   // ── Settings View ──────────────────────────────────────────────────────────
   "settings.nav.workspace": "Workspace",
@@ -366,6 +367,8 @@ export const en: Record<MessageKey, string> = {
   "settings.workspace.desc": "Use one long-lived workspace for personal practice and separate repositories for team authoring. Practice logs, notes, templates, problems, and contests live in the workspace (Git-friendly); OJ accounts, sync data, offline wiki, and extensions are shared globally.",
   "settings.workspace.noneOpen": "No workspace open. Start with your default personal space or pick a local folder.",
   "settings.workspace.recent": "Recent",
+  "settings.workspace.close": "Close Workspace",
+  "settings.workspace.removeRecent": "Remove from recent (keeps files on disk)",
   "settings.workspace.openExisting": "Open Existing Folder…",
   "settings.workspace.newWorkspace": "New Workspace…",
   "settings.mcp.title": "AI Assistant Integration",

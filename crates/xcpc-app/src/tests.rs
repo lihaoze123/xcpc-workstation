@@ -4587,3 +4587,36 @@ skill_nodes = ["intro-warmup"]
     assert_eq!(plug_state.plugin_id.as_deref(), Some("club-sheets"));
     assert!(!plug_state.editable);
 }
+
+#[test]
+fn close_workspace_and_remove_recent_keeps_files_on_disk() {
+    let data = TempDir::new("close-ws-data");
+    let ws1 = TempDir::new("close-ws-one");
+    let ws2 = TempDir::new("close-ws-two");
+
+    let app = Preview::new(Some(data.0.display().to_string()));
+    let info1 = app.init_workspace(ws1.0.display().to_string(), None);
+    assert!(!info1.root.is_empty());
+    let info2 = app.init_workspace(ws2.0.display().to_string(), None);
+    assert!(!info2.root.is_empty());
+    assert_eq!(app.recent_workspaces().len(), 2);
+
+    // Close active workspace: active root becomes empty, recent history stays intact.
+    let closed = app.close_workspace();
+    assert!(closed.root.is_empty());
+    assert_eq!(app.recent_workspaces().len(), 2);
+
+    // Restarting after explicit close does not auto-reopen the closed workspace.
+    let restarted = Preview::new(Some(data.0.display().to_string()));
+    assert!(restarted.workspace().root.is_empty());
+    assert_eq!(restarted.recent_workspaces().len(), 2);
+
+    // Removing from recent list does not touch files on disk and persists across restarts.
+    let remaining = restarted.remove_recent_workspace(info1.root.clone());
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0], info2.root);
+    assert!(ws1.0.join("workspace.toml").is_file());
+
+    let after_remove = Preview::new(Some(data.0.display().to_string()));
+    assert_eq!(after_remove.recent_workspaces(), vec![info2.root]);
+}

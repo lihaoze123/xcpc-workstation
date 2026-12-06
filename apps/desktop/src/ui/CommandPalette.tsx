@@ -34,6 +34,7 @@ import {
   activeTrdStudio,
   archivedExpanded,
   bundlerModalOpen,
+  closeWorkspace,
   dialog,
   goInfo,
   goInfoWiki,
@@ -312,6 +313,7 @@ function actions(): Action[] {
     { id: "a:diagnostics", category: "nav", icon: "activity", label: t("palette.action.diagnostics"), keywords: ["o11y", "diagnostics", "perf", "trace", "metrics", "logs", "诊断", "性能", "监控", "日志", "zhenduan", "xingneng"], shortcut: "ctrl+shift+d", run: () => openDiagnosticsWindow() },
     { id: "a:open-workspace", category: "nav", icon: "folderOpen", label: t("palette.action.switchWorkspace"), keywords: ["workspace", "open", "switch", "切换", "打开", "工作区", "gongzuoqu"], shortcut: "mod+o", run: () => void pickWorkspace() },
     { id: "a:new-workspace", category: "nav", icon: "folderPlus", label: t("palette.action.newWorkspace"), keywords: ["workspace", "new", "create", "新建", "工作区", "gongzuoqu"], run: () => requestNewWorkspace() },
+    { id: "a:close-workspace", category: "nav", icon: "x", label: t("palette.action.closeWorkspace"), keywords: ["workspace", "close", "关闭", "退出", "工作区", "gongzuoqu"], when: () => Boolean(info().root), run: () => closeWorkspace() },
   ];
 
   // Dynamically collect enabled plugin commands matching the current context (cached per revision).

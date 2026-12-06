@@ -1036,6 +1036,45 @@ export function openRecent(path: string) {
   adopt(preview.openWorkspace(path, false), t("ctx.openWorkspace"));
 }
 
+/** Removes a workspace from the recent list without touching any files on disk. */
+export function removeRecentWorkspace(path: string): string[] {
+  const next = typeof preview.removeRecentWorkspace === "function"
+    ? preview.removeRecentWorkspace(path)
+    : (prefs.recentWorkspaces ?? []).filter((p) => p !== path);
+  prefs = { ...prefs, recentWorkspaces: next };
+  workspaceVersion.set(workspaceVersion() + 1);
+  return next;
+}
+
+/** Closes the currently active workspace, returning to the brand page without deleting files. */
+export function closeWorkspace() {
+  if (!info().root) return;
+  const next = typeof preview.closeWorkspace === "function"
+    ? preview.closeWorkspace()
+    : { ...info(), root: "", readOnly: false, problems: [], contests: [], groups: [], error: undefined };
+  batch(() => {
+    openError.set(undefined);
+    importWarnings.set(undefined);
+    studio.set(undefined);
+    activeSnippetStudio.set(undefined);
+    activeTrdStudio.set(undefined);
+    selectedProblem.set(undefined);
+    selectedContest.set(undefined);
+    selectedSnippetSlug.set(undefined);
+    selectedTrdId.set(undefined);
+    archivedExpanded.set(false);
+    unfreezeFor.set(undefined);
+    dialog.set(undefined);
+    paletteOpen.set(false);
+    batchTask.set(undefined);
+    batchStreamGeneration += 1;
+    info.set(next);
+    space.set("training");
+    workspaceVersion.set(workspaceVersion() + 1);
+    revision.set(revision() + 1);
+  });
+}
+
 /** Picks a folder, initializes the built-in example workspace there, and opens its studio target. */
 export async function openExampleWorkspace(template?: string) {
   const before = info().root;

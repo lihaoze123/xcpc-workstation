@@ -37,6 +37,7 @@ import {
   activeRevision,
   brandReplayOpen,
   cachedPluginsOverview,
+  closeWorkspace,
   ensureToolchainLoaded,
   errorOf,
   globalLastSyncedAt,
@@ -53,6 +54,7 @@ import {
   refresh,
   refreshPluginsOverview,
   refreshToolchain,
+  removeRecentWorkspace,
   requestNewWorkspace,
   resetEditorTypography,
   selectThemePreset,
@@ -368,7 +370,15 @@ function WorkspacePane(props: { active: boolean }) {
             </SectionRow>
           }
         >
-          <SectionRow first trailing={<Btn label={t("common.revealInFolder")} icon="folderOpen" onPress={() => void reveal()} />}>
+          <SectionRow
+            first
+            trailing={
+              <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
+                <Btn label={t("common.revealInFolder")} icon="folderOpen" onPress={() => void reveal()} />
+                <Btn testID="settings-close-workspace" label={t("settings.workspace.close")} onPress={() => closeWorkspace()} />
+              </View>
+            }
+          >
             <Folder path={info().root} note={info().readOnly ? t("common.readOnly") : undefined} />
           </SectionRow>
         </If>
@@ -381,23 +391,44 @@ function WorkspacePane(props: { active: boolean }) {
               <Each of={recent()} key={(p) => p}>
                 {(path) => (
                   <View
-                    onPress={() => openRecent(path())}
-                    class={`hover:bg-muted active:bg-accent ${FOCUS_RING}`}
+                    class="hover:bg-muted"
                     style={{
                       height: 48,
                       paddingLeft: SPACE[8],
-                      paddingRight: SPACE[8],
+                      paddingRight: SPACE[6],
                       borderRadius: RADIUS.md,
                       flexDirection: "row",
                       alignItems: "center",
-                      gap: SPACE[8],
+                      gap: SPACE[6],
                       ...colorTransition(),
                     }}
                   >
-                    <View style={{ flex: 1, minWidth: 0 }}>
-                      <Folder path={path()} />
+                    <View
+                      onPress={() => openRecent(path())}
+                      class={`active:bg-accent ${FOCUS_RING}`}
+                      style={{
+                        flex: 1,
+                        minWidth: 0,
+                        height: "100%",
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: SPACE[8],
+                        borderRadius: RADIUS.sm,
+                      }}
+                    >
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Folder path={path()} />
+                      </View>
+                      <Icon name="arrowRight" size="md" tone="muted-foreground" />
                     </View>
-                    <Icon name="arrowRight" size="md" tone="muted-foreground" />
+                    <Btn
+                      testID={`settings-remove-recent-${pathBase(path())}`}
+                      icon="x"
+                      variant="ghost"
+                      size="sm"
+                      tooltip={tip(t("settings.workspace.removeRecent"))}
+                      onPress={() => removeRecentWorkspace(path())}
+                    />
                   </View>
                 )}
               </Each>

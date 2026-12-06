@@ -310,6 +310,19 @@ impl AppController {
         self.state.recent_workspaces()
     }
 
+    /// Removes a workspace path from the recent list without touching files on disk.
+    pub fn remove_recent_workspace(&self, path: String) -> Vec<String> {
+        self.state.remove_recent_workspace(&path)
+    }
+
+    /// Closes the currently active workspace and returns the empty [`WorkspaceInfo`].
+    pub fn close_workspace(&self) -> WorkspaceInfo {
+        self.generation.fetch_add(1, Ordering::AcqRel);
+        let old_watcher = self.state.close_workspace();
+        drop(old_watcher);
+        self.workspace()
+    }
+
     /// Generates the ready-to-paste JSON snippet for configuring `xcpc mcp` against the
     /// currently open workspace.
     pub fn mcp_config_snippet(&self) -> String {

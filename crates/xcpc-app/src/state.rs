@@ -460,6 +460,43 @@ impl State {
             .clone()
     }
 
+    /// Removes `path` from the persisted recent-workspace list without deleting any files.
+    pub fn remove_recent_workspace(&self, path: &str) -> Vec<String> {
+        let mut core = self.core.lock().unwrap();
+        let next = core.prefs.remove_recent_workspace(path);
+        core.prefs.persist(self.data_dir.as_deref());
+        next
+    }
+
+    /// Closes the currently open workspace, stopping background tasks and the file watcher,
+    /// and returns the previous watcher to be dropped outside the mutex.
+    pub fn close_workspace(&self) -> Option<WorkspaceWatcher> {
+        if let Ok(mut build) = self.package_build.lock() {
+            if let Some(ref flag) = build.cancel_flag {
+                flag.store(true, Ordering::Relaxed);
+            }
+            *build = PackageBuildSlot {
+                seq: build.seq.wrapping_add(1),
+                ..Default::default()
+            };
+        }
+        self.stop_batch_task();
+        xcpc_trace::flush_if_env_configured();
+        let old_watcher = {
+            let mut core = self.core.lock().unwrap();
+            core.prefs.mark_workspace_closed();
+            core.prefs.persist(self.data_dir.as_deref());
+            core.index = WorkspaceIndex::default();
+            core.workspace = None;
+            core.last_workspace_missing = false;
+            core.watch_session = None;
+            core.exports.clear();
+            core.watcher.take()
+        };
+        self.invalidate_cache();
+        old_watcher
+    }
+
     pub fn watch_session(&self) -> Option<WatchSession> {
         self.core.lock().unwrap().watch_session.clone()
     }

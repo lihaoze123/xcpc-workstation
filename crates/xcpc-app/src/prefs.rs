@@ -31,6 +31,9 @@ pub(crate) struct StoredPrefs {
     /// Reserved Phase 2.5 window placement/state payload preserved verbatim across
     /// `prefs.json` read/write cycles (omitted from JSON when `None`).
     pub(crate) window_state: Option<JsonValue>,
+    /// Set when the user explicitly closes the active workspace so the next launch
+    /// stays on the brand page instead of auto-reopening `recent_workspaces[0]`.
+    pub(crate) workspace_closed: bool,
 }
 
 impl StoredPrefs {
@@ -68,13 +71,36 @@ impl StoredPrefs {
         if entry.is_empty() {
             return;
         }
+        self.workspace_closed = false;
         self.app.recent_workspaces.retain(|p| p != &entry);
         self.app.recent_workspaces.insert(0, entry);
         self.app.recent_workspaces.truncate(MAX_RECENT_WORKSPACES);
     }
 
-    /// Returns the most recent workspace path, if any.
+    /// Marks that the user explicitly closed the active workspace without clearing history.
+    pub(crate) fn mark_workspace_closed(&mut self) {
+        self.workspace_closed = true;
+    }
+
+    /// Removes `path` from `recent_workspaces` without touching any files on disk.
+    pub(crate) fn remove_recent_workspace(&mut self, path: &str) -> Vec<String> {
+        let trimmed = path.trim();
+        let normalized = if trimmed.is_empty() {
+            String::new()
+        } else {
+            normalize_workspace_entry(Path::new(trimmed))
+        };
+        self.app
+            .recent_workspaces
+            .retain(|p| p != trimmed && (normalized.is_empty() || p != &normalized));
+        self.app.recent_workspaces.clone()
+    }
+
+    /// Returns the most recent workspace path, if any, unless explicitly closed.
     pub(crate) fn latest_workspace(&self) -> Option<PathBuf> {
+        if self.workspace_closed {
+            return None;
+        }
         self.app.recent_workspaces.first().map(PathBuf::from)
     }
 
@@ -103,11 +129,7 @@ impl StoredPrefs {
         next.cxx_override = self.app.cxx_override.clone();
         next.library_checker_mirror_url = self.app.library_checker_mirror_url.clone();
         next.library_checker_local_repo_path = self.app.library_checker_local_repo_path.clone();
-        next.recent_workspaces = if self.app.recent_workspaces.is_empty() {
-            dedup_recent(next.recent_workspaces)
-        } else {
-            self.app.recent_workspaces.clone()
-        };
+        next.recent_workspaces = self.app.recent_workspaces.clone();
         self.app = next;
     }
 
@@ -390,11 +412,16 @@ fn parse_prefs_json(text: &str) -> Option<StoredPrefs> {
     }
 
     let window_state = obj.get("windowState").filter(|v| !v.is_null()).cloned();
+    let workspace_closed = obj
+        .get("workspaceClosed")
+        .and_then(JsonValue::as_bool)
+        .unwrap_or(false);
 
     Some(StoredPrefs {
         app,
         frecency,
         window_state,
+        workspace_closed,
     })
 }
 
@@ -413,6 +440,9 @@ fn serialize_prefs_json(prefs: &StoredPrefs) -> String {
             .map(JsonValue::String)
             .collect(),
     );
+    if prefs.workspace_closed {
+        root["workspaceClosed"] = JsonValue::Bool(true);
+    }
     root["splitRatio"] = JsonValue::from(prefs.app.split_ratio);
     root["lastSpace"] = JsonValue::from(prefs.app.last_space.as_str());
     if let Some(ref target) = prefs.app.last_target {

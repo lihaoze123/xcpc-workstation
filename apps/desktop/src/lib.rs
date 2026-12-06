@@ -451,6 +451,16 @@ impl Preview {
         self.app.recent_workspaces()
     }
 
+    /// Removes a workspace path from the recent list without deleting any local files.
+    pub fn remove_recent_workspace(&self, path: String) -> Vec<String> {
+        self.app.remove_recent_workspace(path)
+    }
+
+    /// Closes the currently active workspace, returning to the no-workspace state.
+    pub fn close_workspace(&self) -> WorkspaceInfo {
+        self.app.close_workspace().into()
+    }
+
     /// Generates the ready-to-paste JSON snippet for configuring `xcpc mcp` against the
     /// currently open workspace.
     pub fn mcp_config_snippet(&self) -> String {

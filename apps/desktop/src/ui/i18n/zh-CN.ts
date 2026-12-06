@@ -345,6 +345,7 @@ export const zhCN = {
   "palette.action.about": "关于",
   "palette.action.switchWorkspace": "切换工作区",
   "palette.action.newWorkspace": "新建工作区",
+  "palette.action.closeWorkspace": "关闭工作区",
 
   // ── Settings View ──────────────────────────────────────────────────────────
   "settings.nav.workspace": "工作区",
@@ -364,6 +365,8 @@ export const zhCN = {
   "settings.workspace.desc": "个人刷题建议长期使用单一工作区，多人出题单独建仓。做题记录、笔记、算法模板、题目与比赛随工作区保存（可用 Git 管理）；OJ 账号、同步记录、离线百科与扩展全局共享。",
   "settings.workspace.noneOpen": "当前未打开工作区。可一键进入默认个人空间，或选择本地目录。",
   "settings.workspace.recent": "最近打开",
+  "settings.workspace.close": "关闭工作区",
+  "settings.workspace.removeRecent": "从最近列表移除（保留本地文件）",
   "settings.workspace.openExisting": "打开已有文件夹…",
   "settings.workspace.newWorkspace": "新建工作区…",
   "settings.mcp.title": "AI 助手接入",
