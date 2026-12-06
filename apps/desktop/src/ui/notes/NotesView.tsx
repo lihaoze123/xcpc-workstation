@@ -30,6 +30,7 @@ import {
   snippetsRevision,
 } from "../store";
 import { showToast } from "../Toast";
+import { cardFadeImage } from "../theme";
 import { colorTransition, CONTROL, FONT_SIZE, GUTTER, LINE_HEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
 import { LinkChip } from "./LinkChip";
 import { LINK_ICON, labelText, openNoteLink } from "./linkUi";
@@ -381,19 +382,44 @@ function NoteCard(props: {
         if (e.clickCount === 2 && !props.readOnly) props.onEdit();
       }}
     >
-      <View style={{ maxHeight: expanded() ? undefined : FOLD_H, overflow: "hidden" }}>
-        <View onLayout={(e) => fullHeight.set(e.bounds.size.height)}>
-          <NoteMarkdownView doc={() => props.note.render} maxWidth={COLUMN_W} />
+      <View style={{ position: "relative" }}>
+        <View style={{ maxHeight: expanded() ? undefined : FOLD_H, overflow: "hidden" }}>
+          <View onLayout={(e) => fullHeight.set(e.bounds.size.height)}>
+            <NoteMarkdownView doc={() => props.note.render} maxWidth={COLUMN_W} />
+          </View>
         </View>
+        <If when={folds() && !expanded()}>
+          <View
+            style={{
+              position: "absolute",
+              left: 0,
+              right: 0,
+              bottom: 0,
+              height: SPACE[48],
+              pointerEvents: "none",
+              backgroundImage: cardFadeImage(),
+            }}
+          />
+        </If>
       </View>
       <If when={folds()}>
         <View
           testID="note-card-fold"
           onPress={() => expanded.set(!expanded())}
-          class={`hover:bg-muted ${FOCUS_RING}`}
-          style={{ alignSelf: "flex-start", height: CONTROL.sm, paddingHorizontal: SPACE[6], borderRadius: RADIUS.xs, justifyContent: "center", ...colorTransition() }}
+          class={`bg-muted/45 hover:bg-muted ${FOCUS_RING}`}
+          style={{
+            alignSelf: "center",
+            height: CONTROL.sm,
+            paddingHorizontal: SPACE[12],
+            borderRadius: RADIUS.full,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: SPACE[4],
+            ...colorTransition(),
+          }}
         >
-          <Text style={{ ...TYPE.caption, numberOfLines: 1 }} class="text-ring">
+          <Icon name={expanded() ? "chevronUp" : "chevronDown"} size="sm" tone="muted-foreground" />
+          <Text style={{ ...TYPE.caption, numberOfLines: 1 }} class="text-muted-foreground">
             {expanded() ? t("notes.card.collapse") : t("notes.card.expand")}
           </Text>
         </View>

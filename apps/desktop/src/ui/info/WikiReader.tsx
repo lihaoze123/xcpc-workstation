@@ -39,7 +39,7 @@ import { resolveLocalized, t } from "../i18n";
 import { Icon } from "../Icon";
 import { FOCUS_RING, IconBtn, tip, TruncText } from "../kit";
 import { AppMenu } from "../Menu";
-import { jumpToSkillNode } from "../store";
+import { jumpToSkillNode, notesEnabled } from "../store";
 import { withAlpha } from "../oklch";
 import { INLINE_CODE_CLASS, MONO, popoverShadow, token } from "../theme";
 import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
@@ -294,6 +294,7 @@ function SnippetsEntry(props: { snippets: WikiLinkedSnippet[]; onOpenSnippet: (s
 }
 
 function SkillLinksRow(props: {
+  docUid: string;
   links: SkillWikiLink[];
   nodes: Map<string, SkillNodeState>;
   snippets: WikiLinkedSnippet[];
@@ -380,6 +381,7 @@ function SkillLinksRow(props: {
         <If when={props.snippets.length > 0}>
           <SnippetsEntry snippets={props.snippets} onOpenSnippet={props.onOpenSnippet} />
         </If>
+        <NotesEntry testID="wiki-notes-entry" link={`wikis:${props.docUid}`} compact />
         <If when={props.nodes.size > 0 && Boolean(props.onLinkSkill)}>
           <View
             testID="wiki-skill-link-add"
@@ -834,8 +836,9 @@ export function WikiReader(props: WikiReaderProps) {
             >
               {props.doc!.title}
             </Text>
-            <If when={props.skillLinks.length > 0 || props.snippets.length > 0 || (props.skillNodes.size > 0 && Boolean(props.onLinkSkill))}>
+            <If when={props.skillLinks.length > 0 || props.snippets.length > 0 || (props.skillNodes.size > 0 && Boolean(props.onLinkSkill)) || notesEnabled()}>
               <SkillLinksRow
+                docUid={props.doc!.doc_uid}
                 links={props.skillLinks}
                 nodes={props.skillNodes}
                 snippets={props.snippets}
@@ -882,8 +885,6 @@ export function WikiReader(props: WikiReaderProps) {
               </View>
             </If>
           </View>
-
-          <NotesEntry testID="wiki-notes-entry" link={`wikis:${props.doc!.doc_uid}`} />
 
           <WikiFooter doc={props.doc!} pack={props.pack} />
 

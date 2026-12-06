@@ -25,6 +25,7 @@ import { Icon } from "../Icon";
 import { resolveLocalized, t } from "../i18n";
 import { Btn, Chip, FOCUS_RING, IconBtn, RatingBadge, tip, TruncText } from "../kit";
 import { NotesEntry } from "../notes/NotesEntry";
+import { notesEnabled } from "../store";
 import { PageLoading } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
 import { cardShadow, popoverShadow, skillTreePalette, token } from "../theme";
@@ -777,7 +778,41 @@ export function SkillTreePane(props: {
               </If>
             </View>
 
-            <NotesEntry testID="skill-inspector-notes" link={`skills:${sel().id}`} />
+            <If when={linkedWikiDocs().length > 0 || notesEnabled()}>
+              <View
+                testID="skill-inspector-links"
+                style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: SPACE[16], rowGap: SPACE[6] }}
+              >
+                <Each of={linkedWikiDocs()} key={(d) => d.doc_uid}>
+                  {(doc) => {
+                    const linkEntry = () => {
+                      const sid = selectedNode()?.id;
+                      return doc().skill_links?.find((l) => l.skill_node_id === sid);
+                    };
+                    return (
+                      <View
+                        testID={`skill-header-wiki-${doc().doc_uid}`}
+                        onPress={() => {
+                          const hint = linkEntry()?.anchor_hint ?? undefined;
+                          props.onOpenWiki?.({ docUid: doc().doc_uid, anchor: hint });
+                        }}
+                        class={`group ${FOCUS_RING}`}
+                        style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6], height: CONTROL.sm, maxWidth: "100%" }}
+                      >
+                        <Icon name="bookOpen" size="sm" tone="secondary-foreground" />
+                        <Text
+                          style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis" }}
+                          class="text-secondary-foreground group-hover:text-foreground"
+                        >
+                          {doc().title}
+                        </Text>
+                      </View>
+                    );
+                  }}
+                </Each>
+                <NotesEntry testID="skill-inspector-notes" link={`skills:${sel().id}`} compact />
+              </View>
+            </If>
 
             {/* 2. Sheet problems (main body) */}
             <Each of={selectedBoundSections()} key={(b) => `${b.ref.sheet_id}:${b.ref.section_id}`}>
