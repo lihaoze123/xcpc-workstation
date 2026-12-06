@@ -568,7 +568,7 @@
 
 ## Phase 10.5：纯选手闭环修复与体验收敛（已完成）
 
-2026-12-06 Swarm 全维审计 + `/grill-me` 对齐定稿，规格见 [specs/phase-10.5-competitor-loop-polish.md](./specs/phase-10.5-competitor-loop-polish.md)。在不新增重量级模块的前提下，修掉 Phase 10 暴露的数据/状态硬伤，补齐纯选手高频断链并清理残留的出题人心智：
+2026-12-06 Swarm 全维审计 + `/grill-me` 对齐定稿，规格见 [specs/phase-10.5-competitor-loop-polish.md](./archive/specs/phase-10.5-competitor-loop-polish.md)。在不新增重量级模块的前提下，修掉 Phase 10 暴露的数据/状态硬伤，补齐纯选手高频断链并清理残留的出题人心智：
 
 1. **硬伤与数据一致性修复**：补回 `信息 → 赛程` 顶部同步按钮与首次静默拉取；修复 VP 赛中点 `←` 返回即卸载停表并支持题头直达已绑定 OJ 题面；`analytics.rs` 读取 `training/bindings.json` 消除 VP 绑定题双倍计数；`oj_source` 插件新增可选 `buildContestProblemUrl` 并提示 `M/N` 匹配结果、回填题名与难度；二刷/补队友题尊重晚于 OJ AC 的手动 `todo`/`attempted`；修复题单取消勾选误删做题队列。
 2. **训练与 VP 业务闭环**：未补完 VP 组底部新增默认折叠行「赛中已过 N 题」（展开可直接记笔记或改回待补，解决三人组队队友题补题）；保持显式意图不自动灌水，新增「从近期正式赛导入补题」一键建场次组；总览「下一题」优先联动做题队列；`ManualLogModal` 与自定义题单加题支持粘贴 URL 实时离线解析预览。
