@@ -143,7 +143,7 @@ describe("笔记 space", () => {
     await app.waitFor("id:notes-fullscreen-paper");
     expect(app.shows("id:notes-fullscreen-rich-editor")).toBe(true);
     expect(app.shows("id:notes-fullscreen-source-toggle")).toBe(true);
-    expect(app.shows("id:notes-fullscreen-add-asset")).toBe(true);
+    expect(app.shows("id:notes-fullscreen-add-asset")).toBe(false);
     expect(app.texts()).toContain("返回笔记");
 
     await app.press("id:notes-fullscreen-source-toggle");

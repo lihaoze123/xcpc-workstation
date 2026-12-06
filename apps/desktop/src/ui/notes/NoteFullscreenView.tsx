@@ -24,7 +24,6 @@ import { LinkChip } from "./LinkChip";
 import { labelText, openNoteLink } from "./linkUi";
 import { MentionPopover } from "./MentionPopover";
 import { NoteMarkdownView, resolveNoteImageSrc } from "./noteImages";
-import { NoteInsertMenu, type NoteInsertAction } from "./NoteInsertMenu";
 import { notesImportImage, notesRenderMarkdown, notesWrite, pickAndImportNoteAsset } from "./notesBridge";
 import {
   linkKey,
@@ -240,33 +239,6 @@ export function NoteFullscreenView(props: {
     }
   }
 
-  function handleInsertAction(action: NoteInsertAction) {
-    if (action === "image" || action === "attachment") {
-      void handlePickAsset();
-      return;
-    }
-    if (untracked(sourceMode)) {
-      if (action === "mention") {
-        sourceEditorRef?.insert("@");
-        sourceEditorRef?.focus();
-      } else if (action === "math") {
-        sourceEditorRef?.insert("\n$$\n\n$$\n");
-        sourceEditorRef?.focus();
-      } else if (action === "code") {
-        sourceEditorRef?.insert("\n```cpp\n\n```\n");
-        sourceEditorRef?.focus();
-      }
-      return;
-    }
-    if (action === "mention") {
-      richRef?.triggerMention();
-    } else if (action === "math") {
-      richRef?.insertBlockMath();
-    } else if (action === "code") {
-      richRef?.insertCodeBlock("cpp");
-    }
-  }
-
   const moreMenuEntries = computed<MenuEntry[]>(() => {
     const cur = currentNote();
     if (!cur) return [];
@@ -277,7 +249,7 @@ export function NoteFullscreenView(props: {
     ];
   });
 
-  const showFooter = () => !props.readOnly || links().length > 0;
+  const showFooter = () => links().length > 0;
 
   return (
     <View testID="notes-fullscreen" style={{ flex: 1, minHeight: 0, minWidth: 0 }}>
@@ -498,9 +470,6 @@ export function NoteFullscreenView(props: {
               gap: SPACE[8],
             }}
           >
-            <If when={!props.readOnly}>
-              <NoteInsertMenu testID="notes-fullscreen-add-asset" onAction={handleInsertAction} />
-            </If>
             <View style={{ flex: 1, minWidth: 0, flexDirection: "row", flexWrap: "wrap", gap: SPACE[6] }}>
               <Each of={links()} key={(l) => linkKey(l.kind, l.target)}>
                 {(l) => {

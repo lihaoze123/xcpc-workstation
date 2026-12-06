@@ -778,6 +778,7 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
           classes={RICH_CLASSES}
           styles={richStyles()}
           style={{ flex: 1, width: "100%" }}
+          onMouseMove={(e) => handleMouseMove(e)}
           onContentSizeChange={(e) => {
             if (props.mode === "stream") {
               contentHeight.set(e.contentSize.height);
