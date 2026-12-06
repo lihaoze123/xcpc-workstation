@@ -65,23 +65,24 @@ const RICH_CLASSES: RichEditorClasses = {
   root: "bg-transparent text-foreground",
   caret: "bg-foreground",
   selection: "bg-primary/20",
-  placeholder: "text-muted-foreground/60",
-  selectedNode: "rounded-md",
+  placeholder: "text-muted-foreground/55",
+  selectedNode: "bg-primary/10 rounded-md",
+  dropCursor: "bg-primary rounded-full",
   listMarker: "text-muted-foreground",
   taskCheckbox: "border border-border rounded-xs checked:bg-primary checked:border-primary",
   nodes: {
-    "heading[level=1]": "text-2xl font-semibold text-foreground mt-4 mb-2",
-    "heading[level=2]": "text-xl font-semibold text-foreground mt-4 mb-1.5",
-    "heading[level=3]": "text-base font-semibold text-foreground mt-3 mb-1",
-    "heading[level=4]": "text-sm font-semibold text-foreground mt-2 mb-1",
-    paragraph: "text-foreground leading-relaxed my-1",
-    blockquote: "border-l-2 border-border pl-3 text-muted-foreground my-2",
-    codeBlock: "bg-muted/60 border border-border/70 rounded-md px-3 py-2 my-2 text-sm text-foreground",
-    horizontalRule: "border-t border-border my-4",
-    bulletList: "pl-5 my-1",
-    orderedList: "pl-5 my-1",
-    taskList: "pl-1 my-1",
-    table: "my-2",
+    "heading[level=1]": "text-2xl font-bold tracking-tight text-foreground leading-tight",
+    "heading[level=2]": "text-xl font-semibold tracking-tight text-foreground leading-snug",
+    "heading[level=3]": "text-base font-semibold text-foreground leading-snug",
+    "heading[level=4]": "text-sm font-semibold text-foreground leading-snug",
+    paragraph: "text-foreground leading-relaxed",
+    blockquote: "border-l-2 border-border pl-3.5 text-muted-foreground",
+    codeBlock: "bg-muted/60 border border-border/60 rounded-lg px-3.5 py-2.5 text-foreground",
+    horizontalRule: "h-px bg-border my-1",
+    bulletList: "pl-5 gap-1",
+    orderedList: "pl-5 gap-1",
+    taskList: "pl-1 gap-1",
+    table: "my-1",
     tableHeader: "bg-muted/50 border border-border px-2.5 py-1.5 font-semibold text-left",
     tableCell: "border border-border px-2.5 py-1.5",
   },
@@ -89,10 +90,65 @@ const RICH_CLASSES: RichEditorClasses = {
     bold: "font-semibold",
     italic: "italic",
     code: "bg-muted/80 rounded px-1 py-0.5 text-foreground",
+    highlight: "bg-primary/25 rounded",
     strike: "line-through text-muted-foreground",
     link: "text-primary underline",
   },
 };
+
+/** Blocks that are items of a list: each gets its own `+` handle, as in upstream BlockEditorDemo. */
+const HANDLE_ITEMS = new Set(["listItem", "taskItem"]);
+/** Leaf blocks without inline text children. */
+const LEAF_BLOCKS = new Set(["horizontalRule", "image", "blockMath"]);
+
+interface ResolvedPos {
+  depth: number;
+  start: number;
+  end: number;
+  parent: string;
+}
+
+/** Walks up from `pos` to collect enclosing blocks (innermost first), matching upstream `BlockEditorDemo`. */
+function blocksAround(
+  session: ReturnType<typeof createRichEditor>,
+  pos: number,
+): { type: string; start: number; end: number }[] {
+  let at = session.resolve(pos) as ResolvedPos | null;
+  if (!at || typeof at.depth !== "number") return [];
+  if (at.depth === 0) {
+    const node = session.nodeAt(pos);
+    return node ? [{ type: node.type ?? "", start: pos, end: pos + 1 }] : [];
+  }
+  const around: { type: string; start: number; end: number }[] = [];
+  while (at && at.depth > 0) {
+    around.push({ type: at.parent, start: at.start - 1, end: at.end });
+    at = session.resolve(at.start - 1) as ResolvedPos | null;
+  }
+  return around;
+}
+
+/** Finds the block a `+` handle belongs to (list item if inside one, else top-level block) and the top-level block for left margin alignment. */
+function handleTarget(
+  session: ReturnType<typeof createRichEditor>,
+  pos: number,
+): { start: number; end: number; type: string; top: number } | null {
+  const around = blocksAround(session, pos);
+  const top = around[around.length - 1];
+  if (!top) return null;
+  const target = around.find((b) => HANDLE_ITEMS.has(b.type)) ?? top;
+  return { start: target.start, end: target.end, type: target.type, top: top.start };
+}
+
+/** Finds the first inline text position inside a non-leaf block so `+` aligns vertically with its first line. */
+function firstInlinePos(session: ReturnType<typeof createRichEditor>, start: number): number {
+  let inside = start + 1;
+  let node = session.nodeAt(start) as { content?: { text?: string | null; content?: unknown[] }[] } | null;
+  while (node?.content?.[0] && node.content[0].text == null) {
+    inside += 1;
+    node = node.content[0] as typeof node;
+  }
+  return inside;
+}
 
 function inferImageExt(mime: string, name: string): string | null {
   const m = mime.toLowerCase();
@@ -109,6 +165,7 @@ function inferImageExt(mime: string, name: string): string | null {
 interface HoveredBlock {
   pos: number;
   end: number;
+  left: number;
   top: number;
   height: number;
 }
@@ -479,47 +536,45 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
     session.dispose();
   });
 
-  // Track hovered top-level block in `block` mode to position the `+` insert button.
+  // Track hovered block in `block` mode using upstream `BlockEditorDemo`'s `handleTarget`
+  // and align `+` vertically to the exact center of the block's first line of text.
   function handleMouseMove(e: MouseEvent) {
-    if (props.mode !== "block" || props.readOnly) return;
+    if (disposed || props.mode !== "block" || props.readOnly) return;
+    if (untracked(slashMenu)) return;
     const pos = session.posAtPageCoords(e.pagePosition);
     if (pos === null || pos === undefined) return;
     try {
-      const resolved = session.resolve(pos) as {
-        depth?: number;
-        start?: number;
-        end?: number;
-      } | null;
-      if (!resolved || typeof resolved.start !== "number" || typeof resolved.end !== "number") {
-        return;
-      }
-      // Walk to the top-level block position.
-      let blockPos = Math.max(0, resolved.start - 1);
-      if ((resolved.depth ?? 0) > 1) {
-        // Fallback: find the top-level child containing `pos` by scanning `doc.content`.
-        const doc = session.doc;
-        let offset = 0;
-        for (const child of doc.content ?? []) {
-          const rect = session.nodeRect(offset);
-          if (rect) {
-            const b = rectToBounds(rect);
-            if (b && e.pagePosition.y >= 0) {
-              blockPos = offset;
-            }
-          }
-          // Approximate step if needed; break once we pass `pos`.
-          if (offset >= pos) break;
-          offset += 1;
+      const target = handleTarget(session, pos);
+      if (!target) return;
+      const rect = rectToBounds(session.nodeRect(target.start));
+      const topRect =
+        (target.top === target.start ? rect : rectToBounds(session.nodeRect(target.top))) ?? rect;
+      if (!rect || !topRect) return;
+
+      // Center the 24px `+` button against the first line of text (works for paragraph, H1-H4, and multi-line blocks).
+      let buttonTop = rect.origin.y;
+      if (!LEAF_BLOCKS.has(target.type)) {
+        const lineRect = rectToBounds(session.coordsAtPos(firstInlinePos(session, target.start)));
+        if (lineRect && lineRect.size.height > 0) {
+          buttonTop = Math.round(lineRect.origin.y + (lineRect.size.height - CONTROL.sm) / 2);
         }
       }
-      const rect = rectToBounds(session.nodeRect(blockPos));
-      if (!rect) return;
+      const buttonLeft = Math.max(SPACE[4], Math.round(topRect.origin.x - CONTROL.sm - SPACE[6]));
+
       const prev = untracked(hoveredBlock);
-      if (prev && prev.pos === blockPos && Math.abs(prev.top - rect.origin.y) < 1) return;
+      if (
+        prev &&
+        prev.pos === target.start &&
+        Math.abs(prev.top - buttonTop) < 1 &&
+        Math.abs(prev.left - buttonLeft) < 1
+      ) {
+        return;
+      }
       hoveredBlock.set({
-        pos: blockPos,
-        end: resolved.end,
-        top: rect.origin.y,
+        pos: target.start,
+        end: target.end,
+        left: buttonLeft,
+        top: buttonTop,
         height: rect.size.height,
       });
     } catch {
@@ -583,8 +638,18 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
       placeholder: bodyTypo,
       listMarker: bodyTypo,
       content: isBlock
-        ? { paddingLeft: SPACE[32], paddingRight: SPACE[8], paddingTop: SPACE[4], paddingBottom: SPACE[16] }
-        : { paddingHorizontal: SPACE[4], paddingVertical: SPACE[4] },
+        ? {
+            gap: SPACE[12],
+            paddingLeft: SPACE[32],
+            paddingRight: SPACE[8],
+            paddingTop: SPACE[4],
+            paddingBottom: SPACE[16],
+          }
+        : {
+            gap: SPACE[6],
+            paddingHorizontal: SPACE[4],
+            paddingVertical: SPACE[4],
+          },
       nodes: {
         paragraph: bodyTypo,
         blockquote: bodyTypo,
@@ -624,6 +689,12 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
       testID={props.testID ?? "rich-markdown-editor"}
       class={props.class}
       style={[{ position: "relative" }, containerHeightStyle(), props.style]}
+      onMouseMove={(e) => handleMouseMove(e)}
+      onMouseLeave={() => {
+        if (untracked(slashMenu)?.source !== "plus") {
+          hoveredBlock.set(null);
+        }
+      }}
     >
       <If
         when={!props.sourceMode}
@@ -668,12 +739,6 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
           classes={RICH_CLASSES}
           styles={richStyles()}
           style={{ flex: 1, width: "100%" }}
-          onMouseMove={(e) => handleMouseMove(e)}
-          onMouseLeave={() => {
-            if (untracked(slashMenu)?.source !== "plus") {
-              hoveredBlock.set(null);
-            }
-          }}
           onContentSizeChange={(e) => {
             if (props.mode === "stream") {
               contentHeight.set(e.contentSize.height);
@@ -698,7 +763,7 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
           bubbleMenu={<BubbleMenuBar session={session} revision={rev} />}
           contentLayer={
             props.mode === "block" && !props.readOnly ? (
-              <If when={hoveredBlock() !== null}>
+              <If when={hoveredBlock() !== null && slashMenu() === null}>
                 <View
                   testID="block-insert-plus"
                   onPress={() => {
@@ -709,8 +774,8 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
                   class={`bg-transparent hover:bg-accent ${FOCUS_RING}`}
                   style={{
                     position: "absolute",
-                    left: 4,
-                    top: (hoveredBlock()?.top ?? 0) + 2,
+                    left: hoveredBlock()?.left ?? SPACE[4],
+                    top: hoveredBlock()?.top ?? SPACE[0],
                     width: CONTROL.sm,
                     height: CONTROL.sm,
                     borderRadius: RADIUS.sm,
