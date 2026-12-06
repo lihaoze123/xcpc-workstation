@@ -788,7 +788,7 @@ export function NotesView(props: { active: boolean }) {
                   const nearEnd = e.offset.y + e.size.height >= e.contentSize.height - 600;
                   if (nearEnd && untracked(data).notes.length < untracked(data).total) limit.set(untracked(limit) + PAGE);
                 }}
-                contentStyle={{ paddingHorizontal: GUTTER, paddingTop: SPACE[4], paddingBottom: SPACE[48], alignItems: "center" }}
+                contentStyle={{ paddingHorizontal: GUTTER, paddingTop: SPACE[24], paddingBottom: SPACE[48], alignItems: "center" }}
               >
                 <View style={{ width: "100%", maxWidth: COLUMN_W, gap: SPACE[12] }}>
                   <If when={!readOnly()}>
