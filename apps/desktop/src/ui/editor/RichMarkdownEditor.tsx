@@ -118,7 +118,14 @@ function blocksAround(
   if (!at || typeof at.depth !== "number") return [];
   if (at.depth === 0) {
     const node = session.nodeAt(pos);
-    return node ? [{ type: node.type ?? "", start: pos, end: pos + 1 }] : [];
+    if (node) return [{ type: node.type ?? "", start: pos, end: pos + 1 }];
+    // At the very end of the document (e.g. hovering an empty single-paragraph doc), step back 1 into the last block.
+    if (pos > 0) {
+      at = session.resolve(pos - 1) as ResolvedPos | null;
+      if (!at || typeof at.depth !== "number") return [];
+    } else {
+      return [];
+    }
   }
   const around: { type: string; start: number; end: number }[] = [];
   while (at && at.depth > 0) {
@@ -609,7 +616,8 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
     const pos = session.posAtPageCoords(e.pagePosition);
     if (pos === null || pos === undefined) return;
     try {
-      applyHandle(computeHandleAtPos(pos));
+      const next = computeHandleAtPos(pos);
+      if (next) applyHandle(next);
     } catch {
       // Ignore transient positions during rapid edits.
     }
