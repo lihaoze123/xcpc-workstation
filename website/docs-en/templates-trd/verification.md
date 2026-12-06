@@ -57,7 +57,7 @@ Declare one or more `[[verify]]` entries in `snippets/<slug>/snippet.toml`. The 
 To work reliably in restricted networks or offline pre-contest environments, Library Checker problem resolution follows a strict priority order:
 
 1. **Local cache hit**: If `info.toml`, `checker.cpp`, and `sol/correct.cpp` already exist in `~/.cache/xcpc/library-checker/<problem>/`, they are reused offline with no network request.
-2. **Local Git clone**: If a local `library-checker-problems` clone is configured (under **Settings → Compiler → Library Checker Source → Local Clone Directory**, or via the `XCPC_LC_REPO` environment variable), files are copied directly from the local repository into the cache.
+2. **Local Git clone**: If a local `library-checker-problems` clone is configured (under **Settings → Toolchain & Environment → Library Checker Source → Local Clone Directory**, or via the `XCPC_LC_REPO` environment variable), files are copied directly from the local repository into the cache.
 3. **Remote HTTP fetch (with optional mirror)**: Fetches from GitHub Raw; configure **Mirror Prefix** in Settings or set `XCPC_LC_MIRROR` (e.g., `https://ghproxy.net/https://raw.githubusercontent.com`).
 
 !!! note "Safe Offline Degradation (Never Corrupts Verified Status)"

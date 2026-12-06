@@ -3240,6 +3240,127 @@ impl State {
         xcpc_judge::detect_toolchain(override_path.as_deref().map(Path::new)).into()
     }
 
+    // ---- Phase 11A: Competitor C++ environment assistant (`xcpc env`) ------------------
+
+    fn env_context(&self) -> (Option<PathBuf>, Option<PathBuf>, Option<PathBuf>) {
+        let core = self.core.lock().unwrap();
+        let cxx_override = core.prefs.app.cxx_override.clone().map(PathBuf::from);
+        let ws_root = core.workspace.as_ref().map(|ws| ws.root().to_path_buf());
+        let snippets_dir = ws_root.as_ref().map(|r| r.join("snippets"));
+        (cxx_override, ws_root, snippets_dir)
+    }
+
+    pub fn env_doctor(
+        &self,
+        target_dir: Option<String>,
+        companion_port: Option<u16>,
+    ) -> JsonReportResultJs {
+        let (cxx_override, ws_root, _) = self.env_context();
+        let resolved_target = target_dir
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .or(ws_root);
+        let opts = xcpc_judge::EnvDoctorOptions {
+            cxx_override,
+            cache_root: None,
+            target_dir: resolved_target,
+            companion_port: companion_port.unwrap_or(xcpc_judge::DEFAULT_COMPANION_PORT),
+            pch_spec: xcpc_judge::PchSpec::default(),
+        };
+        let report = xcpc_judge::run_env_doctor(&opts);
+        match serde_json::to_string(&report) {
+            Ok(json) => JsonReportResultJs::ok(Some(json), None),
+            Err(e) => JsonReportResultJs::err("internal", format!("序列化环境体检报告失败：{e}")),
+        }
+    }
+
+    pub fn env_pch_status(&self) -> JsonReportResultJs {
+        let (cxx_override, _, _) = self.env_context();
+        let opts = xcpc_judge::PchOptions {
+            cxx_override,
+            ..Default::default()
+        };
+        let report = xcpc_judge::pch_status(&opts);
+        match serde_json::to_string(&report) {
+            Ok(json) => JsonReportResultJs::ok(Some(json), None),
+            Err(e) => JsonReportResultJs::err("internal", format!("序列化 PCH 状态失败：{e}")),
+        }
+    }
+
+    pub fn env_pch_build(&self, force: bool) -> JsonReportResultJs {
+        let (cxx_override, _, _) = self.env_context();
+        let opts = xcpc_judge::PchOptions {
+            cxx_override,
+            force,
+            ..Default::default()
+        };
+        match xcpc_judge::build_pch(&opts) {
+            Ok(res) => match serde_json::to_string(&res) {
+                Ok(json) => JsonReportResultJs::ok(Some(json), None),
+                Err(e) => JsonReportResultJs::err("internal", format!("序列化 PCH 结果失败：{e}")),
+            },
+            Err(e) => JsonReportResultJs::err(e.code(), e.human_message()),
+        }
+    }
+
+    pub fn env_pch_clean(&self, fingerprint: Option<String>) -> JsonReportResultJs {
+        let fp = fingerprint
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        match xcpc_judge::clean_pch(None, fp) {
+            Ok(res) => match serde_json::to_string(&res) {
+                Ok(json) => JsonReportResultJs::ok(Some(json), None),
+                Err(e) => {
+                    JsonReportResultJs::err("internal", format!("序列化 PCH 清理结果失败：{e}"))
+                }
+            },
+            Err(e) => JsonReportResultJs::err(e.code(), e.human_message()),
+        }
+    }
+
+    pub fn env_setup(
+        &self,
+        target_dir: Option<String>,
+        editor: Option<String>,
+    ) -> JsonReportResultJs {
+        let (cxx_override, ws_root, snippets_dir) = self.env_context();
+        let Some(resolved_target) = target_dir
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .or(ws_root)
+        else {
+            return JsonReportResultJs::err(
+                "invalid_config",
+                "请先打开工作区或指定编辑器配置目标目录。",
+            );
+        };
+        let editor_raw = editor.as_deref().unwrap_or("all");
+        let Some(target) = xcpc_judge::EditorTarget::parse(editor_raw) else {
+            return JsonReportResultJs::err(
+                "invalid_config",
+                format!("不支持的编辑器目标：{editor_raw}（可选 vscode、clangd、all）"),
+            );
+        };
+        let mut opts = xcpc_judge::EditorSetupOptions::new(resolved_target);
+        opts.target = target;
+        opts.cxx_override = cxx_override;
+        opts.snippets_dir = snippets_dir;
+        match xcpc_judge::setup_editor_configs(&opts) {
+            Ok(report) => match serde_json::to_string(&report) {
+                Ok(json) => JsonReportResultJs::ok(Some(json), None),
+                Err(e) => {
+                    JsonReportResultJs::err("internal", format!("序列化编辑器配置结果失败：{e}"))
+                }
+            },
+            Err(e) => JsonReportResultJs::err(e.code(), e.human_message()),
+        }
+    }
+
     /// Fast O(1) check for whether `slug` has a local Polygon package, using the in-memory index.
     pub fn has_package(&self, slug: &str) -> bool {
         let ws = {

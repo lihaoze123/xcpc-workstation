@@ -32,6 +32,7 @@ use xcpc_domain::{
 use xcpc_engine::{Engine, FontOptions};
 use xcpc_storage::{CreateProblemOptions, Workspace, WorkspaceIndex};
 
+mod env_cli;
 mod guides;
 mod info_cli;
 mod info_mcp;
@@ -280,6 +281,11 @@ enum Command {
     Info {
         #[command(subcommand)]
         action: info_cli::InfoCommand,
+    },
+    /// Diagnose competitor C++ environment, manage PCH cache, and configure external editors.
+    Env {
+        #[command(subcommand)]
+        action: env_cli::EnvCommand,
     },
     /// List the workspace's problems and contests.
     List,
@@ -1881,6 +1887,7 @@ fn run(cli: &Cli) -> Result<ExitCode, Fatal> {
         Command::Training { action } => run_training(cli, action),
         Command::Notes { action } => run_notes(cli, action),
         Command::Info { action } => info_cli::run_info(cli, action),
+        Command::Env { action } => env_cli::run_env(cli, action),
     }
 }
 

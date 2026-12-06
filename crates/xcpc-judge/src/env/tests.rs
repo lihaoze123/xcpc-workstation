@@ -1,0 +1,363 @@
+use std::fs;
+use std::net::TcpListener;
+use std::path::PathBuf;
+use std::process::Command;
+
+use serde_json::Value;
+
+use crate::env::editor::strip_jsonc;
+use crate::env::{
+    EditorFileStatus, EditorSetupOptions, EditorTarget, EnvCheckStatus, EnvDoctorOptions,
+    EnvFixAction, PchOptions, PchSpec, build_pch, clean_pch, pch_fingerprint, pch_status,
+    resolve_pch_include_dir, run_env_doctor, setup_editor_configs,
+};
+use crate::toolchain::{CompilerKind, CppStd, DetectedCompiler, detect_toolchain};
+
+fn fake_compiler(path: &str, version: &str) -> DetectedCompiler {
+    DetectedCompiler {
+        name: "g++".to_owned(),
+        path: path.to_owned(),
+        version: version.to_owned(),
+        kind: CompilerKind::Gpp,
+    }
+}
+
+#[test]
+fn pch_fingerprint_is_deterministic_and_flag_sensitive() {
+    let c1 = fake_compiler("/usr/bin/g++", "g++ (GCC) 14.2.0");
+    let c2 = fake_compiler("/usr/bin/g++", "g++ (GCC) 15.1.0");
+    let spec_default = PchSpec::default();
+    let spec_cpp23 = PchSpec {
+        std: CppStd::Cpp23,
+        ..PchSpec::default()
+    };
+    let spec_no_local = PchSpec {
+        define_local: false,
+        ..PchSpec::default()
+    };
+    let spec_san = PchSpec {
+        sanitize: true,
+        ..PchSpec::default()
+    };
+
+    let fp1 = pch_fingerprint(&c1, &spec_default);
+    let fp1_again = pch_fingerprint(&c1, &spec_default);
+    assert_eq!(fp1, fp1_again);
+    assert_eq!(fp1.len(), 16);
+
+    assert_ne!(fp1, pch_fingerprint(&c2, &spec_default));
+    assert_ne!(fp1, pch_fingerprint(&c1, &spec_cpp23));
+    assert_ne!(fp1, pch_fingerprint(&c1, &spec_no_local));
+    assert_ne!(fp1, pch_fingerprint(&c1, &spec_san));
+}
+
+#[test]
+fn pch_build_status_resolve_and_clean_lifecycle() {
+    let tc = detect_toolchain(None);
+    let Some(compiler) = tc.active.filter(|c| c.kind == CompilerKind::Gpp) else {
+        // Host without GCC (skip build test gracefully).
+        return;
+    };
+
+    let tmp_cache = tempfile::tempdir().unwrap();
+    let opts = PchOptions {
+        cxx_override: Some(PathBuf::from(&compiler.path)),
+        cache_root: Some(tmp_cache.path().to_path_buf()),
+        spec: PchSpec::default(),
+        force: false,
+    };
+
+    let before = pch_status(&opts);
+    assert!(!before.ready);
+    assert!(before.entries.is_empty());
+    assert!(resolve_pch_include_dir(&compiler, &opts.spec, Some(tmp_cache.path())).is_none());
+
+    // First build compiles fresh .gch and writes meta.json
+    let built = build_pch(&opts).expect("build_pch should succeed with g++");
+    assert!(built.rebuilt);
+    assert!(built.size_bytes > 0);
+    assert!(PathBuf::from(&built.gch_path).is_file());
+    assert!(
+        PathBuf::from(&built.include_dir)
+            .join("meta.json")
+            .is_file()
+    );
+
+    // Second build hits cache
+    let cached = build_pch(&opts).expect("cached build_pch should succeed");
+    assert!(!cached.rebuilt);
+    assert_eq!(cached.fingerprint, built.fingerprint);
+
+    // Status & resolve_pch_include_dir now report ready
+    let after = pch_status(&opts);
+    assert!(after.ready);
+    assert_eq!(after.entries.len(), 1);
+    let resolved = resolve_pch_include_dir(&compiler, &opts.spec, Some(tmp_cache.path()))
+        .expect("PCH include dir should resolve");
+    assert_eq!(resolved, PathBuf::from(&built.include_dir));
+
+    // Verify real compilation with -I <pch_include_dir> succeeds
+    let tmp_src_dir = tempfile::tempdir().unwrap();
+    let src = tmp_src_dir.path().join("main.cpp");
+    let bin = tmp_src_dir.path().join("main");
+    fs::write(
+        &src,
+        "#include <bits/stdc++.h>\nint main() { std::cout << 42 << '\\n'; return 0; }\n",
+    )
+    .unwrap();
+    let compile = Command::new(&compiler.path)
+        .args(["-O2", "-std=c++20", "-DLOCAL", "-I"])
+        .arg(&resolved)
+        .arg(&src)
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        compile.status.success(),
+        "compile with PCH failed: {}",
+        String::from_utf8_lossy(&compile.stderr)
+    );
+
+    // Clean single entry
+    let cleaned = clean_pch(Some(tmp_cache.path()), Some(&built.fingerprint)).unwrap();
+    assert_eq!(cleaned.removed_count, 1);
+    assert!(cleaned.freed_bytes > 0);
+    assert!(!pch_status(&opts).ready);
+
+    // Clean all on empty cache is a safe no-op
+    let cleaned_empty = clean_pch(Some(tmp_cache.path()), None).unwrap();
+    assert_eq!(cleaned_empty.removed_count, 0);
+}
+
+#[test]
+fn strip_jsonc_preserves_strings_and_removes_comments_and_trailing_commas() {
+    let raw = r#"{
+        // line comment
+        "url": "https://example.com//not-a-comment",
+        /* block
+           comment */
+        "arr": [1, 2, /* inline */],
+        "keep": "/* also not a comment */",
+    }"#;
+    let cleaned = strip_jsonc(raw);
+    let parsed: Value = serde_json::from_str(&cleaned).expect("cleaned JSONC must parse");
+    assert_eq!(parsed["url"], "https://example.com//not-a-comment");
+    assert_eq!(parsed["keep"], "/* also not a comment */");
+    assert_eq!(parsed["arr"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn vscode_setup_merges_losslessly_and_is_idempotent() {
+    let dir = tempfile::tempdir().unwrap();
+    let vscode_dir = dir.path().join(".vscode");
+    fs::create_dir_all(&vscode_dir).unwrap();
+
+    // Seed existing user JSONC configs with custom entries and comments.
+    fs::write(
+        vscode_dir.join("settings.json"),
+        r#"{
+            // User custom setting
+            "editor.fontSize": 15,
+            "files.associations": {
+                "*.tpp": "cpp",
+            },
+        }"#,
+    )
+    .unwrap();
+    fs::write(
+        vscode_dir.join("launch.json"),
+        r#"{
+            "version": "0.2.0",
+            "configurations": [
+                {
+                    "name": "My Custom Rust Launch",
+                    "type": "lldb",
+                    "request": "launch"
+                }
+            ]
+        }"#,
+    )
+    .unwrap();
+
+    let snippets = dir.path().join("snippets");
+    let mut opts = EditorSetupOptions::new(dir.path());
+    opts.target = EditorTarget::VsCode;
+    opts.snippets_dir = Some(snippets.clone());
+
+    let first = setup_editor_configs(&opts).unwrap();
+    assert_eq!(first.files.len(), 4);
+    assert!(first.files.iter().any(
+        |f| f.relative_path == ".vscode/settings.json" && f.status == EditorFileStatus::Updated
+    ));
+    assert!(
+        first
+            .files
+            .iter()
+            .any(|f| f.relative_path == ".vscode/tasks.json"
+                && f.status == EditorFileStatus::Created)
+    );
+
+    // Verify unrelated user settings & launch configs survived.
+    let settings: Value =
+        serde_json::from_str(&fs::read_to_string(vscode_dir.join("settings.json")).unwrap())
+            .unwrap();
+    assert_eq!(settings["editor.fontSize"], 15);
+    assert_eq!(settings["files.associations"]["*.tpp"], "cpp");
+    assert_eq!(settings["files.associations"]["*.cpp"], "cpp");
+    assert_eq!(settings["C_Cpp.default.cppStandard"], "c++20");
+    assert!(
+        settings["C_Cpp.default.includePath"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v.as_str() == Some(snippets.to_string_lossy().as_ref()))
+    );
+
+    let launch: Value =
+        serde_json::from_str(&fs::read_to_string(vscode_dir.join("launch.json")).unwrap()).unwrap();
+    let launch_cfgs = launch["configurations"].as_array().unwrap();
+    assert_eq!(launch_cfgs.len(), 2);
+    assert!(
+        launch_cfgs
+            .iter()
+            .any(|c| c["name"] == "My Custom Rust Launch")
+    );
+    assert!(
+        launch_cfgs
+            .iter()
+            .any(|c| c["name"] == "XCPC: Debug C++ (GDB)")
+    );
+
+    // Second run must be completely Unchanged.
+    let second = setup_editor_configs(&opts).unwrap();
+    assert!(
+        second
+            .files
+            .iter()
+            .all(|f| f.status == EditorFileStatus::Unchanged)
+    );
+}
+
+#[test]
+fn clangd_setup_preserves_unrelated_yaml_sections_and_user_flags() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join(".clangd"),
+        "Diagnostics:\n  UnusedIncludes: None\n\nCompileFlags:\n  Add:\n    - -std=c++17\n    - -DMY_CUSTOM_FLAG\n\nInlayHints:\n  Enabled: false\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("compile_flags.txt"),
+        "-std=c++17\n-DMY_CUSTOM_FLAG\n",
+    )
+    .unwrap();
+
+    let snippets = dir.path().join("snippets");
+    let mut opts = EditorSetupOptions::new(dir.path());
+    opts.target = EditorTarget::Clangd;
+    opts.std = CppStd::Cpp20;
+    opts.snippets_dir = Some(snippets.clone());
+
+    let report = setup_editor_configs(&opts).unwrap();
+    assert_eq!(report.files.len(), 2);
+
+    let dot_clangd = fs::read_to_string(dir.path().join(".clangd")).unwrap();
+    assert!(dot_clangd.contains("Diagnostics:\n  UnusedIncludes: None"));
+    assert!(dot_clangd.contains("InlayHints:\n  Enabled: false"));
+    assert!(dot_clangd.contains("-DMY_CUSTOM_FLAG"));
+    assert!(dot_clangd.contains("-std=c++20"));
+    assert!(dot_clangd.contains("-DLOCAL"));
+    assert!(dot_clangd.contains(&format!("-I{}", snippets.display())));
+
+    let compile_flags = fs::read_to_string(dir.path().join("compile_flags.txt")).unwrap();
+    assert!(compile_flags.contains("-DMY_CUSTOM_FLAG"));
+    assert!(compile_flags.contains("-std=c++20"));
+    assert!(!compile_flags.contains("-std=c++17"));
+    assert!(compile_flags.contains("-DLOCAL"));
+
+    // Second run is Unchanged.
+    let again = setup_editor_configs(&opts).unwrap();
+    assert!(
+        again
+            .files
+            .iter()
+            .all(|f| f.status == EditorFileStatus::Unchanged)
+    );
+}
+
+#[test]
+fn env_doctor_returns_all_10_checks_and_detects_busy_port_and_editor_sync() {
+    let target = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+
+    // Bind an ephemeral port on 127.0.0.1 to simulate an occupied Competitive Companion port.
+    let occupied = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let busy_port = occupied.local_addr().unwrap().port();
+
+    let opts = EnvDoctorOptions {
+        cxx_override: None,
+        cache_root: Some(cache.path().to_path_buf()),
+        target_dir: Some(target.path().to_path_buf()),
+        companion_port: busy_port,
+        pch_spec: PchSpec::default(),
+    };
+
+    let report = run_env_doctor(&opts);
+    assert_eq!(report.checks.len(), 10);
+    assert_eq!(
+        report.ok_count + report.warn_count + report.missing_count,
+        report.checks.len()
+    );
+
+    let ids: Vec<&str> = report.checks.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        vec![
+            "compiler",
+            "cpp_std",
+            "stdc_header",
+            "pch_cache",
+            "sanitizer",
+            "stack_size",
+            "gdb",
+            "clangd",
+            "editor_config",
+            "companion_port",
+        ]
+    );
+
+    let port_check = report
+        .checks
+        .iter()
+        .find(|c| c.id == "companion_port")
+        .unwrap();
+    assert_eq!(port_check.status, EnvCheckStatus::Warn);
+
+    let editor_before = report
+        .checks
+        .iter()
+        .find(|c| c.id == "editor_config")
+        .unwrap();
+    assert_eq!(editor_before.status, EnvCheckStatus::Warn);
+    assert_eq!(editor_before.fix_action, Some(EnvFixAction::SetupEditor));
+
+    // Free port & generate all editor configs, then re-run doctor.
+    drop(occupied);
+    setup_editor_configs(&EditorSetupOptions::new(target.path())).unwrap();
+
+    let after = run_env_doctor(&opts);
+    let port_after = after
+        .checks
+        .iter()
+        .find(|c| c.id == "companion_port")
+        .unwrap();
+    assert_eq!(port_after.status, EnvCheckStatus::Ok);
+
+    let editor_after = after
+        .checks
+        .iter()
+        .find(|c| c.id == "editor_config")
+        .unwrap();
+    assert_eq!(editor_after.status, EnvCheckStatus::Ok);
+}

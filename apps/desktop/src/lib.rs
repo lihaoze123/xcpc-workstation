@@ -1435,6 +1435,85 @@ impl Preview {
         self.app.set_cxx_override(path).into()
     }
 
+    // ---- Phase 11A: C++ environment doctor, PCH cache & editor config setup ----------
+
+    /// Runs the 10-item C++ competitor environment doctor off the UI thread.
+    pub async fn env_doctor_async(
+        this: Instance<Self>,
+        target_dir: Option<String>,
+        companion_port: Option<u32>,
+    ) -> JsonReportResultJs {
+        if this.is_disposed() {
+            return JsonReportResultJs::err("disposed", "preview disposed");
+        }
+        let state = this.with(|p| p.app.state.clone());
+        let port = companion_port.and_then(|p| u16::try_from(p).ok());
+        blocking(move || state.env_doctor(target_dir, port).into())
+            .await
+            .unwrap_or_else(|e| {
+                JsonReportResultJs::err("io", format!("env doctor task failed: {e}"))
+            })
+    }
+
+    /// Queries precompiled header (`bits/stdc++.h.gch`) cache status off the UI thread.
+    pub async fn env_pch_status_async(this: Instance<Self>) -> JsonReportResultJs {
+        if this.is_disposed() {
+            return JsonReportResultJs::err("disposed", "preview disposed");
+        }
+        let state = this.with(|p| p.app.state.clone());
+        blocking(move || state.env_pch_status().into())
+            .await
+            .unwrap_or_else(|e| {
+                JsonReportResultJs::err("io", format!("env pch status task failed: {e}"))
+            })
+    }
+
+    /// Builds (or rebuilds when `force` is true) the active compiler's PCH off the UI thread.
+    pub async fn env_pch_build_async(this: Instance<Self>, force: bool) -> JsonReportResultJs {
+        if this.is_disposed() {
+            return JsonReportResultJs::err("disposed", "preview disposed");
+        }
+        let state = this.with(|p| p.app.state.clone());
+        blocking(move || state.env_pch_build(force).into())
+            .await
+            .unwrap_or_else(|e| {
+                JsonReportResultJs::err("io", format!("env pch build task failed: {e}"))
+            })
+    }
+
+    /// Cleans cached PCH entries (all when `fingerprint` is omitted) off the UI thread.
+    pub async fn env_pch_clean_async(
+        this: Instance<Self>,
+        fingerprint: Option<String>,
+    ) -> JsonReportResultJs {
+        if this.is_disposed() {
+            return JsonReportResultJs::err("disposed", "preview disposed");
+        }
+        let state = this.with(|p| p.app.state.clone());
+        blocking(move || state.env_pch_clean(fingerprint).into())
+            .await
+            .unwrap_or_else(|e| {
+                JsonReportResultJs::err("io", format!("env pch clean task failed: {e}"))
+            })
+    }
+
+    /// Generates or losslessly merges VS Code / clangd editor configs off the UI thread.
+    pub async fn env_setup_async(
+        this: Instance<Self>,
+        target_dir: Option<String>,
+        editor: Option<String>,
+    ) -> JsonReportResultJs {
+        if this.is_disposed() {
+            return JsonReportResultJs::err("disposed", "preview disposed");
+        }
+        let state = this.with(|p| p.app.state.clone());
+        blocking(move || state.env_setup(target_dir, editor).into())
+            .await
+            .unwrap_or_else(|e| {
+                JsonReportResultJs::err("io", format!("env setup task failed: {e}"))
+            })
+    }
+
     /// Fast O(1) check for whether `slug` has a local Polygon package.
     pub fn has_package(&self, slug: String) -> bool {
         self.app.has_package(slug)

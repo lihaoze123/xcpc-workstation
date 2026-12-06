@@ -359,9 +359,18 @@ fn platform_install_commands() -> Vec<InstallCommand> {
     linux_install_commands(os_release.as_deref(), has_nix)
 }
 
-/// The install commands for a Linux system described by `/etc/os-release` (`ID`,
-/// `ID_LIKE`, `NAME`); every common one when the distro is unknown.
-pub fn linux_install_commands(os_release: Option<&str>, has_nix: bool) -> Vec<InstallCommand> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LinuxDistro {
+    NixOs,
+    Arch,
+    Debian,
+    Fedora,
+    OpenSuse,
+    Alpine,
+    Unknown,
+}
+
+pub(crate) fn detect_linux_distro(os_release: Option<&str>) -> LinuxDistro {
     let field = |key: &str| -> String {
         os_release
             .unwrap_or_default()
@@ -377,25 +386,39 @@ pub fn linux_install_commands(os_release: Option<&str>, has_nix: bool) -> Vec<In
             .iter()
             .any(|n| id == *n || like.split_whitespace().any(|l| l == *n))
     };
+    if id == "nixos" {
+        LinuxDistro::NixOs
+    } else if is(&["arch"]) {
+        LinuxDistro::Arch
+    } else if is(&["debian", "ubuntu"]) {
+        LinuxDistro::Debian
+    } else if is(&["fedora", "rhel", "centos"]) {
+        LinuxDistro::Fedora
+    } else if is(&["opensuse", "suse", "opensuse-tumbleweed", "opensuse-leap"]) {
+        LinuxDistro::OpenSuse
+    } else if is(&["alpine"]) {
+        LinuxDistro::Alpine
+    } else {
+        LinuxDistro::Unknown
+    }
+}
+
+/// The install commands for a Linux system described by `/etc/os-release` (`ID`,
+/// `ID_LIKE`, `NAME`); every common one when the distro is unknown.
+pub fn linux_install_commands(os_release: Option<&str>, has_nix: bool) -> Vec<InstallCommand> {
     let cmd = |label: &str, command: &str| InstallCommand {
         label: label.to_owned(),
         command: command.to_owned(),
     };
     let nix = cmd("Nix", "nix profile install nixpkgs#gcc");
-    let distro = if id == "nixos" {
-        return vec![nix];
-    } else if is(&["arch"]) {
-        Some(cmd("Arch Linux", "sudo pacman -S gcc"))
-    } else if is(&["debian", "ubuntu"]) {
-        Some(cmd("Debian / Ubuntu", "sudo apt install g++"))
-    } else if is(&["fedora", "rhel", "centos"]) {
-        Some(cmd("Fedora", "sudo dnf install gcc-c++"))
-    } else if is(&["opensuse", "suse", "opensuse-tumbleweed", "opensuse-leap"]) {
-        Some(cmd("openSUSE", "sudo zypper install gcc-c++"))
-    } else if is(&["alpine"]) {
-        Some(cmd("Alpine", "sudo apk add g++"))
-    } else {
-        None
+    let distro = match detect_linux_distro(os_release) {
+        LinuxDistro::NixOs => return vec![nix],
+        LinuxDistro::Arch => Some(cmd("Arch Linux", "sudo pacman -S gcc")),
+        LinuxDistro::Debian => Some(cmd("Debian / Ubuntu", "sudo apt install g++")),
+        LinuxDistro::Fedora => Some(cmd("Fedora", "sudo dnf install gcc-c++")),
+        LinuxDistro::OpenSuse => Some(cmd("openSUSE", "sudo zypper install gcc-c++")),
+        LinuxDistro::Alpine => Some(cmd("Alpine", "sudo apk add g++")),
+        LinuxDistro::Unknown => None,
     };
     let mut out = match distro {
         Some(d) => vec![d],
@@ -476,7 +499,7 @@ pub(crate) fn versioned_gpp_candidates(dir: &Path) -> Vec<PathBuf> {
     found.into_iter().map(|(_, p)| p).collect()
 }
 
-fn resolve_in_path(p: &Path) -> Option<PathBuf> {
+pub(crate) fn resolve_in_path(p: &Path) -> Option<PathBuf> {
     if p.components().count() > 1 || p.is_absolute() {
         return p.is_file().then(|| p.to_path_buf());
     }

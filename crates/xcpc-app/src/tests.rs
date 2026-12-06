@@ -4510,3 +4510,61 @@ fn close_workspace_and_remove_recent_keeps_files_on_disk() {
     let after_remove = Preview::new(Some(data.0.display().to_string()));
     assert_eq!(after_remove.recent_workspaces(), vec![info2.root]);
 }
+
+#[test]
+fn env_assistant_works_without_and_with_workspace() {
+    let data = TempDir::new("env-assistant-data");
+    let standalone = TempDir::new("env-assistant-standalone");
+    let ws_dir = TempDir::new("env-assistant-ws");
+
+    let app = Preview::new(Some(data.0.display().to_string()));
+    // Explicitly close any auto-discovered workspace.
+    app.close_workspace();
+    assert!(app.workspace().root.is_empty());
+
+    // Without workspace: env_doctor and env_pch_status still succeed.
+    let doc = app.env_doctor(Some(standalone.0.display().to_string()), None);
+    assert!(doc.ok, "env_doctor failed: {:?}", doc.error);
+    let parsed_doc: serde_json::Value =
+        serde_json::from_str(doc.report_json.as_deref().unwrap()).unwrap();
+    assert_eq!(parsed_doc["checks"].as_array().unwrap().len(), 10);
+
+    let pch = app.env_pch_status();
+    assert!(pch.ok, "env_pch_status failed: {:?}", pch.error);
+
+    // Without workspace and without target_dir: env_setup returns clear invalid_config error.
+    let missing_target = app.env_setup(None, Some("all".into()));
+    assert!(!missing_target.ok);
+    assert_eq!(missing_target.code.as_deref(), Some("invalid_config"));
+
+    // Without workspace but with explicit target_dir: env_setup succeeds without snippets_dir.
+    let setup_standalone =
+        app.env_setup(Some(standalone.0.display().to_string()), Some("all".into()));
+    assert!(
+        setup_standalone.ok,
+        "standalone env_setup failed: {:?}",
+        setup_standalone.error
+    );
+    let setup_val: serde_json::Value =
+        serde_json::from_str(setup_standalone.report_json.as_deref().unwrap()).unwrap();
+    assert!(setup_val.get("snippets_dir").is_none());
+    assert!(standalone.0.join(".vscode/launch.json").is_file());
+    assert!(standalone.0.join(".clangd").is_file());
+
+    // With an open workspace: env_setup defaults to workspace root and injects snippets/.
+    let ws_info = app.init_workspace(ws_dir.0.display().to_string(), None);
+    assert!(!ws_info.root.is_empty());
+    let setup_ws = app.env_setup(None, Some("clangd".into()));
+    assert!(
+        setup_ws.ok,
+        "workspace env_setup failed: {:?}",
+        setup_ws.error
+    );
+    let setup_ws_val: serde_json::Value =
+        serde_json::from_str(setup_ws.report_json.as_deref().unwrap()).unwrap();
+    let expected_snippets = std::path::PathBuf::from(&ws_info.root).join("snippets");
+    assert_eq!(
+        setup_ws_val["snippets_dir"].as_str(),
+        Some(expected_snippets.to_string_lossy().as_ref())
+    );
+}

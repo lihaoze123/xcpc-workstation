@@ -112,3 +112,89 @@ describe("SettingsView navigation ordering (Phase 10.5 §4.2)", () => {
     expect(layout?.subdued).toBe(true);
   });
 });
+
+describe("SettingsView ToolchainPane environment assistant (Phase 11A)", () => {
+  test("renders 10-item environment doctor, install commands, and supports refresh", async () => {
+    const app = await open("./toolchainTestHarness.tsx", {
+      width: 820,
+      height: 900,
+      platform: "linux",
+    });
+
+    await app.waitFor("id:env-doctor-summary");
+    await app.waitFor("id:env-doctor-item-companion_port");
+
+    const texts = app.texts();
+    expect(texts).toContain("环境体检");
+    expect(texts).toContain("正常 7");
+    expect(texts).toContain("提醒 2");
+    expect(texts).toContain("缺失 1");
+    expect(texts).toContain("sudo pacman -S clang");
+    expect(texts).toContain("doctor:1");
+
+    // In-place fix action buttons exist for warn items with fix_action.
+    expect(app.accessibility("id:env-doctor-fix-pch_cache")).not.toBeNull();
+    expect(app.accessibility("id:env-doctor-fix-editor_config")).not.toBeNull();
+
+    await app.press("id:env-doctor-refresh-btn");
+    await app.waitUntil(() => app.texts().includes("doctor:2"));
+  });
+
+  test("builds and cleans PCH cache with toast feedback and status refresh", async () => {
+    const app = await open("./toolchainTestHarness.tsx", {
+      width: 820,
+      height: 900,
+      platform: "linux",
+    });
+
+    await app.waitFor("id:env-pch-section");
+    await app.waitFor("id:env-pch-status-label");
+    expect(app.texts()).toContain("未构建");
+    expect(app.texts()).toContain("C++20 -DLOCAL");
+    expect(app.texts()).toContain("0 B");
+
+    await app.press("id:env-pch-build-btn");
+    await app.waitUntil(() => app.texts().includes("已就绪"));
+    expect(app.texts()).toContain("pch_build:false");
+    expect(app.texts()).toContain("40.0 MB");
+    expect(app.texts().some((line) => line.includes("PCH 构建完成"))).toBe(true);
+
+    await app.press("id:env-pch-clean-btn");
+    await app.waitUntil(() => app.texts().includes("pch_clean"));
+    await app.waitUntil(() => app.texts().includes("未构建"));
+    expect(app.texts()).toContain("0 B");
+    expect(app.texts().some((line) => line.includes("已清理 1 个 PCH 缓存"))).toBe(true);
+  });
+
+  test("generates editor configs for workspace or picked folder and displays file statuses", async () => {
+    const app = await open("./toolchainTestHarness.tsx", {
+      width: 820,
+      height: 900,
+      platform: "linux",
+    });
+
+    await app.waitFor("id:env-editor-section");
+    await app.waitFor("id:env-editor-target-dir");
+    expect(app.texts()).toContain("/tmp/my-xcpc-ws");
+
+    // Switch target directory via folder picker.
+    await app.press("id:env-editor-pick-dir-btn");
+    await app.waitUntil(() => app.texts().includes("/tmp/custom-cp-dir"));
+
+    // Trigger VS Code generation and verify result list + toast.
+    await app.press("id:env-editor-gen-vscode-btn");
+    await app.waitFor("id:env-editor-result-list");
+    expect(app.texts()).toContain("editor_setup:vscode:/tmp/custom-cp-dir");
+    expect(app.texts()).toContain(".vscode/tasks.json");
+    expect(app.texts()).toContain("新建");
+    expect(app.texts()).toContain(".clangd");
+    expect(app.texts()).toContain("已更新");
+    expect(app.texts()).toContain("compile_flags.txt");
+    expect(app.texts()).toContain("未变更");
+    expect(app.texts().some((line) => line.includes("编辑器配置已生成"))).toBe(true);
+
+    // Trigger Generate All as well.
+    await app.press("id:env-editor-gen-all-btn");
+    await app.waitUntil(() => app.texts().includes("editor_setup:all:/tmp/custom-cp-dir"));
+  });
+});

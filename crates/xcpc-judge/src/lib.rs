@@ -5,6 +5,7 @@ pub mod assets;
 pub mod audit;
 pub mod build;
 pub mod cache;
+pub mod env;
 pub mod error;
 pub mod external;
 pub mod ops;
@@ -28,6 +29,14 @@ pub use build::{
     ProgressCallback, build_package, build_packages_batch,
 };
 pub use cache::{JudgeCache, default_cache_root};
+pub use env::{
+    DEFAULT_COMPANION_PORT, DetectedTool, EditorFileReport, EditorFileStatus, EditorSetupOptions,
+    EditorSetupReport, EditorTarget, EnvCheckItem, EnvCheckStatus, EnvDoctorOptions,
+    EnvDoctorReport, EnvFixAction, PchBuildResult, PchCleanResult, PchEntry, PchMeta, PchOptions,
+    PchSpec, PchStatusReport, build_pch, clangd_install_commands, clean_pch, default_pch_root,
+    detect_clangd, detect_gdb, gdb_install_commands, locate_stdc_header, pch_compile_flags,
+    pch_fingerprint, pch_status, resolve_pch_include_dir, run_env_doctor, setup_editor_configs,
+};
 pub use error::{JudgeError, Result};
 pub use external::{
     AdoptSolutionOptions, AdoptSolutionResult, ContestProblemRef, ExternalContestMode,

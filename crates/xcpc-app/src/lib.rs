@@ -844,6 +844,43 @@ impl AppController {
         self.state.set_cxx_override(path)
     }
 
+    // ---- Phase 11A: Competitor C++ environment assistant (`xcpc env`) ------------------
+
+    /// Runs the 10-item C++ environment doctor, automatically applying the persisted
+    /// compiler override and active workspace root (works with no workspace open).
+    pub fn env_doctor(
+        &self,
+        target_dir: Option<String>,
+        companion_port: Option<u16>,
+    ) -> JsonReportResultJs {
+        self.state.env_doctor(target_dir, companion_port)
+    }
+
+    /// Inspects the precompiled header (`bits/stdc++.h.gch`) cache for the active compiler.
+    pub fn env_pch_status(&self) -> JsonReportResultJs {
+        self.state.env_pch_status()
+    }
+
+    /// Builds (or returns cached) `bits/stdc++.h.gch` for the active compiler.
+    pub fn env_pch_build(&self, force: bool) -> JsonReportResultJs {
+        self.state.env_pch_build(force)
+    }
+
+    /// Removes one PCH cache entry (when `fingerprint` is provided) or all cached PCH entries.
+    pub fn env_pch_clean(&self, fingerprint: Option<String>) -> JsonReportResultJs {
+        self.state.env_pch_clean(fingerprint)
+    }
+
+    /// Generates or losslessly merges VS Code and/or `clangd` configs into `target_dir`
+    /// (defaulting to the open workspace root) with active compiler, `gdb`, and `snippets/`.
+    pub fn env_setup(
+        &self,
+        target_dir: Option<String>,
+        editor: Option<String>,
+    ) -> JsonReportResultJs {
+        self.state.env_setup(target_dir, editor)
+    }
+
     /// Fast O(1) check for whether `slug` has a local Polygon package.
     pub fn has_package(&self, slug: String) -> bool {
         self.state.has_package(&slug)

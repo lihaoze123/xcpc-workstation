@@ -12,7 +12,13 @@ import {
   View,
 } from "nsh";
 import { Input, Switch } from "nsh/base";
-import { Preview, type AboutInfoJs, type PluginsOverviewJs, type ToolchainStatusJs } from "xcpc-workstation/native";
+import {
+  Preview,
+  type AboutInfoJs,
+  type JsonReportResultJs,
+  type PluginsOverviewJs,
+  type ToolchainStatusJs,
+} from "xcpc-workstation/native";
 import { BrandIcon } from "./BrandIcon";
 import { ErrorDisplay } from "./ErrorDisplay";
 import { ExtensionsPane } from "./ExtensionsPane";
@@ -884,14 +890,170 @@ const EMPTY_TOOLCHAIN: ToolchainStatusJs = {
   installCommands: [],
 };
 
-function ToolchainPane() {
+export type EnvCheckStatus = "ok" | "warn" | "missing";
+export type EnvFixAction = "build_pch" | "setup_editor" | "configure_compiler";
+
+export interface EnvInstallCommand {
+  label: string;
+  command: string;
+}
+
+export interface EnvCheckItem {
+  id: string;
+  title: string;
+  status: EnvCheckStatus;
+  summary: string;
+  detail?: string;
+  install_commands: EnvInstallCommand[];
+  fix_action?: EnvFixAction;
+}
+
+export interface EnvDoctorReport {
+  overall: EnvCheckStatus;
+  ok_count: number;
+  warn_count: number;
+  missing_count: number;
+  checks: EnvCheckItem[];
+}
+
+export interface PchSpec {
+  std: string;
+  define_local: boolean;
+  sanitize: boolean;
+  extra_flags: string[];
+}
+
+export interface PchEntry {
+  fingerprint: string;
+  include_dir: string;
+  gch_path: string;
+  size_bytes: number;
+  valid: boolean;
+}
+
+export interface PchStatusReport {
+  cache_dir: string;
+  active_compiler?: { name: string; version: string; path: string };
+  spec: PchSpec;
+  expected_fingerprint?: string;
+  ready: boolean;
+  active_entry?: PchEntry;
+  entries: PchEntry[];
+  total_size_bytes: number;
+}
+
+export interface PchBuildResult {
+  fingerprint: string;
+  include_dir: string;
+  gch_path: string;
+  rebuilt: boolean;
+  size_bytes: number;
+  duration_ms: number;
+}
+
+export interface PchCleanResult {
+  removed_count: number;
+  freed_bytes: number;
+  removed_fingerprints: string[];
+}
+
+export type EditorFileStatus = "created" | "updated" | "unchanged";
+
+export interface EditorFileReport {
+  path: string;
+  relative_path: string;
+  status: EditorFileStatus;
+}
+
+export interface EditorSetupReport {
+  target_dir: string;
+  target: string;
+  compiler_path?: string;
+  gdb_path?: string;
+  std: string;
+  snippets_dir?: string;
+  files: EditorFileReport[];
+}
+
+export interface ToolchainPaneEnvService {
+  envDoctor?: (targetDir?: string | null, companionPort?: number | null) => Promise<JsonReportResultJs>;
+  envPchStatus?: () => Promise<JsonReportResultJs>;
+  envPchBuild?: (force: boolean) => Promise<JsonReportResultJs>;
+  envPchClean?: (fingerprint?: string | null) => Promise<JsonReportResultJs>;
+  envSetup?: (targetDir?: string | null, editor?: string | null) => Promise<JsonReportResultJs>;
+  pickFolder?: (labels?: { title?: string }) => Promise<{ cancelled: boolean; path: string }>;
+  workspaceRoot?: () => string;
+}
+
+export interface ToolchainPaneProps {
+  envService?: ToolchainPaneEnvService;
+  skipAutoLoad?: boolean;
+}
+
+function formatByteSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function formatCppStdLabel(std: string): string {
+  if (std === "cpp17") return "C++17";
+  if (std === "cpp23") return "C++23";
+  return "C++20";
+}
+
+function parseJsonReport<T>(res: JsonReportResultJs): { ok: true; data: T } | { ok: false; error: string } {
+  if (!res.ok || !res.reportJson) {
+    return { ok: false, error: res.error ?? "unknown error" };
+  }
+  try {
+    return { ok: true, data: JSON.parse(res.reportJson) as T };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+function doctorStatusIcon(status: EnvCheckStatus): { name: IconName; tone: "chart-2" | "chart-4" | "destructive" } {
+  if (status === "ok") return { name: "circleCheck", tone: "chart-2" };
+  if (status === "warn") return { name: "triangleAlert", tone: "chart-4" };
+  return { name: "circleAlert", tone: "destructive" };
+}
+
+function doctorStatusLabel(status: EnvCheckStatus): string {
+  if (status === "ok") return t("settings.env.statusOk");
+  if (status === "warn") return t("settings.env.statusWarn");
+  return t("settings.env.statusMissing");
+}
+
+function doctorStatusClass(status: EnvCheckStatus): string {
+  if (status === "ok") return "text-chart-2";
+  if (status === "warn") return "text-chart-4";
+  return "text-destructive";
+}
+
+function editorFileStatusLabel(status: EditorFileStatus): string {
+  if (status === "created") return t("settings.env.editorFileCreated");
+  if (status === "updated") return t("settings.env.editorFileUpdated");
+  return t("settings.env.editorFileUnchanged");
+}
+
+function editorFileStatusClass(status: EditorFileStatus): string {
+  if (status === "created") return "text-chart-2";
+  if (status === "updated") return "text-primary";
+  return "text-muted-foreground";
+}
+
+export function ToolchainPane(props: ToolchainPaneProps = {}) {
   const status = signal<ToolchainStatusJs>(toolchainState() ?? EMPTY_TOOLCHAIN);
   const compilers = computed(() => dedupDetectedCompilers(status().compilers, status().active));
   const draft = signal(customOverrideInputValue(status().overridePath, compilers()));
   const redetected = createTransientFlag(1400);
   const overrideApplied = createTransientFlag(1500);
 
-  ensureToolchainLoaded();
+  if (!props.skipAutoLoad) {
+    ensureToolchainLoaded();
+  }
   effect(() => {
     const next = toolchainState();
     if (!next) return;
@@ -899,6 +1061,221 @@ function ToolchainPane() {
     const deduped = dedupDetectedCompilers(next.compilers, next.active);
     draft.set(customOverrideInputValue(next.overridePath, deduped));
   });
+
+  const envDoctorCall =
+    props.envService?.envDoctor ??
+    ((targetDir?: string | null, companionPort?: number | null) =>
+      preview.envDoctorAsync(targetDir ?? null, companionPort ?? null));
+  const envPchStatusCall = props.envService?.envPchStatus ?? (() => preview.envPchStatusAsync());
+  const envPchBuildCall = props.envService?.envPchBuild ?? ((force: boolean) => preview.envPchBuildAsync(force));
+  const envPchCleanCall =
+    props.envService?.envPchClean ?? ((fingerprint?: string | null) => preview.envPchCleanAsync(fingerprint ?? null));
+  const envSetupCall =
+    props.envService?.envSetup ??
+    ((targetDir?: string | null, editor?: string | null) => preview.envSetupAsync(targetDir ?? null, editor ?? null));
+  const pickFolderCall =
+    props.envService?.pickFolder ?? ((labels?: { title?: string }) => preview.pickFolder(labels));
+  const getWorkspaceRoot = props.envService?.workspaceRoot ?? (() => info().root);
+
+  const doctorReport = signal<EnvDoctorReport | null>(null);
+  const doctorError = signal<string | null>(null);
+  const doctorBusy = signal(false);
+  const doctorRefreshed = createTransientFlag(1400);
+  const expandedDoctorIds = signal<Record<string, boolean>>({});
+
+  const pchReport = signal<PchStatusReport | null>(null);
+  const pchError = signal<string | null>(null);
+  const pchBuilding = signal(false);
+  const pchCleaning = signal(false);
+  const pchBusy = () => pchBuilding() || pchCleaning();
+
+  const editorTargetOverride = signal<string | null>(null);
+  const editorBusy = signal(false);
+  const editorResult = signal<EditorSetupReport | null>(null);
+
+  const effectiveTargetDir = (): string | null => {
+    const ov = editorTargetOverride()?.trim();
+    if (ov) return ov;
+    const ws = getWorkspaceRoot().trim();
+    return ws || null;
+  };
+
+  let alive = true;
+  cleanup(() => {
+    alive = false;
+  });
+
+  const runDoctor = async (interactive: boolean) => {
+    if (doctorBusy()) return;
+    doctorBusy.set(true);
+    try {
+      const res = await envDoctorCall(effectiveTargetDir(), null);
+      if (!alive) return;
+      const parsed = parseJsonReport<EnvDoctorReport>(res);
+      if (parsed.ok) {
+        doctorReport.set(parsed.data);
+        doctorError.set(null);
+        if (interactive) doctorRefreshed.trigger();
+      } else {
+        doctorError.set(parsed.error);
+      }
+    } catch (err) {
+      if (!alive) return;
+      doctorError.set(err instanceof Error ? err.message : String(err));
+    } finally {
+      if (alive) doctorBusy.set(false);
+    }
+  };
+
+  const loadPchStatus = async () => {
+    try {
+      const res = await envPchStatusCall();
+      if (!alive) return;
+      const parsed = parseJsonReport<PchStatusReport>(res);
+      if (parsed.ok) {
+        pchReport.set(parsed.data);
+        pchError.set(null);
+      } else {
+        pchError.set(parsed.error);
+      }
+    } catch (err) {
+      if (!alive) return;
+      pchError.set(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handlePchBuild = async (force: boolean) => {
+    if (pchBusy()) return;
+    pchBuilding.set(true);
+    try {
+      const res = await envPchBuildCall(force);
+      if (!alive) return;
+      const parsed = parseJsonReport<PchBuildResult>(res);
+      if (parsed.ok) {
+        showToast({
+          tone: "success",
+          text: t("settings.env.pchBuildSuccess", {
+            size: formatByteSize(parsed.data.size_bytes),
+            ms: String(parsed.data.duration_ms),
+          }),
+        });
+        await Promise.all([loadPchStatus(), runDoctor(false)]);
+      } else {
+        showToast({
+          tone: "issues",
+          text: t("settings.env.pchBuildFailed", { error: parsed.error }),
+        });
+      }
+    } catch (err) {
+      if (!alive) return;
+      showToast({
+        tone: "issues",
+        text: t("settings.env.pchBuildFailed", {
+          error: err instanceof Error ? err.message : String(err),
+        }),
+      });
+    } finally {
+      if (alive) pchBuilding.set(false);
+    }
+  };
+
+  const handlePchClean = async () => {
+    if (pchBusy()) return;
+    pchCleaning.set(true);
+    try {
+      const res = await envPchCleanCall(null);
+      if (!alive) return;
+      const parsed = parseJsonReport<PchCleanResult>(res);
+      if (parsed.ok) {
+        showToast({
+          tone: "success",
+          text: t("settings.env.pchCleanSuccess", {
+            count: String(parsed.data.removed_count),
+            size: formatByteSize(parsed.data.freed_bytes),
+          }),
+        });
+        await Promise.all([loadPchStatus(), runDoctor(false)]);
+      } else {
+        showToast({
+          tone: "issues",
+          text: t("settings.env.pchCleanFailed", { error: parsed.error }),
+        });
+      }
+    } catch (err) {
+      if (!alive) return;
+      showToast({
+        tone: "issues",
+        text: t("settings.env.pchCleanFailed", {
+          error: err instanceof Error ? err.message : String(err),
+        }),
+      });
+    } finally {
+      if (alive) pchCleaning.set(false);
+    }
+  };
+
+  const pickEditorDir = async () => {
+    const picked = await pickFolderCall({
+      title: t("settings.env.editorTargetLabel"),
+    });
+    if (!alive) return;
+    if (!picked.cancelled && picked.path) {
+      editorTargetOverride.set(picked.path);
+      editorResult.set(null);
+      void runDoctor(false);
+    }
+  };
+
+  const handleEditorSetup = async (editor: "vscode" | "clangd" | "all") => {
+    const targetDir = effectiveTargetDir();
+    if (editorBusy() || !targetDir) return;
+    editorBusy.set(true);
+    try {
+      const res = await envSetupCall(targetDir, editor);
+      if (!alive) return;
+      const parsed = parseJsonReport<EditorSetupReport>(res);
+      if (parsed.ok) {
+        editorResult.set(parsed.data);
+        const created = parsed.data.files.filter((f) => f.status === "created").length;
+        const updated = parsed.data.files.filter((f) => f.status === "updated").length;
+        const unchanged = parsed.data.files.filter((f) => f.status === "unchanged").length;
+        showToast({
+          tone: "success",
+          text: t("settings.env.editorSuccess", {
+            created: String(created),
+            updated: String(updated),
+            unchanged: String(unchanged),
+          }),
+        });
+        void runDoctor(false);
+      } else {
+        showToast({
+          tone: "issues",
+          text: t("settings.env.editorFailed", { error: parsed.error }),
+        });
+      }
+    } catch (err) {
+      if (!alive) return;
+      showToast({
+        tone: "issues",
+        text: t("settings.env.editorFailed", {
+          error: err instanceof Error ? err.message : String(err),
+        }),
+      });
+    } finally {
+      if (alive) editorBusy.set(false);
+    }
+  };
+
+  const toggleDoctorDetail = (id: string) => {
+    const cur = expandedDoctorIds();
+    expandedDoctorIds.set({ ...cur, [id]: !cur[id] });
+  };
+
+  if (!props.skipAutoLoad) {
+    void runDoctor(false);
+    void loadPchStatus();
+  }
 
   const initPrefs = preview.loadPrefs();
   const savedLcMirror = signal(initPrefs.libraryCheckerMirrorUrl ?? "");
@@ -925,7 +1302,7 @@ function ToolchainPane() {
   };
 
   const pickLcDir = async () => {
-    const picked = await preview.pickFolder({
+    const picked = await pickFolderCall({
       title: t("settings.lc.localRepoLabel"),
     });
     if (!picked.cancelled && picked.path) {
@@ -944,21 +1321,31 @@ function ToolchainPane() {
   const redetect = () => {
     syncFromStatus(refreshToolchain());
     redetected.trigger();
+    void runDoctor(false);
+    void loadPchStatus();
   };
 
   const applyOverride = () => {
     const normalized = normalizeCxxOverrideInput(draft());
     const next = preview.setCxxOverride(normalized);
     syncFromStatus(next);
-    if (!next.error) overrideApplied.trigger();
+    if (!next.error) {
+      overrideApplied.trigger();
+      void runDoctor(false);
+      void loadPchStatus();
+    }
   };
 
   const clearOverride = () => {
     syncFromStatus(preview.setCxxOverride(null));
+    void runDoctor(false);
+    void loadPchStatus();
   };
 
   const selectCompiler = (path: string) => {
     syncFromStatus(preview.setCxxOverride(path));
+    void runDoctor(false);
+    void loadPchStatus();
   };
 
   const invalidOverride = () => hasInvalidCxxOverride(status());
@@ -1106,6 +1493,516 @@ function ToolchainPane() {
           </Each>
         </Section>
       </If>
+
+      {/* Environment Doctor (10-item local C++ readiness check) */}
+      <View testID="env-doctor-section">
+        <Section
+          title={t("settings.env.doctorTitle")}
+          description={t("settings.env.doctorDesc")}
+          trailing={
+            <Btn
+              testID="env-doctor-refresh-btn"
+              label={doctorRefreshed.active() ? t("settings.toolchain.refreshed") : t("settings.env.doctorRefresh")}
+              icon={doctorRefreshed.active() ? "check" : "refreshCw"}
+              disabled={doctorBusy()}
+              style={{ minWidth: 96 }}
+              onPress={() => void runDoctor(true)}
+            />
+          }
+        >
+          <If when={Boolean(doctorError())}>
+            <SectionRow first>
+              <Text
+                testID="env-doctor-error"
+                style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }}
+                class="text-destructive"
+              >
+                {t("settings.env.doctorFailed", { error: doctorError() ?? "" })}
+              </Text>
+            </SectionRow>
+          </If>
+
+          <If when={!doctorReport() && !doctorError()}>
+            <SectionRow first>
+              <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-muted-foreground">
+                {t("settings.env.loading")}
+              </Text>
+            </SectionRow>
+          </If>
+
+          <If when={doctorReport() !== null}>
+            {() => {
+              const report = () => doctorReport()!;
+              return (
+                <>
+                  <SectionRow first>
+                    <View
+                      testID="env-doctor-summary"
+                      style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: SPACE[16] }}
+                    >
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6] }}>
+                        <Icon name="circleCheck" size="sm" tone="chart-2" />
+                        <Text
+                          style={{
+                            fontSize: FONT_SIZE.caption,
+                            fontWeight: FONT_WEIGHT.semibold,
+                            fontVariant: ["tabular-nums"],
+                          }}
+                          class="text-foreground"
+                        >
+                          {t("settings.env.doctorOkCount", { count: String(report().ok_count) })}
+                        </Text>
+                      </View>
+                      <If when={report().warn_count > 0}>
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6] }}>
+                          <Icon name="triangleAlert" size="sm" tone="chart-4" />
+                          <Text
+                            style={{
+                              fontSize: FONT_SIZE.caption,
+                              fontWeight: FONT_WEIGHT.semibold,
+                              fontVariant: ["tabular-nums"],
+                            }}
+                            class="text-chart-4"
+                          >
+                            {t("settings.env.doctorWarnCount", { count: String(report().warn_count) })}
+                          </Text>
+                        </View>
+                      </If>
+                      <If when={report().missing_count > 0}>
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6] }}>
+                          <Icon name="circleAlert" size="sm" tone="destructive" />
+                          <Text
+                            style={{
+                              fontSize: FONT_SIZE.caption,
+                              fontWeight: FONT_WEIGHT.semibold,
+                              fontVariant: ["tabular-nums"],
+                            }}
+                            class="text-destructive"
+                          >
+                            {t("settings.env.doctorMissingCount", { count: String(report().missing_count) })}
+                          </Text>
+                        </View>
+                      </If>
+                    </View>
+                  </SectionRow>
+
+                  <Each of={report().checks} key={(item) => item.id}>
+                    {(item) => {
+                      const stIcon = () => doctorStatusIcon(item().status);
+                      const hasExtra = () => Boolean(item().detail) || item().install_commands.length > 0;
+                      const expanded = () =>
+                        item().status !== "ok" || Boolean(expandedDoctorIds()[item().id]);
+                      const fixAction = () => item().fix_action;
+                      return (
+                        <SectionRow
+                          trailing={
+                            <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
+                              <If when={fixAction() === "build_pch"}>
+                                <Btn
+                                  testID={`env-doctor-fix-${item().id}`}
+                                  label={t("settings.env.fixBuildPch")}
+                                  disabled={pchBusy()}
+                                  onPress={() => void handlePchBuild(false)}
+                                />
+                              </If>
+                              <If when={fixAction() === "setup_editor"}>
+                                <Btn
+                                  testID={`env-doctor-fix-${item().id}`}
+                                  label={t("settings.env.fixSetupEditor")}
+                                  disabled={editorBusy() || !effectiveTargetDir()}
+                                  onPress={() => void handleEditorSetup("all")}
+                                />
+                              </If>
+                              <If when={fixAction() === "configure_compiler"}>
+                                <Btn
+                                  testID={`env-doctor-fix-${item().id}`}
+                                  label={t("settings.env.fixConfigureCompiler")}
+                                  onPress={redetect}
+                                />
+                              </If>
+                              <If when={item().status === "ok" && hasExtra()}>
+                                <Btn
+                                  testID={`env-doctor-toggle-${item().id}`}
+                                  variant="ghost"
+                                  label={expanded() ? t("settings.env.hideDetail") : t("settings.env.showDetail")}
+                                  onPress={() => toggleDoctorDetail(item().id)}
+                                />
+                              </If>
+                            </View>
+                          }
+                        >
+                          <View testID={`env-doctor-item-${item().id}`} style={{ minWidth: 0, gap: SPACE[4] }}>
+                            <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
+                              <Icon name={stIcon().name} size="sm" tone={stIcon().tone} />
+                              <Text
+                                style={{
+                                  fontSize: FONT_SIZE.body,
+                                  fontWeight: FONT_WEIGHT.semibold,
+                                  lineHeight: LINE_HEIGHT.body,
+                                }}
+                                class="text-foreground"
+                              >
+                                {item().title}
+                              </Text>
+                              <View
+                                style={{
+                                  paddingLeft: SPACE[6],
+                                  paddingRight: SPACE[6],
+                                  paddingTop: SPACE[2],
+                                  paddingBottom: SPACE[2],
+                                  borderRadius: RADIUS.xs,
+                                }}
+                                class="bg-muted"
+                              >
+                                <Text
+                                  style={{
+                                    fontSize: FONT_SIZE.micro,
+                                    fontWeight: FONT_WEIGHT.semibold,
+                                    numberOfLines: 1,
+                                    textOverflow: "ellipsis",
+                                  }}
+                                  class={doctorStatusClass(item().status)}
+                                >
+                                  {doctorStatusLabel(item().status)}
+                                </Text>
+                              </View>
+                            </View>
+                            <Text
+                              style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }}
+                              class="text-secondary-foreground"
+                            >
+                              {item().summary}
+                            </Text>
+                            <If when={expanded() && Boolean(item().detail)}>
+                              <Text
+                                style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }}
+                                class="text-muted-foreground"
+                              >
+                                {item().detail}
+                              </Text>
+                            </If>
+                            <If when={expanded() && item().install_commands.length > 0}>
+                              <View style={{ gap: SPACE[6], paddingTop: SPACE[4] }}>
+                                <Each of={item().install_commands} key={(cmd) => `${cmd.label}:${cmd.command}`}>
+                                  {(cmd) => (
+                                    <View style={{ gap: SPACE[4] }}>
+                                      <Text style={{ fontSize: FONT_SIZE.caption }} class="text-muted-foreground">
+                                        {cmd().label}
+                                      </Text>
+                                      <CopyableCommand command={cmd().command} />
+                                    </View>
+                                  )}
+                                </Each>
+                              </View>
+                            </If>
+                          </View>
+                        </SectionRow>
+                      );
+                    }}
+                  </Each>
+                </>
+              );
+            }}
+          </If>
+        </Section>
+      </View>
+
+      {/* Precompiled Header (PCH) Cache */}
+      <View testID="env-pch-section">
+        <Section title={t("settings.env.pchTitle")} description={t("settings.env.pchDesc")}>
+          <If when={Boolean(pchError())}>
+            <SectionRow first>
+              <Text
+                testID="env-pch-error"
+                style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }}
+                class="text-destructive"
+              >
+                {t("settings.env.pchStatusFailed", { error: pchError() ?? "" })}
+              </Text>
+            </SectionRow>
+          </If>
+
+          <If when={!pchReport() && !pchError()}>
+            <SectionRow first>
+              <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-muted-foreground">
+                {t("settings.env.loading")}
+              </Text>
+            </SectionRow>
+          </If>
+
+          <If when={pchReport() !== null}>
+            {() => {
+              const pch = () => pchReport()!;
+              const stdText = () =>
+                pch().spec.define_local
+                  ? `${formatCppStdLabel(pch().spec.std)} -DLOCAL`
+                  : formatCppStdLabel(pch().spec.std);
+              return (
+                <>
+                  <SectionRow
+                    first
+                    trailing={
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
+                        <Btn
+                          testID="env-pch-build-btn"
+                          label={
+                            pchBuilding()
+                              ? t("settings.env.pchBuilding")
+                              : pch().ready
+                                ? t("settings.env.pchRebuild")
+                                : t("settings.env.pchBuild")
+                          }
+                          disabled={pchBusy()}
+                          onPress={() => void handlePchBuild(pch().ready)}
+                        />
+                        <Btn
+                          testID="env-pch-clean-btn"
+                          icon="trash"
+                          label={pchCleaning() ? t("settings.env.pchCleaning") : t("settings.env.pchClean")}
+                          disabled={pchBusy() || pch().entries.length === 0}
+                          onPress={() => void handlePchClean()}
+                        />
+                      </View>
+                    }
+                  >
+                    <View style={{ minWidth: 0, gap: SPACE[6] }}>
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
+                        <Icon
+                          name={pch().ready ? "circleCheck" : "circleAlert"}
+                          size="sm"
+                          tone={pch().ready ? "chart-2" : "muted-foreground"}
+                        />
+                        <Text
+                          style={{
+                            fontSize: FONT_SIZE.body,
+                            fontWeight: FONT_WEIGHT.semibold,
+                            fontFamily: MONO,
+                          }}
+                          class="text-foreground"
+                        >
+                          bits/stdc++.h.gch
+                        </Text>
+                        <View
+                          style={{
+                            paddingLeft: SPACE[6],
+                            paddingRight: SPACE[6],
+                            paddingTop: SPACE[2],
+                            paddingBottom: SPACE[2],
+                            borderRadius: RADIUS.xs,
+                          }}
+                          class="bg-muted"
+                        >
+                          <Text
+                            testID="env-pch-status-label"
+                            style={{
+                              fontSize: FONT_SIZE.micro,
+                              fontWeight: FONT_WEIGHT.semibold,
+                              numberOfLines: 1,
+                              textOverflow: "ellipsis",
+                            }}
+                            class={pch().ready ? "text-chart-2" : "text-muted-foreground"}
+                          >
+                            {pch().ready ? t("settings.env.pchReady") : t("settings.env.pchNotBuilt")}
+                          </Text>
+                        </View>
+                      </View>
+
+                      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: SPACE[16] }}>
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6] }}>
+                          <Text style={{ fontSize: FONT_SIZE.caption }} class="text-muted-foreground">
+                            {t("settings.env.pchStdLabel")}
+                          </Text>
+                          <Text
+                            testID="env-pch-std"
+                            style={{ fontSize: FONT_SIZE.caption, fontFamily: MONO }}
+                            class="text-secondary-foreground"
+                          >
+                            {stdText()}
+                          </Text>
+                        </View>
+
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6] }}>
+                          <Text style={{ fontSize: FONT_SIZE.caption }} class="text-muted-foreground">
+                            {t("settings.env.pchSizeLabel")}
+                          </Text>
+                          <Text
+                            testID="env-pch-size"
+                            style={{ fontSize: FONT_SIZE.caption, fontVariant: ["tabular-nums"] }}
+                            class="text-secondary-foreground"
+                          >
+                            {formatByteSize(pch().total_size_bytes)}
+                          </Text>
+                        </View>
+
+                        <Text
+                          testID="env-pch-entries"
+                          style={{ fontSize: FONT_SIZE.caption, fontVariant: ["tabular-nums"] }}
+                          class="text-muted-foreground"
+                        >
+                          {t("settings.env.pchEntries", { count: String(pch().entries.length) })}
+                        </Text>
+                      </View>
+
+                      <If when={Boolean(pch().cache_dir)}>
+                        <TruncText
+                          tooltip={tip(pch().cache_dir)}
+                          style={{
+                            numberOfLines: 1,
+                            textOverflow: "ellipsis",
+                            fontSize: FONT_SIZE.caption,
+                            lineHeight: LINE_HEIGHT.caption,
+                            fontFamily: MONO,
+                          }}
+                          class="text-muted-foreground"
+                        >
+                          {abbreviateHome(pch().cache_dir)}
+                        </TruncText>
+                      </If>
+                    </View>
+                  </SectionRow>
+                </>
+              );
+            }}
+          </If>
+        </Section>
+      </View>
+
+      {/* One-Click Editor Config Generation */}
+      <View testID="env-editor-section">
+        <Section title={t("settings.env.editorTitle")} description={t("settings.env.editorDesc")}>
+          <SectionRow
+            first
+            trailing={
+              <Btn
+                testID="env-editor-pick-dir-btn"
+                icon="folderOpen"
+                label={t("settings.env.editorPickDir")}
+                disabled={editorBusy()}
+                onPress={() => void pickEditorDir()}
+              />
+            }
+          >
+            <View style={{ minWidth: 0, gap: SPACE[4] }}>
+              <Text style={{ fontSize: FONT_SIZE.body, fontWeight: FONT_WEIGHT.semibold }} class="text-foreground">
+                {t("settings.env.editorTargetLabel")}
+              </Text>
+              <If
+                when={Boolean(effectiveTargetDir())}
+                else={
+                  <Text
+                    testID="env-editor-no-dir"
+                    style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }}
+                    class="text-muted-foreground"
+                  >
+                    {t("settings.env.editorNoDir")}
+                  </Text>
+                }
+              >
+                <TruncText
+                  testID="env-editor-target-dir"
+                  tooltip={tip(effectiveTargetDir() ?? "")}
+                  style={{
+                    numberOfLines: 1,
+                    textOverflow: "ellipsis",
+                    fontSize: FONT_SIZE.caption,
+                    lineHeight: LINE_HEIGHT.caption,
+                    fontFamily: MONO,
+                  }}
+                  class="text-secondary-foreground"
+                >
+                  {abbreviateHome(effectiveTargetDir() ?? "")}
+                </TruncText>
+              </If>
+            </View>
+          </SectionRow>
+
+          <SectionRow>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: SPACE[8] }}>
+              <Btn
+                testID="env-editor-gen-vscode-btn"
+                label={t("settings.env.editorVscode")}
+                disabled={editorBusy() || !effectiveTargetDir()}
+                onPress={() => void handleEditorSetup("vscode")}
+              />
+              <Btn
+                testID="env-editor-gen-clangd-btn"
+                label={t("settings.env.editorClangd")}
+                disabled={editorBusy() || !effectiveTargetDir()}
+                onPress={() => void handleEditorSetup("clangd")}
+              />
+              <Btn
+                testID="env-editor-gen-all-btn"
+                label={editorBusy() ? t("settings.env.editorGenerating") : t("settings.env.editorAll")}
+                disabled={editorBusy() || !effectiveTargetDir()}
+                onPress={() => void handleEditorSetup("all")}
+              />
+            </View>
+          </SectionRow>
+
+          <If when={editorResult() !== null}>
+            {() => {
+              const res = () => editorResult()!;
+              return (
+                <SectionRow>
+                  <View testID="env-editor-result-list" style={{ gap: SPACE[6] }}>
+                    <Each of={res().files} key={(f) => f.relative_path}>
+                      {(file) => (
+                        <View
+                          style={{
+                            flexDirection: "row",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: SPACE[12],
+                          }}
+                        >
+                          <TruncText
+                            tooltip={tip(file().path)}
+                            style={{
+                              flex: 1,
+                              minWidth: 0,
+                              numberOfLines: 1,
+                              textOverflow: "ellipsis",
+                              fontSize: FONT_SIZE.caption,
+                              lineHeight: LINE_HEIGHT.caption,
+                              fontFamily: MONO,
+                            }}
+                            class="text-foreground"
+                          >
+                            {file().relative_path}
+                          </TruncText>
+                          <View
+                            style={{
+                              paddingLeft: SPACE[6],
+                              paddingRight: SPACE[6],
+                              paddingTop: SPACE[2],
+                              paddingBottom: SPACE[2],
+                              borderRadius: RADIUS.xs,
+                              flexShrink: 0,
+                            }}
+                            class="bg-muted"
+                          >
+                            <Text
+                              style={{
+                                fontSize: FONT_SIZE.micro,
+                                fontWeight: FONT_WEIGHT.semibold,
+                                numberOfLines: 1,
+                                textOverflow: "ellipsis",
+                              }}
+                              class={editorFileStatusClass(file().status)}
+                            >
+                              {editorFileStatusLabel(file().status)}
+                            </Text>
+                          </View>
+                        </View>
+                      )}
+                    </Each>
+                  </View>
+                </SectionRow>
+              );
+            }}
+          </If>
+        </Section>
+      </View>
 
       <View style={{ gap: SPACE[8] }}>
         <View

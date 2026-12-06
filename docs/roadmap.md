@@ -583,16 +583,16 @@
 2. **数学公式与 XCPC 专用节点**：行内 `$…$` 点击浮出紧凑 TeX 气泡编辑（零横向跳动），块级 `$$…$$` 原地展开为「TeX + 实时预览」双层块（NSH 原生 KaTeX 零延迟渲染）；完整支持 ```` ```typst ```` 原始块、图片 `{width=NN%}` 快捷调宽、原生表格、`bubbleMenu` 与原生 `suggestion`（`/` 与 `@`）。
 3. **一键「富文本 ⇄ 源码」与 `.md` 无损往返**：磁盘坚持 `.md` 单一事实源，工具栏一键切回现有 `<Editor>` 源码态（承接精确行列诊断与 Vim 模式），并建立全量基准题面 Markdown 往返保真测试。
 
-## Phase 11：CPH 级做题伴侣、独立选手 CLI 与 AI 训练搭子（待排期）
+## Phase 11：选手环境辅助、CPH 级做题伴侣、独立 CLI 与赛后复盘 AI（待排期）
 
-2026-12-06 Swarm 全维审计 + `/grill-me` 对齐定稿，规格见 [specs/phase-11-practice-companion-and-ai-coach.md](./specs/phase-11-practice-companion-and-ai-coach.md)。切入选手每天做 10+ 次的高频 Coding Loop，不自研 C++ IDE，聚焦外部编辑器最强伴侣 + 共用 `xcpc-judge` 底层 + AI 训练搭子闭环：
+2026-12-06 `/grill-me` 深度对齐定稿，规格见 [specs/phase-11-practice-companion-and-ai-coach.md](./specs/phase-11-practice-companion-and-ai-coach.md)。全链路纯 C++，按 **11A → 11D** 四批打通「编辑器配置与 PCH → 本地做题闭环 → 赛后复盘规划」：
 
-1. **工作区 `practice/` 开放目录**：解题代码与样例落盘工作区 `practice/<platform>/<id>/`（含 `meta.toml`、`main.cpp`、`samples/`、`stress/`，可与 `notes/`、`snippets/`、`training/` 一同进 Git，编译产物仍走缓存）；自动生成/刷新 `compile_flags.txt` 与 `.vscode/` 配置并注入 `-I <workspace>/snippets`。
-2. **CPH 级做题伴侣（主窗口融合 + NSH 窄侧条小窗）**：可选开启 Competitive Companion 本地监听（单题/整场接题并自动套模板建文件、支持一键外部编辑器打开）；复用 `xcpc-judge` 提供保存自动跑样、样例编辑、Diff、ASan/UBSan、三文件对拍与反例入样、一键 `xcpc bundle` 展开板子复制、内置停表与极轻粘贴代码区；做完一键标 AC/待补并带耗时入复盘笔记；支持复用 NSH 多窗口一键弹出窄侧条小窗贴在编辑器旁常驻。
-3. **独立选手 CLI**：从 `xcpc-judge` 抽离无 `problem.toml` 依赖的通用运行与对拍核，新增 `xcpc run`、`xcpc stress` 与 `xcpc practice open|env`。
-4. **选手侧 AI / MCP 闭环**：补齐 `get_practice_view`、`bind_practice`、`info_get_vp_detail`（含逐发 runs 与过题率对比）、`list_training_submissions`、`list_upcoming_contests`、`add_problem_sheet_item`、`set_domain_skill_status`、`run_practice_samples`、`stress_practice` 等 MCP 工具，新增 `xcpc://guides/training-and-vp` 与 `skills/xcpc-training-coach/`。
+1. **11A 选手环境辅助（`xcpc env`）**：全局可用（不强依赖工作区），不托管下载编译器，聚焦零维护负担的实用能力——一键生成/刷新 VS Code（`c_cpp_properties`/`launch`/`tasks`/`settings`）与 `clangd`（`compile_flags.txt`/`.clangd`，自动注入本机编译器/`gdb` 路径、`-I snippets` 与 `-DLOCAL`）；基于本机编译器自动管理 `bits/stdc++.h.gch` 预编译头缓存；提供 `xcpc env doctor` 与设置页体检面板（缺工具时给出对应平台安装命令）。
+2. **11B 目录分组、通用运行核与独立选手 CLI**：一题一目录自包含（`meta.toml`、`main.cpp`、`samples/`、`stress/`），默认落在工作区 `practice/` 下并支持可配置路径模板与平台短名映射（如 `cf/1999/A/`、`atc/abc350/A/`、`luogu/P1001/`、`vp/<场次>/A/`），可选指向外部已有刷题根目录（如 `~/cp`）；从 `xcpc-judge` 抽离无 `problem.toml` 依赖的纯 C++ 运行/对拍核（含 PCH、`stderr` 调试输出分离、`-DLOCAL`、Windows 大栈），落地全局可用的 `xcpc run`、`xcpc stress` 与 `xcpc practice`。
+3. **11C CPH 级做题伴侣（主窗口融合 + NSH 窄侧条小窗）**：默认关闭、一键开启的 Competitive Companion 本地接收器（仅 `127.0.0.1`，默认 `10043`，支持自定义端口列表与整场静默批量接题）；可配置代码骨架模板与外部编辑器预设；留在「训练 → 做题」内支持按目录分组浏览与进入工作台（保存自动跑样、样例编辑、Diff、`stderr` 独立折叠、ASan/UBSan、三文件对拍与反例入样、一键 `xcpc bundle` 展开板子复制、停表、极轻粘贴代码区、做完核销与复盘入口），并支持复用 NSH 多窗口一键弹出窄侧条小窗贴在编辑器旁常驻。
+4. **11D 赛后复盘与训练规划 MCP + Skill**：明确聚焦赛后复盘与规划（不介入做题 Debug），补齐 7 个 MCP 工具（`get_practice_view`、`bind_practice`、`info_get_vp_detail`、`list_training_submissions`、`list_upcoming_contests`、`add_problem_sheet_item`、`set_domain_skill_status`），新增 `xcpc://guides/training-and-vp` 与 `skills/xcpc-training-review/`。
 
-**不做（Phase 11）**：自研 C++ IDE、代选手向外部 OJ 提交代码、在主仓库硬编码 `QOJ`/`VJudge` 插件、防剧透主动挑题器、多人 Handle VP 自动同步。
+**不做（Phase 11）**：托管下载/安装编译器、GDB 或 `clangd` 及 `PATH` shim、自研 C++ IDE、代选手向外部 OJ 提交代码、多语言运行时/非 C++ 语言支持、做题伴侣本地交互题调试 / 复杂编译档位矩阵 / 题面预览、MCP 本地跑样/对拍工具、在主仓库硬编码 `QOJ`/`VJudge` 插件、防剧透主动挑题器、多人 Handle VP 自动同步。
 
 ## 待定与远期（尚未排期）
 

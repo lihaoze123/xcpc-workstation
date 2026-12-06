@@ -14,7 +14,7 @@ XCPC Workstation includes a complete problem authoring, data verification, and m
 
 The build engine does not rely on external virtual machines or containers; it invokes the host's native `g++` or `clang++` directly:
 
-- **Compiler resolution priority**: Explicit path (**Settings → Compiler**) → `XCPC_CXX` environment variable → first `g++` / `clang++` detected on `PATH`.
+- **Compiler resolution priority**: Explicit path (**Settings → Toolchain & Environment**) → `XCPC_CXX` environment variable → first `g++` / `clang++` detected on `PATH`.
 - **Language standard inference**: Selected automatically from the source file suffix (always compiled with `-O2`):
   - `.cpp` / `.cc` / `.cxx`, `.20.cpp` / `.20.cc` → `-std=c++20` (default)
   - `.17.cpp` / `.17.cc` → `-std=c++17`

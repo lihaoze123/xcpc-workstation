@@ -57,7 +57,7 @@ title: 三源自动验证
 为适应国内网络环境与无网/弱网赛前备战场景，Library Checker 题源解析遵循严格的优先级顺序：
 
 1. **本地缓存命中**：若 `~/.cache/xcpc/library-checker/<problem>/` 下已存在 `info.toml`、`checker.cpp` 与 `sol/correct.cpp`，直接离线复用，不发起任何网络请求。
-2. **本地 Git 仓库**：若配置了本地 `library-checker-problems` 克隆路径（在 **「设置 → 编译器」** 的「权威题库验板源」中配置「本地克隆目录」，或设置环境变量 `XCPC_LC_REPO`），直接从本地仓库拷贝题源到缓存目录。
+2. **本地 Git 仓库**：若配置了本地 `library-checker-problems` 克隆路径（在 **「设置 → 工具链与环境」** 的「权威题库验板源」中配置「本地克隆目录」，或设置环境变量 `XCPC_LC_REPO`），直接从本地仓库拷贝题源到缓存目录。
 3. **远程 HTTP 拉取（支持镜像）**：从 GitHub Raw 拉取；可通过设置中的「镜像前缀」或环境变量 `XCPC_LC_MIRROR` 指定镜像前缀（例如 `https://ghproxy.net/https://raw.githubusercontent.com`）。
 
 !!! note "离线安全降级（不误杀已验证状态）"

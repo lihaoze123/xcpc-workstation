@@ -68,9 +68,11 @@ Running `xcpc package build`, `xcpc snippet verify`, or clicking **Verify** in t
 
 Core locates a C++ compiler in the following priority order:
 
-1. An explicit absolute compiler path configured under **Settings → Compiler** in the desktop app;
+1. An explicit absolute compiler path configured under **Settings → Toolchain & Environment** in the desktop app;
 2. The `XCPC_CXX` environment variable;
 3. `g++` (`g++.exe` on Windows) on `PATH`, followed by `clang++` (`clang++.exe`).
+
+Run `xcpc env doctor` in the terminal or open **Settings → Toolchain & Environment** in the desktop app for structured diagnostics covering the compiler, `<bits/stdc++.h>`, precompiled header cache, debugger, and editor configurations, along with platform-specific install commands.
 
 Platform installation recommendations:
 
@@ -79,7 +81,7 @@ Platform installation recommendations:
   - Arch Linux: `sudo pacman -S gcc`
   - Fedora: `sudo dnf install gcc-c++`
 - **Windows**:
-  - Install [MSYS2](https://www.msys2.org/), run `pacman -S mingw-w64-ucrt-x86_64-gcc` inside the UCRT64 terminal, and either add `C:\msys64\ucrt64\bin` to `PATH` or select `g++.exe` directly in **Settings → Compiler**.
+  - Install [MSYS2](https://www.msys2.org/), run `pacman -S mingw-w64-ucrt-x86_64-gcc` inside the UCRT64 terminal, and either add `C:\msys64\ucrt64\bin` to `PATH` or select `g++.exe` directly in **Settings → Toolchain & Environment**.
 
 ---
 
@@ -91,7 +93,7 @@ Verifying an Algorithm Snippet with a `kind = "library_checker"` source times ou
 
 ### Fix
 
-Previously fetched problem data is cached locally and does not require network access again. For first-time fetches or fully offline environments, configure **Library Checker Source** under **Settings → Compiler**:
+Previously fetched problem data is cached locally and does not require network access again. For first-time fetches or fully offline environments, configure **Library Checker Source** under **Settings → Toolchain & Environment**:
 
 1. **Mirror Prefix (`mirror_url`)**: Provide a GitHub Raw mirror prefix (for example, `https://ghproxy.net/https://raw.githubusercontent.com`) instead of connecting directly to `raw.githubusercontent.com`.
 2. **Local Clone Directory (`local_repo_path`)**: Clone `yosupo06/library-checker-problems` to local disk and point to its absolute path for completely offline verification.

@@ -53,6 +53,9 @@ In `--json` mode, fatal errors that exit with code `2` emit a uniform JSON error
 | `xcpc list` | List all problems and contests in the current workspace (including archived markers) |
 | `xcpc show <problem\|contest> <id>` | Inspect single-problem metadata, content hash, and sample summary, or contest page ranges and difficulty/tag statistics |
 | `xcpc fonts` | List all font families and weight counts currently visible to the typesetting engine |
+| `xcpc env doctor` | Run structured local C++ environment diagnostics (compiler and standard support, `<bits/stdc++.h>`, precompiled header cache, ASan/UBSan, stack size, `gdb`, `clangd`, editor configs, and Competitive Companion local port); usable globally without a workspace, automatically inheriting workspace `snippets/` and global compiler overrides. Supports `--dir <PATH>` (defaults to workspace root or current directory), `--compiler <PATH>`, `--std <c++17\|c++20\|c++23>` (default `c++20`), and `--port <PORT>` (default `10043`); exits with code `1` when any check is missing |
+| `xcpc env pch <build\|status\|clean>` | Manage `bits/stdc++.h.gch` precompiled header cache entries (usable globally, isolated by compiler and flag fingerprint): `build` supports `--compiler <PATH>`, `--std <c++17\|c++20\|c++23>`, `--sanitize` (ASan + UBSan variant), and `--force` (force rebuild); `status` inspects readiness and cache usage; `clean` removes all entries (`--all`, default) or one entry by `--fingerprint <FP>`. `build` and `clean` respect `--read-only` |
+| `xcpc env setup` | Generate or losslessly merge external editor configurations (`.vscode/c_cpp_properties.json`, `tasks.json`, `launch.json`, `settings.json` for VS Code / Cursor, plus `.clangd` and `compile_flags.txt` for `clangd`), preserving unrelated fields and sections; usable globally, automatically adding workspace `snippets/` to include paths when inside a workspace. Supports `--editor <vscode\|clangd\|all>` (default `all`), `--dir <PATH>`, `--compiler <PATH>`, and `--std <c++17\|c++20\|c++23>`; respects `--read-only` |
 
 ### 2. Library Search, Groups & Problem Management
 
@@ -185,4 +188,17 @@ xcpc trd freeze regional-2026 --strict
 # Sync recent submissions and list unsolved Codeforces problems rated 1800–2200
 xcpc sync --platform codeforces
 xcpc training submissions --by-problem --unsolved --platform codeforces --min-rating 1800 --max-rating 2200
+```
+
+### 4. Local C++ Environment Diagnostics, PCH Cache & Editor Setup
+
+```bash
+# 1. Inspect local C++ toolchain, debugger, clangd, and port readiness (works without a workspace)
+xcpc env doctor
+
+# 2. Build the bits/stdc++.h.gch precompiled header cache (defaults to C++20)
+xcpc env pch build
+
+# 3. Losslessly generate or update VS Code and clangd configs for a target directory
+xcpc env setup --editor all --dir ./my-contest
 ```
