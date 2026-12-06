@@ -566,19 +566,45 @@
 4. **笔记（Memos 式）**：一条 memo 一个 `notes/<时间戳>.md`，frontmatter 仅 `created / updated / links`，正文行内 `#tag`；单栏时间流 + 顶部输入框 + 原地编辑，`@` 添加关联；从做题、百科、技能树带上下文筛选跳入；删除 `info.db` 的 `wiki_notes` 与 `notes_md`（不迁移）；`xcpc notes list|show --json` 与 `list_notes / read_note / write_note`。
 5. **做减法**：移除「百科代码块存为算法库草稿」与 `snippets/drafts/` 遗留。
 
+## Phase 10.5：纯选手闭环修复与体验收敛（待实施）
+
+2026-12-06 Swarm 全维审计 + `/grill-me` 对齐定稿，规格见 [specs/phase-10.5-competitor-loop-polish.md](./specs/phase-10.5-competitor-loop-polish.md)。在不新增重量级模块的前提下，修掉 Phase 10 暴露的数据/状态硬伤，补齐纯选手高频断链并清理残留的出题人心智：
+
+1. **硬伤与数据一致性修复**：补回 `信息 → 赛程` 顶部同步按钮与首次静默拉取；修复 VP 赛中点 `←` 返回即卸载停表并支持题头直达已绑定 OJ 题面；`analytics.rs` 读取 `training/bindings.json` 消除 VP 绑定题双倍计数；`oj_source` 插件新增可选 `buildContestProblemUrl` 并提示 `M/N` 匹配结果、回填题名与难度；二刷/补队友题尊重晚于 OJ AC 的手动 `todo`/`attempted`；修复题单取消勾选误删做题队列。
+2. **训练与 VP 业务闭环**：未补完 VP 组底部新增默认折叠行「赛中已过 N 题」（展开可直接记笔记或改回待补，解决三人组队队友题补题）；保持显式意图不自动灌水，新增「从近期正式赛导入补题」一键建场次组；总览「下一题」优先联动做题队列；`ManualLogModal` 与自定义题单加题支持粘贴 URL 实时离线解析预览。
+3. **笔记增强、召回与跨空间对称**：frontmatter 新增可选 `pinned: true` 置顶；保留 Memos 时间流，编辑器补齐 `/` 斜杠命令、左下角 `+`（图片/附件）与右下角「全屏」按钮（全屏支持纯阅读及左右分栏实时预览）；笔记接入 `Cmd+K` 全局搜索并支持卡片 `⋯`「沉淀为算法模板 / 公式卡」；补齐搜索防抖与 `NotesIndex` mtime 缓存、修复散题回跳；算法库补 `<NotesEntry>`、「复制单文件」提至一级按钮、`BundlerModal` 持久化配置。
+4. **纯选手上手与心智清理**：新增一键进入默认个人空间（如 `~/XCPC`）；无工作区允许只读浏览 `信息`；新建「刷题训练」工作区自动隐藏「出题」侧栏并惰性创建 `problems/`/`contests/`；`Cmd+K` 与快捷键速查随隐藏「出题」收敛；调整设置项顺序并明示工作区/全局数据边界；提供「选手常用推荐包」一键批量装配（单次权限确认）与官方插件源镜像回退。
+
+## Phase 10.6：全站原生 RichEditor 与 Block Editor 升级（待排期）
+
+2026-12-06 `/grill-me` 对齐定稿，排在 Phase 10.5 之后、Phase 11 之前，规格见 [specs/phase-10.6-rich-markdown-editor.md](./specs/phase-10.6-rich-markdown-editor.md)。将全站 Markdown 编辑升级为 NSH 0.7.1 原生 `<RichEditor>`（ProseMirror / Tiptap）底座：
+
+1. **按场景分流形态（基于 NSH 官方 Gallery Block editor 示例复用）**：笔记短输入与算法库说明采用**流式 RichEditor**（Typora 风，零左侧边缘噪音）；全屏笔记长复盘与出题题面/题解采用精简 **Block Editor**（基于 `contentLayer` 仅保留左侧 `+` 块插入按钮，去掉 `⋮⋮` 拖拽手柄）。全屏笔记富文本态为居中单栏专注纸面，源码态按需左右分栏预览。
+2. **数学公式与 XCPC 专用节点**：行内 `$…$` 点击浮出紧凑 TeX 气泡编辑（零横向跳动），块级 `$$…$$` 原地展开为「TeX + 实时预览」双层块（NSH 原生 KaTeX 零延迟渲染）；完整支持 ```` ```typst ```` 原始块、图片 `{width=NN%}` 快捷调宽、原生表格、`bubbleMenu` 与原生 `suggestion`（`/` 与 `@`）。
+3. **一键「富文本 ⇄ 源码」与 `.md` 无损往返**：磁盘坚持 `.md` 单一事实源，工具栏一键切回现有 `<Editor>` 源码态（承接精确行列诊断与 Vim 模式），并建立全量基准题面 Markdown 往返保真测试。
+
+## Phase 11：CPH 级做题伴侣、独立选手 CLI 与 AI 训练搭子（待排期）
+
+2026-12-06 Swarm 全维审计 + `/grill-me` 对齐定稿，规格见 [specs/phase-11-practice-companion-and-ai-coach.md](./specs/phase-11-practice-companion-and-ai-coach.md)。切入选手每天做 10+ 次的高频 Coding Loop，不自研 C++ IDE，聚焦外部编辑器最强伴侣 + 共用 `xcpc-judge` 底层 + AI 训练搭子闭环：
+
+1. **工作区 `practice/` 开放目录**：解题代码与样例落盘工作区 `practice/<platform>/<id>/`（含 `meta.toml`、`main.cpp`、`samples/`、`stress/`，可与 `notes/`、`snippets/`、`training/` 一同进 Git，编译产物仍走缓存）；自动生成/刷新 `compile_flags.txt` 与 `.vscode/` 配置并注入 `-I <workspace>/snippets`。
+2. **CPH 级做题伴侣（主窗口融合 + NSH 窄侧条小窗）**：可选开启 Competitive Companion 本地监听（单题/整场接题并自动套模板建文件、支持一键外部编辑器打开）；复用 `xcpc-judge` 提供保存自动跑样、样例编辑、Diff、ASan/UBSan、三文件对拍与反例入样、一键 `xcpc bundle` 展开板子复制、内置停表与极轻粘贴代码区；做完一键标 AC/待补并带耗时入复盘笔记；支持复用 NSH 多窗口一键弹出窄侧条小窗贴在编辑器旁常驻。
+3. **独立选手 CLI**：从 `xcpc-judge` 抽离无 `problem.toml` 依赖的通用运行与对拍核，新增 `xcpc run`、`xcpc stress` 与 `xcpc practice open|env`。
+4. **选手侧 AI / MCP 闭环**：补齐 `get_practice_view`、`bind_practice`、`info_get_vp_detail`（含逐发 runs 与过题率对比）、`list_training_submissions`、`list_upcoming_contests`、`add_problem_sheet_item`、`set_domain_skill_status`、`run_practice_samples`、`stress_practice` 等 MCP 工具，新增 `xcpc://guides/training-and-vp` 与 `skills/xcpc-training-coach/`。
+
+**不做（Phase 11）**：自研 C++ IDE、代选手向外部 OJ 提交代码、在主仓库硬编码 `QOJ`/`VJudge` 插件、防剧透主动挑题器、多人 Handle VP 自动同步。
+
 ## 待定与远期（尚未排期）
 
 - **极简领域化 Git 与离线盲验流转（原 Phase 8，2026-11-29 确认延后至远期）**（规格见 [specs/workspace-vcs-and-handoff.md](./specs/backlog/workspace-vcs-and-handoff.md)）：当前需求边界与交互形态仍不够明确，暂移出近期排期。保留两步方案供后续重评——极薄离线流转（`crates/xcpc-packages` 白名单脱敏盲验包 ZIP 导出与 `xcpc import dir` 单题目录安全合入）与极简领域化 Git 主干闭环（系统 `git` CLI 轻量 wrapper `crates/xcpc-vcs`、顶栏版本状态胶囊与按题归组提交、工作室历史源码 `DiffView` 与安全恢复、只读 MCP 查询），坚持零新增主导航、零新增配置字段，不做 `libgit2`/`gix`、分支管理 UI、三方冲突合并编辑器、历史 PDF 视觉 Diff 与 Git 托管平台 PR API。
 - **Vello 预览渲染引擎与 `nsh-gpu` 零拷贝演进（原 Phase 6H，2026-11-28 确认整体延后）**（规格见 [specs/phase-6h-vello-preview.md](./archive/specs/phase-6h-vello-preview.md)）：保留两阶段设计（`xcpc-engine` 可选 feature `vello-preview` 解耦 Sparse Strips 转换器与按页矢量场景缓存 → 接入 `nsh-gpu` `<GpuPageView>` 零拷贝直连，撤掉 512px 分块瓦片与 48 MiB `PIXELS` 缓存）。**重启前置条件**：上游 `longbridge/nsh` 合入 Windows D3D12 `GpuView` 后端且 `nsh-gpu` 与 Vello 对齐同一 `wgpu` 主版本后再统一评估重启。
 - **远期（原候选 Phase 3E）：Lemon-like 本地比赛求解器与 XCPC 反作弊审计**（概念 Spec 见 [specs/local-contest-solver-concept.md](./specs/backlog/local-contest-solver-concept.md)，2026-11-24 确认排到远期）：定义开放提交归档协议（`submissions.jsonl` + `codes/`，兼容传统 Lemon 选手目录），Linux 原生轻量沙箱（`bwrap` / namespace + 断网 + 只读工作目录，fail-closed）运行不可信选手代码，支持 ICPC / OI / IOI 赛制与断点续测；引入三道防线反作弊与分层审计模型，产出离线 HTML 成绩单与审计报告、CSV 及 XCPCIO / Resolver 滚榜 JSON。
 - **更多社区 OJ 插件**（QOJ / LeetCode / VJudge 等，基于 `oj_source` + `[difficulty]`/`[rating]`/`[oj]` + `credentials` 插件协议按需扩展，无需宿主硬编码）。
-- **Competitive Companion（`:10043`）按需监听**（若后续有从杂牌 OJ 批量抓样例的刚需，可作为默认关闭的可选开关独立补充）。
 - DOMjudge / Hydro 包的导入，以及 FPS / QOJ 包的导入导出。
 - 双语并排校对与语义级 Diff。
 - 自定义可视化调色器与社区主题分享（9 套内置配色预设已排入 Phase 8G）。
 - 打包发布与 1,000+ 题规模的压测。
 - Web 版。
-- 选手开发调试环境：复用 `Toolchain` 层帮选手配好本机编译器、clangd、调试器（只保证版本一致，不在可复现契约之内）。
 - 题目包的更多语言（Python 等，经 `Language` 层加入）。
 - 预览性能的遗留项（2026-11-20 的优化之后，延迟已经感知不到；矢量 GPU 预览已延后至本节等待上游稳定）：
   - 100 页以上的文档每次编辑的增量编译要 45ms 以上：看 Typst 能否只从改动的那页往后重新分页，或者整本预览时只编译当前题（单题聚焦预览）。
