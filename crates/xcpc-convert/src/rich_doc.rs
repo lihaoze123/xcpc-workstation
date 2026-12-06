@@ -22,12 +22,11 @@ pub struct RichDocOptions {
     pub inline_tags: bool,
 }
 
-/// The editor's dialect: the statements' GFM with math, no smart punctuation, and no
-/// super/subscript (`^`, `~` stay text the editor can show).
+/// The editor's dialect is the statements' own (`crate::markdown::options`), so it reads a
+/// file as the PDF does. Super- and subscripts (`^x^`, `~x~`) have no node in the editor: they
+/// stay their source text, delimiters and all, and are written back as they were.
 fn options() -> Options {
-    let mut options = crate::markdown::options();
-    options.remove(Options::ENABLE_SUPERSCRIPT | Options::ENABLE_SUBSCRIPT);
-    options
+    crate::markdown::options()
 }
 
 // ============================================================================
@@ -369,6 +368,8 @@ impl Reader {
             Tag::Emphasis => self.marks.push(json!({ "type": "italic" })),
             Tag::Strong => self.marks.push(json!({ "type": "bold" })),
             Tag::Strikethrough => self.marks.push(json!({ "type": "strike" })),
+            Tag::Superscript => self.literal("^"),
+            Tag::Subscript => self.literal("~"),
             Tag::Link {
                 dest_url, title, ..
             } => self.marks.push(json!({
@@ -427,6 +428,8 @@ impl Reader {
                 self.marks.pop();
             }
             TagEnd::Image => self.end_image(None),
+            TagEnd::Superscript => self.literal("^"),
+            TagEnd::Subscript => self.literal("~"),
             _ => {}
         }
     }
@@ -763,8 +766,15 @@ fn image_width_attr(text: &str) -> Option<(String, usize)> {
 
 /// Writes a `doc` node as canonical Markdown; a document of one empty paragraph is empty.
 pub fn rich_doc_to_markdown(doc: &Value) -> String {
-    let blocks = children(doc);
-    if blocks.is_empty() || (blocks.len() == 1 && is_empty_paragraph(&blocks[0])) {
+    let mut blocks = children(doc);
+    // The editor keeps an empty paragraph after a closing block (code, math, a table) so the
+    // caret can leave it: it is no text of the document's.
+    while let [rest @ .., last] = blocks
+        && is_empty_paragraph(last)
+    {
+        blocks = rest;
+    }
+    if blocks.is_empty() {
         return String::new();
     }
     write_blocks(blocks)
@@ -1075,7 +1085,10 @@ fn escape_text(text: &str) -> String {
         let prev = i.checked_sub(1).map(|j| chars[j]);
         let next = chars.get(i + 1).copied();
         let escape = match c {
-            '\\' | '`' | '*' | '[' | ']' | '~' => true,
+            '\\' | '`' | '*' | '[' | ']' => true,
+            // `~~` reads as a strike; one `~` is text, or a subscript's delimiter (`~x~`), which
+            // stays as it was.
+            '~' => next == Some('~') || prev == Some('~'),
             // Inside a word `_` is text; at a word's edge it can open emphasis.
             '_' => {
                 !(prev.is_some_and(char::is_alphanumeric)

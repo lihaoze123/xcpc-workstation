@@ -408,3 +408,26 @@ fn every_olymp_ref_fixture_roundtrips() {
     }
     assert!(seen > 0);
 }
+
+#[test]
+fn super_and_subscripts_stay_their_source() {
+    for src in ["$2$^10^ 次方", "水分子 H~2~O", "上 x^2^ 下 a~i~ 删 ~~去~~"] {
+        assert_eq!(idempotent(src), src);
+    }
+    // Shown as text in the editor, delimiters and all.
+    let doc = read("H~2~O");
+    let text: String = inline(&doc, 0)
+        .iter()
+        .filter_map(|n| n["text"].as_str())
+        .collect();
+    assert_eq!(text, "H~2~O");
+}
+
+#[test]
+fn the_editors_trailing_empty_paragraph_is_no_text() {
+    let doc = json!({ "type": "doc", "content": [
+        { "type": "codeBlock", "attrs": { "language": "cpp" }, "content": [{ "type": "text", "text": "x" }] },
+        { "type": "paragraph" },
+    ]});
+    assert_eq!(rich_doc_to_markdown(&doc), "```cpp\nx\n```");
+}
