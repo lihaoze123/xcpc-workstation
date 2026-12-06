@@ -360,9 +360,13 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
       convertingMath = false;
       if (converted) return;
     }
+    // Match upstream `BlockEditorDemo.tsx`: hide the hover `+` handle while typing so it
+    // never flashes or lags on stale pre-layout coordinates; it reappears cleanly on pointer move.
+    if (untracked(hoveredBlock) !== null && untracked(slashMenu)?.source !== "plus") {
+      hoveredBlock.set(null);
+    }
     rev.set(untracked(rev) + 1);
     syncSuggestions();
-    syncHandleToCaret();
     if (suppressEmit) return;
     const md = richDocToMarkdown(session.getJSON());
     if (md !== lastMarkdown) {
@@ -375,17 +379,11 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
     if (disposed) return;
     rev.set(untracked(rev) + 1);
     syncSuggestions();
-    syncHandleToCaret();
   });
 
   const offTransaction = session.on("transaction", () => {
     if (disposed) return;
     syncSuggestions();
-  });
-
-  const offFocus = session.on("focus", () => {
-    if (disposed) return;
-    syncHandleToCaret();
   });
 
   const offBlur = session.on("blur", () => {
@@ -547,7 +545,6 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
     offUpdate();
     offSelection();
     offTransaction();
-    offFocus();
     offBlur();
     submitPlugin.dispose();
     cancelPlugin.dispose();
@@ -597,7 +594,9 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
     hoveredBlock.set(next);
   }
 
-  function syncHandleToCaret() {
+  // Track hovered block in `block` mode using upstream `BlockEditorDemo`'s `handleTarget`
+  // and align `+` vertically to the exact center of the block's first line of text.
+  function handleMouseMove(e: MouseEvent) {
     if (disposed || props.mode !== "block" || props.readOnly) return;
     if (untracked(slashMenu)) return;
     const sel = session.selection;
@@ -605,20 +604,6 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
       applyHandle(null);
       return;
     }
-    const pos = typeof sel.head === "number" ? sel.head : typeof sel.anchor === "number" ? sel.anchor : null;
-    if (pos === null) return;
-    try {
-      applyHandle(computeHandleAtPos(pos));
-    } catch {
-      // Ignore transient positions before layout measurement.
-    }
-  }
-
-  // Track hovered block in `block` mode using upstream `BlockEditorDemo`'s `handleTarget`
-  // and align `+` vertically to the exact center of the block's first line of text.
-  function handleMouseMove(e: MouseEvent) {
-    if (disposed || props.mode !== "block" || props.readOnly) return;
-    if (untracked(slashMenu)) return;
     const pos = session.posAtPageCoords(e.pagePosition);
     if (pos === null || pos === undefined) return;
     try {
@@ -745,10 +730,7 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
       style={[{ position: "relative" }, containerHeightStyle(), props.style]}
       onMouseMove={(e) => handleMouseMove(e)}
       onMouseLeave={() => {
-        if (untracked(slashMenu)?.source === "plus") return;
-        if (session.isFocused) {
-          syncHandleToCaret();
-        } else {
+        if (untracked(slashMenu)?.source !== "plus") {
           hoveredBlock.set(null);
         }
       }}
