@@ -447,6 +447,8 @@ export function SlashMenu(props: {
   anchor: Bounds;
   items: readonly RichSlashItem[];
   activeIndex: number;
+  /** Incremented only on keyboard navigation (ArrowUp/ArrowDown) so hover never scrolls the list. */
+  navSeq: number;
   onActiveChange: (index: number) => void;
   onSelect: (item: RichSlashItem) => void;
   onDismiss: () => void;
@@ -455,6 +457,7 @@ export function SlashMenu(props: {
   const shown = signal(false);
   const placement = signal<AnchorPlacement>("bottom");
   let scrollRef: ScrollRef | undefined;
+  let scrollY = 0;
   let raf: number | undefined;
 
   raf = requestAnimationFrame(() => {
@@ -466,14 +469,20 @@ export function SlashMenu(props: {
     if (raf !== undefined) cancelAnimationFrame(raf);
   });
 
-  // Keep the active item scrolled into view on keyboard navigation.
+  // Keep the active item scrolled into view ONLY on keyboard navigation (never on mouse hover).
   effect(() => {
-    const idx = props.activeIndex;
+    const seq = props.navSeq;
+    if (seq <= 0) return;
     untracked(() => {
       if (!scrollRef) return;
-      const top = idx * (ROW_HEIGHT + ROW_GAP);
-      const targetY = Math.max(0, top - MAX_LIST_HEIGHT / 2 + ROW_HEIGHT / 2);
-      scrollRef.scrollTo({ x: 0, y: targetY, animated: false });
+      const idx = props.activeIndex;
+      const rowTop = idx * (ROW_HEIGHT + ROW_GAP);
+      const rowBottom = rowTop + ROW_HEIGHT;
+      if (rowTop < scrollY) {
+        scrollRef.scrollTo({ x: 0, y: rowTop, animated: false });
+      } else if (rowBottom > scrollY + MAX_LIST_HEIGHT) {
+        scrollRef.scrollTo({ x: 0, y: rowBottom - MAX_LIST_HEIGHT, animated: false });
+      }
     });
   });
 
@@ -509,6 +518,9 @@ export function SlashMenu(props: {
         <Scroll
           ref={(r) => {
             scrollRef = r;
+          }}
+          onScroll={(e) => {
+            scrollY = e.offset.y;
           }}
           style={{ maxHeight: MAX_LIST_HEIGHT }}
         >

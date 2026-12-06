@@ -35,8 +35,8 @@ import {
 import { Icon } from "../Icon";
 import { FOCUS_RING, tip } from "../kit";
 import { MarkdownEditor, type MarkdownEditorActions } from "../studio/MarkdownEditor";
-import { MONO } from "../theme";
-import { colorTransition, CONTROL, RADIUS, SPACE } from "../tokens";
+import { MONO, SANS } from "../theme";
+import { colorTransition, CONTROL, FONT_SIZE, LINE_HEIGHT, RADIUS, SPACE } from "../tokens";
 import { BubbleMenuBar } from "./BubbleMenuBar";
 import {
   applyMathInputRules,
@@ -131,11 +131,13 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
   let lastSlashKeyCount = 0;
   let mentionWasActive = false;
   let convertingMath = false;
+  let disposed = false;
 
   const rev = signal(0);
   const contentHeight = signal<number | undefined>(undefined);
   const slashMenu = signal<SlashPopoverState | null>(null);
   const slashActiveIndex = signal(0);
+  const slashNavSeq = signal(0);
   const hoveredBlock = signal<HoveredBlock | null>(null);
 
   // Keyboard plugins for `Mod+Enter` submit and `Escape` cancel (only active when handlers exist).
@@ -169,14 +171,29 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
   const session = createRichEditor({
     extensions: buildEditorExtensions({
       getResolveImageSrc: () => props.resolveImageSrc,
+      mode: props.mode,
+      enableMention: props.enableMention,
     }),
     plugins: buildEditorPlugins({
-      enableMention: props.enableMention,
       extraPlugins: [submitPlugin, cancelPlugin],
     }),
     doc: initialDoc,
     editable: !props.readOnly,
   });
+
+  function isPlainEmptyParagraphDoc(): boolean {
+    if (disposed) return false;
+    const doc = session.doc;
+    const children = doc.content ?? [];
+    if (children.length !== 1) return false;
+    const first = children[0];
+    return first?.type === "paragraph" && (!first.content || first.content.length === 0);
+  }
+
+  const showPlaceholder = () => {
+    void rev();
+    return Boolean(props.placeholder) && isPlainEmptyParagraphDoc();
+  };
 
   function syncSlashSuggestion() {
     const st = session.suggestion(SLASH_SUGGESTION_KEY);
@@ -210,8 +227,10 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
         const idx = untracked(slashActiveIndex);
         if (key === "ArrowDown") {
           slashActiveIndex.set((idx + 1) % items.length);
+          slashNavSeq.set(untracked(slashNavSeq) + 1);
         } else if (key === "ArrowUp") {
           slashActiveIndex.set((idx - 1 + items.length) % items.length);
+          slashNavSeq.set(untracked(slashNavSeq) + 1);
         } else if (key === "Enter" || key === "Tab") {
           const chosen = items[Math.min(Math.max(0, idx), items.length - 1)];
           if (chosen) {
@@ -275,6 +294,7 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
   }
 
   const offUpdate = session.on("update", () => {
+    if (disposed) return;
     if (!convertingMath && !suppressEmit) {
       convertingMath = true;
       const converted = applyMathInputRules(session);
@@ -292,16 +312,19 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
   });
 
   const offSelection = session.on("selectionUpdate", () => {
+    if (disposed) return;
     rev.set(untracked(rev) + 1);
     syncSuggestions();
   });
 
   const offTransaction = session.on("transaction", () => {
+    if (disposed) return;
     syncSuggestions();
   });
 
   // Sync `readOnly` and shortcut plugin capture flags reactively.
   effect(() => {
+    if (disposed) return;
     session.setEditable(!props.readOnly);
     submitPlugin.capturing = Boolean(props.onSubmit) && !props.readOnly;
     cancelPlugin.capturing = Boolean(props.onCancel);
@@ -309,6 +332,7 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
 
   // Sync controlled `props.value` when updated from outside (e.g. external file watcher / reset).
   effect(() => {
+    if (disposed) return;
     const ext = props.value;
     if (ext === undefined || ext === lastMarkdown) return;
     lastMarkdown = ext;
@@ -324,6 +348,7 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
 
   // Atomic sync when toggling between rich mode and source mode.
   effect(() => {
+    if (disposed) return;
     const nextSource = Boolean(props.sourceMode);
     if (nextSource === prevSourceMode) return;
     prevSourceMode = nextSource;
@@ -348,6 +373,7 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
   // Imperative handle exposed to parent callers.
   const handle: RichMarkdownEditorRef = {
     focus() {
+      if (disposed) return;
       if (props.sourceMode) {
         sourceEditorRef?.focus();
       } else {
@@ -356,6 +382,7 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
       }
     },
     blur() {
+      if (disposed) return;
       if (props.sourceMode) {
         sourceEditorRef?.blur();
       } else {
@@ -364,11 +391,12 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
       }
     },
     getMarkdown() {
-      if (props.sourceMode) return lastMarkdown;
+      if (disposed || props.sourceMode) return lastMarkdown;
       return richDocToMarkdown(session.getJSON());
     },
     setMarkdown(md: string) {
       lastMarkdown = md;
+      if (disposed) return;
       if (props.sourceMode) {
         sourceEditorRef?.setValue(md);
       } else {
@@ -379,6 +407,7 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
       }
     },
     insertImage(src: string, alt = "") {
+      if (disposed) return;
       if (props.sourceMode) {
         void sourceActions?.insertImage(src);
         return;
@@ -392,6 +421,7 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
       session.focus();
     },
     insertBlockMath(latex = "") {
+      if (disposed) return;
       if (props.sourceMode) {
         sourceActions?.displayMath();
         return;
@@ -405,6 +435,7 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
       session.focus();
     },
     insertCodeBlock(lang = "cpp") {
+      if (disposed) return;
       if (props.sourceMode) {
         const snippet = `\`\`\`${lang}\n\n\`\`\``;
         lastMarkdown = lastMarkdown ? `${lastMarkdown}\n\n${snippet}` : snippet;
@@ -416,6 +447,7 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
       session.focus();
     },
     triggerMention() {
+      if (disposed) return;
       if (props.sourceMode) {
         sourceEditorRef?.focus();
         return;
@@ -425,11 +457,12 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
       richRef?.insertText("@");
     },
     isFocused() {
+      if (disposed) return false;
       if (props.sourceMode) return sourceActions?.isFocused() ?? false;
       return session.isFocused;
     },
     session() {
-      return props.sourceMode ? null : session;
+      return disposed || props.sourceMode ? null : session;
     },
   };
 
@@ -437,6 +470,7 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
   props.onRef?.(handle);
 
   cleanup(() => {
+    disposed = true;
     offUpdate();
     offSelection();
     offTransaction();
@@ -539,15 +573,31 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
 
   const richStyles = (): RichEditorStyles => {
     const isBlock = props.mode === "block";
+    const bodyTypo = {
+      fontFamily: SANS,
+      fontSize: FONT_SIZE.body,
+      lineHeight: LINE_HEIGHT.body,
+    };
     return {
+      root: bodyTypo,
+      placeholder: bodyTypo,
+      listMarker: bodyTypo,
       content: isBlock
         ? { paddingLeft: SPACE[32], paddingRight: SPACE[8], paddingTop: SPACE[4], paddingBottom: SPACE[16] }
         : { paddingHorizontal: SPACE[4], paddingVertical: SPACE[4] },
       nodes: {
-        codeBlock: { fontFamily: MONO },
+        paragraph: bodyTypo,
+        blockquote: bodyTypo,
+        tableHeader: bodyTypo,
+        tableCell: bodyTypo,
+        "heading[level=1]": { fontFamily: SANS },
+        "heading[level=2]": { fontFamily: SANS },
+        "heading[level=3]": { fontFamily: SANS },
+        "heading[level=4]": { fontFamily: SANS },
+        codeBlock: { fontFamily: MONO, fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption },
       },
       marks: {
-        code: { fontFamily: MONO },
+        code: { fontFamily: MONO, fontSize: FONT_SIZE.caption },
       },
     };
   };
@@ -558,10 +608,15 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
     const maxH = props.maxHeight;
     const measured = contentHeight();
     if (measured === undefined) {
-      return { minHeight: minH, ...(maxH !== undefined ? { maxHeight: maxH } : {}) };
+      return { minHeight: minH, overflow: "hidden" as const, ...(maxH !== undefined ? { maxHeight: maxH } : {}) };
     }
     const clamped = Math.max(minH, maxH !== undefined ? Math.min(measured + 12, maxH) : measured + 12);
-    return { height: clamped, minHeight: minH, ...(maxH !== undefined ? { maxHeight: maxH } : {}) };
+    return {
+      height: clamped,
+      minHeight: minH,
+      overflow: "hidden" as const,
+      ...(maxH !== undefined ? { maxHeight: maxH } : {}),
+    };
   };
 
   return (
@@ -608,7 +663,7 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
           testID="rich-editor-host"
           editor={session}
           editable={!props.readOnly}
-          placeholder={props.placeholder ?? null}
+          placeholder={showPlaceholder() ? (props.placeholder ?? null) : null}
           autoFocus={props.autoFocus}
           classes={RICH_CLASSES}
           styles={richStyles()}
@@ -676,6 +731,7 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
             anchor={slashMenu()!.anchor}
             items={slashMenu()!.items}
             activeIndex={slashActiveIndex()}
+            navSeq={slashNavSeq()}
             onActiveChange={(i) => slashActiveIndex.set(i)}
             onSelect={(item) => handleSelectSlashItem(item)}
             onDismiss={() => handleDismissSlash()}

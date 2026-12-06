@@ -2,7 +2,7 @@
 // Resolves relative workspace/note asset paths via `resolveImageSrc`, respects `{width=NN%}`,
 // and shows a lightweight width preset bar (`50%`, `75%`, `100%`, `默认`) when selected.
 
-import { Image, Text, View } from "nsh";
+import { Image, signal, Text, View } from "nsh";
 import type { RichNodeViewProps } from "nsh/base";
 import { MissingImage, naturalSize } from "../info/WikiReader";
 import { FOCUS_RING } from "../kit";
@@ -10,7 +10,9 @@ import { popoverShadow } from "../theme";
 import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE } from "../tokens";
 import { edText } from "./types";
 
-const DEFAULT_MAX_WIDTH = 680;
+const DEFAULT_MAX_WIDTH = 640;
+const STREAM_MAX_HEIGHT = 240;
+const BLOCK_MAX_HEIGHT = 480;
 
 interface WidthPreset {
   readonly value: string | null;
@@ -41,8 +43,11 @@ function normalizeImageWidth(raw: unknown): string | null {
 
 export function createImageNodeView(
   resolveImageSrc?: () => ((src: string) => string | undefined) | undefined,
+  mode: "stream" | "block" = "block",
 ) {
+  const maxDisplayHeight = mode === "stream" ? STREAM_MAX_HEIGHT : BLOCK_MAX_HEIGHT;
   return function ImageNodeView(props: RichNodeViewProps) {
+    const containerWidth = signal(0);
     const rawSrc = () => (typeof props.node.attrs?.src === "string" ? props.node.attrs.src : "");
     const alt = () => (typeof props.node.attrs?.alt === "string" ? props.node.attrs.alt : "");
     const widthAttr = () => normalizeImageWidth(props.node.attrs?.width);
@@ -69,15 +74,22 @@ export function createImageNodeView(
     const dimensions = () => {
       const uri = resolvedUri();
       const pct = parsePercentWidth(widthAttr());
-      const targetMaxW = pct !== null ? Math.round((DEFAULT_MAX_WIDTH * pct) / 100) : DEFAULT_MAX_WIDTH;
-      if (!uri) return { width: targetMaxW, height: Math.round(targetMaxW * 0.5) };
+      const measured = containerWidth();
+      const availW = measured > 40 ? Math.min(measured - SPACE[8], DEFAULT_MAX_WIDTH) : DEFAULT_MAX_WIDTH;
+      const targetMaxW = pct !== null ? Math.max(48, Math.round((availW * pct) / 100)) : availW;
+      if (!uri) return { width: targetMaxW, height: Math.min(maxDisplayHeight, Math.round(targetMaxW * 0.5)) };
       const nat = naturalSize(uri);
       if (nat && nat.width > 0 && nat.height > 0) {
-        const w = pct !== null ? targetMaxW : Math.min(nat.width, targetMaxW);
-        const h = Math.max(24, Math.round((nat.height * w) / nat.width));
+        let w = pct !== null ? targetMaxW : Math.min(nat.width, targetMaxW);
+        let h = Math.max(24, Math.round((nat.height * w) / nat.width));
+        if (h > maxDisplayHeight) {
+          const scale = maxDisplayHeight / h;
+          h = maxDisplayHeight;
+          w = Math.max(24, Math.round(w * scale));
+        }
         return { width: w, height: h };
       }
-      return { width: targetMaxW, height: Math.round(targetMaxW * 0.55) };
+      return { width: targetMaxW, height: Math.min(maxDisplayHeight, Math.round(targetMaxW * 0.55)) };
     };
 
     const currentWidth = () => widthAttr();
@@ -85,6 +97,10 @@ export function createImageNodeView(
     return (
       <View
         testID="rich-image-node"
+        onLayout={(e) => {
+          const w = e.bounds.size.width;
+          if (w > 0 && Math.abs(w - containerWidth()) > 1) containerWidth.set(w);
+        }}
         style={{
           width: "100%",
           marginVertical: SPACE[6],

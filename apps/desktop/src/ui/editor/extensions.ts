@@ -27,7 +27,7 @@ export const MENTION_SUGGESTION_KEY = "mention";
 /** Inline math atom node (`$...$`) with `attrs: { latex: string }`. */
 export const InlineMathExtension: RichExtension = defineExtension({
   name: "inlineMath",
-  priority: 120,
+  priority: 50,
   node: {
     group: "inline",
     inline: true,
@@ -44,7 +44,7 @@ export const InlineMathExtension: RichExtension = defineExtension({
 /** Block math atom node (`$$...$$`) with `attrs: { latex: string }`. */
 export const BlockMathExtension: RichExtension = defineExtension({
   name: "blockMath",
-  priority: 120,
+  priority: 50,
   node: {
     group: "block",
     atom: true,
@@ -60,6 +60,8 @@ export const BlockMathExtension: RichExtension = defineExtension({
 /** Builds the complete extension stack for `<RichMarkdownEditor>`. */
 export function buildEditorExtensions(options: {
   getResolveImageSrc?: () => ((src: string) => string | undefined) | undefined;
+  mode?: "stream" | "block";
+  enableMention?: boolean;
 }): (RichExtension | RichExtensionClass)[] {
   const ExtendedImage = RichImage.extend({
     addGlobalAttributes: () => [
@@ -70,7 +72,7 @@ export function buildEditorExtensions(options: {
         },
       },
     ],
-    addNodeView: () => createImageNodeView(options.getResolveImageSrc),
+    addNodeView: () => createImageNodeView(options.getResolveImageSrc, options.mode),
   });
 
   const ConfiguredLink = RichLink.configure({
@@ -79,7 +81,38 @@ export function buildEditorExtensions(options: {
     openOnClick: true,
   });
 
+  // Register suggestion plugins at high priority (1000) so `ArrowUp`/`ArrowDown`/`Enter`/`Tab`
+  // are captured BEFORE `StarterKit`'s keymaps split the paragraph.
+  const SuggestionExtension = defineExtension({
+    name: "xcpcSuggestions",
+    priority: 1000,
+    addProseMirrorPlugins: () => {
+      const plugins: RichPluginSpec[] = [
+        suggestion({
+          key: SLASH_SUGGESTION_KEY,
+          char: "/",
+          allowedPrefixes: [" "],
+          allowSpaces: false,
+          captureKeys: ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Enter", "Tab"],
+        }),
+      ];
+      if (options.enableMention) {
+        plugins.push(
+          suggestion({
+            key: MENTION_SUGGESTION_KEY,
+            char: "@",
+            allowedPrefixes: [" "],
+            allowSpaces: false,
+            captureKeys: ["ArrowUp", "ArrowDown", "Enter", "Tab"],
+          }),
+        );
+      }
+      return plugins;
+    },
+  });
+
   return [
+    SuggestionExtension,
     StarterKit.configure({
       heading: { levels: [1, 2, 3, 4] },
       taskItem: { nested: true },
@@ -96,38 +129,12 @@ export function buildEditorExtensions(options: {
   ];
 }
 
-/** Builds native `suggestion` plugins for `/` (always) and `@` (when enabled). */
+/** Builds extra app plugins (e.g. submit/cancel key capture). */
 export function buildEditorPlugins(options: {
   enableMention?: boolean;
   extraPlugins?: (RichPluginSpec | RichEditorPlugin)[];
 }): (RichPluginSpec | RichEditorPlugin)[] {
-  const plugins: (RichPluginSpec | RichEditorPlugin)[] = [
-    suggestion({
-      key: SLASH_SUGGESTION_KEY,
-      char: "/",
-      allowedPrefixes: [" "],
-      allowSpaces: false,
-      captureKeys: ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Enter", "Tab"],
-    }),
-  ];
-
-  if (options.enableMention) {
-    plugins.push(
-      suggestion({
-        key: MENTION_SUGGESTION_KEY,
-        char: "@",
-        allowedPrefixes: [" "],
-        allowSpaces: false,
-        captureKeys: ["ArrowUp", "ArrowDown", "Enter", "Tab"],
-      }),
-    );
-  }
-
-  if (options.extraPlugins) {
-    plugins.push(...options.extraPlugins);
-  }
-
-  return plugins;
+  return options.extraPlugins ? [...options.extraPlugins] : [];
 }
 
 interface ResolvedPosShape {

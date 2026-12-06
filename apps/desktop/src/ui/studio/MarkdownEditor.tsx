@@ -538,9 +538,9 @@ export function MarkdownEditor(props: {
   /** Synchronously evaluates whether the caret is on a valid `/query` trigger and updates `slashState`. */
   function syncSlashState(pos: EditorPosition | undefined) {
     const ed = editor;
+    syncMention(pos);
     if (props.compact) {
       closeSlash();
-      syncMention(pos);
       return;
     }
     if (!ed || props.readOnly || props.hidden || !untracked(focused) || !pos) {

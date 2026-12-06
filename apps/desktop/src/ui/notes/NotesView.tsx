@@ -237,17 +237,19 @@ function NoteComposer(props: {
   function openFullscreen() {
     mention.set(null);
     const saved = editing ? save() : undefined;
-    props.onOpenFullscreen({
-      note: saved ?? props.note,
-      body: text,
-      links: untracked(links),
-    });
+    const bodySnapshot = text;
+    const linksSnapshot = untracked(links);
     if (!editing) {
       text = "";
       empty.set(true);
       editorRef?.setMarkdown("");
       links.set([...(props.initialLinks ?? [])]);
     }
+    props.onOpenFullscreen({
+      note: saved ?? props.note,
+      body: bodySnapshot,
+      links: linksSnapshot,
+    });
   }
 
   return (
