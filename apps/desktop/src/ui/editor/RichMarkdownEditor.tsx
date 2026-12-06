@@ -1,10 +1,10 @@
 // Shared `<RichMarkdownEditor>` base component (Phase 10.6).
-// Wraps NSH 0.7.1 `<RichEditor>` in `"stream"` or `"block"` mode with:
+// Wraps NSH 0.7.1 `<RichEditor>` in `"stream"` or `"block"` mode, after upstream `BlockEditorDemo`:
 // - lossless Markdown codec (`markdownToRichDoc` / `richDocToMarkdown`)
 // - native KaTeX `inlineMath` & `blockMath` node views + input rules
 // - custom `image` node view with `{width=NN%}` presets + `onPasteFiles` image paste
-// - floating `BubbleMenuBar`, scoped `/` `SlashMenu`, and native `@` suggestion bridge
-// - block-mode left-margin `+` insert button only (no drag handle)
+// - `bubbleMenu` holds the `/` menu (native slash suggestion) or the selection format bar
+// - block mode: a hover `+` in the margin adds a block below with the `/` menu open in it
 // - seamless atomic switching to `<MarkdownEditor>` when `sourceMode` is true
 
 import {
@@ -13,13 +13,14 @@ import {
   signal,
   untracked,
   View,
-  type Bounds,
   type MouseEvent,
 } from "nsh";
 import {
+  chain,
   createRichEditor,
   exitSuggestion,
   insertContent,
+  insertContentAt,
   replaceSuggestion,
   RichEditor,
   RichEditorPlugin,
@@ -30,13 +31,13 @@ import {
   type RichEditorClasses,
   type RichEditorRef,
   type RichEditorStyles,
-  type RichRange,
+  type RichNodeJSON,
 } from "nsh/base";
 import { Icon } from "../Icon";
 import { FOCUS_RING, tip } from "../kit";
 import { MarkdownEditor, type MarkdownEditorActions } from "../studio/MarkdownEditor";
 import { MONO, SANS } from "../theme";
-import { colorTransition, CONTROL, hoverHighlightTransition, FONT_SIZE, LINE_HEIGHT, RADIUS, SPACE } from "../tokens";
+import { CONTROL, hoverHighlightTransition, FONT_SIZE, LINE_HEIGHT, RADIUS, SPACE } from "../tokens";
 import { BubbleMenuBar } from "./BubbleMenuBar";
 import {
   applyMathInputRules,
@@ -165,18 +166,15 @@ function inferImageExt(mime: string, name: string): string | null {
 
 interface HoveredBlock {
   pos: number;
-  end: number;
   left: number;
   top: number;
-  height: number;
 }
 
-interface SlashPopoverState {
-  anchor: Bounds;
-  range: RichRange | null;
-  query: string;
-  items: RichSlashItem[];
-  source: "slash" | "plus";
+/** Where the block starting at `start` ends (upstream `BlockEditorDemo`'s `blockEnd`). */
+function blockEnd(session: ReturnType<typeof createRichEditor>, start: number): number {
+  const node = session.nodeAt(start);
+  if (!node || LEAF_BLOCKS.has(node.type ?? "")) return start + 1;
+  return (session.resolve(start + 1) as ResolvedPos).end + 1;
 }
 
 export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
@@ -193,10 +191,16 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
 
   const rev = signal(0);
   const contentHeight = signal<number | undefined>(undefined);
-  const slashMenu = signal<SlashPopoverState | null>(null);
+  // The `/` menu: open while the slash suggestion is active with matches; it floats in `bubbleMenu`.
+  const slashOpen = signal(false);
+  const slashItems = signal<readonly RichSlashItem[]>([]);
   const slashActiveIndex = signal(0);
   const slashNavSeq = signal(0);
+  // A range of text is selected: the format bar shows and the `+` handle goes.
+  const rangeSelected = signal(false);
   const hoveredBlock = signal<HoveredBlock | null>(null);
+  // Where the pointer was at its last move over the editor: a menu row under a resting pointer is not hovered.
+  let lastPointer = { x: -1, y: -1 };
 
   // Keyboard plugins for `Mod+Enter` submit and `Escape` cancel (only active when handlers exist).
   const submitPlugin = new RichEditorPlugin("xcpc-submit");
@@ -217,13 +221,13 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
       session.run(exitSuggestion(MENTION_SUGGESTION_KEY));
       return;
     }
-    if (untracked(slashMenu)?.source === "plus") {
-      slashMenu.set(null);
-      return;
-    }
     props.onCancel?.();
   });
-  cancelPlugin.capturing = Boolean(props.onCancel);
+  const syncCancelCapture = () => {
+    cancelPlugin.capturing =
+      Boolean(props.onCancel) || untracked(slashOpen) || mentionWasActive;
+  };
+  syncCancelCapture();
 
   const parseOpts = () => (props.enableTags ? { parseInlineTags: true } : undefined);
   const initialDoc = markdownToRichDoc(lastMarkdown, parseOpts());
@@ -240,13 +244,19 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
     editable: !props.readOnly,
   });
 
+  let lastSlashQuery: string | null = null;
+
+  function closeSlash() {
+    // `keyCount` runs on across activations (keys are captured only while the menu is open), so
+    // it is never reset here: a reset replays the last activation's Enter on the next `/`.
+    lastSlashQuery = null;
+    if (untracked(slashOpen)) slashOpen.set(false);
+  }
+
   function syncSlashSuggestion() {
     const st = session.suggestion(SLASH_SUGGESTION_KEY);
     if (!st || !st.active) {
-      lastSlashKeyCount = 0;
-      if (untracked(slashMenu)?.source === "slash") {
-        slashMenu.set(null);
-      }
+      closeSlash();
       return;
     }
 
@@ -254,17 +264,20 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
     const catalog = slashItemsForScope(props.slashScope ?? "general");
     const items = filterSlashItems(catalog, query);
     const shouldOpen = items.length > 0;
+    // Without matches the suggestion stops taking Enter and the arrows, so they edit the text again.
     if (st.open !== shouldOpen) {
       session.run(setSuggestionOpen(shouldOpen, SLASH_SUGGESTION_KEY));
     }
 
-    const prev = untracked(slashMenu);
-    if (!prev || prev.source !== "slash" || prev.query !== query) {
+    // Each opening and each new query starts at the first item.
+    if (query !== lastSlashQuery) {
+      lastSlashQuery = query;
       slashActiveIndex.set(0);
     } else if (untracked(slashActiveIndex) >= items.length) {
       slashActiveIndex.set(Math.max(0, items.length - 1));
     }
 
+    if (st.keyCount < lastSlashKeyCount) lastSlashKeyCount = 0;
     if (st.keyCount > lastSlashKeyCount) {
       lastSlashKeyCount = st.keyCount;
       const key = st.lastKey;
@@ -279,28 +292,36 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
         } else if (key === "Enter" || key === "Tab") {
           const chosen = items[Math.min(Math.max(0, idx), items.length - 1)];
           if (chosen) {
-            slashMenu.set(null);
-            executeSlashItem(session, chosen, {
-              replaceRange: st.range,
-              publishLanguage: props.publishLanguage,
-              onInsertImage: props.onInsertImage,
-            });
+            pickSlashItem(chosen);
             return;
           }
         }
       }
     }
 
-    const anchor = rectToBounds(session.pageCoordsAtPos(st.range.from));
-    if (anchor) {
-      slashMenu.set({
-        anchor,
-        range: st.range,
-        query,
-        items,
-        source: "slash",
-      });
-    }
+    slashItems.set(items);
+    if (untracked(slashOpen) !== shouldOpen) slashOpen.set(shouldOpen);
+  }
+
+  /** Runs a `/` item in place of the typed `/query` (upstream `pick`). */
+  function pickSlashItem(item: RichSlashItem) {
+    const range = session.suggestion(SLASH_SUGGESTION_KEY)?.range ?? null;
+    closeSlash();
+    executeSlashItem(session, item, {
+      replaceRange: range,
+      publishLanguage: props.publishLanguage,
+      onInsertImage: props.onInsertImage,
+    });
+  }
+
+  /** A range of text, or the whole document, outside code: the format bar's selection. */
+  function syncRangeSelected() {
+    const sel = session.selection;
+    const range =
+      session.isEditable &&
+      (sel.type === "all" || (sel.type === "text" && sel.anchor !== sel.head)) &&
+      !session.isActive("codeBlock");
+    if (untracked(rangeSelected) !== range) rangeSelected.set(range);
   }
 
   function syncMentionSuggestion() {
@@ -336,6 +357,8 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
   function syncSuggestions() {
     syncSlashSuggestion();
     syncMentionSuggestion();
+    syncRangeSelected();
+    syncCancelCapture();
   }
 
   const offUpdate = session.on("update", () => {
@@ -346,11 +369,9 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
       convertingMath = false;
       if (converted) return;
     }
-    // Match upstream `BlockEditorDemo.tsx`: hide the hover `+` handle while typing so it
-    // never flashes or lags on stale pre-layout coordinates; it reappears cleanly on pointer move.
-    if (untracked(hoveredBlock) !== null && untracked(slashMenu)?.source !== "plus") {
-      hoveredBlock.set(null);
-    }
+    // As upstream `BlockEditorDemo`: a change of the document moves the blocks, so the handle
+    // goes until the pointer finds a block again.
+    if (untracked(hoveredBlock) !== null) hoveredBlock.set(null);
     rev.set(untracked(rev) + 1);
     syncSuggestions();
     if (suppressEmit) return;
@@ -377,7 +398,7 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
     if (disposed) return;
     session.setEditable(!props.readOnly);
     submitPlugin.capturing = Boolean(props.onSubmit) && !props.readOnly;
-    cancelPlugin.capturing = Boolean(props.onCancel);
+    syncCancelCapture();
   });
 
   // Sync controlled `props.value` when updated from outside (e.g. external file watcher / reset).
@@ -404,7 +425,7 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
     prevSourceMode = nextSource;
     if (nextSource) {
       // Rich -> Source: snapshot latest rich markdown.
-      slashMenu.set(null);
+      closeSlash();
       hoveredBlock.set(null);
       if (mentionWasActive) {
         mentionWasActive = false;
@@ -546,20 +567,10 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
       }
     }
     const buttonLeft = Math.max(SPACE[4], Math.round(topRect.origin.x - CONTROL.sm - SPACE[6]));
-    return {
-      pos: target.start,
-      end: target.end,
-      left: buttonLeft,
-      top: buttonTop,
-      height: rect.size.height,
-    };
+    return { pos: target.start, left: buttonLeft, top: buttonTop };
   }
 
-  function applyHandle(next: HoveredBlock | null) {
-    if (!next) {
-      if (untracked(hoveredBlock) !== null) hoveredBlock.set(null);
-      return;
-    }
+  function applyHandle(next: HoveredBlock) {
     const prev = untracked(hoveredBlock);
     if (
       prev &&
@@ -572,67 +583,58 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
     hoveredBlock.set(next);
   }
 
-  // Track hovered block in `block` mode using upstream `BlockEditorDemo`'s `handleTarget`
-  // and align `+` vertically to the exact center of the block's first line of text.
+  /** The pointer over the editor: the handle goes to the block under it (upstream `onMove` + `place`). */
   function handleMouseMove(e: MouseEvent) {
+    lastPointer = e.pagePosition;
     if (disposed || props.mode !== "block" || props.readOnly) return;
-    if (untracked(slashMenu)) return;
-    const sel = session.selection;
-    if (sel.type === "text" && sel.anchor !== sel.head) {
-      applyHandle(null);
-      return;
-    }
     const pos = session.posAtPageCoords(e.pagePosition);
     if (pos === null) return;
     const next = computeHandleAtPos(pos);
     if (next) applyHandle(next);
   }
 
-  function openPlusMenu(block: HoveredBlock) {
-    const anchor =
-      rectToBounds(session.pageNodeRect(block.pos)) ??
-      rectToBounds(session.pageCoordsAtPos(block.pos));
-    if (!anchor) return;
-    // Move selection to the end of the hovered block so inserted content lands cleanly there.
-    try {
-      session.run(setTextSelection(block.end));
-    } catch {
-      // Non-text block (e.g. blockMath / image): keep current selection.
-    }
-    const items = [...slashItemsForScope(props.slashScope ?? "general")];
-    slashActiveIndex.set(0);
-    slashMenu.set({
-      anchor: {
-        origin: { x: anchor.origin.x, y: anchor.origin.y + Math.min(CONTROL.sm, anchor.size.height) },
-        size: { width: CONTROL.sm, height: CONTROL.sm },
-      },
-      range: null,
-      query: "",
-      items,
-      source: "plus",
-    });
-  }
-
-  function handleSelectSlashItem(item: RichSlashItem) {
-    const menu = untracked(slashMenu);
-    slashMenu.set(null);
-    executeSlashItem(session, item, {
-      replaceRange: menu?.range ?? null,
-      publishLanguage: props.publishLanguage,
-      onInsertImage: props.onInsertImage,
-    });
-  }
-
-  function handleDismissSlash() {
-    const menu = untracked(slashMenu);
-    slashMenu.set(null);
-    if (menu?.source === "slash") {
-      session.run(exitSuggestion(SLASH_SUGGESTION_KEY));
-    }
+  /** `+`: a new block below (an item of the same list below an item), with the `/` menu open in it (upstream `addBelow`). */
+  function addBelow(block: HoveredBlock) {
+    const end = blockEnd(session, block.pos);
+    const node = session.nodeAt(block.pos);
+    const item = node !== null && HANDLE_ITEMS.has(node.type ?? "");
+    const added: RichNodeJSON = item
+      ? {
+          type: node.type,
+          attrs: node.type === "taskItem" ? { checked: false } : undefined,
+          content: [{ type: "paragraph" }],
+        }
+      : { type: "paragraph" };
+    // Past the item's and its paragraph's opening, or the paragraph's.
+    session.run(
+      chain([insertContentAt(end, added), setTextSelection(end + (item ? 2 : 1)), insertContent("/")]),
+    );
     session.focus();
   }
 
-  const handleShown = () => hoveredBlock() !== null && slashMenu() === null;
+  // The handle shows for the block under the pointer, unless a menu or the format bar is up.
+  const handleShown = () => hoveredBlock() !== null && !slashOpen() && !rangeSelected();
+
+  /** What floats by the caret or the selection: the `/` menu, else the format bar (upstream `bubble`). */
+  const bubble = () => {
+    if (slashOpen()) {
+      return (
+        <SlashMenu
+          caretX={rectToBounds(session.pageCoordsAtPos(session.suggestion(SLASH_SUGGESTION_KEY)?.range.from ?? 0))?.origin.x ?? 0}
+          items={slashItems()}
+          activeIndex={slashActiveIndex()}
+          navSeq={slashNavSeq()}
+          onHover={(i, at) => {
+            // A pointer at rest under the menu as it opens is not the user's hand: only a move lights a row.
+            if (at.x !== lastPointer.x || at.y !== lastPointer.y) slashActiveIndex.set(i);
+          }}
+          onSelect={(item) => pickSlashItem(item)}
+        />
+      );
+    }
+    if (!rangeSelected()) return undefined;
+    return <BubbleMenuBar session={session} revision={rev} />;
+  };
 
   const richStyles = (): RichEditorStyles => {
     const isBlock = props.mode === "block";
@@ -706,11 +708,7 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
       class={props.class}
       style={[{ position: "relative" }, containerHeightStyle(), props.style]}
       onMouseMove={(e) => handleMouseMove(e)}
-      onMouseLeave={() => {
-        if (untracked(slashMenu)?.source !== "plus") {
-          hoveredBlock.set(null);
-        }
-      }}
+      onMouseLeave={() => hoveredBlock.set(null)}
     >
       <If
         when={!props.sourceMode}
@@ -776,7 +774,9 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
               session.focus();
             });
           }}
-          bubbleMenu={<BubbleMenuBar session={session} revision={rev} />}
+          bubbleMenu={bubble()}
+          bubbleMenuPlacement={slashOpen() ? "bottom" : "top"}
+          bubbleMenuOffset={SPACE[6]}
           contentLayer={
             props.mode === "block" && !props.readOnly ? (
               // Always mounted, shown by opacity: a view re-mounted into `contentLayer` after
@@ -786,7 +786,7 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
                 testID="block-insert-plus"
                 onPress={() => {
                   const b = untracked(hoveredBlock);
-                  if (b) openPlusMenu(b);
+                  if (b) addBelow(b);
                 }}
                 tooltip={tip(edText("插入块", "Insert block"))}
                 class={`bg-transparent hover:bg-accent ${FOCUS_RING}`}
@@ -810,17 +810,6 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
           }
         />
 
-        <If when={slashMenu() !== null}>
-          <SlashMenu
-            anchor={slashMenu()!.anchor}
-            items={slashMenu()!.items}
-            activeIndex={slashActiveIndex()}
-            navSeq={slashNavSeq()}
-            onActiveChange={(i) => slashActiveIndex.set(i)}
-            onSelect={(item) => handleSelectSlashItem(item)}
-            onDismiss={() => handleDismissSlash()}
-          />
-        </If>
       </If>
     </View>
   );

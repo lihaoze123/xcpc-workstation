@@ -1,22 +1,22 @@
-// Native slash command menu (`/` suggestion & `+` block insert popover) for `<RichMarkdownEditor>`.
+// `/` block menu for `<RichMarkdownEditor>` (the native slash suggestion, shown in `bubbleMenu`).
 // Strictly separates `"general"` commands (notes & snippets) from `"authoring"` commands (StudioView).
 
 import {
   cleanup,
   colorScheme,
   effect,
-  Overlay,
   Scroll,
   signal,
   Text,
   untracked,
   View,
-  type Bounds,
+  windowSize,
   type ScrollRef,
 } from "nsh";
 import {
   deleteRange,
   insertContent,
+  liftListItem,
   insertTable,
   setNode,
   toggleList,
@@ -27,7 +27,6 @@ import {
 } from "nsh/base";
 import { Icon, type IconName } from "../Icon";
 import { FOCUS_RING, TruncText } from "../kit";
-import { SectionEmpty } from "../layout";
 import {
   resolveSnippetLanguage,
   tintPalette,
@@ -36,7 +35,6 @@ import {
 } from "../studio/SlashPopover";
 import { popoverShadow } from "../theme";
 import {
-  anchorOrigin,
   colorTransition,
   CONTROL,
   FONT_SIZE,
@@ -46,7 +44,6 @@ import {
   overlayTransition,
   RADIUS,
   SPACE,
-  type AnchorPlacement,
 } from "../tokens";
 import { edText, type SlashScope } from "./types";
 
@@ -329,6 +326,9 @@ function makeSubtaskTableNode(lang: PublishLanguage): RichNodeJSON {
   };
 }
 
+/** Items that turn the caret's block into another kind of block (the rest insert or change the list). */
+const TURN_INTO = new Set(["h1", "h2", "h3", "quote", "cpp", "typst"]);
+
 /** Executes a slash / block-insert item on `session`, optionally deleting `replaceRange` first. */
 export function executeSlashItem(
   session: RichEditorSession,
@@ -341,6 +341,14 @@ export function executeSlashItem(
 ): void {
   if (options.replaceRange && options.replaceRange.to > options.replaceRange.from) {
     session.run(deleteRange(options.replaceRange));
+  }
+  // A block turned into another kind leaves its list first (Notion turns a to-do into a heading,
+  // not a heading inside a to-do), as upstream `BlockEditorDemo`'s `convert`.
+  if (TURN_INTO.has(item.id)) {
+    for (let i = 0; i < 4; i++) {
+      const listItem = session.isActive("taskItem") ? "taskItem" : session.isActive("listItem") ? "listItem" : null;
+      if (!listItem || !session.run(liftListItem(listItem))) break;
+    }
   }
 
   const lang = resolveSnippetLanguage(options.publishLanguage);
@@ -442,25 +450,30 @@ export function executeSlashItem(
 const ROW_HEIGHT = 40;
 const ROW_GAP = 2;
 const MAX_LIST_HEIGHT = 320;
+const MENU_WIDTH = 276;
+/** Gap kept between the menu and the window's right edge when it is moved to start at the `/`. */
+const EDGE_MARGIN = SPACE[12];
 
+/**
+ * The `/` menu, the content of the editor's `bubbleMenu` (upstream `BlockEditorDemo`'s `SlashMenu`):
+ * the editor floats it under the caret and keeps it with the text as it scrolls. One row is lit,
+ * moved by the arrows or by a real pointer move, never by hover alone.
+ */
 export function SlashMenu(props: {
-  anchor: Bounds;
+  /** The `/`'s page x: the bubble centers on the caret, the menu is moved right to start there. */
+  caretX: number;
   items: readonly RichSlashItem[];
   activeIndex: number;
-  /** Incremented only on keyboard navigation (ArrowUp/ArrowDown) so hover never scrolls the list. */
+  /** Incremented only on keyboard navigation (ArrowUp/ArrowDown) so the pointer never scrolls the list. */
   navSeq: number;
-  onActiveChange: (index: number) => void;
+  onHover: (index: number, at: { x: number; y: number }) => void;
   onSelect: (item: RichSlashItem) => void;
-  onDismiss: () => void;
   testID?: string;
 }) {
   const shown = signal(false);
-  const placement = signal<AnchorPlacement>("bottom");
   let scrollRef: ScrollRef | undefined;
   let scrollY = 0;
-  let raf: number | undefined;
-
-  raf = requestAnimationFrame(() => {
+  let raf: number | undefined = requestAnimationFrame(() => {
     raf = undefined;
     shown.set(true);
   });
@@ -469,7 +482,7 @@ export function SlashMenu(props: {
     if (raf !== undefined) cancelAnimationFrame(raf);
   });
 
-  // Keep the active item scrolled into view ONLY on keyboard navigation (never on mouse hover).
+  // Keep the lit row in view on keyboard navigation only.
   effect(() => {
     const seq = props.navSeq;
     if (seq <= 0) return;
@@ -478,7 +491,9 @@ export function SlashMenu(props: {
       const idx = props.activeIndex;
       const rowTop = idx * (ROW_HEIGHT + ROW_GAP);
       const rowBottom = rowTop + ROW_HEIGHT;
-      if (rowTop < scrollY) {
+      if (idx === 0) {
+        scrollRef.scrollTo({ x: 0, y: 0, animated: false });
+      } else if (rowTop < scrollY) {
         scrollRef.scrollTo({ x: 0, y: rowTop, animated: false });
       } else if (rowBottom > scrollY + MAX_LIST_HEIGHT) {
         scrollRef.scrollTo({ x: 0, y: rowBottom - MAX_LIST_HEIGHT, animated: false });
@@ -486,141 +501,124 @@ export function SlashMenu(props: {
     });
   });
 
+  // Half its width, less where that would pass the window's right edge.
+  const shift = () =>
+    Math.max(0, Math.min(MENU_WIDTH / 2, windowSize().width - EDGE_MARGIN - props.caretX - MENU_WIDTH / 2));
+  const scale = () => overlayTransform(shown());
   const dark = () => colorScheme() === "dark";
 
   return (
-    <Overlay
-      anchor={props.anchor}
-      placement="bottom"
-      align="start"
-      offset={6}
-      margin={10}
-      onPosition={(e) => placement.set(e.placement)}
-      onPressOutside={() => props.onDismiss()}
-      onCancel={() => props.onDismiss()}
+    <View
+      testID={props.testID ?? "rich-slash-menu"}
+      role="listbox"
+      class="bg-popover border border-border"
+      style={{
+        width: MENU_WIDTH,
+        borderRadius: RADIUS.lg,
+        padding: SPACE[6],
+        overflow: "hidden",
+        boxShadow: popoverShadow(),
+        transformOrigin: "top left",
+        opacity: shown() ? 1 : 0,
+        transform: `translateX(${shift()}px)${scale() ? ` ${scale()}` : ""}`,
+        ...overlayTransition(shown()),
+      }}
     >
-      <View
-        testID={props.testID ?? "rich-slash-menu"}
-        class="bg-popover border border-border"
-        style={{
-          width: 276,
-          maxHeight: MAX_LIST_HEIGHT + 12,
-          borderRadius: RADIUS.lg,
-          padding: SPACE[6],
-          overflow: "hidden",
-          boxShadow: popoverShadow(),
-          transformOrigin: anchorOrigin(placement(), "start"),
-          opacity: shown() ? 1 : 0,
-          transform: overlayTransform(shown()),
-          ...overlayTransition(shown()),
+      <Scroll
+        ref={(r) => {
+          scrollRef = r;
         }}
+        onScroll={(e) => {
+          scrollY = e.offset.y;
+        }}
+        style={{ maxHeight: MAX_LIST_HEIGHT }}
       >
-        <Scroll
-          ref={(r) => {
-            scrollRef = r;
-          }}
-          onScroll={(e) => {
-            scrollY = e.offset.y;
-          }}
-          style={{ maxHeight: MAX_LIST_HEIGHT }}
-        >
-          <If
-            when={props.items.length > 0}
-            else={
-              <SectionEmpty
-                message={edText("无匹配命令", "No matching commands")}
-                style={{ paddingVertical: SPACE[12] }}
-              />
-            }
-          >
-            <View style={{ gap: ROW_GAP }}>
-              <Each of={props.items} key={(it) => it.id}>
-                {(item, idx) => {
-                  const active = () => props.activeIndex === idx();
-                  const palette = () => tintPalette(item().tint, dark());
-                  return (
-                    <View
-                      testID={`rich-slash-item-${item().id}`}
-                      onPress={() => props.onSelect(item())}
-                      onMouseEnter={() => props.onActiveChange(idx())}
-                      class={active() ? `bg-accent ${FOCUS_RING}` : `hover:bg-accent ${FOCUS_RING}`}
-                      style={{
-                        height: ROW_HEIGHT,
-                        paddingLeft: SPACE[8],
-                        paddingRight: SPACE[12],
-                        borderRadius: RADIUS.md,
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: SPACE[8],
-                        ...colorTransition(),
-                      }}
-                    >
-                      <View
-                        style={{
-                          width: 26,
-                          height: CONTROL.sm,
-                          borderRadius: RADIUS.sm,
-                          backgroundColor: palette().bg,
-                          alignItems: "center",
-                          justifyContent: "center",
-                          flexShrink: 0,
-                        }}
-                      >
-                        <If
-                          when={Boolean(item().icon)}
-                          else={
-                            <Text
-                              style={{
-                                fontSize:
-                                  (item().badge?.length ?? 0) >= 3
-                                    ? FONT_SIZE.micro
-                                    : FONT_SIZE.caption,
-                                fontWeight: FONT_WEIGHT.semibold,
-                                color: palette().fg,
-                                lineHeight: LINE_HEIGHT.caption,
-                                numberOfLines: 1,
-                              }}
-                            >
-                              {item().badge ?? ""}
-                            </Text>
-                          }
-                        >
-                          <Icon name={item().icon!} size="sm" color={palette().fg} />
-                        </If>
-                      </View>
-                      <View style={{ flex: 1, minWidth: 0, gap: SPACE[2] }}>
-                        <TruncText
+        <View style={{ gap: ROW_GAP }}>
+          <Each of={props.items} key={(it) => it.id}>
+            {(item, idx) => {
+              const active = () => props.activeIndex === idx();
+              const palette = () => tintPalette(item().tint, dark());
+              return (
+                <View
+                  testID={`rich-slash-item-${item().id}`}
+                  role="option"
+                  onPress={() => props.onSelect(item())}
+                  onMouseMove={(e) => {
+                    if (!active()) props.onHover(idx(), e.pagePosition);
+                  }}
+                  class={active() ? `bg-accent ${FOCUS_RING}` : FOCUS_RING}
+                  style={{
+                    height: ROW_HEIGHT,
+                    paddingLeft: SPACE[8],
+                    paddingRight: SPACE[12],
+                    borderRadius: RADIUS.md,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: SPACE[8],
+                    ...colorTransition(),
+                  }}
+                >
+                  <View
+                    style={{
+                      width: CONTROL.sm,
+                      height: CONTROL.sm,
+                      borderRadius: RADIUS.sm,
+                      backgroundColor: palette().bg,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      flexShrink: 0,
+                    }}
+                  >
+                    <If
+                      when={Boolean(item().icon)}
+                      else={
+                        <Text
                           style={{
-                            fontSize: FONT_SIZE.caption,
+                            fontSize: (item().badge?.length ?? 0) >= 3 ? FONT_SIZE.micro : FONT_SIZE.caption,
                             fontWeight: FONT_WEIGHT.semibold,
+                            color: palette().fg,
                             lineHeight: LINE_HEIGHT.caption,
                             numberOfLines: 1,
-                            textOverflow: "ellipsis",
                           }}
-                          class="text-foreground"
                         >
-                          {edText(item().labelZh, item().labelEn)}
-                        </TruncText>
-                        <TruncText
-                          style={{
-                            fontSize: FONT_SIZE.micro,
-                            lineHeight: LINE_HEIGHT.micro,
-                            numberOfLines: 1,
-                            textOverflow: "ellipsis",
-                          }}
-                          class="text-muted-foreground"
-                        >
-                          {edText(item().descZh, item().descEn)}
-                        </TruncText>
-                      </View>
-                    </View>
-                  );
-                }}
-              </Each>
-            </View>
-          </If>
-        </Scroll>
-      </View>
-    </Overlay>
+                          {item().badge ?? ""}
+                        </Text>
+                      }
+                    >
+                      <Icon name={item().icon!} size="sm" color={palette().fg} />
+                    </If>
+                  </View>
+                  <View style={{ flex: 1, minWidth: 0, gap: SPACE[2] }}>
+                    <TruncText
+                      style={{
+                        fontSize: FONT_SIZE.caption,
+                        fontWeight: FONT_WEIGHT.semibold,
+                        lineHeight: LINE_HEIGHT.caption,
+                        numberOfLines: 1,
+                        textOverflow: "ellipsis",
+                      }}
+                      class="text-foreground"
+                    >
+                      {edText(item().labelZh, item().labelEn)}
+                    </TruncText>
+                    <TruncText
+                      style={{
+                        fontSize: FONT_SIZE.micro,
+                        lineHeight: LINE_HEIGHT.micro,
+                        numberOfLines: 1,
+                        textOverflow: "ellipsis",
+                      }}
+                      class="text-muted-foreground"
+                    >
+                      {edText(item().descZh, item().descEn)}
+                    </TruncText>
+                  </View>
+                </View>
+              );
+            }}
+          </Each>
+        </View>
+      </Scroll>
+    </View>
   );
 }
