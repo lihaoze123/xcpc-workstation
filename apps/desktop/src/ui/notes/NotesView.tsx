@@ -6,8 +6,9 @@
 //   Core-rendered `TextView`, fold toggle, link chips, pin/unpin, promote-to-snippet, and
 //   fullscreen reading / split-pane live-preview editor overlay.
 
-import { batch, cleanup, computed, effect, Scroll, signal, Text, untracked, View, type Bounds } from "nsh";
-import type { EditorRef } from "nsh/base";
+import { batch, cleanup, computed, effect, Scroll, signal, Text, untracked, View } from "nsh";
+import { insertContent } from "nsh/base";
+import { RichMarkdownEditor, type MentionTriggerState, type RichMarkdownEditorRef } from "../editor";
 import { Icon } from "../Icon";
 import { locale, t } from "../i18n";
 import { formatAbsoluteDateTime, formatRelativeTime } from "../info/infoLogic";
@@ -15,8 +16,6 @@ import { Btn, FOCUS_RING, IconBtn, SearchInput, tip } from "../kit";
 import { FilterEmpty, SectionEmpty, SidebarRow, SidebarToggle, Toolbar, WithSidebar } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
 import { DialogHeader, Modal } from "../Modal";
-import { MarkdownEditor } from "../studio/MarkdownEditor";
-import { SlashPopover } from "../studio/SlashPopover";
 import {
   activeRevision,
   clearNotesContext,
@@ -32,12 +31,12 @@ import {
 } from "../store";
 import { showToast } from "../Toast";
 import { colorTransition, CONTROL, FONT_SIZE, GUTTER, LINE_HEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
-import { createCompactSlash } from "./compactSlash";
 import { LinkChip } from "./LinkChip";
 import { LINK_ICON, labelText, openNoteLink } from "./linkUi";
 import { MentionPopover } from "./MentionPopover";
 import { NoteFullscreenView } from "./NoteFullscreenView";
-import { NoteMarkdownView } from "./noteImages";
+import { NoteMarkdownView, resolveNoteImageSrc } from "./noteImages";
+import { NoteInsertMenu, type NoteInsertAction } from "./NoteInsertMenu";
 import {
   notesDelete,
   notesImportImage,
@@ -95,7 +94,7 @@ function NoteComposer(props: {
 }) {
   const editing = Boolean(props.note);
   let text = props.note?.body ?? "";
-  let editorRef: EditorRef | undefined;
+  let editorRef: RichMarkdownEditorRef | undefined;
   const empty = signal(text.trim().length === 0);
   const links = signal<DraftLink[]>(
     props.note
@@ -106,7 +105,7 @@ function NoteComposer(props: {
         }))
       : [...(props.initialLinks ?? [])],
   );
-  const mention = signal<{ anchor: Bounds; remove: () => void } | undefined>(undefined);
+  const mention = signal<MentionTriggerState | null>(null);
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   let dirty = false;
 
@@ -149,14 +148,14 @@ function NoteComposer(props: {
 
   /** Leaves editing, saving what is pending. */
   function finish() {
-    slash.close();
+    mention.set(null);
     const saved = save();
     refresh();
     props.onDone(saved);
   }
 
   function publish() {
-    slash.close();
+    mention.set(null);
     if (editing) {
       finish();
       return;
@@ -169,7 +168,7 @@ function NoteComposer(props: {
     }
     text = "";
     empty.set(true);
-    editorRef?.setValue("");
+    editorRef?.setMarkdown("");
     links.set([...(props.initialLinks ?? [])]);
     // Our own writes raise no watch event: re-read now.
     refresh();
@@ -192,28 +191,51 @@ function NoteComposer(props: {
       title: t("notes.composer.insertAsset"),
     });
     if (res.cancelled) return;
-    if (!res.ok || !res.markdown) {
+    if (!res.ok || (!res.markdown && !res.rel_path)) {
       showToast({ tone: "issues", text: res.error ?? t("notes.asset.importFailed") });
       return;
     }
     if (editorRef) {
-      editorRef.insert(res.markdown);
-      editorRef.focus();
-    } else {
+      if (res.is_image && res.rel_path) {
+        editorRef.insertImage(res.rel_path, res.file_name ?? "");
+      } else {
+        const session = editorRef.session();
+        if (session && res.rel_path) {
+          session.run(
+            insertContent({
+              type: "text",
+              text: res.file_name ?? res.rel_path,
+              marks: [{ type: "link", attrs: { href: res.rel_path } }],
+            }),
+          );
+          session.focus();
+        } else if (res.markdown) {
+          const cur = editorRef.getMarkdown();
+          editorRef.setMarkdown(cur ? `${cur}\n${res.markdown}` : res.markdown);
+          editorRef.focus();
+        }
+      }
+    } else if (res.markdown) {
       text = text ? `${text}\n${res.markdown}` : res.markdown;
       empty.set(text.trim().length === 0);
       scheduleSave();
     }
   }
 
-  const slash = createCompactSlash({
-    getEditor: () => editorRef,
-    getText: () => text,
-    onInsertImage: handlePickAsset,
-  });
+  function handleInsertAction(action: NoteInsertAction) {
+    if (action === "image" || action === "attachment") {
+      void handlePickAsset();
+    } else if (action === "mention") {
+      editorRef?.triggerMention();
+    } else if (action === "math") {
+      editorRef?.insertBlockMath();
+    } else if (action === "code") {
+      editorRef?.insertCodeBlock("cpp");
+    }
+  }
 
   function openFullscreen() {
-    slash.close();
+    mention.set(null);
     const saved = editing ? save() : undefined;
     props.onOpenFullscreen({
       note: saved ?? props.note,
@@ -223,7 +245,7 @@ function NoteComposer(props: {
     if (!editing) {
       text = "";
       empty.set(true);
-      editorRef?.setValue("");
+      editorRef?.setMarkdown("");
       links.set([...(props.initialLinks ?? [])]);
     }
   }
@@ -231,18 +253,21 @@ function NoteComposer(props: {
   return (
     <View
       testID={props.testID}
-      onPress={() => editorRef?.focus()}
       class="bg-card border border-border focus-within:border-primary"
       style={{ borderRadius: RADIUS.lg, padding: SPACE[12], gap: SPACE[8], ...colorTransition() }}
     >
-      <MarkdownEditor
+      <RichMarkdownEditor
+        mode="stream"
+        slashScope="general"
+        enableMention
         active={props.active}
-        compact={{ minRows: 3, maxRows: 18 }}
+        minHeight={68}
+        maxHeight={360}
         autoFocus={editing}
         defaultValue={text}
         placeholder={t("notes.composer.placeholder")}
         readOnly={false}
-        diagnostics={[]}
+        resolveImageSrc={resolveNoteImageSrc}
         onRef={(r) => {
           editorRef = r;
         }}
@@ -250,7 +275,6 @@ function NoteComposer(props: {
           text = v;
           empty.set(v.trim().length === 0);
           scheduleSave();
-          slash.syncFromEditor(v);
         }}
         onPasteImage={(ext, bytes) => {
           const res = notesImportImage(ext, bytes);
@@ -260,19 +284,12 @@ function NoteComposer(props: {
         onInsertImage={handlePickAsset}
         onSubmit={publish}
         onCancel={editing ? finish : undefined}
-        onMentionTrigger={(anchor, remove) => {
-          slash.close();
-          mention.set({ anchor, remove });
-        }}
+        onMentionState={(state) => mention.set(state)}
       />
       <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6], minHeight: CONTROL.sm }}>
-        <IconBtn
+        <NoteInsertMenu
           testID={editing ? "notes-card-editor-add-asset" : "notes-composer-add-asset"}
-          size="sm"
-          icon="plus"
-          tone="muted-foreground"
-          tooltip={tip(t("notes.composer.insertAsset"))}
-          onPress={() => void handlePickAsset()}
+          onAction={handleInsertAction}
         />
         <View style={{ flex: 1, minWidth: 0, flexDirection: "row", flexWrap: "wrap", gap: SPACE[6] }}>
           <Each of={links()} key={(l) => linkKey(l.kind, l.target)}>
@@ -282,7 +299,7 @@ function NoteComposer(props: {
         <IconBtn
           testID={editing ? "notes-card-editor-fullscreen" : "notes-composer-fullscreen"}
           size="sm"
-          icon="bookOpen"
+          icon="maximize2"
           tone="muted-foreground"
           tooltip={tip(t("notes.fullscreen.open"))}
           onPress={openFullscreen}
@@ -304,39 +321,21 @@ function NoteComposer(props: {
           <Btn size="sm" variant="ghost" label={t("notes.composer.done")} tooltip={tip(t("notes.composer.done"), "mod+enter")} onPress={publish} />
         </If>
       </View>
-      <If when={mention()}>
-        {(m) => (
-          <MentionPopover
-            anchor={m().anchor}
-            onSelect={(link) => {
-              const cur = untracked(mention);
-              mention.set(undefined);
-              cur?.remove();
-              addLink(link);
-            }}
-            onCancel={() => {
-              mention.set(undefined);
-              editorRef?.focus();
-            }}
-          />
-        )}
-      </If>
-      <If when={Boolean(slash.state() && slash.anchor())}>
-        <SlashPopover
-          anchor={slash.anchor()!}
-          query={slash.state()!.query}
-          items={slash.state()!.items}
-          activeIndex={slash.activeIndex()}
-          navSeq={slash.navSeq()}
-          onQueryChange={slash.updateQuery}
-          onActiveChange={(idx) => slash.activeIndex.set(idx)}
-          onSelect={slash.accept}
-          onSubmit={slash.acceptSelected}
-          onCancel={slash.cancel}
-          onEmptyBackspace={slash.emptyBackspace}
-          onLeadingSpace={slash.leadingSpace}
-          onPointerInteract={() => {}}
-          onBlurOutside={() => slash.close()}
+      <If when={Boolean(mention()?.anchor)}>
+        <MentionPopover
+          anchor={mention()!.anchor!}
+          initialQuery={mention()!.query}
+          onSelect={(link) => {
+            const cur = untracked(mention);
+            mention.set(null);
+            cur?.replace("");
+            addLink(link);
+          }}
+          onCancel={() => {
+            const cur = untracked(mention);
+            mention.set(null);
+            cur?.dismiss();
+          }}
         />
       </If>
     </View>
@@ -370,7 +369,7 @@ function NoteCard(props: {
     {
       id: "fullscreen",
       label: t("notes.fullscreen.open"),
-      icon: "bookOpen",
+      icon: "maximize2",
     },
     {
       id: "promote",
@@ -437,7 +436,7 @@ function NoteCard(props: {
           <IconBtn
             testID={`note-card-fullscreen-${props.note.id}`}
             size="sm"
-            icon="bookOpen"
+            icon="maximize2"
             tooltip={tip(t("notes.fullscreen.open"))}
             onPress={props.onFullscreen}
           />
@@ -467,7 +466,6 @@ interface FullscreenState {
   note?: NoteView;
   initialBody?: string;
   initialLinks?: DraftLink[];
-  initialMode: "read" | "edit";
 }
 
 export function NotesView(props: { active: boolean }) {
@@ -557,7 +555,7 @@ export function NotesView(props: { active: boolean }) {
       if (!target) return;
       if (req.fullscreen) {
         editingId.set(undefined);
-        fullscreen.set({ note: target, initialMode: req.mode });
+        fullscreen.set({ note: target });
       } else {
         batch(() => {
           queryInput.set("");
@@ -802,7 +800,6 @@ export function NotesView(props: { active: boolean }) {
                           note: draft.note,
                           initialBody: draft.body,
                           initialLinks: draft.links,
-                          initialMode: "edit",
                         })
                       }
                     />
@@ -855,7 +852,7 @@ export function NotesView(props: { active: boolean }) {
                               labels={data().labels}
                               readOnly={readOnly()}
                               onEdit={() => editingId.set(n().id)}
-                              onFullscreen={() => fullscreen.set({ note: n(), initialMode: "read" })}
+                              onFullscreen={() => fullscreen.set({ note: n() })}
                               onTogglePin={() => togglePin(n())}
                               onPromoteSnippet={() => promoteToSnippet(n())}
                               onDelete={() => deleting.set(n())}
@@ -874,7 +871,6 @@ export function NotesView(props: { active: boolean }) {
                                 note: draft.note ?? n(),
                                 initialBody: draft.body,
                                 initialLinks: draft.links,
-                                initialMode: "edit",
                               });
                             }}
                           />
@@ -895,7 +891,6 @@ export function NotesView(props: { active: boolean }) {
             labels={() => data().labels}
             initialBody={fs().initialBody}
             initialLinks={fs().initialLinks}
-            initialMode={fs().initialMode}
             readOnly={readOnly()}
             onBack={() => fullscreen.set(undefined)}
             onTogglePin={togglePin}

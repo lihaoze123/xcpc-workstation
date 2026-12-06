@@ -7,7 +7,6 @@ import { notesEnabled, openNotes } from "../store";
 export interface NoteOpenRequest {
   id: string;
   fullscreen: boolean;
-  mode: "read" | "edit";
   seq: number;
 }
 
@@ -17,13 +16,13 @@ let openSeq = 0;
 export const noteOpenRequest = signal<NoteOpenRequest | undefined>(undefined);
 
 /**
- * Navigates to the Notes space and opens note `id` (in fullscreen read mode by default).
+ * Navigates to the Notes space and opens note `id` (in fullscreen editor by default).
  * Safe to call from CommandPalette or any other space.
  */
-export function openNoteById(id: string, fullscreen = true, mode: "read" | "edit" = "read") {
+export function openNoteById(id: string, fullscreen = true) {
   if (!id || !notesEnabled()) return;
   openNotes();
-  noteOpenRequest.set({ id, fullscreen, mode, seq: ++openSeq });
+  noteOpenRequest.set({ id, fullscreen, seq: ++openSeq });
 }
 
 export function clearNoteOpenRequest() {

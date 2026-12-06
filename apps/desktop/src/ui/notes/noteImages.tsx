@@ -12,13 +12,28 @@ import { RADIUS, SPACE } from "../tokens";
 import { notesReadAsset } from "./notesBridge";
 
 const DEFAULT_MAX_W = 720;
+const uriCache = new Map<string, string>();
 const imageCache = new Map<string, { uri: string; width: number; height: number } | null>();
+
+/** Resolves a note-relative asset path (e.g. `assets/a.png` or `./assets/a.png`) to a data URI. */
+export function resolveNoteImageSrc(src: string): string | undefined {
+  const key = src.trim();
+  if (!key) return undefined;
+  const cached = uriCache.get(key);
+  if (cached !== undefined) return cached;
+  const uri = notesReadAsset(key);
+  if (uri) {
+    uriCache.set(key, uri);
+    return uri;
+  }
+  return undefined;
+}
 
 export function renderNoteImage(image: TextViewImage, maxWidth = DEFAULT_MAX_W): JSX.Element {
   const cacheKey = `${maxWidth}:${image.src}`;
   let loaded = imageCache.get(cacheKey);
   if (loaded === undefined) {
-    const uri = notesReadAsset(image.src);
+    const uri = resolveNoteImageSrc(image.src);
     if (uri) {
       const size = naturalSize(uri) ?? { width: maxWidth, height: Math.round(maxWidth / 2) };
       const scale = Math.min(1, (maxWidth - 2 * SPACE[16]) / size.width);

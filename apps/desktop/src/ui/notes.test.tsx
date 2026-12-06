@@ -136,29 +136,44 @@ describe("笔记 space", () => {
     await app.waitUntil(() => app.count("id:note-card-20261204-143000") === 1);
   });
 
-  test("fullscreen read mode switches to split-pane live edit and returns to timeline", async () => {
+  test("fullscreen opens directly in rich paper mode, toggles to split-pane source mode, and returns to notes", async () => {
     const app = await open("./notesTestHarness.tsx", { width: 1100, height: 760, platform: "linux" });
     await app.hover("id:note-card-20261204-143000");
     await app.press("id:note-card-fullscreen-20261204-143000");
-    await app.waitFor("id:notes-fullscreen-reader");
-    expect(app.shows("id:notes-fullscreen-edit")).toBe(true);
+    await app.waitFor("id:notes-fullscreen-paper");
+    expect(app.shows("id:notes-fullscreen-rich-editor")).toBe(true);
+    expect(app.shows("id:notes-fullscreen-source-toggle")).toBe(true);
+    expect(app.shows("id:notes-fullscreen-add-asset")).toBe(true);
+    expect(app.texts()).toContain("返回笔记");
 
-    await app.press("id:notes-fullscreen-edit");
+    await app.press("id:notes-fullscreen-source-toggle");
     await app.waitFor("id:notes-fullscreen-editor-pane");
     expect(app.shows("id:notes-fullscreen-preview")).toBe(true);
-    expect(app.shows("id:notes-fullscreen-add-asset")).toBe(true);
+
+    await app.press("id:notes-fullscreen-source-toggle");
+    await app.waitFor("id:notes-fullscreen-paper");
 
     await app.press("id:notes-fullscreen-back");
     await app.waitFor("id:notes-composer");
   });
 
-  test("openNoteById opens the target note in fullscreen read mode", async () => {
+  test("openNoteById opens the target note in fullscreen paper mode", async () => {
     const app = await open("./notesTestHarness.tsx", { width: 1100, height: 760, platform: "linux" });
     await app.press("id:harness-open-by-id");
-    await app.waitFor("id:notes-fullscreen-reader");
+    await app.waitFor("id:notes-fullscreen-paper");
     expect(app.texts()).toContain("线段树");
     await app.press("id:notes-fullscreen-back");
     await app.waitFor("id:notes-composer");
+  });
+
+  test("composer + button opens the 5-item insert menu", async () => {
+    const app = await open("./notesTestHarness.tsx", { width: 1100, height: 760, platform: "linux" });
+    await app.press("id:notes-composer-add-asset");
+    await app.waitFor("text:插入图片");
+    expect(app.texts()).toContain("添加附件");
+    expect(app.texts()).toContain("关联题目 / VP / 模板");
+    expect(app.texts()).toContain("插入公式块");
+    expect(app.texts()).toContain("插入代码块");
   });
 
   test("entered from a VP round, shows only its notes under a context chip that a new note will link", async () => {

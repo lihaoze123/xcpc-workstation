@@ -34,8 +34,13 @@ const KIND_LABEL: Record<NoteLinkKind, MessageKey> = {
   snippets: "notes.kind.snippets",
 };
 
-export function MentionPopover(props: { anchor: Bounds; onSelect: (link: DraftLink) => void; onCancel: () => void }) {
-  const query = signal("");
+export function MentionPopover(props: {
+  anchor: Bounds;
+  initialQuery?: string;
+  onSelect: (link: DraftLink) => void;
+  onCancel: () => void;
+}) {
+  const query = signal(props.initialQuery ?? "");
   const activeIndex = signal(0);
   const shown = signal(false);
   const placement = signal<AnchorPlacement>("bottom");
