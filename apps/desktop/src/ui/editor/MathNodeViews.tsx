@@ -18,14 +18,12 @@ import {
   type InputRef,
 } from "nsh";
 import { Input, TextView, type RichNodeViewProps } from "nsh/base";
-import { FOCUS_RING, Kbd } from "../kit";
 import { MONO, popoverShadow } from "../theme";
 import {
   anchorOrigin,
   colorTransition,
   CONTROL,
   FONT_SIZE,
-  FONT_WEIGHT,
   LINE_HEIGHT,
   overlayTransform,
   overlayTransition,
@@ -131,7 +129,14 @@ export function InlineMathNodeView(props: RichNodeViewProps) {
   }
 
   function cancel() {
-    draft.set(readNodeLatex(props));
+    const existing = readNodeLatex(props).trim();
+    draft.set(existing);
+    if (!existing) {
+      closeEditor(false);
+      props.deleteNode();
+      props.editor.focus();
+      return;
+    }
     closeEditor(true);
   }
 
@@ -221,10 +226,10 @@ export function InlineMathNodeView(props: RichNodeViewProps) {
             testID="inline-math-popover"
             class="bg-popover border border-border"
             style={{
-              width: 320,
+              width: 280,
               borderRadius: RADIUS.lg,
-              padding: SPACE[8],
-              gap: SPACE[8],
+              padding: SPACE[6],
+              gap: SPACE[6],
               boxShadow: popoverShadow(),
               transformOrigin: anchorOrigin(placement(), "start"),
               opacity: shown() ? 1 : 0,
@@ -233,14 +238,14 @@ export function InlineMathNodeView(props: RichNodeViewProps) {
             }}
           >
             <View
-              class="bg-muted/50 border border-border"
+              class="bg-muted/45 border border-border/70"
               style={{
                 flexDirection: "row",
                 alignItems: "center",
                 borderRadius: RADIUS.md,
                 paddingLeft: SPACE[8],
-                paddingRight: SPACE[6],
-                height: CONTROL.lg,
+                paddingRight: SPACE[8],
+                height: CONTROL.md,
                 gap: SPACE[4],
               }}
             >
@@ -248,9 +253,8 @@ export function InlineMathNodeView(props: RichNodeViewProps) {
                 style={{
                   fontSize: FONT_SIZE.caption,
                   fontFamily: MONO,
-                  fontWeight: FONT_WEIGHT.semibold,
                 }}
-                class="text-muted-foreground"
+                class="text-muted-foreground/70"
               >
                 $
               </Text>
@@ -260,7 +264,7 @@ export function InlineMathNodeView(props: RichNodeViewProps) {
                 }}
                 testID="inline-math-input"
                 value={draft()}
-                placeholder={edText("输入 LaTeX 公式…", "Enter LaTeX…")}
+                placeholder={edText("输入公式…", "Formula…")}
                 autoCapitalize="none"
                 autoCorrect={false}
                 submitBehavior="submit"
@@ -268,8 +272,9 @@ export function InlineMathNodeView(props: RichNodeViewProps) {
                 onSubmit={() => commit()}
                 onKeyPress={(e) => {
                   if (e.key === "Escape") cancel();
+                  else if (e.key === "Backspace" && untracked(draft).length === 0) cancel();
                 }}
-                class="flex-1 bg-transparent text-foreground placeholder:text-muted-foreground/65"
+                class="flex-1 bg-transparent text-foreground placeholder:text-muted-foreground/55"
                 style={{
                   borderWidth: 0,
                   fontSize: FONT_SIZE.caption,
@@ -282,40 +287,21 @@ export function InlineMathNodeView(props: RichNodeViewProps) {
                 style={{
                   fontSize: FONT_SIZE.caption,
                   fontFamily: MONO,
-                  fontWeight: FONT_WEIGHT.semibold,
                 }}
-                class="text-muted-foreground"
+                class="text-muted-foreground/70"
               >
                 $
               </Text>
             </View>
 
-            <View
-              class="bg-muted/30 border border-border/60"
-              style={{
-                minHeight: 34,
-                borderRadius: RADIUS.md,
-                paddingHorizontal: SPACE[8],
-                paddingVertical: SPACE[6],
-                justifyContent: "center",
-                alignItems: "center",
-              }}
-            >
-              <If
-                when={previewLatex().length > 0}
-                else={
-                  <Text
-                    style={{
-                      fontSize: FONT_SIZE.micro,
-                      lineHeight: LINE_HEIGHT.micro,
-                      numberOfLines: 1,
-                      textOverflow: "ellipsis",
-                    }}
-                    class="text-muted-foreground"
-                  >
-                    {edText("实时预览", "Live preview")}
-                  </Text>
-                }
+            <If when={previewLatex().length > 0}>
+              <View
+                style={{
+                  paddingHorizontal: SPACE[8],
+                  paddingVertical: SPACE[4],
+                  justifyContent: "center",
+                  alignItems: "center",
+                }}
               >
                 <TextView
                   markdown={previewLatex()}
@@ -323,57 +309,8 @@ export function InlineMathNodeView(props: RichNodeViewProps) {
                   classes={INLINE_MATH_CLASSES}
                   styles={INLINE_MATH_STYLES}
                 />
-              </If>
-            </View>
-
-            <View
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: SPACE[8],
-              }}
-            >
-              <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6] }}>
-                <Kbd keys="enter" onPopover />
-                <Text
-                  style={{
-                    fontSize: FONT_SIZE.micro,
-                    lineHeight: LINE_HEIGHT.micro,
-                    numberOfLines: 1,
-                    textOverflow: "ellipsis",
-                  }}
-                  class="text-muted-foreground"
-                >
-                  {edText("确认", "Apply")}
-                </Text>
               </View>
-              <View
-                testID="inline-math-apply"
-                onPress={() => commit()}
-                class={`bg-primary ${FOCUS_RING}`}
-                style={{
-                  height: CONTROL.sm,
-                  paddingHorizontal: SPACE[12],
-                  borderRadius: RADIUS.sm,
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
-              >
-                <Text
-                  style={{
-                    fontSize: FONT_SIZE.micro,
-                    fontWeight: FONT_WEIGHT.semibold,
-                    lineHeight: LINE_HEIGHT.micro,
-                    numberOfLines: 1,
-                    textOverflow: "ellipsis",
-                  }}
-                  class="text-primary-foreground"
-                >
-                  {edText("完成", "Done")}
-                </Text>
-              </View>
-            </View>
+            </If>
           </View>
         </Overlay>
       </If>
@@ -411,11 +348,16 @@ export function BlockMathNodeView(props: RichNodeViewProps) {
       blurTimer = undefined;
     }
     const next = untracked(draft).trim();
+    suppressSelectedReopen = true;
+    editing.set(false);
+    if (!next) {
+      props.deleteNode();
+      if (refocus) props.editor.focus();
+      return;
+    }
     if (next !== readNodeLatex(props)) {
       props.updateAttributes({ latex: next });
     }
-    suppressSelectedReopen = true;
-    editing.set(false);
     if (refocus) props.editor.focus();
   }
 
@@ -424,9 +366,13 @@ export function BlockMathNodeView(props: RichNodeViewProps) {
       clearTimeout(blurTimer);
       blurTimer = undefined;
     }
-    draft.set(readNodeLatex(props));
+    const existing = readNodeLatex(props).trim();
+    draft.set(existing);
     suppressSelectedReopen = true;
     editing.set(false);
+    if (!existing) {
+      props.deleteNode();
+    }
     props.editor.focus();
   }
 
@@ -481,15 +427,14 @@ export function BlockMathNodeView(props: RichNodeViewProps) {
             onPress={() => openEditor()}
             class={
               props.selected
-                ? "bg-accent/60 border border-ring/60"
-                : "bg-muted/25 hover:bg-muted/45 border border-transparent hover:border-border/60"
+                ? "bg-muted/45 border border-border/80"
+                : "bg-transparent hover:bg-muted/35 border border-transparent"
             }
             style={{
               width: "100%",
-              minHeight: 44,
               borderRadius: RADIUS.md,
               paddingHorizontal: SPACE[16],
-              paddingVertical: SPACE[12],
+              paddingVertical: SPACE[8],
               alignItems: "center",
               justifyContent: "center",
               ...colorTransition(),
@@ -502,12 +447,13 @@ export function BlockMathNodeView(props: RichNodeViewProps) {
                   style={{
                     fontSize: FONT_SIZE.caption,
                     lineHeight: LINE_HEIGHT.caption,
+                    fontFamily: MONO,
                     numberOfLines: 1,
                     textOverflow: "ellipsis",
                   }}
-                  class="text-muted-foreground"
+                  class="text-muted-foreground/60"
                 >
-                  {edText("点击输入块级公式", "Click to enter block formula")}
+                  $$
                 </Text>
               }
             >
@@ -523,74 +469,32 @@ export function BlockMathNodeView(props: RichNodeViewProps) {
       >
         <View
           testID="block-math-editor"
-          class="bg-popover border border-ring/60"
+          class="bg-muted/35 border border-border/70"
           style={{
             width: "100%",
-            borderRadius: RADIUS.lg,
+            borderRadius: RADIUS.md,
             overflow: "hidden",
-            boxShadow: popoverShadow(),
           }}
         >
-          {/* Top layer: monospace TeX source input */}
+          {/* Typora-style native paper block: subtle $$ delimiters around monospace TeX input */}
           <View
-            class="bg-muted/35 border-b border-border/70"
             style={{
               paddingHorizontal: SPACE[12],
-              paddingTop: SPACE[8],
-              paddingBottom: SPACE[8],
-              gap: SPACE[6],
+              paddingVertical: SPACE[8],
+              gap: SPACE[2],
             }}
           >
-            <View
+            <Text
               style={{
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: SPACE[8],
+                fontSize: FONT_SIZE.micro,
+                lineHeight: LINE_HEIGHT.micro,
+                fontFamily: MONO,
+                numberOfLines: 1,
               }}
+              class="text-muted-foreground/55"
             >
-              <Text
-                style={{
-                  fontSize: FONT_SIZE.micro,
-                  fontWeight: FONT_WEIGHT.semibold,
-                  lineHeight: LINE_HEIGHT.micro,
-                  fontFamily: MONO,
-                  numberOfLines: 1,
-                  textOverflow: "ellipsis",
-                }}
-                class="text-muted-foreground"
-              >
-                LaTeX
-              </Text>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6] }}>
-                <Kbd keys="mod+enter" onPopover />
-                <View
-                  testID="block-math-done"
-                  onPress={() => commit(true)}
-                  class={`bg-primary ${FOCUS_RING}`}
-                  style={{
-                    height: CONTROL.sm,
-                    paddingHorizontal: SPACE[8],
-                    borderRadius: RADIUS.sm,
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
-                  <Text
-                    style={{
-                      fontSize: FONT_SIZE.micro,
-                      fontWeight: FONT_WEIGHT.semibold,
-                      lineHeight: LINE_HEIGHT.micro,
-                      numberOfLines: 1,
-                      textOverflow: "ellipsis",
-                    }}
-                    class="text-primary-foreground"
-                  >
-                    {edText("完成", "Done")}
-                  </Text>
-                </View>
-              </View>
-            </View>
+              $$
+            </Text>
 
             <Input
               ref={(r) => {
@@ -599,12 +503,14 @@ export function BlockMathNodeView(props: RichNodeViewProps) {
               testID="block-math-input"
               value={draft()}
               multiline
-              placeholder={edText("输入块级 LaTeX 公式…", "Enter block LaTeX…")}
+              placeholder={edText("输入公式…", "Enter formula…")}
               autoCapitalize="none"
               autoCorrect={false}
               onChange={(e) => draft.set(e.value)}
               onKeyPress={(e) => {
                 if (e.key === "Escape") {
+                  cancel();
+                } else if (e.key === "Backspace" && untracked(draft).length === 0) {
                   cancel();
                 }
               }}
@@ -615,44 +521,42 @@ export function BlockMathNodeView(props: RichNodeViewProps) {
                   if (untracked(editing)) commit(false);
                 }, 120);
               }}
-              class="bg-transparent text-foreground placeholder:text-muted-foreground/65"
+              class="bg-transparent text-foreground placeholder:text-muted-foreground/50"
               style={{
                 borderWidth: 0,
-                minHeight: 64,
+                minHeight: 36,
                 maxHeight: 220,
-                fontSize: FONT_SIZE.body,
-                lineHeight: LINE_HEIGHT.body,
+                fontSize: FONT_SIZE.caption,
+                lineHeight: LINE_HEIGHT.caption,
                 fontFamily: MONO,
-                padding: SPACE[4],
+                paddingHorizontal: SPACE[4],
+                paddingVertical: SPACE[2],
               }}
             />
+
+            <Text
+              style={{
+                fontSize: FONT_SIZE.micro,
+                lineHeight: LINE_HEIGHT.micro,
+                fontFamily: MONO,
+                numberOfLines: 1,
+              }}
+              class="text-muted-foreground/55"
+            >
+              $$
+            </Text>
           </View>
 
-          {/* Bottom layer: live KaTeX preview */}
-          <View
-            style={{
-              minHeight: 48,
-              paddingHorizontal: SPACE[16],
-              paddingVertical: SPACE[12],
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-          >
-            <If
-              when={displaySource().length > 0}
-              else={
-                <Text
-                  style={{
-                    fontSize: FONT_SIZE.micro,
-                    lineHeight: LINE_HEIGHT.micro,
-                    numberOfLines: 1,
-                    textOverflow: "ellipsis",
-                  }}
-                  class="text-muted-foreground"
-                >
-                  {edText("实时预览", "Live preview")}
-                </Text>
-              }
+          {/* Live KaTeX preview appears quietly only when non-empty */}
+          <If when={displaySource().length > 0}>
+            <View
+              class="border-t border-border/50 bg-card/60"
+              style={{
+                paddingHorizontal: SPACE[16],
+                paddingVertical: SPACE[8],
+                alignItems: "center",
+                justifyContent: "center",
+              }}
             >
               <TextView
                 markdown={displaySource()}
@@ -660,8 +564,8 @@ export function BlockMathNodeView(props: RichNodeViewProps) {
                 classes={BLOCK_MATH_CLASSES}
                 styles={BLOCK_MATH_STYLES}
               />
-            </If>
-          </View>
+            </View>
+          </If>
         </View>
       </If>
     </View>
