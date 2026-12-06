@@ -489,8 +489,13 @@ pub fn init_workspace_with_options(
 ) -> Result<Workspace> {
     let dir = dir.as_ref();
     fs::create_dir_all(dir).map_err(|e| io(dir.display(), e))?;
+    let selected_tpl = options.template.map(str::trim).filter(|s| !s.is_empty());
     let subdirs: &[&str] = if options.lazy_authoring_dirs {
-        &["templates"]
+        if selected_tpl.is_some() {
+            &["templates"]
+        } else {
+            &[]
+        }
     } else {
         &["problems", "contests", "templates"]
     };
@@ -499,7 +504,6 @@ pub fn init_workspace_with_options(
         fs::create_dir_all(&p).map_err(|e| io(p.display(), e))?;
     }
 
-    let selected_tpl = options.template.map(str::trim).filter(|s| !s.is_empty());
     let ws_file = dir.join(WORKSPACE_FILE);
     if fs::symlink_metadata(&ws_file).is_err() {
         let content = match selected_tpl {
@@ -509,12 +513,24 @@ pub fn init_workspace_with_options(
         write_atomic(&ws_file, content.as_bytes()).map_err(|e| io(ws_file.display(), e))?;
     }
 
-    let seed_id = selected_tpl.unwrap_or("olymp-classic");
-    for id in [seed_id, "trd-compact", "trd-book"] {
-        if let Some(src) = xcpc_domain::preset_source(id) {
-            let tpl_file = dir.join("templates").join(format!("{id}.typ"));
+    if options.lazy_authoring_dirs {
+        if let Some(seed_id) = selected_tpl
+            && let Some(src) = xcpc_domain::preset_source(seed_id)
+        {
+            let tpl_file = dir.join("templates").join(format!("{seed_id}.typ"));
             if fs::symlink_metadata(&tpl_file).is_err() {
                 write_atomic(&tpl_file, src.as_bytes()).map_err(|e| io(tpl_file.display(), e))?;
+            }
+        }
+    } else {
+        let seed_id = selected_tpl.unwrap_or("olymp-classic");
+        for id in [seed_id, "trd-compact", "trd-book"] {
+            if let Some(src) = xcpc_domain::preset_source(id) {
+                let tpl_file = dir.join("templates").join(format!("{id}.typ"));
+                if fs::symlink_metadata(&tpl_file).is_err() {
+                    write_atomic(&tpl_file, src.as_bytes())
+                        .map_err(|e| io(tpl_file.display(), e))?;
+                }
             }
         }
     }

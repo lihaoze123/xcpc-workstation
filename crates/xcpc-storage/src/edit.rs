@@ -412,6 +412,57 @@ impl Workspace {
 
     // ---- Problem mutations -------------------------------------------------------------
 
+    /// Lazily seeds the workspace's default statement template (`templates/<id>.typ`)
+    /// when a training-first workspace creates its first problem or contest.
+    pub(crate) fn ensure_default_statement_template(&self) -> Result<()> {
+        if self.read_only {
+            return Ok(());
+        }
+        let tpl_dir = self.root.join("templates");
+        let has_any_typ = fs::read_dir(&tpl_dir)
+            .ok()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|e| {
+                let name = e.file_name();
+                let s = name.to_string_lossy();
+                s.ends_with(".typ") && s != "preamble.typ"
+            });
+        if has_any_typ {
+            return Ok(());
+        }
+        let default_id = self
+            .read_text(WORKSPACE_FILE)
+            .ok()
+            .and_then(|raw| parse_doc(WORKSPACE_FILE, &raw).ok())
+            .and_then(|doc| {
+                doc.get("template")
+                    .and_then(|item| item.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+            })
+            .unwrap_or_else(|| "olymp-classic".to_owned());
+        let Some(src) = xcpc_domain::preset_source(&default_id)
+            .or_else(|| xcpc_domain::preset_source("olymp-classic"))
+        else {
+            return Ok(());
+        };
+        let seed_id = if xcpc_domain::preset_source(&default_id).is_some() {
+            default_id
+        } else {
+            "olymp-classic".to_owned()
+        };
+        fs::create_dir_all(&tpl_dir).map_err(|e| io("templates", e))?;
+        let rel = format!("templates/{seed_id}.typ");
+        let path = self.resolve(&rel)?;
+        if fs::symlink_metadata(&path).is_err() {
+            write_atomic(&path, src.as_bytes()).map_err(|e| io(&rel, e))?;
+        }
+        Ok(())
+    }
+
     /// Creates a new problem directory with `problem.toml`, a `statement.md` skeleton,
     /// and an empty `samples/` directory.
     pub fn create_problem(&self, id: &str, title: &str) -> Result<Problem> {
@@ -447,6 +498,7 @@ impl Workspace {
         fs::create_dir_all(&samples_path).map_err(|e| io(&samples_rel, e))?;
         // Re-check after creating directories in case a symlink appeared in the chain.
         self.resolve(&samples_rel)?;
+        self.ensure_default_statement_template()?;
 
         let mut doc = DocumentMut::new();
         doc["title"] = toml_edit::value(title);
@@ -1173,6 +1225,7 @@ impl Workspace {
         let mut doc = match self.read_text(&rel) {
             Ok(raw) => parse_doc(&rel, &raw)?,
             Err(Error::NotFound(_)) => {
+                self.ensure_default_statement_template()?;
                 let mut d = DocumentMut::new();
                 let default_name = meta_patch.and_then(|p| p.name.as_deref()).unwrap_or(id);
                 d["name"] = toml_edit::value(default_name);

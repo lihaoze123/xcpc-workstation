@@ -2923,25 +2923,27 @@ fn init_training_workspace_lazily_creates_authoring_dirs() {
     let target = dir.path().join("competitor-ws");
     let ws = init_training_workspace(&target, None).unwrap();
 
-    // Base workspace files exist, but empty problems/ and contests/ are NOT created upfront.
+    // Base workspace files exist, but empty problems/, contests/, and templates/ are NOT created upfront.
     assert!(target.join("workspace.toml").is_file());
-    assert!(target.join("templates").is_dir());
     assert!(target.join(".gitignore").is_file());
     assert!(target.join("AGENTS.md").is_file());
+    assert!(!target.join("templates").exists());
     assert!(!target.join("problems").exists());
     assert!(!target.join("contests").exists());
 
-    // Listing and indexing work seamlessly when problems/ and contests/ are absent.
+    // Listing and indexing work seamlessly when problems/, contests/, and templates/ are absent.
     assert!(ws.list_problems().unwrap().is_empty());
     assert!(ws.list_contests().unwrap().is_empty());
     let index = WorkspaceIndex::scan(&ws).unwrap();
     assert!(index.problems().is_empty());
     assert!(index.contests().is_empty());
 
-    // Creating a problem lazily creates problems/<id>/...
+    // Creating a problem lazily creates problems/<id>/... and seeds the default statement template.
     let prob = ws.create_problem("a-plus-b", "A + B").unwrap();
     assert_eq!(prob.id, "a-plus-b");
     assert!(target.join("problems/a-plus-b/problem.toml").is_file());
+    assert!(target.join("templates/olymp-classic.typ").is_file());
+    assert!(!target.join("templates/trd-compact.typ").exists());
     assert!(!target.join("contests").exists());
 
     // Composing a contest lazily creates contests/<id>/contest.toml
