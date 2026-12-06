@@ -159,7 +159,7 @@ export function buildEditorExtensions(options: {
       link: false,
     }),
     TableKit.configure({
-      table: { resizable: true },
+      table: { resizable: true, fullWidth: true },
     }),
     ConfiguredLink,
     ExtendedImage,

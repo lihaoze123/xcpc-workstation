@@ -29,6 +29,7 @@ import {
   type RichEditorClasses,
   type RichEditorRef,
   type RichEditorStyles,
+  type RichEditorTableMenu,
   type RichNodeJSON,
 } from "nsh/base";
 import { Icon } from "../Icon";
@@ -38,6 +39,7 @@ import { CONTROL, hoverHighlightTransition, FONT_SIZE, LINE_HEIGHT, RADIUS, READ
 import { BubbleMenuBar } from "./BubbleMenuBar";
 import { mathEditRequest } from "./MathNodeViews";
 import { SourceEditor, type SourceEditorRef } from "./SourceEditor";
+import { TableMenu } from "./TableMenu";
 import {
   applyMathInputRules,
   applyTagInputRules,
@@ -78,11 +80,16 @@ const RICH_CLASSES: RichEditorClasses = {
   caret: "bg-foreground",
   selection: "bg-primary/20",
   placeholder: "text-muted-foreground/55",
-  selectedNode: "rounded-md",
+  selectedNode: "rounded-md ring-2 ring-ring/50",
   dropCursor: "bg-primary rounded-full",
   listMarker: "text-muted-foreground",
   taskCheckbox:
     "size-4 mr-2 mt-1 rounded border border-border cursor-pointer transition duration-150 ease-out hover:border-foreground/40 hover:bg-foreground/5 checked:bg-primary checked:border-primary checked:hover:bg-primary/80",
+  taskCheckmark: "text-primary-foreground",
+  selectedCell: "bg-primary/15",
+  tableGrip: "bg-border hover:bg-primary/70",
+  tableResizeHandle: "bg-primary/70",
+  tableDropIndicator: "bg-primary",
   nodes: {
     "heading[level=1]": "mt-8 mb-3 first:mt-0 font-semibold tracking-tight text-foreground",
     "heading[level=2]": "mt-7 mb-2 first:mt-0 font-semibold tracking-tight text-foreground",
@@ -117,11 +124,16 @@ const STREAM_CLASSES: RichEditorClasses = {
   caret: "bg-foreground",
   selection: "bg-primary/20",
   placeholder: "text-muted-foreground/55",
-  selectedNode: "rounded-md",
+  selectedNode: "rounded-md ring-2 ring-ring/50",
   dropCursor: "bg-primary rounded-full",
   listMarker: "text-muted-foreground",
   taskCheckbox:
     "size-4 mr-2 mt-1 rounded border border-border cursor-pointer transition duration-150 ease-out hover:border-foreground/40 hover:bg-foreground/5 checked:bg-primary checked:border-primary checked:hover:bg-primary/80",
+  taskCheckmark: "text-primary-foreground",
+  selectedCell: "bg-primary/15",
+  tableGrip: "bg-border hover:bg-primary/70",
+  tableResizeHandle: "bg-primary/70",
+  tableDropIndicator: "bg-primary",
   nodes: {
     "heading[level=1]": "mt-4 mb-1.5 first:mt-0 font-semibold tracking-tight text-foreground",
     "heading[level=2]": "mt-4 mb-1.5 first:mt-0 font-semibold tracking-tight text-foreground",
@@ -259,6 +271,7 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
   // A range of text is selected: the format bar shows and the `+` handle goes.
   const rangeSelected = signal(false);
   const hoveredBlock = signal<HoveredBlock | null>(null);
+  const tableMenu = signal<RichEditorTableMenu | null>(null);
   // Where the pointer was at its last move over the editor: a menu row under a resting pointer is not hovered.
   let lastPointer = { x: -1, y: -1 };
 
@@ -522,6 +535,7 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
       // Rich -> Source: snapshot latest rich markdown.
       closeSlash();
       hoveredBlock.set(null);
+      tableMenu.set(null);
       if (mentionWasActive) {
         mentionWasActive = false;
         latestMention = null;
@@ -706,7 +720,8 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
   }
 
   // The handle shows for the block under the pointer, unless a menu or the format bar is up.
-  const handleShown = () => hoveredBlock() !== null && !slashOpen() && !mentionOpen() && !rangeSelected();
+  const handleShown = () =>
+    hoveredBlock() !== null && !slashOpen() && !mentionOpen() && !rangeSelected() && tableMenu() === null;
 
   /** What floats by the caret or the selection: the `/` menu, `@` mention menu, else the format bar. */
   const bubble = () => {
@@ -863,6 +878,9 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
           bubbleMenu={bubble()}
           bubbleMenuPlacement={slashOpen() || mentionOpen() ? "bottom" : "top"}
           bubbleMenuOffset={SPACE[6]}
+          onTableMenu={(e) => {
+            if (!props.readOnly) tableMenu.set(e);
+          }}
           contentLayer={
             props.mode === "block" && !props.readOnly ? (
               // Always mounted, shown by opacity: a view re-mounted into `contentLayer` after
@@ -896,6 +914,13 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
           }
         />
 
+      </If>
+      <If when={tableMenu() !== null}>
+        <TableMenu
+          menu={tableMenu()!}
+          session={session}
+          onClose={() => tableMenu.set(null)}
+        />
       </If>
     </View>
   );
