@@ -36,7 +36,7 @@ import { Icon } from "../Icon";
 import { FOCUS_RING, tip } from "../kit";
 import { MarkdownEditor, type MarkdownEditorActions } from "../studio/MarkdownEditor";
 import { MONO, SANS } from "../theme";
-import { colorTransition, CONTROL, FONT_SIZE, LINE_HEIGHT, RADIUS, SPACE } from "../tokens";
+import { colorTransition, CONTROL, hoverHighlightTransition, FONT_SIZE, LINE_HEIGHT, RADIUS, SPACE } from "../tokens";
 import { BubbleMenuBar } from "./BubbleMenuBar";
 import {
   applyMathInputRules,
@@ -114,23 +114,16 @@ function blocksAround(
   session: ReturnType<typeof createRichEditor>,
   pos: number,
 ): { type: string; start: number; end: number }[] {
-  let at = session.resolve(pos) as ResolvedPos | null;
-  if (!at || typeof at.depth !== "number") return [];
+  let at = session.resolve(pos) as ResolvedPos;
+  // Between blocks (a leaf has no inside): the block after it.
   if (at.depth === 0) {
     const node = session.nodeAt(pos);
-    if (node) return [{ type: node.type ?? "", start: pos, end: pos + 1 }];
-    // At the very end of the document (e.g. hovering an empty single-paragraph doc), step back 1 into the last block.
-    if (pos > 0) {
-      at = session.resolve(pos - 1) as ResolvedPos | null;
-      if (!at || typeof at.depth !== "number") return [];
-    } else {
-      return [];
-    }
+    return node ? [{ type: node.type ?? "", start: pos, end: pos + 1 }] : [];
   }
   const around: { type: string; start: number; end: number }[] = [];
-  while (at && at.depth > 0) {
+  while (at.depth > 0) {
     around.push({ type: at.parent, start: at.start - 1, end: at.end });
-    at = session.resolve(at.start - 1) as ResolvedPos | null;
+    at = session.resolve(at.start - 1) as ResolvedPos;
   }
   return around;
 }
@@ -246,22 +239,6 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
     doc: initialDoc,
     editable: !props.readOnly,
   });
-
-  function isPlainEmptyParagraphDoc(): boolean {
-    if (disposed) return false;
-    const doc = session.doc;
-    const children = doc.content ?? [];
-    if (children.length !== 1) return false;
-    const first = children[0];
-    if (first?.type !== "paragraph") return false;
-    if (!first.content || first.content.length === 0) return true;
-    return first.content.every((c) => c.type === "text" && (!c.text || c.text.length === 0));
-  }
-
-  const showPlaceholder = () => {
-    void rev();
-    return Boolean(props.placeholder) && isPlainEmptyParagraphDoc();
-  };
 
   function syncSlashSuggestion() {
     const st = session.suggestion(SLASH_SUGGESTION_KEY);
@@ -393,13 +370,6 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
   const offTransaction = session.on("transaction", () => {
     if (disposed) return;
     syncSuggestions();
-  });
-
-  const offBlur = session.on("blur", () => {
-    if (disposed) return;
-    if (untracked(slashMenu)?.source !== "plus") {
-      hoveredBlock.set(null);
-    }
   });
 
   // Sync `readOnly` and shortcut plugin capture flags reactively.
@@ -554,7 +524,6 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
     offUpdate();
     offSelection();
     offTransaction();
-    offBlur();
     submitPlugin.dispose();
     cancelPlugin.dispose();
     session.dispose();
@@ -614,13 +583,9 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
       return;
     }
     const pos = session.posAtPageCoords(e.pagePosition);
-    if (pos === null || pos === undefined) return;
-    try {
-      const next = computeHandleAtPos(pos);
-      if (next) applyHandle(next);
-    } catch {
-      // Ignore transient positions during rapid edits.
-    }
+    if (pos === null) return;
+    const next = computeHandleAtPos(pos);
+    if (next) applyHandle(next);
   }
 
   function openPlusMenu(block: HoveredBlock) {
@@ -666,6 +631,8 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
     }
     session.focus();
   }
+
+  const handleShown = () => hoveredBlock() !== null && slashMenu() === null;
 
   const richStyles = (): RichEditorStyles => {
     const isBlock = props.mode === "block";
@@ -783,12 +750,11 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
           testID="rich-editor-host"
           editor={session}
           editable={!props.readOnly}
-          placeholder={showPlaceholder() ? (props.placeholder ?? "") : ""}
+          placeholder={props.placeholder}
           autoFocus={props.autoFocus}
           classes={RICH_CLASSES}
           styles={richStyles()}
           style={{ flex: 1, width: "100%" }}
-          onMouseMove={(e) => handleMouseMove(e)}
           onContentSizeChange={(e) => {
             if (props.mode === "stream") {
               contentHeight.set(e.contentSize.height);
@@ -813,30 +779,33 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
           bubbleMenu={<BubbleMenuBar session={session} revision={rev} />}
           contentLayer={
             props.mode === "block" && !props.readOnly ? (
-              <If when={hoveredBlock() !== null && slashMenu() === null}>
-                <View
-                  testID="block-insert-plus"
-                  onPress={() => {
-                    const b = untracked(hoveredBlock);
-                    if (b) openPlusMenu(b);
-                  }}
-                  tooltip={tip(edText("插入块", "Insert block"))}
-                  class={`bg-transparent hover:bg-accent ${FOCUS_RING}`}
-                  style={{
-                    position: "absolute",
-                    left: hoveredBlock()?.left ?? SPACE[4],
-                    top: hoveredBlock()?.top ?? SPACE[0],
-                    width: CONTROL.sm,
-                    height: CONTROL.sm,
-                    borderRadius: RADIUS.sm,
-                    alignItems: "center",
-                    justifyContent: "center",
-                    ...colorTransition(),
-                  }}
-                >
-                  <Icon name="plus" size="sm" tone="muted-foreground" />
-                </View>
-              </If>
+              // Always mounted, shown by opacity: a view re-mounted into `contentLayer` after
+              // unmounting is not painted until a later style change (NSH 0.7.1), so the handle
+              // never goes through `<If>`.
+              <View
+                testID="block-insert-plus"
+                onPress={() => {
+                  const b = untracked(hoveredBlock);
+                  if (b) openPlusMenu(b);
+                }}
+                tooltip={tip(edText("插入块", "Insert block"))}
+                class={`bg-transparent hover:bg-accent ${FOCUS_RING}`}
+                style={{
+                  position: "absolute",
+                  left: hoveredBlock()?.left ?? SPACE[4],
+                  top: hoveredBlock()?.top ?? SPACE[0],
+                  width: CONTROL.sm,
+                  height: CONTROL.sm,
+                  borderRadius: RADIUS.sm,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  opacity: handleShown() ? 1 : 0,
+                  pointerEvents: handleShown() ? "auto" : "none",
+                  ...hoverHighlightTransition(),
+                }}
+              >
+                <Icon name="plus" size="sm" tone="muted-foreground" />
+              </View>
             ) : undefined
           }
         />
