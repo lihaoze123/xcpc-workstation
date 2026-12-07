@@ -261,14 +261,14 @@ description = "支持声明式参数与配套徽标资源的试题册模板。"
 | `label` | `str` 或 `none` | 比赛题号（如 `"A"`；单题题解模式下为 `none`）。 |
 | `title` | `str` | 题目标题（已应用比赛覆写）。 |
 | `author` | `str` 或 `none` | 题目作者。 |
-| `rating` | `int` 或 `none` | 题目难度评分。 |
+| `difficulty` | `int` 或 `none` | 题目难度，`1` 很简单 … `5` 很难。 |
 | `tags` | `array<str>` | 题目标签列表。 |
 | `sources` | `array<dict>` | 外部来源列表，每项为 `(platform: ..., id: ..., url: ...)`。 |
 | `input` / `output` | `str` 或 `none` | 输入 / 输出文件名（标准 I/O 时为 `none`）。 |
 | `time-limit` / `memory-limit` | `str` 或 `none` | 按 `language` 格式化后的时间与内存限制（如 `"1 秒"`、`"256 MB"`）。 |
 | `samples` | `array<(str, str)>` | 样例 `(输入, 输出)` 二元组列表。 |
 | `options` | `dict` | 单题级模板参数（`problem.toml` 对应模板参数及 `show-metadata`）。 |
-| `meta` | `array<str>` | 供题解头展示的摘要项（作者、标签、外部来源，不含 rating）。 |
+| `meta` | `array<str>` | 供题解头展示的摘要项（作者、标签、外部来源，不含难度）。 |
 | `body` | `content` | 已由 Markdown + 数学公式管线转换好的 Typst 正文内容。 |
 
 #### 团队参考手册（TRD）模式（`kind = "trd"`）

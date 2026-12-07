@@ -51,11 +51,11 @@ Located at `problems/<slug>/problem.toml`. The directory name `<slug>` is the pe
 | :--- | :--- | :--- | :--- |
 | `title` | `string` | Yes | Problem title. |
 | `group` | `string` | No | Name of the persistent problem group. |
-| `rating` | `integer` | No | Problem difficulty rating (non-negative integer, reserved for problem authors; left unset when ingesting from external OJs). |
+| `difficulty` | `integer` | No | Your own difficulty: `1` very easy, `2` easy, `3` medium, `4` hard, `5` very hard. Left unset when ingesting from external OJs. |
 | `tags` | `string[]` | No | List of algorithm or topic tags. |
 | `author` | `string` | No | Author attribution. |
 | `[limits]` | `table` | No | Time, memory, and file I/O limits: `time` (e.g. `"1s"`), `memory` (e.g. `"256MB"`), `input`, `output` (omit or leave empty for standard I/O). |
-| `[[source]]` | `table[]` | No | External OJ identifiers: `platform` (required), `id` (required), `url` (optional), and `difficulty` (optional platform-native difficulty string such as `"1600"` or `"入门"`, populated automatically on OJ ingestion). |
+| `[[source]]` | `table[]` | No | External OJ identifiers: `platform` (required), `id` (required), `url` (optional), and `difficulty` (optional platform-native difficulty string such as `"1600"` or `"入门"`, populated automatically on OJ ingestion; a reference only, never filtered or counted). |
 | `[template-options.<tpl>]` | `table` | No | Per-problem template option overrides, namespaced by template ID. |
 
 ### Problem Authoring & Export Fields (Optional)
@@ -74,7 +74,7 @@ Located at `problems/<slug>/problem.toml`. The directory name `<slug>` is the pe
 ```toml
 title = "Tree Beacons"
 group = "Regional Selection"
-rating = 1900
+difficulty = 3
 tags = ["tree", "dp"]
 author = "Problem Committee"
 
@@ -236,7 +236,7 @@ items = ["dsu", "segtree"]
 
 ## 6. `training/progression.toml` (Skill Tree, Sheets & Achievement Customization)
 
-Located at `training/progression.toml` (optional). Selects the active algorithm skill tree preset (built-in or supplied by a `training_pack` plugin), optionally disables built-in or plugin sheets, and overlays custom tag aliases, domains, skill nodes, or declarative achievements. For the full schema and all 27 declarative achievement metrics, see [Training Pack Plugins](../plugins/training-packs.md).
+Located at `training/progression.toml` (optional). Selects the active algorithm skill tree preset (built-in or supplied by a `training_pack` plugin), optionally disables built-in or plugin sheets, and overlays custom tag aliases, domains, skill nodes, or declarative achievements. For the full schema and all 26 declarative achievement metrics, see [Training Pack Plugins](../plugins/training-packs.md).
 
 ### Fields
 
@@ -273,7 +273,7 @@ tags = ["slope-trick"]
 [[achievements]]
 id = "team-dp-sprint"
 title = { zh = "动态规划专项突破", en = "DP Specialist" }
-description = { zh = "通过指定数量的 1900+ 难度 DP 题目", en = "Solve 1900+ rated DP problems" }
+description = { zh = "做出指定数量自评「难」及以上的 DP 题", en = "Solve DP problems you rated Hard or harder" }
 icon = "flame"
 kind = "tiered"
 tiers = [5, 15, 30, 50]
@@ -281,7 +281,7 @@ unit = { zh = "题", en = "problems" }
 
 [achievements.rule]
 metric = "ac_count"
-min_rating = 1900
+min_difficulty = 4
 tags = ["dp"]
 ```
 
@@ -330,7 +330,7 @@ Each line must specify at least one of `problem_id`, a valid `source` (non-empty
 | `title` | `string` | No | Problem title (for standalone external or offline entries). |
 | `platform` | `string` | No | Platform identifier (e.g. `"codeforces"`, `"luogu"`, `"local"`). |
 | `url` | `string` | No | External problem URL. |
-| `rating` | `integer` | No | Unified difficulty rating. |
+| `difficulty` | `integer` | No | Your own difficulty (`1`–`5`). |
 | `tags` | `string[]` | No | List of algorithm tags (defaults to empty array when omitted). |
 | `note` | `string` | No | Short note or review takeaway. |
 
@@ -338,12 +338,33 @@ Each line must specify at least one of `problem_id`, a valid `source` (non-empty
 
 ```json
 {"at":"2026-11-20T14:30:00Z","problem_id":"cf-1999a","status":"upsolved","note":"Upsolved after contest"}
-{"at":"2026-11-21T09:15:00Z","status":"ac","title":"P3805 manacher","platform":"luogu","rating":1800,"tags":["string","manacher"],"url":"https://www.luogu.com.cn/problem/P3805","note":"Watch sentinel boundary characters"}
+{"at":"2026-11-21T09:15:00Z","status":"ac","title":"P3805 manacher","platform":"luogu","difficulty":4,"tags":["string","manacher"],"url":"https://www.luogu.com.cn/problem/P3805","note":"Watch sentinel boundary characters"}
 ```
 
 ---
 
-## 9. `training/sheets/<sheet-id>.toml` (Workspace Problem Sheets)
+## 9. `training/difficulty.toml` (Self-Rated Training Difficulty)
+
+Located at `training/difficulty.toml` (optional, version-controlled). Records the difficulty you gave training problems (practice problems, synced OJ problems, VP problems). Written atomically by the desktop app, `xcpc training difficulty`, or MCP `set_training_difficulty`, preserving comments and other entries. The dashboard's difficulty distribution, submission filters, and achievement thresholds all use it; a problem without its own rating falls back to the matching library problem's `difficulty`, otherwise it is unrated.
+
+### Fields
+
+| Field | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `[problems]` | `table` | No | Keys are training keys (same as `training/logs.jsonl`, lowercase): `<platform>:<problem key>`, or `board:<contest>/<label>` for VP problems; values are `1`–`5`. |
+
+### Example
+
+```toml
+[problems]
+"codeforces:1999a" = 2
+"atcoder:abc350_g" = 5
+"board:icpc-2025-shanghai/c" = 4
+```
+
+---
+
+## 10. `training/sheets/<sheet-id>.toml` (Workspace Problem Sheets)
 
 Located at `training/sheets/<sheet-id>.toml` (optional, Git-tracked). Defines editable workspace problem sheets sharing the exact same TOML schema as the built-in sheet (`builtin:sfoi-luogu`) and declarative `training_pack` plugin sheets. A workspace sheet with the same ID overrides lower-priority sources. Written atomically by the desktop Problem Sheets view, `xcpc training sheets`, or MCP `upsert_problem_sheet`. AC states are never stored in sheet files; they are derived at runtime from `oj_sync.db`, the workspace library, and `training/logs.jsonl`.
 
@@ -381,7 +402,7 @@ skill_nodes = ["dp-linear"]
 
 ---
 
-## 10. `<dataDir>/theme.toml` (Global Appearance Theme Configuration)
+## 11. `<dataDir>/theme.toml` (Global Appearance Theme Configuration)
 
 Located in the user's global data directory at `<dataDir>/theme.toml` (optional, stored outside the workspace and never committed to Git). It serves as the single configuration source for desktop UI color presets, manual semantic token overrides, editor typography, and corner radius.
 
@@ -414,7 +435,7 @@ base = 8
 
 ---
 
-## 11. `notes/<id>.md` (Notes)
+## 12. `notes/<id>.md` (Notes)
 
 Located under the workspace's `notes/`, one Markdown file per note; the file stem is the note's ID. Notes created by the app are named after their creation time (`YYYYMMDD-HHmmss.md`), and pasted images go to `notes/assets/`.
 

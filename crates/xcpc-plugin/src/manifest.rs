@@ -225,9 +225,6 @@ pub struct DifficultyTierSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label_en: Option<String>,
     pub color: String,
-    /// Default cross-platform z-index priority (required for `kind = "tiers"`, optional anchor for `kind = "rating"`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub priority: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -967,11 +964,6 @@ fn validate_difficulty_spec(diff: &DifficultySpec) -> Result<()> {
                 if !seen_values.insert(value) {
                     return Err(PluginError::ManifestInvalid(format!(
                         "manifest.difficulty.tiers[{idx}] has duplicate value '{value}'"
-                    )));
-                }
-                if tier.priority.is_none() {
-                    return Err(PluginError::ManifestInvalid(format!(
-                        "manifest.difficulty.tiers[{idx}] requires 'priority' when kind = \"tiers\""
                     )));
                 }
                 if tier.label.trim().is_empty() {

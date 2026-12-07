@@ -114,7 +114,7 @@ fn setup_workspace() -> tempfile::TempDir {
     fs::write(
         p1.join("problem.toml"),
         r#"title = "Alpha Sum"
-rating = 1200
+difficulty = 2
 tags = ["greedy", "math"]
 author = "Alice"
 
@@ -139,13 +139,13 @@ url = "https://codeforces.com/problemset/problem/1999/A"
     fs::write(p1.join("samples/01.ans"), "3\n").unwrap();
     fs::write(p1.join("solutions/std.cpp"), "int main() { return 0; }\n").unwrap();
 
-    // Problem 2: beta (higher rating, atcoder source, no editorial, no solutions)
+    // Problem 2: beta (harder, atcoder source, no editorial, no solutions)
     let p2 = dir.path().join("problems/beta");
     fs::create_dir_all(p2.join("samples")).unwrap();
     fs::write(
         p2.join("problem.toml"),
         r#"title = "Beta Tree"
-rating = 2100
+difficulty = 4
 tags = ["dp", "trees"]
 
 [limits]
@@ -179,7 +179,7 @@ fn tools_list_has_all_ten_tools_and_no_unfreeze() {
 
     let list = client.request("tools/list", json!({}));
     let tools = list["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 67);
+    assert_eq!(tools.len(), 63);
 
     let mut read_only_map = std::collections::BTreeMap::new();
     for tool in tools {
@@ -208,7 +208,6 @@ fn tools_list_has_all_ten_tools_and_no_unfreeze() {
         "list_problem_sheets",
         "get_problem_sheet",
         "get_oj_platforms_metadata",
-        "list_difficulty_priorities",
         "search_snippets",
         "get_snippet",
         "get_trd",
@@ -261,10 +260,7 @@ fn tools_list_has_all_ten_tools_and_no_unfreeze() {
         "upsert_problem_sheet",
         "ingest_problem",
         "log_training_record",
-        "set_platform_difficulty_priority",
-        "reset_platform_difficulty_priority",
-        "set_problem_priority_override",
-        "reset_problem_priority_override",
+        "set_training_difficulty",
         "write_snippet",
         "compose_trd",
         "freeze_trd",
@@ -306,10 +302,10 @@ fn search_get_and_write_problem_with_hash_conflict_and_whitelist() {
     assert_eq!(probs[0]["has_editorial"], true);
     assert_eq!(probs[0]["has_solutions"], true);
 
-    // 2. search_problems by tags, rating range, platform, and `text` alias.
+    // 2. search_problems by tags, difficulty range, platform, and `text` alias.
     let res_tag = client.call_tool(
         "search_problems",
-        json!({ "tags": ["dp", "trees"], "rating_min": 2000, "rating_max": 2200, "platform": "atcoder" }),
+        json!({ "tags": ["dp", "trees"], "difficulty_min": 4, "difficulty_max": 4, "platform": "atcoder" }),
     );
     let probs_tag = res_tag["structuredContent"]["problems"].as_array().unwrap();
     assert_eq!(probs_tag.len(), 1);
@@ -346,7 +342,7 @@ fn search_get_and_write_problem_with_hash_conflict_and_whitelist() {
         json!({
             "id": "gamma",
             "files": {
-                "problem.toml": "title = \"Gamma\"\nrating = 1600\ntags = [\"graph\"]\n",
+                "problem.toml": "title = \"Gamma\"\ndifficulty = 3\ntags = [\"graph\"]\n",
                 "statement.md": "图论题。\n\n## 输入格式\n\n$n, m$。\n\n## 输出格式\n\n答案。\n",
                 "samples/01.in": "3 2\n",
                 "samples/01.ans": "2\n",
@@ -621,8 +617,10 @@ fn contest_compose_override_pages_lint_freeze_and_frozen_guard() {
     assert!(items[0]["count"].as_u64().unwrap() >= 1);
     assert!(items[1]["first"].as_u64().unwrap() > items[0]["first"].as_u64().unwrap());
     assert_eq!(detail["stats"]["problem_count"], 2);
-    assert_eq!(detail["stats"]["rating_distribution"]["1200-1599"], 1);
-    assert_eq!(detail["stats"]["rating_distribution"]["2000-2399"], 1);
+    assert_eq!(
+        detail["stats"]["difficulty_distribution"]["levels"],
+        json!([0, 1, 0, 1, 0])
+    );
 
     // 6. get_contest without id lists the contest.
     let listed = client.call_tool("get_contest", json!({}));
@@ -1368,7 +1366,7 @@ fn mcp_groups_search_batch_update_delete_and_read_only() {
         json!(["校赛备选", "省赛候选"])
     );
 
-    // 2. `batch_update_problems`: set group, tags, rating.
+    // 2. `batch_update_problems`: set group, tags, difficulty.
     let upd = client.call_tool(
         "batch_update_problems",
         json!({
@@ -1376,7 +1374,7 @@ fn mcp_groups_search_batch_update_delete_and_read_only() {
             "group": "省赛候选",
             "tags_add": ["dp"],
             "tags_remove": ["math"],
-            "rating": 1700,
+            "difficulty": 3,
         }),
     );
     assert_ne!(upd["isError"], true, "{upd}");
@@ -1421,10 +1419,15 @@ fn mcp_groups_search_batch_update_delete_and_read_only() {
     assert_ne!(del_g["isError"], true, "{del_g}");
     assert_eq!(del_g["structuredContent"]["ungrouped_problems"], 1);
 
-    // Clear rating with null.
+    // Clear difficulty with null; out-of-range levels are rejected.
+    let bad = client.call_tool(
+        "batch_update_problems",
+        json!({ "ids": ["alpha"], "difficulty": 6 }),
+    );
+    assert_eq!(bad["isError"], true, "{bad}");
     let clr = client.call_tool(
         "batch_update_problems",
-        json!({ "ids": ["alpha"], "rating": null }),
+        json!({ "ids": ["alpha"], "difficulty": null }),
     );
     assert_ne!(clr["isError"], true, "{clr}");
     assert_eq!(clr["structuredContent"]["succeeded"], 1);
@@ -1472,7 +1475,7 @@ fn mcp_groups_search_batch_update_delete_and_read_only() {
         ),
         (
             "batch_update_problems",
-            json!({ "ids": ["alpha"], "rating": 1000 }),
+            json!({ "ids": ["alpha"], "difficulty": 1 }),
         ),
         ("batch_delete_problems", json!({ "ids": ["alpha"] })),
         (
@@ -1800,7 +1803,7 @@ fn mcp_manual_training_log() {
         json!({
             "title": "Luogu P1001",
             "platform": "luogu",
-            "rating": 1200,
+            "difficulty": 2,
             "tags": ["implementation", "math"],
             "status": "ac",
             "at": "2026-11-24T10:00:00Z",
@@ -1813,7 +1816,7 @@ fn mcp_manual_training_log() {
     assert!(sc["library_problem_id"].is_null());
     assert_eq!(sc["entry"]["title"], "Luogu P1001");
     assert_eq!(sc["entry"]["platform"], "luogu");
-    assert_eq!(sc["entry"]["rating"], 1200);
+    assert_eq!(sc["entry"]["difficulty"], 2);
     assert_eq!(sc["entry"]["status"], "ac");
     assert_eq!(sc["entry"]["note"], "warm-up");
 

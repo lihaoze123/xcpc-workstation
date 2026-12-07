@@ -69,7 +69,7 @@ const EXAMPLE_FILES: &[(&str, &str)] = &[
     (
         "problems/crc-check/problem.toml",
         r#"title = "循环冗余校验"
-rating = 1400
+difficulty = 2
 tags = ["implementation", "bitmask", "crc", "typst"]
 group = "出版精选"
 
@@ -547,7 +547,7 @@ int main() {
     (
         "problems/tree-beacon/problem.toml",
         r#"title = "树上信标"
-rating = 1900
+difficulty = 3
 tags = ["trees", "dp", "heavy-light", "graph"]
 group = "出版精选"
 
@@ -797,7 +797,7 @@ int main() {
     (
         "problems/typst-showcase/problem.toml",
         r#"title = "Typst 排版与绘图能力展示"
-rating = 2400
+difficulty = 5
 tags = ["typst", "cetz", "pinit", "showcase"]
 group = "出版精选"
 
@@ -1084,7 +1084,7 @@ int main() {
     (
         "problems/interval-sum/problem.toml",
         r#"title = "区间求和"
-rating = 900
+difficulty = 1
 tags = ["prefix-sum", "implementation"]
 group = "本地出题包"
 author = "XCPC 命题组"
@@ -1153,7 +1153,7 @@ expect = "WA"
     (
         "problems/hidden-peak/problem.toml",
         r#"title = "隐藏的山峰"
-rating = 1500
+difficulty = 2
 tags = ["interactive", "binary-search", "subtasks"]
 group = "本地出题包"
 author = "XCPC 命题组"
@@ -1238,7 +1238,7 @@ expect = "ILE"
     (
         "problems/secret-relay/problem.toml",
         r#"title = "双轮密信中继"
-rating = 1800
+difficulty = 3
 tags = ["interactive", "communication", "bitmasks"]
 group = "本地出题包"
 author = "XCPC 命题组"
@@ -1307,7 +1307,7 @@ expect = "ILE"
     (
         "problems/weighted-walk/problem.toml",
         r#"title = "带权阶梯漫步"
-rating = 1700
+difficulty = 3
 tags = ["math", "subtasks", "partial-score"]
 group = "本地出题包"
 author = "XCPC 命题组"
@@ -1393,7 +1393,7 @@ score = [60, 70]
     (
         "problems/bipartite-coloring/problem.toml",
         r#"title = "二分图染色"
-rating = 1300
+difficulty = 2
 tags = ["graphs", "bfs", "bipartite"]
 group = "省赛候选"
 
@@ -1427,7 +1427,7 @@ id = "1144F"
     (
         "problems/flow-network-cut/problem.toml",
         r#"title = "网络最小割"
-rating = 2200
+difficulty = 4
 tags = ["flows", "graphs", "min-cut"]
 group = "省赛候选"
 
@@ -1461,7 +1461,7 @@ id = "abc326_g"
     (
         "problems/suffix-automaton-lcp/problem.toml",
         r#"title = "后缀自动机最长公共前缀"
-rating = 2500
+difficulty = 5
 tags = ["strings", "sam", "data-structures"]
 group = "省赛候选"
 
@@ -1495,7 +1495,7 @@ id = "8412"
     (
         "problems/bracket-balance/problem.toml",
         r#"title = "括号匹配修复"
-rating = 1100
+difficulty = 1
 tags = ["greedy", "stacks"]
 group = "待整理"
 

@@ -57,8 +57,6 @@ pub struct ProblemDraft {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tags: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rating: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub time_limit: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory_limit: Option<String>,
@@ -551,7 +549,6 @@ fn apply_single_problem(workspace: &Workspace, draft: &ProblemDraft) -> Result<(
         sources: draft.source.iter().cloned().collect(),
         tags: draft.tags.clone().unwrap_or_default(),
         difficulty: None,
-        rating: draft.rating,
     };
     workspace
         .create_problem_with_options(&slug, &title, &options)

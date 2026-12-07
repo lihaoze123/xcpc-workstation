@@ -7,7 +7,7 @@ import { computed, effect, keymap, Scroll, signal, Text, View, type ScrollRef, t
 import { ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import { Menu as DesktopMenu } from "nsh/desktop";
 import type { PreviewRequest, WorkspaceContest } from "xcpc-workstation/native";
-import { Btn, DelayedSpinner, FOCUS_RING, RatingBadge, tip, TruncText } from "./kit";
+import { Btn, DelayedSpinner, DifficultyText, FOCUS_RING, tip, TruncText } from "./kit";
 import { t } from "./i18n";
 import { Icon } from "./Icon";
 import { AppMenu, MoreTrigger, PrimarySplitBtn } from "./Menu";
@@ -487,7 +487,7 @@ function ContestPanel(props: { id: string; active: boolean }) {
     return ordered.map((item, i) => ({ item, label: ls[i] }));
   });
 
-  const hasRated = computed(() => items().some((x) => x.item.rating != null));
+  const hasRated = computed(() => items().some((x) => x.item.difficulty != null));
   const canDrag = () => !viewOnly() && items().length > 1;
   // P-3: date, then subtitle, spaced (no separators); the language shows only when not the default (中文).
   const metaItems = computed(() =>
@@ -836,9 +836,7 @@ function ContestPanel(props: { id: string; active: boolean }) {
                             {[x().item.limits.time, x().item.limits.memory].filter(Boolean).join(" / ")}
                           </Text>
                           <If when={hasRated()}>
-                            <View style={{ width: 44, flexShrink: 0, alignItems: "flex-end" }}>
-                              <RatingBadge rating={x().item.rating} />
-                            </View>
+                            <DifficultyText level={x().item.difficulty} />
                           </If>
                         </View>
                       );

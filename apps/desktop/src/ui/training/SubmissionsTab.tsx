@@ -13,8 +13,8 @@ import { AppMenu, type MenuEntry } from "../Menu";
 import { colorTransition } from "../tokens";
 import { info, openStudio } from "../store";
 import { showToast } from "../Toast";
-import { localizedTierLabel } from "./difficulty";
 import { addToPractice } from "./PracticeTab";
+import { DIFFICULTY_LEVELS, difficultyLabel } from "../logic";
 import { ojPlatformsMetadataMap } from "./difficultyState";
 import { isEn, zhEn } from "./locale";
 import {
@@ -35,25 +35,6 @@ import {
 
 import { CONTROL, FONT_SIZE, FONT_WEIGHT, RADIUS, ROW, SPACE, TOOLBAR } from "../tokens";
 type ResultFilterKind = "all" | "passed" | "failed";
-
-interface DifficultyPreset {
-  id: string;
-  labelZh: string;
-  labelEn: string;
-  minRating: number | null;
-  maxRating: number | null;
-}
-
-const DIFFICULTY_PRESETS: readonly DifficultyPreset[] = [
-  { id: "all", labelZh: "全部难度", labelEn: "All Diff", minRating: null, maxRating: null },
-  // Unified rating bands (G-2), the same as Core's `RatingBand`.
-  { id: "lt1200", labelZh: "<1200", labelEn: "<1200", minRating: null, maxRating: 1199 },
-  { id: "1200", labelZh: "1200–1599", labelEn: "1200–1599", minRating: 1200, maxRating: 1599 },
-  { id: "1600", labelZh: "1600–1999", labelEn: "1600–1999", minRating: 1600, maxRating: 1999 },
-  { id: "2000", labelZh: "2000–2399", labelEn: "2000–2399", minRating: 2000, maxRating: 2399 },
-  { id: "2400", labelZh: "2400–2799", labelEn: "2400–2799", minRating: 2400, maxRating: 2799 },
-  { id: "2800", labelZh: "2800+", labelEn: "2800+", minRating: 2800, maxRating: null },
-];
 
 function DropdownChip(props: {
   testID: string;
@@ -125,7 +106,7 @@ export function SubmissionsTab(props: {
   const hoveredRowKey = signal<string | undefined>(undefined);
 
   const patch = (partial: Partial<SubmissionsFilter>) => {
-    props.onFilterChange({ ...props.filter, ...partial, sortBy: "submitted_at" });
+    props.onFilterChange({ ...props.filter, ...partial });
   };
 
   const currentResultFilter = (): ResultFilterKind => {
@@ -156,7 +137,6 @@ export function SubmissionsTab(props: {
         platform: row.platform,
         problemKey: row.problem_key,
         title: row.problem_title,
-        rating: row.raw_rating,
       },
       props.submitRecord,
     );
@@ -192,20 +172,6 @@ export function SubmissionsTab(props: {
     }
     if (props.filter.platform) set.add(props.filter.platform);
     return [...set].sort();
-  });
-
-  // Single-platform context enables native difficulty filter (Phase 8E B-6).
-  const singleActivePlatform = computed(() => {
-    const p = props.filter.platform.trim().toLowerCase();
-    if (p) return p;
-    const all = effectivePlatforms();
-    return all.length === 1 ? all[0].trim().toLowerCase() : "";
-  });
-
-  const selectedPlatformSpec = computed(() => {
-    const plat = singleActivePlatform();
-    if (!plat) return null;
-    return ojPlatformsMetadataMap().get(plat)?.difficulty ?? null;
   });
 
   const platformMenuEntries = computed<MenuEntry[]>(() => [
@@ -251,75 +217,22 @@ export function SubmissionsTab(props: {
     return t("training.submissions.allVerdicts");
   };
 
-  const activeDifficultyPresets = computed<readonly DifficultyPreset[]>(() => {
-    const spec = selectedPlatformSpec();
-    if (!spec || spec.tiers.length === 0) return DIFFICULTY_PRESETS;
-    if (spec.kind === "tiers") {
-      return [
-        { id: "all", labelZh: "全部难度", labelEn: "All Diff", minRating: null, maxRating: null },
-        ...spec.tiers
-          .filter((tier) => tier.value != null)
-          .map((tier) => ({
-            id: `tier-${tier.value}`,
-            labelZh: tier.label,
-            labelEn: tier.label_en?.trim() || tier.label,
-            minRating: tier.value!,
-            maxRating: tier.value!,
-          })),
-      ];
-    }
-    // kind === "rating": the unified bands (G-2).
-    return DIFFICULTY_PRESETS;
-  });
-
-  const activeDifficultyPreset = () => {
-    const f = props.filter;
-    return activeDifficultyPresets().find((p) => p.minRating === f.minRating && p.maxRating === f.maxRating);
-  };
-
-  const hasDifficultyFilter = () =>
-    props.filter.minRating !== null || props.filter.maxRating !== null;
-
+  // Self-rated difficulty (Phase 11E): one level at a time, any platform.
+  const selectedLevel = () =>
+    props.filter.minDifficulty !== null && props.filter.minDifficulty === props.filter.maxDifficulty ? props.filter.minDifficulty : null;
+  const hasDifficultyFilter = () => props.filter.minDifficulty !== null || props.filter.maxDifficulty !== null;
   const difficultyChipLabel = () => {
-    const preset = activeDifficultyPreset();
-    if (preset && preset.id !== "all") {
-      return zhEn(`难度：${preset.labelZh}`, `Diff: ${preset.labelEn}`);
-    }
-    if (hasDifficultyFilter()) {
-      const { minRating, maxRating } = props.filter;
-      const spec = selectedPlatformSpec();
-      if (spec?.kind === "tiers" && minRating !== null && minRating === maxRating) {
-        const matched = spec.tiers.find((tier) => tier.value === minRating);
-        if (matched) {
-          const lbl = localizedTierLabel(matched, isEn());
-          return zhEn(`难度：${lbl}`, `Diff: ${lbl}`);
-        }
-      }
-      const range =
-        minRating !== null && maxRating !== null
-          ? minRating === maxRating
-            ? String(minRating)
-            : `${minRating}–${maxRating}`
-          : minRating !== null
-            ? `≥${minRating}`
-            : `<${maxRating}`;
-      return zhEn(`难度：${range}`, `Diff: ${range}`);
-    }
-    return zhEn("难度：全部", "Diff: All");
+    const lv = selectedLevel();
+    return lv !== null ? difficultyLabel(lv) : t("difficulty.title");
   };
-
-  const difficultyMenuEntries = computed<MenuEntry[]>(() =>
-    activeDifficultyPresets().map((p) => ({
-      id: p.id,
-      label: p.id === "all" ? zhEn("全部", "All") : zhEn(p.labelZh, p.labelEn),
-      checked: props.filter.minRating === p.minRating && props.filter.maxRating === p.maxRating,
-    })),
-  );
-
-  const selectDifficultyPreset = (id: string) => {
-    const preset = activeDifficultyPresets().find((p) => p.id === id);
-    if (!preset) return;
-    patch({ minRating: preset.minRating, maxRating: preset.maxRating });
+  const difficultyFilterEntries = computed<MenuEntry[]>(() => [
+    { id: "all", label: zhEn("全部", "All"), checked: !hasDifficultyFilter() },
+    { separator: true, id: "sep" },
+    ...DIFFICULTY_LEVELS.map((d) => ({ id: String(d), label: difficultyLabel(d), checked: selectedLevel() === d })),
+  ]);
+  const selectDifficulty = (id: string) => {
+    const lv = id === "all" ? null : Number(id);
+    patch({ minDifficulty: lv, maxDifficulty: lv });
   };
 
   const activeFilterCount = computed(() => hasActiveSubmissionsFilter(props.filter));
@@ -384,7 +297,7 @@ export function SubmissionsTab(props: {
           <If when={effectivePlatforms().length > 1}>
             <AppMenu
               entries={platformMenuEntries()}
-              onSelect={(plat) => patch({ platform: plat, minRating: null, maxRating: null })}
+              onSelect={(plat) => patch({ platform: plat })}
               minWidth={140}
               trigger={
                 <DropdownChip
@@ -410,21 +323,19 @@ export function SubmissionsTab(props: {
             }
           />
 
-          {/* Native difficulty dropdown: shown ONLY when a single platform is active */}
-          <If when={singleActivePlatform() !== ""}>
-            <AppMenu
-              entries={difficultyMenuEntries()}
-              onSelect={selectDifficultyPreset}
-              minWidth={148}
-              trigger={
-                <DropdownChip
-                  testID="submissions-diff-menu"
-                  label={difficultyChipLabel()}
-                  active={hasDifficultyFilter()}
-                />
-              }
-            />
-          </If>
+          {/* Self-rated difficulty dropdown */}
+          <AppMenu
+            entries={difficultyFilterEntries()}
+            onSelect={selectDifficulty}
+            minWidth={124}
+            trigger={
+              <DropdownChip
+                testID="submissions-diff-menu"
+                label={difficultyChipLabel()}
+                active={hasDifficultyFilter()}
+              />
+            }
+          />
 
           <If when={props.filter.tag !== ""}>
             <View
@@ -572,7 +483,7 @@ export function SubmissionsTab(props: {
                           </If>
                         </View>
 
-                        {/* Native difficulty badge (read-only; no priority override modal, Phase 8E B-1) */}
+                        {/* Native difficulty badge: a reference only (Phase 11E) */}
                         <View
                           testID={`submission-diff-${row().platform}-${row().problem_key}`}
                           style={{

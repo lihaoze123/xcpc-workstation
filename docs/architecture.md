@@ -105,7 +105,7 @@ erDiagram
         string title
         string format "md | latex | typst"
         string[] tags
-        int rating
+        int difficulty "1 很简单 .. 5 很难（自评）"
         json limits "time / memory / input / output"
     }
 
@@ -183,7 +183,8 @@ xcpc-workspace/
 ├── notes/                    # 笔记（Phase 10 §4）：一条一个 `<YYYYMMDD-HHmmss>.md`（frontmatter 仅 created / updated / links，正文行内 #tag；未知字段原样保留），配图在 `notes/assets/`
 └── training/
     ├── logs.jsonl            # 追加写入的极简状态事件（进 Git，仅记状态变更；VP 题以 `board:<contest>/<题号>` 标识）
-    └── bindings.json         # VP 比赛 → OJ 比赛绑定（原子写入），供 OJ 同步自动核销补题
+    ├── bindings.json         # VP 比赛 → OJ 比赛绑定（原子写入），供 OJ 同步自动核销补题
+    └── difficulty.toml       # 自评难度（Phase 11E）：训练键 → 1..5（原子写入，保留注释）
 ```
 
 - 工作区的根目录以 `workspace.toml` 为标志（Phase 1 可以是空文件）。`xcpc` 依次用 `--workspace`、`XCPC_WORKSPACE`、当前目录向上查找来确定工作区，桌面端用后两者。
@@ -242,7 +243,7 @@ flowchart LR
 
 Phase 2 的工具：
 
-- `search_problems`：可选的文本、标签、rating 区间、来源平台；返回元数据列表（ID、标题、rating、标签、来源、有无题解），不含正文。
+- `search_problems`：可选的文本、标签、难度区间（1–5）、来源平台；返回元数据列表（ID、标题、难度、标签、来源、有无题解），不含正文。
 - `get_problem`：解析后的元数据、`statement*.md` / `editorial.md` 原文及其内容哈希、样例文件列表。
 - `get_contest`：不传 `id` 时列出所有比赛；传 `id` 时返回元数据、题目列表（label、ID、覆写、每题起止页）和是否冻结。
 - `write_problem`：`id`、`files: {相对路径: 内容}`、可选的 `expected_hash`。题目不存在就创建，存在就逐个原子写入；路径只能是题目目录内的 `problem.toml`、`statement*.md`、`editorial.md`、`samples/*`、`solutions/*`、`generators/*`、`tests/*`、`checker.cpp`、`validator.cpp`、`interactor.cpp`。`problem.toml` 给的是全文，Core 只校验能否解析。

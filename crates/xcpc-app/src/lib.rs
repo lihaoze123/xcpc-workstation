@@ -538,9 +538,13 @@ impl AppController {
         self.state.batch_edit_tags(&ids, &add, &remove)
     }
 
-    /// Sets or clears `rating` across multiple problems in one batch.
-    pub fn batch_set_rating(&self, ids: Vec<String>, rating: Option<u32>) -> BatchMutationResultJs {
-        self.state.batch_set_rating(&ids, rating)
+    /// Sets or clears the difficulty (`1..=5`) across multiple problems in one batch.
+    pub fn batch_set_difficulty(
+        &self,
+        ids: Vec<String>,
+        difficulty: Option<u32>,
+    ) -> BatchMutationResultJs {
+        self.state.batch_set_difficulty(&ids, difficulty)
     }
 
     /// Atomically adds multiple problems to an existing contest, refusing if frozen/archived
@@ -1264,10 +1268,10 @@ impl AppController {
         source_id: String,
         url: String,
         tags: Vec<String>,
-        rating: Option<u32>,
+        difficulty: Option<u32>,
     ) -> CreateProblemFromUrlResultJs {
         self.state
-            .create_problem_from_url(&id, &title, &platform, &source_id, &url, tags, rating)
+            .create_problem_from_url(&id, &title, &platform, &source_id, &url, tags, difficulty)
     }
 
     /// Returns all discovered plugins, subscribed repositories, and global sync settings.
@@ -1362,10 +1366,10 @@ impl AppController {
         &self,
         window: Option<String>,
         heatmap_year: Option<i32>,
-        tag_min_rating: Option<i32>,
+        tag_min_difficulty: Option<u32>,
     ) -> JsonReportResultJs {
         self.state
-            .training_dashboard(window, heatmap_year, tag_min_rating)
+            .training_dashboard(window, heatmap_year, tag_min_difficulty)
     }
 
     /// Computes full-history training progression (skill tree & achievements) as JSON.
@@ -1462,55 +1466,19 @@ impl AppController {
     }
 
     /// Returns JSON metadata for all discovered `oj_source` plugins (`[difficulty]`, `[rating]`,
-    /// `[oj]`) combined with the user's platform-level `difficulty_priorities`.
+    /// `[oj]`), used to show native difficulty as a reference.
     pub fn oj_platforms_metadata(&self) -> JsonReportResultJs {
         self.state.oj_platforms_metadata()
     }
 
-    /// Returns JSON `{ "platforms": { ... } }` from `sync_config.json` `difficulty_priorities`.
-    pub fn get_platform_difficulty_priorities(&self) -> JsonReportResultJs {
-        self.state.get_platform_difficulty_priorities()
-    }
-
-    /// Updates a platform's default difficulty priority override in `<dataDir>/sync_config.json`.
-    pub fn set_platform_difficulty_priority(
+    /// Sets (or clears, with `None`) the self-rated difficulty (`1..=5`) of training keys
+    /// (`codeforces:1999a`, `board:<contest>/<label>`) in `training/difficulty.toml`.
+    pub fn set_training_difficulty(
         &self,
-        platform: String,
-        priority_json: String,
+        keys: Vec<String>,
+        difficulty: Option<u32>,
     ) -> ActionResult {
-        self.state
-            .set_platform_difficulty_priority(&platform, &priority_json)
-    }
-
-    /// Resets a platform's difficulty priority override in `<dataDir>/sync_config.json`.
-    pub fn reset_platform_difficulty_priority(&self, platform: String) -> ActionResult {
-        self.state.reset_platform_difficulty_priority(&platform)
-    }
-
-    /// Lists per-problem priority overrides stored in `<dataDir>/oj_sync.db`.
-    pub fn list_problem_priority_overrides(&self, platform: Option<String>) -> JsonReportResultJs {
-        self.state.list_problem_priority_overrides(platform)
-    }
-
-    /// Sets a per-problem priority override in `<dataDir>/oj_sync.db`.
-    pub fn set_problem_priority_override(
-        &self,
-        platform: String,
-        problem_key: String,
-        priority: i64,
-    ) -> ActionResult {
-        self.state
-            .set_problem_priority_override(&platform, &problem_key, priority)
-    }
-
-    /// Deletes a per-problem priority override from `<dataDir>/oj_sync.db`.
-    pub fn reset_problem_priority_override(
-        &self,
-        platform: String,
-        problem_key: String,
-    ) -> ActionResult {
-        self.state
-            .reset_problem_priority_override(&platform, &problem_key)
+        self.state.set_training_difficulty(&keys, difficulty)
     }
 
     /// Ingests an external OJ problem (by URL or `(platform, problemKey)`) into the open

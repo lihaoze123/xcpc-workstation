@@ -48,7 +48,7 @@ pub(crate) const EXAMPLE_FILES_EN: &[(&str, &str)] = &[
     (
         "problems/crc-check/problem.toml",
         r#"title = "Cyclic Redundancy Check"
-rating = 1400
+difficulty = 2
 tags = ["implementation", "bitmask", "crc", "typst"]
 group = "Publishing Showcase"
 
@@ -526,7 +526,7 @@ int main() {
     (
         "problems/tree-beacon/problem.toml",
         r#"title = "Tree Beacons"
-rating = 1900
+difficulty = 3
 tags = ["trees", "dp", "heavy-light", "graph"]
 group = "Publishing Showcase"
 
@@ -775,7 +775,7 @@ int main() {
     (
         "problems/typst-showcase/problem.toml",
         r#"title = "Typst Typesetting & Graphics Showcase"
-rating = 2400
+difficulty = 5
 tags = ["typst", "cetz", "pinit", "showcase"]
 group = "Publishing Showcase"
 
@@ -1062,7 +1062,7 @@ int main() {
     (
         "problems/interval-sum/problem.toml",
         r#"title = "Range Sum Queries"
-rating = 900
+difficulty = 1
 tags = ["prefix-sum", "implementation"]
 group = "Local Polygon"
 author = "XCPC Problem Committee"
@@ -1131,7 +1131,7 @@ Output $q$ lines, each containing the sum over the corresponding interval.
     (
         "problems/hidden-peak/problem.toml",
         r#"title = "Hidden Mountain Peak"
-rating = 1500
+difficulty = 2
 tags = ["interactive", "binary-search", "subtasks"]
 group = "Local Polygon"
 author = "XCPC Problem Committee"
@@ -1216,7 +1216,7 @@ Flush output after every line (e.g., `std::endl`), otherwise your program may re
     (
         "problems/secret-relay/problem.toml",
         r#"title = "Two-Pass Secret Relay"
-rating = 1800
+difficulty = 3
 tags = ["interactive", "communication", "bitmasks"]
 group = "Local Polygon"
 author = "XCPC Problem Committee"
@@ -1285,7 +1285,7 @@ Each pass starts with a phase tag (`encode` or `decode`) on the first line and `
     (
         "problems/weighted-walk/problem.toml",
         r#"title = "Weighted Staircase Walk"
-rating = 1700
+difficulty = 3
 tags = ["math", "subtasks", "partial-score"]
 group = "Local Polygon"
 author = "XCPC Problem Committee"
@@ -1371,7 +1371,7 @@ A single integer.
     (
         "problems/bipartite-coloring/problem.toml",
         r#"title = "Bipartite Coloring"
-rating = 1300
+difficulty = 2
 tags = ["graphs", "bfs", "bipartite"]
 group = "Regional Candidates"
 
@@ -1405,7 +1405,7 @@ Print `NO` if not bipartite; otherwise print `YES` and $n$ colors in $\{1, 2\}$.
     (
         "problems/flow-network-cut/problem.toml",
         r#"title = "Minimum Network Cut"
-rating = 2200
+difficulty = 4
 tags = ["flows", "graphs", "min-cut"]
 group = "Regional Candidates"
 
@@ -1439,7 +1439,7 @@ Output a single integer, the minimum cut capacity.
     (
         "problems/suffix-automaton-lcp/problem.toml",
         r#"title = "Suffix Automaton LCP"
-rating = 2500
+difficulty = 5
 tags = ["strings", "sam", "data-structures"]
 group = "Regional Candidates"
 
@@ -1473,7 +1473,7 @@ Output $q$ lines with the LCP lengths.
     (
         "problems/bracket-balance/problem.toml",
         r#"title = "Bracket Balance Repair"
-rating = 1100
+difficulty = 1
 tags = ["greedy", "stacks"]
 group = "Inbox"
 

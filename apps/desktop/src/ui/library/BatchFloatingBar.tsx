@@ -7,6 +7,8 @@ import { t } from "../i18n";
 import { Icon } from "../Icon";
 import { Btn, IconBtn, tip } from "../kit";
 import { AppMenu, type MenuEntry } from "../Menu";
+import { difficultyMenuEntries, parseDifficultyMenuId } from "../difficultyMenu";
+import type { DifficultyLevel } from "../logic";
 import { overlayTransform, overlayTransition } from "../tokens";
 import { modalShadow, token } from "../theme";
 
@@ -20,7 +22,7 @@ export function BatchFloatingBar(props: {
   onMoveToGroup: (group: string | null) => void;
   onNewGroupAndMove: () => void;
   onEditTags: () => void;
-  onSetRating: () => void;
+  onSetDifficulty: (level: DifficultyLevel | null) => void;
   onStartBuild: (mode: "verify" | "debug") => void;
   onExport: () => void;
   onDelete: () => void;
@@ -123,13 +125,21 @@ export function BatchFloatingBar(props: {
           onPress={props.onEditTags}
         />
 
-        <Btn
-          variant="ghost"
-          icon="scale"
-          label={showLabels() ? t("library.batch.rating") : undefined}
-          disabled={props.readOnly}
-          tooltip={tip(t("library.batch.setRating"))}
-          onPress={props.onSetRating}
+        <AppMenu
+          entries={difficultyMenuEntries(undefined, { disabled: props.readOnly })}
+          onSelect={(id) => {
+            const d = parseDifficultyMenuId(id);
+            if (d !== undefined) props.onSetDifficulty(d);
+          }}
+          trigger={
+            <Btn
+              variant="ghost"
+              icon="scale"
+              label={showLabels() ? t("difficulty.title") : undefined}
+              disabled={props.readOnly}
+              tooltip={tip(t("difficulty.set"))}
+            />
+          }
         />
 
         <AppMenu

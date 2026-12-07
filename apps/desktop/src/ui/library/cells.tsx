@@ -5,7 +5,7 @@ import { signal, View } from "nsh";
 import type { ProblemSummaryJs } from "xcpc-workstation/native";
 import { t } from "../i18n";
 import { Icon } from "../Icon";
-import { FOCUS_RING, RatingBadge, tip, TruncText } from "../kit";
+import { DifficultyText, FOCUS_RING, tip, TruncText } from "../kit";
 import type { CheckboxTriState } from "../logic";
 import { colorTransition } from "../tokens";
 import { StatusMark } from "../studio/StatusSlot";
@@ -13,14 +13,14 @@ import { markForPackageStatus } from "../studio/statusLogic";
 import { RADIUS, ROW, SPACE, TYPE } from "../tokens";
 
 export type LibraryRow = ProblemSummaryJs & {
-  ratingText: string;
+  difficultyText: string;
   tagsText: string;
   source: string;
   status: string;
   updatedAt?: string | number | null;
 };
 
-export type LibrarySortKey = "title" | "rating" | "recent";
+export type LibrarySortKey = "title" | "difficulty" | "recent";
 export const DEFAULT_LIBRARY_SORT: LibrarySortKey = "title";
 
 export const ROW_LINE = 20;
@@ -33,9 +33,9 @@ export function formatRowTags(tags: readonly string[], maxVisible = 2): string {
   return overflow > 0 ? `${shown.join("  ")} +${overflow}` : shown.join("  ");
 }
 
-/** Sorts library rows by title (default), rating (unrated last), or recent modification/visit. */
+/** Sorts library rows by title (default), difficulty (unrated last), or recent modification/visit. */
 export function sortLibraryRows<
-  T extends Pick<ProblemSummaryJs, "id" | "title" | "rating"> & { updatedAt?: string | number | null },
+  T extends Pick<ProblemSummaryJs, "id" | "title" | "difficulty"> & { updatedAt?: string | number | null },
 >(
   rows: readonly T[],
   sortKey: LibrarySortKey,
@@ -43,12 +43,12 @@ export function sortLibraryRows<
   recentRank?: ReadonlyMap<string, number>,
 ): T[] {
   const list = [...rows];
-  if (sortKey === "rating") {
+  if (sortKey === "difficulty") {
     list.sort((a, b) => {
-      if (a.rating == null && b.rating == null) return a.title.localeCompare(b.title, loc) || a.id.localeCompare(b.id);
-      if (a.rating == null) return 1;
-      if (b.rating == null) return -1;
-      return a.rating - b.rating || a.title.localeCompare(b.title, loc) || a.id.localeCompare(b.id);
+      if (a.difficulty == null && b.difficulty == null) return a.title.localeCompare(b.title, loc) || a.id.localeCompare(b.id);
+      if (a.difficulty == null) return 1;
+      if (b.difficulty == null) return -1;
+      return a.difficulty - b.difficulty || a.title.localeCompare(b.title, loc) || a.id.localeCompare(b.id);
     });
     return list;
   }
@@ -126,7 +126,7 @@ function LibraryStatusIcon(props: { row: LibraryRow }) {
 /** 40pt single-line problem list row (§8.1, D-10): inset rounded capsule, checkbox slot, title, tags, rating, actionable status. */
 export function LibraryListRow(props: {
   row: LibraryRow;
-  showRatingCol: boolean;
+  showDifficultyCol: boolean;
   showStatusCol: boolean;
   selected: boolean;
   anySelected: boolean;
@@ -209,15 +209,9 @@ export function LibraryListRow(props: {
       </If>
 
       {/* Difficulty badge slot (D-5 neutral, hidden workspace-wide if all problems unrated) */}
-      <If when={props.showRatingCol}>
+      <If when={props.showDifficultyCol}>
         <View style={{ minWidth: 44, maxWidth: 96, alignItems: "flex-end", justifyContent: "center", flexShrink: 0 }}>
-          {props.row.rating != null || !!props.row.sources?.[0]?.difficulty?.trim() ? (
-            <RatingBadge
-              rating={props.row.rating}
-              sourceDifficulty={props.row.sources?.[0]?.difficulty}
-              platform={props.row.sources?.[0]?.platform}
-            />
-          ) : null}
+          <DifficultyText level={props.row.difficulty} />
         </View>
       </If>
 

@@ -20,7 +20,7 @@ import {
 import { Input, Tooltip } from "nsh/base";
 import { colorTransition, indicatorTransition, opacityTransition, pressActiveStyle, pressTransition } from "./tokens";
 import { cardShadow, popoverShadow, tierColor, windowActive } from "./theme";
-import { type TierName } from "./logic";
+import { difficultyLabel, type TierName } from "./logic";
 import { locale, t } from "./i18n";
 import {
   readableNativeColor,
@@ -437,6 +437,20 @@ export function IconBtn(props: {
       ]}
     >
       <Icon name={props.icon} size={props.iconSize ?? (size === "sm" ? "sm" : "md")} tone={props.tone} />
+    </View>
+  );
+}
+
+/**
+ * Self-rated difficulty (Phase 11E, §3.3): neutral secondary text (`很简单` .. `很难`) in a fixed
+ * slot; an unrated problem keeps the slot, empty.
+ */
+export function DifficultyText(props: { level?: number | null; minWidth?: number }) {
+  return (
+    <View style={{ height: 18 /* token-exempt: compact inline difficulty slot height */, minWidth: props.minWidth ?? 44, alignItems: "flex-end", justifyContent: "center", flexShrink: 0 }}>
+      <Text class="text-secondary-foreground" style={{ fontSize: FONT_SIZE.caption, fontWeight: FONT_WEIGHT.regular, numberOfLines: 1, textOverflow: "ellipsis" }}>
+        {difficultyLabel(props.level)}
+      </Text>
     </View>
   );
 }

@@ -9,11 +9,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, TableLike, Value};
 use xcpc_domain::{
     BatchAddToContestResult, BatchItemOutcome, BatchItemStatus, BatchReport, ContestItem,
-    ContestMeta, ContestMetaPatch, DeleteGroupReport, DiffKind, GroupSummary, LimitsPatch,
-    MAX_CONTEST_PROBLEMS, OverridePatch, Patch, Problem, ProblemMeta, ProblemMetaPatch,
-    ProblemSource, RenameGroupReport, Source, TemplateOptionValue, TemplateOptionsMap,
-    TemplateOptionsPatch, UnfreezeProblemDiff, check_id, check_template_ref, label_for_index,
-    normalize_group_name,
+    ContestMeta, ContestMetaPatch, DeleteGroupReport, DiffKind, Difficulty, GroupSummary,
+    LimitsPatch, MAX_CONTEST_PROBLEMS, OverridePatch, Patch, Problem, ProblemMeta,
+    ProblemMetaPatch, ProblemSource, RenameGroupReport, Source, TemplateOptionValue,
+    TemplateOptionsMap, TemplateOptionsPatch, UnfreezeProblemDiff, check_id, check_template_ref,
+    label_for_index, normalize_group_name,
 };
 
 use crate::{
@@ -53,11 +53,9 @@ const ALLOWED_PROBLEM_SUBDIRS: &[&str] = &["samples", "solutions", "generators",
 pub struct CreateProblemOptions {
     pub sources: Vec<ProblemSource>,
     pub tags: Vec<String>,
-    /// Optional difficulty string (numeric strings like `"1600"` populate `rating`;
-    /// non-numeric labels are preserved under `difficulty` in `problem.toml`).
-    pub difficulty: Option<String>,
-    /// Optional explicit numeric rating (takes precedence over `difficulty` when set).
-    pub rating: Option<u32>,
+    /// Optional self-rated difficulty (`1..=5`). Platform-native difficulty belongs on the
+    /// source (`[[source]].difficulty`) and is never copied here.
+    pub difficulty: Option<Difficulty>,
 }
 
 impl Workspace {
@@ -470,7 +468,7 @@ impl Workspace {
     }
 
     /// Creates a new problem directory pre-populated with optional initial metadata
-    /// (`sources`, `tags`, `difficulty`/`rating`), e.g. from a parsed OJ URL.
+    /// (`sources`, `tags`, `difficulty`), e.g. from a parsed OJ URL.
     pub fn create_problem_with_options(
         &self,
         id: &str,
@@ -502,19 +500,8 @@ impl Workspace {
 
         let mut doc = DocumentMut::new();
         doc["title"] = toml_edit::value(title);
-        if let Some(rating) = options.rating {
-            doc["rating"] = toml_edit::value(i64::from(rating));
-        } else if let Some(diff) = options
-            .difficulty
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            if let Ok(parsed_rating) = diff.parse::<u32>() {
-                doc["rating"] = toml_edit::value(i64::from(parsed_rating));
-            } else {
-                doc["difficulty"] = toml_edit::value(diff);
-            }
+        if let Some(d) = options.difficulty {
+            doc["difficulty"] = toml_edit::value(i64::from(d.level()));
         }
         let clean_tags = normalize_tag_list(&options.tags);
         if !clean_tags.is_empty() {
@@ -655,11 +642,11 @@ impl Workspace {
                 root.remove("group");
             }
         }
-        match &patch.rating {
+        match &patch.difficulty {
             Patch::Keep => {}
-            Patch::Set(r) => set_scalar(root, "rating", Value::from(i64::from(*r))),
+            Patch::Set(d) => set_scalar(root, "difficulty", Value::from(i64::from(d.level()))),
             Patch::Clear => {
-                root.remove("rating");
+                root.remove("difficulty");
             }
         }
         if let Some(tags) = &patch.tags {
@@ -873,12 +860,16 @@ impl Workspace {
         self.batch_update_problems(ids, &Patch::Keep, add, remove, &Patch::Keep)
     }
 
-    /// Batch-sets (or clears) `rating` across `ids`, skipping unchanged problems.
-    pub fn batch_set_rating(&self, ids: &[String], rating: Option<u32>) -> Result<BatchReport> {
-        self.batch_update_problems(ids, &Patch::Keep, &[], &[], &Patch::from_option(rating))
+    /// Batch-sets (or clears) `difficulty` across `ids`, skipping unchanged problems.
+    pub fn batch_set_difficulty(
+        &self,
+        ids: &[String],
+        difficulty: Option<Difficulty>,
+    ) -> Result<BatchReport> {
+        self.batch_update_problems(ids, &Patch::Keep, &[], &[], &Patch::from_option(difficulty))
     }
 
-    /// Combined batch metadata update (`group`, `tags_add`/`tags_remove`, `rating`) that
+    /// Combined batch metadata update (`group`, `tags_add`/`tags_remove`, `difficulty`) that
     /// writes each modified problem's `problem.toml` at most once via `toml_edit`.
     pub fn batch_update_problems(
         &self,
@@ -886,7 +877,7 @@ impl Workspace {
         group: &Patch<String>,
         tags_add: &[String],
         tags_remove: &[String],
-        rating: &Patch<u32>,
+        difficulty: &Patch<Difficulty>,
     ) -> Result<BatchReport> {
         if self.is_read_only() {
             return Err(Error::ReadOnly);
@@ -973,17 +964,17 @@ impl Workspace {
                 (next_tags != meta.tags).then_some(next_tags)
             };
 
-            let rating_patch = match rating {
+            let difficulty_patch = match difficulty {
                 Patch::Keep => Patch::Keep,
                 Patch::Set(r) => {
-                    if meta.rating == Some(*r) {
+                    if meta.difficulty == Some(*r) {
                         Patch::Keep
                     } else {
                         Patch::Set(*r)
                     }
                 }
                 Patch::Clear => {
-                    if meta.rating.is_some() {
+                    if meta.difficulty.is_some() {
                         Patch::Clear
                     } else {
                         Patch::Keep
@@ -991,7 +982,7 @@ impl Workspace {
                 }
             };
 
-            if group_patch.is_keep() && tags_patch.is_none() && rating_patch.is_keep() {
+            if group_patch.is_keep() && tags_patch.is_none() && difficulty_patch.is_keep() {
                 items.push(skipped_outcome(&id, None, None));
                 continue;
             }
@@ -999,7 +990,7 @@ impl Workspace {
             let patch = ProblemMetaPatch {
                 group: group_patch,
                 tags: tags_patch,
-                rating: rating_patch,
+                difficulty: difficulty_patch,
                 ..Default::default()
             };
             match self.update_problem_meta(&id, &patch) {

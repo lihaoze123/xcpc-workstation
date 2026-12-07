@@ -1,5 +1,5 @@
 title = "猜钥匙"
-rating = 1500
+difficulty = 2
 tags = ["interactive", "binary search"]
 
 [limits]

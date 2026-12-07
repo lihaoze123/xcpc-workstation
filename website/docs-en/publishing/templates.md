@@ -92,14 +92,14 @@ Fields on each item in `doc.problems`:
 | `label` | `str \| none` | Contest problem letter (e.g. `"A"`); defaults to `"A"` in single-problem statement mode and is `none` only in single-problem editorial mode. |
 | `title` | `str` | Effective problem title (after contest overrides). |
 | `author` | `str \| none` | Problem author. |
-| `rating` | `int \| none` | Problem difficulty rating. |
+| `difficulty` | `int \| none` | Problem difficulty, `1` very easy … `5` very hard. |
 | `tags` | `array<str>` | List of algorithm tags. |
 | `sources` | `array<dictionary>` | External OJ sources, each `(platform: str, id: str, url: str \| none)`. |
 | `input` / `output` | `str \| none` | Input/output file names (`none` means standard I/O). |
 | `time-limit` / `memory-limit` | `str \| none` | Localized limit text (e.g. `"1 second"`, `"256 megabytes"`). |
 | `samples` | `array<(str, str)>` | Array of `(input, output)` sample pairs. |
 | `options` | `dictionary` | Merged problem-scoped template options (`problem.toml` + `contest.toml` overrides). |
-| `meta` | `array<str>` | Pre-built summary lines (author, tags, external sources; excludes rating) for editorial metadata bars. |
+| `meta` | `array<str>` | Pre-built summary lines (author, tags, external sources; excludes difficulty) for editorial metadata bars. |
 | `body` | `content` | Converted Typst body of the statement or editorial. |
 
 ### Team Reference Document (`kind: "trd"`)

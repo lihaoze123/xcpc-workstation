@@ -552,7 +552,7 @@
         "tiers": {
           "type": "array",
           "minItems": 1,
-          "description": "Ordered difficulty tiers. For kind='rating', sorted by strictly ascending 'min'. For kind='tiers', each tier has a unique integer 'value' and default 'priority'.",
+          "description": "Ordered difficulty tiers. For kind='rating', sorted by strictly ascending 'min'. For kind='tiers', each tier has a unique integer 'value'. Native difficulty is shown as a reference only.",
           "items": {
             "type": "object",
             "required": ["label", "color"],
@@ -580,10 +580,6 @@
                 "type": "string",
                 "pattern": "^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$",
                 "description": "Native hex color (3, 6, or 8 hex digits prefixed with '#')."
-              },
-              "priority": {
-                "type": "integer",
-                "description": "Default cross-platform z-index priority weight (required when kind='tiers'; optional anchor when kind='rating')."
               }
             }
           }
@@ -614,7 +610,7 @@
             "properties": {
               "tiers": {
                 "items": {
-                  "required": ["value", "label", "color", "priority"]
+                  "required": ["value", "label", "color"]
                 }
               }
             }

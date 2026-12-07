@@ -1,5 +1,5 @@
 title = "灯笼街"
-rating = 1700
+difficulty = 3
 tags = ["binary search", "greedy"]
 
 [limits]

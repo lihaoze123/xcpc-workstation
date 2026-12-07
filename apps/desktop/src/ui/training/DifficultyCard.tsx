@@ -1,0 +1,92 @@
+// "难度" block of the overview's 难度与标签 section (Phase 11E): solved problems per self-rated
+// level (很简单 .. 很难, then 未评定), one brand color, length = count; hover darkens, click drills
+// into 提交 filtered to that level. No platform switch, no trend.
+
+import { Text, View } from "nsh";
+import { t } from "../i18n";
+import { FOCUS_RING, TruncText } from "../kit";
+import { SectionEmpty } from "../layout";
+import { DIFFICULTY_LEVELS, difficultyLabel } from "../logic";
+import { SubTitle } from "./OverviewSection";
+import type { DifficultyDistribution } from "./types";
+
+import { colorTransition, CONTROL, RADIUS, SPACE, TYPE } from "../tokens";
+
+/** One distribution row: label, single-brand-color bar (hover darkens), count. */
+function DistributionRow(props: {
+  label: string;
+  count: number;
+  max: number;
+  labelWidth: number;
+  onPress?: () => void;
+  testID?: string;
+}) {
+  const pct = () => (props.count > 0 ? Math.max(2, (props.count / props.max) * 100) : 0);
+  return (
+    <View
+      testID={props.testID}
+      onPress={props.count > 0 ? props.onPress : undefined}
+      class={props.count > 0 && props.onPress ? `group hover:bg-muted ${FOCUS_RING}` : ""}
+      style={{
+        height: CONTROL.sm,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: SPACE[8],
+        paddingLeft: SPACE[6],
+        paddingRight: SPACE[6],
+        borderRadius: RADIUS.sm,
+        ...colorTransition(),
+      }}
+    >
+      <TruncText
+        style={[TYPE.caption, { width: props.labelWidth, fontVariant: ["tabular-nums"], numberOfLines: 1, textOverflow: "ellipsis" }]}
+        class="text-secondary-foreground"
+      >
+        {props.label}
+      </TruncText>
+      <View style={{ flex: 1, height: SPACE[8] }}>
+        <View
+          class="bg-primary/75 group-hover:bg-primary"
+          style={{ width: `${pct()}%`, height: SPACE[8], borderRadius: RADIUS.xs, ...colorTransition() }}
+        />
+      </View>
+      <Text style={[TYPE.caption, { width: 32, textAlign: "right", fontVariant: ["tabular-nums"] }]} class="text-foreground">
+        {String(props.count)}
+      </Text>
+    </View>
+  );
+}
+
+export function DifficultyCard(props: {
+  distribution?: DifficultyDistribution | null;
+  onSelectLevel?: (level: number) => void;
+}) {
+  const levels = () => props.distribution?.levels ?? [];
+  const unrated = () => props.distribution?.unrated ?? 0;
+  const total = () => levels().reduce((a, b) => a + b, 0) + unrated();
+  const maxCount = () => Math.max(1, ...levels(), unrated());
+  return (
+    <View testID="training-trend-chart" style={{ flex: 1, minWidth: 320, gap: SPACE[12] }}>
+      <SubTitle title={t("difficulty.title")} />
+      <If when={total() > 0} else={<SectionEmpty message={t("training.chart.tooLittleData")} style={{ height: 120 }} />}>
+        <View testID="training-buckets-card" style={{ gap: SPACE[2] }}>
+          <Each of={[...DIFFICULTY_LEVELS]} key={(d) => String(d)}>
+            {(d) => (
+              <DistributionRow
+                testID={`training-difficulty-${d()}`}
+                label={difficultyLabel(d())}
+                count={levels()[d() - 1] ?? 0}
+                max={maxCount()}
+                labelWidth={56}
+                onPress={() => props.onSelectLevel?.(d())}
+              />
+            )}
+          </Each>
+          <If when={unrated() > 0}>
+            <DistributionRow testID="training-difficulty-unrated" label={t("difficulty.unrated")} count={unrated()} max={maxCount()} labelWidth={56} />
+          </If>
+        </View>
+      </If>
+    </View>
+  );
+}

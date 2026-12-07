@@ -49,12 +49,12 @@ Problem Sheets unify three sources in ascending order of precedence:
 
 ## Milestone Achievements
 
-Ships with **43** built-in declarative achievements powered by **27 declarative metric primitives**:
+Ships with **42** built-in declarative achievements powered by **26 declarative metric primitives**:
 
-- **20 four-tier badges** (Bronze I / Silver II / Gold III / Max IV double-ring): Covering solve volume, active streaks, high-difficulty breakthroughs, multi-platform practice, domain mastery, problem-sheet completion, and verified snippets;
+- **19 four-tier badges** (Bronze I / Silver II / Gold III / Max IV double-ring): Covering solve volume, active streaks, high-difficulty breakthroughs, multi-platform practice, domain mastery, problem-sheet completion, and verified snippets;
 - **15 highlight milestones** and **8 hidden achievements** (including 3 problem-sheet milestones);
 - **Deterministic date backtracking**: Evaluates full submission history, sheet records, inferred/manual `marked_at` timestamps, and workspace artifact timestamps in ascending chronological order to determine exact unlock dates and trigger problems;
-- **Cross-platform difficulty thresholds**: Difficulty-threshold achievements (such as 1600+ / 1800+ / 2000+ / 2400+) evaluate `effective_priority` across all platforms and note `(CF xxxx+ equiv.)` in their descriptions.
+- **Thresholds use your own difficulty**: Achievements with a difficulty threshold (Medium, Hard, or Very hard and above) only count the difficulty you rated yourself (`training/difficulty.toml`, or the matching library problem's `difficulty`); unrated problems are not counted and platform-native difficulty is never used.
 
 ---
 
@@ -82,7 +82,7 @@ prereqs = ["dp-cht"]
 tags = ["slope-trick"]
 ```
 
-For the complete configuration schema and all 27 declarative achievement metrics, see [Training Pack Plugins](../plugins/training-packs.md) and [Configuration File Reference](../reference/workspace-files.md).
+For the complete configuration schema and all 26 declarative achievement metrics, see [Training Pack Plugins](../plugins/training-packs.md) and [Configuration File Reference](../reference/workspace-files.md).
 
 ---
 

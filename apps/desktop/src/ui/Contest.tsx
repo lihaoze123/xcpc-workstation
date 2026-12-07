@@ -8,18 +8,14 @@ import { t } from "./i18n";
 import { Btn, Chip, TruncText } from "./kit";
 import { ErrorDisplay } from "./ErrorDisplay";
 import { DialogHeader, Modal } from "./Modal";
-import { diffKind } from "./logic";
+import { diffKind, difficultyLabel } from "./logic";
 import { MONO } from "./theme";
 import { activeRevision, errorOf, info, preview, refresh, unfreezeFor, type UiError } from "./store";
 
 import { FONT_SIZE, FONT_WEIGHT, RADIUS, SPACE, TYPE } from "./tokens";
 
 /** Displays a Core band label (`"1200-1599"`) with an en dash. */
-function bandLabel(band: string): string {
-  return band.replace("-", "–");
-}
-
-/** Mini horizontal bar chart over the unified rating bands (G-2): only bands with problems,
+/** Mini horizontal bar chart over the 5 difficulty levels (Phase 11E): only levels with problems,
  *  one brand color, bar length = count. Studio compact mode adds the top tags below. */
 export function ContestStats(props: { id: string; compact?: boolean; active?: boolean }) {
   const rev = activeRevision(() => props.active ?? true);
@@ -28,17 +24,19 @@ export function ContestStats(props: { id: string; compact?: boolean; active?: bo
     return preview.contestStats(props.id);
   });
   const ratedBuckets = computed(() =>
-    stats().ratingDistribution.filter((b) => b.band !== "unrated" && b.count > 0),
+    (stats().difficultyLevels ?? [])
+      .map((count, i) => ({ level: i + 1, count }))
+      .filter((b) => b.count > 0),
   );
   const hasRatedProblems = () => ratedBuckets().length > 0;
   const maxCount = () => Math.max(1, ...ratedBuckets().map((b) => b.count));
   const bars = (
     <View testID="contest-difficulty-bars" style={{ gap: SPACE[4], minWidth: 0, maxWidth: 360 }}>
-      <Each of={ratedBuckets()} key={(b) => b.band}>
+      <Each of={ratedBuckets()} key={(b) => String(b.level)}>
         {(b) => (
           <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
             <Text style={{ ...TYPE.caption, width: 72, fontVariant: ["tabular-nums"] }} class="text-secondary-foreground">
-              {bandLabel(b().band)}
+              {difficultyLabel(b().level)}
             </Text>
             <View style={{ flex: 1, height: SPACE[6] }}>
               <View

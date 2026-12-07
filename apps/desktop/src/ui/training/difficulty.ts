@@ -46,11 +46,6 @@ export interface OjMetaSpec {
   web_login?: OjWebLoginSpec | null;
 }
 
-export interface PlatformDifficultyPriority {
-  tiers?: Record<string, number>;
-  offset?: number | null;
-}
-
 export interface OjPlatformMetadata {
   plugin_id: string;
   name: string;
@@ -59,7 +54,6 @@ export interface OjPlatformMetadata {
   difficulty?: DifficultySpec | null;
   rating?: RatingSpec | null;
   oj?: OjMetaSpec | null;
-  user_priority?: PlatformDifficultyPriority | null;
 }
 
 export interface ResolvedDifficultyBadge {

@@ -48,7 +48,7 @@ function makeProblem(overrides: Partial<ProblemSummaryJs> & { id: string }): Pro
   return {
     title: overrides.id,
     group: null,
-    rating: null,
+    difficulty: null,
     tags: [],
     sources: [],
     hasEditorial: false,
@@ -155,11 +155,11 @@ describe("Library multi-select state machine", () => {
 
 describe("groupProblems dynamic grouping (§5.3)", () => {
   const rows: ProblemSummaryJs[] = [
-    makeProblem({ id: "a", group: "省赛候选", rating: 1950, sources: [{ platform: "Codeforces", id: "100A" }], packageStatus: "verified_fresh", contestIds: ["c1"] }),
-    makeProblem({ id: "b", group: "未声明组", rating: 1300, sources: [{ platform: "AtCoder", id: "abc100_a" }], packageStatus: "stale", contestIds: ["c1", "c2"] }),
-    makeProblem({ id: "c", group: null, rating: null, sources: [], packageStatus: null, contestIds: [] }),
-    makeProblem({ id: "d", group: "校赛备选", rating: 2500, sources: [{ platform: "Codeforces", id: "200D" }], packageStatus: "failed", contestIds: ["c2"] }),
-    makeProblem({ id: "e", group: "省赛候选", rating: 1100, sources: [], packageStatus: "unverified", contestIds: ["c1"] }),
+    makeProblem({ id: "a", group: "省赛候选", difficulty: 3, sources: [{ platform: "Codeforces", id: "100A" }], packageStatus: "verified_fresh", contestIds: ["c1"] }),
+    makeProblem({ id: "b", group: "未声明组", difficulty: 2, sources: [{ platform: "AtCoder", id: "abc100_a" }], packageStatus: "stale", contestIds: ["c1", "c2"] }),
+    makeProblem({ id: "c", group: null, difficulty: null, sources: [], packageStatus: null, contestIds: [] }),
+    makeProblem({ id: "d", group: "校赛备选", difficulty: 5, sources: [{ platform: "Codeforces", id: "200D" }], packageStatus: "failed", contestIds: ["c2"] }),
+    makeProblem({ id: "e", group: "省赛候选", difficulty: 1, sources: [], packageStatus: "unverified", contestIds: ["c1"] }),
   ];
   const declared = ["校赛备选", "省赛候选", "空分组"];
   const contests = [
@@ -178,15 +178,16 @@ describe("groupProblems dynamic grouping (§5.3)", () => {
     expect(secs[1].rows.map((r) => r.id)).toEqual(["a", "e"]);
   });
 
-  test("rating mode follows TIER_RANGES order with unrated last", () => {
-    const secs = groupProblems(rows, "rating", declared, contests);
+  test("difficulty mode follows the 5 levels with unrated last", () => {
+    const secs = groupProblems(rows, "difficulty", declared, contests);
     expect(secs.map((s) => s.key)).toEqual([
-      "rating:newbie",
-      "rating:pupil",
-      "rating:candidate_master",
-      "rating:grandmaster",
-      "rating:unrated",
+      "difficulty:1",
+      "difficulty:2",
+      "difficulty:3",
+      "difficulty:5",
+      "difficulty:unrated",
     ]);
+    expect(secs[0].label).toBe("很简单");
   });
 
   test("platform mode sorts alphabetically with no-platform last", () => {
@@ -226,12 +227,12 @@ describe("groupProblems dynamic grouping (§5.3)", () => {
 describe("computeLibraryColumns responsive budget (§5.2)", () => {
   test("includes all 6 columns at 810pt with inline ID and 3 max tags", () => {
     const layout = computeLibraryColumns(810);
-    expect(layout.columns.map((c) => c.key)).toEqual(["select", "title", "ratingText", "status", "tagsText", "source"]);
+    expect(layout.columns.map((c) => c.key)).toEqual(["select", "title", "difficultyText", "status", "tagsText", "source"]);
     expect(layout.showInlineId).toBe(true);
     expect(layout.maxTags).toBe(3);
     expect(layout.columns.find((c) => c.key === "select")?.width).toBe(36);
     expect(layout.columns.find((c) => c.key === "title")?.grow).toBe(1);
-    expect(layout.columns.find((c) => c.key === "ratingText")?.width).toBe(78);
+    expect(layout.columns.find((c) => c.key === "difficultyText")?.width).toBe(78);
     expect(layout.columns.find((c) => c.key === "status")?.width).toBe(52);
     expect(layout.columns.find((c) => c.key === "tagsText")?.width).toBe(188);
     expect(layout.columns.find((c) => c.key === "source")?.width).toBe(132);
@@ -239,11 +240,11 @@ describe("computeLibraryColumns responsive budget (§5.2)", () => {
 
   test("drops source below 780pt and narrows tags at 480..559pt while keeping fixed indices stable", () => {
     const mid = computeLibraryColumns(650);
-    expect(mid.columns.map((c) => c.key)).toEqual(["select", "title", "ratingText", "status", "tagsText"]);
+    expect(mid.columns.map((c) => c.key)).toEqual(["select", "title", "difficultyText", "status", "tagsText"]);
     expect(mid.columns.find((c) => c.key === "tagsText")?.width).toBe(188);
 
     const compact = computeLibraryColumns(520);
-    expect(compact.columns.map((c) => c.key)).toEqual(["select", "title", "ratingText", "status", "tagsText"]);
+    expect(compact.columns.map((c) => c.key)).toEqual(["select", "title", "difficultyText", "status", "tagsText"]);
     expect(compact.columns.find((c) => c.key === "tagsText")?.width).toBe(132);
     expect(compact.maxTags).toBe(2);
     expect(compact.titleWidth).toBe(220);
@@ -253,7 +254,7 @@ describe("computeLibraryColumns responsive budget (§5.2)", () => {
     expect(tight.showInlineId).toBe(false); // titleWidth < 220
 
     const narrow = computeLibraryColumns(420);
-    expect(narrow.columns.map((c) => c.key)).toEqual(["select", "title", "ratingText", "status"]);
+    expect(narrow.columns.map((c) => c.key)).toEqual(["select", "title", "difficultyText", "status"]);
   });
 });
 
@@ -357,16 +358,16 @@ describe("Library list row tags and sort helpers (Phase 6D §8.1)", () => {
     expect(formatRowTags(["dp", "greedy", "math", "graphs"])).toBe("dp  greedy +2");
   });
 
-  test("sortLibraryRows supports title (default), rating (unrated last), and recent", () => {
+  test("sortLibraryRows supports title (default), difficulty (unrated last), and recent", () => {
     expect(DEFAULT_LIBRARY_SORT).toBe("title");
     const items = [
-      makeProblem({ id: "p-b", title: "Beta", rating: null }),
-      makeProblem({ id: "p-c", title: "Gamma", rating: 1800 }),
-      makeProblem({ id: "p-a", title: "Alpha", rating: 1200 }),
+      makeProblem({ id: "p-b", title: "Beta", difficulty: null }),
+      makeProblem({ id: "p-c", title: "Gamma", difficulty: 4 }),
+      makeProblem({ id: "p-a", title: "Alpha", difficulty: 2 }),
     ];
 
     expect(sortLibraryRows(items, "title", "en").map((p) => p.id)).toEqual(["p-a", "p-b", "p-c"]);
-    expect(sortLibraryRows(items, "rating", "en").map((p) => p.id)).toEqual(["p-a", "p-c", "p-b"]);
+    expect(sortLibraryRows(items, "difficulty", "en").map((p) => p.id)).toEqual(["p-a", "p-c", "p-b"]);
 
     const recentRank = new Map([
       ["p-c", 0],

@@ -6,6 +6,8 @@ import { Input } from "nsh/base";
 import { t } from "../i18n";
 import { Btn, IconBtn, tip } from "../kit";
 import { AppMenu, type MenuEntry } from "../Menu";
+import { difficultyMenuEntries, parseDifficultyMenuId } from "../difficultyMenu";
+import type { DifficultyLevel } from "../logic";
 import { DialogHeader, Modal } from "../Modal";
 import { modalShadow } from "../theme";
 import { CONTROL, FONT_SIZE, FONT_WEIGHT, overlayTransform, overlayTransition, RADIUS, SPACE } from "../tokens";
@@ -100,6 +102,7 @@ export function PracticeBatchBar(props: {
   onSetStatus: (status: Exclude<PracticeStatus, "none">) => void;
   /** A group name, `null` to take them out of their group, or `"__new__"` for a new one. */
   onMove: (target: string | null) => void;
+  onSetDifficulty: (level: DifficultyLevel | null) => void;
   onRemove: () => void;
   onClear: () => void;
 }) {
@@ -133,6 +136,14 @@ export function PracticeBatchBar(props: {
           entries={moveMenuEntries(props.groups)}
           onSelect={(id) => props.onMove(id === "__out__" ? null : id === "__new__" ? "__new__" : id.slice(2))}
           trigger={<Btn testID="practice-batch-move" variant="ghost" icon="folder" label={t("library.batch.moveToGroup")} disabled={props.readOnly} />}
+        />
+        <AppMenu
+          entries={difficultyMenuEntries(undefined)}
+          onSelect={(id) => {
+            const d = parseDifficultyMenuId(id);
+            if (d !== undefined) props.onSetDifficulty(d);
+          }}
+          trigger={<Btn testID="practice-batch-difficulty" variant="ghost" icon="scale" label={t("difficulty.set")} disabled={props.readOnly} />}
         />
         <Btn testID="practice-batch-remove" variant="ghost" label={t("bench.removeFromPractice")} disabled={props.readOnly} onPress={props.onRemove} />
         <IconBtn testID="practice-batch-clear" icon="x" size="md" style={{ marginLeft: SPACE[4] }} tooltip={tip(t("library.batch.clearSelection"), "escape")} onPress={props.onClear} />

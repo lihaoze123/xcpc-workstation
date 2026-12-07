@@ -96,9 +96,9 @@ All security boundaries are enforced inside the Rust Core rather than relying on
 
 ---
 
-## Complete MCP Tool Reference (64 Tools)
+## Complete MCP Tool Reference (63 Tools)
 
-The tables below list all 64 tools exposed by `xcpc mcp`, grouped by functional domain. The **Read-Only** column reflects each tool's `readOnlyHint` annotation and `--read-only` policy.
+The tables below list all 63 tools exposed by `xcpc mcp`, grouped by functional domain. The **Read-Only** column reflects each tool's `readOnlyHint` annotation and `--read-only` policy.
 
 ### 1. Typesetting, Preview & Templates (6 Tools)
 
@@ -115,12 +115,12 @@ The tables below list all 64 tools exposed by `xcpc mcp`, grouped by functional 
 
 | Tool Name | Read-Only | Description & Core Parameters |
 | :--- | :---: | :--- |
-| `search_problems` | Yes | Search problem metadata summaries by keyword, tags, rating range, platform, or group (`query`/`text`, `tags`, `rating_min`, `rating_max`, `platform`, `group`, `ungrouped`) |
+| `search_problems` | Yes | Search problem metadata summaries by keyword, tags, difficulty range (1–5), platform, or group (`query`/`text`, `tags`, `difficulty_min`, `difficulty_max`, `platform`, `group`, `ungrouped`) |
 | `get_problem` | Yes | Read problem metadata, full `statement*.md` / `editorial.md` text with SHA-256 hashes, samples, and `solutions/` file inventory (`id`) |
 | `write_problem` | No | Atomically create or update allowlisted problem files (`id`, `files`, optional `expected_hash` for optimistic concurrency); call this first to create `problem.toml` for a new problem; returns lightweight static lint `warnings` when writing statement/metadata/sample files |
 | `duplicate_problem` | No | Duplicate a problem directory to a new slug (`source_id`, `new_id`, optional `title`), preserving `problem.toml` comments and unknown fields |
 | `manage_groups` | Varies | Manage persistent groups (`action: "list" \| "create" \| "rename" \| "delete" \| "reorder"`, with `name`/`new_name`/`order` as needed); only `list` is allowed under `--read-only` |
-| `batch_update_problems` | No | Batch-update group, tags, and rating across multiple problems (`ids`, optional `group`, `tags_add`, `tags_remove`, `rating`) |
+| `batch_update_problems` | No | Batch-update group, tags, and difficulty across multiple problems (`ids`, optional `group`, `tags_add`, `tags_remove`, `difficulty`: 1–5, `null` clears) |
 | `batch_delete_problems` | No | Batch-delete problems (`ids`), automatically skipping problems referenced by unfinalized contests |
 
 ### 3. Contest Composition, Overrides & Finalization (6 Tools)
@@ -154,21 +154,17 @@ The tables below list all 64 tools exposed by `xcpc mcp`, grouped by functional 
 
 | Tool Name | Read-Only | Description & Core Parameters |
 | :--- | :---: | :--- |
-| `get_training_dashboard` | Yes | Read aggregated training analytics combining `oj_sync.db` and the current workspace (`window: "30d" \| "90d" \| "year" \| "all"`, optional `heatmap_year`, `tag_min_rating`) |
+| `get_training_dashboard` | Yes | Read aggregated training analytics combining `oj_sync.db` and the current workspace (`window: "30d" \| "90d" \| "year" \| "all"`, optional `heatmap_year`, `tag_min_difficulty`) |
 | `set_training_status` | No | Append a manual status update to `training/logs.jsonl` and return the derived status (`problem_id`, `status`, optional `platform` + `source_id`); address a VP problem as `board:<contest-id>/<label>` |
-| `ingest_problem` | No | Add an external OJ problem to the workspace library by URL or `(platform, problem_key)`, deduplicating automatically and filling metadata (optional `id`, `title`, `tags`, `rating`, `initial_status`) |
+| `ingest_problem` | No | Add an external OJ problem to the workspace library by URL or `(platform, problem_key)`, deduplicating automatically and filling metadata (optional `id`, `title`, `tags`, `difficulty`, `initial_status`; the platform-native difficulty only goes to `[[source]].difficulty`) |
 | `log_training_record` | No | Append a manual training entry (linked to a workspace problem or standalone external/offline record) |
 | `get_training_progression` | Yes | Read full-history algorithm skill tree 0–100 proficiency, active problem sheets, concrete recommended problems (`recommended_problems`), and milestone achievement progress (optional `preset`) |
 | `set_skill_status` | No | Atomically set or clear a skill tree node's manual status in `training/skill-states.toml` (`node_id`, `status: "auto" \| "learning" \| "proficient"`) |
 | `list_problem_sheets` | Yes | List all active problem sheets (built-in, plugin, and workspace) with completion progress and attribution summaries |
 | `get_problem_sheet` | Yes | Read full sections, per-problem AC statuses, and attribution/license metadata for one active problem sheet (`sheet_id`) |
 | `upsert_problem_sheet` | No | Validate and atomically write a workspace problem sheet to `training/sheets/<id>.toml` (`id`, `name`, optional `description`, `attribution`, `sections`); blocked under `--read-only` |
-| `get_oj_platforms_metadata` | Yes | Read-only list of discovered `oj_source` plugins with their declared native `[difficulty]`, effective `[rating]`, `[oj]` metadata, and current user platform-level `difficulty_priorities` |
-| `list_difficulty_priorities` | Yes | Read-only list of platform-level `difficulty_priorities` (from `<dataDir>/sync_config.json`) and per-problem `problem_priority_overrides` (from `<dataDir>/oj_sync.db`), optionally filtered by `platform` |
-| `set_platform_difficulty_priority` | No | Atomically update platform-level difficulty priority overrides in `<dataDir>/sync_config.json` (`platform`, optional `tiers` map or `offset` integer); blocked under `--read-only` |
-| `reset_platform_difficulty_priority` | No | Remove platform-level difficulty priority overrides for `platform`, restoring plugin manifest defaults; blocked under `--read-only` |
-| `set_problem_priority_override` | No | Set a per-problem z-index priority override in `<dataDir>/oj_sync.db` (`platform`, `problem_key`, `priority`) without mutating workspace content files; blocked under `--read-only` |
-| `reset_problem_priority_override` | No | Delete a per-problem priority override from `<dataDir>/oj_sync.db`, falling back to platform or plugin defaults (`platform`, `problem_key`); blocked under `--read-only` |
+| `get_oj_platforms_metadata` | Yes | Read-only list of discovered `oj_source` plugins with their declared native `[difficulty]`, effective `[rating]`, and `[oj]` metadata (native difficulty is a reference only) |
+| `set_training_difficulty` | No | Set or clear your own difficulty for training problems (`keys` such as `codeforces:1999a` or `board:<contest>/<label>`; `difficulty`: 1 very easy … 5 very hard, `null` clears), written to the workspace `training/difficulty.toml`; blocked under `--read-only` |
 
 ### 6. Algorithm Snippets & Team Reference Document (TRD) (8 Tools)
 

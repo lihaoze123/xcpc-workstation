@@ -171,6 +171,23 @@ export function ratingTier(rating: number | null | undefined): TierName {
   return "unrated";
 }
 
+// ── Difficulty (Phase 11E) ──────────────────────────────────────────────────
+
+/** Self-rated difficulty: 1 很简单 .. 5 很难. */
+export type DifficultyLevel = 1 | 2 | 3 | 4 | 5;
+export const DIFFICULTY_LEVELS: readonly DifficultyLevel[] = [1, 2, 3, 4, 5];
+
+/** A level from the bridge (`1..=5`), else `null`. */
+export function asDifficulty(v: number | null | undefined): DifficultyLevel | null {
+  return v != null && Number.isInteger(v) && v >= 1 && v <= 5 ? (v as DifficultyLevel) : null;
+}
+
+/** `很简单` .. `很难`; empty for unrated. */
+export function difficultyLabel(v: number | null | undefined): string {
+  const d = asDifficulty(v);
+  return d == null ? "" : t(`difficulty.level.${d}`);
+}
+
 // ── Lists ────────────────────────────────────────────────────────────────────
 
 /** `list` with the item at `from` moved to `to` (the index it ends up at). */
@@ -759,13 +776,13 @@ export function applyRowSelection(
 
 // ── Library Dynamic Grouping (§5.3) ──────────────────────────────────────────
 
-export type LibraryGroupBy = "none" | "group" | "rating" | "platform" | "contest" | "package_status";
+export type LibraryGroupBy = "none" | "group" | "difficulty" | "platform" | "contest" | "package_status";
 
 export function isLibraryGroupBy(value: string | null | undefined): value is LibraryGroupBy {
   return (
     value === "none" ||
     value === "group" ||
-    value === "rating" ||
+    value === "difficulty" ||
     value === "platform" ||
     value === "contest" ||
     value === "package_status"
@@ -779,7 +796,7 @@ export interface ProblemGroupSection<T> {
 }
 
 export function groupProblems<
-  T extends Pick<ProblemSummaryJs, "id" | "group" | "rating" | "sources" | "packageStatus" | "contestIds">,
+  T extends Pick<ProblemSummaryJs, "id" | "group" | "difficulty" | "sources" | "packageStatus" | "contestIds">,
 >(
   rows: readonly T[],
   groupBy: LibraryGroupBy,
@@ -818,24 +835,22 @@ export function groupProblems<
     return out;
   }
 
-  if (groupBy === "rating") {
-    const map = new Map<TierName, T[]>();
+  if (groupBy === "difficulty") {
+    const map = new Map<DifficultyLevel | null, T[]>();
     for (const r of rows) {
-      const tier = ratingTier(r.rating);
-      const list = map.get(tier);
+      const d = asDifficulty(r.difficulty);
+      const list = map.get(d);
       if (list) list.push(r);
-      else map.set(tier, [r]);
+      else map.set(d, [r]);
     }
     const out: ProblemGroupSection<T>[] = [];
-    for (const range of TIER_RANGES) {
-      const list = map.get(range.tier);
-      if (list && list.length > 0) {
-        out.push({ key: `rating:${range.tier}`, label: range.label, rows: list });
-      }
+    for (const d of DIFFICULTY_LEVELS) {
+      const list = map.get(d);
+      if (list && list.length > 0) out.push({ key: `difficulty:${d}`, label: difficultyLabel(d), rows: list });
     }
-    const unrated = map.get("unrated");
+    const unrated = map.get(null);
     if (unrated && unrated.length > 0) {
-      out.push({ key: "rating:unrated", label: t("library.groupBucket.unrated"), rows: unrated });
+      out.push({ key: "difficulty:unrated", label: t("difficulty.unrated"), rows: unrated });
     }
     return out;
   }
@@ -927,7 +942,7 @@ export function groupProblems<
 
 // ── Library Column Width Budget (§5.2) ───────────────────────────────────────
 
-export type LibraryColumnKey = "select" | "title" | "ratingText" | "tagsText" | "status" | "source";
+export type LibraryColumnKey = "select" | "title" | "difficultyText" | "tagsText" | "status" | "source";
 
 export interface LibraryColumnSpec {
   key: LibraryColumnKey;
@@ -950,18 +965,18 @@ export interface LibraryColumnsLayout {
 
 export function computeLibraryColumns(width: number): LibraryColumnsLayout {
   const selectW = 36;
-  const ratingW = 78;
+  const difficultyW = 78;
   const statusW = 52;
   const tagsW = width >= 560 ? 188 : width >= 480 ? 132 : 0;
   const sourceW = width >= 780 ? 132 : 0;
-  const used = selectW + ratingW + statusW + tagsW + sourceW;
+  const used = selectW + difficultyW + statusW + tagsW + sourceW;
   const titleW = Math.max(136, width - used - 2);
   // Keep fixed columns first (indices 0..3) and append optional responsive columns at the end
   // so NSH DataTable's index-based header/cell recycling never shifts column indices on resize.
   const columns: LibraryColumnSpec[] = [
     { key: "select", title: "", width: selectW, align: "center", resizable: false, sortable: false, selectable: false },
     { key: "title", title: t("library.col.title"), width: titleW, grow: 1, resizable: false, sortable: true },
-    { key: "ratingText", title: t("library.col.rating"), width: ratingW, align: "end", resizable: false, sortable: true },
+    { key: "difficultyText", title: t("difficulty.title"), width: difficultyW, align: "end", resizable: false, sortable: true },
     { key: "status", title: t("library.col.status"), width: statusW, align: "center", resizable: false },
     ...(tagsW > 0 ? [{ key: "tagsText" as const, title: t("library.col.tags"), width: tagsW, resizable: false as const }] : []),
     ...(sourceW > 0 ? [{ key: "source" as const, title: t("library.col.source"), width: sourceW, resizable: false as const }] : []),

@@ -7,8 +7,8 @@
 //   「打开题目网页」, difficulty, a status mark (尝试中 ✗, 已过 ✓, 已补 ✓ 补; 待补 nothing).
 //   Everything else is on the right-click menu: status, group, link, notes, standings, removal.
 // - Multi-select like 题库: a checkbox on hover, Ctrl / Shift + click; with anything selected a
-//   press toggles instead of opening, and a floating bar changes the status, moves to a group or
-//   removes from 做题. Esc clears.
+//   press toggles instead of opening, and a floating bar changes the status, moves to a group, sets
+//   the difficulty (Phase 11E) or removes from 做题. Esc clears.
 
 import { computed, effect, keymap, Scroll, signal, Text, View, type JSX, type ViewRef } from "nsh";
 import { Menu as DesktopMenu } from "nsh/desktop";
@@ -16,7 +16,7 @@ import { Input } from "nsh/base";
 import { Preview } from "xcpc-workstation/native";
 import { t } from "../i18n";
 import { Icon } from "../Icon";
-import { Btn, Chevron, FieldLabel, FOCUS_RING, IconBtn, RatingBadge, Segmented, tip, TruncText } from "../kit";
+import { Btn, Chevron, DifficultyText, FieldLabel, FOCUS_RING, IconBtn, Segmented, tip, TruncText } from "../kit";
 import { Collapsible, EmptyState, FilterEmpty, SectionEmpty } from "../layout";
 import { TriCheckbox } from "../library/cells";
 import { headerCheckboxState, type CheckboxTriState } from "../logic";
@@ -39,6 +39,7 @@ import {
 } from "./practiceGroups";
 import { isPracticeDone, platformDisplayName, practiceMatches, type BindContestReport, type PracticeStatus, type PracticeView } from "./types";
 import { GroupNameModal, PracticeBatchBar } from "./PracticeGroupsUi";
+import { difficultyDesktopItems } from "../difficultyMenu";
 
 export type { PracticeFilter } from "./practiceGroups";
 
@@ -165,18 +166,7 @@ function PracticeRow(props: {
         </If>
       </View>
 
-      <View style={{ width: 56, flexShrink: 0, alignItems: "flex-end" }}>
-        <If when={e().rating != null || Boolean(e().difficultyLabel)}>
-          <RatingBadge
-            tone="oj"
-            rating={e().rating}
-            platform={e().platform ?? undefined}
-            label={e().difficultyLabel}
-            labelEn={e().difficultyLabelEn}
-            color={e().difficultyColor}
-          />
-        </If>
-      </View>
+      <DifficultyText level={e().difficulty} />
       <StatusMark testID={`${props.testID}-status`} status={e().status} />
     </View>
   );
@@ -334,7 +324,7 @@ function BindUrlModal(props: {
   );
 }
 
-const groupByLabel = (mode: PracticeGroupBy) => t(`library.groupBy.${mode}`);
+const groupByLabel = (mode: PracticeGroupBy) => (mode === "difficulty" ? t("difficulty.title") : t(`library.groupBy.${mode}`));
 
 /** The sub-tab row's controls for 「题目」: status filter and 「分组方式」. */
 export function PracticeListControls(props: {
@@ -408,6 +398,8 @@ export function PracticeTab(props: {
   onOpenBench?: (req: BenchOpenRequest) => void;
   /** Opens a row in the external editor and the practice window. */
   onOpenInEditor?: (req: BenchOpenRequest) => void;
+  /** Test seam for `setTrainingDifficulty` (Phase 11E). */
+  setDifficulty?: (keys: string[], level: number | null) => { ok: boolean; error?: string | null };
   /** Test seam for `trainingPracticeGroupsEdit`. */
   editGroups?: (reqJson: string) => { ok: boolean; reportJson?: string | null; error?: string | null; code?: string | null };
 }) {
@@ -565,6 +557,17 @@ export function PracticeTab(props: {
         ],
       },
       {
+        label: t("difficulty.set"),
+        disabled: ro,
+        submenu: difficultyDesktopItems(
+          (d) => {
+            applyDifficulty(keys, d);
+            if (!single) clearSelection();
+          },
+          { current: single ? e.difficulty : undefined },
+        ),
+      },
+      {
         label: t("library.batch.moveToGroup"),
         disabled: ro,
         submenu: [
@@ -603,6 +606,16 @@ export function PracticeTab(props: {
       },
     );
     void DesktopMenu.popup(items, { x, y });
+  };
+  /** Sets (or clears) the self-rated difficulty of `keys` (Phase 11E). */
+  const applyDifficulty = (keys: readonly string[], d: number | null) => {
+    if (keys.length === 0 || props.readOnly) return;
+    const res = (props.setDifficulty ?? ((k: string[], lv: number | null) => preview.setTrainingDifficulty(k, lv)))([...keys], d);
+    if (!res.ok) {
+      showToast({ tone: "issues", text: res.error || t("training.practice.saveFailed") });
+      return;
+    }
+    props.onChanged();
   };
   /** Right-click on a 分组 section: rename or delete the group (its problems stay). */
   const sectionMenu = (s: PracticeSection, x: number, y: number) => {
@@ -753,6 +766,10 @@ export function PracticeTab(props: {
                 clearSelection();
               }}
               onMove={(target) => moveKeys([...selected()], target)}
+              onSetDifficulty={(d) => {
+                applyDifficulty([...selected()], d);
+                clearSelection();
+              }}
               onRemove={() => {
                 props.onSetStatusMany([...selected()].map((key) => ({ key, status: "clear" as const })));
                 clearSelection();
@@ -794,7 +811,6 @@ export interface PracticeAddRequest {
   platform?: string | null;
   problemKey?: string | null;
   title?: string | null;
-  rating?: number | null;
 }
 
 /**
@@ -807,7 +823,6 @@ export function addToPractice(req: PracticeAddRequest, submit?: (reqJson: string
   if (req.platform) payload.platform = req.platform;
   if (req.problemKey) payload.problem_key = req.problemKey;
   if (req.title) payload.title = req.title;
-  if (req.rating != null) payload.rating = Math.round(req.rating);
   const res = (submit ?? ((json: string) => preview.trainingLogRecord(json)))(JSON.stringify(payload));
   if (!res.ok) {
     showToast({ tone: "issues", text: res.error || t("training.practice.saveFailed") });

@@ -261,7 +261,6 @@ export function ProblemSheetsPane(props: {
       problem_id: item.problem_id ?? null,
       title: item.title,
       url: item.url ?? null,
-      rating: item.rating ?? null,
       solved: !item.solved,
     });
   };

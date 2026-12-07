@@ -19,7 +19,7 @@ A single `training_pack` plugin can combine any of the following four declarativ
 | **Full Skill Tree Preset** | `[[skill_trees]]` (`mode = "preset"`) | Provides a complete standalone skill tree registered as `plugin:<plugin_id>/<tree_id>`. Users can select it in the desktop preset switcher, `training/progression.toml`, or CLI `--preset`. |
 | **Additive Skill Tree Overlay** | `[[skill_trees]]` (`mode = "overlay"`) | Merges additional or overridden domains (`domains`), nodes (`nodes`), and tag aliases (`tag_aliases`) on top of the active base tree whenever the plugin is enabled. |
 | **Curated Problem Sheet** | `[[problem_sheets]]` | Declares structured problem sheets and sections that bind bidirectionally with skill nodes (`skill_nodes` / `sheet_sections`), driving the 0–100 proficiency model and problem-level next-step recommendations. |
-| **Achievement Pack** | `[[achievement_packs]]` | Adds new declarative milestone achievements (or overrides existing ones by `id`), evaluated deterministically by Rust Core's 27 built-in metric primitives with ascending-timestamp unlock date backtracking. |
+| **Achievement Pack** | `[[achievement_packs]]` | Adds new declarative milestone achievements (or overrides existing ones by `id`), evaluated deterministically by Rust Core's 26 built-in metric primitives with ascending-timestamp unlock date backtracking. |
 
 Rust Core resolves the effective definitions using a strict **3-tier merge order**:
 
@@ -195,7 +195,7 @@ bsearch = ["parametric-search", "二分答案"]
 [[achievements]]
 id = "regional-hard-ac"
 title = { zh = "高难攻坚", en = "Hard Problem Grinder" }
-description = { zh = "累计通过评分 ≥ 1900 的题目", en = "Solve problems rated ≥ 1900" }
+description = { zh = "累计做出自评「难」及以上的题", en = "Solve problems you rated Hard or harder" }
 icon = "trophy"
 kind = "tiered"
 tiers = [5, 15, 35, 80]
@@ -203,7 +203,7 @@ unit = { zh = "题", en = "problems" }
 
 [achievements.rule]
 metric = "ac_count"
-min_rating = 1900
+min_difficulty = 4
 
 [[achievements]]
 id = "quick-upsolve"
@@ -222,7 +222,7 @@ within_days = 3
 [[achievements]]
 id = "midnight-clutch"
 title = { zh = "子夜绝杀", en = "Midnight Clutch" }
-description = { zh = "在当地时间 00:00–05:00 之间通过一道 ≥ 2000 难度的题目", en = "Solve a ≥ 2000 rated problem between 00:00 and 05:00 local time" }
+description = { zh = "在当地时间 00:00–05:00 之间做出一道自评「难」及以上的题", en = "Solve a problem you rated Hard or harder between 00:00 and 05:00 local time" }
 icon = "moon"
 kind = "hidden"
 hidden_hint = { zh = "在深夜完成一次高难突破", en = "Break through a hard problem late at night" }
@@ -234,7 +234,7 @@ unit = { zh = "次", en = "solves" }
 metric = "local_hour_ac"
 hour_start = 0
 hour_end = 5
-min_rating = 2000
+min_difficulty = 4
 ```
 
 ---
@@ -356,14 +356,13 @@ Declare entries under the top-level `[[achievements]]` array (maximum 128 per pa
 | `unit` | `LocalizedText` | No | Unit label for progress values (e.g. `{ zh = "题", en = "problems" }`). |
 | `[achievements.rule]` | `table` | Yes | Declarative evaluation rule containing `metric` and optional filter fields. |
 
-### 4.4 All 27 `AchievementMetric` Primitives
+### 4.4 All 26 `AchievementMetric` Primitives
 
-Rust Core evaluates all 27 `snake_case` metrics deterministically in ascending chronological order:
+Rust Core evaluates all 26 `snake_case` metrics deterministically in ascending chronological order:
 
 | `metric` | Category | What It Computes | Supported `[achievements.rule]` Filters |
 | :--- | :--- | :--- | :--- |
-| `ac_count` | Cumulative | Deduplicated AC problem count. | `min_rating`, `tags`, `platform`, `domain_id`, `upsolved_only` |
-| `max_solved_rating` | Cumulative | Highest positive rating among solved problems. | `platform`, `tags` |
+| `ac_count` | Cumulative | Deduplicated AC problem count. | `min_difficulty`, `tags`, `platform`, `domain_id`, `upsolved_only` |
 | `longest_streak_days` | Cumulative | Longest consecutive local calendar days with at least one AC. | None |
 | `contest_count` | Cumulative | Rated contest participations in rating history. | `platform` |
 | `editorial_count` | Cumulative | Workspace problems with an `editorial.md`. | None |
@@ -376,17 +375,17 @@ Rust Core evaluates all 27 `snake_case` metrics deterministically in ascending c
 | `max_contest_rating` | Cumulative | Peak post-contest rating (`rating_after > 0`). | `platform` |
 | `max_rating_gain` | Cumulative | Largest single-contest positive rating gain (`rating_after - rating_before`). | `platform` |
 | `longest_rating_gain_streak` | Cumulative | Longest consecutive positive rating gains within a single platform. | `platform` |
-| `in_contest_ac` | Cumulative | Deduplicated problems solved during an official contest window. | `min_rating`, `platform` |
+| `in_contest_ac` | Cumulative | Deduplicated problems solved during an official contest window. | `min_difficulty`, `platform` |
 | `all_domains_lit` | Cumulative | Minimum lit node count (including proven, inferred, and self-assessed) across all domains in the active skill tree. | None |
 | `longest_clean_ac_streak` | Cumulative | Longest consecutive streak of OJ-synced problems solved on the first attempt (`0` prior non-AC submissions). | None |
 | `max_monthly_active_days` | Cumulative | Maximum distinct local AC days (`YYYY-MM-DD`) within any single calendar month (`YYYY-MM`). | None |
 | `sheet_items_solved` | Cumulative | Deduplicated solved items across all active problem sheets (or a single sheet). | `sheet_id` |
 | `sheet_sections_completed` | Cumulative | Completed problem sheet sections (all required items solved by default; all items when `include_optional = true`). | `sheet_id`, `include_optional` |
 | `sheets_completed` | Cumulative | Fully completed problem sheets (all sections completed). | `sheet_id`, `include_optional` |
-| `one_shot_ac` | Event | First-attempt AC events (no prior failed attempts on that problem). | `min_rating` |
-| `comeback_ac` | Event | First AC after at least `min_failed_attempts` prior non-AC submissions. | `min_failed_attempts` (default `1`, must be `>= 1`), `min_rating` |
+| `one_shot_ac` | Event | First-attempt AC events (no prior failed attempts on that problem). | `min_difficulty` |
+| `comeback_ac` | Event | First AC after at least `min_failed_attempts` prior non-AC submissions. | `min_failed_attempts` (default `1`, must be `>= 1`), `min_difficulty` |
 | `post_contest_upsolve` | Event | Problems failed during a contest and solved after the contest ended. | `within_days` (must be `>= 1`) |
-| `local_hour_ac` | Event | AC submission events whose local hour falls in `[hour_start, hour_end)` (supports overnight wrap when `hour_start > hour_end`). | `hour_start` (`0..=23`), `hour_end` (`0..=24`, `!= hour_start`), `min_rating` |
+| `local_hour_ac` | Event | AC submission events whose local hour falls in `[hour_start, hour_end)` (supports overnight wrap when `hour_start > hour_end`). | `hour_start` (`0..=23`), `hour_end` (`0..=24`, `!= hour_start`), `min_difficulty` |
 | `domain_fully_lit` | Event | Non-empty domains where every node is lit (proven, inferred, or self-assessed). | `domain_id` |
 | `domain_fully_proficient` | Event | Non-empty domains where every node is proficient (proven, inferred, or self-assessed). | `domain_id` |
 

@@ -49,7 +49,8 @@ export interface MatchedProblemRef {
   title?: string | null;
   url?: string | null;
   rating?: number | null;
-  effective_priority?: number | null;
+  /** Self-rated difficulty (1..5). */
+  difficulty?: number | null;
   difficulty_label?: string | null;
   difficulty_label_en?: string | null;
   difficulty_color?: string | null;
@@ -171,7 +172,6 @@ export interface ToggleSheetItemAcRequest {
   problem_id?: string | null;
   title?: string | null;
   url?: string | null;
-  rating?: number | null;
   solved: boolean;
 }
 
@@ -193,7 +193,7 @@ export interface SkillNodeState {
   proficiency: number;
   proficiency_source: ProficiencySource;
   solves: number;
-  max_rating?: number | null;
+  max_difficulty?: number | null;
   bound_sections: BoundSheetSectionRef[];
   verified_snippets: MatchedSnippetRef[];
   recent_problems: MatchedProblemRef[];

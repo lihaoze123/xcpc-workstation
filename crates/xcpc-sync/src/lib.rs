@@ -12,8 +12,7 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub use analytics::{
-    ContestCalendarItem, ContestsQuery, DifficultyBucket, DifficultyTrendPoint, HeatmapCell,
-    PlatformAccountMetric, PlatformDifficultyStats, PlatformRatingSeries, PlatformTierCount,
+    ContestCalendarItem, ContestsQuery, HeatmapCell, PlatformAccountMetric, PlatformRatingSeries,
     PracticeLogItem, RatingPoint, RecentContestProblem, RecentOfficialContest, SubmissionViewRow,
     SubmissionsPage, SubmissionsQuery, TagStat, TimeWindow, TrainingDashboard,
     TrainingDashboardQuery, TrainingKpi, WorkspaceBacklogItem, compute_training_dashboard,
@@ -21,12 +20,12 @@ pub use analytics::{
     parse_rfc3339_to_unix_secs, practice_log_items, query_contests, query_submissions,
     query_submissions_with_resolver, set_practice_status,
 };
-pub use config::{CONFIG_FILENAME, PlatformDifficultyPriority, SyncConfig};
+pub use config::{CONFIG_FILENAME, SyncConfig};
 pub use db::{
     CachedAccount, CachedContest, CachedProblemMeta, CachedRatingChange, CachedSubmission,
-    CachedSummary, DB_FILENAME, ProblemPriorityOverride, SeenAchievementRow, SyncDb,
+    CachedSummary, DB_FILENAME, SeenAchievementRow, SyncDb,
 };
-pub use difficulty::{DifficultyResolver, NativeDifficultyDisplay};
+pub use difficulty::{DifficultyBook, DifficultyResolver, NativeDifficultyDisplay};
 pub use error::{ConfigFileIssue, Result, SyncError};
 pub use ingest::{
     IngestProblemRequest, IngestProblemResult, ManualLogRequest, ManualLogResult, ingest_problem,

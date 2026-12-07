@@ -1,14 +1,14 @@
 //! Built-in default SFOI Luogu problem sheet (`builtin:sfoi-luogu`),
 //! default XCPC 110-node skill tree (`builtin:xcpc-default`, 10 domains),
-//! and 43 built-in declarative achievements (20 tiered + 15 highlight + 8 hidden).
+//! and 42 built-in declarative achievements (19 tiered + 15 highlight + 8 hidden).
 
 use std::collections::BTreeMap;
 
-use crate::LocalizedText;
 use crate::progression::{
     AchievementDef, AchievementKind, AchievementMetric, AchievementRule, BUILTIN_DEFAULT_PRESET_ID,
     ProblemSheetDef, SkillDomainDef, SkillNodeDef, SkillTreeDef,
 };
+use crate::{Difficulty, LocalizedText};
 
 /// Embedded SFOI Luogu Comprehensive Problem List (CC BY-SA 4.0 + SATA, StudyingFather).
 const SFOI_LUOGU_SHEET_TOML: &str = include_str!("../data/sfoi-luogu-sheet.toml");
@@ -1171,7 +1171,7 @@ pub fn builtin_default_skill_tree() -> SkillTreeDef {
     }
 }
 
-/// Returns the 43 built-in declarative achievements (20 tiered + 15 highlight + 8 hidden).
+/// Returns the 42 built-in declarative achievements (19 tiered + 15 highlight + 8 hidden).
 pub fn builtin_default_achievements() -> Vec<AchievementDef> {
     vec![
         // ---- A. 20 Tiered Achievements (Bronze I / Silver II / Gold III / Max IV) ------
@@ -1188,26 +1188,11 @@ pub fn builtin_default_achievements() -> Vec<AchievementDef> {
             rule: AchievementRule::new(AchievementMetric::AcCount),
         },
         AchievementDef {
-            id: "rating-peak".to_owned(),
-            title: LocalizedText::bilingual("破壁者", "Rating Breakthrough"),
-            description: LocalizedText::bilingual(
-                "做出一道 {n} 难度的题（相当于 CF {n}+）",
-                "Solve a problem rated {n} (CF {n}+ equiv.)",
-            ),
-            icon: "mountain".to_owned(),
-            kind: AchievementKind::Tiered,
-            hidden_hint: LocalizedText::default(),
-            tiers: vec![1600, 1900, 2200, 2600],
-            display_tier: None,
-            unit: LocalizedText::bilingual("分", "rating"),
-            rule: AchievementRule::new(AchievementMetric::MaxSolvedRating),
-        },
-        AchievementDef {
             id: "high-rated-count".to_owned(),
             title: LocalizedText::bilingual("硬仗行者", "Heavy Hitter"),
             description: LocalizedText::bilingual(
-                "做出 {n} 道 2000 以上难度的题（相当于 CF 2000+）",
-                "Solve {n} problems rated 2000+ (CF 2000+ equiv.)",
+                "做出 {n} 道「难」及以上的题",
+                "Solve {n} problems rated Hard or harder",
             ),
             icon: "swords".to_owned(),
             kind: AchievementKind::Tiered,
@@ -1216,7 +1201,7 @@ pub fn builtin_default_achievements() -> Vec<AchievementDef> {
             display_tier: None,
             unit: LocalizedText::bilingual("题", "solved"),
             rule: AchievementRule {
-                min_rating: Some(2000),
+                min_difficulty: Some(Difficulty::Hard),
                 ..AchievementRule::new(AchievementMetric::AcCount)
             },
         },
@@ -1339,10 +1324,10 @@ pub fn builtin_default_achievements() -> Vec<AchievementDef> {
         },
         AchievementDef {
             id: "master-trial".to_owned(),
-            title: LocalizedText::bilingual("高难试炼", "High-Rating Trial"),
+            title: LocalizedText::bilingual("高难试炼", "Hard-Mode Trial"),
             description: LocalizedText::bilingual(
-                "做出 {n} 道 2400 以上难度的题（相当于 CF 2400+）",
-                "Solve {n} problems rated 2400+ (CF 2400+ equiv.)",
+                "做出 {n} 道「很难」的题",
+                "Solve {n} problems rated Very hard",
             ),
             icon: "crown".to_owned(),
             kind: AchievementKind::Tiered,
@@ -1351,7 +1336,7 @@ pub fn builtin_default_achievements() -> Vec<AchievementDef> {
             display_tier: None,
             unit: LocalizedText::bilingual("题", "solved"),
             rule: AchievementRule {
-                min_rating: Some(2400),
+                min_difficulty: Some(Difficulty::VeryHard),
                 ..AchievementRule::new(AchievementMetric::AcCount)
             },
         },
@@ -1483,11 +1468,11 @@ pub fn builtin_default_achievements() -> Vec<AchievementDef> {
         },
         // ---- B. 15 Explicit Highlight Achievements (Single-Tier) -----------------------
         AchievementDef {
-            id: "one-shot-2000".to_owned(),
-            title: LocalizedText::bilingual("一发入魂", "One-Shot 2000"),
+            id: "one-shot-hard".to_owned(),
+            title: LocalizedText::bilingual("一发入魂", "One-Shot Hard"),
             description: LocalizedText::bilingual(
-                "一次提交就通过一道 2000 以上难度的题（相当于 CF 2000+）",
-                "Get a 2000+ problem right on the first try (CF 2000+ equiv.)",
+                "一次提交就通过一道「难」及以上的题",
+                "Get a Hard or harder problem right on the first try",
             ),
             icon: "target".to_owned(),
             kind: AchievementKind::Highlight,
@@ -1496,7 +1481,7 @@ pub fn builtin_default_achievements() -> Vec<AchievementDef> {
             display_tier: Some(4),
             unit: LocalizedText::bilingual("次", "time"),
             rule: AchievementRule {
-                min_rating: Some(2000),
+                min_difficulty: Some(Difficulty::Hard),
                 ..AchievementRule::new(AchievementMetric::OneShotAc)
             },
         },
@@ -1600,11 +1585,11 @@ pub fn builtin_default_achievements() -> Vec<AchievementDef> {
             rule: AchievementRule::new(AchievementMetric::LongestRatingGainStreak),
         },
         AchievementDef {
-            id: "in-contest-2000".to_owned(),
+            id: "in-contest-hard".to_owned(),
             title: LocalizedText::bilingual("临场亮剑", "In-Contest Breakthrough"),
             description: LocalizedText::bilingual(
-                "比赛中做出一道 2000 以上难度的题（相当于 CF 2000+）",
-                "Solve a 2000+ problem during a contest (CF 2000+ equiv.)",
+                "比赛中做出一道「难」及以上的题",
+                "Solve a Hard or harder problem during a contest",
             ),
             icon: "swords".to_owned(),
             kind: AchievementKind::Highlight,
@@ -1613,16 +1598,16 @@ pub fn builtin_default_achievements() -> Vec<AchievementDef> {
             display_tier: Some(4),
             unit: LocalizedText::bilingual("题", "solved"),
             rule: AchievementRule {
-                min_rating: Some(2000),
+                min_difficulty: Some(Difficulty::Hard),
                 ..AchievementRule::new(AchievementMetric::InContestAc)
             },
         },
         AchievementDef {
-            id: "one-shot-2400".to_owned(),
-            title: LocalizedText::bilingual("精准破局", "One-Shot 2400"),
+            id: "one-shot-very-hard".to_owned(),
+            title: LocalizedText::bilingual("精准破局", "One-Shot Very Hard"),
             description: LocalizedText::bilingual(
-                "一次提交就通过一道 2400 以上难度的题（相当于 CF 2400+）",
-                "Get a 2400+ problem right on the first try (CF 2400+ equiv.)",
+                "一次提交就通过一道「很难」的题",
+                "Get a Very hard problem right on the first try",
             ),
             icon: "gem".to_owned(),
             kind: AchievementKind::Highlight,
@@ -1631,7 +1616,7 @@ pub fn builtin_default_achievements() -> Vec<AchievementDef> {
             display_tier: Some(4),
             unit: LocalizedText::bilingual("次", "time"),
             rule: AchievementRule {
-                min_rating: Some(2400),
+                min_difficulty: Some(Difficulty::VeryHard),
                 ..AchievementRule::new(AchievementMetric::OneShotAc)
             },
         },
@@ -1739,8 +1724,8 @@ pub fn builtin_default_achievements() -> Vec<AchievementDef> {
             id: "midnight-ac".to_owned(),
             title: LocalizedText::bilingual("深夜微光", "Midnight Glow"),
             description: LocalizedText::bilingual(
-                "凌晨 1 点到 5 点之间做出一道 1800 以上难度的题（相当于 CF 1800+）",
-                "Solve a 1800+ problem between 1 am and 5 am (CF 1800+ equiv.)",
+                "凌晨 1 点到 5 点之间做出一道「难」及以上的题",
+                "Solve a Hard or harder problem between 1 am and 5 am",
             ),
             icon: "moon".to_owned(),
             kind: AchievementKind::Hidden,
@@ -1754,7 +1739,7 @@ pub fn builtin_default_achievements() -> Vec<AchievementDef> {
             rule: AchievementRule {
                 hour_start: Some(1),
                 hour_end: Some(5),
-                min_rating: Some(1800),
+                min_difficulty: Some(Difficulty::Hard),
                 ..AchievementRule::new(AchievementMetric::LocalHourAc)
             },
         },
@@ -1798,8 +1783,8 @@ pub fn builtin_default_achievements() -> Vec<AchievementDef> {
             id: "early-bird".to_owned(),
             title: LocalizedText::bilingual("晨光微曦", "Early Bird"),
             description: LocalizedText::bilingual(
-                "早上 5 点到 8 点之间做出一道 1600 以上难度的题（相当于 CF 1600+）",
-                "Solve a 1600+ problem between 5 am and 8 am (CF 1600+ equiv.)",
+                "早上 5 点到 8 点之间做出一道「中等」及以上的题",
+                "Solve a Medium or harder problem between 5 am and 8 am",
             ),
             icon: "clock".to_owned(),
             kind: AchievementKind::Hidden,
@@ -1813,7 +1798,7 @@ pub fn builtin_default_achievements() -> Vec<AchievementDef> {
             rule: AchievementRule {
                 hour_start: Some(5),
                 hour_end: Some(8),
-                min_rating: Some(1600),
+                min_difficulty: Some(Difficulty::Medium),
                 ..AchievementRule::new(AchievementMetric::LocalHourAc)
             },
         },

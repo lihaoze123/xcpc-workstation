@@ -102,13 +102,7 @@ CREATE TABLE IF NOT EXISTS training_achievement_seen (
     PRIMARY KEY (workspace_key, achievement_id)
 );
 
-CREATE TABLE IF NOT EXISTS problem_priority_overrides (
-    platform TEXT NOT NULL,
-    problem_key TEXT NOT NULL,
-    priority INTEGER NOT NULL,
-    updated_at TEXT NOT NULL,
-    PRIMARY KEY (platform, problem_key)
-);
+DROP TABLE IF EXISTS problem_priority_overrides;
 "#;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -212,14 +206,6 @@ pub struct SeenAchievementRow {
     pub achievement_id: String,
     pub seen_tier: u8,
     pub notified_at: i64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProblemPriorityOverride {
-    pub platform: String,
-    pub problem_key: String,
-    pub priority: i64,
-    pub updated_at: String,
 }
 
 /// Rebuildable SQLite cache at `<dataDir>/oj_sync.db`.
@@ -1027,132 +1013,6 @@ impl SyncDb {
         }
         tx.commit()?;
         Ok(achievements.len())
-    }
-
-    // ---- Per-problem difficulty priority overrides ------------------------------------
-
-    /// Looks up a user per-problem priority override (case-insensitive on platform & problem_key).
-    pub fn get_problem_priority_override(
-        &self,
-        platform: &str,
-        problem_key: &str,
-    ) -> Result<Option<ProblemPriorityOverride>> {
-        let p = platform.trim().to_ascii_lowercase();
-        let k = problem_key.trim().to_ascii_lowercase();
-        if p.is_empty() || k.is_empty() {
-            return Ok(None);
-        }
-        let row = self
-            .conn
-            .query_row(
-                "SELECT platform, problem_key, priority, updated_at
-                 FROM problem_priority_overrides
-                 WHERE LOWER(platform) = ?1 AND LOWER(problem_key) = ?2
-                 LIMIT 1",
-                params![p, k],
-                |row| {
-                    Ok(ProblemPriorityOverride {
-                        platform: row.get(0)?,
-                        problem_key: row.get(1)?,
-                        priority: row.get(2)?,
-                        updated_at: row.get(3)?,
-                    })
-                },
-            )
-            .optional()?;
-        Ok(row)
-    }
-
-    /// Upserts a per-problem priority override. Keys are normalized to trimmed lowercase.
-    pub fn set_problem_priority_override(
-        &self,
-        platform: &str,
-        problem_key: &str,
-        priority: i64,
-        updated_at: &str,
-    ) -> Result<()> {
-        let p = platform.trim().to_ascii_lowercase();
-        let k = problem_key.trim().to_ascii_lowercase();
-        if p.is_empty() || k.is_empty() {
-            return Ok(());
-        }
-        self.conn.execute(
-            "INSERT INTO problem_priority_overrides (platform, problem_key, priority, updated_at)
-             VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT(platform, problem_key) DO UPDATE SET
-                priority = excluded.priority,
-                updated_at = excluded.updated_at",
-            params![p, k, priority, updated_at],
-        )?;
-        Ok(())
-    }
-
-    /// Deletes a per-problem priority override. Returns `true` if a row was removed.
-    pub fn delete_problem_priority_override(
-        &self,
-        platform: &str,
-        problem_key: &str,
-    ) -> Result<bool> {
-        let p = platform.trim().to_ascii_lowercase();
-        let k = problem_key.trim().to_ascii_lowercase();
-        if p.is_empty() || k.is_empty() {
-            return Ok(false);
-        }
-        let deleted = self.conn.execute(
-            "DELETE FROM problem_priority_overrides
-             WHERE LOWER(platform) = ?1 AND LOWER(problem_key) = ?2",
-            params![p, k],
-        )?;
-        Ok(deleted > 0)
-    }
-
-    /// Lists per-problem priority overrides, optionally filtered by `platform`.
-    pub fn list_problem_priority_overrides(
-        &self,
-        platform: Option<&str>,
-    ) -> Result<Vec<ProblemPriorityOverride>> {
-        let p_filter = platform
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_ascii_lowercase);
-        let mut out = Vec::new();
-        if let Some(pf) = p_filter {
-            let mut stmt = self.conn.prepare(
-                "SELECT platform, problem_key, priority, updated_at
-                 FROM problem_priority_overrides
-                 WHERE LOWER(platform) = ?1
-                 ORDER BY platform ASC, problem_key ASC",
-            )?;
-            let rows = stmt.query_map(params![pf], |row| {
-                Ok(ProblemPriorityOverride {
-                    platform: row.get(0)?,
-                    problem_key: row.get(1)?,
-                    priority: row.get(2)?,
-                    updated_at: row.get(3)?,
-                })
-            })?;
-            for r in rows {
-                out.push(r?);
-            }
-        } else {
-            let mut stmt = self.conn.prepare(
-                "SELECT platform, problem_key, priority, updated_at
-                 FROM problem_priority_overrides
-                 ORDER BY platform ASC, problem_key ASC",
-            )?;
-            let rows = stmt.query_map([], |row| {
-                Ok(ProblemPriorityOverride {
-                    platform: row.get(0)?,
-                    problem_key: row.get(1)?,
-                    priority: row.get(2)?,
-                    updated_at: row.get(3)?,
-                })
-            })?;
-            for r in rows {
-                out.push(r?);
-            }
-        }
-        Ok(out)
     }
 }
 

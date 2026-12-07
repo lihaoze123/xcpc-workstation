@@ -10,19 +10,18 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use xcpc_domain::{
     AchievementDef, AchievementKind, AchievementMetric, AchievementRule, BUILTIN_DEFAULT_PRESET_ID,
-    DEFAULT_FAMILIAR_PROFICIENCY, DEFAULT_PROFICIENT_PROFICIENCY, LocalizedText, MasteryLevel,
-    NodeMasteryThresholds, PROGRESSION_CONFIG_REL_PATH, ProblemMeta, ProficiencySource,
-    ProgressionConfig, SKILL_STATES_REL_PATH, SheetSourceKind, SkillDomainDef, SkillManualStatus,
-    SkillNodeDef, SkillStatesFile, SkillTreeDef, SnippetVerifyReport, SnippetVerifyStatus,
-    TrainingLogEntry, TrainingLogStatus, builtin_default_achievements, builtin_default_skill_tree,
-    normalize_progression_tag, validate_achievements, validate_progression_config,
-    validate_skill_tree,
+    DEFAULT_FAMILIAR_PROFICIENCY, DEFAULT_PROFICIENT_PROFICIENCY, Difficulty, LocalizedText,
+    MasteryLevel, NodeMasteryThresholds, PROGRESSION_CONFIG_REL_PATH, ProblemMeta,
+    ProficiencySource, ProgressionConfig, SKILL_STATES_REL_PATH, SheetSourceKind, SkillDomainDef,
+    SkillManualStatus, SkillNodeDef, SkillStatesFile, SkillTreeDef, SnippetVerifyReport,
+    SnippetVerifyStatus, TrainingLogEntry, TrainingLogStatus, builtin_default_achievements,
+    builtin_default_skill_tree, normalize_progression_tag, validate_achievements,
+    validate_progression_config, validate_skill_tree,
 };
 use xcpc_storage::Workspace;
 
-use crate::config::SyncConfig;
 use crate::db::{CachedContest, CachedRatingChange, CachedSubmission, SyncDb};
-use crate::difficulty::DifficultyResolver;
+use crate::difficulty::{DifficultyBook, DifficultyResolver};
 use crate::error::{ConfigFileIssue, Result, SyncError};
 use crate::sheets::{
     BoundSheetSectionRef, LoadedProblemSheet, PluginProblemSheet, ProblemSheetItemState,
@@ -86,7 +85,7 @@ pub struct ProgressionOptions {
     pub now_unix: Option<i64>,
     /// Optional explicit verified snippets list (when `None`, auto-scanned from `workspace`).
     pub verified_snippets_override: Option<Vec<VerifiedSnippetRecord>>,
-    /// Optional difficulty resolver (when `None`, defaults to built-in plugin specs + `oj_sync.db` overrides).
+    /// Optional native difficulty display resolver (when `None`, defaults to built-in plugin specs).
     pub difficulty_resolver: Option<DifficultyResolver>,
 }
 
@@ -151,8 +150,9 @@ pub struct MatchedProblemRef {
     pub url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rating: Option<i64>,
+    /// Self-rated difficulty (Phase 11E).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub effective_priority: Option<i64>,
+    pub difficulty: Option<Difficulty>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub difficulty_label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -206,8 +206,9 @@ pub struct SkillNodeState {
     pub proficiency: u8,
     pub proficiency_source: ProficiencySource,
     pub solves: u64,
+    /// Hardest self-rated difficulty among the node's solved problems.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_rating: Option<i64>,
+    pub max_difficulty: Option<Difficulty>,
     #[serde(default)]
     pub bound_sections: Vec<BoundSheetSectionRef>,
     #[serde(default)]
@@ -725,14 +726,15 @@ pub fn compute_progression(
     // Build contest window lookup: (platform_lower, contest_id_lower) -> (start_time, end_time).
     let contest_windows = build_contest_window_map(&contests, &rating_history);
 
-    // Initialize difficulty resolver early so history, problem sheets, skill tree, and achievements share it.
-    let fallback_resolver = if opts.difficulty_resolver.is_none() {
-        Some(DifficultyResolver::from_builtin_and_db(
-            &SyncConfig::default(),
-            db,
-        )?)
-    } else {
-        None
+    // Native difficulty display (reference only) and the self-rated difficulty book.
+    let fallback_resolver = opts
+        .difficulty_resolver
+        .is_none()
+        .then(DifficultyResolver::from_builtin);
+    let book = match workspace {
+        Some(ws) => DifficultyBook::new(ws.read_training_difficulties()?)
+            .with_library(problems_by_id.iter().map(|(id, m)| (id.as_str(), m))),
+        None => DifficultyBook::default(),
     };
     let difficulty_resolver = opts
         .difficulty_resolver
@@ -748,7 +750,7 @@ pub fn compute_progression(
         &source_map,
         &editorial_problem_ids,
         &contest_windows,
-        difficulty_resolver,
+        &book,
     );
 
     // 3b. Load 3-tier problem sheets and evaluate per-item AC status & bidirectional bindings.
@@ -880,7 +882,7 @@ struct SolvedProblem {
     title: Option<String>,
     url: Option<String>,
     rating: Option<i64>,
-    effective_priority: Option<i64>,
+    difficulty: Option<Difficulty>,
     norm_tags: Vec<String>,
     first_ac_at: i64,
     is_upsolved: bool,
@@ -894,24 +896,21 @@ struct SolvedProblem {
 
 struct AcSubmissionEvent {
     submitted_at: i64,
-    rating: Option<i64>,
-    effective_priority: Option<i64>,
+    difficulty: Option<Difficulty>,
     language: Option<String>,
     trigger_label: String,
 }
 
 struct OneShotEvent {
     submitted_at: i64,
-    rating: Option<i64>,
-    effective_priority: Option<i64>,
+    difficulty: Option<Difficulty>,
     trigger_label: String,
 }
 
 struct ComebackEvent {
     submitted_at: i64,
     failed_attempts: u64,
-    rating: Option<i64>,
-    effective_priority: Option<i64>,
+    difficulty: Option<Difficulty>,
     trigger_label: String,
 }
 
@@ -966,7 +965,7 @@ fn build_full_history(
     source_map: &HashMap<(String, String), String>,
     editorial_problem_ids: &HashSet<String>,
     contest_windows: &HashMap<(String, String), (i64, i64)>,
-    resolver: &DifficultyResolver,
+    book: &DifficultyBook,
 ) -> FullHistory {
     // Per-problem state while scanning chronological OJ submissions.
     struct ProbScan {
@@ -1068,13 +1067,12 @@ fn build_full_history(
             entry.title.as_deref(),
             entry.rating,
         );
-        let eff_prio = resolver.resolve_priority(&p_lower, &sub.problem_key, entry.rating);
+        let eff_diff = book.get(&p_lower, &sub.problem_key);
 
         if is_ac {
             ac_events.push(AcSubmissionEvent {
                 submitted_at: sub.submitted_at,
-                rating: entry.rating,
-                effective_priority: eff_prio,
+                difficulty: eff_diff,
                 language: sub.language.clone(),
                 trigger_label: label.clone(),
             });
@@ -1086,16 +1084,14 @@ fn build_full_history(
                     if entry.failed_before_ac == 0 {
                         one_shot_events.push(OneShotEvent {
                             submitted_at: sub.submitted_at,
-                            rating: entry.rating,
-                            effective_priority: eff_prio,
+                            difficulty: eff_diff,
                             trigger_label: label.clone(),
                         });
                     } else {
                         comeback_events.push(ComebackEvent {
                             submitted_at: sub.submitted_at,
                             failed_attempts: entry.failed_before_ac,
-                            rating: entry.rating,
-                            effective_priority: eff_prio,
+                            difficulty: eff_diff,
                             trigger_label: label.clone(),
                         });
                     }
@@ -1138,9 +1134,6 @@ fn build_full_history(
                     scan.tags.insert(norm);
                 }
             }
-            if scan.rating.is_none() {
-                scan.rating = meta.rating.map(i64::from);
-            }
             if scan.title.is_none() && !meta.title.is_empty() {
                 scan.title = Some(meta.title.clone());
             }
@@ -1154,7 +1147,7 @@ fn build_full_history(
             scan.title.as_deref(),
             scan.rating,
         );
-        let eff_prio = resolver.resolve_priority(&scan.platform, &scan.problem_key, scan.rating);
+        let eff_diff = book.get(&scan.platform, &scan.problem_key);
         let mut norm_tags: Vec<String> = scan.tags.into_iter().collect();
         norm_tags.sort();
         solved_map.insert(
@@ -1166,7 +1159,7 @@ fn build_full_history(
                 title: scan.title,
                 url: scan.url,
                 rating: scan.rating,
-                effective_priority: eff_prio,
+                difficulty: eff_diff,
                 norm_tags,
                 first_ac_at,
                 is_upsolved: scan.is_upsolved,
@@ -1188,7 +1181,7 @@ fn build_full_history(
         &oj_known_keys,
         &oj_url_to_key,
         editorial_problem_ids,
-        resolver,
+        book,
         &mut solved_map,
         &mut ac_events,
     );
@@ -1218,7 +1211,7 @@ fn merge_manual_logs_into_history(
     oj_known_keys: &HashSet<(String, String)>,
     oj_url_to_key: &HashMap<String, (String, String)>,
     editorial_problem_ids: &HashSet<String>,
-    resolver: &DifficultyResolver,
+    book: &DifficultyBook,
     solved_map: &mut HashMap<(String, String), SolvedProblem>,
     ac_events: &mut Vec<AcSubmissionEvent>,
 ) {
@@ -1228,7 +1221,7 @@ fn merge_manual_logs_into_history(
         problem_key: String,
         title: Option<String>,
         url: Option<String>,
-        rating: Option<i64>,
+        difficulty: Option<Difficulty>,
         tags: Vec<String>,
         problem_id: Option<String>,
         latest_status: TrainingLogStatus,
@@ -1319,10 +1312,9 @@ fn merge_manual_logs_into_history(
             .filter(|s| !s.is_empty())
             .map(str::to_owned)
             .or_else(|| external_pair.as_ref().and_then(|(_, _, u)| u.clone()));
-        let rating = entry
-            .rating
-            .map(i64::from)
-            .or_else(|| ws_prob.and_then(|(_, m)| m.rating).map(i64::from));
+        let difficulty = entry
+            .difficulty
+            .or_else(|| ws_prob.and_then(|(_, m)| m.difficulty));
 
         let mut tags = Vec::new();
         if let Some((_, meta)) = ws_prob {
@@ -1379,7 +1371,7 @@ fn merge_manual_logs_into_history(
                 problem_key: display_key.clone(),
                 title: title.clone(),
                 url: url.clone(),
-                rating,
+                difficulty,
                 tags: Vec::new(),
                 problem_id: linked_pid.clone(),
                 latest_status: entry.status,
@@ -1393,8 +1385,8 @@ fn merge_manual_logs_into_history(
         if url.is_some() {
             st.url = url;
         }
-        if rating.is_some() {
-            st.rating = rating;
+        if difficulty.is_some() {
+            st.difficulty = difficulty;
         }
         if st.problem_id.is_none() && linked_pid.is_some() {
             st.problem_id = linked_pid;
@@ -1449,13 +1441,8 @@ fn merge_manual_logs_into_history(
             let mut merged_vec: Vec<String> = merged.into_iter().collect();
             merged_vec.sort();
             existing.norm_tags = merged_vec;
-            if existing.rating.is_none() && ms.rating.is_some() {
-                existing.rating = ms.rating;
-                existing.effective_priority = resolver.resolve_priority(
-                    &existing.platform,
-                    &existing.problem_key,
-                    existing.rating,
-                );
+            if existing.difficulty.is_none() {
+                existing.difficulty = ms.difficulty;
             }
             if existing.library_problem_id.is_none() && ms.problem_id.is_some() {
                 existing.library_problem_id = ms.problem_id;
@@ -1465,17 +1452,12 @@ fn merge_manual_logs_into_history(
                 .problem_id
                 .as_deref()
                 .is_some_and(|pid| editorial_problem_ids.contains(pid));
-            let label = format_trigger_label(
-                &ms.platform,
-                &ms.problem_key,
-                ms.title.as_deref(),
-                ms.rating,
-            );
-            let eff_prio = resolver.resolve_priority(&ms.platform, &ms.problem_key, ms.rating);
+            let label =
+                format_trigger_label(&ms.platform, &ms.problem_key, ms.title.as_deref(), None);
+            let eff_diff = book.get(&ms.platform, &ms.problem_key).or(ms.difficulty);
             ac_events.push(AcSubmissionEvent {
                 submitted_at: ac_at,
-                rating: ms.rating,
-                effective_priority: eff_prio,
+                difficulty: eff_diff,
                 language: None,
                 trigger_label: label.clone(),
             });
@@ -1487,8 +1469,8 @@ fn merge_manual_logs_into_history(
                     problem_key: ms.problem_key,
                     title: ms.title,
                     url: ms.url,
-                    rating: ms.rating,
-                    effective_priority: eff_prio,
+                    rating: None,
+                    difficulty: eff_diff,
                     norm_tags,
                     first_ac_at: ac_at,
                     is_upsolved: ms.ever_upsolved,
@@ -1875,13 +1857,12 @@ struct SkillTreeEval {
 }
 
 /// Tag-path per-problem proficiency weight (Phase 8C §3.3, zero Rating dependency).
-fn tag_problem_weight(rating: Option<i64>) -> u64 {
-    match rating {
-        None => 15,
-        Some(r) if r < 1200 => 10,
-        Some(r) if r < 1600 => 15,
-        Some(r) if r < 2000 => 20,
-        Some(_) => 28,
+fn tag_problem_weight(difficulty: Option<Difficulty>) -> u64 {
+    match difficulty {
+        Some(Difficulty::VeryEasy) => 10,
+        None | Some(Difficulty::Easy) => 15,
+        Some(Difficulty::Medium) => 20,
+        Some(Difficulty::Hard | Difficulty::VeryHard) => 28,
     }
 }
 
@@ -1962,7 +1943,7 @@ fn evaluate_skill_tree(
     // 3. Attribute deduplicated AC problems via tags (Path B, sorted ascending by first_ac_at).
     let mut node_tag_solves: Vec<u64> = vec![0; tree.nodes.len()];
     let mut node_tag_weight_sum: Vec<u64> = vec![0; tree.nodes.len()];
-    let mut node_max_rating: Vec<Option<i64>> = vec![None; tree.nodes.len()];
+    let mut node_max_difficulty: Vec<Option<Difficulty>> = vec![None; tree.nodes.len()];
     let mut node_problems: Vec<Vec<MatchedProblemRef>> = vec![Vec::new(); tree.nodes.len()];
     let mut node_proven_lit_at: Vec<Option<i64>> = node_earliest_snippet_at.clone();
     let mut node_proven_familiar_at: Vec<Option<i64>> = vec![None; tree.nodes.len()];
@@ -1982,14 +1963,13 @@ fn evaluate_skill_tree(
         for idx in matched_indices {
             let def = &tree.nodes[idx];
             let (familiar_min, proficient_min) = node_thresholds(def.thresholds.as_ref());
-            let eff_prio =
-                resolver.resolve_priority(&prob.platform, &prob.problem_key, prob.rating);
+            let eff_diff = prob.difficulty;
             let display = resolver.resolve_display(&prob.platform, prob.rating);
             node_tag_solves[idx] += 1;
-            node_tag_weight_sum[idx] = node_tag_weight_sum[idx]
-                .saturating_add(tag_problem_weight(eff_prio.or(prob.rating)));
-            if let Some(r) = eff_prio.or(prob.rating) {
-                node_max_rating[idx] = Some(node_max_rating[idx].map_or(r, |cur| cur.max(r)));
+            node_tag_weight_sum[idx] =
+                node_tag_weight_sum[idx].saturating_add(tag_problem_weight(eff_diff));
+            if let Some(d) = eff_diff {
+                node_max_difficulty[idx] = node_max_difficulty[idx].max(Some(d));
             }
             let snippet_bonus_active = node_earliest_snippet_at[idx]
                 .is_some_and(|st| prob.first_ac_at > 0 && st <= prob.first_ac_at);
@@ -2017,7 +1997,7 @@ fn evaluate_skill_tree(
                 title: prob.title.clone(),
                 url: prob.url.clone(),
                 rating: prob.rating,
-                effective_priority: eff_prio,
+                difficulty: eff_diff,
                 difficulty_label: display.as_ref().map(|d| d.label.clone()),
                 difficulty_label_en: display.as_ref().and_then(|d| d.label_en.clone()),
                 difficulty_color: display.as_ref().map(|d| d.color.clone()),
@@ -2313,7 +2293,7 @@ fn evaluate_skill_tree(
             proficiency,
             proficiency_source,
             solves: total_solves,
-            max_rating: node_max_rating[idx],
+            max_difficulty: node_max_difficulty[idx],
             bound_sections,
             verified_snippets: std::mem::take(&mut node_snippets[idx]),
             recent_problems: recent,
@@ -2923,8 +2903,8 @@ fn evaluate_metric(
                 if rule.upsolved_only && !p.is_upsolved {
                     continue;
                 }
-                if let Some(min_r) = rule.min_rating
-                    && p.effective_priority.or(p.rating).is_none_or(|r| r < min_r)
+                if let Some(min_d) = rule.min_difficulty
+                    && p.difficulty.is_none_or(|d| d < min_d)
                 {
                     continue;
                 }
@@ -2954,39 +2934,6 @@ fn evaluate_metric(
                 );
             }
             (count, unlocks)
-        }
-
-        // 2. max_solved_rating (evaluated via effective_priority with raw_rating fallback)
-        AchievementMetric::MaxSolvedRating => {
-            let mut best = 0u64;
-            for p in &history.solved_problems {
-                let Some(r) = p.effective_priority.or(p.rating) else {
-                    continue;
-                };
-                if r <= 0 {
-                    continue;
-                }
-                if let Some(ref pf) = rule_platform
-                    && p.platform != *pf
-                {
-                    continue;
-                }
-                if !rule_tags.is_empty() && !p.norm_tags.iter().any(|t| rule_tags.contains(t)) {
-                    continue;
-                }
-                let r_u64 = r as u64;
-                if r_u64 > best {
-                    best = r_u64;
-                    record_crossed_tiers(
-                        best,
-                        thresholds,
-                        p.first_ac_at,
-                        Some(p.trigger_label.clone()),
-                        &mut unlocks,
-                    );
-                }
-            }
-            (best, unlocks)
         }
 
         // 3. longest_streak_days
@@ -3207,14 +3154,10 @@ fn evaluate_metric(
 
         // 12. one_shot_ac
         AchievementMetric::OneShotAc => {
-            let min_r = rule.min_rating.unwrap_or(i64::MIN);
             let mut count = 0u64;
             for ev in &history.one_shot_events {
-                if rule.min_rating.is_some()
-                    && ev
-                        .effective_priority
-                        .or(ev.rating)
-                        .is_none_or(|r| r < min_r)
+                if let Some(min_d) = rule.min_difficulty
+                    && ev.difficulty.is_none_or(|d| d < min_d)
                 {
                     continue;
                 }
@@ -3233,17 +3176,13 @@ fn evaluate_metric(
         // 13. comeback_ac
         AchievementMetric::ComebackAc => {
             let min_failed = rule.min_failed_attempts.unwrap_or(1);
-            let min_r = rule.min_rating.unwrap_or(i64::MIN);
             let mut count = 0u64;
             for ev in &history.comeback_events {
                 if ev.failed_attempts < min_failed {
                     continue;
                 }
-                if rule.min_rating.is_some()
-                    && ev
-                        .effective_priority
-                        .or(ev.rating)
-                        .is_none_or(|r| r < min_r)
+                if let Some(min_d) = rule.min_difficulty
+                    && ev.difficulty.is_none_or(|d| d < min_d)
                 {
                     continue;
                 }
@@ -3285,17 +3224,13 @@ fn evaluate_metric(
         AchievementMetric::LocalHourAc => {
             let start = rule.hour_start.unwrap_or(0);
             let end = rule.hour_end.unwrap_or(24);
-            let min_r = rule.min_rating.unwrap_or(i64::MIN);
             let mut count = 0u64;
             for ev in &history.ac_events {
                 if ev.submitted_at <= 0 {
                     continue;
                 }
-                if rule.min_rating.is_some()
-                    && ev
-                        .effective_priority
-                        .or(ev.rating)
-                        .is_none_or(|r| r < min_r)
+                if let Some(min_d) = rule.min_difficulty
+                    && ev.difficulty.is_none_or(|d| d < min_d)
                 {
                     continue;
                 }
@@ -3438,14 +3373,13 @@ fn evaluate_metric(
 
         // 20. in_contest_ac
         AchievementMetric::InContestAc => {
-            let min_r = rule.min_rating.unwrap_or(i64::MIN);
             let mut count = 0u64;
             for p in &history.solved_problems {
                 if !p.in_contest_ac {
                     continue;
                 }
-                if rule.min_rating.is_some()
-                    && p.effective_priority.or(p.rating).is_none_or(|r| r < min_r)
+                if let Some(min_d) = rule.min_difficulty
+                    && p.difficulty.is_none_or(|d| d < min_d)
                 {
                     continue;
                 }

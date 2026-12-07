@@ -333,8 +333,9 @@ pub struct LimitsJs {
 pub struct ProblemSearchQuery {
     pub text: Option<String>,
     pub tags: Vec<String>,
-    pub rating_min: Option<u32>,
-    pub rating_max: Option<u32>,
+    /// Self-rated difficulty range (`1..=5`).
+    pub difficulty_min: Option<u32>,
+    pub difficulty_max: Option<u32>,
     pub platform: Option<String>,
     pub group: Option<String>,
     pub ungrouped_only: bool,
@@ -346,7 +347,8 @@ pub struct ProblemSummaryJs {
     pub id: String,
     pub title: String,
     pub group: Option<String>,
-    pub rating: Option<u32>,
+    /// Difficulty `1..=5` (很简单 .. 很难).
+    pub difficulty: Option<u32>,
     pub tags: Vec<String>,
     pub sources: Vec<ProblemSourceJs>,
     pub has_editorial: bool,
@@ -393,7 +395,8 @@ pub struct ProblemDetailJs {
     pub id: String,
     pub title: String,
     pub group: Option<String>,
-    pub rating: Option<u32>,
+    /// Difficulty `1..=5` (很简单 .. 很难).
+    pub difficulty: Option<u32>,
     pub tags: Vec<String>,
     pub author: Option<String>,
     pub limits: LimitsJs,
@@ -448,7 +451,7 @@ pub struct ContestItemDetailJs {
     pub statement: String,
     /// Editorial path relative to workspace (library, or snapshot when frozen).
     pub editorial: String,
-    pub rating: Option<u32>,
+    pub difficulty: Option<u32>,
     pub tags: Vec<String>,
     /// JSON-serialized effective merged problem-scoped template options.
     pub options_json: String,
@@ -497,14 +500,6 @@ pub struct ContestDetailJs {
     pub error: Option<String>,
 }
 
-/// Difficulty bucket count for `ContestStatsJs`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct RatingBucketJs {
-    /// Unified band label (`"<1200"`, `"1200-1599"`, …, `"2800+"`) or `"unrated"`.
-    pub band: String,
-    pub count: u32,
-}
-
 /// Tag frequency entry for `ContestStatsJs`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TagCountJs {
@@ -512,12 +507,13 @@ pub struct TagCountJs {
     pub count: u32,
 }
 
-/// Composition statistics for a contest: 8-tier difficulty distribution and tag counts.
+/// Composition statistics for a contest: difficulty distribution and tag counts.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ContestStatsJs {
     pub problem_count: u32,
-    /// All 8 rating tiers in display order (`newbie`..`grandmaster`, then `unrated`).
-    pub rating_distribution: Vec<RatingBucketJs>,
+    /// Problems per difficulty level (`[很简单, 简单, 中等, 难, 很难]`).
+    pub difficulty_levels: Vec<u32>,
+    pub unrated_count: u32,
     /// Tags sorted by count descending, then tag name ascending.
     pub tag_counts: Vec<TagCountJs>,
     pub error: Option<String>,
@@ -606,9 +602,9 @@ pub struct AppPrefsJs {
     pub collapsed_sidebars: Vec<String>,
     /// Wiki pages read most recently (`doc_uid`s, newest first, at most 8).
     pub wiki_recent: Vec<String>,
-    /// Library dynamic grouping mode (`"none" | "group" | "rating" | "platform" | "contest" | "package_status"`).
+    /// Library dynamic grouping mode (`"none" | "group" | "difficulty" | "platform" | "contest" | "package_status"`).
     pub library_group_by: Option<String>,
-    /// 做题「题目」grouping mode (`"none" | "group" | "platform" | "contest" | "rating"`).
+    /// 做题「题目」grouping mode (`"none" | "group" | "platform" | "contest" | "difficulty"`).
     pub practice_group_by: Option<String>,
     /// Optional GitHub raw mirror URL prefix for Library Checker snippet verification.
     pub library_checker_mirror_url: Option<String>,
@@ -660,13 +656,14 @@ pub struct DialogLabelsJs {
 
 /// Partial update for `problem.toml` via `toml_edit`.
 ///
-/// For clearable fields (`rating`, `author`, `time`, `memory`, `input`, `output`), omitting
+/// For clearable fields (`difficulty`, `author`, `time`, `memory`, `input`, `output`), omitting
 /// the key (`undefined`) leaves it untouched, passing `null` removes the key, and passing
 /// a value replaces it.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ProblemMetaPatchJs {
     pub title: Option<String>,
-    pub rating: Patch<u32>,
+    /// Difficulty `1..=5`.
+    pub difficulty: Patch<u32>,
     pub tags: Option<Vec<String>>,
     pub author: Patch<String>,
     pub time: Patch<String>,
@@ -684,7 +681,13 @@ impl ProblemMetaPatchJs {
         Ok(ProblemMetaPatch {
             title: self.title,
             group: Patch::Keep,
-            rating: self.rating,
+            difficulty: match self.difficulty {
+                Patch::Keep => Patch::Keep,
+                Patch::Clear => Patch::Clear,
+                Patch::Set(v) => Patch::Set(
+                    difficulty_from_js(Some(v)).ok_or_else(|| format!("invalid difficulty {v}"))?,
+                ),
+            },
             tags: self.tags,
             author: self.author,
             limits: LimitsPatch {
@@ -1640,7 +1643,6 @@ pub struct ResolvedProblemUrlJs {
     pub suggested_slug: String,
     pub title: Option<String>,
     pub tags: Vec<String>,
-    pub rating: Option<u32>,
     pub url: String,
     pub existing_problem_id: Option<String>,
     pub error: Option<String>,
@@ -1842,11 +1844,11 @@ pub struct TrainingSubmissionsQueryJs {
     pub platform: Option<String>,
     pub verdict: Option<String>,
     pub unsolved_only: bool,
-    pub min_rating: Option<i32>,
-    pub max_rating: Option<i32>,
+    /// Self-rated difficulty range (`1..=5`).
+    pub min_difficulty: Option<u32>,
+    pub max_difficulty: Option<u32>,
     pub tag: Option<String>,
     pub search: Option<String>,
-    pub sort_by: Option<String>,
     pub limit: Option<u32>,
     pub offset: Option<u32>,
 }
@@ -1860,7 +1862,8 @@ pub struct IngestProblemRequestJs {
     pub id: Option<String>,
     pub title: Option<String>,
     pub tags: Option<Vec<String>>,
-    pub rating: Option<i32>,
+    /// Difficulty `1..=5` written to the new problem's `problem.toml`.
+    pub difficulty: Option<u32>,
     pub initial_status: Option<String>,
 }
 
@@ -1958,4 +1961,14 @@ pub struct PluginPickFilesResultJs {
     pub cancelled: bool,
     pub files: Vec<PluginPickedFileJs>,
     pub error: Option<String>,
+}
+
+/// Parses a JS difficulty level (`1..=5`); anything else is `None`.
+pub fn difficulty_from_js(v: Option<u32>) -> Option<xcpc_domain::Difficulty> {
+    v.and_then(|v| xcpc_domain::Difficulty::from_level(i64::from(v)))
+}
+
+/// A difficulty as its JS level (`1..=5`).
+pub fn difficulty_to_js(d: Option<xcpc_domain::Difficulty>) -> Option<u32> {
+    d.map(|d| u32::from(d.level()))
 }

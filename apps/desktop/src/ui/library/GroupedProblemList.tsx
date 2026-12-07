@@ -12,7 +12,7 @@ import { CONTROL, FONT_SIZE, FONT_WEIGHT, SPACE } from "../tokens";
 
 export function GroupedProblemList(props: {
   sections: readonly ProblemGroupSection<LibraryRow>[];
-  showRatingCol: boolean;
+  showDifficultyCol: boolean;
   showStatusCol: boolean;
   selectedIds: ReadonlySet<string>;
   focusedId: string | undefined;
@@ -119,7 +119,7 @@ export function GroupedProblemList(props: {
                           {(row) => (
                             <LibraryListRow
                               row={row()}
-                              showRatingCol={props.showRatingCol}
+                              showDifficultyCol={props.showDifficultyCol}
                               showStatusCol={props.showStatusCol}
                               selected={props.selectedIds.has(row().id)}
                               anySelected={props.selectedIds.size > 0}

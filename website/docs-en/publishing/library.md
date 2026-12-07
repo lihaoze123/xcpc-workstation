@@ -9,7 +9,7 @@ The problem library is the content foundation of XCPC Workstation: each problem 
 The problem library provides two complementary ways to organize problems:
 
 - **Persistent Groups (left group sidebar)**: Group definitions are declared in the `groups` array of `workspace.toml`. Each problem can belong to one persistent group (stored in `problem.toml`) or remain **Ungrouped**. The desktop app supports creating, renaming, and deleting groups (group order can be adjusted via `xcpc group reorder` or by editing `workspace.toml`). **Deleting a group never deletes its problems**; member problems are simply moved to **Ungrouped**.
-- **Dynamic View Grouping**: Without modifying any files on disk, open the **Group by** selector in the filter bar to collapse or expand the problem list dynamically by **Group**, **Rating**, **Source**, **Contest**, or **Check Status**—useful when selecting problems for a contest or auditing unverified packages.
+- **Dynamic View Grouping**: Without modifying any files on disk, open the **Group by** selector in the filter bar to collapse or expand the problem list dynamically by **Group**, **Difficulty**, **Source**, **Contest**, or **Check Status**—useful when selecting problems for a contest or auditing unverified packages.
 
 ## Multi-Select & Batch Operations
 
@@ -17,7 +17,7 @@ Selecting multiple problems in the library list brings up the bottom batch actio
 
 - **Add to Contest**: Append selected problems in order to a chosen draft contest.
 - **Move to Group / Remove from Group**: Reassign or clear persistent group membership in bulk.
-- **Edit Tags… & Set Rating…**: Add/remove tags or assign/clear difficulty ratings across all selected problems.
+- **Edit Tags… & Set Difficulty…**: Add/remove tags or assign/clear the difficulty (Very easy / Easy / Medium / Hard / Very hard) across all selected problems.
 - **Check / Quick Run**: Run full verification (**Check**) or fast debug runs (**Quick Run**) sequentially on selected problems that have packages.
 - **Export**: Merge selected problems into a single ad-hoc **Merged PDF** booklet, or batch-export **DOMjudge ZIP** / **Hydro ZIP** packages.
 - **Delete**: Automatically skips problems still referenced by **unfinalized contests** and reports which contests block deletion; problems referenced only by finalized contests can be safely deleted.
@@ -28,21 +28,21 @@ Each `problem.toml` may declare zero or more external sources (omitted for origi
 
 ```toml
 title = "Two Sum"
-rating = 800
+difficulty = 1             # your own difficulty: 1 very easy … 5 very hard
 tags = ["greedy", "implementation"]
 
 [[source]]
 platform = "codeforces"
 id = "1999A"
 url = "https://codeforces.com/problemset/problem/1999/A"
-difficulty = "800"
+difficulty = "800"          # platform-native difficulty, reference only
 
 [[source]]
 platform = "luogu"
 id = "CF1999A"
 ```
 
-> When ingesting a problem from the Training space, its native platform difficulty is written to `[[source]].difficulty` (a numeric string for `rating` platforms or a tier label such as `"入门"` for `tiers` platforms) instead of top-level `rating` (reserved for problem authors). When top-level `rating` is unset, the library displays the first source's native difficulty.
+> You rate difficulty yourself: top-level `difficulty` takes one of five levels (1–5), and the library's difficulty filters, grouping, and contest difficulty distribution all use it. When ingesting a problem from the Training space, its native platform difficulty only goes to `[[source]].difficulty` (a numeric string for `rating` platforms or a tier label such as `"入门"` for `tiers` platforms) as a reference; it is never written to `difficulty` or counted.
 
 Both the desktop app and CLI support creating a problem directly from an external OJ URL (automatically deduplicating against existing `[[source]]` entries):
 
@@ -67,8 +67,8 @@ All search, grouping, and batch management capabilities are exposed as CLI subco
 # Full-text keyword search (matches ID, title, tags, source, statement, and editorial)
 xcpc search "segment tree"
 
-# Combined filters: tags (repeatable, intersected) + rating range + source platform + group
-xcpc search --tag dp --tag graphs --rating-min 1800 --rating-max 2400 --platform codeforces
+# Combined filters: tags (repeatable, intersected) + difficulty range + source platform + group
+xcpc search --tag dp --tag graphs --difficulty-min 3 --difficulty-max 5 --platform codeforces
 xcpc search --group "Regional Candidates"
 xcpc search --ungrouped
 ```
@@ -99,9 +99,9 @@ xcpc problem group --clear lantern-street
 # Batch add/remove tags (comma-separated or repeated flags)
 xcpc problem tag --add dp,constructive --remove draft lantern-street matrix-walk
 
-# Batch set or clear rating
-xcpc problem rating 2100 lantern-street matrix-walk
-xcpc problem rating --clear draft-problem
+# Batch set or clear difficulty (1 very easy … 5 very hard)
+xcpc problem difficulty 4 lantern-street matrix-walk
+xcpc problem difficulty --clear draft-problem
 
 # Batch delete problems (pass --yes to skip interactive confirmation)
 xcpc problem delete draft-problem --yes

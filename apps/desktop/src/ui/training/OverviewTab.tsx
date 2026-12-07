@@ -11,7 +11,7 @@ import { showToast } from "../Toast";
 import { PanelAnchorSpacer } from "../layout";
 import { CONTROL, LINE_HEIGHT, RADIUS, SPACE, TOOLBAR, TYPE } from "../tokens";
 import type { VpSession } from "../info/types";
-import { DifficultyTrendCard } from "./DifficultyTrendCard";
+import { DifficultyCard } from "./DifficultyCard";
 import { TagDistributionCard } from "./DistributionsRow";
 import { HeatmapCard } from "./HeatmapCard";
 import { zhEn } from "./locale";
@@ -23,7 +23,6 @@ import {
   formatCountdown,
   isPracticeDone,
   type ContestCalendarItem,
-  type DifficultyBucket,
   type PracticeView,
   type TimeWindow,
   type TrainingDashboardData,
@@ -318,7 +317,7 @@ export function OverviewTab(props: {
   hasConfiguredAccounts?: boolean;
   window: TimeWindow;
   onWindowChange?: (w: TimeWindow) => void;
-  onDrilldownBucket: (bucket: DifficultyBucket, platform?: string) => void;
+  onDrilldownLevel: (level: number) => void;
   onDrilldownTag: (tag: string) => void;
   /** Skill-tree alias of an OJ tag (`segtree` -> 线段树). */
   tagName?: (tag: string) => string | undefined;
@@ -439,7 +438,7 @@ export function OverviewTab(props: {
                     }
                   />
                   <View style={{ flexDirection: "row", flexWrap: "wrap", gap: SPACE[32] }}>
-                    <DifficultyTrendCard platformDifficulty={cur().platform_difficulty} onSelectBucket={props.onDrilldownBucket} />
+                    <DifficultyCard distribution={cur().difficulty_distribution} onSelectLevel={props.onDrilldownLevel} />
                     <TagDistributionCard tags={cur().tag_distribution} onSelectTag={props.onDrilldownTag} tagName={props.tagName} />
                   </View>
                 </View>

@@ -1,5 +1,5 @@
 // Contest problem picker modal (§4): append-only batch selection from the library with
-// live search, tag/rating/source filters, cross-filter selection persistence, 26-problem
+// live search, tag/difficulty/source filters, cross-filter selection persistence, 26-problem
 // capacity enforcement, and keyboard navigation.
 
 import {
@@ -17,12 +17,12 @@ import {
   type ScrollRef,
 } from "nsh";
 import { Input } from "nsh/base";
-import { Btn, Chip, Chevron, FOCUS_RING, RatingBadge, tip, TruncText } from "./kit";
+import { Btn, Chip, Chevron, DifficultyText, FOCUS_RING, tip, TruncText } from "./kit";
 import { t } from "./i18n";
 import { ErrorDisplay } from "./ErrorDisplay";
 import { Icon } from "./Icon";
 import { EmptyState, FilterEmpty, Spacer } from "./layout";
-import { TIER_RANGES, togglePickProblem, type TierName } from "./logic";
+import { DIFFICULTY_LEVELS, difficultyLabel, togglePickProblem, type DifficultyLevel } from "./logic";
 import { AppMenu, type MenuEntry } from "./Menu";
 import { DialogHeader } from "./Modal";
 import { dialog, errorOf, info, preview, refresh, revision, type UiError } from "./store";
@@ -100,7 +100,7 @@ export function PickProblemsBody(props: { contestId: string }) {
   const inputText = signal("");
   const query = signal("");
   const tags = signal<string[]>([]);
-  const tier = signal<TierName | undefined>(undefined);
+  const level = signal<DifficultyLevel | undefined>(undefined);
   const platform = signal<string | undefined>(undefined);
   const picked = signal<string[]>([]);
   const highlighted = signal(0);
@@ -122,7 +122,7 @@ export function PickProblemsBody(props: { contestId: string }) {
         inputText.set("");
         query.set("");
         tags.set([]);
-        tier.set(undefined);
+        level.set(undefined);
         platform.set(undefined);
         picked.set([]);
         highlighted.set(0);
@@ -153,12 +153,12 @@ export function PickProblemsBody(props: { contestId: string }) {
 
   const rows = computed(() => {
     void revision();
-    const r = TIER_RANGES.find((x) => x.tier === tier());
+    const lv = level() ?? null;
     return preview.searchProblems({
       text: query().trim() || null,
       tags: tags(),
-      ratingMin: r ? r.min : null,
-      ratingMax: r && r.max !== null ? r.max - 1 : null,
+      difficultyMin: lv,
+      difficultyMax: lv,
       platform: platform() ?? null,
     });
   });
@@ -194,14 +194,14 @@ export function PickProblemsBody(props: { contestId: string }) {
     }
   });
 
-  const filtered = () => inputText().trim() !== "" || tags().length > 0 || tier() !== undefined || platform() !== undefined;
+  const filtered = () => inputText().trim() !== "" || tags().length > 0 || level() !== undefined || platform() !== undefined;
   const clearFilters = () => {
     clearTimeout(debounceTimer);
     batch(() => {
       inputText.set("");
       query.set("");
       tags.set([]);
-      tier.set(undefined);
+      level.set(undefined);
       platform.set(undefined);
     });
   };
@@ -265,10 +265,10 @@ export function PickProblemsBody(props: { contestId: string }) {
   const tagItems = computed<MenuEntry[]>(() =>
     facets().tags.map((t) => ({ id: t, label: t, checked: tags().includes(t) })),
   );
-  const tierItems = computed<MenuEntry[]>(() => [
-    { id: "", label: t("library.filter.allRatings"), checked: tier() === undefined },
+  const levelItems = computed<MenuEntry[]>(() => [
+    { id: "", label: t("library.filter.allRatings"), checked: level() === undefined },
     { separator: true, id: "sep" },
-    ...TIER_RANGES.map((r) => ({ id: r.tier, label: r.label, checked: tier() === r.tier })),
+    ...DIFFICULTY_LEVELS.map((d) => ({ id: String(d), label: difficultyLabel(d), checked: level() === d })),
   ]);
   const platformItems = computed<MenuEntry[]>(() => [
     { id: "", label: t("library.filter.allSources"), checked: platform() === undefined },
@@ -346,10 +346,10 @@ export function PickProblemsBody(props: { contestId: string }) {
               onSelect={(id) => id && id !== "__empty__" && tags.set(tags().includes(id) ? tags().filter((t) => t !== id) : [...tags(), id])}
             />
             <PickerFilterMenu
-              label={TIER_RANGES.find((r) => r.tier === tier())?.label ?? t("library.filter.rating")}
-              active={tier() !== undefined}
-              entries={tierItems()}
-              onSelect={(id) => tier.set(id ? (id as TierName) : undefined)}
+              label={level() !== undefined ? difficultyLabel(level()) : t("difficulty.title")}
+              active={level() !== undefined}
+              entries={levelItems()}
+              onSelect={(id) => level.set(id ? (Number(id) as DifficultyLevel) : undefined)}
             />
             <PickerFilterMenu
               label={platform() ?? t("library.filter.source")}
@@ -490,8 +490,7 @@ export function PickProblemsBody(props: { contestId: string }) {
                           </Each>
                         </View>
                       </If>
-                      {/* Rating badge */}
-                      <RatingBadge rating={p().rating} platform={p().sources?.[0]?.platform} />
+                      <DifficultyText level={p().difficulty} />
                       {/* Already in contest indicator */}
                       <If when={inContest()}>
                         <Text style={{ fontSize: FONT_SIZE.caption, flexShrink: 0 }} class="text-muted-foreground">

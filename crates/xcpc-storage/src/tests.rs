@@ -214,8 +214,8 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use xcpc_domain::{
-    ContestMetaPatch, DiffKind, FuzzyMatchKind, LimitsPatch, OverridePatch, Patch,
-    ProblemMetaPatch, RatingBand, SearchQuery, Source,
+    ContestMetaPatch, DiffKind, Difficulty, FuzzyMatchKind, LimitsPatch, OverridePatch, Patch,
+    ProblemMetaPatch, SearchQuery, Source,
 };
 
 #[test]
@@ -405,7 +405,7 @@ fn create_and_update_problem_meta_preserve_comments_order_and_unknown_fields() {
     // Hand-craft a problem.toml with comments, key order, and Phase 3 unknown fields.
     let rich = r#"# Problem header comment
 title = "Original Title" # inline title comment
-rating = 1600
+difficulty = 3
 custom_user_key = "keep-me"
 
 [limits]
@@ -428,7 +428,7 @@ main = true
             "new-prob",
             &ProblemMetaPatch {
                 title: Some("Updated Title".into()),
-                rating: Patch::Set(1900),
+                difficulty: Patch::Set(Difficulty::Hard),
                 tags: Some(vec!["dp".into(), "trees".into()]),
                 author: Patch::Set("Alice".into()),
                 limits: LimitsPatch {
@@ -441,7 +441,7 @@ main = true
         )
         .unwrap();
     assert_eq!(updated.title, "Updated Title");
-    assert_eq!(updated.rating, Some(1900));
+    assert_eq!(updated.difficulty, Some(Difficulty::Hard));
     assert_eq!(updated.tags, vec!["dp", "trees"]);
     assert_eq!(updated.author.as_deref(), Some("Alice"));
     assert_eq!(updated.limits.time.as_deref(), Some("2s"));
@@ -456,9 +456,10 @@ main = true
     assert!(raw.contains("[[test]]"), "{raw}");
     assert!(raw.contains("gen = \"random\""), "{raw}");
     assert!(raw.contains("[solutions.std]"), "{raw}");
-    // Key order preserved: title before rating before custom_user_key.
-    assert!(raw.find("title =").unwrap() < raw.find("rating =").unwrap());
-    assert!(raw.find("rating =").unwrap() < raw.find("custom_user_key =").unwrap());
+    assert!(raw.contains("difficulty = 4"), "{raw}");
+    // Key order preserved: title before difficulty before custom_user_key.
+    assert!(raw.find("title =").unwrap() < raw.find("difficulty =").unwrap());
+    assert!(raw.find("difficulty =").unwrap() < raw.find("custom_user_key =").unwrap());
 }
 
 #[test]
@@ -904,7 +905,7 @@ time = "2s"
     ws.update_problem_meta(
         "two-sum",
         &ProblemMetaPatch {
-            rating: Patch::Set(1500),
+            difficulty: Patch::Set(Difficulty::Easy),
             ..Default::default()
         },
     )
@@ -963,7 +964,7 @@ fn workspace_index_search_stats_refresh_and_fuzzy_frecency() {
     ws.update_problem_meta(
         "two-sum",
         &ProblemMetaPatch {
-            rating: Patch::Set(800),
+            difficulty: Patch::Set(Difficulty::VeryEasy),
             tags: Some(vec!["greedy".into(), "math".into()]),
             ..Default::default()
         },
@@ -978,7 +979,7 @@ fn workspace_index_search_stats_refresh_and_fuzzy_frecency() {
     ws.update_problem_meta(
         "seg-tree",
         &ProblemMetaPatch {
-            rating: Patch::Set(2200),
+            difficulty: Patch::Set(Difficulty::Hard),
             tags: Some(vec!["data structures".into(), "trees".into()]),
             sources: Some(vec![Source {
                 platform: "atcoder".into(),
@@ -1038,10 +1039,10 @@ fn workspace_index_search_stats_refresh_and_fuzzy_frecency() {
     assert_eq!(zh_hits.len(), 1);
     assert_eq!(zh_hits[0].id, "seg-tree");
 
-    // Structured filters: rating range excludes unrated.
+    // Structured filters: difficulty range excludes unrated.
     let rated = idx.search_problems(&SearchQuery {
-        rating_min: Some(1000),
-        rating_max: Some(2300),
+        difficulty_min: Some(Difficulty::Easy),
+        difficulty_max: Some(Difficulty::Hard),
         ..Default::default()
     });
     assert_eq!(rated.len(), 1);
@@ -1056,13 +1057,11 @@ fn workspace_index_search_stats_refresh_and_fuzzy_frecency() {
     assert_eq!(plat.len(), 1);
     assert_eq!(plat[0].id, "two-sum");
 
-    // Contest stats: rating bands + unrated + sorted tag counts.
+    // Contest stats: difficulty levels + unrated + sorted tag counts.
     let stats = idx.contest_stats_by_id("icpc-sh").unwrap();
     assert_eq!(stats.problem_count, 3);
-    assert_eq!(stats.rating_distribution[&RatingBand::Below1200], 1);
-    assert_eq!(stats.rating_distribution[&RatingBand::From2000], 1);
-    assert_eq!(stats.rating_distribution[&RatingBand::Unrated], 1);
-    assert_eq!(stats.rating_distribution[&RatingBand::From1600], 0);
+    assert_eq!(stats.difficulty_distribution.levels, [1, 0, 0, 1, 0]);
+    assert_eq!(stats.difficulty_distribution.unrated, 1);
     assert_eq!(stats.tag_counts[0], ("math".to_owned(), 2));
 
     // Incremental refresh on edit and deletion.
@@ -1562,7 +1561,7 @@ fn duplicate_problem_copies_tree_preserves_toml_and_enforces_guards() {
     let src_toml = "\
 # leading comment
 title = \"原题标题\"
-rating = 1800
+difficulty = 3
 tags = [\"dp\", \"math\"]
 custom_extra = \"keep-me\"
 
@@ -1598,7 +1597,7 @@ sample-layout = \"wide\"
         .unwrap();
     assert_eq!(dup.id, "src-prob-copy");
     assert_eq!(dup.meta.title, "新题标题");
-    assert_eq!(dup.meta.rating, Some(1800));
+    assert_eq!(dup.meta.difficulty, Some(Difficulty::Medium));
     assert_eq!(dup.meta.sources.len(), 1);
     assert_eq!(dup.samples.len(), 1);
     assert!(dup.editorial.is_some());
@@ -2271,13 +2270,15 @@ fn batch_metadata_operations_and_read_only_guard() {
         vec!["graph", "greedy"]
     );
 
-    // batch_set_rating + batch_update_problems.
+    // batch_set_difficulty + batch_update_problems.
     let rat_rep = ws
-        .batch_set_rating(&["p1".into(), "p2".into()], Some(1600))
+        .batch_set_difficulty(&["p1".into(), "p2".into()], Some(Difficulty::Medium))
         .unwrap();
     assert!(rat_rep.ok);
     assert_eq!(rat_rep.succeeded, 2);
-    let rat_skip = ws.batch_set_rating(&["p1".into()], Some(1600)).unwrap();
+    let rat_skip = ws
+        .batch_set_difficulty(&["p1".into()], Some(Difficulty::Medium))
+        .unwrap();
     assert_eq!(rat_skip.skipped, 1);
 
     let upd_rep = ws
@@ -2286,14 +2287,14 @@ fn batch_metadata_operations_and_read_only_guard() {
             &Patch::Clear,
             &["math".into()],
             &["graph".into()],
-            &Patch::Set(1900),
+            &Patch::Set(Difficulty::Medium),
         )
         .unwrap();
     assert!(upd_rep.ok);
     assert_eq!(upd_rep.succeeded, 2);
     let p1 = ws.load_problem("p1").unwrap().meta;
     assert_eq!(p1.group, None);
-    assert_eq!(p1.rating, Some(1900));
+    assert_eq!(p1.difficulty, Some(Difficulty::Medium));
     assert_eq!(p1.tags, vec!["greedy", "math"]);
 
     // Read-only guard rejects all group & batch mutations.
@@ -2312,7 +2313,7 @@ fn batch_metadata_operations_and_read_only_guard() {
         "read_only"
     );
     assert_eq!(
-        ro.batch_set_rating(&["p1".into()], Some(1200))
+        ro.batch_set_difficulty(&["p1".into()], Some(Difficulty::Easy))
             .unwrap_err()
             .code(),
         "read_only"
@@ -2631,7 +2632,7 @@ fn find_problem_by_source_and_create_problem_with_options() {
     );
     assert_eq!(ws.find_problem_by_source("", "1999A").unwrap(), None);
 
-    // Create problem with numeric difficulty (maps to rating), sources, and tags.
+    // Create problem with a self-rated difficulty, sources, and tags.
     let created = ws
         .create_problem_with_options(
             "abc300-a",
@@ -2644,14 +2645,13 @@ fn find_problem_by_source_and_create_problem_with_options() {
                     difficulty: None,
                 }],
                 tags: vec!["implementation".into(), "math".into(), "math".into()],
-                difficulty: Some("400".into()),
-                rating: None,
+                difficulty: Some(Difficulty::VeryEasy),
             },
         )
         .unwrap();
     assert_eq!(created.id, "abc300-a");
     assert_eq!(created.meta.title, "N-choice question");
-    assert_eq!(created.meta.rating, Some(400));
+    assert_eq!(created.meta.difficulty, Some(Difficulty::VeryEasy));
     assert_eq!(created.meta.tags, vec!["implementation", "math"]);
     assert_eq!(created.meta.sources.len(), 1);
     assert_eq!(created.meta.sources[0].platform, "atcoder");
@@ -2661,7 +2661,7 @@ fn find_problem_by_source_and_create_problem_with_options() {
         Some("abc300-a".into())
     );
 
-    // Non-numeric difficulty is preserved as unknown field in problem.toml without breaking load.
+    // No difficulty given: none written.
     let labeled = ws
         .create_problem_with_options(
             "luogu-p1001",
@@ -2674,15 +2674,14 @@ fn find_problem_by_source_and_create_problem_with_options() {
                     difficulty: None,
                 }],
                 tags: vec![],
-                difficulty: Some("入门".into()),
-                rating: None,
+                difficulty: None,
             },
         )
         .unwrap();
-    assert_eq!(labeled.meta.rating, None);
+    assert_eq!(labeled.meta.difficulty, None);
     let raw_toml =
         fs::read_to_string(dir.path().join("problems/luogu-p1001/problem.toml")).unwrap();
-    assert!(raw_toml.contains("difficulty = \"入门\""));
+    assert!(!raw_toml.contains("difficulty"));
 
     // Duplicate ID returns Conflict.
     let dup = ws
@@ -2713,7 +2712,7 @@ fn append_training_log_supports_standalone_manual_and_validates() {
         title: Some("QOJ 1234 Tree DP".into()),
         url: Some("https://qoj.ac/problem/1234".into()),
         platform: Some("qoj".into()),
-        rating: Some(2100),
+        difficulty: Some(Difficulty::Hard),
         tags: vec!["dp".into(), "trees".into()],
         note: Some("rerooting".into()),
     };
@@ -2742,7 +2741,7 @@ fn append_training_log_supports_standalone_manual_and_validates() {
         title: Some("   ".into()),
         url: None,
         platform: None,
-        rating: None,
+        difficulty: None,
         tags: Vec::new(),
         note: None,
     };
@@ -2788,8 +2787,7 @@ fn list_editorials_filters_empty_extracts_excerpt_and_sorts() {
                 difficulty: None,
             }],
             tags: vec!["dp".into()],
-            difficulty: None,
-            rating: Some(1900),
+            difficulty: Some(Difficulty::Medium),
         },
     )
     .unwrap();
@@ -2807,8 +2805,7 @@ fn list_editorials_filters_empty_extracts_excerpt_and_sorts() {
         &CreateProblemOptions {
             sources: vec![],
             tags: vec!["graphs".into()],
-            difficulty: None,
-            rating: Some(2200),
+            difficulty: Some(Difficulty::Hard),
         },
     )
     .unwrap();
@@ -2854,7 +2851,7 @@ fn list_editorials_filters_empty_extracts_excerpt_and_sorts() {
     // Verify p-beta (capped at 140 chars, ends with ellipsis).
     let beta = &list[0];
     assert_eq!(beta.title, "Beta Problem");
-    assert_eq!(beta.rating, Some(2200));
+    assert_eq!(beta.difficulty, Some(Difficulty::Hard));
     assert_eq!(beta.tags, vec!["graphs"]);
     assert!(beta.excerpt.chars().count() <= 140);
     assert!(beta.excerpt.ends_with('…'));
@@ -2869,7 +2866,7 @@ fn list_editorials_filters_empty_extracts_excerpt_and_sorts() {
     // Verify p-alpha (heading `#`, `**`, `*` stripped, third line omitted).
     let alpha = &list[2];
     assert_eq!(alpha.title, "Alpha Problem");
-    assert_eq!(alpha.rating, Some(1900));
+    assert_eq!(alpha.difficulty, Some(Difficulty::Medium));
     assert_eq!(alpha.sources.len(), 1);
     assert_eq!(
         alpha.excerpt,
@@ -2952,4 +2949,48 @@ fn init_training_workspace_lazily_creates_authoring_dirs() {
         .unwrap();
     assert_eq!(contest.id, "round-1");
     assert!(target.join("contests/round-1/contest.toml").is_file());
+}
+
+#[test]
+fn training_difficulty_round_trips_preserving_comments() {
+    let (dir, ws) = workspace();
+    assert!(ws.read_training_difficulties().unwrap().is_empty());
+
+    ws.set_training_difficulty(
+        &["Codeforces:1999A".into(), "board:icpc/b".into()],
+        Some(Difficulty::Hard),
+    )
+    .unwrap();
+    let raw = fs::read_to_string(dir.path().join("training/difficulty.toml")).unwrap();
+    let with_comment = format!("# my ratings\n{raw}");
+    fs::write(dir.path().join("training/difficulty.toml"), with_comment).unwrap();
+
+    ws.set_training_difficulty(&["board:icpc/b".into()], None)
+        .unwrap();
+    ws.set_training_difficulty(&["atcoder:abc350_g".into()], Some(Difficulty::VeryHard))
+        .unwrap();
+    let map = ws.read_training_difficulties().unwrap();
+    assert_eq!(map.get("codeforces:1999a"), Some(&Difficulty::Hard));
+    assert_eq!(map.get("atcoder:abc350_g"), Some(&Difficulty::VeryHard));
+    assert!(!map.contains_key("board:icpc/b"));
+    let raw = fs::read_to_string(dir.path().join("training/difficulty.toml")).unwrap();
+    assert!(raw.starts_with("# my ratings"), "{raw}");
+
+    fs::write(
+        dir.path().join("training/difficulty.toml"),
+        "[problems]\n\"x:y\" = 9\n",
+    )
+    .unwrap();
+    assert_eq!(
+        ws.read_training_difficulties().unwrap_err().code(),
+        "invalid_file"
+    );
+
+    let ro = Workspace::open(dir.path(), true).unwrap();
+    assert_eq!(
+        ro.set_training_difficulty(&["x:y".into()], Some(Difficulty::Easy))
+            .unwrap_err()
+            .code(),
+        "read_only"
+    );
 }

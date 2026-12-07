@@ -563,7 +563,7 @@ pub struct ProblemMeta {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rating: Option<u32>,
+    pub difficulty: Option<Difficulty>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1127,7 +1127,7 @@ pub struct ProblemMetaPatch {
     #[serde(default)]
     pub group: Patch<String>,
     #[serde(default)]
-    pub rating: Patch<u32>,
+    pub difficulty: Patch<Difficulty>,
     #[serde(default)]
     pub tags: Option<Vec<String>>,
     #[serde(default)]
@@ -1203,7 +1203,7 @@ pub struct ProblemSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rating: Option<u32>,
+    pub difficulty: Option<Difficulty>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1320,94 +1320,119 @@ pub struct SearchQuery {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rating_min: Option<u32>,
+    pub difficulty_min: Option<Difficulty>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rating_max: Option<u32>,
+    pub difficulty_max: Option<Difficulty>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub platform: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<GroupFilter>,
 }
 
-/// Unified difficulty band for rating-scale difficulties (`docs/design-system.md` §3.3,
-/// Phase 8F-Refine G-2), plus `Unrated`. Shared by contest statistics, the training
-/// overview distribution and the submissions difficulty filter.
+/// Self-rated problem difficulty on a 5-level named scale (Phase 11E): the only difficulty
+/// the app groups, filters, and aggregates by. Serialized as the integer `1..=5`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-pub enum RatingBand {
-    #[serde(rename = "<1200")]
-    Below1200,
-    #[serde(rename = "1200-1599")]
-    From1200,
-    #[serde(rename = "1600-1999")]
-    From1600,
-    #[serde(rename = "2000-2399")]
-    From2000,
-    #[serde(rename = "2400-2799")]
-    From2400,
-    #[serde(rename = "2800+")]
-    From2800,
-    #[serde(rename = "unrated")]
-    Unrated,
+#[serde(try_from = "u8", into = "u8")]
+pub enum Difficulty {
+    VeryEasy = 1,
+    Easy = 2,
+    Medium = 3,
+    Hard = 4,
+    VeryHard = 5,
 }
 
-impl RatingBand {
-    /// The 6 rated bands in ascending order.
-    pub const RATED: [RatingBand; 6] = [
-        RatingBand::Below1200,
-        RatingBand::From1200,
-        RatingBand::From1600,
-        RatingBand::From2000,
-        RatingBand::From2400,
-        RatingBand::From2800,
+impl Difficulty {
+    /// All 5 levels in ascending order.
+    pub const ALL: [Difficulty; 5] = [
+        Difficulty::VeryEasy,
+        Difficulty::Easy,
+        Difficulty::Medium,
+        Difficulty::Hard,
+        Difficulty::VeryHard,
     ];
 
-    /// All 7 bands in display order (rated bands, then `Unrated`).
-    pub const ALL: [RatingBand; 7] = [
-        RatingBand::Below1200,
-        RatingBand::From1200,
-        RatingBand::From1600,
-        RatingBand::From2000,
-        RatingBand::From2400,
-        RatingBand::From2800,
-        RatingBand::Unrated,
-    ];
-
-    /// Maps an optional numeric rating into one of the 6 bands or `Unrated`.
-    pub fn from_rating(rating: Option<i64>) -> Self {
-        match rating {
-            None => RatingBand::Unrated,
-            Some(r) if r < 1200 => RatingBand::Below1200,
-            Some(r) if r < 1600 => RatingBand::From1200,
-            Some(r) if r < 2000 => RatingBand::From1600,
-            Some(r) if r < 2400 => RatingBand::From2000,
-            Some(r) if r < 2800 => RatingBand::From2400,
-            Some(_) => RatingBand::From2800,
+    /// Parses `1..=5`.
+    pub fn from_level(level: i64) -> Option<Self> {
+        match level {
+            1 => Some(Difficulty::VeryEasy),
+            2 => Some(Difficulty::Easy),
+            3 => Some(Difficulty::Medium),
+            4 => Some(Difficulty::Hard),
+            5 => Some(Difficulty::VeryHard),
+            _ => None,
         }
     }
 
-    /// Stable label (also the serialized name), e.g. `"1200-1599"`.
-    pub fn label(self) -> &'static str {
+    /// The integer level `1..=5`.
+    pub fn level(self) -> u8 {
+        self as u8
+    }
+
+    /// Zero-based index (`0..5`) for fixed-size distributions.
+    pub fn index(self) -> usize {
+        usize::from(self.level() - 1)
+    }
+
+    /// Chinese label (`很简单` .. `很难`).
+    pub fn label_zh(self) -> &'static str {
         match self {
-            RatingBand::Below1200 => "<1200",
-            RatingBand::From1200 => "1200-1599",
-            RatingBand::From1600 => "1600-1999",
-            RatingBand::From2000 => "2000-2399",
-            RatingBand::From2400 => "2400-2799",
-            RatingBand::From2800 => "2800+",
-            RatingBand::Unrated => "unrated",
+            Difficulty::VeryEasy => "很简单",
+            Difficulty::Easy => "简单",
+            Difficulty::Medium => "中等",
+            Difficulty::Hard => "难",
+            Difficulty::VeryHard => "很难",
         }
     }
 
-    /// Inclusive `(min, max)` bounds; `None` means open-ended (both `None` for `Unrated`).
-    pub fn bounds(self) -> (Option<i64>, Option<i64>) {
+    /// English label (`Very easy` .. `Very hard`).
+    pub fn label_en(self) -> &'static str {
         match self {
-            RatingBand::Below1200 => (None, Some(1199)),
-            RatingBand::From1200 => (Some(1200), Some(1599)),
-            RatingBand::From1600 => (Some(1600), Some(1999)),
-            RatingBand::From2000 => (Some(2000), Some(2399)),
-            RatingBand::From2400 => (Some(2400), Some(2799)),
-            RatingBand::From2800 => (Some(2800), None),
-            RatingBand::Unrated => (None, None),
+            Difficulty::VeryEasy => "Very easy",
+            Difficulty::Easy => "Easy",
+            Difficulty::Medium => "Medium",
+            Difficulty::Hard => "Hard",
+            Difficulty::VeryHard => "Very hard",
+        }
+    }
+}
+
+impl TryFrom<u8> for Difficulty {
+    type Error = String;
+    fn try_from(v: u8) -> Result<Self, Self::Error> {
+        Difficulty::from_level(i64::from(v))
+            .ok_or_else(|| format!("difficulty must be 1..=5, got {v}"))
+    }
+}
+
+impl From<Difficulty> for u8 {
+    fn from(d: Difficulty) -> u8 {
+        d.level()
+    }
+}
+
+/// Normalizes a training key (`codeforces:1999A` → `codeforces:1999a`): trimmed and lowercase.
+pub fn normalize_training_key(key: &str) -> String {
+    key.trim().to_lowercase()
+}
+
+/// Builds the training key `<platform>:<problem_key>` used by `training/difficulty.toml`.
+pub fn training_key(platform: &str, problem_key: &str) -> String {
+    normalize_training_key(&format!("{}:{}", platform.trim(), problem_key.trim()))
+}
+
+/// Per-level counts (`levels[0]` = 很简单 .. `levels[4]` = 很难) plus unrated.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DifficultyDistribution {
+    pub levels: [usize; 5],
+    pub unrated: usize,
+}
+
+impl DifficultyDistribution {
+    /// Counts one item.
+    pub fn add(&mut self, d: Option<Difficulty>) {
+        match d {
+            Some(d) => self.levels[d.index()] += 1,
+            None => self.unrated += 1,
         }
     }
 }
@@ -1416,8 +1441,8 @@ impl RatingBand {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContestStats {
     pub problem_count: usize,
-    /// Counts per rating band (all 7 bands populated for deterministic layout).
-    pub rating_distribution: BTreeMap<RatingBand, usize>,
+    /// Counts per self-rated difficulty level.
+    pub difficulty_distribution: DifficultyDistribution,
     /// Tag counts sorted by count descending, then tag name ascending.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tag_counts: Vec<(String, usize)>,
@@ -1585,7 +1610,7 @@ impl std::str::FromStr for TrainingLogStatus {
 ///
 /// Supports both workspace problem check-ins (`problem_id` and/or `source`) and
 /// standalone manual training records (`title`, with optional `url`, `platform`,
-/// `rating`, `tags`, `note`).
+/// `difficulty`, `tags`, `note`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrainingLogEntry {
     pub at: String,
@@ -1601,7 +1626,7 @@ pub struct TrainingLogEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub platform: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rating: Option<i32>,
+    pub difficulty: Option<Difficulty>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1624,7 +1649,7 @@ impl TrainingLogEntry {
             title: None,
             url: None,
             platform: None,
-            rating: None,
+            difficulty: None,
             tags: Vec::new(),
             note: None,
         }
@@ -1742,7 +1767,7 @@ pub struct EditorialSummary {
     pub problem_id: String,
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rating: Option<i32>,
+    pub difficulty: Option<Difficulty>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1895,7 +1920,7 @@ mod tests {
     fn problem_toml_round_trips_with_sources_and_reserved_fields() {
         let text = r#"
 title = "Two Sum"
-rating = 800
+difficulty = 2
 tags = ["greedy"]
 
 [limits]
@@ -2075,21 +2100,19 @@ custom_limit = true
     }
 
     #[test]
-    fn rating_tier_boundaries() {
-        assert_eq!(RatingBand::from_rating(None), RatingBand::Unrated);
-        assert_eq!(RatingBand::from_rating(Some(0)), RatingBand::Below1200);
-        assert_eq!(RatingBand::from_rating(Some(1199)), RatingBand::Below1200);
-        assert_eq!(RatingBand::from_rating(Some(1200)), RatingBand::From1200);
-        assert_eq!(RatingBand::from_rating(Some(1599)), RatingBand::From1200);
-        assert_eq!(RatingBand::from_rating(Some(1600)), RatingBand::From1600);
-        assert_eq!(RatingBand::from_rating(Some(2399)), RatingBand::From2000);
-        assert_eq!(RatingBand::from_rating(Some(2400)), RatingBand::From2400);
-        assert_eq!(RatingBand::from_rating(Some(2800)), RatingBand::From2800);
-        assert_eq!(RatingBand::From1600.bounds(), (Some(1600), Some(1999)));
-        for band in RatingBand::ALL {
-            let json = serde_json::to_string(&band).unwrap();
-            assert_eq!(json, format!("\"{}\"", band.label()));
+    fn difficulty_levels_round_trip_as_integers() {
+        for d in Difficulty::ALL {
+            let json = serde_json::to_string(&d).unwrap();
+            assert_eq!(json, d.level().to_string());
+            assert_eq!(serde_json::from_str::<Difficulty>(&json).unwrap(), d);
         }
+        assert!(serde_json::from_str::<Difficulty>("0").is_err());
+        assert!(serde_json::from_str::<Difficulty>("6").is_err());
+        let mut dist = DifficultyDistribution::default();
+        dist.add(Some(Difficulty::Hard));
+        dist.add(None);
+        assert_eq!(dist.levels, [0, 0, 0, 1, 0]);
+        assert_eq!(dist.unrated, 1);
     }
 
     #[test]
@@ -2481,7 +2504,7 @@ score = [20, 40]
         assert!(!line.contains("\"url\""));
         assert!(!obj.contains_key("title"));
         assert!(!obj.contains_key("platform"));
-        assert!(!obj.contains_key("rating"));
+        assert!(!obj.contains_key("difficulty"));
         assert!(!obj.contains_key("tags"));
         assert!(!obj.contains_key("note"));
         assert!(line.contains("\"problem_id\":\"cf-1999a\""));
@@ -2501,7 +2524,7 @@ score = [20, 40]
             title: Some("P1001 A+B Problem".into()),
             url: Some("https://www.luogu.com.cn/problem/P1001".into()),
             platform: Some("luogu".into()),
-            rating: Some(800),
+            difficulty: Some(Difficulty::Easy),
             tags: vec!["implementation".into(), "math".into()],
             note: Some("warm-up".into()),
         };
@@ -2509,7 +2532,7 @@ score = [20, 40]
         assert!(!manual_line.contains("\"problem_id\""));
         assert!(!manual_line.contains("\"source\""));
         assert!(manual_line.contains("\"title\":\"P1001 A+B Problem\""));
-        assert!(manual_line.contains("\"rating\":800"));
+        assert!(manual_line.contains("\"difficulty\":2"));
         assert_eq!(
             TrainingLogEntry::from_json_line(&manual_line).unwrap(),
             manual
@@ -2548,7 +2571,7 @@ score = [20, 40]
                 title: Some("Offline Paper Problem".into()),
                 url: None,
                 platform: Some("manual".into()),
-                rating: Some(1800),
+                difficulty: Some(Difficulty::Hard),
                 tags: vec!["dp".into()],
                 note: None,
             },

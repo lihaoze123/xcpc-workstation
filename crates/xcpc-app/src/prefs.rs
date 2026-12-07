@@ -264,7 +264,7 @@ fn normalize_cxx_override(raw: Option<&str>) -> Option<String> {
 
 fn normalize_practice_group_by(raw: Option<&str>) -> Option<String> {
     match raw.map(str::trim) {
-        Some(mode @ ("none" | "group" | "platform" | "contest" | "rating")) => {
+        Some(mode @ ("none" | "group" | "platform" | "contest" | "difficulty")) => {
             Some(mode.to_owned())
         }
         _ => None,
@@ -275,7 +275,7 @@ fn normalize_library_group_by(raw: Option<&str>) -> Option<String> {
     match raw.map(str::trim) {
         Some("none") => Some("none".to_owned()),
         Some("group") => Some("group".to_owned()),
-        Some("rating") => Some("rating".to_owned()),
+        Some("difficulty") => Some("difficulty".to_owned()),
         Some("platform") => Some("platform".to_owned()),
         Some("contest") => Some("contest".to_owned()),
         Some("package_status") => Some("package_status".to_owned()),

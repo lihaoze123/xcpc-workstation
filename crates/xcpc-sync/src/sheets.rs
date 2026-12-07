@@ -176,8 +176,6 @@ pub struct ToggleSheetItemAcRequest {
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rating: Option<i32>,
     /// `true` appends `status = "ac"`; `false` appends `status = "clear"`.
     pub solved: bool,
 }
@@ -499,7 +497,7 @@ pub fn toggle_sheet_item_ac(
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_owned),
-        rating: req.rating,
+        difficulty: None,
         tags: Vec::new(),
         note: None,
     };

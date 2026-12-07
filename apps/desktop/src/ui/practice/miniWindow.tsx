@@ -13,6 +13,7 @@ import { computed, keymap, openUrl, Scroll, signal, Storage, Text, untracked, Vi
 import { Input, Popover } from "nsh/base";
 import { displays, isAvailable as desktopAvailable, Window, type WindowRef } from "nsh/desktop";
 import { t } from "../i18n";
+import { DIFFICULTY_LEVELS, difficultyLabel } from "../logic";
 import { Icon } from "../Icon";
 import { Btn, Chevron, createTransientFlag, DelayedSpinner, FOCUS_RING, IconBtn, tip, TruncText } from "../kit";
 import { isSafeExternalUrl } from "../info/infoLogic";
@@ -41,6 +42,7 @@ import {
   benchKey,
   benchNote,
   benchReport,
+  benchDifficulty,
   benchStatus,
   benchStatuses,
   closeBundledPreview,
@@ -53,6 +55,7 @@ import {
   pauseStopwatch,
   resetStopwatch,
   runBench,
+  setBenchDifficulty,
   setBenchStatus,
   setChecker,
   setLimits,
@@ -356,8 +359,12 @@ function BottomBar() {
   const copied = createTransientFlag(1400);
   const running = () => benchBusy() !== undefined;
   const order = computed(() => (benchContext().upsolve ? (["todo", "attempted", "upsolved", "ac"] as const) : STATUSES));
+  // Phase 11E: rate the difficulty from the same menu; picking the checked level clears it.
   const statusEntries = computed<MenuEntry[]>(() => [
     ...order().map((s) => ({ id: s, label: t(`training.practice.status.${s}`), checked: benchStatus() === s })),
+    { separator: true, id: "sep-difficulty" },
+    { header: true, id: "difficulty-header", label: t("difficulty.title") },
+    ...DIFFICULTY_LEVELS.map((d) => ({ id: `difficulty:${d}`, label: difficultyLabel(d), checked: benchDifficulty() === d })),
     { separator: true, id: "sep" },
     { id: "clear", label: t("bench.removeFromPractice"), icon: "x" as const, disabled: benchStatus() === "none" },
   ]);
@@ -390,6 +397,11 @@ function BottomBar() {
         align="start"
         minWidth={160}
         onSelect={(id) => {
+          if (id.startsWith("difficulty:")) {
+            const d = Number(id.slice("difficulty:".length));
+            if (setBenchDifficulty(benchDifficulty() === d ? null : d)) saved.trigger();
+            return;
+          }
           if (setBenchStatus(id as PracticeStatus | "clear")) saved.trigger();
         }}
         trigger={

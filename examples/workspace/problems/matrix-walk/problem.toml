@@ -1,5 +1,5 @@
 title = "Matrix Walk"
-rating = 2100
+difficulty = 4
 tags = ["dp", "math"]
 
 [limits]

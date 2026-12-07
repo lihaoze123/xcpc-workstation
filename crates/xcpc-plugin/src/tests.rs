@@ -96,8 +96,7 @@ impl WorkspaceReader for MockWorkspace {
                 id: p.id.clone(),
                 title: p.title.clone(),
                 tags: p.tags.clone(),
-                difficulty: p.difficulty.clone(),
-                rating: p.rating,
+                difficulty: p.difficulty,
                 time_limit: p.time_limit.clone(),
                 memory_limit: p.memory_limit.clone(),
                 sample_count: p.samples.len(),
@@ -332,8 +331,7 @@ fn sandbox_workspace_read_gating() {
             id: "cf-1999a".into(),
             title: "A+B Again?".into(),
             tags: vec!["math".into()],
-            difficulty: Some("800".into()),
-            rating: Some(800),
+            difficulty: Some(xcpc_domain::Difficulty::VeryEasy),
             time_limit: None,
             memory_limit: None,
             source: Vec::new(),
@@ -805,25 +803,18 @@ value = 1
 label = "入门"
 label_en = "Beginner"
 color = "#fe4c61"
-priority = 800
 
 [[difficulty.tiers]]
 value = 5
 label = "提高+/省选-"
 label_en = "Medium+/Provincial-"
 color = "#3498db"
-priority = 2000
 "##;
     let lg = PluginManifest::from_toml_str(luogu_toml).expect("luogu manifest");
     assert_eq!(lg.difficulty.as_ref().unwrap().kind, DifficultyKind::Tiers);
     assert_eq!(
-        lg.difficulty
-            .as_ref()
-            .unwrap()
-            .match_tier(5)
-            .unwrap()
-            .priority,
-        Some(2000)
+        lg.difficulty.as_ref().unwrap().match_tier(5).unwrap().label,
+        "提高+/省选-"
     );
     assert!(lg.difficulty.as_ref().unwrap().match_tier(99).is_none());
     assert!(lg.effective_rating_spec().is_none());
@@ -846,7 +837,6 @@ kind = "tiers"
 value = 1
 label = "1星"
 color = "#808080"
-priority = 900
 
 [rating]
 [[rating.tiers]]
@@ -864,18 +854,17 @@ color = "#008000"
     assert_eq!(nc_rating.match_tier(1500).unwrap().color, "#008000");
 
     // 4. Validation rejects invalid manifests.
-    let bad_tiers_no_priority = r##"
+    let bad_tiers_no_value = r##"
 id = "bad"
 name = "Bad"
 version = "0.1.0"
 [difficulty]
 kind = "tiers"
 [[difficulty.tiers]]
-value = 1
 label = "One"
 color = "#ffffff"
 "##;
-    assert!(PluginManifest::from_toml_str(bad_tiers_no_priority).is_err());
+    assert!(PluginManifest::from_toml_str(bad_tiers_no_value).is_err());
 
     let bad_rating_unsorted = r##"
 id = "bad2"
@@ -1507,7 +1496,6 @@ module.exports = {
       title: "Imported A+B",
       statement_md: first.text || "Compute A + B.",
       tags: ["math"],
-      rating: 1200,
       time_limit: "2s",
       memory_limit: "512MB",
       samples: [{ input: "1 2\n", output: "3\n" }],
@@ -1575,7 +1563,6 @@ module.exports = {
         statement_md: "x".into(),
         editorial_md: None,
         tags: None,
-        rating: None,
         time_limit: None,
         memory_limit: None,
         samples: vec![DraftSample {
@@ -2981,7 +2968,7 @@ fn phase7b_workspace_read_write_permissions_and_guardrails() {
                     id: "beta",
                     title: "Beta Sum",
                     tags: ["math", "dp"],
-                    rating: 1600,
+                    difficulty: 3,
                     timeLimit: "2s",
                     memoryLimit: "512 MiB",
                     statementMd: "## 题目描述\n\nCompute $a + b$.\n",
@@ -2991,7 +2978,7 @@ fn phase7b_workspace_read_write_permissions_and_guardrails() {
                 const updated = host.workspace.updateProblem("alpha", {
                     title: "Alpha Renamed",
                     tags: ["graph"],
-                    rating: 1900,
+                    difficulty: null,
                     timeLimit: "1.5s",
                 });
                 const sampleRes = host.workspace.setSamples("beta", [
@@ -3047,7 +3034,8 @@ fn phase7b_workspace_read_write_permissions_and_guardrails() {
     // 2. All 4 write methods succeed and preserve unknown TOML fields.
     let write_res = PluginRuntime::call_function(src, "writeFlow", &[], &ctx_rw).unwrap();
     assert_eq!(write_res.value["created"]["id"], "beta");
-    assert_eq!(write_res.value["created"]["rating"], 1600);
+    assert_eq!(write_res.value["created"]["difficulty"], 3);
+    assert!(write_res.value["updated"]["difficulty"].is_null());
     assert_eq!(write_res.value["updated"]["title"], "Alpha Renamed");
     assert_eq!(write_res.value["sampleRes"]["count"], 2);
     assert_eq!(write_res.value["snipCreated"]["id"], "seg-tree");

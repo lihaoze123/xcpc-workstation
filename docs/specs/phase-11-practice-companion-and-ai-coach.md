@@ -210,4 +210,39 @@ practice/
 2. **Phase 11B（通用运行核、目录分组与独立 CLI）**：从 `xcpc-judge` 抽离无 `problem.toml` 依赖的纯 C++ 运行/对拍核（含 PCH 命中、`-DLOCAL`、`stderr` 分离与 Windows 大栈），落地一题一目录的 `practice/` 路径模板/平台短名/外部根目录配置，以及全局可用的 `xcpc run`、`xcpc stress`、`xcpc practice`。
 3. **Phase 11C（CPH 级做题伴侣：主窗 + 窄侧条小窗）**：落地默认关闭的 Competitive Companion 本地接收器（单题/整场批量）、骨架模板与外部编辑器预设、「训练 → 做题」融合工作台（目录分组浏览、保存自动跑样、样例 CRUD、Diff、`stderr` 折叠、ASan、三文件对拍与反例入样、一键展开板子复制、停表、极轻代码框、复盘入口），以及 NSH 多窗口「窄侧条小窗」。
 4. **Phase 11D（赛后复盘 MCP + Skill + 文档收口）**：落地 7 个赛后复盘与训练规划 MCP 工具、`xcpc://guides/training-and-vp`、`skills/xcpc-training-review/`，同步更新中英双语 `website/` 文档并通过全量本地门禁验收。
-5. **Phase 11E（题目难度模型重做）**：平台原生难度难以界定，不再替用户决定题目难度，完全由用户自己评价：做完一道题时顺手评难度、「题目」页批量设难度，并据此筛选与复盘。尺度与存储位置在动工前单独对齐。
+5. **Phase 11E（题目难度模型重做）**：平台原生难度难以界定，不再替用户决定题目难度，完全由用户自己评价：做完一道题时顺手评难度、「题目」页批量设难度，并据此筛选与复盘。尺度与存储见 §9。
+
+---
+
+## 9. Phase 11E：题目难度模型重做（2026-12-07 对齐）
+
+平台原生难度口径各异（CF 数值、洛谷档位、AtCoder 换算），硬换算成统一分数并不可信。改为**难度完全由用户自己评价**，全应用只有一套难度：
+
+### 9.1 尺度
+- 5 档命名：`1` 很简单、`2` 简单、`3` 中等、`4` 难、`5` 很难（英文 Very easy / Easy / Medium / Hard / Very hard）。Core 定义为 `Difficulty`（1–5），取代 `RatingBand` 的 6 档 rating 分档；未评的归「未评定」。
+- 显示一律为中性文字（次级文本色），不着色；分布柱单一品牌色，长度只表达数量（`docs/design-system.md` §3.3 同步改写）。
+
+### 9.2 存储
+- **题库题**：`problem.toml` 顶层 `difficulty = 1..5`（出题人 / 整理者自己的评价，组卷统计用它），取代 `rating = 1600`。旧的 `rating` 不再读取（未知字段照常保留，不做迁移）。`[[source]].difficulty` 仍是来源平台的原生难度字符串，只作参考。
+- **训练侧的题**（做题、同步来的 OJ 题、VP、手工记录）：工作区 `training/difficulty.toml`，键与 `training/logs.jsonl` 一致（小写 `codeforces:1999a`、`board:<contest>/<label>`、`custom:<id>` 等），原子写入，随刷题仓库进 Git：
+
+  ```toml
+  [problems]
+  "codeforces:1999a" = 2
+  "atcoder:abc350_g" = 5
+  ```
+- 训练侧显示与统计用的难度：自评优先，否则落到匹配上的题库题的 `difficulty`，再没有就是「未评定」。手工练题记录的 `rating` 字段改为 `difficulty`（1–5）。
+
+### 9.3 删除
+- 跨平台难度优先级换算整体删除：`DifficultyResolver` 的优先级（`resolve_priority`、`effective_priority`）、`oj_sync.db` 的 `problem_priority_overrides` 表、`sync_config.json` 的 `difficulty_priorities`、插件 `[difficulty]` 档位上的 `priority`、MCP `list_difficulty_priorities` / `set_platform_difficulty_priority` / `reset_platform_difficulty_priority` / `set_problem_priority_override` / `reset_problem_priority_override` 与 CLI `xcpc training priority`、设置页的优先级调整入口。自评由 MCP `set_training_difficulty`、CLI `xcpc training difficulty <1-5|--clear> <key>...` 写入；题库题由 `xcpc problem difficulty` 与 `batch_update_problems` 的 `difficulty` 写入。
+- 插件 `[difficulty]` 只保留原生难度的显示（档位名与原生色），只在提交、题单题目等处作为只读参考，不参与任何分组、筛选、统计或推荐。
+- 看板的难度趋势（P75 / P90）、按平台的原生难度统计、标签平均难度删除；「难度分布」改为已做出题目的 5 档自评分布（含未评定）。
+- 成就「破壁者」（做出某 rating 的题）删除；`[achievements]` 规则的 `min_rating` 改为 `min_difficulty`（1–5），`max_solved_rating` 指标删除。插件给工作区题目的读写接口与模板数据里的 `rating` 改为 `difficulty`（1–5），导入草稿不再带 `rating`。
+- 题库收入 OJ 题时不再把原生难度写进 `difficulty`。
+
+### 9.4 用到难度的地方
+- **题库**：难度筛选、按难度分组、批量设难度、比赛难度分布均改为 5 档；MCP `search_problems` 的 `rating_min/max` 改为 `difficulty_min/max`（1–5），`batch_update_problems` 的 `rating` 改为 `difficulty`。
+- **训练「题目」页**：按难度分组为 5 档加「未评定」；行尾难度槽显示自评；批量「设难度 ▾」；右键「设难度 ▾」。
+- **做完时顺手评**：小窗底栏的状态菜单下半部分加「难度」一组 5 个勾选项（已评的打勾，点已勾的那项清除），平时不占底栏空间，不弹窗、不强制。
+- **行内显示**：列表行尾固定难度槽（做题「题目」页、题库、比赛题目列表）显示中性文字「很简单 … 很难」，未评定什么都不画。
+- **技能树与成就**：标签权重按 5 档；成就门槛从 rating 改为档位（原 1600 → 中等，1800 / 2000 → 难，2400 → 很难）；「做出 X 难度的题」的峰值成就删除（由「硬仗行者」「高难试炼」覆盖）。题单题目的推荐顺序只按题单顺序，不再按难度换算。

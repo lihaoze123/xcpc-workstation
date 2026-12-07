@@ -41,7 +41,7 @@ fn setup_workspace() -> tempfile::TempDir {
     fs::write(
         p1.join("problem.toml"),
         r#"title = "Sample CF Problem"
-rating = 1600
+difficulty = 3
 tags = ["dp"]
 
 [limits]
@@ -528,7 +528,9 @@ fn problem_from_url_parses_cf_and_atcoder_enriches_and_deduplicates() {
     assert_eq!(j1["already_exists"], false);
     assert_eq!(j1["id"], "cf-1999a");
     assert_eq!(j1["title"], "A+B Again?");
-    assert_eq!(j1["rating"], 800);
+    // The native rating is kept on the source only.
+    assert!(j1["difficulty"].is_null());
+    assert_eq!(j1["sources"][0]["difficulty"], "800");
     assert_eq!(j1["platform"], "codeforces");
     assert_eq!(j1["problem_key"], "1999A");
     assert_eq!(j1["sources"][0]["platform"], "codeforces");
@@ -811,7 +813,28 @@ fn training_dashboard_contests_and_submissions_cli() {
     let data_dir = tempfile::tempdir().unwrap();
     seed_phase4b_sync_db(data_dir.path());
 
-    // 1. `xcpc training dashboard --json`
+    // 1. `xcpc training difficulty` self-rates abc350_d; `xcpc training dashboard --json`.
+    let rate = run_xcpc(
+        Some(ws.path()),
+        data_dir.path(),
+        &["training", "difficulty", "4", "atcoder:abc350_d", "--json"],
+    );
+    assert!(
+        rate.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&rate.stderr)
+    );
+    assert!(
+        fs::read_to_string(ws.path().join("training/difficulty.toml"))
+            .unwrap()
+            .contains("\"atcoder:abc350_d\" = 4")
+    );
+    let bad_rate = run_xcpc(
+        Some(ws.path()),
+        data_dir.path(),
+        &["training", "difficulty", "7", "atcoder:abc350_d", "--json"],
+    );
+    assert!(!bad_rate.status.success());
     let dash_out = run_xcpc(
         Some(ws.path()),
         data_dir.path(),
@@ -820,8 +843,8 @@ fn training_dashboard_contests_and_submissions_cli() {
             "dashboard",
             "--window",
             "30d",
-            "--min-rating",
-            "1900",
+            "--min-difficulty",
+            "4",
             "--json",
         ],
     );
@@ -838,7 +861,7 @@ fn training_dashboard_contests_and_submissions_cli() {
     assert_eq!(dj["unsolved_problems"].as_array().unwrap().len(), 1);
     assert_eq!(dj["unsolved_problems"][0]["problem_key"], "2000D");
     assert_eq!(dj["unsolved_problems"][0]["attempt_count"], 2);
-    // Tag filter `--min-rating 1900` only keeps abc350_d (1950 -> "dsu")
+    // Tag filter `--min-difficulty 4` only keeps the self-rated abc350_d ("dsu").
     let tags = dj["tag_distribution"].as_array().unwrap();
     assert_eq!(tags.len(), 1);
     assert_eq!(tags[0]["tag"], "dsu");
@@ -1046,7 +1069,14 @@ fn mcp_training_tools_end_to_end_and_read_only_guard() {
     assert_eq!(sc["kpi"]["total_ac"], 2);
     assert_eq!(sc["kpi"]["unsolved_attempted_count"], 1);
     assert_eq!(sc["unsolved_problems"][0]["problem_key"], "2000D");
-    assert!(!sc["difficulty_trend"].as_array().unwrap().is_empty());
+    let dist = &sc["difficulty_distribution"];
+    let rated: u64 = dist["levels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_u64().unwrap())
+        .sum();
+    assert_eq!(rated + dist["unrated"].as_u64().unwrap(), 2);
 
     // 3. `set_training_status` appends logs.jsonl and returns derived status
     let st = client.call_tool(
@@ -1109,7 +1139,7 @@ fn mcp_training_tools_end_to_end_and_read_only_guard() {
     assert_eq!(i1["created"], true);
     assert_eq!(i1["problem_id"], "cf-2000d");
     assert_eq!(i1["title"], "Hard Graph");
-    assert_eq!(i1["rating"], 2100);
+    assert!(i1["difficulty"].is_null());
     assert!(ws.path().join("problems/cf-2000d/problem.toml").is_file());
 
     // Second call with URL deduplicates cleanly (`created: false`)
@@ -1472,7 +1502,6 @@ extension = ".txt"
       title: lines[0] || "Imported Demo",
       statement_md: (lines.slice(1).join("\n") || "Body") + "\n\n## 输入格式\n\nIn.\n\n## 输出格式\n\nOut.\n",
       tags: ["imported", "dp"],
-      rating: 1700,
       time_limit: "2s",
       memory_limit: "512MB",
       samples: [{ input: "1 2\n", output: "3\n" }]
@@ -1682,8 +1711,8 @@ fn training_log_cli_standalone_library_and_read_only() {
             "Luogu P1001",
             "--status",
             "ac",
-            "--rating",
-            "1200",
+            "--difficulty",
+            "2",
             "--tags",
             "math,implementation",
             "--platform",
@@ -1707,7 +1736,7 @@ fn training_log_cli_standalone_library_and_read_only() {
     assert!(json["library_problem_id"].is_null());
     assert_eq!(json["entry"]["title"], "Luogu P1001");
     assert_eq!(json["entry"]["platform"], "luogu");
-    assert_eq!(json["entry"]["rating"], 1200);
+    assert_eq!(json["entry"]["difficulty"], 2);
     assert_eq!(json["entry"]["status"], "ac");
     assert_eq!(json["entry"]["at"], "2026-11-24T08:30:00Z");
     assert_eq!(json["entry"]["note"], "fast ac");
@@ -2203,8 +2232,8 @@ fn phase8_cli_training_progression_skill_set_and_training_pack_plugin() {
     assert_eq!(prog_json["active_preset_id"], "builtin:xcpc-default");
     assert_eq!(prog_json["domains"].as_array().unwrap().len(), 10);
     assert_eq!(prog_json["tree_summary"]["total_nodes"], 110);
-    // 43 built-in achievements + 1 overlaid by the installed `noip-pack` training pack.
-    assert_eq!(prog_json["achievements"].as_array().unwrap().len(), 44);
+    // 42 built-in achievements + 1 overlaid by the installed `noip-pack` training pack.
+    assert_eq!(prog_json["achievements"].as_array().unwrap().len(), 43);
 
     let preset_prog = run_xcpc(
         Some(ws.path()),
@@ -2394,7 +2423,7 @@ fn phase8_mcp_training_progression_and_set_skill_status() {
     assert_eq!(sc["active_preset_id"], "builtin:xcpc-default");
     assert_eq!(sc["domains"].as_array().unwrap().len(), 10);
     assert_eq!(sc["tree_summary"]["total_nodes"], 110);
-    assert_eq!(sc["achievements"].as_array().unwrap().len(), 43);
+    assert_eq!(sc["achievements"].as_array().unwrap().len(), 42);
     assert!(sc["recommended_next"].is_array());
     assert!(sc["recommended_problems"].is_array());
     assert!(sc["sheets"].is_array());
@@ -2497,124 +2526,48 @@ fn phase8_mcp_training_progression_and_set_skill_status() {
 }
 
 #[test]
-fn phase8e_cli_and_mcp_difficulty_priorities_and_oj_metadata() {
+fn phase11e_mcp_training_difficulty_and_oj_metadata() {
     let ws = setup_workspace();
     let data_dir = tempfile::tempdir().unwrap();
 
-    // 1. CLI: xcpc training priority platforms --json
-    let out = run_xcpc(
-        None,
-        data_dir.path(),
-        &["training", "priority", "platforms", "--json"],
-    );
-    assert!(
-        out.status.success(),
-        "stderr: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let plats = parse_json_stdout(&out);
-    assert_eq!(plats["ok"], true);
-    let cf = plats["platforms"]
+    let mut client = Phase4McpClient::spawn(ws.path(), data_dir.path(), false);
+    let meta = client.call_tool("get_oj_platforms_metadata", serde_json::json!({}));
+    assert_ne!(meta["isError"], true, "{meta}");
+    assert!(meta["structuredContent"]["count"].as_u64().unwrap() >= 2);
+    let cf = meta["structuredContent"]["platforms"]
         .as_array()
         .unwrap()
         .iter()
         .find(|p| p["plugin_id"] == "codeforces")
         .expect("codeforces metadata");
     assert_eq!(cf["difficulty"]["kind"], "rating");
-    assert_eq!(cf["oj"]["slug_prefix"], "cf");
+    assert!(cf.get("user_priority").is_none());
 
-    // 2. CLI: set-platform / reset-platform
-    let set_p = run_xcpc(
-        None,
-        data_dir.path(),
-        &[
-            "training",
-            "priority",
-            "set-platform",
-            "atcoder",
-            "--offset",
-            "200",
-            "--json",
-        ],
+    let set = client.call_tool(
+        "set_training_difficulty",
+        serde_json::json!({ "keys": ["codeforces:1999A", "board:icpc/b"], "difficulty": 5 }),
     );
-    assert!(set_p.status.success());
-    let set_p_json = parse_json_stdout(&set_p);
-    assert_eq!(set_p_json["priority"]["offset"], 200);
-
-    // 3. CLI: set / list / reset per-problem override
-    let set_prob = run_xcpc(
-        None,
-        data_dir.path(),
-        &[
-            "training",
-            "priority",
-            "set",
-            "codeforces",
-            "1999A",
-            "2400",
-            "--json",
-        ],
+    assert_ne!(set["isError"], true, "{set}");
+    let clear = client.call_tool(
+        "set_training_difficulty",
+        serde_json::json!({ "keys": ["board:icpc/b"], "difficulty": null }),
     );
-    assert!(set_prob.status.success());
-
-    let list_prob = run_xcpc(
-        None,
-        data_dir.path(),
-        &[
-            "training",
-            "priority",
-            "list",
-            "--platform",
-            "codeforces",
-            "--json",
-        ],
+    assert_ne!(clear["isError"], true, "{clear}");
+    let raw = fs::read_to_string(ws.path().join("training/difficulty.toml")).unwrap();
+    assert!(raw.contains("\"codeforces:1999a\" = 5"), "{raw}");
+    assert!(!raw.contains("board:icpc/b"), "{raw}");
+    let missing = client.call_tool(
+        "set_training_difficulty",
+        serde_json::json!({ "keys": ["codeforces:1999A"] }),
     );
-    assert!(list_prob.status.success());
-    let list_json = parse_json_stdout(&list_prob);
-    assert_eq!(list_json["count"], 1);
-    assert_eq!(list_json["items"][0]["priority"], 2400);
-
-    // 4. MCP tools: read + write + read-only guard
-    let mut client = Phase4McpClient::spawn(ws.path(), data_dir.path(), false);
-    let meta = client.call_tool("get_oj_platforms_metadata", serde_json::json!({}));
-    assert_ne!(meta["isError"], true, "{meta}");
-    assert!(meta["structuredContent"]["count"].as_u64().unwrap() >= 2);
-
-    let prios = client.call_tool("list_difficulty_priorities", serde_json::json!({}));
-    assert_ne!(prios["isError"], true, "{prios}");
-    assert_eq!(
-        prios["structuredContent"]["platform_overrides"]["atcoder"]["offset"],
-        200
-    );
-    assert_eq!(
-        prios["structuredContent"]["problem_overrides"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
-
-    let mcp_set_plat = client.call_tool(
-        "set_platform_difficulty_priority",
-        serde_json::json!({ "platform": "luogu", "tiers": { "5": 2150 } }),
-    );
-    assert_ne!(mcp_set_plat["isError"], true, "{mcp_set_plat}");
-
-    let mcp_reset_prob = client.call_tool(
-        "reset_problem_priority_override",
-        serde_json::json!({ "platform": "codeforces", "problem_key": "1999A" }),
-    );
-    assert_ne!(mcp_reset_prob["isError"], true, "{mcp_reset_prob}");
-    assert_eq!(mcp_reset_prob["structuredContent"]["removed"], true);
+    assert_eq!(mcp_err_code(&missing), "invalid_arguments");
     drop(client);
 
     // Read-only MCP blocks writes.
     let mut ro = Phase4McpClient::spawn(ws.path(), data_dir.path(), true);
-    let ro_meta = ro.call_tool("get_oj_platforms_metadata", serde_json::json!({}));
-    assert_ne!(ro_meta["isError"], true, "{ro_meta}");
     let ro_set = ro.call_tool(
-        "set_problem_priority_override",
-        serde_json::json!({ "platform": "codeforces", "problem_key": "1999A", "priority": 2500 }),
+        "set_training_difficulty",
+        serde_json::json!({ "keys": ["codeforces:1999A"], "difficulty": 2 }),
     );
     assert_eq!(mcp_err_code(&ro_set), "read_only");
 }

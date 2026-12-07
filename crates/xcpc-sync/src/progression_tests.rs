@@ -4,7 +4,7 @@ use std::time::Instant;
 use tempfile::TempDir;
 use xcpc_domain::{
     AchievementDef, AchievementKind, AchievementMetric, AchievementRule, BUILTIN_DEFAULT_PRESET_ID,
-    BUILTIN_SFOI_SHEET_ID, LocalizedText, MasteryLevel, PROGRESSION_CONFIG_REL_PATH,
+    BUILTIN_SFOI_SHEET_ID, Difficulty, LocalizedText, MasteryLevel, PROGRESSION_CONFIG_REL_PATH,
     ProblemSheetDef, ProblemSheetItemDef, ProblemSheetSectionDef, ProficiencySource,
     SKILL_STATES_REL_PATH, SheetSourceKind, SkillDomainDef, SkillManualStatus, SkillNodeDef,
     SkillTreeDef, SnippetVerifyReport, SnippetVerifyStatus, TrainingLogEntry, TrainingLogStatus,
@@ -49,6 +49,32 @@ fn make_sub(
         language: lang.map(str::to_owned),
         submitted_at,
     }
+}
+
+/// Maps a native rating onto the 5 self-rated levels the way the old rating bands did.
+fn band_level(raw: Option<f64>) -> Difficulty {
+    match raw.map(|r| r as i64) {
+        Some(r) if r >= 2400 => Difficulty::VeryHard,
+        Some(r) if r >= 2000 => Difficulty::Hard,
+        Some(r) if r >= 1600 => Difficulty::Medium,
+        Some(r) if r >= 1200 => Difficulty::Easy,
+        _ => Difficulty::VeryEasy,
+    }
+}
+
+/// A workspace whose `training/difficulty.toml` self-rates each rated submission's problem.
+fn band_rated_workspace(platform: &str, subs: &[OjSubmission]) -> (TempDir, Workspace) {
+    let dir = TempDir::new().unwrap();
+    init_workspace(dir.path()).unwrap();
+    let ws = Workspace::open(dir.path(), false).unwrap();
+    for sub in subs.iter().filter(|s| s.raw_rating.is_some()) {
+        ws.set_training_difficulty(
+            &[format!("{platform}:{}", sub.problem_key)],
+            Some(band_level(sub.raw_rating)),
+        )
+        .unwrap();
+    }
+    (dir, ws)
 }
 
 fn find_node<'a>(
@@ -117,7 +143,7 @@ fn coarse_tag_isolation_and_unidirectional_domain_summary() {
 fn unified_proficiency_unrated_tags_snippet_bonus_and_dual_path() {
     let mut db = SyncDb::open_in_memory().unwrap();
     let mut subs = Vec::new();
-    // 6 UNRATED Luogu problems on `greedy`: 6 * 15 = 90 >= 85 -> Proficient with zero Rating!
+    // 6 UNRATED Luogu problems on `greedy`: 6 * 15 = 90 >= 85 -> Proficient without any rating!
     for i in 0..6 {
         subs.push(make_sub(
             "luogu",
@@ -131,7 +157,7 @@ fn unified_proficiency_unrated_tags_snippet_bonus_and_dual_path() {
             None,
         ));
     }
-    // 2 solves on `segtree` rated 1800 (2 * 20 = 40) + verified snippet (+15) => 55 => Familiar!
+    // 2 solves on `segtree` self-rated Medium (2 * 20 = 40) + verified snippet (+15) => 55 => Familiar!
     for i in 0..2 {
         subs.push(make_sub(
             "codeforces",
@@ -149,6 +175,7 @@ fn unified_proficiency_unrated_tags_snippet_bonus_and_dual_path() {
         .unwrap();
     db.upsert_submissions("codeforces", &subs[6..], "2026-01-01T00:00:00Z")
         .unwrap();
+    let (_ws_dir, ws) = band_rated_workspace("codeforces", &subs[6..]);
 
     let opts = ProgressionOptions {
         verified_snippets_override: Some(vec![
@@ -169,13 +196,13 @@ fn unified_proficiency_unrated_tags_snippet_bonus_and_dual_path() {
         ..ProgressionOptions::default()
     };
 
-    let prog = compute_progression(&db, None, &opts).unwrap();
+    let prog = compute_progression(&db, Some(&ws), &opts).unwrap();
 
     let greedy = find_node(&prog, "greedy");
     assert_eq!(greedy.proficiency, 90);
     assert_eq!(greedy.proven_level, MasteryLevel::Proficient);
     assert_eq!(greedy.proficiency_source, ProficiencySource::Tags);
-    assert!(greedy.max_rating.is_none());
+    assert!(greedy.max_difficulty.is_none());
 
     let seg = find_node(&prog, "segtree");
     assert_eq!(seg.proficiency, 55);
@@ -350,7 +377,6 @@ fn sheet_required_optional_weights_bidirectional_binding_and_recommendations() {
             problem_id: None,
             title: Some("P1001".to_owned()),
             url: None,
-            rating: None,
             solved: true,
         },
     )
@@ -363,7 +389,6 @@ fn sheet_required_optional_weights_bidirectional_binding_and_recommendations() {
             problem_id: None,
             title: Some("P1421".to_owned()),
             url: None,
-            rating: None,
             solved: true,
         },
     )
@@ -397,7 +422,6 @@ fn sheet_required_optional_weights_bidirectional_binding_and_recommendations() {
             problem_id: None,
             title: Some("P1421".to_owned()),
             url: None,
-            rating: None,
             solved: false,
         },
     )
@@ -682,6 +706,17 @@ fn all_core_achievement_metrics_and_exact_date_backtracking() {
         .collect();
     db.upsert_submissions("atcoder", &at_subs, "2026-03-25T00:00:00Z")
         .unwrap();
+    // Self-ratings (Phase 11E) that mirror the old rating bands.
+    for sub in subs.iter().chain(&at_subs) {
+        let level = band_level(sub.raw_rating);
+        let platform = if sub.submission_id.starts_with("at_") {
+            "atcoder"
+        } else {
+            "codeforces"
+        };
+        ws.set_training_difficulty(&[format!("{platform}:{}", sub.problem_key)], Some(level))
+            .unwrap();
+    }
 
     for i in 0..5 {
         let slug = format!("prob-{i}");
@@ -730,7 +765,7 @@ fn all_core_achievement_metrics_and_exact_date_backtracking() {
             title: Some(format!("Manual Upsolve {i}")),
             platform: Some("local".to_owned()),
             url: None,
-            rating: Some(1800),
+            difficulty: Some(Difficulty::Hard),
             tags: vec!["kmp".to_owned()],
             note: None,
         })
@@ -745,11 +780,11 @@ fn all_core_achievement_metrics_and_exact_date_backtracking() {
     let prog = compute_progression(&db, Some(&ws), &opts).unwrap();
 
     assert_eq!(
-        find_ach(&prog, "one-shot-2000").trigger_label.as_deref(),
+        find_ach(&prog, "one-shot-hard").trigger_label.as_deref(),
         Some("CF 1984D  2100")
     );
     assert_eq!(
-        find_ach(&prog, "one-shot-2000").unlocked_date.as_deref(),
+        find_ach(&prog, "one-shot-hard").unlocked_date.as_deref(),
         Some("2026-03-04")
     );
     assert!(find_ach(&prog, "midnight-ac").unlocked);
@@ -763,7 +798,7 @@ fn all_core_achievement_metrics_and_exact_date_backtracking() {
     );
     assert_eq!(
         find_ach(&prog, "upsolve-volume").trigger_label.as_deref(),
-        Some("Manual Upsolve 3  1800")
+        Some("Manual Upsolve 3")
     );
     assert!(find_ach(&prog, "domain-complete").unlocked);
     assert_eq!(
@@ -778,12 +813,12 @@ fn all_core_achievement_metrics_and_exact_date_backtracking() {
     assert_eq!(find_ach(&prog, "streak").current_tier, 1);
     assert_eq!(find_ach(&prog, "editorial-volume").current_tier, 1);
     assert_eq!(find_ach(&prog, "snippet-verified").current_tier, 1);
-    assert_eq!(find_ach(&prog, "rating-peak").current_tier, 2);
+    assert_eq!(find_ach(&prog, "master-trial").current_tier, 0);
 
     // First-init zero-bombardment.
     assert!(prog.newly_unlocked.is_empty());
 
-    // Subsequent solve unlocks `rating-peak` tier 3 (2200).
+    // A later solve the user rates Very hard unlocks `master-trial` tier 1.
     db.upsert_submissions(
         "codeforces",
         &[make_sub(
@@ -801,9 +836,12 @@ fn all_core_achievement_metrics_and_exact_date_backtracking() {
     )
     .unwrap();
 
+    ws.set_training_difficulty(&["codeforces:2000F".into()], Some(Difficulty::VeryHard))
+        .unwrap();
+
     let prog2 = compute_progression(&db, Some(&ws), &opts).unwrap();
-    assert_eq!(find_ach(&prog2, "rating-peak").current_tier, 3);
-    assert!(find_ach(&prog2, "rating-peak").is_new);
+    assert_eq!(find_ach(&prog2, "master-trial").current_tier, 1);
+    assert!(find_ach(&prog2, "master-trial").is_new);
 
     let ws_key = ws.root().to_string_lossy().into_owned();
     let seen_pairs: Vec<(String, u8)> = prog2
@@ -957,8 +995,8 @@ tags = ["dp"]
             .iter()
             .any(|t| t == "shupou-custom")
     );
-    // 43 builtin + 1 plugin + 1 workspace = 45 achievements.
-    assert_eq!(prog.achievements.len(), 45);
+    // 42 builtin + 1 plugin + 1 workspace = 44 achievements.
+    assert_eq!(prog.achievements.len(), 44);
     // 1 builtin SFOI sheet + 1 plugin sheet = 2 sheets.
     assert_eq!(prog.sheets.len(), 2);
 }
@@ -1022,7 +1060,7 @@ fn eight_extended_achievement_metrics_and_backtracking() {
     .unwrap();
 
     let mut subs = Vec::new();
-    // In-contest 2100 AC lighting all 10 domains!
+    // In-contest AC (self-rated Hard) lighting all 10 domains!
     subs.push(make_sub(
         "codeforces",
         "ic1",
@@ -1068,10 +1106,11 @@ fn eight_extended_achievement_metrics_and_backtracking() {
 
     db.upsert_submissions("codeforces", &subs, "2026-05-30T00:00:00Z")
         .unwrap();
+    let (_ws_dir, ws) = band_rated_workspace("codeforces", &subs);
 
     let prog = compute_progression(
         &db,
-        None,
+        Some(&ws),
         &ProgressionOptions {
             tz_offset_secs: Some(0),
             now_unix: Some(day0 + 30 * day),
@@ -1083,7 +1122,7 @@ fn eight_extended_achievement_metrics_and_backtracking() {
     assert_eq!(find_ach(&prog, "contest-rating-peak").current_tier, 3);
     assert!(find_ach(&prog, "rating-surge").unlocked);
     assert!(find_ach(&prog, "rating-streak-3").unlocked);
-    assert!(find_ach(&prog, "in-contest-2000").unlocked);
+    assert!(find_ach(&prog, "in-contest-hard").unlocked);
     assert!(find_ach(&prog, "all-domains-lit").current_tier >= 1);
     assert!(find_ach(&prog, "domain-proficient").unlocked);
     assert_eq!(
@@ -1127,7 +1166,7 @@ fn performance_sanity_10k_submissions() {
     let elapsed = start.elapsed();
 
     assert_eq!(prog.nodes.len(), 110);
-    assert_eq!(prog.achievements.len(), 43);
+    assert_eq!(prog.achievements.len(), 42);
     assert_eq!(prog.sheets.len(), 1);
     assert!(find_ach(&prog, "ac-volume").current_value >= 2_000);
     assert!(
@@ -1174,7 +1213,7 @@ fn layered_preset() -> PluginSkillTreePreset {
 #[test]
 fn auto_layers_inferred_proficiency_and_single_next_step_per_domain() {
     let mut db = SyncDb::open_in_memory().unwrap();
-    // Two 2000-rated `c` solves -> 56 proficiency -> `familiar`.
+    // Two `c` solves self-rated Hard -> 56 proficiency -> `familiar`.
     db.upsert_submissions(
         "codeforces",
         &[
@@ -1204,12 +1243,39 @@ fn auto_layers_inferred_proficiency_and_single_next_step_per_domain() {
         "2026-01-01T00:00:00Z",
     )
     .unwrap();
+    let (_ws_dir, ws) = band_rated_workspace(
+        "codeforces",
+        &[
+            make_sub(
+                "codeforces",
+                "s1",
+                "1A",
+                "OK",
+                Some(2000),
+                &[],
+                None,
+                0,
+                None,
+            ),
+            make_sub(
+                "codeforces",
+                "s2",
+                "1B",
+                "OK",
+                Some(2000),
+                &[],
+                None,
+                0,
+                None,
+            ),
+        ],
+    );
     let opts = ProgressionOptions {
         preset_override: Some("plugin:t/layers".to_owned()),
         plugin_presets: vec![layered_preset()],
         ..ProgressionOptions::default()
     };
-    let prog = compute_progression(&db, None, &opts).unwrap();
+    let prog = compute_progression(&db, Some(&ws), &opts).unwrap();
 
     // Layers follow in-domain prerequisite depth; cross-domain prerequisites are ignored.
     let layer = |id: &str| find_node(&prog, id).layer;
@@ -1388,8 +1454,8 @@ fn phase8e_unified_lit_proficient_marked_at_domain_batch_and_effective_priority_
         tag_aliases: BTreeMap::new(),
     };
 
-    // Seed Luogu tier-5 (priority 2000) solves on `tag-b` so `b` reaches Familiar (2 * 28 = 56 >= 50)
-    // and triggers `a` as inferred Proficient, while also unlocking `one-shot-2000` via effective_priority!
+    // Seed two Luogu solves on `tag-b`, self-rated Hard, so `b` reaches Familiar (2 * 28 = 56 >= 50)
+    // and triggers `a` as inferred Proficient, while also unlocking `one-shot-hard`.
     let mut db = SyncDb::open_in_memory().unwrap();
     let t1 = 1_700_000_000i64;
     let t2 = 1_700_086_400i64;
@@ -1431,17 +1497,17 @@ value = 5
 label = "提高+/省选-"
 label_en = "Medium+/Provincial-"
 color = "#3498db"
-priority = 2000
 "##,
     )
     .unwrap();
     let mut specs = std::collections::HashMap::new();
     specs.insert("luogu".to_owned(), luogu_spec);
-    let resolver = crate::DifficultyResolver::new(
-        specs,
-        std::collections::HashMap::new(),
-        std::collections::HashMap::new(),
-    );
+    let resolver = crate::DifficultyResolver::new(specs);
+    ws.set_training_difficulty(
+        &["luogu:P5001".into(), "luogu:P5002".into()],
+        Some(Difficulty::Hard),
+    )
+    .unwrap();
 
     // Batch-mark domain d2 as proficient (`c` becomes manual Proficient with marked_at).
     let (states_after, affected) =
@@ -1493,15 +1559,15 @@ priority = 2000
         .find(|a| a.id == "domain-complete")
         .unwrap();
     assert_eq!(dom_complete.current_value, 2);
-    // `one-shot-2000` unlocked by Luogu tier-5 (effective_priority = 2000)!
+    // `one-shot-hard` unlocked by the self-rated Luogu solves.
     let one_shot = prog
         .achievements
         .iter()
-        .find(|a| a.id == "one-shot-2000")
+        .find(|a| a.id == "one-shot-hard")
         .unwrap();
     assert!(
         one_shot.unlocked,
-        "Luogu tier-5 (priority 2000) should unlock one-shot-2000"
+        "self-rated Hard Luogu solves should unlock one-shot-hard"
     );
 
     // Batch-reset domain d2 to auto clears `c` override.
@@ -1589,11 +1655,11 @@ fn unknown_timestamp_submissions_never_produce_1970_unlocks_or_fake_time_metrics
     let one_shot = prog
         .achievements
         .iter()
-        .find(|a| a.id == "one-shot-2000")
+        .find(|a| a.id == "one-shot-hard")
         .unwrap();
     assert!(
         !one_shot.unlocked,
-        "untimed backfill ACs must not unlock one-shot-2000"
+        "untimed backfill ACs must not unlock one-shot-hard"
     );
 
     let clean_streak = prog

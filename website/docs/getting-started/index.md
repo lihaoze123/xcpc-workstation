@@ -28,7 +28,7 @@ flowchart LR
     Core -.-> Build
 ```
 
-1. **训练看板与成长**：内置 Codeforces / AtCoder 增量同步，支持就地安装洛谷、牛客竞赛、QOJ 等 OJ 扩展与内置网页登录；自动合并外部提交与本地 `training/logs.jsonl`，提供热力图、原生难度分布与趋势、Rating 曲线，以及算法技能树、三层题单与里程碑成就。详见 [训练看板](../training/index.md)。
+1. **训练看板与成长**：内置 Codeforces / AtCoder 增量同步，支持就地安装洛谷、牛客竞赛、QOJ 等 OJ 扩展与内置网页登录；自动合并外部提交与本地 `training/logs.jsonl`，提供热力图、自评难度分布、Rating 曲线，以及算法技能树、三层题单与里程碑成就。详见 [训练看板](../training/index.md)。
 2. **信息中心**：在一个空间内整合精选资源导航、零打扰动态阅读器（含内置官方公告与更新日志源）、支持 RankLand / XCPCIO / CLICS 协议的离线看榜与 5 小时防剧透本地 VP，以及可直挂 OI-wiki / CP-Algorithms 或一键安装知识包的离线算法百科。详见 [信息中心](../info/index.md)。
 3. **算法模板与团队参考手册（TRD）**：在 `snippets/` 与 `trds/` 中同源管理 C++ 算法模板、数学说明与验证脚本，支持 `#include` 依赖图解析、单文件展开（`xcpc bundle`）、三源自动验证以及印刷级 `trd-compact` / `trd-book` 排版。详见 [算法模板与参考手册](../templates-trd/index.md)。
 4. **题库、组卷与题面出版**：以 `problems/<slug>/` 维护题面、样例、配图与题解；在 `contests/<id>/` 中通过活引用组卷，零 TeX 实时编译单题、整本试题册与题解册 PDF，定稿后固化只读快照。详见 [工作区与开放目录](../publishing/workspace.md)。

@@ -391,7 +391,7 @@ pub fn editorials(book: &Book, entries: &[Entry]) -> Document {
 }
 
 /// What an editorial's head says about a problem, besides its title: its author, tags
-/// and sources (`Codeforces 1999A`), each one item. Not its rating.
+/// and sources (`Codeforces 1999A`), each one item. Not its difficulty.
 fn about(meta: &ProblemMeta, language: Language) -> Vec<String> {
     let mut out = Vec::new();
     if let Some(author) = meta.author.as_deref().filter(|a| !a.trim().is_empty()) {
@@ -585,7 +585,9 @@ fn write_problem_entry_head(
         format!("({},)", pairs.join(", "))
     };
     let meta_lit = typst_string_array(about_items);
-    let rating_lit = meta.rating.map_or("none".to_owned(), |r| r.to_string());
+    let difficulty_lit = meta
+        .difficulty
+        .map_or("none".to_owned(), |d| d.level().to_string());
     let author_lit = meta
         .author
         .as_deref()
@@ -597,7 +599,7 @@ fn write_problem_entry_head(
          label: {},\n\
          title: {},\n\
          author: {author_lit},\n\
-         rating: {rating_lit},\n\
+         difficulty: {difficulty_lit},\n\
          tags: {tags},\n\
          sources: {sources},\n\
          input: {},\n\

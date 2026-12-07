@@ -261,14 +261,14 @@ Each entry in `doc.problems`:
 | `label` | `str` or `none` | Contest problem label (e.g. `"A"`; `none` in single-problem editorial mode). |
 | `title` | `str` | Problem title (with contest overrides applied). |
 | `author` | `str` or `none` | Problem author. |
-| `rating` | `int` or `none` | Problem difficulty rating. |
+| `difficulty` | `int` or `none` | Problem difficulty, `1` very easy … `5` very hard. |
 | `tags` | `array<str>` | Problem tags. |
 | `sources` | `array<dict>` | External sources: `((platform: ..., id: ..., url: ...),)`. |
 | `input` / `output` | `str` or `none` | File I/O names (`none` for standard I/O). |
 | `time-limit` / `memory-limit` | `str` or `none` | Localized time and memory limits (e.g. `"2 seconds"`, `"256 megabytes"`). |
 | `samples` | `array<(str, str)>` | Sample `(input, output)` pairs. |
 | `options` | `dict` | Per-problem template options (`problem.toml` options and `show-metadata`). |
-| `meta` | `array<str>` | Summary badges for editorial headers (author, tags, external sources; excludes rating). |
+| `meta` | `array<str>` | Summary badges for editorial headers (author, tags, external sources; excludes difficulty). |
 | `body` | `content` | Converted Typst body content produced from Markdown + math. |
 
 #### Team Reference Document (TRD) Mode (`kind = "trd"`)

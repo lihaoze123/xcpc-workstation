@@ -2,14 +2,14 @@
 // - Every VP problem, imported / received contest problem and loose problem becomes one entry.
 // - 「分组方式」: 无 (default; newest activity first, ties by code), 分组 (the user's own groups,
 //   then 「未分组」), 来源 (platform), 比赛 (one round = platform + contest id; sheets get their
-//   own section; the rest 「未加入比赛」), 难度 (rating tiers, then 「未评定」). No automatic groups.
+//   own section; the rest 「未加入比赛」), 难度 (5 self-rated levels, then 「未评定」). No automatic groups.
 
-import { ratingTier, TIER_RANGES } from "../logic";
+import { asDifficulty, DIFFICULTY_LEVELS, difficultyLabel } from "../logic";
 import type { PracticeCustomGroup, PracticeStatus, PracticeView } from "./types";
 import { isPracticeDone, platformDisplayName } from "./types";
 
-export type PracticeGroupBy = "none" | "group" | "platform" | "contest" | "rating";
-export const PRACTICE_GROUP_BY: readonly PracticeGroupBy[] = ["none", "group", "platform", "contest", "rating"];
+export type PracticeGroupBy = "none" | "group" | "platform" | "contest" | "difficulty";
+export const PRACTICE_GROUP_BY: readonly PracticeGroupBy[] = ["none", "group", "platform", "contest", "difficulty"];
 export function isPracticeGroupBy(v: string | null | undefined): v is PracticeGroupBy {
   return (PRACTICE_GROUP_BY as readonly string[]).includes(v ?? "");
 }
@@ -25,10 +25,8 @@ export interface PracticeEntry {
   /** Lowercase platform; `null` for problems typed by hand. */
   platform: string | null;
   problemKey: string | null;
-  rating: number | null;
-  difficultyLabel: string | null;
-  difficultyLabelEn: string | null;
-  difficultyColor: string | null;
+  /** Self-rated difficulty (1..5), else the matching library problem's. */
+  difficulty: number | null;
   libraryProblemId: string | null;
   /** Unix seconds of the latest activity (added, status change, synced submission). */
   activity: number;
@@ -113,10 +111,7 @@ export function practiceEntries(view: PracticeView | undefined, opts: { sheetOf?
         url: p.url ?? null,
         platform: p.platform ?? null,
         problemKey: p.problem_key ?? null,
-        rating: p.rating ?? null,
-        difficultyLabel: p.difficulty_label ?? null,
-        difficultyLabelEn: p.difficulty_label_en ?? null,
-        difficultyColor: p.difficulty_color ?? null,
+        difficulty: p.difficulty ?? null,
         libraryProblemId: null,
         activity: g.updated_at,
         code: oj.code || (prefix ? `${prefix} ${p.label}` : p.label),
@@ -145,10 +140,7 @@ export function practiceEntries(view: PracticeView | undefined, opts: { sheetOf?
       url: it.url ?? null,
       platform: local ? null : platform,
       problemKey: local ? null : it.problem_key,
-      rating: it.rating ?? null,
-      difficultyLabel: null,
-      difficultyLabelEn: null,
-      difficultyColor: null,
+      difficulty: it.difficulty ?? null,
       libraryProblemId: it.library_problem_id ?? null,
       activity: Math.max(it.updated_at, it.added_at),
       code: oj.code,
@@ -251,19 +243,18 @@ export function groupEntries(
     return out;
   }
 
-  // rating
+  // difficulty
   const map = bucket((e) => {
-    const tier = ratingTier(e.rating);
-    const range = TIER_RANGES.find((r) => r.tier === tier);
-    return range ? { key: `rating:${tier}`, title: range.label } : { key: "rating:", title: labels.unrated };
+    const d = asDifficulty(e.difficulty);
+    return d != null ? { key: `difficulty:${d}`, title: difficultyLabel(d) } : { key: "difficulty:", title: labels.unrated };
   });
   const out: PracticeSection[] = [];
-  for (const r of TIER_RANGES) {
-    const s = map.get(`rating:${r.tier}`);
-    if (s) out.push(s);
+  for (const d of DIFFICULTY_LEVELS) {
+    const sec = map.get(`difficulty:${d}`);
+    if (sec) out.push(sec);
   }
-  const unrated = map.get("rating:");
+  const unrated = map.get("difficulty:");
   if (unrated) out.push(unrated);
-  for (const s of out) s.entries.sort(byActivity);
+  for (const sec of out) sec.entries.sort(byActivity);
   return out;
 }

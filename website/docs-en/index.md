@@ -22,7 +22,7 @@ A local-first all-in-one personal XCPC workstation for daily practice, contest p
 [GitHub Releases](https://github.com/lihaoze123/xcpc-workstation/releases){ .md-button }
 </div>
 
-![XCPC Workstation Training Overview: cross-platform KPIs, progression summary, past-year heatmap, native difficulty distribution &amp; trend, tag breakdown, and per-OJ rating curves](assets/images/training.png){ .xcpc-hero-shot }
+![XCPC Workstation Training Overview: cross-platform KPIs, progression summary, past-year heatmap, self-rated difficulty distribution, tag breakdown, and per-OJ rating curves](assets/images/training.png){ .xcpc-hero-shot }
 
 </div>
 
@@ -33,7 +33,7 @@ A local-first all-in-one personal XCPC workstation for daily practice, contest p
 <div class="xcpc-grid">
   <a class="xcpc-card" href="training/">
     <div class="xcpc-card-title">Training &amp; Progression</div>
-    <p class="xcpc-card-desc">Built-in incremental sync for Codeforces / AtCoder plus in-place official OJ extensions (Luogu, NowCoder, QOJ) with built-in web sign-in. Merges external submissions with local logs into a heatmap, native difficulty distribution &amp; trend, Rating curves, Algorithm Skill Tree, three-layer problem sheets, and milestone achievements.</p>
+    <p class="xcpc-card-desc">Built-in incremental sync for Codeforces / AtCoder plus in-place official OJ extensions (Luogu, NowCoder, QOJ) with built-in web sign-in. Merges external submissions with local logs into a heatmap, self-rated difficulty distribution, Rating curves, Algorithm Skill Tree, three-layer problem sheets, and milestone achievements.</p>
   </a>
   <a class="xcpc-card" href="info/">
     <div class="xcpc-card-title">Info Hub</div>

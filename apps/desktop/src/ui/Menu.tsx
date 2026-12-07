@@ -30,7 +30,12 @@ export type MenuEntry =
       /** A short note after the label, muted (a count). */
       note?: string;
     }
-  | { separator: true; id: string };
+  | { separator: true; id: string }
+  /** A muted, non-interactive group title (「难度」 above its levels). */
+  | { header: true; id: string; label: string };
+
+type MenuItemEntry = Exclude<MenuEntry, { separator: true } | { header: true }>;
+const isItem = (e: MenuEntry): e is MenuItemEntry => !("separator" in e) && !("header" in e);
 
 export function AppMenu(props: {
   entries: MenuEntry[];
@@ -42,7 +47,7 @@ export function AppMenu(props: {
   minWidth?: number;
 }) {
   // Whether any row has an icon or a check: then every row keeps the icon column.
-  const column = () => props.entries.some((e) => !("separator" in e) && (e.icon || e.checked !== undefined));
+  const column = () => props.entries.some((e) => isItem(e) && (e.icon || e.checked !== undefined));
   const actualPlacement = signal<AnchorPlacement>("bottom");
   return (
     <Menu
@@ -68,10 +73,20 @@ export function AppMenu(props: {
     >
       <Each of={props.entries} key={(e) => e.id}>
         {(e) => {
-          if ("separator" in e()) {
+          const entry = e();
+          if ("separator" in entry) {
             return <MenuSeparator style={{ height: 1, marginTop: SPACE[4], marginBottom: SPACE[4], marginLeft: SPACE[4], marginRight: SPACE[4] }} class="bg-border" />;
           }
-          const item = () => e() as Exclude<MenuEntry, { separator: true }>;
+          if ("header" in entry) {
+            return (
+              <View style={{ height: CONTROL.sm, paddingLeft: SPACE[8], paddingRight: SPACE[8], justifyContent: "center" }}>
+                <Text style={{ fontSize: FONT_SIZE.caption, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-muted-foreground">
+                  {entry.label}
+                </Text>
+              </View>
+            );
+          }
+          const item = () => e() as MenuItemEntry;
           return (
             <MenuItem
               disabled={item().disabled}

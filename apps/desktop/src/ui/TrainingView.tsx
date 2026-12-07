@@ -46,7 +46,7 @@ import { parseJsonOpt, type OjMetaSpec } from "./training/difficulty";
 import type { OnboardingOjSource } from "./training/OnboardingEmptyState";
 import { OverviewTab } from "./training/OverviewTab";
 import { addToPractice, PracticeListControls, PracticeTab, type BenchOpenRequest, type PracticeFilter } from "./training/PracticeTab";
-import { benchStatuses, openInEditor, parseRes, type BenchDetail } from "./practice/benchStore";
+import { benchDifficulties, benchStatuses, openInEditor, parseRes, type BenchDetail } from "./practice/benchStore";
 import { companionStatus, practiceSettings, setCompanionEnabled } from "./practice/companionStore";
 import { practiceLocalRevision } from "./practice/companionStore";
 import { openProblem } from "./practice/miniWindow";
@@ -85,12 +85,11 @@ import {
   collectInPracticeKeys,
   registerPlatformDisplayNames,
   DEFAULT_SUBMISSIONS_FILTER,
-  drilldownFromBucket,
+  drilldownFromLevel,
   drilldownFromTag,
   formatSyncTimestamp,
   formatTagLabel,
   type ContestCalendarItem,
-  type DifficultyBucket,
   type HeatmapCell,
   type PracticeStatus,
   type PracticeView,
@@ -132,7 +131,7 @@ export interface TrainingViewProps {
   fetchDashboard?: (
     window: TimeWindow,
     year: number | null,
-    tagMinRating: number | null,
+    tagMinDifficulty: number | null,
   ) => TrainingDashboardData | undefined;
   fetchProgression?: (preset?: string | null) => TrainingProgression | Promise<TrainingProgression | undefined> | undefined;
   setSkillStatus?: (
@@ -179,6 +178,8 @@ export interface TrainingViewProps {
   setPracticeStatus?: (key: string, status: PracticeStatus | "clear") => { ok: boolean; error?: string | null };
   /** Test seam for the custom 做题 groups (`trainingPracticeGroupsEdit`). */
   editPracticeGroups?: (reqJson: string) => { ok: boolean; reportJson?: string | null; error?: string | null; code?: string | null };
+  /** Test seam for `setTrainingDifficulty` (Phase 11E). */
+  setTrainingDifficulty?: (keys: string[], level: number | null) => { ok: boolean; error?: string | null };
   bindContest?: (contestId: string, url: string) => { ok: boolean; error?: string | null; reportJson?: string | null };
   bindProblem?: (contestId: string, label: string, url: string) => { ok: boolean; error?: string | null };
   fetchRecentOfficialContests?: () => RecentOfficialContest[];
@@ -273,11 +274,11 @@ export function TrainingView(props: TrainingViewProps) {
 
   const loadDashboard = () => {
     const win = windowVal();
-    const minRating = null;
+    const tagMinDifficulty = null;
     const cacheKey = win;
     try {
       if (props.fetchDashboard) {
-        const next = props.fetchDashboard(win, null, minRating);
+        const next = props.fetchDashboard(win, null, tagMinDifficulty);
         dashboard.set(next);
         if (next) {
           dashboardCache.set(cacheKey, next);
@@ -295,7 +296,7 @@ export function TrainingView(props: TrainingViewProps) {
       if (typeof preview.trainingDashboardAsync === "function") {
         const seq = ++dashboardReqSeq;
         void preview
-          .trainingDashboardAsync(win, null, minRating)
+          .trainingDashboardAsync(win, null, tagMinDifficulty)
           .then((res) => {
             if (seq !== dashboardReqSeq) return;
             if (res.ok && res.reportJson) {
@@ -307,7 +308,7 @@ export function TrainingView(props: TrainingViewProps) {
               const prevYear = next.heatmap_year - 1;
               if (next.available_years.includes(prevYear)) {
                 void preview
-                  .trainingDashboardAsync(win, prevYear, minRating)
+                  .trainingDashboardAsync(win, prevYear, tagMinDifficulty)
                   .then((prevRes) => {
                     if (seq !== dashboardReqSeq) return;
                     if (prevRes.ok && prevRes.reportJson) {
@@ -329,12 +330,12 @@ export function TrainingView(props: TrainingViewProps) {
           });
         return;
       }
-      const res = preview.trainingDashboard(win, null, minRating);
+      const res = preview.trainingDashboard(win, null, tagMinDifficulty);
       if (res.ok && res.reportJson) {
         let next = JSON.parse(res.reportJson) as TrainingDashboardData;
         const prevYear = next.heatmap_year - 1;
         if (next.available_years.includes(prevYear)) {
-          const prevRes = preview.trainingDashboard(win, prevYear, minRating);
+          const prevRes = preview.trainingDashboard(win, prevYear, tagMinDifficulty);
           if (prevRes.ok && prevRes.reportJson) {
             const prevData = JSON.parse(prevRes.reportJson) as TrainingDashboardData;
             next = {
@@ -364,11 +365,10 @@ export function TrainingView(props: TrainingViewProps) {
         platform: f.platform || null,
         verdict: f.verdict || null,
         unsolvedOnly: f.unsolvedOnly,
-        minRating: f.minRating,
-        maxRating: f.maxRating,
+        minDifficulty: f.minDifficulty,
+        maxDifficulty: f.maxDifficulty,
         tag: f.tag || null,
         search: f.search.trim() || null,
-        sortBy: f.sortBy === "submitted_at" ? null : f.sortBy,
         limit: PAGE_LIMIT,
         offset: subOffset(),
       });
@@ -540,7 +540,6 @@ export function TrainingView(props: TrainingViewProps) {
           platform: item.platform,
           problemKey: item.problem_key,
           title: item.title,
-          rating: item.rating,
         },
         props.submitManualLog,
       )
@@ -651,6 +650,17 @@ export function TrainingView(props: TrainingViewProps) {
     return m;
   });
   effect(() => benchStatuses.set(practiceStatusByKey()));
+  const practiceDifficultyByKey = computed(() => {
+    const m = new Map<string, number>();
+    const d = practice();
+    if (!d) return m;
+    for (const it of [...d.loose, ...d.done, ...(d.contest_groups ?? []).flatMap((c) => c.problems)]) {
+      if (it.difficulty != null) m.set(it.key.toLowerCase(), it.difficulty);
+    }
+    for (const g of d.vp_groups) for (const p of g.problems) if (p.difficulty != null) m.set(p.key.toLowerCase(), p.difficulty);
+    return m;
+  });
+  effect(() => benchDifficulties.set(practiceDifficultyByKey()));
   /** Opens (creating on first use) the row's practice folder; its directory or nothing. */
   const ensureFolder = (req: BenchOpenRequest): string | undefined => {
     const res = parseRes<BenchDetail>(preview.practiceOpen(JSON.stringify({ target: req.target, title: req.title, url: req.url })));
@@ -856,8 +866,8 @@ export function TrainingView(props: TrainingViewProps) {
     tab.set("practice");
   };
 
-  const handleDrilldownBucket = (bucket: DifficultyBucket, platform?: string) => {
-    applyDrilldown(drilldownFromBucket(bucket, platform));
+  const handleDrilldownLevel = (level: number) => {
+    applyDrilldown(drilldownFromLevel(level));
   };
 
   // P-1 / R2-4: OJ tags read through the built-in tag names first (generic tags: `math` -> 数学),
@@ -1027,7 +1037,7 @@ export function TrainingView(props: TrainingViewProps) {
             hasConfiguredAccounts={hasConfiguredAccounts()}
             window={windowVal()}
             onWindowChange={(w) => windowVal.set(w)}
-            onDrilldownBucket={handleDrilldownBucket}
+            onDrilldownLevel={handleDrilldownLevel}
             onDrilldownTag={handleDrilldownTag}
             tagName={tagDisplayName}
             onOpenSkillTree={openSkillTree}
@@ -1208,6 +1218,7 @@ export function TrainingView(props: TrainingViewProps) {
             bindProblem={props.bindProblem}
             onOpenBench={openRow}
             editGroups={props.editPracticeGroups}
+            setDifficulty={props.setTrainingDifficulty}
             onOpenInEditor={openRowInEditor}
           />
         </If>

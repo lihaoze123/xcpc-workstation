@@ -66,6 +66,22 @@ describe("Phase 11C practice workbench helpers", () => {
       ["未分组", ["atcoder:abc350_e", "atcoder:abc350_f", "codeforces:1999a", "local:title:a+b"]],
     ]);
     expect(filterEntries(all, "done").map((e) => e.key)).toEqual(["codeforces:1999b"]);
+
+    // Phase 11E: 难度 groups by the self-rated level, unrated last.
+    const rated = practiceEntries({
+      ...view,
+      loose: [
+        { ...item("codeforces:1999a", "codeforces", "1999A", 3), difficulty: 4 },
+        { ...item("luogu:p3374", "luogu", "P3374", 4), difficulty: 2 },
+        item("local:title:a+b", "local", "A+B", 1),
+      ],
+      contest_groups: [],
+    });
+    expect(groupEntries(rated, "difficulty", [], labels).map((sec) => [sec.title, sec.entries.map((e) => e.key)])).toEqual([
+      ["简单", ["luogu:p3374"]],
+      ["难", ["codeforces:1999a"]],
+      ["未评定", ["codeforces:1999b", "local:title:a+b"]],
+    ]);
   });
 });
 

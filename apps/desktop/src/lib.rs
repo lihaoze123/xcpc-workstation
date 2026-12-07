@@ -39,7 +39,7 @@ pub use crate::types::{
     PluginWorkspaceResultJs, PluginsOverviewJs, PolygonImportResultJs, PreviewDiagnostic,
     PreviewLayer, PreviewPage, PreviewRequest, PreviewResult, PreviewStart, PreviewView,
     ProblemAssetJs, ProblemDetailJs, ProblemMetaPatchJs, ProblemSearchQuery, ProblemSourceJs,
-    ProblemSummaryJs, RatingBucketJs, RepoCatalogResultJs, RepoFetchErrorJs, RepoPluginEntryJs,
+    ProblemSummaryJs, RepoCatalogResultJs, RepoFetchErrorJs, RepoPluginEntryJs,
     RepoPluginPermissionJs, ResolvedProblemUrlJs, SamplePairJs, SavePackageFileResultJs,
     SaveReportResultJs, SaveResult, SyncReportJs, TagCountJs, TestCasePreviewJs, ThemeColorEntryJs,
     ThemeOverridesJs, ToolchainStatusJs, TraceExportResultJs, TraceStatusJs,
@@ -848,9 +848,13 @@ impl Preview {
         self.app.batch_edit_tags(ids, add, remove).into()
     }
 
-    /// Sets or clears `rating` across multiple problems in one batch.
-    pub fn batch_set_rating(&self, ids: Vec<String>, rating: Option<u32>) -> BatchMutationResultJs {
-        self.app.batch_set_rating(ids, rating).into()
+    /// Sets or clears the difficulty (`1..=5`) across multiple problems in one batch.
+    pub fn batch_set_difficulty(
+        &self,
+        ids: Vec<String>,
+        difficulty: Option<u32>,
+    ) -> BatchMutationResultJs {
+        self.app.batch_set_difficulty(ids, difficulty).into()
     }
 
     /// Atomically adds multiple problems to an existing contest, refusing if frozen/archived
@@ -2358,10 +2362,10 @@ impl Preview {
         source_id: String,
         url: String,
         tags: Vec<String>,
-        rating: Option<u32>,
+        difficulty: Option<u32>,
     ) -> CreateProblemFromUrlResultJs {
         self.app
-            .create_problem_from_url(id, title, platform, source_id, url, tags, rating)
+            .create_problem_from_url(id, title, platform, source_id, url, tags, difficulty)
             .into()
     }
 
@@ -2711,10 +2715,10 @@ impl Preview {
         &self,
         window: Option<String>,
         heatmap_year: Option<i32>,
-        tag_min_rating: Option<i32>,
+        tag_min_difficulty: Option<u32>,
     ) -> JsonReportResultJs {
         self.app
-            .training_dashboard(window, heatmap_year, tag_min_rating)
+            .training_dashboard(window, heatmap_year, tag_min_difficulty)
             .into()
     }
 
@@ -2724,7 +2728,7 @@ impl Preview {
         this: Instance<Self>,
         window: Option<String>,
         heatmap_year: Option<i32>,
-        tag_min_rating: Option<i32>,
+        tag_min_difficulty: Option<u32>,
     ) -> JsonReportResultJs {
         if this.is_disposed() {
             return JsonReportResultJs {
@@ -2736,7 +2740,7 @@ impl Preview {
         let state = this.with(|p| p.app.state.clone());
         blocking(move || {
             state
-                .training_dashboard(window, heatmap_year, tag_min_rating)
+                .training_dashboard(window, heatmap_year, tag_min_difficulty)
                 .into()
         })
         .await
@@ -2848,61 +2852,19 @@ impl Preview {
     }
 
     /// Returns JSON metadata for all discovered `oj_source` plugins (`[difficulty]`, `[rating]`,
-    /// `[oj]`) combined with the user's platform-level `difficulty_priorities`.
+    /// `[oj]`), used to show native difficulty as a reference.
     pub fn oj_platforms_metadata(&self) -> JsonReportResultJs {
         self.app.oj_platforms_metadata().into()
     }
 
-    /// Returns JSON `{ "platforms": { ... } }` from `sync_config.json` `difficulty_priorities`.
-    pub fn get_platform_difficulty_priorities(&self) -> JsonReportResultJs {
-        self.app.get_platform_difficulty_priorities().into()
-    }
-
-    /// Updates a platform's default difficulty priority override in `<dataDir>/sync_config.json`.
-    pub fn set_platform_difficulty_priority(
+    /// Sets (or clears, with `null`) the self-rated difficulty (`1..=5`) of training keys
+    /// (`codeforces:1999a`, `board:<contest>/<label>`) in `training/difficulty.toml`.
+    pub fn set_training_difficulty(
         &self,
-        platform: String,
-        priority_json: String,
+        keys: Vec<String>,
+        difficulty: Option<u32>,
     ) -> ActionResult {
-        self.app
-            .set_platform_difficulty_priority(platform, priority_json)
-            .into()
-    }
-
-    /// Resets a platform's difficulty priority override in `<dataDir>/sync_config.json`.
-    pub fn reset_platform_difficulty_priority(&self, platform: String) -> ActionResult {
-        self.app.reset_platform_difficulty_priority(platform).into()
-    }
-
-    /// Lists per-problem priority overrides stored in `<dataDir>/oj_sync.db`.
-    pub fn list_problem_priority_overrides(&self, platform: Option<String>) -> JsonReportResultJs {
-        self.app.list_problem_priority_overrides(platform).into()
-    }
-
-    /// Sets a per-problem priority override in `<dataDir>/oj_sync.db`.
-    pub fn set_problem_priority_override(
-        &self,
-        platform: String,
-        problem_key: String,
-        priority: f64,
-    ) -> ActionResult {
-        if !priority.is_finite() {
-            return ActionResult::err("invalid", "priority must be a finite integer");
-        }
-        self.app
-            .set_problem_priority_override(platform, problem_key, priority.round() as i64)
-            .into()
-    }
-
-    /// Deletes a per-problem priority override from `<dataDir>/oj_sync.db`.
-    pub fn reset_problem_priority_override(
-        &self,
-        platform: String,
-        problem_key: String,
-    ) -> ActionResult {
-        self.app
-            .reset_problem_priority_override(platform, problem_key)
-            .into()
+        self.app.set_training_difficulty(keys, difficulty).into()
     }
 
     /// Ingests an external OJ problem (by URL or `(platform, problemKey)`) into the open

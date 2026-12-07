@@ -1,7 +1,7 @@
 use std::time::Instant;
 
 use tempfile::TempDir;
-use xcpc_domain::{ProblemSource, TrainingLogEntry, TrainingLogStatus, TrainingStatus};
+use xcpc_domain::{Difficulty, ProblemSource, TrainingLogEntry, TrainingLogStatus, TrainingStatus};
 use xcpc_plugin::{
     OjAccountSync, OjContest, OjRatingChange, OjSubmission, OjSummarySync, PluginManager,
 };
@@ -82,8 +82,7 @@ fn dashboard_analytics_kpis_windows_heatmap_streaks_trend_buckets_tags_and_backl
                 difficulty: None,
             }],
             tags: vec!["math".into()],
-            difficulty: None,
-            rating: Some(1200),
+            difficulty: Some(Difficulty::Easy),
         },
     )
     .unwrap();
@@ -98,8 +97,7 @@ fn dashboard_analytics_kpis_windows_heatmap_streaks_trend_buckets_tags_and_backl
                 difficulty: None,
             }],
             tags: vec!["dp".into()],
-            difficulty: None,
-            rating: Some(1900),
+            difficulty: Some(Difficulty::Hard),
         },
     )
     .unwrap();
@@ -109,9 +107,18 @@ fn dashboard_analytics_kpis_windows_heatmap_streaks_trend_buckets_tags_and_backl
         &CreateProblemOptions {
             sources: vec![],
             tags: vec!["graphs".into()],
-            difficulty: None,
-            rating: Some(2100),
+            difficulty: Some(Difficulty::Hard),
         },
+    )
+    .unwrap();
+    // Self-ratings (Phase 11E); 1999A falls back to its library problem `p-ac` (Easy).
+    ws.set_training_difficulty(&["codeforces:1999B".into()], Some(Difficulty::Hard))
+        .unwrap();
+    ws.set_training_difficulty(&["codeforces:1999D".into()], Some(Difficulty::Medium))
+        .unwrap();
+    ws.set_training_difficulty(
+        &["codeforces:1999E".into(), "codeforces:1999F".into()],
+        Some(Difficulty::VeryHard),
     )
     .unwrap();
     ws.append_training_log(&TrainingLogEntry::for_problem(
@@ -319,7 +326,7 @@ fn dashboard_analytics_kpis_windows_heatmap_streaks_trend_buckets_tags_and_backl
     cfg.set_handle("codeforces", "alice");
     cfg.last_synced_at = Some("2026-11-24T10:00:00Z".into());
 
-    // Query with 30d window and tag_min_rating = 1900
+    // Query with 30d window and tag_min_difficulty = Hard
     let dash30 = compute_training_dashboard(
         &db,
         &cfg,
@@ -327,7 +334,7 @@ fn dashboard_analytics_kpis_windows_heatmap_streaks_trend_buckets_tags_and_backl
         &TrainingDashboardQuery {
             window: TimeWindow::Days30,
             heatmap_year: None,
-            tag_min_rating: Some(1900),
+            tag_min_difficulty: Some(Difficulty::Hard),
             platform: None,
             now_unix: Some(now),
         },
@@ -383,59 +390,23 @@ fn dashboard_analytics_kpis_windows_heatmap_streaks_trend_buckets_tags_and_backl
         .expect("Nov 24 cell");
     assert_eq!(nov24.ac_count, 2);
     assert_eq!(nov24.submission_count, 3);
-    assert_eq!(nov24.max_rating, Some(2000));
+    assert_eq!(nov24.top_difficulty, Some(Difficulty::Hard));
+    assert_eq!(nov24.top_problem_key.as_deref(), Some("1999B"));
 
     // Rating series (Phase 8F-Refine R-2): full history regardless of the time window.
     assert_eq!(dash30.rating_series.len(), 1);
     assert_eq!(dash30.rating_series[0].points.len(), 2);
     assert_eq!(dash30.rating_series[0].points[1].delta, Some(50));
 
-    // Difficulty trend: monthly over full history regardless of the time window.
-    assert!(
-        dash30
-            .difficulty_trend
-            .iter()
-            .all(|p| p.period.len() == 7 && !p.period.contains("-W"))
-    );
-    assert!(
-        dash30
-            .difficulty_trend
-            .iter()
-            .any(|p| p.period == "2025-01")
-    );
-    // Trailing 6-month window: Jan 2025 carries the line through Jun 2025, then it pauses.
-    let periods: Vec<&str> = dash30
-        .difficulty_trend
-        .iter()
-        .map(|p| p.period.as_str())
-        .collect();
-    assert!(periods.contains(&"2025-06"));
-    assert!(!periods.contains(&"2025-07"));
-    // November 2026 window: Nov ACs 2700, 2400, 1100, 1600, 2000 plus September's 1400.
-    let nov = dash30
-        .difficulty_trend
-        .iter()
-        .find(|p| p.period == "2026-11")
-        .expect("2026-11 present");
-    assert_eq!(nov.ac_count, 6);
-    assert_eq!(nov.rated_ac_count, 6);
-    assert!(nov.p25.unwrap() <= nov.median.unwrap());
-    assert!(nov.p75.unwrap() >= nov.median.unwrap());
+    // Self-rated difficulty of the 30d window ACs: 1999A (Easy via library), 1999B (Hard),
+    // 1999D (Medium), 1999E and 1999F (Very hard).
+    assert_eq!(dash30.difficulty_distribution.levels, [0, 1, 1, 1, 2]);
+    assert_eq!(dash30.difficulty_distribution.unrated, 0);
 
-    // Difficulty buckets (Phase 8F-Refine G-2: unified rating bands
-    // <1200, 1200-1599, 1600-1999, 2000-2399, 2400-2799, 2800+)
-    // 30d window CF ACs: 1100, 1600, 2000, 2400, 2700
-    assert_eq!(dash30.difficulty_buckets.len(), 6);
-    assert_eq!(dash30.difficulty_buckets[0].ac_count, 1); // <1200: 1100
-    assert_eq!(dash30.difficulty_buckets[2].ac_count, 1); // 1600-1999: 1600
-    assert_eq!(dash30.difficulty_buckets[3].ac_count, 1); // 2000-2399: 2000
-    assert_eq!(dash30.difficulty_buckets[4].ac_count, 2); // 2400-2799: 2400, 2700
-
-    // Tag distribution with tag_min_rating = 1900 in 30d window:
-    // Qualifying AC problems: 1999B (2000: dp, trees), 1999E (2400: graphs, dp), 1999F (2700: dp)
+    // Tag distribution with tag_min_difficulty = Hard in the 30d window:
+    // 1999B (dp, trees), 1999E (graphs, dp), 1999F (dp).
     assert_eq!(dash30.tag_distribution[0].tag, "dp");
     assert_eq!(dash30.tag_distribution[0].ac_count, 3);
-    assert_eq!(dash30.tag_distribution[0].avg_rating, Some(2367)); // (2000+2400+2700)/3 = 2366.67
     assert!(
         dash30
             .tag_distribution
@@ -469,7 +440,7 @@ fn dashboard_analytics_kpis_windows_heatmap_streaks_trend_buckets_tags_and_backl
         &TrainingDashboardQuery {
             window: TimeWindow::Year,
             heatmap_year: Some(2025),
-            tag_min_rating: None,
+            tag_min_difficulty: None,
             platform: None,
             now_unix: Some(now),
         },
@@ -478,15 +449,8 @@ fn dashboard_analytics_kpis_windows_heatmap_streaks_trend_buckets_tags_and_backl
     assert_eq!(dash_year.heatmap_year, 2025);
     assert_eq!(dash_year.heatmap.len(), 5);
     assert_eq!(dash_year.kpi.window_ac, 6); // 5 from Nov + 1 from Sep 2026
-    assert!(
-        dash_year
-            .difficulty_trend
-            .iter()
-            .all(|p| !p.period.contains("-W"))
-    );
-    // Full history, one point per month whose trailing 6-month window has ACs:
-    // 2025-01..=2025-06 and 2026-09..=2026-11.
-    assert_eq!(dash_year.difficulty_trend.len(), 9);
+    // No workspace: nothing is self-rated.
+    assert_eq!(dash_year.difficulty_distribution.unrated, 6);
 }
 
 #[test]
@@ -590,8 +554,7 @@ fn submissions_query_by_problem_dedup_unsolved_filters_and_library_link() {
                 difficulty: None,
             }],
             tags: vec![],
-            difficulty: None,
-            rating: Some(800),
+            difficulty: Some(Difficulty::VeryEasy),
         },
     )
     .unwrap();
@@ -689,15 +652,17 @@ fn submissions_query_by_problem_dedup_unsolved_filters_and_library_link() {
         Some("cf-1999a")
     );
 
-    // Unsolved only + search + rating range + tag
+    // Unsolved only + search + self-rated difficulty range + tag
+    ws.set_training_difficulty(&["codeforces:1999b".into()], Some(Difficulty::Hard))
+        .unwrap();
     let unsolved = query_submissions(
         &db,
         Some(&ws),
         &SubmissionsQuery {
             by_problem: true,
             unsolved_only: true,
-            min_rating: Some(1800),
-            max_rating: Some(2000),
+            min_difficulty: Some(Difficulty::Hard),
+            max_difficulty: Some(Difficulty::Hard),
             tag: Some("TREES".into()),
             search: Some("tree".into()),
             ..Default::default()
@@ -781,7 +746,12 @@ fn ingest_problem_url_cache_dedup_slug_collision_initial_status_and_readonly() {
     assert!(res1.created);
     assert_eq!(res1.problem_id, "cf-1999a");
     assert_eq!(res1.title, "A+B Again?");
-    assert_eq!(res1.rating, Some(800));
+    // The native rating is kept on the source only; the difficulty is left to the user.
+    assert_eq!(res1.difficulty, None);
+    assert_eq!(
+        res1.source.as_ref().and_then(|s| s.difficulty.as_deref()),
+        Some("800")
+    );
     assert_eq!(res1.tags, vec!["math", "implementation"]);
     assert_eq!(
         res1.source
@@ -834,7 +804,7 @@ fn ingest_problem_url_cache_dedup_slug_collision_initial_status_and_readonly() {
     assert!(res3.created);
     assert_eq!(res3.problem_id, "cf-1999b-2");
     assert_eq!(res3.title, "Card Game");
-    assert_eq!(res3.rating, Some(1000));
+    assert_eq!(res3.difficulty, None);
 
     // 4. Read-only workspace must reject ingest_problem
     let ro_ws = Workspace::open(ws_dir.path(), true).unwrap();
@@ -907,7 +877,7 @@ fn dashboard_and_submissions_performance_with_3000_submissions() {
         &TrainingDashboardQuery {
             window: TimeWindow::All,
             heatmap_year: Some(2026),
-            tag_min_rating: Some(1600),
+            tag_min_difficulty: Some(Difficulty::Medium),
             platform: None,
             now_unix: Some(now),
         },
@@ -953,7 +923,7 @@ fn manual_logs_merge_into_dashboard_with_zero_oj_accounts_and_handle_clear() {
         Some(&pm),
         &ManualLogRequest {
             title: Some("Local DP Challenge".into()),
-            rating: Some(1800),
+            difficulty: Some(Difficulty::Hard),
             tags: vec!["dp".into(), "trees".into()],
             status: TrainingLogStatus::Ac,
             at: Some("2026-11-24T08:00:00Z".into()),
@@ -971,7 +941,7 @@ fn manual_logs_merge_into_dashboard_with_zero_oj_accounts_and_handle_clear() {
         &ManualLogRequest {
             title: Some("Gym Graph Flow".into()),
             platform: Some("gym".into()),
-            rating: Some(2200),
+            difficulty: Some(Difficulty::Hard),
             tags: vec!["flows".into(), "graphs".into()],
             status: TrainingLogStatus::Upsolved,
             at: Some("2026-11-23T15:00:00Z".into()),
@@ -987,7 +957,7 @@ fn manual_logs_merge_into_dashboard_with_zero_oj_accounts_and_handle_clear() {
         Some(&pm),
         &ManualLogRequest {
             title: Some("Hard Math Problem".into()),
-            rating: Some(2500),
+            difficulty: Some(Difficulty::VeryHard),
             tags: vec!["math".into()],
             status: TrainingLogStatus::Attempted,
             at: Some("2026-11-22T10:00:00Z".into()),
@@ -1003,7 +973,7 @@ fn manual_logs_merge_into_dashboard_with_zero_oj_accounts_and_handle_clear() {
         Some(&pm),
         &ManualLogRequest {
             title: Some("Mistaken Solve".into()),
-            rating: Some(2700),
+            difficulty: Some(Difficulty::VeryHard),
             tags: vec!["fft".into()],
             status: TrainingLogStatus::Ac,
             at: Some("2026-11-21T10:00:00Z".into()),
@@ -1036,7 +1006,7 @@ fn manual_logs_merge_into_dashboard_with_zero_oj_accounts_and_handle_clear() {
         &TrainingDashboardQuery {
             window: TimeWindow::Days30,
             heatmap_year: Some(2026),
-            tag_min_rating: None,
+            tag_min_difficulty: None,
             platform: None,
             now_unix: Some(now),
         },
@@ -1063,33 +1033,21 @@ fn manual_logs_merge_into_dashboard_with_zero_oj_accounts_and_handle_clear() {
         .find(|c| c.date == "2026-11-24")
         .expect("Nov 24 heatmap cell");
     assert_eq!(nov24.ac_count, 1);
-    assert_eq!(nov24.max_rating, Some(1800));
+    assert_eq!(nov24.top_difficulty, Some(Difficulty::Hard));
     let nov23 = dash
         .heatmap
         .iter()
         .find(|c| c.date == "2026-11-23")
         .expect("Nov 23 heatmap cell");
     assert_eq!(nov23.ac_count, 1);
-    assert_eq!(nov23.max_rating, Some(2200));
+    assert_eq!(nov23.top_difficulty, Some(Difficulty::Hard));
     assert!(
         !dash.heatmap.iter().any(|c| c.date == "2026-11-21"),
         "cleared entry must not appear in heatmap"
     );
 
-    // Difficulty buckets: 1800 (1600-1999) and 2200 (2000-2399)
-    assert_eq!(dash.difficulty_buckets[2].ac_count, 1);
-    assert_eq!(dash.difficulty_buckets[3].ac_count, 1);
-    assert_eq!(dash.difficulty_buckets[4].ac_count, 0); // 2700 was cleared
-
-    // Difficulty trend
-    assert!(!dash.difficulty_trend.is_empty());
-    assert_eq!(
-        dash.difficulty_trend
-            .iter()
-            .map(|p| p.ac_count)
-            .sum::<u64>(),
-        2
-    );
+    // Difficulty distribution: both solves rated Hard (the Very hard one was cleared).
+    assert_eq!(dash.difficulty_distribution.levels, [0, 0, 0, 2, 0]);
 
     // Tag distribution: dp, trees, flows, graphs (NOT math or fft)
     let tag_names: Vec<&str> = dash
@@ -1125,8 +1083,7 @@ fn cross_source_dedup_prevents_double_counting_oj_ac_problems() {
                 difficulty: None,
             }],
             tags: vec!["greedy".into()],
-            difficulty: None,
-            rating: Some(800),
+            difficulty: Some(Difficulty::VeryEasy),
         },
     )
     .unwrap();
@@ -1171,7 +1128,7 @@ fn cross_source_dedup_prevents_double_counting_oj_ac_problems() {
         &TrainingDashboardQuery {
             window: TimeWindow::All,
             heatmap_year: Some(2026),
-            tag_min_rating: None,
+            tag_min_difficulty: None,
             platform: None,
             now_unix: Some(now),
         },
@@ -1183,7 +1140,8 @@ fn cross_source_dedup_prevents_double_counting_oj_ac_problems() {
     assert_eq!(dash.kpi.total_ac, 1);
     assert_eq!(dash.kpi.window_ac, 1);
     assert_eq!(dash.kpi.today_ac, 1);
-    assert_eq!(dash.difficulty_buckets[0].ac_count, 1); // <1200 counted once
+    // The library problem's difficulty applies once to the deduplicated solve.
+    assert_eq!(dash.difficulty_distribution.levels, [1, 0, 0, 0, 0]);
     assert_eq!(dash.tag_distribution.len(), 1);
     assert_eq!(dash.tag_distribution[0].ac_count, 1);
 }
@@ -1205,7 +1163,7 @@ fn log_training_record_standalone_and_readonly() {
             title: Some("Custom Segment Tree".into()),
             url: Some("https://example.org/p/seg-1".into()),
             platform: Some("custom".into()),
-            rating: Some(2100),
+            difficulty: Some(Difficulty::Hard),
             tags: vec!["data structures".into(), "dp".into()],
             status: TrainingLogStatus::Upsolved,
             at: Some("2026-11-24T10:00:00Z".into()),
@@ -1218,7 +1176,7 @@ fn log_training_record_standalone_and_readonly() {
     assert!(res.library_problem_id.is_none());
     assert!(res.entry.problem_id.is_none());
     assert_eq!(res.entry.status, TrainingLogStatus::Upsolved);
-    assert_eq!(res.entry.rating, Some(2100));
+    assert_eq!(res.entry.difficulty, Some(Difficulty::Hard));
     assert!(ws.list_problems().unwrap().is_empty());
 
     // 2. Read-only workspace must reject log_training_record
@@ -1255,7 +1213,7 @@ fn query_submissions_includes_local_records_and_filters() {
         Some(&pm),
         &ManualLogRequest {
             title: Some("Local Solved".into()),
-            rating: Some(1500),
+            difficulty: Some(Difficulty::Easy),
             tags: vec!["greedy".into()],
             status: TrainingLogStatus::Ac,
             at: Some("2026-11-24T10:00:00Z".into()),
@@ -1269,7 +1227,7 @@ fn query_submissions_includes_local_records_and_filters() {
         Some(&pm),
         &ManualLogRequest {
             title: Some("Local Unsolved".into()),
-            rating: Some(2000),
+            difficulty: Some(Difficulty::Hard),
             tags: vec!["dp".into()],
             status: TrainingLogStatus::Attempted,
             at: Some("2026-11-24T11:00:00Z".into()),
@@ -1356,7 +1314,7 @@ fn query_submissions_includes_local_records_and_filters() {
 }
 
 #[test]
-fn unknown_timestamp_submissions_excluded_from_trend_and_years_but_counted_in_totals() {
+fn unknown_timestamp_submissions_excluded_from_years_but_counted_in_totals() {
     let mut db = SyncDb::open_in_memory().unwrap();
     let cfg = SyncConfig::default();
     let now = ymd_to_unix_secs(2026, 6, 15) + 12 * 3600;
@@ -1414,23 +1372,6 @@ fn unknown_timestamp_submissions_excluded_from_trend_and_years_but_counted_in_to
         dash.available_years
     );
     assert!(dash.available_years.contains(&2026));
-
-    // Luogu trend must NOT contain any 1970-* periods.
-    let luogu = dash
-        .platform_difficulty
-        .iter()
-        .find(|p| p.platform == "luogu")
-        .expect("luogu platform_difficulty");
-    assert!(
-        !luogu.trend.is_empty(),
-        "timed Luogu submissions should still build a trend"
-    );
-    assert!(
-        luogu.trend.iter().all(|pt| !pt.period.starts_with("1970")),
-        "Luogu trend must exclude unknown-timestamp 1970 points: {:?}",
-        luogu.trend
-    );
-    assert!(luogu.trend.iter().all(|pt| pt.period.starts_with("2026-")));
 }
 
 #[test]
@@ -1796,7 +1737,6 @@ fn toggle_sheet_item_ac_preserves_existing_practice_queue_status_on_uncheck() {
         problem_id: None,
         title: Some("A+B".into()),
         url: None,
-        rating: None,
         solved,
     };
     // Check AC in sheet, then uncheck AC -> should restore Attempted, not Clear.
@@ -1817,7 +1757,6 @@ fn toggle_sheet_item_ac_preserves_existing_practice_queue_status_on_uncheck() {
         problem_id: None,
         title: Some("Pawn".into()),
         url: None,
-        rating: None,
         solved,
     };
     toggle_sheet_item_ac(&ws, &req2(true)).unwrap();
@@ -1840,7 +1779,7 @@ fn recent_official_contests_aggregates_unsolved_and_preserves_contest_group_note
     init_workspace(dir.path()).unwrap();
     let ws = Workspace::open(dir.path(), false).unwrap();
     let mut db = SyncDb::open_in_memory().unwrap();
-    let resolver = DifficultyResolver::from_builtin_and_db(&SyncConfig::default(), &db).unwrap();
+    let resolver = DifficultyResolver::from_builtin();
 
     let t = parse_rfc3339_to_unix_secs("2026-06-05T14:00:00Z").unwrap();
     let mut s_a = make_sub(

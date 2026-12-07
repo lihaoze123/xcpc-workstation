@@ -29,7 +29,7 @@ XCPC Workstation 是本地优先的 **个人 XCPC 工作站**。应用本身**�
 ```toml
 # problems/cf-1999a/problem.toml
 title = "Two Sum"
-rating = 800                 # 可选：出题人自定数值难度；收入题库不再自动写入，未填时显示首个来源的原生难度
+difficulty = 2               # 可选：自己评的难度，1 很简单 … 5 很难；收入题库时不写入
 tags = ["greedy"]
 author = "…"                 # 可选
 
@@ -99,7 +99,7 @@ expect = ["tle", "ac"]       # 整题结论之一：ac / wa / tle / mle / re / a
 
 训练状态**不写进任何内容文件**，在运行时由两部分合并得出：
 
-- `training/logs.jsonl`：追加写入的本地训练日志，支持两类记录：工作区题目状态打卡（`problem_id` / `source` + `todo` / `attempted` / `ac` / `upsolved` / `clear`），以及不依赖题库目录的独立手工练题记录（`title` 及可选 `url` / `platform` / `rating` / `tags` / `note`）；两者均会与外部同步记录合并去重后计入训练看板。思路与总结直接写入题目的 `editorial.md`。
+- `training/logs.jsonl`：追加写入的本地训练日志，支持两类记录：工作区题目状态打卡（`problem_id` / `source` + `todo` / `attempted` / `ac` / `upsolved` / `clear`），以及不依赖题库目录的独立手工练题记录（`title` 及可选 `url` / `platform` / `difficulty` / `tags` / `note`）；两者均会与外部同步记录合并去重后计入训练看板。思路与总结直接写入题目的 `editorial.md`。
 - `<dataDir>/oj_sync.db`：用户全局的外部 OJ 同步记录（多工作区共享），用 `[[source]]` 中的 `platform` + `id` 匹配到题目。
 
 合并规则是取最高状态：`ac` / `upsolved` > `attempted` > `todo`。任意一个 source 有 AC，这道题就算 AC。
@@ -166,7 +166,7 @@ prob-type = "交互型"          # 单题级模板参数覆写（按模板名隔
 
 ### 4.3 看板、赛程与提交检索（数据看板驱动）
 
-- **总览**：各平台当前/最高 Rating；今日 / 本周 / 本月 / 累计过题与提交数（合并外部同步与 `training/logs.jsonl` 本地手工记录并按题去重）；全局时间窗口（近 30 天 / 90 天 / 今年 / 全部）；**过去一年热力图**（每日题数，悬停读数给出当日最难题的原生难度；不随全局时间窗口变化）；带段位色带的 Rating 曲线；**按平台的「难度」卡**（原生档位分布 + 月度 AC 难度 P75 / P90 趋势，不跨平台混算）与支持按最低难度过滤的高难标签短板（不做雷达图、环形图等装饰图表）。
+- **总览**：各平台当前/最高 Rating；今日 / 本周 / 本月 / 累计过题与提交数（合并外部同步与 `training/logs.jsonl` 本地手工记录并按题去重）；全局时间窗口（近 30 天 / 90 天 / 今年 / 全部）；**过去一年热力图**（每日题数，悬停读数给出当日自评最难的题；不随全局时间窗口变化）；带段位色带的 Rating 曲线；**「难度」分布**（已做出题目的 5 档自评分布，含未评定，见 [Phase 11E](./specs/phase-11-practice-companion-and-ai-coach.md) §9）与标签分布（不做雷达图、环形图等装饰图表）。
 - **赛程**（Phase 10 起位于「信息 → 赛程」，训练总览只留一行「下一场」）：聚合已启用 OJ 插件的近期比赛，本地时间排期与倒计时，一键打开赛页。
 - **提交**：支持「按提交 / 按题目去重」切换，筛选未过题并一键静默「收入题库」，并支持快速录入本地手工练题记录（写入 `training/logs.jsonl`）；不做独立复盘页与独立待补队列，思路与总结直接写入题目的 `editorial.md`。
 - 训练中的「题解」聚合页已于 Phase 10 移除：出版题解只在「出题 → 题库」管理，个人复盘见 Phase 10「笔记」。

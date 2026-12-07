@@ -51,11 +51,11 @@ body-size = "11pt"
 | :--- | :--- | :--- | :--- |
 | `title` | `string` | 是 | 题目名称。 |
 | `group` | `string` | 否 | 所属持久化分组名称。 |
-| `rating` | `integer` | 否 | 题目难度分（非负整数，留给出题人自填；从外部 OJ 收入题库时不写入此字段）。 |
+| `difficulty` | `integer` | 否 | 自己评的难度：`1` 很简单、`2` 简单、`3` 中等、`4` 难、`5` 很难。从外部 OJ 收入题库时不写入此字段。 |
 | `tags` | `string[]` | 否 | 算法/题型标签列表。 |
 | `author` | `string` | 否 | 出题人信息。 |
 | `[limits]` | `table` | 否 | 时空与文件限制：`time`（如 `"1s"`）、`memory`（如 `"256MB"`）、`input`、`output`（省略或为空表示标准输入输出）。 |
-| `[[source]]` | `table[]` | 否 | 外部 OJ 身份标识：`platform`（必填）、`id`（必填）、`url`（可选）、`difficulty`（可选，平台原生难度字符串，如 `"1600"` 或 `"入门"`；收入题库时自动写入）。 |
+| `[[source]]` | `table[]` | 否 | 外部 OJ 身份标识：`platform`（必填）、`id`（必填）、`url`（可选）、`difficulty`（可选，平台原生难度字符串，如 `"1600"` 或 `"入门"`；收入题库时自动写入，只作参考，不参与筛选与统计）。 |
 | `[template-options.<tpl>]` | `table` | 否 | 单题级模板参数覆写，按模板 ID 命名空间隔离。 |
 
 ### 题目构建与导出字段（可选）
@@ -74,7 +74,7 @@ body-size = "11pt"
 ```toml
 title = "树上信标"
 group = "区域赛选拔"
-rating = 1900
+difficulty = 3
 tags = ["tree", "dp"]
 author = "命题组"
 
@@ -236,7 +236,7 @@ items = ["dsu", "segtree"]
 
 ## 6. `training/progression.toml`（技能树、题单与成就定制）
 
-位于 `training/progression.toml`（可选）。用于切换激活的算法技能树预设（内置预设或 `training_pack` 插件提供的图谱）、禁用指定内置或插件题单，并在其上叠加自定义标签别名、领域、技能节点或声明式成就。完整字段规则与 27 种声明式成就指标详见 [训练内容包插件](../plugins/training-packs.md)。
+位于 `training/progression.toml`（可选）。用于切换激活的算法技能树预设（内置预设或 `training_pack` 插件提供的图谱）、禁用指定内置或插件题单，并在其上叠加自定义标签别名、领域、技能节点或声明式成就。完整字段规则与 26 种声明式成就指标详见 [训练内容包插件](../plugins/training-packs.md)。
 
 ### 字段说明
 
@@ -273,7 +273,7 @@ tags = ["slope-trick"]
 [[achievements]]
 id = "team-dp-sprint"
 title = { zh = "动态规划专项突破", en = "DP Specialist" }
-description = { zh = "通过指定数量的 1900+ 难度 DP 题目", en = "Solve 1900+ rated DP problems" }
+description = { zh = "做出指定数量自评「难」及以上的 DP 题", en = "Solve DP problems you rated Hard or harder" }
 icon = "flame"
 kind = "tiered"
 tiers = [5, 15, 30, 50]
@@ -281,7 +281,7 @@ unit = { zh = "题", en = "problems" }
 
 [achievements.rule]
 metric = "ac_count"
-min_rating = 1900
+min_difficulty = 4
 tags = ["dp"]
 ```
 
@@ -330,7 +330,7 @@ dsu = "2026-11-28T10:05:00Z"
 | `title` | `string` | 否 | 题目标题（独立外站/线下记录使用）。 |
 | `platform` | `string` | 否 | 平台标识（如 `"codeforces"`、`"luogu"`、`"local"`）。 |
 | `url` | `string` | 否 | 外部题目链接。 |
-| `rating` | `integer` | 否 | 统一难度 Rating。 |
+| `difficulty` | `integer` | 否 | 自己评的难度（`1`–`5`）。 |
 | `tags` | `string[]` | 否 | 算法标签列表（省略时默认为空数组）。 |
 | `note` | `string` | 否 | 简短备注或复盘要点。 |
 
@@ -338,12 +338,33 @@ dsu = "2026-11-28T10:05:00Z"
 
 ```json
 {"at":"2026-11-20T14:30:00Z","problem_id":"cf-1999a","status":"upsolved","note":"赛后补题完成"}
-{"at":"2026-11-21T09:15:00Z","status":"ac","title":"P3805 manacher","platform":"luogu","rating":1800,"tags":["string","manacher"],"url":"https://www.luogu.com.cn/problem/P3805","note":"注意哨兵边界"}
+{"at":"2026-11-21T09:15:00Z","status":"ac","title":"P3805 manacher","platform":"luogu","difficulty":4,"tags":["string","manacher"],"url":"https://www.luogu.com.cn/problem/P3805","note":"注意哨兵边界"}
 ```
 
 ---
 
-## 9. `training/sheets/<sheet-id>.toml`（工作区训练题单）
+## 9. `training/difficulty.toml`（训练题目自评难度）
+
+位于 `training/difficulty.toml`（可选，进 Git）。记录你给训练侧题目（做题、同步来的 OJ 题、VP 题）评的难度，由桌面端、`xcpc training difficulty` 或 MCP `set_training_difficulty` 原子写入，保留注释与其他条目。看板的难度分布、提交筛选与成就门槛都按它统计；没有自评的题沿用匹配到的题库题的 `difficulty`，再没有就是「未评定」。
+
+### 字段说明
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `[problems]` | `table` | 否 | 键为训练键（与 `training/logs.jsonl` 一致，小写）：`<平台>:<题号>`，VP 题为 `board:<比赛>/<题号>`；值为 `1`–`5`。 |
+
+### 示例
+
+```toml
+[problems]
+"codeforces:1999a" = 2
+"atcoder:abc350_g" = 5
+"board:icpc-2025-shanghai/c" = 4
+```
+
+---
+
+## 10. `training/sheets/<sheet-id>.toml`（工作区训练题单）
 
 位于 `training/sheets/<sheet-id>.toml`（可选，进 Git）。用于定义工作区可编辑题单，与内置题单（`builtin:sfoi-luogu`）和 `training_pack` 插件题单共享同一 TOML Schema；ID 与内置或插件题单相同时覆写低优先级来源。由桌面端「新建题单 / 添加章节与题目」、`xcpc training sheets` 或 MCP `upsert_problem_sheet` 原子写入，绝不写入题目 AC 状态（AC 状态在运行时由 `oj_sync.db`、题库与 `training/logs.jsonl` 派生）。
 
@@ -381,7 +402,7 @@ skill_nodes = ["dp-linear"]
 
 ---
 
-## 10. `<dataDir>/theme.toml`（全局外观主题配置）
+## 11. `<dataDir>/theme.toml`（全局外观主题配置）
 
 位于用户全局数据目录 `<dataDir>/theme.toml`（可选，不写入工作区，不进 Git）。作为桌面客户端外观主题的单一配置源，保存配色预设、手工语义色覆写、编辑器排版与圆角设置。
 
@@ -414,7 +435,7 @@ base = 8
 
 ---
 
-## 11. `notes/<id>.md`（笔记）
+## 12. `notes/<id>.md`（笔记）
 
 位于工作区 `notes/`，一条笔记一个 Markdown 文件，文件名（不含 `.md`）即笔记 ID；应用新建的笔记以创建时间命名（`YYYYMMDD-HHmmss.md`），粘贴的图片保存在 `notes/assets/`。
 

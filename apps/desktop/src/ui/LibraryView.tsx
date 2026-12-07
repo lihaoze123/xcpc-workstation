@@ -12,7 +12,8 @@ import {
 } from "nsh/base";
 import { Menu as DesktopMenu } from "nsh/desktop";
 import type { PreviewRequest } from "xcpc-workstation/native";
-import { Btn, Chevron, Chip, FOCUS_RING, IconBtn, RatingBadge, SearchInput, Segmented, tip, TruncText } from "./kit";
+import { Btn, Chevron, Chip, DifficultyText, FOCUS_RING, IconBtn, SearchInput, Segmented, tip, TruncText } from "./kit";
+import { difficultyDesktopItems } from "./difficultyMenu";
 import { locale, t } from "./i18n";
 import { Icon } from "./Icon";
 import { AppMenu, MoreTrigger, PrimarySplitBtn, type MenuEntry } from "./Menu";
@@ -23,11 +24,12 @@ import {
   groupProblems,
   isNamedGroupEmptyState,
   resolveActiveGroupName,
-  TIER_RANGES,
+  DIFFICULTY_LEVELS,
+  difficultyLabel,
+  type DifficultyLevel,
   type LibraryGroupBy,
   type SelectionState,
   type SidebarGroupSelection,
-  type TierName,
 } from "./logic";
 import { anchorOrigin, colorTransition, overlayTransform, overlayTransition, popupEndingStyle, popupStartingStyle, type AnchorPlacement } from "./tokens";
 import { MONO, monoFont, popoverShadow } from "./theme";
@@ -156,7 +158,7 @@ export function LibraryView(props: { active: boolean }) {
   const inputText = signal("");
   const queryText = signal("");
   const tags = signal<string[]>([]);
-  const tier = signal<TierName | undefined>(undefined);
+  const level = signal<DifficultyLevel | undefined>(undefined);
   const platform = signal<string | undefined>(undefined);
   const sidebarGroup = signal<SidebarGroupSelection>({ kind: "all" });
   const sortKey = signal<LibrarySortKey>(DEFAULT_LIBRARY_SORT);
@@ -212,7 +214,7 @@ export function LibraryView(props: { active: boolean }) {
   const clearStructuredFilters = () => {
     batch(() => {
       tags.set([]);
-      tier.set(undefined);
+      level.set(undefined);
       platform.set(undefined);
       sidebarGroup.set({ kind: "all" });
       setLibraryGroupBy("none");
@@ -225,7 +227,7 @@ export function LibraryView(props: { active: boolean }) {
       inputText.set("");
       queryText.set("");
       tags.set([]);
-      tier.set(undefined);
+      level.set(undefined);
       platform.set(undefined);
       sidebarGroup.set({ kind: "all" });
     });
@@ -280,13 +282,13 @@ export function LibraryView(props: { active: boolean }) {
 
   const rows = computed<LibraryRow[]>(() => {
     void rev();
-    const range = TIER_RANGES.find((r) => r.tier === tier());
+    const lv = level() ?? null;
     const sg = sidebarGroup();
     const found = preview.searchProblems({
       text: queryText().trim() || null,
       tags: tags(),
-      ratingMin: range ? range.min : null,
-      ratingMax: range && range.max !== null ? range.max - 1 : null,
+      difficultyMin: lv,
+      difficultyMax: lv,
       platform: platform() ?? null,
       group: sg.kind === "named" ? sg.name : null,
       ungroupedOnly: sg.kind === "ungrouped",
@@ -294,7 +296,7 @@ export function LibraryView(props: { active: boolean }) {
     const list: LibraryRow[] = found
       .map((p) => ({
         ...p,
-        ratingText: p.rating == null ? "" : String(p.rating),
+        difficultyText: difficultyLabel(p.difficulty),
         tagsText: p.tags.join(" "),
         source: p.sources.map((s) => `${s.platform} ${s.id}`).join("  "),
         status: `${p.packageStatus ?? ""}:${p.hasEditorial ? "e" : ""}:${p.hasSolutions ? "c" : ""}`,
@@ -330,8 +332,8 @@ export function LibraryView(props: { active: boolean }) {
     return preview.searchProblems({
       text: null,
       tags: [],
-      ratingMin: null,
-      ratingMax: null,
+      difficultyMin: null,
+      difficultyMax: null,
       platform: null,
       group: null,
       ungroupedOnly: false,
@@ -340,26 +342,24 @@ export function LibraryView(props: { active: boolean }) {
 
   const workspaceColPresence = computed(() => {
     const all = allWorkspaceProblems();
-    let hasRating = false;
+    let hasDifficulty = false;
     let hasStatus = false;
     for (const p of all) {
-      if (!hasRating && (p.rating != null || p.sources.some((s) => !!s.difficulty?.trim()))) {
-        hasRating = true;
-      }
+      if (!hasDifficulty && p.difficulty != null) hasDifficulty = true;
       // D-10: row-end status slot only shows actionable package states (failed / stale).
       if (!hasStatus && (p.packageStatus === "failed" || p.packageStatus === "stale")) {
         hasStatus = true;
       }
-      if (hasRating && hasStatus) break;
+      if (hasDifficulty && hasStatus) break;
     }
-    return { hasRating, hasStatus };
+    return { hasDifficulty, hasStatus };
   });
 
 
   const groupByOptionLabel = (mode: LibraryGroupBy) => {
     if (mode === "none") return t("library.groupBy.none");
     if (mode === "group") return t("library.groupBy.group");
-    if (mode === "rating") return t("library.groupBy.rating");
+    if (mode === "difficulty") return t("difficulty.title");
     if (mode === "platform") return t("library.groupBy.platform");
     if (mode === "contest") return t("library.groupBy.contest");
     return t("library.groupBy.packageStatus");
@@ -367,16 +367,13 @@ export function LibraryView(props: { active: boolean }) {
 
   const activeFilterChips = computed<ActiveFilterChip[]>(() => {
     const chips: ActiveFilterChip[] = [];
-    const curTier = tier();
-    if (curTier !== undefined) {
-      const range = TIER_RANGES.find((r) => r.tier === curTier);
-      if (range) {
-        chips.push({
-          id: `tier:${curTier}`,
-          label: `${t("library.filter.rating")} ${range.label}`,
-          onRemove: () => tier.set(undefined),
-        });
-      }
+    const curLevel = level();
+    if (curLevel !== undefined) {
+      chips.push({
+        id: `difficulty:${curLevel}`,
+        label: `${t("difficulty.title")} ${difficultyLabel(curLevel)}`,
+        onRemove: () => level.set(undefined),
+      });
     }
     for (const tg of tags()) {
       chips.push({
@@ -420,7 +417,7 @@ export function LibraryView(props: { active: boolean }) {
 
   const hasFilterMenuActive = () =>
     tags().length > 0 ||
-    tier() !== undefined ||
+    level() !== undefined ||
     platform() !== undefined ||
     libraryGroupBy() !== "none" ||
     sortKey() !== DEFAULT_LIBRARY_SORT;
@@ -429,7 +426,7 @@ export function LibraryView(props: { active: boolean }) {
     inputText().trim() !== "" ||
     queryText().trim() !== "" ||
     tags().length > 0 ||
-    tier() !== undefined ||
+    level() !== undefined ||
     platform() !== undefined;
 
   const filtered = () => hasSearchOrFacetFilter() || sidebarGroup().kind !== "all";
@@ -556,6 +553,13 @@ export function LibraryView(props: { active: boolean }) {
   keymap.bind("mod+n", () => props.active && openNewProblem());
   keymap.bind("mod+f", () => props.active && search?.focus());
 
+  const setDifficulty = (ids: string[], d: DifficultyLevel | null) => {
+    if (ids.length === 0 || readOnly()) return;
+    const res = preview.batchSetDifficulty(ids, d);
+    if (res.ok || res.succeeded > 0) refresh();
+    else if (res.error) showToast({ tone: "issues", text: res.error });
+  };
+
   const moveIdsToGroup = (ids: string[], group: string | null) => {
     if (ids.length === 0 || readOnly()) return;
     const res = preview.batchSetGroup(ids, group);
@@ -584,7 +588,7 @@ export function LibraryView(props: { active: boolean }) {
           { label: t("library.batch.addToContest"), disabled: ro, onSelect: () => dialog.set({ kind: "batchAddToContest", problemIds: ids }) },
           { label: t("library.batch.moveToGroup"), disabled: ro, submenu: groupItems },
           { label: t("library.batch.editTags"), disabled: ro, onSelect: () => dialog.set({ kind: "batchTags", problemIds: ids }) },
-          { label: t("library.batch.setRating"), disabled: ro, onSelect: () => dialog.set({ kind: "batchRating", problemIds: ids }) },
+          { label: t("difficulty.set"), disabled: ro, submenu: difficultyDesktopItems((d) => setDifficulty(ids, d), { disabled: ro }) },
           { type: "separator" },
           { label: t("library.batch.buildVerify"), disabled: ro, onSelect: () => { startBatchBuildTask(ids, "verify"); } },
           { label: t("library.batch.buildDebug"), disabled: ro, onSelect: () => { startBatchBuildTask(ids, "debug"); } },
@@ -942,20 +946,20 @@ export function LibraryView(props: { active: boolean }) {
                       {/* Group 1: Difficulty */}
                       <View style={{ gap: SPACE[6] }}>
                         <Text style={{ fontSize: FONT_SIZE.caption, fontWeight: FONT_WEIGHT.semibold }} class="text-muted-foreground">
-                          {t("library.filter.rating")}
+                          {t("difficulty.title")}
                         </Text>
                         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: SPACE[4] }}>
                           <FilterOptionPill
                             label={t("library.filter.allRatings")}
-                            active={tier() === undefined}
-                            onPress={() => tier.set(undefined)}
+                            active={level() === undefined}
+                            onPress={() => level.set(undefined)}
                           />
-                          <Each of={TIER_RANGES} key={(r) => r.tier}>
-                            {(r) => (
+                          <Each of={DIFFICULTY_LEVELS} key={(d) => String(d)}>
+                            {(d) => (
                               <FilterOptionPill
-                                label={r().label}
-                                active={tier() === r().tier}
-                                onPress={() => tier.set(tier() === r().tier ? undefined : r().tier)}
+                                label={difficultyLabel(d())}
+                                active={level() === d()}
+                                onPress={() => level.set(level() === d() ? undefined : d())}
                               />
                             )}
                           </Each>
@@ -1020,7 +1024,7 @@ export function LibraryView(props: { active: boolean }) {
                         </Text>
                         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: SPACE[4] }}>
                           <Each
-                            of={["none", "group", "rating", "platform", "contest", "package_status"] as LibraryGroupBy[]}
+                            of={["none", "group", "difficulty", "platform", "contest", "package_status"] as LibraryGroupBy[]}
                             key={(m) => m}
                           >
                             {(m) => (
@@ -1048,10 +1052,10 @@ export function LibraryView(props: { active: boolean }) {
                           onPress={() => sortKey.set("title")}
                         />
                         <SortRadioRow
-                          testID="library-sort-rating"
-                          label={t("library.col.rating")}
-                          selected={sortKey() === "rating"}
-                          onPress={() => sortKey.set("rating")}
+                          testID="library-sort-difficulty"
+                          label={t("difficulty.title")}
+                          selected={sortKey() === "difficulty"}
+                          onPress={() => sortKey.set("difficulty")}
                         />
                         <SortRadioRow
                           testID="library-sort-recent"
@@ -1204,7 +1208,7 @@ export function LibraryView(props: { active: boolean }) {
                   else={
                     <GroupedProblemList
                       sections={sections()}
-                      showRatingCol={workspaceColPresence().hasRating}
+                      showDifficultyCol={workspaceColPresence().hasDifficulty}
                       showStatusCol={workspaceColPresence().hasStatus}
                       selectedIds={selection().selectedIds}
                       focusedId={visibleSelected()}
@@ -1234,7 +1238,7 @@ export function LibraryView(props: { active: boolean }) {
                           {(row) => (
                             <LibraryListRow
                               row={row()}
-                              showRatingCol={workspaceColPresence().hasRating}
+                              showDifficultyCol={workspaceColPresence().hasDifficulty}
                               showStatusCol={workspaceColPresence().hasStatus}
                                       selected={selection().selectedIds.has(row().id)}
                               anySelected={selection().selectedIds.size > 0}
@@ -1261,7 +1265,7 @@ export function LibraryView(props: { active: boolean }) {
                   onMoveToGroup={(g) => moveIdsToGroup(selectedIdArray(), g)}
                   onNewGroupAndMove={() => dialog.set({ kind: "newGroup" })}
                   onEditTags={() => dialog.set({ kind: "batchTags", problemIds: selectedIdArray() })}
-                  onSetRating={() => dialog.set({ kind: "batchRating", problemIds: selectedIdArray() })}
+                  onSetDifficulty={(d) => setDifficulty(selectedIdArray(), d)}
                   onStartBuild={(mode) => {
                     startBatchBuildTask(selectedIdArray(), mode);
                   }}
@@ -1297,7 +1301,7 @@ export function LibraryView(props: { active: boolean }) {
                 onMoveToGroup={(g) => moveIdsToGroup(selectedIdArray(), g)}
                 onNewGroupAndMove={() => dialog.set({ kind: "newGroup" })}
                 onEditTags={() => dialog.set({ kind: "batchTags", problemIds: selectedIdArray() })}
-                onSetRating={() => dialog.set({ kind: "batchRating", problemIds: selectedIdArray() })}
+                onSetDifficulty={(d) => setDifficulty(selectedIdArray(), d)}
                 onStartBuild={(mode) => {
                   startBatchBuildTask(selectedIdArray(), mode);
                 }}
@@ -1423,13 +1427,7 @@ function ProblemInspector(props: {
       <DetailHeader
         title={detail().title}
           badge={
-            detail().rating != null || !!detail().sources?.[0]?.difficulty?.trim() ? (
-              <RatingBadge
-                rating={detail().rating}
-                sourceDifficulty={detail().sources?.[0]?.difficulty}
-                platform={detail().sources?.[0]?.platform}
-              />
-            ) : undefined
+            detail().difficulty != null ? <DifficultyText level={detail().difficulty} /> : undefined
           }
           second={
             hasMeta() ? (

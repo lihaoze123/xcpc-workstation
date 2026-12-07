@@ -170,7 +170,7 @@ Remember: `write_problem` replaces each listed file in full, so read `problem.to
 ```toml
 title = "Two Sum"
 tags = ["implementation"]
-# rating = 800          # optional integer difficulty
+# difficulty = 2        # optional: 1 very easy .. 5 very hard
 # author = "Author"     # optional
 # group = "Contest A"   # optional persistent group
 
@@ -187,7 +187,7 @@ output = ""             # empty = standard output
 platform = "codeforces"
 id = "1999A"
 url = "https://codeforces.com/problemset/problem/1999/A"
-difficulty = "800"
+difficulty = "800"      # platform-native difficulty, kept as a reference only
 ```
 
 ## Single-Problem Template Options (Optional)

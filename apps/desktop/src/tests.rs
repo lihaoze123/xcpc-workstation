@@ -29,12 +29,12 @@ fn tristate_patch_types_declare_valid_ts_interfaces_and_decode_keep_clear_set() 
     assert_eq!(ov.output, Patch::Keep);
     assert_eq!(ov.show_metadata, Patch::Set(false));
 
-    let pm_json: JsonValue = r#"{"title":"T","rating":null,"author":"Bob","memory":"512MB"}"#
+    let pm_json: JsonValue = r#"{"title":"T","difficulty":null,"author":"Bob","memory":"512MB"}"#
         .parse()
         .unwrap();
     let pm: ProblemMetaPatchJs = nsh_core::element::from_json(&pm_json).unwrap();
     assert_eq!(pm.title.as_deref(), Some("T"));
-    assert_eq!(pm.rating, Patch::Clear);
+    assert_eq!(pm.difficulty, Patch::Clear);
     assert_eq!(pm.author, Patch::Set("Bob".into()));
     assert_eq!(pm.time, Patch::Keep);
     assert_eq!(pm.memory, Patch::Set("512MB".into()));

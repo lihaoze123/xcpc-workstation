@@ -30,9 +30,10 @@ use base64::Engine as _;
 use serde_json::{Map, Value, json};
 use xcpc_convert::publish::{self, Kind, Target};
 use xcpc_domain::{
-    ContestMetaPatch, GroupFilter, Language, LimitsPatch, OverridePatch, Patch, ProblemMetaPatch,
-    ProblemSource, SearchQuery, SyncedProblemStatus, TemplateOptionValue, TemplateOptionsPatch,
-    TrainingLogEntry, TrainingLogStatus, parse_board_problem_ref, resolve_manual_status,
+    ContestMetaPatch, Difficulty, GroupFilter, Language, LimitsPatch, OverridePatch, Patch,
+    ProblemMetaPatch, ProblemSource, SearchQuery, SyncedProblemStatus, TemplateOptionValue,
+    TemplateOptionsPatch, TrainingLogEntry, TrainingLogStatus, parse_board_problem_ref,
+    resolve_manual_status,
 };
 use xcpc_engine::{Engine, FontOptions};
 use xcpc_storage::{Workspace, WorkspaceIndex};
@@ -184,13 +185,7 @@ impl Server {
             "ingest_problem" => self.tool_ingest_problem(obj),
             "log_training_record" => self.tool_log_training_record(obj),
             "get_oj_platforms_metadata" => self.tool_get_oj_platforms_metadata(obj),
-            "list_difficulty_priorities" => self.tool_list_difficulty_priorities(obj),
-            "set_platform_difficulty_priority" => self.tool_set_platform_difficulty_priority(obj),
-            "reset_platform_difficulty_priority" => {
-                self.tool_reset_platform_difficulty_priority(obj)
-            }
-            "set_problem_priority_override" => self.tool_set_problem_priority_override(obj),
-            "reset_problem_priority_override" => self.tool_reset_problem_priority_override(obj),
+            "set_training_difficulty" => self.tool_set_training_difficulty(obj),
             "search_snippets" => self.tool_search_snippets(obj),
             "get_snippet" => self.tool_get_snippet(obj),
             "get_trd" => self.tool_get_trd(obj),
@@ -360,8 +355,10 @@ impl Server {
         let query = opt_str(args, "query").map_err(|m| fail("invalid_arguments", m))?;
         let text = opt_str(args, "text").map_err(|m| fail("invalid_arguments", m))?;
         let tags = opt_str_vec(args, "tags").map_err(|m| fail("invalid_arguments", m))?;
-        let rating_min = opt_u32(args, "rating_min").map_err(|m| fail("invalid_arguments", m))?;
-        let rating_max = opt_u32(args, "rating_max").map_err(|m| fail("invalid_arguments", m))?;
+        let difficulty_min =
+            opt_difficulty(args, "difficulty_min").map_err(|m| fail("invalid_arguments", m))?;
+        let difficulty_max =
+            opt_difficulty(args, "difficulty_max").map_err(|m| fail("invalid_arguments", m))?;
         let platform = opt_str(args, "platform").map_err(|m| fail("invalid_arguments", m))?;
         let group = opt_str(args, "group").map_err(|m| fail("invalid_arguments", m))?;
         let ungrouped = opt_bool(args, "ungrouped").map_err(|m| fail("invalid_arguments", m))?;
@@ -382,8 +379,8 @@ impl Server {
         let search = SearchQuery {
             text: query.or(text),
             tags,
-            rating_min,
-            rating_max,
+            difficulty_min,
+            difficulty_max,
             platform,
             group: group_filter,
         };
@@ -490,7 +487,7 @@ impl Server {
         }
         reject_unknown_keys(
             args,
-            &["ids", "group", "tags_add", "tags_remove", "rating"],
+            &["ids", "group", "tags_add", "tags_remove", "difficulty"],
             "batch_update_problems",
         )
         .map_err(|m| fail("invalid_arguments", m))?;
@@ -499,11 +496,12 @@ impl Server {
         let tags_add = opt_str_vec(args, "tags_add").map_err(|m| fail("invalid_arguments", m))?;
         let tags_remove =
             opt_str_vec(args, "tags_remove").map_err(|m| fail("invalid_arguments", m))?;
-        let rating = patch_u32(args, "rating").map_err(|m| fail("invalid_arguments", m))?;
+        let difficulty =
+            patch_difficulty(args, "difficulty").map_err(|m| fail("invalid_arguments", m))?;
 
         let report = self
             .ws
-            .batch_update_problems(&ids, &group, &tags_add, &tags_remove, &rating)
+            .batch_update_problems(&ids, &group, &tags_add, &tags_remove, &difficulty)
             .map_err(|e| fail(e.code(), e.to_string()))?;
         Ok(structured(
             serde_json::to_value(&report).expect("serializable"),
@@ -1628,7 +1626,7 @@ impl Server {
     fn tool_get_training_dashboard(&mut self, args: &Map<String, Value>) -> Result<Value, ToolErr> {
         reject_unknown_keys(
             args,
-            &["window", "heatmap_year", "tag_min_rating"],
+            &["window", "heatmap_year", "tag_min_difficulty"],
             "get_training_dashboard",
         )
         .map_err(|m| fail("invalid_arguments", m))?;
@@ -1640,8 +1638,8 @@ impl Server {
         };
         let heatmap_year =
             opt_i32(args, "heatmap_year").map_err(|m| fail("invalid_arguments", m))?;
-        let tag_min_rating =
-            opt_i64(args, "tag_min_rating").map_err(|m| fail("invalid_arguments", m))?;
+        let tag_min_difficulty =
+            opt_difficulty(args, "tag_min_difficulty").map_err(|m| fail("invalid_arguments", m))?;
 
         let data_dir = mcp_data_dir()?;
         let db = xcpc_sync::SyncDb::open(&data_dir).map_err(sync_err)?;
@@ -1649,12 +1647,11 @@ impl Server {
         let query = xcpc_sync::TrainingDashboardQuery {
             window,
             heatmap_year,
-            tag_min_rating,
+            tag_min_difficulty,
             platform: None,
             now_unix: None,
         };
-        let resolver = xcpc_sync::DifficultyResolver::from_data_dir(&data_dir, &config, &db)
-            .map_err(sync_err)?;
+        let resolver = xcpc_sync::DifficultyResolver::from_data_dir(&data_dir);
         let dashboard = xcpc_sync::compute_training_dashboard_with_resolver(
             &db,
             &config,
@@ -1683,9 +1680,7 @@ impl Server {
         let db = xcpc_sync::SyncDb::open(&data_dir).map_err(sync_err)?;
         let (plugin_presets, plugin_overlays, plugin_sheets) =
             crate::load_plugin_progression_packs(&data_dir);
-        let config = xcpc_sync::SyncConfig::load(&data_dir).unwrap_or_default();
-        let difficulty_resolver =
-            xcpc_sync::DifficultyResolver::from_data_dir(&data_dir, &config, &db).ok();
+        let difficulty_resolver = Some(xcpc_sync::DifficultyResolver::from_data_dir(&data_dir));
         let opts = xcpc_sync::ProgressionOptions {
             preset_override: preset,
             workspace_key: Some(crate::progression_workspace_key(Some(&self.ws))),
@@ -2028,7 +2023,7 @@ impl Server {
                 "id",
                 "title",
                 "tags",
-                "rating",
+                "difficulty",
                 "initial_status",
             ],
             "ingest_problem",
@@ -2041,7 +2036,8 @@ impl Server {
         let id = opt_str(args, "id").map_err(|m| fail("invalid_arguments", m))?;
         let title = opt_str(args, "title").map_err(|m| fail("invalid_arguments", m))?;
         let tags = opt_str_vec_present(args, "tags").map_err(|m| fail("invalid_arguments", m))?;
-        let rating = opt_i64(args, "rating").map_err(|m| fail("invalid_arguments", m))?;
+        let difficulty =
+            opt_difficulty(args, "difficulty").map_err(|m| fail("invalid_arguments", m))?;
         let initial_status =
             match opt_str(args, "initial_status").map_err(|m| fail("invalid_arguments", m))? {
                 None => None,
@@ -2059,7 +2055,7 @@ impl Server {
             id,
             title,
             tags,
-            rating,
+            difficulty,
             initial_status,
         };
         let res = xcpc_sync::ingest_problem(&self.ws, &data_dir, None, &req).map_err(sync_err)?;
@@ -2079,7 +2075,7 @@ impl Server {
                 "title",
                 "url",
                 "platform",
-                "rating",
+                "difficulty",
                 "tags",
                 "status",
                 "at",
@@ -2093,7 +2089,8 @@ impl Server {
         let title = opt_str(args, "title").map_err(|m| fail("invalid_arguments", m))?;
         let url = opt_str(args, "url").map_err(|m| fail("invalid_arguments", m))?;
         let platform = opt_str(args, "platform").map_err(|m| fail("invalid_arguments", m))?;
-        let rating = opt_i32(args, "rating").map_err(|m| fail("invalid_arguments", m))?;
+        let difficulty =
+            opt_difficulty(args, "difficulty").map_err(|m| fail("invalid_arguments", m))?;
         let tags = opt_str_vec(args, "tags").map_err(|m| fail("invalid_arguments", m))?;
         let status = match opt_str(args, "status").map_err(|m| fail("invalid_arguments", m))? {
             None => TrainingLogStatus::Ac,
@@ -2110,7 +2107,7 @@ impl Server {
             title,
             url,
             platform,
-            rating,
+            difficulty,
             tags,
             status,
             at,
@@ -2132,7 +2129,6 @@ impl Server {
             .map_err(|m| fail("invalid_arguments", m))?;
         let data_dir = mcp_data_dir()?;
         let pm = xcpc_plugin::PluginManager::new(&data_dir);
-        let config = xcpc_sync::SyncConfig::load(&data_dir).map_err(sync_err)?;
         let plugins = pm
             .list_plugins()
             .map_err(|e| fail(e.code(), e.to_string()))?;
@@ -2144,7 +2140,6 @@ impl Server {
             })
             .map(|p| {
                 let meta = p.manifest.oj_metadata();
-                let user_priority = config.difficulty_priority_for(&meta.plugin_id).cloned();
                 json!({
                     "plugin_id": meta.plugin_id,
                     "name": meta.name,
@@ -2153,7 +2148,6 @@ impl Server {
                     "difficulty": meta.difficulty,
                     "rating": meta.rating,
                     "oj": meta.oj,
-                    "user_priority": user_priority,
                 })
             })
             .collect();
@@ -2164,201 +2158,31 @@ impl Server {
         })))
     }
 
-    fn tool_list_difficulty_priorities(
+    fn tool_set_training_difficulty(
         &mut self,
         args: &Map<String, Value>,
     ) -> Result<Value, ToolErr> {
-        reject_unknown_keys(args, &["platform"], "list_difficulty_priorities")
+        if self.ws.is_read_only() {
+            return Err(fail("read_only", "the workspace is open read-only"));
+        }
+        reject_unknown_keys(args, &["keys", "difficulty"], "set_training_difficulty")
             .map_err(|m| fail("invalid_arguments", m))?;
-        let platform = opt_str(args, "platform")
-            .map_err(|m| fail("invalid_arguments", m))?
-            .map(|s| s.trim().to_ascii_lowercase())
-            .filter(|s| !s.is_empty());
-        let data_dir = mcp_data_dir()?;
-        let config = xcpc_sync::SyncConfig::load(&data_dir).map_err(sync_err)?;
-        let db = xcpc_sync::SyncDb::open(&data_dir).map_err(sync_err)?;
-        let problem_overrides = db
-            .list_problem_priority_overrides(platform.as_deref())
-            .map_err(sync_err)?;
-        let platform_overrides = if let Some(ref pf) = platform {
-            let mut m = std::collections::BTreeMap::new();
-            if let Some(v) = config.difficulty_priority_for(pf) {
-                m.insert(pf.clone(), v.clone());
-            }
-            m
-        } else {
-            config.difficulty_priorities
-        };
-        Ok(structured(json!({
-            "ok": true,
-            "platform_overrides": platform_overrides,
-            "problem_overrides": problem_overrides,
-        })))
-    }
-
-    fn tool_set_platform_difficulty_priority(
-        &mut self,
-        args: &Map<String, Value>,
-    ) -> Result<Value, ToolErr> {
-        if self.ws.is_read_only() {
-            return Err(fail("read_only", "the workspace is open read-only"));
-        }
-        reject_unknown_keys(
-            args,
-            &["platform", "tiers", "offset"],
-            "set_platform_difficulty_priority",
-        )
-        .map_err(|m| fail("invalid_arguments", m))?;
-        let platform = req_str(args, "platform")
-            .map_err(|m| fail("invalid_arguments", m))?
-            .trim()
-            .to_ascii_lowercase();
-        if platform.is_empty() {
-            return Err(fail("invalid_arguments", "platform cannot be empty"));
-        }
-        let offset = opt_i64(args, "offset").map_err(|m| fail("invalid_arguments", m))?;
-        let mut tiers = std::collections::BTreeMap::new();
-        if let Some(raw_tiers) = args.get("tiers") {
-            let obj = raw_tiers
-                .as_object()
-                .ok_or_else(|| fail("invalid_arguments", "'tiers' must be an object"))?;
-            for (k, v) in obj {
-                let tier_val: i64 = k.trim().parse().map_err(|_| {
-                    fail(
-                        "invalid_arguments",
-                        format!("invalid tier key '{k}'; expected integer"),
-                    )
-                })?;
-                let prio: i64 = v.as_i64().ok_or_else(|| {
-                    fail(
-                        "invalid_arguments",
-                        format!("tier '{k}' priority must be an integer"),
-                    )
-                })?;
-                tiers.insert(tier_val, prio);
-            }
-        }
-        let data_dir = mcp_data_dir()?;
-        let mut config = xcpc_sync::SyncConfig::load(&data_dir).map_err(sync_err)?;
-        let priority = xcpc_sync::PlatformDifficultyPriority { tiers, offset };
-        config.set_difficulty_priority(&platform, priority.clone());
-        config.save(&data_dir).map_err(sync_err)?;
-        Ok(structured(json!({
-            "ok": true,
-            "platform": platform,
-            "priority": priority,
-        })))
-    }
-
-    fn tool_reset_platform_difficulty_priority(
-        &mut self,
-        args: &Map<String, Value>,
-    ) -> Result<Value, ToolErr> {
-        if self.ws.is_read_only() {
-            return Err(fail("read_only", "the workspace is open read-only"));
-        }
-        reject_unknown_keys(args, &["platform"], "reset_platform_difficulty_priority")
-            .map_err(|m| fail("invalid_arguments", m))?;
-        let platform = req_str(args, "platform")
-            .map_err(|m| fail("invalid_arguments", m))?
-            .trim()
-            .to_ascii_lowercase();
-        if platform.is_empty() {
-            return Err(fail("invalid_arguments", "platform cannot be empty"));
-        }
-        let data_dir = mcp_data_dir()?;
-        let mut config = xcpc_sync::SyncConfig::load(&data_dir).map_err(sync_err)?;
-        let removed = config.reset_difficulty_priority(&platform);
-        config.save(&data_dir).map_err(sync_err)?;
-        Ok(structured(json!({
-            "ok": true,
-            "platform": platform,
-            "removed": removed,
-        })))
-    }
-
-    fn tool_set_problem_priority_override(
-        &mut self,
-        args: &Map<String, Value>,
-    ) -> Result<Value, ToolErr> {
-        if self.ws.is_read_only() {
-            return Err(fail("read_only", "the workspace is open read-only"));
-        }
-        reject_unknown_keys(
-            args,
-            &["platform", "problem_key", "priority"],
-            "set_problem_priority_override",
-        )
-        .map_err(|m| fail("invalid_arguments", m))?;
-        let platform = req_str(args, "platform")
-            .map_err(|m| fail("invalid_arguments", m))?
-            .trim()
-            .to_ascii_lowercase();
-        let problem_key = req_str(args, "problem_key")
-            .map_err(|m| fail("invalid_arguments", m))?
-            .trim()
-            .to_owned();
-        if platform.is_empty() || problem_key.is_empty() {
+        let keys = req_str_vec(args, "keys").map_err(|m| fail("invalid_arguments", m))?;
+        if !args.contains_key("difficulty") {
             return Err(fail(
                 "invalid_arguments",
-                "platform and problem_key cannot be empty",
+                "`difficulty` is required (1..=5, or null to clear)",
             ));
         }
-        let priority = args
-            .get("priority")
-            .and_then(Value::as_i64)
-            .ok_or_else(|| fail("invalid_arguments", "'priority' must be an integer"))?;
-        let data_dir = mcp_data_dir()?;
-        let db = xcpc_sync::SyncDb::open(&data_dir).map_err(sync_err)?;
-        let now = xcpc_sync::now_rfc3339_utc();
-        db.set_problem_priority_override(&platform, &problem_key, priority, &now)
-            .map_err(sync_err)?;
+        let difficulty =
+            opt_difficulty(args, "difficulty").map_err(|m| fail("invalid_arguments", m))?;
+        self.ws
+            .set_training_difficulty(&keys, difficulty)
+            .map_err(|e| fail(e.code(), e.to_string()))?;
         Ok(structured(json!({
             "ok": true,
-            "platform": platform,
-            "problem_key": problem_key.to_ascii_lowercase(),
-            "priority": priority,
-            "updated_at": now,
-        })))
-    }
-
-    fn tool_reset_problem_priority_override(
-        &mut self,
-        args: &Map<String, Value>,
-    ) -> Result<Value, ToolErr> {
-        if self.ws.is_read_only() {
-            return Err(fail("read_only", "the workspace is open read-only"));
-        }
-        reject_unknown_keys(
-            args,
-            &["platform", "problem_key"],
-            "reset_problem_priority_override",
-        )
-        .map_err(|m| fail("invalid_arguments", m))?;
-        let platform = req_str(args, "platform")
-            .map_err(|m| fail("invalid_arguments", m))?
-            .trim()
-            .to_ascii_lowercase();
-        let problem_key = req_str(args, "problem_key")
-            .map_err(|m| fail("invalid_arguments", m))?
-            .trim()
-            .to_owned();
-        if platform.is_empty() || problem_key.is_empty() {
-            return Err(fail(
-                "invalid_arguments",
-                "platform and problem_key cannot be empty",
-            ));
-        }
-        let data_dir = mcp_data_dir()?;
-        let db = xcpc_sync::SyncDb::open(&data_dir).map_err(sync_err)?;
-        let removed = db
-            .delete_problem_priority_override(&platform, &problem_key)
-            .map_err(sync_err)?;
-        Ok(structured(json!({
-            "ok": true,
-            "platform": platform,
-            "problem_key": problem_key.to_ascii_lowercase(),
-            "removed": removed,
+            "keys": keys,
+            "difficulty": difficulty,
         })))
     }
 }
@@ -2437,11 +2261,7 @@ fn is_known_tool(name: &str) -> bool {
             | "ingest_problem"
             | "log_training_record"
             | "get_oj_platforms_metadata"
-            | "list_difficulty_priorities"
-            | "set_platform_difficulty_priority"
-            | "reset_platform_difficulty_priority"
-            | "set_problem_priority_override"
-            | "reset_problem_priority_override"
+            | "set_training_difficulty"
             | "search_snippets"
             | "get_snippet"
             | "get_trd"
@@ -2628,18 +2448,20 @@ fn opt_str_vec_present(obj: &Map<String, Value>, key: &str) -> Result<Option<Vec
     }
 }
 
-fn patch_u32(obj: &Map<String, Value>, key: &str) -> Result<Patch<u32>, String> {
+fn opt_difficulty(obj: &Map<String, Value>, key: &str) -> Result<Option<Difficulty>, String> {
+    match opt_u32(obj, key)? {
+        None => Ok(None),
+        Some(n) => Difficulty::from_level(i64::from(n))
+            .map(Some)
+            .ok_or_else(|| format!("`{key}` must be 1..=5")),
+    }
+}
+
+fn patch_difficulty(obj: &Map<String, Value>, key: &str) -> Result<Patch<Difficulty>, String> {
     match obj.get(key) {
         None => Ok(Patch::Keep),
         Some(Value::Null) => Ok(Patch::Clear),
-        Some(v) => {
-            let n = v
-                .as_u64()
-                .ok_or_else(|| format!("`{key}` must be a non-negative integer or null"))?;
-            u32::try_from(n)
-                .map(Patch::Set)
-                .map_err(|_| format!("`{key}` is out of range"))
-        }
+        Some(_) => opt_difficulty(obj, key).map(|d| d.map_or(Patch::Keep, Patch::Set)),
     }
 }
 
@@ -2836,16 +2658,16 @@ fn tools() -> Value {
         {
             "name": "search_problems",
             "title": "Search problems",
-            "description": "Search the workspace problem library by optional text, tags, rating range, source platform, or persistent group. \
-                Returns metadata summaries only (ID, title, group, rating, tags, sources, editorial/solution presence; no statement body).",
+            "description": "Search the workspace problem library by optional text, tags, difficulty range (1-5), source platform, or persistent group. \
+                Returns metadata summaries only (ID, title, group, difficulty, tags, sources, editorial/solution presence; no statement body).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "query": { "type": "string", "description": "Free-text query matched against ID, title, author, tags, sources, statements, and editorial." },
                     "text": { "type": "string", "description": "Alias for `query`." },
                     "tags": { "type": "array", "items": { "type": "string" }, "description": "Required tags (a problem must have all listed tags)." },
-                    "rating_min": { "type": "integer", "minimum": 0, "description": "Minimum rating (inclusive)." },
-                    "rating_max": { "type": "integer", "minimum": 0, "description": "Maximum rating (inclusive)." },
+                    "difficulty_min": { "type": "integer", "minimum": 1, "maximum": 5, "description": "Minimum difficulty 1-5 (inclusive)." },
+                    "difficulty_max": { "type": "integer", "minimum": 1, "maximum": 5, "description": "Maximum difficulty 1-5 (inclusive)." },
                     "platform": { "type": "string", "description": "Filter by external source platform (e.g. codeforces, atcoder, luogu)." },
                     "group": { "type": "string", "description": "Filter by exact persistent group name (mutually exclusive with `ungrouped: true`)." },
                     "ungrouped": { "type": "boolean", "description": "When true, only return problems without a group (mutually exclusive with `group`)." },
@@ -2875,8 +2697,8 @@ fn tools() -> Value {
         {
             "name": "batch_update_problems",
             "title": "Batch update problem metadata",
-            "description": "Atomically update `group`, `tags` (`tags_add`/`tags_remove`), and/or `rating` across multiple problems in a single call. \
-                Pass `null` for `group` or `rating` to clear the field; omit to keep unchanged. Refused under `--read-only`.",
+            "description": "Atomically update `group`, `tags` (`tags_add`/`tags_remove`), and/or `difficulty` (1-5) across multiple problems in a single call. \
+                Pass `null` for `group` or `difficulty` to clear the field; omit to keep unchanged. Refused under `--read-only`.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -2884,7 +2706,7 @@ fn tools() -> Value {
                     "group": { "type": ["string", "null"], "description": "Set persistent group name, or null to clear." },
                     "tags_add": { "type": "array", "items": { "type": "string" }, "description": "Tags to append if absent." },
                     "tags_remove": { "type": "array", "items": { "type": "string" }, "description": "Tags to remove (case-insensitive)." },
-                    "rating": { "type": ["integer", "null"], "minimum": 0, "description": "Set difficulty rating, or null to clear." },
+                    "difficulty": { "type": ["integer", "null"], "minimum": 1, "maximum": 5, "description": "Set difficulty 1 (very easy) to 5 (very hard), or null to clear." },
                 },
                 "required": ["ids"],
                 "additionalProperties": false,
@@ -3140,15 +2962,15 @@ fn training_tools() -> Value {
             "name": "get_training_dashboard",
             "title": "Get training dashboard",
             "description": "Read-only personal training analytics aggregated from synced OJ cache (`oj_sync.db`) and the workspace: \
-                per-platform ratings, KPIs (today/week/month/window/total AC & submissions, streak), dual-mode heatmap, \
-                rating trajectories, effective difficulty progression (P75/P90), unified rating buckets, tag distribution, \
+                per-platform ratings, KPIs (today/week/month/window/total AC & submissions, streak), heatmap, \
+                rating trajectories, the distribution of solved problems by the user's own 1-5 difficulty, tag distribution, \
                 unsolved attempted problems, and workspace backlog (`todo`/`attempted`).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "window": { "type": "string", "enum": ["30d", "90d", "year", "all"], "description": "Global time window (default \"all\")." },
                     "heatmap_year": { "type": "integer", "description": "Calendar year for the daily heatmap (default current year)." },
-                    "tag_min_rating": { "type": "integer", "description": "Optional minimum unified rating filter for tag distribution (e.g. 1600, 1900, 2200)." },
+                    "tag_min_difficulty": { "type": "integer", "minimum": 1, "maximum": 5, "description": "Optional minimum difficulty (1-5) for the tag distribution." },
                 },
                 "additionalProperties": false,
             },
@@ -3253,7 +3075,7 @@ fn training_tools() -> Value {
             "name": "ingest_problem",
             "title": "Ingest external OJ problem",
             "description": "Ingest an external OJ problem (by URL or `(platform, problem_key)`) into the workspace problem library, \
-                automatically deduplicating by `[[source]]`, enriching title/rating/tags from `oj_sync.db`, and optionally recording \
+                automatically deduplicating by `[[source]]`, enriching title/tags from `oj_sync.db` (the native rating only goes to `[[source]].difficulty`), and optionally recording \
                 an initial training status in `training/logs.jsonl`. Refused under `--read-only`.",
             "inputSchema": {
                 "type": "object",
@@ -3264,7 +3086,7 @@ fn training_tools() -> Value {
                     "id": { "type": "string", "description": "Optional explicit problem slug under `problems/<id>/`." },
                     "title": { "type": "string", "description": "Optional explicit problem title override." },
                     "tags": { "type": "array", "items": { "type": "string" }, "description": "Optional explicit tags list." },
-                    "rating": { "type": "integer", "description": "Optional explicit unified difficulty rating." },
+                    "difficulty": { "type": "integer", "minimum": 1, "maximum": 5, "description": "Optional difficulty 1-5 for `problem.toml`, only when the user gave one." },
                     "initial_status": { "type": "string", "enum": ["todo", "attempted", "ac", "upsolved", "clear"], "description": "Optional initial training status to append to `training/logs.jsonl`." },
                 },
                 "additionalProperties": false,
@@ -3283,7 +3105,7 @@ fn training_tools() -> Value {
                     "title": { "type": "string", "description": "Problem title (required for standalone logs unless resolved from URL or problem_id)." },
                     "url": { "type": "string", "description": "Optional external problem URL (offline-resolved via enabled plugins when recognized)." },
                     "platform": { "type": "string", "description": "Optional platform label (e.g. codeforces, luogu, local)." },
-                    "rating": { "type": "integer", "description": "Optional unified difficulty rating." },
+                    "difficulty": { "type": "integer", "minimum": 1, "maximum": 5, "description": "Optional difficulty 1-5, only when the user gave one." },
                     "tags": { "type": "array", "items": { "type": "string" }, "description": "Optional tags list." },
                     "status": { "type": "string", "enum": ["todo", "attempted", "ac", "upsolved", "clear"], "description": "Training status to record (default \"ac\")." },
                     "at": { "type": "string", "description": "Optional RFC 3339 timestamp (defaults to current UTC time)." },
@@ -3297,7 +3119,8 @@ fn training_tools() -> Value {
             "name": "get_oj_platforms_metadata",
             "title": "Get OJ platforms metadata",
             "description": "Read-only list of discovered `oj_source` plugins with their declared native `[difficulty]`, \
-                effective `[rating]`, `[oj]` metadata, and current user platform-level `difficulty_priorities`.",
+                effective `[rating]` and `[oj]` metadata. Native difficulty is a reference only; the app groups and \
+                aggregates by the user's own 1-5 difficulty.",
             "inputSchema": {
                 "type": "object",
                 "properties": {},
@@ -3306,84 +3129,19 @@ fn training_tools() -> Value {
             "annotations": { "readOnlyHint": true },
         },
         {
-            "name": "list_difficulty_priorities",
-            "title": "List difficulty priorities",
-            "description": "Read-only list of user platform-level `difficulty_priorities` (from `sync_config.json`) and \
-                per-problem `problem_priority_overrides` (from `oj_sync.db`), optionally filtered by platform.",
+            "name": "set_training_difficulty",
+            "title": "Set training difficulty",
+            "description": "Sets (or clears with `null`) the user's own difficulty rating, 1 (very easy) to 5 (very hard), \
+                for training problems in the workspace `training/difficulty.toml`. Keys are training keys such as \
+                `codeforces:1999a`, `atcoder:abc350_g` or `board:<contest>/<label>`. Only set what the user asked for. \
+                Refused under `--read-only`.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "platform": { "type": "string", "description": "Optional platform ID filter." },
+                    "keys": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Training keys (`<platform>:<problem_key>`)." },
+                    "difficulty": { "type": ["integer", "null"], "minimum": 1, "maximum": 5, "description": "1 very easy, 2 easy, 3 medium, 4 hard, 5 very hard; null clears." },
                 },
-                "additionalProperties": false,
-            },
-            "annotations": { "readOnlyHint": true },
-        },
-        {
-            "name": "set_platform_difficulty_priority",
-            "title": "Set platform difficulty priority",
-            "description": "Sets user platform-level difficulty priority overrides in `<dataDir>/sync_config.json` \
-                (`tiers` map for discrete-tier platforms, `offset` integer for rating platforms).",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "platform": { "type": "string", "description": "Platform ID (e.g. `luogu`, `atcoder`)." },
-                    "tiers": {
-                        "type": "object",
-                        "description": "Optional map of stringified integer tier value -> priority integer.",
-                        "additionalProperties": { "type": "integer" },
-                    },
-                    "offset": { "type": "integer", "description": "Optional constant priority offset for rating platforms." },
-                },
-                "required": ["platform"],
-                "additionalProperties": false,
-            },
-            "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true },
-        },
-        {
-            "name": "reset_platform_difficulty_priority",
-            "title": "Reset platform difficulty priority",
-            "description": "Removes user platform-level difficulty priority overrides for `platform` from `sync_config.json`, \
-                restoring plugin manifest defaults.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "platform": { "type": "string", "description": "Platform ID to reset." },
-                },
-                "required": ["platform"],
-                "additionalProperties": false,
-            },
-            "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true },
-        },
-        {
-            "name": "set_problem_priority_override",
-            "title": "Set problem priority override",
-            "description": "Sets a per-problem z-index priority override in `<dataDir>/oj_sync.db` (`problem_priority_overrides`). \
-                Never mutates workspace content files.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "platform": { "type": "string", "description": "Platform ID (e.g. `codeforces`, `luogu`, `local`)." },
-                    "problem_key": { "type": "string", "description": "Problem key (e.g. `1999A`, `P1001`, or local slug)." },
-                    "priority": { "type": "integer", "description": "Effective z-index priority integer." },
-                },
-                "required": ["platform", "problem_key", "priority"],
-                "additionalProperties": false,
-            },
-            "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true },
-        },
-        {
-            "name": "reset_problem_priority_override",
-            "title": "Reset problem priority override",
-            "description": "Deletes a per-problem z-index priority override from `<dataDir>/oj_sync.db`, \
-                falling back to platform-level or plugin default priority.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "platform": { "type": "string", "description": "Platform ID." },
-                    "problem_key": { "type": "string", "description": "Problem key." },
-                },
-                "required": ["platform", "problem_key"],
+                "required": ["keys", "difficulty"],
                 "additionalProperties": false,
             },
             "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true },
@@ -3700,11 +3458,7 @@ mod tests {
                 "ingest_problem",
                 "log_training_record",
                 "get_oj_platforms_metadata",
-                "list_difficulty_priorities",
-                "set_platform_difficulty_priority",
-                "reset_platform_difficulty_priority",
-                "set_problem_priority_override",
-                "reset_problem_priority_override",
+                "set_training_difficulty",
                 "search_snippets",
                 "get_snippet",
                 "get_trd",

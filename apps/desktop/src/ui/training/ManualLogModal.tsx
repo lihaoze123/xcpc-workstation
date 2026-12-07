@@ -1,12 +1,15 @@
 // 「添加题目」 (训练 → 做题, Phase 10 §2.2): a pasted OJ URL (resolved offline for title and
-// rating), a free title, or a workspace problem, recorded as 待补 or, for an offline AC, 已过.
+// tags), a free title, or a workspace problem, recorded as 待补 or, for an offline AC, 已过.
 
 import { cleanup, computed, effect, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import type { ProblemSummaryJs, ResolvedProblemUrlJs } from "xcpc-workstation/native";
 import { t } from "../i18n";
 import { Icon } from "../Icon";
-import { Btn, Chip, DelayedSpinner, FieldLabel, FOCUS_RING, IconBtn, RatingBadge, Segmented, TruncText } from "../kit";
+import { Btn, Chevron, Chip, DelayedSpinner, DifficultyText, FieldLabel, FOCUS_RING, IconBtn, Segmented, TruncText } from "../kit";
+import { AppMenu } from "../Menu";
+import { difficultyMenuEntries, parseDifficultyMenuId } from "../difficultyMenu";
+import { asDifficulty, difficultyLabel, type DifficultyLevel } from "../logic";
 import { DialogHeader, Modal } from "../Modal";
 import { colorTransition } from "../tokens";
 import { preview, refresh } from "../store";
@@ -66,7 +69,7 @@ export function ManualLogModal(props: ManualLogModalProps) {
   const debouncedProblemInput = signal("");
   const linkedProblemId = signal<string | undefined>(undefined);
   const status = signal<ManualLogStatus>("todo");
-  const ratingInput = signal("");
+  const difficulty = signal<DifficultyLevel | null>(null);
   const tagsInput = signal("");
   const urlInput = signal("");
   const dateInput = signal(todayDateString());
@@ -112,7 +115,6 @@ export function ManualLogModal(props: ManualLogModalProps) {
           if (res.ok) {
             resolvedUrl.set(res);
             urlResolveFailed.set(false);
-            if (res.rating != null && !ratingInput().trim()) ratingInput.set(String(res.rating));
             if (res.tags && res.tags.length > 0 && !tagsInput().trim()) tagsInput.set(res.tags.join(", "));
             if (res.url) urlInput.set(res.url);
           } else {
@@ -152,7 +154,7 @@ export function ManualLogModal(props: ManualLogModalProps) {
       debouncedProblemInput.set("");
       linkedProblemId.set(undefined);
       status.set("todo");
-      ratingInput.set("");
+      difficulty.set(null);
       tagsInput.set("");
       urlInput.set("");
       dateInput.set(todayDateString());
@@ -175,8 +177,8 @@ export function ManualLogModal(props: ManualLogModalProps) {
       const list = preview.searchProblems({
         text: q || null,
         tags: [],
-        ratingMin: null,
-        ratingMax: null,
+        difficultyMin: null,
+        difficultyMax: null,
         platform: null,
         group: null,
         ungroupedOnly: false,
@@ -190,7 +192,7 @@ export function ManualLogModal(props: ManualLogModalProps) {
   const pickWorkspaceProblem = (p: ProblemSummaryJs) => {
     linkedProblemId.set(p.id);
     setProblemQuery(p.title || p.id, true);
-    if (p.rating != null) ratingInput.set(String(p.rating));
+    if (p.difficulty != null) difficulty.set(asDifficulty(p.difficulty));
     if (p.tags.length > 0) tagsInput.set(p.tags.join(", "));
     const firstUrl = p.sources.find((s) => s.url)?.url;
     if (firstUrl && !urlInput().trim()) urlInput.set(firstUrl);
@@ -219,17 +221,6 @@ export function ManualLogModal(props: ManualLogModalProps) {
       return;
     }
 
-    let parsedRating: number | null = null;
-    const rawRating = ratingInput().trim();
-    if (rawRating.length > 0) {
-      const n = Number(rawRating);
-      if (!Number.isInteger(n) || n < 0 || n > 5000) {
-        errorMsg.set(t("training.manualLog.errorRating"));
-        return;
-      }
-      parsedRating = n;
-    }
-
     const isUrlInProblemField = !pid && looksLikeUrl(rawProblem);
     const meta = resolvedUrl();
     const effectiveUrl = rawUrl || (isUrlInProblemField ? (meta?.url || rawProblem) : null);
@@ -250,8 +241,7 @@ export function ManualLogModal(props: ManualLogModalProps) {
     if (meta?.ok && meta.problemKey) payload.problem_key = meta.problemKey;
     if (effectiveTitle) payload.title = effectiveTitle;
     if (effectiveUrl) payload.url = effectiveUrl;
-    if (parsedRating !== null) payload.rating = parsedRating;
-    else if (meta?.ok && meta.rating != null) payload.rating = meta.rating;
+    if (difficulty() !== null) payload.difficulty = difficulty();
     if (parsedTags.length > 0) payload.tags = parsedTags;
     if (effectiveAt) payload.at = effectiveAt;
     if (effectiveNote) payload.note = effectiveNote;
@@ -423,12 +413,8 @@ export function ManualLogModal(props: ManualLogModalProps) {
                           <Text style={{ fontSize: FONT_SIZE.micro, fontVariant: ["tabular-nums"], flexShrink: 0 }} class="text-muted-foreground">
                             {prob().id}
                           </Text>
-                          <If when={prob().rating != null || !!prob().sources?.[0]?.difficulty}>
-                            <RatingBadge
-                              rating={prob().rating}
-                              sourceDifficulty={prob().sources?.[0]?.difficulty}
-                              platform={prob().sources?.[0]?.platform}
-                            />
+                          <If when={prob().difficulty != null}>
+                            <DifficultyText level={prob().difficulty} />
                           </If>
                         </View>
                       </View>
@@ -483,9 +469,6 @@ export function ManualLogModal(props: ManualLogModalProps) {
                         {meta.title}
                       </TruncText>
                     </If>
-                    <If when={meta.rating != null}>
-                      <RatingBadge tone="oj" rating={meta.rating} platform={meta.platform} />
-                    </If>
                   </View>
                 );
               }}
@@ -535,26 +518,30 @@ export function ManualLogModal(props: ManualLogModalProps) {
 
           <If when={showMore()}>
             <View style={{ gap: SPACE[12] }}>
-          {/* Row 1: Rating + Date */}
+          {/* Row 1: Difficulty + Date */}
           <View style={{ flexDirection: "row", gap: SPACE[8] }}>
             <View style={{ flex: 1, gap: SPACE[4] }}>
               <FieldLabel label={t("training.manualLog.ratingLabel")} />
-              <View
-                class="bg-background border border-border focus-within:border-input"
-                style={{ height: CONTROL.lg, borderRadius: RADIUS.sm, paddingLeft: SPACE[12], paddingRight: SPACE[12], justifyContent: "center" }}
-              >
-                <Input
-                  testID="manual-log-rating-input"
-                  class="bg-transparent text-foreground placeholder:text-muted-foreground"
-                  style={{ height: CONTROL.sm, fontSize: FONT_SIZE.caption, fontVariant: ["tabular-nums"] }}
-                  value={ratingInput()}
-                  placeholder={t("training.manualLog.ratingPlaceholder")}
-                  onChange={(e) => {
-                    ratingInput.set(e.value);
-                    errorMsg.set("");
-                  }}
-                />
-              </View>
+              <AppMenu
+                entries={difficultyMenuEntries(difficulty())}
+                align="start"
+                onSelect={(id) => {
+                  const d = parseDifficultyMenuId(id);
+                  if (d !== undefined) difficulty.set(d);
+                }}
+                trigger={
+                  <View
+                    testID="manual-log-difficulty"
+                    class={`bg-background border border-border hover:border-input ${FOCUS_RING}`}
+                    style={{ height: CONTROL.lg, borderRadius: RADIUS.sm, paddingLeft: SPACE[12], paddingRight: SPACE[8], flexDirection: "row", alignItems: "center", gap: SPACE[6], ...colorTransition() }}
+                  >
+                    <Text style={{ flex: 1, fontSize: FONT_SIZE.caption, numberOfLines: 1, textOverflow: "ellipsis" }} class={difficulty() !== null ? "text-foreground" : "text-muted-foreground"}>
+                      {difficulty() !== null ? difficultyLabel(difficulty()) : t("difficulty.unrated")}
+                    </Text>
+                    <Chevron />
+                  </View>
+                }
+              />
             </View>
 
             <View style={{ flex: 1, gap: SPACE[4] }}>

@@ -1322,7 +1322,6 @@ export const dialog = signal<
   | { kind: "renameGroup"; name: string }
   | { kind: "deleteGroup"; name: string }
   | { kind: "batchTags"; problemIds: string[] }
-  | { kind: "batchRating"; problemIds: string[] }
   | { kind: "batchDelete"; problemIds: string[] }
   | { kind: "batchAddToContest"; problemIds: string[] }
   | { kind: "batchExport"; problemIds: string[] }

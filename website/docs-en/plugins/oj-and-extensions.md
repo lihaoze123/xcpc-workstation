@@ -75,7 +75,7 @@ required = false
 placeholder = "Paste token from platform account settings"
 ```
 
-> For platforms with discrete difficulty tiers (such as 1–7 tiers or 1–5 stars), set `[difficulty].kind = "tiers"` and specify `value` (matching the integer `raw_rating` reported by the plugin), `label`, `label_en`, `color`, and default sorting `priority` for each tier. If a platform also has a separate continuous account rating scale, declare `[rating]` alongside `[difficulty]` (when `[rating]` is omitted and `[difficulty].kind == "rating"`, the host automatically reuses `[difficulty]`).
+> For platforms with discrete difficulty tiers (such as 1–7 tiers or 1–5 stars), set `[difficulty].kind = "tiers"` and specify `value` (matching the integer `raw_rating` reported by the plugin), `label`, `label_en`, and `color` for each tier. If a platform also has a separate continuous account rating scale, declare `[rating]` alongside `[difficulty]` (when `[rating]` is omitted and `[difficulty].kind == "rating"`, the host automatically reuses `[difficulty]`).
 
 #### `index.js`
 
@@ -211,18 +211,18 @@ module.exports = {
 
 > See the built-in `crates/xcpc-plugin/plugins/codeforces/index.js` and `atcoder/index.js` for production examples of paginated retry, `TESTING`-verdict cursor protection, and HTML parsing.
 
-### Native Difficulty, Rating Scales & Three-Tier Priority (`[difficulty]` / `[rating]` / `[oj]`)
+### Native Difficulty, Rating Scales & Platform Metadata (`[difficulty]` / `[rating]` / `[oj]`)
 
-Starting with `@xcpc-workstation/plugin-sdk` `v0.4.0`, cross-platform difficulty conversion (`normalizeRating`) is removed in favor of **decoupling native display from comparison priority**:
+Starting with `@xcpc-workstation/plugin-sdk` `v0.4.0`, the host no longer converts difficulty across platforms (`normalizeRating`); native difficulty is shown as a reference only, and users rate problem difficulty themselves (five levels, 1–5):
 
-- **`[difficulty]` (problem difficulty scale)**: Supports `kind = "rating"` (continuous numeric thresholds with strictly ascending `min`, fields `{ min, label, label_en?, color, priority? }`) and `kind = "tiers"` (discrete integer tiers matched by `value == raw_rating`, fields `{ value, label, label_en?, color, priority }`).
+- **`[difficulty]` (problem difficulty scale)**: Supports `kind = "rating"` (continuous numeric thresholds with strictly ascending `min`, fields `{ min, label, label_en?, color }`) and `kind = "tiers"` (discrete integer tiers matched by `value == raw_rating`, fields `{ value, label, label_en?, color }`). The host uses it only to show native difficulty labels and colors on submissions, sheet items, and similar places.
 - **`[rating]` (account/contest rating scale, optional)**: Uses `tiers = [{ min, label, label_en?, color }]`. When omitted and `[difficulty].kind == "rating"`, the host automatically reuses `[difficulty]`.
 - **`[oj]` (platform UX metadata, optional)**:
   - `handle_placeholder` / `handle_placeholder_en`: Placeholder text for the account handle input field;
   - `short_name`: Optional short platform label (e.g. `"QOJ"`) used in training dashboards, filter pills, and chart tabs (falls back to manifest `name`).
   - `slug_prefix`: Short slug prefix (`1..=16` lowercase ASCII letters, digits, or `-`) used when generating suggested problem IDs from URLs (falls back to plugin ID when omitted).
   - `[oj.web_login]` (optional): Declares desktop WebView sign-in (`login_url`, optional `origin`, `check_js`, `extract_handle_js`). Once signed in, `host.session.isLoggedIn()` returns `true` and same-origin `host.http.fetch` requests without an explicit `Cookie` header are transparently proxied through the desktop WebView (preserving `HttpOnly` and session cookies); manual Cookie remains available as a CLI/advanced fallback.
-- **Three-tier ordering priority**: Core, CLI (`xcpc training priority` / `submissions --sort-by`), and MCP resolve `effective_priority` in strict order — **1. per-problem override (`<dataDir>/oj_sync.db`) → 2. platform-level user override (`<dataDir>/sync_config.json`) → 3. plugin `[difficulty]` default** — for cross-platform sorting, heatmap daily hardest-problem summary, and achievement difficulty thresholds. The desktop UI always renders native labels and colors, never displays synthetic converted ratings, and does not expose priority configuration UI.
+- **Never counted**: Grouping, filters, dashboard statistics, the skill tree, and achievement thresholds use only the difficulty users rate themselves (`training/difficulty.toml` and `problem.toml` `difficulty`); native difficulty is never converted or sorted on. A `priority` field left on old manifest tiers is ignored.
 
 ### `oj_source` Hook Contract Reference
 
@@ -389,8 +389,8 @@ Declaring either permission triggers the `pending_trust` gate. **Security bounda
 | `workspace_read` | `listContests()` / `getContest(id)` | List contest summaries or read problem order and frozen status. |
 | `workspace_read` | `listSnippets()` / `getSnippet(id)` | List or read Algorithm Snippets entries. |
 | `workspace_read` | `listTrds()` / `getTrd(id)` | List or read Team Reference Document (TRD) configurations and sections. |
-| `workspace_write` | `createProblem(input)` | Create a new problem (`id`, `title`, `tags?`, `difficulty?`, `rating?`, `time_limit?`, `memory_limit?`, `statement_md?`, `editorial_md?`, `samples?`). |
-| `workspace_write` | `updateProblem(id, patch)` | Partially update problem metadata, statement, or editorial. |
+| `workspace_write` | `createProblem(input)` | Create a new problem (`id`, `title`, `tags?`, `difficulty?` (1–5), `time_limit?`, `memory_limit?`, `statement_md?`, `editorial_md?`, `samples?`). |
+| `workspace_write` | `updateProblem(id, patch)` | Partially update problem metadata (pass `difficulty: null` to clear it), statement, or editorial. |
 | `workspace_write` | `setSamples(problemId, samples)` | Replace problem samples; returns `{ count }`. |
 | `workspace_write` | `upsertSnippet(input)` | Create or update an Algorithm Snippet (`id`, `title`, `category?`, `tags?`, `language?`, `code?`, `notes?`, `time_complexity?`, `space_complexity?`, `description?`). |
 

@@ -147,6 +147,15 @@ export function benchKey(): string | undefined {
   return benchContext().key ?? d.log_key;
 }
 
+/** Self-rated difficulty (1..5) by lowercase 做题 key, pushed by 训练 with the statuses (Phase 11E). */
+export const benchDifficulties = signal<ReadonlyMap<string, number>>(new Map());
+
+/** The problem's self-rated difficulty, if any. */
+export const benchDifficulty = computed<number | null>(() => {
+  const key = benchKey();
+  return (key && benchDifficulties().get(key.toLowerCase())) || null;
+});
+
 /** The problem's current 做题 status (`none` when it is not in 做题). */
 export const benchStatus = computed<PracticeStatus>(() => {
   const key = benchKey();
@@ -473,6 +482,23 @@ export function setBenchStatus(status: PracticeStatus | "clear"): boolean {
   else next.set(key.toLowerCase(), status);
   benchStatuses.set(next);
   if (status === "ac" || status === "upsolved") pauseStopwatch();
+  bumpPracticeRevision();
+  return true;
+}
+
+/** Writes (or clears) the self-rated difficulty of this problem. Returns whether it saved. */
+export function setBenchDifficulty(level: number | null): boolean {
+  const key = untracked(benchKey);
+  if (!key) return false;
+  const res = preview.setTrainingDifficulty([key], level);
+  if (!res.ok) {
+    issue(res.error || t("training.practice.saveFailed"));
+    return false;
+  }
+  const next = new Map(untracked(benchDifficulties));
+  if (level == null) next.delete(key.toLowerCase());
+  else next.set(key.toLowerCase(), level);
+  benchDifficulties.set(next);
   bumpPracticeRevision();
   return true;
 }

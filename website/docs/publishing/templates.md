@@ -92,7 +92,7 @@ XCPC Workstation 的所有出版模板都是工作区或比赛目录中可直接
 | `label` | `str \| none` | 比赛题号（如 `"A"`）；单题题面模式下默认为 `"A"`，仅单题题解模式下为 `none`。 |
 | `title` | `str` | 生效题目标题（已应用比赛级覆写）。 |
 | `author` | `str \| none` | 出题人。 |
-| `rating` | `int \| none` | 题目难度分。 |
+| `difficulty` | `int \| none` | 题目难度，`1` 很简单 … `5` 很难。 |
 | `tags` | `array<str>` | 算法标签列表。 |
 | `sources` | `array<dictionary>` | 外部 OJ 来源数组，每项为 `(platform: str, id: str, url: str \| none)`。 |
 | `input` / `output` | `str \| none` | 输入输出文件名（`none` 表示标准输入输出）。 |

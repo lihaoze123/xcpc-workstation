@@ -210,7 +210,7 @@ function NewProblem(props: { open: boolean; addTo?: string; initialGroup?: strin
         meta.problemKey ?? "",
         meta.url || url().trim(),
         meta.tags ?? [],
-        meta.rating ?? null,
+        null,
       );
       if (!res.ok) return error.set({ code: res.code, error: res.error });
       createdId = res.problemId || pid;
@@ -288,9 +288,6 @@ function NewProblem(props: { open: boolean; addTo?: string; initialGroup?: strin
           <View style={{ gap: SPACE[6] }}>
             <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: SPACE[6] }}>
               <Chip label={`${resolved()!.platform} ${resolved()!.problemKey}`} />
-              <If when={resolved()!.rating != null}>
-                <Chip label={`★ ${resolved()!.rating}`} />
-              </If>
               <Each of={(resolved()!.tags ?? []).slice(0, 4)} key={(tg) => tg}>
                 {(tg) => <Chip label={tg()} />}
               </Each>
@@ -1083,94 +1080,6 @@ function BatchTags(props: { open: boolean; problemIds: readonly string[] }) {
   );
 }
 
-const RATING_PRESETS = [800, 1200, 1400, 1600, 1900, 2100, 2400];
-
-function BatchRating(props: { open: boolean; problemIds: readonly string[] }) {
-  const raw = signal("");
-  const errText = signal<string | undefined>(undefined);
-
-  effect(() => {
-    if (!props.open) return;
-    batch(() => {
-      raw.set("");
-      errText.set(undefined);
-    });
-  });
-
-  const applyRating = (val: number | null) => {
-    const res = preview.batchSetRating([...props.problemIds], val);
-    if (!res.ok && res.succeeded === 0 && res.error) {
-      errText.set(errorCopy(res.code, res.error).message);
-      return;
-    }
-    refresh();
-    dialog.set(undefined);
-  };
-
-  const submit = () => {
-    const s = raw().trim();
-    if (!s) {
-      errText.set(t("dialogs.batchRating.invalid"));
-      return;
-    }
-    const n = Number(s);
-    if (!Number.isInteger(n) || n < 0 || n > 4000) {
-      errText.set(t("dialogs.batchRating.invalid"));
-      return;
-    }
-    applyRating(n);
-  };
-
-  return (
-    <View style={{ padding: SPACE[20], gap: SPACE[16] }}>
-      <DialogHeader
-        icon="scale"
-        title={t("dialogs.batchRating.title")}
-        description={t("dialogs.batchRating.desc", { count: props.problemIds.length })}
-      />
-      <View style={{ gap: SPACE[8] }}>
-        <Field
-          label={t("dialogs.batchRating.label")}
-          hint={t("dialogs.batchRating.hint")}
-          error={errText()}
-          value={raw()}
-          placeholder={t("dialogs.batchRating.placeholder")}
-          tabular
-          autoFocus
-          onChange={(v) =>
-            batch(() => {
-              raw.set(v);
-              errText.set(undefined);
-            })
-          }
-          onSubmit={submit}
-        />
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: SPACE[6] }}>
-          <Each of={RATING_PRESETS} key={(n) => String(n)}>
-            {(n) => (
-              <Btn
-                variant="outline"
-                label={String(n())}
-                onPress={() => {
-                  raw.set(String(n()));
-                  errText.set(undefined);
-                }}
-                textStyle={{ fontVariant: ["tabular-nums"] }}
-              />
-            )}
-          </Each>
-        </View>
-      </View>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8], marginTop: SPACE[4] }}>
-        <Btn label={t("dialogs.batchRating.clear")} variant="outline" onPress={() => applyRating(null)} />
-        <View style={{ flex: 1 }} />
-        <Btn label={t("common.cancel")} variant="ghost" onPress={() => dialog.set(undefined)} />
-        <Btn variant="primary" label={t("dialogs.batchRating.submit")} onPress={submit} />
-      </View>
-    </View>
-  );
-}
-
 function BatchDelete(props: { problemIds: readonly string[]; onJumpContest?: (contestId: string) => void }) {
   const error = signal<UiError | undefined>(undefined);
   const partition = computed(() => partitionBatchDelete(props.problemIds, info().contests));
@@ -1626,7 +1535,6 @@ export function Dialogs(props: { onJumpContest?: (contestId: string) => void } =
     else if (cur.kind === "renameGroup" || cur.kind === "deleteGroup") lastGroupName.set(cur.name);
     else if (
       cur.kind === "batchTags" ||
-      cur.kind === "batchRating" ||
       cur.kind === "batchDelete" ||
       cur.kind === "batchAddToContest" ||
       cur.kind === "batchExport"
@@ -1666,9 +1574,6 @@ export function Dialogs(props: { onJumpContest?: (contestId: string) => void } =
       </Modal>
       <Modal open={d()?.kind === "batchTags"} onClose={close} width={440} testID="dialog-batch-tags">
         <BatchTags open={d()?.kind === "batchTags"} problemIds={lastBatchIds()} />
-      </Modal>
-      <Modal open={d()?.kind === "batchRating"} onClose={close} width={440} testID="dialog-batch-rating">
-        <BatchRating open={d()?.kind === "batchRating"} problemIds={lastBatchIds()} />
       </Modal>
       <Modal open={d()?.kind === "batchDelete"} onClose={close} width={440} testID="dialog-batch-delete">
         <BatchDelete problemIds={lastBatchIds()} onJumpContest={props.onJumpContest} />

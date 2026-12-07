@@ -62,7 +62,7 @@ fn setup_workspace() -> tempfile::TempDir {
     fs::write(
         p1.join("problem.toml"),
         r#"title = "First Problem"
-rating = 1000
+difficulty = 1
 tags = ["greedy", "math"]
 
 [limits]
@@ -90,7 +90,7 @@ id = "1000A"
     fs::write(
         p2.join("problem.toml"),
         r#"title = "Second Problem"
-rating = 1900
+difficulty = 3
 tags = ["dp", "math"]
 
 [limits]
@@ -290,10 +290,10 @@ fn search_and_show_problem_and_contest() {
             "PRIVATE_CLI_BODY_TOKEN",
             "--tag",
             "math",
-            "--rating-min",
-            "900",
-            "--rating-max",
-            "1500",
+            "--difficulty-min",
+            "1",
+            "--difficulty-max",
+            "2",
             "--platform",
             "codeforces",
         ],
@@ -316,7 +316,7 @@ fn search_and_show_problem_and_contest() {
     let s_human = run_xcpc(Some(dir.path()), &["search", "--tag", "dp"], None);
     assert_eq!(s_human.status.code(), Some(0));
     let sh_text = String::from_utf8(s_human.stdout).unwrap();
-    assert!(sh_text.contains("p2\tSecond Problem\t1900"));
+    assert!(sh_text.contains("p2\tSecond Problem\t3"));
 
     // 2. xcpc show problem <id>.
     let show_p = run_xcpc(Some(dir.path()), &["--json", "show", "problem", "p1"], None);
@@ -411,8 +411,10 @@ fn search_and_show_problem_and_contest() {
     assert_eq!(sc["problems"][1]["overrides"]["title"], "Overridden B");
     assert!(sc["problems"][1]["first"].as_u64().unwrap() > 2);
     assert_eq!(sc["stats"]["problem_count"], 2);
-    assert_eq!(sc["stats"]["rating_distribution"]["<1200"], 1);
-    assert_eq!(sc["stats"]["rating_distribution"]["1600-1999"], 1);
+    assert_eq!(
+        sc["stats"]["difficulty_distribution"]["levels"],
+        serde_json::json!([1, 0, 1, 0, 0])
+    );
 
     // Human-readable `xcpc show problem` and `xcpc show contest`.
     let show_p_human = run_xcpc(Some(dir.path()), &["show", "problem", "p1"], None);
@@ -1568,7 +1570,7 @@ fn cli_groups_search_and_batch_metadata_and_delete() {
     );
     assert_eq!(del_g.status.code(), Some(0));
 
-    // 3. Batch tags and ratings.
+    // 3. Batch tags and difficulty.
     let tag_res = run_xcpc(
         Some(dir.path()),
         &[
@@ -1581,7 +1583,7 @@ fn cli_groups_search_and_batch_metadata_and_delete() {
 
     let rat_set = run_xcpc(
         Some(dir.path()),
-        &["--json", "problem", "rating", "2100", "p1", "p2"],
+        &["--json", "problem", "difficulty", "4", "p1", "p2"],
         None,
     );
     assert_eq!(rat_set.status.code(), Some(0));
@@ -1589,13 +1591,13 @@ fn cli_groups_search_and_batch_metadata_and_delete() {
 
     let rat_clr = run_xcpc(
         Some(dir.path()),
-        &["--json", "problem", "rating", "--clear", "p2"],
+        &["--json", "problem", "difficulty", "--clear", "p2"],
         None,
     );
     assert_eq!(rat_clr.status.code(), Some(0));
     assert_eq!(parse_json_stdout(&rat_clr)["succeeded"], 1);
 
-    // Read-only refuses problem tag/rating/group/delete.
+    // Read-only refuses problem tag/difficulty/group/delete.
     for args in [
         &[
             "--read-only",
@@ -1614,7 +1616,7 @@ fn cli_groups_search_and_batch_metadata_and_delete() {
             "x",
             "p1",
         ][..],
-        &["--read-only", "--json", "problem", "rating", "1500", "p1"][..],
+        &["--read-only", "--json", "problem", "difficulty", "2", "p1"][..],
         &["--read-only", "--json", "problem", "delete", "--yes", "p1"][..],
     ] {
         let ro = run_xcpc(Some(dir.path()), args, None);

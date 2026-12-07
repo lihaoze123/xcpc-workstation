@@ -13,7 +13,7 @@ use std::sync::atomic::Ordering;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use xcpc_domain::{
-    BoundProblem, ContestBinding, ProblemSource, SyncedProblemStatus, TrainingBindings,
+    BoundProblem, ContestBinding, Difficulty, ProblemSource, SyncedProblemStatus, TrainingBindings,
     TrainingLogEntry, TrainingLogStatus, TrainingStatus, encode_contest_group_note,
     resolve_manual_status,
 };
@@ -21,7 +21,7 @@ use xcpc_info::{BoardMedal, InfoService, VpSession, default_problem_label};
 use xcpc_plugin::PluginManager;
 use xcpc_storage::Workspace;
 use xcpc_sync::{
-    DifficultyResolver, PracticeLogItem, SyncConfig, SyncDb, build_contest_problem_url_offline,
+    DifficultyBook, DifficultyResolver, PracticeLogItem, SyncDb, build_contest_problem_url_offline,
     list_recent_official_contests, now_rfc3339_utc, parse_rfc3339_to_unix_secs, practice_log_items,
     resolve_problem_url_offline, unix_secs_to_rfc3339_utc,
 };
@@ -226,6 +226,9 @@ pub struct PracticeBoardProblem {
     pub difficulty_label_en: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub difficulty_color: Option<String>,
+    /// Self-rated difficulty (on the board key, else the bound OJ problem).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub difficulty: Option<Difficulty>,
     /// The bound problem was set on this row by hand.
     pub manual_binding: bool,
     /// What the VP runs alone say (restoring a removed problem writes this back).
@@ -319,9 +322,7 @@ pub fn practice_view(
     ws: &Workspace,
     db: &SyncDb,
 ) -> Result<PracticeView, (String, String)> {
-    let resolver = DifficultyResolver::from_builtin_and_db(&SyncConfig::default(), db)
-        .map_err(|e| ("sync".to_owned(), e.to_string()))?;
-    practice_view_with_resolver(svc, ws, db, &resolver)
+    practice_view_with_resolver(svc, ws, db, &DifficultyResolver::from_builtin())
 }
 
 /// Assembles 训练 → 做题 with an explicit [`DifficultyResolver`].
@@ -337,6 +338,7 @@ pub fn practice_view_with_resolver(
 
     let logs = ws.read_training_logs().map_err(storage)?;
     let bindings = ws.read_training_bindings().map_err(storage)?;
+    let book = DifficultyBook::from_workspace(ws).map_err(sync)?;
 
     // Sessions come newest first; group them by contest keeping that order.
     let mut order: Vec<String> = Vec::new();
@@ -354,15 +356,20 @@ pub fn practice_view_with_resolver(
     let mut vp_groups = Vec::with_capacity(order.len());
     for contest_id in order {
         let sessions = by_contest.remove(&contest_id).unwrap_or_default();
-        let group =
-            vp_group(svc, db, resolver, &logs, &bindings, contest_id, sessions).map_err(info)?;
+        let group = vp_group(
+            svc, db, resolver, &book, &logs, &bindings, contest_id, sessions,
+        )
+        .map_err(info)?;
         vp_groups.push(group);
     }
     vp_groups.sort_by_key(|g| !g.active);
 
     let mut grouped_map: HashMap<(String, String), (String, Vec<PracticeLogItem>)> = HashMap::new();
     let mut loose_all: Vec<PracticeLogItem> = Vec::new();
-    for item in practice_log_items(db, ws).map_err(sync)? {
+    for mut item in practice_log_items(db, ws).map_err(sync)? {
+        if let Some(d) = book.get_key(&item.key) {
+            item.difficulty = Some(d);
+        }
         if let Some(cid) = item.contest_id.as_deref().filter(|s| !s.trim().is_empty()) {
             let plat = item.platform.trim().to_ascii_lowercase();
             let cid_owned = cid.trim().to_owned();
@@ -455,10 +462,12 @@ pub fn practice_view_with_resolver(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn vp_group(
     svc: &InfoService,
     db: &SyncDb,
     resolver: &DifficultyResolver,
+    book: &DifficultyBook,
     logs: &[TrainingLogEntry],
     bindings: &TrainingBindings,
     contest_id: String,
@@ -559,8 +568,14 @@ fn vp_group(
             }
             // Removed from the round, unless it got solved on the OJ since.
             let is_removed = latest_status == Some(TrainingLogStatus::Clear) && !oj_ac;
+            let board_key = format!("board:{}", source.id);
+            let difficulty = book.get_key(&board_key).or_else(|| {
+                bound
+                    .and_then(BoundProblem::source)
+                    .and_then(|oj| book.get(&oj.platform, &oj.id))
+            });
             let row = PracticeBoardProblem {
-                key: format!("board:{}", source.id),
+                key: board_key,
                 label: label.clone(),
                 index,
                 status,
@@ -576,6 +591,7 @@ fn vp_group(
                 difficulty_label,
                 difficulty_label_en,
                 difficulty_color,
+                difficulty,
                 manual_binding: bound.is_some_and(|b| b.manual),
                 vp_status: from_vp,
             };
@@ -839,7 +855,7 @@ pub fn import_official_contest_upsolve(
             title: prob.title.clone(),
             url: prob.url.clone(),
             platform: Some(plat.clone()),
-            rating: prob.rating.and_then(|r| i32::try_from(r).ok()),
+            difficulty: None,
             tags: Vec::new(),
             note: Some(group_note.clone()),
         };
@@ -952,11 +968,7 @@ impl State {
             Ok(db) => db,
             Err(e) => return err_json("sync", e.to_string()),
         };
-        let config = SyncConfig::load(&dir).unwrap_or_default();
-        let resolver = match DifficultyResolver::from_data_dir(&dir, &config, &db) {
-            Ok(r) => r,
-            Err(e) => return err_json("sync", e.to_string()),
-        };
+        let resolver = DifficultyResolver::from_data_dir(&dir);
         match practice_view_with_resolver(&svc, &ws, &db, &resolver) {
             Ok(view) => ok_json(&view),
             Err((code, msg)) => err_json(code, msg),
@@ -1074,11 +1086,7 @@ impl State {
             Ok(db) => db,
             Err(e) => return err_json("sync", e.to_string()),
         };
-        let config = SyncConfig::load(&dir).unwrap_or_default();
-        let resolver = match DifficultyResolver::from_data_dir(&dir, &config, &db) {
-            Ok(r) => r,
-            Err(e) => return err_json("sync", e.to_string()),
-        };
+        let resolver = DifficultyResolver::from_data_dir(&dir);
         let ws = self.core.lock().unwrap().workspace.clone();
         match list_recent_official_contests(&db, ws.as_ref(), &resolver, limit.or(Some(30))) {
             Ok(list) => ok_json(&list),
@@ -1106,11 +1114,7 @@ impl State {
             Ok(db) => db,
             Err(e) => return err_json("sync", e.to_string()),
         };
-        let config = SyncConfig::load(&dir).unwrap_or_default();
-        let resolver = match DifficultyResolver::from_data_dir(&dir, &config, &db) {
-            Ok(r) => r,
-            Err(e) => return err_json("sync", e.to_string()),
-        };
+        let resolver = DifficultyResolver::from_data_dir(&dir);
         match import_official_contest_upsolve(
             &ws,
             &db,
@@ -1298,8 +1302,7 @@ mod tests {
         let ws = Workspace::open(ws_dir.path(), false).unwrap();
         let svc = InfoService::open(data_dir.path().join("info.db")).unwrap();
         let mut db = SyncDb::open(data_dir.path()).unwrap();
-        let resolver =
-            DifficultyResolver::from_builtin_and_db(&SyncConfig::default(), &db).unwrap();
+        let resolver = DifficultyResolver::from_builtin();
 
         let t = parse_rfc3339_to_unix_secs("2026-06-10T14:00:00Z").unwrap();
         db.upsert_submissions(

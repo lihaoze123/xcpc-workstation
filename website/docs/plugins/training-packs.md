@@ -19,7 +19,7 @@ title: 训练成长包插件指南
 | **完整技能树预设** | `[[skill_trees]]`（`mode = "preset"`） | 提供一套完整的独立技能树预设，注册为 `plugin:<plugin_id>/<tree_id>`，用户可在桌面端预设选择器、`training/progression.toml` 或 CLI `--preset` 中切换启用。 |
 | **增量技能树叠加** | `[[skill_trees]]`（`mode = "overlay"`） | 在当前生效的基础技能树之上追加或覆写领域（`domains`）、节点（`nodes`）以及标签别名（`tag_aliases`）；启用插件后自动生效。 |
 | **精选训练题单** | `[[problem_sheets]]` | 声明式提供结构化题单与章节，可通过 `skill_nodes`（或技能节点的 `sheet_sections`）与技能树双向绑定，直接驱动 0–100 统一熟练度与题目级推荐。 |
-| **里程碑成就包** | `[[achievement_packs]]` | 向成就系统追加新的声明式成就（或按 `id` 覆写既有成就），由 Rust Core 的 27 种内置指标原语确定性评估并按时间戳回溯解锁日期。 |
+| **里程碑成就包** | `[[achievement_packs]]` | 向成就系统追加新的声明式成就（或按 `id` 覆写既有成就），由 Rust Core 的 26 种内置指标原语确定性评估并按时间戳回溯解锁日期。 |
 
 Rust Core 在每次计算训练进度时，严格按照以下**三层合并顺序**解析最终定义：
 
@@ -195,7 +195,7 @@ bsearch = ["parametric-search", "二分答案"]
 [[achievements]]
 id = "regional-hard-ac"
 title = { zh = "高难攻坚", en = "Hard Problem Grinder" }
-description = { zh = "累计通过评分 ≥ 1900 的题目", en = "Solve problems rated ≥ 1900" }
+description = { zh = "累计做出自评「难」及以上的题", en = "Solve problems you rated Hard or harder" }
 icon = "trophy"
 kind = "tiered"
 tiers = [5, 15, 35, 80]
@@ -203,7 +203,7 @@ unit = { zh = "题", en = "problems" }
 
 [achievements.rule]
 metric = "ac_count"
-min_rating = 1900
+min_difficulty = 4
 
 [[achievements]]
 id = "quick-upsolve"
@@ -222,7 +222,7 @@ within_days = 3
 [[achievements]]
 id = "midnight-clutch"
 title = { zh = "子夜绝杀", en = "Midnight Clutch" }
-description = { zh = "在当地时间 00:00–05:00 之间通过一道 ≥ 2000 难度的题目", en = "Solve a ≥ 2000 rated problem between 00:00 and 05:00 local time" }
+description = { zh = "在当地时间 00:00–05:00 之间做出一道自评「难」及以上的题", en = "Solve a problem you rated Hard or harder between 00:00 and 05:00 local time" }
 icon = "moon"
 kind = "hidden"
 hidden_hint = { zh = "在深夜完成一次高难突破", en = "Break through a hard problem late at night" }
@@ -234,7 +234,7 @@ unit = { zh = "次", en = "solves" }
 metric = "local_hour_ac"
 hour_start = 0
 hour_end = 5
-min_rating = 2000
+min_difficulty = 4
 ```
 
 ---
@@ -356,14 +356,13 @@ skill_nodes = ["segtree"]   # 推荐声明方向：复用默认技能树零改�
 | `unit` | `LocalizedText` | 否 | 进度数值单位（如 `{ zh = "题", en = "problems" }`）。 |
 | `[achievements.rule]` | `table` | 是 | 声明式评估规则，包含 `metric` 与对应指标支持的可选过滤字段。 |
 
-### 4.4 全部 27 种 `AchievementMetric` 指标原语
+### 4.4 全部 26 种 `AchievementMetric` 指标原语
 
-Rust Core 按事件时间戳升序遍历全量历史记录，确定性评估以下 27 种原语（均使用 `snake_case`）：
+Rust Core 按事件时间戳升序遍历全量历史记录，确定性评估以下 26 种原语（均使用 `snake_case`）：
 
 | `metric` | 类别 | 计算含义 | 支持的 `[achievements.rule]` 过滤字段 |
 | :--- | :--- | :--- | :--- |
-| `ac_count` | 累计统计 | 去重后的 AC 题目总数。 | `min_rating`, `tags`, `platform`, `domain_id`, `upsolved_only` |
-| `max_solved_rating` | 累计统计 | 已通过题目中的最高正难度评分。 | `platform`, `tags` |
+| `ac_count` | 累计统计 | 去重后的 AC 题目总数。 | `min_difficulty`, `tags`, `platform`, `domain_id`, `upsolved_only` |
 | `longest_streak_days` | 累计统计 | 最长连续有 AC 记录的本地自然日天数。 | 无 |
 | `contest_count` | 累计统计 | 评分历史中的计分比赛场次。 | `platform` |
 | `editorial_count` | 累计统计 | 工作区中已撰写题解（`editorial.md`）的题目数。 | 无 |
@@ -376,17 +375,17 @@ Rust Core 按事件时间戳升序遍历全量历史记录，确定性评估以�
 | `max_contest_rating` | 累计统计 | 比赛评分历史中的最高赛后 Rating（`rating_after > 0`）。 | `platform` |
 | `max_rating_gain` | 累计统计 | 单场计分比赛的最大正 Rating 涨幅（`rating_after - rating_before`）。 | `platform` |
 | `longest_rating_gain_streak` | 累计统计 | 同一平台内连续获得正 Rating 涨幅的最长场次。 | `platform` |
-| `in_contest_ac` | 累计统计 | 比赛窗口期内赛中通过的去重题目数。 | `min_rating`, `platform` |
+| `in_contest_ac` | 累计统计 | 比赛窗口期内赛中通过的去重题目数。 | `min_difficulty`, `platform` |
 | `all_domains_lit` | 累计统计 | 技能树所有领域中，已点亮节点数（含实绩、推断与自评）的最小值（衡量均衡发展）。 | 无 |
 | `longest_clean_ac_streak` | 累计统计 | 连续首次提交即 AC（无前置非 AC 提交）的 OJ 同步题目数。 | 无 |
 | `max_monthly_active_days` | 累计统计 | 单个自然月（`YYYY-MM`）内有 AC 的最多不同本地天数。 | 无 |
 | `sheet_items_solved` | 累计统计 | 跨题单（或指定题单内）去重已 AC 的题单条目总数。 | `sheet_id` |
 | `sheet_sections_completed` | 累计统计 | 已完成的题单章节数（默认全部必做题 AC；`include_optional = true` 时要求全部题目 AC）。 | `sheet_id`, `include_optional` |
 | `sheets_completed` | 累计统计 | 已完整通关的题单数（题单内所有章节均完成）。 | `sheet_id`, `include_optional` |
-| `one_shot_ac` | 事件匹配 | 零失误一次通过（首交即 AC）的事件次数。 | `min_rating` |
-| `comeback_ac` | 事件匹配 | 在经历多次非 AC 尝试后首次通过的逆转事件次数。 | `min_failed_attempts`（默认 `1`，须 `>= 1`）, `min_rating` |
+| `one_shot_ac` | 事件匹配 | 零失误一次通过（首交即 AC）的事件次数。 | `min_difficulty` |
+| `comeback_ac` | 事件匹配 | 在经历多次非 AC 尝试后首次通过的逆转事件次数。 | `min_failed_attempts`（默认 `1`，须 `>= 1`）, `min_difficulty` |
 | `post_contest_upsolve` | 事件匹配 | 赛中提交未过、赛后成功补题的事件次数。 | `within_days`（须 `>= 1`） |
-| `local_hour_ac` | 事件匹配 | 本地小时落在 `[hour_start, hour_end)` 窗口内的 AC 提交次数（支持跨午夜，如 `22..4`）。 | `hour_start`（`0..=23`）, `hour_end`（`0..=24`，且 `!= hour_start`）, `min_rating` |
+| `local_hour_ac` | 事件匹配 | 本地小时落在 `[hour_start, hour_end)` 窗口内的 AC 提交次数（支持跨午夜，如 `22..4`）。 | `hour_start`（`0..=23`）, `hour_end`（`0..=24`，且 `!= hour_start`）, `min_difficulty` |
 | `domain_fully_lit` | 事件匹配 | 整域所有节点均已点亮（含实绩、推断与自评）的非空领域数量。 | `domain_id` |
 | `domain_fully_proficient` | 事件匹配 | 整域所有节点均已熟练（含实绩、推断与自评）的非空领域数量。 | `domain_id` |
 

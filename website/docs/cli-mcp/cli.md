@@ -61,7 +61,7 @@ title: 命令行手册（CLI）
 
 | 命令 | 用途与主要参数 |
 | :--- | :--- |
-| `xcpc search [QUERY...]` | 检索题库。支持 `--tag <TAG>`（可重复，要求同时满足）、`--rating-min <N>`、`--rating-max <N>`、`--platform <NAME>`、`--group <NAME>`、`--ungrouped` |
+| `xcpc search [QUERY...]` | 检索题库。支持 `--tag <TAG>`（可重复，要求同时满足）、`--difficulty-min <1-5>`、`--difficulty-max <1-5>`、`--platform <NAME>`、`--group <NAME>`、`--ungrouped` |
 | `xcpc group list` | 列出 `workspace.toml` 声明的持久化分组及未分组题目数量 |
 | `xcpc group create <name>` | 创建新分组（1–64 字符） |
 | `xcpc group rename <old> <new>` | 重命名分组并同步更新所有成员题目的 `problem.toml` |
@@ -70,7 +70,7 @@ title: 命令行手册（CLI）
 | `xcpc problem duplicate <src> <new>` | 复制题目目录至新 slug，可选 `--title <TITLE>` |
 | `xcpc problem group <GROUP> <ID...>` | 批量设置题目分组；传入 `--clear <ID...>` 批量清除分组 |
 | `xcpc problem tag <ID...>` | 批量增删标签：`--add <T1,T2>`、`--remove <T1,T2>` |
-| `xcpc problem rating <RATING> <ID...>` | 批量设置难度 Rating；传入 `--clear <ID...>` 批量清除 |
+| `xcpc problem difficulty <1-5> <ID...>` | 批量设置难度（1 很简单 … 5 很难）；传入 `--clear <ID...>` 批量清除 |
 | `xcpc problem delete <ID...>` | 批量删除题目（自动跳过被未冻结比赛引用的题目）；`--yes` 跳过确认 |
 | `xcpc problem from-url <url>` | 从外部 OJ URL 创建题目（按 `[[source]]` 自动去重），可选 `--id <SLUG>`、`--title <TITLE>` |
 
@@ -132,7 +132,7 @@ title: 命令行手册（CLI）
 | :--- | :--- |
 | `xcpc sync` | 增量同步已配置 Handle 的 OJ 平台及赛程日历。支持 `--platform <ID>`、`--full` |
 | `xcpc sync handle <platform> [handle]` | 查看、设置或清除（`--clear`）指定 OJ 平台的账号 Handle |
-| `xcpc training <status\|dashboard\|contests\|submissions\|log\|editorials\|progression\|skill-set\|domain-set\|sheets\|priority>` | 训练看板统计、原生难度优先级配置、算法技能树（含单节点与领域批量标记）、题单、里程碑成就与手动记录（`submissions` 支持 `--sort-by <submitted_at\|priority_desc\|priority_asc>`），详细参数参见[数据视图与手动记录](../training/dashboard.md)与[成长：技能树、题单与成就](../training/progression.md) |
+| `xcpc training <status\|dashboard\|contests\|submissions\|log\|editorials\|progression\|skill-set\|domain-set\|sheets\|difficulty>` | 训练看板统计、自评难度（`difficulty`）、算法技能树（含单节点与领域批量标记）、题单、里程碑成就与手动记录，详细参数参见[数据视图与手动记录](../training/dashboard.md)与[成长：技能树、题单与成就](../training/progression.md) |
 | `xcpc notes <list\|show>` | 读取工作区笔记（`notes/*.md`）：`list` 支持 `--tag <标签>`、`--link <对象>`（`<类型>:<目标>`、整场 VP 的 `contest:<比赛>` 或不带类型的目标）；`show <id>` 输出单条笔记，详见[笔记](../notes/index.md) |
 | `xcpc info sources <list\|add-feed\|add-nav\|add-board\|enable\|disable\|remove\|set-filter>` | 管理原生订阅源与插件信息源：`list` 支持 `--kind <TYPE>`、`--enabled-only`；`add-feed <url>` 与 `add-nav <url-or-path>` 支持 `--name <NAME>`、`--ttl <SECONDS>`；`add-board <url>` 添加原生远程榜单源（支持 `--kind <xcpcio\|clics\|srk>` 省略时自动识别、`--name`、`--ttl` 默认 3600s）；`set-filter <id>` 配置动态源关键词过滤（`--exclude`、`--include`、`--clear`）；`enable`/`disable`/`remove <id>` 控制源生命周期 |
 | `xcpc info sync [--source <id>] [--force]` | 同步单个或全部已启用且受信任的信息源（原生 Feed、导航清单、榜单源、声明式源与 `info_source` 插件）；`--force` 忽略 TTL 冷却与退避窗口强制同步 |
@@ -200,7 +200,7 @@ xcpc trd freeze regional-2026 --strict
 ```bash
 # 同步最新提交并筛选出 1800–2200 分尚未 AC 的 Codeforces 题目
 xcpc sync --platform codeforces
-xcpc training submissions --by-problem --unsolved --platform codeforces --min-rating 1800 --max-rating 2200
+xcpc training submissions --by-problem --unsolved --platform codeforces --min-difficulty 3 --max-difficulty 5
 ```
 
 ### 4. 本地 C++ 环境体检、预编译头与编辑器配置

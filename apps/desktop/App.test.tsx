@@ -221,7 +221,7 @@ test("exposes Phase 2 search, detail, stats, fuzzy jump and MCP snippet", async 
   expect(cDetail.items[0].overriddenTitle).toBe(false);
   const stats = preview.contestStats("contest-zh");
   expect(stats.problemCount).toBe(3);
-  expect(stats.ratingDistribution.length).toBe(7);
+  expect(stats.difficultyLevels.length).toBe(5);
 
   const labelHits = preview.fuzzyJump("B", "contest-zh");
   expect(labelHits[0].kind).toBe("contest_item");

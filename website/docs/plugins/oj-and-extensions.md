@@ -75,7 +75,7 @@ required = false
 placeholder = "输入平台个人设置中的 Token"
 ```
 
-> 若平台使用离散分档难度（如 1–7 档或 1–5 星），将 `[difficulty].kind` 设为 `"tiers"`，为每个档位声明 `value`（匹配插件上报的整数 `raw_rating`）、`label`、`label_en`、`color` 与默认排序权重 `priority`；若平台同时具备独立的连续账号 Rating 色阶，可另行声明 `[rating]`（未声明 `[rating]` 且 `[difficulty].kind == "rating"` 时，宿主自动复用 `[difficulty]`）。
+> 若平台使用离散分档难度（如 1–7 档或 1–5 星），将 `[difficulty].kind` 设为 `"tiers"`，为每个档位声明 `value`（匹配插件上报的整数 `raw_rating`）、`label`、`label_en`、`color`；若平台同时具备独立的连续账号 Rating 色阶，可另行声明 `[rating]`（未声明 `[rating]` 且 `[difficulty].kind == "rating"` 时，宿主自动复用 `[difficulty]`）。
 
 #### `index.js`
 
@@ -211,18 +211,18 @@ module.exports = {
 
 > 参考仓库内置的 `crates/xcpc-plugin/plugins/codeforces/index.js` 与 `atcoder/index.js` 可查看生产级分页重试、评测中（`TESTING`）游标保护与 HTML 解析范例。
 
-### 原生难度、Rating 色阶与三层优先级（`[difficulty]` / `[rating]` / `[oj]`）
+### 原生难度、Rating 色阶与平台信息（`[difficulty]` / `[rating]` / `[oj]`）
 
-自 `@xcpc-workstation/plugin-sdk` `v0.4.0` 起，宿主彻底移除跨平台难度换算（`normalizeRating`），改为**展示口径与比较优先级解耦**模型：
+自 `@xcpc-workstation/plugin-sdk` `v0.4.0` 起，宿主不再做跨平台难度换算（`normalizeRating`）；原生难度只作参考显示，题目难度由用户自己评（1–5 五档）：
 
-- **`[difficulty]`（题目难度体系）**：支持 `kind = "rating"`（连续数值分档，按严格递增 `min` 匹配，字段 `{ min, label, label_en?, color, priority? }`）与 `kind = "tiers"`（离散整数档位，按 `value == raw_rating` 匹配，字段 `{ value, label, label_en?, color, priority }`）。
+- **`[difficulty]`（题目难度体系）**：支持 `kind = "rating"`（连续数值分档，按严格递增 `min` 匹配，字段 `{ min, label, label_en?, color }`）与 `kind = "tiers"`（离散整数档位，按 `value == raw_rating` 匹配，字段 `{ value, label, label_en?, color }`）。宿主只用它在提交、题单题目等处显示原生难度标签与颜色。
 - **`[rating]`（账号 / 比赛 Rating 色阶，可选）**：结构为 `tiers = [{ min, label, label_en?, color }]`；未声明且 `[difficulty].kind == "rating"` 时自动复用 `[difficulty]`。
 - **`[oj]`（OJ 通用元信息，可选）**：
   - `handle_placeholder` / `handle_placeholder_en`：账号输入框占位提示；
   - `short_name`：可选平台短名称（如 `"QOJ"`），用于训练看板、筛选标签与图表 Tab；缺省时回退到插件 `name`。
   - `slug_prefix`：通过 URL 收录题目时生成建议 ID 的前缀（`1..=16` 位小写字母/数字/`-`，缺省回退插件 ID）。
   - `[oj.web_login]`（可选）：声明桌面端内置 WebView 网页登录配置（`login_url`、可选 `origin`、`check_js`、`extract_handle_js`）。用户通过网页登录后，`host.session.isLoggedIn()` 返回 `true`，未显式附带 `Cookie` 请求头的同源 `host.http.fetch` 将自动由桌面端隐藏 WebView 代理执行（完整保留 `HttpOnly` 与会话 Cookie）；手动 Cookie 仍作为 CLI/高级回退保留。
-- **三层排序优先级**：Core、CLI（`xcpc training priority` / `submissions --sort-by`）与 MCP 仍按 **1. 单题用户覆写（`<dataDir>/oj_sync.db`）→ 2. 平台级用户覆写（`<dataDir>/sync_config.json`）→ 3. 插件 `[difficulty]` 默认优先级** 计算 `effective_priority`，用于跨平台排序、热力图悬停当日最难题判定与成就难度阈值；桌面端始终仅展示平台原生标签与配色，不展示任何换算分，也不暴露优先级配置 UI。
+- **不参与统计**：分组、筛选、看板统计、技能树与成就门槛只用用户自评的难度（`training/difficulty.toml` 与 `problem.toml` 的 `difficulty`），原生难度不换算、不排序；旧清单档位上的 `priority` 字段会被忽略。
 
 ### `oj_source` 钩子契约速查
 
@@ -390,8 +390,8 @@ workspace_write = false
 | `workspace_read` | `listContests()` / `getContest(id)` | 列出比赛摘要或读取赛题列表与冻结状态。 |
 | `workspace_read` | `listSnippets()` / `getSnippet(id)` | 列出或读取算法模板库条目。 |
 | `workspace_read` | `listTrds()` / `getTrd(id)` | 列出或读取团队参考手册（TRD）配置与章节。 |
-| `workspace_write` | `createProblem(input)` | 创建新题目（支持 `id`、`title`、`tags`、`difficulty`、`rating`、`time_limit`、`memory_limit`、`statement_md`、`editorial_md`、`samples`）。 |
-| `workspace_write` | `updateProblem(id, patch)` | 局部更新题目元数据、题面或题解。 |
+| `workspace_write` | `createProblem(input)` | 创建新题目（支持 `id`、`title`、`tags`、`difficulty`（1–5）、`time_limit`、`memory_limit`、`statement_md`、`editorial_md`、`samples`）。 |
+| `workspace_write` | `updateProblem(id, patch)` | 局部更新题目元数据（`difficulty` 传 `null` 清除）、题面或题解。 |
 | `workspace_write` | `setSamples(problemId, samples)` | 替换题目样例列表，返回 `{ count }`。 |
 | `workspace_write` | `upsertSnippet(input)` | 新增或更新算法模板条目（`id`、`title`、`category?`、`tags?`、`language?`、`code?`、`notes?`、`time_complexity?`、`space_complexity?`、`description?`）。 |
 

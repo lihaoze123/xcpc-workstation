@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use xcpc_domain::{
-    LimitsPatch, Patch, ProblemMetaPatch, ProblemSource, TrainingLogEntry, TrainingLogStatus,
-    check_id,
+    Difficulty, LimitsPatch, Patch, ProblemMetaPatch, ProblemSource, TrainingLogEntry,
+    TrainingLogStatus, check_id,
 };
 use xcpc_plugin::{CredentialStore, HttpClient, PluginManager, SystemKeyringStore, UreqHttpClient};
 use xcpc_storage::{CreateProblemOptions, Workspace};
@@ -33,8 +33,9 @@ pub struct IngestProblemRequest {
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tags: Option<Vec<String>>,
+    /// Self-rated difficulty written to the new problem's `problem.toml`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rating: Option<i64>,
+    pub difficulty: Option<Difficulty>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub initial_status: Option<TrainingLogStatus>,
 }
@@ -48,7 +49,7 @@ pub struct IngestProblemResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<ProblemSource>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rating: Option<i64>,
+    pub difficulty: Option<Difficulty>,
     #[serde(default)]
     pub tags: Vec<String>,
 }
@@ -68,7 +69,7 @@ pub struct ManualLogRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rating: Option<i32>,
+    pub difficulty: Option<Difficulty>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
     pub status: TrainingLogStatus,
@@ -89,7 +90,7 @@ impl Default for ManualLogRequest {
             url: None,
             platform: None,
             problem_key: None,
-            rating: None,
+            difficulty: None,
             tags: Vec::new(),
             status: TrainingLogStatus::Ac,
             keep_existing: false,
@@ -214,12 +215,6 @@ pub fn log_training_record(
     let final_title = req_title
         .map(str::to_owned)
         .or_else(|| resolved.as_ref().and_then(|r| r.title.clone()));
-    let final_rating = req.rating.or_else(|| {
-        resolved
-            .as_ref()
-            .and_then(|r| r.raw_rating)
-            .and_then(|v| i32::try_from(v).ok())
-    });
     let final_tags = if !cleaned_tags.is_empty() {
         cleaned_tags
     } else {
@@ -260,7 +255,7 @@ pub fn log_training_record(
         title: final_title,
         url: final_url,
         platform: final_platform,
-        rating: final_rating,
+        difficulty: req.difficulty,
         tags: final_tags,
         note: req_note.map(str::to_owned),
     };
@@ -400,10 +395,11 @@ fn ingest_problem_inner(
         }
     }
 
-    // 4. Merge metadata (explicit request > URL resolution > oj_sync.db cache).
-    let rating = req
-        .rating
-        .or_else(|| resolved.as_ref().and_then(|r| r.raw_rating))
+    // 4. Merge metadata (URL resolution > oj_sync.db cache). The native rating only goes to
+    //    `[[source]].difficulty` as a reference; `difficulty` is the user's own (Phase 11E).
+    let rating = resolved
+        .as_ref()
+        .and_then(|r| r.raw_rating)
         .or_else(|| cached.as_ref().and_then(|c| c.raw_rating));
 
     let source_difficulty = match (platform.as_deref(), rating) {
@@ -454,7 +450,7 @@ fn ingest_problem_inner(
             created: false,
             title: existing.meta.title,
             source: existing_source,
-            rating: existing.meta.rating.map(i64::from),
+            difficulty: existing.meta.difficulty,
             tags: existing.meta.tags,
         });
     }
@@ -493,19 +489,10 @@ fn ingest_problem_inner(
         .or_else(|| problem_key.clone())
         .unwrap_or_else(|| slug.clone());
 
-    // Phase 8E-UI B-7: When ingesting from an OJ source, native difficulty is stored in
-    // `[[source]].difficulty` and top-level `rating` is left unset for problem authors to fill in.
-    // Standalone manual problems without any OJ source keep their explicit `rating`.
-    let top_level_rating = if source.is_some() {
-        None
-    } else {
-        rating.and_then(|r| u32::try_from(r).ok())
-    };
     let options = CreateProblemOptions {
         sources: source.clone().into_iter().collect(),
         tags,
-        difficulty: None,
-        rating: top_level_rating,
+        difficulty: req.difficulty,
     };
 
     // 6. Atomically create the problem (never writing training status into `problem.toml`).
@@ -554,7 +541,7 @@ fn ingest_problem_inner(
         created: true,
         title: created.meta.title,
         source,
-        rating: created.meta.rating.map(i64::from).or(rating),
+        difficulty: created.meta.difficulty,
         tags: created.meta.tags,
     })
 }

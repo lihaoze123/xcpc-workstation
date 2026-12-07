@@ -962,12 +962,10 @@ module.exports = { syncSubmissions, parseProblemUrl };
 }
 
 #[test]
-fn three_tier_priority_resolver_heatmap_stacking_and_platform_difficulty_stats() {
-    use std::collections::BTreeMap;
+fn native_difficulty_is_display_only_and_self_rating_drives_heatmap_and_filters() {
+    use xcpc_domain::Difficulty;
     use xcpc_plugin::{DifficultyKind, PluginManifest};
-
-    let data_dir = TempDir::new().unwrap();
-    let db = SyncDb::open(data_dir.path()).unwrap();
+    use xcpc_storage::{Workspace, init_workspace};
 
     let luogu_manifest = PluginManifest::from_toml_str(
         r##"
@@ -984,14 +982,12 @@ value = 1
 label = "入门"
 label_en = "Beginner"
 color = "#fe4c61"
-priority = 800
 
 [[difficulty.tiers]]
 value = 5
 label = "提高+/省选-"
 label_en = "Medium+/Provincial-"
 color = "#3498db"
-priority = 2000
 "##,
     )
     .unwrap();
@@ -1003,218 +999,108 @@ priority = 2000
             .manifest_toml,
     )
     .unwrap();
-    let ac_manifest = PluginManifest::from_toml_str(
-        xcpc_plugin::builtin::BUILTIN_PLUGINS
-            .iter()
-            .find(|b| b.id == "atcoder")
-            .unwrap()
-            .manifest_toml,
-    )
-    .unwrap();
+    let resolver = crate::DifficultyResolver::from_manifests(&[luogu_manifest, cf_manifest]);
 
-    // Configure platform-level overrides in SyncConfig and verify atomic roundtrip.
-    let mut cfg = SyncConfig::default();
-    let mut lg_tiers = BTreeMap::new();
-    lg_tiers.insert(5, 2250);
-    cfg.set_difficulty_priority(
-        "luogu",
-        crate::PlatformDifficultyPriority {
-            tiers: lg_tiers,
-            offset: None,
-        },
-    );
-    cfg.set_difficulty_priority(
-        "atcoder",
-        crate::PlatformDifficultyPriority {
-            tiers: BTreeMap::new(),
-            offset: Some(200),
-        },
-    );
-    cfg.save(data_dir.path()).unwrap();
-    let reloaded_cfg = SyncConfig::load(data_dir.path()).unwrap();
-    assert_eq!(
-        reloaded_cfg.difficulty_priorities,
-        cfg.difficulty_priorities
-    );
-
-    // Set a per-problem override in oj_sync.db.
-    db.set_problem_priority_override("codeforces", "1999A", 2600, "2026-11-30T00:00:00Z")
-        .unwrap();
-    assert_eq!(
-        db.get_problem_priority_override("CODEFORCES", "1999a")
-            .unwrap()
-            .unwrap()
-            .priority,
-        2600
-    );
-    assert_eq!(db.list_problem_priority_overrides(None).unwrap().len(), 1);
-
-    let resolver = crate::DifficultyResolver::from_sources(
-        &[luogu_manifest, cf_manifest, ac_manifest],
-        &reloaded_cfg,
-        &db,
-    )
-    .unwrap();
-
-    // Tier 1: per-problem override wins over CF raw_rating 800.
-    assert_eq!(
-        resolver.resolve_priority("codeforces", "1999A", Some(800)),
-        Some(2600)
-    );
-    assert!(resolver.has_problem_override("codeforces", "1999A"));
-    // Tier 2: platform-level override for Luogu tier 5 -> 2250 (instead of default 2000).
-    assert_eq!(
-        resolver.resolve_priority("luogu", "P1001", Some(5)),
-        Some(2250)
-    );
-    // Tier 2: platform-level offset for AtCoder 1600 + 200 -> 1800.
-    assert_eq!(
-        resolver.resolve_priority("atcoder", "abc350_e", Some(1600)),
-        Some(1800)
-    );
-    // Tier 3: plugin default for Luogu tier 1 -> 800, CF 1900 -> 1900.
-    assert_eq!(
-        resolver.resolve_priority("luogu", "P1000", Some(1)),
-        Some(800)
-    );
-    assert_eq!(
-        resolver.resolve_priority("codeforces", "1999C", Some(1900)),
-        Some(1900)
-    );
-
-    // Native display stays faithful to home platform.
+    // Native display stays faithful to the home platform.
     let lg_disp = resolver.resolve_display("luogu", Some(5)).unwrap();
     assert_eq!(lg_disp.color, "#3498db");
     assert_eq!(lg_disp.label, "提高+/省选-");
     assert_eq!(lg_disp.kind, DifficultyKind::Tiers);
 
-    // Same day ACs: CF 1900 (prio 1900) vs Luogu tier 5 (prio 2250) -> Luogu wins heatmap z-index!
+    let ws_dir = TempDir::new().unwrap();
+    init_workspace(ws_dir.path()).unwrap();
+    let ws = Workspace::open(ws_dir.path(), false).unwrap();
+    ws.set_training_difficulty(&["codeforces:1999C".into()], Some(Difficulty::VeryHard))
+        .unwrap();
+    ws.set_training_difficulty(&["luogu:P1001".into()], Some(Difficulty::Medium))
+        .unwrap();
+
+    // Same day: CF 1999C (native 1900, self-rated Very hard) beats Luogu tier 5 (Medium).
     let day_ts = 1_795_500_000i64; // 2026-11-25
-    let mut db = db;
+    let data_dir = TempDir::new().unwrap();
+    let mut db = SyncDb::open(data_dir.path()).unwrap();
+    let sub = |id: &str, key: &str, raw: f64, tag: &str, at: i64| xcpc_plugin::OjSubmission {
+        submission_id: id.into(),
+        handle: "u".into(),
+        contest_id: None,
+        problem_index: None,
+        problem_key: key.into(),
+        problem_title: key.into(),
+        problem_url: None,
+        raw_rating: Some(raw),
+        normalized_rating: None,
+        tags: vec![tag.into()],
+        verdict: "AC".into(),
+        language: None,
+        submitted_at: at,
+    };
     db.upsert_submissions(
         "codeforces",
-        &[xcpc_plugin::OjSubmission {
-            submission_id: "cf1".into(),
-            handle: "u".into(),
-            contest_id: Some("1999".into()),
-            problem_index: Some("C".into()),
-            problem_key: "1999C".into(),
-            problem_title: "CF 1900".into(),
-            problem_url: None,
-            raw_rating: Some(1900.0),
-            normalized_rating: None,
-            tags: vec!["dp".into()],
-            verdict: "AC".into(),
-            language: None,
-            submitted_at: day_ts,
-        }],
+        &[sub("cf1", "1999C", 1900.0, "dp", day_ts)],
         "2026-11-30T00:00:00Z",
     )
     .unwrap();
     db.upsert_submissions(
         "luogu",
-        &[xcpc_plugin::OjSubmission {
-            submission_id: "lg1".into(),
-            handle: "u".into(),
-            contest_id: None,
-            problem_index: None,
-            problem_key: "P1001".into(),
-            problem_title: "Luogu Blue".into(),
-            problem_url: None,
-            raw_rating: Some(5.0),
-            normalized_rating: None,
-            tags: vec!["graph".into()],
-            verdict: "AC".into(),
-            language: None,
-            submitted_at: day_ts + 60,
-        }],
+        &[
+            sub("lg1", "P1001", 5.0, "graph", day_ts + 60),
+            sub("lg2", "P1000", 1.0, "math", day_ts + 120),
+        ],
         "2026-11-30T00:00:00Z",
     )
     .unwrap();
 
     let dash = crate::compute_training_dashboard_with_resolver(
         &db,
-        &reloaded_cfg,
-        None,
+        &SyncConfig::default(),
+        Some(&ws),
         &crate::TrainingDashboardQuery {
             window: crate::TimeWindow::All,
             heatmap_year: Some(2026),
-            tag_min_rating: None,
+            tag_min_difficulty: None,
             platform: None,
             now_unix: Some(day_ts + 3600),
         },
         &resolver,
     )
     .unwrap();
-
     assert_eq!(dash.heatmap.len(), 1);
     let cell = &dash.heatmap[0];
-    assert_eq!(cell.max_priority, Some(2250));
-    assert_eq!(cell.top_problem_platform.as_deref(), Some("luogu"));
-    assert_eq!(cell.top_problem_key.as_deref(), Some("P1001"));
-    assert_eq!(cell.top_problem_raw_rating, Some(5));
-    assert_eq!(cell.top_problem_color.as_deref(), Some("#3498db"));
-    assert_eq!(cell.top_problem_label.as_deref(), Some("提高+/省选-"));
+    assert_eq!(cell.top_problem_platform.as_deref(), Some("codeforces"));
+    assert_eq!(cell.top_problem_key.as_deref(), Some("1999C"));
+    assert_eq!(cell.top_difficulty, Some(Difficulty::VeryHard));
+    assert_eq!(dash.difficulty_distribution.levels, [0, 0, 1, 0, 1]);
+    assert_eq!(dash.difficulty_distribution.unrated, 1);
 
-    // Per-platform difficulty stats separate rating vs tiers.
-    let lg_stats = dash
-        .platform_difficulty
-        .iter()
-        .find(|p| p.platform == "luogu")
-        .expect("luogu stats");
-    assert_eq!(lg_stats.kind, DifficultyKind::Tiers);
-    assert!(
-        !lg_stats.trend.is_empty(),
-        "tiers platforms also get a monthly trend"
-    );
-    assert_eq!(
-        lg_stats
-            .tier_distribution
-            .iter()
-            .find(|t| t.value == 5)
-            .unwrap()
-            .ac_count,
-        1
-    );
-
-    let cf_stats = dash
-        .platform_difficulty
-        .iter()
-        .find(|p| p.platform == "codeforces")
-        .expect("cf stats");
-    assert_eq!(cf_stats.kind, DifficultyKind::Rating);
-    assert!(!cf_stats.trend.is_empty());
-    assert!(cf_stats.tier_distribution.is_empty());
-
-    // Cross-platform sorting by effective_priority descending puts Luogu (2250) before CF (1900).
+    // Submissions carry the self-rating and the native reference; filters use the self-rating.
     let page = crate::query_submissions_with_resolver(
         &db,
-        None,
+        Some(&ws),
         &crate::SubmissionsQuery {
             by_problem: true,
-            sort_by: Some("priority_desc".into()),
+            min_difficulty: Some(Difficulty::Medium),
             ..Default::default()
         },
         &resolver,
     )
     .unwrap();
-    assert_eq!(page.items.len(), 2);
-    assert_eq!(page.items[0].platform, "luogu");
-    assert_eq!(page.items[0].effective_priority, Some(2250));
-    assert_eq!(page.items[0].difficulty_color.as_deref(), Some("#3498db"));
-    assert_eq!(page.items[1].platform, "codeforces");
-    assert_eq!(page.items[1].effective_priority, Some(1900));
-
-    // Deleting override works.
-    assert!(
-        db.delete_problem_priority_override("codeforces", "1999A")
-            .unwrap()
-    );
-    assert!(
-        db.get_problem_priority_override("codeforces", "1999A")
-            .unwrap()
-            .is_none()
-    );
+    assert_eq!(page.total, 2);
+    let lg = page.items.iter().find(|r| r.platform == "luogu").unwrap();
+    assert_eq!(lg.difficulty, Some(Difficulty::Medium));
+    assert_eq!(lg.difficulty_color.as_deref(), Some("#3498db"));
+    let hard_only = crate::query_submissions_with_resolver(
+        &db,
+        Some(&ws),
+        &crate::SubmissionsQuery {
+            by_problem: true,
+            min_difficulty: Some(Difficulty::Hard),
+            ..Default::default()
+        },
+        &resolver,
+    )
+    .unwrap();
+    assert_eq!(hard_only.total, 1);
+    assert_eq!(hard_only.items[0].problem_key, "1999C");
 }
 
 #[test]
@@ -1480,7 +1366,7 @@ fn ingest_problem_omits_fake_default_limits() {
             platform: Some("codeforces".into()),
             problem_key: Some("1999A".into()),
             title: Some("A+B Again?".into()),
-            rating: Some(800),
+            difficulty: Some(xcpc_domain::Difficulty::VeryEasy),
             tags: Some(vec!["math".into()]),
             ..Default::default()
         },

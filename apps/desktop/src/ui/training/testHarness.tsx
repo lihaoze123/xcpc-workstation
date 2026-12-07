@@ -8,7 +8,7 @@ import { languagePref } from "../i18n";
 import { ScheduleView } from "../info/ScheduleView";
 import { TrainingView } from "../TrainingView";
 import { setOjPlatformsMetadata } from "./difficultyState";
-import { DifficultyTrendCard } from "./DifficultyTrendCard";
+import { DifficultyCard } from "./DifficultyCard";
 import { OverviewTab } from "./OverviewTab";
 import { ProgressionLoadError } from "./progressionBridge";
 import {
@@ -95,7 +95,7 @@ function makeSamplePractice(): PracticeView {
         problem_key: "1900A",
         title: "Cover in Water",
         url: "https://codeforces.com/problemset/problem/1900/A",
-        rating: 800,
+        difficulty: 1,
         status: "todo",
         added_at: 1764460800,
         updated_at: 1764460800,
@@ -117,7 +117,7 @@ function makeSamplePractice(): PracticeView {
         platform: "codeforces",
         problem_key: "1899B",
         title: "250 Thousand Tons of TNT",
-        rating: 1100,
+        difficulty: 2,
         status: "upsolved",
         added_at: 1764300000,
         updated_at: 1764400000,
@@ -193,7 +193,7 @@ function makeSampleDashboard(): TrainingDashboardData {
     },
     available_years: [2026, 2025, 2024],
     heatmap_year: 2026,
-    heatmap: [{ date: "2026-11-24", ac_count: 2, submission_count: 3, max_rating: 2600 }],
+    heatmap: [{ date: "2026-11-24", ac_count: 2, submission_count: 3, top_problem_platform: "codeforces", top_problem_key: "1999D", top_difficulty: 5 }],
     rating_series: [
       {
         platform: "codeforces",
@@ -203,35 +203,10 @@ function makeSampleDashboard(): TrainingDashboardData {
         ],
       },
     ],
-    difficulty_trend: [
-      { period: "2026-10", p25: 1800, p75: 2400, median: 2100, ac_count: 20, rated_ac_count: 18 },
-      { period: "2026-11", p25: 1900, p75: 2500, median: 2200, ac_count: 25, rated_ac_count: 22 },
-    ],
-    difficulty_buckets: [
-      { label: "1600-1999", min_rating: 1600, max_rating: 1999, ac_count: 40 },
-      { label: "2400-2799", min_rating: 2400, max_rating: 2799, ac_count: 85 },
-    ],
-    platform_difficulty: [
-      {
-        platform: "codeforces",
-        kind: "rating",
-        trend: [
-          { period: "2026-10", p25: 1800, p75: 2400, median: 2100, ac_count: 20, rated_ac_count: 18 },
-          { period: "2026-11", p25: 1900, p75: 2500, median: 2200, ac_count: 25, rated_ac_count: 22 },
-        ],
-        buckets: [
-          { label: "<1200", max_rating: 1199, ac_count: 0 },
-          { label: "1200-1599", min_rating: 1200, max_rating: 1599, ac_count: 0 },
-          { label: "1600-1999", min_rating: 1600, max_rating: 1999, ac_count: 40 },
-          { label: "2000-2399", min_rating: 2000, max_rating: 2399, ac_count: 0 },
-          { label: "2400-2799", min_rating: 2400, max_rating: 2799, ac_count: 85 },
-          { label: "2800+", min_rating: 2800, ac_count: 0 },
-        ],
-      },
-    ],
+    difficulty_distribution: { levels: [0, 12, 40, 85, 7], unrated: 30 },
     tag_distribution: [
-      { tag: "dp", ac_count: 120, avg_rating: 2200 },
-      { tag: "graphs", ac_count: 95, avg_rating: 2300 },
+      { tag: "dp", ac_count: 120 },
+      { tag: "graphs", ac_count: 95 },
     ],
     unsolved_problems: [],
     workspace_backlog: [],
@@ -308,8 +283,7 @@ function makeEmptyDashboard(): TrainingDashboardData {
     },
     heatmap: [],
     rating_series: [],
-    difficulty_trend: [],
-    difficulty_buckets: [],
+    difficulty_distribution: { levels: [0, 0, 0, 0, 0], unrated: 0 },
     tag_distribution: [],
     unsolved_problems: [],
     workspace_backlog: [],
@@ -377,7 +351,7 @@ function makeSampleProgression(): TrainingProgression {
         proficiency: 100,
         proficiency_source: "sheet",
         solves: 14,
-        max_rating: 2200,
+        max_difficulty: 4,
         bound_sections: [
           {
             sheet_id: "builtin:sfoi-luogu",
@@ -422,7 +396,7 @@ function makeSampleProgression(): TrainingProgression {
         proficiency: 60,
         proficiency_source: "tags",
         solves: 6,
-        max_rating: 2000,
+        max_difficulty: 4,
         bound_sections: [],
         verified_snippets: [],
         recent_problems: [],
@@ -444,7 +418,7 @@ function makeSampleProgression(): TrainingProgression {
         proficiency: 0,
         proficiency_source: "none",
         solves: 0,
-        max_rating: null,
+        max_difficulty: null,
         bound_sections: [],
         verified_snippets: [],
         recent_problems: [],
@@ -466,7 +440,7 @@ function makeSampleProgression(): TrainingProgression {
         proficiency: 0,
         proficiency_source: "none",
         solves: 0,
-        max_rating: null,
+        max_difficulty: null,
         bound_sections: [],
         verified_snippets: [],
         recent_problems: [],
@@ -687,6 +661,21 @@ function TrainingTestHarness() {
               livePractice.set(applyPracticeStatus(livePractice(), key, status));
               return { ok: true };
             }}
+            setTrainingDifficulty={(keys, level) => {
+              practiceCalls.set([...practiceCalls(), `difficulty:${keys.join(",")}=${level ?? "clear"}`]);
+              const cur = livePractice();
+              if (cur) {
+                const lower = keys.map((k) => k.toLowerCase());
+                const rate = <T extends { key: string }>(it: T): T => (lower.includes(it.key.toLowerCase()) ? { ...it, difficulty: level } : it);
+                livePractice.set({
+                  ...cur,
+                  loose: cur.loose.map(rate),
+                  done: cur.done.map(rate),
+                  vp_groups: cur.vp_groups.map((g) => ({ ...g, problems: g.problems.map(rate) })),
+                });
+              }
+              return { ok: true };
+            }}
             editPracticeGroups={(json) => {
               const req = JSON.parse(json) as { op: string; name?: string | null; keys?: string[] };
               practiceCalls.set([...practiceCalls(), `group:${req.op}:${req.name ?? ""}:${(req.keys ?? []).join(",")}`]);
@@ -855,7 +844,7 @@ function TrainingTestHarness() {
         <OverviewTab
           data={makeSampleDashboard()}
           window={win()}
-          onDrilldownBucket={() => {}}
+          onDrilldownLevel={() => {}}
           onDrilldownTag={() => {}}
         />
       </If>
@@ -878,7 +867,7 @@ function TrainingTestHarness() {
           }}
           hasConfiguredAccounts={false}
           window={win()}
-          onDrilldownBucket={() => {}}
+          onDrilldownLevel={() => {}}
           onDrilldownTag={() => {}}
         />
       </If>
@@ -905,7 +894,7 @@ function TrainingTestHarness() {
           ]}
           hasConfiguredAccounts={false}
           window={win()}
-          onDrilldownBucket={() => {}}
+          onDrilldownLevel={() => {}}
           onDrilldownTag={() => {}}
           onOpenManualLog={() => openedRecord.set("manual-log-opened")}
         />
@@ -944,8 +933,8 @@ function TrainingTestHarness() {
               difficulty: {
                 kind: "tiers",
                 tiers: [
-                  { value: 1, label: "入门", label_en: "Beginner", color: "#fe4c61", priority: 800 },
-                  { value: 5, label: "提高+/省选-", label_en: "Medium+/Provincial-", color: "#3498db", priority: 2000 },
+                  { value: 1, label: "入门", label_en: "Beginner", color: "#fe4c61" },
+                  { value: 5, label: "提高+/省选-", label_en: "Medium+/Provincial-", color: "#3498db" },
                 ],
               },
               oj: {
@@ -966,8 +955,7 @@ function TrainingTestHarness() {
                 problem_key: "P1001",
                 problem_title: "A+B Problem",
                 raw_rating: 5,
-                effective_priority: 2000,
-                priority_overridden: true,
+                difficulty: 4,
                 difficulty_label: "提高+/省选-",
                 difficulty_label_en: "Medium+/Provincial-",
                 difficulty_color: "#3498db",
@@ -982,18 +970,7 @@ function TrainingTestHarness() {
           };
           return (
             <View style={{ flex: 1, height: "100%", minHeight: 0, overflow: "hidden", flexDirection: "column", gap: SPACE[8] }}>
-              <DifficultyTrendCard
-                platformDifficulty={[
-                  {
-                    platform: "luogu",
-                    kind: "tiers",
-                    tier_distribution: [
-                      { value: 1, label: "入门", label_en: "Beginner", color: "#fe4c61", ac_count: 12 },
-                      { value: 5, label: "提高+/省选-", label_en: "Medium+/Provincial-", color: "#3498db", ac_count: 5 },
-                    ],
-                  },
-                ]}
-              />
+              <DifficultyCard distribution={{ levels: [0, 0, 12, 5, 0], unrated: 0 }} />
               <SubmissionsTab
                 page={nativePage}
                 platforms={["luogu", "codeforces"]}

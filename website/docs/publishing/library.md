@@ -17,7 +17,7 @@
 
 - **加入比赛**：将所选题目按序追加到指定未冻结比赛。
 - **归入分组 / 移出分组**：批量调整持久化分组归属。
-- **批量标签与难度**：统一添加/移除标签或设置难度分值。
+- **批量标签与难度**：统一添加/移除标签或设置难度（很简单 / 简单 / 中等 / 难 / 很难）。
 - **批量构建与验收**：对所选带题目包的题目依次执行严格验收或调试构建。
 - **批量导出**：一键将多道题目合并导出为临时 PDF 册子，或批量导出为 DOMjudge / Hydro 数据包。
 - **批量删除**：自动跳过被**未冻结比赛**引用的题目并列出受阻原因；仅被已冻结比赛引用的题目允许安全删除。
@@ -28,21 +28,21 @@
 
 ```toml
 title = "Two Sum"
-rating = 800
+difficulty = 1             # 自己评的难度：1 很简单 … 5 很难
 tags = ["greedy", "implementation"]
 
 [[source]]
 platform = "codeforces"
 id = "1999A"
 url = "https://codeforces.com/problemset/problem/1999/A"
-difficulty = "800"
+difficulty = "800"          # 平台原生难度，只作参考
 
 [[source]]
 platform = "luogu"
 id = "CF1999A"
 ```
 
-> 从训练空间一键收入题库时，平台原生难度会写入 `[[source]].difficulty`（评分制写数值字符串，分档制写档位名如 `"入门"`），不再覆写顶层 `rating`（留给出题人自行设定）；当题目未设置顶层 `rating` 时，题库列表会自动展示首个来源的原生难度。
+> 题目难度由你自己评，顶层 `difficulty` 取 1–5 五档，题库的难度筛选、分组与比赛难度分布都按它统计。从训练空间一键收入题库时，平台原生难度只写入 `[[source]].difficulty`（评分制写数值字符串，分档制写档位名如 `"入门"`）作为参考，不会写进 `difficulty`，也不参与统计。
 
 桌面端与 CLI 还支持直接通过外部 OJ 链接创建题目（自动按 `[[source]]` 去重，避免重复建题）：
 
@@ -68,7 +68,7 @@ xcpc problem from-url "https://codeforces.com/problemset/problem/1999/A"
 xcpc search "线段树"
 
 # 组合筛选：标签（可重复，取交集）+ 难度区间 + 来源平台 + 分组
-xcpc search --tag dp --tag graphs --rating-min 1800 --rating-max 2400 --platform codeforces
+xcpc search --tag dp --tag graphs --difficulty-min 3 --difficulty-max 5 --platform codeforces
 xcpc search --group "省赛候选"
 xcpc search --ungrouped
 ```
@@ -99,9 +99,9 @@ xcpc problem group --clear lantern-street
 # 批量增删标签（支持逗号分隔或重复传参）
 xcpc problem tag --add dp,constructive --remove draft lantern-street matrix-walk
 
-# 批量设置或清除难度评分
-xcpc problem rating 2100 lantern-street matrix-walk
-xcpc problem rating --clear draft-problem
+# 批量设置或清除难度（1 很简单 … 5 很难）
+xcpc problem difficulty 4 lantern-street matrix-walk
+xcpc problem difficulty --clear draft-problem
 
 # 批量删除题目（加 --yes 跳过交互确认）
 xcpc problem delete draft-problem --yes

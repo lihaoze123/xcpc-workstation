@@ -15,12 +15,36 @@ import { ratingTier } from "../logic";
 import { SANS, tierColor, token } from "../theme";
 import { buildPlatformRatingBands, matchRatingTier, readableNativeColor } from "./difficulty";
 import { ojPlatformsMetadataMap } from "./difficultyState";
-import { pickYearTicks } from "./DifficultyTrendCard";
 import { isEn } from "./locale";
 import { SECTION_HEAD_GAP } from "./OverviewSection";
 import { niceRatingTicks, platformDisplayName, type PlatformAccountMetric, type PlatformRatingSeries } from "./types";
 
 import { colorTransition, FONT_SIZE, LINE_HEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
+
+const MIN_YEAR_TICK_GAP = 42;
+
+/**
+ * Picks whole-year ticks inside `(startYear, endYear]` with a clean step (`1, 2, 5, 10, …`)
+ * so adjacent labels are always at least `minGap` px apart and never collide.
+ */
+export function pickYearTicks(startYear: number, endYear: number, plotWidth: number, minGap = MIN_YEAR_TICK_GAP): number[] {
+  if (endYear <= startYear || plotWidth <= 0) return [];
+  const span = endYear - startYear;
+  const maxLabels = Math.max(1, Math.floor(plotWidth / minGap));
+  const steps = [1, 2, 5, 10, 20, 50];
+  let step = steps[steps.length - 1];
+  for (const s of steps) {
+    if (Math.ceil(span / s) <= maxLabels) {
+      step = s;
+      break;
+    }
+  }
+  const first = step === 1 ? startYear + 1 : Math.ceil((startYear + 1) / step) * step;
+  const out: number[] = [];
+  for (let y = first; y <= endYear; y += step) out.push(y);
+  return out;
+}
+
 
 const CHART_H = 220;
 const PAD_L = 44;

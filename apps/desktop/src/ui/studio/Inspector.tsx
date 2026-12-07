@@ -12,7 +12,9 @@ import { freezeBlockedCopy, type Freeze } from "../Contest";
 import { ErrorDisplay } from "../ErrorDisplay";
 import { resolveLocalized, t } from "../i18n";
 import { Icon } from "../Icon";
-import { Btn, DelayedSpinner, FOCUS_RING, IconBtn, Segmented, tip, TruncText } from "../kit";
+import { Btn, Chevron, DelayedSpinner, FOCUS_RING, IconBtn, Segmented, tip, TruncText } from "../kit";
+import { AppMenu } from "../Menu";
+import { difficultyMenuEntries, parseDifficultyMenuId } from "../difficultyMenu";
 import { Modal } from "../Modal";
 import { colorTransition, panelExitMs, panelTransform, panelTransition } from "../tokens";
 import { activeRevision, errorOf, goSettings, info, openGetMore, preview, refresh, unfreezeFor, type UiError } from "../store";
@@ -30,6 +32,7 @@ import {
   type TemplatesCatalog,
 } from "../templates";
 import { ForkTemplateModal, InstallPresetModal, TemplateOptionsEditor, TemplatePicker } from "../TemplateOptionsEditor";
+import { difficultyLabel, type DifficultyLevel } from "../logic";
 
 import { CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE } from "../tokens";
 export const INSPECTOR_WIDTH = 332;
@@ -518,6 +521,44 @@ function Field(props: {
   );
 }
 
+/** Difficulty picker with the field frame: 5 levels plus 「清除难度」 (Phase 11E). */
+function DifficultyField(props: { label: string; value?: number | null; readOnly?: boolean; onPick: (level: DifficultyLevel | null) => void }) {
+  const trigger = (
+    <View
+      testID="inspector-difficulty"
+      class={`${props.readOnly ? "bg-muted/75" : `bg-card hover:border-foreground/40 ${FOCUS_RING}`} border border-border`}
+      style={{ height: CONTROL.lg, paddingHorizontal: 10 /* token-exempt: matches the Input px-2.5 */, borderRadius: RADIUS.md, flexDirection: "row", alignItems: "center", gap: SPACE[6], ...colorTransition() }}
+    >
+      <Text style={{ flex: 1, fontSize: FONT_SIZE.body, numberOfLines: 1, textOverflow: "ellipsis" }} class={props.value != null ? "text-foreground" : "text-muted-foreground"}>
+        {props.value != null ? difficultyLabel(props.value) : t("difficulty.unrated")}
+      </Text>
+      <If when={!props.readOnly}>
+        <Chevron />
+      </If>
+    </View>
+  );
+  return (
+    <View style={{ gap: SPACE[4] }}>
+      <View style={{ flexDirection: "row", alignItems: "center", height: 16 }}>
+        <Text style={{ flex: 1, fontSize: FONT_SIZE.caption }} class="text-secondary-foreground">
+          {props.label}
+        </Text>
+      </View>
+      <If when={!props.readOnly} else={trigger}>
+        <AppMenu
+          entries={difficultyMenuEntries(props.value)}
+          align="start"
+          onSelect={(id) => {
+            const d = parseDifficultyMenuId(id);
+            if (d !== undefined) props.onPick(d);
+          }}
+          trigger={trigger}
+        />
+      </If>
+    </View>
+  );
+}
+
 const nul = (v: string) => (v === "" ? null : v);
 
 // ── 信息 Tab ─────────────────────────────────────────────────────────────────
@@ -547,24 +588,7 @@ function ProblemInfoTab(props: {
           write({ title: v });
         }}
       />
-      <Field
-        ownerKey={owner()}
-        label={t("inspector.field.rating")}
-        numeric
-        readOnly={wsReadOnly()}
-        placeholder={t("inspector.field.unrated")}
-        value={d().rating == null ? "" : String(d().rating)}
-        onCommit={(v) => {
-          if (v === "") {
-            write({ rating: null });
-            return true;
-          }
-          const n = Number(v);
-          if (!Number.isFinite(n) || n < 0) return false;
-          write({ rating: Math.round(n) });
-          return true;
-        }}
-      />
+      <DifficultyField label={t("difficulty.title")} value={d().difficulty} readOnly={wsReadOnly()} onPick={(level) => write({ difficulty: level })} />
       <Field
         ownerKey={owner()}
         label={t("inspector.field.tags")}

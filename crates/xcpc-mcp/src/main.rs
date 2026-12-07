@@ -25,8 +25,8 @@ use serde::Serialize;
 use serde_json::json;
 use xcpc_convert::publish::{self, Kind, Report, Target};
 use xcpc_domain::{
-    BatchItemStatus, BatchReport, ContestMetaPatch, DiffKind, GroupFilter, Language, LimitsPatch,
-    OverridePatch, Patch, ProblemSource, RatingBand, SearchQuery, SyncedProblemStatus,
+    BatchItemStatus, BatchReport, ContestMetaPatch, DiffKind, Difficulty, GroupFilter, Language,
+    LimitsPatch, OverridePatch, Patch, ProblemSource, SearchQuery, SyncedProblemStatus,
     TrainingLogEntry, TrainingLogStatus,
 };
 use xcpc_engine::{Engine, FontOptions};
@@ -130,7 +130,7 @@ enum Command {
         #[arg(long)]
         template: Option<String>,
     },
-    /// Search problems in the workspace by text, tags, rating range, source platform, or group.
+    /// Search problems in the workspace by text, tags, difficulty range, source platform, or group.
     Search {
         /// Free-text query matched against ID, title, tags, sources, statement, and editorial.
         #[arg(value_name = "QUERY")]
@@ -138,12 +138,12 @@ enum Command {
         /// Require a tag (repeatable; problem must have all specified tags).
         #[arg(long = "tag")]
         tags: Vec<String>,
-        /// Minimum rating (inclusive).
-        #[arg(long)]
-        rating_min: Option<u32>,
-        /// Maximum rating (inclusive).
-        #[arg(long)]
-        rating_max: Option<u32>,
+        /// Minimum difficulty, 1 (very easy) to 5 (very hard), inclusive.
+        #[arg(long, value_parser = clap::value_parser!(u8).range(1..=5))]
+        difficulty_min: Option<u8>,
+        /// Maximum difficulty, 1 (very easy) to 5 (very hard), inclusive.
+        #[arg(long, value_parser = clap::value_parser!(u8).range(1..=5))]
+        difficulty_max: Option<u8>,
         /// Filter by external source platform (e.g. codeforces, atcoder, luogu).
         #[arg(long)]
         platform: Option<String>,
@@ -386,12 +386,12 @@ enum ProblemCommand {
         #[arg(value_name = "ID", required = true)]
         ids: Vec<String>,
     },
-    /// Batch-set a difficulty rating across problems, or clear it with `--clear`.
-    Rating {
-        /// Clear the rating from the specified problems.
+    /// Batch-set the difficulty (1 very easy .. 5 very hard) across problems, or clear it with `--clear`.
+    Difficulty {
+        /// Clear the difficulty from the specified problems.
         #[arg(long)]
         clear: bool,
-        /// Rating integer followed by problem IDs (or only problem IDs when `--clear` is set).
+        /// Difficulty level followed by problem IDs (or only problem IDs when `--clear` is set).
         #[arg(value_name = "ARGS", required = true)]
         args: Vec<String>,
     },
@@ -765,7 +765,7 @@ enum TrainingCommand {
         /// Status to record (`todo`, `attempted`, `ac`, `upsolved`, or `clear`).
         status: TrainingStatusArg,
     },
-    /// Show personal training dashboard metrics, streaks, rating curves, difficulty buckets, and tags.
+    /// Show personal training dashboard metrics, streaks, rating curves, difficulty distribution, and tags.
     Dashboard {
         /// Global time window (`30d`, `90d`, `year`, or `all`).
         #[arg(long, default_value = "all")]
@@ -773,9 +773,9 @@ enum TrainingCommand {
         /// Heatmap calendar year (defaults to current year).
         #[arg(long)]
         year: Option<i32>,
-        /// Minimum unified rating filter for tag distribution (e.g. 1600, 1900, 2200).
-        #[arg(long)]
-        min_rating: Option<i64>,
+        /// Minimum difficulty (1-5) for the tag distribution.
+        #[arg(long, value_parser = clap::value_parser!(u8).range(1..=5))]
+        min_difficulty: Option<u8>,
     },
     /// Show aggregated upcoming/running contests from synced OJ platforms.
     Contests {
@@ -800,21 +800,18 @@ enum TrainingCommand {
         /// Filter by normalized verdict (e.g. AC, WA, TLE).
         #[arg(long)]
         verdict: Option<String>,
-        /// Minimum unified rating (inclusive).
-        #[arg(long)]
-        min_rating: Option<i64>,
-        /// Maximum unified rating (inclusive).
-        #[arg(long)]
-        max_rating: Option<i64>,
+        /// Minimum self-rated difficulty (1-5, inclusive).
+        #[arg(long, value_parser = clap::value_parser!(u8).range(1..=5))]
+        min_difficulty: Option<u8>,
+        /// Maximum self-rated difficulty (1-5, inclusive).
+        #[arg(long, value_parser = clap::value_parser!(u8).range(1..=5))]
+        max_difficulty: Option<u8>,
         /// Filter by problem tag (case-insensitive).
         #[arg(long)]
         tag: Option<String>,
         /// Free-text search against problem key, title, and contest ID.
         #[arg(long)]
         search: Option<String>,
-        /// Optional sort order (`submitted_at`, `priority_desc`, `priority_asc`).
-        #[arg(long)]
-        sort_by: Option<String>,
         /// Maximum number of rows to return (default 100).
         #[arg(long)]
         limit: Option<usize>,
@@ -833,9 +830,9 @@ enum TrainingCommand {
         /// Training status to record (`ac`, `upsolved`, `attempted`, `todo`, or `clear`).
         #[arg(long, default_value = "ac")]
         status: TrainingStatusArg,
-        /// Difficulty rating (unified integer rating).
-        #[arg(long)]
-        rating: Option<i32>,
+        /// Your difficulty, 1 (very easy) to 5 (very hard).
+        #[arg(long, value_parser = clap::value_parser!(u8).range(1..=5))]
+        difficulty: Option<u8>,
         /// Comma-separated tags (e.g. `dp,graphs`).
         #[arg(long, value_delimiter = ',')]
         tags: Vec<String>,
@@ -879,57 +876,15 @@ enum TrainingCommand {
         #[command(subcommand)]
         action: TrainingSheetsCommand,
     },
-    /// Manage platform default difficulty priorities and per-problem priority overrides.
-    Priority {
-        #[command(subcommand)]
-        action: TrainingPriorityCommand,
-    },
-}
-
-#[derive(Subcommand)]
-enum TrainingPriorityCommand {
-    /// List OJ platforms' native [difficulty] / [rating] / [oj] metadata and user platform overrides.
-    Platforms,
-    /// Set platform-level difficulty priority override (`--offset` for rating, `--tier value=priority` for tiers).
-    #[command(name = "set-platform")]
-    SetPlatform {
-        /// Platform ID (e.g. `luogu`, `atcoder`, `codeforces`).
-        platform: String,
-        /// Constant priority offset for `rating` platforms (e.g. `200` or `-100`).
-        #[arg(long, allow_hyphen_values = true)]
-        offset: Option<i64>,
-        /// Per-tier override as `VALUE=PRIORITY` (repeatable, e.g. `--tier 5=2100 --tier 6=2450`).
-        #[arg(long = "tier")]
-        tiers: Vec<String>,
-    },
-    /// Reset a platform's difficulty priority override back to plugin defaults.
-    #[command(name = "reset-platform")]
-    ResetPlatform {
-        /// Platform ID to reset.
-        platform: String,
-    },
-    /// List per-problem priority overrides stored in `oj_sync.db`.
-    List {
-        /// Optional platform filter.
+    /// Set your own difficulty (1 very easy .. 5 very hard) for training problems, or clear it with
+    /// `--clear`. Keys look like `codeforces:1999A` or `board:<contest>/<label>`.
+    Difficulty {
+        /// Clear the difficulty from the specified keys.
         #[arg(long)]
-        platform: Option<String>,
-    },
-    /// Set a per-problem priority override in `oj_sync.db`.
-    Set {
-        /// Platform ID (e.g. `codeforces`, `luogu`, `local`).
-        platform: String,
-        /// Problem key (e.g. `1999A`, `P1001`, or local slug).
-        problem_key: String,
-        /// Effective z-index priority integer.
-        #[arg(allow_hyphen_values = true)]
-        priority: i64,
-    },
-    /// Delete a per-problem priority override from `oj_sync.db`.
-    Reset {
-        /// Platform ID.
-        platform: String,
-        /// Problem key.
-        problem_key: String,
+        clear: bool,
+        /// Difficulty level followed by keys (or only keys when `--clear` is set).
+        #[arg(value_name = "ARGS", required = true)]
+        args: Vec<String>,
     },
 }
 
@@ -1746,8 +1701,8 @@ fn run(cli: &Cli) -> Result<ExitCode, Fatal> {
         Command::Search {
             query,
             tags,
-            rating_min,
-            rating_max,
+            difficulty_min,
+            difficulty_max,
             platform,
             group,
             ungrouped,
@@ -1764,8 +1719,8 @@ fn run(cli: &Cli) -> Result<ExitCode, Fatal> {
             let q = SearchQuery {
                 text,
                 tags: tags.clone(),
-                rating_min: *rating_min,
-                rating_max: *rating_max,
+                difficulty_min: level(*difficulty_min),
+                difficulty_max: level(*difficulty_max),
                 platform: platform.clone(),
                 group: group_filter,
             };
@@ -1778,7 +1733,9 @@ fn run(cli: &Cli) -> Result<ExitCode, Fatal> {
                 );
             } else {
                 for p in &problems {
-                    let rating = p.rating.map_or_else(|| "-".to_owned(), |r| r.to_string());
+                    let rating = p
+                        .difficulty
+                        .map_or_else(|| "-".to_owned(), |d| d.level().to_string());
                     let tags_str = if p.tags.is_empty() {
                         "-".to_owned()
                     } else {
@@ -4230,34 +4187,10 @@ fn run_problem(cli: &Cli, action: &ProblemCommand) -> Result<ExitCode, Fatal> {
             let report = ws.batch_edit_tags(ids, add, remove)?;
             Ok(finish_batch(cli, &report, "problem tag"))
         }
-        ProblemCommand::Rating { clear, args } => {
-            let (rating, ids): (Option<u32>, &[String]) = if *clear {
-                (None, args.as_slice())
-            } else {
-                if args.len() < 2 {
-                    return Err(Fatal {
-                        code: "invalid_arguments",
-                        message: "expected `<RATING> <ID>...` (or `--clear <ID>...`)".to_owned(),
-                        human: Some(
-                            "请提供难度数值和至少一个题目 ID（或使用 `--clear <ID>...` 清除难度）。"
-                                .to_owned(),
-                        ),
-                        exit_code: 2,
-                    });
-                }
-                let parsed: u32 = args[0].parse().map_err(|_| Fatal {
-                    code: "invalid_arguments",
-                    message: format!(
-                        "invalid rating {:?}: expected a non-negative integer",
-                        args[0]
-                    ),
-                    human: Some(format!("难度值「{}」无效，请输入非负整数。", args[0])),
-                    exit_code: 2,
-                })?;
-                (Some(parsed), &args[1..])
-            };
-            let report = ws.batch_set_rating(ids, rating)?;
-            Ok(finish_batch(cli, &report, "problem rating"))
+        ProblemCommand::Difficulty { clear, args } => {
+            let (difficulty, ids) = parse_difficulty_args(*clear, args)?;
+            let report = ws.batch_set_difficulty(ids, difficulty)?;
+            Ok(finish_batch(cli, &report, "problem difficulty"))
         }
         ProblemCommand::Delete { ids, yes } => {
             if ws.is_read_only() {
@@ -4322,7 +4255,7 @@ fn run_problem(cli: &Cli, action: &ProblemCommand) -> Result<ExitCode, Fatal> {
                             "platform": resolved.platform,
                             "problem_key": resolved.problem_key,
                             "url": resolved.url,
-                            "rating": existing.meta.rating,
+                            "difficulty": existing.meta.difficulty,
                             "tags": existing.meta.tags,
                             "sources": existing.meta.sources,
                         }))
@@ -4349,7 +4282,6 @@ fn run_problem(cli: &Cli, action: &ProblemCommand) -> Result<ExitCode, Fatal> {
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned)
                 .unwrap_or_else(|| format!("{} {}", resolved.platform, resolved.problem_key));
-            let rating = resolved.raw_rating.and_then(|r| u32::try_from(r).ok());
             let opts = CreateProblemOptions {
                 sources: vec![ProblemSource {
                     platform: resolved.platform.clone(),
@@ -4359,7 +4291,6 @@ fn run_problem(cli: &Cli, action: &ProblemCommand) -> Result<ExitCode, Fatal> {
                 }],
                 tags: resolved.tags.clone(),
                 difficulty: None,
-                rating,
             };
             let created = ws.create_problem_with_options(slug, &final_title, &opts)?;
             if cli.json {
@@ -4374,7 +4305,7 @@ fn run_problem(cli: &Cli, action: &ProblemCommand) -> Result<ExitCode, Fatal> {
                         "platform": resolved.platform,
                         "problem_key": resolved.problem_key,
                         "url": resolved.url,
-                        "rating": created.meta.rating,
+                        "difficulty": created.meta.difficulty,
                         "tags": created.meta.tags,
                         "sources": created.meta.sources,
                     }))
@@ -5283,7 +5214,7 @@ fn run_training(cli: &Cli, action: &TrainingCommand) -> Result<ExitCode, Fatal> 
         TrainingCommand::Dashboard {
             window,
             year,
-            min_rating,
+            min_difficulty,
         } => {
             let data_dir = resolve_data_dir()?;
             let db = xcpc_sync::SyncDb::open(&data_dir)?;
@@ -5292,11 +5223,11 @@ fn run_training(cli: &Cli, action: &TrainingCommand) -> Result<ExitCode, Fatal> 
             let query = xcpc_sync::TrainingDashboardQuery {
                 window: window.into_time_window(),
                 heatmap_year: *year,
-                tag_min_rating: *min_rating,
+                tag_min_difficulty: level(*min_difficulty),
                 platform: None,
                 now_unix: None,
             };
-            let resolver = xcpc_sync::DifficultyResolver::from_data_dir(&data_dir, &config, &db)?;
+            let resolver = xcpc_sync::DifficultyResolver::from_data_dir(&data_dir);
             let dashboard = xcpc_sync::compute_training_dashboard_with_resolver(
                 &db,
                 &config,
@@ -5347,29 +5278,26 @@ fn run_training(cli: &Cli, action: &TrainingCommand) -> Result<ExitCode, Fatal> 
             unsolved,
             platform,
             verdict,
-            min_rating,
-            max_rating,
+            min_difficulty,
+            max_difficulty,
             tag,
             search,
-            sort_by,
             limit,
             offset,
         } => {
             let data_dir = resolve_data_dir()?;
             let db = xcpc_sync::SyncDb::open(&data_dir)?;
-            let config = xcpc_sync::SyncConfig::load(&data_dir)?;
-            let resolver = xcpc_sync::DifficultyResolver::from_data_dir(&data_dir, &config, &db)?;
+            let resolver = xcpc_sync::DifficultyResolver::from_data_dir(&data_dir);
             let ws = open_workspace_optional(cli)?;
             let query = xcpc_sync::SubmissionsQuery {
                 by_problem: *by_problem,
                 platform: platform.clone(),
                 verdict: verdict.clone(),
                 unsolved_only: *unsolved,
-                min_rating: *min_rating,
-                max_rating: *max_rating,
+                min_difficulty: level(*min_difficulty),
+                max_difficulty: level(*max_difficulty),
                 tag: tag.clone(),
                 search: search.clone(),
-                sort_by: sort_by.clone(),
                 limit: *limit,
                 offset: *offset,
             };
@@ -5392,7 +5320,7 @@ fn run_training(cli: &Cli, action: &TrainingCommand) -> Result<ExitCode, Fatal> 
             problem,
             title,
             status,
-            rating,
+            difficulty,
             tags,
             platform,
             url,
@@ -5414,7 +5342,7 @@ fn run_training(cli: &Cli, action: &TrainingCommand) -> Result<ExitCode, Fatal> 
                 title: title.clone(),
                 url: url.clone(),
                 platform: platform.clone(),
-                rating: *rating,
+                difficulty: level(*difficulty),
                 tags: cleaned_tags,
                 status: status.into_log_status(),
                 at: at.clone(),
@@ -5455,9 +5383,7 @@ fn run_training(cli: &Cli, action: &TrainingCommand) -> Result<ExitCode, Fatal> 
             let ws = open_workspace_optional(cli)?;
             let (plugin_presets, plugin_overlays, plugin_sheets) =
                 load_plugin_progression_packs(&data_dir);
-            let config = xcpc_sync::SyncConfig::load(&data_dir).unwrap_or_default();
-            let difficulty_resolver =
-                xcpc_sync::DifficultyResolver::from_data_dir(&data_dir, &config, &db).ok();
+            let difficulty_resolver = Some(xcpc_sync::DifficultyResolver::from_data_dir(&data_dir));
             let opts = xcpc_sync::ProgressionOptions {
                 preset_override: preset
                     .as_deref()
@@ -5527,9 +5453,7 @@ fn run_training(cli: &Cli, action: &TrainingCommand) -> Result<ExitCode, Fatal> 
             xcpc_sync::set_skill_node_manual_status(&ws, node_id, manual_status)?;
 
             let db = xcpc_sync::SyncDb::open(&data_dir)?;
-            let config = xcpc_sync::SyncConfig::load(&data_dir).unwrap_or_default();
-            let difficulty_resolver =
-                xcpc_sync::DifficultyResolver::from_data_dir(&data_dir, &config, &db).ok();
+            let difficulty_resolver = Some(xcpc_sync::DifficultyResolver::from_data_dir(&data_dir));
             let opts = xcpc_sync::ProgressionOptions {
                 preset_override: None,
                 workspace_key: Some(progression_workspace_key(Some(&ws))),
@@ -5604,9 +5528,7 @@ fn run_training(cli: &Cli, action: &TrainingCommand) -> Result<ExitCode, Fatal> 
                 });
             }
             let db = xcpc_sync::SyncDb::open(&data_dir)?;
-            let config = xcpc_sync::SyncConfig::load(&data_dir).unwrap_or_default();
-            let difficulty_resolver =
-                xcpc_sync::DifficultyResolver::from_data_dir(&data_dir, &config, &db).ok();
+            let difficulty_resolver = Some(xcpc_sync::DifficultyResolver::from_data_dir(&data_dir));
             let opts = xcpc_sync::ProgressionOptions {
                 preset_override: None,
                 workspace_key: Some(progression_workspace_key(Some(&ws))),
@@ -5654,250 +5576,53 @@ fn run_training(cli: &Cli, action: &TrainingCommand) -> Result<ExitCode, Fatal> 
             Ok(ExitCode::SUCCESS)
         }
         TrainingCommand::Sheets { action } => run_training_sheets(cli, action),
-        TrainingCommand::Priority { action } => run_training_priority(cli, action),
+        TrainingCommand::Difficulty { clear, args } => {
+            let ws = open_workspace(cli)?;
+            let (difficulty, keys) = parse_difficulty_args(*clear, args)?;
+            ws.set_training_difficulty(keys, difficulty)?;
+            if cli.json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(
+                        &json!({ "ok": true, "keys": keys, "difficulty": difficulty })
+                    )
+                    .expect("serializable")
+                );
+            } else {
+                let label = difficulty.map_or("cleared", Difficulty::label_en);
+                println!("{label}: {}", keys.join(", "));
+            }
+            Ok(ExitCode::SUCCESS)
+        }
     }
 }
 
-fn run_training_priority(cli: &Cli, action: &TrainingPriorityCommand) -> Result<ExitCode, Fatal> {
-    let data_dir = resolve_data_dir()?;
-    match action {
-        TrainingPriorityCommand::Platforms => {
-            let pm = xcpc_plugin::PluginManager::new(&data_dir);
-            let config = xcpc_sync::SyncConfig::load(&data_dir)?;
-            let plugins = pm.list_plugins()?;
-            let platforms: Vec<serde_json::Value> = plugins
-                .into_iter()
-                .filter(|p| {
-                    p.manifest
-                        .has_capability(xcpc_plugin::PluginCapability::OjSource)
-                })
-                .map(|p| {
-                    let meta = p.manifest.oj_metadata();
-                    let user_priority = config.difficulty_priority_for(&meta.plugin_id).cloned();
-                    json!({
-                        "plugin_id": meta.plugin_id,
-                        "name": meta.name,
-                        "enabled": p.enabled,
-                        "difficulty": meta.difficulty,
-                        "rating": meta.rating,
-                        "oj": meta.oj,
-                        "user_priority": user_priority,
-                    })
-                })
-                .collect();
-            if cli.json {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&json!({
-                        "ok": true,
-                        "count": platforms.len(),
-                        "platforms": platforms,
-                    }))
-                    .expect("serializable")
-                );
-            } else if platforms.is_empty() {
-                println!("no oj_source plugins found");
-            } else {
-                for p in &platforms {
-                    let id = p["plugin_id"].as_str().unwrap_or("");
-                    let kind = p["difficulty"]["kind"].as_str().unwrap_or("-");
-                    let override_str = if p["user_priority"].is_null() {
-                        "default".to_owned()
-                    } else {
-                        p["user_priority"].to_string()
-                    };
-                    println!("{id:<14} kind={kind:<8} override={override_str}");
-                }
-            }
-            Ok(ExitCode::SUCCESS)
-        }
-        TrainingPriorityCommand::SetPlatform {
-            platform,
-            offset,
-            tiers,
-        } => {
-            let plat = platform.trim().to_ascii_lowercase();
-            if plat.is_empty() {
-                return Err(Fatal {
-                    code: "invalid",
-                    message: "platform cannot be empty".to_owned(),
-                    human: None,
-                    exit_code: 2,
-                });
-            }
-            let mut tier_map = std::collections::BTreeMap::new();
-            for spec in tiers {
-                let Some((k_str, v_str)) = spec.split_once('=') else {
-                    return Err(Fatal {
-                        code: "invalid",
-                        message: format!("invalid --tier '{spec}', expected VALUE=PRIORITY"),
-                        human: None,
-                        exit_code: 2,
-                    });
-                };
-                let k: i64 = k_str.trim().parse().map_err(|_| Fatal {
-                    code: "invalid",
-                    message: format!("invalid tier value in '{spec}'"),
-                    human: None,
-                    exit_code: 2,
-                })?;
-                let v: i64 = v_str.trim().parse().map_err(|_| Fatal {
-                    code: "invalid",
-                    message: format!("invalid tier priority in '{spec}'"),
-                    human: None,
-                    exit_code: 2,
-                })?;
-                tier_map.insert(k, v);
-            }
-            let mut config = xcpc_sync::SyncConfig::load(&data_dir)?;
-            let mut current = config
-                .difficulty_priority_for(&plat)
-                .cloned()
-                .unwrap_or_default();
-            if let Some(off) = offset {
-                current.offset = Some(*off);
-            }
-            for (k, v) in tier_map {
-                current.tiers.insert(k, v);
-            }
-            config.set_difficulty_priority(&plat, current.clone());
-            config.save(&data_dir)?;
-            if cli.json {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&json!({
-                        "ok": true,
-                        "platform": plat,
-                        "priority": current,
-                    }))
-                    .expect("serializable")
-                );
-            } else {
-                println!("updated platform difficulty priority for {plat}");
-            }
-            Ok(ExitCode::SUCCESS)
-        }
-        TrainingPriorityCommand::ResetPlatform { platform } => {
-            let plat = platform.trim().to_ascii_lowercase();
-            if plat.is_empty() {
-                return Err(Fatal {
-                    code: "invalid",
-                    message: "platform cannot be empty".to_owned(),
-                    human: None,
-                    exit_code: 2,
-                });
-            }
-            let mut config = xcpc_sync::SyncConfig::load(&data_dir)?;
-            let removed = config.reset_difficulty_priority(&plat);
-            config.save(&data_dir)?;
-            if cli.json {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&json!({
-                        "ok": true,
-                        "platform": plat,
-                        "removed": removed,
-                    }))
-                    .expect("serializable")
-                );
-            } else {
-                println!("reset platform difficulty priority for {plat} (removed={removed})");
-            }
-            Ok(ExitCode::SUCCESS)
-        }
-        TrainingPriorityCommand::List { platform } => {
-            let db = xcpc_sync::SyncDb::open(&data_dir)?;
-            let items = db.list_problem_priority_overrides(platform.as_deref())?;
-            if cli.json {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&json!({
-                        "ok": true,
-                        "count": items.len(),
-                        "items": items,
-                    }))
-                    .expect("serializable")
-                );
-            } else if items.is_empty() {
-                println!("no problem priority overrides found");
-            } else {
-                for item in &items {
-                    println!(
-                        "{:<12} {:<16} priority={:<6} updated={}",
-                        item.platform, item.problem_key, item.priority, item.updated_at
-                    );
-                }
-            }
-            Ok(ExitCode::SUCCESS)
-        }
-        TrainingPriorityCommand::Set {
-            platform,
-            problem_key,
-            priority,
-        } => {
-            let plat = platform.trim().to_ascii_lowercase();
-            let key = problem_key.trim();
-            if plat.is_empty() || key.is_empty() {
-                return Err(Fatal {
-                    code: "invalid",
-                    message: "platform and problem_key cannot be empty".to_owned(),
-                    human: None,
-                    exit_code: 2,
-                });
-            }
-            let db = xcpc_sync::SyncDb::open(&data_dir)?;
-            let now = xcpc_sync::now_rfc3339_utc();
-            db.set_problem_priority_override(&plat, key, *priority, &now)?;
-            if cli.json {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&json!({
-                        "ok": true,
-                        "platform": plat,
-                        "problem_key": key.to_ascii_lowercase(),
-                        "priority": priority,
-                        "updated_at": now,
-                    }))
-                    .expect("serializable")
-                );
-            } else {
-                println!("set priority override {plat}:{key} = {priority}");
-            }
-            Ok(ExitCode::SUCCESS)
-        }
-        TrainingPriorityCommand::Reset {
-            platform,
-            problem_key,
-        } => {
-            let plat = platform.trim().to_ascii_lowercase();
-            let key = problem_key.trim();
-            if plat.is_empty() || key.is_empty() {
-                return Err(Fatal {
-                    code: "invalid",
-                    message: "platform and problem_key cannot be empty".to_owned(),
-                    human: None,
-                    exit_code: 2,
-                });
-            }
-            let db = xcpc_sync::SyncDb::open(&data_dir)?;
-            let removed = db.delete_problem_priority_override(&plat, key)?;
-            if cli.json {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&json!({
-                        "ok": true,
-                        "platform": plat,
-                        "problem_key": key.to_ascii_lowercase(),
-                        "removed": removed,
-                    }))
-                    .expect("serializable")
-                );
-            } else {
-                println!("reset priority override {plat}:{key} (removed={removed})");
-            }
-            Ok(ExitCode::SUCCESS)
-        }
+/// Parses `<LEVEL> <ID>...` (or `--clear <ID>...`) for the difficulty commands.
+fn parse_difficulty_args(
+    clear: bool,
+    args: &[String],
+) -> Result<(Option<Difficulty>, &[String]), Fatal> {
+    if clear {
+        return Ok((None, args));
     }
+    let level = args.first().and_then(|a| a.trim().parse::<i64>().ok());
+    match (level.and_then(Difficulty::from_level), args.len() >= 2) {
+        (Some(d), true) => Ok((Some(d), &args[1..])),
+        _ => Err(Fatal {
+            code: "invalid_arguments",
+            message: "expected `<1-5> <ID>...` (or `--clear <ID>...`)".to_owned(),
+            human: Some(
+                "请提供难度（1 很简单 … 5 很难）和至少一个题目（或使用 `--clear <ID>...` 清除难度）。"
+                    .to_owned(),
+            ),
+            exit_code: 2,
+        }),
+    }
+}
+
+/// A CLI difficulty level (`1..=5`, already range-checked by clap).
+fn level(v: Option<u8>) -> Option<Difficulty> {
+    v.and_then(|v| Difficulty::from_level(i64::from(v)))
 }
 
 fn run_training_sheets(cli: &Cli, action: &TrainingSheetsCommand) -> Result<ExitCode, Fatal> {
@@ -6477,42 +6202,24 @@ fn print_training_dashboard(d: &xcpc_sync::TrainingDashboard) {
         k.library_attempted_count
     );
 
-    let non_empty_buckets: Vec<String> = d
-        .difficulty_buckets
-        .iter()
-        .filter(|b| b.ac_count > 0)
-        .map(|b| format!("{}={}", b.label, b.ac_count))
+    let dist = &d.difficulty_distribution;
+    let mut levels: Vec<String> = Difficulty::ALL
+        .into_iter()
+        .filter(|l| dist.levels[l.index()] > 0)
+        .map(|l| format!("{}={}", l.label_en(), dist.levels[l.index()]))
         .collect();
-    if !non_empty_buckets.is_empty() {
-        println!("\nDifficulty Buckets:");
-        println!("  {}", non_empty_buckets.join(", "));
+    if dist.unrated > 0 {
+        levels.push(format!("Unrated={}", dist.unrated));
+    }
+    if !levels.is_empty() {
+        println!("\nDifficulty:");
+        println!("  {}", levels.join(", "));
     }
 
     if !d.tag_distribution.is_empty() {
         println!("\nTop Tags:");
         for t in d.tag_distribution.iter().take(10) {
-            let avg = t
-                .avg_rating
-                .map(|r| format!(" (avg {r})"))
-                .unwrap_or_default();
-            println!("  {:<24} {}{}", t.tag, t.ac_count, avg);
-        }
-    }
-
-    if !d.difficulty_trend.is_empty() {
-        println!("\nRecent Difficulty Trend:");
-        let start = d.difficulty_trend.len().saturating_sub(6);
-        for pt in &d.difficulty_trend[start..] {
-            let fmt = |v: Option<i64>| v.map(|v| v.to_string()).unwrap_or_else(|| "-".to_owned());
-            println!(
-                "  {:<10} ac={:<4} rated={:<4} P25={:<5} median={:<5} P75={}",
-                pt.period,
-                pt.ac_count,
-                pt.rated_ac_count,
-                fmt(pt.p25),
-                fmt(pt.median),
-                fmt(pt.p75)
-            );
+            println!("  {:<24} {}", t.tag, t.ac_count);
         }
     }
 }
@@ -6549,10 +6256,8 @@ fn print_training_submissions(page: &xcpc_sync::SubmissionsPage, by_problem: boo
     for row in &page.items {
         let ts = xcpc_sync::unix_secs_to_rfc3339_utc(row.submitted_at);
         let rating = row
-            .raw_rating
-            .map(|r| r.to_string())
-            .or_else(|| row.difficulty_label.clone())
-            .unwrap_or_else(|| "-".to_owned());
+            .difficulty
+            .map_or_else(|| "-".to_owned(), |d| d.level().to_string());
         let title = row.problem_title.as_deref().unwrap_or("");
         let lib = row
             .library_problem_id
@@ -7160,8 +6865,8 @@ fn print_problem_detail(detail: &views::ProblemDetail) {
     println!("problem {}: {}", detail.id, detail.meta.title);
     println!("  dir: {}", detail.dir);
     println!("  meta_hash: {}", detail.meta_hash);
-    if let Some(rating) = detail.meta.rating {
-        println!("  rating: {rating}");
+    if let Some(d) = detail.meta.difficulty {
+        println!("  difficulty: {} ({})", d.level(), d.label_en());
     }
     if !detail.meta.tags.is_empty() {
         println!("  tags: {}", detail.meta.tags.join(", "));
@@ -7289,20 +6994,14 @@ fn print_contest_detail(detail: &views::ContestDetail) {
             );
         }
     }
-    let tiers: Vec<String> = RatingBand::ALL
+    let dist = &detail.stats.difficulty_distribution;
+    let tiers: Vec<String> = Difficulty::ALL
         .into_iter()
-        .filter_map(|band| {
-            let count = detail
-                .stats
-                .rating_distribution
-                .get(&band)
-                .copied()
-                .unwrap_or(0);
-            (count > 0).then(|| format!("{}={count}", band.label()))
-        })
+        .filter(|l| dist.levels[l.index()] > 0)
+        .map(|l| format!("{}={}", l.label_en(), dist.levels[l.index()]))
         .collect();
     if !tiers.is_empty() {
-        println!("  ratings: {}", tiers.join(", "));
+        println!("  difficulty: {}", tiers.join(", "));
     }
     if !detail.stats.tag_counts.is_empty() {
         let tags: Vec<String> = detail

@@ -54,7 +54,7 @@
 
 - 在 `manifest.toml` 中声明 `capabilities = ["training_pack"]`，可任意组合声明 `[[skill_trees]]`（`id` / `name` / `mode = "preset" | "overlay"` / `entry`）、`[[problem_sheets]]`（`id` / 可选 `name` / `entry`，兼容别名 `file`）与 `[[achievement_packs]]`（`id` / `name` / `entry`），**无需提供 `index.js`**，未声明敏感权限时**不触发** `pending_trust` 信任弹窗。
 - `mode = "preset"` 提供可独立切换的技能树预设（引用名 `plugin:<plugin-id>/<tree-id>`，可在工作区 `training/progression.toml` 中通过 `preset = "plugin:<plugin-id>/<tree-id>"` 或桌面端预设选择器启用）；`mode = "overlay"`、`[[problem_sheets]]` 与 `[[achievement_packs]]` 按插件 ID 字典序确定性加载叠加。题单章节可通过 `skill_nodes = ["..."]` 绑定技能节点，技能节点亦可通过 `sheet_sections = ["<sheet_id>/<section_id>"]` 反向绑定，由引擎合并为双向索引驱动 0–100 统一熟练度。
-- Core 在加载与 `xcpc plugin check` 阶段强制执行安全护栏：仅读取插件目录内的 UTF-8 `.toml` 文件（拒绝 `..` 路径穿越与任何符号链接），单包总文件大小 `≤ 2 MiB`，单棵技能树 `≤ 16` 领域与 `≤ 256` 节点并执行 DAG 拓扑排序环检测，单份题单 `≤ 256` 章节与 `≤ 2000` 条目且链接仅允许 `http://`/`https://`（未知 `skill_nodes` 仅输出 warning 不阻断加载），单包成就 `≤ 128` 项并校验图标白名单与 27 种声明式 `metric` 原语合法性；校验失败的成长包会被记录结构化错误并安全跳过，不影响其他插件与内置图谱。
+- Core 在加载与 `xcpc plugin check` 阶段强制执行安全护栏：仅读取插件目录内的 UTF-8 `.toml` 文件（拒绝 `..` 路径穿越与任何符号链接），单包总文件大小 `≤ 2 MiB`，单棵技能树 `≤ 16` 领域与 `≤ 256` 节点并执行 DAG 拓扑排序环检测，单份题单 `≤ 256` 章节与 `≤ 2000` 条目且链接仅允许 `http://`/`https://`（未知 `skill_nodes` 仅输出 warning 不阻断加载），单包成就 `≤ 128` 项并校验图标白名单与 26 种声明式 `metric` 原语合法性；校验失败的成长包会被记录结构化错误并安全跳过，不影响其他插件与内置图谱。
 
 ### 模式 F：信息源插件（`info_source`）
 
@@ -488,7 +488,7 @@ unit = { zh = "题", en = "solved" }
 metric = "ac_count"
 ```
 
-> 完整 Schema（`overlay`、`[tag_aliases]`、`[[problem_sheets]]` 与双向绑定、`[nodes.thresholds]`、全部 **27 个 `metric` 原语**及支持的过滤字段、全部 **34 个白名单图标**）见 [`website/docs/plugins/training-packs.md`](../website/docs/plugins/training-packs.md)。
+> 完整 Schema（`overlay`、`[tag_aliases]`、`[[problem_sheets]]` 与双向绑定、`[nodes.thresholds]`、全部 **26 个 `metric` 原语**及支持的过滤字段、全部 **34 个白名单图标**）见 [`website/docs/plugins/training-packs.md`](../website/docs/plugins/training-packs.md)。
 
 ### 4.5 OJ 数据源插件（`oj_source`）
 
@@ -520,14 +520,12 @@ value = 1
 label = "入门"
 label_en = "Beginner"
 color = "#fe4c61"
-priority = 800
 
 [[difficulty.tiers]]
 value = 2
 label = "进阶"
 label_en = "Intermediate"
 color = "#3498db"
-priority = 1600
 ```
 
 `index.js`：
@@ -548,7 +546,7 @@ function syncSummary(ctx) {
 module.exports = { verify, syncSummary };
 ```
 
-> **原生难度与三层优先级**：自 SDK `v0.4.0` 起已移除 `normalizeRating`，插件只需在 `manifest.toml` 声明 `[difficulty]`（连续 `kind = "rating"` 或离散 `kind = "tiers"`）与可选 `[rating]`，并在 `OjSubmission` / `OjProblemDetail` 中原样上报 `raw_rating`。桌面端始终使用平台原生标签与颜色展示难度，不暴露优先级配置或单题覆写界面；Core、CLI（`xcpc training priority` / `submissions --sort-by`）与 MCP 仍按 **单题覆写（`oj_sync.db`）→ 用户平台级覆写（`sync_config.json`）→ 插件 `[difficulty]` 默认值** 解析整数权重 `effective_priority`，用于跨平台排序、热力图当日最难题判定与成就难度阈值（绝不作为换算分展示，也不写入工作区内容文件）。
+> **原生难度只作参考**：自 SDK `v0.4.0` 起已移除 `normalizeRating`，插件只需在 `manifest.toml` 声明 `[difficulty]`（连续 `kind = "rating"` 或离散 `kind = "tiers"`，档位字段为 `min` / `value`、`label`、`label_en`、`color`）与可选 `[rating]`，并在 `OjSubmission` / `OjProblemDetail` 中原样上报 `raw_rating`。宿主只把原生难度（标签与颜色）作为参考显示在提交、题单题目等处；自 Phase 11E 起不再有跨平台优先级换算（档位上的 `priority` 已删除，旧清单里的该字段会被忽略），分组、筛选、统计与成就门槛只用用户自评的 1–5 难度（`training/difficulty.toml` / `problem.toml` 的 `difficulty`）。
 >
 > 完整 OJ 导出钩子（`verify` / `syncAccount` / `syncSummary` / `syncSubmissions` / `fetchContests` / `parseProblemUrl` / `buildContestProblemUrl` / `fetchProblem`）、`[difficulty]` / `[rating]` / `[oj]` 清单说明，以及 `commands`、`importer`、`exporter`、`workspace_read`/`workspace_write`、`host.render`、`host.archive` 参考见 [`website/docs/plugins/oj-and-extensions.md`](../website/docs/plugins/oj-and-extensions.md)。
 

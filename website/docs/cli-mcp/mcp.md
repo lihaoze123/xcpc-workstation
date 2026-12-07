@@ -96,9 +96,9 @@ title: MCP 服务接入
 
 ---
 
-## 完整 MCP 工具清单（共 64 个）
+## 完整 MCP 工具清单（共 63 个）
 
-下表列出 `xcpc mcp` 当前暴露的全部 64 个工具，按功能模块分组；「只读」列对应工具的 `readOnlyHint` 声明与 `--read-only` 放行策略。
+下表列出 `xcpc mcp` 当前暴露的全部 63 个工具，按功能模块分组；「只读」列对应工具的 `readOnlyHint` 声明与 `--read-only` 放行策略。
 
 ### 1. 排版、预览与模板（6 个）
 
@@ -115,12 +115,12 @@ title: MCP 服务接入
 
 | 工具名 | 只读 | 说明与核心参数 |
 | :--- | :---: | :--- |
-| `search_problems` | 是 | 按关键词、标签、Rating 区间、平台或分组检索题库元数据摘要（`query`/`text`, `tags`, `rating_min`, `rating_max`, `platform`, `group`, `ungrouped`） |
+| `search_problems` | 是 | 按关键词、标签、难度区间（1–5）、平台或分组检索题库元数据摘要（`query`/`text`, `tags`, `difficulty_min`, `difficulty_max`, `platform`, `group`, `ungrouped`） |
 | `get_problem` | 是 | 读取单题元数据、`statement*.md` / `editorial.md` 全文与 SHA-256 哈希、样例及 `solutions/` 文件清单（`id`） |
 | `write_problem` | 否 | 原子创建或更新题目白名单文件（`id`, `files`, 可选 `expected_hash` 并发校验）；新题须先调此工具创建 `problem.toml`；写入题面/元数据/样例时自动附带轻量静态 lint `warnings` |
 | `duplicate_problem` | 否 | 复制题目目录至新 slug（`source_id`, `new_id`, 可选 `title`），保留 `problem.toml` 注释与未知字段 |
 | `manage_groups` | 视操作 | 管理持久化分组（`action: "list" \| "create" \| "rename" \| "delete" \| "reorder"`, 按需传 `name`/`new_name`/`order`）；仅 `list` 允许在 `--read-only` 下执行 |
-| `batch_update_problems` | 否 | 批量更新多题的分组、标签与 Rating（`ids`, 可选 `group`, `tags_add`, `tags_remove`, `rating`） |
+| `batch_update_problems` | 否 | 批量更新多题的分组、标签与难度（`ids`, 可选 `group`, `tags_add`, `tags_remove`, `difficulty`：1–5，`null` 清除） |
 | `batch_delete_problems` | 否 | 批量删除题目（`ids`），自动跳过被未冻结比赛引用的题目 |
 
 ### 3. 组卷、覆写与定稿（6 个）
@@ -154,21 +154,17 @@ title: MCP 服务接入
 
 | 工具名 | 只读 | 说明与核心参数 |
 | :--- | :---: | :--- |
-| `get_training_dashboard` | 是 | 读取融合 `oj_sync.db` 与当前工作区的训练统计（`window: "30d" \| "90d" \| "year" \| "all"`, 可选 `heatmap_year`, `tag_min_rating`） |
+| `get_training_dashboard` | 是 | 读取融合 `oj_sync.db` 与当前工作区的训练统计（`window: "30d" \| "90d" \| "year" \| "all"`, 可选 `heatmap_year`, `tag_min_difficulty`） |
 | `set_training_status` | 否 | 向 `training/logs.jsonl` 追加题目的手动状态变更并返回派生结果（`problem_id`, `status`, 可选 `platform` + `source_id`）；VP 题用 `board:<比赛 ID>/<题号>` 作为 `problem_id` |
-| `ingest_problem` | 否 | 按 URL 或 `(platform, problem_key)` 将外部 OJ 题目收入工作区题库，自动去重并补全元数据（可选 `id`, `title`, `tags`, `rating`, `initial_status`） |
+| `ingest_problem` | 否 | 按 URL 或 `(platform, problem_key)` 将外部 OJ 题目收入工作区题库，自动去重并补全元数据（可选 `id`, `title`, `tags`, `difficulty`, `initial_status`；平台原生难度只写入 `[[source]].difficulty`） |
 | `log_training_record` | 否 | 追加手动训练记录（支持工作区题目或独立外站/离线条目） |
 | `get_training_progression` | 是 | 读取全量历史派生的算法技能树 0–100 熟练度、激活题单、具体推荐题目（`recommended_problems`）与里程碑成就进度（可选 `preset`） |
 | `set_skill_status` | 否 | 原子更新 `training/skill-states.toml` 中指定技能树节点的手动状态（`node_id`, `status: "auto" \| "learning" \| "proficient"`） |
 | `list_problem_sheets` | 是 | 列出全部激活题单（内置、插件与工作区）的完成进度及归属许可摘要 |
 | `get_problem_sheet` | 是 | 按 `sheet_id` 读取单份题单的完整章节、题目 AC 状态与归属/许可详情 |
 | `upsert_problem_sheet` | 否 | 校验并原子写入工作区题单 `training/sheets/<id>.toml`（`id`, `name`, 可选 `description`, `attribution`, `sections`），受 `--read-only` 拦截 |
-| `get_oj_platforms_metadata` | 是 | 只读列出已发现的 `oj_source` 插件及其声明的原生 `[difficulty]`、生效 `[rating]`、`[oj]` 元信息与当前用户平台级 `difficulty_priorities` |
-| `list_difficulty_priorities` | 是 | 只读列出 `<dataDir>/sync_config.json` 中的平台级 `difficulty_priorities` 与 `<dataDir>/oj_sync.db` 中的单题 `problem_priority_overrides`（可选 `platform` 过滤） |
-| `set_platform_difficulty_priority` | 否 | 原子更新 `<dataDir>/sync_config.json` 中指定平台的难度优先级覆写（`platform`, 可选 `tiers` 映射表或 `offset` 整数），受 `--read-only` 拦截 |
-| `reset_platform_difficulty_priority` | 否 | 移除指定平台的用户级优先级覆写并恢复插件清单默认值（`platform`），受 `--read-only` 拦截 |
-| `set_problem_priority_override` | 否 | 在 `<dataDir>/oj_sync.db` 中设置单题 z-index 优先级覆写（`platform`, `problem_key`, `priority`），绝不写入工作区内容文件，受 `--read-only` 拦截 |
-| `reset_problem_priority_override` | 否 | 删除 `<dataDir>/oj_sync.db` 中的单题优先级覆写并回退至平台或插件默认值（`platform`, `problem_key`），受 `--read-only` 拦截 |
+| `get_oj_platforms_metadata` | 是 | 只读列出已发现的 `oj_source` 插件及其声明的原生 `[difficulty]`、生效 `[rating]`、`[oj]` 元信息（原生难度只作参考） |
+| `set_training_difficulty` | 否 | 设置或清除训练侧题目的自评难度（`keys`：如 `codeforces:1999a`、`board:<比赛>/<题号>`；`difficulty`：1 很简单 … 5 很难，`null` 清除），写入工作区 `training/difficulty.toml`，受 `--read-only` 拦截 |
 
 ### 6. 算法模板与团队参考手册（TRD）（8 个）
 

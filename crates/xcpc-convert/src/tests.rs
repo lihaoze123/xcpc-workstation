@@ -230,7 +230,7 @@ fn contest_overrides_and_editorials() {
         text: "## 做法\n\n贪心。\n\n### 引理 1\n\n成立。\n".into(),
     });
     p.meta.author = Some("某人".into());
-    p.meta.rating = Some(1700);
+    p.meta.difficulty = Some(xcpc_domain::Difficulty::Medium);
     p.meta.tags = vec!["greedy".into()];
     p.meta.sources = vec![xcpc_domain::Source {
         platform: "codeforces".into(),
@@ -266,7 +266,7 @@ fn contest_overrides_and_editorials() {
     assert!(doc.source.contains("\"show-metadata\": false"));
     assert!(doc.source.contains("book: \"statements\","));
     let doc = editorials(&Book::contest(&meta), &entries);
-    // Author, tags and sources, not the rating; `##` a subsection, `###` run in.
+    // Author, tags and sources, not the difficulty; `##` a subsection, `###` run in.
     assert!(
         doc.source.contains(
             "meta: (\"作者 某人\", \"greedy\", \"Codeforces 1A\",),\nbody: [\n\

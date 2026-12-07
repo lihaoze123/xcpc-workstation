@@ -31,10 +31,9 @@ pub struct WorkspaceProblemSummary {
     pub title: String,
     #[serde(default)]
     pub tags: Vec<String>,
+    /// Self-rated difficulty `1..=5` from `problem.toml`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub difficulty: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rating: Option<u32>,
+    pub difficulty: Option<xcpc_domain::Difficulty>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub time_limit: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -51,10 +50,9 @@ pub struct WorkspaceProblemDetail {
     pub title: String,
     #[serde(default)]
     pub tags: Vec<String>,
+    /// Self-rated difficulty `1..=5` from `problem.toml`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub difficulty: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rating: Option<u32>,
+    pub difficulty: Option<xcpc_domain::Difficulty>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub time_limit: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -191,10 +189,9 @@ pub struct CreateProblemInput {
     pub title: String,
     #[serde(default)]
     pub tags: Vec<String>,
-    #[serde(default)]
-    pub difficulty: Option<String>,
-    #[serde(default)]
-    pub rating: Option<u32>,
+    /// Self-rated difficulty `1..=5` from `problem.toml`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub difficulty: Option<xcpc_domain::Difficulty>,
     #[serde(default, alias = "timeLimit")]
     pub time_limit: Option<String>,
     #[serde(default, alias = "memoryLimit")]
@@ -213,10 +210,13 @@ pub struct UpdateProblemPatch {
     pub title: Option<String>,
     #[serde(default)]
     pub tags: Option<Vec<String>>,
-    #[serde(default)]
-    pub difficulty: Option<String>,
-    #[serde(default)]
-    pub rating: Option<u32>,
+    /// Difficulty `1..=5`: omit to keep, `null` to clear.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub difficulty: Option<Option<xcpc_domain::Difficulty>>,
     #[serde(default, alias = "timeLimit")]
     pub time_limit: Option<String>,
     #[serde(default, alias = "memoryLimit")]
@@ -395,13 +395,11 @@ fn project_problem_detail(ws: &Workspace, id: &str) -> Result<Option<WorkspacePr
             url: s.url.clone(),
         })
         .collect();
-    let difficulty = problem.meta.rating.map(|r| r.to_string());
     Ok(Some(WorkspaceProblemDetail {
         id: problem.id,
         title: problem.meta.title,
         tags: problem.meta.tags,
-        difficulty,
-        rating: problem.meta.rating,
+        difficulty: problem.meta.difficulty,
         time_limit: problem.meta.limits.time,
         memory_limit: problem.meta.limits.memory,
         source,
@@ -438,13 +436,11 @@ impl WorkspaceReader for StorageWorkspaceBridge {
         let mut out = Vec::with_capacity(ids.len());
         for id in ids {
             if let Ok(p) = self.workspace.load_problem(&id) {
-                let difficulty = p.meta.rating.map(|r| r.to_string());
                 out.push(WorkspaceProblemSummary {
                     id,
                     title: p.meta.title,
                     tags: p.meta.tags,
-                    difficulty,
-                    rating: p.meta.rating,
+                    difficulty: p.meta.difficulty,
                     time_limit: p.meta.limits.time,
                     memory_limit: p.meta.limits.memory,
                     sample_count: p.samples.len(),
@@ -618,7 +614,6 @@ impl WorkspaceWriter for StorageWorkspaceBridge {
         let opts = CreateProblemOptions {
             sources: Vec::new(),
             tags: input.tags,
-            rating: input.rating,
             difficulty: input.difficulty,
         };
         self.workspace
@@ -685,19 +680,15 @@ impl WorkspaceWriter for StorageWorkspaceBridge {
         check_id(id).map_err(|e| PluginError::InvalidArgument(e.to_string()))?;
         let existing = self.workspace.load_problem(id).map_err(map_storage_err)?;
 
-        let rating_patch = match (patch.rating, patch.difficulty) {
-            (Some(r), _) => Patch::Set(r),
-            (None, Some(v)) if v.trim().is_empty() => Patch::Clear,
-            (None, Some(v)) => match v.trim().parse::<u32>() {
-                Ok(r) => Patch::Set(r),
-                Err(_) => Patch::Keep,
-            },
-            (None, None) => Patch::Keep,
+        let difficulty_patch = match patch.difficulty {
+            None => Patch::Keep,
+            Some(None) => Patch::Clear,
+            Some(Some(d)) => Patch::Set(d),
         };
         let meta_patch = ProblemMetaPatch {
             title: patch.title,
             tags: patch.tags,
-            rating: rating_patch,
+            difficulty: difficulty_patch,
             limits: LimitsPatch {
                 time: match patch.time_limit {
                     Some(v) if !v.trim().is_empty() => Patch::Set(v),
@@ -845,4 +836,15 @@ impl WorkspaceWriter for StorageWorkspaceBridge {
             PluginError::InvalidPackage(format!("failed to load upserted snippet '{slug}'"))
         })
     }
+}
+
+/// Deserializes a present field (including `null`) as `Some(..)`, so a missing field stays `None`.
+fn deserialize_present<'de, D, T>(
+    deserializer: D,
+) -> std::result::Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
 }

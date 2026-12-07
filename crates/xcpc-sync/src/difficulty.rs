@@ -1,27 +1,104 @@
-//! Unified 3-tier cross-platform difficulty priority (z-index) resolver and native difficulty
-//! display lookup.
+//! Problem difficulty (Phase 11E).
 //!
-//! Resolution precedence for `(platform, problem_key, raw_rating)`:
-//! 1. Per-problem user override in `<dataDir>/oj_sync.db` (`problem_priority_overrides`).
-//! 2. Platform-level user override in `<dataDir>/sync_config.json` (`difficulty_priorities`):
-//!    - `kind = "tiers"`: looks up `tiers[raw_rating]`;
-//!    - `kind = "rating"`: computes `raw_rating + offset` when `offset` is set.
-//! 3. Plugin manifest `[difficulty]` default:
-//!    - `kind = "tiers"`: matched tier's `priority`;
-//!    - `kind = "rating"`: matched tier's explicit `priority` if set, otherwise `raw_rating`;
-//!    - Undeclared platform with `raw_rating`: falls back to `raw_rating`.
+//! - [`DifficultyBook`]: the user's own 5-level difficulty, the only difficulty the app groups,
+//!   filters, and aggregates by. Self-ratings live in the workspace `training/difficulty.toml`;
+//!   a problem without one falls back to the matching library problem's `problem.toml`
+//!   `difficulty`.
+//! - [`DifficultyResolver`]: read-only display of a platform's native difficulty (tier label and
+//!   color from the plugin `[difficulty]` spec). Never converted, compared, or aggregated.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
+use xcpc_domain::{Difficulty, ProblemMeta, normalize_training_key, training_key};
 use xcpc_plugin::{
     DifficultyKind, DifficultySpec, PluginCapability, PluginManager, PluginManifest,
 };
+use xcpc_storage::Workspace;
 
-use crate::config::{PlatformDifficultyPriority, SyncConfig};
-use crate::db::{ProblemPriorityOverride, SyncDb};
 use crate::error::Result;
+
+/// Self-rated difficulty lookup for training-side problems.
+#[derive(Debug, Clone, Default)]
+pub struct DifficultyBook {
+    self_rated: HashMap<String, Difficulty>,
+    library_by_source: HashMap<String, Difficulty>,
+    library_by_id: HashMap<String, Difficulty>,
+}
+
+impl DifficultyBook {
+    /// Builds a book from self-ratings keyed by training key (`codeforces:1999a`).
+    pub fn new(self_rated: BTreeMap<String, Difficulty>) -> Self {
+        Self {
+            self_rated: self_rated
+                .into_iter()
+                .map(|(k, v)| (normalize_training_key(&k), v))
+                .collect(),
+            ..Self::default()
+        }
+    }
+
+    /// Adds library problems' `problem.toml` difficulty as the fallback for their sources.
+    pub fn with_library<'a>(
+        mut self,
+        problems: impl IntoIterator<Item = (&'a str, &'a ProblemMeta)>,
+    ) -> Self {
+        for (id, meta) in problems {
+            let Some(d) = meta.difficulty else {
+                continue;
+            };
+            self.library_by_id.insert(id.to_owned(), d);
+            for src in &meta.sources {
+                if src.platform.trim().is_empty() || src.id.trim().is_empty() {
+                    continue;
+                }
+                self.library_by_source
+                    .entry(training_key(&src.platform, &src.id))
+                    .or_insert(d);
+            }
+        }
+        self
+    }
+
+    /// Reads `training/difficulty.toml` and the library's difficulties from `workspace`.
+    pub fn from_workspace(workspace: &Workspace) -> Result<Self> {
+        let self_rated = workspace.read_training_difficulties()?;
+        let mut metas = Vec::new();
+        for id in workspace.list_problems()? {
+            if let Ok(meta) = workspace.load_problem_meta(&id) {
+                metas.push((id, meta));
+            }
+        }
+        Ok(Self::new(self_rated).with_library(metas.iter().map(|(id, m)| (id.as_str(), m))))
+    }
+
+    /// Difficulty of `(platform, problem_key)`: self-rated first, then the library fallback.
+    pub fn get(&self, platform: &str, problem_key: &str) -> Option<Difficulty> {
+        self.get_key(&training_key(platform, problem_key))
+    }
+
+    /// Difficulty by training key (`codeforces:1999a`, `board:<contest>/<label>`).
+    pub fn get_key(&self, key: &str) -> Option<Difficulty> {
+        let key = normalize_training_key(key);
+        self.self_rated
+            .get(&key)
+            .or_else(|| self.library_by_source.get(&key))
+            .copied()
+    }
+
+    /// Self-rated difficulty only (no library fallback).
+    pub fn self_rated(&self, platform: &str, problem_key: &str) -> Option<Difficulty> {
+        self.self_rated
+            .get(&training_key(platform, problem_key))
+            .copied()
+    }
+
+    /// Library `problem.toml` difficulty of workspace problem `id`.
+    pub fn for_problem_id(&self, id: &str) -> Option<Difficulty> {
+        self.library_by_id.get(id).copied()
+    }
+}
 
 /// Native display metadata for a problem's difficulty on its home platform.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,204 +112,71 @@ pub struct NativeDifficultyDisplay {
     pub kind: DifficultyKind,
 }
 
-/// Resolves cross-platform z-index priorities and native difficulty display metadata.
+/// Resolves native difficulty display metadata from the plugins' `[difficulty]` specs.
 #[derive(Debug, Clone, Default)]
 pub struct DifficultyResolver {
     platform_specs: HashMap<String, DifficultySpec>,
-    platform_overrides: HashMap<String, PlatformDifficultyPriority>,
-    problem_overrides: HashMap<(String, String), i64>,
 }
 
 impl DifficultyResolver {
-    /// Builds a resolver from explicit specs, platform overrides, and per-problem overrides.
-    pub fn new(
-        platform_specs: HashMap<String, DifficultySpec>,
-        platform_overrides: HashMap<String, PlatformDifficultyPriority>,
-        problem_overrides: HashMap<(String, String), i64>,
-    ) -> Self {
-        let specs = platform_specs
-            .into_iter()
-            .map(|(k, v)| (k.trim().to_ascii_lowercase(), v))
-            .collect();
-        let p_over = platform_overrides
-            .into_iter()
-            .map(|(k, v)| (k.trim().to_ascii_lowercase(), v))
-            .collect();
-        let prob_over = problem_overrides
-            .into_iter()
-            .map(|((p, k), v)| {
-                (
-                    (p.trim().to_ascii_lowercase(), k.trim().to_ascii_lowercase()),
-                    v,
-                )
-            })
-            .collect();
+    /// Builds a resolver from explicit `platform -> [difficulty]` specs.
+    pub fn new(platform_specs: HashMap<String, DifficultySpec>) -> Self {
         Self {
-            platform_specs: specs,
-            platform_overrides: p_over,
-            problem_overrides: prob_over,
+            platform_specs: platform_specs
+                .into_iter()
+                .map(|(k, v)| (k.trim().to_ascii_lowercase(), v))
+                .collect(),
         }
     }
 
-    /// Builds a resolver from loaded plugin manifests, `SyncConfig`, and `SyncDb`.
-    pub fn from_sources(
-        manifests: &[PluginManifest],
-        config: &SyncConfig,
-        db: &SyncDb,
-    ) -> Result<Self> {
+    /// Builds a resolver from loaded plugin manifests.
+    pub fn from_manifests(manifests: &[PluginManifest]) -> Self {
         let mut specs = HashMap::new();
         for manifest in manifests {
             if let Some(ref diff) = manifest.difficulty {
-                specs.insert(manifest.id.trim().to_ascii_lowercase(), diff.clone());
+                specs.insert(manifest.id.clone(), diff.clone());
             }
         }
-        let overrides = db.list_problem_priority_overrides(None)?;
-        Ok(Self::from_parts(specs, config, &overrides))
+        Self::new(specs)
     }
 
-    /// Builds a resolver backed by built-in OJ plugin manifests (Codeforces, AtCoder),
-    /// `SyncConfig`, and `SyncDb`. Used as the default when no `data_dir` is provided.
-    pub fn from_builtin_and_db(config: &SyncConfig, db: &SyncDb) -> Result<Self> {
+    /// Builds a resolver from the built-in OJ plugin manifests (Codeforces, AtCoder).
+    pub fn from_builtin() -> Self {
         let mut specs = HashMap::new();
         for builtin in xcpc_plugin::builtin::BUILTIN_PLUGINS {
             if let Ok(manifest) = PluginManifest::from_toml_str(builtin.manifest_toml)
                 && let Some(diff) = manifest.difficulty
             {
-                specs.insert(manifest.id.trim().to_ascii_lowercase(), diff);
+                specs.insert(manifest.id, diff);
             }
         }
-        let overrides = db.list_problem_priority_overrides(None)?;
-        Ok(Self::from_parts(specs, config, &overrides))
+        Self::new(specs)
     }
 
-    /// Builds a resolver by discovering all installed (and built-in) `oj_source` plugins
-    /// under `data_dir`, combined with `config` and `db`.
-    pub fn from_data_dir(data_dir: &Path, config: &SyncConfig, db: &SyncDb) -> Result<Self> {
-        let mut specs = HashMap::new();
+    /// Builds a resolver from all installed (and built-in) `oj_source` plugins under `data_dir`.
+    pub fn from_data_dir(data_dir: &Path) -> Self {
         let pm = PluginManager::new(data_dir);
-        if let Ok(plugins) = pm.list_plugins() {
-            for plugin in plugins {
-                if plugin
-                    .manifest
-                    .capabilities
-                    .contains(&PluginCapability::OjSource)
-                    && let Some(diff) = plugin.manifest.difficulty
-                {
-                    specs.insert(plugin.manifest.id.trim().to_ascii_lowercase(), diff);
-                }
-            }
-        } else {
-            // Fall back to built-in manifests if plugin listing fails.
-            for builtin in xcpc_plugin::builtin::BUILTIN_PLUGINS {
-                if let Ok(manifest) = PluginManifest::from_toml_str(builtin.manifest_toml)
-                    && let Some(diff) = manifest.difficulty
-                {
-                    specs.insert(manifest.id.trim().to_ascii_lowercase(), diff);
-                }
+        let Ok(plugins) = pm.list_plugins() else {
+            return Self::from_builtin();
+        };
+        let mut specs = HashMap::new();
+        for plugin in plugins {
+            if plugin
+                .manifest
+                .capabilities
+                .contains(&PluginCapability::OjSource)
+                && let Some(diff) = plugin.manifest.difficulty
+            {
+                specs.insert(plugin.manifest.id, diff);
             }
         }
-        let overrides = db.list_problem_priority_overrides(None)?;
-        Ok(Self::from_parts(specs, config, &overrides))
-    }
-
-    fn from_parts(
-        specs: HashMap<String, DifficultySpec>,
-        config: &SyncConfig,
-        overrides: &[ProblemPriorityOverride],
-    ) -> Self {
-        let platform_overrides = config
-            .difficulty_priorities
-            .iter()
-            .map(|(k, v)| (k.trim().to_ascii_lowercase(), v.clone()))
-            .collect();
-        let problem_overrides = overrides
-            .iter()
-            .map(|row| {
-                (
-                    (
-                        row.platform.trim().to_ascii_lowercase(),
-                        row.problem_key.trim().to_ascii_lowercase(),
-                    ),
-                    row.priority,
-                )
-            })
-            .collect();
-        Self {
-            platform_specs: specs,
-            platform_overrides,
-            problem_overrides,
-        }
+        Self::new(specs)
     }
 
     /// Returns the `[difficulty]` spec declared for `platform`, if any.
     pub fn difficulty_spec(&self, platform: &str) -> Option<&DifficultySpec> {
         self.platform_specs
             .get(&platform.trim().to_ascii_lowercase())
-    }
-
-    /// Returns `true` if the user has a per-problem priority override for `(platform, problem_key)`.
-    pub fn has_problem_override(&self, platform: &str, problem_key: &str) -> bool {
-        let p = platform.trim().to_ascii_lowercase();
-        let k = problem_key.trim().to_ascii_lowercase();
-        self.problem_overrides.contains_key(&(p, k))
-    }
-
-    /// Computes the effective cross-platform z-index priority following the 3-tier precedence chain:
-    /// 1. Per-problem override in `oj_sync.db`
-    /// 2. Platform-level user override in `sync_config.json`
-    /// 3. Plugin manifest `[difficulty]` default (or `raw_rating` fallback)
-    pub fn resolve_priority(
-        &self,
-        platform: &str,
-        problem_key: &str,
-        raw_rating: Option<i64>,
-    ) -> Option<i64> {
-        let p = platform.trim().to_ascii_lowercase();
-        let k = problem_key.trim().to_ascii_lowercase();
-
-        // Tier 1: Per-problem user override (highest precedence, even when raw_rating is None).
-        if let Some(&override_prio) = self.problem_overrides.get(&(p.clone(), k)) {
-            return Some(override_prio);
-        }
-
-        let raw = raw_rating?;
-        let spec = self.platform_specs.get(&p);
-
-        // Tier 2: Platform-level user override in sync_config.json.
-        if let Some(plat_over) = self.platform_overrides.get(&p) {
-            match spec.map(|s| s.kind) {
-                Some(DifficultyKind::Tiers) => {
-                    if let Some(&prio) = plat_over.tiers.get(&raw) {
-                        return Some(prio);
-                    }
-                }
-                Some(DifficultyKind::Rating) | None => {
-                    if let Some(offset) = plat_over.offset {
-                        return Some(raw.saturating_add(offset));
-                    }
-                    if let Some(&prio) = plat_over.tiers.get(&raw) {
-                        return Some(prio);
-                    }
-                }
-            }
-        }
-
-        // Tier 3: Plugin manifest [difficulty] default, fallback raw_rating.
-        if let Some(spec) = spec {
-            match spec.kind {
-                DifficultyKind::Tiers => spec.match_tier(raw).and_then(|tier| tier.priority),
-                DifficultyKind::Rating => {
-                    if let Some(tier) = spec.match_tier(raw)
-                        && let Some(prio) = tier.priority
-                    {
-                        return Some(prio);
-                    }
-                    Some(raw)
-                }
-            }
-        } else {
-            Some(raw)
-        }
     }
 
     /// Resolves native difficulty display metadata (`label`, `label_en`, `color`, `kind`) for a
@@ -254,5 +198,42 @@ impl DifficultyResolver {
             color: tier.color.clone(),
             kind: spec.kind,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use xcpc_domain::Source;
+
+    #[test]
+    fn self_rating_wins_over_library_fallback() {
+        let mut self_rated = BTreeMap::new();
+        self_rated.insert("Codeforces:1999A".to_owned(), Difficulty::Hard);
+        let lib = ProblemMeta {
+            title: "x".into(),
+            difficulty: Some(Difficulty::Easy),
+            sources: vec![
+                Source {
+                    platform: "codeforces".into(),
+                    id: "1999A".into(),
+                    url: None,
+                    difficulty: None,
+                },
+                Source {
+                    platform: "luogu".into(),
+                    id: "CF1999A".into(),
+                    url: None,
+                    difficulty: None,
+                },
+            ],
+            ..Default::default()
+        };
+        let book = DifficultyBook::new(self_rated).with_library([("two-sum", &lib)]);
+        assert_eq!(book.get("codeforces", "1999a"), Some(Difficulty::Hard));
+        assert_eq!(book.get("LUOGU", "cf1999a"), Some(Difficulty::Easy));
+        assert_eq!(book.self_rated("luogu", "CF1999A"), None);
+        assert_eq!(book.for_problem_id("two-sum"), Some(Difficulty::Easy));
+        assert_eq!(book.get("atcoder", "abc1_a"), None);
     }
 }

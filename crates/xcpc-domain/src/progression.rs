@@ -506,7 +506,6 @@ pub enum AchievementKind {
 pub enum AchievementMetric {
     // Cumulative / counting metrics
     AcCount,
-    MaxSolvedRating,
     LongestStreakDays,
     ContestCount,
     EditorialCount,
@@ -539,8 +538,9 @@ pub enum AchievementMetric {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AchievementRule {
     pub metric: AchievementMetric,
+    /// Minimum self-rated difficulty of the counted problems (Phase 11E).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub min_rating: Option<i64>,
+    pub min_difficulty: Option<crate::Difficulty>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -570,7 +570,7 @@ impl AchievementRule {
     pub fn new(metric: AchievementMetric) -> Self {
         Self {
             metric,
-            min_rating: None,
+            min_difficulty: None,
             tags: Vec::new(),
             platform: None,
             domain_id: None,
@@ -1312,15 +1312,15 @@ mod tests {
     }
 
     #[test]
-    fn builtin_43_achievements_are_valid() {
+    fn builtin_42_achievements_are_valid() {
         let achievements = builtin_default_achievements();
-        assert_eq!(achievements.len(), 43);
+        assert_eq!(achievements.len(), 42);
         assert_eq!(
             achievements
                 .iter()
                 .filter(|a| a.kind == AchievementKind::Tiered)
                 .count(),
-            20
+            19
         );
         assert_eq!(
             achievements

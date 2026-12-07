@@ -45,8 +45,8 @@ export interface WorkspaceProblemSummary {
   id: string;
   title: string;
   tags: string[];
-  difficulty?: string;
-  rating?: number;
+  /** Difficulty 1 (very easy) .. 5 (very hard), from `problem.toml`. */
+  difficulty?: 1 | 2 | 3 | 4 | 5;
   time_limit?: string;
   memory_limit?: string;
   sample_count?: number;
@@ -57,8 +57,8 @@ export interface WorkspaceProblemDetail {
   id: string;
   title: string;
   tags: string[];
-  difficulty?: string;
-  rating?: number;
+  /** Difficulty 1 (very easy) .. 5 (very hard), from `problem.toml`. */
+  difficulty?: 1 | 2 | 3 | 4 | 5;
   time_limit?: string;
   memory_limit?: string;
   source?: WorkspaceProblemSource[];
@@ -129,8 +129,8 @@ export interface CreateProblemInput {
   id: string;
   title: string;
   tags?: string[];
-  difficulty?: string;
-  rating?: number;
+  /** Difficulty 1 (very easy) .. 5 (very hard). */
+  difficulty?: 1 | 2 | 3 | 4 | 5;
   time_limit?: string;
   memory_limit?: string;
   statement_md?: string;
@@ -141,8 +141,8 @@ export interface CreateProblemInput {
 export interface UpdateProblemPatch {
   title?: string;
   tags?: string[];
-  difficulty?: string;
-  rating?: number;
+  /** Difficulty 1 (very easy) .. 5 (very hard); `null` clears it, omit to keep. */
+  difficulty?: 1 | 2 | 3 | 4 | 5 | null;
   time_limit?: string;
   memory_limit?: string;
   statement_md?: string;
@@ -319,7 +319,6 @@ export interface ProblemDraft {
   statement_md: string;
   editorial_md?: string;
   tags?: string[];
-  rating?: number;
   time_limit?: string;
   memory_limit?: string;
   samples: DraftSample[];
@@ -372,8 +371,6 @@ export interface DifficultyTierSpec {
   label_en?: string;
   /** Hex color (`#rgb`, `#rrggbb`, or `#rrggbbaa`). */
   color: string;
-  /** Default cross-platform z-index priority (required when `kind === "tiers"`, optional anchor for `"rating"`). */
-  priority?: number;
 }
 
 export interface DifficultySpec {
@@ -810,7 +807,6 @@ export type AchievementKind = "tiered" | "highlight" | "hidden";
 
 export type AchievementMetric =
   | "ac_count"
-  | "max_solved_rating"
   | "longest_streak_days"
   | "contest_count"
   | "editorial_count"
@@ -839,7 +835,8 @@ export type AchievementMetric =
 
 export interface AchievementRule {
   metric: AchievementMetric;
-  min_rating?: number;
+  /** Minimum self-rated difficulty, 1 (very easy) .. 5 (very hard). */
+  min_difficulty?: 1 | 2 | 3 | 4 | 5;
   tags?: string[];
   platform?: string;
   domain_id?: string;

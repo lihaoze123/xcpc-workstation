@@ -22,7 +22,7 @@ hide:
 [GitHub Releases](https://github.com/lihaoze123/xcpc-workstation/releases){ .md-button }
 </div>
 
-![XCPC Workstation 训练看板总览：跨平台核心指标、成长进度、过去一年热力图、原生难度分布与趋势、标签统计与多平台 Rating 曲线](assets/images/training.png){ .xcpc-hero-shot }
+![XCPC Workstation 训练看板总览：跨平台核心指标、成长进度、过去一年热力图、自评难度分布、标签统计与多平台 Rating 曲线](assets/images/training.png){ .xcpc-hero-shot }
 
 </div>
 
@@ -33,7 +33,7 @@ hide:
 <div class="xcpc-grid">
   <a class="xcpc-card" href="training/">
     <div class="xcpc-card-title">训练看板与成长</div>
-    <p class="xcpc-card-desc">内置 Codeforces / AtCoder 增量同步，支持就地安装洛谷 / 牛客 / QOJ 扩展与内置网页登录；运行时合并外部提交与本地日志，提供热力图、原生难度分布与趋势、Rating 曲线，以及算法技能树、三层题单与里程碑成就。</p>
+    <p class="xcpc-card-desc">内置 Codeforces / AtCoder 增量同步，支持就地安装洛谷 / 牛客 / QOJ 扩展与内置网页登录；运行时合并外部提交与本地日志，提供热力图、自评难度分布、Rating 曲线，以及算法技能树、三层题单与里程碑成就。</p>
   </a>
   <a class="xcpc-card" href="info/">
     <div class="xcpc-card-title">信息中心</div>

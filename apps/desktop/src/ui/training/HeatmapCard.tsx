@@ -5,6 +5,7 @@
 
 import { Canvas, colorScheme, computed, signal, Text, View } from "nsh";
 import { t } from "../i18n";
+import { difficultyLabel } from "../logic";
 import { SANS, token } from "../theme";
 import { isEn } from "./locale";
 import { SECTION_HEAD_GAP, SectionTitle } from "./OverviewSection";
@@ -83,18 +84,11 @@ export function HeatmapCard(props: { cells: readonly HeatmapCell[]; endDate?: Da
   const readout = () => {
     const d = readoutDay();
     if (!d) return "";
-    const lbl = isEn() ? d.topProblemLabelEn || d.topProblemLabel : d.topProblemLabel;
-    const diff =
-      lbl && lbl.trim() !== ""
-        ? lbl
-        : d.topProblemRawRating != null
-          ? String(d.topProblemRawRating)
-          : d.maxRating != null
-            ? String(d.maxRating)
-            : null;
+    const diff = d.topDifficulty != null ? difficultyLabel(d.topDifficulty) : null;
     if (d.acCount > 0 && diff) {
       const plat = d.topProblemPlatform ? platformDisplayName(d.topProblemPlatform, isEn()) : "";
-      return t("training.heatmap.dayHardest", { count: d.acCount, platform: plat, difficulty: diff })
+      const problem = `${plat} ${d.topProblemKey ?? ""}`;
+      return t("training.heatmap.dayHardest", { count: d.acCount, problem, difficulty: diff })
         .replace(/\s{2,}/g, " ")
         .trim();
     }

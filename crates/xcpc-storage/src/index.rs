@@ -8,8 +8,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use xcpc_domain::{
-    ContestMeta, ContestStats, FuzzyHit, FuzzyMatchKind, GroupFilter, GroupSummary, Language,
-    ProblemSummary, RatingBand, SearchQuery, check_id, normalize_group_name,
+    ContestMeta, ContestStats, DifficultyDistribution, FuzzyHit, FuzzyMatchKind, GroupFilter,
+    GroupSummary, Language, ProblemSummary, SearchQuery, check_id, normalize_group_name,
 };
 
 use crate::{Error, Result, Workspace};
@@ -284,13 +284,13 @@ impl WorkspaceIndex {
         for entry in self.problems.values() {
             let summary = &entry.summary;
 
-            if let Some(min) = query.rating_min
-                && summary.rating.is_none_or(|r| r < min)
+            if let Some(min) = query.difficulty_min
+                && summary.difficulty.is_none_or(|r| r < min)
             {
                 continue;
             }
-            if let Some(max) = query.rating_max
-                && summary.rating.is_none_or(|r| r > max)
+            if let Some(max) = query.difficulty_max
+                && summary.difficulty.is_none_or(|r| r > max)
             {
                 continue;
             }
@@ -355,24 +355,22 @@ impl WorkspaceIndex {
         ranked.into_iter().map(|(_, s)| s.clone()).collect()
     }
 
-    /// Computes difficulty distribution (6 rating bands + `unrated`) and tag counts for
-    /// a contest's problems.
+    /// Computes difficulty distribution (5 levels + unrated) and tag counts for a
+    /// contest's problems.
     pub fn contest_stats(&self, contest: &ContestMeta) -> ContestStats {
-        let mut rating_distribution: BTreeMap<RatingBand, usize> =
-            RatingBand::ALL.into_iter().map(|band| (band, 0)).collect();
+        let mut difficulty_distribution = DifficultyDistribution::default();
         let mut tag_map: BTreeMap<String, usize> = BTreeMap::new();
 
         for item in &contest.problems {
             match self.problems.get(&item.id) {
                 Some(entry) => {
-                    let band = RatingBand::from_rating(entry.summary.rating.map(i64::from));
-                    *rating_distribution.entry(band).or_insert(0) += 1;
+                    difficulty_distribution.add(entry.summary.difficulty);
                     for tag in &entry.summary.tags {
                         *tag_map.entry(tag.clone()).or_insert(0) += 1;
                     }
                 }
                 None => {
-                    *rating_distribution.entry(RatingBand::Unrated).or_insert(0) += 1;
+                    difficulty_distribution.add(None);
                 }
             }
         }
@@ -382,7 +380,7 @@ impl WorkspaceIndex {
 
         ContestStats {
             problem_count: contest.problems.len(),
-            rating_distribution,
+            difficulty_distribution,
             tag_counts,
         }
     }
@@ -546,7 +544,7 @@ fn load_indexed_problem(ws: &Workspace, id: &str) -> Result<IndexedProblem> {
         id: problem.id.clone(),
         title: problem.meta.title.clone(),
         group,
-        rating: problem.meta.rating,
+        difficulty: problem.meta.difficulty,
         tags: problem.meta.tags,
         sources: problem.meta.sources,
         has_editorial: problem.editorial.is_some(),

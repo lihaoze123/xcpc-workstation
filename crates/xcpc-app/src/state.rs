@@ -13,7 +13,7 @@ use std::time::{Instant, SystemTime};
 use xcpc_convert::publish::{self, Kind, MergedBookOptions, Target};
 use xcpc_domain::{
     BatchItemStatus, ContestMetaPatch, FuzzyMatchKind, GroupFilter, Language, Patch, Problem,
-    RatingBand, SearchQuery, check_id,
+    SearchQuery, check_id,
 };
 use xcpc_engine::{Compiled, Engine, FontOptions};
 use xcpc_storage::{
@@ -35,11 +35,12 @@ use crate::types::{
     PackageBuildStatusJs, PackageCreateResultJs, PackageFileContentJs, PackageInitResultJs,
     PackageInspectionResultJs, PdfFreshnessJs, PolygonImportResultJs, PreviewDiagnostic,
     PreviewRequest, PreviewResult, PreviewStart, PreviewView, ProblemAssetJs, ProblemDetailJs,
-    ProblemMetaPatchJs, ProblemSearchQuery, ProblemSummaryJs, RatingBucketJs, SamplePairJs,
+    ProblemMetaPatchJs, ProblemSearchQuery, ProblemSummaryJs, SamplePairJs,
     SavePackageFileResultJs, SaveResult, TagCountJs, TestCasePreviewJs, ToolchainStatusJs,
     UnfreezeDiffResultJs, UnfreezeProblemDiffJs, WatchEventJs, WorkspaceContest, WorkspaceFacets,
-    WorkspaceFile, WorkspaceInfo, WorkspaceItem, WorkspaceProblem, diff_kind_str, extract_report,
-    first_error, limits_to_js, parse_namespaced_options_json, source_to_js,
+    WorkspaceFile, WorkspaceInfo, WorkspaceItem, WorkspaceProblem, diff_kind_str,
+    difficulty_from_js, difficulty_to_js, extract_report, first_error, limits_to_js,
+    parse_namespaced_options_json, source_to_js,
 };
 
 /// Compacts the process heap and, when `trim_ws` is true (genuine idle after leaving Studio),
@@ -1209,8 +1210,8 @@ impl State {
         let core_query = SearchQuery {
             text: query.text,
             tags: query.tags,
-            rating_min: query.rating_min,
-            rating_max: query.rating_max,
+            difficulty_min: difficulty_from_js(query.difficulty_min),
+            difficulty_max: difficulty_from_js(query.difficulty_max),
             platform: query.platform,
             group,
         };
@@ -1237,7 +1238,7 @@ impl State {
                     id: p.id,
                     title: p.title,
                     group: p.group,
-                    rating: p.rating,
+                    difficulty: difficulty_to_js(p.difficulty),
                     tags: p.tags,
                     sources: p.sources.iter().map(source_to_js).collect(),
                     has_editorial: p.has_editorial,
@@ -1384,7 +1385,7 @@ impl State {
             id: problem.id,
             title: problem.meta.title,
             group: problem.meta.group,
-            rating: problem.meta.rating,
+            difficulty: difficulty_to_js(problem.meta.difficulty),
             tags: problem.meta.tags,
             author: problem.meta.author,
             limits: limits_to_js(&problem.meta.limits),
@@ -1748,12 +1749,20 @@ impl State {
         }
     }
 
-    pub fn batch_set_rating(&self, ids: &[String], rating: Option<u32>) -> BatchMutationResultJs {
+    pub fn batch_set_difficulty(
+        &self,
+        ids: &[String],
+        difficulty: Option<u32>,
+    ) -> BatchMutationResultJs {
         let ws = self.core.lock().unwrap().workspace.clone();
         let Some(ws) = ws else {
             return BatchMutationResultJs::err("no_workspace", "no workspace open");
         };
-        match ws.batch_set_rating(ids, rating) {
+        let level = difficulty_from_js(difficulty);
+        if difficulty.is_some() && level.is_none() {
+            return BatchMutationResultJs::err("invalid", "difficulty must be 1..=5");
+        }
+        match ws.batch_set_difficulty(ids, level) {
             Ok(report) => {
                 if report.succeeded > 0 {
                     {
@@ -1929,7 +1938,7 @@ impl State {
                             overridden_show_metadata: false,
                             statement: statement_path(&p, meta.language),
                             editorial: format!("{}/editorial.md", p.dir),
-                            rating: p.meta.rating,
+                            difficulty: difficulty_to_js(p.meta.difficulty),
                             tags: p.meta.tags,
                             options_json: opts_json.clone(),
                             original_options_json: opts_json,
@@ -2003,7 +2012,7 @@ impl State {
                                 overridden_show_metadata,
                                 statement: stmt_path,
                                 editorial: format!("problems/{}/editorial.md", item.id),
-                                rating: p_meta.rating,
+                                difficulty: difficulty_to_js(p_meta.difficulty),
                                 tags: p_meta.tags,
                                 options_json,
                                 original_options_json,
@@ -2031,7 +2040,7 @@ impl State {
                                 overridden_show_metadata,
                                 statement: format!("problems/{}/statement.md", item.id),
                                 editorial: format!("problems/{}/editorial.md", item.id),
-                                rating: None,
+                                difficulty: None,
                                 tags: Vec::new(),
                                 options_json: override_options_json.clone(),
                                 original_options_json: "{}".into(),
@@ -2093,13 +2102,6 @@ impl State {
             }
         };
 
-        let rating_distribution = RatingBand::ALL
-            .into_iter()
-            .map(|band| RatingBucketJs {
-                band: band.label().to_owned(),
-                count: *stats.rating_distribution.get(&band).unwrap_or(&0) as u32,
-            })
-            .collect();
         let tag_counts = stats
             .tag_counts
             .into_iter()
@@ -2111,7 +2113,13 @@ impl State {
 
         ContestStatsJs {
             problem_count: stats.problem_count as u32,
-            rating_distribution,
+            difficulty_levels: stats
+                .difficulty_distribution
+                .levels
+                .iter()
+                .map(|&n| n as u32)
+                .collect(),
+            unrated_count: stats.difficulty_distribution.unrated as u32,
             tag_counts,
             error: None,
         }

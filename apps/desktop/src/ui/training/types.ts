@@ -47,15 +47,11 @@ export interface HeatmapCell {
   date: string;
   ac_count: number;
   submission_count: number;
-  max_rating?: number | null;
-  max_priority?: number | null;
   top_problem_platform?: string | null;
   top_problem_key?: string | null;
   top_problem_title?: string | null;
-  top_problem_raw_rating?: number | null;
-  top_problem_label?: string | null;
-  top_problem_label_en?: string | null;
-  top_problem_color?: string | null;
+  /** Self-rated difficulty (1..5) of the hardest problem solved that day. */
+  top_difficulty?: number | null;
 }
 
 export interface RatingPoint {
@@ -73,29 +69,16 @@ export interface PlatformRatingSeries {
   points: RatingPoint[];
 }
 
-export interface DifficultyTrendPoint {
-  period: string;
-  p25?: number | null;
-  p75?: number | null;
-  median?: number | null;
-  ac_count: number;
-  rated_ac_count: number;
-}
-
-export interface DifficultyBucket {
-  label: string;
-  min_rating?: number | null;
-  max_rating?: number | null;
-  ac_count: number;
+/** Solved problems per self-rated level (`levels[0]` = 很简单 .. `levels[4]` = 很难). */
+export interface DifficultyDistribution {
+  levels: number[];
+  unrated: number;
 }
 
 export interface TagStat {
   tag: string;
   ac_count: number;
-  avg_rating?: number | null;
 }
-
-export type SubmissionsSortBy = "submitted_at" | "priority_desc" | "priority_asc";
 
 export interface SubmissionViewRow {
   platform: string;
@@ -110,8 +93,8 @@ export interface SubmissionViewRow {
   problem_url?: string | null;
   raw_rating?: number | null;
   normalized_rating?: number | null;
-  effective_priority?: number | null;
-  priority_overridden?: boolean;
+  /** Self-rated difficulty (1..5). */
+  difficulty?: number | null;
   difficulty_label?: string | null;
   difficulty_label_en?: string | null;
   difficulty_color?: string | null;
@@ -124,27 +107,11 @@ export interface SubmissionViewRow {
   library_problem_id?: string | null;
 }
 
-export interface PlatformTierCount {
-  value: number;
-  label: string;
-  label_en?: string | null;
-  color: string;
-  ac_count: number;
-}
-
-export interface PlatformDifficultyStats {
-  platform: string;
-  kind: "rating" | "tiers";
-  trend?: DifficultyTrendPoint[];
-  buckets?: DifficultyBucket[];
-  tier_distribution?: PlatformTierCount[];
-}
-
 export interface WorkspaceBacklogItem {
   problem_id: string;
   title: string;
   status: string;
-  rating?: number | null;
+  difficulty?: number | null;
   tags: string[];
   sources?: ProblemSourceItem[];
 }
@@ -160,9 +127,7 @@ export interface TrainingDashboardData {
   heatmap_year: number;
   heatmap: HeatmapCell[];
   rating_series: PlatformRatingSeries[];
-  difficulty_trend: DifficultyTrendPoint[];
-  difficulty_buckets: DifficultyBucket[];
-  platform_difficulty?: PlatformDifficultyStats[];
+  difficulty_distribution: DifficultyDistribution;
   tag_distribution: TagStat[];
   unsolved_problems: SubmissionViewRow[];
   workspace_backlog: WorkspaceBacklogItem[];
@@ -191,22 +156,21 @@ export interface SubmissionsFilter {
   platform: string;
   verdict: string;
   unsolvedOnly: boolean;
-  minRating: number | null;
-  maxRating: number | null;
+  /** Self-rated difficulty range (1..5). */
+  minDifficulty: number | null;
+  maxDifficulty: number | null;
   tag: string;
   search: string;
-  sortBy: SubmissionsSortBy;
 }
 
 export const DEFAULT_SUBMISSIONS_FILTER: SubmissionsFilter = {
   platform: "",
   verdict: "",
   unsolvedOnly: false,
-  minRating: null,
-  maxRating: null,
+  minDifficulty: null,
+  maxDifficulty: null,
   tag: "",
   search: "",
-  sortBy: "submitted_at",
 };
 
 /** Returns true when any submission filter (beyond raw mode) is active. */
@@ -215,22 +179,20 @@ export function hasActiveSubmissionsFilter(f: SubmissionsFilter): boolean {
     f.platform !== "" ||
     f.verdict !== "" ||
     f.unsolvedOnly ||
-    f.minRating !== null ||
-    f.maxRating !== null ||
+    f.minDifficulty !== null ||
+    f.maxDifficulty !== null ||
     f.tag !== "" ||
-    f.search.trim() !== "" ||
-    f.sortBy !== "submitted_at"
+    f.search.trim() !== ""
   );
 }
 
-/** Builds a submissions filter when drilling down from a difficulty bucket bar on Overview. */
-export function drilldownFromBucket(bucket: DifficultyBucket, platform?: string): SubmissionsFilter {
+/** Builds a submissions filter when drilling down from a difficulty level bar on Overview. */
+export function drilldownFromLevel(level: number): SubmissionsFilter {
   return {
     ...DEFAULT_SUBMISSIONS_FILTER,
-    platform: platform ?? "",
     verdict: "AC",
-    minRating: bucket.min_rating ?? null,
-    maxRating: bucket.max_rating ?? null,
+    minDifficulty: level,
+    maxDifficulty: level,
   };
 }
 
@@ -503,15 +465,10 @@ export interface HeatmapGridDay {
   month: number; // 1..12
   acCount: number;
   submissionCount: number;
-  maxRating: number | null;
-  maxPriority?: number | null;
   topProblemPlatform?: string | null;
   topProblemKey?: string | null;
   topProblemTitle?: string | null;
-  topProblemRawRating?: number | null;
-  topProblemLabel?: string | null;
-  topProblemLabelEn?: string | null;
-  topProblemColor?: string | null;
+  topDifficulty?: number | null;
 }
 
 export interface HeatmapGrid {
@@ -562,15 +519,10 @@ export function buildRollingHeatmapGrid(
       month: m,
       acCount: cell?.ac_count ?? 0,
       submissionCount: cell?.submission_count ?? 0,
-      maxRating: cell?.max_rating ?? null,
-      maxPriority: cell?.max_priority ?? null,
       topProblemPlatform: cell?.top_problem_platform ?? null,
       topProblemKey: cell?.top_problem_key ?? null,
       topProblemTitle: cell?.top_problem_title ?? null,
-      topProblemRawRating: cell?.top_problem_raw_rating ?? null,
-      topProblemLabel: cell?.top_problem_label ?? null,
-      topProblemLabelEn: cell?.top_problem_label_en ?? null,
-      topProblemColor: cell?.top_problem_color ?? null,
+      topDifficulty: cell?.top_difficulty ?? null,
     });
   }
 
@@ -760,7 +712,8 @@ export interface PracticeLogItem {
   problem_key: string;
   title?: string | null;
   url?: string | null;
-  rating?: number | null;
+  /** Self-rated difficulty (1..5), else the matching library problem's. */
+  difficulty?: number | null;
   library_problem_id?: string | null;
   status: PracticeStatus;
   added_at: number;
@@ -840,6 +793,8 @@ export interface PracticeBoardProblem {
   difficulty_label?: string | null;
   difficulty_label_en?: string | null;
   difficulty_color?: string | null;
+  /** Self-rated difficulty (1..5). */
+  difficulty?: number | null;
   manual_binding: boolean;
   /** What the VP runs alone say (restoring a removed problem writes this back). */
   vp_status: PracticeStatus;

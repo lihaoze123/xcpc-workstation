@@ -23,10 +23,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use sha2::{Digest, Sha256};
 pub use xcpc_domain::EditorialSummary;
 use xcpc_domain::{
-    ContestItem, ContestMeta, Language, MAX_CONTEST_PROBLEMS, MAX_GROUP_NAME_CHARS, PracticeGroups,
-    Problem, ProblemMeta, ProblemSource, Sample, SampleInventory, Statement, SyncedProblemStatus,
-    TemplateOptionValue, TemplateOptionsMap, TextFile, TrainingBindings, TrainingLogEntry,
-    TrainingStatus, check_id, derive_training_status, normalize_group_name, resolve_manual_status,
+    ContestItem, ContestMeta, Difficulty, Language, MAX_CONTEST_PROBLEMS, MAX_GROUP_NAME_CHARS,
+    PracticeGroups, Problem, ProblemMeta, ProblemSource, Sample, SampleInventory, Statement,
+    SyncedProblemStatus, TemplateOptionValue, TemplateOptionsMap, TextFile, TrainingBindings,
+    TrainingLogEntry, TrainingStatus, check_id, derive_training_status, normalize_group_name,
+    normalize_training_key, resolve_manual_status,
 };
 
 pub mod assets;
@@ -94,6 +95,9 @@ pub const TRAINING_LOGS_REL_PATH: &str = "training/logs.jsonl";
 
 /// Workspace-relative path of the board-contest → OJ contest bindings (`training/bindings.json`).
 pub const TRAINING_BINDINGS_REL_PATH: &str = "training/bindings.json";
+
+/// Workspace-relative path of the self-rated training difficulties (`training/difficulty.toml`).
+pub const TRAINING_DIFFICULTY_REL_PATH: &str = "training/difficulty.toml";
 
 /// Workspace-relative path of the custom 做题 groups (`training/practice-groups.json`).
 pub const PRACTICE_GROUPS_REL_PATH: &str = "training/practice-groups.json";
@@ -809,6 +813,79 @@ impl Workspace {
         self.write(TRAINING_BINDINGS_REL_PATH, text.as_bytes())
     }
 
+    /// Reads the self-rated difficulties in `training/difficulty.toml` (Phase 11E), keyed by
+    /// the lowercase training key (`codeforces:1999a`, `board:<contest>/<label>`, …).
+    /// Empty when the file is absent.
+    pub fn read_training_difficulties(&self) -> Result<BTreeMap<String, Difficulty>> {
+        let text = match self.read_text(TRAINING_DIFFICULTY_REL_PATH) {
+            Ok(text) => text,
+            Err(Error::NotFound(_)) => return Ok(BTreeMap::new()),
+            Err(e) => return Err(e),
+        };
+        #[derive(serde::Deserialize, Default)]
+        struct File {
+            #[serde(default)]
+            problems: BTreeMap<String, Difficulty>,
+        }
+        let file: File = toml::from_str(&text).map_err(|e| Error::Invalid {
+            path: TRAINING_DIFFICULTY_REL_PATH.to_owned(),
+            message: e.to_string(),
+        })?;
+        Ok(file
+            .problems
+            .into_iter()
+            .map(|(k, v)| (normalize_training_key(&k), v))
+            .filter(|(k, _)| !k.is_empty())
+            .collect())
+    }
+
+    /// Sets (or clears, with `None`) the self-rated difficulty of `keys` in
+    /// `training/difficulty.toml`, preserving comments and other entries. Atomic; refused
+    /// when read-only.
+    pub fn set_training_difficulty(
+        &self,
+        keys: &[String],
+        difficulty: Option<Difficulty>,
+    ) -> Result<()> {
+        self.check_writable(TRAINING_DIFFICULTY_REL_PATH)?;
+        let existing = match self.read_text(TRAINING_DIFFICULTY_REL_PATH) {
+            Ok(text) => text,
+            Err(Error::NotFound(_)) => String::new(),
+            Err(e) => return Err(e),
+        };
+        let mut doc: toml_edit::DocumentMut =
+            existing
+                .parse()
+                .map_err(|e: toml_edit::TomlError| Error::Invalid {
+                    path: TRAINING_DIFFICULTY_REL_PATH.to_owned(),
+                    message: e.to_string(),
+                })?;
+        if !doc.contains_key("problems") {
+            doc["problems"] = toml_edit::Item::Table(toml_edit::Table::new());
+        }
+        let Some(table) = doc["problems"].as_table_mut() else {
+            return Err(Error::Invalid {
+                path: TRAINING_DIFFICULTY_REL_PATH.to_owned(),
+                message: "`problems` must be a table".to_owned(),
+            });
+        };
+        for key in keys {
+            let norm = normalize_training_key(key);
+            if norm.is_empty() {
+                continue;
+            }
+            match difficulty {
+                Some(d) => {
+                    table.insert(&norm, toml_edit::value(i64::from(d.level())));
+                }
+                None => {
+                    table.remove(&norm);
+                }
+            }
+        }
+        self.write(TRAINING_DIFFICULTY_REL_PATH, doc.to_string().as_bytes())
+    }
+
     /// Reads `training/practice-groups.json` (empty when absent).
     pub fn read_practice_groups(&self) -> Result<PracticeGroups> {
         match self.read_text(PRACTICE_GROUPS_REL_PATH) {
@@ -861,7 +938,7 @@ impl Workspace {
             items.push(EditorialSummary {
                 problem_id: id,
                 title: meta.title,
-                rating: meta.rating.and_then(|r| i32::try_from(r).ok()),
+                difficulty: meta.difficulty,
                 tags: meta.tags,
                 sources: meta.sources,
                 excerpt: extract_editorial_excerpt(&text),

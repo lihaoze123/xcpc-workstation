@@ -685,7 +685,7 @@ fn problem_library_crud_search_facets_samples_and_solutions() {
         "two-sum".into(),
         ProblemMetaPatchJs {
             title: Some("Two Sum Revised".into()),
-            rating: Patch::Set(1200),
+            difficulty: Patch::Set(2),
             tags: Some(vec!["dp".into(), "math".into()]),
             author: Patch::Set("Alice".into()),
             time: Patch::Set("2s".into()),
@@ -711,7 +711,7 @@ fn problem_library_crud_search_facets_samples_and_solutions() {
             .update_problem_meta(
                 "seg-tree".into(),
                 ProblemMetaPatchJs {
-                    rating: Patch::Set(2200),
+                    difficulty: Patch::Set(4),
                     tags: Some(vec!["data-structures".into(), "math".into()]),
                     sources: Some(vec![ProblemSourceJs {
                         platform: "atcoder".into(),
@@ -728,7 +728,7 @@ fn problem_library_crud_search_facets_samples_and_solutions() {
     // Search with structured filters and normalized text.
     let by_tag = preview.search_problems(ProblemSearchQuery {
         tags: vec!["math".into()],
-        rating_min: Some(1500),
+        difficulty_min: Some(3),
         ..Default::default()
     });
     assert_eq!(by_tag.len(), 1);
@@ -774,7 +774,7 @@ fn problem_library_crud_search_facets_samples_and_solutions() {
     let detail = preview.problem_detail("two-sum".into());
     assert!(detail.error.is_none());
     assert_eq!(detail.title, "Two Sum Revised");
-    assert_eq!(detail.rating, Some(1200));
+    assert_eq!(detail.difficulty, Some(2));
     assert_eq!(detail.author.as_deref(), Some("Alice"));
     assert_eq!(detail.limits.time.as_deref(), Some("2s"));
     assert_eq!(detail.samples.len(), 2);
@@ -825,8 +825,8 @@ fn contest_compose_override_stats_freeze_and_unfreeze() {
     let (dir, preview) = init_temp_preview("contest-flow");
 
     for (id, title, rating, tags) in [
-        ("pa", "Alpha", Some(1100), vec!["greedy"]),
-        ("pb", "Beta", Some(1700), vec!["dp", "greedy"]),
+        ("pa", "Alpha", Some(1), vec!["greedy"]),
+        ("pb", "Beta", Some(3), vec!["dp", "greedy"]),
         ("pc", "Gamma", None, vec!["graphs"]),
     ] {
         assert!(preview.create_problem(id.into(), title.into()).ok);
@@ -835,7 +835,7 @@ fn contest_compose_override_stats_freeze_and_unfreeze() {
                 .update_problem_meta(
                     id.into(),
                     ProblemMetaPatchJs {
-                        rating: match rating {
+                        difficulty: match rating {
                             Some(r) => Patch::Set(r),
                             None => Patch::Clear,
                         },
@@ -962,22 +962,12 @@ fn contest_compose_override_stats_freeze_and_unfreeze() {
     assert!(!restored.items[0].overridden_time);
     assert!(restored.items[0].overridden_show_metadata);
 
-    // Contest stats: 6 rating bands + unrated + sorted tag counts.
+    // Contest stats: difficulty levels + unrated + sorted tag counts.
     let stats = preview.contest_stats("r1".into());
     assert!(stats.error.is_none());
     assert_eq!(stats.problem_count, 3);
-    assert_eq!(stats.rating_distribution.len(), 7);
-    let count_of = |band: &str| {
-        stats
-            .rating_distribution
-            .iter()
-            .find(|b| b.band == band)
-            .unwrap()
-            .count
-    };
-    assert_eq!(count_of("<1200"), 1);
-    assert_eq!(count_of("1600-1999"), 1);
-    assert_eq!(count_of("unrated"), 1);
+    assert_eq!(stats.difficulty_levels, vec![1, 0, 1, 0, 0]);
+    assert_eq!(stats.unrated_count, 1);
     assert_eq!(stats.tag_counts[0].tag, "greedy");
     assert_eq!(stats.tag_counts[0].count, 2);
 
@@ -2893,7 +2883,7 @@ fn prefs_round_trip_library_sidebar_and_group_by() {
     for valid in [
         "none",
         "group",
-        "rating",
+        "difficulty",
         "platform",
         "contest",
         "package_status",
@@ -3049,9 +3039,10 @@ fn batch_mutations_and_delete_with_contest_guards() {
     assert!(tag_res.ok);
     assert_eq!(tag_res.succeeded, 2);
 
-    let rating_res = preview.batch_set_rating(vec!["p1".into(), "p2".into()], Some(1800));
+    let rating_res = preview.batch_set_difficulty(vec!["p1".into(), "p2".into()], Some(4));
     assert!(rating_res.ok);
     assert_eq!(rating_res.succeeded, 2);
+    assert!(!preview.batch_set_difficulty(vec!["p1".into()], Some(6)).ok);
 
     // Batch add to contest populates contest_ids on ProblemSummaryJs with zero N+1.
     let add_res = preview.batch_add_to_contest("c1".into(), vec!["p1".into(), "p2".into()]);
@@ -3067,7 +3058,7 @@ fn batch_mutations_and_delete_with_contest_guards() {
     let p1 = hits.iter().find(|p| p.id == "p1").unwrap();
     let p3 = hits.iter().find(|p| p.id == "p3").unwrap();
     assert_eq!(p1.contest_ids, vec!["c1".to_owned()]);
-    assert_eq!(p1.rating, Some(1800));
+    assert_eq!(p1.difficulty, Some(4));
     assert!(p1.tags.contains(&"dp".to_owned()));
     assert!(p3.contest_ids.is_empty());
 
@@ -3461,7 +3452,6 @@ fn phase4a_resolve_problem_url_and_create_dedup() {
     assert_eq!(resolved.problem_key, "1999A");
     assert_eq!(resolved.suggested_slug, "cf-1999a");
     assert_eq!(resolved.title.as_deref(), Some("A+B Again?"));
-    assert_eq!(resolved.rating, Some(800));
     assert_eq!(resolved.tags, vec!["implementation", "math"]);
     assert!(resolved.existing_problem_id.is_none());
 
@@ -3473,7 +3463,7 @@ fn phase4a_resolve_problem_url_and_create_dedup() {
         resolved.problem_key.clone(),
         resolved.url.clone(),
         resolved.tags.clone(),
-        resolved.rating,
+        None,
     );
     assert!(created.ok);
     assert!(!created.existed);
@@ -3708,7 +3698,7 @@ fn phase4b_training_dashboard_contests_submissions_and_ingest() {
         platform: Some("codeforces".into()),
         problem_key: Some("2000D".into()),
         title: Some("Hard Tree".into()),
-        rating: Some(2200),
+        difficulty: Some(4),
         tags: Some(vec!["trees".into()]),
         ..Default::default()
     });
@@ -4205,7 +4195,7 @@ fn phase8_training_progression_skill_set_mark_seen_and_training_pack() {
     );
     assert_eq!(prog.domains.len(), 10);
     assert_eq!(prog.tree_summary.total_nodes, 110);
-    assert_eq!(prog.achievements.len(), 43);
+    assert_eq!(prog.achievements.len(), 42);
     assert!(prog.newly_unlocked.is_empty());
     assert!(
         prog.sheets
@@ -4267,6 +4257,11 @@ fn phase8_training_progression_skill_set_mark_seen_and_training_pack() {
     };
     db.upsert_submissions("codeforces", &[sub], "2026-11-29T00:00:00Z")
         .unwrap();
+    assert!(
+        preview
+            .set_training_difficulty(vec!["codeforces:1984D".into()], Some(4))
+            .ok
+    );
 
     let after_ac_res = preview.training_progression(None);
     assert!(after_ac_res.ok);
@@ -4276,8 +4271,8 @@ fn phase8_training_progression_skill_set_mark_seen_and_training_pack() {
         after_ac
             .newly_unlocked
             .iter()
-            .any(|a| a.id == "one-shot-2000"),
-        "expected one-shot-2000 in newly_unlocked: {:?}",
+            .any(|a| a.id == "one-shot-hard"),
+        "expected one-shot-hard in newly_unlocked: {:?}",
         after_ac.newly_unlocked
     );
 

@@ -10,7 +10,8 @@ import { Icon, type IconName, type IconTone } from "../Icon";
 import { Btn, DelayedSpinner, FOCUS_RING, tip, TruncText } from "../kit";
 import { ErrorDisplay } from "../ErrorDisplay";
 import { DetailHeader } from "../layout";
-import { errorCopy } from "../logic";
+import { difficultyLabel, errorCopy, type DifficultyLevel } from "../logic";
+import { difficultyMenuEntries, parseDifficultyMenuId } from "../difficultyMenu";
 import { AppMenu, type MenuEntry } from "../Menu";
 import { colorTransition } from "../tokens";
 import {
@@ -118,7 +119,7 @@ export function BatchInspector(props: {
   onMoveToGroup: (group: string | null) => void;
   onNewGroupAndMove: () => void;
   onEditTags: () => void;
-  onSetRating: () => void;
+  onSetDifficulty: (level: DifficultyLevel | null) => void;
   onStartBuild: (mode: "verify" | "debug") => void;
   onExport: () => void;
   onDelete: () => void;
@@ -128,16 +129,15 @@ export function BatchInspector(props: {
 
   const summary = computed(() => {
     const list = props.selectedProblems;
-    const ratings = list.map((p) => p.rating).filter((r): r is number => r != null);
+    const levels = list.map((p) => p.difficulty).filter((r): r is number => r != null);
     let ratingText = t("library.batch.unratedSummary");
-    if (ratings.length > 0) {
-      const min = Math.min(...ratings);
-      const max = Math.max(...ratings);
-      const avg = Math.round(ratings.reduce((a, b) => a + b, 0) / ratings.length);
+    if (levels.length > 0) {
+      const min = Math.min(...levels);
+      const max = Math.max(...levels);
       ratingText =
         min === max
-          ? t("library.batch.ratingSingle", { val: min })
-          : t("library.batch.ratingSummary", { min, max, avg });
+          ? t("library.batch.ratingSingle", { val: difficultyLabel(min) })
+          : t("library.batch.ratingSummary", { min: difficultyLabel(min), max: difficultyLabel(max) });
     }
     let packages = 0;
     let verified = 0;
@@ -243,11 +243,13 @@ export function BatchInspector(props: {
                 disabled={props.readOnly}
                 onPress={props.onEditTags}
               />
-              <ActionRow
-                icon="scale"
-                label={t("library.batch.setRating")}
-                disabled={props.readOnly}
-                onPress={props.onSetRating}
+              <AppMenu
+                entries={difficultyMenuEntries(undefined, { disabled: props.readOnly })}
+                onSelect={(id) => {
+                  const d = parseDifficultyMenuId(id);
+                  if (d !== undefined) props.onSetDifficulty(d);
+                }}
+                trigger={<ActionRow icon="scale" label={t("difficulty.set")} disabled={props.readOnly} />}
               />
               <View style={{ height: 1, marginTop: SPACE[6], marginBottom: SPACE[6] }} class="bg-border" />
               <ActionRow

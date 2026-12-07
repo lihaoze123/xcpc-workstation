@@ -310,10 +310,11 @@ pub struct ProblemSearchQuery {
     pub text: Option<String>,
     #[prop(default)]
     pub tags: Vec<String>,
+    /// Difficulty range `1..=5`.
     #[prop(skip_none)]
-    pub rating_min: Option<u32>,
+    pub difficulty_min: Option<u32>,
     #[prop(skip_none)]
-    pub rating_max: Option<u32>,
+    pub difficulty_max: Option<u32>,
     #[prop(skip_none)]
     pub platform: Option<String>,
     #[prop(skip_none)]
@@ -329,8 +330,9 @@ pub struct ProblemSummaryJs {
     pub title: String,
     #[prop(skip_none)]
     pub group: Option<String>,
+    /// Difficulty `1..=5` (很简单 .. 很难).
     #[prop(skip_none)]
-    pub rating: Option<u32>,
+    pub difficulty: Option<u32>,
     pub tags: Vec<String>,
     pub sources: Vec<ProblemSourceJs>,
     pub has_editorial: bool,
@@ -382,8 +384,9 @@ pub struct ProblemDetailJs {
     pub title: String,
     #[prop(skip_none)]
     pub group: Option<String>,
+    /// Difficulty `1..=5` (很简单 .. 很难).
     #[prop(skip_none)]
-    pub rating: Option<u32>,
+    pub difficulty: Option<u32>,
     pub tags: Vec<String>,
     #[prop(skip_none)]
     pub author: Option<String>,
@@ -440,8 +443,9 @@ pub struct ContestItemDetailJs {
     pub statement: String,
     /// Editorial path relative to workspace (library, or snapshot when frozen).
     pub editorial: String,
+    /// Difficulty `1..=5` (很简单 .. 很难).
     #[prop(skip_none)]
-    pub rating: Option<u32>,
+    pub difficulty: Option<u32>,
     pub tags: Vec<String>,
     /// JSON-serialized effective merged problem-scoped template options.
     pub options_json: String,
@@ -499,14 +503,6 @@ pub struct ContestDetailJs {
     pub error: Option<String>,
 }
 
-/// Difficulty bucket count for `ContestStatsJs`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, JsObject)]
-pub struct RatingBucketJs {
-    /// Unified band label (`"<1200"`, `"1200-1599"`, …, `"2800+"`) or `"unrated"`.
-    pub band: String,
-    pub count: u32,
-}
-
 /// Tag frequency entry for `ContestStatsJs`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, JsObject)]
 pub struct TagCountJs {
@@ -514,12 +510,13 @@ pub struct TagCountJs {
     pub count: u32,
 }
 
-/// Composition statistics for a contest: 8-tier difficulty distribution and tag counts.
+/// Composition statistics for a contest: difficulty distribution and tag counts.
 #[derive(Debug, Clone, Default, PartialEq, Eq, JsObject)]
 pub struct ContestStatsJs {
     pub problem_count: u32,
-    /// All 8 rating tiers in display order (`newbie`..`grandmaster`, then `unrated`).
-    pub rating_distribution: Vec<RatingBucketJs>,
+    /// Problems per difficulty level (`[很简单, 简单, 中等, 难, 很难]`).
+    pub difficulty_levels: Vec<u32>,
+    pub unrated_count: u32,
     /// Tags sorted by count descending, then tag name ascending.
     pub tag_counts: Vec<TagCountJs>,
     #[prop(skip_none)]
@@ -627,10 +624,10 @@ pub struct AppPrefsJs {
     /// Wiki pages read most recently (`doc_uid`s, newest first, at most 8).
     #[prop(default)]
     pub wiki_recent: Vec<String>,
-    /// Library dynamic grouping mode (`"none" | "group" | "rating" | "platform" | "contest" | "package_status"`).
+    /// Library dynamic grouping mode (`"none" | "group" | "difficulty" | "platform" | "contest" | "package_status"`).
     #[prop(skip_none)]
     pub library_group_by: Option<String>,
-    /// 做题「题目」grouping mode (`"none" | "group" | "platform" | "contest" | "rating"`).
+    /// 做题「题目」grouping mode (`"none" | "group" | "platform" | "contest" | "difficulty"`).
     #[prop(skip_none)]
     pub practice_group_by: Option<String>,
     /// Optional GitHub raw mirror URL prefix for Library Checker snippet verification.
@@ -691,13 +688,13 @@ pub struct DialogLabelsJs {
 
 /// Partial update for `problem.toml` via `toml_edit`.
 ///
-/// For clearable fields (`rating`, `author`, `time`, `memory`, `input`, `output`), omitting
+/// For clearable fields (`difficulty`, `author`, `time`, `memory`, `input`, `output`), omitting
 /// the key (`undefined`) leaves it untouched, passing `null` removes the key, and passing
 /// a value replaces it.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ProblemMetaPatchJs {
     pub title: Option<String>,
-    pub rating: Patch<u32>,
+    pub difficulty: Patch<u32>,
     pub tags: Option<Vec<String>>,
     pub author: Patch<String>,
     pub time: Patch<String>,
@@ -716,8 +713,8 @@ impl JsValue for ProblemMetaPatchJs {
                 "/** Partial update for `problem.toml` via `toml_edit`. Omitting a nullable field leaves it untouched; passing `null` clears it. */\n\
 export interface ProblemMetaPatchJs {{\n  \
   title?: string;\n  \
-  /** Rating (`null` clears). */\n  \
-  rating?: number | null;\n  \
+  /** Difficulty 1..5 (`null` clears). */\n  \
+  difficulty?: number | null;\n  \
   tags?: (string)[];\n  \
   /** Author (`null` clears). */\n  \
   author?: string | null;\n  \
@@ -743,7 +740,7 @@ export interface ProblemMetaPatchJs {{\n  \
         }
         Ok(Self {
             title: read_opt_field(value, "title")?,
-            rating: read_patch_field(value, "rating")?,
+            difficulty: read_patch_field(value, "difficulty")?,
             tags: read_opt_field(value, "tags")?,
             author: read_patch_field(value, "author")?,
             time: read_patch_field(value, "time")?,
@@ -759,7 +756,7 @@ export interface ProblemMetaPatchJs {{\n  \
         let owned = JsOwned::new(host, host.new_object()?);
         let obj = owned.get().raw();
         write_opt_field(host, obj, "title", &self.title)?;
-        write_patch_field(host, obj, "rating", &self.rating)?;
+        write_patch_field(host, obj, "difficulty", &self.difficulty)?;
         write_opt_field(host, obj, "tags", &self.tags)?;
         write_patch_field(host, obj, "author", &self.author)?;
         write_patch_field(host, obj, "time", &self.time)?;
@@ -1614,8 +1611,6 @@ pub struct ResolvedProblemUrlJs {
     pub title: Option<String>,
     #[prop(default)]
     pub tags: Vec<String>,
-    #[prop(skip_none)]
-    pub rating: Option<u32>,
     #[prop(default)]
     pub url: String,
     #[prop(skip_none)]
@@ -1900,16 +1895,15 @@ pub struct TrainingSubmissionsQueryJs {
     pub verdict: Option<String>,
     #[prop(default)]
     pub unsolved_only: bool,
+    /// Self-rated difficulty range `1..=5`.
     #[prop(skip_none)]
-    pub min_rating: Option<i32>,
+    pub min_difficulty: Option<u32>,
     #[prop(skip_none)]
-    pub max_rating: Option<i32>,
+    pub max_difficulty: Option<u32>,
     #[prop(skip_none)]
     pub tag: Option<String>,
     #[prop(skip_none)]
     pub search: Option<String>,
-    #[prop(skip_none)]
-    pub sort_by: Option<String>,
     #[prop(skip_none)]
     pub limit: Option<u32>,
     #[prop(skip_none)]
@@ -1931,8 +1925,9 @@ pub struct IngestProblemRequestJs {
     pub title: Option<String>,
     #[prop(skip_none)]
     pub tags: Option<Vec<String>>,
+    /// Difficulty `1..=5` for the new problem.
     #[prop(skip_none)]
-    pub rating: Option<i32>,
+    pub difficulty: Option<u32>,
     #[prop(skip_none)]
     pub initial_status: Option<String>,
 }
@@ -2576,8 +2571,8 @@ impl From<xcpc_app::ProblemSearchQuery> for ProblemSearchQuery {
         Self {
             text: v.text,
             tags: v.tags,
-            rating_min: v.rating_min,
-            rating_max: v.rating_max,
+            difficulty_min: v.difficulty_min,
+            difficulty_max: v.difficulty_max,
             platform: v.platform,
             group: v.group,
             ungrouped_only: v.ungrouped_only,
@@ -2590,8 +2585,8 @@ impl From<ProblemSearchQuery> for xcpc_app::ProblemSearchQuery {
         Self {
             text: v.text,
             tags: v.tags,
-            rating_min: v.rating_min,
-            rating_max: v.rating_max,
+            difficulty_min: v.difficulty_min,
+            difficulty_max: v.difficulty_max,
             platform: v.platform,
             group: v.group,
             ungrouped_only: v.ungrouped_only,
@@ -2605,7 +2600,7 @@ impl From<xcpc_app::ProblemSummaryJs> for ProblemSummaryJs {
             id: v.id,
             title: v.title,
             group: v.group,
-            rating: v.rating,
+            difficulty: v.difficulty,
             tags: v.tags,
             sources: v.sources.into_iter().map(Into::into).collect(),
             has_editorial: v.has_editorial,
@@ -2623,7 +2618,7 @@ impl From<ProblemSummaryJs> for xcpc_app::ProblemSummaryJs {
             id: v.id,
             title: v.title,
             group: v.group,
-            rating: v.rating,
+            difficulty: v.difficulty,
             tags: v.tags,
             sources: v.sources.into_iter().map(Into::into).collect(),
             has_editorial: v.has_editorial,
@@ -2705,7 +2700,7 @@ impl From<xcpc_app::ProblemDetailJs> for ProblemDetailJs {
             id: v.id,
             title: v.title,
             group: v.group,
-            rating: v.rating,
+            difficulty: v.difficulty,
             tags: v.tags,
             author: v.author,
             limits: v.limits.into(),
@@ -2729,7 +2724,7 @@ impl From<ProblemDetailJs> for xcpc_app::ProblemDetailJs {
             id: v.id,
             title: v.title,
             group: v.group,
-            rating: v.rating,
+            difficulty: v.difficulty,
             tags: v.tags,
             author: v.author,
             limits: v.limits.into(),
@@ -2767,7 +2762,7 @@ impl From<xcpc_app::ContestItemDetailJs> for ContestItemDetailJs {
             overridden_show_metadata: v.overridden_show_metadata,
             statement: v.statement,
             editorial: v.editorial,
-            rating: v.rating,
+            difficulty: v.difficulty,
             tags: v.tags,
             options_json: v.options_json,
             original_options_json: v.original_options_json,
@@ -2797,7 +2792,7 @@ impl From<ContestItemDetailJs> for xcpc_app::ContestItemDetailJs {
             overridden_show_metadata: v.overridden_show_metadata,
             statement: v.statement,
             editorial: v.editorial,
-            rating: v.rating,
+            difficulty: v.difficulty,
             tags: v.tags,
             options_json: v.options_json,
             original_options_json: v.original_options_json,
@@ -2863,24 +2858,6 @@ impl From<ContestDetailJs> for xcpc_app::ContestDetailJs {
     }
 }
 
-impl From<xcpc_app::RatingBucketJs> for RatingBucketJs {
-    fn from(v: xcpc_app::RatingBucketJs) -> Self {
-        Self {
-            band: v.band,
-            count: v.count,
-        }
-    }
-}
-
-impl From<RatingBucketJs> for xcpc_app::RatingBucketJs {
-    fn from(v: RatingBucketJs) -> Self {
-        Self {
-            band: v.band,
-            count: v.count,
-        }
-    }
-}
-
 impl From<xcpc_app::TagCountJs> for TagCountJs {
     fn from(v: xcpc_app::TagCountJs) -> Self {
         Self {
@@ -2903,7 +2880,8 @@ impl From<xcpc_app::ContestStatsJs> for ContestStatsJs {
     fn from(v: xcpc_app::ContestStatsJs) -> Self {
         Self {
             problem_count: v.problem_count,
-            rating_distribution: v.rating_distribution.into_iter().map(Into::into).collect(),
+            difficulty_levels: v.difficulty_levels,
+            unrated_count: v.unrated_count,
             tag_counts: v.tag_counts.into_iter().map(Into::into).collect(),
             error: v.error,
         }
@@ -2914,7 +2892,8 @@ impl From<ContestStatsJs> for xcpc_app::ContestStatsJs {
     fn from(v: ContestStatsJs) -> Self {
         Self {
             problem_count: v.problem_count,
-            rating_distribution: v.rating_distribution.into_iter().map(Into::into).collect(),
+            difficulty_levels: v.difficulty_levels,
+            unrated_count: v.unrated_count,
             tag_counts: v.tag_counts.into_iter().map(Into::into).collect(),
             error: v.error,
         }
@@ -3097,7 +3076,7 @@ impl From<xcpc_app::ProblemMetaPatchJs> for ProblemMetaPatchJs {
     fn from(v: xcpc_app::ProblemMetaPatchJs) -> Self {
         Self {
             title: v.title,
-            rating: v.rating,
+            difficulty: v.difficulty,
             tags: v.tags,
             author: v.author,
             time: v.time,
@@ -3114,7 +3093,7 @@ impl From<ProblemMetaPatchJs> for xcpc_app::ProblemMetaPatchJs {
     fn from(v: ProblemMetaPatchJs) -> Self {
         Self {
             title: v.title,
-            rating: v.rating,
+            difficulty: v.difficulty,
             tags: v.tags,
             author: v.author,
             time: v.time,
@@ -4210,7 +4189,6 @@ impl From<xcpc_app::ResolvedProblemUrlJs> for ResolvedProblemUrlJs {
             suggested_slug: v.suggested_slug,
             title: v.title,
             tags: v.tags,
-            rating: v.rating,
             url: v.url,
             existing_problem_id: v.existing_problem_id,
             error: v.error,
@@ -4227,7 +4205,6 @@ impl From<ResolvedProblemUrlJs> for xcpc_app::ResolvedProblemUrlJs {
             suggested_slug: v.suggested_slug,
             title: v.title,
             tags: v.tags,
-            rating: v.rating,
             url: v.url,
             existing_problem_id: v.existing_problem_id,
             error: v.error,
@@ -4668,11 +4645,10 @@ impl From<xcpc_app::TrainingSubmissionsQueryJs> for TrainingSubmissionsQueryJs {
             platform: v.platform,
             verdict: v.verdict,
             unsolved_only: v.unsolved_only,
-            min_rating: v.min_rating,
-            max_rating: v.max_rating,
+            min_difficulty: v.min_difficulty,
+            max_difficulty: v.max_difficulty,
             tag: v.tag,
             search: v.search,
-            sort_by: v.sort_by,
             limit: v.limit,
             offset: v.offset,
         }
@@ -4686,11 +4662,10 @@ impl From<TrainingSubmissionsQueryJs> for xcpc_app::TrainingSubmissionsQueryJs {
             platform: v.platform,
             verdict: v.verdict,
             unsolved_only: v.unsolved_only,
-            min_rating: v.min_rating,
-            max_rating: v.max_rating,
+            min_difficulty: v.min_difficulty,
+            max_difficulty: v.max_difficulty,
             tag: v.tag,
             search: v.search,
-            sort_by: v.sort_by,
             limit: v.limit,
             offset: v.offset,
         }
@@ -4706,7 +4681,7 @@ impl From<xcpc_app::IngestProblemRequestJs> for IngestProblemRequestJs {
             id: v.id,
             title: v.title,
             tags: v.tags,
-            rating: v.rating,
+            difficulty: v.difficulty,
             initial_status: v.initial_status,
         }
     }
@@ -4721,7 +4696,7 @@ impl From<IngestProblemRequestJs> for xcpc_app::IngestProblemRequestJs {
             id: v.id,
             title: v.title,
             tags: v.tags,
-            rating: v.rating,
+            difficulty: v.difficulty,
             initial_status: v.initial_status,
         }
     }
