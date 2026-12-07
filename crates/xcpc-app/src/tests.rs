@@ -4787,6 +4787,95 @@ fn practice_path_example_previews_the_contest_template() {
 }
 
 #[test]
+fn practice_custom_groups_create_move_rename_delete() {
+    let (_data, ws, app) = practice_app("bench-groups");
+    let edit = |req: serde_json::Value| app.training_practice_groups_edit(req.to_string());
+    report(&edit(
+        serde_json::json!({"op": "create", "name": "数论专题"}),
+    ));
+    report(&edit(serde_json::json!({"op": "create", "name": "DP"})));
+    assert!(!edit(serde_json::json!({"op": "create", "name": "DP"})).ok);
+    assert!(!edit(serde_json::json!({"op": "create", "name": "  "})).ok);
+    // A key sits in one group: moving it again takes it out of the first.
+    report(&edit(
+        serde_json::json!({"op": "move", "keys": ["Codeforces:1999A", "luogu:p1001"], "name": "DP"}),
+    ));
+    let g = report(&edit(
+        serde_json::json!({"op": "move", "keys": ["codeforces:1999a"], "name": "数论专题"}),
+    ));
+    assert_eq!(
+        g["groups"][0]["keys"],
+        serde_json::json!(["codeforces:1999a"])
+    );
+    assert_eq!(g["groups"][1]["keys"], serde_json::json!(["luogu:p1001"]));
+    let g = report(&edit(
+        serde_json::json!({"op": "move", "keys": ["luogu:p1001"]}),
+    ));
+    assert_eq!(g["groups"][1]["keys"], serde_json::json!([]));
+    report(&edit(
+        serde_json::json!({"op": "rename", "name": "DP", "to": "动态规划"}),
+    ));
+    let g = report(&edit(
+        serde_json::json!({"op": "delete", "name": "数论专题"}),
+    ));
+    assert_eq!(g["groups"].as_array().unwrap().len(), 1);
+    assert_eq!(g["groups"][0]["name"], "动态规划");
+    assert!(ws.0.join("training/practice-groups.json").is_file());
+    let view = report(&app.training_practice());
+    assert_eq!(view["custom_groups"][0]["name"], "动态规划");
+}
+
+#[test]
+fn practice_view_reads_contests_off_loose_problem_keys() {
+    assert_eq!(
+        crate::practice::contest_of_problem_key("codeforces", "1999D1").as_deref(),
+        Some("1999")
+    );
+    assert_eq!(
+        crate::practice::contest_of_problem_key("atcoder", "abc350_a").as_deref(),
+        Some("abc350")
+    );
+    assert_eq!(
+        crate::practice::contest_of_problem_key("codeforces", "1999"),
+        None
+    );
+    assert_eq!(
+        crate::practice::contest_of_problem_key("luogu", "P1001"),
+        None
+    );
+
+    let (_data, _ws, app) = practice_app("bench-derived");
+    report(&app.practice_new("https://codeforces.com/contest/1999/problem/A".into()));
+    report(&app.practice_new("luogu:P1001".into()));
+    let view = report(&app.training_practice());
+    let d = &view["derived_contests"]["codeforces:1999a"];
+    assert_eq!(d["key"], "contest:codeforces:1999");
+    assert_eq!(d["title"], "Codeforces 1999");
+    assert!(view["derived_contests"].get("luogu:p1001").is_none());
+
+    // A whole contest from the extension is one contest group under the name it sent.
+    for (name, url) in [
+        ("A. One", "https://codeforces.com/contest/2001/problem/A"),
+        ("B. Two", "https://codeforces.com/contest/2001/problem/B"),
+    ] {
+        let task: xcpc_storage::CompanionTask = serde_json::from_value(serde_json::json!({
+            "name": name, "group": "Codeforces Round 2001", "url": url,
+            "batch": {"id": "b1", "size": 2},
+        }))
+        .unwrap();
+        app.state.practice_ingest_companion(&task).unwrap();
+    }
+    let view = report(&app.training_practice());
+    let groups = view["contest_groups"].as_array().unwrap();
+    let g = groups
+        .iter()
+        .find(|g| g["key"] == "contest:codeforces:2001")
+        .unwrap_or_else(|| panic!("{view}"));
+    assert_eq!(g["title"], "Codeforces Round 2001");
+    assert_eq!(g["total"], 2);
+}
+
+#[test]
 fn companion_receiver_ingests_posted_task_and_lists_it_as_todo() {
     use std::io::{Read, Write};
     let (_data, ws, app) = practice_app("companion");

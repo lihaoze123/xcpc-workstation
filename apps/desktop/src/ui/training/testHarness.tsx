@@ -687,6 +687,19 @@ function TrainingTestHarness() {
               livePractice.set(applyPracticeStatus(livePractice(), key, status));
               return { ok: true };
             }}
+            editPracticeGroups={(json) => {
+              const req = JSON.parse(json) as { op: string; name?: string | null; keys?: string[] };
+              practiceCalls.set([...practiceCalls(), `group:${req.op}:${req.name ?? ""}:${(req.keys ?? []).join(",")}`]);
+              const cur = livePractice();
+              let groups = [...(cur?.custom_groups ?? [])];
+              if (req.op === "create") groups = [...groups, { name: req.name ?? "", keys: [] }];
+              if (req.op === "move") {
+                const keys = (req.keys ?? []).map((k) => k.toLowerCase());
+                groups = groups.map((g) => ({ ...g, keys: [...g.keys.filter((k) => !keys.includes(k)), ...(g.name === req.name ? keys : [])] }));
+              }
+              if (cur) livePractice.set({ ...cur, custom_groups: groups });
+              return { ok: true, reportJson: JSON.stringify({ groups }) };
+            }}
             bindContest={(contestId, url) => {
               practiceCalls.set([...practiceCalls(), `bind:${contestId}=${url}`]);
               return { ok: true };

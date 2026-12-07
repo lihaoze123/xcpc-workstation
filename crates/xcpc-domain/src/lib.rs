@@ -1683,6 +1683,22 @@ pub struct TrainingBindings {
     pub contests: BTreeMap<String, ContestBinding>,
 }
 
+/// `training/practice-groups.json`: the user's own 做题 groups (「数论专题」…), in sidebar order.
+/// A problem (its lowercase 做题 key) belongs to at most one group.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PracticeGroups {
+    #[serde(default)]
+    pub groups: Vec<PracticeGroup>,
+}
+
+/// One custom 做题 group and the 做题 keys in it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PracticeGroup {
+    pub name: String,
+    #[serde(default)]
+    pub keys: Vec<String>,
+}
+
 /// One board contest bound to an OJ contest URL; `problems` maps board labels to OJ problems.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContestBinding {

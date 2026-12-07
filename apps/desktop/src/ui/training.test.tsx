@@ -480,10 +480,11 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
     expect(app.shows("id:practice-row-icpc-sy-A")).toBe(false);
     // A sheet is a group of its own, and peers sort by latest activity (the sheet problem is newest)
     expect(app.shows("id:practice-source-sheet:SFOI 洛谷综合题单")).toBe(true);
-    expect(app.shows("id:practice-source-other")).toBe(true);
+    // Loose problems with a platform group by platform; 「其他」 is only for titles typed by hand
+    expect(app.shows("id:practice-source-platform:codeforces")).toBe(true);
+    expect(app.shows("id:practice-source-other")).toBe(false);
     const texts = app.texts();
     expect(texts.indexOf("SFOI 洛谷综合题单")).toBeLessThan(texts.indexOf("沈阳站"));
-    expect(texts.indexOf("沈阳站")).toBeLessThan(texts.indexOf("其他"));
     // 待做 (default) leaves a fully upsolved round out; 已完成 shows its rows (Phase 11C)
     expect(app.shows("id:practice-group-icpc-hz")).toBe(false);
     expect(app.shows("id:practice-item-codeforces:1899b")).toBe(false);
@@ -513,6 +514,43 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
     await app.type("id:practice-search", "杭州");
     expect(app.shows("id:practice-group-icpc-sy")).toBe(false);
     expect(app.shows("id:practice-row-icpc-hz-A")).toBe(true);
+  });
+
+  test("做题: multi-select moves problems into a new group, and the sidebar narrows to it", async () => {
+    const app = await open("./training/testHarness.tsx", {
+      width: 960,
+      height: 980,
+      storage: { mode: "practice" },
+    });
+    await app.press("id:training-tab-practice");
+    expect(app.shows("id:practice-group-sidebar")).toBe(true);
+    expect(app.shows("id:practice-batch-bar")).toBe(false);
+    // The checkbox slot starts a selection; then a plain press toggles instead of opening
+    await app.press("id:practice-row-icpc-sy-C-check");
+    await app.waitFor("id:practice-batch-bar");
+    await app.press("id:practice-item-codeforces:1900a");
+    expect(app.texts()).toContain("已选 2 题");
+    // 移入分组 → 新建分组… names it and moves both
+    await app.press("id:practice-batch-move");
+    await app.press("新建分组…");
+    await app.waitFor("id:practice-group-name");
+    await app.type("id:practice-group-name", "数论专题");
+    await app.press("id:practice-group-save");
+    await app.waitUntil(() => app.texts().join(" ").includes("group:move:数论专题:board:icpc-sy/C,codeforces:1900a"));
+    expect(app.texts().join(" ")).toContain("group:create:数论专题:");
+    expect(app.shows("id:practice-batch-bar")).toBe(false);
+    // The sidebar's group shows only its problems
+    await app.waitFor("id:group-item-数论专题");
+    await app.press("id:group-item-数论专题");
+    await app.waitUntil(() => !app.shows("id:practice-row-icpc-sy-D"));
+    expect(app.shows("id:practice-row-icpc-sy-C")).toBe(true);
+    expect(app.shows("id:practice-item-codeforces:1900a")).toBe(true);
+    expect(app.shows("id:practice-item-luogu:p3374")).toBe(false);
+    // Esc-free clear: the ✕ empties a selection
+    await app.press("id:practice-row-icpc-sy-C-check");
+    await app.waitFor("id:practice-batch-bar");
+    await app.press("id:practice-batch-clear");
+    await app.waitUntil(() => !app.shows("id:practice-batch-bar"));
   });
 
   test("做题: removing the rest of a round shrinks it to 已补完, and removed problems come back", async () => {

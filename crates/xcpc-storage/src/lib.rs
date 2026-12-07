@@ -23,8 +23,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use sha2::{Digest, Sha256};
 pub use xcpc_domain::EditorialSummary;
 use xcpc_domain::{
-    ContestItem, ContestMeta, Language, MAX_CONTEST_PROBLEMS, MAX_GROUP_NAME_CHARS, Problem,
-    ProblemMeta, ProblemSource, Sample, SampleInventory, Statement, SyncedProblemStatus,
+    ContestItem, ContestMeta, Language, MAX_CONTEST_PROBLEMS, MAX_GROUP_NAME_CHARS, PracticeGroups,
+    Problem, ProblemMeta, ProblemSource, Sample, SampleInventory, Statement, SyncedProblemStatus,
     TemplateOptionValue, TemplateOptionsMap, TextFile, TrainingBindings, TrainingLogEntry,
     TrainingStatus, check_id, derive_training_status, normalize_group_name, resolve_manual_status,
 };
@@ -87,6 +87,9 @@ pub const TRAINING_LOGS_REL_PATH: &str = "training/logs.jsonl";
 
 /// Workspace-relative path of the board-contest → OJ contest bindings (`training/bindings.json`).
 pub const TRAINING_BINDINGS_REL_PATH: &str = "training/bindings.json";
+
+/// Workspace-relative path of the custom 做题 groups (`training/practice-groups.json`).
+pub const PRACTICE_GROUPS_REL_PATH: &str = "training/practice-groups.json";
 
 /// Static workspace-level `AGENTS.md` written by [`init_workspace`] when absent.
 /// Once created, it belongs to the user and is never overwritten.
@@ -797,6 +800,29 @@ impl Workspace {
         })?;
         text.push('\n');
         self.write(TRAINING_BINDINGS_REL_PATH, text.as_bytes())
+    }
+
+    /// Reads `training/practice-groups.json` (empty when absent).
+    pub fn read_practice_groups(&self) -> Result<PracticeGroups> {
+        match self.read_text(PRACTICE_GROUPS_REL_PATH) {
+            Ok(text) => serde_json::from_str(&text).map_err(|e| Error::Invalid {
+                path: PRACTICE_GROUPS_REL_PATH.to_owned(),
+                message: e.to_string(),
+            }),
+            Err(Error::NotFound(_)) => Ok(PracticeGroups::default()),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Atomically replaces `training/practice-groups.json` (refused when read-only).
+    pub fn write_practice_groups(&self, groups: &PracticeGroups) -> Result<()> {
+        self.check_writable(PRACTICE_GROUPS_REL_PATH)?;
+        let mut text = serde_json::to_string_pretty(groups).map_err(|e| Error::Invalid {
+            path: PRACTICE_GROUPS_REL_PATH.to_owned(),
+            message: e.to_string(),
+        })?;
+        text.push('\n');
+        self.write(PRACTICE_GROUPS_REL_PATH, text.as_bytes())
     }
 
     /// Scans workspace problems and returns summaries for every problem whose

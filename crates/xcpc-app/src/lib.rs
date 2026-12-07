@@ -1617,6 +1617,10 @@ impl AppController {
         self.state.training_practice_set_status(&key, &status)
     }
 
+    pub fn training_practice_groups_edit(&self, req_json: String) -> JsonReportResultJs {
+        self.state.training_practice_groups_edit(&req_json)
+    }
+
     // ---- Phase 11C: practice workbench & Competitive Companion receiver ------------------
 
     /// 设置 → 做题: the practice settings and the effective root.

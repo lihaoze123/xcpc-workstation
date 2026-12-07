@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::atomic::Ordering;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use xcpc_domain::{
     BoundProblem, ContestBinding, ProblemSource, SyncedProblemStatus, TrainingBindings,
@@ -41,6 +41,80 @@ pub struct PracticeView {
     pub loose: Vec<PracticeLogItem>,
     /// Loose problems that reached `ac` / `upsolved`, newest first.
     pub done: Vec<PracticeLogItem>,
+    /// The contest a loose Codeforces / AtCoder problem belongs to, by its 做题 key. The GUI
+    /// groups loose problems of one contest once two or more of them are in 做题.
+    pub derived_contests: BTreeMap<String, DerivedContest>,
+    /// The user's own groups (`training/practice-groups.json`), in sidebar order.
+    pub custom_groups: Vec<xcpc_domain::PracticeGroup>,
+}
+
+/// A loose problem's contest, read off its problem key (`1999A` → Codeforces 1999).
+#[derive(Debug, Clone, Serialize)]
+pub struct DerivedContest {
+    /// Same shape as [`PracticeContestGroup::key`]: `contest:<platform>:<contest_id>`.
+    pub key: String,
+    pub platform: String,
+    pub contest_id: String,
+    /// The synced contest name, else `Codeforces 1999` / `AtCoder ABC350`.
+    pub title: String,
+}
+
+/// The contest id in a Codeforces (`1999A`, `1999D1`) or AtCoder (`abc350_a`) problem key.
+pub fn contest_of_problem_key(platform: &str, key: &str) -> Option<String> {
+    let key = key.trim();
+    match platform {
+        "codeforces" => {
+            let digits: String = key.chars().take_while(char::is_ascii_digit).collect();
+            (!digits.is_empty() && digits.len() < key.len()).then_some(digits)
+        }
+        "atcoder" => key
+            .rsplit_once('_')
+            .map(|(c, _)| c.to_ascii_lowercase())
+            .filter(|c| !c.is_empty()),
+        _ => None,
+    }
+}
+
+fn derived_contests(db: &SyncDb, items: &[PracticeLogItem]) -> BTreeMap<String, DerivedContest> {
+    let names: HashMap<(String, String), String> = db
+        .list_contests()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|c| {
+            (
+                (
+                    c.platform.to_ascii_lowercase(),
+                    c.contest_id.to_ascii_lowercase(),
+                ),
+                c.name,
+            )
+        })
+        .collect();
+    let mut out = BTreeMap::new();
+    for item in items {
+        let platform = item.platform.trim().to_ascii_lowercase();
+        let Some(cid) = contest_of_problem_key(&platform, &item.problem_key) else {
+            continue;
+        };
+        let title = names
+            .get(&(platform.clone(), cid.to_ascii_lowercase()))
+            .filter(|n| !n.trim().is_empty())
+            .cloned()
+            .unwrap_or_else(|| match platform.as_str() {
+                "codeforces" => format!("Codeforces {cid}"),
+                _ => format!("AtCoder {}", cid.to_ascii_uppercase()),
+            });
+        out.insert(
+            item.key.clone(),
+            DerivedContest {
+                key: format!("contest:{platform}:{cid}"),
+                platform,
+                contest_id: cid,
+                title,
+            },
+        );
+    }
+    out
 }
 
 /// One official OJ contest imported for upsolving (same visual shape as a VP group, without standings).
@@ -343,12 +417,16 @@ pub fn practice_view_with_resolver(
             .then_with(|| a.key.cmp(&b.key))
     });
 
+    let derived_contests = derived_contests(db, &loose_all);
+    let custom_groups = ws.read_practice_groups().map_err(storage)?.groups;
     let (done, loose) = loose_all.into_iter().partition(|item| is_done(item.status));
     Ok(PracticeView {
         vp_groups,
         contest_groups,
         loose,
         done,
+        derived_contests,
+        custom_groups,
     })
 }
 
@@ -860,6 +938,35 @@ impl State {
         }
     }
 
+    /// Changes the custom 做题 groups and returns them (`{ groups }`):
+    /// - `{ "op": "create", "name" }` adds an empty group at the end;
+    /// - `{ "op": "rename", "name", "to" }`;
+    /// - `{ "op": "delete", "name" }` drops the group, never its problems;
+    /// - `{ "op": "move", "keys": [...], "name"? }` takes the problems out of every group and,
+    ///   with `name`, puts them into that one.
+    pub fn training_practice_groups_edit(&self, req_json: &str) -> JsonReportResultJs {
+        let ws = match self.practice_workspace() {
+            Ok(ws) => ws,
+            Err(e) => return e,
+        };
+        let req: PracticeGroupsEdit = match serde_json::from_str(req_json) {
+            Ok(r) => r,
+            Err(e) => return err_json("invalid_request", e.to_string()),
+        };
+        let mut groups = match ws.read_practice_groups() {
+            Ok(g) => g,
+            Err(e) => return err_json(e.code(), e.to_string()),
+        };
+        if let Err((code, msg)) = apply_groups_edit(&mut groups, req) {
+            return err_json(code, msg);
+        }
+        if let Err(e) = ws.write_practice_groups(&groups) {
+            return err_json(e.code(), e.to_string());
+        }
+        self.revision.fetch_add(1, Ordering::AcqRel);
+        ok_json(&groups)
+    }
+
     /// Sets a 做题 problem's status (`todo` / `attempted` / `ac` / `upsolved` / `clear`).
     pub fn training_practice_set_status(&self, key: &str, status: &str) -> ActionResult {
         let ws = match self.practice_workspace() {
@@ -1244,4 +1351,101 @@ mod tests {
         assert_eq!(view.contest_groups[0].total, 1);
         assert_eq!(view.contest_groups[0].problems[0].problem_key, "2000B");
     }
+}
+
+/// One change to the custom 做题 groups (see [`State::training_practice_groups_edit`]).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum PracticeGroupsEdit {
+    Create {
+        name: String,
+    },
+    Rename {
+        name: String,
+        to: String,
+    },
+    Delete {
+        name: String,
+    },
+    Move {
+        keys: Vec<String>,
+        name: Option<String>,
+    },
+}
+
+fn group_name(raw: &str) -> Result<String, (String, String)> {
+    xcpc_domain::normalize_group_name(raw).map_err(|_| {
+        (
+            "invalid_group_name".to_owned(),
+            "分组名不能为空，也不能太长。".to_owned(),
+        )
+    })
+}
+
+/// Applies one edit; names are unique and a key sits in at most one group.
+pub fn apply_groups_edit(
+    groups: &mut xcpc_domain::PracticeGroups,
+    edit: PracticeGroupsEdit,
+) -> Result<(), (String, String)> {
+    let exists = |groups: &xcpc_domain::PracticeGroups, name: &str| {
+        groups.groups.iter().any(|g| g.name == name)
+    };
+    let duplicate = || ("group_exists".to_owned(), "已有同名分组。".to_owned());
+    let missing = |name: &str| ("not_found".to_owned(), format!("没有分组「{name}」。"));
+    match edit {
+        PracticeGroupsEdit::Create { name } => {
+            let name = group_name(&name)?;
+            if exists(groups, &name) {
+                return Err(duplicate());
+            }
+            groups.groups.push(xcpc_domain::PracticeGroup {
+                name,
+                keys: Vec::new(),
+            });
+        }
+        PracticeGroupsEdit::Rename { name, to } => {
+            let to = group_name(&to)?;
+            if to != name && exists(groups, &to) {
+                return Err(duplicate());
+            }
+            let g = groups
+                .groups
+                .iter_mut()
+                .find(|g| g.name == name)
+                .ok_or_else(|| missing(&name))?;
+            g.name = to;
+        }
+        PracticeGroupsEdit::Delete { name } => {
+            let before = groups.groups.len();
+            groups.groups.retain(|g| g.name != name);
+            if groups.groups.len() == before {
+                return Err(missing(&name));
+            }
+        }
+        PracticeGroupsEdit::Move { keys, name } => {
+            if let Some(name) = name.as_deref()
+                && !exists(groups, name)
+            {
+                return Err(missing(name));
+            }
+            let keys: Vec<String> = keys
+                .iter()
+                .map(|k| k.trim().to_ascii_lowercase())
+                .filter(|k| !k.is_empty())
+                .collect();
+            for g in &mut groups.groups {
+                g.keys.retain(|k| !keys.contains(k));
+            }
+            if let Some(name) = name
+                && let Some(g) = groups.groups.iter_mut().find(|g| g.name == name)
+            {
+                for k in keys {
+                    if !g.keys.contains(&k) {
+                        g.keys.push(k);
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
 }

@@ -175,6 +175,8 @@ export interface TrainingViewProps {
   fetchContests?: (platform: string | null, includeFinished: boolean) => ContestCalendarItem[];
   fetchPractice?: () => PracticeView | undefined;
   setPracticeStatus?: (key: string, status: PracticeStatus | "clear") => { ok: boolean; error?: string | null };
+  /** Test seam for the custom 做题 groups (`trainingPracticeGroupsEdit`). */
+  editPracticeGroups?: (reqJson: string) => { ok: boolean; reportJson?: string | null; error?: string | null; code?: string | null };
   bindContest?: (contestId: string, url: string) => { ok: boolean; error?: string | null; reportJson?: string | null };
   bindProblem?: (contestId: string, label: string, url: string) => { ok: boolean; error?: string | null };
   fetchRecentOfficialContests?: () => RecentOfficialContest[];
@@ -1190,6 +1192,7 @@ export function TrainingView(props: TrainingViewProps) {
             bindContest={props.bindContest}
             bindProblem={props.bindProblem}
             onOpenBench={openRow}
+            editGroups={props.editPracticeGroups}
             onOpenInEditor={openRowInEditor}
           />
         </If>

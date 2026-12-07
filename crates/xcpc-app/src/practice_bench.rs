@@ -991,7 +991,25 @@ impl State {
         let entry = ingest_companion_task(&root, &config, task).map_err(|e| e.to_string())?;
         // Board / VP problems are tracked by their VP; record OJ problems only.
         if entry.meta.platform != "vp" && self.practice_ws().is_some() {
-            let _ = self.training_log_record(&log_request_json(&entry.meta, "todo", true));
+            let mut req: serde_json::Value =
+                serde_json::from_str(&log_request_json(&entry.meta, "todo", true))
+                    .unwrap_or_default();
+            // A whole contest at once becomes one contest group, named as the extension sent it.
+            if task.batch.as_ref().is_some_and(|b| b.size > 1)
+                && let Some(contest) = entry.meta.contest.as_deref()
+                && let Some(obj) = req.as_object_mut()
+            {
+                obj.insert(
+                    "note".to_owned(),
+                    xcpc_domain::encode_contest_group_note(
+                        &entry.meta.platform,
+                        contest,
+                        task.group.trim(),
+                    )
+                    .into(),
+                );
+            }
+            let _ = self.training_log_record(&req.to_string());
         }
         self.revision.fetch_add(1, Ordering::AcqRel);
         Ok(CompanionProblem::from(&entry))

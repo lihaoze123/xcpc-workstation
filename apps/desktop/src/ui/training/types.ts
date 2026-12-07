@@ -872,6 +872,23 @@ export interface PracticeView {
   contest_groups?: PracticeContestGroup[];
   loose: PracticeLogItem[];
   done: PracticeLogItem[];
+  /** A loose Codeforces / AtCoder problem's contest, by its key (Phase 11C 第五轮批 3). */
+  derived_contests?: Record<string, DerivedContest>;
+  /** The user's own groups, in sidebar order; keys are lowercase 做题 keys. */
+  custom_groups?: PracticeCustomGroup[];
+}
+
+export interface DerivedContest {
+  /** `contest:<platform>:<contest_id>`, the same key as an imported contest group. */
+  key: string;
+  platform: string;
+  contest_id: string;
+  title: string;
+}
+
+export interface PracticeCustomGroup {
+  name: string;
+  keys: string[];
 }
 
 export function isPracticeDone(status: PracticeStatus): boolean {

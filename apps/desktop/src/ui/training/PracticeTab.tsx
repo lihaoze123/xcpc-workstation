@@ -1,15 +1,22 @@
 // 训练 → 做题 → 题目 (Phase 10 §2.3; Phase 11C 2026-12-07 状态管理): one full-width column of groups.
 // - A status filter on top: 待做 (default; 待补 + 尝试中), 已完成 (已过 + 已补), 全部.
-// - Groups by source, as peers: each VP'd round, each official contest, each sheet problems came
-//   from, and 「其他」 (added by hand, from 提交 / 技能树, or received from the browser). The running
-//   VP on top, the rest by latest activity; a group shows only the rows the filter keeps.
+// - Groups by source, as peers: each VP'd round, each contest (imported, received whole from the
+//   browser, or two or more loose problems of one Codeforces / AtCoder round), each sheet, each
+//   platform, and 「其他」 (titles typed by hand). The running VP on top, the rest by latest
+//   activity; a group shows only the rows the filter keeps (Phase 11C 第五轮批 3, practiceGroups.ts).
+// - A collapsible sidebar on the left (the library's): 「全部」 and the user's own groups; one
+//   picked shows only its problems, still in their sections.
+// - Multi-select like the library: a checkbox on hover, Ctrl / Shift + click; with anything
+//   selected a press toggles instead of opening, and a floating bar changes the status, moves
+//   to a group or removes from 做题. Esc clears.
 // - Rows (40pt): label, title, platform, rating,
 //   status pill. No algorithm tags (spoilers). Pressing a row opens it in the practice window
 //   (creating its folder on first use); hovering shows 「在编辑器里打开」, 「打开题目网页」,
 //   「笔记」 and, on VP problems, 「改链接」. The pill opens the four statuses and 「移出」. A row's note count and a
 //   round's 「复盘笔记 N」 open 笔记 on the notes about it (Phase 10 §4.4).
 
-import { computed, effect, Scroll, signal, Text, View, type JSX, type ViewRef } from "nsh";
+import { computed, effect, keymap, Scroll, signal, Text, View, type JSX, type ViewRef } from "nsh";
+import { Menu as DesktopMenu } from "nsh/desktop";
 import { Input } from "nsh/base";
 import { Preview } from "xcpc-workstation/native";
 import { t } from "../i18n";
@@ -17,11 +24,14 @@ import { Icon } from "../Icon";
 import { formatClockHms, formatContestDate, vpRemainingSeconds } from "../info/infoLogic";
 import { isPodiumMedal, medalAccentStyle, medalLabel } from "../info/StandingsTable";
 import { Btn, FieldLabel, FOCUS_RING, IconBtn, RatingBadge, Segmented, tip, TruncText } from "../kit";
-import { EmptyState, FilterEmpty, SectionEmpty } from "../layout";
+import { EmptyState, FilterEmpty, SectionEmpty, SidebarToggle } from "../layout";
+import { TriCheckbox } from "../library/cells";
+import { GroupSidebar } from "../library/GroupSidebar";
+import type { SidebarGroupSelection } from "../logic";
 import { AppMenu, type MenuEntry } from "../Menu";
 import { DialogHeader, Modal } from "../Modal";
 import { noteCount } from "../notes/notesBridge";
-import { notesEnabled, openNotes, preview } from "../store";
+import { notesEnabled, openNotes, preview, setSidebarOpen, sidebarOpen } from "../store";
 import { showToast } from "../Toast";
 import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, RADIUS, ROW, SPACE, TOOLBAR, TYPE } from "../tokens";
 import { isEn } from "./locale";
@@ -37,6 +47,8 @@ import {
   type PracticeView,
   type PracticeVpGroup,
 } from "./types";
+import { groupLoose, sourceGroups as collectSources, type SourceGroup } from "./practiceGroups";
+import { GroupNameModal, PracticeBatchBar } from "./PracticeGroupsUi";
 import { runningVpRemaining, runningVpSession } from "./vpSessionStore";
 
 type SetStatus = (key: string, status: PracticeStatus | "clear") => void;
@@ -120,10 +132,16 @@ function PracticeRow(props: {
   onOpen?: () => void;
   /** Opens the row in the external editor (and the practice window). */
   onOpenInEditor?: () => void;
-  /** The row already has a practice folder. */
+  /** Multi-select: this row is selected / any row is. */
+  selected?: boolean;
+  anySelected?: boolean;
+  /** A checkbox press, Ctrl / Shift + click, or any press while something is selected. */
+  onSelect?: (opts: { shift: boolean }) => void;
+  onContextMenu?: (x: number, y: number) => void;
 }) {
   const done = () => isPracticeDone(props.status);
   const press = () => (props.onOpen ? props.onOpen : props.url ? () => openExternal(props.url) : undefined);
+  const hovered = signal(false);
   const focusWithin = signal(false);
   const notes = () => (props.noteKey ? noteCount(props.noteKey) : 0);
   return (
@@ -131,8 +149,16 @@ function PracticeRow(props: {
       testID={props.testID}
       onFocusIn={() => focusWithin.set(true)}
       onFocusOut={() => focusWithin.set(false)}
-      onPress={press()}
-      class={`group hover:bg-muted ${press() ? FOCUS_RING : ""}`}
+      onMouseEnter={() => hovered.set(true)}
+      onMouseLeave={() => hovered.set(false)}
+      onPress={(e) => {
+        const shift = e.modifiers.shift;
+        const select = shift || e.modifiers.control || e.modifiers.platform || e.position.x <= SPACE[8] + 24 || props.anySelected;
+        if (select && props.onSelect) props.onSelect({ shift });
+        else press()?.();
+      }}
+      onContextMenu={props.onContextMenu ? (e) => props.onContextMenu?.(e.pagePosition.x, e.pagePosition.y) : undefined}
+      class={`group ${props.selected ? "bg-accent" : "hover:bg-muted"} ${FOCUS_RING}`}
       style={{
         height: ROW.list,
         paddingLeft: SPACE[8],
@@ -145,6 +171,12 @@ function PracticeRow(props: {
         ...colorTransition(),
       }}
     >
+      <If when={props.onSelect}>
+        {/* The checkbox slot: shown on hover, when selected, or while anything is selected. */}
+        <View style={{ width: 24, marginRight: -SPACE[4], alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+          <TriCheckbox testID={`${props.testID}-check`} state={props.selected ? "all" : "none"} visible={() => hovered() || Boolean(props.selected) || Boolean(props.anySelected)} />
+        </View>
+      </If>
       <Text style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], width: 56, flexShrink: 0, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-muted-foreground">
         {props.label}
       </Text>
@@ -323,35 +355,10 @@ function BindUrlModal(props: {
   );
 }
 
-/** A group of loose problems: one per sheet they came from, the rest under 「其他」. */
-interface SourceGroup {
-  id: string;
-  title: string;
-  items: PracticeLogItem[];
-  updated_at: number;
-}
-
 type Group =
   | { kind: "vp"; id: string; updated_at: number; g: PracticeVpGroup }
   | { kind: "contest"; id: string; updated_at: number; c: PracticeContestGroup }
   | { kind: "source"; id: string; updated_at: number; s: SourceGroup };
-
-/** Groups loose problems by the sheet they came from (else 「其他」), newest activity first. */
-export function groupLooseBySource(items: readonly PracticeLogItem[], sheetOf: (key: string) => string | undefined, otherTitle: string): SourceGroup[] {
-  const map = new Map<string, SourceGroup>();
-  for (const it of items) {
-    const sheet = sheetOf(it.key);
-    const id = sheet ? `sheet:${sheet}` : "other";
-    let g = map.get(id);
-    if (!g) {
-      g = { id, title: sheet ?? otherTitle, items: [], updated_at: 0 };
-      map.set(id, g);
-    }
-    g.items.push(it);
-    g.updated_at = Math.max(g.updated_at, it.updated_at, it.added_at);
-  }
-  return [...map.values()];
-}
 
 /** A quiet `⋯` trigger for group headers. */
 function GroupMoreTrigger(props: { testID: string }) {
@@ -389,6 +396,8 @@ export function PracticeTab(props: {
   onOpenBench?: (req: BenchOpenRequest) => void;
   /** Opens a row in the external editor and the practice window. */
   onOpenInEditor?: (req: BenchOpenRequest) => void;
+  /** Test seam for `trainingPracticeGroupsEdit`. */
+  editGroups?: (reqJson: string) => { ok: boolean; reportJson?: string | null; error?: string | null; code?: string | null };
 }) {
   /** The status filter (Phase 11C): 待做 (default) / 已完成 / 全部. */
   const filter = signal<PracticeFilter>("todo");
@@ -399,8 +408,42 @@ export function PracticeTab(props: {
   const groupRefs = new Map<string, ViewRef>();
   const searching = () => Boolean(props.query.trim());
 
+  // ── Custom groups (sidebar) ─────────────────────────────────────────────────
+  const selection = signal<SidebarGroupSelection>({ kind: "all" });
+  const customGroups = computed(() => props.data?.custom_groups ?? []);
+  const groupNames = computed(() => customGroups().map((g) => g.name));
+  /** The picked group's keys (lowercase), or nothing for 「全部」. */
+  const pickedKeys = computed(() => {
+    const sel = selection();
+    if (sel.kind !== "named") return undefined;
+    return new Set(customGroups().find((g) => g.name === sel.name)?.keys ?? []);
+  });
+  const named = () => pickedKeys() !== undefined;
+  const inPicked = (key: string) => pickedKeys()?.has(key.toLowerCase()) ?? true;
+  const groupOfKey = computed(() => {
+    const m = new Map<string, string>();
+    for (const g of customGroups()) for (const k of g.keys) m.set(k, g.name);
+    return m;
+  });
+  // A picked group deleted elsewhere falls back to 「全部」.
+  effect(() => {
+    const sel = selection();
+    if (sel.kind === "named" && props.data && !groupNames().includes(sel.name)) selection.set({ kind: "all" });
+  });
+
   const vpGroups = computed(() => props.data?.vp_groups ?? []);
-  const contestGroups = computed(() => props.data?.contest_groups ?? []);
+  /** Imported contests plus the loose problems of one round (practiceGroups.ts). */
+  const grouping = computed(() =>
+    groupLoose({
+      items: [...(props.data?.loose ?? []), ...(props.data?.done ?? [])],
+      contestGroups: props.data?.contest_groups ?? [],
+      derived: props.data?.derived_contests ?? {},
+      sheetOf: props.sheetOf ?? (() => undefined),
+      platformTitle: (p) => platformDisplayName(p, isEn()),
+      otherTitle: t("training.practice.other"),
+    }),
+  );
+  const contestGroups = computed(() => grouping().contests);
   const isFinished = (g: PracticeVpGroup) => !g.active && g.done >= g.total;
   const isContestFinished = (c: PracticeContestGroup) => c.total > 0 && c.done >= c.total;
   const groupMatches = (g: PracticeVpGroup) => practiceMatches(props.query, g.title, g.short_title);
@@ -413,18 +456,18 @@ export function PracticeTab(props: {
   /** 待做: open rows only. 已完成 / 全部: the kept rows, solved-in-contest ones included. */
   const visibleProblems = (g: PracticeVpGroup) =>
     todo()
-      ? g.problems.filter((p) => !isPracticeDone(p.status) && problemMatches(g, p))
-      : [...g.problems, ...(g.in_contest_ac ?? [])].filter((p) => keeps(p.status) && problemMatches(g, p));
+      ? g.problems.filter((p) => !isPracticeDone(p.status) && problemMatches(g, p) && inPicked(p.key))
+      : [...g.problems, ...(g.in_contest_ac ?? [])].filter((p) => keeps(p.status) && problemMatches(g, p) && inPicked(p.key));
   const visibleInContestAc = (g: PracticeVpGroup) =>
-    (g.in_contest_ac ?? []).filter((p) => problemMatches(g, p));
+    (g.in_contest_ac ?? []).filter((p) => problemMatches(g, p) && inPicked(p.key));
   const visibleRemoved = (g: PracticeVpGroup) =>
     showRemoved().has(g.contest_id) ? g.removed.filter((p) => problemMatches(g, p)) : [];
   const itemMatches = (it: PracticeLogItem) => practiceMatches(props.query, it.title, it.problem_key, props.sheetOf?.(it.key));
   const visibleContestProblems = (c: PracticeContestGroup) =>
-    c.problems.filter((it) => keeps(it.status) && (contestMatches(c) || itemMatches(it)));
+    c.problems.filter((it) => keeps(it.status) && (contestMatches(c) || itemMatches(it)) && inPicked(it.key));
   const sourceGroups = computed(() => {
     const items = filter() === "todo" ? (props.data?.loose ?? []) : filter() === "done" ? (props.data?.done ?? []) : [...(props.data?.loose ?? []), ...(props.data?.done ?? [])];
-    return groupLooseBySource(items.filter(itemMatches), props.sheetOf ?? (() => undefined), t("training.practice.other"));
+    return collectSources(items.filter((it) => itemMatches(it) && inPicked(it.key)), grouping().sourceOf);
   });
   /** Active VP first, then every round, official contest, or source by latest activity; groups without kept rows drop out. */
   const openGroups = computed<Group[]>(() => {
@@ -432,12 +475,12 @@ export function PracticeTab(props: {
     for (const g of vpGroups()) {
       if (todo() && isFinished(g)) continue;
       const empty = visibleProblems(g).length === 0 && (!todo() || visibleInContestAc(g).length === 0);
-      if (empty && !(todo() && g.active) && (searching() || !todo())) continue;
+      if (empty && (named() || (!(todo() && g.active) && (searching() || !todo())))) continue;
       out.push({ kind: "vp", id: g.contest_id, updated_at: g.updated_at, g });
     }
     for (const c of contestGroups()) {
       if (todo() && isContestFinished(c)) continue;
-      if ((searching() || !todo()) && visibleContestProblems(c).length === 0) continue;
+      if ((searching() || !todo() || named()) && visibleContestProblems(c).length === 0) continue;
       out.push({ kind: "contest", id: c.key, updated_at: c.updated_at, c });
     }
     for (const s of sourceGroups()) out.push({ kind: "source", id: s.id, updated_at: s.updated_at, s });
@@ -449,6 +492,119 @@ export function PracticeTab(props: {
     return !d || (d.vp_groups.length === 0 && (d.contest_groups?.length ?? 0) === 0 && d.loose.length === 0 && d.done.length === 0);
   });
   const noMatches = computed(() => openGroups().length === 0);
+
+  /** Every problem key in 做题 once, for the sidebar's counts. */
+  const allKeys = computed(() => {
+    const d = props.data;
+    const keys = new Set<string>();
+    if (!d) return keys;
+    for (const g of d.vp_groups) for (const p of [...g.problems, ...(g.in_contest_ac ?? [])]) keys.add(p.key.toLowerCase());
+    for (const c of d.contest_groups ?? []) for (const p of c.problems) keys.add(p.key.toLowerCase());
+    for (const it of [...d.loose, ...d.done]) keys.add(it.key.toLowerCase());
+    return keys;
+  });
+  const sidebarGroups = computed(() => customGroups().map((g) => ({ name: g.name, count: g.keys.filter((k) => allKeys().has(k)).length })));
+
+  // ── Multi-select ───────────────────────────────────────────────────────────
+  const selected = signal<ReadonlySet<string>>(new Set());
+  let anchor: string | undefined;
+  /** Visible rows top to bottom, for Shift ranges and for dropping hidden selections. */
+  const orderedKeys = computed(() => {
+    const out: string[] = [];
+    for (const g of openGroups()) {
+      if (g.kind === "vp") {
+        out.push(...visibleProblems(g.g).map((p) => p.key));
+        if (todo() && inContestAcOpen().has(g.g.contest_id)) out.push(...visibleInContestAc(g.g).map((p) => p.key));
+      } else if (g.kind === "contest") out.push(...visibleContestProblems(g.c).map((p) => p.key));
+      else out.push(...g.s.items.map((it) => it.key));
+    }
+    return out;
+  });
+  effect(() => {
+    const visible = new Set(orderedKeys());
+    const cur = selected();
+    if ([...cur].some((k) => !visible.has(k))) selected.set(new Set([...cur].filter((k) => visible.has(k))));
+  });
+  const clearSelection = () => {
+    selected.set(new Set());
+    anchor = undefined;
+  };
+  const selectRow = (key: string, opts: { shift: boolean }) => {
+    const next = new Set(selected());
+    const order = orderedKeys();
+    const from = anchor === undefined ? -1 : order.indexOf(anchor);
+    const to = order.indexOf(key);
+    if (opts.shift && from >= 0 && to >= 0) {
+      for (let i = Math.min(from, to); i <= Math.max(from, to); i++) next.add(order[i]);
+    } else {
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      anchor = key;
+    }
+    selected.set(next);
+  };
+  keymap.bind({ escape: () => selected().size > 0 && clearSelection() });
+
+  // ── Group edits ────────────────────────────────────────────────────────────
+  /** The name prompt: `""` new, a name to rename, `undefined` closed; `pendingMove` joins a new group. */
+  const nameTarget = signal<string | undefined>(undefined);
+  let pendingMove: string[] = [];
+  const editGroups = (req: Record<string, unknown>): string | undefined => {
+    const res = (props.editGroups ?? ((json: string) => preview.trainingPracticeGroupsEdit(json)))(JSON.stringify(req));
+    if (!res.ok) return res.error || t("training.practice.saveFailed");
+    props.onChanged();
+    return undefined;
+  };
+  const moveKeys = (keys: readonly string[], target: string | null) => {
+    if (keys.length === 0) return;
+    if (target === "__new__") {
+      pendingMove = [...keys];
+      nameTarget.set("");
+      return;
+    }
+    const err = editGroups({ op: "move", keys, name: target });
+    if (err) showToast({ tone: "issues", text: err });
+    else {
+      showToast({ tone: "success", text: target ? t("training.practice.movedToGroup", { name: target, count: keys.length }) : t("training.practice.leftGroup", { count: keys.length }) });
+      clearSelection();
+    }
+  };
+  const submitName = (name: string): string | undefined => {
+    const old = nameTarget();
+    if (old) {
+      const err = name === old ? undefined : editGroups({ op: "rename", name: old, to: name });
+      if (!err && selection().kind === "named") selection.set({ kind: "named", name });
+      return err;
+    }
+    const err = editGroups({ op: "create", name });
+    if (err) return err;
+    if (pendingMove.length > 0) {
+      const keys = pendingMove;
+      pendingMove = [];
+      moveKeys(keys, name);
+    }
+    return undefined;
+  };
+  /** Right-click on a row: move it (or the selection it is part of) to a group. */
+  const rowMenu = (key: string, x: number, y: number) => {
+    if (props.readOnly) return;
+    const keys = selected().has(key) ? [...selected()] : [key];
+    const current = keys.length === 1 ? groupOfKey().get(key.toLowerCase()) : undefined;
+    void DesktopMenu.popup(
+      [
+        {
+          label: t("library.batch.moveToGroup"),
+          submenu: [
+            ...groupNames().map((name) => ({ label: name, checked: current === name, onSelect: () => moveKeys(keys, name) })),
+            ...(groupNames().length > 0 ? [{ type: "separator" as const }] : []),
+            { label: t("training.practice.newGroupAndMove"), onSelect: () => moveKeys(keys, "__new__") },
+            { label: t("training.practice.leaveGroup"), disabled: keys.every((k) => !groupOfKey().has(k.toLowerCase())), onSelect: () => moveKeys(keys, null) },
+          ],
+        },
+      ],
+      { x, y },
+    );
+  };
 
   const toggleIn = (sig: typeof expanded, id: string) => {
     const next = new Set(sig());
@@ -586,6 +742,10 @@ export function PracticeTab(props: {
       onEditLink={() => bindTarget.set({ kind: "problem", contestId: q.g.contest_id, label: q.p.label, current: q.p.manual_binding ? (q.p.url ?? "") : "" })}
       onOpen={props.onOpenBench ? () => props.onOpenBench?.(boardRequest(q.g, q.p)) : undefined}
       onOpenInEditor={props.onOpenInEditor ? () => props.onOpenInEditor?.(boardRequest(q.g, q.p)) : undefined}
+      selected={selected().has(q.p.key)}
+      anySelected={selected().size > 0}
+      onSelect={props.readOnly ? undefined : (opts) => selectRow(q.p.key, opts)}
+      onContextMenu={props.readOnly ? undefined : (x, y) => rowMenu(q.p.key, x, y)}
     />
   );
 
@@ -624,6 +784,10 @@ export function PracticeTab(props: {
       onOpenLibrary={props.onOpenLibrary}
       onOpen={props.onOpenBench ? () => props.onOpenBench?.(looseRequest(q.it)) : undefined}
       onOpenInEditor={props.onOpenInEditor ? () => props.onOpenInEditor?.(looseRequest(q.it)) : undefined}
+      selected={selected().has(q.it.key)}
+      anySelected={selected().size > 0}
+      onSelect={props.readOnly ? undefined : (opts) => selectRow(q.it.key, opts)}
+      onContextMenu={props.readOnly ? undefined : (x, y) => rowMenu(q.it.key, x, y)}
     />
   );
 
@@ -790,7 +954,7 @@ export function PracticeTab(props: {
     <View testID={`practice-source-${q.s.id}`} style={{ gap: SPACE[2] }}>
       <GroupHeader testID={`practice-source-header-${q.s.id}`} title={q.s.title} />
       <Each of={q.s.items} key={(it) => it.key}>
-        {(it) => <LooseRow it={it()} inSheet={q.s.id !== "other"} />}
+        {(it) => <LooseRow it={it()} inSheet />}
       </Each>
     </View>
   );
@@ -811,55 +975,114 @@ export function PracticeTab(props: {
           />
         }
       >
-        <Scroll
-          smoothWheel
-          testID="training-practice-scroll"
-          style={{ flex: 1, minHeight: 0 }}
-          contentStyle={{ alignItems: "center", padding: SPACE[20], paddingTop: SPACE[16], paddingBottom: SPACE[48] }}
+        <GroupSidebar
+          open={sidebarOpen("practice")}
+          testID="practice-group-sidebar"
+          allLabel={t("training.practice.allProblems")}
+          allIcon="flag"
+          selection={selection()}
+          onSelect={(sel) => {
+            selection.set(sel);
+            clearSelection();
+          }}
+          totalCount={allKeys().size}
+          groups={sidebarGroups()}
+          readOnly={props.readOnly}
+          onNewGroup={() => {
+            pendingMove = [];
+            nameTarget.set("");
+          }}
+          onRenameGroup={(name) => nameTarget.set(name)}
+          onDeleteGroup={(name) => {
+            const err = editGroups({ op: "delete", name });
+            if (err) showToast({ tone: "issues", text: err });
+          }}
         >
-          <View style={{ width: "100%", maxWidth: 1120, gap: SPACE[24] }}>
-            <View style={{ flexDirection: "row", marginBottom: -SPACE[8] }}>
-              <Segmented
-                size="sm"
-                autoWidth
-                items={[
-                  { value: "todo" as const, label: t("training.practice.filter.todo"), testID: "practice-filter-todo" },
-                  { value: "done" as const, label: t("training.practice.filter.done"), testID: "practice-filter-done" },
-                  { value: "all" as const, label: t("training.practice.filter.all"), testID: "practice-filter-all" },
-                ]}
-                value={filter()}
-                onChange={(v) => filter.set(v)}
-              />
-            </View>
-            <If when={noMatches()}>
-              <If when={searching()} else={<SectionEmpty message={filter() === "done" ? t("training.practice.filter.doneEmpty") : t("training.practice.filter.todoEmpty")} />}>
-                <FilterEmpty message={t("training.practice.noMatches")} onClear={props.onClearQuery} />
-              </If>
-            </If>
-
-            <Each of={openGroups()} key={(g) => `${g.kind}:${g.id}`}>
-              {(g) => (
-                <If
-                  when={g().kind === "vp"}
-                  else={
+          <View style={{ flex: 1, minWidth: 0, position: "relative" }}>
+              <Scroll
+                smoothWheel
+                testID="training-practice-scroll"
+                style={{ flex: 1, minHeight: 0 }}
+                contentStyle={{ alignItems: "center", padding: SPACE[20], paddingTop: SPACE[16], paddingBottom: SPACE[48] }}
+              >
+                <View style={{ width: "100%", maxWidth: 1120, gap: SPACE[24] }}>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8], marginBottom: -SPACE[8] }}>
+                    <SidebarToggle testID="practice-sidebar-toggle" open={sidebarOpen("practice")} onToggle={() => setSidebarOpen("practice", !sidebarOpen("practice"))} />
+                    <Segmented
+                      size="sm"
+                      autoWidth
+                      items={[
+                        { value: "todo" as const, label: t("training.practice.filter.todo"), testID: "practice-filter-todo" },
+                        { value: "done" as const, label: t("training.practice.filter.done"), testID: "practice-filter-done" },
+                        { value: "all" as const, label: t("training.practice.filter.all"), testID: "practice-filter-all" },
+                      ]}
+                      value={filter()}
+                      onChange={(v) => filter.set(v)}
+                    />
+                  </View>
+                  <If when={noMatches()}>
                     <If
-                      when={g().kind === "contest"}
-                      else={<SourceGroupView s={(g() as Extract<Group, { kind: "source" }>).s} />}
+                      when={searching()}
+                      else={
+                        <SectionEmpty
+                          message={named() && (pickedKeys()?.size ?? 0) === 0 ? t("training.practice.groupEmpty") : filter() === "done" ? t("training.practice.filter.doneEmpty") : t("training.practice.filter.todoEmpty")}
+                        />
+                      }
                     >
-                      <ContestGroup c={(g() as Extract<Group, { kind: "contest" }>).c} />
+                      <FilterEmpty message={t("training.practice.noMatches")} onClear={props.onClearQuery} />
                     </If>
-                  }
-                >
-                  <VpGroup g={(g() as Extract<Group, { kind: "vp" }>).g} />
-                </If>
-              )}
-            </Each>
+                  </If>
 
+                  <Each of={openGroups()} key={(g) => `${g.kind}:${g.id}`}>
+                    {(g) => (
+                      <If
+                        when={g().kind === "vp"}
+                        else={
+                          <If
+                            when={g().kind === "contest"}
+                            else={<SourceGroupView s={(g() as Extract<Group, { kind: "source" }>).s} />}
+                          >
+                            <ContestGroup c={(g() as Extract<Group, { kind: "contest" }>).c} />
+                          </If>
+                        }
+                      >
+                        <VpGroup g={(g() as Extract<Group, { kind: "vp" }>).g} />
+                      </If>
+                    )}
+                  </Each>
+
+                </View>
+              </Scroll>
+            <If when={selected().size > 0}>
+              <PracticeBatchBar
+                count={selected().size}
+                readOnly={props.readOnly}
+                groups={groupNames()}
+                onSetStatus={(status) => {
+                  props.onSetStatusMany([...selected()].map((key) => ({ key, status })));
+                  clearSelection();
+                }}
+                onMove={(target) => moveKeys([...selected()], target)}
+                onRemove={() => {
+                  props.onSetStatusMany([...selected()].map((key) => ({ key, status: "clear" as const })));
+                  clearSelection();
+                }}
+                onClear={clearSelection}
+              />
+            </If>
           </View>
-        </Scroll>
+        </GroupSidebar>
       </If>
 
       <BindUrlModal target={bindTarget()} onClose={() => bindTarget.set(null)} onSubmit={bind} />
+      <GroupNameModal
+        target={nameTarget()}
+        onClose={() => {
+          nameTarget.set(undefined);
+          pendingMove = [];
+        }}
+        onSubmit={submitName}
+      />
     </View>
   );
 }

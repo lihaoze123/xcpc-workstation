@@ -1,6 +1,8 @@
 import { describe, expect, open, test } from "nsh/test";
 import { formatStopwatch, verdictTone } from "./practice/benchStore";
 import { parsePorts } from "./practice/PracticeSettings";
+import { groupLoose, sourceGroups } from "./training/practiceGroups";
+import type { PracticeLogItem } from "./training/types";
 
 describe("Phase 11C practice workbench helpers", () => {
   test("stopwatch, verdict tones and port parsing", () => {
@@ -15,6 +17,25 @@ describe("Phase 11C practice workbench helpers", () => {
     expect(parsePorts("")).toBeUndefined();
     expect(parsePorts("70000")).toBeUndefined();
     expect(parsePorts("abc")).toBeUndefined();
+  });
+
+  test("loose problems group by sheet, by round once two share it, by platform, and 「其他」 last", () => {
+    const item = (key: string, platform: string, problem_key: string, status: PracticeLogItem["status"] = "todo"): PracticeLogItem => ({ key, platform, problem_key, status, added_at: 1, updated_at: 1 });
+    const items = [
+      item("codeforces:1999a", "codeforces", "1999A"),
+      item("codeforces:1999b", "codeforces", "1999B", "ac"),
+      item("codeforces:2000a", "codeforces", "2000A"),
+      item("luogu:p1001", "luogu", "P1001"),
+      item("luogu:p3374", "luogu", "P3374"),
+      item("local:title:a+b", "local", "A+B"),
+    ];
+    const derived = Object.fromEntries(
+      ["1999a", "1999b", "2000a"].map((k) => [`codeforces:${k}`, { key: `contest:codeforces:${k.slice(0, 4)}`, platform: "codeforces", contest_id: k.slice(0, 4), title: `Codeforces ${k.slice(0, 4)}` }]),
+    );
+    const g = groupLoose({ items, contestGroups: [], derived, sheetOf: (k) => (k === "luogu:p3374" ? "SFOI" : undefined), platformTitle: (p) => p.toUpperCase(), otherTitle: "其他" });
+    expect(g.contests.map((c) => [c.key, c.done, c.total])).toEqual([["contest:codeforces:1999", 1, 2]]);
+    const ids = sourceGroups(items, g.sourceOf).map((s) => s.id);
+    expect(ids).toEqual(["platform:codeforces", "platform:luogu", "sheet:SFOI", "other"]);
   });
 });
 

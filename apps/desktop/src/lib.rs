@@ -3046,6 +3046,11 @@ impl Preview {
         self.app.training_practice_set_status(key, status).into()
     }
 
+    /// Edits the custom 做题 groups (`{ op: create|rename|delete|move, … }`) → `{ groups }`.
+    pub fn training_practice_groups_edit(&self, req_json: String) -> JsonReportResultJs {
+        self.app.training_practice_groups_edit(req_json).into()
+    }
+
     /// Binds a VP'd contest to an OJ contest URL (empty URL unbinds).
     pub fn training_bind_contest(&self, contest_id: String, url: String) -> JsonReportResultJs {
         self.app.training_bind_contest(contest_id, url).into()

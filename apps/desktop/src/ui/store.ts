@@ -267,7 +267,7 @@ export let splitRatio = clampRatio(prefs.splitRatio);
 export const splitRatioSignal = signal(splitRatio);
 
 /** Views with a collapsible left `Sidebar` (Phase 8F-Refine G-3); each remembers its own state. */
-export type SidebarView = "library" | "contests" | "snippets" | "trd" | "tools" | "wiki" | "notes";
+export type SidebarView = "library" | "contests" | "snippets" | "trd" | "tools" | "wiki" | "notes" | "practice";
 
 /** Persisted set of views whose sidebar is collapsed (default: all open). */
 const collapsedSidebars = signal<ReadonlySet<string>>(new Set(prefs.collapsedSidebars ?? []));
