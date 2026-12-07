@@ -11,6 +11,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::Ordering;
 
 use serde::{Deserialize, Serialize};
+use xcpc_domain::BundleOptions;
 use xcpc_judge::{PracticeRunRequest, PracticeSampleCase, discover_sample_cases};
 use xcpc_storage::{
     CompanionTask, PRACTICE_META_FILE, PracticeConfig, PracticeMeta, PracticeProblemEntry,
@@ -86,6 +87,16 @@ pub struct BenchSibling {
     pub index: String,
     pub title: String,
     pub log_key: String,
+}
+
+/// 复制代码's result (see [`State::practice_bundle`]).
+#[derive(Debug, Clone, Serialize)]
+pub struct PracticeBundle {
+    pub code: String,
+    /// The used snippets could not be told apart: every snippet was expanded.
+    pub all_snippets: bool,
+    /// The snippets in `code`.
+    pub snippets: Vec<String>,
 }
 
 /// 「添加单题」: what [`State::practice_new`] made, plus the 做题 key its status lives under.
@@ -857,9 +868,13 @@ impl State {
         source_stamp(&dir)
     }
 
+    /// `<workspace>/snippets`, with `snippets.h` brought up to date first.
     fn practice_include_dirs(&self) -> Vec<PathBuf> {
-        self.practice_ws()
-            .map(|ws| ws.root().join("snippets"))
+        let ws = self.practice_ws();
+        if let Some(ws) = &ws {
+            let _ = ws.sync_snippets_header();
+        }
+        ws.map(|ws| ws.root().join("snippets"))
             .filter(|p| p.is_dir())
             .into_iter()
             .collect()
@@ -905,18 +920,36 @@ impl State {
         }
     }
 
-    /// Expands `main.cpp`'s `#include "<snippet>"`s into one file for submitting.
+    /// 复制代码: `main.cpp` as one file to submit. With `#include "snippets.h"` first, only the
+    /// snippets it uses (by name, plus what they include) are expanded and the result is
+    /// compiled once to make sure; when that fails every snippet is expanded instead
+    /// (`all_snippets: true`, the GUI says so). Returns `{ code, all_snippets, snippets }`.
     pub fn practice_bundle(&self, dir: &str) -> JsonReportResultJs {
         let (_, dir) = match self.practice_dir(dir) {
             Ok(p) => p,
             Err(e) => return e,
         };
-        let include_dirs = self
+        let main = dir.join("main.cpp");
+        let include_dirs: Vec<String> = self
             .practice_include_dirs()
             .into_iter()
             .map(|p| p.to_string_lossy().into_owned())
             .collect();
-        self.bundle_local_file_json(&dir.join("main.cpp").to_string_lossy(), include_dirs, true)
+        let opts = BundleOptions {
+            include_dirs: include_dirs.clone(),
+            compact: true,
+            include_boundary_comments: false,
+        };
+        let ws = self.practice_ws();
+        match xcpc_judge::bundle_snippets_solution(ws.as_ref(), &main, &opts, self.cxx_override()) {
+            Ok(Some(b)) => ok_json(&PracticeBundle {
+                code: b.result.code,
+                all_snippets: b.all_snippets,
+                snippets: b.result.inlined_snippets,
+            }),
+            Ok(None) => self.bundle_local_file_json(&main.to_string_lossy(), include_dirs, true),
+            Err(e) => judge_err(e),
+        }
     }
 
     /// Opens `main.cpp` (or `file`, relative to the directory) in the configured editor.

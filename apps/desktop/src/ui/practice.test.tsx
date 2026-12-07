@@ -118,6 +118,15 @@ describe("Phase 11C practice window (headless)", () => {
     expect(app.shows("id:bench-problem-A-ok")).toBe(false);
   });
 
+  test("a copy that had to expand every snippet says so under the result line", async () => {
+    const app = await open("./practiceBenchHarness.tsx", { width: 420, height: 900, platform: "linux" });
+    await app.waitFor("id:bench-mini");
+    expect(app.shows("id:bench-note")).toBe(false);
+    await app.press("id:harness-copied-all");
+    await app.waitFor("id:bench-note");
+    expect(app.texts()).toContain("已复制。没认全用到了哪些板子，所以展开了全部板子。");
+  });
+
   test("the more menu holds sanitize, checkers, auto-run and the problem page", async () => {
     const app = await open("./practiceBenchHarness.tsx", { width: 420, height: 900, platform: "linux" });
     await app.waitFor("id:bench-more");

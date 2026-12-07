@@ -1661,6 +1661,7 @@ export const en: Record<MessageKey, string> = {
   "bench.compileError": "Compile error",
   "bench.passed": "Passed {passed}/{total}",
   "bench.copyBundled": "Copy expanded code",
+  "bench.copiedAllSnippets": "Copied. Not every snippet in use could be told apart, so all snippets were expanded.",
   "bench.openEditor": "Open in editor",
   "bench.openPage": "Open problem page",
   "bench.autoRun": "Judge after saving",

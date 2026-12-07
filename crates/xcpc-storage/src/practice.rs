@@ -53,7 +53,7 @@ pub const DEFAULT_PRACTICE_SKELETON: &str = r#"// {{title}}
 // {{url}}
 // {{platform}} / {{id}} ({{date}})
 
-#include <bits/stdc++.h>
+#include "snippets.h"
 using namespace std;
 
 void solve() {

@@ -249,6 +249,7 @@ export function activateBench(dir: string, context?: { key?: string; upsolve: bo
     benchDetail.set(res.data);
     benchReport.set(undefined);
     benchError.set(undefined);
+    benchNote.set(undefined);
     swStartedAt.set(undefined);
     swBase.set(res.data.meta.elapsed_seconds ?? 0);
   });
@@ -290,6 +291,7 @@ export async function runBench(sanitize: boolean) {
     if (res.ok) {
       benchReport.set(res.data);
       benchError.set(undefined);
+      benchNote.set(undefined);
     } else issue(res.error, res.code);
   } finally {
     benchBusy.set(undefined);
@@ -350,17 +352,31 @@ export function setChecker(checker: string) {
   if (untracked(benchReport)) void runBench(false);
 }
 
-/** 复制展开后的代码: expands snippet includes and copies the single file. */
+/** 复制代码 is running (it compiles the trimmed file once). */
+export const benchCopying = signal(false);
+/** A quiet note under the result line: the last copy had to expand every snippet. */
+export const benchNote = signal<string | undefined>(undefined);
+
+/**
+ * 复制代码: `main.cpp` as one file, with only the snippets it uses expanded (checked by
+ * compiling once; when that fails, every snippet, and a note says so).
+ */
 export async function copyBundled(): Promise<boolean> {
   const d = untracked(benchDetail);
-  if (!d) return false;
-  const res = parseRes<{ code: string }>(preview.practiceBundle(d.dir));
-  if (!res.ok) {
-    issue(res.error);
-    return false;
+  if (!d || untracked(benchCopying)) return false;
+  benchCopying.set(true);
+  try {
+    const res = parseRes<{ code: string; all_snippets?: boolean }>(await preview.practiceBundleAsync(d.dir));
+    if (!res.ok) {
+      issue(res.error);
+      return false;
+    }
+    await Clipboard.writeText(res.data.code);
+    benchNote.set(res.data.all_snippets ? t("bench.copiedAllSnippets") : undefined);
+    return true;
+  } finally {
+    benchCopying.set(false);
   }
-  await Clipboard.writeText(res.data.code);
-  return true;
 }
 
 export function openInEditor(dir?: string) {

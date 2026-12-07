@@ -78,6 +78,24 @@ Dependencies between snippets are **never duplicated by hand in `snippet.toml`**
 - **Topological sort and cycle detection**: The engine scans `snippets/*/code.hpp` to build a DAG, maintaining direct dependencies (`deps`), transitive dependencies (`transitive_deps`), and reverse dependencies (`reverse_deps`) for every snippet. Any cyclic `#include` produces an exact cycle path error during bundling, verification, or TRD pre-checks.
 - **Automatic print-view stripping**: When rendering a Team Reference Document, `#pragma once` and `#include "<slug>/code.hpp"` lines are automatically stripped from the code body and turned into concise dependency badges in the snippet header to save page space.
 
+## Aggregate Header `snippets/snippets.h`
+
+The workspace keeps `snippets/snippets.h` up to date: it includes `<bits/stdc++.h>`, then every snippet that has a `code.hpp`. It is rewritten whenever snippets are added, removed or changed (only when its content changes); do not edit it by hand. Start a solution with `#include "snippets.h"` and every snippet is available without listing them:
+
+```cpp
+#include "snippets.h"
+using namespace std;
+
+int main() {
+    DSU d(5);   // use the snippet directly
+}
+```
+
+- **Precompiled**: when `#include "snippets.h"` is the first `#include`, judging precompiles the standard library and all snippets once (GCC), so editing the solution does not reparse the snippets; changing any snippet rebuilds it. It must be the first `#include`; after `<bits/stdc++.h>` it still compiles, but the snippets are not precompiled.
+- **Name clashes**: snippets are not wrapped in an extra `namespace`, so two snippets defining the same name fail to compile; rename one as the error says.
+- **Without a workspace**: `snippets.h` is just `<bits/stdc++.h>`, so the solution still compiles.
+- **Copying code**: **Copy code** in the practice window and `xcpc run --bundle` expand only the snippets in use (matched by the names they declare, plus the snippets those include) and compile the result once to make sure; if that fails, every snippet is expanded and you are told. `xcpc bundle` always expands everything.
+
 ## Single-File Bundler (`xcpc bundle`)
 
 During contests or practice, local code can freely `#include` workspace snippets or local headers. Before submitting to an OJ, run `xcpc bundle` to inline all local dependencies in topological order into a single self-contained C++ file:

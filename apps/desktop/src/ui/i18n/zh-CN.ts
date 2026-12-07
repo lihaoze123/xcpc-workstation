@@ -1659,6 +1659,7 @@ export const zhCN = {
   "bench.compileError": "编译出错",
   "bench.passed": "通过 {passed}/{total}",
   "bench.copyBundled": "复制展开后的代码",
+  "bench.copiedAllSnippets": "已复制。没认全用到了哪些板子，所以展开了全部板子。",
   "bench.openEditor": "在编辑器里打开",
   "bench.openPage": "打开题目网页",
   "bench.autoRun": "保存后自动评测",

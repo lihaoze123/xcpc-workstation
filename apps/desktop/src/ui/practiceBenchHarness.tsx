@@ -3,7 +3,7 @@
 
 import { mount, Text, View } from "nsh";
 import { languagePref } from "./i18n";
-import { benchContext, benchDetail, benchError, benchReport, benchStatuses, startStopwatch, pauseStopwatch, type BenchDetail, type RunReport } from "./practice/benchStore";
+import { benchContext, benchDetail, benchError, benchNote, benchReport, benchStatuses, startStopwatch, pauseStopwatch, type BenchDetail, type RunReport } from "./practice/benchStore";
 import { BenchMiniContent, benchVerdict } from "./practice/miniWindow";
 import { ToastHost } from "./Toast";
 
@@ -77,6 +77,9 @@ export default function PracticeBenchHarness() {
       <Text testID="harness-verdict">{benchVerdict()}</Text>
       <View testID="harness-no-compiler" onPress={() => benchError.set({ text: "没有找到 C++ 编译器（g++ 或 clang++）。请安装后重试。", code: "no_compiler" })}>
         <Text>no compiler</Text>
+      </View>
+      <View testID="harness-copied-all" onPress={() => benchNote.set("已复制。没认全用到了哪些板子，所以展开了全部板子。")}>
+        <Text>copied all</Text>
       </View>
       <View
         testID="harness-contest"

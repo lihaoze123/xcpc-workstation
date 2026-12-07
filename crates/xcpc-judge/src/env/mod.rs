@@ -9,6 +9,7 @@
 pub mod doctor;
 pub mod editor;
 pub mod pch;
+pub mod snippets_pch;
 #[cfg(test)]
 mod tests;
 
@@ -32,6 +33,9 @@ pub use pch::{
     PchBuildResult, PchCleanResult, PchEntry, PchMeta, PchOptions, PchSpec, PchStatusReport,
     build_pch, clean_pch, default_pch_root, locate_stdc_header, pch_compile_flags, pch_fingerprint,
     pch_status, resolve_pch_include_dir,
+};
+pub use snippets_pch::{
+    SNIPPETS_HEADER, ensure_snippets_pch, fallback_snippets_dir, starts_with_snippets_header,
 };
 
 /// One detected auxiliary host tool (e.g. `gdb`, `clangd`).

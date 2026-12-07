@@ -3156,9 +3156,16 @@ impl Preview {
         self.app.practice_source_stamp(dir)
     }
 
-    /// Expands `main.cpp`'s snippet includes into one file (`{ code, ... }`).
-    pub fn practice_bundle(&self, dir: String) -> JsonReportResultJs {
-        self.app.practice_bundle(dir).into()
+    /// 复制代码 off the UI thread: `main.cpp` as one file, expanding the snippets it uses and
+    /// compiling once to make sure (`{ code, all_snippets, snippets }`).
+    pub async fn practice_bundle_async(this: Instance<Self>, dir: String) -> JsonReportResultJs {
+        if this.is_disposed() {
+            return JsonReportResultJs::err("disposed", "preview disposed");
+        }
+        let state = this.with(|p| p.app.state.clone());
+        blocking(move || state.practice_bundle(&dir).into())
+            .await
+            .unwrap_or_else(|e| JsonReportResultJs::err("io", format!("bundle task failed: {e}")))
     }
 
     /// Opens `main.cpp` (or `file`) in the configured external editor.

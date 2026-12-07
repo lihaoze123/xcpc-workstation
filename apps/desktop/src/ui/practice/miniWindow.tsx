@@ -31,8 +31,10 @@ import {
   benchBusy,
   benchError,
   benchContext,
+  benchCopying,
   benchDetail,
   benchKey,
+  benchNote,
   benchReport,
   benchStatus,
   benchStatuses,
@@ -393,7 +395,15 @@ function BottomBar() {
       />
       <StopwatchPill />
       <View style={{ flex: 1 }} />
-      <IconBtn testID="bench-copy" icon={copied.active() ? "check" : "copy"} tone={copied.active() ? "chart-2" : undefined} tooltip={tip(t("bench.copyBundled"), "mod+shift+c")} onPress={copy} />
+      <If
+        when={benchCopying()}
+        else={<IconBtn testID="bench-copy" icon={copied.active() ? "check" : "copy"} tone={copied.active() ? "chart-2" : undefined} tooltip={tip(t("bench.copyBundled"), "mod+shift+c")} onPress={copy} />}
+      >
+        {/* Copying compiles the trimmed file once: a spinner in the button's place after 150ms. */}
+        <View testID="bench-copying" style={{ width: CONTROL.md, height: CONTROL.md, alignItems: "center", justifyContent: "center" }}>
+          <DelayedSpinner active={benchCopying()} size={12} class="text-muted-foreground" />
+        </View>
+      </If>
       <If when={notesEnabled()}>
         <IconBtn testID="bench-notes" icon="notebookPen" tooltip={tip(notes() > 0 ? t("bench.notesCount", { count: notes() }) : t("bench.notes"))} onPress={openBenchNotes} />
       </If>
@@ -460,6 +470,11 @@ export function BenchMiniContent() {
               }
             >
               <ErrorLine />
+            </If>
+            <If when={benchNote()}>
+              <Text testID="bench-note" style={{ ...TYPE.caption, textAlign: "center", paddingHorizontal: SPACE[16] }} class="text-muted-foreground">
+                {benchNote() ?? ""}
+              </Text>
             </If>
             <RunButton />
           </View>

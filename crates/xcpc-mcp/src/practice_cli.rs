@@ -210,6 +210,8 @@ fn collect_include_dirs(user_dirs: &[PathBuf], ws: Option<&Workspace>) -> Vec<Pa
         }
     }
     if let Some(ws) = ws {
+        // `#include "snippets.h"` needs the aggregate header up to date before compiling.
+        let _ = ws.sync_snippets_header();
         let snippets = ws.root().join("snippets");
         if snippets.is_dir() && seen.insert(snippets.clone()) {
             dirs.push(snippets);
@@ -639,7 +641,19 @@ pub(crate) fn run_cpp(cli: &Cli, args: &RunArgs) -> Result<ExitCode, Fatal> {
             compact: false,
             include_boundary_comments: true,
         };
-        let res = if let Some(ws_ref) = ws.as_ref() {
+        // `#include "snippets.h"` first: only the snippets it uses, checked by compiling once.
+        let snippets = xcpc_judge::bundle_snippets_solution(
+            ws.as_ref(),
+            &source_file,
+            &bundle_opts,
+            resolve_cxx_override(args.compiler.as_deref()),
+        )?;
+        let res = if let Some(b) = snippets {
+            if b.all_snippets && !cli.json {
+                eprintln!("没认全用到了哪些板子，已展开全部板子。");
+            }
+            b.result
+        } else if let Some(ws_ref) = ws.as_ref() {
             ws_ref.bundle_local_file(&source_file, &bundle_opts)?
         } else {
             bundle_standalone_file(&source_file, &include_dirs)?

@@ -51,6 +51,7 @@ pub use assets::{
 pub use bundler::{
     ParsedInclude, SnippetDag, bundle_local_file, bundle_local_source, bundle_snippet,
     bundle_workspace_code, parse_local_includes, parse_snippet_deps_from_code,
+    snippet_declared_names, used_snippets,
 };
 pub use code_hash::{
     compute_cpp_hash_6, extract_snippet_slug_from_include, md5_digest, md5_hex_6,
@@ -76,7 +77,7 @@ pub use practice::{
     read_practice_meta, render_practice_rel_path, save_hack_to_samples, scan_practice_problems,
     write_practice_meta,
 };
-pub use snippets::DEFAULT_HASH_INTERVAL;
+pub use snippets::{DEFAULT_HASH_INTERVAL, SNIPPETS_HEADER_REL_PATH, snippets_header_text};
 pub use watcher::{SelfWriteTracker, WatchEvent, WorkspaceWatcher};
 
 /// The file that marks a workspace's root.

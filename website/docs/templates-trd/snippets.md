@@ -78,6 +78,24 @@ xcpc snippet delete old-template --yes
 - **拓扑排序与环检测**：系统全局扫描 `snippets/*/code.hpp` 构建有向无环图（DAG），自动维护每个条目的直接依赖（`deps`）、传递依赖（`transitive_deps`）与反向依赖（`reverse_deps`）；若存在循环 `#include`，会在展开、验证或手册预检时给出精确的环路径报错。
 - **排版自动剥离**：在生成团队参考手册的印刷视图时，`#pragma once` 与 `#include "<slug>/code.hpp"` 行会自动从代码体中剥离，并转为条目头部的依赖索引标注，避免浪费纸面空间。
 
+## 聚合头 `snippets/snippets.h`
+
+工作区自动维护 `snippets/snippets.h`：先包含 `<bits/stdc++.h>`，再包含每个带 `code.hpp` 的模板。新增、删除模板或修改代码后会自动更新（只在内容变化时写入），请勿手动修改。解题代码第一行写 `#include "snippets.h"`，即可直接使用全部模板，不需要逐个引用：
+
+```cpp
+#include "snippets.h"
+using namespace std;
+
+int main() {
+    DSU d(5);   // 直接使用模板
+}
+```
+
+- **预编译**：`#include "snippets.h"` 写在第一个 `#include` 时，评测会把标准库与全部模板整体预编译一次（GCC），之后修改解题代码不必重新解析模板；修改任一模板后自动重建。必须是第一个 `#include`，写在 `<bits/stdc++.h>` 之后也能编译，只是模板部分不吃预编译。
+- **同名冲突**：模板不另套 `namespace`，两个模板定义同名的东西会在编译时报错，按报错改名即可。
+- **没有工作区时**：`snippets.h` 只相当于 `<bits/stdc++.h>`，同样能编译。
+- **复制代码**：做题小窗的「复制代码」与 `xcpc run --bundle` 只展开实际用到的模板（按模板声明的名字匹配，连同它们引用的模板），并在本地编译一次确认；没通过时退回展开全部模板并提示。`xcpc bundle` 始终展开全部。
+
 ## 单文件展开器（`xcpc bundle`）
 
 在赛场或日常刷题中，本地代码可以自由 `#include` 工作区模板或自定义头文件；提交到 OJ 时，使用 `xcpc bundle` 将所有本地依赖按拓扑顺序内联展开为一份自包含、可直接提交的单文件 C++ 源码：

@@ -4876,6 +4876,56 @@ fn practice_view_reads_contests_off_loose_problem_keys() {
 }
 
 #[test]
+fn practice_copy_expands_only_the_snippets_main_uses() {
+    let (_data, ws, app) = practice_app("bench-bundle");
+    let snippet = |slug: &str, code: &str| {
+        let dir = ws.0.join("snippets").join(slug);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("snippet.toml"), format!("title = \"{slug}\"\n")).unwrap();
+        std::fs::write(dir.join("code.hpp"), code).unwrap();
+    };
+    snippet(
+        "dsu",
+        "#pragma once\nstruct DSU { int n; DSU(int n): n(n) {} };\n",
+    );
+    snippet("fenwick", "#pragma once\nstruct Fenwick { int n; };\n");
+    snippet(
+        "pairio",
+        "#pragma once\ninline std::ostream& operator<<(std::ostream& o, const std::pair<int, int>& p) { return o << p.first << ' ' << p.second; }\n",
+    );
+    let made = report(&app.practice_new("cf:1999A".into()));
+    let dir = made["dir"].as_str().unwrap().to_owned();
+    // The new main.cpp starts with the aggregate header, kept up to date with the snippets.
+    let main = std::path::Path::new(&dir).join("main.cpp");
+    assert!(
+        std::fs::read_to_string(&main)
+            .unwrap()
+            .contains("#include \"snippets.h\"")
+    );
+    let have_gpp = xcpc_judge::detect_toolchain(None).active.is_some();
+    if !have_gpp {
+        return;
+    }
+
+    std::fs::write(&main, "#include \"snippets.h\"\nusing namespace std;\nint main() { DSU d(3); cout << d.n << '\\n'; }\n").unwrap();
+    let b = report(&app.practice_bundle(dir.clone()));
+    assert_eq!(b["all_snippets"], false);
+    assert_eq!(b["snippets"], serde_json::json!(["dsu"]));
+    let code = b["code"].as_str().unwrap();
+    assert!(
+        code.contains("struct DSU") && !code.contains("Fenwick") && !code.contains("snippets.h"),
+        "{code}"
+    );
+    assert!(ws.0.join("snippets/snippets.h").is_file());
+
+    // An operator the names miss: the trimmed file does not compile, so everything is expanded.
+    std::fs::write(&main, "#include \"snippets.h\"\nusing namespace std;\nint main() { cout << pair<int, int>(1, 2) << '\\n'; }\n").unwrap();
+    let b = report(&app.practice_bundle(dir.clone()));
+    assert_eq!(b["all_snippets"], true);
+    assert!(b["code"].as_str().unwrap().contains("operator<<"));
+}
+
+#[test]
 fn companion_receiver_ingests_posted_task_and_lists_it_as_todo() {
     use std::io::{Read, Write};
     let (_data, ws, app) = practice_app("companion");

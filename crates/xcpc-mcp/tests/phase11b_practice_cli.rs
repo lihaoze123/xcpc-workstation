@@ -637,3 +637,55 @@ fn practice_open_in_workspace_records_todo() {
     assert!(logs.contains("\"todo\""), "{logs}");
     assert!(logs.contains("P1001"), "{logs}");
 }
+
+#[test]
+fn run_in_workspace_brings_snippets_header_up_to_date_and_bundles_used_snippets() {
+    if !has_cpp_compiler() {
+        eprintln!("skipping: no C++ compiler available");
+        return;
+    }
+    let tmp = TempDir::new().unwrap();
+    let ws = tmp.path().join("ws");
+    let data_dir = tmp.path().join("data");
+    let cache_dir = tmp.path().join("cache");
+    std::fs::create_dir_all(&data_dir).unwrap();
+    std::fs::create_dir_all(&cache_dir).unwrap();
+    xcpc_storage::init_training_workspace(ws.to_str().unwrap(), None).unwrap();
+    for (slug, code) in [
+        (
+            "dsu",
+            "#pragma once\nstruct DSU { int n; explicit DSU(int n): n(n) {} };\n",
+        ),
+        ("fenwick", "#pragma once\nstruct Fenwick { int n; };\n"),
+    ] {
+        let dir = ws.join("snippets").join(slug);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("snippet.toml"), format!("title = \"{slug}\"\n")).unwrap();
+        std::fs::write(dir.join("code.hpp"), code).unwrap();
+    }
+    let w = ws.to_str().unwrap();
+    let (code, v, err) = run_xcpc_json(
+        &ws,
+        &data_dir,
+        &cache_dir,
+        &["-w", w, "practice", "new", "dsu-demo"],
+    );
+    assert_eq!(code, Some(0), "{v} / {err}");
+    let dir = PathBuf::from(v["problem"]["dir"].as_str().unwrap());
+    std::fs::write(dir.join("samples/01.in"), "").unwrap();
+    std::fs::write(dir.join("samples/01.ans"), "3\n").unwrap();
+    std::fs::write(
+        dir.join("main.cpp"),
+        "#include \"snippets.h\"\nusing namespace std;\nint main() { DSU d(3); cout << d.n << '\\n'; }\n",
+    )
+    .unwrap();
+
+    let (code, v, err) = run_xcpc_json(&dir, &data_dir, &cache_dir, &["-w", w, "run", "--bundle"]);
+    assert_eq!(code, Some(0), "{v} / {err}");
+    assert!(ws.join("snippets/snippets.h").is_file());
+    let bundled = v["bundled"]["code"].as_str().unwrap();
+    assert!(
+        bundled.contains("struct DSU") && !bundled.contains("Fenwick"),
+        "{bundled}"
+    );
+}

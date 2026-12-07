@@ -825,3 +825,243 @@ fn normalize_trailing_newline(code: &str) -> String {
         format!("{trimmed}\n")
     }
 }
+
+// ---- Which snippets a solution uses (Phase 11C 第五轮批 4) -------------------------------
+
+const NOT_NAMES: &[&str] = &[
+    "if",
+    "for",
+    "while",
+    "switch",
+    "return",
+    "sizeof",
+    "decltype",
+    "alignof",
+    "static_assert",
+    "operator",
+    "template",
+    "typename",
+    "struct",
+    "class",
+    "union",
+    "enum",
+    "namespace",
+    "using",
+    "typedef",
+    "const",
+    "constexpr",
+    "inline",
+    "static",
+    "auto",
+    "void",
+    "int",
+    "long",
+    "short",
+    "char",
+    "bool",
+    "double",
+    "float",
+    "unsigned",
+    "signed",
+    "std",
+    "main",
+    "noexcept",
+    "explicit",
+    "friend",
+    "virtual",
+    "public",
+    "private",
+    "protected",
+    "define",
+    "include",
+    "pragma",
+];
+
+fn identifiers(code: &str) -> Vec<(usize, String)> {
+    // (brace depth outside namespaces, identifier) for every identifier, plus `(`, `=`, `[`,
+    // `;` markers as one-char "identifiers" so callers can look one token ahead.
+    let mut out = Vec::new();
+    let mut depth = 0usize;
+    let mut braces: Vec<bool> = Vec::new(); // true: a namespace brace (transparent)
+    let mut last_namespace = false;
+    let chars: Vec<char> = code.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '"' || c == '\'' {
+            // Skip a string or character literal.
+            let quote = c;
+            i += 1;
+            while i < chars.len() && chars[i] != quote {
+                if chars[i] == '\\' {
+                    i += 1;
+                }
+                i += 1;
+            }
+            i += 1;
+            continue;
+        }
+        if c.is_ascii_alphabetic() || c == '_' {
+            let start = i;
+            while i < chars.len() && (chars[i].is_ascii_alphanumeric() || chars[i] == '_') {
+                i += 1;
+            }
+            let word: String = chars[start..i].iter().collect();
+            last_namespace = word == "namespace" || (last_namespace && word != "namespace");
+            out.push((depth, word));
+            continue;
+        }
+        match c {
+            '{' => {
+                braces.push(last_namespace);
+                if !last_namespace {
+                    depth += 1;
+                }
+                last_namespace = false;
+            }
+            '}' => {
+                if braces.pop() == Some(false) {
+                    depth = depth.saturating_sub(1);
+                }
+            }
+            '(' | '=' | '[' | ';' | '#' => {
+                last_namespace = false;
+                out.push((depth, c.to_string()));
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    out
+}
+
+/// The names a snippet declares at its top level (namespaces see-through): types, aliases,
+/// macros, functions and variables. A heuristic: [`used_snippets`] is checked by compiling.
+pub fn snippet_declared_names(code: &str) -> Vec<String> {
+    // Preprocessor lines only contribute a macro's name (`#define rep(i, n) …` → `rep`).
+    let stripped: String = crate::code_hash::strip_cpp_comments(code)
+        .lines()
+        .map(|line| {
+            let t = line.trim_start();
+            match t.strip_prefix('#').map(str::trim_start) {
+                Some(rest) => match rest.strip_prefix("define") {
+                    Some(def) => {
+                        let name: String = def
+                            .trim_start()
+                            .chars()
+                            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                            .collect();
+                        format!("# define {name}\n")
+                    }
+                    None => "\n".to_owned(),
+                },
+                None => format!("{line}\n"),
+            }
+        })
+        .collect();
+    let toks = identifiers(&stripped);
+    let mut names: Vec<String> = Vec::new();
+    let mut push = |n: &str| {
+        if !NOT_NAMES.contains(&n) && !names.iter().any(|x| x == n) {
+            names.push(n.to_owned());
+        }
+    };
+    for (k, (depth, word)) in toks.iter().enumerate() {
+        if *depth != 0 {
+            continue;
+        }
+        let next = toks.get(k + 1).map(|(_, w)| w.as_str());
+        match word.as_str() {
+            "struct" | "class" | "union" | "enum" => {
+                if let Some(n) = next {
+                    let n = if n == "class" || n == "struct" {
+                        toks.get(k + 2).map(|(_, w)| w.as_str()).unwrap_or("")
+                    } else {
+                        n
+                    };
+                    if n.chars()
+                        .next()
+                        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+                    {
+                        push(n);
+                    }
+                }
+            }
+            "define" if k > 0 && toks[k - 1].1 == "#" => {
+                if let Some(n) = next {
+                    push(n);
+                }
+            }
+            w if w
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphabetic() || c == '_') =>
+            {
+                if matches!(next, Some("(") | Some("=") | Some("[") | Some(";")) {
+                    let prev = k.checked_sub(1).map(|p| toks[p].1.as_str());
+                    // `x = …` / `f(…)` right after `;`, `{` or a type: a declaration's name,
+                    // not a use inside an initializer.
+                    if prev != Some("=") && prev != Some("(") && prev != Some("#") {
+                        push(w);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    names
+}
+
+/// The workspace snippets `source` uses: those whose declared names it mentions, plus what
+/// they include, in dependency order (dependencies first).
+pub fn used_snippets(ws: &Workspace, source: &str) -> Result<Vec<String>> {
+    let (dag, sources) = SnippetDag::build_with_sources(ws)?;
+    let stripped = crate::code_hash::strip_cpp_comments(source);
+    let mentioned: HashSet<String> = identifiers(&stripped).into_iter().map(|(_, w)| w).collect();
+    let mut out: Vec<String> = Vec::new();
+    for (slug, code) in &sources {
+        if !snippet_declared_names(code)
+            .iter()
+            .any(|n| mentioned.contains(n))
+        {
+            continue;
+        }
+        for dep in dag.transitive_deps(slug)? {
+            if !out.contains(&dep) {
+                out.push(dep);
+            }
+        }
+        if !out.contains(slug) {
+            out.push(slug.clone());
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod used_snippet_tests {
+    use super::snippet_declared_names;
+
+    #[test]
+    fn declared_names_cover_types_aliases_macros_functions_and_constants() {
+        let code = r#"#pragma once
+#include "modint/code.hpp"
+#define rep(i, n) for (int i = 0; i < (n); ++i)
+namespace lib {
+template <class T> struct Fenwick { int n; void add(int i, T v) { int j = i; } };
+}
+using mint = ModInt<998244353>;
+constexpr int MAXN = 200005;
+inline std::vector<mint> convolution(std::vector<mint> a, std::vector<mint> b) { int k = 0; return a; }
+// struct Commented {};
+const char* s = "struct Fake {";
+"#;
+        let names = snippet_declared_names(code);
+        for n in ["rep", "Fenwick", "mint", "MAXN", "convolution", "s"] {
+            assert!(names.contains(&n.to_owned()), "{n} in {names:?}");
+        }
+        for n in ["i", "j", "k", "add", "Commented", "Fake", "lib", "ModInt"] {
+            assert!(!names.contains(&n.to_owned()), "{n} not in {names:?}");
+        }
+    }
+}

@@ -19,7 +19,10 @@ use sha2::{Digest, Sha256};
 
 use crate::assets::{ResolvedTestlib, TESTLIB_H, standard_checker_source};
 use crate::cache::{JudgeCache, write_atomic};
-use crate::env::{PchSpec, pch_compile_flags, resolve_pch_include_dir};
+use crate::env::{
+    PchSpec, SNIPPETS_HEADER, ensure_snippets_pch, fallback_snippets_dir, pch_compile_flags,
+    resolve_pch_include_dir, starts_with_snippets_header,
+};
 use crate::error::{JudgeError, Result, io_err};
 use crate::runner::{RunLimits, Verdict, run_checker_with_score, run_process};
 use crate::sanitize::extract_sanitizer_diagnostic;
@@ -428,17 +431,36 @@ fn compile_practice_cpp_with(
         sanitize: opts.sanitize,
         extra_flags: Vec::new(),
     };
-    let pch_include_dir = if opts.use_pch {
-        resolve_pch_include_dir(compiler, &pch_spec, opts.pch_cache_root.as_deref())
-    } else {
+    // `#include "snippets.h"` first: the aggregate snippet header, precompiled as a whole; a
+    // stand-in that only includes the standard library when there is no `snippets/`.
+    let snippets_first = starts_with_snippets_header(&String::from_utf8_lossy(&source_bytes));
+    let mut include_dirs = opts.include_dirs.clone();
+    if snippets_first
+        && !include_dirs
+            .iter()
+            .any(|d| d.join(SNIPPETS_HEADER).is_file())
+        && let Some(dir) = fallback_snippets_dir(opts.pch_cache_root.as_deref())
+    {
+        include_dirs.push(dir);
+    }
+    let pch_include_dir = if !opts.use_pch {
         None
+    } else if snippets_first {
+        include_dirs
+            .iter()
+            .find(|d| d.join(SNIPPETS_HEADER).is_file())
+            .and_then(|d| {
+                ensure_snippets_pch(compiler, &pch_spec, d, opts.pch_cache_root.as_deref())
+            })
+    } else {
+        resolve_pch_include_dir(compiler, &pch_spec, opts.pch_cache_root.as_deref())
     };
     let pch_hit = pch_include_dir.is_some();
 
     let flags = practice_compile_flags_for_target(&pch_spec, cfg!(windows));
     let testlib_hash = xcpc_storage::content_hash(TESTLIB_H.as_bytes());
     let local_headers_salt =
-        collect_local_header_salt(&opts.source_file, &source_bytes, &opts.include_dirs);
+        collect_local_header_salt(&opts.source_file, &source_bytes, &include_dirs);
 
     let namespace: &[u8] = if opts.sanitize {
         b"xcpc-practice-sanitize-v1\0"
@@ -502,7 +524,7 @@ fn compile_practice_cpp_with(
         cmd.arg("-I")
             .arg(xcpc_storage::strip_verbatim_prefix(pch_dir));
     }
-    for dir in &opts.include_dirs {
+    for dir in &include_dirs {
         cmd.arg("-I").arg(xcpc_storage::strip_verbatim_prefix(dir));
     }
     if let Some(parent) = src_arg.parent() {
@@ -1826,6 +1848,92 @@ int main() {
             "expected stderr debug output, got: {:?}",
             report.cases[0].stderr
         );
+    }
+
+    #[test]
+    fn snippets_header_first_uses_its_own_pch_and_falls_back_when_it_breaks() {
+        use crate::toolchain::{CompilerKind, resolve_active_compiler};
+        let Ok(compiler) = resolve_active_compiler(None) else {
+            return;
+        };
+        if compiler.kind != CompilerKind::Gpp {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let cache_dir = tmp.path().join("cache");
+        let snippets = tmp.path().join("snippets");
+        write_file(
+            &snippets,
+            "dsu/code.hpp",
+            "#pragma once\nstruct DSU { int n; DSU(int n): n(n) {} int size() const { return n; } };\n",
+        );
+        write_file(
+            &snippets,
+            "snippets.h",
+            &xcpc_storage::snippets_header_text(&["dsu".to_owned()]),
+        );
+        let src = write_file(
+            tmp.path(),
+            "p/main.cpp",
+            "// solution\n#include \"snippets.h\"\nusing namespace std;\nint main() { DSU d(5); cout << d.size() << \"\\n\"; }\n",
+        );
+        let compile = |include_dirs: Vec<PathBuf>| {
+            compile_practice_cpp(&PracticeCompileOptions {
+                include_dirs,
+                cache_dir: Some(cache_dir.clone()),
+                pch_cache_root: Some(cache_dir.clone()),
+                ..PracticeCompileOptions::for_source(&src)
+            })
+            .unwrap()
+        };
+        let res = compile(vec![snippets.clone()]).expect("compiles");
+        assert!(res.pch_hit, "snippets.h.gch is used");
+        assert!(
+            res.pch_include_dir
+                .unwrap()
+                .join("snippets.h.gch")
+                .is_file()
+        );
+
+        // Without `snippets/`, a stand-in header keeps `#include "snippets.h"` compiling.
+        let bare = write_file(
+            tmp.path(),
+            "q/main.cpp",
+            "#include \"snippets.h\"\nint main() { std::vector<int> v; return int(v.size()); }\n",
+        );
+        let res = compile_practice_cpp(&PracticeCompileOptions {
+            cache_dir: Some(cache_dir.clone()),
+            pch_cache_root: Some(cache_dir.clone()),
+            ..PracticeCompileOptions::for_source(&bare)
+        })
+        .unwrap();
+        assert!(res.is_ok());
+
+        // Two snippets with one name: no precompiled header, and the compile error says why.
+        write_file(
+            &snippets,
+            "dsu2/code.hpp",
+            "#pragma once\nstruct DSU { int m; };\n",
+        );
+        write_file(
+            &snippets,
+            "snippets.h",
+            &xcpc_storage::snippets_header_text(&["dsu".to_owned(), "dsu2".to_owned()]),
+        );
+        let failure = compile(vec![snippets.clone()]).expect_err("redefinition");
+        assert!(failure.stderr.contains("DSU"), "{}", failure.stderr);
+    }
+
+    #[test]
+    fn first_include_detection_skips_comments() {
+        assert!(starts_with_snippets_header(
+            "// hi\n/* x */\n#include \"snippets.h\"\n"
+        ));
+        assert!(starts_with_snippets_header("#  include \"snippets.h\""));
+        assert!(!starts_with_snippets_header(
+            "#include <bits/stdc++.h>\n#include \"snippets.h\"\n"
+        ));
+        assert!(!starts_with_snippets_header("int main() {}"));
     }
 
     #[test]

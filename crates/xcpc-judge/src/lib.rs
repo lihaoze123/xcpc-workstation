@@ -11,6 +11,7 @@ pub mod external;
 pub mod ops;
 pub mod package;
 pub mod practice;
+pub mod practice_bundle;
 pub mod report;
 pub mod runner;
 pub mod sanitize;
@@ -37,6 +38,7 @@ pub use env::{
     PchSpec, PchStatusReport, build_pch, clangd_install_commands, clean_pch, default_pch_root,
     detect_clangd, detect_gdb, gdb_install_commands, locate_stdc_header, pch_compile_flags,
     pch_fingerprint, pch_status, resolve_pch_include_dir, run_env_doctor, setup_editor_configs,
+    starts_with_snippets_header,
 };
 pub use error::{JudgeError, Result};
 pub use external::{
@@ -75,6 +77,7 @@ pub use practice::{
     compute_line_diff, discover_sample_cases, natural_cmp, practice_compile_flags_for_target,
     resolve_hack_paths, run_cpp_samples, run_cpp_stress,
 };
+pub use practice_bundle::{SnippetsBundle, bundle_snippets_solution, replace_snippets_include};
 pub use report::{
     BuildMode, BuildReport, DirtyInputIssue, GateResult, GateStatus, InteractionTranscript,
     MatrixCell, ProgressEvent, SafetyMargin, SelfTestResult, SolutionSubtaskScore, SolutionSummary,
