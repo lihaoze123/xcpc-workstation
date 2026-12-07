@@ -1,6 +1,6 @@
 // 小窗的样例列表 (Phase 11C §4.4, 2026-12-07 第三轮对齐)：一行一个样例（编号靠左；耗时、✓/✗、结果缩写靠右），
 // 整行点击展开 / 收起；展开只看输入 / 期望 / 实际三块纯文本（上下排列，适合窄窗；输出差异标注
-// 推迟到远期），调试输出默认折叠。编辑、删除在行的右键菜单，
+// 推迟到远期），调试输出默认折叠。展开内容缩进到序号之后、序号加粗，末尾有「编辑」「删除」文字链接，行的右键菜单里也有，
 // 末尾「+ 添加样例」原位打开上下两个输入框。
 
 import { computed, Scroll, signal, Text, View } from "nsh";
@@ -10,7 +10,7 @@ import { Icon } from "../Icon";
 import { Btn, FOCUS_RING } from "../kit";
 import { Menu as DesktopMenu } from "nsh/desktop";
 import { MONO } from "../theme";
-import { colorTransition, CONTROL, FONT_SIZE, LINE_HEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
+import { colorTransition, FONT_WEIGHT, CONTROL, FONT_SIZE, LINE_HEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
 import {
   benchDetail,
   benchReport,
@@ -142,7 +142,7 @@ function SampleEditor(props: { initial?: BenchSample; onDone: () => void; testID
     if (saveSample(props.initial?.name, input(), expected())) props.onDone();
   };
   return (
-    <View testID={props.testID} style={{ gap: SPACE[8], paddingHorizontal: SPACE[8], paddingBottom: SPACE[8] }}>
+    <View testID={props.testID} style={{ gap: SPACE[8], paddingLeft: props.initial ? INDENT : SPACE[8], paddingRight: SPACE[8], paddingBottom: SPACE[8] }}>
       {field(t("bench.input"), input, (v) => input.set(v), `${props.testID}-input`, true)}
       {field(t("bench.expected"), expected, (v) => expected.set(v), `${props.testID}-expected`)}
       <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: SPACE[8] }}>
@@ -153,10 +153,25 @@ function SampleEditor(props: { initial?: BenchSample; onDone: () => void; testID
   );
 }
 
-function SampleBody(props: { sample: BenchSample; result?: CaseResult; testID: string }) {
+/** Row padding + number column + gap: open content lines up after the sample number. */
+const NAME_W = 28;
+const INDENT = SPACE[8] + NAME_W + SPACE[8];
+
+/** A quiet text link under an open sample. */
+function TextAction(props: { label: string; onPress: () => void; testID: string }) {
+  return (
+    <View testID={props.testID} onPress={props.onPress} class={`group ${FOCUS_RING}`} style={{ borderRadius: RADIUS.xs, paddingVertical: SPACE[2] }}>
+      <Text style={{ ...TYPE.caption, numberOfLines: 1 }} class="text-muted-foreground group-hover:text-foreground transition-colors">
+        {props.label}
+      </Text>
+    </View>
+  );
+}
+
+function SampleBody(props: { sample: BenchSample; result?: CaseResult; onEdit: () => void; testID: string }) {
   const r = () => props.result;
   return (
-    <View style={{ gap: SPACE[6], paddingHorizontal: SPACE[8], paddingBottom: SPACE[8] }}>
+    <View style={{ gap: SPACE[6], paddingLeft: INDENT, paddingRight: SPACE[8] }}>
       <CodeBlock label={t("bench.input")} text={props.sample.input} testID={`${props.testID}-input`} />
       <CodeBlock label={t("bench.expected")} text={props.sample.expected ?? ""} testID={`${props.testID}-expected`} />
       <If when={r()}>
@@ -165,6 +180,10 @@ function SampleBody(props: { sample: BenchSample; result?: CaseResult; testID: s
       <If when={(r()?.stderr ?? "").trim()}>
         <StderrFold text={r()?.stderr ?? ""} testID={`${props.testID}-stderr`} />
       </If>
+      <View style={{ flexDirection: "row", gap: SPACE[12] }}>
+        <TextAction testID={`${props.testID}-edit`} label={t("bench.editSample")} onPress={props.onEdit} />
+        <TextAction testID={`${props.testID}-delete`} label={t("bench.deleteSample")} onPress={() => deleteSample(props.sample.name)} />
+      </View>
     </View>
   );
 }
@@ -174,7 +193,7 @@ function SampleRow(props: { sample: BenchSample; open: boolean; onToggle: () => 
   const result = () => caseFor(benchReport(), props.sample.name);
   const id = () => `bench-sample-${props.sample.name}`;
   return (
-    <View testID={id()} style={{ gap: SPACE[2] }}>
+    <View testID={id()} style={{ gap: SPACE[2], marginBottom: props.open || editing() ? SPACE[12] : 0 }}>
       <View
         testID={`${id()}-row`}
         onPress={props.onToggle}
@@ -191,7 +210,7 @@ function SampleRow(props: { sample: BenchSample; open: boolean; onToggle: () => 
         class={`hover:bg-muted ${FOCUS_RING}`}
         style={{ height: CONTROL.lg, paddingLeft: SPACE[8], paddingRight: SPACE[8], borderRadius: RADIUS.sm, flexDirection: "row", alignItems: "center", gap: SPACE[8], ...colorTransition() }}
       >
-        <Text style={{ ...TYPE.body, fontVariant: ["tabular-nums"], width: 28, flexShrink: 0, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-foreground">
+        <Text style={{ ...TYPE.body, fontWeight: props.open || editing() ? FONT_WEIGHT.semibold : FONT_WEIGHT.regular, fontVariant: ["tabular-nums"], width: NAME_W, flexShrink: 0, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-foreground">
           {sampleLabel(props.sample.name)}
         </Text>
         <View style={{ flex: 1 }} />
@@ -209,7 +228,7 @@ function SampleRow(props: { sample: BenchSample; open: boolean; onToggle: () => 
         when={editing()}
         else={
           <If when={props.open}>
-            <SampleBody sample={props.sample} result={result()} testID={id()} />
+            <SampleBody sample={props.sample} result={result()} onEdit={() => editing.set(true)} testID={id()} />
           </If>
         }
       >

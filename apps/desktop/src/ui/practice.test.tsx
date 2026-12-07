@@ -41,6 +41,10 @@ describe("Phase 11C practice window (headless)", () => {
 
     // The failing sample opens by itself with plain input / expected / actual; stderr stays folded.
     expect(app.shows("id:bench-sample-02-actual")).toBe(true);
+    // An open sample is a card with its own edit / delete.
+    expect(app.shows("id:bench-sample-02-edit")).toBe(true);
+    expect(app.shows("id:bench-sample-02-delete")).toBe(true);
+    expect(app.shows("id:bench-sample-01-edit")).toBe(false);
     expect(texts).not.toContain("expected 4, found 5");
     expect(app.shows("id:bench-sample-01-actual")).toBe(false);
     expect(texts).toContain("调试输出 2 行");
