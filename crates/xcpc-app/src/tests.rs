@@ -4773,7 +4773,7 @@ fn practice_detail_lists_contest_siblings_by_index() {
 fn practice_path_example_previews_the_contest_template() {
     let (_data, ws, app) = practice_app("bench-path");
     let ex = report(&app.practice_path_example("{platform}/{contest}/{index}".into()));
-    let root = ws.0.join("practice");
+    let root = std::fs::canonicalize(&ws.0).unwrap().join("practice");
     let want = format!(
         "{}{}",
         root.join("cf/1999/A").display(),
