@@ -556,9 +556,9 @@
 
 **不做**（Phase 9 整体）：在 Core 硬编码第三方站点清单/RSS/榜单 CDN/百科正文、内置通用浏览器或外链网页 iframe、自动拉取正文外链图片、Legado 式 JSON 内嵌任意 JS 规则、原网页正文抓取（Readability）、赛前战力预测 / Elo 排行、重型现场滚榜演出器（Resolver）、代选手向外部 OJ 提交代码、内置 MDX/JSX 编译器、本地编译 TikZ/Graphviz、向量数据库/本地 Embedding、上游百科编辑器或 Git PR、将百科正文塞进 TRD PDF。
 
-## Phase 10：训练、做题、笔记与出题职责收敛（实施中，第一批已发布 `v0.10.0-beta.1`，第二批做题数据层、第三批做题 UI 与第四批笔记已完成待验收）
+## Phase 10：训练、做题、笔记与出题职责收敛（已完成，`v0.10.0-beta.1`–`beta.3`，正式版 `v0.10.0`）
 
-2026-12-04 `/grill-me` 二次对齐确认，规格见 [specs/phase-10-training-notes-authoring.md](./specs/phase-10-training-notes-authoring.md)。按「我的 / 外部 / 生产」重划空间职责：
+2026-12-04 `/grill-me` 二次对齐确认，规格归档见 [archive/specs/phase-10-training-notes-authoring.md](./archive/specs/phase-10-training-notes-authoring.md)。按「我的 / 外部 / 生产」重划空间职责：
 
 1. **一级导航**：默认 `训练 / 笔记 / 信息 / 算法库 / 出题 / 工具` + 底部 `设置`，用户可在设置「侧栏」小节拖拽排序与开关（各模块分散开关收口于此）；「题库 + 比赛」合并为「出题」（`题库 | 比赛`），题库去掉全部训练状态；「训练 → 比赛日历」移至「信息 → 赛程」；删除「训练 → 题解」。
 2. **训练 → 做题**：训练顶栏 `总览 | 做题 | 成长`，做题内 `补题 | 提交`。「补题」按来源平级分组（每场 VP、每个题单、其他）并按最近活动排序，统一 VP 与补题（VP 全部题自动入组、AC 静默入账、未过即待补，「移出」即从该场排除），不显示算法标签；VP 详情页从看榜迁入；VP 题用 `board:<contest>/<题号>` 稳定标识；比赛级 OJ 绑定（`training/bindings.json`）自动核销；状态收敛为 `todo / attempted / ac / upsolved`。
@@ -566,7 +566,7 @@
 4. **笔记（Memos 式）**：一条 memo 一个 `notes/<时间戳>.md`，frontmatter 仅 `created / updated / links`，正文行内 `#tag`；单栏时间流 + 顶部输入框 + 原地编辑，`@` 添加关联；从做题、百科、技能树带上下文筛选跳入；删除 `info.db` 的 `wiki_notes` 与 `notes_md`（不迁移）；`xcpc notes list|show --json` 与 `list_notes / read_note / write_note`。
 5. **做减法**：移除「百科代码块存为算法库草稿」与 `snippets/drafts/` 遗留。
 
-## Phase 10.5：纯选手闭环修复与体验收敛（已完成）
+## Phase 10.5：纯选手闭环修复与体验收敛（已完成，`v0.10.0-beta.4`，正式版 `v0.10.0`）
 
 2026-12-06 Swarm 全维审计 + `/grill-me` 对齐定稿，规格见 [specs/phase-10.5-competitor-loop-polish.md](./archive/specs/phase-10.5-competitor-loop-polish.md)。在不新增重量级模块的前提下，修掉 Phase 10 暴露的数据/状态硬伤，补齐纯选手高频断链并清理残留的出题人心智：
 
@@ -575,7 +575,7 @@
 3. **笔记增强、召回与跨空间对称**：frontmatter 新增可选 `pinned: true` 置顶；保留 Memos 时间流，编辑器补齐 `/` 斜杠命令、左下角 `+`（图片/附件）与右下角「全屏」按钮（全屏支持纯阅读及左右分栏实时预览）；笔记接入 `Cmd+K` 全局搜索并支持卡片 `⋯`「沉淀为算法模板 / 公式卡」；补齐搜索防抖与 `NotesIndex` mtime 缓存、修复散题回跳；算法库补 `<NotesEntry>`、「复制单文件」提至一级按钮、`BundlerModal` 持久化配置。
 4. **纯选手上手与心智清理**：新增一键进入默认个人空间（如 `~/XCPC`）；无工作区允许只读浏览 `信息`；新建「刷题训练」工作区自动隐藏「出题」侧栏并惰性创建 `problems/`/`contests/`；`Cmd+K` 与快捷键速查随隐藏「出题」收敛；调整设置项顺序并明示工作区/全局数据边界；提供「选手常用推荐包」一键批量装配（单次权限确认）与官方插件源镜像回退。
 
-## Phase 10.6：全站原生 RichEditor 与 Block Editor 升级（已完成，v0.10.0-rc.0）
+## Phase 10.6：全站原生 RichEditor 与 Block Editor 升级（已完成，`v0.10.0-rc.0`，正式版 `v0.10.0`）
 
 2026-12-06 落地验收，规格归档见 [archive/specs/phase-10.6-rich-markdown-editor.md](./archive/specs/phase-10.6-rich-markdown-editor.md)。将全站 Markdown 编辑升级为原生 `<RichEditor>`（ProseMirror / Tiptap）底座并配套升级至 NSH 0.8.1：
 
