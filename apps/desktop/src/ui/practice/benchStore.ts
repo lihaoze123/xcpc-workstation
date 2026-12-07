@@ -226,6 +226,7 @@ export function suspendBench() {
   pauseStopwatch();
   watchToken++;
   loadedDir = undefined;
+  closeBundledPreview();
 }
 
 /**
@@ -238,6 +239,7 @@ export function activateBench(dir: string, context?: { key?: string; upsolve: bo
   if (loadedDir !== undefined) pauseStopwatch();
   watchToken++;
   loadedDir = dir;
+  closeBundledPreview();
   const res = parseRes<BenchDetail>(preview.practiceDetail(dir));
   if (!res.ok) {
     issue(res.error);
@@ -250,6 +252,8 @@ export function activateBench(dir: string, context?: { key?: string; upsolve: bo
     benchReport.set(undefined);
     benchError.set(undefined);
     benchNote.set(undefined);
+    benchBundlePreview.set(undefined);
+    benchBundlePreviewError.set(undefined);
     swStartedAt.set(undefined);
     swBase.set(res.data.meta.elapsed_seconds ?? 0);
   });
@@ -356,6 +360,62 @@ export function setChecker(checker: string) {
 export const benchCopying = signal(false);
 /** A quiet note under the result line: the last copy had to expand every snippet. */
 export const benchNote = signal<string | undefined>(undefined);
+
+export interface BundledPreview {
+  code: string;
+  all_snippets: boolean;
+  snippets: string[];
+}
+
+export const benchBundlePreviewOpen = signal(false);
+export const benchBundlePreviewLoading = signal(false);
+export const benchBundlePreview = signal<BundledPreview | undefined>(undefined);
+export const benchBundlePreviewError = signal<string | undefined>(undefined);
+let previewToken = 0;
+
+export function closeBundledPreview() {
+  previewToken++;
+  batch(() => {
+    benchBundlePreviewOpen.set(false);
+    benchBundlePreviewLoading.set(false);
+  });
+}
+
+/** Opens the bundled-code preview modal and loads the latest expanded single-file source. */
+export async function openBundledPreview(): Promise<void> {
+  const d = untracked(benchDetail);
+  if (!d) return;
+  const token = ++previewToken;
+  batch(() => {
+    benchBundlePreviewOpen.set(true);
+    benchBundlePreviewLoading.set(true);
+    benchBundlePreview.set(undefined);
+    benchBundlePreviewError.set(undefined);
+  });
+  try {
+    const res = parseRes<{ code: string; all_snippets?: boolean; snippets?: string[] }>(await preview.practiceBundleAsync(d.dir));
+    if (token !== previewToken) return;
+    if (!res.ok) {
+      benchBundlePreviewError.set(res.error);
+      return;
+    }
+    benchBundlePreview.set({
+      code: res.data.code,
+      all_snippets: Boolean(res.data.all_snippets),
+      snippets: res.data.snippets ?? [],
+    });
+  } finally {
+    if (token === previewToken) benchBundlePreviewLoading.set(false);
+  }
+}
+
+/** Copies the code currently shown in the preview modal without re-bundling. */
+export async function copyBundledPreview(): Promise<boolean> {
+  const data = untracked(benchBundlePreview);
+  if (!data) return false;
+  await Clipboard.writeText(data.code);
+  return true;
+}
 
 /**
  * 复制代码: `main.cpp` as one file, with only the snippets it uses expanded (checked by

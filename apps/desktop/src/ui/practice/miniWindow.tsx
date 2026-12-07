@@ -17,6 +17,7 @@ import { Icon } from "../Icon";
 import { Btn, Chevron, createTransientFlag, DelayedSpinner, FOCUS_RING, IconBtn, tip, TruncText } from "../kit";
 import { isSafeExternalUrl } from "../info/infoLogic";
 import { AppMenu, type MenuEntry } from "../Menu";
+import { Modal } from "../Modal";
 import { noteCount } from "../notes/notesBridge";
 import { goSettings, notesEnabled } from "../store";
 import { popoverShadow } from "../theme";
@@ -28,6 +29,10 @@ import { platformDisplayName, type PracticeStatus } from "../training/types";
 import {
   activateBench,
   benchAutoRun,
+  benchBundlePreview,
+  benchBundlePreviewError,
+  benchBundlePreviewLoading,
+  benchBundlePreviewOpen,
   benchBusy,
   benchError,
   benchContext,
@@ -38,9 +43,12 @@ import {
   benchReport,
   benchStatus,
   benchStatuses,
+  closeBundledPreview,
   copyBundled,
+  copyBundledPreview,
   formatStopwatch,
   openBenchNotes,
+  openBundledPreview,
   openInEditor,
   pauseStopwatch,
   resetStopwatch,
@@ -354,6 +362,7 @@ function BottomBar() {
     { id: "clear", label: t("bench.removeFromPractice"), icon: "x" as const, disabled: benchStatus() === "none" },
   ]);
   const moreEntries = computed<MenuEntry[]>(() => [
+    { id: "preview-bundled", label: t("bench.previewBundled"), icon: "fileCode" },
     { id: "asan", label: t("bench.runSanitized"), icon: "shieldCheck", disabled: running() },
     { separator: true, id: "s1" },
     ...CHECKERS.map((c) => ({ id: `checker:${c}`, label: t(`bench.checker.${c}`), checked: benchDetail()?.meta.checker === c })),
@@ -413,7 +422,8 @@ function BottomBar() {
         align="end"
         minWidth={220}
         onSelect={(id) => {
-          if (id === "asan") void runBench(true);
+          if (id === "preview-bundled") void openBundledPreview();
+          else if (id === "asan") void runBench(true);
           else if (id === "auto") benchAutoRun.set(!benchAutoRun());
           else if (id === "page") openProblemPage();
           else if (id.startsWith("checker:")) setChecker(id.slice("checker:".length));
@@ -421,6 +431,87 @@ function BottomBar() {
         trigger={<IconBtn testID="bench-more" icon="ellipsis" tooltip={tip(t("bench.more"))} />}
       />
     </View>
+  );
+}
+
+function BundledCodeModal() {
+  const copied = createTransientFlag(1400);
+  const lineCount = computed(() => {
+    const code = benchBundlePreview()?.code;
+    if (!code) return 0;
+    const trimmed = code.endsWith("\n") ? code.slice(0, -1) : code;
+    return trimmed.length === 0 ? 0 : trimmed.split("\n").length;
+  });
+  const copy = () =>
+    void copyBundledPreview().then((ok) => {
+      if (ok) copied.trigger();
+    });
+  return (
+    <Modal open={benchBundlePreviewOpen()} onClose={closeBundledPreview} width={560} testID="bench-bundled-modal">
+      <View style={{ padding: SPACE[16], gap: SPACE[12] }}>
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: SPACE[8] }}>
+          <Text style={{ ...TYPE.body, fontWeight: FONT_WEIGHT.semibold, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-foreground">
+            {t("bench.bundledModalTitle")}
+          </Text>
+          <IconBtn testID="bench-bundled-close" icon="x" size="sm" tone="muted-foreground" tooltip={tip(t("common.close"), "escape")} onPress={closeBundledPreview} />
+        </View>
+        <If when={benchBundlePreview()}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: SPACE[12] }}>
+            <Text testID="bench-bundled-lines" style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], numberOfLines: 1 }} class="text-muted-foreground">
+              {t("bench.bundledLines", { count: lineCount() })}
+            </Text>
+            <If when={(benchBundlePreview()?.snippets.length ?? 0) > 0}>
+              <Text testID="bench-bundled-snippets" style={{ ...TYPE.caption, flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-muted-foreground">
+                {t("bench.bundledSnippets", { names: (benchBundlePreview()?.snippets ?? []).join(", ") })}
+              </Text>
+            </If>
+          </View>
+        </If>
+        <If when={benchBundlePreview()?.all_snippets}>
+          <Text testID="bench-bundled-all-note" style={{ ...TYPE.caption }} class="text-muted-foreground">
+            {t("bench.bundledAllNote")}
+          </Text>
+        </If>
+        <If
+          when={benchBundlePreviewLoading()}
+          else={
+            <If
+              when={benchBundlePreviewError()}
+              else={
+                <View selectable testID="bench-bundled-code" class="bg-muted border border-border" style={{ borderRadius: RADIUS.sm, padding: SPACE[8], minHeight: 160, maxHeight: 420 }}>
+                  <Scroll horizontal style={{ maxHeight: 400 }}>
+                    <Scroll style={{ maxHeight: 400 }}>
+                      <Text style={{ ...TYPE.caption, fontFamily: MONO }} class="text-foreground">
+                        {benchBundlePreview()?.code ?? ""}
+                      </Text>
+                    </Scroll>
+                  </Scroll>
+                </View>
+              }
+            >
+              <Text testID="bench-bundled-error" style={{ ...TYPE.caption }} class="text-destructive">
+                {benchBundlePreviewError() ?? ""}
+              </Text>
+            </If>
+          }
+        >
+          <View style={{ height: 160, alignItems: "center", justifyContent: "center" }}>
+            <DelayedSpinner active={benchBundlePreviewLoading()} size={16} class="text-muted-foreground" />
+          </View>
+        </If>
+        <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: SPACE[8] }}>
+          <Btn testID="bench-bundled-cancel" variant="ghost" label={t("common.close")} onPress={closeBundledPreview} />
+          <Btn
+            testID="bench-bundled-copy"
+            variant="primary"
+            icon={copied.active() ? "check" : "copy"}
+            label={copied.active() ? t("bench.bundledCopied") : t("bench.bundledCopy")}
+            disabled={!benchBundlePreview()}
+            onPress={copy}
+          />
+        </View>
+      </View>
+    </Modal>
   );
 }
 
@@ -492,6 +583,7 @@ export function BenchMiniContent() {
           </View>
         </Scroll>
         <BottomBar />
+        <BundledCodeModal />
       </If>
     </View>
   );

@@ -3,7 +3,22 @@
 
 import { mount, Text, View } from "nsh";
 import { languagePref } from "./i18n";
-import { benchContext, benchDetail, benchError, benchNote, benchReport, benchStatuses, startStopwatch, pauseStopwatch, type BenchDetail, type RunReport } from "./practice/benchStore";
+import {
+  benchBundlePreview,
+  benchBundlePreviewError,
+  benchBundlePreviewLoading,
+  benchBundlePreviewOpen,
+  benchContext,
+  benchDetail,
+  benchError,
+  benchNote,
+  benchReport,
+  benchStatuses,
+  startStopwatch,
+  pauseStopwatch,
+  type BenchDetail,
+  type RunReport,
+} from "./practice/benchStore";
 import { BenchMiniContent, benchVerdict } from "./practice/miniWindow";
 import { ToastHost } from "./Toast";
 
@@ -80,6 +95,21 @@ export default function PracticeBenchHarness() {
       </View>
       <View testID="harness-copied-all" onPress={() => benchNote.set("已复制。没认全用到了哪些板子，所以展开了全部板子。")}>
         <Text>copied all</Text>
+      </View>
+      <View
+        testID="harness-preview-bundled"
+        onPress={() => {
+          benchBundlePreviewLoading.set(false);
+          benchBundlePreviewError.set(undefined);
+          benchBundlePreview.set({
+            code: "#include <bits/stdc++.h>\nstruct DSU { int n; };\nint main() { DSU d{3}; }\n",
+            all_snippets: false,
+            snippets: ["dsu"],
+          });
+          benchBundlePreviewOpen.set(true);
+        }}
+      >
+        <Text>preview bundled</Text>
       </View>
       <View
         testID="harness-contest"
