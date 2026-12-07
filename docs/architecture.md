@@ -236,7 +236,8 @@ flowchart LR
 | 题库与组卷 | `search_problems`、`get_problem`、`get_contest`、`write_problem`、`compose_contest`、`set_override`（支持单题级模板参数覆写）、`set_template_options`（更新工作区/比赛/单题的模板选择与参数）、`freeze_contest` | Phase 2 / 2.5 |
 | 题目包 | `inspect_package`、`inspect_test_case`（只读，`--read-only` 可用）、`init_package`、`build_package`（`verify`/`debug` 双模式、结构化报告与门禁）、`stress_package`（有界对拍与反例摘要）；后三者在 `--read-only` 下不可用 | Phase 3A |
 | 生态数据包 | `import_polygon`（导入 Polygon 单题/整场 ZIP，受 `--read-only` 限制）、`export_oj_package`（导出 DOMjudge / Hydro 最小集合 ZIP，写入工作区 `build/`，受 `--read-only` 限制） | Phase 3B |
-| 训练 | `get_training_dashboard`（只读）、`set_training_status`、`ingest_problem`（后两者 `--read-only` 禁用） | Phase 4B |
+| 训练与赛后复盘 | `get_training_dashboard`、`get_training_progression`、`list_problem_sheets`、`get_problem_sheet`、`get_oj_platforms_metadata`、`get_practice_view`、`list_training_submissions`、`list_upcoming_contests`（只读）；`set_training_status`、`ingest_problem`、`log_training_record`、`set_skill_status`、`set_domain_skill_status`、`upsert_problem_sheet`、`add_problem_sheet_item`、`bind_practice`、`set_training_difficulty`（写入，`--read-only` 禁用） | Phase 4B / 8 / 11D / 11E |
+| 信息、榜单与百科 | `info_list_sources`、`info_list_items`、`info_get_item`、`info_list_nav`、`info_list_boards`、`info_get_board_summary`、`info_list_vp_sessions`、`info_get_vp_detail`、`wiki_search`、`wiki_get_toc`、`wiki_get_section`、`wiki_resolve_skill`（全部只读） | Phase 9 / 11D |
 | 笔记 | `list_notes`、`read_note`（只读）、`write_note`（新建或按 id 覆盖，原子写入，`--read-only` 禁用）；不提供删除 | Phase 10 |
 
 **MCP 没有解冻工具**，解冻只能由人在 GUI 或 CLI 中完成。

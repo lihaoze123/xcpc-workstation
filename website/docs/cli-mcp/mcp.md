@@ -85,7 +85,7 @@ title: MCP 服务接入
 
 ## 内置指南资源（MCP Resources）
 
-`xcpc mcp` 在握手阶段的 `instructions` 中内建了题面格式与工具调用顺序核心约定，并通过标准 MCP `resources/list` 与 `resources/read` 按需提供 4 份指南文档（无需额外安装 Skill 即可读取）：
+`xcpc mcp` 在握手阶段的 `instructions` 中内建了题面格式与工具调用顺序核心约定，并通过标准 MCP `resources/list` 与 `resources/read` 按需提供 5 份指南文档（无需额外安装 Skill 即可读取）：
 
 | 资源 URI | 内容 |
 | :--- | :--- |
@@ -93,12 +93,13 @@ title: MCP 服务接入
 | `xcpc://guides/problem-toml` | `problem.toml` 完整字段参考（元数据、限制、外部来源、模板选项、`[package]`、`[[subtask]]`、`[[test]]`、`[solutions.*]`） |
 | `xcpc://guides/package-workflow` | 出题与本地评测工作流（先 `write_problem` 后 `init_package`、调试对拍、严格验收门禁与反偷懒红线） |
 | `xcpc://guides/contest-and-templates` | 组卷活引用、元数据覆写、模板参数、赛前体检、定稿归档与 OJ 数据包导出 |
+| `xcpc://guides/training-and-vp` | 赛后 VP 复盘、训练看板与做题队列、自评难度（1–5）、题单增量维护、领域熟练度与笔记/算法模板沉淀工作流（仅限赛后复盘与训练规划） |
 
 ---
 
-## 完整 MCP 工具清单（共 63 个）
+## 完整 MCP 工具清单（共 70 个）
 
-下表列出 `xcpc mcp` 当前暴露的全部 63 个工具，按功能模块分组；「只读」列对应工具的 `readOnlyHint` 声明与 `--read-only` 放行策略。
+下表列出 `xcpc mcp` 当前暴露的全部 70 个工具，按功能模块分组；「只读」列对应工具的 `readOnlyHint` 声明与 `--read-only` 放行策略。
 
 ### 1. 排版、预览与模板（6 个）
 
@@ -134,7 +135,7 @@ title: MCP 服务接入
 | `archive_contest` | 否 | 将比赛标记为已归档（只读，与冻结状态正交，`id`） |
 | `unarchive_contest` | 否 | 取消比赛归档标记，恢复原有状态（`id`） |
 
-### 4. 题目构建、验收与数据包流转（9 个）
+### 4. 题目构建、验收与数据包流转（11 个）
 
 | 工具名 | 只读 | 说明与核心参数 |
 | :--- | :---: | :--- |
@@ -150,7 +151,7 @@ title: MCP 服务接入
 | `export_xcpc_package` | 否 | 导出纯源码无损 XCPC 原生标准题包 `.xcpc.zip`（`target: "problem" \| "contest" \| "problems"`, `id`/`ids`, 可选工作区内 `output`） |
 | `import_xcpc_package` | 否 | 导入 XCPC 原生标准题包 `.xcpc.zip`（`zip_path`, 可选 `id`、`group`、`no_auto_group`） |
 
-### 5. 训练看板与个人记录（16 个）
+### 5. 训练看板、做题复盘与个人记录（17 个）
 
 | 工具名 | 只读 | 说明与核心参数 |
 | :--- | :---: | :--- |
@@ -160,11 +161,17 @@ title: MCP 服务接入
 | `log_training_record` | 否 | 追加手动训练记录（支持工作区题目或独立外站/离线条目） |
 | `get_training_progression` | 是 | 读取全量历史派生的算法技能树 0–100 熟练度、激活题单、具体推荐题目（`recommended_problems`）与里程碑成就进度（可选 `preset`） |
 | `set_skill_status` | 否 | 原子更新 `training/skill-states.toml` 中指定技能树节点的手动状态（`node_id`, `status: "auto" \| "learning" \| "proficient"`） |
+| `set_domain_skill_status` | 否 | 批量更新指定算法领域的手动熟练度状态（`domain_id` 如 `intro`/`basic`/`ds`/`graph`, `status: "auto" \| "learning" \| "proficient"`），原子写入 `training/skill-states.toml`，受 `--read-only` 拦截 |
 | `list_problem_sheets` | 是 | 列出全部激活题单（内置、插件与工作区）的完成进度及归属许可摘要 |
 | `get_problem_sheet` | 是 | 按 `sheet_id` 读取单份题单的完整章节、题目 AC 状态与归属/许可详情 |
 | `upsert_problem_sheet` | 否 | 校验并原子写入工作区题单 `training/sheets/<id>.toml`（`id`, `name`, 可选 `description`, `attribution`, `sections`），受 `--read-only` 拦截 |
+| `add_problem_sheet_item` | 否 | 增量向工作区自定义题单追加题目而不覆盖已有条目（`sheet_id`, `section_id`, `items` 非空数组：每项含 `platform`+`problem_key` 或 `problem_id` 及可选 `title`/`url`/`required`/`note`；可选 `section_name`、`section_skill_nodes` 在章节不存在时自动创建），受 `--read-only` 拦截 |
 | `get_oj_platforms_metadata` | 是 | 只读列出已发现的 `oj_source` 插件及其声明的原生 `[difficulty]`、生效 `[rating]`、`[oj]` 元信息（原生难度只作参考） |
 | `set_training_difficulty` | 否 | 设置或清除训练侧题目的自评难度（`keys`：如 `codeforces:1999a`、`board:<比赛>/<题号>`；`difficulty`：1 很简单 … 5 很难，`null` 清除），写入工作区 `training/difficulty.toml`，受 `--read-only` 拦截 |
+| `get_practice_view` | 是 | 只读获取当前工作区的做题队列视图（无参数），返回进行中与历史 VP 组（`vp_groups`）、比赛组（`contest_groups`）、零散待做（`loose`）、已完成（`done`）、派生比赛与自定义分组 |
+| `bind_practice` | 否 | 绑定或解绑 VP 场次与 OJ 比赛/题目链接（必填 `contest_id`，至少提供 `contest_url` 或 `problems: [{ label, url }]` 之一；空字符串 `""` 表示解绑），原子写入 `training/bindings.json`，受 `--read-only` 拦截 |
+| `list_training_submissions` | 是 | 检索同步的 OJ 提交与本地记录（可选 `by_problem` 默认 `false`、`unsolved_only` 默认 `false`、`platform`、`verdict`、`min_difficulty` 1–5、`max_difficulty` 1–5、`tag`、`search`、`limit` 默认 `50` 上限 `200`、`offset` 默认 `0`） |
+| `list_upcoming_contests` | 是 | 列出近期与进行中的多平台赛程日历（可选 `platform`、`include_finished` 默认 `false`） |
 
 ### 6. 算法模板与团队参考手册（TRD）（8 个）
 
@@ -179,9 +186,9 @@ title: MCP 服务接入
 | `compose_trd` | 否 | 创建或更新 TRD 章节列表与元数据（`id`, `chapters`, 可选 `name`, `author`, `date`, `template`），拒绝修改已冻结 TRD |
 | `freeze_trd` | 否 | 校验、导出 PDF、归档源码与模板快照并冻结 TRD（`id`, 可选 `strict: true` 要求全部代码模板已通过验证） |
 
-### 7. 信息中心与离线百科只读查询（12 个）
+### 7. 信息中心、离线百科与笔记（15 个）
 
-全部为只读工具，仅查询用户全局本地缓存 `<dataDir>/info.db`、`<dataDir>/board_cache/` 与 `<dataDir>/wiki_index.db`，不修改订阅或知识包配置，也不会触发非授权外网请求；在 `--read-only` 模式下同样放行。
+其中全部 `info_*` 与 `wiki_*` 工具以及 `list_notes`、`read_note` 均为只读工具，仅查询本地缓存 `<dataDir>/info.db`、`<dataDir>/board_cache/`、`<dataDir>/wiki_index.db` 与工作区 `notes/`，不修改订阅或知识包配置，也不会触发非授权外网请求；`write_note` 在 `--read-only` 模式下被拦截。
 
 | 工具名 | 只读 | 说明与核心参数 |
 | :--- | :---: | :--- |
@@ -192,6 +199,7 @@ title: MCP 服务接入
 | `info_list_boards` | 是 | 检索已索引赛站榜单列表（含标题、年份、分层与短名、题数与本地缓存状态；可选 `source_id`、`query`、`year`、`group`（类型，如 `ICPC`）、`cached_only`、`limit` 默认 20、上限 100），绝不发起外网请求 |
 | `info_get_board_summary` | 是 | 离线查询单场已缓存赛站的奖牌线（金/银/铜）、逐题过题统计与一血、以及前 N 名或指定学校/队伍排名（必填 `contest_id`，可选 `team_query`、`org_query`、`group_filter`、`rule_set: "original" \| "icpc" \| "ccpc2026"`、`cutoff_minutes`、`apply_freeze`、`top_n` 默认 10、上限 50）；未缓存时返回 `not_cached` |
 | `info_list_vp_sessions` | 是 | 查询本地历史 VP 会话记录（含赛站标题、虚拟队名、最终排名与奖牌、过题数、罚时；可选 `contest_id`、`limit` 默认 20、上限 100） |
+| `info_get_vp_detail` | 是 | 聚合单场 VP 的完整复盘详情（必填 `session_id`，可选 `group_filter` 如 `official`/`unofficial`/`girl`），返回逐次提交时间、单题汇总与 WA 罚时、卡题间隔、全场过题率、奖牌线差距与推荐补题顺序 |
 | `wiki_search` | 是 | 三层混合检索本地离线算法百科（必填 `query`，可选 `pack_id`、`skill_node_id`、`limit` 默认 8）；按文档聚合为每篇一条命中，仅返回轻量元数据与不超过 180 字摘录（`doc_uid`、`title`、`heading_path`、`section_id`、`est_tokens`，以及命中位置 `match_kind`（`title` / `heading` / `body`）与同篇其他命中小节数 `more_matches`），不返回全文以控制上下文窗口 |
 | `wiki_get_toc` | 是 | 按 `doc_uid` 读取单篇离线百科词条的标题、许可署名、关联 `skill_nodes` 及完整 H2/H3 章节大纲（含每节 `est_tokens` 与 `code_languages`） |
 | `wiki_get_section` | 是 | 按需读取单节离线百科正文（必填 `doc_uid`、`section_id`，可选 `include_intro` 默认 `true`、`code_lang` 如 `"cpp"` / `"none"` 按语言过滤代码块、`max_chars` 截断上限） |

@@ -76,7 +76,7 @@ The manual log dialog supports three input workflows:
 
 1. **Link an existing library problem**: Search workspace problems by keyword and record a status update;
 2. **Paste an external problem URL**: Enabled plugins parse the platform and problem key offline and enrich metadata from `oj_sync.db`;
-3. **Create a standalone entry**: Enter a title, optional difficulty rating, tags, date, and note without creating a problem directory first.
+3. **Create a standalone entry**: Enter a title, optional self-rated difficulty (1–5), tags, date, and note without creating a problem directory first.
 
 ---
 

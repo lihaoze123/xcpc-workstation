@@ -907,7 +907,7 @@ fn identifiers(code: &str) -> Vec<(usize, String)> {
                 i += 1;
             }
             let word: String = chars[start..i].iter().collect();
-            last_namespace = word == "namespace" || (last_namespace && word != "namespace");
+            last_namespace = last_namespace || word == "namespace";
             out.push((depth, word));
             continue;
         }
@@ -919,10 +919,8 @@ fn identifiers(code: &str) -> Vec<(usize, String)> {
                 }
                 last_namespace = false;
             }
-            '}' => {
-                if braces.pop() == Some(false) {
-                    depth = depth.saturating_sub(1);
-                }
+            '}' if braces.pop() == Some(false) => {
+                depth = depth.saturating_sub(1);
             }
             '(' | '=' | '[' | ';' | '#' => {
                 last_namespace = false;

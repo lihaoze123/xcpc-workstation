@@ -49,7 +49,7 @@ In `--json` mode, fatal errors that exit with code `2` emit a uniform JSON error
 
 | Command | Purpose & Key Options |
 | :--- | :--- |
-| `xcpc init [dir]` | Initialize a new workspace (creates `workspace.toml`, `problems/`, `contests/`, `.gitignore`, and `AGENTS.md` without overwriting an existing `AGENTS.md`). Supports `--example` (populates example problems and contests; requires an empty directory), `--lang <chinese\|zh\|english\|en>` (default `chinese`), and `--with-skills` (installs the built-in authoring Skill to `.agents/skills/xcpc-problem-creator/`) |
+| `xcpc init [dir]` | Initialize a new workspace (creates `workspace.toml`, `problems/`, `contests/`, `.gitignore`, and `AGENTS.md` without overwriting an existing `AGENTS.md`). Supports `--example` (populates example problems and contests; requires an empty directory), `--lang <chinese\|zh\|english\|en>` (default `chinese`), and `--with-skills` (installs the built-in official Skills `xcpc-problem-creator` and `xcpc-training-review` into `.agents/skills/`) |
 | `xcpc list` | List all problems and contests in the current workspace (including archived markers) |
 | `xcpc show <problem\|contest> <id>` | Inspect single-problem metadata, content hash, and sample summary, or contest page ranges and difficulty/tag statistics |
 | `xcpc fonts` | List all font families and weight counts currently visible to the typesetting engine |
@@ -132,7 +132,7 @@ In `--json` mode, fatal errors that exit with code `2` emit a uniform JSON error
 | :--- | :--- |
 | `xcpc sync` | Incrementally sync configured OJ platforms and contest schedules. Supports `--platform <ID>`, `--full` |
 | `xcpc sync handle <platform> [handle]` | View, set, or clear (`--clear`) the account handle for an OJ platform |
-| `xcpc training <status\|dashboard\|contests\|submissions\|log\|editorials\|progression\|skill-set\|domain-set\|sheets\|difficulty>` | Training dashboard queries, self-rated difficulty (`difficulty`), algorithm skill tree (including per-node and per-domain overrides), problem sheets, achievements progression, and manual logging; see [Dashboard Views & Manual Logging](../training/dashboard.md) and [Progression: Skill Tree, Sheets & Achievements](../training/progression.md) for full options |
+| `xcpc training <status\|dashboard\|contests\|submissions\|log\|progression\|skill-set\|domain-set\|sheets\|difficulty>` | Training dashboard queries, self-rated difficulty (`difficulty`), algorithm skill tree (including per-node and per-domain overrides), problem sheets, achievements progression, and manual logging; see [Dashboard Views & Manual Logging](../training/dashboard.md) and [Progression: Skill Tree, Sheets & Achievements](../training/progression.md) for full options |
 | `xcpc notes <list\|show>` | Read the workspace's notes (`notes/*.md`): `list` supports `--tag <tag>` and `--link <object>` (`<kind>:<target>`, `contest:<contest>` for a whole VP round, or a bare target); `show <id>` prints one note; see [Notes](../notes/index.md) |
 | `xcpc info sources <list\|add-feed\|add-nav\|add-board\|enable\|disable\|remove\|set-filter>` | Manage native and plugin info sources: `list` supports `--kind <TYPE>` and `--enabled-only`; `add-feed <url>` and `add-nav <url-or-path>` support `--name <NAME>` and `--ttl <SECONDS>`; `add-board <url>` adds a native remote board source (`--kind <xcpcio\|clics\|srk>`, auto-detected when omitted; `--name`, `--ttl` default 3600s); `set-filter <id>` configures keyword filters (`--exclude`, `--include`, `--clear`); `enable`/`disable`/`remove <id>` control source lifecycle |
 | `xcpc info sync [--source <id>] [--force]` | Sync one or all enabled and trusted info sources (native feeds, navigation manifests, board sources, declarative feeds, and `info_source` plugins); `--force` bypasses TTL cooldown and backoff windows |
@@ -198,7 +198,7 @@ xcpc trd freeze regional-2026 --strict
 ### 3. Daily Training Sync & Upsolving Triage
 
 ```bash
-# Sync recent submissions and list unsolved Codeforces problems rated 1800–2200
+# Sync recent submissions and list unsolved Codeforces problems rated Medium to Very hard (3–5)
 xcpc sync --platform codeforces
 xcpc training submissions --by-problem --unsolved --platform codeforces --min-difficulty 3 --max-difficulty 5
 ```

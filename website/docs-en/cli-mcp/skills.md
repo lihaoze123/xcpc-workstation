@@ -4,37 +4,40 @@ title: Official AI Skills Guide
 
 # Official AI Skills Guide
 
-In addition to the underlying [MCP Server](./mcp.md) and [CLI](./cli.md), XCPC Workstation provides three official AI Skills that codify engineering workflows for Problem Authoring & Export, Algorithm Snippets & Team Reference Document (TRD) curation, and plugin development into reusable agent instructions.
+In addition to the underlying [MCP Server](./mcp.md) and [CLI](./cli.md), XCPC Workstation provides four official AI Skills that codify engineering workflows for Problem Authoring & Export, post-contest review & training planning, Algorithm Snippets & Team Reference Document (TRD) curation, and plugin development into reusable agent instructions.
 
 ---
 
 ## Installation & Activation
 
-### 1. Install the Built-in Authoring Skill via `xcpc init --with-skills`
+### 1. Install the Built-in Official Skills via `xcpc init --with-skills`
 
-Passing `--with-skills` when initializing a workspace atomically writes the embedded **`xcpc-problem-creator`** Skill suite into `.agents/skills/xcpc-problem-creator/`:
+Passing `--with-skills` when initializing a workspace atomically writes both embedded official Skills — **`xcpc-problem-creator`** and **`xcpc-training-review`** — into `.agents/skills/`:
 
 ```bash
-# Initialize an empty workspace and install the built-in authoring Skill
+# Initialize an empty workspace and install the built-in official Skills
 xcpc init ./my-contest --with-skills
 
 # Or include example problems and contests as well
 xcpc init ./my-contest --example --with-skills
 ```
 
-This command writes the following 5 files:
+This command writes the following 6 files:
 
 ```text
-.agents/skills/xcpc-problem-creator/
-├── SKILL.md                    # End-to-end authoring workflow and strict quality guardrails
-├── mistake-taxonomy.md         # Taxonomy of common XCPC / OI wrong solutions and adversarial tests
-├── judge-validator/SKILL.md    # Validator, Checker, Interactor, and self-test guidelines
-├── solutions-tutorial/SKILL.md # Reference solutions, brute/partial solutions, stress testing, and editorials
-└── wrong-gen/SKILL.md          # testlib.h generators, subtasks, and wrong-solution matrix rules
+.agents/skills/
+├── xcpc-problem-creator/
+│   ├── SKILL.md                    # End-to-end authoring workflow and strict quality guardrails
+│   ├── mistake-taxonomy.md         # Taxonomy of common XCPC / OI wrong solutions and adversarial tests
+│   ├── judge-validator/SKILL.md    # Validator, Checker, Interactor, and self-test guidelines
+│   ├── solutions-tutorial/SKILL.md # Reference solutions, brute/partial solutions, stress testing, and editorials
+│   └── wrong-gen/SKILL.md          # testlib.h generators, subtasks, and wrong-solution matrix rules
+└── xcpc-training-review/
+    └── SKILL.md                    # Post-contest VP review, weakness diagnosis, weekly planning & knowledge capture
 ```
 
 !!! note "Safe to Re-run"
-    `xcpc init --with-skills` never overwrites an existing manually edited `AGENTS.md`, so it can safely be re-run in an existing workspace to install or refresh the built-in authoring Skill files.
+    `xcpc init --with-skills` never overwrites an existing manually edited `AGENTS.md`, so it can safely be re-run in an existing workspace to install or refresh the built-in official Skill files.
 
 ### 2. Install Additional Official Skills (`xcpc-trd-curator` & `xcpc-plugin-creator`)
 
@@ -47,7 +50,7 @@ To use them in a workspace or globally, copy the corresponding directories into 
 
 ---
 
-## Overview of the Three Official Skills
+## Overview of the Four Official Skills
 
 ### 1. `xcpc-problem-creator` — Problem Authoring, Verification & Publishing
 
@@ -62,7 +65,16 @@ To use them in a workspace or globally, copy the corresponding directories into 
   7. **Typesetting & Visual Inspection**: Run `compile_and_diagnose` to ensure zero statement/editorial errors or page overflows, then inspect formulas, sample tables, and pagination with `render_page_png`.
 - **Built-in Guardrails**: Strictly forbids silently relaxing `[limits]`, deleting failing tests or loosening `expect`/`score` to turn checks green, writing stub validators, silently overwriting hand-crafted sample outputs, or substituting `debug` mode for full `verify` acceptance.
 
-### 2. `xcpc-trd-curator` — Algorithm Snippets & Team Reference Document (TRD)
+### 2. `xcpc-training-review` — Post-Contest Review & Training Planning
+
+- **Scope**: Focused strictly on **post-contest review, weakness diagnosis, and knowledge crystallization** — never live-contest or practice-time coding or debugging.
+- **Core Workflow**:
+  1. **Post-Contest VP Review**: Call `info_list_vp_sessions` / `info_get_vp_detail` and `get_practice_view` to inspect submission timestamps, WA counts, stuck intervals, field solve rates, and medal-line gaps, diagnose problem ordering and penalty loss, bind VP contests or OJ problem IDs with `bind_practice` when needed, and write structured review notes to `notes/` via `write_note`.
+  2. **Weakness Diagnosis & Weekly Plan**: Combine `get_training_dashboard`, `get_training_progression`, `list_training_submissions`, and `list_upcoming_contests` to identify recurring mistakes, weak topics, and upcoming contest schedules; pair with self-rated difficulty (`set_training_difficulty`) to build weekly training plans, append targeted problems to `training/sheets/*.toml` via `add_problem_sheet_item`, and update domain proficiency via `set_domain_skill_status` as needed.
+  3. **Post-Contest Knowledge Capture**: Review upsolved problem notes via `list_notes` / `read_note` and distill reusable techniques, implementations, or formula cards into `snippets/` using `search_snippets`, `write_snippet`, and `verify_snippet`.
+- **Scope Boundary**: Post-contest review, planning, and knowledge curation only; XCPC Workstation deliberately does not expose local sample-run or stress-test execution tools over MCP, and this Skill never assists with live-contest or practice-time code writing or debugging.
+
+### 3. `xcpc-trd-curator` — Algorithm Snippets & Team Reference Document (TRD)
 
 - **Scope**: Curating and refactoring verifiable Algorithm Snippets (`snippets/`), maintaining cross-snippet dependencies and cascade verification, bundling single-file C++ for OJ submission, and composing printable Team Reference Documents (`trds/`).
 - **Core Workflow**:
@@ -71,7 +83,7 @@ To use them in a workspace or globally, copy the corresponding directories into 
   3. **Single-File Bundling**: Expand modular snippets recursively into a single self-contained C++ file via `bundle_code` (or `xcpc bundle`), with optional compact comment-stripping mode.
   4. **Compose & Finalize**: Arrange chapters and choose a template (`trd-compact` landscape multi-column / `trd-book` portrait handbook) with `compose_trd`, run `compile_and_diagnose(target: "trd")` to catch missing transitive or cyclic dependencies, spot-check the table of contents and cumulative hash margin with `render_page_png`, and lock the snapshot with `freeze_trd(strict: true)`.
 
-### 3. `xcpc-plugin-creator` — Hybrid Sandbox Plugin Development
+### 4. `xcpc-plugin-creator` — Hybrid Sandbox Plugin Development
 
 - **Scope**: Designing, implementing, testing, hot-reload debugging, and packaging XCPC plugins across **OJ Data Sources (`oj_source`)**, **Headless Form Tools (`tool`)**, and **Web `<WebView>` Interactive Tools (`tool` + `commands`)**.
 - **Core Workflow (6-Step Loop)**:
@@ -90,5 +102,6 @@ To use them in a workspace or globally, copy the corresponding directories into 
 | Goal | Recommended Stack |
 | :--- | :--- |
 | End-to-end problem authoring & verification | `xcpc mcp` + `xcpc-problem-creator` Skill + [Problem Authoring & Export](../problem-build/index.md) |
+| Post-contest VP review & training planning | `xcpc mcp` + `xcpc-training-review` Skill + [Dashboard Views & Manual Logging](../training/dashboard.md) |
 | Algorithm Snippet curation & TRD publishing | `xcpc mcp` + `xcpc-trd-curator` Skill + [Algorithm Snippets & TRD](../templates-trd/index.md) |
 | Building OJ data sources or interactive tool plugins | `xcpc plugin` CLI + `xcpc-plugin-creator` Skill + [Plugin Development Guide](../plugins/development.md) |

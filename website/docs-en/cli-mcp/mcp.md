@@ -85,7 +85,7 @@ All security boundaries are enforced inside the Rust Core rather than relying on
 
 ## Built-in Guide Resources (MCP Resources)
 
-`xcpc mcp` embeds core statement and tool-ordering conventions in `initialize.instructions` and exposes 4 on-demand Markdown guides via standard MCP `resources/list` and `resources/read` (available even without installing Skills):
+`xcpc mcp` embeds core statement and tool-ordering conventions in `initialize.instructions` and exposes 5 on-demand Markdown guides via standard MCP `resources/list` and `resources/read` (available even without installing Skills):
 
 | Resource URI | Contents |
 | :--- | :--- |
@@ -93,12 +93,13 @@ All security boundaries are enforced inside the Rust Core rather than relying on
 | `xcpc://guides/problem-toml` | Complete `problem.toml` schema reference (metadata, limits, sources, template options, `[package]`, `[[subtask]]`, `[[test]]`, `[solutions.*]`) |
 | `xcpc://guides/package-workflow` | Canonical authoring & local judge workflow (`write_problem` before `init_package`, debug/stress iteration, strict verify gates) |
 | `xcpc://guides/contest-and-templates` | Contest live references, overrides, templates, readiness audit, freezing/archiving, and OJ package export |
+| `xcpc://guides/training-and-vp` | Post-contest VP review, training dashboard & practice queue, self-rated difficulty (1–5), incremental problem sheets, domain proficiency, and note/snippet capture (post-contest review & planning only) |
 
 ---
 
-## Complete MCP Tool Reference (63 Tools)
+## Complete MCP Tool Reference (70 Tools)
 
-The tables below list all 63 tools exposed by `xcpc mcp`, grouped by functional domain. The **Read-Only** column reflects each tool's `readOnlyHint` annotation and `--read-only` policy.
+The tables below list all 70 tools exposed by `xcpc mcp`, grouped by functional domain. The **Read-Only** column reflects each tool's `readOnlyHint` annotation and `--read-only` policy.
 
 ### 1. Typesetting, Preview & Templates (6 Tools)
 
@@ -134,7 +135,7 @@ The tables below list all 63 tools exposed by `xcpc mcp`, grouped by functional 
 | `archive_contest` | No | Mark a contest as archived (read-only, orthogonal to frozen status; `id`) |
 | `unarchive_contest` | No | Remove the archived flag and restore the contest's previous state (`id`) |
 
-### 4. Problem Authoring, Verification & Package Exchange (9 Tools)
+### 4. Problem Authoring, Verification & Package Exchange (11 Tools)
 
 | Tool Name | Read-Only | Description & Core Parameters |
 | :--- | :---: | :--- |
@@ -150,7 +151,7 @@ The tables below list all 63 tools exposed by `xcpc mcp`, grouped by functional 
 | `export_xcpc_package` | No | Export a lossless source-only XCPC native package `.xcpc.zip` (`target: "problem" \| "contest" \| "problems"`, `id`/`ids`, optional workspace `output`) |
 | `import_xcpc_package` | No | Import an XCPC native package `.xcpc.zip` (`zip_path`, optional `id`, `group`, `no_auto_group`) |
 
-### 5. Training Dashboard & Personal Records (16 Tools)
+### 5. Training Dashboard, Post-Contest Review & Personal Records (17 Tools)
 
 | Tool Name | Read-Only | Description & Core Parameters |
 | :--- | :---: | :--- |
@@ -160,11 +161,17 @@ The tables below list all 63 tools exposed by `xcpc mcp`, grouped by functional 
 | `log_training_record` | No | Append a manual training entry (linked to a workspace problem or standalone external/offline record) |
 | `get_training_progression` | Yes | Read full-history algorithm skill tree 0–100 proficiency, active problem sheets, concrete recommended problems (`recommended_problems`), and milestone achievement progress (optional `preset`) |
 | `set_skill_status` | No | Atomically set or clear a skill tree node's manual status in `training/skill-states.toml` (`node_id`, `status: "auto" \| "learning" \| "proficient"`) |
+| `set_domain_skill_status` | No | Batch-update manual proficiency overrides for an entire algorithm domain (`domain_id` such as `intro`/`basic`/`ds`/`graph`, `status: "auto" \| "learning" \| "proficient"`), atomically written to `training/skill-states.toml`; blocked under `--read-only` |
 | `list_problem_sheets` | Yes | List all active problem sheets (built-in, plugin, and workspace) with completion progress and attribution summaries |
 | `get_problem_sheet` | Yes | Read full sections, per-problem AC statuses, and attribution/license metadata for one active problem sheet (`sheet_id`) |
 | `upsert_problem_sheet` | No | Validate and atomically write a workspace problem sheet to `training/sheets/<id>.toml` (`id`, `name`, optional `description`, `attribution`, `sections`); blocked under `--read-only` |
+| `add_problem_sheet_item` | No | Incrementally append items to a workspace custom problem sheet without overwriting existing items (`sheet_id`, `section_id`, required non-empty `items` array with `platform`+`problem_key` or `problem_id` plus optional `title`/`url`/`required`/`note`; optional `section_name` and `section_skill_nodes` to create the section if missing); blocked under `--read-only` |
 | `get_oj_platforms_metadata` | Yes | Read-only list of discovered `oj_source` plugins with their declared native `[difficulty]`, effective `[rating]`, and `[oj]` metadata (native difficulty is a reference only) |
 | `set_training_difficulty` | No | Set or clear your own difficulty for training problems (`keys` such as `codeforces:1999a` or `board:<contest>/<label>`; `difficulty`: 1 very easy … 5 very hard, `null` clears), written to the workspace `training/difficulty.toml`; blocked under `--read-only` |
+| `get_practice_view` | Yes | Read-only snapshot of the current workspace's practice queue (no parameters), returning active and historical VP groups (`vp_groups`), contest groups (`contest_groups`), loose to-do items (`loose`), completed items (`done`), derived contests, and custom groups |
+| `bind_practice` | No | Bind or unbind a VP contest or individual problem labels to OJ URLs (required `contest_id`, at least one of `contest_url` or `problems: [{ label, url }]`; `""` unbinds), atomically written to `training/bindings.json`; blocked under `--read-only` |
+| `list_training_submissions` | Yes | Search synced OJ submissions and local records (optional `by_problem` default `false`, `unsolved_only` default `false`, `platform`, `verdict`, `min_difficulty` 1–5, `max_difficulty` 1–5, `tag`, `search`, `limit` default `50` max `200`, `offset` default `0`) |
+| `list_upcoming_contests` | Yes | List upcoming and running contests across enabled OJ platforms (optional `platform`, `include_finished` default `false`) |
 
 ### 6. Algorithm Snippets & Team Reference Document (TRD) (8 Tools)
 
@@ -179,9 +186,9 @@ The tables below list all 63 tools exposed by `xcpc mcp`, grouped by functional 
 | `compose_trd` | No | Create or update TRD chapters and metadata (`id`, `chapters`, optional `name`, `author`, `date`, `template`); rejects edits to finalized TRDs |
 | `freeze_trd` | No | Validate, export PDF, archive source and template snapshots, and finalize a TRD (`id`, optional `strict: true` requiring all code snippets to pass verification) |
 
-### 7. Info Hub & Offline Wiki Read-Only Queries (12 Tools)
+### 7. Info Hub, Offline Wiki & Notes (15 Tools)
 
-All Info Hub and Offline Wiki tools are strictly read-only: they query the local `<dataDir>/info.db`, `<dataDir>/board_cache/`, and `<dataDir>/wiki_index.db` stores without modifying sources or knowledge packs or initiating unauthorized network requests, and remain available under `--read-only`.
+All `info_*`, `wiki_*`, `list_notes`, and `read_note` tools are strictly read-only: they query the local `<dataDir>/info.db`, `<dataDir>/board_cache/`, `<dataDir>/wiki_index.db`, and workspace `notes/` stores without modifying sources or knowledge packs or initiating unauthorized network requests, and remain available under `--read-only`. `write_note` is blocked under `--read-only`.
 
 | Tool Name | Read-Only | Description & Core Parameters |
 | :--- | :---: | :--- |
@@ -192,6 +199,7 @@ All Info Hub and Offline Wiki tools are strictly read-only: they query the local
 | `info_list_boards` | Yes | Search indexed contest scoreboards (title, year, browse group and short name, problem count, local cache status; optional `source_id`, `query`, `year`, `group` (a type such as `ICPC`), `cached_only`, `limit` default 20, max 100). Never performs network requests |
 | `info_get_board_summary` | Yes | Read-only offline summary of a locally cached contest scoreboard: Gold/Silver/Bronze medal cutoff lines, per-problem solve statistics and First Bloods, and top or filtered team/organization rankings (required `contest_id`; optional `team_query`, `org_query`, `group_filter`, `rule_set: "original" \| "icpc" \| "ccpc2026"`, `cutoff_minutes`, `apply_freeze`, `top_n` default 10, max 50). Returns `not_cached` if standings payload is not cached locally |
 | `info_list_vp_sessions` | Yes | List local Virtual Participation (VP) history including contest title, team name, final rank/medal, solved count, and penalty (optional `contest_id`, `limit` default 20, max 100) |
+| `info_get_vp_detail` | Yes | Aggregate full post-contest review detail for a VP session (required `session_id`, optional `group_filter` such as `official`/`unofficial`/`girl`), returning submission runs, per-problem WA counts and penalty, stuck intervals, field solve rates, medal-line gaps, and recommended upsolve order |
 | `wiki_search` | Yes | Three-layer hybrid search over locally mounted offline algorithm wikis (required `query`; optional `pack_id`, `skill_node_id`, `limit` default 8). Returns one hit per page with lightweight metadata and a ≤180-character excerpt (`doc_uid`, `title`, `heading_path`, `section_id`, `est_tokens`, plus `match_kind` — `title` / `heading` / `body` — and `more_matches`, the other matching sections of the page) — never full article bodies |
 | `wiki_get_toc` | Yes | Retrieve an article's title, license attribution, linked `skill_nodes`, and full H2/H3 table of contents with per-section `est_tokens` and `code_languages` (`doc_uid`) |
 | `wiki_get_section` | Yes | Fetch a single H2/H3 section on demand (`doc_uid`, `section_id`; optional `include_intro` default `true`, `code_lang` such as `"cpp"` / `"none"` to filter multi-language tabs, `max_chars` character cap) |

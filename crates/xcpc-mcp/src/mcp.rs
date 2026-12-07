@@ -178,14 +178,20 @@ impl Server {
             "get_training_dashboard" => self.tool_get_training_dashboard(obj),
             "get_training_progression" => self.tool_get_training_progression(obj),
             "set_skill_status" => self.tool_set_skill_status(obj),
+            "set_domain_skill_status" => self.tool_set_domain_skill_status(obj),
             "list_problem_sheets" => self.tool_list_problem_sheets(obj),
             "get_problem_sheet" => self.tool_get_problem_sheet(obj),
             "upsert_problem_sheet" => self.tool_upsert_problem_sheet(obj),
+            "add_problem_sheet_item" => self.tool_add_problem_sheet_item(obj),
             "set_training_status" => self.tool_set_training_status(obj),
             "ingest_problem" => self.tool_ingest_problem(obj),
             "log_training_record" => self.tool_log_training_record(obj),
             "get_oj_platforms_metadata" => self.tool_get_oj_platforms_metadata(obj),
             "set_training_difficulty" => self.tool_set_training_difficulty(obj),
+            "get_practice_view" => self.tool_get_practice_view(obj),
+            "bind_practice" => self.tool_bind_practice(obj),
+            "list_training_submissions" => self.tool_list_training_submissions(obj),
+            "list_upcoming_contests" => self.tool_list_upcoming_contests(obj),
             "search_snippets" => self.tool_search_snippets(obj),
             "get_snippet" => self.tool_get_snippet(obj),
             "get_trd" => self.tool_get_trd(obj),
@@ -201,6 +207,7 @@ impl Server {
             "info_list_boards" => self.tool_info_list_boards(obj),
             "info_get_board_summary" => self.tool_info_get_board_summary(obj),
             "info_list_vp_sessions" => self.tool_info_list_vp_sessions(obj),
+            "info_get_vp_detail" => self.tool_info_get_vp_detail(obj),
             "wiki_search" => self.tool_wiki_search(obj),
             "wiki_get_toc" => self.tool_wiki_get_toc(obj),
             "wiki_get_section" => self.tool_wiki_get_section(obj),
@@ -2185,6 +2192,462 @@ impl Server {
             "difficulty": difficulty,
         })))
     }
+
+    fn tool_get_practice_view(&mut self, args: &Map<String, Value>) -> Result<Value, ToolErr> {
+        reject_unknown_keys(args, &[], "get_practice_view")
+            .map_err(|m| fail("invalid_arguments", m))?;
+        let data_dir = mcp_data_dir()?;
+        let info_db_path = crate::info_mcp::resolve_info_db_path()?;
+        let svc =
+            xcpc_info::InfoService::open(&info_db_path).map_err(|e| fail("db", e.to_string()))?;
+        let db = xcpc_sync::SyncDb::open(&data_dir).map_err(sync_err)?;
+        let resolver = xcpc_sync::DifficultyResolver::from_data_dir(&data_dir);
+        let view = xcpc_app::practice::practice_view_with_resolver(&svc, &self.ws, &db, &resolver)
+            .map_err(|(code, msg)| fail(&code, msg))?;
+        let mut value = serde_json::to_value(&view).expect("serializable");
+        value["ok"] = json!(true);
+        Ok(structured(value))
+    }
+
+    fn tool_bind_practice(&mut self, args: &Map<String, Value>) -> Result<Value, ToolErr> {
+        if self.ws.is_read_only() {
+            return Err(fail("read_only", "the workspace is open read-only"));
+        }
+        reject_unknown_keys(
+            args,
+            &["contest_id", "contest_url", "problems"],
+            "bind_practice",
+        )
+        .map_err(|m| fail("invalid_arguments", m))?;
+
+        let contest_id = req_str(args, "contest_id")
+            .map_err(|m| fail("invalid_arguments", m))?
+            .trim()
+            .to_owned();
+        if contest_id.is_empty() {
+            return Err(fail("invalid_arguments", "contest_id cannot be empty"));
+        }
+        let contest_url = opt_str(args, "contest_url").map_err(|m| fail("invalid_arguments", m))?;
+        let problem_entries: Vec<(String, String)> = match args.get("problems") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(Value::Array(arr)) => {
+                let mut out = Vec::with_capacity(arr.len());
+                for (idx, item) in arr.iter().enumerate() {
+                    let Some(obj) = item.as_object() else {
+                        return Err(fail(
+                            "invalid_arguments",
+                            format!("`problems[{idx}]` must be an object"),
+                        ));
+                    };
+                    reject_unknown_keys(obj, &["label", "url"], "bind_practice.problems[]")
+                        .map_err(|m| fail("invalid_arguments", m))?;
+                    let label = req_str(obj, "label")
+                        .map_err(|m| fail("invalid_arguments", m))?
+                        .trim()
+                        .to_owned();
+                    if label.is_empty() {
+                        return Err(fail(
+                            "invalid_arguments",
+                            format!("`problems[{idx}].label` cannot be empty"),
+                        ));
+                    }
+                    let url = req_str(obj, "url").map_err(|m| fail("invalid_arguments", m))?;
+                    out.push((label, url));
+                }
+                out
+            }
+            Some(_) => {
+                return Err(fail(
+                    "invalid_arguments",
+                    "`problems` must be an array of { label, url } objects",
+                ));
+            }
+        };
+
+        if contest_url.is_none() && problem_entries.is_empty() {
+            return Err(fail(
+                "invalid_arguments",
+                "specify at least one of `contest_url` or non-empty `problems`",
+            ));
+        }
+
+        let data_dir = mcp_data_dir()?;
+        let pm = xcpc_plugin::PluginManager::new(&data_dir);
+        let mut contest_result: Option<xcpc_app::practice::BindContestResult> = None;
+        let mut latest_bindings: Option<xcpc_domain::TrainingBindings> = None;
+
+        if let Some(ref url) = contest_url {
+            let info_db_path = crate::info_mcp::resolve_info_db_path()?;
+            let svc = xcpc_info::InfoService::open(&info_db_path)
+                .map_err(|e| fail("db", e.to_string()))?;
+            let (bindings, report) = xcpc_app::practice::bind_contest_with_report(
+                &svc,
+                &self.ws,
+                &pm,
+                &data_dir,
+                &contest_id,
+                url,
+            )
+            .map_err(|(code, msg)| fail(&code, msg))?;
+            latest_bindings = Some(bindings);
+            contest_result = Some(report);
+        }
+
+        let problems_updated = problem_entries.len();
+        for (label, url) in &problem_entries {
+            let bindings =
+                xcpc_app::practice::bind_problem(&self.ws, &pm, &data_dir, &contest_id, label, url)
+                    .map_err(|(code, msg)| fail(&code, msg))?;
+            latest_bindings = Some(bindings);
+        }
+
+        let binding = latest_bindings
+            .as_ref()
+            .and_then(|b| b.contests.get(&contest_id))
+            .cloned();
+
+        Ok(structured(json!({
+            "ok": true,
+            "contest_id": contest_id,
+            "contest_result": contest_result,
+            "problems_updated": problems_updated,
+            "binding": binding,
+        })))
+    }
+
+    fn tool_list_training_submissions(
+        &mut self,
+        args: &Map<String, Value>,
+    ) -> Result<Value, ToolErr> {
+        reject_unknown_keys(
+            args,
+            &[
+                "by_problem",
+                "unsolved_only",
+                "platform",
+                "verdict",
+                "min_difficulty",
+                "max_difficulty",
+                "tag",
+                "search",
+                "limit",
+                "offset",
+            ],
+            "list_training_submissions",
+        )
+        .map_err(|m| fail("invalid_arguments", m))?;
+
+        let by_problem = opt_bool(args, "by_problem")
+            .map_err(|m| fail("invalid_arguments", m))?
+            .unwrap_or(false);
+        let unsolved_only = opt_bool(args, "unsolved_only")
+            .map_err(|m| fail("invalid_arguments", m))?
+            .unwrap_or(false);
+        let platform = opt_str(args, "platform")
+            .map_err(|m| fail("invalid_arguments", m))?
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty());
+        let verdict = opt_str(args, "verdict")
+            .map_err(|m| fail("invalid_arguments", m))?
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty());
+        let min_difficulty =
+            opt_difficulty(args, "min_difficulty").map_err(|m| fail("invalid_arguments", m))?;
+        let max_difficulty =
+            opt_difficulty(args, "max_difficulty").map_err(|m| fail("invalid_arguments", m))?;
+        let tag = opt_str(args, "tag")
+            .map_err(|m| fail("invalid_arguments", m))?
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty());
+        let search = opt_str(args, "search")
+            .map_err(|m| fail("invalid_arguments", m))?
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty());
+        let limit = crate::info_mcp::opt_usize(args, "limit")
+            .map_err(|m| fail("invalid_arguments", m))?
+            .unwrap_or(50)
+            .clamp(1, 200);
+        let offset =
+            crate::info_mcp::opt_usize(args, "offset").map_err(|m| fail("invalid_arguments", m))?;
+
+        let data_dir = mcp_data_dir()?;
+        let db = xcpc_sync::SyncDb::open(&data_dir).map_err(sync_err)?;
+        let resolver = xcpc_sync::DifficultyResolver::from_data_dir(&data_dir);
+        let query = xcpc_sync::SubmissionsQuery {
+            by_problem,
+            platform,
+            verdict,
+            unsolved_only,
+            min_difficulty,
+            max_difficulty,
+            tag,
+            search,
+            limit: Some(limit),
+            offset,
+        };
+        let page =
+            xcpc_sync::query_submissions_with_resolver(&db, Some(&self.ws), &query, &resolver)
+                .map_err(sync_err)?;
+        let mut value = serde_json::to_value(&page).expect("serializable");
+        value["ok"] = json!(true);
+        Ok(structured(value))
+    }
+
+    fn tool_list_upcoming_contests(&mut self, args: &Map<String, Value>) -> Result<Value, ToolErr> {
+        reject_unknown_keys(
+            args,
+            &["platform", "include_finished"],
+            "list_upcoming_contests",
+        )
+        .map_err(|m| fail("invalid_arguments", m))?;
+        let platform = opt_str(args, "platform")
+            .map_err(|m| fail("invalid_arguments", m))?
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty());
+        let include_finished = opt_bool(args, "include_finished")
+            .map_err(|m| fail("invalid_arguments", m))?
+            .unwrap_or(false);
+
+        let data_dir = mcp_data_dir()?;
+        let db = xcpc_sync::SyncDb::open(&data_dir).map_err(sync_err)?;
+        let query = xcpc_sync::ContestsQuery {
+            platform,
+            include_finished,
+            now_unix: None,
+        };
+        let contests = xcpc_sync::query_contests(&db, &query).map_err(sync_err)?;
+        Ok(structured(json!({
+            "ok": true,
+            "count": contests.len(),
+            "contests": contests,
+        })))
+    }
+
+    fn tool_add_problem_sheet_item(&mut self, args: &Map<String, Value>) -> Result<Value, ToolErr> {
+        if self.ws.is_read_only() {
+            return Err(fail("read_only", "the workspace is open read-only"));
+        }
+        reject_unknown_keys(
+            args,
+            &[
+                "sheet_id",
+                "section_id",
+                "section_name",
+                "section_skill_nodes",
+                "items",
+            ],
+            "add_problem_sheet_item",
+        )
+        .map_err(|m| fail("invalid_arguments", m))?;
+
+        let sheet_id = req_str(args, "sheet_id")
+            .map_err(|m| fail("invalid_arguments", m))?
+            .trim()
+            .to_owned();
+        if sheet_id.is_empty() {
+            return Err(fail("invalid_arguments", "sheet_id cannot be empty"));
+        }
+        let section_id = req_str(args, "section_id")
+            .map_err(|m| fail("invalid_arguments", m))?
+            .trim()
+            .to_owned();
+        if section_id.is_empty() {
+            return Err(fail("invalid_arguments", "section_id cannot be empty"));
+        }
+        let section_name: Option<xcpc_domain::LocalizedText> =
+            match args.get("section_name") {
+                None | Some(Value::Null) => None,
+                Some(v) => Some(serde_json::from_value(v.clone()).map_err(|e| {
+                    fail("invalid_arguments", format!("invalid `section_name`: {e}"))
+                })?),
+            };
+        let section_skill_nodes =
+            opt_str_vec(args, "section_skill_nodes").map_err(|m| fail("invalid_arguments", m))?;
+        let new_items: Vec<xcpc_domain::ProblemSheetItemDef> = match args.get("items") {
+            Some(Value::Array(arr)) if !arr.is_empty() => {
+                serde_json::from_value(Value::Array(arr.clone()))
+                    .map_err(|e| fail("invalid_arguments", format!("invalid `items`: {e}")))?
+            }
+            _ => {
+                return Err(fail(
+                    "invalid_arguments",
+                    "`items` must be a non-empty array of problem sheet item objects",
+                ));
+            }
+        };
+
+        let mut sheet = xcpc_sync::read_workspace_sheet(&self.ws, &sheet_id)
+            .map_err(sync_err)?
+            .ok_or_else(|| {
+                fail(
+                    "not_found",
+                    format!("workspace problem sheet '{sheet_id}' not found"),
+                )
+            })?;
+
+        let sec = if let Some(existing) = sheet.sections.iter_mut().find(|s| s.id == section_id) {
+            existing
+        } else if let Some(name) = section_name {
+            sheet.sections.push(xcpc_domain::ProblemSheetSectionDef {
+                id: section_id.clone(),
+                name,
+                description: None,
+                skill_nodes: section_skill_nodes,
+                items: Vec::new(),
+            });
+            sheet.sections.last_mut().expect("section just pushed")
+        } else {
+            return Err(fail(
+                "not_found",
+                format!(
+                    "section '{section_id}' not found in workspace sheet '{sheet_id}' (pass `section_name` to create it)"
+                ),
+            ));
+        };
+
+        let mut added = 0usize;
+        let mut skipped = 0usize;
+        for item in new_items {
+            let duplicate = sec.items.iter().any(|existing| {
+                let same_external = match (
+                    existing.platform.as_deref(),
+                    existing.problem_key.as_deref(),
+                    item.platform.as_deref(),
+                    item.problem_key.as_deref(),
+                ) {
+                    (Some(ep), Some(ek), Some(ip), Some(ik)) => {
+                        ep.trim().eq_ignore_ascii_case(ip.trim())
+                            && ek.trim().eq_ignore_ascii_case(ik.trim())
+                    }
+                    _ => false,
+                };
+                let same_local = match (existing.problem_id.as_deref(), item.problem_id.as_deref())
+                {
+                    (Some(el), Some(il)) => el.trim() == il.trim(),
+                    _ => false,
+                };
+                same_external || same_local
+            });
+            if duplicate {
+                skipped += 1;
+            } else {
+                sec.items.push(item);
+                added += 1;
+            }
+        }
+
+        xcpc_sync::save_workspace_sheet(&self.ws, &sheet).map_err(sync_err)?;
+
+        let data_dir = mcp_data_dir()?;
+        let db = xcpc_sync::SyncDb::open(&data_dir).map_err(sync_err)?;
+        let (plugin_presets, plugin_overlays, plugin_sheets) =
+            crate::load_plugin_progression_packs(&data_dir);
+        let opts = xcpc_sync::ProgressionOptions {
+            preset_override: None,
+            workspace_key: Some(crate::progression_workspace_key(Some(&self.ws))),
+            plugin_presets,
+            plugin_overlays,
+            plugin_sheets,
+            tz_offset_secs: Some(crate::local_tz_offset_secs()),
+            now_unix: Some(crate::current_unix_secs()),
+            verified_snippets_override: None,
+            difficulty_resolver: None,
+        };
+        let progression =
+            xcpc_sync::compute_progression(&db, Some(&self.ws), &opts).map_err(sync_err)?;
+        let derived = progression.sheets.into_iter().find(|s| s.id == sheet.id);
+
+        Ok(structured(json!({
+            "ok": true,
+            "sheet_id": sheet.id,
+            "section_id": section_id,
+            "added": added,
+            "skipped": skipped,
+            "sheet": derived,
+        })))
+    }
+
+    fn tool_set_domain_skill_status(
+        &mut self,
+        args: &Map<String, Value>,
+    ) -> Result<Value, ToolErr> {
+        if self.ws.is_read_only() {
+            return Err(fail("read_only", "the workspace is open read-only"));
+        }
+        reject_unknown_keys(args, &["domain_id", "status"], "set_domain_skill_status")
+            .map_err(|m| fail("invalid_arguments", m))?;
+
+        let domain_id = req_str(args, "domain_id")
+            .map_err(|m| fail("invalid_arguments", m))?
+            .trim()
+            .to_owned();
+        if domain_id.is_empty() {
+            return Err(fail("invalid_arguments", "domain_id cannot be empty"));
+        }
+        let status_raw = req_str(args, "status").map_err(|m| fail("invalid_arguments", m))?;
+        let parsed_status = status_raw
+            .trim()
+            .parse::<xcpc_domain::SkillManualStatus>()
+            .map_err(|m| fail("invalid_arguments", m))?;
+
+        let data_dir = mcp_data_dir()?;
+        let (plugin_presets, plugin_overlays, plugin_sheets) =
+            crate::load_plugin_progression_packs(&data_dir);
+        let ws_config = xcpc_sync::read_progression_config(&self.ws).map_err(sync_err)?;
+        let resolved = xcpc_sync::resolve_progression_definitions(
+            None,
+            &plugin_presets,
+            &plugin_overlays,
+            &ws_config,
+        )
+        .map_err(sync_err)?;
+        if !resolved.tree.domains.iter().any(|d| d.id == domain_id) {
+            return Err(fail(
+                "not_found",
+                format!("unknown skill domain '{domain_id}' in active skill tree"),
+            ));
+        }
+
+        let db = xcpc_sync::SyncDb::open(&data_dir).map_err(sync_err)?;
+        let opts = xcpc_sync::ProgressionOptions {
+            preset_override: None,
+            workspace_key: Some(crate::progression_workspace_key(Some(&self.ws))),
+            plugin_presets,
+            plugin_overlays,
+            plugin_sheets,
+            tz_offset_secs: Some(crate::local_tz_offset_secs()),
+            now_unix: Some(crate::current_unix_secs()),
+            verified_snippets_override: None,
+            difficulty_resolver: None,
+        };
+        let current_nodes = if parsed_status == xcpc_domain::SkillManualStatus::Proficient {
+            Some(
+                xcpc_sync::compute_progression(&db, Some(&self.ws), &opts)
+                    .map_err(sync_err)?
+                    .nodes,
+            )
+        } else {
+            None
+        };
+        let (_states, affected) = xcpc_sync::set_domain_skill_status(
+            &self.ws,
+            &resolved.tree,
+            current_nodes.as_deref(),
+            &domain_id,
+            parsed_status,
+        )
+        .map_err(sync_err)?;
+        let progression =
+            xcpc_sync::compute_progression(&db, Some(&self.ws), &opts).map_err(sync_err)?;
+
+        Ok(structured(json!({
+            "ok": true,
+            "domain_id": domain_id,
+            "status": parsed_status.to_string(),
+            "affected_nodes": affected,
+            "tree_summary": progression.tree_summary,
+        })))
+    }
 }
 
 fn mcp_data_dir() -> Result<PathBuf, ToolErr> {
@@ -2254,14 +2717,20 @@ fn is_known_tool(name: &str) -> bool {
             | "get_training_dashboard"
             | "get_training_progression"
             | "set_skill_status"
+            | "set_domain_skill_status"
             | "list_problem_sheets"
             | "get_problem_sheet"
             | "upsert_problem_sheet"
+            | "add_problem_sheet_item"
             | "set_training_status"
             | "ingest_problem"
             | "log_training_record"
             | "get_oj_platforms_metadata"
             | "set_training_difficulty"
+            | "get_practice_view"
+            | "bind_practice"
+            | "list_training_submissions"
+            | "list_upcoming_contests"
             | "search_snippets"
             | "get_snippet"
             | "get_trd"
@@ -2277,6 +2746,7 @@ fn is_known_tool(name: &str) -> bool {
             | "info_list_boards"
             | "info_get_board_summary"
             | "info_list_vp_sessions"
+            | "info_get_vp_detail"
             | "wiki_search"
             | "wiki_get_toc"
             | "wiki_get_section"
@@ -3146,6 +3616,127 @@ fn training_tools() -> Value {
             },
             "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true },
         },
+        {
+            "name": "set_domain_skill_status",
+            "title": "Set skill domain status",
+            "description": "Batch-update manual status overrides (`auto`, `learning`, or `proficient`) for all nodes in a skill domain \
+                in `training/skill-states.toml` (never modifies `problem.toml`) and return affected node IDs and updated tree summary. \
+                Refused under `--read-only`.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "domain_id": { "type": "string", "description": "Skill domain ID in the active skill tree (e.g. \"intro\", \"basic\", \"ds\", \"graph\")." },
+                    "status": { "type": "string", "enum": ["auto", "learning", "proficient"], "description": "Manual status override (`auto` clears domain overrides)." },
+                },
+                "required": ["domain_id", "status"],
+                "additionalProperties": false,
+            },
+            "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true },
+        },
+        {
+            "name": "add_problem_sheet_item",
+            "title": "Append items to workspace problem sheet",
+            "description": "Incrementally append one or more problem items to a section of an existing workspace problem sheet \
+                (`training/sheets/<id>.toml`) without overwriting existing items; skips exact duplicates in the same section. \
+                Pass `section_name` to create the section if it does not yet exist. Refused under `--read-only`.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "sheet_id": { "type": "string", "description": "Existing workspace problem sheet ID." },
+                    "section_id": { "type": "string", "description": "Target section ID inside the sheet." },
+                    "section_name": { "description": "Optional localized name (string or `{ zh, en }`) to create the section if `section_id` does not yet exist." },
+                    "section_skill_nodes": { "type": "array", "items": { "type": "string" }, "description": "Optional skill node IDs when creating a new section." },
+                    "items": {
+                        "type": "array",
+                        "minItems": 1,
+                        "description": "Non-empty list of problem items to append (each must specify `platform`+`problem_key` or `problem_id`, plus optional `title`, `url`, `required`, `note`).",
+                        "items": { "type": "object" },
+                    },
+                },
+                "required": ["sheet_id", "section_id", "items"],
+                "additionalProperties": false,
+            },
+            "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true },
+        },
+        {
+            "name": "get_practice_view",
+            "title": "Get practice queue view",
+            "description": "Read-only aggregated view of the user's training practice queue: active and past VP contest upsolve groups, \
+                imported official OJ contest upsolve groups, open loose problems (`todo`/`attempted`), completed loose problems (`ac`/`upsolved`), \
+                derived contest groupings, and custom practice groups.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false,
+            },
+            "annotations": { "readOnlyHint": true },
+        },
+        {
+            "name": "bind_practice",
+            "title": "Bind VP contest or problems to OJ URLs",
+            "description": "Bind (or unbind with empty URL) a board VP contest and/or individual problem labels to external OJ URLs \
+                in `training/bindings.json`, enabling automatic upsolve verification from synced OJ submissions. Refused under `--read-only`.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "contest_id": { "type": "string", "description": "Board contest ID (`<source_id>::<contest_key>`)." },
+                    "contest_url": { "type": "string", "description": "Optional OJ contest URL to bind all labels (empty string `\"\"` unbinds the contest)." },
+                    "problems": {
+                        "type": "array",
+                        "description": "Optional list of individual `{ label, url }` problem bindings (empty `url` unbinds that label).",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "label": { "type": "string", "description": "Board problem label (e.g. \"A\", \"B\")." },
+                                "url": { "type": "string", "description": "External OJ problem URL (empty string `\"\"` unbinds)." },
+                            },
+                            "required": ["label", "url"],
+                            "additionalProperties": false,
+                        },
+                    },
+                },
+                "required": ["contest_id"],
+                "additionalProperties": false,
+            },
+            "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true },
+        },
+        {
+            "name": "list_training_submissions",
+            "title": "List synced OJ training submissions",
+            "description": "Read-only query over synced OJ submissions in `oj_sync.db` (enriched with workspace self-rated 1-5 difficulty), \
+                with optional per-problem deduplication, unsolved-only filter, platform/verdict/tag/search/difficulty filters, and pagination.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "by_problem": { "type": "boolean", "description": "When true, deduplicate by problem (latest attempt, attempt count, solved status)." },
+                    "unsolved_only": { "type": "boolean", "description": "When true, return only problems not yet solved." },
+                    "platform": { "type": "string", "description": "Optional OJ platform ID filter (e.g. \"codeforces\", \"atcoder\")." },
+                    "verdict": { "type": "string", "description": "Optional normalized verdict filter (e.g. \"AC\", \"WA\", \"TLE\")." },
+                    "min_difficulty": { "type": "integer", "minimum": 1, "maximum": 5, "description": "Optional minimum self-rated difficulty (1-5, inclusive)." },
+                    "max_difficulty": { "type": "integer", "minimum": 1, "maximum": 5, "description": "Optional maximum self-rated difficulty (1-5, inclusive)." },
+                    "tag": { "type": "string", "description": "Optional problem tag filter (case-insensitive)." },
+                    "search": { "type": "string", "description": "Optional free-text search across problem key, title, and contest ID." },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 200, "description": "Maximum number of rows to return (default 50, max 200)." },
+                    "offset": { "type": "integer", "minimum": 0, "description": "Number of rows to skip for pagination (default 0)." },
+                },
+                "additionalProperties": false,
+            },
+            "annotations": { "readOnlyHint": true },
+        },
+        {
+            "name": "list_upcoming_contests",
+            "title": "List upcoming OJ contests",
+            "description": "Read-only list of aggregated upcoming/running (and optionally finished) contests cached from synced OJ platforms in `oj_sync.db`.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "platform": { "type": "string", "description": "Optional OJ platform ID filter (e.g. \"codeforces\", \"atcoder\")." },
+                    "include_finished": { "type": "boolean", "description": "When true, include already finished contests (default false)." },
+                },
+                "additionalProperties": false,
+            },
+            "annotations": { "readOnlyHint": true },
+        },
     ])
 }
 
@@ -3459,6 +4050,12 @@ mod tests {
                 "log_training_record",
                 "get_oj_platforms_metadata",
                 "set_training_difficulty",
+                "set_domain_skill_status",
+                "add_problem_sheet_item",
+                "get_practice_view",
+                "bind_practice",
+                "list_training_submissions",
+                "list_upcoming_contests",
                 "search_snippets",
                 "get_snippet",
                 "get_trd",
@@ -3474,6 +4071,7 @@ mod tests {
                 "info_list_boards",
                 "info_get_board_summary",
                 "info_list_vp_sessions",
+                "info_get_vp_detail",
                 "wiki_search",
                 "wiki_get_toc",
                 "wiki_get_section",

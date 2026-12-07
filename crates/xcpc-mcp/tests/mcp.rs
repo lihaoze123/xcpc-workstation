@@ -179,7 +179,7 @@ fn tools_list_has_all_ten_tools_and_no_unfreeze() {
 
     let list = client.request("tools/list", json!({}));
     let tools = list["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 63);
+    assert_eq!(tools.len(), 70);
 
     let mut read_only_map = std::collections::BTreeMap::new();
     for tool in tools {
@@ -208,6 +208,9 @@ fn tools_list_has_all_ten_tools_and_no_unfreeze() {
         "list_problem_sheets",
         "get_problem_sheet",
         "get_oj_platforms_metadata",
+        "get_practice_view",
+        "list_training_submissions",
+        "list_upcoming_contests",
         "search_snippets",
         "get_snippet",
         "get_trd",
@@ -220,6 +223,7 @@ fn tools_list_has_all_ten_tools_and_no_unfreeze() {
         "info_list_boards",
         "info_get_board_summary",
         "info_list_vp_sessions",
+        "info_get_vp_detail",
         "wiki_search",
         "wiki_get_toc",
         "wiki_get_section",
@@ -257,7 +261,10 @@ fn tools_list_has_all_ten_tools_and_no_unfreeze() {
         "export_xcpc_package",
         "set_training_status",
         "set_skill_status",
+        "set_domain_skill_status",
         "upsert_problem_sheet",
+        "add_problem_sheet_item",
+        "bind_practice",
         "ingest_problem",
         "log_training_record",
         "set_training_difficulty",
@@ -1991,8 +1998,9 @@ fn mcp_guides_resources_init_order_and_write_problem_warnings() {
     assert!(instr.contains("write_problem"), "{instr}");
     assert!(instr.contains("init_package"), "{instr}");
     assert!(instr.contains("xcpc://guides/statement-format"), "{instr}");
+    assert!(instr.contains("xcpc://guides/training-and-vp"), "{instr}");
 
-    // 2. `resources/list` returns the 4 built-in guides and `resources/read` serves them.
+    // 2. `resources/list` returns the 5 built-in guides and `resources/read` serves them.
     let list = client.request("resources/list", json!({}));
     let resources = list["result"]["resources"].as_array().unwrap();
     let uris: Vec<&str> = resources.iter().filter_map(|r| r["uri"].as_str()).collect();
@@ -2003,6 +2011,7 @@ fn mcp_guides_resources_init_order_and_write_problem_warnings() {
             "xcpc://guides/problem-toml",
             "xcpc://guides/package-workflow",
             "xcpc://guides/contest-and-templates",
+            "xcpc://guides/training-and-vp",
         ]
     );
 
@@ -2012,6 +2021,27 @@ fn mcp_guides_resources_init_order_and_write_problem_warnings() {
     );
     let stmt_text = read_stmt["result"]["contents"][0]["text"].as_str().unwrap();
     assert!(stmt_text.contains("samples/01.in"), "{stmt_text}");
+
+    let read_training = client.request(
+        "resources/read",
+        json!({ "uri": "xcpc://guides/training-and-vp" }),
+    );
+    let training_text = read_training["result"]["contents"][0]["text"]
+        .as_str()
+        .unwrap();
+    assert!(
+        training_text.contains("info_get_vp_detail"),
+        "{training_text}"
+    );
+    assert!(
+        training_text.contains("set_training_difficulty"),
+        "{training_text}"
+    );
+    assert!(
+        training_text.contains("add_problem_sheet_item"),
+        "{training_text}"
+    );
+    assert!(training_text.contains("bind_practice"), "{training_text}");
 
     let read_missing = client.request(
         "resources/read",
@@ -2073,4 +2103,405 @@ fn mcp_guides_resources_init_order_and_write_problem_warnings() {
     // 6. Now `init_package` succeeds cleanly.
     let ok_init = client.call_tool("init_package", json!({ "id": "quantum-prime" }));
     assert_ne!(ok_init["isError"], true, "{ok_init}");
+}
+
+#[test]
+fn phase11d_training_practice_vp_mcp_tools_and_read_only() {
+    let ws_dir = setup_workspace();
+    let data_dir = tempfile::tempdir().unwrap();
+
+    // Seed `info.db` with a local cached board contest and a finished VP session.
+    let srk_json = r#"{
+      "type": "general",
+      "version": "0.3.14",
+      "contest": {
+        "title": { "fallback": "2024 ICPC Nanjing Regional" },
+        "startAt": "2024-11-03T01:00:00Z",
+        "duration": [5, "h"],
+        "frozenDuration": [1, "h"]
+      },
+      "problems": [
+        { "alias": "A" },
+        { "alias": "B" },
+        { "alias": "C" }
+      ],
+      "series": [
+        {
+          "title": "Official",
+          "segments": [
+            { "count": 1, "style": "gold", "title": "Gold" },
+            { "count": 1, "style": "silver", "title": "Silver" },
+            { "count": 1, "style": "bronze", "title": "Bronze" }
+          ]
+        }
+      ],
+      "rows": [
+        {
+          "user": { "id": "t1", "name": "Alpha", "organization": "PKU", "official": true },
+          "statuses": [
+            { "result": "FB", "tries": 1, "time": [12, "min"] },
+            { "result": "AC", "tries": 2, "time": [80, "min"] },
+            { "result": "AC", "tries": 1, "time": [150, "min"] }
+          ]
+        },
+        {
+          "user": { "id": "t2", "name": "Beta", "organization": "THU", "official": true },
+          "statuses": [
+            { "result": "AC", "tries": 1, "time": [20, "min"] },
+            { "result": "AC", "tries": 1, "time": [95, "min"] },
+            null
+          ]
+        },
+        {
+          "user": { "id": "t3", "name": "Gamma", "organization": "ZJU", "official": true },
+          "statuses": [
+            { "result": "AC", "tries": 2, "time": [50, "min"] },
+            null,
+            null
+          ]
+        }
+      ]
+    }"#;
+    let srk_path = data_dir.path().join("nanjing.srk.json");
+    fs::write(&srk_path, srk_json).unwrap();
+    let info_svc =
+        xcpc_info::InfoService::open(data_dir.path().join(xcpc_info::DB_FILENAME)).unwrap();
+    let board_summary = info_svc.import_local_board(&srk_path).unwrap();
+    let vp_session = info_svc
+        .start_vp(
+            &board_summary.id,
+            "SoloVP",
+            false,
+            xcpc_info::BoardRuleSet::Icpc,
+        )
+        .unwrap();
+    // Run 1: A WA at 15 min
+    info_svc
+        .add_vp_run(
+            &vp_session.id,
+            0,
+            15 * 60,
+            xcpc_info::BoardRunStatus::Wa,
+            None,
+            None,
+        )
+        .unwrap();
+    // Run 2: A AC at 25 min
+    info_svc
+        .add_vp_run(
+            &vp_session.id,
+            0,
+            25 * 60,
+            xcpc_info::BoardRunStatus::Ac,
+            None,
+            None,
+        )
+        .unwrap();
+    // Run 3: B WA at 90 min (unsolved)
+    info_svc
+        .add_vp_run(
+            &vp_session.id,
+            1,
+            90 * 60,
+            xcpc_info::BoardRunStatus::Wa,
+            None,
+            None,
+        )
+        .unwrap();
+    info_svc.finish_vp(&vp_session.id, Some(18_000)).unwrap();
+
+    // Seed `oj_sync.db` with submissions (AC + WA) and contests (upcoming + finished).
+    let mut sync_db = xcpc_sync::SyncDb::open(data_dir.path()).unwrap();
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let day = 86_400i64;
+    let synced_subs = vec![
+        xcpc_plugin::OjSubmission {
+            submission_id: "cf-1".to_owned(),
+            handle: "tester".to_owned(),
+            contest_id: Some("1999".to_owned()),
+            problem_index: Some("A".to_owned()),
+            problem_key: "1999A".to_owned(),
+            problem_title: "A+B Again?".to_owned(),
+            problem_url: Some("https://codeforces.com/problemset/problem/1999/A".to_owned()),
+            raw_rating: Some(800.0),
+            normalized_rating: Some(800),
+            tags: vec!["implementation".to_owned(), "math".to_owned()],
+            verdict: "AC".to_owned(),
+            language: Some("GNU C++20".to_owned()),
+            submitted_at: now_secs - 7_200,
+        },
+        xcpc_plugin::OjSubmission {
+            submission_id: "cf-2".to_owned(),
+            handle: "tester".to_owned(),
+            contest_id: Some("1999".to_owned()),
+            problem_index: Some("E".to_owned()),
+            problem_key: "1999E".to_owned(),
+            problem_title: "Triple Operations".to_owned(),
+            problem_url: Some("https://codeforces.com/problemset/problem/1999/E".to_owned()),
+            raw_rating: Some(1300.0),
+            normalized_rating: Some(1300),
+            tags: vec!["dp".to_owned(), "math".to_owned()],
+            verdict: "WA".to_owned(),
+            language: Some("GNU C++20".to_owned()),
+            submitted_at: now_secs - 3_600,
+        },
+    ];
+    sync_db
+        .upsert_submissions("codeforces", &synced_subs, "2026-11-21T12:00:00Z")
+        .unwrap();
+
+    let synced_contests = vec![
+        xcpc_plugin::OjContest {
+            contest_id: "2100".to_owned(),
+            name: "Codeforces Round 2100".to_owned(),
+            start_time: now_secs + 3 * day,
+            duration_sec: 7200,
+            format: Some("CF".to_owned()),
+            url: Some("https://codeforces.com/contest/2100".to_owned()),
+        },
+        xcpc_plugin::OjContest {
+            contest_id: "1999".to_owned(),
+            name: "Codeforces Round 964 (Div. 4)".to_owned(),
+            start_time: now_secs - 10 * day,
+            duration_sec: 8100,
+            format: Some("CF".to_owned()),
+            url: Some("https://codeforces.com/contest/1999".to_owned()),
+        },
+    ];
+    sync_db
+        .upsert_contests("codeforces", &synced_contests, "2026-11-21T12:00:00Z")
+        .unwrap();
+
+    let mut client = McpClient::spawn_with_data_dir(ws_dir.path(), data_dir.path(), false);
+
+    // 1. `info_get_vp_detail`
+    let vp_detail = client.call_tool("info_get_vp_detail", json!({ "session_id": vp_session.id }));
+    assert_ne!(vp_detail["isError"], true, "{vp_detail}");
+    let vsc = &vp_detail["structuredContent"];
+    assert_eq!(vsc["ok"], true);
+    assert_eq!(vsc["standings_cached"], true);
+    assert_eq!(vsc["runs"].as_array().unwrap().len(), 3);
+    assert_eq!(vsc["total_wrong_attempts"], 2);
+    assert_eq!(vsc["total_wa_penalty_minutes"], 20);
+    assert!(vsc["longest_stuck_seconds"].as_u64().unwrap() >= 18_000 - 25 * 60);
+    assert_eq!(vsc["medal_gaps"].as_array().unwrap().len(), 3);
+    assert!(
+        !vsc["upsolve_recommendations"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+
+    let vp_missing = client.call_tool(
+        "info_get_vp_detail",
+        json!({ "session_id": "vp:does-not-exist" }),
+    );
+    assert_eq!(err_code(&vp_missing), "not_found");
+
+    // 2. `get_practice_view`
+    let pv = client.call_tool("get_practice_view", json!({}));
+    assert_ne!(pv["isError"], true, "{pv}");
+    let pv_sc = &pv["structuredContent"];
+    assert_eq!(pv_sc["ok"], true);
+    assert_eq!(pv_sc["vp_groups"].as_array().unwrap().len(), 1);
+    assert_eq!(pv_sc["vp_groups"][0]["contest_id"], board_summary.id);
+
+    // 3. `bind_practice` (contest + problem bindings, then unbind one label)
+    let bound = client.call_tool(
+        "bind_practice",
+        json!({
+            "contest_id": board_summary.id,
+            "contest_url": "https://codeforces.com/gym/105484",
+            "problems": [
+                { "label": "A", "url": "https://codeforces.com/problemset/problem/1999/A" },
+                { "label": "B", "url": "https://codeforces.com/problemset/problem/1999/E" }
+            ]
+        }),
+    );
+    assert_ne!(bound["isError"], true, "{bound}");
+    let bsc = &bound["structuredContent"];
+    assert_eq!(bsc["ok"], true);
+    assert_eq!(bsc["problems_updated"], 2);
+    assert_eq!(bsc["binding"]["url"], "https://codeforces.com/gym/105484");
+    assert!(bsc["binding"]["problems"]["A"].is_object());
+    assert!(bsc["binding"]["problems"]["B"].is_object());
+
+    let unbound_b = client.call_tool(
+        "bind_practice",
+        json!({
+            "contest_id": board_summary.id,
+            "problems": [{ "label": "B", "url": "" }]
+        }),
+    );
+    assert_ne!(unbound_b["isError"], true, "{unbound_b}");
+    assert!(
+        unbound_b["structuredContent"]["binding"]["problems"]
+            .get("B")
+            .is_none()
+    );
+
+    // 4. `list_training_submissions`
+    let subs_all = client.call_tool("list_training_submissions", json!({}));
+    assert_ne!(subs_all["isError"], true, "{subs_all}");
+    assert_eq!(subs_all["structuredContent"]["ok"], true);
+    assert_eq!(subs_all["structuredContent"]["total"], 2);
+
+    let subs_unsolved = client.call_tool(
+        "list_training_submissions",
+        json!({ "by_problem": true, "unsolved_only": true, "platform": "codeforces" }),
+    );
+    assert_ne!(subs_unsolved["isError"], true, "{subs_unsolved}");
+    let unsolved_items = subs_unsolved["structuredContent"]["items"]
+        .as_array()
+        .unwrap();
+    assert_eq!(unsolved_items.len(), 1);
+    assert_eq!(unsolved_items[0]["problem_key"], "1999E");
+
+    // 5. `list_upcoming_contests`
+    let upcoming = client.call_tool("list_upcoming_contests", json!({}));
+    assert_ne!(upcoming["isError"], true, "{upcoming}");
+    assert_eq!(upcoming["structuredContent"]["count"], 1);
+    assert_eq!(
+        upcoming["structuredContent"]["contests"][0]["contest_id"],
+        "2100"
+    );
+
+    let all_contests = client.call_tool(
+        "list_upcoming_contests",
+        json!({ "include_finished": true, "platform": "codeforces" }),
+    );
+    assert_ne!(all_contests["isError"], true, "{all_contests}");
+    assert_eq!(all_contests["structuredContent"]["count"], 2);
+
+    // 6. `add_problem_sheet_item` (incremental append without overwriting existing items)
+    let created_sheet = client.call_tool(
+        "upsert_problem_sheet",
+        json!({
+            "id": "weekly-plan",
+            "name": { "zh": "本周计划", "en": "Weekly Plan" },
+            "sections": [{
+                "id": "dp",
+                "name": "DP",
+                "skill_nodes": ["dp-basic"],
+                "items": [{
+                    "platform": "codeforces",
+                    "problem_key": "1999A",
+                    "title": "A+B Again?"
+                }]
+            }]
+        }),
+    );
+    assert_ne!(created_sheet["isError"], true, "{created_sheet}");
+
+    let appended = client.call_tool(
+        "add_problem_sheet_item",
+        json!({
+            "sheet_id": "weekly-plan",
+            "section_id": "dp",
+            "items": [
+                { "platform": "codeforces", "problem_key": "1999A", "title": "Duplicate skipped" },
+                { "platform": "codeforces", "problem_key": "1999E", "title": "Triple Operations" }
+            ]
+        }),
+    );
+    assert_ne!(appended["isError"], true, "{appended}");
+    let asc = &appended["structuredContent"];
+    assert_eq!(asc["ok"], true);
+    assert_eq!(asc["added"], 1);
+    assert_eq!(asc["skipped"], 1);
+    assert_eq!(
+        asc["sheet"]["sections"][0]["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+
+    let new_sec = client.call_tool(
+        "add_problem_sheet_item",
+        json!({
+            "sheet_id": "weekly-plan",
+            "section_id": "graphs",
+            "section_name": { "zh": "图论", "en": "Graphs" },
+            "items": [{ "problem_id": "beta", "title": "Beta Tree" }]
+        }),
+    );
+    assert_ne!(new_sec["isError"], true, "{new_sec}");
+    assert_eq!(new_sec["structuredContent"]["added"], 1);
+    assert_eq!(
+        new_sec["structuredContent"]["sheet"]["sections"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+
+    // 7. `set_domain_skill_status`
+    let domain_set = client.call_tool(
+        "set_domain_skill_status",
+        json!({ "domain_id": "intro", "status": "proficient" }),
+    );
+    assert_ne!(domain_set["isError"], true, "{domain_set}");
+    assert_eq!(domain_set["structuredContent"]["ok"], true);
+    assert_eq!(domain_set["structuredContent"]["domain_id"], "intro");
+    assert!(
+        !domain_set["structuredContent"]["affected_nodes"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+
+    let domain_reset = client.call_tool(
+        "set_domain_skill_status",
+        json!({ "domain_id": "intro", "status": "auto" }),
+    );
+    assert_ne!(domain_reset["isError"], true, "{domain_reset}");
+
+    // 8. `--read-only` allows the 4 read-only tools and refuses the 3 write tools.
+    let mut ro = McpClient::spawn_with_data_dir(ws_dir.path(), data_dir.path(), true);
+
+    assert_ne!(
+        ro.call_tool("get_practice_view", json!({}))["isError"],
+        true
+    );
+    assert_ne!(
+        ro.call_tool("info_get_vp_detail", json!({ "session_id": vp_session.id }))["isError"],
+        true
+    );
+    assert_ne!(
+        ro.call_tool("list_training_submissions", json!({}))["isError"],
+        true
+    );
+    assert_ne!(
+        ro.call_tool("list_upcoming_contests", json!({}))["isError"],
+        true
+    );
+
+    let ro_bind = ro.call_tool(
+        "bind_practice",
+        json!({
+            "contest_id": board_summary.id,
+            "problems": [{ "label": "A", "url": "https://codeforces.com/problemset/problem/1999/A" }]
+        }),
+    );
+    assert_eq!(err_code(&ro_bind), "read_only");
+
+    let ro_sheet = ro.call_tool(
+        "add_problem_sheet_item",
+        json!({
+            "sheet_id": "weekly-plan",
+            "section_id": "dp",
+            "items": [{ "problem_id": "alpha" }]
+        }),
+    );
+    assert_eq!(err_code(&ro_sheet), "read_only");
+
+    let ro_domain = ro.call_tool(
+        "set_domain_skill_status",
+        json!({ "domain_id": "intro", "status": "learning" }),
+    );
+    assert_eq!(err_code(&ro_domain), "read_only");
 }

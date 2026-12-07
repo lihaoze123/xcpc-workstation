@@ -26,7 +26,8 @@ Read these via `resources/read` when you need full schemas or workflows:
 - `xcpc://guides/statement-format` — Markdown statement structure, recognized headings, math, images, samples, editorial
 - `xcpc://guides/problem-toml` — Complete `problem.toml` schema (limits, sources, template-options, package, subtasks, tests, solutions)
 - `xcpc://guides/package-workflow` — End-to-end local judge, interactive/grader/subtasks, stress testing, and strict verify gates
-- `xcpc://guides/contest-and-templates` — Contest composition, overrides, templates, audit, freezing, and OJ package export";
+- `xcpc://guides/contest-and-templates` — Contest composition, overrides, templates, audit, freezing, and OJ package export
+- `xcpc://guides/training-and-vp` — Post-contest VP review, practice queue & OJ binding, weakness diagnosis, problem sheets, 5-level self-rated difficulty, and knowledge crystallization";
 
 struct GuideResource {
     uri: &'static str,
@@ -64,6 +65,13 @@ const GUIDES: &[GuideResource] = &[
         title: "Contests, Templates & Publishing Guide",
         description: "Composing contests with live references, metadata overrides, template options, contest audit, freezing/archiving, and DOMjudge/Hydro export.",
         content: GUIDE_CONTEST_AND_TEMPLATES,
+    },
+    GuideResource {
+        uri: "xcpc://guides/training-and-vp",
+        name: "training-and-vp",
+        title: "Training, Practice Queue & Post-Contest VP Review Guide",
+        description: "Post-contest VP review, practice queue & OJ binding, weakness diagnosis, incremental problem sheets, 5-level self-rated difficulty, and snippet/note crystallization.",
+        content: GUIDE_TRAINING_AND_VP,
     },
 ];
 
@@ -303,4 +311,46 @@ const GUIDE_CONTEST_AND_TEMPLATES: &str = r#"# Contests, Templates & Publishing 
 - Call `freeze_contest` to validate (zero lint/compile errors), export PDFs, and snapshot all source files into `contests/<id>/snapshot/`. Frozen contests are strictly read-only; unfreezing is human-only via GUI or `xcpc contest unfreeze`.
 - Call `archive_contest` / `unarchive_contest` to hide/restore contests (orthogonal to `frozen`).
 - Call `export_oj_package` (`format: "domjudge"` or `"hydro"`) once problems pass strict `verify`.
+"#;
+
+const GUIDE_TRAINING_AND_VP: &str = r#"# Training, Practice Queue & Post-Contest VP Review Guide
+
+## Scope & Boundary
+- AI coaching over MCP is strictly scoped to **post-contest VP review, weakness diagnosis, training planning, and post-contest knowledge crystallization**.
+- Local practice sample execution and stress testing are intentionally NOT exposed over MCP; never offer to live-debug an ongoing contest or practice solve via MCP.
+- **Never write training status into `problem.toml`.** Training status lives in `training/logs.jsonl`, bindings in `training/bindings.json`, self-rated difficulty in `training/difficulty.toml`, skill overrides in `training/skill-states.toml`, and custom problem sheets in `training/sheets/*.toml`.
+- All write tools respect `--read-only` and workspace path boundaries.
+
+## 1. Post-Contest VP Review
+1. Call `info_list_vp_sessions` (or `get_practice_view`) to locate the target VP `session_id` and its `contest_id`.
+2. Call `info_get_vp_detail(session_id)` to retrieve:
+   - Chronological `runs` with inter-run deltas,
+   - `per_problem` WA counts, penalty breakdown, and field solve rates,
+   - `stuck_intervals` and `longest_stuck_seconds` (time between consecutive ACs and post-last-AC drought),
+   - `medal_gaps` (gold / silver / bronze cutoffs vs. virtual team) and `upsolve_recommendations`.
+3. Call `get_practice_view` to check current upsolve progress across VP groups, imported official contests, and loose practice items.
+4. When VP problems are not yet linked to OJ URLs, call `bind_practice(contest_id, contest_url?, problems?)` to bind the contest and/or individual labels (`{ label, url }`; pass `""` to unbind) so synced OJ ACs automatically mark problems as `upsolved`.
+5. Persist a structured post-contest review note via `write_note` (e.g. problem-opening order, WA penalty causes, stuck intervals, medal-line gap, and prioritized upsolve plan).
+
+## 2. Weakness Diagnosis & Weekly Training Plan
+1. Gather context (all read-only):
+   - `get_training_dashboard` — recent AC volume, streak, 5-level self-rated difficulty distribution, tag distribution, and backlog.
+   - `get_training_progression` — full-history algorithm skill tree proficiency, active problem sheets, and milestones.
+   - `list_training_submissions(by_problem: true, unsolved_only: true)` — attempted-but-unsolved problems and recent submission verdicts.
+   - `list_upcoming_contests` — upcoming multi-platform contest schedule for weekly planning.
+2. Update custom problem sheets safely:
+   - Prefer `add_problem_sheet_item(sheet_id, section_id, items, section_name?)` to incrementally append problem(s) to an existing workspace sheet (`training/sheets/<id>.toml`) without overwriting existing items (skips exact duplicates in the same section).
+   - Use `upsert_problem_sheet` only when creating a brand-new sheet or intentionally replacing the full sheet definition.
+3. Update skill status when the user requests self-assessment adjustments:
+   - `set_skill_status(node_id, status)` for a single skill node (`auto` | `learning` | `proficient`).
+   - `set_domain_skill_status(domain_id, status)` to batch-update all nodes in a skill domain (e.g. `intro`, `basic`, `ds`, `graph`).
+
+## 3. 5-Level Self-Rated Difficulty
+- Difficulty is strictly the user's own 5-level scale: `1` (Very easy), `2` (Easy), `3` (Medium), `4` (Hard), `5` (Very hard), or `null` to clear.
+- Platform-native ratings (e.g. Codeforces 1600, Luogu tiers) are kept as read-only reference only; there is no cross-platform difficulty priority conversion.
+- Call `set_training_difficulty(keys, difficulty)` only when the user explicitly asks to rate or clear training problems (`codeforces:1999a`, `board:<contest>/<label>`, etc.).
+
+## 4. Post-Contest Knowledge Crystallization
+- Inspect existing reflections with `list_notes` / `read_note` and existing algorithm templates with `search_snippets` / `get_snippet`.
+- Distill reusable templates or formula cards into `snippets/<id>/` via `write_snippet`, and verify C++ templates with `verify_snippet`.
 "#;

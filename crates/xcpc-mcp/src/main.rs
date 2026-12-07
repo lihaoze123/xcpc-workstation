@@ -72,7 +72,7 @@ enum Command {
         /// Language for `--example` (`chinese`/`zh` or `english`/`en`; defaults to `chinese`).
         #[arg(long, alias = "language")]
         lang: Option<Lang>,
-        /// Copy built-in problem authoring skills into `.agents/skills/xcpc-problem-creator/`.
+        /// Copy built-in workspace skills (`xcpc-problem-creator`, `xcpc-training-review`) into `.agents/skills/`.
         #[arg(long)]
         with_skills: bool,
         /// Target directory (defaults to current directory `.`).
@@ -1469,7 +1469,7 @@ fn run(cli: &Cli) -> Result<ExitCode, Fatal> {
                 println!("initialized example workspace at {root}");
                 if !installed_skills.is_empty() {
                     println!(
-                        "installed {} skill file(s) into .agents/skills/xcpc-problem-creator/",
+                        "installed {} skill file(s) into .agents/skills/ (xcpc-problem-creator, xcpc-training-review)",
                         installed_skills.len()
                     );
                 }
@@ -1477,7 +1477,7 @@ fn run(cli: &Cli) -> Result<ExitCode, Fatal> {
                 println!("initialized workspace at {root}");
                 if !installed_skills.is_empty() {
                     println!(
-                        "installed {} skill file(s) into .agents/skills/xcpc-problem-creator/",
+                        "installed {} skill file(s) into .agents/skills/ (xcpc-problem-creator, xcpc-training-review)",
                         installed_skills.len()
                     );
                 }

@@ -75,6 +75,7 @@ The training subsystem strictly separates **cross-workspace personal cache**, **
 | `<dataDir>/oj_sync.db` | Global (shared across workspaces) | SQLite (WAL mode) | Rebuildable external OJ cache: accounts, rating history, submissions, problem metadata, contest schedules | No |
 | `<workspace>/training/logs.jsonl` | Current workspace | JSON Lines (append-only) | Manual status updates, standalone offline/external practice entries, and notes; VP problems are identified as `board:<contest-id>/<label>` | Optional |
 | `<workspace>/training/bindings.json` | Current workspace | JSON | VP contests bound to OJ contests; once OJ sync pulls an AC for a bound problem, it counts as upsolved | Optional |
+| `<workspace>/training/difficulty.toml` | Current workspace | TOML | Self-rated difficulty for training problems (1 very easy … 5 very hard), driving dashboard difficulty distribution, filters, and achievement thresholds | Optional |
 | `<workspace>/problems/<id>/problem.toml` | Current workspace | TOML | Problem metadata and external identities (`[[source]]`); **never stores training status** | Yes |
 
 ### Global Data Directory (`<dataDir>`) Resolution

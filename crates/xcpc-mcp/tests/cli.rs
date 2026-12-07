@@ -971,7 +971,7 @@ fn init_with_skills_installs_problem_creator_and_upgraded_agents_md() {
     let j = parse_json_stdout(&out);
     assert_eq!(j["ok"], true);
     assert_eq!(j["with_skills"], true);
-    assert_eq!(j["skills"].as_array().unwrap().len(), 5);
+    assert_eq!(j["skills"].as_array().unwrap().len(), 6);
 
     for rel in [
         ".agents/skills/xcpc-problem-creator/SKILL.md",
@@ -979,12 +979,20 @@ fn init_with_skills_installs_problem_creator_and_upgraded_agents_md() {
         ".agents/skills/xcpc-problem-creator/judge-validator/SKILL.md",
         ".agents/skills/xcpc-problem-creator/solutions-tutorial/SKILL.md",
         ".agents/skills/xcpc-problem-creator/wrong-gen/SKILL.md",
+        ".agents/skills/xcpc-training-review/SKILL.md",
     ] {
         assert!(target.join(rel).is_file(), "missing {rel}");
     }
 
+    let review_skill =
+        fs::read_to_string(target.join(".agents/skills/xcpc-training-review/SKILL.md")).unwrap();
+    assert!(review_skill.contains("info_get_vp_detail"));
+    assert!(review_skill.contains("set_training_difficulty"));
+
     let agents = fs::read_to_string(target.join("AGENTS.md")).unwrap();
     assert!(agents.contains("xcpc-problem-creator"));
+    assert!(agents.contains("xcpc-training-review"));
+    assert!(agents.contains("xcpc://guides/training-and-vp"));
     assert!(agents.contains("inspect_package"));
     assert!(agents.contains("stress_package"));
 }

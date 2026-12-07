@@ -49,7 +49,7 @@ title: 命令行手册（CLI）
 
 | 命令 | 用途与主要参数 |
 | :--- | :--- |
-| `xcpc init [dir]` | 初始化新工作区（生成 `workspace.toml`、`problems/`、`contests/`、`.gitignore`、`AGENTS.md`，不覆盖已有 `AGENTS.md`）。支持 `--example`（填充示例题库与比赛，需为空目录）、`--lang <chinese\|zh\|english\|en>`（默认 `chinese`）、`--with-skills`（安装内置出题 Skill 至 `.agents/skills/xcpc-problem-creator/`） |
+| `xcpc init [dir]` | 初始化新工作区（生成 `workspace.toml`、`problems/`、`contests/`、`.gitignore`、`AGENTS.md`，不覆盖已有 `AGENTS.md`）。支持 `--example`（填充示例题库与比赛，需为空目录）、`--lang <chinese\|zh\|english\|en>`（默认 `chinese`）、`--with-skills`（安装内置官方 Skill `xcpc-problem-creator` 与 `xcpc-training-review` 至 `.agents/skills/`） |
 | `xcpc list` | 列出当前工作区的全部题目与比赛（含已归档标记） |
 | `xcpc show <problem\|contest> <id>` | 查看单题元数据、内容哈希与样例概况，或查看比赛页码分布与难度/标签统计 |
 | `xcpc fonts` | 列出排版引擎当前可见的全部字体族与字重数量 |
@@ -132,7 +132,7 @@ title: 命令行手册（CLI）
 | :--- | :--- |
 | `xcpc sync` | 增量同步已配置 Handle 的 OJ 平台及赛程日历。支持 `--platform <ID>`、`--full` |
 | `xcpc sync handle <platform> [handle]` | 查看、设置或清除（`--clear`）指定 OJ 平台的账号 Handle |
-| `xcpc training <status\|dashboard\|contests\|submissions\|log\|editorials\|progression\|skill-set\|domain-set\|sheets\|difficulty>` | 训练看板统计、自评难度（`difficulty`）、算法技能树（含单节点与领域批量标记）、题单、里程碑成就与手动记录，详细参数参见[数据视图与手动记录](../training/dashboard.md)与[成长：技能树、题单与成就](../training/progression.md) |
+| `xcpc training <status\|dashboard\|contests\|submissions\|log\|progression\|skill-set\|domain-set\|sheets\|difficulty>` | 训练看板统计、自评难度（`difficulty`）、算法技能树（含单节点与领域批量标记）、题单、里程碑成就与手动记录，详细参数参见[数据视图与手动记录](../training/dashboard.md)与[成长：技能树、题单与成就](../training/progression.md) |
 | `xcpc notes <list\|show>` | 读取工作区笔记（`notes/*.md`）：`list` 支持 `--tag <标签>`、`--link <对象>`（`<类型>:<目标>`、整场 VP 的 `contest:<比赛>` 或不带类型的目标）；`show <id>` 输出单条笔记，详见[笔记](../notes/index.md) |
 | `xcpc info sources <list\|add-feed\|add-nav\|add-board\|enable\|disable\|remove\|set-filter>` | 管理原生订阅源与插件信息源：`list` 支持 `--kind <TYPE>`、`--enabled-only`；`add-feed <url>` 与 `add-nav <url-or-path>` 支持 `--name <NAME>`、`--ttl <SECONDS>`；`add-board <url>` 添加原生远程榜单源（支持 `--kind <xcpcio\|clics\|srk>` 省略时自动识别、`--name`、`--ttl` 默认 3600s）；`set-filter <id>` 配置动态源关键词过滤（`--exclude`、`--include`、`--clear`）；`enable`/`disable`/`remove <id>` 控制源生命周期 |
 | `xcpc info sync [--source <id>] [--force]` | 同步单个或全部已启用且受信任的信息源（原生 Feed、导航清单、榜单源、声明式源与 `info_source` 插件）；`--force` 忽略 TTL 冷却与退避窗口强制同步 |
@@ -198,7 +198,7 @@ xcpc trd freeze regional-2026 --strict
 ### 3. 日常训练同步与补题筛选
 
 ```bash
-# 同步最新提交并筛选出 1800–2200 分尚未 AC 的 Codeforces 题目
+# 同步最新提交并筛选出自评「中等」至「很难」且尚未 AC 的 Codeforces 题目
 xcpc sync --platform codeforces
 xcpc training submissions --by-problem --unsolved --platform codeforces --min-difficulty 3 --max-difficulty 5
 ```

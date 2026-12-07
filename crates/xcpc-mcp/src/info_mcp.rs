@@ -5,13 +5,14 @@
 //!   requests or mutates sources/items/nav.
 //! - All 4 tools are permitted under `--read-only`.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::str::FromStr;
 
 use serde_json::{Map, Value, json};
 use xcpc_info::{
-    BoardContestQuery, BoardRuleSet, DB_FILENAME, FeedQuery, InfoError, InfoService, NavListResult,
-    NavQuery, SourceKind, StandingsOptions, WikiSearchQuery, compute_standings,
+    BoardContestQuery, BoardMedalLine, BoardProblemStat, BoardRuleSet, DB_FILENAME,
+    DEFAULT_BOARD_PENALTY_MINUTES, FeedQuery, InfoError, InfoService, NavListResult, NavQuery,
+    SourceKind, StandingsOptions, VpRun, WikiSearchQuery, compute_standings, default_problem_label,
 };
 
 use crate::mcp::{
@@ -404,6 +405,294 @@ impl Server {
         Ok(structured(json!({ "sessions": sessions })))
     }
 
+    pub(crate) fn tool_info_get_vp_detail(
+        &mut self,
+        args: &Map<String, Value>,
+    ) -> Result<Value, ToolErr> {
+        reject_unknown_keys(args, &["session_id", "group_filter"], "info_get_vp_detail")
+            .map_err(|m| fail("invalid_arguments", m))?;
+        let session_id = req_str(args, "session_id")
+            .map_err(|m| fail("invalid_arguments", m))?
+            .trim()
+            .to_owned();
+        if session_id.is_empty() {
+            return Err(fail("invalid_arguments", "session_id cannot be empty"));
+        }
+        let group_filter = opt_str(args, "group_filter")
+            .map_err(|m| fail("invalid_arguments", m))?
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty());
+
+        let db_path = resolve_info_db_path()?;
+        if !db_path.exists() {
+            return Err(fail(
+                "not_found",
+                format!("VP session not found: {session_id}"),
+            ));
+        }
+        let svc = InfoService::open(&db_path).map_err(|e| fail("db", e.to_string()))?;
+        let session = svc
+            .get_vp_session(&session_id)
+            .map_err(|e| fail("db", e.to_string()))?
+            .ok_or_else(|| fail("not_found", format!("VP session not found: {session_id}")))?;
+        let mut runs: Vec<VpRun> = svc
+            .list_vp_runs(&session_id)
+            .map_err(|e| fail("db", e.to_string()))?;
+        runs.sort_by(|a, b| {
+            a.timestamp_seconds
+                .cmp(&b.timestamp_seconds)
+                .then_with(|| a.id.cmp(&b.id))
+        });
+
+        let standings =
+            match svc.compute_vp_standings(&session_id, group_filter.as_deref(), None, None) {
+                Ok(s) => Some(s),
+                Err(InfoError::NotFound(_)) => None,
+                Err(e) => return Err(fail("db", e.to_string())),
+            };
+
+        let stats_by_idx: HashMap<usize, &BoardProblemStat> = standings
+            .as_ref()
+            .map(|s| {
+                s.problem_stats
+                    .iter()
+                    .map(|p| (p.problem_index, p))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let label_for = |idx: usize| -> String {
+            stats_by_idx
+                .get(&idx)
+                .map(|p| p.label.clone())
+                .unwrap_or_else(|| default_problem_label(idx))
+        };
+
+        let mut prev_ts: Option<u64> = None;
+        let runs_json: Vec<Value> = runs
+            .iter()
+            .map(|r| {
+                let delta = prev_ts.map(|p| r.timestamp_seconds.saturating_sub(p));
+                prev_ts = Some(r.timestamp_seconds);
+                json!({
+                    "id": r.id,
+                    "problem_index": r.problem_index,
+                    "problem_label": label_for(r.problem_index),
+                    "timestamp_seconds": r.timestamp_seconds,
+                    "timestamp_minutes": r.timestamp_seconds / 60,
+                    "status": r.status.as_str(),
+                    "source": r.source,
+                    "delta_from_prev_run_seconds": delta,
+                })
+            })
+            .collect();
+
+        #[derive(Default)]
+        struct ProblemAgg {
+            solved: bool,
+            first_ac_seconds: Option<u64>,
+            wrong_attempts_before_ac: u32,
+            total_wrong_attempts: u32,
+            total_attempts: u32,
+        }
+
+        let mut agg_by_idx: BTreeMap<usize, ProblemAgg> = BTreeMap::new();
+        if let Some(ref s) = standings {
+            for stat in &s.problem_stats {
+                agg_by_idx.entry(stat.problem_index).or_default();
+            }
+        }
+        for run in &runs {
+            let entry = agg_by_idx.entry(run.problem_index).or_default();
+            entry.total_attempts += 1;
+            if !entry.solved {
+                if run.status.is_accepted() {
+                    entry.solved = true;
+                    entry.first_ac_seconds = Some(run.timestamp_seconds);
+                } else if run.status.counts_as_penalty() {
+                    entry.wrong_attempts_before_ac += 1;
+                    entry.total_wrong_attempts += 1;
+                }
+            } else if run.status.counts_as_penalty() {
+                entry.total_wrong_attempts += 1;
+            }
+        }
+
+        let mut total_wrong_attempts = 0u32;
+        let mut total_wa_penalty_minutes = 0u64;
+        let mut ac_events: Vec<(u64, String)> = Vec::new();
+        let mut per_problem = Vec::with_capacity(agg_by_idx.len());
+        for (idx, agg) in &agg_by_idx {
+            let label = label_for(*idx);
+            total_wrong_attempts += agg.total_wrong_attempts;
+            let wa_penalty = if agg.solved {
+                u64::from(agg.wrong_attempts_before_ac) * DEFAULT_BOARD_PENALTY_MINUTES
+            } else {
+                0
+            };
+            total_wa_penalty_minutes += wa_penalty;
+            let penalty_minutes = agg
+                .first_ac_seconds
+                .map(|ts| ts / 60 + wa_penalty)
+                .unwrap_or(0);
+            if let Some(ts) = agg.first_ac_seconds {
+                ac_events.push((ts, label.clone()));
+            }
+            let stat = stats_by_idx.get(idx).copied();
+            per_problem.push(json!({
+                "problem_index": idx,
+                "label": label,
+                "solved": agg.solved,
+                "first_ac_seconds": agg.first_ac_seconds,
+                "wrong_attempts_before_ac": agg.wrong_attempts_before_ac,
+                "total_wrong_attempts": agg.total_wrong_attempts,
+                "total_attempts": agg.total_attempts,
+                "penalty_minutes": penalty_minutes,
+                "field_solved_count": stat.map(|s| s.solved_count),
+                "field_attempted_teams": stat.map(|s| s.attempted_teams),
+                "field_solve_rate": stat.map(|s| s.solve_rate),
+                "first_blood_time_seconds": stat.and_then(|s| s.first_blood_time_seconds),
+            }));
+        }
+        ac_events.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+
+        let last_run_ts = runs.last().map(|r| r.timestamp_seconds).unwrap_or(0);
+        let horizon_seconds = standings
+            .as_ref()
+            .map(|s| s.cutoff_seconds)
+            .unwrap_or(session.elapsed_seconds)
+            .max(last_run_ts);
+        let count_wrong_in = |start: u64, end: u64, inclusive_start: bool| -> usize {
+            runs.iter()
+                .filter(|r| {
+                    r.status.counts_as_penalty()
+                        && (if inclusive_start {
+                            r.timestamp_seconds >= start
+                        } else {
+                            r.timestamp_seconds > start
+                        })
+                        && r.timestamp_seconds <= end
+                })
+                .count()
+        };
+
+        let mut stuck_intervals: Vec<Value> = Vec::new();
+        let mut longest_stuck_seconds = 0u64;
+        if ac_events.is_empty() {
+            let dur = horizon_seconds;
+            longest_stuck_seconds = dur;
+            stuck_intervals.push(json!({
+                "kind": "no_ac",
+                "from_seconds": 0,
+                "to_seconds": horizon_seconds,
+                "duration_seconds": dur,
+                "duration_minutes": dur / 60,
+                "from_problem_label": Value::Null,
+                "to_problem_label": Value::Null,
+                "wrong_attempts_during": count_wrong_in(0, horizon_seconds, true),
+            }));
+        } else {
+            let (first_ts, first_label) = &ac_events[0];
+            longest_stuck_seconds = longest_stuck_seconds.max(*first_ts);
+            stuck_intervals.push(json!({
+                "kind": "start_to_first_ac",
+                "from_seconds": 0,
+                "to_seconds": first_ts,
+                "duration_seconds": first_ts,
+                "duration_minutes": first_ts / 60,
+                "from_problem_label": Value::Null,
+                "to_problem_label": first_label,
+                "wrong_attempts_during": count_wrong_in(0, *first_ts, true),
+            }));
+            for win in ac_events.windows(2) {
+                let (from_ts, from_label) = &win[0];
+                let (to_ts, to_label) = &win[1];
+                let dur = to_ts.saturating_sub(*from_ts);
+                longest_stuck_seconds = longest_stuck_seconds.max(dur);
+                stuck_intervals.push(json!({
+                    "kind": "between_acs",
+                    "from_seconds": from_ts,
+                    "to_seconds": to_ts,
+                    "duration_seconds": dur,
+                    "duration_minutes": dur / 60,
+                    "from_problem_label": from_label,
+                    "to_problem_label": to_label,
+                    "wrong_attempts_during": count_wrong_in(*from_ts, *to_ts, false),
+                }));
+            }
+            let (last_ts, last_label) = ac_events.last().unwrap();
+            if horizon_seconds > *last_ts {
+                let dur = horizon_seconds.saturating_sub(*last_ts);
+                longest_stuck_seconds = longest_stuck_seconds.max(dur);
+                stuck_intervals.push(json!({
+                    "kind": "after_last_ac",
+                    "from_seconds": last_ts,
+                    "to_seconds": horizon_seconds,
+                    "duration_seconds": dur,
+                    "duration_minutes": dur / 60,
+                    "from_problem_label": last_label,
+                    "to_problem_label": Value::Null,
+                    "wrong_attempts_during": count_wrong_in(*last_ts, horizon_seconds, false),
+                }));
+            }
+        }
+
+        let (v_solved, v_penalty) = standings
+            .as_ref()
+            .and_then(|s| s.virtual_row.as_ref())
+            .map(|vr| (vr.solved, vr.penalty_minutes))
+            .unwrap_or((session.solved_count, session.penalty_minutes));
+        let medal_gap_json = |line: &BoardMedalLine| -> Value {
+            let achieved = v_solved > line.solved
+                || (v_solved == line.solved && v_penalty <= line.penalty_minutes);
+            json!({
+                "target_medal": line.medal,
+                "cutoff_rank": line.cutoff_rank,
+                "cutoff_solved": line.solved,
+                "cutoff_penalty_minutes": line.penalty_minutes,
+                "solved_gap": (line.solved as i32) - (v_solved as i32),
+                "penalty_gap_minutes": (v_penalty as i64) - (line.penalty_minutes as i64),
+                "achieved": achieved,
+            })
+        };
+        let mut medal_gaps: Vec<Value> = Vec::new();
+        if let Some(ref s) = standings {
+            for line in [
+                &s.medal_lines.gold,
+                &s.medal_lines.silver,
+                &s.medal_lines.bronze,
+            ]
+            .into_iter()
+            .flatten()
+            {
+                medal_gaps.push(medal_gap_json(line));
+            }
+        }
+
+        Ok(structured(json!({
+            "ok": true,
+            "session": session,
+            "runs": runs_json,
+            "per_problem": per_problem,
+            "stuck_intervals": stuck_intervals,
+            "longest_stuck_seconds": longest_stuck_seconds,
+            "total_wrong_attempts": total_wrong_attempts,
+            "total_wa_penalty_minutes": total_wa_penalty_minutes,
+            "standings_cached": standings.is_some(),
+            "virtual_row": standings.as_ref().and_then(|s| s.virtual_row.as_ref()),
+            "virtual_next_medal": standings.as_ref().and_then(|s| s.virtual_next_medal.as_ref()),
+            "medal_lines": standings.as_ref().map(|s| &s.medal_lines),
+            "medal_gaps": medal_gaps,
+            "problem_stats": standings.as_ref().map(|s| &s.problem_stats).cloned().unwrap_or_default(),
+            "upsolve_recommendations": standings.as_ref().map(|s| &s.upsolve_recommendations).cloned().unwrap_or_default(),
+            "total_teams": standings.as_ref().map(|s| s.total_teams),
+            "official_teams": standings.as_ref().map(|s| s.official_teams),
+            "duration_seconds": standings.as_ref().map(|s| s.duration_seconds),
+            "cutoff_seconds": standings.as_ref().map(|s| s.cutoff_seconds),
+            "is_frozen": standings.as_ref().map(|s| s.is_frozen),
+            "rule_set": standings.as_ref().map(|s| s.rule_set).unwrap_or(session.rule_set),
+        })))
+    }
+
     // ── Phase 9C: Progressive Read-Only Offline Wiki MCP Tools (5 tools) ─────
 
     pub(crate) fn tool_wiki_search(&mut self, args: &Map<String, Value>) -> Result<Value, ToolErr> {
@@ -772,6 +1061,27 @@ pub(crate) fn info_tools() -> Value {
                         "description": "Maximum number of VP sessions to return (default 20, max 100)."
                     }
                 },
+                "additionalProperties": false
+            },
+            "annotations": { "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true }
+        },
+        {
+            "name": "info_get_vp_detail",
+            "title": "Get VP session review detail",
+            "description": "Read-only post-contest review aggregate for one local Virtual Participation (VP) session: session metadata, chronological submission runs, per-problem WA counts and penalty breakdown, stuck intervals between ACs, field solve rates, medal-line gaps (gold/silver/bronze), and upsolve recommendations.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "session_id": {
+                        "type": "string",
+                        "description": "Local VP session ID (from `info_list_vp_sessions` or `get_practice_view`)."
+                    },
+                    "group_filter": {
+                        "type": "string",
+                        "description": "Optional board group filter for standings (e.g. `official`, `unofficial`, `girl`)."
+                    }
+                },
+                "required": ["session_id"],
                 "additionalProperties": false
             },
             "annotations": { "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true }

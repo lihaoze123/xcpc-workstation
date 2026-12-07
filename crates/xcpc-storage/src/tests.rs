@@ -1904,26 +1904,30 @@ fn install_workspace_skills_and_upgraded_agents_md() {
     let dir = tempfile::tempdir().unwrap();
     let ws = init_workspace(dir.path()).unwrap();
 
-    // Upgraded AGENTS.md documents Phase 3A workflow, anti-cheating discipline, and 5 MCP tools.
+    // Upgraded AGENTS.md documents Phase 3A workflow, anti-cheating discipline, Phase 11D training review, and MCP tools.
     let agents = fs::read_to_string(dir.path().join("AGENTS.md")).unwrap();
     assert!(agents.contains("xcpc-problem-creator"));
+    assert!(agents.contains("xcpc-training-review"));
+    assert!(agents.contains("xcpc://guides/training-and-vp"));
     assert!(agents.contains("inspect_package"));
     assert!(agents.contains("inspect_test_case"));
     assert!(agents.contains("init_package"));
     assert!(agents.contains("build_package"));
     assert!(agents.contains("stress_package"));
+    assert!(agents.contains("info_get_vp_detail"));
     assert!(agents.contains("Never relax `[limits]`"));
     assert!(agents.contains("xcpc package build"));
 
-    // install_workspace_skills writes all 5 embedded files atomically.
+    // install_workspace_skills writes all 6 embedded files atomically (problem-creator + training-review).
     let written = install_workspace_skills(ws.root()).unwrap();
-    assert_eq!(written.len(), 5);
+    assert_eq!(written.len(), 6);
     for rel in [
         ".agents/skills/xcpc-problem-creator/SKILL.md",
         ".agents/skills/xcpc-problem-creator/mistake-taxonomy.md",
         ".agents/skills/xcpc-problem-creator/judge-validator/SKILL.md",
         ".agents/skills/xcpc-problem-creator/solutions-tutorial/SKILL.md",
         ".agents/skills/xcpc-problem-creator/wrong-gen/SKILL.md",
+        ".agents/skills/xcpc-training-review/SKILL.md",
     ] {
         assert!(
             written.iter().any(|p| p == rel),

@@ -157,6 +157,12 @@ Follow the built-in **`xcpc-problem-creator`** skill (install into `.agents/skil
 5. **Never silently overwrite manual `samples/NN.ans`**; manual sample answers are validated alongside `std` output.
 6. **Never treat `mode: "debug"` as acceptance**: only a full `build_package(mode: "verify")` / `xcpc package build <id> --strict` issues `verified = true`.
 
+## Post-Contest Review & Training Planning
+
+Follow the built-in **`xcpc-training-review`** skill (installed into `.agents/skills/xcpc-training-review/` with `xcpc init --with-skills`, paired with MCP resource `xcpc://guides/training-and-vp`) for post-contest VP review, weakness diagnosis & weekly planning (`training/sheets/*.toml`, `training/difficulty.toml`, `training/skill-states.toml`), and crystallizing solved notes into `notes/` & `snippets/`.
+
+**Boundary**: post-contest review and training planning only — never use MCP for live-contest/practice debugging or local sample/stress execution (run `xcpc run` / `xcpc stress` or the desktop practice companion locally instead).
+
 ## CLI & MCP
 
 - Publishing & Contests:
@@ -172,6 +178,7 @@ Follow the built-in **`xcpc-problem-creator`** skill (install into `.agents/skil
 - MCP Server (`xcpc mcp [--read-only]`):
   - Package tools: `inspect_package`, `inspect_test_case` (read-only); `init_package` (write); `build_package`, `stress_package` (exec, blocked under `--read-only`).
   - Publishing tools: `compile_and_diagnose`, `render_page_png`, `export_pdf`, `search_problems`, `get_problem`, `get_contest`, `write_problem`, `duplicate_problem`, `compose_contest`, `set_override`, `freeze_contest`.
+  - Training & VP review tools (see `xcpc://guides/training-and-vp`): `info_list_vp_sessions`, `info_get_vp_detail`, `get_practice_view`, `get_training_dashboard`, `get_training_progression`, `list_training_submissions`, `list_upcoming_contests`, `list_notes`, `read_note` (read-only); `bind_practice`, `add_problem_sheet_item`, `set_domain_skill_status`, `set_training_difficulty`, `write_note` (write, blocked under `--read-only`).
 "#;
 
 /// Built-in `xcpc-problem-creator` skill files embedded into the binary for `xcpc init --with-skills`.
@@ -198,13 +205,24 @@ pub const BUILTIN_PROBLEM_CREATOR_SKILLS: &[(&str, &str)] = &[
     ),
 ];
 
-/// Copies the built-in `xcpc-problem-creator` skill files into
-/// `<root>/.agents/skills/xcpc-problem-creator/`, creating parent directories and writing
-/// atomically. Returns the workspace-relative paths written.
+/// Built-in `xcpc-training-review` skill files embedded into the binary for `xcpc init --with-skills`.
+pub const BUILTIN_TRAINING_REVIEW_SKILLS: &[(&str, &str)] = &[(
+    ".agents/skills/xcpc-training-review/SKILL.md",
+    include_str!("../../../skills/xcpc-training-review/SKILL.md"),
+)];
+
+/// Copies the built-in workspace skills (`xcpc-problem-creator` and `xcpc-training-review`)
+/// into `<root>/.agents/skills/`, creating parent directories and writing atomically.
+/// Returns the workspace-relative paths written.
 pub fn install_workspace_skills(root: impl AsRef<Path>) -> Result<Vec<String>> {
     let root = root.as_ref();
-    let mut written = Vec::with_capacity(BUILTIN_PROBLEM_CREATOR_SKILLS.len());
-    for (rel, content) in BUILTIN_PROBLEM_CREATOR_SKILLS {
+    let files = BUILTIN_PROBLEM_CREATOR_SKILLS
+        .iter()
+        .chain(BUILTIN_TRAINING_REVIEW_SKILLS.iter());
+    let mut written = Vec::with_capacity(
+        BUILTIN_PROBLEM_CREATOR_SKILLS.len() + BUILTIN_TRAINING_REVIEW_SKILLS.len(),
+    );
+    for (rel, content) in files {
         let dest = root.join(rel);
         if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent).map_err(|e| io(parent.display(), e))?;
