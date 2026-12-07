@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use xcpc_domain::{BundleOptions, BundleResult};
 use xcpc_storage::Workspace;
 
-use crate::env::starts_with_snippets_header;
+use crate::env::{starts_with_snippets_header, sync_snippets_header_checked};
 use crate::error::{Result, io_err};
 use crate::practice::{PracticeCompileOptions, compile_practice_cpp};
 
@@ -87,7 +87,7 @@ pub fn bundle_snippets_solution(
             all_snippets: false,
         }));
     };
-    let _ = ws.sync_snippets_header();
+    let _ = sync_snippets_header_checked(ws, cxx_override.as_deref(), None);
     let used = xcpc_storage::used_snippets(ws, &source).unwrap_or_default();
     let trimmed = replace_snippets_include(&source, &used);
     if let Ok(res) = ws.bundle_local_source(&trimmed, main.parent(), opts)

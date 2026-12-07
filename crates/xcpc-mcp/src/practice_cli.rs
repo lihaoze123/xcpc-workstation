@@ -211,7 +211,7 @@ fn collect_include_dirs(user_dirs: &[PathBuf], ws: Option<&Workspace>) -> Vec<Pa
     }
     if let Some(ws) = ws {
         // `#include "snippets.h"` needs the aggregate header up to date before compiling.
-        let _ = ws.sync_snippets_header();
+        let _ = xcpc_judge::sync_snippets_header_checked(ws, None, None);
         let snippets = ws.root().join("snippets");
         if snippets.is_dir() && seen.insert(snippets.clone()) {
             dirs.push(snippets);

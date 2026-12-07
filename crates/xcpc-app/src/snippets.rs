@@ -173,6 +173,23 @@ impl State {
         }))
     }
 
+    fn spawn_sync_snippets_header(&self, ws: xcpc_storage::Workspace) {
+        let cxx = self
+            .core
+            .lock()
+            .unwrap()
+            .prefs
+            .app
+            .cxx_override
+            .clone()
+            .map(std::path::PathBuf::from);
+        let _ = std::thread::Builder::new()
+            .name("xcpc-snippets-header".into())
+            .spawn(move || {
+                let _ = xcpc_judge::sync_snippets_header_checked(&ws, cxx.as_deref(), None);
+            });
+    }
+
     pub fn create_snippet(
         &self,
         slug: &str,
@@ -193,6 +210,9 @@ impl State {
         match ws.create_snippet(slug, &meta, code, notes) {
             Ok(_) => {
                 self.invalidate_cache();
+                if code.is_some() {
+                    self.spawn_sync_snippets_header(ws);
+                }
                 ActionResult::ok()
             }
             Err(e) => ActionResult::from_storage_err(e),
@@ -227,6 +247,9 @@ impl State {
         match ws.write_snippet_files(slug, &files) {
             Ok(_) => {
                 self.invalidate_cache();
+                if file_name == "code.hpp" {
+                    self.spawn_sync_snippets_header(ws);
+                }
                 ActionResult::ok()
             }
             Err(e) => ActionResult::from_storage_err(e),
@@ -241,6 +264,7 @@ impl State {
         match ws.delete_snippet(slug) {
             Ok(()) => {
                 self.invalidate_cache();
+                self.spawn_sync_snippets_header(ws);
                 ActionResult::ok()
             }
             Err(e) => ActionResult::from_storage_err(e),

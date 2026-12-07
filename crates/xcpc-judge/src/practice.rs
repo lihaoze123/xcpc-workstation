@@ -1925,6 +1925,102 @@ int main() {
     }
 
     #[test]
+    fn sync_snippets_header_checked_skips_fragments_and_conflicts_and_recovers() {
+        use crate::env::sync_snippets_header_checked;
+        use crate::toolchain::resolve_active_compiler;
+        if resolve_active_compiler(None).is_err() {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let ws_root = tmp.path().join("ws");
+        let cache_dir = tmp.path().join("cache");
+        fs::create_dir_all(&ws_root).unwrap();
+        fs::write(ws_root.join("workspace.toml"), "").unwrap();
+        let ws = xcpc_storage::Workspace::open(&ws_root, false).unwrap();
+
+        let meta = |title: &str| xcpc_domain::SnippetMeta {
+            title: title.to_owned(),
+            ..Default::default()
+        };
+        ws.create_snippet(
+            "dsu",
+            &meta("DSU"),
+            Some("#pragma once\nstruct DSU { int n; DSU(int n): n(n) {} };\n"),
+            None,
+        )
+        .unwrap();
+        // Raw code fragment (not valid at file scope), like a quick binary-search snippet.
+        ws.create_snippet(
+            "binary-search-int",
+            &meta("Binary Search"),
+            Some(
+                "while (lo < hi) {\n    int mid = (lo + hi) / 2;\n}\nstd::cout << lo << \"\\n\";\n",
+            ),
+            None,
+        )
+        .unwrap();
+        // Conflicting symbol with `dsu`.
+        ws.create_snippet(
+            "dsu-alt",
+            &meta("DSU Alt"),
+            Some("#pragma once\nstruct DSU { int m; };\n"),
+            None,
+        )
+        .unwrap();
+
+        let res = sync_snippets_header_checked(&ws, None, Some(&cache_dir)).unwrap();
+        assert_eq!(res.included, vec!["dsu".to_owned()]);
+        assert_eq!(res.skipped.len(), 2, "skipped: {:?}", res.skipped);
+        assert!(
+            res.skipped
+                .iter()
+                .any(|(slug, _)| slug == "binary-search-int")
+        );
+        assert!(res.skipped.iter().any(|(slug, _)| slug == "dsu-alt"));
+
+        let header = fs::read_to_string(ws_root.join("snippets/snippets.h")).unwrap();
+        assert!(header.contains("#include \"dsu/code.hpp\""));
+        assert!(!header.contains("#include \"binary-search-int/code.hpp\""));
+        assert!(!header.contains("#include \"dsu-alt/code.hpp\""));
+        assert!(header.contains("// 已跳过"));
+
+        // A solution using `#include "snippets.h"` compiles cleanly despite the fragment & conflict.
+        let src = write_file(
+            tmp.path(),
+            "sol/main.cpp",
+            "#include \"snippets.h\"\nusing namespace std;\nint main() { DSU d(4); cout << d.n << '\\n'; }\n",
+        );
+        let compiled = compile_practice_cpp(&PracticeCompileOptions {
+            include_dirs: vec![ws_root.join("snippets")],
+            cache_dir: Some(cache_dir.clone()),
+            pch_cache_root: Some(cache_dir.clone()),
+            ..PracticeCompileOptions::for_source(&src)
+        })
+        .unwrap();
+        assert!(compiled.is_ok(), "compile failed: {:?}", compiled);
+
+        // Second sync without edits hits the filter cache and does not rewrite.
+        let res2 = sync_snippets_header_checked(&ws, None, Some(&cache_dir)).unwrap();
+        assert!(!res2.written);
+        assert_eq!(res2.included, res.included);
+        assert_eq!(res2.skipped, res.skipped);
+
+        // Once the fragment is turned into a valid function, it is automatically included again.
+        let mut files = std::collections::BTreeMap::new();
+        files.insert(
+            "code.hpp".to_owned(),
+            "#pragma once\ninline int bsearch_mid(int lo, int hi) { return lo + (hi - lo) / 2; }\n"
+                .to_owned(),
+        );
+        ws.write_snippet_files("binary-search-int", &files).unwrap();
+        let res3 = sync_snippets_header_checked(&ws, None, Some(&cache_dir)).unwrap();
+        assert!(res3.included.contains(&"binary-search-int".to_owned()));
+        assert!(res3.included.contains(&"dsu".to_owned()));
+        assert_eq!(res3.skipped.len(), 1);
+        assert_eq!(res3.skipped[0].0, "dsu-alt");
+    }
+
+    #[test]
     fn first_include_detection_skips_comments() {
         assert!(starts_with_snippets_header(
             "// hi\n/* x */\n#include \"snippets.h\"\n"

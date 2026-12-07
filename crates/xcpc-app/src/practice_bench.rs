@@ -868,11 +868,13 @@ impl State {
         source_stamp(&dir)
     }
 
-    /// `<workspace>/snippets`, with `snippets.h` brought up to date first.
+    /// `<workspace>/snippets`, with `snippets.h` brought up to date first (skipping
+    /// snippets that cannot compile as standalone headers).
     fn practice_include_dirs(&self) -> Vec<PathBuf> {
         let ws = self.practice_ws();
+        let cxx = self.cxx_override();
         if let Some(ws) = &ws {
-            let _ = ws.sync_snippets_header();
+            let _ = xcpc_judge::sync_snippets_header_checked(ws, cxx.as_deref(), None);
         }
         ws.map(|ws| ws.root().join("snippets"))
             .filter(|p| p.is_dir())

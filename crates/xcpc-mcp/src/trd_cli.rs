@@ -321,6 +321,9 @@ pub(crate) fn run_snippet(cli: &Cli, action: &SnippetCommand) -> Result<ExitCode
             };
             let starter_notes = Some("");
             let detail = ws.create_snippet(slug, &meta, starter_code, starter_notes)?;
+            if starter_code.is_some() {
+                let _ = xcpc_judge::sync_snippets_header_checked(&ws, None, None);
+            }
             if cli.json {
                 println!(
                     "{}",
@@ -340,6 +343,7 @@ pub(crate) fn run_snippet(cli: &Cli, action: &SnippetCommand) -> Result<ExitCode
                 confirm_or_fail(slug, "snippet")?;
             }
             ws.delete_snippet(slug)?;
+            let _ = xcpc_judge::sync_snippets_header_checked(&ws, None, None);
             if cli.json {
                 println!(
                     "{}",

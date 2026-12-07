@@ -35,7 +35,8 @@ pub use pch::{
     pch_status, resolve_pch_include_dir,
 };
 pub use snippets_pch::{
-    SNIPPETS_HEADER, ensure_snippets_pch, fallback_snippets_dir, starts_with_snippets_header,
+    SNIPPETS_HEADER, SyncSnippetsHeaderResult, ensure_snippets_pch, fallback_snippets_dir,
+    starts_with_snippets_header, sync_snippets_header_checked,
 };
 
 /// One detected auxiliary host tool (e.g. `gdb`, `clangd`).

@@ -72,7 +72,20 @@ impl Workspace {
                 slugs.push(slug);
             }
         }
-        let text = snippets_header_text(&slugs);
+        self.write_snippets_header_filtered(&slugs, &[])
+    }
+
+    /// Writes `snippets/snippets.h` for `included` snippets (noting any `skipped` ones in
+    /// trailing comments), writing only when the text changed. Returns whether it was written.
+    pub fn write_snippets_header_filtered(
+        &self,
+        included: &[String],
+        skipped: &[(String, String)],
+    ) -> Result<bool> {
+        if self.is_read_only() {
+            return Ok(false);
+        }
+        let text = snippets_header_text_with_skipped(included, skipped);
         if self
             .read_optional_text(SNIPPETS_HEADER_REL_PATH)?
             .as_deref()
@@ -1319,11 +1332,24 @@ pub const SNIPPETS_HEADER_REL_PATH: &str = "snippets/snippets.h";
 /// The aggregate header for `slugs`: `#include "snippets.h"` brings in the standard library
 /// and every snippet, so the whole of it can be one precompiled header.
 pub fn snippets_header_text(slugs: &[String]) -> String {
+    snippets_header_text_with_skipped(slugs, &[])
+}
+
+/// The aggregate header for `included` snippets, with trailing comments listing any `skipped`
+/// snippets (for example, raw code fragments that cannot compile at file scope or snippets
+/// that conflict with another snippet's symbols).
+pub fn snippets_header_text_with_skipped(
+    included: &[String],
+    skipped: &[(String, String)],
+) -> String {
     let mut out = String::from(
         "// 由 XCPC Workstation 自动生成，请勿手动修改：标准库与全部算法模板。\n#pragma once\n#include <bits/stdc++.h>\n",
     );
-    for slug in slugs {
+    for slug in included {
         out.push_str(&format!("#include \"{slug}/code.hpp\"\n"));
+    }
+    for (slug, reason) in skipped {
+        out.push_str(&format!("// 已跳过（{reason}）：{slug}/code.hpp\n"));
     }
     out
 }

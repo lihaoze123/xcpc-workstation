@@ -77,7 +77,10 @@ pub use practice::{
     read_practice_meta, render_practice_rel_path, save_hack_to_samples, scan_practice_problems,
     write_practice_meta,
 };
-pub use snippets::{DEFAULT_HASH_INTERVAL, SNIPPETS_HEADER_REL_PATH, snippets_header_text};
+pub use snippets::{
+    DEFAULT_HASH_INTERVAL, SNIPPETS_HEADER_REL_PATH, snippets_header_text,
+    snippets_header_text_with_skipped,
+};
 pub use watcher::{SelfWriteTracker, WatchEvent, WorkspaceWatcher};
 
 /// The file that marks a workspace's root.

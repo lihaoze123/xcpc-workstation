@@ -378,9 +378,14 @@ impl Server {
         }
 
         let detail = if !files.is_empty() {
-            self.ws
+            let res = self
+                .ws
                 .write_snippet_files(&slug, &files)
-                .map_err(|e| fail(e.code(), e.to_string()))?
+                .map_err(|e| fail(e.code(), e.to_string()))?;
+            if files.contains_key("code.hpp") {
+                let _ = xcpc_judge::sync_snippets_header_checked(&self.ws, None, None);
+            }
+            res
         } else {
             self.ws
                 .load_snippet(&slug)
