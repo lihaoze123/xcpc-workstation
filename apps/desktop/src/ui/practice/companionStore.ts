@@ -1,9 +1,9 @@
 // Competitive Companion 接收器的前端状态 (Phase 11C §4.1)：开关、端口状态、设置，以及从 Rust
-// 长轮询接收事件后给出的反馈（单题按「接收后动作」处理；整场只弹一条摘要 Toast）。
+// 长轮询接收事件后给出的反馈（单题按「接收后动作」处理；整场直接用小窗打开第一题）。
 
 import { signal, untracked } from "nsh";
 import { t } from "../i18n";
-import { openPracticeList, preview } from "../store";
+import { preview } from "../store";
 import { showToast } from "../Toast";
 import { openInEditor, parseRes } from "./benchStore";
 import { openProblem } from "./miniWindow";
@@ -102,12 +102,9 @@ function handleEvent(ev: CompanionEvent) {
     return;
   }
   if (ev.batch || ev.problems.length > 1) {
-    showToast({
-      tone: "success",
-      text: t("companion.receivedBatch", { group: ev.group || ev.problems[0]?.group || "", count: ev.problems.length }),
-      action: { label: t("companion.view"), run: () => openPracticeList() },
-      durationMs: 6000,
-    });
+    // A whole contest: the practice window opens on its first problem; the rest are one row away.
+    const first = [...ev.problems].sort((a, b) => a.rel_path.localeCompare(b.rel_path))[0];
+    if (first) openProblem(first.dir);
     return;
   }
   const p = ev.problems[0];

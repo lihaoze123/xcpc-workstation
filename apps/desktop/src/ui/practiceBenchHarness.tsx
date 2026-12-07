@@ -36,6 +36,7 @@ const detail: BenchDetail = {
   source: { text: "int main(){}\n", hash: "x" },
   has_brute: false,
   has_gen: false,
+  siblings: [],
 };
 
 const report: RunReport = {
@@ -76,6 +77,20 @@ export default function PracticeBenchHarness() {
       <Text testID="harness-verdict">{benchVerdict()}</Text>
       <View testID="harness-no-compiler" onPress={() => benchError.set({ text: "没有找到 C++ 编译器（g++ 或 clang++）。请安装后重试。", code: "no_compiler" })}>
         <Text>no compiler</Text>
+      </View>
+      <View
+        testID="harness-contest"
+        onPress={() => {
+          const d = benchDetail();
+          if (!d) return;
+          benchStatuses.set(new Map([["codeforces:1999a", "todo"], ["codeforces:1999b", "ac"], ["codeforces:1999c", "attempted"]]));
+          benchDetail.set({
+            ...d,
+            siblings: ["A", "B", "C"].map((index) => ({ dir: `/tmp/practice/cf/1999/${index}`, index, title: `Problem ${index}`, log_key: `codeforces:1999${index.toLowerCase()}` })),
+          });
+        }}
+      >
+        <Text>contest</Text>
       </View>
       <View
         testID="harness-tick"

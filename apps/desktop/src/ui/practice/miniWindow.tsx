@@ -1,11 +1,13 @@
 // 做题小窗 (Phase 11C §4.4, 2026-12-07 第三轮对齐)：唯一的做题界面，约 360pt 宽，
 // 贴在外部编辑器旁。自上而下：
 // - 标题栏一行：来源 + 题号 + 题名，时空限制弱色，右侧图钉（置顶，默认不置顶，记住）；
+// - 同场有多题时，标题栏下一行题号（A B C …，带 ✓ / ✗），点击切题，Ctrl+Tab 切下一题；
 // - 大圆形结果标志 + 一行结果文字 + 唯一的「评测」按钮；
 // - 样例列表；
 // - 底栏：状态下拉、停表；右侧纯图标：复制代码、笔记、在编辑器里打开、更多（越界检查评测、
 //   比较方式、保存后自动评测、打开题目网页）。
 // 同一时间只有一个小窗；从列表点另一题时内容切换。快捷键 Ctrl+Enter 评测、Ctrl+Shift+C 复制。
+// 第五轮批 2：整场接收后直接打开第一题，题号行切题。
 
 import { computed, keymap, openUrl, Scroll, signal, Storage, Text, untracked, View } from "nsh";
 import { Input, Popover } from "nsh/base";
@@ -33,6 +35,7 @@ import {
   benchKey,
   benchReport,
   benchStatus,
+  benchStatuses,
   copyBundled,
   formatStopwatch,
   openBenchNotes,
@@ -47,6 +50,7 @@ import {
   stopwatchRunning,
   stopwatchSeconds,
   suspendBench,
+  type BenchSibling,
 } from "./benchStore";
 import { SampleList, verdictWords } from "./SampleList";
 import { VerdictBadge, type VerdictState } from "./VerdictBadge";
@@ -265,6 +269,60 @@ function ErrorLine() {
   );
 }
 
+/** Opens a sibling problem in place, keeping whether the contest is being upsolved. */
+function switchTo(sib: BenchSibling) {
+  if (sib.dir === benchDetail()?.dir) return;
+  activateBench(sib.dir, { upsolve: benchContext().upsolve });
+}
+
+/** `Ctrl+Tab` / `Ctrl+Shift+Tab`: the next or previous problem of the contest, wrapping. */
+function stepProblem(delta: number) {
+  const d = benchDetail();
+  const list = d?.siblings ?? [];
+  if (list.length < 2) return;
+  const at = list.findIndex((s) => s.dir === d?.dir);
+  switchTo(list[(at + delta + list.length) % list.length]);
+}
+
+/** The contest's problems under the title bar (A B C …), each with its 做题 mark; only for contests. */
+function ProblemStrip() {
+  const mark = (sib: BenchSibling): "ok" | "bad" | undefined => {
+    const s = benchStatuses().get(sib.log_key.toLowerCase());
+    return s === "ac" || s === "upsolved" ? "ok" : s === "attempted" ? "bad" : undefined;
+  };
+  keymap.bind({ "ctrl+tab": () => stepProblem(1), "ctrl+shift+tab": () => stepProblem(-1) });
+  return (
+    <View testID="bench-problems" style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: SPACE[2], paddingHorizontal: SPACE[8], paddingBottom: SPACE[6], flexShrink: 0 }}>
+      <Each of={benchDetail()?.siblings ?? []} key={(s) => s.dir}>
+        {(sib) => {
+          const current = () => sib().dir === benchDetail()?.dir;
+          return (
+            <View
+              testID={`bench-problem-${sib().index}`}
+              onPress={() => switchTo(sib())}
+              tooltip={tip(sib().title)}
+              class={`${current() ? "bg-muted" : "hover:bg-muted"} ${FOCUS_RING}`}
+              style={{ height: CONTROL.sm, minWidth: CONTROL.sm, maxWidth: 96, paddingHorizontal: SPACE[6], borderRadius: RADIUS.xs, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: SPACE[2], ...colorTransition() }}
+            >
+              <Text
+                style={{ ...TYPE.caption, fontWeight: current() ? FONT_WEIGHT.semibold : undefined, flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }}
+                class={current() ? "text-foreground" : "text-muted-foreground"}
+              >
+                {sib().index}
+              </Text>
+              <If when={mark(sib())}>
+                <View testID={`bench-problem-${sib().index}-${mark(sib())}`}>
+                  <Icon name={mark(sib()) === "ok" ? "check" : "x"} size="sm" tone={mark(sib()) === "ok" ? "chart-2" : "destructive"} />
+                </View>
+              </If>
+            </View>
+          );
+        }}
+      </Each>
+    </View>
+  );
+}
+
 function RunButton() {
   const running = () => benchBusy() !== undefined;
   return (
@@ -377,6 +435,9 @@ export function BenchMiniContent() {
           </View>
         }
       />
+      <If when={(benchDetail()?.siblings.length ?? 0) > 1}>
+        <ProblemStrip />
+      </If>
       <If
         when={benchDetail()}
         else={

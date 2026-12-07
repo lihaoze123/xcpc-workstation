@@ -4729,6 +4729,64 @@ fn practice_mark_records_training_status() {
 }
 
 #[test]
+fn practice_new_takes_a_link_or_a_title_and_lists_it_as_todo() {
+    let (_data, ws, app) = practice_app("bench-new");
+    // A link: its contest path, its 做题 key.
+    let made = report(&app.practice_new("https://codeforces.com/contest/1999/problem/B".into()));
+    assert_eq!(made["log_key"], "codeforces:1999b");
+    assert!(
+        std::path::Path::new(made["dir"].as_str().unwrap())
+            .join("main.cpp")
+            .is_file()
+    );
+    // A bare title, colon and slash included: one folder under `local/`, keyed by its title.
+    let made = report(&app.practice_new("Div 2: A/B".into()));
+    assert_eq!(made["log_key"], "local:title:div 2: a/b");
+    assert!(ws.0.join("practice/local/Div 2- A-B/meta.toml").is_file());
+    assert!(!app.practice_new("  ".into()).ok);
+    // Its 做题 row opens the same folder.
+    let row = report(&app.practice_open(r#"{"target":"local:Div 2: A/B"}"#.into()));
+    assert_eq!(row["rel_path"], "local/Div 2- A-B");
+
+    let view = report(&app.training_practice());
+    let loose = view["loose"].as_array().unwrap();
+    for key in ["codeforces:1999b", "local:title:div 2: a/b"] {
+        assert!(loose.iter().any(|it| it["key"] == key), "{key} {view}");
+    }
+}
+
+#[test]
+fn practice_detail_lists_contest_siblings_by_index() {
+    let (_data, _ws, app) = practice_app("bench-siblings");
+    let one = report(&app.practice_open(r#"{"target":"luogu:P1001"}"#.into()));
+    assert!(one["siblings"].as_array().unwrap().is_empty());
+    report(&app.practice_open(r#"{"target":"cf:1999B"}"#.into()));
+    let a = report(&app.practice_open(r#"{"target":"cf:1999A"}"#.into()));
+    report(&app.practice_open(r#"{"target":"cf:2000A"}"#.into()));
+    let sib = a["siblings"].as_array().unwrap();
+    let idx: Vec<&str> = sib.iter().map(|s| s["index"].as_str().unwrap()).collect();
+    assert_eq!(idx, ["A", "B"]);
+    assert_eq!(sib[1]["log_key"], "codeforces:1999b");
+}
+
+#[test]
+fn practice_path_example_previews_the_contest_template() {
+    let (_data, ws, app) = practice_app("bench-path");
+    let ex = report(&app.practice_path_example("{platform}/{contest}/{index}".into()));
+    let root = ws.0.join("practice");
+    let want = format!(
+        "{}{}",
+        root.join("cf/1999/A").display(),
+        std::path::MAIN_SEPARATOR
+    );
+    assert_eq!(ex["path"], want);
+    let ex = report(&app.practice_path_example("{contest}{index}".into()));
+    assert!(ex["path"].as_str().unwrap().ends_with("1999A/"));
+    assert!(!app.practice_path_example("{platform}/{contest}".into()).ok);
+    assert!(!app.practice_path_example("../{index}".into()).ok);
+}
+
+#[test]
 fn companion_receiver_ingests_posted_task_and_lists_it_as_todo() {
     use std::io::{Read, Write};
     let (_data, ws, app) = practice_app("companion");

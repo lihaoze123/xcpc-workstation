@@ -87,6 +87,16 @@ describe("Phase 11C practice window (headless)", () => {
     expect(app.shows("id:bench-limit-memory")).toBe(true);
   });
 
+  test("a contest shows its problems under the title bar with their marks; a lone problem does not", async () => {
+    const app = await open("./practiceBenchHarness.tsx", { width: 420, height: 900, platform: "linux" });
+    await app.waitFor("id:bench-mini");
+    expect(app.shows("id:bench-problems")).toBe(false);
+    await app.press("id:harness-contest");
+    await app.waitFor("id:bench-problems");
+    for (const id of ["bench-problem-A", "bench-problem-B", "bench-problem-C", "bench-problem-B-ok", "bench-problem-C-bad"]) expect(app.shows(`id:${id}`)).toBe(true);
+    expect(app.shows("id:bench-problem-A-ok")).toBe(false);
+  });
+
   test("the more menu holds sanitize, checkers, auto-run and the problem page", async () => {
     const app = await open("./practiceBenchHarness.tsx", { width: 420, height: 900, platform: "linux" });
     await app.waitFor("id:bench-more");

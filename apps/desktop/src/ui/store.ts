@@ -813,11 +813,6 @@ export function bumpPracticeRevision() {
   practiceRevision.set(untracked(practiceRevision) + 1);
 }
 
-/** Shows 训练 → 做题 → 题目 (after a whole contest arrived from the browser). */
-export function openPracticeList() {
-  if (!spaceHidden("training")) routeTraining({ tab: "practice" });
-}
-
 /** Opens a VP (Phase 10 §2.4): over 训练 → 做题, or over the board when 训练 is hidden. */
 export function openVp(sessionId: string) {
   activeVpSessionId.set(sessionId);

@@ -734,6 +734,7 @@ function TrainingTestHarness() {
           </Text>
           <TrainingView
             active
+            practiceNew={(input) => ({ ok: false, error: `harness-new:${input}` })}
             fetchDashboard={(w) => ({
               ...makeSampleDashboard(),
               window: w,

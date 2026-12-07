@@ -39,6 +39,7 @@ import { isEn, zhEn } from "./training/locale";
 import { loadContestCalendar } from "./info/ScheduleView";
 import { ImportContestUpsolveModal } from "./training/ImportContestUpsolveModal";
 import { ManualLogModal } from "./training/ManualLogModal";
+import { NewProblemModal } from "./training/NewProblemModal";
 import { parseJsonOpt, type OjMetaSpec } from "./training/difficulty";
 import type { OnboardingOjSource } from "./training/OnboardingEmptyState";
 import { OverviewTab } from "./training/OverviewTab";
@@ -124,6 +125,8 @@ export interface TrainingViewProps {
     libraryProblemId?: string | null;
     error?: string | null;
   };
+  /** Test seam for 「添加题目」 (`practiceNew`). */
+  practiceNew?: (input: string) => { ok: boolean; reportJson?: string | null; error?: string | null; code?: string | null };
   fetchDashboard?: (
     window: TimeWindow,
     year: number | null,
@@ -213,6 +216,8 @@ export function TrainingView(props: TrainingViewProps) {
   const ojSources = signal<OnboardingOjSource[]>([]);
 
   const manualLogOpen = signal(false);
+  /** 「添加题目」 on 题目: a link or a title, straight into the practice window. */
+  const newProblemOpen = signal(false);
   const importContestOpen = signal(false);
   const practice = signal<PracticeView | undefined>(undefined);
   const practiceQuery = signal("");
@@ -1027,7 +1032,7 @@ export function TrainingView(props: TrainingViewProps) {
                     align="end"
                     minWidth={220}
                     onSelect={(id) => {
-                      if (id === "manual") manualLogOpen.set(true);
+                      if (id === "manual") newProblemOpen.set(true);
                       else if (id === "import-contest") importContestOpen.set(true);
                     }}
                     trigger={
@@ -1178,7 +1183,7 @@ export function TrainingView(props: TrainingViewProps) {
             onSetStatusMany={setPracticeStatusMany}
             onOpenVp={(id) => activeVpSessionId.set(id)}
             onOpenLibrary={(id) => openStudio({ target: "problem", id })}
-            onAdd={() => manualLogOpen.set(true)}
+            onAdd={() => newProblemOpen.set(true)}
             onBrowseBoards={() => goInfo("board")}
             onClearQuery={() => practiceQuery.set("")}
             onChanged={() => reloadTick.set(reloadTick() + 1)}
@@ -1334,6 +1339,17 @@ export function TrainingView(props: TrainingViewProps) {
           />
         </View>
       </If>
+
+      <NewProblemModal
+        open={newProblemOpen()}
+        onClose={() => newProblemOpen.set(false)}
+        create={props.practiceNew}
+        onCreated={(made) => {
+          reloadTick.set(reloadTick() + 1);
+          practiceLocalRevision.set(practiceLocalRevision() + 1);
+          openProblem(made.dir, { key: made.log_key, upsolve: false });
+        }}
+      />
 
       <ManualLogModal
         open={manualLogOpen()}

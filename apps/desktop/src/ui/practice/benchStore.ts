@@ -40,11 +40,21 @@ export interface BenchSample {
   expected?: string | null;
 }
 
+/** One problem of the open problem's contest (the practice window's A B C … row). */
+export interface BenchSibling {
+  dir: string;
+  index: string;
+  title: string;
+  log_key: string;
+}
+
 export interface BenchDetail extends LocalPracticeEntry {
   samples: BenchSample[];
   source?: { text: string; hash: string } | null;
   has_brute: boolean;
   has_gen: boolean;
+  /** Empty for a problem on its own. */
+  siblings: BenchSibling[];
 }
 
 export type CaseVerdict = "AC" | "WA" | "PE" | "TLE" | "MLE" | "RE" | "CE" | "NO_EXPECTED" | string;

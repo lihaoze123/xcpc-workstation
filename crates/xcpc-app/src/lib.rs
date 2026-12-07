@@ -1650,6 +1650,14 @@ impl AppController {
         self.state.practice_detail(&dir)
     }
 
+    pub fn practice_new(&self, input: String) -> JsonReportResultJs {
+        self.state.practice_new(&input)
+    }
+
+    pub fn practice_path_example(&self, template: String) -> JsonReportResultJs {
+        self.state.practice_path_example(&template)
+    }
+
     pub fn practice_save_sample(
         &self,
         dir: String,

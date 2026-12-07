@@ -74,6 +74,25 @@ pub struct BenchDetail {
     pub source: Option<BenchSource>,
     pub has_brute: bool,
     pub has_gen: bool,
+    /// The other problems of the same contest next to this one (itself included, by index);
+    /// empty for a problem on its own, so the practice window shows no problem row.
+    pub siblings: Vec<BenchSibling>,
+}
+
+/// One problem of the contest the open problem belongs to (the practice window's A B C … row).
+#[derive(Debug, Clone, Serialize)]
+pub struct BenchSibling {
+    pub dir: PathBuf,
+    pub index: String,
+    pub title: String,
+    pub log_key: String,
+}
+
+/// 「添加单题」: what [`State::practice_new`] made, plus the 做题 key its status lives under.
+#[derive(Debug, Clone, Serialize)]
+pub struct PracticeNewResult {
+    pub dir: PathBuf,
+    pub log_key: String,
 }
 
 /// 「打开做题」 from a 做题 row or a typed URL / key.
@@ -129,6 +148,75 @@ fn valid_sample_name(name: &str) -> bool {
         && name
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+/// A link or a known `<platform>:<key>`, as opposed to a bare title (which may hold a colon).
+fn looks_like_problem_link(input: &str) -> bool {
+    if input.starts_with("http://") || input.starts_with("https://") {
+        return true;
+    }
+    input.split_once(':').is_some_and(|(p, rest)| {
+        !rest.trim().is_empty()
+            && matches!(
+                p.trim().to_ascii_lowercase().as_str(),
+                "cf" | "codeforces" | "atc" | "at" | "atcoder" | "lg" | "luogu" | "nc" | "nowcoder"
+            )
+    })
+}
+
+/// A title as one folder name: path separators, colons and control characters become `-`.
+fn title_dir_segment(title: &str) -> String {
+    let mut out = String::with_capacity(title.len());
+    for ch in title.trim().chars() {
+        if matches!(ch, '/' | '\\' | ':') || ch.is_control() {
+            if !out.ends_with('-') {
+                out.push('-');
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    let out = out.trim_matches(|c: char| c == '-' || c == '.' || c.is_whitespace());
+    out.to_owned()
+}
+
+/// The problems of the same contest next to `dir` (same parent, platform and contest), by index.
+/// Empty unless there are at least two.
+fn contest_siblings(dir: &Path) -> Vec<BenchSibling> {
+    let Ok(meta) = read_practice_meta(dir) else {
+        return Vec::new();
+    };
+    let Some(contest) = meta.contest.as_deref().filter(|c| !c.trim().is_empty()) else {
+        return Vec::new();
+    };
+    let Some(parent) = dir.parent() else {
+        return Vec::new();
+    };
+    let Ok(rd) = std::fs::read_dir(parent) else {
+        return Vec::new();
+    };
+    let mut out: Vec<BenchSibling> = rd
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .filter_map(|p| {
+            let m = read_practice_meta(&p).ok()?;
+            if m.platform != meta.platform || m.contest.as_deref() != Some(contest) {
+                return None;
+            }
+            Some(BenchSibling {
+                index: m.index.clone().unwrap_or_else(|| m.title.clone()),
+                title: m.title.clone(),
+                log_key: practice_log_key(&m.problem_key),
+                dir: p,
+            })
+        })
+        .collect();
+    if out.len() < 2 {
+        return Vec::new();
+    }
+    out.sort_by(|a, b| a.index.cmp(&b.index));
+    out
 }
 
 fn entry_for_dir(root: &Path, dir: &Path) -> Result<PracticeProblemEntry, JsonReportResultJs> {
@@ -417,6 +505,28 @@ impl State {
         })
     }
 
+    /// 设置 → 做题: where Codeforces 1999 A would land under the contest path `template`
+    /// (`{platform}/{contest}/{index}`), or why the template is not usable.
+    pub fn practice_path_example(&self, template: &str) -> JsonReportResultJs {
+        let mut config = self.practice_config();
+        config.path_template_contest = template.trim().to_owned();
+        if !template.contains("{index}") && !template.contains("{id}") {
+            // Every problem of a contest would share one folder.
+            return err_json("invalid_template", "路径模板要包含 {index}。");
+        }
+        let target = xcpc_storage::parse_practice_target("cf:1999A");
+        let rel = match xcpc_storage::render_practice_rel_path(&config, &target) {
+            Ok(r) => r,
+            Err(_) => return err_json("invalid_template", "路径模板无效。"),
+        };
+        let root = self
+            .practice_root()
+            .unwrap_or_else(|| config.resolve_root_dir(None));
+        let mut path = root.join(rel).to_string_lossy().into_owned();
+        path.push(std::path::MAIN_SEPARATOR);
+        ok_json(&serde_json::json!({ "path": path }))
+    }
+
     /// Saves the practice settings (`PracticeConfig` JSON). The caller re-syncs the receiver.
     pub fn set_practice_settings(&self, json: &str) -> JsonReportResultJs {
         let mut config: PracticeConfig = match serde_json::from_str(json) {
@@ -472,6 +582,15 @@ impl State {
             Err(e) => return e,
         };
         let config = self.practice_config();
+        // A title-only 做题 row (`local:<title>`) lives in its title's folder.
+        let req = match req.target.strip_prefix("local:") {
+            Some(title) => PracticeOpenRequest {
+                target: format!("local:{}", title_dir_segment(title)),
+                title: req.title.clone().or_else(|| Some(title.trim().to_owned())),
+                ..req
+            },
+            None => req,
+        };
         // An existing directory opens even on a read-only workspace.
         let parsed = xcpc_storage::parse_practice_target(&req.target);
         if let Ok(rel) = xcpc_storage::render_practice_rel_path(&config, &parsed) {
@@ -499,6 +618,89 @@ impl State {
             },
             Err(e) => storage_err(e),
         }
+    }
+
+    /// 「添加单题」: a problem link (or `cf:1999A`-style key) or a bare title. Creates the folder
+    /// with the default limits and no samples, records it in 做题 as 待做 unless it already has a
+    /// status, and returns the folder and the 做题 key its status lives under.
+    pub fn practice_new(&self, input: &str) -> JsonReportResultJs {
+        let input = input.trim();
+        if input.is_empty() {
+            return err_json("invalid_request", "请输入题目链接或题名。");
+        }
+        if let Err(e) = self.practice_writable() {
+            return e;
+        }
+        let root = match self.practice_root_or_err() {
+            Ok(r) => r,
+            Err(e) => return e,
+        };
+        let spec = if looks_like_problem_link(input) {
+            let title = (input.starts_with("http://") || input.starts_with("https://"))
+                .then(|| self.offline_problem_title(input))
+                .flatten();
+            PracticeProblemSpec {
+                target: input.to_owned(),
+                title,
+                ..Default::default()
+            }
+        } else {
+            let segment = title_dir_segment(input);
+            if segment.is_empty() {
+                return err_json("invalid_request", "请输入题目链接或题名。");
+            }
+            PracticeProblemSpec {
+                target: format!("local:{segment}"),
+                title: Some(input.to_owned()),
+                ..Default::default()
+            }
+        };
+        let entry = match open_or_create_practice_problem(&root, &self.practice_config(), &spec) {
+            Ok(e) => e,
+            Err(e) => return storage_err(e),
+        };
+        let log_key = if entry.meta.platform == "local" {
+            // A title-only record: 做题 keys it by its title.
+            format!(
+                "local:title:{}",
+                entry.meta.title.trim().to_ascii_lowercase()
+            )
+        } else {
+            practice_log_key(&entry.meta.problem_key)
+        };
+        if self.practice_ws().is_some() {
+            let mut req: serde_json::Value =
+                serde_json::from_str(&log_request_json(&entry.meta, "todo", true))
+                    .unwrap_or_default();
+            if entry.meta.platform == "local" {
+                // No platform key: 做题 then keys the record by its title.
+                if let Some(obj) = req.as_object_mut() {
+                    obj.remove("platform");
+                    obj.remove("problem_key");
+                }
+            }
+            let res = self.training_log_record(&req.to_string());
+            if !res.ok {
+                return err_json("training", res.error.unwrap_or_default());
+            }
+        }
+        self.revision.fetch_add(1, Ordering::AcqRel);
+        ok_json(&PracticeNewResult {
+            dir: entry.dir,
+            log_key,
+        })
+    }
+
+    /// The problem's title from the synced OJ cache (never the network).
+    fn offline_problem_title(&self, url: &str) -> Option<String> {
+        let data_dir = self.effective_data_dir().ok()?;
+        let pm = xcpc_plugin::PluginManager::new(&data_dir);
+        xcpc_sync::resolve_problem_url_offline(&pm, &data_dir, url)
+            .ok()
+            .flatten()
+            .and_then(|r| r.title)
+            .map(|t| t.trim().to_owned())
+            .filter(|t| !t.is_empty())
     }
 
     /// The workbench's view of one directory.
@@ -535,6 +737,7 @@ impl State {
             source,
             has_brute: dir.join("stress").join("brute.cpp").is_file(),
             has_gen: dir.join("stress").join("gen.cpp").is_file(),
+            siblings: contest_siblings(dir),
         })
     }
 

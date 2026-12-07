@@ -1,4 +1,5 @@
 // 设置 → 做题 (Phase 11C §4.4, 2026-12-07 对齐)：只有几行——接收开关与端口、收到题后、做题目录、
+// 每道题的位置（示例路径，「修改」展开路径模板，边输边更新示例）、
 // 外部编辑器（选「自定义命令」才展开输入框）、main.cpp 模板（在外部编辑器里编辑模板文件）。
 // 开关和菜单立即生效；端口与命令在回车或失焦时保存。
 
@@ -107,6 +108,20 @@ export function PracticePane(props: {
   const editorEntries = computed<MenuEntry[]>(() => EDITORS.map((e) => ({ id: e, label: t(`settings.practice.editor.${e}`), checked: cfg()?.editor_preset === e })));
   const portErrors = () => (cfg()?.companion_enabled ? companionStatus().ports.filter((p) => !p.ok) : []);
 
+  // Each problem's place: a live example path; 「修改」 opens the contest path template.
+  const layoutEditing = signal(false);
+  const layoutDraft = signal(cfg()?.path_template_contest ?? "{platform}/{contest}/{index}");
+  const layoutExample = computed(() => {
+    void practiceSettings();
+    return parseRes<{ path: string }>(preview.practicePathExample(layoutEditing() ? layoutDraft() : (cfg()?.path_template_contest ?? "")));
+  });
+  const commitLayout = () => {
+    const ex = layoutExample();
+    if (!ex.ok) return;
+    if (layoutDraft().trim() !== cfg()?.path_template_contest) save({ path_template_contest: layoutDraft().trim() });
+    layoutEditing.set(false);
+  };
+
   const pickRoot = async () => {
     const picker = props.pickFolder ?? ((labels?: { title?: string }) => preview.pickFolder(labels));
     const picked = await picker({ title: t("settings.practice.rootLabel") });
@@ -205,6 +220,56 @@ export function PracticePane(props: {
             >
               {practiceSettings()?.root ? abbreviateHome(practiceSettings()?.root ?? "") : t("settings.practice.rootNone")}
             </TruncText>
+          </View>
+        </SectionRow>
+
+        <SectionRow
+          trailing={
+            <Btn
+              testID="settings-practice-layout-edit"
+              variant="ghost"
+              label={layoutEditing() ? t("settings.practice.layoutDone") : t("settings.practice.layoutEdit")}
+              disabled={layoutEditing() && !layoutExample().ok}
+              onPress={() => {
+                if (layoutEditing()) commitLayout();
+                else {
+                  layoutDraft.set(cfg()?.path_template_contest ?? "");
+                  layoutEditing.set(true);
+                }
+              }}
+            />
+          }
+        >
+          <View style={{ gap: SPACE[4], minWidth: 0 }}>
+            <Label text={t("settings.practice.layoutLabel")} />
+            <If when={layoutEditing()}>
+              <Input
+                testID="settings-practice-layout"
+                value={layoutDraft()}
+                autoFocus
+                autoCapitalize="none"
+                autoCorrect={false}
+                onChange={(e) => layoutDraft.set(e.value)}
+                onSubmit={commitLayout}
+                class={INPUT_CLASS}
+                style={{ height: CONTROL.md, borderRadius: RADIUS.sm, paddingHorizontal: SPACE[8], fontSize: FONT_SIZE.caption, fontFamily: MONO }}
+              />
+            </If>
+            <TruncText
+              testID="settings-practice-layout-example"
+              style={{ numberOfLines: 1, textOverflow: "ellipsis", fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption, fontFamily: MONO }}
+              class={layoutExample().ok ? "text-secondary-foreground" : "text-destructive"}
+            >
+              {(() => {
+                const ex = layoutExample();
+                return ex.ok ? abbreviateHome(ex.data.path) : ex.error;
+              })()}
+            </TruncText>
+            <If when={layoutEditing()}>
+              <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-muted-foreground">
+                {t("settings.practice.layoutHint")}
+              </Text>
+            </If>
           </View>
         </SectionRow>
 

@@ -58,9 +58,9 @@ See the dedicated guide for full details, workspace customization (`training/pro
 
 ## Manual Logging & `training/logs.jsonl`
 
-For platforms without automated sync (such as campus OJs, Luogu, offline mock contests, or paper derivations), or when manually annotating upsolve status, use **+ Add** at the top right of **Practice** or the CLI to append records to `<workspace>/training/logs.jsonl`. The dialog defaults to To do; choose Solved to record a problem you already solved offline.
+For platforms without automated sync (such as campus OJs, Luogu, offline mock contests, or paper derivations), or when manually annotating upsolve status, choose **Add → Add Problem** at the top right of **Practice → Problems** and paste a link or type a title (it creates the practice folder and opens the practice window; see [Practice Window & Problem Receiving](./practice-workbench.md)), then set its status to Solved or Upsolved from the row's status; or use the CLI to append records to `<workspace>/training/logs.jsonl`. Before there is any training data, the guide on **Overview** offers a manual log dialog that defaults to To do; choose Solved to record a problem you already solved offline.
 
-The **Add Problem** dialog supports three input workflows:
+The manual log dialog supports three input workflows:
 
 1. **Link an existing library problem**: Search workspace problems by keyword and record a status update;
 2. **Paste an external problem URL**: Enabled plugins parse the platform and problem key offline and enrich metadata from `oj_sync.db`;

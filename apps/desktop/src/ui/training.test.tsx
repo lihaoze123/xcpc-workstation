@@ -313,6 +313,19 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
     // The receiver toggle sits beside the search (Phase 11C)
     expect(app.shows("id:companion-toggle")).toBe(true);
 
+    // 「添加题目」 is one input: a link or a title (Phase 11C 第五轮批 2)
+    await app.press("id:training-manual-log-btn");
+    await app.waitUntil(() => app.texts().includes("添加题目"));
+    await app.press("text:添加题目");
+    await app.waitFor("id:practice-new-input");
+    expect(app.shows("id:manual-log-modal")).toBe(false);
+    await app.type("id:practice-new-input", "Div 2: A");
+    await app.press("id:practice-new-save");
+    await app.waitFor("id:practice-new-error");
+    expect(app.texts()).toContain("harness-new:Div 2: A");
+    await app.press("id:practice-new-cancel");
+    await app.waitUntil(() => !app.shows("id:practice-new-input"));
+
     // 做题 → 提交 (Phase 10: submissions live under 做题) drops them
     await app.press("id:practice-subtab-submissions");
     expect(app.shows("id:training-sync-btn")).toBe(true);

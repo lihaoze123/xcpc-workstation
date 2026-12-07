@@ -3113,6 +3113,16 @@ impl Preview {
         self.app.practice_detail(dir).into()
     }
 
+    /// 「添加题目」: a problem link or a title → `{ dir, log_key }` (folder made, recorded as 待做).
+    pub fn practice_new(&self, input: String) -> JsonReportResultJs {
+        self.app.practice_new(input).into()
+    }
+
+    /// 设置 → 做题: where Codeforces 1999A lands under a contest path template → `{ path }`.
+    pub fn practice_path_example(&self, template: String) -> JsonReportResultJs {
+        self.app.practice_path_example(template).into()
+    }
+
     /// Writes a sample (`name` null → next `NN`); returns the refreshed detail.
     pub fn practice_save_sample(
         &self,
