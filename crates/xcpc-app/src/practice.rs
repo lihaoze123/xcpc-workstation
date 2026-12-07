@@ -41,8 +41,8 @@ pub struct PracticeView {
     pub loose: Vec<PracticeLogItem>,
     /// Loose problems that reached `ac` / `upsolved`, newest first.
     pub done: Vec<PracticeLogItem>,
-    /// The contest a loose Codeforces / AtCoder problem belongs to, by its 做题 key. The GUI
-    /// groups loose problems of one contest once two or more of them are in 做题.
+    /// The contest a loose Codeforces / AtCoder problem (or a VP problem bound to one) belongs
+    /// to, by its 做题 key: the GUI's 「比赛」 grouping keys rounds by `platform + contest`.
     pub derived_contests: BTreeMap<String, DerivedContest>,
     /// The user's own groups (`training/practice-groups.json`), in sidebar order.
     pub custom_groups: Vec<xcpc_domain::PracticeGroup>,
@@ -75,7 +75,11 @@ pub fn contest_of_problem_key(platform: &str, key: &str) -> Option<String> {
     }
 }
 
-fn derived_contests(db: &SyncDb, items: &[PracticeLogItem]) -> BTreeMap<String, DerivedContest> {
+/// `items` are `(做题 key, platform, problem key)`.
+fn derived_contests<'a>(
+    db: &SyncDb,
+    items: impl IntoIterator<Item = (&'a str, &'a str, &'a str)>,
+) -> BTreeMap<String, DerivedContest> {
     let names: HashMap<(String, String), String> = db
         .list_contests()
         .unwrap_or_default()
@@ -91,9 +95,9 @@ fn derived_contests(db: &SyncDb, items: &[PracticeLogItem]) -> BTreeMap<String, 
         })
         .collect();
     let mut out = BTreeMap::new();
-    for item in items {
-        let platform = item.platform.trim().to_ascii_lowercase();
-        let Some(cid) = contest_of_problem_key(&platform, &item.problem_key) else {
+    for (key, platform, problem_key) in items {
+        let platform = platform.trim().to_ascii_lowercase();
+        let Some(cid) = contest_of_problem_key(&platform, problem_key) else {
             continue;
         };
         let title = names
@@ -105,7 +109,7 @@ fn derived_contests(db: &SyncDb, items: &[PracticeLogItem]) -> BTreeMap<String, 
                 _ => format!("AtCoder {}", cid.to_ascii_uppercase()),
             });
         out.insert(
-            item.key.clone(),
+            key.to_owned(),
             DerivedContest {
                 key: format!("contest:{platform}:{cid}"),
                 platform,
@@ -417,7 +421,28 @@ pub fn practice_view_with_resolver(
             .then_with(|| a.key.cmp(&b.key))
     });
 
-    let derived_contests = derived_contests(db, &loose_all);
+    let board_items = vp_groups.iter().flat_map(|g| {
+        g.problems.iter().chain(g.removed.iter()).filter_map(|p| {
+            Some((
+                p.key.as_str(),
+                p.platform.as_deref()?,
+                p.problem_key.as_deref()?,
+            ))
+        })
+    });
+    let derived_contests = derived_contests(
+        db,
+        loose_all
+            .iter()
+            .map(|it| {
+                (
+                    it.key.as_str(),
+                    it.platform.as_str(),
+                    it.problem_key.as_str(),
+                )
+            })
+            .chain(board_items),
+    );
     let custom_groups = ws.read_practice_groups().map_err(storage)?.groups;
     let (done, loose) = loose_all.into_iter().partition(|item| is_done(item.status));
     Ok(PracticeView {
@@ -1382,7 +1407,8 @@ fn group_name(raw: &str) -> Result<String, (String, String)> {
     })
 }
 
-/// Applies one edit; names are unique and a key sits in at most one group.
+/// Applies one edit; names are unique and a key sits in at most one group. A move drops the
+/// groups it empties.
 pub fn apply_groups_edit(
     groups: &mut xcpc_domain::PracticeGroups,
     edit: PracticeGroupsEdit,
@@ -1433,8 +1459,13 @@ pub fn apply_groups_edit(
                 .map(|k| k.trim().to_ascii_lowercase())
                 .filter(|k| !k.is_empty())
                 .collect();
+            let mut emptied = Vec::new();
             for g in &mut groups.groups {
+                let had = !g.keys.is_empty();
                 g.keys.retain(|k| !keys.contains(k));
+                if had && g.keys.is_empty() {
+                    emptied.push(g.name.clone());
+                }
             }
             if let Some(name) = name
                 && let Some(g) = groups.groups.iter_mut().find(|g| g.name == name)
@@ -1445,6 +1476,10 @@ pub fn apply_groups_edit(
                     }
                 }
             }
+            // A group lives only while it holds problems (Phase 11C 第六轮).
+            groups
+                .groups
+                .retain(|g| !(emptied.contains(&g.name) && g.keys.is_empty()));
         }
     }
     Ok(())

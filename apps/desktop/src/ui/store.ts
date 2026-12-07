@@ -17,6 +17,7 @@ import {
   type WorkspaceInfo,
 } from "xcpc-workstation/native";
 import type { Book, LibraryGroupBy, NavOpts, Space, TopSpace } from "./logic";
+import { isPracticeGroupBy, type PracticeGroupBy } from "./training/practiceGroups";
 import { clampRatio, isLibraryGroupBy, isPinnedSpace, orderedTopSpaces, spaceVisible, visibleSpaces } from "./logic";
 import { parseOjPlatformsMetadata, type OjPlatformMetadata } from "./training/difficulty";
 import type { TrainingTab } from "./training/types";
@@ -296,6 +297,14 @@ export const libraryGroupBy = signal<LibraryGroupBy>(
 export function setLibraryGroupBy(mode: LibraryGroupBy) {
   libraryGroupBy.set(mode);
   savePrefs({ libraryGroupBy: mode });
+}
+
+/** 做题 → 题目「分组方式」(Phase 11C 第六轮): `none` (by latest activity) unless picked. */
+export const practiceGroupBy = signal<PracticeGroupBy>(isPracticeGroupBy(prefs.practiceGroupBy) ? prefs.practiceGroupBy : "none");
+
+export function setPracticeGroupBy(mode: PracticeGroupBy) {
+  practiceGroupBy.set(mode);
+  savePrefs({ practiceGroupBy: mode });
 }
 
 /** Flushes any pending debounced preferences write to disk immediately. */

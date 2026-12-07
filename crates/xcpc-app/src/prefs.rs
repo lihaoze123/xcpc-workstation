@@ -123,6 +123,7 @@ impl StoredPrefs {
         }
         next.language = normalize_language_pref(next.language.as_deref());
         next.library_group_by = normalize_library_group_by(next.library_group_by.as_deref());
+        next.practice_group_by = normalize_practice_group_by(next.practice_group_by.as_deref());
         next.nav_order = normalize_space_list(next.nav_order.iter().map(String::as_str));
         next.nav_hidden = normalize_space_list(next.nav_hidden.iter().map(String::as_str));
         next.authoring_tab = normalize_authoring_tab(next.authoring_tab.as_deref());
@@ -261,6 +262,15 @@ fn normalize_cxx_override(raw: Option<&str>) -> Option<String> {
         .map(str::to_owned)
 }
 
+fn normalize_practice_group_by(raw: Option<&str>) -> Option<String> {
+    match raw.map(str::trim) {
+        Some(mode @ ("none" | "group" | "platform" | "contest" | "rating")) => {
+            Some(mode.to_owned())
+        }
+        _ => None,
+    }
+}
+
 fn normalize_library_group_by(raw: Option<&str>) -> Option<String> {
     match raw.map(str::trim) {
         Some("none") => Some("none".to_owned()),
@@ -380,6 +390,8 @@ fn parse_prefs_json(text: &str) -> Option<StoredPrefs> {
     }
     app.library_group_by =
         normalize_library_group_by(obj.get("libraryGroupBy").and_then(JsonValue::as_str));
+    app.practice_group_by =
+        normalize_practice_group_by(obj.get("practiceGroupBy").and_then(JsonValue::as_str));
     if let Some(arr) = obj.get("navOrder").and_then(JsonValue::as_array) {
         app.nav_order = normalize_space_list(arr.iter().filter_map(JsonValue::as_str));
     }
@@ -491,6 +503,9 @@ fn serialize_prefs_json(prefs: &StoredPrefs) -> String {
     }
     if let Some(ref group_by) = prefs.app.library_group_by {
         root["libraryGroupBy"] = JsonValue::from(group_by.as_str());
+    }
+    if let Some(ref group_by) = prefs.app.practice_group_by {
+        root["practiceGroupBy"] = JsonValue::from(group_by.as_str());
     }
     if !prefs.app.nav_order.is_empty() {
         root["navOrder"] = JsonValue::Array(

@@ -630,6 +630,9 @@ pub struct AppPrefsJs {
     /// Library dynamic grouping mode (`"none" | "group" | "rating" | "platform" | "contest" | "package_status"`).
     #[prop(skip_none)]
     pub library_group_by: Option<String>,
+    /// 做题「题目」grouping mode (`"none" | "group" | "platform" | "contest" | "rating"`).
+    #[prop(skip_none)]
+    pub practice_group_by: Option<String>,
     /// Optional GitHub raw mirror URL prefix for Library Checker snippet verification.
     #[prop(skip_none)]
     pub library_checker_mirror_url: Option<String>,
@@ -663,6 +666,7 @@ impl Default for AppPrefsJs {
             collapsed_sidebars: Vec::new(),
             wiki_recent: Vec::new(),
             library_group_by: None,
+            practice_group_by: None,
             library_checker_mirror_url: None,
             library_checker_local_repo_path: None,
             nav_order: Vec::new(),
@@ -3033,6 +3037,7 @@ impl From<xcpc_app::AppPrefsJs> for AppPrefsJs {
             collapsed_sidebars: v.collapsed_sidebars,
             wiki_recent: v.wiki_recent,
             library_group_by: v.library_group_by,
+            practice_group_by: v.practice_group_by,
             library_checker_mirror_url: v.library_checker_mirror_url,
             library_checker_local_repo_path: v.library_checker_local_repo_path,
             nav_order: v.nav_order,
@@ -3058,6 +3063,7 @@ impl From<AppPrefsJs> for xcpc_app::AppPrefsJs {
             collapsed_sidebars: v.collapsed_sidebars,
             wiki_recent: v.wiki_recent,
             library_group_by: v.library_group_by,
+            practice_group_by: v.practice_group_by,
             library_checker_mirror_url: v.library_checker_mirror_url,
             library_checker_local_repo_path: v.library_checker_local_repo_path,
             nav_order: v.nav_order,

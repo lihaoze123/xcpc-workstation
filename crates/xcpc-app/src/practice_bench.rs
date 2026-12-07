@@ -191,42 +191,32 @@ fn title_dir_segment(title: &str) -> String {
     out.to_owned()
 }
 
-/// The problems of the same contest next to `dir` (same parent, platform and contest), by index.
-/// Empty unless there are at least two.
-fn contest_siblings(dir: &Path) -> Vec<BenchSibling> {
+/// The problems of the same contest as `dir` anywhere under the practice root (same platform and
+/// contest in `meta.toml`, whatever the folder layout), by index. Empty unless there are at least two.
+fn contest_siblings(root: &Path, dir: &Path) -> Vec<BenchSibling> {
     let Ok(meta) = read_practice_meta(dir) else {
         return Vec::new();
     };
     let Some(contest) = meta.contest.as_deref().filter(|c| !c.trim().is_empty()) else {
         return Vec::new();
     };
-    let Some(parent) = dir.parent() else {
+    let Ok(entries) = xcpc_storage::scan_practice_problems(root) else {
         return Vec::new();
     };
-    let Ok(rd) = std::fs::read_dir(parent) else {
-        return Vec::new();
-    };
-    let mut out: Vec<BenchSibling> = rd
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.is_dir())
-        .filter_map(|p| {
-            let m = read_practice_meta(&p).ok()?;
-            if m.platform != meta.platform || m.contest.as_deref() != Some(contest) {
-                return None;
-            }
-            Some(BenchSibling {
-                index: m.index.clone().unwrap_or_else(|| m.title.clone()),
-                title: m.title.clone(),
-                log_key: practice_log_key(&m.problem_key),
-                dir: p,
-            })
+    let mut out: Vec<BenchSibling> = entries
+        .into_iter()
+        .filter(|e| e.meta.platform == meta.platform && e.meta.contest.as_deref() == Some(contest))
+        .map(|e| BenchSibling {
+            index: e.meta.index.clone().unwrap_or_else(|| e.meta.title.clone()),
+            title: e.meta.title.clone(),
+            log_key: practice_log_key(&e.meta.problem_key),
+            dir: e.dir,
         })
         .collect();
     if out.len() < 2 {
         return Vec::new();
     }
-    out.sort_by(|a, b| a.index.cmp(&b.index));
+    out.sort_by(|a, b| a.index.cmp(&b.index).then_with(|| a.dir.cmp(&b.dir)));
     out
 }
 
@@ -897,7 +887,7 @@ impl State {
             source,
             has_brute: dir.join("stress").join("brute.cpp").is_file(),
             has_gen: dir.join("stress").join("gen.cpp").is_file(),
-            siblings: contest_siblings(dir),
+            siblings: contest_siblings(root, dir),
         })
     }
 

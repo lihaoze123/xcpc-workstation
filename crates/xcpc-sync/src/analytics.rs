@@ -1691,7 +1691,8 @@ pub struct PracticeLogItem {
     pub status: TrainingStatus,
     /// Unix seconds of the event that (re-)added it.
     pub added_at: i64,
-    /// Unix seconds of its latest status event.
+    /// Unix seconds of its latest activity: a status event or a synced submission (Phase 11C
+    /// 第六轮: the default order of 做题 → 题目).
     pub updated_at: i64,
     /// Official contest ID when imported as part of an official contest upsolve group (Phase 10.5 §2.2).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1711,6 +1712,7 @@ pub fn practice_log_items(db: &SyncDb, workspace: &Workspace) -> Result<Vec<Prac
     let PracticeResolution {
         solved_set,
         latest_ac_at,
+        latest_sub_at,
         oj_known_keys,
         oj_url_to_key,
         problems_by_id,
@@ -1734,6 +1736,11 @@ pub fn practice_log_items(db: &SyncDb, workspace: &Workspace) -> Result<Vec<Prac
                 attempted: oj_known_keys.contains(&rec.canonical_key),
             };
             let synced_ac_at = latest_ac_at.get(&rec.canonical_key).copied();
+            // Activity: the latest status event, or a newer synced submission.
+            let updated_at = latest_sub_at
+                .get(&rec.canonical_key)
+                .copied()
+                .map_or(rec.latest_at, |at| at.max(rec.latest_at));
             let manual_at = (rec.latest_at > 0).then_some(rec.latest_at);
             let library_problem_id = rec.problem_id.clone().or_else(|| {
                 lookup_library_problem_id(&source_map, &rec.canonical_key.0, &rec.canonical_key.1)
@@ -1757,7 +1764,7 @@ pub fn practice_log_items(db: &SyncDb, workspace: &Workspace) -> Result<Vec<Prac
                     manual_at,
                 ),
                 added_at: rec.added_at.unwrap_or(rec.latest_at),
-                updated_at: rec.latest_at,
+                updated_at,
                 contest_id,
                 contest_name,
             })
@@ -1771,6 +1778,8 @@ pub fn practice_log_items(db: &SyncDb, workspace: &Workspace) -> Result<Vec<Prac
 struct PracticeResolution {
     solved_set: HashSet<(String, String)>,
     latest_ac_at: HashMap<(String, String), i64>,
+    /// Unix seconds of the latest synced submission (any verdict), by problem.
+    latest_sub_at: HashMap<(String, String), i64>,
     oj_known_keys: HashSet<(String, String)>,
     oj_url_to_key: HashMap<String, (String, String)>,
     problems_by_id: HashMap<String, ProblemMeta>,
@@ -1783,6 +1792,7 @@ impl PracticeResolution {
         let summaries = db.list_summaries()?;
         let mut solved_set = build_summary_solved_set(&summaries);
         let mut latest_ac_at: HashMap<(String, String), i64> = HashMap::new();
+        let mut latest_sub_at: HashMap<(String, String), i64> = HashMap::new();
         let mut oj_known_keys: HashSet<(String, String)> = solved_set.clone();
         let mut oj_url_to_key: HashMap<String, (String, String)> = HashMap::new();
         for sub in &submissions {
@@ -1791,6 +1801,10 @@ impl PracticeResolution {
                 sub.problem_key.trim().to_ascii_lowercase(),
             );
             oj_known_keys.insert(pk.clone());
+            if sub.submitted_at > 0 {
+                let at = latest_sub_at.entry(pk.clone()).or_insert(sub.submitted_at);
+                *at = (*at).max(sub.submitted_at);
+            }
             if let Some(ref url) = sub.problem_url {
                 let norm = normalize_url(url);
                 if !norm.is_empty() {
@@ -1811,6 +1825,7 @@ impl PracticeResolution {
         Ok(Self {
             solved_set,
             latest_ac_at,
+            latest_sub_at,
             oj_known_keys,
             oj_url_to_key,
             problems_by_id,

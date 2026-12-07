@@ -26,8 +26,10 @@ import {
   preview,
   refresh,
   refreshPluginsOverview,
+  practiceGroupBy,
   revision,
   setGlobalLastSyncedAt,
+  setPracticeGroupBy,
   snippetsRevision,
   trainingRouteRequest,
   vpInTraining,
@@ -43,9 +45,9 @@ import { NewProblemModal } from "./training/NewProblemModal";
 import { parseJsonOpt, type OjMetaSpec } from "./training/difficulty";
 import type { OnboardingOjSource } from "./training/OnboardingEmptyState";
 import { OverviewTab } from "./training/OverviewTab";
-import { addToPractice, PracticeTab, type BenchOpenRequest } from "./training/PracticeTab";
+import { addToPractice, PracticeListControls, PracticeTab, type BenchOpenRequest, type PracticeFilter } from "./training/PracticeTab";
 import { benchStatuses, openInEditor, parseRes, type BenchDetail } from "./practice/benchStore";
-import { CompanionToggle } from "./practice/CompanionToggle";
+import { companionStatus, practiceSettings, setCompanionEnabled } from "./practice/companionStore";
 import { practiceLocalRevision } from "./practice/companionStore";
 import { openProblem } from "./practice/miniWindow";
 import { ProblemSheetsPane } from "./training/ProblemSheetsPane";
@@ -224,6 +226,11 @@ export function TrainingView(props: TrainingViewProps) {
   const practice = signal<PracticeView | undefined>(undefined);
   const practiceQuery = signal("");
   const practiceSubTab = signal<"upsolve" | "submissions">("upsolve");
+  /** 题目's status filter (Phase 11C 第六轮: on the sub-tab row). */
+  const practiceFilter = signal<PracticeFilter>("todo");
+  const companionOn = () => Boolean(practiceSettings()?.config.companion_enabled);
+  /** Why receiving is not working, next to the checked menu entry. */
+  const companionNote = () => (companionOn() && !companionStatus().ports.some((p) => p.ok) ? t("companion.notListening") : undefined);
   const practiceFocus = signal<{ contestId: string; seq: number } | undefined>(undefined);
   const syncing = signal(false);
   const reloadTick = signal(0);
@@ -1001,74 +1008,6 @@ export function TrainingView(props: TrainingViewProps) {
                 />
               </If>
 
-              <If when={tab() === "practice" && practiceSubTab() === "upsolve"}>
-                <CompanionToggle readOnly={readOnly()} />
-                <SearchInput
-                  testID="practice-search"
-                  value={practiceQuery()}
-                  onChange={(v) => practiceQuery.set(v)}
-                  placeholder={t("training.practice.search")}
-                  style={{ width: isNarrowToolbar() ? 160 : 220, flexShrink: 1, minWidth: 120 }}
-                />
-              </If>
-              <If when={tab() === "practice" && practiceSubTab() === "upsolve"}>
-                <If
-                  when={!readOnly()}
-                  else={
-                    <Btn
-                      testID="training-manual-log-btn"
-                      label={isNarrowToolbar() ? undefined : t("training.practice.add")}
-                      tooltip={isNarrowToolbar() ? tip(t("training.practice.add"), undefined, "bottom") : undefined}
-                      icon="plus"
-                      variant="primary"
-                      disabled
-                      onPress={() => {}}
-                    />
-                  }
-                >
-                  <AppMenu
-                    entries={[
-                      { id: "manual", label: t("training.practice.addSingleProblem"), icon: "plus" },
-                      { id: "import-contest", label: t("training.practice.importOfficialContest"), icon: "listPlus" },
-                    ]}
-                    align="end"
-                    minWidth={220}
-                    onSelect={(id) => {
-                      if (id === "manual") newProblemOpen.set(true);
-                      else if (id === "import-contest") importContestOpen.set(true);
-                    }}
-                    trigger={
-                      <View
-                        testID="training-manual-log-btn"
-                        tooltip={isNarrowToolbar() ? tip(t("training.practice.add"), undefined, "bottom") : undefined}
-                        class={`bg-primary hover:opacity-92 active:opacity-85 ${FOCUS_RING}`}
-                        style={{
-                          height: CONTROL.md,
-                          paddingLeft: SPACE[8],
-                          paddingRight: SPACE[8],
-                          borderRadius: RADIUS.sm,
-                          flexDirection: "row",
-                          alignItems: "center",
-                          gap: SPACE[4],
-                          flexShrink: 0,
-                          ...colorTransition(),
-                        }}
-                      >
-                        <Icon name="plus" size="sm" tone="primary-foreground" />
-                        <If when={!isNarrowToolbar()}>
-                          <Text
-                            style={{ ...TYPE.caption, fontWeight: FONT_WEIGHT.semibold, numberOfLines: 1, textOverflow: "ellipsis" }}
-                            class="text-primary-foreground"
-                          >
-                            {t("training.practice.add")}
-                          </Text>
-                        </If>
-                        <Icon name="chevronDown" size="sm" tone="primary-foreground" />
-                      </View>
-                    }
-                  />
-                </If>
-              </If>
           </>
         }
       />
@@ -1123,6 +1062,80 @@ export function TrainingView(props: TrainingViewProps) {
             items={practiceSubItems()}
             value={practiceSubTab()}
             onChange={(sub) => practiceSubTab.set(sub)}
+            trailingFills={practiceSubTab() === "upsolve"}
+            trailing={
+              <If when={practiceSubTab() === "upsolve"}>
+                <View style={{ width: SPACE[16] }} />
+                <PracticeListControls filter={practiceFilter()} onFilter={(f) => practiceFilter.set(f)} groupBy={practiceGroupBy()} onGroupBy={setPracticeGroupBy} />
+                <View style={{ flex: 1 }} />
+                <SearchInput
+                  testID="practice-search"
+                  value={practiceQuery()}
+                  onChange={(v) => practiceQuery.set(v)}
+                  placeholder={t("training.practice.search")}
+                  style={{ width: isNarrowToolbar() ? 140 : 220, flexShrink: 1, minWidth: 100 }}
+                />
+                <If
+                  when={!readOnly()}
+                  else={
+                    <Btn
+                      testID="training-manual-log-btn"
+                      label={isNarrowToolbar() ? undefined : t("training.practice.add")}
+                      tooltip={isNarrowToolbar() ? tip(t("training.practice.add"), undefined, "bottom") : undefined}
+                      icon="plus"
+                      variant="primary"
+                      disabled
+                      onPress={() => {}}
+                    />
+                  }
+                >
+                  <AppMenu
+                    entries={[
+                      { id: "manual", label: t("training.practice.addSingleProblem"), icon: "plus" },
+                      { id: "import-contest", label: t("training.practice.importOfficialContest"), icon: "listPlus" },
+                      { separator: true, id: "sep-companion" },
+                      { id: "companion", label: t("training.practice.receiveFromBrowser"), checked: companionOn(), note: companionNote() },
+                    ]}
+                    align="end"
+                    minWidth={220}
+                    onSelect={(id) => {
+                      if (id === "manual") newProblemOpen.set(true);
+                      else if (id === "import-contest") importContestOpen.set(true);
+                      else if (id === "companion") setCompanionEnabled(!companionOn());
+                    }}
+                    trigger={
+                      <View
+                        testID="training-manual-log-btn"
+                        tooltip={isNarrowToolbar() ? tip(t("training.practice.add"), undefined, "bottom") : undefined}
+                        class={`bg-primary hover:opacity-92 active:opacity-85 ${FOCUS_RING}`}
+                        style={{
+                          height: CONTROL.md,
+                          paddingLeft: SPACE[8],
+                          paddingRight: SPACE[8],
+                          borderRadius: RADIUS.sm,
+                          flexDirection: "row",
+                          alignItems: "center",
+                          gap: SPACE[4],
+                          flexShrink: 0,
+                          ...colorTransition(),
+                        }}
+                      >
+                        <Icon name="plus" size="sm" tone="primary-foreground" />
+                        <If when={!isNarrowToolbar()}>
+                          <Text
+                            style={{ ...TYPE.caption, fontWeight: FONT_WEIGHT.semibold, numberOfLines: 1, textOverflow: "ellipsis" }}
+                            class="text-primary-foreground"
+                          >
+                            {t("training.practice.add")}
+                          </Text>
+                        </If>
+                        <Icon name="chevronDown" size="sm" tone="primary-foreground" />
+                      </View>
+                    }
+                  />
+                </If>
+              </If>
+            }
           />
           <If when={!vpOpen() && hasRunningVp()}>
             {() => {
@@ -1179,6 +1192,8 @@ export function TrainingView(props: TrainingViewProps) {
             data={practice()}
             query={practiceQuery()}
             readOnly={readOnly()}
+            filter={practiceFilter()}
+            groupBy={practiceGroupBy()}
             sheetOf={(key) => sheetByKey().get(key.toLowerCase())}
             focus={practiceFocus()}
             onSetStatus={setPracticeStatus}

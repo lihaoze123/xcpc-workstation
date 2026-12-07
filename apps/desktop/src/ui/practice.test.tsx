@@ -1,8 +1,8 @@
 import { describe, expect, open, test } from "nsh/test";
 import { formatStopwatch, verdictTone } from "./practice/benchStore";
 import { detectLayoutPreset, LAYOUT_PRESETS, parsePorts } from "./practice/PracticeSettings";
-import { groupLoose, sourceGroups } from "./training/practiceGroups";
-import type { PracticeLogItem } from "./training/types";
+import { filterEntries, groupEntries, indexInContest, practiceEntries, problemCode, type PracticeGroupBy } from "./training/practiceGroups";
+import type { PracticeLogItem, PracticeView } from "./training/types";
 
 describe("Phase 11C practice workbench helpers", () => {
   test("stopwatch, verdict tones and port parsing", () => {
@@ -23,23 +23,49 @@ describe("Phase 11C practice workbench helpers", () => {
     expect(detectLayoutPreset("{date:%Y%m%d}/{platform}/{contest}/{index}", "{platform}/{id}", "vp/{contest}/{index}")).toBe("custom");
   });
 
-  test("loose problems group by sheet, by round once two share it, by platform, and 「其他」 last", () => {
-    const item = (key: string, platform: string, problem_key: string, status: PracticeLogItem["status"] = "todo"): PracticeLogItem => ({ key, platform, problem_key, status, added_at: 1, updated_at: 1 });
-    const items = [
-      item("codeforces:1999a", "codeforces", "1999A"),
-      item("codeforces:1999b", "codeforces", "1999B", "ac"),
-      item("codeforces:2000a", "codeforces", "2000A"),
-      item("luogu:p1001", "luogu", "P1001"),
-      item("luogu:p3374", "luogu", "P3374"),
-      item("local:title:a+b", "local", "A+B"),
-    ];
-    const derived = Object.fromEntries(
-      ["1999a", "1999b", "2000a"].map((k) => [`codeforces:${k}`, { key: `contest:codeforces:${k.slice(0, 4)}`, platform: "codeforces", contest_id: k.slice(0, 4), title: `Codeforces ${k.slice(0, 4)}` }]),
-    );
-    const g = groupLoose({ items, contestGroups: [], derived, sheetOf: (k) => (k === "luogu:p3374" ? "SFOI" : undefined), platformTitle: (p) => p.toUpperCase(), otherTitle: "其他" });
-    expect(g.contests.map((c) => [c.key, c.done, c.total])).toEqual([["contest:codeforces:1999", 1, 2]]);
-    const ids = sourceGroups(items, g.sourceOf).map((s) => s.id);
-    expect(ids).toEqual(["platform:codeforces", "platform:luogu", "sheet:SFOI", "other"]);
+  test("做题 entries: flat by activity by default; grouped only by the chosen mode", () => {
+    const item = (key: string, platform: string, problem_key: string, at: number, status: PracticeLogItem["status"] = "todo"): PracticeLogItem => ({ key, platform, problem_key, status, added_at: at, updated_at: at });
+    const view: PracticeView = {
+      vp_groups: [],
+      contest_groups: [
+        {
+          key: "contest:atcoder:abc350",
+          platform: "atcoder",
+          contest_id: "abc350",
+          title: "AtCoder ABC350",
+          done: 0,
+          total: 2,
+          updated_at: 5,
+          problems: [item("atcoder:abc350_f", "atcoder", "abc350_f", 5), item("atcoder:abc350_e", "atcoder", "abc350_e", 5)],
+        },
+      ],
+      loose: [item("codeforces:1999a", "codeforces", "1999A", 3), item("luogu:p3374", "luogu", "P3374", 4), item("local:title:a+b", "local", "A+B", 1)],
+      done: [item("codeforces:1999b", "codeforces", "1999B", 2, "ac")],
+      derived_contests: {
+        "codeforces:1999a": { key: "contest:codeforces:1999", platform: "codeforces", contest_id: "1999", title: "Codeforces Round 964" },
+        "codeforces:1999b": { key: "contest:codeforces:1999", platform: "codeforces", contest_id: "1999", title: "Codeforces Round 964" },
+      },
+      custom_groups: [{ name: "数据结构", keys: ["luogu:p3374"] }],
+    };
+    const all = practiceEntries(view, { sheetOf: (k) => (k === "luogu:p3374" ? "SFOI" : undefined) });
+    expect(problemCode("atcoder", "abc350_f").code).toBe("ABC350 F");
+    expect(problemCode("codeforces", "2025D").code).toBe("CF 2025D");
+    expect(indexInContest("abc350_f", "abc350")).toBe("F");
+    const labels = { ungrouped: "未分组", noContest: "未加入比赛", unrated: "未评定", platformTitle: (p: string) => p };
+    const keys = (mode: PracticeGroupBy) => groupEntries(filterEntries(all, "todo"), mode, view.custom_groups ?? [], labels).map((s) => [s.title, s.entries.map((e) => e.key)]);
+    // One received batch shares a timestamp: it reads in code order (E before F).
+    expect(keys("none")).toEqual([["", ["atcoder:abc350_e", "atcoder:abc350_f", "luogu:p3374", "codeforces:1999a", "local:title:a+b"]]]);
+    expect(keys("contest")).toEqual([
+      ["AtCoder ABC350", ["atcoder:abc350_e", "atcoder:abc350_f"]],
+      ["SFOI", ["luogu:p3374"]],
+      ["Codeforces Round 964", ["codeforces:1999a"]],
+      ["未加入比赛", ["local:title:a+b"]],
+    ]);
+    expect(keys("group")).toEqual([
+      ["数据结构", ["luogu:p3374"]],
+      ["未分组", ["atcoder:abc350_e", "atcoder:abc350_f", "codeforces:1999a", "local:title:a+b"]],
+    ]);
+    expect(filterEntries(all, "done").map((e) => e.key)).toEqual(["codeforces:1999b"]);
   });
 });
 

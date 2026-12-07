@@ -1,93 +1,269 @@
-// 训练 → 做题 → 题目 的自动分组 (Phase 11C 第五轮批 3)：零散的题按来源归到一个分节里。
-// - 来自题单的题按题单归组；
-// - Codeforces / AtCoder 题：同一场在做题里有两题及以上（或已有这场的正式赛分组）时并入该场比赛分组；
-// - 其余按平台归组（「洛谷」「Codeforces」…）；
-// - 「其他」只剩手动写题名、没有链接的题。
-// 判断用全部零散题（不随「待做 / 已完成」筛选变化），分节不会因为切换筛选而跳动。
+// 训练 → 做题 → 题目 (Phase 11C 第六轮): one flat list of entries, grouped only when the user asks.
+// - Every VP problem, imported / received contest problem and loose problem becomes one entry.
+// - 「分组方式」: 无 (default; newest activity first, ties by code), 分组 (the user's own groups,
+//   then 「未分组」), 来源 (platform), 比赛 (one round = platform + contest id; sheets get their
+//   own section; the rest 「未加入比赛」), 难度 (rating tiers, then 「未评定」). No automatic groups.
 
-import type { DerivedContest, PracticeContestGroup, PracticeLogItem } from "./types";
+import { ratingTier, TIER_RANGES } from "../logic";
+import type { PracticeCustomGroup, PracticeStatus, PracticeView } from "./types";
+import { isPracticeDone, platformDisplayName } from "./types";
 
-/** A section of loose problems: a sheet, a platform or 「其他」. */
-export interface SourceGroup {
-  id: string;
+export type PracticeGroupBy = "none" | "group" | "platform" | "contest" | "rating";
+export const PRACTICE_GROUP_BY: readonly PracticeGroupBy[] = ["none", "group", "platform", "contest", "rating"];
+export function isPracticeGroupBy(v: string | null | undefined): v is PracticeGroupBy {
+  return (PRACTICE_GROUP_BY as readonly string[]).includes(v ?? "");
+}
+
+export type PracticeFilter = "todo" | "done" | "all";
+
+export interface PracticeEntry {
+  /** The 做题 key: status, selection and notes (`problems:<key>`). */
+  key: string;
+  status: PracticeStatus;
+  title: string | null;
+  url: string | null;
+  /** Lowercase platform; `null` for problems typed by hand. */
+  platform: string | null;
+  problemKey: string | null;
+  rating: number | null;
+  difficultyLabel: string | null;
+  difficultyLabelEn: string | null;
+  difficultyColor: string | null;
+  libraryProblemId: string | null;
+  /** Unix seconds of the latest activity (added, status change, synced submission). */
+  activity: number;
+  /** `CF 2025D`, `ABC350 A`, `洛谷 P4719`. */
+  code: string;
+  /** The code without the platform: `2025D`, `ABC350 A`, `P4719`. */
+  bareCode: string;
+  /** The problem's index inside its contest (`A`, `D1`), else the bare code. */
+  index: string;
+  contest?: { key: string; title: string; platform: string };
+  sheet?: string;
+  /** A VP problem: its round, for 「打开榜单」 and 「编辑链接」. */
+  vp?: { contestId: string; sessionId: string; label: string; manualBinding: boolean; bindingUrl: string | null };
+  /** Upsolving (a VP or contest round): 「已补」 comes first in the practice window. */
+  upsolve: boolean;
+  /** What the practice window opens: a URL, `<platform>:<key>` or `vp:<contest>/<label>`. */
+  openTarget: string;
+}
+
+export interface PracticeSection {
+  key: string;
   title: string;
-  items: PracticeLogItem[];
-  updated_at: number;
+  /** 比赛: the round's platform, shown weak after the title. */
+  platform?: string;
+  /** 分组: the user's group name (rename / delete on right-click). */
+  groupName?: string;
+  entries: PracticeEntry[];
 }
 
-export interface LooseGrouping {
-  /** Imported contest groups with the loose problems of the same contest folded in, plus new ones. */
-  contests: PracticeContestGroup[];
-  /** Where every other loose problem goes, by key. */
-  sourceOf: ReadonlyMap<string, { id: string; title: string }>;
-}
-
-const isDone = (it: PracticeLogItem) => it.status === "ac" || it.status === "upsolved";
-
-/** Sorts a contest's problems (open first, then by problem key) and recounts it. */
-function settle(g: PracticeContestGroup): PracticeContestGroup {
-  const problems = [...g.problems].sort((a, b) => Number(isDone(a)) - Number(isDone(b)) || a.problem_key.localeCompare(b.problem_key));
-  return {
-    ...g,
-    problems,
-    total: problems.length,
-    done: problems.filter(isDone).length,
-    updated_at: Math.max(g.updated_at, ...problems.map((p) => Math.max(p.updated_at, p.added_at))),
-  };
-}
-
-export function groupLoose(opts: {
-  /** Every loose problem, open and done. */
-  items: readonly PracticeLogItem[];
-  contestGroups: readonly PracticeContestGroup[];
-  derived: Readonly<Record<string, DerivedContest>>;
-  sheetOf: (key: string) => string | undefined;
-  platformTitle: (platform: string) => string;
-  otherTitle: string;
-}): LooseGrouping {
-  const contests = new Map<string, PracticeContestGroup>(opts.contestGroups.map((c) => [c.key, { ...c, problems: [...c.problems] }]));
-  const perContest = new Map<string, number>();
-  for (const it of opts.items) {
-    const d = opts.derived[it.key];
-    if (d && !opts.sheetOf(it.key)) perContest.set(d.key, (perContest.get(d.key) ?? 0) + 1);
+/** `{code, bare}` for a platform problem key. */
+export function problemCode(platform: string | null | undefined, problemKey: string | null | undefined, isEn = false): { code: string; bare: string } {
+  const p = (platform ?? "").trim().toLowerCase();
+  const k = (problemKey ?? "").trim();
+  if (!k || !p || p === "local") return { code: "", bare: "" };
+  if (p === "atcoder") {
+    const m = /^([a-z0-9]+)_([a-z0-9]+)$/i.exec(k);
+    const bare = m ? `${m[1].toUpperCase()} ${m[2].toUpperCase()}` : k;
+    return { code: bare, bare };
   }
-  const sourceOf = new Map<string, { id: string; title: string }>();
-  for (const it of opts.items) {
-    const sheet = opts.sheetOf(it.key);
-    if (sheet) {
-      sourceOf.set(it.key, { id: `sheet:${sheet}`, title: sheet });
-      continue;
+  if (p === "codeforces") return { code: `CF ${k}`, bare: k };
+  return { code: `${platformDisplayName(p, isEn)} ${k}`, bare: k };
+}
+
+/** The index of `problemKey` inside contest `contestId` (`2025D` in 2025 → `D`; `abc350_f` → `F`). */
+export function indexInContest(problemKey: string, contestId: string | null | undefined): string {
+  const k = problemKey.trim();
+  const c = (contestId ?? "").trim();
+  if (c && k.toLowerCase().startsWith(c.toLowerCase()) && k.length > c.length) {
+    const rest = k.slice(c.length).replace(/^[_/\-\s]+/, "");
+    if (rest) return rest.toUpperCase();
+  }
+  return k;
+}
+
+const byCode = (a: PracticeEntry, b: PracticeEntry) => a.code.localeCompare(b.code, undefined, { numeric: true });
+const byIndex = (a: PracticeEntry, b: PracticeEntry) =>
+  a.index.localeCompare(b.index, undefined, { numeric: true }) || byCode(a, b);
+/** Newest activity first; one batch (same second) in code order, so a received round reads A B C. */
+export const byActivity = (a: PracticeEntry, b: PracticeEntry) => b.activity - a.activity || byCode(a, b);
+
+/** Every problem in 做题 as one entry. */
+export function practiceEntries(view: PracticeView | undefined, opts: { sheetOf?: (key: string) => string | undefined; isEn?: boolean } = {}): PracticeEntry[] {
+  if (!view) return [];
+  const isEn = opts.isEn ?? false;
+  const derived = view.derived_contests ?? {};
+  // A round's title: the imported / received name, else the VP's, else the synced or fallback one.
+  const titles = new Map<string, string>();
+  for (const c of view.contest_groups ?? []) titles.set(c.key, c.title);
+  const out: PracticeEntry[] = [];
+
+  for (const g of view.vp_groups) {
+    for (const p of g.problems) {
+      const d = derived[p.key];
+      const contestKey = d?.key ?? `board:${g.contest_id}`;
+      if (!titles.has(contestKey)) titles.set(contestKey, g.short_title || g.title);
+      const oj = problemCode(p.platform, p.problem_key, isEn);
+      const prefix = (g.short_title || "").trim();
+      out.push({
+        key: p.key,
+        status: p.status,
+        title: p.title ?? null,
+        url: p.url ?? null,
+        platform: p.platform ?? null,
+        problemKey: p.problem_key ?? null,
+        rating: p.rating ?? null,
+        difficultyLabel: p.difficulty_label ?? null,
+        difficultyLabelEn: p.difficulty_label_en ?? null,
+        difficultyColor: p.difficulty_color ?? null,
+        libraryProblemId: null,
+        activity: g.updated_at,
+        code: oj.code || (prefix ? `${prefix} ${p.label}` : p.label),
+        bareCode: oj.bare || (prefix ? `${prefix} ${p.label}` : p.label),
+        index: p.label,
+        contest: { key: contestKey, title: "", platform: d?.platform ?? p.platform ?? "" },
+        vp: { contestId: g.contest_id, sessionId: g.session.id, label: p.label, manualBinding: p.manual_binding, bindingUrl: g.binding_url ?? null },
+        upsolve: true,
+        openTarget: `vp:${g.contest_id}/${p.label}`,
+      });
     }
-    const d = opts.derived[it.key];
-    if (d && (contests.has(d.key) || (perContest.get(d.key) ?? 0) >= 2)) {
-      let g = contests.get(d.key);
-      if (!g) {
-        g = { key: d.key, platform: d.platform, contest_id: d.contest_id, title: d.title, done: 0, total: 0, problems: [], updated_at: 0 };
-        contests.set(d.key, g);
-      }
-      g.problems.push(it);
-      continue;
-    }
+  }
+
+  const loose = (it: PracticeView["loose"][number], contest?: { key: string; platform: string; contestId: string }) => {
     const platform = it.platform.trim().toLowerCase();
-    if (platform && platform !== "local") sourceOf.set(it.key, { id: `platform:${platform}`, title: opts.platformTitle(platform) });
-    else sourceOf.set(it.key, { id: "other", title: opts.otherTitle });
-  }
-  return { contests: [...contests.values()].map(settle), sourceOf };
+    const local = !platform || platform === "local";
+    const oj = problemCode(platform, it.problem_key, isEn);
+    const d = contest ? undefined : derived[it.key];
+    const c = contest ?? (d ? { key: d.key, platform: d.platform, contestId: d.contest_id } : undefined);
+    if (d && !titles.has(d.key)) titles.set(d.key, d.title);
+    const sheet = opts.sheetOf?.(it.key);
+    out.push({
+      key: it.key,
+      status: it.status,
+      title: it.title ?? (local ? it.problem_key : null),
+      url: it.url ?? null,
+      platform: local ? null : platform,
+      problemKey: local ? null : it.problem_key,
+      rating: it.rating ?? null,
+      difficultyLabel: null,
+      difficultyLabelEn: null,
+      difficultyColor: null,
+      libraryProblemId: it.library_problem_id ?? null,
+      activity: Math.max(it.updated_at, it.added_at),
+      code: oj.code,
+      bareCode: oj.bare,
+      index: c ? indexInContest(it.problem_key, c.contestId) : oj.bare,
+      contest: c ? { key: c.key, title: "", platform: c.platform } : undefined,
+      sheet,
+      upsolve: Boolean(it.contest_id),
+      openTarget: it.url || `${it.platform}:${it.problem_key}`,
+    });
+  };
+  for (const c of view.contest_groups ?? []) for (const it of c.problems) loose(it, { key: c.key, platform: c.platform, contestId: c.contest_id });
+  for (const it of [...view.loose, ...view.done]) loose(it);
+
+  for (const e of out) if (e.contest) e.contest.title = titles.get(e.contest.key) ?? e.contest.key;
+  return out;
 }
 
-/** Collects `items` into their sections, newest activity first. */
-export function sourceGroups(items: readonly PracticeLogItem[], sourceOf: ReadonlyMap<string, { id: string; title: string }>): SourceGroup[] {
-  const map = new Map<string, SourceGroup>();
-  for (const it of items) {
-    const src = sourceOf.get(it.key);
-    if (!src) continue;
-    let g = map.get(src.id);
-    if (!g) {
-      g = { id: src.id, title: src.title, items: [], updated_at: 0 };
-      map.set(src.id, g);
+export function filterEntries(entries: readonly PracticeEntry[], filter: PracticeFilter): PracticeEntry[] {
+  if (filter === "all") return [...entries];
+  const done = filter === "done";
+  return entries.filter((e) => isPracticeDone(e.status) === done);
+}
+
+export interface SectionLabels {
+  ungrouped: string;
+  noContest: string;
+  unrated: string;
+  platformTitle: (platform: string) => string;
+}
+
+/** Sections in display order; `none` gives one untitled section. */
+export function groupEntries(
+  entries: readonly PracticeEntry[],
+  mode: PracticeGroupBy,
+  customGroups: readonly PracticeCustomGroup[],
+  labels: SectionLabels,
+): PracticeSection[] {
+  if (entries.length === 0) return [];
+  if (mode === "none") return [{ key: "all", title: "", entries: [...entries].sort(byActivity) }];
+
+  const bucket = (keyOf: (e: PracticeEntry) => { key: string; title: string; platform?: string; groupName?: string }) => {
+    const map = new Map<string, PracticeSection>();
+    for (const e of entries) {
+      const k = keyOf(e);
+      let s = map.get(k.key);
+      if (!s) {
+        s = { key: k.key, title: k.title, platform: k.platform, groupName: k.groupName, entries: [] };
+        map.set(k.key, s);
+      }
+      s.entries.push(e);
     }
-    g.items.push(it);
-    g.updated_at = Math.max(g.updated_at, it.updated_at, it.added_at);
+    return map;
+  };
+  const newest = (s: PracticeSection) => Math.max(...s.entries.map((e) => e.activity));
+  const byNewest = (a: PracticeSection, b: PracticeSection) => newest(b) - newest(a) || a.title.localeCompare(b.title);
+
+  if (mode === "group") {
+    const groupOf = new Map<string, string>();
+    for (const g of customGroups) for (const k of g.keys) groupOf.set(k.toLowerCase(), g.name);
+    const map = bucket((e) => {
+      const name = groupOf.get(e.key.toLowerCase());
+      return name ? { key: `group:${name}`, title: name, groupName: name } : { key: "group:", title: labels.ungrouped };
+    });
+    const out: PracticeSection[] = [];
+    for (const g of customGroups) {
+      const s = map.get(`group:${g.name}`);
+      if (s) out.push(s);
+    }
+    const rest = map.get("group:");
+    if (rest) out.push(rest);
+    for (const s of out) s.entries.sort(byActivity);
+    return out;
   }
-  return [...map.values()];
+
+  if (mode === "platform") {
+    const map = bucket((e) => {
+      const p = e.platform ?? "local";
+      return { key: `platform:${p}`, title: labels.platformTitle(p) };
+    });
+    const out = [...map.values()].sort(byNewest);
+    for (const s of out) s.entries.sort(byActivity);
+    return out;
+  }
+
+  if (mode === "contest") {
+    const map = bucket((e) => {
+      if (e.contest) return { key: e.contest.key, title: e.contest.title, platform: e.contest.platform };
+      if (e.sheet) return { key: `sheet:${e.sheet}`, title: e.sheet };
+      return { key: "contest:", title: labels.noContest };
+    });
+    const rest = map.get("contest:");
+    map.delete("contest:");
+    const out = [...map.values()].sort(byNewest);
+    for (const s of out) s.entries.sort(s.platform !== undefined ? byIndex : byActivity);
+    if (rest) {
+      rest.entries.sort(byActivity);
+      out.push(rest);
+    }
+    return out;
+  }
+
+  // rating
+  const map = bucket((e) => {
+    const tier = ratingTier(e.rating);
+    const range = TIER_RANGES.find((r) => r.tier === tier);
+    return range ? { key: `rating:${tier}`, title: range.label } : { key: "rating:", title: labels.unrated };
+  });
+  const out: PracticeSection[] = [];
+  for (const r of TIER_RANGES) {
+    const s = map.get(`rating:${r.tier}`);
+    if (s) out.push(s);
+  }
+  const unrated = map.get("rating:");
+  if (unrated) out.push(unrated);
+  for (const s of out) s.entries.sort(byActivity);
+  return out;
 }

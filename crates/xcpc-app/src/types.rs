@@ -608,6 +608,8 @@ pub struct AppPrefsJs {
     pub wiki_recent: Vec<String>,
     /// Library dynamic grouping mode (`"none" | "group" | "rating" | "platform" | "contest" | "package_status"`).
     pub library_group_by: Option<String>,
+    /// 做题「题目」grouping mode (`"none" | "group" | "platform" | "contest" | "rating"`).
+    pub practice_group_by: Option<String>,
     /// Optional GitHub raw mirror URL prefix for Library Checker snippet verification.
     pub library_checker_mirror_url: Option<String>,
     /// Optional local filesystem path to a `library-checker-problems` clone.
@@ -636,6 +638,7 @@ impl Default for AppPrefsJs {
             collapsed_sidebars: Vec::new(),
             wiki_recent: Vec::new(),
             library_group_by: None,
+            practice_group_by: None,
             library_checker_mirror_url: None,
             library_checker_local_repo_path: None,
             nav_order: Vec::new(),

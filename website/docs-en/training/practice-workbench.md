@@ -31,7 +31,7 @@ The built-in `main.cpp` template starts with `#include "snippets.h"`: the standa
 ## Receiving problems from the browser (Competitive Companion)
 
 1. Install the [Competitive Companion](https://github.com/jmerle/competitive-companion) browser extension;
-2. Press the receiving button at the top right of **Training → Practice → Problems**, or turn on **Receive problems from the browser extension** in **Settings → Practice** (off by default; only data from this computer, `127.0.0.1`, is accepted; the default port is `10043`, several ports may be listed, matching the extension's settings);
+2. Check **Receive Problems from Browser Extension** in the **+ Add** menu of **Training → Practice → Problems**, or turn on **Receive problems from the browser extension** in **Settings → Practice** (off by default; only data from this computer, `127.0.0.1`, is accepted; the default port is `10043`, several ports may be listed, matching the extension's settings);
 3. Click the extension on a problem page: the problem, its samples and `main.cpp` are saved to the practice folder, and it appears in **Problems** as To do.
 
 After receiving one problem the app can **Just notify**, **Open the practice window** or **Open in editor** (which also opens the practice window). When a whole contest arrives at once, every problem is saved and the practice window opens on the first one; the problem row under its title bar switches to the others.

@@ -453,6 +453,8 @@ export function SubTabs<T extends string>(props: {
   value: T;
   onChange: (value: T) => void;
   trailing?: JSX.Element;
+  /** The trailing element fills the rest of the row (it places its own spacer). */
+  trailingFills?: boolean;
   bordered?: boolean;
   testID?: string;
 }) {
@@ -513,7 +515,9 @@ export function SubTabs<T extends string>(props: {
           );
         }}
       </Each>
-      <View style={{ flex: 1 }} />
+      <If when={!props.trailingFills}>
+        <View style={{ flex: 1 }} />
+      </If>
       {props.trailing}
     </View>
   );

@@ -4767,6 +4767,26 @@ fn practice_detail_lists_contest_siblings_by_index() {
     let idx: Vec<&str> = sib.iter().map(|s| s["index"].as_str().unwrap()).collect();
     assert_eq!(idx, ["A", "B"]);
     assert_eq!(sib[1]["log_key"], "codeforces:1999b");
+    // Same platform and contest in `meta.toml` is enough: the folder layout does not matter.
+    let b = std::path::PathBuf::from(sib[1]["dir"].as_str().unwrap());
+    let root = b
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    std::fs::create_dir_all(root.join("moved")).unwrap();
+    std::fs::rename(&b, root.join("moved").join("B")).unwrap();
+    let a = report(&app.practice_detail(a["dir"].as_str().unwrap().to_owned()));
+    let idx: Vec<&str> = a["siblings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["index"].as_str().unwrap())
+        .collect();
+    assert_eq!(idx, ["A", "B"]);
 }
 
 #[test]
@@ -4863,7 +4883,9 @@ fn practice_custom_groups_create_move_rename_delete() {
     let g = report(&edit(
         serde_json::json!({"op": "move", "keys": ["luogu:p1001"]}),
     ));
-    assert_eq!(g["groups"][1]["keys"], serde_json::json!([]));
+    // Emptied by the move: the group goes with its last problem.
+    assert_eq!(g["groups"].as_array().unwrap().len(), 1);
+    report(&edit(serde_json::json!({"op": "create", "name": "DP"})));
     report(&edit(
         serde_json::json!({"op": "rename", "name": "DP", "to": "动态规划"}),
     ));

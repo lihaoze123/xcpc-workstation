@@ -31,7 +31,7 @@ These entries open **Notes** narrowed to one object, shown as a chip at the top 
 
 | Entry | Notes shown |
 | :--- | :--- |
-| **Review notes N** on a VP group in **Training → Practice**, and on the VP review header | Notes linking any VP of that round or any of its problems |
+| **Contest Review Notes** on a problem's right-click menu in **Training → Practice**, and on the VP review header | Notes linking any VP of that round or any of its problems |
 | The note count on a Practice row, or **Notes** on hover | Notes linking that problem |
 | **Add a note / Notes N** at the end of a wiki page | Notes linking that page |
 | **Add a note / Notes N** in the Skill Tree inspector | Notes linking that skill |
