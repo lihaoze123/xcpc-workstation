@@ -1662,6 +1662,10 @@ impl AppController {
         self.state.practice_path_example(&template)
     }
 
+    pub fn practice_path_preview(&self, req_json: String) -> JsonReportResultJs {
+        self.state.practice_path_preview(&req_json)
+    }
+
     pub fn practice_save_sample(
         &self,
         dir: String,

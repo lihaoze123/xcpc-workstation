@@ -22,7 +22,9 @@ practice/
 └── vp/<场次>/A/
 ```
 
-同一设置页的「每道题的位置」显示一条示例路径（以 Codeforces 1999A 为例，如 `~/cp/cf/1999/A/`），点「修改」可改路径模板：`{platform}` 是平台短名（cf、atc、luogu、nc），`{contest}` 是比赛，`{index}` 是题号，边输边更新示例，模板必须包含 `{index}`。没有比赛的单题放在 `<平台>/<题号>/`，只写了题名的题放在 `local/<题名>/`。
+同一设置页的「每道题的位置」支持直接切换常用布局预设（按平台与比赛、按日期归档、按年 / 月归档、紧凑比赛目录），下方实时显示示例路径；点击「自定义」可分别配置比赛题、单题、VP 三类路径模板，以及默认代码文件名（默认 `main.cpp`，支持 `{index}.cpp`、`{id}.cpp` 等占位符，仅作用于新建目录）和平台短名映射（默认 `codeforces → cf`、`atcoder → atc`、`luogu → luogu`、`nowcoder → nc`，支持增删自定义平台）。
+
+路径与文件名模板支持本地时区时间占位符 `{year}`、`{month}`、`{day}`、`{date}`、`{ym}`、`{time}` 及自定义格式（如 `{date:%Y%m%d}`、`{date:%Y/%m}`、`{time:%H-%M}`），以及元数据占位符 `{platform}`、`{platform_full}`、`{contest}`、`{index}`、`{index_lower}`、`{id}`、`{id_lower}`、`{title}`。使用含日期或时间的模板时，隔天再次打开同一题目会优先复用已有目录，保护既有代码与计时记录。只写了题名的题默认放在 `local/<题名>/`。
 
 内置的 `main.cpp` 模板第一行是 `#include "snippets.h"`：标准库与工作区全部算法模板一次引入，并整体预编译（见[算法模板与单文件展开](../templates-trd/snippets.md)）。`main.cpp` 模板在同一设置页点「编辑」，用外部编辑器修改模板文件，支持 `{{title}}`、`{{url}}`、`{{platform}}`、`{{id}}`、`{{date}}` 占位符。编译产物和临时文件放在系统缓存目录，不会进入你的 Git 仓库。命令行同样可用：`xcpc practice open|new|list|listen`、`xcpc run`、`xcpc stress`（见[命令行](../cli-mcp/cli.md)）。
 

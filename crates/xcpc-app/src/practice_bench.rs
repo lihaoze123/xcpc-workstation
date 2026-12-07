@@ -230,6 +230,12 @@ fn contest_siblings(dir: &Path) -> Vec<BenchSibling> {
     out
 }
 
+fn effective_source_file_in(dir: &Path) -> String {
+    read_practice_meta(dir)
+        .map(|m| m.effective_source_file().to_owned())
+        .unwrap_or_else(|_| xcpc_storage::DEFAULT_PRACTICE_SOURCE_FILE.to_owned())
+}
+
 fn entry_for_dir(root: &Path, dir: &Path) -> Result<PracticeProblemEntry, JsonReportResultJs> {
     let meta = read_practice_meta(dir).map_err(storage_err)?;
     let rel = dir.strip_prefix(root).unwrap_or(dir);
@@ -249,13 +255,16 @@ fn entry_for_dir(root: &Path, dir: &Path) -> Result<PracticeProblemEntry, JsonRe
                 .count()
         })
         .unwrap_or(0);
+    let source_file = meta.effective_source_file().to_owned();
+    let has_main_cpp = dir.join(&source_file).is_file();
     Ok(PracticeProblemEntry {
         dir: dir.to_path_buf(),
         rel_path,
         group,
         meta,
         sample_count,
-        has_main_cpp: dir.join("main.cpp").is_file(),
+        source_file,
+        has_main_cpp,
         main_cpp_created: false,
         has_stress: dir.join("stress").is_dir(),
     })
@@ -520,15 +529,22 @@ impl State {
     /// (`{platform}/{contest}/{index}`), or why the template is not usable.
     pub fn practice_path_example(&self, template: &str) -> JsonReportResultJs {
         let mut config = self.practice_config();
-        config.path_template_contest = template.trim().to_owned();
-        if !template.contains("{index}") && !template.contains("{id}") {
-            // Every problem of a contest would share one folder.
-            return err_json("invalid_template", "路径模板要包含 {index}。");
+        let trimmed = template.trim();
+        config.path_template_contest = trimmed.to_owned();
+        if let Err(msg) = xcpc_storage::validate_practice_path_template(
+            xcpc_storage::PracticeTargetKind::Contest,
+            trimmed,
+        ) {
+            return err_json("invalid_template", msg);
         }
         let target = xcpc_storage::parse_practice_target("cf:1999A");
-        let rel = match xcpc_storage::render_practice_rel_path(&config, &target) {
+        let rel = match xcpc_storage::render_practice_rel_path_titled(
+            &config,
+            &target,
+            Some("A+B Again?"),
+        ) {
             Ok(r) => r,
-            Err(_) => return err_json("invalid_template", "路径模板无效。"),
+            Err(e) => return err_json("invalid_template", format_template_error(&e)),
         };
         let root = self
             .practice_root()
@@ -536,6 +552,114 @@ impl State {
         let mut path = root.join(rel).to_string_lossy().into_owned();
         path.push(std::path::MAIN_SEPARATOR);
         ok_json(&serde_json::json!({ "path": path }))
+    }
+
+    /// 设置 → 做题: previews all three path templates (`contest`, `single`, `vp`) and the
+    /// default source filename template together with draft `platform_aliases`.
+    pub fn practice_path_preview(&self, req_json: &str) -> JsonReportResultJs {
+        #[derive(Deserialize, Default)]
+        #[serde(default)]
+        struct PreviewReq {
+            path_template_contest: Option<String>,
+            path_template_single: Option<String>,
+            path_template_vp: Option<String>,
+            source_file_template: Option<String>,
+            platform_aliases: Option<std::collections::BTreeMap<String, String>>,
+        }
+
+        let req: PreviewReq = match serde_json::from_str(req_json) {
+            Ok(r) => r,
+            Err(e) => return err_json("invalid_request", e.to_string()),
+        };
+        let mut config = self.practice_config();
+        if let Some(v) = req.path_template_contest {
+            config.path_template_contest = v.trim().to_owned();
+        }
+        if let Some(v) = req.path_template_single {
+            config.path_template_single = v.trim().to_owned();
+        }
+        if let Some(v) = req.path_template_vp {
+            config.path_template_vp = v.trim().to_owned();
+        }
+        if let Some(v) = req.source_file_template {
+            config.source_file_template = v.trim().to_owned();
+        }
+        if let Some(aliases) = req.platform_aliases {
+            config.platform_aliases = aliases;
+        }
+
+        let root = self
+            .practice_root()
+            .unwrap_or_else(|| config.resolve_root_dir(None));
+
+        let contest_target = xcpc_storage::parse_practice_target("cf:1999A");
+        let single_target = xcpc_storage::parse_practice_target("luogu:P1001");
+        let vp_target = xcpc_storage::parse_practice_target("vp:icpc-2025/A");
+
+        let source_res = xcpc_storage::render_practice_source_file_now(
+            &config,
+            &contest_target,
+            Some("A+B Again?"),
+        );
+        let source_ok = source_res.is_ok();
+        let source_json = match &source_res {
+            Ok(f) => serde_json::json!({ "ok": true, "file": f }),
+            Err(e) => serde_json::json!({ "ok": false, "error": format_template_error(e) }),
+        };
+
+        let preview_one = |kind: xcpc_storage::PracticeTargetKind,
+                           template: &str,
+                           target: &xcpc_storage::ParsedPracticeTarget,
+                           title: &str| {
+            if let Err(msg) = xcpc_storage::validate_practice_path_template(kind, template) {
+                return (false, serde_json::json!({ "ok": false, "error": msg }));
+            }
+            match xcpc_storage::render_practice_rel_path_titled(&config, target, Some(title)) {
+                Ok(rel) => {
+                    let mut p = root.join(rel);
+                    if let Ok(file) =
+                        xcpc_storage::render_practice_source_file_now(&config, target, Some(title))
+                    {
+                        p = p.join(file);
+                    }
+                    (
+                        true,
+                        serde_json::json!({ "ok": true, "path": p.to_string_lossy() }),
+                    )
+                }
+                Err(e) => (
+                    false,
+                    serde_json::json!({ "ok": false, "error": format_template_error(&e) }),
+                ),
+            }
+        };
+
+        let (contest_ok, contest_json) = preview_one(
+            xcpc_storage::PracticeTargetKind::Contest,
+            &config.path_template_contest,
+            &contest_target,
+            "A+B Again?",
+        );
+        let (single_ok, single_json) = preview_one(
+            xcpc_storage::PracticeTargetKind::Single,
+            &config.path_template_single,
+            &single_target,
+            "A+B Problem",
+        );
+        let (vp_ok, vp_json) = preview_one(
+            xcpc_storage::PracticeTargetKind::Vp,
+            &config.path_template_vp,
+            &vp_target,
+            "Problem A",
+        );
+
+        ok_json(&serde_json::json!({
+            "contest": contest_json,
+            "single": single_json,
+            "vp": vp_json,
+            "source_file": source_json,
+            "valid": contest_ok && single_ok && vp_ok && source_ok,
+        }))
     }
 
     /// Saves the practice settings (`PracticeConfig` JSON). The caller re-syncs the receiver.
@@ -554,6 +678,23 @@ impl State {
         if config.skeleton_default.trim().is_empty() {
             config.skeleton_default = PracticeConfig::default().skeleton_default;
         }
+        config.source_file_template = {
+            let t = config.source_file_template.trim();
+            if t.is_empty() {
+                xcpc_storage::DEFAULT_PRACTICE_SOURCE_FILE.to_owned()
+            } else {
+                t.to_owned()
+            }
+        };
+        config.platform_aliases = config
+            .platform_aliases
+            .into_iter()
+            .filter_map(|(k, v)| {
+                let k = k.trim().to_ascii_lowercase();
+                let v = v.trim().to_owned();
+                (!k.is_empty() && !v.is_empty()).then_some((k, v))
+            })
+            .collect();
         {
             let mut core = self.core.lock().unwrap();
             core.prefs.set_practice_config(config);
@@ -612,6 +753,14 @@ impl State {
                     Err(e) => e,
                 };
             }
+        }
+        if let Some(existing) =
+            xcpc_storage::find_existing_practice_problem(&root, &parsed.problem_key)
+        {
+            return match self.practice_dir(&existing.dir.to_string_lossy()) {
+                Ok((root_c, dir_c)) => self.practice_detail_at(&root_c, &dir_c),
+                Err(e) => e,
+            };
         }
         if let Err(e) = self.practice_writable() {
             return e;
@@ -736,7 +885,7 @@ impl State {
                 expected: c.expected,
             })
             .collect();
-        let source = std::fs::read_to_string(dir.join("main.cpp"))
+        let source = std::fs::read_to_string(dir.join(&entry.source_file))
             .ok()
             .map(|text| BenchSource {
                 hash: content_hash(&text),
@@ -905,7 +1054,7 @@ impl State {
         };
         let samples_dir = dir.join("samples");
         let req = PracticeRunRequest {
-            source_file: dir.join("main.cpp"),
+            source_file: dir.join(meta.effective_source_file()),
             samples_dir: samples_dir.is_dir().then_some(samples_dir),
             inline_cases: Vec::<PracticeSampleCase>::new(),
             checker: meta.checker.clone(),
@@ -931,7 +1080,7 @@ impl State {
             Ok(p) => p,
             Err(e) => return e,
         };
-        let main = dir.join("main.cpp");
+        let main = dir.join(effective_source_file_in(&dir));
         let include_dirs: Vec<String> = self
             .practice_include_dirs()
             .into_iter()
@@ -960,10 +1109,11 @@ impl State {
             Ok(p) => p,
             Err(e) => return e,
         };
+        let default_source = effective_source_file_in(&dir);
         let rel = file
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .unwrap_or("main.cpp");
+            .unwrap_or(&default_source);
         let target = dir.join(rel);
         let inside = std::fs::canonicalize(&target).is_ok_and(|t| t.starts_with(&dir));
         if !inside {
@@ -1119,8 +1269,16 @@ pub fn record_practice_todo(
         .map_err(|e| e.to_string())
 }
 
+fn format_template_error(err: &xcpc_storage::Error) -> String {
+    match err {
+        xcpc_storage::Error::Invalid { message, .. } => message.clone(),
+        xcpc_storage::Error::PathEscape(_) => "路径模板无效或包含非法字符。".to_owned(),
+        other => other.to_string(),
+    }
+}
+
 fn source_stamp(dir: &Path) -> String {
-    let Ok(md) = std::fs::metadata(dir.join("main.cpp")) else {
+    let Ok(md) = std::fs::metadata(dir.join(effective_source_file_in(dir))) else {
         return String::new();
     };
     let mtime = md

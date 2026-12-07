@@ -3128,6 +3128,11 @@ impl Preview {
         self.app.practice_path_example(template).into()
     }
 
+    /// Previews contest / single / VP path templates, source filename, and platform aliases.
+    pub fn practice_path_preview(&self, req_json: String) -> JsonReportResultJs {
+        self.app.practice_path_preview(req_json).into()
+    }
+
     /// Writes a sample (`name` null → next `NN`); returns the refreshed detail.
     pub fn practice_save_sample(
         &self,

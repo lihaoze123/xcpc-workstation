@@ -1,6 +1,6 @@
 import { describe, expect, open, test } from "nsh/test";
 import { formatStopwatch, verdictTone } from "./practice/benchStore";
-import { parsePorts } from "./practice/PracticeSettings";
+import { detectLayoutPreset, LAYOUT_PRESETS, parsePorts } from "./practice/PracticeSettings";
 import { groupLoose, sourceGroups } from "./training/practiceGroups";
 import type { PracticeLogItem } from "./training/types";
 
@@ -17,6 +17,10 @@ describe("Phase 11C practice workbench helpers", () => {
     expect(parsePorts("")).toBeUndefined();
     expect(parsePorts("70000")).toBeUndefined();
     expect(parsePorts("abc")).toBeUndefined();
+    for (const preset of LAYOUT_PRESETS) {
+      expect(detectLayoutPreset(preset.contest, preset.single, preset.vp)).toBe(preset.id);
+    }
+    expect(detectLayoutPreset("{date:%Y%m%d}/{platform}/{contest}/{index}", "{platform}/{id}", "vp/{contest}/{index}")).toBe("custom");
   });
 
   test("loose problems group by sheet, by round once two share it, by platform, and 「其他」 last", () => {
@@ -133,8 +137,25 @@ describe("Phase 11C practice window (headless)", () => {
     await app.press("id:bench-more");
     await app.waitUntil(() => app.texts().includes("打开题目网页"));
     const texts = app.texts();
+    expect(texts.some((x) => x.includes("查看展开后的代码"))).toBe(true);
     expect(texts.some((x) => x.includes("越界"))).toBe(true);
     expect(texts.some((x) => x.includes("自动"))).toBe(true);
+  });
+
+  test("previewing expanded code shows lines, snippets and source in a modal", async () => {
+    const app = await open("./practiceBenchHarness.tsx", { width: 420, height: 900, platform: "linux" });
+    await app.waitFor("id:bench-mini");
+    expect(app.shows("id:bench-bundled-modal")).toBe(false);
+    await app.press("id:harness-preview-bundled");
+    await app.waitFor("id:bench-bundled-modal");
+    const texts = app.texts();
+    expect(texts).toContain("展开后的代码");
+    expect(texts).toContain("3 行");
+    expect(texts).toContain("已展开 dsu");
+    expect(texts.some((x) => x.includes("struct DSU"))).toBe(true);
+    expect(app.shows("id:bench-bundled-copy")).toBe(true);
+    await app.press("id:bench-bundled-cancel");
+    await app.waitUntil(() => !app.shows("id:bench-bundled-modal"));
   });
 
   test("adding a sample opens a stacked inline editor that cancels cleanly", async () => {

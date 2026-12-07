@@ -4787,6 +4787,58 @@ fn practice_path_example_previews_the_contest_template() {
 }
 
 #[test]
+fn practice_path_preview_validates_all_templates_and_source_file() {
+    let (_data, _ws, app) = practice_app("bench-preview");
+    let res = report(
+        &app.practice_path_preview(
+            serde_json::json!({
+                "path_template_contest": "{year}/{month}/{platform}/{contest}/{index}",
+                "path_template_single": "{date}/{platform}/{id}",
+                "path_template_vp": "vp/{contest}/{index_lower}",
+                "source_file_template": "{index}.cpp",
+                "platform_aliases": { "codeforces": "codeforces-cf", "luogu": "lg" }
+            })
+            .to_string(),
+        ),
+    );
+    assert_eq!(res["valid"], true);
+    assert!(
+        res["contest"]["path"]
+            .as_str()
+            .unwrap()
+            .ends_with("/codeforces-cf/1999/A/A.cpp")
+    );
+    assert!(
+        res["single"]["path"]
+            .as_str()
+            .unwrap()
+            .ends_with("/lg/P1001/P1001.cpp")
+    );
+    assert!(
+        res["vp"]["path"]
+            .as_str()
+            .unwrap()
+            .ends_with("/vp/icpc-2025/a/A.cpp")
+    );
+    assert_eq!(res["source_file"]["file"], "A.cpp");
+
+    let bad = report(
+        &app.practice_path_preview(
+            serde_json::json!({
+                "path_template_contest": "{platform}/{unknown}/{index}",
+                "path_template_single": "{platform}",
+                "source_file_template": "meta.toml"
+            })
+            .to_string(),
+        ),
+    );
+    assert_eq!(bad["valid"], false);
+    assert_eq!(bad["contest"]["ok"], false);
+    assert_eq!(bad["single"]["ok"], false);
+    assert_eq!(bad["source_file"]["ok"], false);
+}
+
+#[test]
 fn practice_custom_groups_create_move_rename_delete() {
     let (_data, ws, app) = practice_app("bench-groups");
     let edit = |req: serde_json::Value| app.training_practice_groups_edit(req.to_string());

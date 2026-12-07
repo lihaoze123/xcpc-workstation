@@ -514,10 +514,11 @@ pub(crate) fn run_cpp(cli: &Cli, args: &RunArgs) -> Result<ExitCode, Fatal> {
     let ws = open_workspace_optional(cli)?;
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
 
-    let (source_file, practice_dir) = match &args.file {
+    let (source_file, practice_dir, meta) = match &args.file {
         Some(path) => {
             let pdir = detect_practice_dir(path).or_else(|| detect_practice_dir(&cwd));
-            (path.clone(), pdir)
+            let meta = pdir.as_deref().and_then(|dir| read_practice_meta(dir).ok());
+            (path.clone(), pdir, meta)
         }
         None => {
             let Some(pdir) = detect_practice_dir(&cwd) else {
@@ -530,13 +531,14 @@ pub(crate) fn run_cpp(cli: &Cli, args: &RunArgs) -> Result<ExitCode, Fatal> {
                     exit_code: 2,
                 });
             };
-            (pdir.join("main.cpp"), Some(pdir))
+            let meta = read_practice_meta(&pdir).ok();
+            let file_name = meta
+                .as_ref()
+                .map(|m| m.effective_source_file())
+                .unwrap_or(xcpc_storage::DEFAULT_PRACTICE_SOURCE_FILE);
+            (pdir.join(file_name), Some(pdir), meta)
         }
     };
-
-    let meta: Option<PracticeMeta> = practice_dir
-        .as_deref()
-        .and_then(|dir| read_practice_meta(dir).ok());
 
     let samples_dir = if let Some(slug) = args.problem.as_deref() {
         let Some(ws_ref) = ws.as_ref() else {
@@ -740,7 +742,13 @@ pub(crate) fn run_stress(cli: &Cli, args: &StressArgs) -> Result<ExitCode, Fatal
     let solution = match &args.solution {
         Some(p) => p.clone(),
         None => match &practice_dir {
-            Some(pdir) => pdir.join("main.cpp"),
+            Some(pdir) => {
+                let file_name = read_practice_meta(pdir)
+                    .ok()
+                    .map(|m| m.effective_source_file().to_owned())
+                    .unwrap_or_else(|| xcpc_storage::DEFAULT_PRACTICE_SOURCE_FILE.to_owned());
+                pdir.join(file_name)
+            }
             None => {
                 return Err(Fatal {
                     code: "invalid_arguments",
@@ -935,12 +943,13 @@ fn print_stress_report_human(report: &PracticeStressReport) {
 }
 
 fn print_practice_entry_human(verb: &str, entry: &PracticeProblemEntry) {
+    let file = entry.source_file.as_str();
     let main_note = if entry.main_cpp_created {
-        "main.cpp created"
+        format!("{file} created")
     } else if entry.has_main_cpp {
-        "main.cpp preserved"
+        format!("{file} preserved")
     } else {
-        "no main.cpp"
+        format!("no {file}")
     };
     println!("{verb}: {} ({})", entry.meta.title, entry.meta.problem_key);
     println!("  dir:     {}", entry.dir.display());

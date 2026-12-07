@@ -17,6 +17,7 @@ export interface PracticeConfig {
   path_template_contest: string;
   path_template_single: string;
   path_template_vp: string;
+  source_file_template: string;
   platform_aliases: Record<string, string>;
   skeleton_default: string;
   skeleton_by_platform: Record<string, string>;

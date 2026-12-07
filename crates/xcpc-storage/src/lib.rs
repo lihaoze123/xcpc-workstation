@@ -70,12 +70,15 @@ pub use notes::{
 pub use practice::{
     CompanionBatch, CompanionListener, CompanionTask, CompanionTest, DEFAULT_COMPANION_PORT,
     DEFAULT_PRACTICE_CHECKER, DEFAULT_PRACTICE_MEMORY_LIMIT_MB, DEFAULT_PRACTICE_SKELETON,
-    DEFAULT_PRACTICE_TIME_LIMIT_MS, PRACTICE_META_FILE, ParsedPracticeTarget, PracticeConfig,
-    PracticeMeta, PracticeProblemEntry, PracticeProblemSpec, PracticeTargetKind,
-    detect_practice_dir, expand_tilde, ingest_companion_task, listen_companion_once,
-    listen_companion_with_callback, open_or_create_practice_problem, parse_practice_target,
-    read_practice_meta, render_practice_rel_path, save_hack_to_samples, scan_practice_problems,
-    write_practice_meta,
+    DEFAULT_PRACTICE_SOURCE_FILE, DEFAULT_PRACTICE_TIME_LIMIT_MS, PRACTICE_META_FILE,
+    ParsedPracticeTarget, PracticeConfig, PracticeMeta, PracticeProblemEntry, PracticeProblemSpec,
+    PracticeTargetKind, default_platform_aliases, detect_practice_dir, expand_tilde,
+    find_existing_practice_problem, ingest_companion_task, is_safe_source_filename,
+    listen_companion_once, listen_companion_with_callback, open_or_create_practice_problem,
+    parse_practice_target, read_practice_meta, render_practice_rel_path,
+    render_practice_rel_path_titled, render_practice_rel_path_with, render_practice_source_file,
+    render_practice_source_file_now, save_hack_to_samples, scan_practice_problems,
+    validate_practice_path_template, write_practice_meta,
 };
 pub use snippets::{
     DEFAULT_HASH_INTERVAL, SNIPPETS_HEADER_REL_PATH, snippets_header_text,

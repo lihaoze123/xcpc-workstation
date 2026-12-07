@@ -23,7 +23,8 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use chrono::Utc;
+use chrono::format::{Item, StrftimeItems};
+use chrono::{DateTime, FixedOffset, Local, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -32,6 +33,9 @@ use crate::{
 
 /// Metadata file marking one self-contained practice problem directory.
 pub const PRACTICE_META_FILE: &str = "meta.toml";
+
+/// Default source filename inside a practice problem directory.
+pub const DEFAULT_PRACTICE_SOURCE_FILE: &str = "main.cpp";
 
 /// Default Competitive Companion local listen port.
 pub const DEFAULT_COMPANION_PORT: u16 = 10043;
@@ -85,7 +89,12 @@ fn default_path_template_vp() -> String {
     "vp/{contest}/{index}".to_owned()
 }
 
-fn default_platform_aliases() -> BTreeMap<String, String> {
+fn default_source_file_template() -> String {
+    DEFAULT_PRACTICE_SOURCE_FILE.to_owned()
+}
+
+/// Default platform canonical name -> short directory name mapping.
+pub fn default_platform_aliases() -> BTreeMap<String, String> {
     BTreeMap::from([
         ("codeforces".to_owned(), "cf".to_owned()),
         ("atcoder".to_owned(), "atc".to_owned()),
@@ -123,6 +132,9 @@ pub struct PracticeConfig {
     pub path_template_single: String,
     /// Path template for local virtual participation problems (default `"vp/{contest}/{index}"`).
     pub path_template_vp: String,
+    /// Filename template for the generated C++ source file inside each problem directory
+    /// (default `"main.cpp"`). Supports placeholders like `{index}.cpp` or `{id}.cpp`.
+    pub source_file_template: String,
     /// Platform canonical name -> short directory name mapping.
     pub platform_aliases: BTreeMap<String, String>,
     /// Global default C++ skeleton template supporting `{{title}}`, `{{url}}`,
@@ -150,6 +162,7 @@ impl Default for PracticeConfig {
             path_template_contest: default_path_template_contest(),
             path_template_single: default_path_template_single(),
             path_template_vp: default_path_template_vp(),
+            source_file_template: default_source_file_template(),
             platform_aliases: default_platform_aliases(),
             skeleton_default: default_skeleton(),
             skeleton_by_platform: BTreeMap::new(),
@@ -282,6 +295,9 @@ pub struct PracticeMeta {
     pub memory_limit_mb: u32,
     #[serde(default = "default_checker")]
     pub checker: String,
+    /// Effective source filename inside the problem directory (defaults to `"main.cpp"` when absent).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_file: Option<String>,
     #[serde(default)]
     pub elapsed_seconds: u64,
     #[serde(default)]
@@ -304,11 +320,24 @@ impl Default for PracticeMeta {
             time_limit_ms: default_time_limit_ms(),
             memory_limit_mb: default_memory_limit_mb(),
             checker: default_checker(),
+            source_file: None,
             elapsed_seconds: 0,
             created_at: String::new(),
             updated_at: String::new(),
             extra: BTreeMap::new(),
         }
+    }
+}
+
+impl PracticeMeta {
+    /// Returns the safe source filename inside the problem directory, falling back to
+    /// `"main.cpp"` for legacy directories or invalid values.
+    pub fn effective_source_file(&self) -> &str {
+        self.source_file
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| is_safe_source_filename(s))
+            .unwrap_or(DEFAULT_PRACTICE_SOURCE_FILE)
     }
 }
 
@@ -820,54 +849,292 @@ fn validate_template_value(raw: &str, allow_slash: bool) -> Result<()> {
     Ok(())
 }
 
+/// Checks whether `name` is a safe single filename (not a path, not `.` / `..`, not `meta.toml`).
+pub fn is_safe_source_filename(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && !name.eq_ignore_ascii_case(PRACTICE_META_FILE)
+        && !name.contains('/')
+        && !name.contains('\\')
+        && !name.contains(':')
+        && !name.chars().any(|c| c.is_control())
+}
+
+fn format_datetime_custom(now: DateTime<FixedOffset>, fmt: &str) -> Result<String> {
+    let fmt = fmt.trim();
+    if fmt.is_empty() {
+        return Err(Error::Invalid {
+            path: "practice_template".to_owned(),
+            message: "日期/时间格式不能为空".to_owned(),
+        });
+    }
+    let items: Vec<_> = StrftimeItems::new(fmt).collect();
+    if items.iter().any(|it| matches!(it, Item::Error)) {
+        return Err(Error::Invalid {
+            path: "practice_template".to_owned(),
+            message: format!("无效的日期/时间格式：{fmt}"),
+        });
+    }
+    Ok(now.format_with_items(items.into_iter()).to_string())
+}
+
+/// Validates that a path template for `kind` includes at least one problem-distinguishing
+/// placeholder so different problems do not collide into the same directory.
+pub fn validate_practice_path_template(
+    kind: PracticeTargetKind,
+    template: &str,
+) -> std::result::Result<(), String> {
+    let has_any = |tokens: &[&str]| tokens.iter().any(|tok| template.contains(tok));
+    match kind {
+        PracticeTargetKind::Contest | PracticeTargetKind::Vp => {
+            if !has_any(&["{index}", "{index_lower}", "{id}", "{id_lower}", "{title}"]) {
+                return Err("路径模板需包含 {index}、{id} 或 {title}。".to_owned());
+            }
+        }
+        PracticeTargetKind::Single => {
+            if !has_any(&["{id}", "{id_lower}", "{title}"]) {
+                return Err("单题路径模板需包含 {id} 或 {title}。".to_owned());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn expand_practice_template(
+    template: &str,
+    config: &PracticeConfig,
+    target: &ParsedPracticeTarget,
+    title: Option<&str>,
+    now: DateTime<FixedOffset>,
+    filename_mode: bool,
+) -> Result<String> {
+    let template = template.trim();
+    if template.is_empty()
+        || template.starts_with('/')
+        || template.starts_with('\\')
+        || template.contains('\\')
+        || template.chars().any(|c| c.is_control())
+    {
+        return Err(Error::PathEscape(template.to_owned()));
+    }
+    if filename_mode && template.contains('/') {
+        return Err(Error::PathEscape(template.to_owned()));
+    }
+
+    let platform_dir = config.platform_dir_name(&target.platform);
+    validate_template_value(&platform_dir, false)?;
+    validate_template_value(&target.platform, false)?;
+
+    let mut out = String::with_capacity(template.len() + 16);
+    let mut rest = template;
+    while !rest.is_empty() {
+        let next_open = rest.find('{');
+        let next_close = rest.find('}');
+        match (next_open, next_close) {
+            (None, None) => {
+                if rest.contains(':') {
+                    return Err(Error::PathEscape(template.to_owned()));
+                }
+                out.push_str(rest);
+                break;
+            }
+            (None, Some(_)) => {
+                return Err(Error::Invalid {
+                    path: "practice_template".to_owned(),
+                    message: "模板中存在未匹配的 '}'".to_owned(),
+                });
+            }
+            (Some(open), Some(close)) if close < open => {
+                return Err(Error::Invalid {
+                    path: "practice_template".to_owned(),
+                    message: "模板中存在未匹配的 '}'".to_owned(),
+                });
+            }
+            (Some(open), None) => {
+                let _ = open;
+                return Err(Error::Invalid {
+                    path: "practice_template".to_owned(),
+                    message: "模板中存在未闭合的 '{'".to_owned(),
+                });
+            }
+            (Some(open), Some(close)) => {
+                let literal = &rest[..open];
+                if literal.contains(':') {
+                    return Err(Error::PathEscape(template.to_owned()));
+                }
+                out.push_str(literal);
+
+                let token = &rest[open + 1..close];
+                if token.contains('{') {
+                    return Err(Error::Invalid {
+                        path: "practice_template".to_owned(),
+                        message: "占位符内不能嵌套 '{'".to_owned(),
+                    });
+                }
+
+                let value = resolve_template_token(
+                    token,
+                    template,
+                    &platform_dir,
+                    target,
+                    title,
+                    now,
+                    filename_mode,
+                )?;
+                out.push_str(&value);
+                rest = &rest[close + 1..];
+            }
+        }
+    }
+
+    Ok(out)
+}
+
+fn resolve_template_token(
+    token: &str,
+    full_template: &str,
+    platform_dir: &str,
+    target: &ParsedPracticeTarget,
+    title: Option<&str>,
+    now: DateTime<FixedOffset>,
+    filename_mode: bool,
+) -> Result<String> {
+    let token = token.trim();
+    match token {
+        "platform" => Ok(platform_dir.to_owned()),
+        "platform_full" => Ok(target.platform.clone()),
+        "contest" => {
+            let contest = target
+                .contest
+                .as_deref()
+                .ok_or_else(|| Error::PathEscape(full_template.to_owned()))?;
+            validate_template_value(contest, false)?;
+            Ok(contest.to_owned())
+        }
+        "index" => {
+            let val = match target.index.as_deref() {
+                Some(idx) => idx,
+                None if filename_mode => target.id.as_str(),
+                None => return Err(Error::PathEscape(full_template.to_owned())),
+            };
+            validate_template_value(val, false)?;
+            Ok(val.to_owned())
+        }
+        "index_lower" => {
+            let val = match target.index.as_deref() {
+                Some(idx) => idx,
+                None if filename_mode => target.id.as_str(),
+                None => return Err(Error::PathEscape(full_template.to_owned())),
+            };
+            validate_template_value(val, false)?;
+            Ok(val.to_ascii_lowercase())
+        }
+        "id" => {
+            validate_template_value(&target.id, false)?;
+            Ok(target.id.clone())
+        }
+        "id_lower" => {
+            validate_template_value(&target.id, false)?;
+            Ok(target.id.to_ascii_lowercase())
+        }
+        "title" => {
+            let slug = title
+                .map(sanitize_slug_segment)
+                .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    let s = sanitize_slug_segment(&target.id);
+                    (!s.is_empty()).then_some(s)
+                })
+                .unwrap_or_else(|| "problem".to_owned());
+            validate_template_value(&slug, false)?;
+            Ok(slug)
+        }
+        "year" => Ok(now.format("%Y").to_string()),
+        "month" => Ok(now.format("%m").to_string()),
+        "day" => Ok(now.format("%d").to_string()),
+        "date" => Ok(now.format("%Y-%m-%d").to_string()),
+        "ym" => Ok(now.format("%Y-%m").to_string()),
+        "time" => Ok(now.format("%H%M").to_string()),
+        other => {
+            if let Some(fmt) = other
+                .strip_prefix("date:")
+                .or_else(|| other.strip_prefix("time:"))
+            {
+                let formatted = format_datetime_custom(now, fmt)?;
+                validate_template_value(&formatted, !filename_mode)?;
+                return Ok(formatted);
+            }
+            Err(Error::Invalid {
+                path: "practice_template".to_owned(),
+                message: format!("未知占位符：{{{other}}}"),
+            })
+        }
+    }
+}
+
 /// Renders a relative problem directory path under the practice root according to `config`
-/// and `target`, enforcing strict path traversal protection.
+/// and `target` using the current local time, enforcing strict path traversal protection.
 pub fn render_practice_rel_path(
     config: &PracticeConfig,
     target: &ParsedPracticeTarget,
+) -> Result<PathBuf> {
+    render_practice_rel_path_with(config, target, None, Local::now().fixed_offset())
+}
+
+/// Renders a relative problem directory path with an optional title using the current local time.
+pub fn render_practice_rel_path_titled(
+    config: &PracticeConfig,
+    target: &ParsedPracticeTarget,
+    title: Option<&str>,
+) -> Result<PathBuf> {
+    render_practice_rel_path_with(config, target, title, Local::now().fixed_offset())
+}
+
+/// Renders a relative problem directory path with an explicit title and timestamp.
+pub fn render_practice_rel_path_with(
+    config: &PracticeConfig,
+    target: &ParsedPracticeTarget,
+    title: Option<&str>,
+    now: DateTime<FixedOffset>,
 ) -> Result<PathBuf> {
     let template = match target.kind {
         PracticeTargetKind::Contest => config.path_template_contest.as_str(),
         PracticeTargetKind::Single => config.path_template_single.as_str(),
         PracticeTargetKind::Vp => config.path_template_vp.as_str(),
     };
-    let template = template.trim();
-    if template.is_empty()
-        || template.starts_with('/')
-        || template.starts_with('\\')
-        || template.contains('\\')
-        || template.contains(':')
-        || template.chars().any(|c| c.is_control())
-    {
-        return Err(Error::PathEscape(template.to_owned()));
-    }
-
-    let platform_dir = config.platform_dir_name(&target.platform);
-    validate_template_value(&platform_dir, false)?;
-
-    let mut rendered = template.replace("{platform}", &platform_dir);
-    if rendered.contains("{contest}") {
-        let contest = target
-            .contest
-            .as_deref()
-            .ok_or_else(|| Error::PathEscape(template.to_owned()))?;
-        validate_template_value(contest, false)?;
-        rendered = rendered.replace("{contest}", contest);
-    }
-    if rendered.contains("{index}") {
-        let index = target
-            .index
-            .as_deref()
-            .ok_or_else(|| Error::PathEscape(template.to_owned()))?;
-        validate_template_value(index, false)?;
-        rendered = rendered.replace("{index}", index);
-    }
-    if rendered.contains("{id}") {
-        validate_template_value(&target.id, false)?;
-        rendered = rendered.replace("{id}", &target.id);
-    }
-
+    let rendered = expand_practice_template(template, config, target, title, now, false)?;
     validate_safe_rel_path(&rendered)
+}
+
+/// Renders the source filename inside a problem directory using the current local time.
+pub fn render_practice_source_file_now(
+    config: &PracticeConfig,
+    target: &ParsedPracticeTarget,
+    title: Option<&str>,
+) -> Result<String> {
+    render_practice_source_file(config, target, title, Local::now().fixed_offset())
+}
+
+/// Renders the source filename inside a problem directory according to
+/// `config.source_file_template`, enforcing single-file safety.
+pub fn render_practice_source_file(
+    config: &PracticeConfig,
+    target: &ParsedPracticeTarget,
+    title: Option<&str>,
+    now: DateTime<FixedOffset>,
+) -> Result<String> {
+    let template = config.source_file_template.trim();
+    let template = if template.is_empty() {
+        DEFAULT_PRACTICE_SOURCE_FILE
+    } else {
+        template
+    };
+    let rendered = expand_practice_template(template, config, target, title, now, true)?;
+    if !is_safe_source_filename(&rendered) {
+        return Err(Error::PathEscape(rendered));
+    }
+    Ok(rendered)
 }
 
 fn validate_safe_rel_path(rendered: &str) -> Result<PathBuf> {
@@ -956,20 +1223,46 @@ pub struct PracticeProblemEntry {
     pub meta: PracticeMeta,
     /// Number of `*.in` sample files in `samples/`.
     pub sample_count: usize,
-    /// Whether `main.cpp` exists in `dir`.
+    /// Effective source filename inside `dir` (e.g. `"main.cpp"` or `"A.cpp"`).
+    pub source_file: String,
+    /// Whether the effective source file exists in `dir`.
     pub has_main_cpp: bool,
-    /// Whether `main.cpp` was freshly created during this operation (`false` when scanning).
+    /// Whether the effective source file was freshly created during this operation (`false` when scanning).
     pub main_cpp_created: bool,
     /// Whether `stress/` directory exists in `dir`.
     pub has_stress: bool,
 }
 
+/// Searches `root` for an existing practice problem directory whose `meta.toml` has
+/// `problem_key == key`. When multiple directories match, prefers the most recently updated.
+pub fn find_existing_practice_problem(
+    root: &Path,
+    problem_key: &str,
+) -> Option<PracticeProblemEntry> {
+    let key = problem_key.trim();
+    if key.is_empty() || !root.exists() {
+        return None;
+    }
+    let entries = scan_practice_problems(root).ok()?;
+    entries
+        .into_iter()
+        .filter(|e| e.meta.problem_key == key)
+        .max_by(|a, b| {
+            a.meta
+                .updated_at
+                .cmp(&b.meta.updated_at)
+                .then_with(|| a.rel_path.cmp(&b.rel_path))
+        })
+}
+
 /// Creates or opens a practice problem directory under `root`:
 /// - renders the relative path from `config` + `spec.target` (with path-traversal checks);
+/// - if the rendered directory does not exist yet, reuses an existing directory under `root`
+///   matching `problem_key` (protecting existing code and elapsed time across dates);
 /// - atomically writes/updates `meta.toml` (preserving `elapsed_seconds`, `created_at`, and unknown fields);
 /// - ensures `samples/` exists and atomically writes any provided initial samples;
-/// - generates `main.cpp` from the configured C++ skeleton **only if `main.cpp` does not exist**
-///   (never overwrites an existing `main.cpp`).
+/// - generates the configured source file from the C++ skeleton **only if it does not exist**
+///   (never overwrites an existing source file).
 pub fn open_or_create_practice_problem(
     root: &Path,
     config: &PracticeConfig,
@@ -985,28 +1278,54 @@ fn open_or_create_from_parsed(
     parsed: &ParsedPracticeTarget,
     spec: &PracticeProblemSpec,
 ) -> Result<PracticeProblemEntry> {
-    let rel_path = render_practice_rel_path(config, parsed)?;
-    fs::create_dir_all(root).map_err(|e| io(root.display(), e))?;
+    let now_local = Local::now().fixed_offset();
+    let rendered_rel =
+        render_practice_rel_path_with(config, parsed, spec.title.as_deref(), now_local)?;
+    let candidate_dir = root.join(&rendered_rel);
 
-    let problem_dir = root.join(&rel_path);
+    let (problem_dir, rel_path) = if candidate_dir.join(PRACTICE_META_FILE).is_file() {
+        (candidate_dir, rendered_rel)
+    } else if let Some(existing) = find_existing_practice_problem(root, &parsed.problem_key) {
+        let existing_rel = existing
+            .dir
+            .strip_prefix(root)
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| PathBuf::from(&existing.rel_path));
+        (existing.dir, existing_rel)
+    } else {
+        (candidate_dir, rendered_rel)
+    };
+
+    fs::create_dir_all(root).map_err(|e| io(root.display(), e))?;
     verify_contained_in_root(root, &problem_dir)?;
 
     let samples_dir = problem_dir.join("samples");
     fs::create_dir_all(&samples_dir).map_err(|e| io(samples_dir.display(), e))?;
     verify_contained_in_root(root, &problem_dir)?;
 
-    let now = Utc::now();
-    let now_iso = now.to_rfc3339();
-    let today = now.format("%Y-%m-%d").to_string();
+    let now_utc = Utc::now();
+    let now_iso = now_utc.to_rfc3339();
+    let today = now_local.format("%Y-%m-%d").to_string();
 
-    let mut meta = match read_practice_meta(&problem_dir) {
-        Ok(existing) => existing,
-        Err(Error::NotFound(_)) => PracticeMeta {
-            created_at: now_iso.clone(),
-            ..PracticeMeta::default()
-        },
+    let (mut meta, is_new) = match read_practice_meta(&problem_dir) {
+        Ok(existing) => (existing, false),
+        Err(Error::NotFound(_)) => (
+            PracticeMeta {
+                created_at: now_iso.clone(),
+                ..PracticeMeta::default()
+            },
+            true,
+        ),
         Err(e) => return Err(e),
     };
+
+    if is_new {
+        let rendered_source =
+            render_practice_source_file(config, parsed, spec.title.as_deref(), now_local)?;
+        if rendered_source != DEFAULT_PRACTICE_SOURCE_FILE {
+            meta.source_file = Some(rendered_source);
+        }
+    }
 
     if let Some(title) = spec
         .title
@@ -1065,7 +1384,8 @@ fn open_or_create_from_parsed(
         write_atomic(&ans_path, cleaned_out.as_bytes()).map_err(|e| io(ans_path.display(), e))?;
     }
 
-    let main_cpp = problem_dir.join("main.cpp");
+    let source_file = meta.effective_source_file().to_owned();
+    let main_cpp = problem_dir.join(&source_file);
     let main_cpp_created = if fs::symlink_metadata(&main_cpp).is_err() {
         let rendered = config.render_skeleton(
             &meta.platform,
@@ -1091,6 +1411,7 @@ fn open_or_create_from_parsed(
         group,
         meta,
         sample_count,
+        source_file,
         has_main_cpp: main_cpp.is_file(),
         main_cpp_created,
         has_stress,
@@ -1135,7 +1456,8 @@ fn scan_practice_recursive(
             let rel_path = path_to_forward_slashes(rel);
             let group = rel_path.split('/').next().unwrap_or("").to_owned();
             let sample_count = count_sample_inputs(&path.join("samples"));
-            let has_main_cpp = path.join("main.cpp").is_file();
+            let source_file = meta.effective_source_file().to_owned();
+            let has_main_cpp = path.join(&source_file).is_file();
             let has_stress = path.join("stress").is_dir();
             out.push(PracticeProblemEntry {
                 dir: path,
@@ -1143,6 +1465,7 @@ fn scan_practice_recursive(
                 group,
                 meta,
                 sample_count,
+                source_file,
                 has_main_cpp,
                 main_cpp_created: false,
                 has_stress,
@@ -2005,5 +2328,134 @@ mod tests {
             fs::read_to_string(entry.dir.join("samples/02.ans")).unwrap(),
             "18\n"
         );
+    }
+
+    #[test]
+    fn date_time_and_metadata_placeholders_render_and_validate() {
+        let now = DateTime::parse_from_rfc3339("2026-12-07T09:05:30+08:00").unwrap();
+        let target = parse_practice_target("cf:1999A");
+
+        let mut cfg = PracticeConfig {
+            path_template_contest: "{year}/{month}/{day}/{date}/{ym}/{time}/{platform_full}/{contest}/{index_lower}/{id_lower}/{title}".to_owned(),
+            ..Default::default()
+        };
+        let rel = render_practice_rel_path_with(&cfg, &target, Some("A. A+B Again?"), now).unwrap();
+        assert_eq!(
+            rel,
+            PathBuf::from("2026/12/07/2026-12-07/2026-12/0905/codeforces/1999/a/1999a/A-A-B-Again")
+        );
+
+        // Custom strftime format (including nested `/` in `{date:...}`).
+        cfg.path_template_contest =
+            "{date:%Y/%m}/{date:%Y%m%d}-{time:%H-%M}/{platform}/{contest}/{index}".to_owned();
+        let rel = render_practice_rel_path_with(&cfg, &target, None, now).unwrap();
+        assert_eq!(rel, PathBuf::from("2026/12/20261207-09-05/cf/1999/A"));
+
+        // `{title}` falls back to sanitized `{id}` when title is omitted.
+        cfg.path_template_contest = "{platform}/{contest}/{title}".to_owned();
+        assert_eq!(
+            render_practice_rel_path_with(&cfg, &target, None, now).unwrap(),
+            PathBuf::from("cf/1999/1999A")
+        );
+
+        // Unknown placeholder, unmatched brace, invalid strftime, and colon in output are rejected.
+        for bad in [
+            "{platform}/{unknown}/{index}",
+            "{platform}/{contest/{index}",
+            "{platform}/contest}/{index}",
+            "{date:%Q}/{platform}/{contest}/{index}",
+            "{time:%H:%M}/{platform}/{contest}/{index}",
+            "{date:}/{platform}/{contest}/{index}",
+        ] {
+            cfg.path_template_contest = bad.to_owned();
+            assert!(
+                render_practice_rel_path_with(&cfg, &target, None, now).is_err(),
+                "expected template `{bad}` to be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn custom_source_file_template_and_problem_key_reuse() {
+        let now = DateTime::parse_from_rfc3339("2026-12-07T09:05:30+08:00").unwrap();
+        let mut cfg = PracticeConfig {
+            source_file_template: "{index_lower}.cpp".to_owned(),
+            ..Default::default()
+        };
+        assert_eq!(
+            render_practice_source_file(&cfg, &parse_practice_target("cf:1999A"), None, now)
+                .unwrap(),
+            "a.cpp"
+        );
+        // Single problem has no `{index}`, so filename mode falls back to `{id}` / `{id_lower}`.
+        assert_eq!(
+            render_practice_source_file(&cfg, &parse_practice_target("luogu:P1001"), None, now)
+                .unwrap(),
+            "p1001.cpp"
+        );
+        // Unsafe filenames (`meta.toml`, subdirs) are rejected.
+        for bad in [
+            "meta.toml",
+            "sub/{index}.cpp",
+            "../a.cpp",
+            "{date:%Y/%m}.cpp",
+        ] {
+            cfg.source_file_template = bad.to_owned();
+            assert!(
+                render_practice_source_file(&cfg, &parse_practice_target("cf:1999A"), None, now)
+                    .is_err(),
+                "expected filename `{bad}` to be rejected"
+            );
+        }
+
+        // End-to-end: create under one date folder with custom filename, then re-open after
+        // changing path_template_contest and source_file_template -> must reuse original dir & file!
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("practice");
+        let cfg1 = PracticeConfig {
+            path_template_contest: "2026-12-06/{platform}/{contest}/{index}".to_owned(),
+            source_file_template: "{index}.cpp".to_owned(),
+            ..Default::default()
+        };
+        let entry1 = open_or_create_practice_problem(
+            &root,
+            &cfg1,
+            &PracticeProblemSpec {
+                target: "cf:1999A".to_owned(),
+                title: Some("A+B Again?".to_owned()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(entry1.rel_path, "2026-12-06/cf/1999/A");
+        assert_eq!(entry1.source_file, "A.cpp");
+        assert_eq!(entry1.meta.effective_source_file(), "A.cpp");
+        assert!(entry1.dir.join("A.cpp").is_file());
+        assert!(!entry1.dir.join("main.cpp").is_file());
+        fs::write(entry1.dir.join("A.cpp"), "// user solution\n").unwrap();
+
+        let cfg2 = PracticeConfig {
+            path_template_contest: "2026-12-07/{platform}/{contest}/{index}".to_owned(),
+            source_file_template: "sol.cpp".to_owned(),
+            ..Default::default()
+        };
+        let entry2 = open_or_create_practice_problem(
+            &root,
+            &cfg2,
+            &PracticeProblemSpec {
+                target: "https://codeforces.com/contest/1999/problem/A".to_owned(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(entry2.dir, entry1.dir);
+        assert_eq!(entry2.rel_path, "2026-12-06/cf/1999/A");
+        assert_eq!(entry2.source_file, "A.cpp");
+        assert!(!entry2.main_cpp_created);
+        assert_eq!(
+            fs::read_to_string(entry2.dir.join("A.cpp")).unwrap(),
+            "// user solution\n"
+        );
+        assert!(!entry2.dir.join("sol.cpp").is_file());
     }
 }
