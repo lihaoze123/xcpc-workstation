@@ -43,7 +43,7 @@ import { parseJsonOpt, type OjMetaSpec } from "./training/difficulty";
 import type { OnboardingOjSource } from "./training/OnboardingEmptyState";
 import { OverviewTab } from "./training/OverviewTab";
 import { addToPractice, PracticeTab, type BenchOpenRequest } from "./training/PracticeTab";
-import { benchStatuses, openInEditor, parseRes, type BenchDetail, type LocalPracticeEntry } from "./practice/benchStore";
+import { benchStatuses, openInEditor, parseRes, type BenchDetail } from "./practice/benchStore";
 import { CompanionToggle } from "./practice/CompanionToggle";
 import { practiceLocalRevision } from "./practice/companionStore";
 import { openProblem } from "./practice/miniWindow";
@@ -346,7 +346,7 @@ export function TrainingView(props: TrainingViewProps) {
         return;
       }
       const res = preview.trainingSubmissions({
-        byProblem: f.byProblem,
+        byProblem: false,
         platform: f.platform || null,
         verdict: f.verdict || null,
         unsolvedOnly: f.unsolvedOnly,
@@ -637,18 +637,6 @@ export function TrainingView(props: TrainingViewProps) {
     return m;
   });
   effect(() => benchStatuses.set(practiceStatusByKey()));
-  /** Keys whose problem already has a practice folder (the row's folder mark). */
-  const folderKeys = computed(() => {
-    void practiceLocalRevision();
-    void reloadTick();
-    void workspaceVersion();
-    try {
-      const res = parseRes<{ problems: LocalPracticeEntry[] }>(preview.practiceLocalList());
-      return new Set(res.ok ? res.data.problems.map((p) => p.log_key) : []);
-    } catch {
-      return new Set<string>();
-    }
-  });
   /** Opens (creating on first use) the row's practice folder; its directory or nothing. */
   const ensureFolder = (req: BenchOpenRequest): string | undefined => {
     const res = parseRes<BenchDetail>(preview.practiceOpen(JSON.stringify({ target: req.target, title: req.title, url: req.url })));
@@ -1198,7 +1186,6 @@ export function TrainingView(props: TrainingViewProps) {
             bindProblem={props.bindProblem}
             onOpenBench={openRow}
             onOpenInEditor={openRowInEditor}
-            hasFolder={(key) => folderKeys().has(key.toLowerCase())}
           />
         </If>
 

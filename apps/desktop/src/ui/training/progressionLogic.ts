@@ -1008,7 +1008,6 @@ export function drilldownFromSkillNode(node: SkillNodeState): SubmissionsFilter 
   const primaryTag = node.tags[0] ?? node.id;
   return {
     ...DEFAULT_SUBMISSIONS_FILTER,
-    byProblem: true,
     verdict: "AC",
     tag: primaryTag,
   };

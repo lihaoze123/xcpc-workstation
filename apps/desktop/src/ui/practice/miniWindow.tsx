@@ -8,6 +8,7 @@
 // 同一时间只有一个小窗；从列表点另一题时内容切换。快捷键 Ctrl+Enter 评测、Ctrl+Shift+C 复制。
 
 import { computed, keymap, openUrl, Scroll, signal, Storage, Text, untracked, View } from "nsh";
+import { Input, Popover } from "nsh/base";
 import { displays, isAvailable as desktopAvailable, Window, type WindowRef } from "nsh/desktop";
 import { t } from "../i18n";
 import { Icon } from "../Icon";
@@ -15,7 +16,8 @@ import { Btn, Chevron, createTransientFlag, DelayedSpinner, FOCUS_RING, IconBtn,
 import { isSafeExternalUrl } from "../info/infoLogic";
 import { AppMenu, type MenuEntry } from "../Menu";
 import { noteCount } from "../notes/notesBridge";
-import { notesEnabled } from "../store";
+import { goSettings, notesEnabled } from "../store";
+import { popoverShadow } from "../theme";
 import { MONO } from "../theme";
 import { TitleBar, useWindowTitle } from "../TitleBar";
 import { colorTransition, CONTROL, FONT_WEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
@@ -25,6 +27,7 @@ import {
   activateBench,
   benchAutoRun,
   benchBusy,
+  benchError,
   benchContext,
   benchDetail,
   benchKey,
@@ -35,9 +38,11 @@ import {
   openBenchNotes,
   openInEditor,
   pauseStopwatch,
+  resetStopwatch,
   runBench,
   setBenchStatus,
   setChecker,
+  setLimits,
   startStopwatch,
   stopwatchRunning,
   stopwatchSeconds,
@@ -79,6 +84,7 @@ function setPinned(next: boolean) {
 /** The badge's state from the latest run. */
 export const benchVerdict = computed<VerdictState>(() => {
   if (benchBusy()) return "running";
+  if (benchError()) return "idle";
   const r = benchReport();
   if (!r) return "idle";
   if (r.compile_error) return "ce";
@@ -97,7 +103,9 @@ function verdictLine(): string {
 }
 
 function StopwatchPill() {
+  const canReset = () => !stopwatchRunning() && stopwatchSeconds() > 0;
   return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[2] }}>
     <View
       testID="bench-stopwatch"
       onPress={() => (stopwatchRunning() ? pauseStopwatch() : startStopwatch())}
@@ -109,6 +117,10 @@ function StopwatchPill() {
       <Text style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], minWidth: 36, numberOfLines: 1 }} class={stopwatchRunning() ? "text-foreground" : "text-muted-foreground"}>
         {formatStopwatch(stopwatchSeconds())}
       </Text>
+    </View>
+      <If when={canReset()}>
+        <IconBtn testID="bench-stopwatch-reset" icon="rotateCcw" size="sm" tone="muted-foreground" tooltip={tip(t("bench.stopwatchReset"))} onPress={resetStopwatch} />
+      </If>
     </View>
   );
 }
@@ -142,9 +154,112 @@ function TitleLine() {
         {name()}
       </TruncText>
       <If when={benchDetail()}>
-        <Text testID="bench-limits" style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], flexShrink: 0, numberOfLines: 1 }} class="text-muted-foreground">
-          {limitsLabel()}
-        </Text>
+        <LimitsEditor />
+      </If>
+    </View>
+  );
+}
+
+/** 「2s 256MB」: pressing it edits the limits in a small popover (Enter saves). */
+function LimitsEditor() {
+  const open = signal(false);
+  const tl = signal("");
+  const ml = signal("");
+  const invalid = signal(false);
+  const reset = () => {
+    const m = benchDetail()?.meta;
+    tl.set(String((m?.time_limit_ms ?? 2000) / 1000));
+    ml.set(String(m?.memory_limit_mb ?? 256));
+    invalid.set(false);
+  };
+  const save = () => {
+    const secs = Number(tl());
+    const mb = Number(ml());
+    if (!(secs > 0 && secs <= 60) || !Number.isInteger(mb) || mb < 1 || mb > 8192) {
+      invalid.set(true);
+      return;
+    }
+    if (setLimits(Math.round(secs * 1000), mb)) open.set(false);
+  };
+  const field = (id: string, value: () => string, set: (v: string) => void, unit: string) => (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6] }}>
+      <Input
+        testID={id}
+        value={value()}
+        onChange={(e) => {
+          set(e.value);
+          invalid.set(false);
+        }}
+        onSubmit={save}
+        class="bg-muted border border-border text-foreground focus:ring-1 focus:ring-inset focus:ring-ring"
+        style={{ height: CONTROL.md, width: 72, borderRadius: RADIUS.sm, paddingHorizontal: SPACE[8], ...TYPE.caption, fontVariant: ["tabular-nums"] }}
+      />
+      <Text style={{ ...TYPE.caption, numberOfLines: 1 }} class="text-muted-foreground">
+        {unit}
+      </Text>
+    </View>
+  );
+  return (
+    <Popover
+      open={open()}
+      onOpenChange={(e) => {
+        if (e.open) reset();
+        open.set(e.open);
+      }}
+      placement="bottom"
+      align="start"
+      offset={6}
+      popupClass="bg-popover border border-border"
+      popupStyle={{ padding: SPACE[12], gap: SPACE[8], borderRadius: RADIUS.md, boxShadow: popoverShadow() }}
+      trigger={
+        <View testID="bench-limits-trigger" tooltip={tip(t("bench.editLimits"))} class={`hover:bg-muted ${FOCUS_RING}`} style={{ height: CONTROL.sm, paddingHorizontal: SPACE[4], borderRadius: RADIUS.xs, justifyContent: "center", flexShrink: 0, ...colorTransition() }}>
+          <Text testID="bench-limits" style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], numberOfLines: 1 }} class="text-muted-foreground">
+            {limitsLabel()}
+          </Text>
+        </View>
+      }
+    >
+      <View style={{ gap: SPACE[8] }}>
+        {field("bench-limit-time", tl, (v) => tl.set(v), "s")}
+        {field("bench-limit-memory", ml, (v) => ml.set(v), "MB")}
+        <If when={invalid()}>
+          <Text testID="bench-limits-invalid" style={{ ...TYPE.caption }} class="text-destructive">
+            {t("bench.limitsInvalid")}
+          </Text>
+        </If>
+      </View>
+    </Popover>
+  );
+}
+
+/** In place of the verdict line when something could not be done; compiler trouble links to settings. */
+function ErrorLine() {
+  const e = () => benchError();
+  const short = () => {
+    const text = e()?.text ?? "";
+    const cut = text.indexOf("。");
+    return cut > 0 ? text.slice(0, cut) : text;
+  };
+  const compiler = () => e()?.code === "no_compiler" || e()?.code === "compiler_not_found";
+  const toSettings = () => {
+    goSettings("toolchain");
+    try {
+      Window.get("main")?.focus();
+    } catch {
+      // Headless.
+    }
+  };
+  return (
+    <View style={{ alignItems: "center", gap: SPACE[4], paddingHorizontal: SPACE[16] }}>
+      <Text testID="bench-error" style={{ ...TYPE.body, textAlign: "center" }} class="text-destructive">
+        {short()}
+      </Text>
+      <If when={compiler()}>
+        <View testID="bench-error-settings" onPress={toSettings} class={`group ${FOCUS_RING}`} style={{ borderRadius: RADIUS.xs, paddingVertical: SPACE[2] }}>
+          <Text style={{ ...TYPE.caption, numberOfLines: 1 }} class="text-muted-foreground group-hover:text-foreground transition-colors">
+            {t("bench.openToolchain")}
+          </Text>
+        </View>
       </If>
     </View>
   );
@@ -275,9 +390,16 @@ export function BenchMiniContent() {
         <Scroll smoothWheel style={{ flex: 1, minHeight: 0 }} contentStyle={{ paddingBottom: SPACE[16] }}>
           <View style={{ alignItems: "center", gap: SPACE[12], paddingTop: SPACE[16], paddingBottom: SPACE[20] }}>
             <VerdictBadge testID="bench-verdict" state={benchVerdict()} />
-            <Text testID="bench-verdict-line" style={{ ...TYPE.body, fontWeight: FONT_WEIGHT.semibold, fontVariant: ["tabular-nums"], numberOfLines: 1, textOverflow: "ellipsis" }} class="text-foreground">
-              {verdictLine()}
-            </Text>
+            <If
+              when={benchError() && !benchBusy()}
+              else={
+                <Text testID="bench-verdict-line" style={{ ...TYPE.body, fontWeight: FONT_WEIGHT.semibold, fontVariant: ["tabular-nums"], numberOfLines: 1, textOverflow: "ellipsis" }} class="text-foreground">
+                  {verdictLine()}
+                </Text>
+              }
+            >
+              <ErrorLine />
+            </If>
             <RunButton />
           </View>
           <If when={benchReport()?.compile_error}>

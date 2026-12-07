@@ -84,6 +84,9 @@ pub struct EnvDoctorOptions {
     pub target_dir: Option<PathBuf>,
     /// Competitive Companion port to probe on `127.0.0.1` (default `10043`).
     pub companion_port: u16,
+    /// This process's own receiver is listening on `companion_port`: report it as receiving
+    /// rather than occupied.
+    pub companion_listening: bool,
     /// PCH specification to check readiness against (default C++20 + `-DLOCAL`).
     pub pch_spec: PchSpec,
 }
@@ -95,6 +98,7 @@ impl Default for EnvDoctorOptions {
             cache_root: None,
             target_dir: None,
             companion_port: DEFAULT_COMPANION_PORT,
+            companion_listening: false,
             pch_spec: PchSpec::default(),
         }
     }
@@ -125,7 +129,7 @@ pub fn run_env_doctor(opts: &EnvDoctorOptions) -> EnvDoctorReport {
         // 9. Editor config sync status
         check_editor_configs(opts.target_dir.as_deref()),
         // 10. Competitive Companion local port
-        check_companion_port(opts.companion_port),
+        check_companion_port(opts.companion_port, opts.companion_listening),
     ];
 
     let ok_count = checks
@@ -548,7 +552,18 @@ fn check_editor_configs(target_dir: Option<&Path>) -> EnvCheckItem {
     }
 }
 
-fn check_companion_port(port: u16) -> EnvCheckItem {
+fn check_companion_port(port: u16, own_listener: bool) -> EnvCheckItem {
+    if own_listener {
+        return EnvCheckItem {
+            id: "companion_port".to_owned(),
+            title: "Competitive Companion 端口".to_owned(),
+            status: EnvCheckStatus::Ok,
+            summary: format!("127.0.0.1:{port} 接收中"),
+            detail: None,
+            install_commands: Vec::new(),
+            fix_action: None,
+        };
+    }
     let addr = ("127.0.0.1", port);
     match TcpListener::bind(addr) {
         Ok(listener) => {

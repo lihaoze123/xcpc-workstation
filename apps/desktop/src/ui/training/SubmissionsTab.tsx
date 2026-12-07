@@ -1,13 +1,13 @@
 // Training space View 3: Submissions Search & One-Click Ingest (Phase 8E B-1 & B-6).
 // Single-row toolbar: Search, Platform dropdown, Result dropdown (All / Passed / Not Passed),
-// native Difficulty dropdown (only when a single platform is selected), and right-side
-// 2-way "By Submission / By Problem" Segmented. Fixed chronological sort; no priority UI.
+// native Difficulty dropdown (only when a single platform is selected). One row per submission
+// in time order (Phase 11C 第五轮: 「题目」 owns problems, 「提交」 is the stream); no priority UI.
 
 import { computed, Scroll, signal, Text, View } from "nsh";
 import { Preview } from "xcpc-workstation/native";
 import { t } from "../i18n";
 import { Icon } from "../Icon";
-import { Btn, FOCUS_RING, RatingBadge, SearchInput, Segmented, tip, TruncText } from "../kit";
+import { Btn, FOCUS_RING, RatingBadge, SearchInput, tip, TruncText } from "../kit";
 import { EmptyState, FilterEmpty } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
 import { colorTransition } from "../tokens";
@@ -34,7 +34,6 @@ import {
 } from "./types";
 
 import { CONTROL, FONT_SIZE, FONT_WEIGHT, RADIUS, ROW, SPACE, TOOLBAR } from "../tokens";
-type SubmissionMode = "raw" | "byProblem";
 type ResultFilterKind = "all" | "passed" | "failed";
 
 interface DifficultyPreset {
@@ -129,12 +128,6 @@ export function SubmissionsTab(props: {
     props.onFilterChange({ ...props.filter, ...partial, sortBy: "submitted_at" });
   };
 
-  const currentMode = (): SubmissionMode => (props.filter.byProblem ? "byProblem" : "raw");
-
-  const setMode = (mode: SubmissionMode) => {
-    patch({ byProblem: mode === "byProblem" });
-  };
-
   const currentResultFilter = (): ResultFilterKind => {
     if (props.filter.unsolvedOnly) return "failed";
     if (props.filter.verdict.trim().toUpperCase() === "AC") return "passed";
@@ -145,18 +138,15 @@ export function SubmissionsTab(props: {
     if (kind === "passed") {
       patch({ verdict: "AC", unsolvedOnly: false });
     } else if (kind === "failed") {
-      // 「未通过的题」 (Phase 10 §3): one row per problem never accepted.
-      patch({ verdict: "", unsolvedOnly: true, byProblem: true });
+      // 「未通过」: submissions of problems never accepted.
+      patch({ verdict: "", unsolvedOnly: true });
     } else {
       patch({ verdict: "", unsolvedOnly: false });
     }
   };
 
   const clearFilters = () => {
-    props.onFilterChange({
-      ...DEFAULT_SUBMISSIONS_FILTER,
-      byProblem: props.filter.byProblem,
-    });
+    props.onFilterChange({ ...DEFAULT_SUBMISSIONS_FILTER });
   };
 
   const addRow = (row: SubmissionViewRow) => {
@@ -194,11 +184,6 @@ export function SubmissionsTab(props: {
     if (tone === "tle" || tone === "attempted") return "text-chart-4";
     return "text-secondary-foreground";
   };
-
-  const modeItems = computed(() => [
-    { value: "raw" as const, label: t("training.submissions.modeRaw"), testID: "submissions-mode-raw" },
-    { value: "byProblem" as const, label: t("training.submissions.modeByProblem"), testID: "submissions-mode-by-problem" },
-  ]);
 
   const effectivePlatforms = computed(() => {
     const set = new Set<string>(props.platforms);
@@ -498,13 +483,6 @@ export function SubmissionsTab(props: {
               onPress={() => props.onOpenImportContest?.()}
             />
           </If>
-
-          <Segmented
-            items={modeItems()}
-            value={currentMode()}
-            onChange={setMode}
-            autoWidth
-          />
           </View>
         </View>
 
@@ -629,13 +607,6 @@ export function SubmissionsTab(props: {
                                 {verdictDisplayLabel(row().verdict, isEn())}
                               </Text>
                             </View>
-                          </View>
-                          <View style={{ width: 28, alignItems: "flex-start", flexShrink: 0 }}>
-                            <If when={props.filter.byProblem && row().attempt_count > 1}>
-                              <Text style={{ fontSize: FONT_SIZE.micro, fontVariant: ["tabular-nums"] }} class="text-muted-foreground">
-                                {`×${row().attempt_count}`}
-                              </Text>
-                            </If>
                           </View>
                         </View>
 

@@ -3,7 +3,7 @@
 // - Groups by source, as peers: each VP'd round, each official contest, each sheet problems came
 //   from, and 「其他」 (added by hand, from 提交 / 技能树, or received from the browser). The running
 //   VP on top, the rest by latest activity; a group shows only the rows the filter keeps.
-// - Rows (40pt): label, title, a folder mark when it has a practice folder, platform, rating,
+// - Rows (40pt): label, title, platform, rating,
 //   status pill. No algorithm tags (spoilers). Pressing a row opens it in the practice window
 //   (creating its folder on first use); hovering shows 「在编辑器里打开」, 「打开题目网页」,
 //   「笔记」 and, on VP problems, 「改链接」. The pill opens the four statuses and 「移出」. A row's note count and a
@@ -86,7 +86,11 @@ function StatusPill(props: { status: PracticeStatus; readOnly: boolean; testID: 
   );
   return (
     <If when={!props.readOnly} else={pill}>
-      <AppMenu entries={entries()} align="end" minWidth={140} onSelect={(id) => props.onSet(id as PracticeStatus | "clear")} trigger={pill} />
+      {/* A press lands on the innermost view that hears presses: this wrapper takes the pill's,
+          so it opens the menu only and never the row (which opens the practice window). */}
+      <View onPress={() => {}}>
+        <AppMenu entries={entries()} align="end" minWidth={140} onSelect={(id) => props.onSet(id as PracticeStatus | "clear")} trigger={pill} />
+      </View>
     </If>
   );
 }
@@ -117,7 +121,6 @@ function PracticeRow(props: {
   /** Opens the row in the external editor (and the practice window). */
   onOpenInEditor?: () => void;
   /** The row already has a practice folder. */
-  hasFolder?: boolean;
 }) {
   const done = () => isPracticeDone(props.status);
   const press = () => (props.onOpen ? props.onOpen : props.url ? () => openExternal(props.url) : undefined);
@@ -149,11 +152,6 @@ function PracticeRow(props: {
         <TruncText style={{ ...TYPE.body, flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }} class={done() ? "text-muted-foreground" : "text-foreground"}>
           {props.title ?? ""}
         </TruncText>
-        <If when={props.hasFolder}>
-          <View testID={`${props.testID}-folder`} style={{ flexShrink: 0 }}>
-            <Icon name="folder" size="sm" tone="muted-foreground" />
-          </View>
-        </If>
         <If when={props.from}>
           <TruncText style={{ ...TYPE.caption, flexShrink: 2, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-muted-foreground">
             {t("training.practice.fromSheet", { name: props.from ?? "" })}
@@ -391,8 +389,6 @@ export function PracticeTab(props: {
   onOpenBench?: (req: BenchOpenRequest) => void;
   /** Opens a row in the external editor and the practice window. */
   onOpenInEditor?: (req: BenchOpenRequest) => void;
-  /** Whether a row's problem already has a practice folder. */
-  hasFolder?: (key: string) => boolean;
 }) {
   /** The status filter (Phase 11C): 待做 (default) / 已完成 / 全部. */
   const filter = signal<PracticeFilter>("todo");
@@ -590,7 +586,6 @@ export function PracticeTab(props: {
       onEditLink={() => bindTarget.set({ kind: "problem", contestId: q.g.contest_id, label: q.p.label, current: q.p.manual_binding ? (q.p.url ?? "") : "" })}
       onOpen={props.onOpenBench ? () => props.onOpenBench?.(boardRequest(q.g, q.p)) : undefined}
       onOpenInEditor={props.onOpenInEditor ? () => props.onOpenInEditor?.(boardRequest(q.g, q.p)) : undefined}
-      hasFolder={props.hasFolder?.(q.p.key)}
     />
   );
 
@@ -629,7 +624,6 @@ export function PracticeTab(props: {
       onOpenLibrary={props.onOpenLibrary}
       onOpen={props.onOpenBench ? () => props.onOpenBench?.(looseRequest(q.it)) : undefined}
       onOpenInEditor={props.onOpenInEditor ? () => props.onOpenInEditor?.(looseRequest(q.it)) : undefined}
-      hasFolder={props.hasFolder?.(q.it.key)}
     />
   );
 

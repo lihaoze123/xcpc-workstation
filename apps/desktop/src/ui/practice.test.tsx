@@ -61,6 +61,32 @@ describe("Phase 11C practice window (headless)", () => {
     expect(after.lastIndexOf("已补")).toBeLessThan(after.lastIndexOf("已过"));
   });
 
+  test("a run that cannot happen says why in place, with a way to the toolchain", async () => {
+    const app = await open("./practiceBenchHarness.tsx", { width: 420, height: 900, platform: "linux" });
+    await app.waitFor("id:bench-mini");
+    await app.press("id:harness-no-compiler");
+    await app.waitFor("id:bench-error");
+    expect(app.texts()).toContain("没有找到 C++ 编译器（g++ 或 clang++）");
+    expect(app.shows("id:bench-error-settings")).toBe(true);
+    expect(app.shows("id:bench-verdict-line")).toBe(false);
+    expect(app.texts()).toContain("idle");
+  });
+
+  test("the stopwatch resets only while paused, and the limits edit in place", async () => {
+    const app = await open("./practiceBenchHarness.tsx", { width: 420, height: 900, platform: "linux" });
+    await app.waitFor("id:bench-mini");
+    expect(app.shows("id:bench-stopwatch-reset")).toBe(false);
+    await app.press("id:harness-tick");
+    await app.waitFor("id:bench-stopwatch-reset", { timeout: 3000 });
+    await app.press("id:bench-stopwatch-reset");
+    await app.waitUntil(() => !app.shows("id:bench-stopwatch-reset"));
+    expect(app.texts()).toContain("00:00");
+
+    await app.press("id:bench-limits-trigger");
+    await app.waitFor("id:bench-limit-time");
+    expect(app.shows("id:bench-limit-memory")).toBe(true);
+  });
+
   test("the more menu holds sanitize, checkers, auto-run and the problem page", async () => {
     const app = await open("./practiceBenchHarness.tsx", { width: 420, height: 900, platform: "linux" });
     await app.waitFor("id:bench-more");

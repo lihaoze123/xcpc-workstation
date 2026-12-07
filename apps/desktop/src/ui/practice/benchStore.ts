@@ -103,7 +103,12 @@ export function parseRes<T>(res: JsonRes): { ok: true; data: T } | { ok: false; 
   }
 }
 
-function issue(text: string) {
+/**
+ * Something could not be done. The practice window has no Toast of its own, so the reason also
+ * stays in place under its badge (`benchError`) until the next successful run.
+ */
+function issue(text: string, code?: string) {
+  benchError.set({ text, code });
   showToast({ tone: "issues", text });
 }
 
@@ -113,6 +118,8 @@ export const benchDetail = signal<BenchDetail | undefined>(undefined);
 export const benchReport = signal<RunReport | undefined>(undefined);
 /** What is running now: a plain run or a sanitizer run. */
 export const benchBusy = signal<"run" | "asan" | undefined>(undefined);
+/** Why the last action could not be done (no compiler, a missing file …), shown in place. */
+export const benchError = signal<{ text: string; code?: string } | undefined>(undefined);
 /** Re-run samples whenever `main.cpp` is saved (default on). */
 export const benchAutoRun = signal(true);
 /**
@@ -180,6 +187,13 @@ export function startStopwatch() {
   }, 1000);
 }
 
+/** Back to 00:00; only while paused, so a running clock is never lost by a slip. */
+export function resetStopwatch() {
+  if (untracked(swStartedAt) !== undefined) return;
+  swBase.set(0);
+  persistStopwatch();
+}
+
 export function pauseStopwatch() {
   const started = untracked(swStartedAt);
   if (started === undefined) return;
@@ -205,8 +219,8 @@ export function suspendBench() {
 }
 
 /**
- * Shows `dir`: loads it, restores the stopwatch total, runs the samples once and watches
- * `main.cpp` saves. Returns whether it loaded.
+ * Shows `dir`: loads it, restores the stopwatch total and watches `main.cpp` saves. Opening
+ * judges nothing: samples run on a save or on 评测. Returns whether it loaded.
  */
 export function activateBench(dir: string, context?: { key?: string; upsolve: boolean }): boolean {
   if (context) benchContext.set(context);
@@ -224,11 +238,11 @@ export function activateBench(dir: string, context?: { key?: string; upsolve: bo
     if (!context) benchContext.set({ upsolve: false });
     benchDetail.set(res.data);
     benchReport.set(undefined);
+    benchError.set(undefined);
     swStartedAt.set(undefined);
     swBase.set(res.data.meta.elapsed_seconds ?? 0);
   });
   swLastSaved = res.data.meta.elapsed_seconds ?? 0;
-  if (res.data.samples.length > 0) void runBench(false);
   void watchSaves(dir, watchToken);
   return true;
 }
@@ -263,8 +277,10 @@ export async function runBench(sanitize: boolean) {
   try {
     const res = parseRes<RunReport>(await preview.practiceRunAsync(d.dir, sanitize));
     if (untracked(benchDetail)?.dir !== d.dir) return;
-    if (res.ok) benchReport.set(res.data);
-    else issue(res.error);
+    if (res.ok) {
+      benchReport.set(res.data);
+      benchError.set(undefined);
+    } else issue(res.error, res.code);
   } finally {
     benchBusy.set(undefined);
   }
@@ -296,6 +312,19 @@ export function deleteSample(name: string) {
     const r = untracked(benchReport);
     if (r) benchReport.set({ ...r, cases: r.cases.filter((c) => c.name !== name) });
   }
+}
+
+/** Changes the time and memory limits (ms, MB). Returns whether it saved. */
+export function setLimits(timeLimitMs: number, memoryLimitMb: number): boolean {
+  const d = untracked(benchDetail);
+  if (!d) return false;
+  const res = parseRes<PracticeMeta>(preview.practiceUpdateMeta(d.dir, JSON.stringify({ time_limit_ms: timeLimitMs, memory_limit_mb: memoryLimitMb })));
+  if (!res.ok) {
+    issue(res.error);
+    return false;
+  }
+  benchDetail.set({ ...d, meta: { ...d.meta, ...res.data } });
+  return true;
 }
 
 /** Changes the checker, then re-runs. */

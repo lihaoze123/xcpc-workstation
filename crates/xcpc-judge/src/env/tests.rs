@@ -334,6 +334,7 @@ fn env_doctor_returns_all_10_checks_and_detects_busy_port_and_editor_sync() {
         cache_root: Some(cache.path().to_path_buf()),
         target_dir: Some(target.path().to_path_buf()),
         companion_port: busy_port,
+        companion_listening: false,
         pch_spec: PchSpec::default(),
     };
 
@@ -367,6 +368,19 @@ fn env_doctor_returns_all_10_checks_and_detects_busy_port_and_editor_sync() {
         .find(|c| c.id == "companion_port")
         .unwrap();
     assert_eq!(port_check.status, EnvCheckStatus::Warn);
+
+    // Our own receiver on that port is receiving, not an occupied port.
+    let own = run_env_doctor(&EnvDoctorOptions {
+        companion_listening: true,
+        ..opts.clone()
+    });
+    let own_port = own
+        .checks
+        .iter()
+        .find(|c| c.id == "companion_port")
+        .unwrap();
+    assert_eq!(own_port.status, EnvCheckStatus::Ok);
+    assert!(own_port.summary.contains("接收中"), "{}", own_port.summary);
 
     let editor_before = report
         .checks

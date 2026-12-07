@@ -218,6 +218,7 @@ pub(crate) fn run_env(cli: &Cli, action: &EnvCommand) -> Result<ExitCode, Fatal>
                 cache_root: None,
                 target_dir: Some(target_dir.clone()),
                 companion_port: *port,
+                companion_listening: false,
                 pch_spec: PchSpec {
                     std: cpp_std.into_std(),
                     ..PchSpec::default()

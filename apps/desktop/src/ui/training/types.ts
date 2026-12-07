@@ -188,7 +188,6 @@ export interface SubmissionsPage {
 }
 
 export interface SubmissionsFilter {
-  byProblem: boolean;
   platform: string;
   verdict: string;
   unsolvedOnly: boolean;
@@ -200,7 +199,6 @@ export interface SubmissionsFilter {
 }
 
 export const DEFAULT_SUBMISSIONS_FILTER: SubmissionsFilter = {
-  byProblem: false,
   platform: "",
   verdict: "",
   unsolvedOnly: false,
@@ -229,7 +227,6 @@ export function hasActiveSubmissionsFilter(f: SubmissionsFilter): boolean {
 export function drilldownFromBucket(bucket: DifficultyBucket, platform?: string): SubmissionsFilter {
   return {
     ...DEFAULT_SUBMISSIONS_FILTER,
-    byProblem: true,
     platform: platform ?? "",
     verdict: "AC",
     minRating: bucket.min_rating ?? null,
@@ -273,7 +270,6 @@ export function formatSubmissionTime(unixSec: number, now: Date = new Date()): s
 export function drilldownFromTag(tag: string): SubmissionsFilter {
   return {
     ...DEFAULT_SUBMISSIONS_FILTER,
-    byProblem: true,
     verdict: "AC",
     tag,
   };

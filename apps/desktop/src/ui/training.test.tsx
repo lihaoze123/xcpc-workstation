@@ -68,7 +68,7 @@ import {
 } from "./training/types";
 
 describe("Training space helpers & drill-down state", () => {
-  test("drilldownFromBucket fills byProblem, AC verdict, and rating bounds", () => {
+  test("drilldownFromBucket fills AC verdict, and rating bounds", () => {
     const bucket: DifficultyBucket = {
       label: "1900–2099",
       min_rating: 1900,
@@ -76,7 +76,6 @@ describe("Training space helpers & drill-down state", () => {
       ac_count: 12,
     };
     const f = drilldownFromBucket(bucket);
-    expect(f.byProblem).toBe(true);
     expect(f.verdict).toBe("AC");
     expect(f.minRating).toBe(1900);
     expect(f.maxRating).toBe(2100);
@@ -85,9 +84,8 @@ describe("Training space helpers & drill-down state", () => {
     expect(hasActiveSubmissionsFilter(DEFAULT_SUBMISSIONS_FILTER)).toBe(false);
   });
 
-  test("drilldownFromTag fills tag, byProblem, and AC verdict", () => {
+  test("drilldownFromTag fills tag and AC verdict", () => {
     const f = drilldownFromTag("graphs");
-    expect(f.byProblem).toBe(true);
     expect(f.verdict).toBe("AC");
     expect(f.tag).toBe("graphs");
     expect(f.minRating).toBeNull();
@@ -364,8 +362,9 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
     });
 
     expect(app.shows("id:training-submissions-scroll")).toBe(true);
-    expect(app.shows("id:submissions-mode-raw")).toBe(true);
-    expect(app.shows("id:submissions-mode-by-problem")).toBe(true);
+    // 「提交」 is the stream only: no 「按题目」 view (Phase 11C 第五轮).
+    expect(app.shows("id:submissions-mode-raw")).toBe(false);
+    expect(app.shows("id:submissions-mode-by-problem")).toBe(false);
     // Phase 8E B-6: removed unsolved-only mode & sort dropdown
     expect(app.shows("id:submissions-mode-unsolved")).toBe(false);
     expect(app.shows("id:submissions-sort-menu")).toBe(false);
@@ -381,14 +380,14 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
     expect(initialTexts).toContain("greedy");
     expect(initialTexts).toContain("尝试中");
 
-    // Select "未通过的题" from result dropdown: one row per problem
+    // Select "未通过" from the result dropdown
     await app.press("id:submissions-verdict-menu");
-    await app.press("未通过的题");
+    await app.press("未通过");
     await new Promise((r) => setTimeout(r, 20));
     const afterFailed = app.texts().find((s) => s.startsWith("{")) ?? "{}";
-    const parsedFailed = JSON.parse(afterFailed) as { unsolvedOnly: boolean; verdict: string; byProblem: boolean };
+    const parsedFailed = JSON.parse(afterFailed) as { unsolvedOnly: boolean; verdict: string; byProblem?: boolean };
     expect(parsedFailed.unsolvedOnly).toBe(true);
-    expect(parsedFailed.byProblem).toBe(true);
+    expect(parsedFailed.byProblem).toBeUndefined();
     expect(parsedFailed.verdict).toBe("");
 
     // Select a single platform -> native difficulty dropdown appears
@@ -714,7 +713,6 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
 
     // Drilldown filter from skill node
     const subFilter = drilldownFromSkillNode(nodes[1]);
-    expect(subFilter.byProblem).toBe(true);
     expect(subFilter.verdict).toBe("AC");
     expect(subFilter.tag).toBe("data structures");
 

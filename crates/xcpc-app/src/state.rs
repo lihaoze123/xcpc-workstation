@@ -3266,11 +3266,26 @@ impl State {
             .filter(|s| !s.is_empty())
             .map(PathBuf::from)
             .or(ws_root);
+        // Probe the receiver's own port, and do not call it occupied while we are the listener.
+        let port = companion_port.unwrap_or_else(|| {
+            self.practice_config()
+                .effective_companion_ports()
+                .first()
+                .copied()
+                .unwrap_or(xcpc_judge::DEFAULT_COMPANION_PORT)
+        });
+        let companion_listening = self
+            .companion
+            .status()
+            .ports
+            .iter()
+            .any(|p| p.port == port && p.ok);
         let opts = xcpc_judge::EnvDoctorOptions {
             cxx_override,
             cache_root: None,
             target_dir: resolved_target,
-            companion_port: companion_port.unwrap_or(xcpc_judge::DEFAULT_COMPANION_PORT),
+            companion_port: port,
+            companion_listening,
             pch_spec: xcpc_judge::PchSpec::default(),
         };
         let report = xcpc_judge::run_env_doctor(&opts);

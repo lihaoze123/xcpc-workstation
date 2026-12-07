@@ -3,7 +3,7 @@
 
 import { mount, Text, View } from "nsh";
 import { languagePref } from "./i18n";
-import { benchContext, benchDetail, benchReport, benchStatuses, type BenchDetail, type RunReport } from "./practice/benchStore";
+import { benchContext, benchDetail, benchError, benchReport, benchStatuses, startStopwatch, pauseStopwatch, type BenchDetail, type RunReport } from "./practice/benchStore";
 import { BenchMiniContent, benchVerdict } from "./practice/miniWindow";
 import { ToastHost } from "./Toast";
 
@@ -74,6 +74,18 @@ export default function PracticeBenchHarness() {
   return (
     <View style={{ flex: 1 }} class="bg-card">
       <Text testID="harness-verdict">{benchVerdict()}</Text>
+      <View testID="harness-no-compiler" onPress={() => benchError.set({ text: "没有找到 C++ 编译器（g++ 或 clang++）。请安装后重试。", code: "no_compiler" })}>
+        <Text>no compiler</Text>
+      </View>
+      <View
+        testID="harness-tick"
+        onPress={() => {
+          startStopwatch();
+          setTimeout(pauseStopwatch, 1100);
+        }}
+      >
+        <Text>tick</Text>
+      </View>
       <View style={{ flex: 1, width: 360 }}>
         <BenchMiniContent />
       </View>
