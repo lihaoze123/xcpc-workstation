@@ -268,7 +268,7 @@ export function PickProblemsBody(props: { contestId: string }) {
   const levelItems = computed<MenuEntry[]>(() => [
     { id: "", label: t("library.filter.allRatings"), checked: level() === undefined },
     { separator: true, id: "sep" },
-    ...DIFFICULTY_LEVELS.map((d) => ({ id: String(d), label: difficultyLabel(d), checked: level() === d })),
+    ...DIFFICULTY_LEVELS.map((d) => ({ id: String(d), label: difficultyLabel(d), level: d, checked: level() === d })),
   ]);
   const platformItems = computed<MenuEntry[]>(() => [
     { id: "", label: t("library.filter.allSources"), checked: platform() === undefined },

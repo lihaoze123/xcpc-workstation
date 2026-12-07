@@ -7,6 +7,7 @@ import {
   EMPTY_SELECTION,
   errorCopy,
   groupProblems,
+  sectionDifficulty,
   headerCheckboxState,
   isNamedGroupEmptyState,
   partitionBatchDelete,
@@ -188,6 +189,9 @@ describe("groupProblems dynamic grouping (§5.3)", () => {
       "difficulty:unrated",
     ]);
     expect(secs[0].label).toBe("很简单");
+    // Each level section carries its tier dot; the unrated bucket draws none.
+    expect(secs.map((s) => sectionDifficulty(s.key))).toEqual([1, 2, 3, 5, null]);
+    expect(sectionDifficulty("group:difficulty:3")).toBeNull();
   });
 
   test("platform mode sorts alphabetically with no-platform last", () => {

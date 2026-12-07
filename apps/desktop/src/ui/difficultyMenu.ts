@@ -8,7 +8,7 @@ import type { MenuEntry } from "./Menu";
 export function difficultyMenuEntries(current?: number | null, opts: { disabled?: boolean } = {}): MenuEntry[] {
   const cur = asDifficulty(current);
   return [
-    ...DIFFICULTY_LEVELS.map((d) => ({ id: `difficulty:${d}`, label: difficultyLabel(d), checked: cur === d, disabled: opts.disabled })),
+    ...DIFFICULTY_LEVELS.map((d) => ({ id: `difficulty:${d}`, label: difficultyLabel(d), level: d, checked: cur === d, disabled: opts.disabled })),
     { separator: true, id: "difficulty:sep" },
     { id: "difficulty:clear", label: t("difficulty.clear"), disabled: opts.disabled || (current !== undefined && cur == null) },
   ];

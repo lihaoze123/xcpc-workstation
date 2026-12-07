@@ -228,7 +228,7 @@ export function SubmissionsTab(props: {
   const difficultyFilterEntries = computed<MenuEntry[]>(() => [
     { id: "all", label: zhEn("全部", "All"), checked: !hasDifficultyFilter() },
     { separator: true, id: "sep" },
-    ...DIFFICULTY_LEVELS.map((d) => ({ id: String(d), label: difficultyLabel(d), checked: selectedLevel() === d })),
+    ...DIFFICULTY_LEVELS.map((d) => ({ id: String(d), label: difficultyLabel(d), level: d, checked: selectedLevel() === d })),
   ]);
   const selectDifficulty = (id: string) => {
     const lv = id === "all" ? null : Number(id);

@@ -12,7 +12,7 @@ import {
 } from "nsh/base";
 import { Menu as DesktopMenu } from "nsh/desktop";
 import type { PreviewRequest } from "xcpc-workstation/native";
-import { Btn, Chevron, Chip, DifficultyText, FOCUS_RING, IconBtn, SearchInput, Segmented, tip, TruncText } from "./kit";
+import { Btn, Chevron, Chip, FOCUS_RING, IconBtn, SearchInput, Segmented, tip, TruncText } from "./kit";
 import { difficultyDesktopItems } from "./difficultyMenu";
 import { locale, t } from "./i18n";
 import { Icon } from "./Icon";
@@ -1427,7 +1427,11 @@ function ProblemInspector(props: {
       <DetailHeader
         title={detail().title}
           badge={
-            detail().difficulty != null ? <DifficultyText level={detail().difficulty} /> : undefined
+            detail().difficulty != null ? (
+              <Text class="text-secondary-foreground" style={{ fontSize: FONT_SIZE.caption, numberOfLines: 1, textOverflow: "ellipsis" }}>
+                {difficultyLabel(detail().difficulty)}
+              </Text>
+            ) : undefined
           }
           second={
             hasMeta() ? (

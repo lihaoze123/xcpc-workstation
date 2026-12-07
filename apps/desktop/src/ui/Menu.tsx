@@ -5,7 +5,8 @@
 import { signal, Text, View, type JSX, type ViewStyle, type StyleProp } from "nsh";
 import { Menu, MenuItem, MenuSeparator } from "nsh/base";
 import { Icon, type IconName } from "./Icon";
-import { FOCUS_RING, Kbd, TruncText } from "./kit";
+import { DifficultyDot, FOCUS_RING, Kbd, TruncText } from "./kit";
+import type { DifficultyLevel } from "./logic";
 import {
   anchorOrigin,
   colorTransition,
@@ -29,6 +30,8 @@ export type MenuEntry =
       destructive?: boolean;
       /** A short note after the label, muted (a count). */
       note?: string;
+      /** A self-rated level: its `6pt` tier dot before the label (§3.3). */
+      level?: DifficultyLevel;
     }
   | { separator: true; id: string }
   /** A muted, non-interactive group title (「难度」 above its levels). */
@@ -121,6 +124,7 @@ export function AppMenu(props: {
                   ) : null}
                 </View>
               </If>
+              {item().level && <DifficultyDot level={item().level!} />}
               <TruncText
                 style={{ flex: 1, minWidth: 0, fontSize: FONT_SIZE.body, lineHeight: LINE_HEIGHT.body, numberOfLines: 1, textOverflow: "ellipsis" }}
                 class={item().disabled ? "text-muted-foreground" : item().destructive ? "text-destructive" : "text-foreground"}

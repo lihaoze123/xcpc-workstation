@@ -364,7 +364,7 @@ function BottomBar() {
     ...order().map((s) => ({ id: s, label: t(`training.practice.status.${s}`), checked: benchStatus() === s })),
     { separator: true, id: "sep-difficulty" },
     { header: true, id: "difficulty-header", label: t("difficulty.title") },
-    ...DIFFICULTY_LEVELS.map((d) => ({ id: `difficulty:${d}`, label: difficultyLabel(d), checked: benchDifficulty() === d })),
+    ...DIFFICULTY_LEVELS.map((d) => ({ id: `difficulty:${d}`, label: difficultyLabel(d), level: d, checked: benchDifficulty() === d })),
     { separator: true, id: "sep" },
     { id: "clear", label: t("bench.removeFromPractice"), icon: "x" as const, disabled: benchStatus() === "none" },
   ]);

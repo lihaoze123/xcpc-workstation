@@ -20,7 +20,7 @@ import {
 import { Input, Tooltip } from "nsh/base";
 import { colorTransition, indicatorTransition, opacityTransition, pressActiveStyle, pressTransition } from "./tokens";
 import { cardShadow, popoverShadow, tierColor, windowActive } from "./theme";
-import { difficultyLabel, type TierName } from "./logic";
+import { asDifficulty, DIFFICULTY_TIER, difficultyLabel, type DifficultyLevel, type TierName } from "./logic";
 import { locale, t } from "./i18n";
 import {
   readableNativeColor,
@@ -441,16 +441,61 @@ export function IconBtn(props: {
   );
 }
 
-/**
- * Self-rated difficulty (Phase 11E, §3.3): neutral secondary text (`很简单` .. `很难`) in a fixed
- * slot; an unrated problem keeps the slot, empty.
- */
-export function DifficultyText(props: { level?: number | null; minWidth?: number }) {
+/** §3.3's desaturated tier colors (Light / Dark) for the tiers the 5 levels borrow. */
+const DIFFICULTY_TIER_TONE: Partial<Record<TierName, [string, string]>> = {
+  newbie: ["#52525B", "#A1A1AA"],
+  pupil: ["#15803D", "#4ADE80"],
+  expert: ["#1D4ED8", "#60A5FA"],
+  candidate_master: ["#7E22CE", "#C084FC"],
+  grandmaster: ["#B91C1C", "#F87171"],
+};
+
+/** A level's dot color: its borrowed tier's §3.3 desaturated tone, OKLCH-tuned for graphics; never a text color. */
+export function difficultyColor(level: DifficultyLevel): string {
+  const dark = colorScheme() === "dark";
+  const [light, darkTone] = DIFFICULTY_TIER_TONE[DIFFICULTY_TIER[level]]!;
+  return readableNativeColor(dark ? darkTone : light, dark);
+}
+
+/** The `6pt` tier dot of a self-rated level (§3.3), the same shape as the OJ native dot. */
+export function DifficultyDot(props: { level: DifficultyLevel }) {
   return (
-    <View style={{ height: 18 /* token-exempt: compact inline difficulty slot height */, minWidth: props.minWidth ?? 44, alignItems: "flex-end", justifyContent: "center", flexShrink: 0 }}>
-      <Text class="text-secondary-foreground" style={{ fontSize: FONT_SIZE.caption, fontWeight: FONT_WEIGHT.regular, numberOfLines: 1, textOverflow: "ellipsis" }}>
-        {difficultyLabel(props.level)}
-      </Text>
+    <View
+      style={{
+        width: 6, // token-exempt: 6pt tier dot (§3.3)
+        height: 6,
+        borderRadius: RADIUS.full,
+        backgroundColor: difficultyColor(props.level),
+        flexShrink: 0,
+      }}
+    />
+  );
+}
+
+/**
+ * Self-rated difficulty (Phase 11E, §3.3): a tier dot + neutral secondary text (`● 很简单` .. `● 很难`)
+ * in a fixed, start-aligned slot wide enough for the longest level, so the dots form one column;
+ * an unrated problem keeps the slot, empty.
+ */
+export function DifficultyText(props: { level?: number | null }) {
+  const level = () => asDifficulty(props.level);
+  return (
+    <View
+      style={{
+        height: 18, // token-exempt: compact inline difficulty slot height
+        width: locale() === "en" ? 68 : 48, // token-exempt: dot + gap + the longest level name (Very easy / 很简单) at caption
+        flexDirection: "row",
+        alignItems: "center",
+        gap: SPACE[6],
+        flexShrink: 0,
+      }}
+    >
+      <If when={level()}>
+        <DifficultyDot level={level()!} />
+        <Text class="text-secondary-foreground" style={{ flexShrink: 1, minWidth: 0, fontSize: FONT_SIZE.caption, fontWeight: FONT_WEIGHT.regular, numberOfLines: 1, textOverflow: "ellipsis" }}>
+          {difficultyLabel(level())}
+        </Text>
+      </If>
     </View>
   );
 }

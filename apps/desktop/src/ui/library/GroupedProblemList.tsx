@@ -3,9 +3,9 @@
 
 import { Scroll, signal, Text, View, type JSX } from "nsh";
 import { Icon } from "../Icon";
-import { FOCUS_RING, TruncText } from "../kit";
+import { DifficultyDot, FOCUS_RING, TruncText } from "../kit";
 import { Collapsible } from "../layout";
-import { headerCheckboxState, type ProblemGroupSection } from "../logic";
+import { headerCheckboxState, sectionDifficulty, type ProblemGroupSection } from "../logic";
 import { chevronTransition, colorTransition } from "../tokens";
 import { LibraryListRow, TriCheckbox, type LibraryRow } from "./cells";
 import { CONTROL, FONT_SIZE, FONT_WEIGHT, SPACE } from "../tokens";
@@ -91,6 +91,9 @@ export function GroupedProblemList(props: {
                             ...chevronTransition(),
                           }}
                         />
+                        <If when={sectionDifficulty(sec().key)}>
+                          <DifficultyDot level={sectionDifficulty(sec().key)!} />
+                        </If>
                         <TruncText
                           style={{
                             fontSize: FONT_SIZE.caption,

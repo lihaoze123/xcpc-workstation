@@ -10,7 +10,7 @@
 
 ### 变更
 
-- **全应用只有一套难度**：题库 `problem.toml` 的 `rating = 1600` 改为同一尺度的 `difficulty = 1..5`（`xcpc problem difficulty`、`xcpc search --difficulty-min/--difficulty-max`、MCP `difficulty_min/max` 与 `difficulty`）；题库、比赛、做题页的难度显示、筛选、分组与比赛难度分布都按它，显示为中性文字。训练侧没自评的题沿用匹配到的题库题难度。
+- **全应用只有一套难度**：题库 `problem.toml` 的 `rating = 1600` 改为同一尺度的 `difficulty = 1..5`（`xcpc problem difficulty`、`xcpc search --difficulty-min/--difficulty-max`、MCP `difficulty_min/max` 与 `difficulty`）；题库、比赛、做题页的难度显示、筛选、分组与比赛难度分布都按它，显示为档位色点加文字（借用 Codeforces 段位色：灰、绿、蓝、紫、红），难度菜单与按难度分组的组标题也带色点。训练侧没自评的题沿用匹配到的题库题难度。
 - **原生难度只作参考**：平台原生难度（Codeforces 1600、洛谷档位）只在提交列表、题单题目等处作参考显示，不再参与任何分组、筛选、统计或成就判定；收入题库时只写入 `[[source]].difficulty`。
 - **训练总览**：「难度」改为已做出题目的 5 档自评分布（含未评定），去掉按平台切换与难度趋势；热力图读数的「最难」按自评挑选；提交页的难度筛选改为按自评、任何平台都可用。
 - **成就**：难度门槛改为按自评档位（「难」「很难」等）；「破壁者」删除，内置成就 42 项。

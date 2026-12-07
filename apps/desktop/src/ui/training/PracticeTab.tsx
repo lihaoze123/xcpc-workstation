@@ -16,10 +16,10 @@ import { Input } from "nsh/base";
 import { Preview } from "xcpc-workstation/native";
 import { t } from "../i18n";
 import { Icon } from "../Icon";
-import { Btn, Chevron, DifficultyText, FieldLabel, FOCUS_RING, IconBtn, Segmented, tip, TruncText } from "../kit";
+import { Btn, Chevron, DifficultyDot, DifficultyText, FieldLabel, FOCUS_RING, IconBtn, Segmented, tip, TruncText } from "../kit";
 import { Collapsible, EmptyState, FilterEmpty, SectionEmpty } from "../layout";
 import { TriCheckbox } from "../library/cells";
-import { headerCheckboxState, type CheckboxTriState } from "../logic";
+import { headerCheckboxState, sectionDifficulty, type CheckboxTriState } from "../logic";
 import { AppMenu, type MenuEntry } from "../Menu";
 import { DialogHeader, Modal } from "../Modal";
 import { noteCount } from "../notes/notesBridge";
@@ -225,6 +225,9 @@ function SectionHeader(props: {
           tone="muted-foreground"
           style={{ transform: props.collapsed ? "rotate(0deg)" : "rotate(90deg)", ...chevronTransition() }}
         />
+        <If when={sectionDifficulty(props.section.key)}>
+          <DifficultyDot level={sectionDifficulty(props.section.key)!} />
+        </If>
         <TruncText style={{ ...TYPE.body, fontWeight: FONT_WEIGHT.semibold, flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-foreground">
           {props.section.title}
         </TruncText>

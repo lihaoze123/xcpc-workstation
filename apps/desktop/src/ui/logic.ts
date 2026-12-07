@@ -188,6 +188,23 @@ export function difficultyLabel(v: number | null | undefined): string {
   return d == null ? "" : t(`difficulty.level.${d}`);
 }
 
+/**
+ * The Codeforces tier each level borrows its dot color from (design-system §3.3):
+ * Newbie gray, Pupil green, Expert blue, CM violet, GM red.
+ */
+export const DIFFICULTY_TIER: Record<DifficultyLevel, TierName> = {
+  1: "newbie",
+  2: "pupil",
+  3: "expert",
+  4: "candidate_master",
+  5: "grandmaster",
+};
+
+/** The level a grouped section stands for (`difficulty:3` → 3); `null` for any other key. */
+export function sectionDifficulty(key: string): DifficultyLevel | null {
+  return key.startsWith("difficulty:") ? asDifficulty(Number(key.slice("difficulty:".length))) : null;
+}
+
 // ── Lists ────────────────────────────────────────────────────────────────────
 
 /** `list` with the item at `from` moved to `to` (the index it ends up at). */
