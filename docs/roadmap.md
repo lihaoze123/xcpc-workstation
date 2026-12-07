@@ -583,7 +583,7 @@
 2. **数学公式与 XCPC 专用节点**：行内 `$…$` 点击浮出紧凑 TeX 气泡编辑（零横向跳动），块级 `$$…$$` 原地展开为「TeX + 实时预览」双层块（NSH 原生 KaTeX 零延迟渲染）；完整支持 ```` ```typst ```` 原始块、图片 `{width=NN%}` 快捷调宽、原生表格、`bubbleMenu` 与原生 `suggestion`（`/` 与 `@`）。
 3. **一键「富文本 ⇄ 源码」与 `.md` 无损往返**：磁盘坚持 `.md` 单一事实源，工具栏一键切回现有 `<Editor>` 源码态（承接精确行列诊断与 Vim 模式），并建立全量基准题面 Markdown 往返保真测试。
 
-## Phase 11：选手环境辅助、CPH 级做题伴侣、独立 CLI 与赛后复盘 AI（已完成，11A–11C 已发布 `v0.11.0-beta.1`，11D–11E 已收口）
+## Phase 11：选手环境辅助、CPH 级做题伴侣、独立 CLI 与赛后复盘 AI（已完成，11A–11E 已发布 `v0.11.0-beta.2`）
 
 2026-12-06 `/grill-me` 深度对齐定稿，规格见 [specs/phase-11-practice-companion-and-ai-coach.md](./specs/phase-11-practice-companion-and-ai-coach.md)。全链路纯 C++，按 **11A → 11E** 五批打通「编辑器配置与 PCH → 本地做题闭环 → 赛后复盘规划」：
 

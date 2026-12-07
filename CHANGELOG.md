@@ -2,25 +2,33 @@
 
 所有值得注意的变更都会记录在本文件中。格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
-## [Unreleased]
+## [0.11.0-beta.2] - 2026-12-07
+
+本预览版补齐赛后复盘与训练规划的 MCP 工具与官方复盘 Skill，重做全应用题目难度为五档自评体系，收敛「训练 → 做题 → 题目」列表并完善做题伴侣的目录模板与代码预览体验。
 
 ### 新增
 
-- **自己评的难度（Phase 11E）**：难度改为由你自己评，分五档「很简单 / 简单 / 中等 / 难 / 很难」。做题小窗的状态菜单里顺手评，「题目」页右键或多选批量「设难度」；评过的写入工作区 `training/difficulty.toml`（随刷题仓库进 Git）。命令行 `xcpc training difficulty <1-5> <key>...`，MCP 工具 `set_training_difficulty`。
+- **赛后复盘与训练规划 MCP 工具与指南**：新增 7 个选手侧 MCP 工具——`get_practice_view`、`bind_practice`、`info_get_vp_detail`、`list_training_submissions`、`list_upcoming_contests`、`add_problem_sheet_item`、`set_domain_skill_status`（3 个写工具均遵循 `--read-only` 与工作区路径沙箱），并新增内置 MCP 指南资源 `xcpc://guides/training-and-vp`（仅聚焦赛后复盘与训练规划，不介入做题时调试）。
+- **官方赛后复盘 Skill（`xcpc-training-review`）**：提供赛后 VP 复盘、短板诊断与周计划、赛后知识沉淀三条工作流；`xcpc init --with-skills` 现一并安装出题与训练复盘两套 Skill。
+- **自己评的五档难度**：难度改为由你自己评价，分五档「很简单 / 简单 / 中等 / 难 / 很难」。做题小窗的状态菜单里顺手评，「题目」页右键或多选批量「设难度」；评过的写入工作区 `training/difficulty.toml`（随刷题仓库进 Git）。命令行 `xcpc training difficulty <1-5> <key>...`，MCP 工具 `set_training_difficulty`。
+- **展开代码复制前预览**：做题小窗复制展开后的代码前支持先预览实际内联展开的结果，确认无误再复制提交。
+- **做题目录模板增强**：支持日期/时间占位符、自定义源文件名、常用目录预设与平台别名映射。
 
 ### 变更
 
-- **全应用只有一套难度**：题库 `problem.toml` 的 `rating = 1600` 改为同一尺度的 `difficulty = 1..5`（`xcpc problem difficulty`、`xcpc search --difficulty-min/--difficulty-max`、MCP `difficulty_min/max` 与 `difficulty`）；题库、比赛、做题页的难度显示、筛选、分组与比赛难度分布都按它，显示为档位色点加文字（借用 Codeforces 段位色：灰、绿、蓝、紫、红），难度菜单与按难度分组的组标题也带色点。训练侧没自评的题沿用匹配到的题库题难度。
-- **原生难度只作参考**：平台原生难度（Codeforces 1600、洛谷档位）只在提交列表、题单题目等处作参考显示，不再参与任何分组、筛选、统计或成就判定；收入题库时只写入 `[[source]].difficulty`。
-- **训练总览**：「难度」改为已做出题目的 5 档自评分布（含未评定），去掉按平台切换与难度趋势；热力图读数的「最难」按自评挑选；提交页的难度筛选改为按自评、任何平台都可用。
-- **成就**：难度门槛改为按自评档位（「难」「很难」等）；「破壁者」删除，内置成就 42 项。
+- **训练 → 做题 → 题目收敛**：默认不再自动分组，所有题按最近活动（加入、状态变化、同步到新提交）排成一张列表；「分组方式」与题库一致（无 / 分组 / 来源 / 比赛 / 难度），按比赛时同平台同比赛编号的题合为一节。去掉左侧分组栏，状态筛选、分组方式、搜索与「添加」合到子页一行，接收开关并入「添加」菜单。行去掉平台列与状态胶囊，改为带平台的编号与行尾 ✓ / ✗ 标记，悬停只留「在编辑器里打开」「打开题目网页」，其余操作进右键菜单；不再显示比赛级补题进度。小窗题号行按 `meta.toml` 的平台与比赛认定同场题，不再要求同一父目录。
+- **全应用只有一套难度**：题库 `problem.toml` 的 `rating = 1600` 改为同一尺度的 `difficulty = 1..5`（`xcpc problem difficulty`、`xcpc search --difficulty-min/--difficulty-max`、MCP `difficulty_min/max` 与 `difficulty`）；题库、比赛、做题页的难度显示、筛选、分组与比赛难度分布都按它，显示为档位色点加文字（灰、绿、蓝、紫、红），难度菜单与按难度分组的组标题也带色点。训练侧没自评的题沿用匹配到的题库题难度。
+- **原生难度只作参考**：平台原生难度（Codeforces 数值、洛谷档位等）只在提交列表、题单题目等处作参考显示，不再参与任何分组、筛选、统计或成就判定；收入题库时只写入 `[[source]].difficulty`。
+- **训练总览与成就**：「难度」改为已做出题目的 5 档自评分布（含未评定），去掉按平台切换与难度趋势；热力图读数的「最难」按自评挑选；提交页的难度筛选改为按自评、任何平台都可用；成就难度门槛改为按自评档位，删除「破壁者」。
+
+### 修复
+
+- **算法模板聚合头（`snippets.h`）**：自动跳过无法独立作为头文件编译的片段以及存在命名冲突的模板，并在文件末尾注释注明，避免个别片段导致整份预编译头编译失败。
 
 ### 移除
 
 - 跨平台难度优先级换算：`oj_sync.db` 的逐题覆盖、`sync_config.json` 的 `difficulty_priorities`、插件 `[difficulty]` 档位上的 `priority`、`xcpc training priority` 与 MCP `list_difficulty_priorities` / `set_platform_difficulty_priority` / `reset_platform_difficulty_priority` / `set_problem_priority_override` / `reset_problem_priority_override`；`xcpc training submissions --sort-by` 一并删除。
 - 插件 SDK（未发布）：工作区题目接口与模板数据的 `rating` 改为 `difficulty`（1–5），导入草稿不再带 `rating`，成就规则 `min_rating` 改为 `min_difficulty`，指标 `max_solved_rating` 删除。
-
-- **训练 → 做题 → 题目收敛**：默认不再自动分组，所有题按最近活动（加入、状态变化、同步到新提交）排成一张列表；「分组方式」与题库一致（无 / 分组 / 来源 / 比赛 / 难度），按比赛时同平台同比赛编号的题合为一节。去掉左侧分组栏，状态筛选、分组方式、搜索与「添加」合到子页一行，接收开关并入「添加」菜单。行去掉平台列与状态胶囊，改为带平台的编号与行尾 ✓ / ✗ 标记，悬停只留「在编辑器里打开」「打开题目网页」，其余操作进右键菜单；不再显示比赛级补题进度。小窗题号行按 `meta.toml` 的平台与比赛认定同场题，不再要求同一父目录。
 
 ## [0.11.0-beta.1] - 2026-12-07
 
