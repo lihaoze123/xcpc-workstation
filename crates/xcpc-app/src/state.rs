@@ -1545,14 +1545,38 @@ impl State {
         }
     }
 
+    pub fn suggest_problem_slug(&self, title: &str) -> String {
+        let ws = self.core.lock().unwrap().workspace.clone();
+        let existing: std::collections::HashSet<String> = ws
+            .as_ref()
+            .and_then(|w| w.list_problems().ok())
+            .map(|list| list.into_iter().collect())
+            .unwrap_or_default();
+        xcpc_domain::generate_unique_slug(title, "problem", |cand| existing.contains(cand))
+    }
+
     pub fn create_problem(&self, id: &str, title: &str) -> ActionResult {
         let ws = self.core.lock().unwrap().workspace.clone();
         let Some(ws) = ws else {
             return ActionResult::err("no_workspace", "no workspace open");
         };
-        match ws.create_problem(id, title) {
+        let effective_id = if id.trim().is_empty() {
+            let existing: std::collections::HashSet<String> = ws
+                .list_problems()
+                .map(|list| list.into_iter().collect())
+                .unwrap_or_default();
+            xcpc_domain::generate_unique_slug(title, "problem", |cand| existing.contains(cand))
+        } else {
+            id.trim().to_owned()
+        };
+        match ws.create_problem(&effective_id, title) {
             Ok(_) => {
-                let _ = self.core.lock().unwrap().index.refresh_problem(&ws, id);
+                let _ = self
+                    .core
+                    .lock()
+                    .unwrap()
+                    .index
+                    .refresh_problem(&ws, &effective_id);
                 self.invalidate_cache();
                 ActionResult::ok()
             }

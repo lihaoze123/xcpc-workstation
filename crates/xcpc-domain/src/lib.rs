@@ -8,10 +8,12 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+pub mod platform;
 pub mod presets;
 pub mod progression;
 mod progression_builtin;
 pub mod snippet;
+pub use platform::*;
 pub use presets::*;
 pub use progression::*;
 pub use snippet::*;
@@ -1501,30 +1503,29 @@ pub enum TrainingStatus {
     None,
     Todo,
     Attempted,
+    #[serde(alias = "upsolved")]
     Ac,
-    Upsolved,
 }
 
 impl TrainingStatus {
-    /// Canonical lowercase string representation (`"none"`, `"todo"`, `"attempted"`, `"ac"`, `"upsolved"`).
+    /// Canonical lowercase string representation (`"none"`, `"todo"`, `"attempted"`, `"ac"`).
     pub fn as_str(self) -> &'static str {
         match self {
             TrainingStatus::None => "none",
             TrainingStatus::Todo => "todo",
             TrainingStatus::Attempted => "attempted",
             TrainingStatus::Ac => "ac",
-            TrainingStatus::Upsolved => "upsolved",
         }
     }
 
     /// Parses a training status string (case-insensitive, trimmed).
+    /// Legacy `"upsolved"` normalizes to [`TrainingStatus::Ac`].
     pub fn parse(s: &str) -> Option<Self> {
         match s.trim().to_ascii_lowercase().as_str() {
             "none" => Some(TrainingStatus::None),
             "todo" => Some(TrainingStatus::Todo),
             "attempted" => Some(TrainingStatus::Attempted),
-            "ac" => Some(TrainingStatus::Ac),
-            "upsolved" => Some(TrainingStatus::Upsolved),
+            "ac" | "upsolved" => Some(TrainingStatus::Ac),
             _ => None,
         }
     }
@@ -1550,30 +1551,29 @@ impl std::str::FromStr for TrainingStatus {
 pub enum TrainingLogStatus {
     Todo,
     Attempted,
+    #[serde(alias = "upsolved")]
     Ac,
-    Upsolved,
     Clear,
 }
 
 impl TrainingLogStatus {
-    /// Canonical lowercase string representation (`"todo"`, `"attempted"`, `"ac"`, `"upsolved"`, `"clear"`).
+    /// Canonical lowercase string representation (`"todo"`, `"attempted"`, `"ac"`, `"clear"`).
     pub fn as_str(self) -> &'static str {
         match self {
             TrainingLogStatus::Todo => "todo",
             TrainingLogStatus::Attempted => "attempted",
             TrainingLogStatus::Ac => "ac",
-            TrainingLogStatus::Upsolved => "upsolved",
             TrainingLogStatus::Clear => "clear",
         }
     }
 
     /// Parses a training log status string (case-insensitive, trimmed).
+    /// Legacy `"upsolved"` normalizes to [`TrainingLogStatus::Ac`].
     pub fn parse(s: &str) -> Option<Self> {
         match s.trim().to_ascii_lowercase().as_str() {
             "todo" => Some(TrainingLogStatus::Todo),
             "attempted" => Some(TrainingLogStatus::Attempted),
-            "ac" => Some(TrainingLogStatus::Ac),
-            "upsolved" => Some(TrainingLogStatus::Upsolved),
+            "ac" | "upsolved" => Some(TrainingLogStatus::Ac),
             "clear" => Some(TrainingLogStatus::Clear),
             _ => None,
         }
@@ -1586,7 +1586,6 @@ impl TrainingLogStatus {
             TrainingLogStatus::Todo => Some(TrainingStatus::Todo),
             TrainingLogStatus::Attempted => Some(TrainingStatus::Attempted),
             TrainingLogStatus::Ac => Some(TrainingStatus::Ac),
-            TrainingLogStatus::Upsolved => Some(TrainingStatus::Upsolved),
             TrainingLogStatus::Clear => None,
         }
     }
@@ -1837,10 +1836,9 @@ pub fn parse_contest_group_note(note: &str) -> Option<(String, String, String)> 
 /// Derives the effective [`TrainingStatus`] by merging synced OJ submission status with the
 /// latest manual override from `training/logs.jsonl`.
 ///
-/// Priority: `ac` / `upsolved` > `attempted` > `todo` > `none`.
-/// - External AC (`synced.ac == true`) + manual `Upsolved` -> `Upsolved`; otherwise `Ac`.
-/// - External attempted (`synced.attempted == true`) + manual `Ac`/`Upsolved` -> manual wins;
-///   otherwise `Attempted`.
+/// Priority: `ac` > `attempted` > `todo` > `none`.
+/// - External AC (`synced.ac == true`) -> `Ac`.
+/// - External attempted (`synced.attempted == true`) + manual `Ac` -> `Ac`; otherwise `Attempted`.
 /// - Otherwise manual status (or `None`).
 pub fn derive_training_status(
     synced: SyncedProblemStatus,
@@ -1854,9 +1852,9 @@ pub fn derive_training_status(
 /// When the latest manual event in `training/logs.jsonl` is `Todo` or `Attempted` and its
 /// timestamp (`manual_at`) is strictly later than the latest AC submission timestamp in
 /// `oj_sync.db` (`synced_last_ac_at`, or `None` when only an untimestamped summary AC exists),
-/// the explicit manual status is respected (supporting re-solving / upsolving a teammate's AC).
+/// the explicit manual status is respected.
 /// Once a newer AC submission arrives (`synced_last_ac_at >= manual_at`), it automatically
-/// resolves back to `Ac` (or `Upsolved` if manually marked).
+/// resolves back to `Ac`.
 pub fn derive_training_status_with_timestamps(
     synced: SyncedProblemStatus,
     synced_last_ac_at: Option<i64>,
@@ -1865,9 +1863,6 @@ pub fn derive_training_status_with_timestamps(
 ) -> TrainingStatus {
     let manual = manual.unwrap_or(TrainingStatus::None);
     if synced.ac {
-        if manual == TrainingStatus::Upsolved {
-            return TrainingStatus::Upsolved;
-        }
         if matches!(manual, TrainingStatus::Todo | TrainingStatus::Attempted)
             && let Some(m_at) = manual_at
             && synced_last_ac_at.is_none_or(|ac_at| m_at > ac_at)
@@ -1877,7 +1872,7 @@ pub fn derive_training_status_with_timestamps(
         TrainingStatus::Ac
     } else if synced.attempted {
         match manual {
-            TrainingStatus::Ac | TrainingStatus::Upsolved => manual,
+            TrainingStatus::Ac => TrainingStatus::Ac,
             TrainingStatus::None | TrainingStatus::Todo | TrainingStatus::Attempted => {
                 TrainingStatus::Attempted
             }
@@ -2438,7 +2433,6 @@ score = [20, 40]
             (TrainingStatus::Todo, "todo"),
             (TrainingStatus::Attempted, "attempted"),
             (TrainingStatus::Ac, "ac"),
-            (TrainingStatus::Upsolved, "upsolved"),
         ] {
             assert_eq!(status.as_str(), text);
             assert_eq!(status.to_string(), text);
@@ -2452,6 +2446,12 @@ score = [20, 40]
                 status
             );
         }
+        // Legacy "upsolved" normalizes to Ac.
+        assert_eq!(TrainingStatus::parse("upsolved"), Some(TrainingStatus::Ac));
+        assert_eq!(
+            serde_json::from_str::<TrainingStatus>("\"upsolved\"").unwrap(),
+            TrainingStatus::Ac
+        );
         assert_eq!(TrainingStatus::parse("unknown"), None);
         assert!("unknown".parse::<TrainingStatus>().is_err());
 
@@ -2463,11 +2463,6 @@ score = [20, 40]
                 Some(TrainingStatus::Attempted),
             ),
             (TrainingLogStatus::Ac, "ac", Some(TrainingStatus::Ac)),
-            (
-                TrainingLogStatus::Upsolved,
-                "upsolved",
-                Some(TrainingStatus::Upsolved),
-            ),
             (TrainingLogStatus::Clear, "clear", None),
         ] {
             assert_eq!(status.as_str(), text);
@@ -2482,6 +2477,14 @@ score = [20, 40]
                 status
             );
         }
+        assert_eq!(
+            TrainingLogStatus::parse("upsolved"),
+            Some(TrainingLogStatus::Ac)
+        );
+        assert_eq!(
+            serde_json::from_str::<TrainingLogStatus>("\"upsolved\"").unwrap(),
+            TrainingLogStatus::Ac
+        );
         assert_eq!(TrainingLogStatus::parse("none"), None);
     }
 
@@ -2496,7 +2499,7 @@ score = [20, 40]
                 url: None,
                 difficulty: None,
             }),
-            TrainingLogStatus::Upsolved,
+            TrainingLogStatus::Ac,
         );
         let line = entry.to_json_line().unwrap();
         let val: serde_json::Value = serde_json::from_str(&line).unwrap();
@@ -2508,10 +2511,10 @@ score = [20, 40]
         assert!(!obj.contains_key("tags"));
         assert!(!obj.contains_key("note"));
         assert!(line.contains("\"problem_id\":\"cf-1999a\""));
-        assert!(line.contains("\"status\":\"upsolved\""));
+        assert!(line.contains("\"status\":\"ac\""));
         assert_eq!(TrainingLogEntry::from_json_line(&line).unwrap(), entry);
 
-        // Legacy JSONL line without new fields parses identically.
+        // Legacy JSONL line with "upsolved" normalizes to Ac.
         let legacy = r#"{"at":"2026-11-24T12:00:00Z","problem_id":"cf-1999a","source":{"platform":"codeforces","id":"1999A"},"status":"upsolved"}"#;
         assert_eq!(TrainingLogEntry::from_json_line(legacy).unwrap(), entry);
 
@@ -2590,7 +2593,7 @@ score = [20, 40]
                     url: None,
                     difficulty: None,
                 }),
-                TrainingLogStatus::Upsolved,
+                TrainingLogStatus::Ac,
             ),
             TrainingLogEntry::for_problem(
                 "2026-11-23T00:00:00Z",
@@ -2605,10 +2608,10 @@ score = [20, 40]
             resolve_manual_status(&entries[..3], "cf-1999a", &sources),
             Some(TrainingStatus::Todo)
         );
-        // Up to entry 4 -> matched by case-insensitive source -> Upsolved.
+        // Up to entry 4 -> matched by case-insensitive source -> Ac.
         assert_eq!(
             resolve_manual_status(&entries[..4], "cf-1999a", &sources),
-            Some(TrainingStatus::Upsolved)
+            Some(TrainingStatus::Ac)
         );
         // After Clear -> None.
         assert_eq!(resolve_manual_status(&entries, "cf-1999a", &sources), None);
@@ -2651,12 +2654,8 @@ score = [20, 40]
             attempted: false,
         };
 
-        // External AC + manual Upsolved -> Upsolved; any other manual -> Ac.
+        // External AC -> Ac.
         for synced in [ac_synced, ac_only_synced] {
-            assert_eq!(
-                derive_training_status(synced, Some(TrainingStatus::Upsolved)),
-                TrainingStatus::Upsolved
-            );
             for manual in [
                 None,
                 Some(TrainingStatus::None),
@@ -2672,14 +2671,10 @@ score = [20, 40]
             }
         }
 
-        // External Attempted: Ac / Upsolved win; None / Todo / Attempted -> Attempted.
+        // External Attempted: Ac wins; None / Todo / Attempted -> Attempted.
         assert_eq!(
             derive_training_status(attempted_synced, Some(TrainingStatus::Ac)),
             TrainingStatus::Ac
-        );
-        assert_eq!(
-            derive_training_status(attempted_synced, Some(TrainingStatus::Upsolved)),
-            TrainingStatus::Upsolved
         );
         for manual in [
             None,
@@ -2704,7 +2699,6 @@ score = [20, 40]
             TrainingStatus::Todo,
             TrainingStatus::Attempted,
             TrainingStatus::Ac,
-            TrainingStatus::Upsolved,
         ] {
             assert_eq!(derive_training_status(none_synced, Some(manual)), manual);
         }
@@ -2763,16 +2757,6 @@ score = [20, 40]
                 Some(2_000),
             ),
             TrainingStatus::Ac
-        );
-        // Manual Upsolved always yields Upsolved when synced AC.
-        assert_eq!(
-            derive_training_status_with_timestamps(
-                ac_synced,
-                Some(1_000),
-                Some(TrainingStatus::Upsolved),
-                Some(2_000),
-            ),
-            TrainingStatus::Upsolved
         );
     }
 

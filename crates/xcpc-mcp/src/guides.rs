@@ -329,7 +329,7 @@ const GUIDE_TRAINING_AND_VP: &str = r#"# Training, Practice Queue & Post-Contest
    - `stuck_intervals` and `longest_stuck_seconds` (time between consecutive ACs and post-last-AC drought),
    - `medal_gaps` (gold / silver / bronze cutoffs vs. virtual team) and `upsolve_recommendations`.
 3. Call `get_practice_view` to check current upsolve progress across VP groups, imported official contests, and loose practice items.
-4. When VP problems are not yet linked to OJ URLs, call `bind_practice(contest_id, contest_url?, problems?)` to bind the contest and/or individual labels (`{ label, url }`; pass `""` to unbind) so synced OJ ACs automatically mark problems as `upsolved`.
+4. When VP problems are not yet linked to OJ URLs, call `bind_practice(contest_id, contest_url?, problems?)` to bind the contest and/or individual labels (`{ label, url }`; pass `""` to unbind) so synced OJ ACs automatically mark problems as `ac`.
 5. Persist a structured post-contest review note via `write_note` (e.g. problem-opening order, WA penalty causes, stuck intervals, medal-line gap, and prioritized upsolve plan).
 
 ## 2. Weakness Diagnosis & Weekly Training Plan

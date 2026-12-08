@@ -1858,7 +1858,7 @@ impl AppController {
         self.state.load_snippet_json(&slug)
     }
 
-    /// Creates a new snippet under `snippets/<slug>/`.
+    /// Creates a new snippet under `snippets/<slug>/` (auto-generates slug from title when empty).
     pub fn create_snippet(
         &self,
         slug: String,
@@ -1868,6 +1868,20 @@ impl AppController {
     ) -> ActionResult {
         self.state
             .create_snippet(&slug, &meta_json, code.as_deref(), notes.as_deref())
+    }
+
+    /// Suggests a unique ASCII slug for a `"snippet"` or `"problem"` title (Chinese -> pinyin).
+    pub fn suggest_slug(&self, title: String, kind: String) -> String {
+        if kind.eq_ignore_ascii_case("problem") {
+            self.state.suggest_problem_slug(&title)
+        } else {
+            self.state.suggest_snippet_slug(&title)
+        }
+    }
+
+    /// Returns the Core platform display table (full & short names) as JSON.
+    pub fn platform_display_table_json(&self) -> JsonReportResultJs {
+        self.state.platform_display_table_json()
     }
 
     /// Partially updates `snippets/<slug>/snippet.toml` via `toml_edit`.

@@ -481,7 +481,7 @@ export function setBenchStatus(status: PracticeStatus | "clear"): boolean {
   if (status === "clear" || status === "none") next.delete(key.toLowerCase());
   else next.set(key.toLowerCase(), status);
   benchStatuses.set(next);
-  if (status === "ac" || status === "upsolved") pauseStopwatch();
+  if (status === "ac") pauseStopwatch();
   bumpPracticeRevision();
   return true;
 }

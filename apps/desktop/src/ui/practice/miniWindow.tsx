@@ -301,7 +301,7 @@ function stepProblem(delta: number) {
 function ProblemStrip() {
   const mark = (sib: BenchSibling): "ok" | "bad" | undefined => {
     const s = benchStatuses().get(sib.log_key.toLowerCase());
-    return s === "ac" || s === "upsolved" ? "ok" : s === "attempted" ? "bad" : undefined;
+    return s === "ac" ? "ok" : s === "attempted" ? "bad" : undefined;
   };
   keymap.bind({ "ctrl+tab": () => stepProblem(1), "ctrl+shift+tab": () => stepProblem(-1) });
   return (
@@ -352,13 +352,13 @@ function openProblemPage() {
   if (url && isSafeExternalUrl(url)) void openUrl(url).catch(() => {});
 }
 
-const STATUSES: readonly Exclude<PracticeStatus, "none">[] = ["todo", "attempted", "ac", "upsolved"];
+const STATUSES: readonly Exclude<PracticeStatus, "none">[] = ["todo", "attempted", "ac"];
 
 function BottomBar() {
   const saved = createTransientFlag(1200);
   const copied = createTransientFlag(1400);
   const running = () => benchBusy() !== undefined;
-  const order = computed(() => (benchContext().upsolve ? (["todo", "attempted", "upsolved", "ac"] as const) : STATUSES));
+  const order = () => STATUSES;
   // Phase 11E: rate the difficulty from the same menu; picking the checked level clears it.
   const statusEntries = computed<MenuEntry[]>(() => [
     ...order().map((s) => ({ id: s, label: t(`training.practice.status.${s}`), checked: benchStatus() === s })),

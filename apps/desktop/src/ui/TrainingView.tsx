@@ -83,7 +83,9 @@ import { SkillTreePane } from "./training/SkillTreePane";
 import { SubmissionsTab } from "./training/SubmissionsTab";
 import {
   collectInPracticeKeys,
+  registerCorePlatformTable,
   registerPlatformDisplayNames,
+  type CorePlatformDisplayInfo,
   DEFAULT_SUBMISSIONS_FILTER,
   drilldownFromLevel,
   drilldownFromTag,
@@ -248,6 +250,12 @@ export function TrainingView(props: TrainingViewProps) {
         registerPlatformDisplayNames(sources);
         ojSources.set(sources);
         return;
+      }
+      const tableRes = typeof (preview as unknown as { platformDisplayTableJson?: () => { ok: boolean; reportJson?: string | null } }).platformDisplayTableJson === "function"
+        ? (preview as unknown as { platformDisplayTableJson: () => { ok: boolean; reportJson?: string | null } }).platformDisplayTableJson()
+        : null;
+      if (tableRes?.ok && tableRes.reportJson) {
+        registerCorePlatformTable(JSON.parse(tableRes.reportJson) as CorePlatformDisplayInfo[]);
       }
       const ov = refreshPluginsOverview(false);
       const sources: OnboardingOjSource[] = (ov.plugins ?? [])

@@ -634,10 +634,7 @@ pub fn compute_training_dashboard_with_resolver(
             }
             has_local_records = true;
 
-            if !matches!(
-                rec.latest_status,
-                TrainingLogStatus::Ac | TrainingLogStatus::Upsolved
-            ) {
+            if rec.latest_status != TrainingLogStatus::Ac {
                 continue;
             }
             let effective_key = if rec.canonical_key.0 == BOARD_PLATFORM {
@@ -1117,10 +1114,7 @@ pub fn query_submissions_with_resolver(
                 {
                     continue;
                 }
-                let manual_solved = matches!(
-                    rec.latest_status,
-                    TrainingLogStatus::Ac | TrainingLogStatus::Upsolved
-                );
+                let manual_solved = rec.latest_status == TrainingLogStatus::Ac;
                 if let Some(&idx) = existing_idx.get(&rec.canonical_key) {
                     let row = &mut out[idx];
                     if manual_solved && !row.solved {
@@ -1253,17 +1247,11 @@ pub fn query_submissions_with_resolver(
                 {
                     continue;
                 }
-                let effective_manual_solved =
-                    resolved_manual.get(&ctx.canonical_key).is_some_and(|rec| {
-                        matches!(
-                            rec.latest_status,
-                            TrainingLogStatus::Ac | TrainingLogStatus::Upsolved
-                        )
-                    });
-                let solved = matches!(
-                    entry.status,
-                    TrainingLogStatus::Ac | TrainingLogStatus::Upsolved
-                ) || effective_manual_solved
+                let effective_manual_solved = resolved_manual
+                    .get(&ctx.canonical_key)
+                    .is_some_and(|rec| rec.latest_status == TrainingLogStatus::Ac);
+                let solved = entry.status == TrainingLogStatus::Ac
+                    || effective_manual_solved
                     || solved_set.contains(&ctx.canonical_key);
                 let verdict = manual_status_verdict(entry.status).to_string();
                 let submitted_at = parse_rfc3339_to_unix_secs(&entry.at).unwrap_or(0);
@@ -1461,11 +1449,19 @@ pub fn practice_log_items(db: &SyncDb, workspace: &Workspace) -> Result<Vec<Prac
                 Some((_, cid, cname)) => (Some(cid), (!cname.is_empty()).then_some(cname)),
                 None => (None, None),
             };
+            let cleaned_title = rec.title.and_then(|t| {
+                let s = xcpc_domain::strip_problem_id_prefix(
+                    &t,
+                    &rec.display_key,
+                    Some(&rec.display_platform),
+                );
+                (!s.is_empty()).then_some(s)
+            });
             Some(PracticeLogItem {
                 key: format!("{}:{}", rec.canonical_key.0, rec.canonical_key.1),
                 platform: rec.display_platform,
                 problem_key: rec.display_key,
-                title: rec.title,
+                title: cleaned_title,
                 url: rec.url,
                 difficulty: rec.difficulty,
                 library_problem_id,
@@ -1961,7 +1957,7 @@ fn load_workspace_problem_maps(
 
 fn manual_status_verdict(status: TrainingLogStatus) -> &'static str {
     match status {
-        TrainingLogStatus::Ac | TrainingLogStatus::Upsolved => "AC",
+        TrainingLogStatus::Ac => "AC",
         TrainingLogStatus::Attempted => "ATTEMPTED",
         TrainingLogStatus::Todo => "TODO",
         TrainingLogStatus::Clear => "CLEAR",
@@ -2173,10 +2169,7 @@ fn resolve_manual_log_problems(
             continue;
         };
         let ts = parse_rfc3339_to_unix_secs(&entry.at).unwrap_or(0);
-        let is_ac = matches!(
-            entry.status,
-            TrainingLogStatus::Ac | TrainingLogStatus::Upsolved
-        );
+        let is_ac = entry.status == TrainingLogStatus::Ac;
 
         let rec = map
             .entry(ctx.canonical_key.clone())
@@ -2347,7 +2340,7 @@ fn collect_workspace_training_info(
                     sources: meta.sources.clone(),
                 });
             }
-            TrainingStatus::None | TrainingStatus::Ac | TrainingStatus::Upsolved => {}
+            TrainingStatus::None | TrainingStatus::Ac => {}
         }
         problems_by_id.insert(id, meta);
     }
@@ -2420,6 +2413,10 @@ fn enrich_submission_row_difficulty(
     book: &DifficultyBook,
 ) {
     row.display_key = platform_problem_key(&row.platform, &row.problem_key);
+    if let Some(ref title) = row.problem_title {
+        let cleaned = xcpc_domain::strip_problem_id_prefix(title, &row.problem_key, Some(&row.platform));
+        row.problem_title = (!cleaned.is_empty()).then_some(cleaned);
+    }
     if let Some(d) = book.get(&row.platform, &row.problem_key) {
         row.difficulty = Some(d);
     }
@@ -2430,32 +2427,14 @@ fn enrich_submission_row_difficulty(
     }
 }
 
-/// Short platform abbreviation shown before problem keys (`CF`, `AT`, `LG`, `NC`, else uppercase).
+/// Short platform abbreviation shown before problem keys (delegates to Core's platform display table).
 pub(crate) fn platform_abbrev(platform: &str) -> String {
-    match platform {
-        "codeforces" => "CF".to_owned(),
-        "atcoder" => "AT".to_owned(),
-        "luogu" => "LG".to_owned(),
-        "nowcoder" => "NC".to_owned(),
-        other => other.to_ascii_uppercase(),
-    }
+    xcpc_domain::platform_short_name(platform, false)
 }
 
-/// `CF 165D`; local or platform-less keys stay as they are.
+/// `CF 165D`, `洛谷 P1000`, `AtCoder ABC300 A`; local or platform-less keys stay as they are.
 pub(crate) fn platform_problem_key(platform: &str, problem_key: &str) -> String {
-    let platform = platform.trim().to_ascii_lowercase();
-    if platform.is_empty() || platform == "local" {
-        return problem_key.to_owned();
-    }
-    let abbrev = platform_abbrev(&platform);
-    let already = problem_key
-        .get(..abbrev.len() + 1)
-        .is_some_and(|head| head.eq_ignore_ascii_case(&format!("{abbrev} ")));
-    if already {
-        problem_key.to_owned()
-    } else {
-        format!("{abbrev} {problem_key}")
-    }
+    xcpc_domain::format_platform_problem_key(platform, problem_key)
 }
 
 /// Converts days since 1970-01-01 to proleptic Gregorian `(year, month, day)`.

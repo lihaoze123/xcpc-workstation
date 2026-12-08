@@ -351,10 +351,18 @@ pub fn read_practice_meta(problem_dir: &Path) -> Result<PracticeMeta> {
             io(path.display(), e)
         }
     })?;
-    toml::from_str(&text).map_err(|e| Error::Invalid {
+    let mut meta: PracticeMeta = toml::from_str(&text).map_err(|e| Error::Invalid {
         path: path.display().to_string(),
         message: e.to_string().trim_end().to_owned(),
-    })
+    })?;
+    let key_part = meta
+        .problem_key
+        .split_once(':')
+        .map(|(_, k)| k)
+        .unwrap_or(&meta.problem_key);
+    let cleaned = xcpc_domain::strip_problem_id_prefix(&meta.title, key_part, Some(&meta.platform));
+    meta.title = cleaned;
+    Ok(meta)
 }
 
 /// Atomically writes `<problem_dir>/meta.toml` (temp file + rename).
@@ -1333,9 +1341,8 @@ fn open_or_create_from_parsed(
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        meta.title = title.to_owned();
-    } else if meta.title.trim().is_empty() {
-        meta.title = parsed.id.clone();
+        meta.title =
+            xcpc_domain::strip_problem_id_prefix(title, &parsed.id, Some(&parsed.platform));
     }
 
     if let Some(url) = spec
@@ -2319,7 +2326,7 @@ mod tests {
 
         let entry = ingest_companion_task(&root, &cfg, &task).unwrap();
         assert_eq!(entry.rel_path, "cf/1999/A");
-        assert_eq!(entry.meta.title, "A. A+B Again?");
+        assert_eq!(entry.meta.title, "A+B Again?");
         assert_eq!(entry.meta.time_limit_ms, 1000);
         assert_eq!(entry.meta.memory_limit_mb, 256);
         assert_eq!(entry.sample_count, 2);

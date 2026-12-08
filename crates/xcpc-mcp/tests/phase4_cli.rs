@@ -411,13 +411,13 @@ fn training_status_appends_logs_derives_status_and_handles_clear_and_readonly() 
     assert_eq!(j1["status"], "todo");
     assert!(ws.path().join("training/logs.jsonl").is_file());
 
-    // Mark p1 as upsolved
+    // Mark p1 as upsolved (legacy alias normalizes to ac)
     let j2 = parse_json_stdout(&run_xcpc(
         Some(ws.path()),
         data_dir.path(),
         &["training", "status", "p1", "upsolved", "--json"],
     ));
-    assert_eq!(j2["status"], "upsolved");
+    assert_eq!(j2["status"], "ac");
 
     // Clear manual override -> status returns to none (no synced DB yet)
     let j3 = parse_json_stdout(&run_xcpc(
@@ -462,13 +462,13 @@ fn training_status_appends_logs_derives_status_and_handles_clear_and_readonly() 
     assert_eq!(j4["synced"]["ac"], true);
     assert_eq!(j4["status"], "ac");
 
-    // With external AC, recording `upsolved` derives `upsolved`
+    // With external AC, recording `upsolved` normalizes to `ac`
     let j5 = parse_json_stdout(&run_xcpc(
         Some(ws.path()),
         data_dir.path(),
         &["training", "status", "p1", "upsolved", "--json"],
     ));
-    assert_eq!(j5["status"], "upsolved");
+    assert_eq!(j5["status"], "ac");
 
     // Read-only workspace refuses write
     let ro = run_xcpc(
@@ -1088,8 +1088,8 @@ fn mcp_training_tools_end_to_end_and_read_only_guard() {
     );
     assert_ne!(st["isError"], true);
     assert_eq!(st["structuredContent"]["ok"], true);
-    assert_eq!(st["structuredContent"]["recorded"], "upsolved");
-    assert_eq!(st["structuredContent"]["status"], "upsolved");
+    assert_eq!(st["structuredContent"]["recorded"], "ac");
+    assert_eq!(st["structuredContent"]["status"], "ac");
     assert_eq!(st["structuredContent"]["synced"]["ac"], true);
 
     // VP problems are addressed by their stable `board:` identity, no library problem needed.
@@ -1122,7 +1122,7 @@ fn mcp_training_tools_end_to_end_and_read_only_guard() {
         .unwrap();
     assert_eq!(last["source"]["platform"], "board");
     assert_eq!(last["source"]["id"], "local::icpc-2025-shenyang/F");
-    assert_eq!(last["status"], "upsolved");
+    assert_eq!(last["status"], "ac");
 
     // 4. `ingest_problem` from synced `(platform, problem_key)` enriches & creates, then deduplicates
     let ing1 = client.call_tool(

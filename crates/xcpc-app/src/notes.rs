@@ -192,10 +192,7 @@ pub fn select_notes_filtered<'a>(
 }
 
 fn is_done(status: xcpc_domain::TrainingStatus) -> bool {
-    matches!(
-        status,
-        xcpc_domain::TrainingStatus::Ac | xcpc_domain::TrainingStatus::Upsolved
-    )
+    status == xcpc_domain::TrainingStatus::Ac
 }
 
 fn note_view(note: Note) -> NoteView {

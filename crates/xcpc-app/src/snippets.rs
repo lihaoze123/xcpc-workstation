@@ -190,6 +190,16 @@ impl State {
             });
     }
 
+    pub fn suggest_snippet_slug(&self, title: &str) -> String {
+        let ws = self.core.lock().unwrap().workspace.clone();
+        let existing: std::collections::HashSet<String> = ws
+            .as_ref()
+            .and_then(|w| w.list_snippets().ok())
+            .map(|list| list.into_iter().collect())
+            .unwrap_or_default();
+        xcpc_domain::generate_unique_slug(title, "snippet", |cand| existing.contains(cand))
+    }
+
     pub fn create_snippet(
         &self,
         slug: &str,
@@ -207,7 +217,18 @@ impl State {
                 return ActionResult::err("invalid", format!("invalid snippet metadata: {e}"));
             }
         };
-        match ws.create_snippet(slug, &meta, code, notes) {
+        let effective_slug = if slug.trim().is_empty() {
+            let existing: std::collections::HashSet<String> = ws
+                .list_snippets()
+                .map(|list| list.into_iter().collect())
+                .unwrap_or_default();
+            xcpc_domain::generate_unique_slug(&meta.title, "snippet", |cand| {
+                existing.contains(cand)
+            })
+        } else {
+            slug.trim().to_owned()
+        };
+        match ws.create_snippet(&effective_slug, &meta, code, notes) {
             Ok(_) => {
                 self.invalidate_cache();
                 if code.is_some() {

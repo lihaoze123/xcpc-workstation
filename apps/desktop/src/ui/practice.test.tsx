@@ -120,12 +120,13 @@ describe("Phase 11C practice window (headless)", () => {
     await app.press("id:bench-sample-01-row");
     await app.waitFor("id:bench-sample-01-actual");
 
-    // Bottom bar: status menu (upsolving puts 已补 first) and notes.
-    expect(texts).toContain("待补");
+    // Bottom bar: status menu (3 states: 待做 / 尝试中 / 已过) and notes.
+    expect(texts).toContain("待做");
     await app.press("id:bench-status");
-    await app.waitUntil(() => app.texts().includes("移出做题"));
+    await app.waitUntil(() => app.texts().includes("已过"));
     const after = app.texts();
-    expect(after.lastIndexOf("已补")).toBeLessThan(after.lastIndexOf("已过"));
+    expect(after).toContain("尝试中");
+    expect(after).not.toContain("已补");
   });
 
   test("a run that cannot happen says why in place, with a way to the toolchain", async () => {

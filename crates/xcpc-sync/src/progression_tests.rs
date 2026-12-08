@@ -756,10 +756,11 @@ fn all_core_achievement_metrics_and_exact_date_backtracking() {
         .unwrap();
     }
 
+    let mut vp_post_contest_ac_keys = std::collections::HashSet::new();
     for i in 0..4 {
         ws.append_training_log(&TrainingLogEntry {
             at: crate::unix_secs_to_rfc3339_utc(day0 + 12 * day + i * 60),
-            status: TrainingLogStatus::Upsolved,
+            status: TrainingLogStatus::Ac,
             problem_id: None,
             source: None,
             title: Some(format!("Manual Upsolve {i}")),
@@ -770,11 +771,16 @@ fn all_core_achievement_metrics_and_exact_date_backtracking() {
             note: None,
         })
         .unwrap();
+        vp_post_contest_ac_keys.insert((
+            "local".to_owned(),
+            format!("title:manual upsolve {i}"),
+        ));
     }
 
     let opts = ProgressionOptions {
         tz_offset_secs: Some(0),
         now_unix: Some(day0 + 30 * day),
+        vp_post_contest_ac_keys,
         ..ProgressionOptions::default()
     };
     let prog = compute_progression(&db, Some(&ws), &opts).unwrap();

@@ -6,7 +6,7 @@ import type { BoardMedal, VpSession } from "../info/types";
 
 export type TimeWindow = "30d" | "90d" | "year" | "all";
 export type TrainingTab = "overview" | "practice" | "progression";
-export type ManualLogStatus = "ac" | "upsolved" | "attempted" | "todo";
+export type ManualLogStatus = "ac" | "attempted" | "todo";
 
 export interface ProblemSourceItem {
   platform: string;
@@ -241,6 +241,74 @@ export function drilldownFromTag(tag: string): SubmissionsFilter {
 
 const registeredPlatformNames = new Map<string, string>();
 
+export interface CorePlatformDisplayInfo {
+  id: string;
+  full_name: string;
+  full_name_en: string;
+  short_name: string;
+  short_name_en: string;
+}
+
+const corePlatformTable = new Map<string, CorePlatformDisplayInfo>();
+
+const DEFAULT_PLATFORM_TABLE: readonly CorePlatformDisplayInfo[] = [
+  { id: "luogu", full_name: "洛谷", full_name_en: "Luogu", short_name: "洛谷", short_name_en: "Luogu" },
+  { id: "codeforces", full_name: "Codeforces", full_name_en: "Codeforces", short_name: "CF", short_name_en: "CF" },
+  { id: "atcoder", full_name: "AtCoder", full_name_en: "AtCoder", short_name: "AtCoder", short_name_en: "AtCoder" },
+  { id: "qoj", full_name: "QOJ", full_name_en: "QOJ", short_name: "QOJ", short_name_en: "QOJ" },
+  { id: "nowcoder", full_name: "牛客", full_name_en: "NowCoder", short_name: "牛客", short_name_en: "NowCoder" },
+  { id: "vjudge", full_name: "VJudge", full_name_en: "VJudge", short_name: "VJudge", short_name_en: "VJudge" },
+  { id: "uoj", full_name: "UOJ", full_name_en: "UOJ", short_name: "UOJ", short_name_en: "UOJ" },
+  { id: "loj", full_name: "LibreOJ", full_name_en: "LibreOJ", short_name: "LOJ", short_name_en: "LOJ" },
+  { id: "hdu", full_name: "HDU", full_name_en: "HDU", short_name: "HDU", short_name_en: "HDU" },
+  { id: "poj", full_name: "POJ", full_name_en: "POJ", short_name: "POJ", short_name_en: "POJ" },
+  { id: "leetcode", full_name: "力扣", full_name_en: "LeetCode", short_name: "LC", short_name_en: "LC" },
+  { id: "acwing", full_name: "AcWing", full_name_en: "AcWing", short_name: "AcWing", short_name_en: "AcWing" },
+  { id: "pta", full_name: "PTA", full_name_en: "PTA", short_name: "PTA", short_name_en: "PTA" },
+  { id: "codechef", full_name: "CodeChef", full_name_en: "CodeChef", short_name: "CodeChef", short_name_en: "CodeChef" },
+  { id: "spoj", full_name: "SPOJ", full_name_en: "SPOJ", short_name: "SPOJ", short_name_en: "SPOJ" },
+  { id: "kattis", full_name: "Kattis", full_name_en: "Kattis", short_name: "Kattis", short_name_en: "Kattis" },
+  { id: "gym", full_name: "CF Gym", full_name_en: "CF Gym", short_name: "CF Gym", short_name_en: "CF Gym" },
+];
+
+for (const entry of DEFAULT_PLATFORM_TABLE) {
+  corePlatformTable.set(entry.id, entry);
+}
+
+const PLATFORM_ALIASES: Record<string, string> = {
+  cf: "codeforces",
+  lg: "luogu",
+  "洛谷": "luogu",
+  at: "atcoder",
+  ac: "atcoder",
+  nc: "nowcoder",
+  "牛客": "nowcoder",
+  vj: "vjudge",
+  libreoj: "loj",
+  hdoj: "hdu",
+  lc: "leetcode",
+  "力扣": "leetcode",
+  pintia: "pta",
+  cc: "codechef",
+  cfgym: "gym",
+  "cf-gym": "gym",
+};
+
+export function registerCorePlatformTable(entries: readonly CorePlatformDisplayInfo[]): void {
+  for (const entry of entries) {
+    const id = entry.id.trim().toLowerCase();
+    if (id) corePlatformTable.set(id, entry);
+  }
+}
+
+function resolvePlatformEntry(platform: string): CorePlatformDisplayInfo | undefined {
+  const raw = platform.trim();
+  if (!raw) return undefined;
+  const lower = raw.toLowerCase();
+  const canonical = PLATFORM_ALIASES[lower] ?? PLATFORM_ALIASES[raw] ?? lower;
+  return corePlatformTable.get(canonical);
+}
+
 /**
  * Registers plugin-declared display names (preferring `[oj].short_name` or manifest `name`)
  * so unknown/third-party OJ platforms render with their real casing instead of a naive capitalize fallback.
@@ -258,39 +326,88 @@ export function registerPlatformDisplayNames(
   }
 }
 
+/** Identity-surface full platform name (accounts, extensions, calendar, platform filter). */
 export function platformDisplayName(platform: string, isEn = false): string {
   const key = platform.trim().toLowerCase();
-  switch (key) {
-    case "local":
-      return isEn ? "Local" : "本地";
-    case "codeforces":
-      return "Codeforces";
-    case "atcoder":
-      return "AtCoder";
-    case "luogu":
-      return isEn ? "Luogu" : "洛谷";
-    case "nowcoder":
-      return isEn ? "NowCoder" : "牛客";
-    case "qoj":
-      return "QOJ";
-    case "uoj":
-      return "UOJ";
-    case "loj":
-      return "LOJ";
-    case "vjudge":
-      return "VJudge";
-    case "hdu":
-      return "HDU";
-    case "poj":
-      return "POJ";
-    case "uva":
-      return "UVA";
-    default: {
-      const registered = registeredPlatformNames.get(key);
-      if (registered) return registered;
-      return platform ? platform.charAt(0).toUpperCase() + platform.slice(1) : "";
+  if (key === "local") return isEn ? "Local" : "本地";
+  const core = resolvePlatformEntry(platform);
+  if (core) return isEn ? core.full_name_en : core.full_name;
+  const registered = registeredPlatformNames.get(key);
+  if (registered) return registered;
+  return platform ? platform.charAt(0).toUpperCase() + platform.slice(1) : "";
+}
+
+/** Problem-ID-surface short platform prefix (practice rows, mini window, sheets, palette). */
+export function platformShortName(platform: string, isEn = false): string {
+  const key = platform.trim().toLowerCase();
+  if (!key || key === "local" || key === "manual" || key === "board") return "";
+  const core = resolvePlatformEntry(platform);
+  if (core) return isEn ? core.short_name_en : core.short_name;
+  return platformDisplayName(platform, isEn);
+}
+
+/** Formats `<short_platform> <problem_key>` (e.g. `洛谷 P1000`, `CF 1900A`, `AtCoder ABC300 A`). */
+export function formatPlatformProblemKey(platform: string, problemKey: string, isEn = false): string {
+  const rawKey = problemKey.trim();
+  const key = platform.trim().toLowerCase();
+  const canonical = PLATFORM_ALIASES[key] ?? key;
+  let body = rawKey;
+  if (canonical === "atcoder") {
+    const idx = rawKey.lastIndexOf("_");
+    if (idx > 0 && idx < rawKey.length - 1) {
+      body = `${rawKey.slice(0, idx).toUpperCase()} ${rawKey.slice(idx + 1).toUpperCase()}`;
     }
   }
+  const prefix = platformShortName(platform, isEn);
+  if (!prefix) return body;
+  if (!body) return prefix;
+  if (body.toLowerCase().startsWith(prefix.toLowerCase())) {
+    const rest = body.slice(prefix.length);
+    if (!rest || rest.startsWith(" ") || rest.startsWith("-")) return body;
+    if (/^\d/.test(rest)) return `${prefix} ${rest}`;
+  }
+  return `${prefix} ${body}`;
+}
+
+/** Strips redundant problem-ID prefix from a title (for legacy/cached strings). */
+export function stripProblemIdPrefix(title: string, problemKey: string, platform?: string): string {
+  let cur = title.trim();
+  const key = problemKey.trim();
+  if (!cur || !key) return cur;
+  const norm = platform ? (PLATFORM_ALIASES[platform.trim().toLowerCase()] ?? platform.trim().toLowerCase()) : "";
+  if (norm === "local" || norm === "manual" || norm === "board") return cur;
+  const candidates = new Set<string>([key]);
+  if (platform) {
+    const formattedZh = formatPlatformProblemKey(platform, key, false);
+    const formattedEn = formatPlatformProblemKey(platform, key, true);
+    if (formattedZh) candidates.add(formattedZh);
+    if (formattedEn) candidates.add(formattedEn);
+    const shortZh = platformShortName(platform, false);
+    const shortEn = platformShortName(platform, true);
+    for (const p of [shortZh, shortEn]) {
+      if (p) {
+        candidates.add(`${p} ${key}`);
+        candidates.add(`${p}${key}`);
+      }
+    }
+  }
+  const sorted = [...candidates].filter(Boolean).sort((a, b) => b.length - a.length);
+  for (let pass = 0; pass < 2; pass++) {
+    let matched = false;
+    for (const pref of sorted) {
+      if (cur.length >= pref.length && cur.slice(0, pref.length).toLowerCase() === pref.toLowerCase()) {
+        const rest = cur.slice(pref.length);
+        if (!rest) return "";
+        if (/^[\s.:—–\-：、·/]/.test(rest)) {
+          cur = rest.replace(/^[\s.:—–\-：、·/]+/, "");
+          matched = true;
+          break;
+        }
+      }
+    }
+    if (!matched || !cur) break;
+  }
+  return cur;
 }
 
 export type VerdictTone = "ac" | "wa" | "tle" | "attempted" | "todo" | "other";
@@ -308,7 +425,7 @@ export function verdictTone(verdict: string): VerdictTone {
 export function verdictDisplayLabel(verdict: string, isEn = false): string {
   const v = verdict.trim().toUpperCase();
   if (v === "ATTEMPTED") return isEn ? "Attempted" : "尝试中";
-  if (v === "TODO") return isEn ? "Todo" : "待补";
+  if (v === "TODO") return isEn ? "Todo" : "待做";
   return verdict;
 }
 
@@ -703,7 +820,7 @@ export function formatSyncTimestamp(iso: string | null | undefined, neverText: s
 // ── 训练 → 做题 (Phase 10 §2) ────────────────────────────────────────────────
 
 /** A problem's status in 做题 (`none` only before it enters). */
-export type PracticeStatus = "none" | "todo" | "attempted" | "ac" | "upsolved";
+export type PracticeStatus = "none" | "todo" | "attempted" | "ac";
 
 /** A problem added to 做题 by hand (or from 提交 / 题单 / 技能树 / 正式赛补题). */
 export interface PracticeLogItem {
@@ -847,7 +964,7 @@ export interface PracticeCustomGroup {
 }
 
 export function isPracticeDone(status: PracticeStatus): boolean {
-  return status === "ac" || status === "upsolved";
+  return status === "ac";
 }
 
 /** Canonical lowercase key for matching problems across 提交 / 题单 / 做题. */

@@ -3983,6 +3983,16 @@ impl Preview {
         self.app.create_snippet(slug, meta_json, code, notes).into()
     }
 
+    /// Suggests a unique ASCII slug for a `"snippet"` or `"problem"` title (Chinese -> pinyin).
+    pub fn suggest_slug(&self, title: String, kind: String) -> String {
+        self.app.suggest_slug(title, kind)
+    }
+
+    /// Returns the Core platform display table (full & short names) as JSON.
+    pub fn platform_display_table_json(&self) -> JsonReportResultJs {
+        self.app.platform_display_table_json().into()
+    }
+
     /// Partially updates `snippets/<slug>/snippet.toml` via `toml_edit`.
     pub fn update_snippet_meta(&self, slug: String, patch_json: String) -> ActionResult {
         self.app.update_snippet_meta(slug, patch_json).into()

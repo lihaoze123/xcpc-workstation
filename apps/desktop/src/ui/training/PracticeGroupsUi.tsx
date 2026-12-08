@@ -82,7 +82,7 @@ export function GroupNameModal(props: {
   );
 }
 
-const STATUSES: readonly Exclude<PracticeStatus, "none">[] = ["todo", "attempted", "ac", "upsolved"];
+const STATUSES: readonly Exclude<PracticeStatus, "none">[] = ["todo", "attempted", "ac"];
 
 /** Entries for 「移入分组」: each group, then 「新建分组…」 and 「移出分组」. */
 export function moveMenuEntries(groups: readonly string[], current?: string): MenuEntry[] {

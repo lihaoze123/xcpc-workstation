@@ -535,8 +535,8 @@ module.exports = { syncSummary };
         TrainingStatus::Ac
     );
     assert_eq!(
-        derive_training_status(batch["p2"], Some(TrainingStatus::Upsolved)),
-        TrainingStatus::Upsolved
+        derive_training_status(batch["p2"], Some(TrainingStatus::Ac)),
+        TrainingStatus::Ac
     );
     assert_eq!(
         derive_training_status(batch["p3"], Some(TrainingStatus::Todo)),

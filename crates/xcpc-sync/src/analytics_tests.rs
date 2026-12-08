@@ -776,7 +776,7 @@ fn ingest_problem_url_cache_dedup_slug_collision_initial_status_and_readonly() {
         &IngestProblemRequest {
             platform: Some("CodeForces".into()),
             problem_key: Some("1999a".into()),
-            initial_status: Some(TrainingLogStatus::Upsolved),
+            initial_status: Some(TrainingLogStatus::Ac),
             ..Default::default()
         },
     )
@@ -785,7 +785,7 @@ fn ingest_problem_url_cache_dedup_slug_collision_initial_status_and_readonly() {
     assert_eq!(res2.problem_id, "cf-1999a");
     let logs2 = ws.read_training_logs().unwrap();
     assert_eq!(logs2.len(), 2);
-    assert_eq!(logs2[1].status, TrainingLogStatus::Upsolved);
+    assert_eq!(logs2[1].status, TrainingLogStatus::Ac);
 
     // 3. Slug collision: pre-create an unrelated problem at `cf-1999b`, then ingest CF 1999B -> `cf-1999b-2`
     ws.create_problem_with_options("cf-1999b", "Unrelated", &CreateProblemOptions::default())
@@ -933,7 +933,7 @@ fn manual_logs_merge_into_dashboard_with_zero_oj_accounts_and_handle_clear() {
     )
     .unwrap();
 
-    // 2. Standalone Upsolved yesterday (2026-11-23) -> forms 2-day streak with today
+    // 2. Standalone Ac yesterday (2026-11-23) -> forms 2-day streak with today
     log_training_record(
         &ws,
         data_dir.path(),
@@ -943,7 +943,7 @@ fn manual_logs_merge_into_dashboard_with_zero_oj_accounts_and_handle_clear() {
             platform: Some("gym".into()),
             difficulty: Some(Difficulty::Hard),
             tags: vec!["flows".into(), "graphs".into()],
-            status: TrainingLogStatus::Upsolved,
+            status: TrainingLogStatus::Ac,
             at: Some("2026-11-23T15:00:00Z".into()),
             ..Default::default()
         },
@@ -1165,7 +1165,7 @@ fn log_training_record_standalone_and_readonly() {
             platform: Some("custom".into()),
             difficulty: Some(Difficulty::Hard),
             tags: vec!["data structures".into(), "dp".into()],
-            status: TrainingLogStatus::Upsolved,
+            status: TrainingLogStatus::Ac,
             at: Some("2026-11-24T10:00:00Z".into()),
             note: Some("Lazy propagation".into()),
             ..Default::default()
@@ -1175,7 +1175,7 @@ fn log_training_record_standalone_and_readonly() {
 
     assert!(res.library_problem_id.is_none());
     assert!(res.entry.problem_id.is_none());
-    assert_eq!(res.entry.status, TrainingLogStatus::Upsolved);
+    assert_eq!(res.entry.status, TrainingLogStatus::Ac);
     assert_eq!(res.entry.difficulty, Some(Difficulty::Hard));
     assert!(ws.list_problems().unwrap().is_empty());
 
@@ -1867,9 +1867,7 @@ fn recent_official_contests_aggregates_unsolved_and_preserves_contest_group_note
     };
     ws.append_training_log(&entry).unwrap();
 
-    assert!(
-        set_practice_status(&db, &ws, "codeforces:1999b", TrainingLogStatus::Upsolved).unwrap()
-    );
+    assert!(set_practice_status(&db, &ws, "codeforces:1999b", TrainingLogStatus::Ac).unwrap());
     let items = practice_log_items(&db, &ws).unwrap();
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].contest_id.as_deref(), Some("1999"));
@@ -1877,5 +1875,5 @@ fn recent_official_contests_aggregates_unsolved_and_preserves_contest_group_note
         items[0].contest_name.as_deref(),
         Some("Codeforces Round 964 (Div. 4)")
     );
-    assert_eq!(items[0].status, TrainingStatus::Upsolved);
+    assert_eq!(items[0].status, TrainingStatus::Ac);
 }

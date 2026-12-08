@@ -187,7 +187,7 @@ describe("Training space helpers & drill-down state", () => {
     expect(verdictTone("TODO")).toBe("todo");
     expect(verdictDisplayLabel("ATTEMPTED", false)).toBe("尝试中");
     expect(verdictDisplayLabel("ATTEMPTED", true)).toBe("Attempted");
-    expect(verdictDisplayLabel("TODO", false)).toBe("待补");
+    expect(verdictDisplayLabel("TODO", false)).toBe("待做");
     expect(verdictDisplayLabel("TODO", true)).toBe("Todo");
 
     // Chinese tag localization & English / unknown fallback
@@ -478,12 +478,12 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
     const texts = app.texts();
     expect(texts.indexOf("C")).toBeLessThan(texts.indexOf("D"));
 
-    // Status through the floating bar: 已补 leaves 待做
+    // Status through the floating bar: 已过 leaves 待做
     await app.press("id:practice-row-board:icpc-sy/C-check");
     await app.waitFor("id:practice-batch-bar");
     await app.press("id:practice-batch-status");
-    await app.press("已补");
-    expect(app.texts().join(" ")).toContain("board:icpc-sy/C=upsolved");
+    await app.press("已过 >> nth=1");
+    expect(app.texts().join(" ")).toContain("board:icpc-sy/C=ac");
     await app.waitUntil(() => !app.shows("id:practice-row-board:icpc-sy/C"));
 
     // A collapsed section hides its rows

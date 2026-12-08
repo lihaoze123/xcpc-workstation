@@ -1698,6 +1698,7 @@ impl Server {
             now_unix: Some(crate::current_unix_secs()),
             verified_snippets_override: None,
             difficulty_resolver,
+            ..Default::default()
         };
         let progression =
             xcpc_sync::compute_progression(&db, Some(&self.ws), &opts).map_err(sync_err)?;
@@ -1775,6 +1776,7 @@ impl Server {
             now_unix: Some(crate::current_unix_secs()),
             verified_snippets_override: None,
             difficulty_resolver: None,
+            ..Default::default()
         };
         let progression =
             xcpc_sync::compute_progression(&db, Some(&self.ws), &opts).map_err(sync_err)?;
@@ -1806,6 +1808,7 @@ impl Server {
             now_unix: Some(crate::current_unix_secs()),
             verified_snippets_override: None,
             difficulty_resolver: None,
+            ..Default::default()
         };
         let progression =
             xcpc_sync::compute_progression(&db, Some(&self.ws), &opts).map_err(sync_err)?;
@@ -1840,6 +1843,7 @@ impl Server {
             now_unix: Some(crate::current_unix_secs()),
             verified_snippets_override: None,
             difficulty_resolver: None,
+            ..Default::default()
         };
         let progression =
             xcpc_sync::compute_progression(&db, Some(&self.ws), &opts).map_err(sync_err)?;
@@ -1884,6 +1888,7 @@ impl Server {
             now_unix: Some(crate::current_unix_secs()),
             verified_snippets_override: None,
             difficulty_resolver: None,
+            ..Default::default()
         };
         let progression =
             xcpc_sync::compute_progression(&db, Some(&self.ws), &opts).map_err(sync_err)?;
@@ -2552,6 +2557,7 @@ impl Server {
             now_unix: Some(crate::current_unix_secs()),
             verified_snippets_override: None,
             difficulty_resolver: None,
+            ..Default::default()
         };
         let progression =
             xcpc_sync::compute_progression(&db, Some(&self.ws), &opts).map_err(sync_err)?;
@@ -2619,6 +2625,7 @@ impl Server {
             now_unix: Some(crate::current_unix_secs()),
             verified_snippets_override: None,
             difficulty_resolver: None,
+            ..Default::default()
         };
         let current_nodes = if parsed_status == xcpc_domain::SkillManualStatus::Proficient {
             Some(
@@ -3526,13 +3533,13 @@ fn training_tools() -> Value {
         {
             "name": "set_training_status",
             "title": "Set training status",
-            "description": "Append a personal training status change (`todo`, `attempted`, `ac`, `upsolved`, or `clear`) to `training/logs.jsonl` \
+            "description": "Append a personal training status change (`todo`, `attempted`, `ac`, or `clear`) to `training/logs.jsonl` \
                 and return the updated derived status (never writes training status into `problem.toml`). Refused under `--read-only`.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "problem_id": { "type": "string", "description": "Workspace problem ID (slug under problems/), or `board:<board_contest_id>/<label>` for a VP problem." },
-                    "status": { "type": "string", "enum": ["todo", "attempted", "ac", "upsolved", "clear"], "description": "Training status to record." },
+                    "status": { "type": "string", "enum": ["todo", "attempted", "ac", "clear"], "description": "Training status to record." },
                     "platform": { "type": "string", "description": "Optional external OJ platform (must be paired with `source_id`; defaults to problem's first `[[source]]`)." },
                     "source_id": { "type": "string", "description": "Optional external problem key/ID (must be paired with `platform`)." },
                 },
@@ -3557,7 +3564,7 @@ fn training_tools() -> Value {
                     "title": { "type": "string", "description": "Optional explicit problem title override." },
                     "tags": { "type": "array", "items": { "type": "string" }, "description": "Optional explicit tags list." },
                     "difficulty": { "type": "integer", "minimum": 1, "maximum": 5, "description": "Optional difficulty 1-5 for `problem.toml`, only when the user gave one." },
-                    "initial_status": { "type": "string", "enum": ["todo", "attempted", "ac", "upsolved", "clear"], "description": "Optional initial training status to append to `training/logs.jsonl`." },
+                    "initial_status": { "type": "string", "enum": ["todo", "attempted", "ac", "clear"], "description": "Optional initial training status to append to `training/logs.jsonl`." },
                 },
                 "additionalProperties": false,
             },
@@ -3577,7 +3584,7 @@ fn training_tools() -> Value {
                     "platform": { "type": "string", "description": "Optional platform label (e.g. codeforces, luogu, local)." },
                     "difficulty": { "type": "integer", "minimum": 1, "maximum": 5, "description": "Optional difficulty 1-5, only when the user gave one." },
                     "tags": { "type": "array", "items": { "type": "string" }, "description": "Optional tags list." },
-                    "status": { "type": "string", "enum": ["todo", "attempted", "ac", "upsolved", "clear"], "description": "Training status to record (default \"ac\")." },
+                    "status": { "type": "string", "enum": ["todo", "attempted", "ac", "clear"], "description": "Training status to record (default \"ac\")." },
                     "at": { "type": "string", "description": "Optional RFC 3339 timestamp (defaults to current UTC time)." },
                     "note": { "type": "string", "description": "Optional short note for this training entry." },
                 },
@@ -3662,7 +3669,7 @@ fn training_tools() -> Value {
             "name": "get_practice_view",
             "title": "Get practice queue view",
             "description": "Read-only aggregated view of the user's training practice queue: active and past VP contest upsolve groups, \
-                imported official OJ contest upsolve groups, open loose problems (`todo`/`attempted`), completed loose problems (`ac`/`upsolved`), \
+                contest groups, open loose problems (`todo`/`attempted`), solved loose problems (`ac`), \
                 derived contest groupings, and custom practice groups.",
             "inputSchema": {
                 "type": "object",

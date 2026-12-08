@@ -1264,17 +1264,17 @@ pub fn builtin_default_achievements() -> Vec<AchievementDef> {
         },
         AchievementDef {
             id: "upsolve-volume".to_owned(),
-            title: LocalizedText::bilingual("亡羊补牢", "Upsolve Discipline"),
+            title: LocalizedText::bilingual("亡羊补牢", "Post-Contest Comeback"),
             description: LocalizedText::bilingual(
-                "赛后补完 {n} 道题",
-                "Upsolve {n} problems after contests",
+                "过掉 {n} 道比赛中没做出来的题",
+                "Solve {n} problems missed in contests",
             ),
             icon: "rotate-ccw".to_owned(),
             kind: AchievementKind::Tiered,
             hidden_hint: LocalizedText::default(),
             tiers: vec![5, 20, 50, 120],
             display_tier: None,
-            unit: LocalizedText::bilingual("题", "upsolved"),
+            unit: LocalizedText::bilingual("题", "problems"),
             rule: AchievementRule {
                 upsolved_only: true,
                 ..AchievementRule::new(AchievementMetric::AcCount)

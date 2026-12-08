@@ -1178,6 +1178,28 @@ impl State {
 
     // ---- Phase 8: Training Progression (Skill Tree, Problem Sheets & Achievements) -----
 
+    fn vp_upsolve_keys(
+        &self,
+        ws: Option<&Workspace>,
+        db: &SyncDb,
+    ) -> std::collections::HashSet<(String, String)> {
+        let Some(ws) = ws else {
+            return std::collections::HashSet::new();
+        };
+        let Ok((_, svc)) = self.open_info_service() else {
+            return std::collections::HashSet::new();
+        };
+        crate::practice::vp_post_contest_ac_keys(&svc, ws, db)
+    }
+
+    pub fn platform_display_table_json(&self) -> JsonReportResultJs {
+        let table = xcpc_domain::platform_display_table();
+        match serde_json::to_string(&table) {
+            Ok(json) => JsonReportResultJs::ok(Some(json), None),
+            Err(e) => JsonReportResultJs::err("serialize", e.to_string()),
+        }
+    }
+
     pub(crate) fn compute_current_progression(
         &self,
         preset: Option<String>,
@@ -1195,6 +1217,7 @@ impl State {
             .map(|s| s.trim().to_owned())
             .filter(|s| !s.is_empty());
         let difficulty_resolver = Some(DifficultyResolver::from_data_dir(&dir));
+        let vp_post_contest_ac_keys = self.vp_upsolve_keys(ws.as_ref(), &db);
         let opts = ProgressionOptions {
             preset_override,
             workspace_key: Some(progression_workspace_key(ws.as_ref())),
@@ -1205,6 +1228,7 @@ impl State {
             now_unix: Some(current_unix_secs()),
             verified_snippets_override: None,
             difficulty_resolver,
+            vp_post_contest_ac_keys,
         };
         compute_progression(&db, ws.as_ref(), &opts)
             .map_err(|err| JsonReportResultJs::from_sync_error(&err))
@@ -1293,6 +1317,7 @@ impl State {
             now_unix: Some(current_unix_secs()),
             verified_snippets_override: None,
             difficulty_resolver,
+            vp_post_contest_ac_keys: self.vp_upsolve_keys(Some(&ws), &db),
         };
         match compute_progression(&db, Some(&ws), &opts) {
             Ok(progression) => match serde_json::to_string(&progression) {
@@ -1368,6 +1393,7 @@ impl State {
             now_unix: Some(current_unix_secs()),
             verified_snippets_override: None,
             difficulty_resolver,
+            vp_post_contest_ac_keys: self.vp_upsolve_keys(Some(&ws), &db),
         };
         let current_nodes = if parsed_status == SkillManualStatus::Proficient {
             match compute_progression(&db, Some(&ws), &opts) {
@@ -1431,6 +1457,7 @@ impl State {
             now_unix: Some(now_unix),
             verified_snippets_override: None,
             difficulty_resolver,
+            vp_post_contest_ac_keys: self.vp_upsolve_keys(ws.as_ref(), &db),
         };
         let progression = match compute_progression(&db, ws.as_ref(), &opts) {
             Ok(p) => p,
@@ -1790,7 +1817,7 @@ impl State {
                         ok: false,
                         code: Some("invalid".to_owned()),
                         error: Some(format!(
-                            "invalid training status '{raw}' (expected todo|attempted|ac|upsolved|clear)"
+                            "invalid training status '{raw}' (expected todo|attempted|ac|clear)"
                         )),
                         ..Default::default()
                     };

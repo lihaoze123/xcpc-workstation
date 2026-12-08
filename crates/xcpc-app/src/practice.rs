@@ -236,7 +236,7 @@ pub struct PracticeBoardProblem {
 }
 
 fn is_done(status: TrainingStatus) -> bool {
-    matches!(status, TrainingStatus::Ac | TrainingStatus::Upsolved)
+    status == TrainingStatus::Ac
 }
 
 fn contest_labels(svc: &InfoService, contest_id: &str) -> Option<(Vec<String>, Value)> {
@@ -557,7 +557,11 @@ fn vp_group(
                 status = lift_by_oj(status, synced, latest_oj_ac_at, latest_at);
                 problem_key = Some(oj.id.clone());
                 if let Ok(Some(meta)) = db.lookup_problem_meta(&oj.platform, &oj.id) {
-                    title = meta.title.filter(|s| !s.trim().is_empty());
+                    title = meta
+                        .title
+                        .filter(|s| !s.trim().is_empty())
+                        .map(|t| xcpc_domain::strip_problem_id_prefix(&t, &oj.id, Some(&oj.platform)))
+                        .filter(|s| !s.is_empty());
                     rating = meta.raw_rating;
                     if let Some(display) = resolver.resolve_display(&oj.platform, rating) {
                         difficulty_label = Some(display.label);
@@ -659,8 +663,8 @@ fn latest_manual_event(
         })
 }
 
-/// An OJ AC on a bound problem means it was upsolved (unless it was already solved in the VP,
-/// or the user explicitly set `todo`/`attempted` *after* the latest OJ AC timestamp per §1.5).
+/// An OJ AC on a bound problem lifts it to `Ac` (unless the user explicitly set
+/// `todo`/`attempted` *after* the latest OJ AC timestamp per §1.5).
 fn lift_by_oj(
     status: TrainingStatus,
     synced: SyncedProblemStatus,
@@ -674,12 +678,39 @@ fn lift_by_oj(
         {
             return status;
         }
-        TrainingStatus::Upsolved
+        TrainingStatus::Ac
     } else if synced.attempted && matches!(status, TrainingStatus::None | TrainingStatus::Todo) {
         TrainingStatus::Attempted
     } else {
         status
     }
+}
+
+/// Returns canonical `(platform, problem_key)` pairs for problems that were NOT AC'd during a VP
+/// but are now effectively `Ac` (either via bound OJ AC or manual `ac` log), used by progression
+/// achievements ("亡羊补牢").
+pub fn vp_post_contest_ac_keys(
+    svc: &InfoService,
+    ws: &Workspace,
+    db: &SyncDb,
+) -> std::collections::HashSet<(String, String)> {
+    let mut keys = std::collections::HashSet::new();
+    let Ok(view) = practice_view(svc, ws, db) else {
+        return keys;
+    };
+    for group in view.vp_groups {
+        for prob in group.problems {
+            if prob.vp_status != TrainingStatus::Ac && prob.status == TrainingStatus::Ac {
+                if let (Some(p), Some(k)) = (&prob.platform, &prob.problem_key) {
+                    keys.insert((p.trim().to_ascii_lowercase(), k.trim().to_ascii_lowercase()));
+                }
+                if let Some((p, k)) = prob.key.split_once(':') {
+                    keys.insert((p.trim().to_ascii_lowercase(), k.trim().to_ascii_lowercase()));
+                }
+            }
+        }
+    }
+    keys
 }
 
 /// Resolves `url` with the enabled OJ plugins (offline) into a bound problem.

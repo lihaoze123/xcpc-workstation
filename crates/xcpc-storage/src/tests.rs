@@ -2496,7 +2496,7 @@ fn training_logs_atomic_append_read_clear_and_derivation() {
         TrainingStatus::Attempted
     );
 
-    // Manual upsolved + external AC -> Upsolved.
+    // Manual ac + external AC -> Ac.
     ws.append_training_log(&TrainingLogEntry::for_problem(
         "2026-11-24T11:00:00Z",
         None,
@@ -2506,7 +2506,7 @@ fn training_logs_atomic_append_read_clear_and_derivation() {
             url: None,
             difficulty: None,
         }),
-        TrainingLogStatus::Upsolved,
+        TrainingLogStatus::Ac,
     ))
     .unwrap();
     assert_eq!(
@@ -2519,7 +2519,7 @@ fn training_logs_atomic_append_read_clear_and_derivation() {
             },
         )
         .unwrap(),
-        TrainingStatus::Upsolved
+        TrainingStatus::Ac
     );
 
     // Clear resets manual override -> external AC yields Ac, no sync yields None.

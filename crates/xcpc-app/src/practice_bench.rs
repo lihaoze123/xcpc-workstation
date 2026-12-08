@@ -1056,7 +1056,14 @@ impl State {
             ..Default::default()
         };
         match xcpc_judge::run_cpp_samples(&req, None) {
-            Ok(report) => ok_json(&report),
+            Ok(report) => {
+                // Phase 11 §2.3: local judge failure auto-transitions `todo` -> `attempted`
+                // without downgrading `ac`.
+                if !report.ok {
+                    self.auto_mark_attempted_if_todo(&meta);
+                }
+                ok_json(&report)
+            }
             Err(e) => judge_err(e),
         }
     }
@@ -1130,25 +1137,57 @@ impl State {
         spawn_editor(&program, &args, &dir)
     }
 
-    /// Records the directory's problem as 已过 (`ac`) or 已补 (`upsolved`) in 做题.
+    /// Records the directory's problem status (`todo` / `attempted` / `ac`) in 做题.
+    /// Legacy `"upsolved"` normalizes to `"ac"`.
     pub fn practice_mark(&self, dir: &str, status: &str) -> JsonReportResultJs {
         let (_, dir) = match self.practice_dir(dir) {
             Ok(p) => p,
             Err(e) => return e,
         };
-        if !matches!(status, "ac" | "upsolved" | "attempted" | "todo") {
-            return err_json("invalid_status", format!("不支持的状态：{status}"));
-        }
+        let normalized = match status.trim().to_ascii_lowercase().as_str() {
+            "ac" | "upsolved" => "ac",
+            "attempted" => "attempted",
+            "todo" => "todo",
+            _ => return err_json("invalid_status", format!("不支持的状态：{status}")),
+        };
         let meta = match read_practice_meta(&dir) {
             Ok(m) => m,
             Err(e) => return storage_err(e),
         };
-        let res = self.training_log_record(&log_request_json(&meta, status, false));
+        let res = self.training_log_record(&log_request_json(&meta, normalized, false));
         if res.ok {
             ok_json(&serde_json::json!({ "log_key": practice_log_key(&meta.problem_key) }))
         } else {
             err_json("training", res.error.unwrap_or_default())
         }
+    }
+
+    /// Transitions a problem from `todo` (or unlogged) to `attempted` after a local judge failure.
+    /// Never downgrades an already-`ac` problem.
+    fn auto_mark_attempted_if_todo(&self, meta: &PracticeMeta) {
+        if meta.platform == "vp" {
+            return;
+        }
+        let Some(ws) = self.practice_ws() else {
+            return;
+        };
+        if ws.is_read_only() {
+            return;
+        }
+        let log_key = practice_log_key(&meta.problem_key);
+        let Ok(dir) = self.effective_data_dir() else {
+            return;
+        };
+        let Ok(db) = xcpc_sync::SyncDb::open(&dir) else {
+            return;
+        };
+        if let Ok(items) = xcpc_sync::practice_log_items(&db, &ws)
+            && let Some(item) = items.iter().find(|it| it.key == log_key)
+            && item.status != xcpc_domain::TrainingStatus::Todo
+        {
+            return;
+        }
+        let _ = self.training_log_record(&log_request_json(meta, "attempted", false));
     }
 
     /// Saves a Competitive Companion task and lists it in 做题 as 待补 (unless it has a status).

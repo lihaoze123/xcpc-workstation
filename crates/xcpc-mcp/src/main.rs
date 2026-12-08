@@ -762,7 +762,7 @@ enum TrainingCommand {
     Status {
         /// Problem ID (slug under problems/), or `board:<board_contest_id>/<label>` for a VP problem.
         problem_id: String,
-        /// Status to record (`todo`, `attempted`, `ac`, `upsolved`, or `clear`).
+        /// Status to record (`todo`, `attempted`, `ac`, or `clear`).
         status: TrainingStatusArg,
     },
     /// Show personal training dashboard metrics, streaks, rating curves, difficulty distribution, and tags.
@@ -827,7 +827,7 @@ enum TrainingCommand {
         /// Problem title (required for standalone logs unless resolved from URL / problem).
         #[arg(long)]
         title: Option<String>,
-        /// Training status to record (`ac`, `upsolved`, `attempted`, `todo`, or `clear`).
+        /// Training status to record (`ac`, `attempted`, `todo`, or `clear`).
         #[arg(long, default_value = "ac")]
         status: TrainingStatusArg,
         /// Your difficulty, 1 (very easy) to 5 (very hard).
@@ -986,8 +986,8 @@ impl TimeWindowArg {
 enum TrainingStatusArg {
     Todo,
     Attempted,
+    #[value(alias = "upsolved")]
     Ac,
-    Upsolved,
     Clear,
 }
 
@@ -997,7 +997,6 @@ impl TrainingStatusArg {
             TrainingStatusArg::Todo => TrainingLogStatus::Todo,
             TrainingStatusArg::Attempted => TrainingLogStatus::Attempted,
             TrainingStatusArg::Ac => TrainingLogStatus::Ac,
-            TrainingStatusArg::Upsolved => TrainingLogStatus::Upsolved,
             TrainingStatusArg::Clear => TrainingLogStatus::Clear,
         }
     }
@@ -5398,6 +5397,7 @@ fn run_training(cli: &Cli, action: &TrainingCommand) -> Result<ExitCode, Fatal> 
                 now_unix: Some(current_unix_secs()),
                 verified_snippets_override: None,
                 difficulty_resolver,
+                ..Default::default()
             };
             let progression = xcpc_sync::compute_progression(&db, ws.as_ref(), &opts)?;
 
@@ -5464,6 +5464,7 @@ fn run_training(cli: &Cli, action: &TrainingCommand) -> Result<ExitCode, Fatal> 
                 now_unix: Some(current_unix_secs()),
                 verified_snippets_override: None,
                 difficulty_resolver,
+                ..Default::default()
             };
             let progression = xcpc_sync::compute_progression(&db, Some(&ws), &opts)?;
             let updated_node = progression.nodes.iter().find(|n| n.id == node_id).cloned();
@@ -5539,6 +5540,7 @@ fn run_training(cli: &Cli, action: &TrainingCommand) -> Result<ExitCode, Fatal> 
                 now_unix: Some(current_unix_secs()),
                 verified_snippets_override: None,
                 difficulty_resolver,
+                ..Default::default()
             };
             let manual_status = status.into_manual_status();
             let current_nodes = if manual_status == xcpc_domain::SkillManualStatus::Proficient {
@@ -5643,6 +5645,7 @@ fn run_training_sheets(cli: &Cli, action: &TrainingSheetsCommand) -> Result<Exit
                 now_unix: Some(current_unix_secs()),
                 verified_snippets_override: None,
                 difficulty_resolver: None,
+                ..Default::default()
             };
             let progression = xcpc_sync::compute_progression(&db, ws.as_ref(), &opts)?;
             if cli.json {
@@ -5676,6 +5679,7 @@ fn run_training_sheets(cli: &Cli, action: &TrainingSheetsCommand) -> Result<Exit
                 now_unix: Some(current_unix_secs()),
                 verified_snippets_override: None,
                 difficulty_resolver: None,
+                ..Default::default()
             };
             let progression = xcpc_sync::compute_progression(&db, ws.as_ref(), &opts)?;
             let target = sheet_id.trim();

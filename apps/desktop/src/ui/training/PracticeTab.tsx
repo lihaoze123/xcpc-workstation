@@ -46,7 +46,7 @@ export type { PracticeFilter } from "./practiceGroups";
 type SetStatus = (key: string, status: PracticeStatus | "clear") => void;
 type BindResult = { ok: boolean; error?: string | null; reportJson?: string | null };
 
-const STATUS_ORDER: readonly Exclude<PracticeStatus, "none">[] = ["todo", "attempted", "ac", "upsolved"];
+const STATUS_ORDER: readonly Exclude<PracticeStatus, "none">[] = ["todo", "attempted", "ac"];
 
 export function practiceStatusLabel(status: PracticeStatus): string {
   return status === "none" ? t("training.practice.status.todo") : t(`training.practice.status.${status}`);
@@ -58,7 +58,7 @@ function openExternal(url: string | null | undefined) {
   if (!res.ok && res.error) showToast({ tone: "issues", text: res.error });
 }
 
-/** The quiet status mark at a row's end: 尝试中 ✗, 已过 ✓, 已补 ✓ 补; 待补 shows nothing. */
+/** The quiet status mark at a row's end: 尝试中 ✗, 已过 ✓; 待做 shows nothing. */
 function StatusMark(props: { status: PracticeStatus; testID: string }) {
   return (
     <View
@@ -70,11 +70,6 @@ function StatusMark(props: { status: PracticeStatus; testID: string }) {
         <Icon name="x" size="sm" tone="chart-4" />
       </If>
       <If when={isPracticeDone(props.status)}>
-        <If when={props.status === "upsolved"}>
-          <Text style={{ fontSize: FONT_SIZE.micro, numberOfLines: 1 }} class="text-muted-foreground">
-            {t("training.practice.upsolvedMark")}
-          </Text>
-        </If>
         <Icon name="check" size="sm" tone="chart-2" />
       </If>
     </View>

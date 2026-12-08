@@ -3688,7 +3688,7 @@ module.exports = { parseProblemUrl };
             [
                 ("B", TrainingStatus::Attempted),
                 ("A", TrainingStatus::Ac),
-                ("C", TrainingStatus::Upsolved),
+                ("C", TrainingStatus::Ac),
             ]
         );
         assert_eq!(group.problems[0].key, format!("board:{contest_id}/B"));
@@ -3707,7 +3707,7 @@ module.exports = { parseProblemUrl };
             "2026-12-04T01:00:00Z",
             None,
             Some(ProblemSource::board(&contest_id, "B")),
-            TrainingLogStatus::Upsolved,
+            TrainingLogStatus::Ac,
         ))
         .unwrap();
         let view = crate::practice::practice_view(&svc, &ws, &db).unwrap();

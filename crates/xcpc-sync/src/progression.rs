@@ -87,6 +87,9 @@ pub struct ProgressionOptions {
     pub verified_snippets_override: Option<Vec<VerifiedSnippetRecord>>,
     /// Optional native difficulty display resolver (when `None`, defaults to built-in plugin specs).
     pub difficulty_resolver: Option<DifficultyResolver>,
+    /// Canonical `(platform, problem_key)` pairs missed during a VP and AC'd afterwards,
+    /// used to evaluate post-contest comeback achievements without reading legacy `upsolved` logs.
+    pub vp_post_contest_ac_keys: HashSet<(String, String)>,
 }
 
 /// Resolved 3-tier definitions (base preset -> plugin overlays -> workspace `training/progression.toml`).
@@ -743,7 +746,7 @@ pub fn compute_progression(
         .expect("difficulty resolver initialized");
 
     // 3. Build unified deduplicated AC problems + submission event timelines.
-    let history = build_full_history(
+    let mut history = build_full_history(
         &submissions,
         &manual_logs,
         &problems_by_id,
@@ -752,6 +755,13 @@ pub fn compute_progression(
         &contest_windows,
         &book,
     );
+    if !opts.vp_post_contest_ac_keys.is_empty() {
+        for p in &mut history.solved_problems {
+            if opts.vp_post_contest_ac_keys.contains(&p.canonical_key) {
+                p.is_upsolved = true;
+            }
+        }
+    }
 
     // 3b. Load 3-tier problem sheets and evaluate per-item AC status & bidirectional bindings.
     let loaded_sheets =
@@ -1226,7 +1236,6 @@ fn merge_manual_logs_into_history(
         problem_id: Option<String>,
         latest_status: TrainingLogStatus,
         effective_ac_at: Option<i64>,
-        ever_upsolved: bool,
     }
 
     let mut resolved: HashMap<(String, String), ManualState> = HashMap::new();
@@ -1376,7 +1385,6 @@ fn merge_manual_logs_into_history(
                 problem_id: linked_pid.clone(),
                 latest_status: entry.status,
                 effective_ac_at: None,
-                ever_upsolved: false,
             });
 
         if title.is_some() {
@@ -1399,24 +1407,14 @@ fn merge_manual_logs_into_history(
                     st.effective_ac_at = Some(ts);
                 }
             }
-            TrainingLogStatus::Upsolved => {
-                st.ever_upsolved = true;
-                if st.effective_ac_at.is_none() {
-                    st.effective_ac_at = Some(ts);
-                }
-            }
             TrainingLogStatus::Clear | TrainingLogStatus::Attempted | TrainingLogStatus::Todo => {
                 st.effective_ac_at = None;
-                st.ever_upsolved = false;
             }
         }
     }
 
     for ms in resolved.into_values() {
-        let is_ac = matches!(
-            ms.latest_status,
-            TrainingLogStatus::Ac | TrainingLogStatus::Upsolved
-        );
+        let is_ac = ms.latest_status == TrainingLogStatus::Ac;
         if !is_ac {
             continue;
         }
@@ -1431,9 +1429,6 @@ fn merge_manual_logs_into_history(
         norm_tags.dedup();
 
         if let Some(existing) = solved_map.get_mut(&ms.canonical) {
-            if ms.ever_upsolved {
-                existing.is_upsolved = true;
-            }
             let mut merged: HashSet<String> = existing.norm_tags.iter().cloned().collect();
             for t in norm_tags {
                 merged.insert(t);
@@ -1473,7 +1468,7 @@ fn merge_manual_logs_into_history(
                     difficulty: eff_diff,
                     norm_tags,
                     first_ac_at: ac_at,
-                    is_upsolved: ms.ever_upsolved,
+                    is_upsolved: false,
                     in_contest_ac: false,
                     has_oj_submissions: false,
                     clean_first_ac: false,

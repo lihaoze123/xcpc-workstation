@@ -401,7 +401,7 @@ pub fn add_workspace_sheet_item(
 
 /// Resolves the status to write when unchecking AC on a problem sheet item (Phase 10.5 §1.5):
 /// if the problem was explicitly in the practice queue (`todo` or `attempted`) before being
-/// marked `ac`/`upsolved` (after any prior `clear`), restore that open status instead of
+/// marked `ac` (after any prior `clear`), restore that open status instead of
 /// silently removing it from the practice queue with `clear`.
 fn restore_status_on_uncheck(
     logs: &[TrainingLogEntry],
@@ -422,7 +422,7 @@ fn restore_status_on_uncheck(
             TrainingLogStatus::Todo => restored = TrainingLogStatus::Todo,
             TrainingLogStatus::Attempted => restored = TrainingLogStatus::Attempted,
             TrainingLogStatus::Clear => restored = TrainingLogStatus::Clear,
-            TrainingLogStatus::Ac | TrainingLogStatus::Upsolved => {}
+            TrainingLogStatus::Ac => {}
         }
     }
     restored
