@@ -21,7 +21,6 @@ import { OjWebFetchProxyHost } from "./src/ui/ojWebSession";
 import { GetMoreModal } from "./src/ui/GetMoreModal";
 import { formatAppVersion, readAboutInfo, SettingsView } from "./src/ui/SettingsView";
 import { ShortcutsModal, shortcutsOpen } from "./src/ui/ShortcutsModal";
-import { BundlerModal } from "./src/ui/snippets/BundlerModal";
 import { NewSnippetModal, NewTrdModal } from "./src/ui/snippets/NewSnippetModal";
 import { NotesView } from "./src/ui/notes/NotesView";
 import { SnippetsView } from "./src/ui/snippets/SnippetsView";
@@ -592,7 +591,6 @@ function App() {
         </View>
         <Dialogs onJumpContest={(contestId) => jumpToContest(contestId)} />
         <UnfreezeDialog />
-        <BundlerModal />
         <NewSnippetModal />
         <NewTrdModal />
       </If>

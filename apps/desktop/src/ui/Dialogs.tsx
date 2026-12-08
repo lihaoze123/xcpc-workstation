@@ -112,6 +112,7 @@ function NewProblem(props: { open: boolean; addTo?: string; initialGroup?: strin
   const title = signal("");
   const idTouched = signal(false);
   const titleTouched = signal(false);
+  const showAdvanced = signal(false);
   const resolvingUrl = signal(false);
   const resolved = signal<ResolvedProblemUrlJs | undefined>(undefined);
   const urlError = signal<string | undefined>(undefined);
@@ -123,6 +124,7 @@ function NewProblem(props: { open: boolean; addTo?: string; initialGroup?: strin
     if (!isOpen) return;
     untracked(() => {
       selectedGroup.set(nextGroup);
+      showAdvanced.set(false);
     });
   });
   const availableGroups = computed(() => {
@@ -323,32 +325,59 @@ function NewProblem(props: { open: boolean; addTo?: string; initialGroup?: strin
             titleTouched.set(true);
             title.set(v);
             if (!idTouched()) {
-              id.set(slugify(v));
+              let suggested = "";
+              try {
+                const fn = (preview as unknown as { suggestSlug?: (t: string, k: string) => string }).suggestSlug;
+                if (typeof fn === "function") suggested = fn.call(preview, v.trim(), "problem");
+              } catch {
+                // Fallback
+              }
+              id.set(suggested || slugify(v));
               error.set(undefined);
             }
           })
         }
         onSubmit={onTitleSubmit}
       />
-      <Field
-        label={t("dialogs.newProblem.idLabel")}
-        hint={t("dialogs.newProblem.idHint")}
-        error={message(error())}
-        value={id()}
-        placeholder="two-sum"
-        tabular
-        inputRef={(r) => {
-          idInput = r;
-        }}
-        onChange={(v) =>
-          batch(() => {
-            idTouched.set(true);
-            id.set(v.toLowerCase());
-            error.set(undefined);
-          })
-        }
-        onSubmit={submit}
-      />
+      {/* S9: Auto-generated ID folded under 「高级」 */}
+      <View style={{ gap: SPACE[6] }}>
+        <View
+          testID="new-problem-advanced-toggle"
+          onPress={() => showAdvanced.set(!showAdvanced())}
+          style={{ flexDirection: "row", alignItems: "center", gap: SPACE[4], alignSelf: "flex-start" }}
+        >
+          <Icon name={showAdvanced() ? "chevronDown" : "chevronRight"} size="sm" tone="muted-foreground" />
+          <Text style={{ fontSize: FONT_SIZE.caption, numberOfLines: 1 }} class="text-muted-foreground">
+            {t("common.advanced")}
+          </Text>
+          <If when={!showAdvanced() && Boolean(id())}>
+            <Text style={{ fontSize: FONT_SIZE.caption, numberOfLines: 1 }} class="text-muted-foreground">
+              {id()}
+            </Text>
+          </If>
+        </View>
+        <If when={showAdvanced() || Boolean(error())}>
+          <Field
+            label={t("dialogs.newProblem.idLabel")}
+            hint={t("dialogs.newProblem.idHint")}
+            error={message(error())}
+            value={id()}
+            placeholder="two-sum"
+            tabular
+            inputRef={(r) => {
+              idInput = r;
+            }}
+            onChange={(v) =>
+              batch(() => {
+                idTouched.set(true);
+                id.set(v.toLowerCase());
+                error.set(undefined);
+              })
+            }
+            onSubmit={submit}
+          />
+        </If>
+      </View>
       <If when={availableGroups().length > 0 || selectedGroup() !== null}>
         <View style={{ gap: SPACE[6] }}>
           <Text style={{ fontSize: FONT_SIZE.caption, fontWeight: FONT_WEIGHT.semibold }} class="text-foreground">

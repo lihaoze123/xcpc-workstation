@@ -24,11 +24,27 @@ import { CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE } from "../
 export function NewSnippetModal() {
   const slug = signal("");
   const slugTouched = signal(false);
+  const showAdvanced = signal(false);
   const title = signal("");
   const formulaOnly = signal(false);
   const sourceProblem = signal("");
   const seedCode = signal<string | undefined>(undefined);
   const error = signal<string | undefined>(undefined);
+
+  function autoSlug(rawTitle: string): string {
+    const trimmed = rawTitle.trim();
+    if (!trimmed) return "";
+    try {
+      const coreSuggest = (preview as unknown as { suggestSlug?: (t: string, k: string) => string }).suggestSlug;
+      if (typeof coreSuggest === "function") {
+        const res = coreSuggest.call(preview, trimmed, "snippet");
+        if (res) return res;
+      }
+    } catch {
+      // Headless fallback
+    }
+    return suggestSnippetSlug(trimmed);
+  }
 
   effect(() => {
     const seed = newSnippetSeed();
@@ -37,8 +53,9 @@ export function NewSnippetModal() {
     // problem title that produces a generic `snippet` slug; let user name the algorithm cleanly.
     const fromPromote = Boolean(seed.code);
     title.set(fromPromote ? "" : (seed.title ?? ""));
-    slug.set(!fromPromote && seed.title ? suggestSnippetSlug(seed.title) : "");
+    slug.set(!fromPromote && seed.title ? autoSlug(seed.title) : "");
     slugTouched.set(false);
+    showAdvanced.set(false);
     formulaOnly.set(false);
     sourceProblem.set(seed.sourceProblem ?? "");
     seedCode.set(seed.code);
@@ -50,12 +67,12 @@ export function NewSnippetModal() {
   }
 
   function submit() {
-    const cleanSlug = slug().trim();
     const cleanTitle = title().trim();
-    if (!cleanSlug || !cleanTitle) {
+    if (!cleanTitle) {
       error.set(t("snippets.newModal.slugHint"));
       return;
     }
+    const cleanSlug = slug().trim() || autoSlug(cleanTitle);
     const meta = {
       title: cleanTitle,
       tags: [],
@@ -113,7 +130,7 @@ export function NewSnippetModal() {
               autoFocus
               onChange={(e) => {
                 title.set(e.value);
-                if (!slugTouched()) slug.set(suggestSnippetSlug(e.value));
+                if (!slugTouched()) slug.set(autoSlug(e.value));
               }}
               onSubmit={submit}
               class="bg-muted border border-border text-foreground focus:ring-1 focus:ring-inset focus:ring-ring"
@@ -121,27 +138,47 @@ export function NewSnippetModal() {
             />
           </View>
 
-          <View style={{ gap: SPACE[4] }}>
-            <Text style={{ fontSize: FONT_SIZE.body }} class="text-secondary-foreground">
-              {t("snippets.newModal.slug")}
-            </Text>
-            <Input
-              value={slug()}
-              onChange={(e) => {
-                slugTouched.set(true);
-                slug.set(e.value);
-                error.set(undefined);
-              }}
-              onSubmit={submit}
-              class="bg-muted border border-border text-foreground focus:ring-1 focus:ring-inset focus:ring-ring"
-              style={{ height: CONTROL.lg, borderRadius: RADIUS.sm, paddingLeft: SPACE[12], paddingRight: SPACE[12], fontSize: FONT_SIZE.body }}
-            />
-            <Text
-              style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }}
-              class={error() ? "text-destructive" : "text-muted-foreground"}
+          {/* S9: Auto-generated slug folded under 「高级」 */}
+          <View style={{ gap: SPACE[6] }}>
+            <View
+              testID="new-snippet-advanced-toggle"
+              onPress={() => showAdvanced.set(!showAdvanced())}
+              style={{ flexDirection: "row", alignItems: "center", gap: SPACE[4], alignSelf: "flex-start" }}
             >
-              {error() ?? t("snippets.newModal.slugHint")}
-            </Text>
+              <Icon name={showAdvanced() ? "chevronDown" : "chevronRight"} size="sm" tone="muted-foreground" />
+              <Text style={{ fontSize: FONT_SIZE.caption, numberOfLines: 1 }} class="text-muted-foreground">
+                {t("common.advanced")}
+              </Text>
+              <If when={!showAdvanced() && Boolean(slug())}>
+                <Text style={{ fontSize: FONT_SIZE.caption, fontFamily: MONO, numberOfLines: 1 }} class="text-muted-foreground">
+                  {slug()}
+                </Text>
+              </If>
+            </View>
+            <If when={showAdvanced() || Boolean(error())}>
+              <View style={{ gap: SPACE[4] }}>
+                <Text style={{ fontSize: FONT_SIZE.caption }} class="text-secondary-foreground">
+                  {t("snippets.newModal.slug")}
+                </Text>
+                <Input
+                  value={slug()}
+                  onChange={(e) => {
+                    slugTouched.set(true);
+                    slug.set(e.value);
+                    error.set(undefined);
+                  }}
+                  onSubmit={submit}
+                  class="bg-muted border border-border text-foreground focus:ring-1 focus:ring-inset focus:ring-ring"
+                  style={{ height: CONTROL.lg, borderRadius: RADIUS.sm, paddingLeft: SPACE[12], paddingRight: SPACE[12], fontSize: FONT_SIZE.body }}
+                />
+                <Text
+                  style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }}
+                  class={error() ? "text-destructive" : "text-muted-foreground"}
+                >
+                  {error() ?? t("snippets.newModal.slugHint")}
+                </Text>
+              </View>
+            </If>
           </View>
 
           <If when={Boolean(seedCode())}>

@@ -1946,18 +1946,6 @@ impl AppController {
             .bundle_local_file_json(&path, include_dirs, compact)
     }
 
-    /// Expands pasted C++ source text with optional base directory and `-I` include directories.
-    pub fn bundle_local_source_json(
-        &self,
-        source: String,
-        base_dir: Option<String>,
-        include_dirs: Vec<String>,
-        compact: bool,
-    ) -> JsonReportResultJs {
-        self.state
-            .bundle_local_source_json(&source, base_dir, include_dirs, compact)
-    }
-
     /// Lists all workspace TRD summaries as JSON.
     pub fn list_trds_json(&self) -> JsonReportResultJs {
         self.state.list_trds_json()

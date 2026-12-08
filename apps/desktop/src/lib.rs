@@ -4045,31 +4045,6 @@ impl Preview {
         self.app.bundle_snippet_json(slug, compact).into()
     }
 
-    /// Expands a local C++ file on disk with optional `-I` include directories.
-    pub fn bundle_local_file_json(
-        &self,
-        path: String,
-        include_dirs: Vec<String>,
-        compact: bool,
-    ) -> JsonReportResultJs {
-        self.app
-            .bundle_local_file_json(path, include_dirs, compact)
-            .into()
-    }
-
-    /// Expands pasted C++ source text with optional base directory and `-I` include directories.
-    pub fn bundle_local_source_json(
-        &self,
-        source: String,
-        base_dir: Option<String>,
-        include_dirs: Vec<String>,
-        compact: bool,
-    ) -> JsonReportResultJs {
-        self.app
-            .bundle_local_source_json(source, base_dir, include_dirs, compact)
-            .into()
-    }
-
     /// Opens a native file dialog to pick a local `.cpp` / `.cc` / `.hpp` source file.
     pub async fn pick_cpp_file(
         this: Instance<Self>,

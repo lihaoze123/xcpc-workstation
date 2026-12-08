@@ -166,6 +166,15 @@ export function InfoView(props: { active: boolean }) {
       hasRefreshableBoardSources(sources()),
   );
 
+  // S13: hide top-bar actions when the active tab has no sources (empty state has its own CTAs).
+  const hasTabSources = computed(() => {
+    const tab = infoSubTab();
+    if (tab === "feed") return hasEnabledFeedSources(sources());
+    if (tab === "board") return hasRefreshableBoardSources(sources());
+    if (tab === "nav") return hasRefreshableNavSources(sources());
+    return true;
+  });
+
   return (
     <View style={{ flex: 1, flexDirection: "column", minHeight: 0 }} class="bg-card" testID="info-view">
       <SpaceTabs
@@ -181,8 +190,8 @@ export function InfoView(props: { active: boolean }) {
         onChange={(v) => infoSubTab.set(v)}
         trailing={
           <>
-            <If when={infoSubTab() !== "wiki" && infoSubTab() !== "schedule" && !boardDeep()}>
-              {/* Refresh is leftmost so appearing never moves the other two. */}
+            <If when={infoSubTab() !== "wiki" && infoSubTab() !== "schedule" && !boardDeep() && hasTabSources()}>
+              {/* Refresh is leftmost so appearing never moves the other controls (C8: icon button). */}
               <If when={canRefresh()}>
                 <View style={{ width: CONTROL.md, height: CONTROL.md, alignItems: "center", justifyContent: "center" }}>
                   <If
@@ -199,20 +208,16 @@ export function InfoView(props: { active: boolean }) {
                   </If>
                 </View>
               </If>
-              <Btn
-                testID="info-toolbar-add"
-                variant="outline"
-                icon="plus"
-                label={t("info.action.add")}
-                tooltip={tip(
-                  infoSubTab() === "feed"
-                    ? t("info.action.addFeed")
-                    : infoSubTab() === "board"
-                      ? t("info.action.addBoardSource")
-                      : t("info.action.addLink"),
-                )}
-                onPress={() => (infoSubTab() === "nav" ? addLinkOpen.set(true) : openManager())}
-              />
+              {/* S14: remove generic 「添加」; keep 「+ 添加网站」 on 导航 only. */}
+              <If when={infoSubTab() === "nav"}>
+                <Btn
+                  testID="info-toolbar-add"
+                  variant="outline"
+                  icon="plus"
+                  label={t("info.action.addLink")}
+                  onPress={() => addLinkOpen.set(true)}
+                />
+              </If>
               <Btn
                 testID="info-toolbar-manage-sources"
                 variant="outline"
@@ -222,16 +227,16 @@ export function InfoView(props: { active: boolean }) {
               />
             </If>
             <If when={infoSubTab() === "schedule"}>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
-                <DelayedSpinner active={scheduleSyncing()} size={14} />
-                <Btn
-                  testID="info-toolbar-sync-schedule"
-                  variant="outline"
-                  icon={scheduleRefreshedFlag.active() ? "check" : "refreshCw"}
-                  label={t("info.schedule.sync")}
-                  disabled={scheduleSyncing()}
-                  onPress={() => void runScheduleSync(false)}
-                />
+              <View style={{ width: CONTROL.md, height: CONTROL.md, alignItems: "center", justifyContent: "center" }}>
+                <If when={!scheduleSyncing()} else={<DelayedSpinner active size={14} />}>
+                  <IconBtn
+                    testID="info-toolbar-sync-schedule"
+                    icon={scheduleRefreshedFlag.active() ? "check" : "refreshCw"}
+                    tone={scheduleRefreshedFlag.active() ? "primary" : "secondary-foreground"}
+                    tooltip={tip(t("info.action.refresh"))}
+                    onPress={() => void runScheduleSync(false)}
+                  />
+                </If>
               </View>
             </If>
             <If when={infoSubTab() === "wiki"}>

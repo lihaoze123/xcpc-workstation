@@ -768,7 +768,7 @@ export function formatCountdown(targetUnixSec: number, nowUnixSec: number, isEn 
   return `${Math.max(1, mins)} 分`;
 }
 
-export type ContestTimeGroup = "today" | "thisWeek" | "later" | "finished";
+export type ContestTimeGroup = "running" | "today" | "thisWeek" | "later" | "finished";
 
 export interface GroupedContests {
   group: ContestTimeGroup;
@@ -786,6 +786,7 @@ export function groupContestsByTime(
   const endOfWeek = startOfToday + 7 * 86_400;
 
   const buckets: Record<ContestTimeGroup, ContestCalendarItem[]> = {
+    running: [],
     today: [],
     thisWeek: [],
     later: [],
@@ -795,7 +796,9 @@ export function groupContestsByTime(
   for (const c of contests) {
     if (c.status === "finished") {
       buckets.finished.push(c);
-    } else if (c.status === "running" || c.start_time < endOfToday) {
+    } else if (c.status === "running") {
+      buckets.running.push(c);
+    } else if (c.start_time < endOfToday) {
       buckets.today.push(c);
     } else if (c.start_time < endOfWeek) {
       buckets.thisWeek.push(c);
@@ -804,7 +807,7 @@ export function groupContestsByTime(
     }
   }
 
-  const order: ContestTimeGroup[] = ["today", "thisWeek", "later", "finished"];
+  const order: ContestTimeGroup[] = ["running", "today", "thisWeek", "later", "finished"];
   return order
     .filter((g) => buckets[g].length > 0)
     .map((group) => ({ group, items: buckets[group] }));

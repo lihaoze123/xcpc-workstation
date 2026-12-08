@@ -27,7 +27,7 @@ import {
 } from "./extensionCatalog";
 import { t, type MessageKey } from "./i18n";
 import { Icon } from "./Icon";
-import { Btn, TruncText } from "./kit";
+import { Btn, IconBtn, tip, TruncText } from "./kit";
 import { PageLoading } from "./layout";
 import { DialogHeader, Modal } from "./Modal";
 import { isPendingTrust, type ExtendedPluginSummary } from "./OjAccountsCard";
@@ -131,95 +131,16 @@ export function GetMoreModal() {
     <>
       <Modal open={open()} onClose={close} width={520} testID="get-more-modal">
         <View style={{ padding: SPACE[20], gap: SPACE[16] }}>
-          <DialogHeader icon="download" title={t(getMoreTitleKey(scope()))} />
-
-          <If when={packRows().length > 0}>
-            <View
-              testID="get-more-recommended-pack"
-              class="bg-muted/50 border border-border"
-              style={{ borderRadius: RADIUS.md, padding: SPACE[12], gap: SPACE[8] }}
-            >
-              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: SPACE[12] }}>
-                <View style={{ flex: 1, minWidth: 0, gap: SPACE[2] }}>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6] }}>
-                    <Icon name="sparkles" size="sm" tone="primary" />
-                    <Text
-                      style={{
-                        fontSize: FONT_SIZE.body,
-                        lineHeight: LINE_HEIGHT.body,
-                        fontWeight: FONT_WEIGHT.semibold,
-                        numberOfLines: 1,
-                        textOverflow: "ellipsis",
-                      }}
-                      class="text-foreground"
-                    >
-                      {t("getMore.packTitle")}
-                    </Text>
-                  </View>
-                  <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-secondary-foreground">
-                    {t("getMore.packDesc")}
-                  </Text>
-                </View>
-                <If
-                  when={packActionableCount() > 0}
-                  else={
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[4], flexShrink: 0 }}>
-                      <Icon name="check" size="sm" tone="muted-foreground" />
-                      <Text style={{ ...TYPE.caption, numberOfLines: 1 }} class="text-muted-foreground">
-                        {t("getMore.packAllInstalled")}
-                      </Text>
-                    </View>
-                  }
-                >
-                  <Btn
-                    testID="get-more-install-pack"
-                    variant="primary"
-                    size="sm"
-                    disabled={batchInstallingPack()}
-                    label={batchInstallingPack() ? t("getMore.packInstalling") : t("getMore.packInstallBtn")}
-                    onPress={() => void runRecommendedPack()}
-                    style={{ flexShrink: 0 }}
-                  />
-                </If>
-              </View>
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: SPACE[6] }}>
-                <Each of={packRows()} key={(r) => r.id}>
-                  {(r) => {
-                    const done = () => getMoreRowAction(r()) === "installed";
-                    return (
-                      <View
-                        class="bg-card border border-border"
-                        style={{
-                          height: 22, // token-exempt: compact inline pill badge
-                          paddingLeft: SPACE[8],
-                          paddingRight: SPACE[8],
-                          borderRadius: RADIUS.xs,
-                          flexDirection: "row",
-                          alignItems: "center",
-                          gap: SPACE[4],
-                        }}
-                      >
-                        <If when={done()}>
-                          <Icon name="check" size="sm" tone="muted-foreground" />
-                        </If>
-                        <Text
-                          style={{ fontSize: FONT_SIZE.micro, numberOfLines: 1, textOverflow: "ellipsis" }}
-                          class={done() ? "text-muted-foreground" : "text-foreground"}
-                        >
-                          {r().name}
-                        </Text>
-                      </View>
-                    );
-                  }}
-                </Each>
-              </View>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[12] }}>
+            <View style={{ flex: 1 }}>
+              <DialogHeader icon="download" title={t(getMoreTitleKey(scope()))} />
             </View>
-          </If>
+            <IconBtn testID="get-more-close" icon="x" tone="muted-foreground" tooltip={tip(t("common.close"))} onPress={close} />
+          </View>
 
           <View
             testID="get-more-list"
-            class="border-border"
-            style={{ height: LIST_HEIGHT, borderTopWidth: 1, borderBottomWidth: 1, position: "relative" }}
+            style={{ height: LIST_HEIGHT, position: "relative" }}
           >
             <If
               when={rows().length > 0}
@@ -324,7 +245,7 @@ export function GetMoreModal() {
             </If>
           </View>
 
-          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-start" }}>
             <Btn
               testID="get-more-manage"
               variant="ghost"
@@ -336,7 +257,6 @@ export function GetMoreModal() {
                 openExtensions(category);
               }}
             />
-            <Btn variant="outline" label={t("common.close")} onPress={close} />
           </View>
         </View>
       </Modal>

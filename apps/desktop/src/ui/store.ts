@@ -738,7 +738,6 @@ export const selectedSnippetSlug = signal<string | undefined>(undefined);
 export const selectedTrdId = signal<string | undefined>(undefined);
 export const activeSnippetStudio = signal<string | undefined>(undefined);
 export const activeTrdStudio = signal<string | undefined>(undefined);
-export const bundlerModalOpen = signal(false);
 export const newSnippetSeed = signal<{ code?: string; sourceProblem?: string; title?: string } | undefined>(undefined);
 export const newTrdModalOpen = signal(false);
 export const snippetsRevision = signal(0);

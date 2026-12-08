@@ -28,12 +28,10 @@ import { wikiResolveSkill } from "../info/wikiBridge";
 import { extractWikiRefsFromText, inkWikiFormulas, parseWikiUri } from "../info/wikiLogic";
 import { AppMenu, MoreTrigger, type MenuEntry } from "../Menu";
 import { Modal } from "../Modal";
-import { NotesEntry } from "../notes/NotesEntry";
 import { PreviewCanvas, type CanvasController } from "../studio/PreviewCanvas";
 import { showToast } from "../Toast";
 import {
   activeRevision,
-  bundlerModalOpen,
   bumpSnippetsRevision,
   goInfoWiki,
   goSettings,
@@ -432,51 +430,50 @@ export function SnippetsView(props: { active: boolean }) {
                     <Each of={filteredSnippets()} key={(s) => s.slug}>
                       {(s) => {
                         const selected = () => s().slug === selectedSnippetSlug();
-                        return (
-                          <View
-                            testID={`snippet-row-${s().slug}`}
-                            onPress={(e) => {
-                              selectedSnippetSlug.set(s().slug);
-                              if (e.clickCount >= 2) openSnippetStudio(s().slug);
-                            }}
-                            class={selected() ? `bg-accent ${FOCUS_RING}` : `hover:bg-muted active:bg-accent ${FOCUS_RING}`}
-                            style={{
-                              height: 54,
-                              paddingLeft: SPACE[12],
-                              paddingRight: SPACE[12],
-                              borderRadius: RADIUS.sm,
-                              flexDirection: "row",
-                              alignItems: "center",
-                              gap: SPACE[8],
-                              ...colorTransition(),
-                              ...snippetListMotion.rowStyle(s().slug),
-                            }}
-                          >
-                          <Icon name={s().has_code ? "code" : "sigma"} size="sm" tone="secondary-foreground" />
-                          <View style={{ flex: 1, minWidth: 0, gap: SPACE[2] }}>
-                            <TruncText
-                              style={{ fontSize: FONT_SIZE.body, lineHeight: LINE_HEIGHT.body, numberOfLines: 1, textOverflow: "ellipsis" }}
-                              class="text-foreground"
+                          const needsStatusNote = () => s().has_code && (s().status === "unverified" || s().status === "failed");
+                          return (
+                            <View
+                              testID={`snippet-row-${s().slug}`}
+                              onPress={(e) => {
+                                selectedSnippetSlug.set(s().slug);
+                                if (e.clickCount >= 2) openSnippetStudio(s().slug);
+                              }}
+                              class={selected() ? `bg-accent ${FOCUS_RING}` : `hover:bg-muted active:bg-accent ${FOCUS_RING}`}
+                              style={{
+                                minHeight: ROW.list,
+                                paddingVertical: SPACE[6],
+                                paddingLeft: SPACE[12],
+                                paddingRight: SPACE[12],
+                                borderRadius: RADIUS.sm,
+                                flexDirection: "row",
+                                alignItems: "center",
+                                gap: SPACE[8],
+                                ...colorTransition(),
+                                ...snippetListMotion.rowStyle(s().slug),
+                              }}
                             >
-                              {s().title}
-                            </TruncText>
-                            <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
-                              <Text style={{ fontSize: FONT_SIZE.caption }} class="text-muted-foreground">
-                                {s().slug}
-                              </Text>
-                              <If when={s().has_code}>
-                                <Text style={{ fontSize: FONT_SIZE.caption, fontVariant: ["tabular-nums"] }} class="text-muted-foreground">
-                                  {t("snippets.lines", { count: s().code_lines })}
+                            <View style={{ flex: 1, minWidth: 0, gap: SPACE[2] }}>
+                              <TruncText
+                                style={{ fontSize: FONT_SIZE.body, lineHeight: LINE_HEIGHT.body, numberOfLines: 1, textOverflow: "ellipsis" }}
+                                class="text-foreground"
+                              >
+                                {s().title}
+                              </TruncText>
+                              <If when={needsStatusNote()}>
+                                <Text
+                                  style={{ fontSize: FONT_SIZE.caption, numberOfLines: 1 }}
+                                  class={s().status === "failed" ? "text-destructive" : "text-muted-foreground"}
+                                >
+                                  {s().status === "failed" ? t("snippets.status.failed") : t("snippets.status.unverified")}
                                 </Text>
                               </If>
                             </View>
+                            <StatusMark
+                              kind={snippetMark(s().status, s().has_code)}
+                              tooltip={s().status === "failed" && s().has_code ? tip(t("snippets.status.failed")) : undefined}
+                            />
                           </View>
-                          <StatusMark
-                            kind={snippetMark(s().status, s().has_code)}
-                            tooltip={s().status === "failed" && s().has_code ? tip(t("snippets.status.failed")) : undefined}
-                          />
-                        </View>
-                      );
+                        );
                     }}
                   </Each>
                   </View>
@@ -810,8 +807,6 @@ function SnippetDetailPane(props: {
   });
 
   const moreEntries = computed<MenuEntry[]>(() => [
-    { id: "bundler", label: t("snippets.bundler"), icon: "combine" },
-    { separator: true, id: "sep-rev" },
     { id: "reveal", label: t("common.revealInFolder"), icon: "folderOpen" },
     { separator: true, id: "sep-del" },
     {
@@ -898,8 +893,7 @@ function SnippetDetailPane(props: {
                 align="end"
                 entries={moreEntries()}
                 onSelect={(id) => {
-                  if (id === "bundler") bundlerModalOpen.set(true);
-                  else if (id === "reveal") void preview.revealInFolder(`snippets/${props.slug}`);
+                  if (id === "reveal") void preview.revealInFolder(`snippets/${props.slug}`);
                   else if (id === "delete" && detail()) {
                     props.onRequestDelete({
                       slug: props.slug,
@@ -922,8 +916,8 @@ function SnippetDetailPane(props: {
           }
         />
 
-        {/* S-6: Compact inline notes & relation row directly under header (hidden when empty) */}
-        <If when={hasRelations() || notesEnabled()}>
+        {/* S-6: Compact inline relation row directly under header (hidden when empty) */}
+        <If when={hasRelations()}>
           <View
             style={{
               paddingLeft: GUTTER,
@@ -935,7 +929,6 @@ function SnippetDetailPane(props: {
               gap: SPACE[12],
             }}
           >
-            <NotesEntry testID="snippet-detail-notes" link={`snippets:${props.slug}`} />
             <If when={deps().length > 0}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6] }}>
                 <Text style={{ fontSize: FONT_SIZE.caption }} class="text-muted-foreground">
@@ -1120,20 +1113,6 @@ function SnippetDetailPane(props: {
               </If>
             }
           >
-            <If when={Boolean(totalHash())}>
-              <View
-                style={{ height: CONTROL.md, flexShrink: 0, flexDirection: "row", alignItems: "center", justifyContent: "flex-end", paddingRight: GUTTER }}
-              >
-                <Text
-                  testID="snippet-print-hash"
-                  tooltip={tip(t("snippets.printHashHint"))}
-                  style={{ fontSize: FONT_SIZE.caption, fontFamily: MONO }}
-                  class="text-muted-foreground"
-                >
-                  {t("snippets.printHash", { hash: totalHash() })}
-                </Text>
-              </View>
-            </If>
             <Editor
               style={{ flex: 1 }}
               value={detail()?.code?.text ?? ""}

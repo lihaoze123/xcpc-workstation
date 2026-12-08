@@ -528,21 +528,9 @@ export function SourceManagerModal(props: {
             </View>
             <Btn testID="info-source-add-submit" variant="primary" label={t("info.sources.add")} onPress={handleAdd} />
           </View>
+          {/* S15: always auto-detect board format (no format pills); keep local import button. */}
           <If when={addMode() === "board"}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6], height: CONTROL.sm }}>
-              <Segmented
-                autoWidth
-                size="sm"
-                items={[
-                  { value: "auto" as const, label: t("info.sources.boardKindAuto"), testID: "info-board-kind-auto" },
-                  { value: "xcpcio" as const, label: t("info.sources.boardKindXcpcio"), testID: "info-board-kind-xcpcio" },
-                  { value: "clics" as const, label: t("info.sources.boardKindClics"), testID: "info-board-kind-clics" },
-                  { value: "srk" as const, label: t("info.sources.boardKindSrk"), testID: "info-board-kind-srk" },
-                ]}
-                value={boardKind()}
-                onChange={(v) => boardKind.set(v)}
-              />
-              <View style={{ flex: 1 }} />
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: SPACE[6], height: CONTROL.sm }}>
               <AppMenu
                 entries={importBoardEntries()}
                 align="end"
@@ -560,14 +548,12 @@ export function SourceManagerModal(props: {
           </View>
         </View>
 
+        {/* Q6: no top/bottom borders on modal list; C10: per-tab empty state */}
         <View
           testID="info-source-list"
-          class="border-border"
           style={{
             height: LIST_HEIGHT - (addMode() === "board" ? BOARD_ROW : 0),
             marginTop: SPACE[4],
-            borderTopWidth: 1,
-            borderBottomWidth: 1,
             position: "relative",
           }}
         >
@@ -576,7 +562,11 @@ export function SourceManagerModal(props: {
             else={
               <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
                 <Text style={TYPE.caption} class="text-muted-foreground">
-                  {t("info.sources.empty")}
+                  {addMode() === "feed"
+                    ? t("info.sources.emptyFeed")
+                    : addMode() === "nav"
+                      ? t("info.sources.emptyNav")
+                      : t("info.sources.emptyBoard")}
                 </Text>
               </View>
             }
@@ -611,31 +601,28 @@ export function SourceManagerModal(props: {
           </If>
         </View>
 
-        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-          <AppMenu
-            entries={moreEntries()}
-            minWidth={180}
-            onSelect={(id) => {
-              if (id === "import") void handleImportOpml();
-              else if (id === "export") void handleExportOpml();
-              else if (id === "clearBoardCache") handleClearBoardCache();
-            }}
-            trigger={<Btn testID="info-sources-more" variant="ghost" icon="ellipsis" label={t("info.sources.more")} />}
-          />
-          <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
-            <Btn
-              testID="info-sources-get-more"
-              variant="outline"
-              icon="download"
-              label={t("info.sources.getMore")}
-              onPress={() => {
-                const mode = addMode();
-                props.onClose();
-                props.onGetMore(mode);
-              }}
-            />
-            <Btn variant="outline" label={t("common.close")} onPress={props.onClose} />
+        {/* C10: explicit OPML buttons on feed tab only; S22: close via top-right × only */}
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: SPACE[8] }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6] }}>
+            <If when={addMode() === "feed"}>
+              <Btn testID="info-sources-import-opml" variant="ghost" size="sm" icon="upload" label={t("info.sources.importOpml")} onPress={() => void handleImportOpml()} />
+              <Btn testID="info-sources-export-opml" variant="ghost" size="sm" icon="download" label={t("info.sources.exportOpml")} onPress={() => void handleExportOpml()} />
+            </If>
+            <If when={addMode() === "board"}>
+              <Btn testID="info-sources-clear-board-cache" variant="ghost" size="sm" icon="trash" label={t("info.sources.clearBoardCache")} onPress={handleClearBoardCache} />
+            </If>
           </View>
+          <Btn
+            testID="info-sources-get-more"
+            variant="outline"
+            icon="download"
+            label={t("info.sources.getMore")}
+            onPress={() => {
+              const mode = addMode();
+              props.onClose();
+              props.onGetMore(mode);
+            }}
+          />
         </View>
       </View>
     </Modal>

@@ -124,15 +124,14 @@ describe("笔记 space", () => {
     expect(app.count("id:note-card-20261204-143000")).toBe(1);
   });
 
-  test("link-kind filter narrows notes by linked object kind", async () => {
+  test("sidebar link-kind category narrows notes by linked object kind", async () => {
     const app = await open("./notesTestHarness.tsx", { width: 1100, height: 760, platform: "linux" });
-    await app.press("id:notes-link-kind-filter");
-    await app.press("text:百科");
+    expect(app.shows("id:notes-link-kind-filter")).toBe(false);
+    await app.press("id:notes-kind-wikis");
     await app.waitUntil(() => app.count("id:note-card-20261204-143000") === 0);
     expect(app.count("id:note-card-20261203-090000")).toBe(1);
 
-    await app.press("id:notes-link-kind-filter");
-    await app.press("text:全部关联");
+    await app.press("id:notes-tag-all");
     await app.waitUntil(() => app.count("id:note-card-20261204-143000") === 1);
   });
 
@@ -172,7 +171,7 @@ describe("笔记 space", () => {
     await app.press("id:notes-composer-add-asset");
     await app.waitFor("text:插入图片");
     expect(app.texts()).toContain("添加附件");
-    expect(app.texts()).toContain("关联题目 / VP / 模板");
+    expect(app.texts()).toContain("关联题目 / 比赛 / 模板");
     expect(app.texts()).toContain("插入公式块");
     expect(app.texts()).toContain("插入代码块");
   });

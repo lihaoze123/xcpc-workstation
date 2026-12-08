@@ -187,9 +187,11 @@ export function FeedView(props: {
     const curId = selectedId();
     if (curId && list.some((it) => it.id === curId)) {
       showItem(curId);
-    } else if (curId || list.length === 0) {
-      // The selection left the filtered list: nothing is opened implicitly (an article only
-      // counts as read once the reader opens it on purpose).
+    } else if (list.length > 0) {
+      // Q5: auto-select first article on enter so reading pane is never blank.
+      selectedId.set(list[0]!.id);
+      showItem(list[0]!.id);
+    } else {
       clearSelection();
     }
   }
@@ -521,7 +523,7 @@ export function FeedView(props: {
                         <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6], height: CONTROL.sm }}>
                           <If when={!singleSource()}>
                             <>
-                              <SiteIcon size={14} title={sourceLabel()} seed={sourceSeed(row().source_id, sourceLabel())} iconKey={sourceIconKey(row().source_id)} />
+                              <SiteIcon size={14} title={sourceLabel()} seed={sourceSeed(row().source_id, sourceLabel())} iconKey={sourceIconKey(row().source_id)} fallbackIcon="rss" />
                               <TruncText style={{ ...TYPE.caption, flexShrink: 1, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-muted-foreground">
                                 {sourceLabel()}
                               </TruncText>

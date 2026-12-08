@@ -6,6 +6,7 @@
 // cached under `<dataDir>/favicons/`), so the UI never talks to the network itself.
 
 import { colorScheme, Image, signal, Text, View } from "nsh";
+import { Icon, type IconName } from "../Icon";
 import { oklchToHex } from "../oklch";
 import { preview } from "../store";
 import { FONT_WEIGHT, inner, opacityTransition, RADIUS } from "../tokens";
@@ -60,6 +61,8 @@ export function SiteIcon(props: {
   outerRadius?: number;
   /** Padding between that container's edge and this slot. */
   outerPadding?: number;
+  /** Neutral icon to show instead of a colored monogram when no favicon is available (Q5). */
+  fallbackIcon?: IconName;
 }) {
   const size = () => props.size ?? 32;
   const glyph = size() >= 24 ? Math.round(size() * 0.625) : Math.round(size() * 0.75);
@@ -90,7 +93,7 @@ export function SiteIcon(props: {
       }}
       class="bg-muted"
     >
-      {/* Monogram: always laid out, hidden once the icon has decoded. */}
+      {/* Fallback: neutral icon when `fallbackIcon` is set (Q5), otherwise colored monogram. */}
       <View
         style={{
           position: "absolute",
@@ -100,21 +103,25 @@ export function SiteIcon(props: {
           left: 0,
           alignItems: "center",
           justifyContent: "center",
-          backgroundColor: tint(),
+          backgroundColor: props.fallbackIcon ? undefined : tint(),
           opacity: src() && loaded() ? 0 : 1,
           ...opacityTransition("base"),
         }}
       >
-        <Text
-          style={{
-            fontSize: Math.round(size() * 0.44),
-            lineHeight: Math.round(size() * 0.5),
-            fontWeight: FONT_WEIGHT.semibold,
-            color: ink(),
-          }}
-        >
-          {monogramGlyph(props.title)}
-        </Text>
+        {props.fallbackIcon ? (
+          <Icon name={props.fallbackIcon} size="sm" tone="muted-foreground" />
+        ) : (
+          <Text
+            style={{
+              fontSize: Math.round(size() * 0.44),
+              lineHeight: Math.round(size() * 0.5),
+              fontWeight: FONT_WEIGHT.semibold,
+              color: ink(),
+            }}
+          >
+            {monogramGlyph(props.title)}
+          </Text>
+        )}
       </View>
       {src() ? (
         <Image

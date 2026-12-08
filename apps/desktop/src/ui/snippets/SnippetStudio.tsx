@@ -462,9 +462,6 @@ export function SnippetStudio(props: { active: boolean }) {
                   <If when={tab() === "notes"}>
                     <SourceModeToggle testID="snippet-notes-source-toggle" />
                   </If>
-                  <If when={!!slug()}>
-                    <NotesEntry testID="snippet-studio-notes" link={`snippets:${slug()}`} />
-                  </If>
                 </View>
               </View>
 

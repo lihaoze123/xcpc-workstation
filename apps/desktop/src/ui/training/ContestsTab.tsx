@@ -26,6 +26,8 @@ import {
 } from "./types";
 function groupLabel(group: ContestTimeGroup): string {
   switch (group) {
+    case "running":
+      return zhEn("进行中", "Running");
     case "today":
       return zhEn("今天", "Today");
     case "thisWeek":
@@ -118,17 +120,14 @@ export function ContestsTab(props: {
           class="bg-chart-2/15"
         >
           <Text style={{ fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.semibold, fontVariant: ["tabular-nums"], numberOfLines: 1, textOverflow: "ellipsis" }} class="text-chart-2">
-            {en ? `Running  ${rem} left` : `进行中  剩 ${rem}`}
+            {en ? `${rem} left` : `剩 ${rem}`}
           </Text>
         </View>
       );
     }
     if (item.status === "upcoming") {
       const rel = formatCountdown(item.start_time, now, en);
-      const brief = formatContestStartBrief(item.start_time, en);
-      const label = en
-        ? brief ? `in ${rel}  ${brief}` : `in ${rel}`
-        : brief ? `${rel}后  ${brief}` : `${rel}后`;
+      const label = en ? `in ${rel}` : `${rel}后`;
       return (
         <View
           testID={`contest-countdown-${item.platform}-${item.contest_id}`}

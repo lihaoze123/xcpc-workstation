@@ -416,32 +416,6 @@ impl State {
         }
     }
 
-    pub fn bundle_local_source_json(
-        &self,
-        source: &str,
-        base_dir: Option<String>,
-        include_dirs: Vec<String>,
-        compact: bool,
-    ) -> JsonReportResultJs {
-        let ws = self.core.lock().unwrap().workspace.clone();
-        let Some(ws) = ws else {
-            return err_json("no_workspace", "no workspace open");
-        };
-        let opts = BundleOptions {
-            include_dirs,
-            compact,
-            include_boundary_comments: !compact,
-        };
-        let base_path = base_dir
-            .as_deref()
-            .filter(|s| !s.trim().is_empty())
-            .map(PathBuf::from);
-        match ws.bundle_local_source(source, base_path.as_deref(), &opts) {
-            Ok(res) => ok_json(&serde_json::to_value(&res).unwrap_or_default()),
-            Err(e) => err_json_storage(e),
-        }
-    }
-
     // ---- TRDs --------------------------------------------------------------------------
 
     pub fn list_trds_json(&self) -> JsonReportResultJs {

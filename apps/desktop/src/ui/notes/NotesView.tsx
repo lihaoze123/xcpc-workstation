@@ -265,8 +265,8 @@ function NoteComposer(props: {
   return (
     <View
       testID={props.testID}
-      class="bg-card border border-border focus-within:border-primary"
-      style={{ borderRadius: RADIUS.lg, padding: SPACE[12], gap: SPACE[8], ...colorTransition() }}
+      class="border-b border-border"
+      style={{ paddingVertical: SPACE[12], gap: SPACE[8], ...colorTransition() }}
     >
       <RichMarkdownEditor
         mode="stream"
@@ -389,8 +389,8 @@ function NoteCard(props: {
   return (
     <View
       testID={`note-card-${props.note.id}`}
-      class="group bg-card border border-border"
-      style={{ borderRadius: RADIUS.lg, paddingHorizontal: SPACE[16], paddingTop: SPACE[12], paddingBottom: SPACE[12], gap: SPACE[8] }}
+      class="group border-b border-border"
+      style={{ paddingVertical: SPACE[12], gap: SPACE[8] }}
       onPress={(e) => {
         if (e.clickCount === 2 && !props.readOnly) props.onEdit();
       }}
@@ -712,14 +712,15 @@ export function NotesView(props: { active: boolean }) {
       <Scroll style={{ flex: 1, minHeight: 0 }} contentStyle={{ paddingHorizontal: SPACE[8], paddingTop: SPACE[8], paddingBottom: SPACE[12], gap: SPACE[2] }}>
         <SidebarRow
           testID="notes-tag-all"
-          icon="notebookPen"
+          icon="list"
           label={t("notes.allNotes")}
-          count={data().all}
-          active={!tag() && !pinnedOnly()}
+          count={data().all > 0 ? data().all : undefined}
+          active={!tag() && !pinnedOnly() && !linkKind()}
           onPress={() =>
             batch(() => {
               tag.set(undefined);
               pinnedOnly.set(false);
+              linkKind.set(undefined);
             })
           }
         />
@@ -734,29 +735,62 @@ export function NotesView(props: { active: boolean }) {
               batch(() => {
                 const next = !pinnedOnly();
                 pinnedOnly.set(next);
-                if (next) tag.set(undefined);
+                if (next) {
+                  tag.set(undefined);
+                  linkKind.set(undefined);
+                }
               })
             }
           />
         </If>
-        <Each of={data().tags} key={(x) => x.tag}>
-          {(x) => (
+        <Each of={[...NOTE_LINK_KINDS]} key={(k) => k}>
+          {(k) => (
             <SidebarRow
-              testID={`notes-tag-${x().tag}`}
-              icon="hash"
-              label={x().tag}
-              count={x().count}
-              active={tag() === x().tag}
+              testID={`notes-kind-${k()}`}
+              icon={LINK_ICON[k()]}
+              label={t(`notes.kind.${k()}`)}
+              active={linkKind() === k() && !tag() && !pinnedOnly()}
               onPress={() =>
                 batch(() => {
-                  const next = tag() === x().tag ? undefined : x().tag;
-                  tag.set(next);
-                  if (next) pinnedOnly.set(false);
+                  const next = linkKind() === k() ? undefined : k();
+                  linkKind.set(next);
+                  if (next) {
+                    tag.set(undefined);
+                    pinnedOnly.set(false);
+                  }
                 })
               }
             />
           )}
         </Each>
+        <If when={data().tags.length > 0}>
+          <View style={{ paddingTop: SPACE[8], paddingHorizontal: SPACE[8], paddingBottom: SPACE[2] }}>
+            <Text style={{ ...TYPE.caption, numberOfLines: 1 }} class="text-muted-foreground">
+              {t("library.filter.tags")}
+            </Text>
+          </View>
+          <Each of={data().tags} key={(x) => x.tag}>
+            {(x) => (
+              <SidebarRow
+                testID={`notes-tag-${x().tag}`}
+                icon="hash"
+                label={x().tag}
+                count={x().count > 0 ? x().count : undefined}
+                active={tag() === x().tag}
+                onPress={() =>
+                  batch(() => {
+                    const next = tag() === x().tag ? undefined : x().tag;
+                    tag.set(next);
+                    if (next) {
+                      pinnedOnly.set(false);
+                      linkKind.set(undefined);
+                    }
+                  })
+                }
+              />
+            )}
+          </Each>
+        </If>
       </Scroll>
     </>
   );
@@ -771,43 +805,6 @@ export function NotesView(props: { active: boolean }) {
               <Toolbar>
                 <SidebarToggle testID="notes-sidebar-toggle" open={sidebarOpen("notes")} onToggle={() => setSidebarOpen("notes", !sidebarOpen("notes"))} />
                 <View style={{ flex: 1 }} />
-                <AppMenu
-                  align="end"
-                  entries={linkKindMenuEntries()}
-                  onSelect={(id) => linkKind.set(id === "all" ? undefined : (id as NoteLinkKind))}
-                  trigger={
-                    <View
-                      testID="notes-link-kind-filter"
-                      class={
-                        linkKind()
-                          ? `bg-accent border border-border hover:bg-muted ${FOCUS_RING}`
-                          : `border border-transparent hover:bg-muted ${FOCUS_RING}`
-                      }
-                      style={{
-                        height: CONTROL.sm,
-                        paddingHorizontal: SPACE[8],
-                        borderRadius: RADIUS.sm,
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: SPACE[4],
-                        ...colorTransition(),
-                      }}
-                    >
-                      <Icon
-                        name={linkKind() ? LINK_ICON[linkKind()!] : "link"}
-                        size="sm"
-                        tone={linkKind() ? "foreground" : "muted-foreground"}
-                      />
-                      <Text
-                        style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption, numberOfLines: 1, textOverflow: "ellipsis" }}
-                        class={linkKind() ? "text-foreground" : "text-secondary-foreground"}
-                      >
-                        {linkKind() ? t(`notes.kind.${linkKind()!}`) : t("notes.filter.byLink")}
-                      </Text>
-                      <Icon name="chevronDown" size="sm" tone="muted-foreground" />
-                    </View>
-                  }
-                />
               </Toolbar>
               <Scroll
                 testID="notes-scroll"
