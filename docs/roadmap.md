@@ -583,15 +583,15 @@
 2. **数学公式与 XCPC 专用节点**：行内 `$…$` 点击浮出紧凑 TeX 气泡编辑（零横向跳动），块级 `$$…$$` 原地展开为「TeX + 实时预览」双层块（NSH 原生 KaTeX 零延迟渲染）；完整支持 ```` ```typst ```` 原始块、图片 `{width=NN%}` 快捷调宽、原生表格、`bubbleMenu` 与原生 `suggestion`（`/` 与 `@`）。
 3. **一键「富文本 ⇄ 源码」与 `.md` 无损往返**：磁盘坚持 `.md` 单一事实源，工具栏一键切回现有 `<Editor>` 源码态（承接精确行列诊断与 Vim 模式），并建立全量基准题面 Markdown 往返保真测试。
 
-## Phase 11：选手环境辅助、CPH 级做题伴侣、独立 CLI 与赛后复盘 AI（已完成，11A–11E 已发布 `v0.11.0-beta.3`）
+## Phase 11：选手环境辅助、CPH 级做题伴侣、独立 CLI 与赛后复盘 AI（已完成，11A–11E 已发布 `v0.11.0`）
 
-2026-12-06 `/grill-me` 深度对齐定稿，规格见 [specs/phase-11-practice-companion-and-ai-coach.md](./specs/phase-11-practice-companion-and-ai-coach.md)。全链路纯 C++，按 **11A → 11E** 五批打通「编辑器配置与 PCH → 本地做题闭环 → 赛后复盘规划」：
+2026-12-06 `/grill-me` 深度对齐定稿，规格见 [archive/specs/phase-11-practice-companion-and-ai-coach.md](./archive/specs/phase-11-practice-companion-and-ai-coach.md)。全链路纯 C++，按 **11A → 11E** 五批打通「编辑器配置与 PCH → 本地做题闭环 → 赛后复盘规划」：
 
 1. **11A 选手环境辅助（`xcpc env`，已完成）**：全局可用（不强依赖工作区），不托管下载编译器，聚焦零维护负担的实用能力——一键生成/刷新 VS Code（`c_cpp_properties`/`launch`/`tasks`/`settings`）与 `clangd`（`compile_flags.txt`/`.clangd`，自动注入本机编译器/`gdb` 路径、`-I snippets` 与 `-DLOCAL`）；基于本机编译器自动管理 `bits/stdc++.h.gch` 预编译头缓存；提供 `xcpc env doctor` 与设置页体检面板（缺工具时给出对应平台安装命令）。
 2. **11B 目录分组、通用运行核与独立选手 CLI（已完成）**：一题一目录自包含（`meta.toml`、`main.cpp`、`samples/`、`stress/`），默认落在工作区 `practice/` 下并支持可配置路径模板与平台短名映射（如 `cf/1999/A/`、`atc/abc350/A/`、`luogu/P1001/`、`vp/<场次>/A/`），可选指向外部已有刷题根目录（如 `~/cp`）；从 `xcpc-judge` 抽离无 `problem.toml` 依赖的纯 C++ 运行/对拍核（含 PCH、`stderr` 调试输出分离、`-DLOCAL`、Windows 大栈），落地全局可用的 `xcpc run`、`xcpc stress` 与 `xcpc practice`。
 3. **11C CPH 级做题伴侣（做题状态管理 + 小窗，2026-12-07 二次对齐，已完成）**：默认关闭的 Competitive Companion 本地接收器（仅 `127.0.0.1`，默认 `10043`，可配多端口，整场静默批量接题）；「训练 → 做题」的「补题」改为「题目」状态管理（待做 / 已完成 / 全部筛选，本地文件夹只是题目属性），点题打开唯一的做题小窗（元数据、停表、圆形结果标志动效、评测与复制展开后的代码、样例增删改、状态下拉与笔记跳转）；VS Code 以做题根目录打开并提供「跑样例」默认构建任务；设置拆出「做题」导航项、工具链页收敛。对拍界面与代码框不做（对拍推迟远期，CLI 保留）。
 4. **11D 赛后复盘与训练规划 MCP + Skill（已完成）**：明确聚焦赛后复盘与规划（不介入做题 Debug），补齐 7 个 MCP 工具（`get_practice_view`、`bind_practice`、`info_get_vp_detail`、`list_training_submissions`、`list_upcoming_contests`、`add_problem_sheet_item`、`set_domain_skill_status`），新增 `xcpc://guides/training-and-vp` 与 `skills/xcpc-training-review/`（并纳入 `xcpc init --with-skills`），同步更新中英双语文档站。
-5. **11E 题目难度模型重做（已完成）**：不再替用户决定题目难度，完全由用户自己评价（做完顺手评、批量设难度）。2026-12-07 对齐：5 档命名尺度、训练侧存 `training/difficulty.toml`、题库 `problem.toml` 改为同一尺度、删除跨平台优先级换算，详见 [Phase 11 规格](./specs/phase-11-practice-companion-and-ai-coach.md) §9。
+5. **11E 题目难度模型重做（已完成）**：不再替用户决定题目难度，完全由用户自己评价（做完顺手评、批量设难度）。2026-12-07 对齐：5 档命名尺度、训练侧存 `training/difficulty.toml`、题库 `problem.toml` 改为同一尺度、删除跨平台优先级换算，详见 [Phase 11 规格](./archive/specs/phase-11-practice-companion-and-ai-coach.md) §9。
 
 **不做（Phase 11）**：托管下载/安装编译器、GDB 或 `clangd` 及 `PATH` shim、自研 C++ IDE、代选手向外部 OJ 提交代码、多语言运行时/非 C++ 语言支持、做题伴侣本地交互题调试 / 复杂编译档位矩阵 / 题面预览、MCP 本地跑样/对拍工具、在主仓库硬编码 `QOJ`/`VJudge` 插件、防剧透主动挑题器、多人 Handle VP 自动同步。
 

@@ -2,7 +2,7 @@
 
 > **状态**：§2（A1–A3）、§3（B）、§4（C1–C7）已实施并通过全量测试（2026-12-08）；§5 做题小窗质感提升已实施（2026-12-08，见 §5.5）。
 >
-> 复核对象：[Phase 11 UI/UX 收敛规划](../archive/specs/phase-11-ui-ux-convergence.md) 四批实施（change `owtlpnsq` → `propnystpymo`）。
+> 复核对象：[Phase 11 UI/UX 收敛规划](./phase-11-ui-ux-convergence.md) 四批实施（change `owtlpnsq` → `propnystpymo`）。
 > 复核依据：56 张实机截图 `ui-audit-v2/`（浅色 01–48，深色 49–56），编号见下文括号；截图在仓库外，不入库。
 > 实施规则沿用原规格 §7.1：每批 `jj commit` 不推送；推送前跑完 AGENTS.md 规定的全量检查。
 
