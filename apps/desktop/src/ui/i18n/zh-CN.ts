@@ -2765,6 +2765,8 @@ export const zhCN = {
   "ai.panel.stop": "停止",
   "ai.panel.slashCompact": "压缩上下文",
   "ai.panel.slashNew": "新建会话",
+  "ai.panel.toolStepsCollapsed": "已折叠 {count} 个已完成步骤",
+  "ai.panel.stopped": "已停止",
   "palette.action.toggleAi": "展开 / 收起 AI 助手",
   "palette.action.newAiSession": "新建 AI 对话",
   "shortcuts.ai.toggle": "展开 / 收起 AI 助手",

@@ -4,6 +4,7 @@
 // and design-system §4 / §8 guardrails.
 
 import {
+  cleanup,
   Clipboard,
   computed,
   effect,
@@ -15,6 +16,7 @@ import {
   type ScrollRef,
 } from "nsh";
 import { Input, TextView } from "nsh/base";
+import { titleBar as readTitleBar } from "nsh/desktop";
 import { t, type MessageKey } from "../i18n";
 import { Icon } from "../Icon";
 import { Btn, Chevron, FOCUS_RING, IconBtn, tip } from "../kit";
@@ -47,16 +49,16 @@ import {
   LINE_HEIGHT,
   RADIUS,
   SPACE,
-  TYPE,
 } from "../tokens";
+import { AiTopBarButton } from "./AiTopBarButton";
 import {
   applyAtCompletion,
   buildDisplayTimeline,
-  compactToolPreview,
   extractAtQuery,
   extractSlashQuery,
   formatDurationMs,
   formatTokenCount,
+  formatToolDisplay,
   type AiCompanionBridge,
   type DesktopAgentEvent,
   type LoadedSessionPayload,
@@ -144,11 +146,19 @@ function CompactTrigger(props: { testID: string; label: string; maxWidth?: numbe
   );
 }
 
-function ToolCallCard(props: { item: () => ToolCardItem }) {
-  const expanded = signal(props.item().status === "error");
+function safeTitleBarRightInset(): number {
+  try {
+    return readTitleBar().right ?? 0;
+  } catch {
+    return 0;
+  }
+}
+
+function ToolCallRow(props: { item: () => ToolCardItem }) {
+  const expanded = signal(false);
   const copied = signal(false);
 
-  const previewLine = () => compactToolPreview(props.item().outputText);
+  const display = computed(() => formatToolDisplay(props.item().name, props.item().argsJson));
   const copyOutput = () => {
     const out = props.item().outputText;
     if (!out) return;
@@ -162,29 +172,62 @@ function ToolCallCard(props: { item: () => ToolCardItem }) {
       testID={`ai-tool-card-${props.item().id}`}
       class="bg-card border border-border"
       style={{
-        borderRadius: RADIUS.md,
-        padding: SPACE[8],
-        gap: SPACE[6],
+        borderRadius: RADIUS.sm,
+        overflow: "hidden",
       }}
     >
-      {/* Header row: icon + tool name on left, status + duration on right (whitespace separated) */}
-      <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
-        <Icon name="terminal" size="sm" tone="muted-foreground" />
+      {/* Compact single-line header: click to expand JSON args + output */}
+      <View
+        testID={`ai-tool-toggle-${props.item().id}`}
+        onPress={() => expanded.set(!expanded())}
+        class={`hover:bg-muted ${FOCUS_RING}`}
+        style={{
+          height: CONTROL.md,
+          paddingHorizontal: SPACE[8],
+          flexDirection: "row",
+          alignItems: "center",
+          gap: SPACE[6],
+          ...colorTransition(),
+        }}
+      >
+        <Icon
+          name={expanded() ? "chevronDown" : "chevronRight"}
+          size="sm"
+          tone="muted-foreground"
+        />
         <Text
           style={{
-            flex: 1,
-            minWidth: 0,
             fontSize: FONT_SIZE.caption,
             lineHeight: LINE_HEIGHT.caption,
             fontFamily: MONO,
+            flexShrink: 0,
             numberOfLines: 1,
             textOverflow: "ellipsis",
           }}
           class="text-foreground"
         >
-          {props.item().name}
+          {display().label}
         </Text>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6] }}>
+        <If when={display().detail.length > 0}>
+          <Text
+            style={{
+              flex: 1,
+              minWidth: 0,
+              fontSize: FONT_SIZE.micro,
+              lineHeight: LINE_HEIGHT.micro,
+              fontFamily: MONO,
+              numberOfLines: 1,
+              textOverflow: "ellipsis",
+            }}
+            class="text-muted-foreground"
+          >
+            {display().detail}
+          </Text>
+        </If>
+        <If when={display().detail.length === 0}>
+          <View style={{ flex: 1 }} />
+        </If>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6], flexShrink: 0 }}>
           <If when={props.item().status === "ok"}>
             <Icon name="circleCheck" size="sm" tone="chart-2" />
           </If>
@@ -209,126 +252,152 @@ function ToolCallCard(props: { item: () => ToolCardItem }) {
         </View>
       </View>
 
-      {/* Compact JSON args */}
-      <If when={props.item().argsJson.trim().length > 0}>
-        <Text
-          style={{
-            fontSize: FONT_SIZE.micro,
-            lineHeight: LINE_HEIGHT.micro,
-            fontFamily: MONO,
-            numberOfLines: 2,
-            textOverflow: "ellipsis",
-          }}
-          class="text-muted-foreground"
-        >
-          {props.item().argsJson}
-        </Text>
-      </If>
-
-      {/* Inline rendered page thumbnail (e.g. render_page_png / read image) */}
+      {/* Inline rendered page thumbnail (render_page_png / read image) always visible */}
       <If when={Boolean(props.item().imageDataUri)}>
         <View
           testID={`ai-tool-image-${props.item().id}`}
-          class="border border-border bg-muted"
+          class="border-t border-border bg-muted"
           style={{
-            borderRadius: RADIUS.sm,
-            overflow: "hidden",
-            alignSelf: "flex-start",
+            padding: SPACE[8],
+            alignItems: "flex-start",
           }}
         >
           <Image
             src={props.item().imageDataUri!}
-            style={{ width: 200, height: 260 }}
+            style={{ width: 200, height: 260, borderRadius: RADIUS.sm }}
           />
         </View>
       </If>
 
-      {/* Collapsible output preview / bounded scroll area */}
-      <If when={props.item().outputText.trim().length > 0}>
-        <View style={{ gap: SPACE[4] }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
-            <View
-              testID={`ai-tool-toggle-${props.item().id}`}
-              onPress={() => expanded.set(!expanded())}
-              class={`hover:bg-muted ${FOCUS_RING}`}
+      {/* Expanded details: JSON args + bounded scrollable output */}
+      <If when={expanded()}>
+        <View
+          class="border-t border-border bg-muted"
+          style={{ padding: SPACE[8], gap: SPACE[6] }}
+        >
+          <If when={props.item().argsJson.trim().length > 0}>
+            <Text
               style={{
-                flex: 1,
-                minWidth: 0,
-                paddingVertical: SPACE[2],
-                paddingHorizontal: SPACE[4],
-                borderRadius: RADIUS.sm,
-                flexDirection: "row",
-                alignItems: "center",
-                gap: SPACE[6],
+                fontSize: FONT_SIZE.micro,
+                lineHeight: LINE_HEIGHT.micro,
+                fontFamily: MONO,
               }}
+              class="text-muted-foreground"
             >
-              <Icon
-                name={expanded() ? "chevronDown" : "chevronRight"}
-                size="sm"
-                tone="muted-foreground"
-              />
-              <Text
+              {props.item().argsJson}
+            </Text>
+          </If>
+          <If when={props.item().outputText.trim().length > 0}>
+            <View style={{ gap: SPACE[4] }}>
+              <View style={{ flexDirection: "row", justifyContent: "flex-end" }}>
+                <Btn
+                  size="sm"
+                  variant="ghost"
+                  label={copied() ? t("ai.panel.copied") : t("ai.panel.copy")}
+                  onPress={copyOutput}
+                />
+              </View>
+              <Scroll
+                smoothWheel
+                class="bg-card border border-border"
                 style={{
-                  fontSize: FONT_SIZE.micro,
-                  lineHeight: LINE_HEIGHT.micro,
-                  numberOfLines: 1,
-                  textOverflow: "ellipsis",
+                  maxHeight: 200,
+                  borderRadius: RADIUS.sm,
+                  padding: SPACE[8],
                 }}
-                class="text-secondary-foreground"
               >
-                {expanded() ? t("ai.panel.hideOutput") : t("ai.panel.viewOutput")}
-              </Text>
-              <If when={!expanded() && previewLine().length > 0}>
                 <Text
                   style={{
-                    flex: 1,
-                    minWidth: 0,
                     fontSize: FONT_SIZE.micro,
                     lineHeight: LINE_HEIGHT.micro,
                     fontFamily: MONO,
-                    numberOfLines: 1,
-                    textOverflow: "ellipsis",
                   }}
-                  class={props.item().status === "error" ? "text-destructive" : "text-muted-foreground"}
+                  class={props.item().status === "error" ? "text-destructive" : "text-foreground"}
                 >
-                  {previewLine()}
+                  {props.item().outputText}
                 </Text>
-              </If>
+              </Scroll>
             </View>
-            <If when={expanded()}>
-              <Btn
-                size="sm"
-                variant="ghost"
-                label={copied() ? t("ai.panel.copied") : t("ai.panel.copy")}
-                onPress={copyOutput}
-              />
-            </If>
-          </View>
-
-          <If when={expanded()}>
-            <Scroll
-              smoothWheel
-              class="bg-muted border border-border"
-              style={{
-                maxHeight: 220,
-                borderRadius: RADIUS.sm,
-                padding: SPACE[8],
-              }}
-            >
-              <Text
-                style={{
-                  fontSize: FONT_SIZE.micro,
-                  lineHeight: LINE_HEIGHT.micro,
-                  fontFamily: MONO,
-                }}
-                class={props.item().status === "error" ? "text-destructive" : "text-foreground"}
-              >
-                {props.item().outputText}
-              </Text>
-            </Scroll>
           </If>
         </View>
       </If>
+    </View>
+  );
+}
+
+/** Renders tool calls compactly: when > 3 steps exist, folds older completed steps behind one disclosure row. */
+function ToolCallGroup(props: { tools: () => ToolCardItem[] }) {
+  const showOlder = signal(false);
+
+  const split = computed(() => {
+    const all = props.tools();
+    if (all.length <= 3) {
+      return { older: [] as ToolCardItem[], recent: all };
+    }
+    // Keep the last 2 items always visible; fold earlier completed items (except image items).
+    const cutoff = all.length - 2;
+    const older: ToolCardItem[] = [];
+    const recent: ToolCardItem[] = [];
+    for (let i = 0; i < all.length; i += 1) {
+      const item = all[i]!;
+      if (i < cutoff && item.status !== "running" && !item.imageDataUri) {
+        older.push(item);
+      } else {
+        recent.push(item);
+      }
+    }
+    return { older, recent };
+  });
+
+  return (
+    <View style={{ gap: SPACE[4] }}>
+      <If when={split().older.length > 0}>
+        <View
+          testID="ai-tools-collapsed-toggle"
+          onPress={() => showOlder.set(!showOlder())}
+          class={`hover:bg-muted ${FOCUS_RING}`}
+          style={{
+            height: CONTROL.sm,
+            paddingHorizontal: SPACE[8],
+            borderRadius: RADIUS.sm,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: SPACE[6],
+            alignSelf: "flex-start",
+            ...colorTransition(),
+          }}
+        >
+          <Icon
+            name={showOlder() ? "chevronDown" : "chevronRight"}
+            size="sm"
+            tone="muted-foreground"
+          />
+          <Text
+            style={{
+              fontSize: FONT_SIZE.micro,
+              lineHeight: LINE_HEIGHT.micro,
+              fontVariant: ["tabular-nums"],
+              numberOfLines: 1,
+              textOverflow: "ellipsis",
+            }}
+            class="text-muted-foreground"
+          >
+            {t("ai.panel.toolStepsCollapsed", { count: split().older.length })}
+          </Text>
+        </View>
+      </If>
+
+      <If when={showOlder() && split().older.length > 0}>
+        <View style={{ gap: SPACE[4] }}>
+          <Each of={split().older} key={(tc) => tc.id}>
+            {(tc) => <ToolCallRow item={tc} />}
+          </Each>
+        </View>
+      </If>
+
+      <Each of={split().recent} key={(tc) => tc.id}>
+        {(tc) => <ToolCallRow item={tc} />}
+      </Each>
     </View>
   );
 }
@@ -429,6 +498,25 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
   let dragStartX = 0;
   let dragStartWidth = 380;
   let scrollViewportH = 500;
+  let lastScrollY = 0;
+  let turnGen = 0;
+
+  // 30Hz coalesced buffer for high-frequency streaming deltas to avoid per-token Markdown reparses.
+  let pendingThinking = "";
+  let pendingText = "";
+  const pendingArgs = new Map<string, string>();
+  let flushTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function clearDeltaBuffer() {
+    if (flushTimer !== undefined) {
+      clearTimeout(flushTimer);
+      flushTimer = undefined;
+    }
+    pendingThinking = "";
+    pendingText = "";
+    pendingArgs.clear();
+  }
+  cleanup(() => clearDeltaBuffer());
 
   let scrollRef: ScrollRef | undefined;
 
@@ -539,24 +627,28 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
   }
 
   async function selectSession(sessionId: string) {
+    if (aiRunning()) {
+      stopActiveTurn();
+    }
     const res = await bridge.loadSession(sessionId);
     const parsed = parseAiReport<LoadedSessionPayload>(res);
     if (!parsed.ok) {
       showToast({ tone: "issues", text: parsed.error });
       return;
     }
-    activeSessionId.set(parsed.data.record.header.session_id);
-    activeSessionTitle.set(parsed.data.record.header.title || "");
+    activeSessionId.set(parsed.data.record.summary.session_id);
+    activeSessionTitle.set(parsed.data.record.summary.title || "");
     timeline.set(buildDisplayTimeline(parsed.data.record.events, parsed.data.blobs));
     pausedAtStepLimit.set(false);
     editingUserMsgId.set(undefined);
+    lastScrollY = 0;
+    userScrolledUp.set(false);
     queueMicrotask(() => scrollToBottom(false));
   }
 
   async function startNewSession() {
     if (aiRunning()) {
-      bridge.cancelTurn();
-      aiRunning.set(false);
+      stopActiveTurn();
     }
     activeSessionId.set(undefined);
     activeSessionTitle.set("");
@@ -564,6 +656,8 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
     pausedAtStepLimit.set(false);
     editingUserMsgId.set(undefined);
     pendingImages.set([]);
+    lastScrollY = 0;
+    userScrolledUp.set(false);
   }
 
   async function deleteCurrentSession() {
@@ -573,8 +667,7 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
       return;
     }
     if (aiRunning()) {
-      bridge.cancelTurn();
-      aiRunning.set(false);
+      stopActiveTurn();
     }
     const res = await bridge.deleteSession(sid);
     if (!res.ok) {
@@ -603,8 +696,7 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
       return;
     }
     if (lastWsVer !== -1 && wsVer !== lastWsVer) {
-      bridge.cancelTurn();
-      aiRunning.set(false);
+      stopActiveTurn();
       lastWsVer = wsVer;
       if (open) {
         queueMicrotask(() => void refreshConfigAndSessions(true));
@@ -657,41 +749,118 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
     return parsed.data.session_id;
   }
 
-  function applyStreamEvent(ev: DesktopAgentEvent) {
-    const list = [...timeline()];
+  function ensureStreamingAssistant(list: TimelineEntry[]) {
     let last = list[list.length - 1];
-    const ensureAssistant = () => {
-      if (!last || last.kind !== "assistant" || !last.streaming) {
-        last = {
-          kind: "assistant",
-          id: `stream-${Date.now()}`,
-          thinking: "",
-          thinkingActive: false,
-          tools: [],
-          text: "",
-          streaming: true,
-        };
-        list.push(last);
-      } else {
-        last = { ...last, tools: [...last.tools] };
-        list[list.length - 1] = last;
+    if (!last || last.kind !== "assistant" || !last.streaming) {
+      last = {
+        kind: "assistant",
+        id: `stream-${Date.now()}`,
+        thinking: "",
+        thinkingActive: false,
+        tools: [],
+        text: "",
+        streaming: true,
+      };
+      list.push(last);
+    } else {
+      last = { ...last, tools: [...last.tools] };
+      list[list.length - 1] = last;
+    }
+    return last;
+  }
+
+  function flushPendingDeltas() {
+    if (flushTimer !== undefined) {
+      clearTimeout(flushTimer);
+      flushTimer = undefined;
+    }
+    if (!pendingThinking && !pendingText && pendingArgs.size === 0) return;
+
+    const list = [...timeline()];
+    const a = ensureStreamingAssistant(list);
+    if (pendingThinking) {
+      a.thinking += pendingThinking;
+      a.thinkingActive = true;
+      pendingThinking = "";
+    }
+    if (pendingText) {
+      a.thinkingActive = false;
+      a.text += pendingText;
+      pendingText = "";
+    }
+    if (pendingArgs.size > 0) {
+      for (const [id, delta] of pendingArgs) {
+        const idx = a.tools.findIndex((x) => x.id === id);
+        if (idx >= 0) {
+          const cur = a.tools[idx]!;
+          a.tools[idx] = { ...cur, argsJson: cur.argsJson + delta };
+        }
       }
-      return last;
-    };
+      pendingArgs.clear();
+    }
+
+    timeline.set(list);
+    if (!userScrolledUp()) {
+      queueMicrotask(() => scrollToBottom(false));
+    }
+  }
+
+  function scheduleDeltaFlush() {
+    if (flushTimer !== undefined) return;
+    flushTimer = setTimeout(() => {
+      flushTimer = undefined;
+      flushPendingDeltas();
+    }, 33);
+  }
+
+  function stopActiveTurn() {
+    turnGen += 1;
+    flushPendingDeltas();
+    clearDeltaBuffer();
+    bridge.cancelTurn();
+    const list = [...timeline()];
+    const last = list[list.length - 1];
+    if (last && last.kind === "assistant" && last.streaming) {
+      list[list.length - 1] = {
+        ...last,
+        streaming: false,
+        thinkingActive: false,
+        tools: last.tools.map((tc) =>
+          tc.status === "running"
+            ? { ...tc, status: "error", outputText: tc.outputText || t("ai.panel.stopped") }
+            : tc,
+        ),
+      };
+      timeline.set(list);
+    }
+    aiRunning.set(false);
+  }
+
+  function applyStreamEvent(ev: DesktopAgentEvent) {
+    if (ev.type === "thinking_delta") {
+      pendingThinking += ev.delta;
+      scheduleDeltaFlush();
+      return;
+    }
+    if (ev.type === "text_delta") {
+      pendingText += ev.delta;
+      scheduleDeltaFlush();
+      return;
+    }
+    if (ev.type === "tool_call_args_delta") {
+      pendingArgs.set(ev.id, (pendingArgs.get(ev.id) ?? "") + ev.delta);
+      scheduleDeltaFlush();
+      return;
+    }
+
+    // Flush any buffered deltas before applying structural events to preserve ordering.
+    flushPendingDeltas();
+
+    const list = [...timeline()];
+    const last = list[list.length - 1];
+    const ensureAssistant = () => ensureStreamingAssistant(list);
 
     switch (ev.type) {
-      case "thinking_delta": {
-        const a = ensureAssistant();
-        a.thinking += ev.delta;
-        a.thinkingActive = true;
-        break;
-      }
-      case "text_delta": {
-        const a = ensureAssistant();
-        a.thinkingActive = false;
-        a.text += ev.delta;
-        break;
-      }
       case "tool_call_start": {
         const a = ensureAssistant();
         a.thinkingActive = false;
@@ -704,15 +873,6 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
             outputText: "",
             durationMs: 0,
           });
-        }
-        break;
-      }
-      case "tool_call_args_delta": {
-        const a = ensureAssistant();
-        const idx = a.tools.findIndex((x) => x.id === ev.id);
-        if (idx >= 0) {
-          const cur = a.tools[idx]!;
-          a.tools[idx] = { ...cur, argsJson: cur.argsJson + ev.delta };
         }
         break;
       }
@@ -788,11 +948,12 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
     }
   }
 
-  async function pumpEvents() {
+  async function pumpEvents(gen: number) {
     aiRunning.set(true);
     try {
       while (true) {
         const line = await bridge.nextEvent();
+        if (gen !== turnGen) break;
         if (line === null) break;
         try {
           const ev = JSON.parse(line) as DesktopAgentEvent;
@@ -805,8 +966,11 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
         }
       }
     } finally {
-      aiRunning.set(false);
-      await refreshConfigAndSessions(false);
+      if (gen === turnGen) {
+        flushPendingDeltas();
+        aiRunning.set(false);
+        await refreshConfigAndSessions(false);
+      }
     }
   }
 
@@ -898,13 +1062,14 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
       showToast({ tone: "issues", text: res.error || "启动 AI 回合失败" });
       return;
     }
+    const myGen = ++turnGen;
     queueMicrotask(() => scrollToBottom(false));
-    void pumpEvents();
+    void pumpEvents(myGen);
   }
 
   function handleSend() {
     if (aiRunning()) {
-      bridge.cancelTurn();
+      stopActiveTurn();
       return;
     }
     const raw = composerText().trim();
@@ -1052,8 +1217,14 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
           style={{
             height: TITLE_BAR,
             flexShrink: 0,
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "flex-end",
+            paddingRight: safeTitleBarRightInset() + SPACE[12],
           }}
-        />
+        >
+          <AiTopBarButton inPanelChrome />
+        </View>
 
         <View
           style={{
@@ -1207,9 +1378,16 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
                   if (e.bounds.size.height > 0) scrollViewportH = e.bounds.size.height;
                 }}
                 onScroll={(e) => {
-                  const distFromBottom =
-                    e.contentSize.height - e.offset.y - scrollViewportH;
-                  userScrolledUp.set(distFromBottom > 60);
+                  const y = e.offset.y;
+                  const distFromBottom = e.contentSize.height - y - scrollViewportH;
+                  if (y < lastScrollY - 4 && distFromBottom > 12) {
+                    userScrolledUp.set(true);
+                  } else if (distFromBottom <= 20) {
+                    userScrolledUp.set(false);
+                  } else if (distFromBottom > 60) {
+                    userScrolledUp.set(true);
+                  }
+                  lastScrollY = y;
                 }}
               >
                 <If when={timeline().length === 0}>
@@ -1407,11 +1585,7 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
                                 </If>
 
                                 <If when={a().tools.length > 0}>
-                                  <View style={{ gap: SPACE[8] }}>
-                                    <Each of={a().tools} key={(tc) => tc.id}>
-                                      {(tc) => <ToolCallCard item={tc} />}
-                                    </Each>
-                                  </View>
+                                  <ToolCallGroup tools={() => a().tools} />
                                 </If>
 
                                 <If when={a().text.trim().length > 0}>

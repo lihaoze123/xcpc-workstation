@@ -7,6 +7,7 @@ import {
   extractSlashQuery,
   formatDurationMs,
   formatTokenCount,
+  formatToolDisplay,
   type SessionEvent,
 } from "./companionTypes";
 
@@ -30,6 +31,16 @@ describe("Phase 12C AI companion pure helpers", () => {
       "check problems/a-plus-b/statement.md ",
     );
     expect(compactToolPreview("\n  Rendered page 1  \nline 2")).toBe("Rendered page 1");
+    expect(
+      formatToolDisplay(
+        "xcpc",
+        '{"action":"build_package","arguments":{"id":"a-plus-b","mode":"verify"}}',
+      ),
+    ).toEqual({ label: "build_package", detail: "a-plus-b" });
+    expect(formatToolDisplay("write", '{"path":"problems/a-plus-b/std.cpp"}')).toEqual({
+      label: "write",
+      detail: "problems/a-plus-b/std.cpp",
+    });
   });
 
   test("buildDisplayTimeline pairs tool calls, tool results, image blobs, and usage", () => {
@@ -80,7 +91,7 @@ describe("Phase 12C AI companion pure helpers", () => {
 });
 
 describe("Phase 12C AiCompanionPanel headless UI", () => {
-  test("streams thinking, tool card with render_page_png thumbnail, assistant reply, and supports zero-trace disable", async () => {
+  test("loads history session via summary, streams compact tool rows + render_page_png thumbnail, stops in-flight turns immediately, and supports zero-trace disable", async () => {
     const app = await open("./aiCompanionHarness.tsx", {
       width: 900,
       height: 760,
@@ -88,18 +99,32 @@ describe("Phase 12C AiCompanionPanel headless UI", () => {
     });
 
     await app.waitFor("id:ai-companion-panel");
+    // Auto-loads the latest history session using `record.summary` (regression guard for Issue #5).
+    await app.waitUntil(() => app.texts().includes("history:1"));
+    expect(app.texts().some((line) => line.includes("历史会话标题"))).toBe(true);
+    expect(app.texts().some((line) => line.includes("旧题面检查已完成"))).toBe(true);
+
+    // Start a fresh session so welcome skill chips appear.
+    await app.press("id:ai-panel-new-btn");
     await app.waitFor("id:ai-skill-chip-xcpc-problem-creator");
 
     // Click skill chip to populate composer, then press Send.
     await app.press("id:ai-skill-chip-xcpc-problem-creator");
     await app.press("id:ai-send-stop-btn");
 
-    // Verifies pre-turn editor flush, tool card, inline render_page_png thumbnail, and token stats.
+    // Verifies pre-turn editor flush, compact tool row, inline render_page_png thumbnail, and token stats.
     await app.waitFor("id:ai-tool-card-call-1");
     await app.waitFor("id:ai-tool-image-call-1");
     await app.waitUntil(() => app.texts().includes("flushed:1"));
     expect(app.texts().some((line) => line.includes("输入 1.2k"))).toBe(true);
     expect(app.texts().some((line) => line.includes("输出 186"))).toBe(true);
+
+    // Verify 0ms Stop button cancels an in-flight turn immediately.
+    await app.type("id:ai-composer-input", "HANG");
+    await app.press("id:ai-send-stop-btn");
+    await app.waitFor("id:ai-tool-card-call-hang");
+    await app.press("id:ai-send-stop-btn");
+    await app.waitUntil(() => app.texts().includes("cancelled:1"));
 
     // Toggling global aiEnabled off immediately unmounts the entire panel (zero-trace).
     await app.press("id:harness-toggle-enabled");

@@ -140,10 +140,15 @@ pub enum DesktopAgentEvent {
     },
 }
 
+struct ActiveTurnHandle {
+    cancel: CancelToken,
+    abort: tokio::task::AbortHandle,
+}
+
 /// Shared runtime held by the desktop `Preview` controller.
 pub struct DesktopAgentRuntime {
     runner: AgentRunner,
-    active_cancel: Mutex<Option<CancelToken>>,
+    active_turn: Mutex<Option<ActiveTurnHandle>>,
     events_rx: tokio::sync::Mutex<Option<mpsc::UnboundedReceiver<String>>>,
 }
 
@@ -157,24 +162,26 @@ impl DesktopAgentRuntime {
     pub fn new() -> Self {
         Self {
             runner: AgentRunner::new(),
-            active_cancel: Mutex::new(None),
+            active_turn: Mutex::new(None),
             events_rx: tokio::sync::Mutex::new(None),
         }
     }
 
     fn is_turn_active(&self) -> bool {
-        self.active_cancel
+        self.active_turn
             .lock()
             .map(|g| g.is_some())
             .unwrap_or(false)
     }
 
-    /// Cancels any currently running turn immediately (0ms).
+    /// Cancels any currently running turn immediately (0ms): signals the `CancelToken`
+    /// (for subprocesses) AND aborts the spawned tokio task so the event channel closes at once.
     pub fn cancel_active(&self) {
-        if let Ok(mut guard) = self.active_cancel.lock()
-            && let Some(token) = guard.take()
+        if let Ok(mut guard) = self.active_turn.lock()
+            && let Some(handle) = guard.take()
         {
-            token.cancel();
+            handle.cancel.cancel();
+            handle.abort.abort();
         }
     }
 
@@ -433,17 +440,14 @@ impl DesktopAgentRuntime {
         }
 
         let cancel = CancelToken::new();
-        {
-            let mut c_guard = self.active_cancel.lock().unwrap_or_else(|p| p.into_inner());
-            *c_guard = Some(cancel.clone());
-        }
+        let cancel_bg = cancel.clone();
 
         let runtime = Arc::clone(self);
         let session_id = req.session_id.clone();
         let data_dir_bg = dir.clone();
         let bucket_bg = bucket.clone();
 
-        tokio::spawn(async move {
+        let join_handle = tokio::spawn(async move {
             let mut turn_req = AgentTurnRequest::new(client_cfg, history);
             turn_req.system_prompt = Some(system_prompt);
             turn_req.tools = fixed_client_tool_definitions();
@@ -453,7 +457,7 @@ impl DesktopAgentRuntime {
             let sid_cb = session_id.clone();
             let res = runtime
                 .runner
-                .run_turn(turn_req, executor, cancel, move |ev| {
+                .run_turn(turn_req, executor, cancel_bg, move |ev| {
                     if let Some(desktop_ev) = map_stream_event(&sid_cb, ev)
                         && let Ok(line) = serde_json::to_string(&desktop_ev)
                     {
@@ -462,8 +466,8 @@ impl DesktopAgentRuntime {
                 })
                 .await;
 
-            // Clear active cancel token.
-            if let Ok(mut c_guard) = runtime.active_cancel.lock() {
+            // Clear active turn handle.
+            if let Ok(mut c_guard) = runtime.active_turn.lock() {
                 *c_guard = None;
             }
 
@@ -514,6 +518,14 @@ impl DesktopAgentRuntime {
                 }
             }
         });
+
+        {
+            let mut c_guard = self.active_turn.lock().unwrap_or_else(|p| p.into_inner());
+            *c_guard = Some(ActiveTurnHandle {
+                cancel,
+                abort: join_handle.abort_handle(),
+            });
+        }
 
         ok_json(&serde_json::json!({ "started": true, "sessionId": req.session_id }))
     }

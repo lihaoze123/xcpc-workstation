@@ -2767,6 +2767,8 @@ export const en: Record<MessageKey, string> = {
   "ai.panel.stop": "Stop",
   "ai.panel.slashCompact": "Compact context",
   "ai.panel.slashNew": "New session",
+  "ai.panel.toolStepsCollapsed": "{count} completed steps collapsed",
+  "ai.panel.stopped": "Stopped",
   "palette.action.toggleAi": "Toggle AI Assistant",
   "palette.action.newAiSession": "New AI Session",
   "shortcuts.ai.toggle": "Toggle AI assistant",

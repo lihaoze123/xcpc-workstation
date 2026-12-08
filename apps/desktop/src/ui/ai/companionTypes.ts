@@ -79,14 +79,7 @@ export type SessionEvent =
     };
 
 export interface SessionRecord {
-  header: {
-    session_id: string;
-    bucket_id: string;
-    title: string;
-    created_at: string;
-    provider_id?: string;
-    model_id?: string;
-  };
+  summary: SessionSummary;
   events: SessionEvent[];
 }
 
@@ -364,4 +357,43 @@ export function compactToolPreview(output: string): string {
     .find((l) => l.length > 0);
   if (!first) return "";
   return first.length > 80 ? `${first.slice(0, 80)}…` : first;
+}
+
+/** Extracts a concise human-readable action label and target detail for a compact tool row. */
+export function formatToolDisplay(name: string, argsJson: string): { label: string; detail: string } {
+  let parsed: Record<string, unknown> | undefined;
+  try {
+    const raw = JSON.parse(argsJson);
+    if (raw && typeof raw === "object") parsed = raw as Record<string, unknown>;
+  } catch {
+    // Partial/streaming JSON.
+  }
+
+  if (name === "xcpc" && parsed && typeof parsed.action === "string") {
+    const action = parsed.action;
+    const inner =
+      parsed.arguments && typeof parsed.arguments === "object"
+        ? (parsed.arguments as Record<string, unknown>)
+        : undefined;
+    const target =
+      (typeof inner?.id === "string" && inner.id) ||
+      (typeof inner?.path === "string" && inner.path) ||
+      (typeof inner?.query === "string" && inner.query) ||
+      (typeof inner?.mode === "string" && inner.mode) ||
+      "";
+    return { label: action, detail: target };
+  }
+
+  if (parsed) {
+    const detail =
+      (typeof parsed.path === "string" && parsed.path) ||
+      (typeof parsed.name === "string" && parsed.name) ||
+      (typeof parsed.xcpc_group === "string" && parsed.xcpc_group) ||
+      (typeof parsed.pattern === "string" && parsed.pattern) ||
+      (typeof parsed.query === "string" && parsed.query) ||
+      "";
+    return { label: name, detail };
+  }
+
+  return { label: name, detail: "" };
 }
