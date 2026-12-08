@@ -1689,6 +1689,7 @@ impl State {
         let core_query = SubmissionsQuery {
             by_problem: query.by_problem,
             platform: query.platform,
+            problem_key: query.problem_key,
             verdict: query.verdict,
             unsolved_only: query.unsolved_only,
             min_difficulty: difficulty_from_js(query.min_difficulty),

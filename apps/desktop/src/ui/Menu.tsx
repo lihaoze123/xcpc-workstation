@@ -124,13 +124,13 @@ export function AppMenu(props: {
                   ) : null}
                 </View>
               </If>
-              {item().level && <DifficultyDot level={item().level!} />}
               <TruncText
                 style={{ flex: 1, minWidth: 0, fontSize: FONT_SIZE.body, lineHeight: LINE_HEIGHT.body, numberOfLines: 1, textOverflow: "ellipsis" }}
                 class={item().disabled ? "text-muted-foreground" : item().destructive ? "text-destructive" : "text-foreground"}
               >
                 {item().label}
               </TruncText>
+              {item().level && <DifficultyDot level={item().level!} />}
               {item().note && (
                 <Text style={{ fontSize: FONT_SIZE.caption, fontVariant: ["tabular-nums"], flexShrink: 0, numberOfLines: 1 }} class="text-muted-foreground">
                   {item().note}

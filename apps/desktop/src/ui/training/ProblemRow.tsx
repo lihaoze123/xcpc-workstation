@@ -56,7 +56,7 @@ export function ProblemRow(props: {
     return formatPlatformProblemKey(item().platform ?? "", k, isEn());
   };
   const displayTitle = () =>
-    stripProblemIdPrefix(item().platform ?? "", rawKey(), item().title) || keyLabel();
+    stripProblemIdPrefix(item().title, rawKey(), item().platform ?? undefined) || keyLabel();
   const synced = () => item().solved && item().solved_by_oj === true;
   const canToggle = () => !props.readOnly && !synced() && !!props.onToggleAc;
   const noteText = () => (props.dense ? "" : resolveLocalized(item().note));

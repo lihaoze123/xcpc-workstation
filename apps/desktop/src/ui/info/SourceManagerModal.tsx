@@ -128,7 +128,7 @@ function SourceRow(props: {
   return (
     <View testID={`info-source-row-${src().id}`}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[12], height: 52, paddingHorizontal: SPACE[4] }}>
-        <SiteIcon size={24} title={name()} seed={src().url ?? name()} iconKey={siteOriginKey(src().url)} />
+        <SiteIcon size={24} title={name()} seed={src().url ?? name()} iconKey={siteOriginKey(src().url)} fallbackIcon="rss" />
         <View style={{ flex: 1, minWidth: 0, gap: SPACE[2] }}>
           <If
             when={renaming()}

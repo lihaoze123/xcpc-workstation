@@ -847,6 +847,13 @@ function PaletteBody(props: { anchored: boolean; width: number }) {
   const snipHitOf = (id: string) => snipHitById().get(id);
   const wikiHitOf = (id: string) => wikiHitById().get(id);
   const noteHitOf = (id: string) => noteHitById().get(id);
+  const formatRelMs = (tsMs: number): string => {
+    const diffMin = Math.max(0, Math.floor((Date.now() - tsMs) / 60000));
+    if (diffMin < 1) return zhEn("刚刚", "Just now");
+    if (diffMin < 60) return zhEn(`${diffMin} 分钟前`, `${diffMin}m ago`);
+    if (diffMin < 60 * 24) return zhEn(`${Math.floor(diffMin / 60)} 小时前`, `${Math.floor(diffMin / 60)}h ago`);
+    return zhEn(`${Math.floor(diffMin / (60 * 24))} 天前`, `${Math.floor(diffMin / (60 * 24))}d ago`);
+  };
   const meta = (id: string) => {
     const nh = noteHitOf(id);
     if (nh) return nh.meta;
@@ -855,7 +862,15 @@ function PaletteBody(props: { anchored: boolean; width: number }) {
     const sh = snipHitOf(id);
     if (sh) return sh.slug !== sh.label ? sh.slug : undefined;
     const hit = hitOf(id);
-    return hit && hit.kind !== "contest_item" && hit.id !== hit.title ? hit.id : undefined;
+    if (!hit) return undefined;
+    const parts: string[] = [];
+    if (hit.lastVisitedSecs != null && hit.lastVisitedSecs > 0) {
+      parts.push(formatRelMs(hit.lastVisitedSecs * 1000));
+    }
+    if (hit.kind !== "contest_item" && hit.id !== hit.title) {
+      parts.push(hit.id);
+    }
+    return parts.length > 0 ? parts.join("  ") : undefined;
   };
   const lead = (id: string) => {
     const nh = noteHitOf(id);

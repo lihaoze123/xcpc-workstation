@@ -2381,6 +2381,7 @@ impl Server {
         let query = xcpc_sync::SubmissionsQuery {
             by_problem,
             platform,
+            problem_key: None,
             verdict,
             unsolved_only,
             min_difficulty,

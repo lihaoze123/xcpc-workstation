@@ -621,6 +621,7 @@ export function FeedView(props: {
                             title={resolveLocalized(item().source_name, locale()) || item().source_id}
                             seed={sourceSeed(item().source_id, resolveLocalized(item().source_name, locale()) || item().source_id)}
                             iconKey={sourceIconKey(item().source_id)}
+                            fallbackIcon="rss"
                           />
                           <Text style={TYPE.caption} class="text-secondary-foreground">
                             {resolveLocalized(item().source_name, locale()) || item().source_id}

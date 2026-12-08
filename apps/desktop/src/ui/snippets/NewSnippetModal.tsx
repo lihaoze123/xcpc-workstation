@@ -133,7 +133,7 @@ export function NewSnippetModal() {
                 if (!slugTouched()) slug.set(autoSlug(e.value));
               }}
               onSubmit={submit}
-              class="bg-muted border border-border text-foreground focus:ring-1 focus:ring-inset focus:ring-ring"
+              class="bg-card border border-border text-foreground focus:ring-1 focus:ring-inset focus:ring-ring"
               style={{ height: CONTROL.lg, borderRadius: RADIUS.sm, paddingLeft: SPACE[12], paddingRight: SPACE[12], fontSize: FONT_SIZE.body }}
             />
           </View>
@@ -168,7 +168,7 @@ export function NewSnippetModal() {
                     error.set(undefined);
                   }}
                   onSubmit={submit}
-                  class="bg-muted border border-border text-foreground focus:ring-1 focus:ring-inset focus:ring-ring"
+                  class="bg-card border border-border text-foreground focus:ring-1 focus:ring-inset focus:ring-ring"
                   style={{ height: CONTROL.lg, borderRadius: RADIUS.sm, paddingLeft: SPACE[12], paddingRight: SPACE[12], fontSize: FONT_SIZE.body }}
                 />
                 <Text
@@ -214,7 +214,7 @@ export function NewSnippetModal() {
 
         <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: SPACE[8], paddingTop: SPACE[4] }}>
           <Btn variant="outline" label={t("common.cancel")} onPress={close} />
-          <Btn variant="primary" label={t("snippets.newModal.create")} onPress={submit} />
+          <Btn variant="primary" label={t("snippets.newModal.create")} disabled={!title().trim()} onPress={submit} />
         </View>
       </View>
     </Modal>
@@ -298,7 +298,7 @@ export function NewTrdModal() {
                 if (!idTouched()) id.set(suggestSnippetSlug(e.value));
               }}
               onSubmit={submit}
-              class="bg-muted border border-border text-foreground focus:ring-1 focus:ring-inset focus:ring-ring"
+              class="bg-card border border-border text-foreground focus:ring-1 focus:ring-inset focus:ring-ring"
               style={{ height: CONTROL.lg, borderRadius: RADIUS.sm, paddingLeft: SPACE[12], paddingRight: SPACE[12], fontSize: FONT_SIZE.body }}
             />
           </View>
@@ -314,7 +314,7 @@ export function NewTrdModal() {
                 error.set(undefined);
               }}
               onSubmit={submit}
-              class="bg-muted border border-border text-foreground focus:ring-1 focus:ring-inset focus:ring-ring"
+              class="bg-card border border-border text-foreground focus:ring-1 focus:ring-inset focus:ring-ring"
               style={{ height: CONTROL.lg, borderRadius: RADIUS.sm, paddingLeft: SPACE[12], paddingRight: SPACE[12], fontSize: FONT_SIZE.body }}
             />
             <Text
@@ -332,7 +332,7 @@ export function NewTrdModal() {
               value={author()}
               onChange={(e) => author.set(e.value)}
               onSubmit={submit}
-              class="bg-muted border border-border text-foreground focus:ring-1 focus:ring-inset focus:ring-ring"
+              class="bg-card border border-border text-foreground focus:ring-1 focus:ring-inset focus:ring-ring"
               style={{ height: CONTROL.lg, borderRadius: RADIUS.sm, paddingLeft: SPACE[12], paddingRight: SPACE[12], fontSize: FONT_SIZE.body }}
             />
           </View>
@@ -340,7 +340,7 @@ export function NewTrdModal() {
 
         <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: SPACE[8], paddingTop: SPACE[4] }}>
           <Btn variant="outline" label={t("common.cancel")} onPress={close} />
-          <Btn variant="primary" label={t("snippets.newModal.create")} onPress={submit} />
+          <Btn variant="primary" label={t("snippets.newModal.create")} disabled={!name().trim()} onPress={submit} />
         </View>
       </View>
     </Modal>

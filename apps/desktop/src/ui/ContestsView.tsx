@@ -274,6 +274,7 @@ export function ContestsView(props: { active: boolean }) {
         else={
           <EmptyState
             icon="trophy"
+            inset={TOOLBAR}
             title={t("contests.emptyTitle")}
             hint={readOnly() ? t("common.readOnlyWorkspaceHint") : t("contests.emptyHint")}
             action={

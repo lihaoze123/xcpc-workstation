@@ -573,6 +573,8 @@ pub struct FuzzyHitJs {
     /// True when `kind === "contest"` and the contest is archived.
     pub archived: bool,
     pub score: f64,
+    /// Last visit timestamp in Unix seconds (when previously visited).
+    pub last_visited_secs: Option<f64>,
 }
 
 /// Persisted desktop application preferences stored in `<dataDir>/prefs.json`.
@@ -1842,6 +1844,7 @@ pub struct SyncReportJs {
 pub struct TrainingSubmissionsQueryJs {
     pub by_problem: bool,
     pub platform: Option<String>,
+    pub problem_key: Option<String>,
     pub verdict: Option<String>,
     pub unsolved_only: bool,
     /// Self-rated difficulty range (`1..=5`).

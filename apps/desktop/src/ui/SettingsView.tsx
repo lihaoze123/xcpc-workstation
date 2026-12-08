@@ -1639,7 +1639,7 @@ export function ToolchainPane(props: ToolchainPaneProps = {}) {
                     value={lcMirror()}
                     placeholder={t("settings.lc.mirrorPlaceholder")}
                     onChange={(e) => lcMirror.set(e.value)}
-                    class="bg-muted border border-border text-foreground placeholder:text-muted-foreground focus:ring-1 focus:ring-inset focus:ring-ring"
+                    class="bg-card border border-border text-foreground placeholder:text-muted-foreground focus:ring-1 focus:ring-inset focus:ring-ring"
                     style={{ height: CONTROL.lg, borderRadius: RADIUS.sm, paddingLeft: SPACE[12], paddingRight: SPACE[12], fontSize: FONT_SIZE.caption, fontFamily: MONO }}
                   />
                 </View>
@@ -1655,7 +1655,7 @@ export function ToolchainPane(props: ToolchainPaneProps = {}) {
                       value={lcLocalRepo()}
                       placeholder={t("settings.lc.localRepoPlaceholder")}
                       onChange={(e) => lcLocalRepo.set(e.value)}
-                      class="bg-muted border border-border text-foreground placeholder:text-muted-foreground focus:ring-1 focus:ring-inset focus:ring-ring"
+                      class="bg-card border border-border text-foreground placeholder:text-muted-foreground focus:ring-1 focus:ring-inset focus:ring-ring"
                       style={{ flex: 1, height: CONTROL.lg, borderRadius: RADIUS.sm, paddingLeft: SPACE[12], paddingRight: SPACE[12], fontSize: FONT_SIZE.caption, fontFamily: MONO }}
                     />
                     <Btn variant="outline" icon="folderOpen" label={t("settings.lc.pickDir")} onPress={() => void pickLcDir()} />
@@ -2084,7 +2084,7 @@ export function AppearancePane(props: {
                   accessibilityLabel={label()}
                   accessibilityState={{ checked: selected(), pressed: selected() }}
                   onPress={() => handleSelectPreset(preset().id)}
-                  class={`${selected() ? "bg-accent" : "bg-muted/45 hover:bg-muted"} ${FOCUS_RING}`}
+                  class={`${selected() ? "bg-accent" : "hover:bg-muted"} ${FOCUS_RING}`}
                   style={{
                     height: ROW.list,
                     borderRadius: RADIUS.md,
@@ -2207,7 +2207,7 @@ function EditorPane() {
                 onDec={decFontSize}
                 onInc={incFontSize}
               />
-              <Text style={{ fontSize: FONT_SIZE.caption }} class="text-muted-foreground">
+              <Text style={{ fontSize: FONT_SIZE.caption, width: 18, numberOfLines: 1 }} class="text-muted-foreground">
                 px
               </Text>
             </View>
@@ -2225,14 +2225,17 @@ function EditorPane() {
 
         <SectionRow
           trailing={
-            <Stepper
-              testIDPrefix="editor-line-height"
-              valueLabel={editorLineHeight().toFixed(2)}
-              canDec={editorLineHeight() > MIN_LINE_HEIGHT}
-              canInc={editorLineHeight() < MAX_LINE_HEIGHT}
-              onDec={decLineHeight}
-              onInc={incLineHeight}
-            />
+            <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6] }}>
+              <Stepper
+                testIDPrefix="editor-line-height"
+                valueLabel={editorLineHeight().toFixed(2)}
+                canDec={editorLineHeight() > MIN_LINE_HEIGHT}
+                canInc={editorLineHeight() < MAX_LINE_HEIGHT}
+                onDec={decLineHeight}
+                onInc={incLineHeight}
+              />
+              <View style={{ width: 18 }} />
+            </View>
           }
         >
           <View style={{ gap: SPACE[2] }}>

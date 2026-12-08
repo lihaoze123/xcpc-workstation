@@ -96,6 +96,12 @@ export default function PracticeBenchHarness() {
       <View testID="harness-copied-all" onPress={() => benchNote.set("已复制。没认全用到了哪些板子，所以展开了全部板子。")}>
         <Text>copied all</Text>
       </View>
+      <View testID="harness-status-attempted" onPress={() => benchStatuses.set(new Map([["codeforces:1999a", "attempted"]]))}>
+        <Text>status attempted</Text>
+      </View>
+      <View testID="harness-status-ac" onPress={() => benchStatuses.set(new Map([["codeforces:1999a", "ac"]]))}>
+        <Text>status ac</Text>
+      </View>
       <View
         testID="harness-preview-bundled"
         onPress={() => {

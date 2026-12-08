@@ -1877,3 +1877,89 @@ fn recent_official_contests_aggregates_unsolved_and_preserves_contest_group_note
     );
     assert_eq!(items[0].status, TrainingStatus::Ac);
 }
+
+#[test]
+fn query_submissions_timeline_excludes_manual_logs_and_filters_by_problem_key() {
+    let data_dir = TempDir::new().unwrap();
+    let ws_dir = TempDir::new().unwrap();
+    init_workspace(ws_dir.path()).unwrap();
+    let ws = Workspace::open(ws_dir.path(), false).unwrap();
+    let pm = PluginManager::new(data_dir.path());
+
+    // Record manual TODO and ATTEMPTED status transitions in training/logs.jsonl.
+    log_training_record(
+        &ws,
+        data_dir.path(),
+        Some(&pm),
+        &ManualLogRequest {
+            platform: Some("luogu".into()),
+            problem_key: Some("P1000".into()),
+            title: Some("A+B Problem".into()),
+            status: TrainingLogStatus::Todo,
+            at: Some("2026-12-08T01:00:00Z".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    log_training_record(
+        &ws,
+        data_dir.path(),
+        Some(&pm),
+        &ManualLogRequest {
+            platform: Some("luogu".into()),
+            problem_key: Some("P1000".into()),
+            title: Some("A+B Problem".into()),
+            status: TrainingLogStatus::Attempted,
+            at: Some("2026-12-08T02:00:00Z".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    // Seed 35 newer submissions on other Luogu problems plus 1 older submission on P1000.
+    let mut db = SyncDb::open_in_memory().unwrap();
+    let base_ts = ymd_to_unix_secs(2026, 12, 1);
+    let mut subs = vec![make_sub(
+        "luogu",
+        "lg-p1000-old",
+        "P1000",
+        "A+B Problem",
+        None,
+        &[],
+        "WA",
+        base_ts,
+    )];
+    for i in 1..=35 {
+        subs.push(make_sub(
+            "luogu",
+            &format!("lg-other-{i}"),
+            &format!("P{}", 2000 + i),
+            "Other",
+            None,
+            &[],
+            "AC",
+            base_ts + i * 60,
+        ));
+    }
+    db.upsert_submissions("luogu", &subs, "2026-12-08T03:00:00Z")
+        .unwrap();
+
+    // Timeline query filtered by platform + problem_key finds the older OJ submission even
+    // though >30 newer submissions exist on the same platform, and excludes TODO/ATTEMPTED logs.
+    let page = query_submissions(
+        &db,
+        Some(&ws),
+        &SubmissionsQuery {
+            by_problem: false,
+            platform: Some("luogu".into()),
+            problem_key: Some("p1000".into()),
+            limit: Some(30),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(page.total, 1);
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0].submission_id, "lg-p1000-old");
+    assert_eq!(page.items[0].verdict, "WA");
+}

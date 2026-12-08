@@ -381,7 +381,7 @@ export function ShortcutsList(props: {
   return (
     <View style={{ gap: SPACE[12] }}>
       <View
-        class="bg-background border border-border focus-within:border-ring"
+        class="bg-card border border-border focus-within:border-ring"
         style={{
           height: CONTROL.lg,
           borderRadius: RADIUS.md,

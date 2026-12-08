@@ -213,4 +213,18 @@ describe("Phase 11C practice window (headless)", () => {
     await app.press("id:bench-new-sample-cancel");
     await app.waitFor("id:bench-add-sample");
   });
+
+  test("bottom status bar icon tracks todo, attempted, and ac states (A3)", async () => {
+    const app = await open("./practiceBenchHarness.tsx", { width: 420, height: 900, platform: "linux" });
+    await app.waitFor("id:bench-status");
+    expect(app.shows("id:bench-status-icon-circle")).toBe(true);
+
+    await app.press("id:harness-status-attempted");
+    await app.waitFor("id:bench-status-icon-x");
+    expect(app.texts()).toContain("尝试中");
+
+    await app.press("id:harness-status-ac");
+    await app.waitFor("id:bench-status-icon-check");
+    expect(app.texts()).toContain("已过");
+  });
 });

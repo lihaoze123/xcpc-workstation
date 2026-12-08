@@ -983,6 +983,9 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
     expect(app.shows("id:sheets-switcher")).toBe(true);
     expect(app.shows("id:sheet-attribution-footer")).toBe(true);
     expect(app.texts()).toContain("致谢：StudyingFather");
+    // A1 regression: ProblemRow must render the real title, never the platform slug.
+    expect(app.texts()).toContain("树状数组 1");
+    expect(app.texts()).not.toContain("luogu");
     expect(app.shows("id:sheet-section-node-ds-bit-bit")).toBe(false);
 
     // Same-named section title jumps straight back to the skill tree

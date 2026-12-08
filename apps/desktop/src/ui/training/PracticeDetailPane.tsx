@@ -65,8 +65,57 @@ export interface PracticeDetailPaneProps {
   fetchSubmissions?: (platform: string, problemKey: string) => SubmissionViewRow[];
 }
 
+interface LocalPracticeSummary {
+  dir: string;
+  log_key: string;
+  meta?: {
+    time_limit_ms?: number | null;
+    memory_limit_mb?: number | null;
+  };
+}
+
+function formatTimeLimit(ms: number | null | undefined): string {
+  if (!ms || ms <= 0) return "";
+  return ms % 1000 === 0 ? `${ms / 1000} s` : `${(ms / 1000).toFixed(1)} s`;
+}
+
+function formatLimits(ms: number | null | undefined, mb: number | null | undefined): string {
+  const parts: string[] = [];
+  const tStr = formatTimeLimit(ms);
+  if (tStr) parts.push(tStr);
+  if (mb && mb > 0) parts.push(`${mb} MB`);
+  return parts.join("  ");
+}
+
 export function PracticeDetailPane(props: PracticeDetailPaneProps) {
   const entry = () => props.entry;
+
+  const localByKey = computed<Map<string, LocalPracticeSummary>>(() => {
+    revision();
+    const map = new Map<string, LocalPracticeSummary>();
+    try {
+      const res = preview.practiceLocalList?.();
+      if (!res || !res.ok || !res.reportJson) return map;
+      const parsed = JSON.parse(res.reportJson) as { problems?: LocalPracticeSummary[] };
+      for (const item of parsed.problems ?? []) {
+        if (item.log_key) map.set(item.log_key.trim().toLowerCase(), item);
+      }
+    } catch {
+      // Ignore in headless tests without a native bridge.
+    }
+    return map;
+  });
+
+  const localEntry = computed<LocalPracticeSummary | undefined>(() => {
+    const e = entry();
+    if (!e) return undefined;
+    return localByKey().get(e.key.trim().toLowerCase());
+  });
+
+  const limitsLabel = computed(() => {
+    const meta = localEntry()?.meta;
+    return formatLimits(meta?.time_limit_ms, meta?.memory_limit_mb);
+  });
 
   const submissions = computed<SubmissionViewRow[]>(() => {
     revision();
@@ -76,15 +125,13 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
     try {
       const res = preview.trainingSubmissions({
         platform: e.platform,
-        limit: 30,
+        problemKey: e.problemKey,
+        limit: 50,
         offset: 0,
       });
       if (!res.ok || !res.reportJson) return [];
       const page = JSON.parse(res.reportJson) as { items?: SubmissionViewRow[] };
-      const targetKey = e.problemKey.trim().toLowerCase();
-      return (page.items ?? []).filter(
-        (row) => row.problem_key.trim().toLowerCase() === targetKey,
-      );
+      return page.items ?? [];
     } catch {
       return [];
     }
@@ -116,6 +163,9 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
     const items: MenuEntry[] = [];
     if (e.url) {
       items.push({ id: "page", label: t("bench.openPage"), icon: "externalLink" });
+    }
+    if (localEntry()?.dir) {
+      items.push({ id: "reveal", label: t("bench.revealDir"), icon: "folderOpen" });
     }
     if (e.vp && props.onBindContest && !props.readOnly) {
       items.push({ id: "bind-contest", label: t("training.practice.bindContest"), icon: "link" });
@@ -172,14 +222,27 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
                 }}
               >
                 <View style={{ gap: SPACE[2], minWidth: 0 }}>
-                  <If when={e().code}>
-                    <Text
-                      testID="practice-detail-code"
-                      style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], numberOfLines: 1 }}
-                      class="text-muted-foreground"
-                    >
-                      {e().code}
-                    </Text>
+                  <If when={e().code || limitsLabel()}>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[12], minWidth: 0 }}>
+                      <If when={e().code}>
+                        <Text
+                          testID="practice-detail-code"
+                          style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], numberOfLines: 1 }}
+                          class="text-muted-foreground"
+                        >
+                          {e().code}
+                        </Text>
+                      </If>
+                      <If when={limitsLabel()}>
+                        <Text
+                          testID="practice-detail-limits"
+                          style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], numberOfLines: 1 }}
+                          class="text-muted-foreground"
+                        >
+                          {limitsLabel()}
+                        </Text>
+                      </If>
+                    </View>
                   </If>
                   <TruncText
                     testID="practice-detail-title"
@@ -244,7 +307,10 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
                       minWidth={180}
                       onSelect={(id) => {
                         if (id === "page") openExternal(e().url);
-                        else if (id === "bind-contest" && e().vp) {
+                        else if (id === "reveal") {
+                          const dir = localEntry()?.dir;
+                          if (dir) void preview.revealInFolder?.(dir);
+                        } else if (id === "bind-contest" && e().vp) {
                           props.onBindContest?.(e().vp!.contestId, e().vp!.bindingUrl ?? "");
                         } else if (id === "library" && e().libraryProblemId) {
                           props.onOpenLibrary?.(e().libraryProblemId!);

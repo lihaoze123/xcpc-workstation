@@ -5,7 +5,7 @@
 import { effect, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { t } from "../i18n";
-import { Btn } from "../kit";
+import { Btn, IconBtn } from "../kit";
 import { DialogHeader, Modal } from "../Modal";
 import { preview } from "../store";
 import { CONTROL, FONT_SIZE, RADIUS, SPACE } from "../tokens";
@@ -47,10 +47,15 @@ export function NewProblemModal(props: {
   return (
     <Modal open={props.open} onClose={props.onClose} width={480} testID="practice-new-modal">
       <View style={{ padding: SPACE[20], gap: SPACE[16] }}>
-        <DialogHeader icon="plus" title={t("training.practice.addSingleProblem")} description={t("training.practice.newDesc")} />
+        <View style={{ flexDirection: "row", alignItems: "flex-start", gap: SPACE[8] }}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <DialogHeader icon="plus" title={t("training.practice.addSingleProblem")} description={t("training.practice.newDesc")} />
+          </View>
+          <IconBtn testID="practice-new-close" icon="x" size="sm" tone="muted-foreground" onPress={props.onClose} />
+        </View>
         <View style={{ gap: SPACE[6] }}>
           <View
-            class="bg-background border border-border focus-within:border-input"
+            class="bg-card border border-border focus-within:border-ring"
             style={{ height: CONTROL.lg, borderRadius: RADIUS.sm, paddingLeft: SPACE[12], paddingRight: SPACE[12], justifyContent: "center" }}
           >
             <Input

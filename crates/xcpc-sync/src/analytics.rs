@@ -247,6 +247,8 @@ pub struct SubmissionsQuery {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub platform: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verdict: Option<String>,
     #[serde(default)]
     pub unsolved_only: bool,
@@ -1031,6 +1033,12 @@ pub fn query_submissions_with_resolver(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_ascii_lowercase);
+    let problem_key_filter = query
+        .problem_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_ascii_lowercase);
     let verdict_filter = query
         .verdict
         .as_deref()
@@ -1220,74 +1228,15 @@ pub fn query_submissions_with_resolver(
             })
             .collect();
 
-        if !manual_logs.is_empty() {
-            let resolved_manual = resolve_manual_log_problems(
-                &manual_logs,
-                &problems_by_id,
-                &source_map,
-                &oj_known_keys,
-                &oj_url_to_key,
-            );
-            for (idx, entry) in manual_logs.iter().enumerate() {
-                if entry.status == TrainingLogStatus::Clear {
-                    continue;
-                }
-                let Some(ctx) = resolve_manual_entry_context(
-                    entry,
-                    &problems_by_id,
-                    &source_map,
-                    &oj_known_keys,
-                    &oj_url_to_key,
-                ) else {
-                    continue;
-                };
-                if let Some(ref pf) = platform_filter
-                    && pf != "local"
-                    && !ctx.display_platform.eq_ignore_ascii_case(pf)
-                {
-                    continue;
-                }
-                let effective_manual_solved = resolved_manual
-                    .get(&ctx.canonical_key)
-                    .is_some_and(|rec| rec.latest_status == TrainingLogStatus::Ac);
-                let solved = entry.status == TrainingLogStatus::Ac
-                    || effective_manual_solved
-                    || solved_set.contains(&ctx.canonical_key);
-                let verdict = manual_status_verdict(entry.status).to_string();
-                let submitted_at = parse_rfc3339_to_unix_secs(&entry.at).unwrap_or(0);
-                out.push(SubmissionViewRow {
-                    platform: ctx.display_platform,
-                    submission_id: format!("local:{idx}"),
-                    handle: "local".to_string(),
-                    contest_id: None,
-                    problem_index: None,
-                    problem_key: ctx.display_key,
-                    display_key: String::new(),
-                    problem_title: ctx.title,
-                    problem_url: ctx.url,
-                    raw_rating: None,
-                    normalized_rating: None,
-                    difficulty: ctx.difficulty,
-                    difficulty_label: None,
-                    difficulty_label_en: None,
-                    difficulty_color: None,
-                    tags: ctx.tags,
-                    verdict,
-                    language: None,
-                    submitted_at,
-                    attempt_count: 1,
-                    solved,
-                    library_problem_id: ctx.problem_id,
-                });
-            }
-            out.sort_by(|a, b| {
-                b.submitted_at
-                    .cmp(&a.submitted_at)
-                    .then_with(|| a.platform.cmp(&b.platform))
-                    .then_with(|| a.problem_key.cmp(&b.problem_key))
-                    .then_with(|| b.submission_id.cmp(&a.submission_id))
-            });
-        }
+        // Timeline mode (!by_problem) only returns real OJ submissions; manual training
+        // status transitions (TODO / ATTEMPTED / AC) are not submissions (Phase 11 v2 A2).
+        out.sort_by(|a, b| {
+            b.submitted_at
+                .cmp(&a.submitted_at)
+                .then_with(|| a.platform.cmp(&b.platform))
+                .then_with(|| a.problem_key.cmp(&b.problem_key))
+                .then_with(|| b.submission_id.cmp(&a.submission_id))
+        });
         out
     };
 
@@ -1302,6 +1251,11 @@ pub fn query_submissions_with_resolver(
     let filtered: Vec<SubmissionViewRow> = rows
         .into_iter()
         .filter(|row| {
+            if let Some(ref pkf) = problem_key_filter
+                && row.problem_key.trim().to_ascii_lowercase() != *pkf
+            {
+                return false;
+            }
             if query.unsolved_only && row.solved {
                 return false;
             }

@@ -428,7 +428,7 @@ fn check_stack_size() -> EnvCheckItem {
                 status: EnvCheckStatus::Warn,
                 summary: format!("当前仅 {mib} MiB，深层递归可能爆栈"),
                 detail: Some(
-                    "工作站本地运行会自动放宽子进程栈限制；在终端手动运行时可执行 `ulimit -s unlimited`。"
+                    "工作站本地运行会自动放宽子进程栈限制；在终端手动运行时可执行 ulimit -s unlimited。"
                         .to_owned(),
                 ),
                 install_commands: Vec::new(),
@@ -445,7 +445,7 @@ fn check_stack_size() -> EnvCheckItem {
             status: EnvCheckStatus::Ok,
             summary: "Windows 默认栈为 1 MiB，编译时自动注入 256 MiB 大栈".to_owned(),
             detail: Some(
-                "手动在外部终端编译深层递归程序时建议附加 `-Wl,--stack,268435456`。".to_owned(),
+                "手动在外部终端编译深层递归程序时建议附加 -Wl,--stack,268435456。".to_owned(),
             ),
             install_commands: Vec::new(),
             fix_action: None,
@@ -492,7 +492,7 @@ fn check_clangd() -> EnvCheckItem {
             title: "clangd 语言服务".to_owned(),
             status: EnvCheckStatus::Missing,
             summary: "未检测到 clangd（Neovim / Zed / VS Code 补全依赖）".to_owned(),
-            detail: Some("安装 clangd 后配合生成的 `.clangd` 可获得完整补全与诊断。".to_owned()),
+            detail: Some("安装 clangd 后配合生成的 .clangd 可获得完整补全与诊断。".to_owned()),
             install_commands: clangd_install_commands(),
             fix_action: None,
         },

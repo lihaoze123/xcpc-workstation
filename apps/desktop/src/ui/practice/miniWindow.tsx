@@ -363,7 +363,6 @@ function openProblemPage() {
 const STATUSES: readonly Exclude<PracticeStatus, "none">[] = ["todo", "attempted", "ac"];
 
 function BottomBar() {
-  const saved = createTransientFlag(1200);
   const copied = createTransientFlag(1400);
   const running = () => benchBusy() !== undefined;
   const order = () => STATUSES;
@@ -399,6 +398,18 @@ function BottomBar() {
     "mod+enter": () => void runBench(false),
     "mod+shift+c": copy,
   });
+  const statusIconName = () => {
+    const s = benchStatus();
+    if (s === "ac") return "check" as const;
+    if (s === "attempted") return "x" as const;
+    return "circle" as const;
+  };
+  const statusIconTone = () => {
+    const s = benchStatus();
+    if (s === "ac") return "chart-2" as const;
+    if (s === "attempted") return "destructive" as const;
+    return "muted-foreground" as const;
+  };
   return (
     <View class="border-t border-border" style={{ height: CONTROL.lg + SPACE[12], flexShrink: 0, paddingHorizontal: SPACE[12], flexDirection: "row", alignItems: "center", gap: SPACE[4] }}>
       <AppMenu
@@ -408,14 +419,16 @@ function BottomBar() {
         onSelect={(id) => {
           if (id.startsWith("difficulty:")) {
             const d = Number(id.slice("difficulty:".length));
-            if (setBenchDifficulty(benchDifficulty() === d ? null : d)) saved.trigger();
+            setBenchDifficulty(benchDifficulty() === d ? null : d);
             return;
           }
-          if (setBenchStatus(id as PracticeStatus | "clear")) saved.trigger();
+          setBenchStatus(id as PracticeStatus | "clear");
         }}
         trigger={
           <View testID="bench-status" class={`hover:bg-muted ${FOCUS_RING}`} style={{ height: CONTROL.md, paddingHorizontal: SPACE[8], borderRadius: RADIUS.sm, flexDirection: "row", alignItems: "center", gap: SPACE[6], ...colorTransition() }}>
-            <Icon name={saved.active() ? "check" : "circle"} size="sm" tone={saved.active() ? "chart-2" : "muted-foreground"} />
+            <View testID={`bench-status-icon-${statusIconName()}`}>
+              <Icon name={statusIconName()} size="sm" tone={statusIconTone()} />
+            </View>
             <Text style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-foreground">
               {benchStatus() === "none" ? t("bench.notInPractice") : t(`training.practice.status.${benchStatus() as Exclude<PracticeStatus, "none">}`)}
             </Text>
@@ -451,7 +464,7 @@ function BottomBar() {
             const dir = benchDetail()?.dir;
             if (dir) void preview.revealInFolder?.(dir);
           } else if (id === "remove") {
-            if (setBenchStatus("clear")) saved.trigger();
+            setBenchStatus("clear");
           } else if (id.startsWith("checker:")) setChecker(id.slice("checker:".length));
         }}
         trigger={<IconBtn testID="bench-more" icon="ellipsis" tooltip={tip(t("bench.more"))} />}

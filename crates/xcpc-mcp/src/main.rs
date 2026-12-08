@@ -5291,6 +5291,7 @@ fn run_training(cli: &Cli, action: &TrainingCommand) -> Result<ExitCode, Fatal> 
             let query = xcpc_sync::SubmissionsQuery {
                 by_problem: *by_problem,
                 platform: platform.clone(),
+                problem_key: None,
                 verdict: verdict.clone(),
                 unsolved_only: *unsolved,
                 min_difficulty: level(*min_difficulty),

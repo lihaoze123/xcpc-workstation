@@ -87,31 +87,33 @@ export function NavLayoutPane() {
                   {spaceName(sp())}
                 </Text>
                 <If when={keys()}>{(k) => <Kbd keys={k()} faint />}</If>
-                <If
-                  when={pinned()}
-                  else={
-                    <View
-                      tooltip={locked() ? tip(t("settings.navLayout.lastOne")) : undefined}
-                    >
-                      <Switch
-                        testID={`settings-nav-switch-${sp()}`}
-                        checked={shown()}
-                        disabled={locked()}
-                        onChange={(e) => setSpaceHidden(sp() as TopSpace, !e.checked)}
-                        trackClass={SWITCH_TRACK}
-                        thumbClass={SWITCH_THUMB}
-                      />
-                    </View>
-                  }
-                >
-                  <Text
-                    testID={`settings-nav-pinned-${sp()}`}
-                    style={[TYPE.caption, { numberOfLines: 1 }]}
-                    class="text-muted-foreground"
+                <View style={{ width: 36, alignItems: "flex-end", justifyContent: "center", flexShrink: 0 }}>
+                  <If
+                    when={pinned()}
+                    else={
+                      <View
+                        tooltip={locked() ? tip(t("settings.navLayout.lastOne")) : undefined}
+                      >
+                        <Switch
+                          testID={`settings-nav-switch-${sp()}`}
+                          checked={shown()}
+                          disabled={locked()}
+                          onChange={(e) => setSpaceHidden(sp() as TopSpace, !e.checked)}
+                          trackClass={SWITCH_TRACK}
+                          thumbClass={SWITCH_THUMB}
+                        />
+                      </View>
+                    }
                   >
-                    {t("settings.navLayout.pinnedShort")}
-                  </Text>
-                </If>
+                    <Text
+                      testID={`settings-nav-pinned-${sp()}`}
+                      style={[TYPE.caption, { numberOfLines: 1 }]}
+                      class="text-muted-foreground"
+                    >
+                      {t("settings.navLayout.pinnedShort")}
+                    </Text>
+                  </If>
+                </View>
               </View>
             );
           }}

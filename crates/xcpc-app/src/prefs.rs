@@ -201,6 +201,10 @@ impl StoredPrefs {
         let f = decayed_frecency(*rec, now_secs);
         12.0 * (1.0 + f).ln()
     }
+
+    pub(crate) fn last_visited_secs(&self, key: &str) -> Option<f64> {
+        self.frecency.get(key).map(|rec| rec.last_used_secs as f64)
+    }
 }
 
 pub(crate) fn now_epoch_secs() -> u64 {

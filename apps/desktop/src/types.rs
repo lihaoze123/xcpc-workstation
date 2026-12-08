@@ -583,6 +583,8 @@ pub struct FuzzyHitJs {
     /// True when `kind === "contest"` and the contest is archived.
     pub archived: bool,
     pub score: f64,
+    #[prop(skip_none)]
+    pub last_visited_secs: Option<f64>,
 }
 
 /// Persisted desktop application preferences stored in `<dataDir>/prefs.json`.
@@ -1892,6 +1894,8 @@ pub struct TrainingSubmissionsQueryJs {
     #[prop(skip_none)]
     pub platform: Option<String>,
     #[prop(skip_none)]
+    pub problem_key: Option<String>,
+    #[prop(skip_none)]
     pub verdict: Option<String>,
     #[prop(default)]
     pub unsolved_only: bool,
@@ -2981,6 +2985,7 @@ impl From<xcpc_app::FuzzyHitJs> for FuzzyHitJs {
             visit_key: v.visit_key,
             archived: v.archived,
             score: v.score,
+            last_visited_secs: v.last_visited_secs,
         }
     }
 }
@@ -2996,6 +3001,7 @@ impl From<FuzzyHitJs> for xcpc_app::FuzzyHitJs {
             visit_key: v.visit_key,
             archived: v.archived,
             score: v.score,
+            last_visited_secs: v.last_visited_secs,
         }
     }
 }
@@ -4643,6 +4649,7 @@ impl From<xcpc_app::TrainingSubmissionsQueryJs> for TrainingSubmissionsQueryJs {
         Self {
             by_problem: v.by_problem,
             platform: v.platform,
+            problem_key: v.problem_key,
             verdict: v.verdict,
             unsolved_only: v.unsolved_only,
             min_difficulty: v.min_difficulty,
@@ -4660,6 +4667,7 @@ impl From<TrainingSubmissionsQueryJs> for xcpc_app::TrainingSubmissionsQueryJs {
         Self {
             by_problem: v.by_problem,
             platform: v.platform,
+            problem_key: v.problem_key,
             verdict: v.verdict,
             unsolved_only: v.unsolved_only,
             min_difficulty: v.min_difficulty,

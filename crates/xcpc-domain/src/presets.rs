@@ -29,8 +29,8 @@ pub const PRESETS: &[PresetSeed] = &[
         kind: TemplateKind::Statement,
         name_zh: "XCPC 经典",
         name_en: "XCPC Classic",
-        description_zh: "对齐 olymp.sty 的经典 ICPC / XCPC 版式",
-        description_en: "Classic ICPC / XCPC layout aligned with olymp.sty",
+        description_zh: "经典 ICPC / XCPC 竞赛题面版式",
+        description_en: "Classic ICPC / XCPC contest statement layout",
         source: include_str!("../../xcpc-engine/templates/olymp-classic.typ"),
     },
     PresetSeed {

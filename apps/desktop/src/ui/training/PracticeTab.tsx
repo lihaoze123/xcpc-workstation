@@ -95,7 +95,6 @@ function PracticeRow(props: {
   onContextMenu?: (x: number, y: number) => void;
 }) {
   const e = () => props.entry;
-  const done = () => isPracticeDone(e().status);
   const openAction = () => (props.onOpen ? props.onOpen : e().url ? () => openExternal(e().url) : undefined);
   const hovered = signal(false);
   const focusWithin = signal(false);
@@ -149,7 +148,7 @@ function PracticeRow(props: {
         {props.code}
       </Text>
       <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: SPACE[6] }}>
-        <TruncText style={{ ...TYPE.body, flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }} class={done() ? "text-muted-foreground" : "text-foreground"}>
+        <TruncText style={{ ...TYPE.body, flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-foreground">
           {e().title ?? ""}
         </TruncText>
         <If when={notes() > 0}>
@@ -205,7 +204,7 @@ function SectionHeader(props: {
         testID={`${props.testID}-check`}
         class={props.onToggleSelect ? FOCUS_RING : undefined}
         onPress={props.onToggleSelect}
-        style={{ width: 24, height: CONTROL.lg, alignItems: "center", justifyContent: "center", flexShrink: 0 }}
+        style={{ width: 24, height: CONTROL.lg, marginRight: -SPACE[4], alignItems: "center", justifyContent: "center", flexShrink: 0 }}
       >
         <If when={props.onToggleSelect}>
           <TriCheckbox state={props.tri} visible={() => hovered() || props.tri !== "none" || props.anySelected} />
@@ -219,7 +218,7 @@ function SectionHeader(props: {
           flex: 1,
           minWidth: 0,
           height: CONTROL.lg,
-          paddingLeft: SPACE[8],
+          paddingLeft: SPACE[12],
           paddingRight: SPACE[12],
           borderRadius: RADIUS.sm,
           flexDirection: "row",
@@ -931,18 +930,16 @@ export function PracticeTab(props: {
   );
 
   const sidebarFooter = !props.readOnly ? (
-    <View class="border-t border-border" style={{ padding: SPACE[8] }}>
-      <View
-        testID="practice-sidebar-new-group"
-        onPress={() => nameTarget.set("")}
-        class={`hover:bg-muted ${FOCUS_RING}`}
-        style={{ height: CONTROL.md, paddingHorizontal: SPACE[8], borderRadius: RADIUS.sm, flexDirection: "row", alignItems: "center", gap: SPACE[8], ...colorTransition() }}
-      >
-        <Icon name="plus" size="sm" tone="muted-foreground" />
-        <Text style={{ ...TYPE.caption, numberOfLines: 1 }} class="text-muted-foreground">
-          {t("training.practice.sidebar.newGroup")}
-        </Text>
-      </View>
+    <View
+      testID="practice-sidebar-new-group"
+      onPress={() => nameTarget.set("")}
+      class={`hover:bg-muted ${FOCUS_RING}`}
+      style={{ flex: 1, height: CONTROL.md, paddingHorizontal: SPACE[8], borderRadius: RADIUS.sm, flexDirection: "row", alignItems: "center", gap: SPACE[8], ...colorTransition() }}
+    >
+      <Icon name="plus" size="sm" tone="muted-foreground" />
+      <Text style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-muted-foreground">
+        {t("training.practice.sidebar.newGroup")}
+      </Text>
     </View>
   ) : undefined;
 
@@ -1007,7 +1004,7 @@ export function PracticeTab(props: {
                 smoothWheel
                 testID="training-practice-scroll"
                 style={{ flex: 1, minHeight: 0 }}
-                contentStyle={{ paddingHorizontal: SPACE[12], paddingTop: SPACE[8], paddingBottom: SPACE[48] + 44 }}
+                contentStyle={{ paddingHorizontal: SPACE[4], paddingTop: SPACE[8], paddingBottom: SPACE[48] + 44 }}
               >
                 <View ref={(r: ViewRef) => (listRef = r)} style={{ width: "100%", gap: SPACE[12] }}>
                   <If when={sections().length === 0}>
@@ -1018,7 +1015,7 @@ export function PracticeTab(props: {
                   <Each of={sections()} key={(s) => `${groupBy()}:${s.key}`}>
                     {(s) => (
                       <View testID={`practice-section-${s().key}`} style={{ gap: SPACE[2] }}>
-                        <If when={groupBy() !== "none"}>
+                        <If when={groupBy() !== "none" && sections().length > 1}>
                           <SectionHeader
                             testID={`practice-section-header-${s().key}`}
                             section={s()}

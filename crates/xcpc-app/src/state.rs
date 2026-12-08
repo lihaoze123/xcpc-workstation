@@ -2728,6 +2728,7 @@ impl State {
                 && core.index.contest(&hit.id).is_some_and(|c| c.archived);
             let visit_key = format!("{kind}:{}", hit.id);
             let boost = core.prefs.frecency_boost(&visit_key, now_secs);
+            let last_visited_secs = core.prefs.last_visited_secs(&visit_key);
             let score = if archived {
                 (hit.score + boost) * 0.5 - 100.0
             } else {
@@ -2742,6 +2743,7 @@ impl State {
                 visit_key,
                 archived,
                 score,
+                last_visited_secs,
             });
         }
 
@@ -2764,6 +2766,7 @@ impl State {
                 };
                 let visit_key = format!("contest_item:{cid}:{}", item.label);
                 let boost = core.prefs.frecency_boost(&visit_key, now_secs);
+                let last_visited_secs = core.prefs.last_visited_secs(&visit_key);
                 hits.push(FuzzyHitJs {
                     kind: "contest_item".to_owned(),
                     id: item.id.clone(),
@@ -2773,6 +2776,7 @@ impl State {
                     visit_key,
                     archived: false,
                     score: base_score + boost,
+                    last_visited_secs,
                 });
             }
         }

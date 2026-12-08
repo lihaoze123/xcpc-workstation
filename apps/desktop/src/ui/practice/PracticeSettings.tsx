@@ -29,7 +29,7 @@ import {
 
 const ACTIONS = ["notify", "open", "editor"] as const;
 const EDITORS = ["vscode", "cursor", "nvim", "clion", "custom"] as const;
-const INPUT_CLASS = "bg-muted border border-border text-foreground placeholder:text-muted-foreground focus:ring-1 focus:ring-inset focus:ring-ring";
+const INPUT_CLASS = "bg-card border border-border text-foreground placeholder:text-muted-foreground focus:ring-1 focus:ring-inset focus:ring-ring";
 
 export interface LayoutPreset {
   id: "platform" | "date" | "year_month" | "compact";
