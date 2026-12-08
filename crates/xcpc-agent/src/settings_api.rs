@@ -86,6 +86,8 @@ pub struct AiConnectionTestResponse {
     pub status: Option<u16>,
     pub latency_ms: u64,
     pub model_count: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_code: Option<String>,
     pub error: Option<String>,
 }
 
@@ -330,6 +332,7 @@ pub async fn test_provider_connection(
         status: res.status,
         latency_ms: res.latency_ms,
         model_count: res.model_count,
+        error_code: res.error_code,
         error: res.error,
     };
     match serde_json::to_string(&payload) {
@@ -372,7 +375,7 @@ pub async fn fetch_provider_models(
                 Err(e) => JsonReportResultJs::err("io", format!("序列化模型列表失败：{e}")),
             }
         }
-        Err(e) => JsonReportResultJs::err("network", e.to_string()),
+        Err(e) => JsonReportResultJs::err(e.error_code(), e.to_string()),
     }
 }
 

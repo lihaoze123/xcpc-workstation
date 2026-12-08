@@ -1012,7 +1012,7 @@ impl Preview {
                 .into()
         })
         .await
-        .unwrap_or_else(|e| JsonReportResultJs::err("io", format!("list files failed: {e}")))
+        .unwrap_or_else(|e| JsonReportResultJs::err("io", e.to_string()))
     }
 
     /// Starts (or continues / edits-and-resends) an asynchronous streaming AI turn.

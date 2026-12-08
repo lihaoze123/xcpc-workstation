@@ -493,6 +493,8 @@ pub struct ConnectionTestResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_count: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
 
@@ -521,4 +523,27 @@ pub enum ClientError {
     Cancelled,
     #[error("another agent turn is already running")]
     Busy,
+}
+
+impl ClientError {
+    /// Returns a stable machine-readable error code for UI localization and recovery actions.
+    pub fn error_code(&self) -> &'static str {
+        match self {
+            Self::Http {
+                status: 401 | 403, ..
+            } => "auth",
+            Self::Http { status: 404, .. } => "not_found",
+            Self::Http { status: 429, .. } => "rate_limit",
+            Self::Http {
+                status: 408 | 504, ..
+            } => "timeout",
+            Self::Http { .. } => "http",
+            Self::Network(_) => "network",
+            Self::Timeout(_) => "timeout",
+            Self::InvalidConfig(_) => "config",
+            Self::Protocol(_) => "protocol",
+            Self::Cancelled => "cancelled",
+            Self::Busy => "busy",
+        }
+    }
 }

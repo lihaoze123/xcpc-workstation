@@ -266,6 +266,7 @@ pub async fn test_connection(
                 status: None,
                 latency_ms: started.elapsed().as_millis() as u64,
                 model_count: None,
+                error_code: Some(e.error_code().to_owned()),
                 error: Some(e.to_string()),
             };
         }
@@ -278,6 +279,7 @@ pub async fn test_connection(
                 status: None,
                 latency_ms: started.elapsed().as_millis() as u64,
                 model_count: None,
+                error_code: Some(e.error_code().to_owned()),
                 error: Some(e.to_string()),
             };
         }
@@ -290,6 +292,7 @@ pub async fn test_connection(
                 status: None,
                 latency_ms: started.elapsed().as_millis() as u64,
                 model_count: None,
+                error_code: Some(e.error_code().to_owned()),
                 error: Some(e.to_string()),
             };
         }
@@ -307,6 +310,7 @@ pub async fn test_connection(
                 status: None,
                 latency_ms: started.elapsed().as_millis() as u64,
                 model_count: None,
+                error_code: Some(e.error_code().to_owned()),
                 error: Some(e.to_string()),
             };
         }
@@ -322,6 +326,7 @@ pub async fn test_connection(
                 status: Some(status_code),
                 latency_ms: started.elapsed().as_millis() as u64,
                 model_count: None,
+                error_code: Some(e.error_code().to_owned()),
                 error: Some(e.to_string()),
             };
         }
@@ -340,16 +345,34 @@ pub async fn test_connection(
             status: Some(status_code),
             latency_ms,
             model_count,
+            error_code: None,
             error: None,
         }
     } else {
+        let formatted = format_error_body(status_code, &body, &secrets);
+        let code = ClientError::Http {
+            status: status_code,
+            message: String::new(),
+        }
+        .error_code()
+        .to_owned();
         ConnectionTestResult {
             ok: false,
             status: Some(status_code),
             latency_ms,
             model_count: None,
-            error: Some(format_error_body(status_code, &body, &secrets)),
+            error_code: Some(code),
+            error: Some(formatted),
         }
+    }
+}
+
+fn map_reqwest_error(e: reqwest::Error, secrets: &[String]) -> ClientError {
+    let msg = redact_secrets(&e.to_string(), secrets);
+    if e.is_timeout() {
+        ClientError::Timeout(msg)
+    } else {
+        ClientError::Network(msg)
     }
 }
 
@@ -366,12 +389,12 @@ pub(crate) async fn send_with_cancel(
         tokio::select! {
             biased;
             _ = tok.notified() => Err(ClientError::Cancelled),
-            res = req.send() => res.map_err(|e| ClientError::Network(redact_secrets(&e.to_string(), secrets))),
+            res = req.send() => res.map_err(|e| map_reqwest_error(e, secrets)),
         }
     } else {
         req.send()
             .await
-            .map_err(|e| ClientError::Network(redact_secrets(&e.to_string(), secrets)))
+            .map_err(|e| map_reqwest_error(e, secrets))
     }
 }
 
@@ -388,12 +411,12 @@ pub(crate) async fn read_text_with_cancel(
         tokio::select! {
             biased;
             _ = tok.notified() => Err(ClientError::Cancelled),
-            res = response.text() => res.map_err(|e| ClientError::Network(redact_secrets(&e.to_string(), secrets))),
+            res = response.text() => res.map_err(|e| map_reqwest_error(e, secrets)),
         }
     } else {
         response
             .text()
             .await
-            .map_err(|e| ClientError::Network(redact_secrets(&e.to_string(), secrets)))
+            .map_err(|e| map_reqwest_error(e, secrets))
     }
 }

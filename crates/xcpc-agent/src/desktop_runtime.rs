@@ -136,6 +136,7 @@ pub enum DesktopAgentEvent {
     },
     Error {
         session_id: String,
+        code: String,
         message: String,
     },
 }
@@ -291,15 +292,18 @@ impl DesktopAgentRuntime {
     ) -> JsonReportResultJs {
         let q = query.trim().to_lowercase();
         let cap = limit.clamp(1, 50);
-        let mut results: Vec<String> = Vec::new();
+        let mut candidates: Vec<(String, std::time::SystemTime)> = Vec::new();
         if let Some(ws) = workspace_root {
-            collect_relative_files(ws, ws, "", &q, cap, &mut results);
+            let root_rules = parse_gitignore(ws);
+            collect_relative_files(ws, ws, "", &q, &root_rules, &mut candidates);
         }
-        if results.len() < cap
-            && let Some(pr) = practice_root
-        {
-            collect_relative_files(pr, pr, "@practice/", &q, cap, &mut results);
+        if let Some(pr) = practice_root {
+            let root_rules = parse_gitignore(pr);
+            collect_relative_files(pr, pr, "@practice/", &q, &root_rules, &mut candidates);
         }
+        candidates.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        candidates.truncate(cap);
+        let results: Vec<String> = candidates.into_iter().map(|(path, _)| path).collect();
         ok_json(&results)
     }
 
@@ -404,7 +408,7 @@ impl DesktopAgentRuntime {
             .and_then(|p| p.file_name())
             .and_then(|n| n.to_str())
             .map(str::to_owned);
-        let system_prompt = build_system_prompt(
+        let mut system_prompt = build_system_prompt(
             &skills,
             &SystemPromptOptions {
                 workspace_open: workspace_root.is_some(),
@@ -415,6 +419,15 @@ impl DesktopAgentRuntime {
                 workspace_agents_md,
             },
         );
+        if let Some(text) = req.user_text.as_deref()
+            && let Some(skill_name) = extract_slash_skill_prefix(text, &skills)
+            && let Ok(loaded) = skills.load_skill(&skill_name, None)
+        {
+            system_prompt.push_str("\n\n## Active Skill: ");
+            system_prompt.push_str(&loaded.name);
+            system_prompt.push_str("\n\n");
+            system_prompt.push_str(&loaded.content);
+        }
 
         let dispatcher = workspace_root.as_deref().and_then(|ws_path| {
             Workspace::open(ws_path, mode == AgentMode::Ask)
@@ -510,6 +523,7 @@ impl DesktopAgentRuntime {
                 Err(e) => {
                     let err_ev = DesktopAgentEvent::Error {
                         session_id: session_id.clone(),
+                        code: e.error_code().to_owned(),
                         message: e.to_string(),
                     };
                     if let Ok(line) = serde_json::to_string(&err_ev) {
@@ -592,7 +606,7 @@ impl DesktopAgentRuntime {
                     "createdAt": created_at,
                 }))
             }
-            Err(e) => JsonReportResultJs::err("network", format!("压缩上下文失败：{e}")),
+            Err(e) => JsonReportResultJs::err(e.error_code(), e.to_string()),
         }
     }
 }
@@ -929,21 +943,125 @@ fn map_stream_event(session_id: &str, ev: AgentStreamEvent) -> Option<DesktopAge
         }),
         AgentStreamEvent::Error { message } => Some(DesktopAgentEvent::Error {
             session_id: sid,
+            code: "unknown".to_owned(),
             message,
         }),
         AgentStreamEvent::TurnComplete { .. } => None,
     }
 }
 
+/// Recognizes a leading `/<skill-name>` token (followed by whitespace or end of string)
+/// that matches a registered skill, so the runtime can auto-load the skill without
+/// polluting the user message with meta-instructions.
+fn extract_slash_skill_prefix(text: &str, skills: &SkillRegistry) -> Option<String> {
+    let trimmed = text.trim_start();
+    let rest = trimmed.strip_prefix('/')?;
+    let name = rest.split_whitespace().next()?;
+    if name.is_empty() {
+        return None;
+    }
+    if skills.list().iter().any(|s| s.name == name) {
+        Some(name.to_owned())
+    } else {
+        None
+    }
+}
+
+#[derive(Debug, Clone)]
+struct GitignoreRule {
+    pattern: String,
+    dir_only: bool,
+    anchored: bool,
+    negated: bool,
+}
+
+fn parse_gitignore(dir: &Path) -> Vec<GitignoreRule> {
+    let Ok(raw) = std::fs::read_to_string(dir.join(".gitignore")) else {
+        return Vec::new();
+    };
+    let mut rules = Vec::new();
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let (negated, body) = match trimmed.strip_prefix('!') {
+            Some(rest) => (true, rest),
+            None => (false, trimmed),
+        };
+        let dir_only = body.ends_with('/');
+        let body = body.trim_end_matches('/');
+        let anchored = body.starts_with('/') || body.contains('/');
+        let pattern = body.trim_start_matches('/').to_owned();
+        if pattern.is_empty() {
+            continue;
+        }
+        rules.push(GitignoreRule {
+            pattern,
+            dir_only,
+            anchored,
+            negated,
+        });
+    }
+    rules
+}
+
+fn glob_match(pattern: &str, text: &str) -> bool {
+    let p: Vec<char> = pattern.chars().collect();
+    let t: Vec<char> = text.chars().collect();
+    let (mut pi, mut ti) = (0usize, 0usize);
+    let (mut star_p, mut star_t) = (None, 0usize);
+    while ti < t.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
+            pi += 1;
+            ti += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star_p = Some(pi);
+            pi += 1;
+            star_t = ti;
+        } else if let Some(sp) = star_p {
+            pi = sp + 1;
+            star_t += 1;
+            ti = star_t;
+        } else {
+            return false;
+        }
+    }
+    while pi < p.len() && p[pi] == '*' {
+        pi += 1;
+    }
+    pi == p.len()
+}
+
+fn is_gitignored(rel_posix: &str, name: &str, is_dir: bool, rules: &[GitignoreRule]) -> bool {
+    let mut ignored = false;
+    for rule in rules {
+        if rule.dir_only && !is_dir {
+            continue;
+        }
+        let matched = if rule.anchored {
+            glob_match(&rule.pattern, rel_posix)
+        } else {
+            glob_match(&rule.pattern, name) || glob_match(&rule.pattern, rel_posix)
+        };
+        if matched {
+            ignored = !rule.negated;
+        }
+    }
+    ignored
+}
+
+const MAX_SCAN_CANDIDATES: usize = 1000;
+
 fn collect_relative_files(
     root: &Path,
     dir: &Path,
     prefix: &str,
     query: &str,
-    limit: usize,
-    out: &mut Vec<String>,
+    rules: &[GitignoreRule],
+    out: &mut Vec<(String, std::time::SystemTime)>,
 ) {
-    if out.len() >= limit {
+    if out.len() >= MAX_SCAN_CANDIDATES {
         return;
     }
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -952,25 +1070,131 @@ fn collect_relative_files(
     let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
     paths.sort();
     for path in paths {
-        if out.len() >= limit {
+        if out.len() >= MAX_SCAN_CANDIDATES {
             break;
         }
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
-        if matches!(
-            name,
-            ".git" | ".jj" | "build" | "target" | "node_modules" | ".xcpc"
-        ) {
+        // Filter dotfiles / dot-directories (e.g. .git, .jj, .clangd, .gitignore, .vscode)
+        // and common build output directories.
+        if name.starts_with('.') || matches!(name, "build" | "target" | "node_modules") {
             continue;
         }
-        if path.is_dir() {
-            collect_relative_files(root, &path, prefix, query, limit, out);
-        } else if let Ok(rel) = path.strip_prefix(root) {
-            let rel_str = format!("{prefix}{}", rel.to_string_lossy().replace('\\', "/"));
+        let Ok(rel) = path.strip_prefix(root) else {
+            continue;
+        };
+        let rel_posix = rel.to_string_lossy().replace('\\', "/");
+        let is_dir = path.is_dir();
+        if is_gitignored(&rel_posix, name, is_dir, rules) {
+            continue;
+        }
+        if is_dir {
+            let sub_rules = parse_gitignore(&path);
+            if sub_rules.is_empty() {
+                collect_relative_files(root, &path, prefix, query, rules, out);
+            } else {
+                let mut combined = rules.to_vec();
+                combined.extend(sub_rules);
+                collect_relative_files(root, &path, prefix, query, &combined, out);
+            }
+        } else {
+            let rel_str = format!("{prefix}{rel_posix}");
             if query.is_empty() || rel_str.to_lowercase().contains(query) {
-                out.push(rel_str);
+                let mtime = std::fs::metadata(&path)
+                    .and_then(|m| m.modified())
+                    .unwrap_or(std::time::UNIX_EPOCH);
+                out.push((rel_str, mtime));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::client::ClientError;
+
+    #[test]
+    fn client_error_codes_cover_all_user_facing_cases() {
+        assert_eq!(
+            ClientError::Http {
+                status: 401,
+                message: "Unauthorized".into(),
+            }
+            .error_code(),
+            "auth"
+        );
+        assert_eq!(
+            ClientError::Http {
+                status: 403,
+                message: "Forbidden".into(),
+            }
+            .error_code(),
+            "auth"
+        );
+        assert_eq!(
+            ClientError::Http {
+                status: 404,
+                message: "Not Found".into(),
+            }
+            .error_code(),
+            "not_found"
+        );
+        assert_eq!(
+            ClientError::Http {
+                status: 429,
+                message: "Too Many Requests".into(),
+            }
+            .error_code(),
+            "rate_limit"
+        );
+        assert_eq!(ClientError::Network("dns".into()).error_code(), "network");
+        assert_eq!(ClientError::Timeout("stalled".into()).error_code(), "timeout");
+        assert_eq!(
+            ClientError::InvalidConfig("bad url".into()).error_code(),
+            "config"
+        );
+    }
+
+    #[test]
+    fn extract_slash_skill_prefix_recognizes_registered_skills() {
+        let registry = SkillRegistry::discover(None, None);
+        let first_skill = registry.list().into_iter().next().expect("builtin skill");
+        assert_eq!(
+            extract_slash_skill_prefix(&format!("/{} 请帮我写数据", first_skill.name), &registry),
+            Some(first_skill.name.clone())
+        );
+        assert_eq!(
+            extract_slash_skill_prefix(&format!("  /{}", first_skill.name), &registry),
+            Some(first_skill.name)
+        );
+        assert_eq!(
+            extract_slash_skill_prefix("/nonexistent-skill hello", &registry),
+            None
+        );
+        assert_eq!(extract_slash_skill_prefix("normal prompt", &registry), None);
+    }
+
+    #[test]
+    fn list_workspace_files_filters_dotfiles_gitignore_and_sorts_by_mtime() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(".gitignore"), "*.log\nignored_dir/\n").unwrap();
+        std::fs::write(dir.path().join(".clangd"), "CompileFlags:").unwrap();
+        std::fs::create_dir_all(dir.path().join(".vscode")).unwrap();
+        std::fs::write(dir.path().join(".vscode/settings.json"), "{}").unwrap();
+        std::fs::create_dir_all(dir.path().join("ignored_dir")).unwrap();
+        std::fs::write(dir.path().join("ignored_dir/a.cpp"), "").unwrap();
+        std::fs::write(dir.path().join("debug.log"), "noise").unwrap();
+        std::fs::write(dir.path().join("older.cpp"), "int a;").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::create_dir_all(dir.path().join("problems/a")).unwrap();
+        std::fs::write(dir.path().join("problems/a/statement.md"), "# A").unwrap();
+
+        let runtime = DesktopAgentRuntime::new();
+        let res = runtime.list_workspace_files(Some(dir.path()), None, "", 20);
+        assert!(res.ok);
+        let files: Vec<String> = serde_json::from_str(res.report_json.as_deref().unwrap()).unwrap();
+        assert_eq!(files, vec!["problems/a/statement.md", "older.cpp"]);
     }
 }
