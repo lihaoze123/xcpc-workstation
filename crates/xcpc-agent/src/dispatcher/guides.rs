@@ -105,6 +105,14 @@ pub fn read_resource(uri: &str) -> Option<Value> {
     }))
 }
 
+/// Look up one guide's raw markdown text by full URI (`xcpc://guides/<name>`) or short name (`<name>`).
+pub fn read_guide_text(uri_or_name: &str) -> Option<&'static str> {
+    GUIDES
+        .iter()
+        .find(|g| g.uri == uri_or_name || g.name == uri_or_name)
+        .map(|g| g.content)
+}
+
 const GUIDE_STATEMENT_FORMAT: &str = r#"# Statement & Editorial Markdown Format
 
 ## File Naming

@@ -21,6 +21,7 @@ xcpc-plugin = { path = "crates/xcpc-plugin" }
 xcpc-sync = { path = "crates/xcpc-sync" }
 xcpc-info = { path = "crates/xcpc-info" }
 xcpc-app = { path = "crates/xcpc-app" }
+xcpc-agent = { path = "crates/xcpc-agent" }
 
 nsh-core = "0.8.1"
 nsh-base = { version = "0.8.1", default-features = false }
@@ -68,3 +69,6 @@ encoding_rs = "0.8"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 serde_yaml = "0.9"
 pinyin = "0.11"
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "time", "macros", "net"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls", "socks"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }

@@ -179,7 +179,7 @@ fn tools_list_has_all_ten_tools_and_no_unfreeze() {
 
     let list = client.request("tools/list", json!({}));
     let tools = list["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 70);
+    assert_eq!(tools.len(), 72);
 
     let mut read_only_map = std::collections::BTreeMap::new();
     for tool in tools {
@@ -230,6 +230,7 @@ fn tools_list_has_all_ten_tools_and_no_unfreeze() {
         "list_notes",
         "read_note",
         "wiki_resolve_skill",
+        "run_practice",
     ] {
         assert_eq!(
             read_only_map.get(read_tool),
@@ -271,6 +272,7 @@ fn tools_list_has_all_ten_tools_and_no_unfreeze() {
         "write_snippet",
         "compose_trd",
         "freeze_trd",
+        "stress_practice",
     ] {
         assert_eq!(
             read_only_map.get(write_tool),
@@ -2504,4 +2506,123 @@ fn phase11d_training_practice_vp_mcp_tools_and_read_only() {
         json!({ "domain_id": "intro", "status": "learning" }),
     );
     assert_eq!(err_code(&ro_domain), "read_only");
+}
+
+#[test]
+fn phase12a_run_and_stress_practice_mcp_tools() {
+    let dir = setup_workspace();
+    let pdir = dir.path().join("practice/two-sum");
+    fs::create_dir_all(pdir.join("samples")).unwrap();
+    fs::create_dir_all(pdir.join("stress")).unwrap();
+    fs::write(
+        pdir.join("meta.toml"),
+        "platform = \"custom\"\nkey = \"two-sum\"\ntitle = \"Two Sum\"\ntime_limit_ms = 2000\nmemory_limit_mb = 256\nchecker = \"wcmp\"\n",
+    )
+    .unwrap();
+    fs::write(
+        pdir.join("main.cpp"),
+        r#"#include <iostream>
+int main() {
+    int a, b;
+    if (!(std::cin >> a >> b)) return 0;
+    std::cerr << "trace:" << a << "," << b << "\n";
+    if (a == 4) std::cout << (a + b + 99) << "\n";
+    else std::cout << (a + b) << "\n";
+    return 0;
+}
+"#,
+    )
+    .unwrap();
+    fs::write(pdir.join("samples/01.in"), "2 3\n").unwrap();
+    fs::write(pdir.join("samples/01.ans"), "5\n").unwrap();
+    fs::write(
+        pdir.join("stress/brute.cpp"),
+        r#"#include <iostream>
+int main() {
+    int a, b;
+    std::cin >> a >> b;
+    std::cout << (a + b) << "\n";
+    return 0;
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        pdir.join("stress/gen.cpp"),
+        r#"#include <cstdlib>
+#include <iostream>
+int main(int argc, char** argv) {
+    int seed = argc > 1 ? std::atoi(argv[1]) : 1;
+    std::cout << seed << " 2\n";
+    return 0;
+}
+"#,
+    )
+    .unwrap();
+
+    let mut client = McpClient::spawn(dir.path(), false);
+
+    // 1. `run_practice` compiles and runs samples with separated stderr.
+    let run_res = client.call_tool(
+        "run_practice",
+        json!({
+            "practice_dir": "practice/two-sum",
+            "use_pch": false
+        }),
+    );
+    assert_ne!(run_res["isError"], true, "{run_res}");
+    assert_eq!(run_res["structuredContent"]["passed"], true);
+    assert_eq!(run_res["structuredContent"]["verdict"], "AC");
+    assert_eq!(run_res["structuredContent"]["total_cases"], 1);
+    let case0 = &run_res["structuredContent"]["report"]["cases"][0];
+    assert_eq!(case0["verdict"], "AC");
+    assert!(case0["stderr"].as_str().unwrap().contains("trace:2,3"));
+
+    // 2. `stress_practice` finds counterexample on seed 4.
+    let stress_res = client.call_tool(
+        "stress_practice",
+        json!({
+            "practice_dir": "practice/two-sum",
+            "max_iterations": 10,
+            "use_pch": false
+        }),
+    );
+    assert_ne!(stress_res["isError"], true, "{stress_res}");
+    assert_eq!(
+        stress_res["structuredContent"]["found_counterexample"],
+        true
+    );
+    assert_eq!(stress_res["structuredContent"]["iterations_run"], 4);
+    assert_eq!(
+        stress_res["structuredContent"]["counterexample_summary"]["seed"],
+        4
+    );
+    assert_eq!(
+        stress_res["structuredContent"]["counterexample_summary"]["verdict"],
+        "WA"
+    );
+    assert!(
+        stress_res["structuredContent"]["counterexample_summary"]["solution_stderr"]
+            .as_str()
+            .unwrap()
+            .contains("trace:4,2")
+    );
+
+    // 3. Read-only MCP allows `run_practice` and blocks `stress_practice(save_to_samples: true)`.
+    let mut ro = McpClient::spawn(dir.path(), true);
+    let ro_run = ro.call_tool(
+        "run_practice",
+        json!({ "practice_dir": "practice/two-sum", "use_pch": false }),
+    );
+    assert_ne!(ro_run["isError"], true, "{ro_run}");
+    let ro_stress_save = ro.call_tool(
+        "stress_practice",
+        json!({
+            "practice_dir": "practice/two-sum",
+            "max_iterations": 5,
+            "save_to_samples": true,
+            "use_pch": false
+        }),
+    );
+    assert_eq!(err_code(&ro_stress_save), "read_only");
 }

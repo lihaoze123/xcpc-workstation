@@ -16,15 +16,16 @@ use xcpc_domain::{
 };
 use xcpc_judge::SnippetVerifyOptions;
 
-use crate::mcp::{
-    Server, ToolErr, fail, opt_bool, opt_str, opt_str_vec, reject_unknown_keys, req_str, structured,
+use super::core::{
+    ToolErr, fail, opt_bool, opt_str, opt_str_vec, reject_unknown_keys, req_str, structured,
 };
+use super::{ToolCallOutcome, ToolDispatcher};
 
-impl Server {
+impl ToolDispatcher {
     pub(crate) fn tool_search_snippets(
         &mut self,
         args: &Map<String, Value>,
-    ) -> Result<Value, ToolErr> {
+    ) -> Result<ToolCallOutcome, ToolErr> {
         reject_unknown_keys(
             args,
             &["query", "tags", "status", "formula_only"],
@@ -113,7 +114,10 @@ impl Server {
         })))
     }
 
-    pub(crate) fn tool_get_snippet(&mut self, args: &Map<String, Value>) -> Result<Value, ToolErr> {
+    pub(crate) fn tool_get_snippet(
+        &mut self,
+        args: &Map<String, Value>,
+    ) -> Result<ToolCallOutcome, ToolErr> {
         reject_unknown_keys(args, &["slug"], "get_snippet")
             .map_err(|m| fail("invalid_arguments", m))?;
         let slug = req_str(args, "slug").map_err(|m| fail("invalid_arguments", m))?;
@@ -131,7 +135,10 @@ impl Server {
         })))
     }
 
-    pub(crate) fn tool_get_trd(&mut self, args: &Map<String, Value>) -> Result<Value, ToolErr> {
+    pub(crate) fn tool_get_trd(
+        &mut self,
+        args: &Map<String, Value>,
+    ) -> Result<ToolCallOutcome, ToolErr> {
         reject_unknown_keys(args, &["id"], "get_trd").map_err(|m| fail("invalid_arguments", m))?;
         let id = opt_str(args, "id").map_err(|m| fail("invalid_arguments", m))?;
         let Some(id) = id else {
@@ -163,7 +170,10 @@ impl Server {
         })))
     }
 
-    pub(crate) fn tool_bundle_code(&mut self, args: &Map<String, Value>) -> Result<Value, ToolErr> {
+    pub(crate) fn tool_bundle_code(
+        &mut self,
+        args: &Map<String, Value>,
+    ) -> Result<ToolCallOutcome, ToolErr> {
         reject_unknown_keys(
             args,
             &["slug", "path", "source", "include_dirs", "compact"],
@@ -213,7 +223,7 @@ impl Server {
     pub(crate) fn tool_verify_snippet(
         &mut self,
         args: &Map<String, Value>,
-    ) -> Result<Value, ToolErr> {
+    ) -> Result<ToolCallOutcome, ToolErr> {
         reject_unknown_keys(
             args,
             &["slug", "cascade", "all", "force", "jobs"],
@@ -282,7 +292,7 @@ impl Server {
     pub(crate) fn tool_write_snippet(
         &mut self,
         args: &Map<String, Value>,
-    ) -> Result<Value, ToolErr> {
+    ) -> Result<ToolCallOutcome, ToolErr> {
         reject_unknown_keys(
             args,
             &[
@@ -398,7 +408,10 @@ impl Server {
         })))
     }
 
-    pub(crate) fn tool_compose_trd(&mut self, args: &Map<String, Value>) -> Result<Value, ToolErr> {
+    pub(crate) fn tool_compose_trd(
+        &mut self,
+        args: &Map<String, Value>,
+    ) -> Result<ToolCallOutcome, ToolErr> {
         reject_unknown_keys(
             args,
             &["id", "chapters", "name", "author", "date", "template"],
@@ -448,7 +461,10 @@ impl Server {
         })))
     }
 
-    pub(crate) fn tool_freeze_trd(&mut self, args: &Map<String, Value>) -> Result<Value, ToolErr> {
+    pub(crate) fn tool_freeze_trd(
+        &mut self,
+        args: &Map<String, Value>,
+    ) -> Result<ToolCallOutcome, ToolErr> {
         reject_unknown_keys(args, &["id", "strict"], "freeze_trd")
             .map_err(|m| fail("invalid_arguments", m))?;
 

@@ -32,16 +32,13 @@ use xcpc_domain::{
 use xcpc_engine::{Engine, FontOptions};
 use xcpc_storage::{CreateProblemOptions, Workspace, WorkspaceIndex};
 
+use xcpc_agent::dispatcher::{engine_with_plugins, notes_mcp, views};
+
 mod env_cli;
-mod guides;
 mod info_cli;
-mod info_mcp;
 mod mcp;
-mod notes_mcp;
 mod practice_cli;
 mod trd_cli;
-mod trd_mcp;
-mod views;
 
 #[derive(Parser)]
 #[command(name = "xcpc", version, about = "XCPC Workstation command line")]
@@ -6282,17 +6279,6 @@ fn print_training_submissions(page: &xcpc_sync::SubmissionsPage, by_problem: boo
             );
         }
     }
-}
-
-pub(crate) fn engine_with_plugins(ws: &Workspace, font_opts: &FontOptions) -> Engine {
-    let mut engine = publish::engine(ws, font_opts);
-    if let Some(data_dir) = xcpc_sync::default_data_dir() {
-        let mounts = xcpc_plugin::PluginManager::new(data_dir).list_plugin_template_mounts();
-        if !mounts.is_empty() {
-            engine.set_plugin_mounts(mounts);
-        }
-    }
-    engine
 }
 
 fn run_template(cli: &Cli, action: &TemplateCommand) -> Result<ExitCode, Fatal> {

@@ -7,11 +7,12 @@ use serde_json::{Map, Value, json};
 use xcpc_info::InfoService;
 use xcpc_storage::NoteLinks;
 
-use crate::info_mcp::{opt_usize, resolve_info_db_path};
-use crate::mcp::{Server, ToolErr, fail, opt_str, reject_unknown_keys, req_str, structured};
+use super::core::{ToolErr, fail, opt_str, reject_unknown_keys, req_str, structured};
+use super::info_mcp::{opt_usize, resolve_info_db_path};
+use super::{ToolCallOutcome, ToolDispatcher};
 
 /// The VP sessions of a `contest:<id>` link (empty without `info.db`).
-pub(crate) fn link_sessions(link: Option<&str>) -> HashSet<String> {
+pub fn link_sessions(link: Option<&str>) -> HashSet<String> {
     let Ok(path) = resolve_info_db_path() else {
         return HashSet::new();
     };
@@ -24,8 +25,11 @@ pub(crate) fn link_sessions(link: Option<&str>) -> HashSet<String> {
     }
 }
 
-impl Server {
-    pub(crate) fn tool_list_notes(&mut self, args: &Map<String, Value>) -> Result<Value, ToolErr> {
+impl ToolDispatcher {
+    pub(crate) fn tool_list_notes(
+        &mut self,
+        args: &Map<String, Value>,
+    ) -> Result<ToolCallOutcome, ToolErr> {
         reject_unknown_keys(args, &["query", "tag", "link", "limit"], "list_notes")
             .map_err(|m| fail("invalid_arguments", m))?;
         let invalid = |m| fail("invalid_arguments", m);
@@ -50,7 +54,10 @@ impl Server {
         Ok(structured(json!({ "total": total, "notes": notes })))
     }
 
-    pub(crate) fn tool_read_note(&mut self, args: &Map<String, Value>) -> Result<Value, ToolErr> {
+    pub(crate) fn tool_read_note(
+        &mut self,
+        args: &Map<String, Value>,
+    ) -> Result<ToolCallOutcome, ToolErr> {
         reject_unknown_keys(args, &["id"], "read_note")
             .map_err(|m| fail("invalid_arguments", m))?;
         let id = req_str(args, "id").map_err(|m| fail("invalid_arguments", m))?;
@@ -61,7 +68,10 @@ impl Server {
         Ok(structured(json!({ "note": note })))
     }
 
-    pub(crate) fn tool_write_note(&mut self, args: &Map<String, Value>) -> Result<Value, ToolErr> {
+    pub(crate) fn tool_write_note(
+        &mut self,
+        args: &Map<String, Value>,
+    ) -> Result<ToolCallOutcome, ToolErr> {
         reject_unknown_keys(args, &["id", "body", "links"], "write_note")
             .map_err(|m| fail("invalid_arguments", m))?;
         if self.ws.is_read_only() {

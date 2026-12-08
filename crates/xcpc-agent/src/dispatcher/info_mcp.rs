@@ -15,9 +15,8 @@ use xcpc_info::{
     SourceKind, StandingsOptions, VpRun, WikiSearchQuery, compute_standings, default_problem_label,
 };
 
-use crate::mcp::{
-    Server, ToolErr, fail, opt_bool, opt_str, reject_unknown_keys, req_str, structured,
-};
+use super::core::{ToolErr, fail, opt_bool, opt_str, reject_unknown_keys, req_str, structured};
+use super::{ToolCallOutcome, ToolDispatcher};
 
 pub(crate) fn resolve_info_db_path() -> Result<std::path::PathBuf, ToolErr> {
     let dir = xcpc_sync::default_data_dir().ok_or_else(|| {
@@ -64,11 +63,11 @@ fn opt_u64(args: &Map<String, Value>, key: &str) -> Result<Option<u64>, String> 
     }
 }
 
-impl Server {
+impl ToolDispatcher {
     pub(crate) fn tool_info_list_sources(
         &mut self,
         args: &Map<String, Value>,
-    ) -> Result<Value, ToolErr> {
+    ) -> Result<ToolCallOutcome, ToolErr> {
         reject_unknown_keys(args, &["kind", "enabled_only"], "info_list_sources")
             .map_err(|m| fail("invalid_arguments", m))?;
         let kind_str = opt_str(args, "kind").map_err(|m| fail("invalid_arguments", m))?;
@@ -102,7 +101,7 @@ impl Server {
     pub(crate) fn tool_info_list_items(
         &mut self,
         args: &Map<String, Value>,
-    ) -> Result<Value, ToolErr> {
+    ) -> Result<ToolCallOutcome, ToolErr> {
         reject_unknown_keys(
             args,
             &["source_id", "unread_only", "starred_only", "query", "limit"],
@@ -149,7 +148,7 @@ impl Server {
     pub(crate) fn tool_info_get_item(
         &mut self,
         args: &Map<String, Value>,
-    ) -> Result<Value, ToolErr> {
+    ) -> Result<ToolCallOutcome, ToolErr> {
         reject_unknown_keys(args, &["id"], "info_get_item")
             .map_err(|m| fail("invalid_arguments", m))?;
         let id = req_str(args, "id").map_err(|m| fail("invalid_arguments", m))?;
@@ -169,7 +168,7 @@ impl Server {
     pub(crate) fn tool_info_list_nav(
         &mut self,
         args: &Map<String, Value>,
-    ) -> Result<Value, ToolErr> {
+    ) -> Result<ToolCallOutcome, ToolErr> {
         reject_unknown_keys(args, &["category", "query", "pinned_only"], "info_list_nav")
             .map_err(|m| fail("invalid_arguments", m))?;
         let category = opt_str(args, "category")
@@ -212,7 +211,7 @@ impl Server {
     pub(crate) fn tool_info_list_boards(
         &mut self,
         args: &Map<String, Value>,
-    ) -> Result<Value, ToolErr> {
+    ) -> Result<ToolCallOutcome, ToolErr> {
         reject_unknown_keys(
             args,
             &[
@@ -269,7 +268,7 @@ impl Server {
     pub(crate) fn tool_info_get_board_summary(
         &mut self,
         args: &Map<String, Value>,
-    ) -> Result<Value, ToolErr> {
+    ) -> Result<ToolCallOutcome, ToolErr> {
         reject_unknown_keys(
             args,
             &[
@@ -382,7 +381,7 @@ impl Server {
     pub(crate) fn tool_info_list_vp_sessions(
         &mut self,
         args: &Map<String, Value>,
-    ) -> Result<Value, ToolErr> {
+    ) -> Result<ToolCallOutcome, ToolErr> {
         reject_unknown_keys(args, &["contest_id", "limit"], "info_list_vp_sessions")
             .map_err(|m| fail("invalid_arguments", m))?;
         let contest_id = opt_str(args, "contest_id")
@@ -408,7 +407,7 @@ impl Server {
     pub(crate) fn tool_info_get_vp_detail(
         &mut self,
         args: &Map<String, Value>,
-    ) -> Result<Value, ToolErr> {
+    ) -> Result<ToolCallOutcome, ToolErr> {
         reject_unknown_keys(args, &["session_id", "group_filter"], "info_get_vp_detail")
             .map_err(|m| fail("invalid_arguments", m))?;
         let session_id = req_str(args, "session_id")
@@ -695,7 +694,10 @@ impl Server {
 
     // ── Phase 9C: Progressive Read-Only Offline Wiki MCP Tools (5 tools) ─────
 
-    pub(crate) fn tool_wiki_search(&mut self, args: &Map<String, Value>) -> Result<Value, ToolErr> {
+    pub(crate) fn tool_wiki_search(
+        &mut self,
+        args: &Map<String, Value>,
+    ) -> Result<ToolCallOutcome, ToolErr> {
         reject_unknown_keys(
             args,
             &["query", "pack_id", "skill_node_id", "limit"],
@@ -735,7 +737,7 @@ impl Server {
     pub(crate) fn tool_wiki_get_toc(
         &mut self,
         args: &Map<String, Value>,
-    ) -> Result<Value, ToolErr> {
+    ) -> Result<ToolCallOutcome, ToolErr> {
         reject_unknown_keys(args, &["doc_uid"], "wiki_get_toc")
             .map_err(|m| fail("invalid_arguments", m))?;
         let doc_uid = req_str(args, "doc_uid").map_err(|m| fail("invalid_arguments", m))?;
@@ -757,7 +759,7 @@ impl Server {
     pub(crate) fn tool_wiki_get_section(
         &mut self,
         args: &Map<String, Value>,
-    ) -> Result<Value, ToolErr> {
+    ) -> Result<ToolCallOutcome, ToolErr> {
         reject_unknown_keys(
             args,
             &[
@@ -806,7 +808,7 @@ impl Server {
     pub(crate) fn tool_wiki_resolve_skill(
         &mut self,
         args: &Map<String, Value>,
-    ) -> Result<Value, ToolErr> {
+    ) -> Result<ToolCallOutcome, ToolErr> {
         reject_unknown_keys(args, &["skill_node_id"], "wiki_resolve_skill")
             .map_err(|m| fail("invalid_arguments", m))?;
         let skill_node_id =
