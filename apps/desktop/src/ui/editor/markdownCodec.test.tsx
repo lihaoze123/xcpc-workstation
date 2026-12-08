@@ -1,5 +1,6 @@
+import { createRichEditor } from "nsh/base";
 import { describe, expect, test } from "nsh/test";
-import { matchInlineMathRule } from "./extensions";
+import { buildEditorExtensions, matchInlineMathRule } from "./extensions";
 import { markdownToRichDoc, richDocToMarkdown } from "./markdownCodec";
 
 // The codec's cases live with it in Rust (`xcpc-convert` `rich_doc::tests`); these check the bridge.
@@ -17,6 +18,22 @@ describe("markdownCodec bridge", () => {
     expect(markdownToRichDoc("复盘 #dp").content?.[0].content).toEqual([{ type: "text", text: "复盘 #dp" }]);
     expect(markdownToRichDoc("")).toEqual({ type: "doc", content: [{ type: "paragraph" }] });
     expect(richDocToMarkdown({ type: "doc", content: [{ type: "paragraph" }] })).toBe("");
+  });
+
+  test("RichEditor accepts inline code combined with bold, italic, strike, and link marks", () => {
+    const src =
+      "- **`int` 溢出**：用 `int` 读入。\n- *`double`*、~~`float`~~、[`long long`](https://example.com)。";
+    const doc = markdownToRichDoc(src);
+    const session = createRichEditor({
+      extensions: buildEditorExtensions({ mode: "block" }),
+      doc,
+      editable: true,
+    });
+    try {
+      expect(richDocToMarkdown(session.getJSON())).toBe(src);
+    } finally {
+      session.dispose();
+    }
   });
 });
 

@@ -3,6 +3,7 @@
 
 import {
   chain,
+  Code,
   defineExtension,
   deleteRange,
   insertContentAt,
@@ -103,6 +104,19 @@ export function buildEditorExtensions(options: {
     openOnClick: true,
   });
 
+  // ProseMirror/StarterKit defaults inline `code` to `excludes: "_"`, which crashes when
+  // loading valid Markdown like `**\`int\` 溢出**` or `[\`fn()\`](url)` (where `code` coexists
+  // with `bold`/`italic`/`strike`/`link`). Allow coexistence so Markdown round-trips losslessly.
+  const ConfiguredCode = Code.extend({
+    mark: {
+      code: true,
+      excludes: "",
+      inclusive: false,
+      parseDOM: [{ tag: "code" }],
+      toDOM: ["code", 0],
+    },
+  });
+
   // Register suggestion plugins at high priority (1000) so `ArrowUp`/`ArrowDown`/`Enter`/`Tab`
   // are captured BEFORE `StarterKit`'s keymaps split the paragraph.
   const SuggestionExtension = defineExtension({
@@ -155,12 +169,14 @@ export function buildEditorExtensions(options: {
     StarterKit.configure({
       heading: { levels: [1, 2, 3, 4] },
       taskItem: { nested: true },
+      code: false,
       image: false,
       link: false,
     }),
     TableKit.configure({
       table: { resizable: true, fullWidth: true },
     }),
+    ConfiguredCode,
     ConfiguredLink,
     ExtendedImage,
     InlineMathExtension,
