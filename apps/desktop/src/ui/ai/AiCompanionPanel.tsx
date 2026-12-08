@@ -365,22 +365,87 @@ function ToolCallRow(props: { item: () => ToolCardItem; defaultExpanded?: boolea
   );
 }
 
+/** Lightweight single-line thinking disclosure placed above step text (A1). */
+function StepThinkingDisclosure(props: { step: () => AssistantStep }) {
+  const open = signal(false);
+  return (
+    <View style={{ gap: SPACE[4] }}>
+      <View
+        testID={`ai-thinking-toggle-${props.step().id}`}
+        onPress={() => open.set(!open())}
+        class={`hover:bg-muted ${FOCUS_RING}`}
+        style={{
+          alignSelf: "flex-start",
+          height: CONTROL.sm,
+          paddingHorizontal: SPACE[6],
+          borderRadius: RADIUS.sm,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: SPACE[6],
+          ...colorTransition(),
+        }}
+      >
+        <Icon
+          name={open() ? "chevronDown" : "chevronRight"}
+          size="sm"
+          tone="muted-foreground"
+        />
+        <If when={props.step().thinkingActive}>
+          <Icon name="activity" size="sm" tone="muted-foreground" />
+        </If>
+        <Text
+          style={{
+            fontSize: FONT_SIZE.caption,
+            lineHeight: LINE_HEIGHT.caption,
+            numberOfLines: 1,
+            textOverflow: "ellipsis",
+          }}
+          class="text-muted-foreground"
+        >
+          {props.step().thinkingActive ? t("ai.panel.thinkingActive") : t("ai.panel.thinking")}
+        </Text>
+      </View>
+      <If when={open() && props.step().thinking.trim().length > 0}>
+        <View
+          class="border-l-2 border-border"
+          style={{ paddingLeft: SPACE[12], paddingVertical: SPACE[2] }}
+        >
+          <Text
+            style={{
+              fontSize: FONT_SIZE.caption,
+              lineHeight: LINE_HEIGHT.caption,
+            }}
+            class="text-muted-foreground"
+          >
+            {props.step().thinking}
+          </Text>
+        </View>
+      </If>
+    </View>
+  );
+}
+
 /**
  * Single-line process disclosure collapsing thinking + tool calls for a step (D1 / D2).
- * - While running: shows the active plain-language action (e.g. "正在读取 meta.toml").
- * - After completion: auto-collapses into a concise summary (e.g. "查看了 3 个文件，用时 2.1s").
- * - Failed tools and thumbnail-bearing tools remain visible even when collapsed.
+ * - When the step has visible text, thinking renders above the text via `StepThinkingDisclosure`,
+ *   and this row only handles tool calls below the text (`includeThinking = false`).
+ * - When the step has no text (pure tool step), thinking and tools stay folded in one row.
  */
-function StepProcessDisclosure(props: { step: () => AssistantStep; turnStreaming: () => boolean }) {
+function StepProcessDisclosure(props: {
+  step: () => AssistantStep;
+  turnStreaming: () => boolean;
+  includeThinking: () => boolean;
+}) {
   const open = signal(false);
   const isZh = () => locale() === "zh-CN";
 
-  const hasProcess = computed(
-    () =>
-      props.step().thinking.trim().length > 0 ||
-      props.step().thinkingActive ||
-      props.step().tools.length > 0,
-  );
+  const hasProcess = computed(() => {
+    if (props.step().tools.length > 0) return true;
+    return (
+      props.includeThinking() &&
+      (props.step().thinking.trim().length > 0 || props.step().thinkingActive)
+    );
+  });
 
   const runningTool = computed(() => props.step().tools.find((tc) => tc.status === "running"));
 
@@ -474,7 +539,7 @@ function StepProcessDisclosure(props: { step: () => AssistantStep; turnStreaming
             class="border-l-2 border-border"
             style={{ paddingLeft: SPACE[12], paddingVertical: SPACE[2], gap: SPACE[6] }}
           >
-            <If when={props.step().thinking.trim().length > 0}>
+            <If when={props.includeThinking() && props.step().thinking.trim().length > 0}>
               <Text
                 style={{
                   fontSize: FONT_SIZE.caption,
@@ -1898,10 +1963,16 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
                                 <Each of={a().steps} key={(step) => step.id}>
                                   {(stepSig) => {
                                     const step = () => stepSig();
+                                    const hasText = () => step().text.trim().length > 0;
+                                    const hasThinking = () =>
+                                      step().thinking.trim().length > 0 || step().thinkingActive;
                                     return (
                                       <View style={{ gap: SPACE[6], minWidth: 0 }}>
-                                        {/* Actual order: text emitted before tools, then process disclosure */}
-                                        <If when={step().text.trim().length > 0}>
+                                        {/* Actual order: thinking -> text -> tools (A1) */}
+                                        <If when={hasText() && hasThinking()}>
+                                          <StepThinkingDisclosure step={step} />
+                                        </If>
+                                        <If when={hasText()}>
                                           <AssistantMarkdownBlock
                                             text={() => step().text}
                                             streaming={() => a().streaming}
@@ -1910,6 +1981,7 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
                                         <StepProcessDisclosure
                                           step={step}
                                           turnStreaming={() => a().streaming}
+                                          includeThinking={() => !hasText()}
                                         />
                                       </View>
                                     );
