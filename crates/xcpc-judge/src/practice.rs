@@ -10,7 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering as AtomicOrdering};
 use std::time::{Duration, Instant};
 
 use rayon::prelude::*;
@@ -641,6 +641,16 @@ pub fn run_cpp_samples(
     req: &PracticeRunRequest,
     cancel: Option<Arc<AtomicBool>>,
 ) -> Result<PracticeRunReport> {
+    run_cpp_samples_observed(req, cancel, None)
+}
+
+/// [`run_cpp_samples`], counting finished cases into `done` as they complete (for a progress
+/// indicator; the total is the number of sample cases).
+pub fn run_cpp_samples_observed(
+    req: &PracticeRunRequest,
+    cancel: Option<Arc<AtomicBool>>,
+    done: Option<Arc<AtomicUsize>>,
+) -> Result<PracticeRunReport> {
     check_cancelled(cancel.as_ref())?;
 
     let compiler = resolve_active_compiler(req.cxx_override.as_deref())?;
@@ -813,6 +823,9 @@ pub fn run_cpp_samples(
                     (PracticeCaseVerdict::NoExpected, String::new(), Vec::new())
                 };
 
+                if let Some(done) = &done {
+                    done.fetch_add(1, AtomicOrdering::Relaxed);
+                }
                 Ok(PracticeCaseResult {
                     index: idx,
                     name: case.name.clone(),
@@ -1673,7 +1686,8 @@ int main() {
 }
 "#,
         );
-        let report = run_cpp_samples(
+        let done = Arc::new(AtomicUsize::new(0));
+        let report = run_cpp_samples_observed(
             &PracticeRunRequest {
                 source_file: ac_src,
                 samples_dir: Some(samples_dir.clone()),
@@ -1683,8 +1697,14 @@ int main() {
                 ..Default::default()
             },
             None,
+            Some(done.clone()),
         )
         .unwrap();
+        assert_eq!(
+            done.load(AtomicOrdering::Relaxed),
+            3,
+            "every finished case is counted"
+        );
         assert!(report.ok);
         assert_eq!(report.verdict, PracticeCaseVerdict::AC);
         assert_eq!(report.total_cases, 3);

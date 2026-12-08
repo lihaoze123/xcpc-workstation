@@ -8,7 +8,8 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use serde::{Deserialize, Serialize};
 use xcpc_domain::BundleOptions;
@@ -1055,7 +1056,17 @@ impl State {
             cxx_override: self.cxx_override(),
             ..Default::default()
         };
-        match xcpc_judge::run_cpp_samples(&req, None) {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let done = Arc::new(AtomicUsize::new(0));
+        *self.practice_run.lock().unwrap() = Some((cancel.clone(), done.clone()));
+        let result = xcpc_judge::run_cpp_samples_observed(&req, Some(cancel.clone()), Some(done));
+        {
+            let mut slot = self.practice_run.lock().unwrap();
+            if slot.as_ref().is_some_and(|(c, _)| Arc::ptr_eq(c, &cancel)) {
+                *slot = None;
+            }
+        }
+        match result {
             Ok(report) => {
                 // Phase 11 §2.3: local judge failure auto-transitions `todo` -> `attempted`
                 // without downgrading `ac`.
@@ -1066,6 +1077,22 @@ impl State {
             }
             Err(e) => judge_err(e),
         }
+    }
+
+    /// Stops the running sample judge, if any; the run then fails with code `cancelled`.
+    pub fn practice_run_cancel(&self) {
+        if let Some((cancel, _)) = self.practice_run.lock().unwrap().as_ref() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// How many sample cases the running judge has finished (0 when nothing runs).
+    pub fn practice_run_progress(&self) -> u32 {
+        self.practice_run
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map_or(0, |(_, done)| done.load(Ordering::Relaxed) as u32)
     }
 
     /// 复制代码: `main.cpp` as one file to submit. With `#include "snippets.h"` first, only the

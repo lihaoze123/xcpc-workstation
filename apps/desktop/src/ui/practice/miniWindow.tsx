@@ -1,27 +1,25 @@
-// 做题小窗 (Phase 11C §4.4, 2026-12-07 第三轮对齐)：唯一的做题界面，约 360pt 宽，
-// 贴在外部编辑器旁。自上而下：
-// - 标题栏一行：来源 + 题号 + 题名，时空限制弱色，右侧图钉（置顶，默认不置顶，记住）；
-// - 同场有多题时，标题栏下一行题号（A B C …，带 ✓ / ✗），点击切题，Ctrl+Tab 切下一题；
-// - 大圆形结果标志 + 一行结果文字 + 唯一的「评测」按钮；
-// - 样例列表；
-// - 底栏：状态下拉、停表；右侧纯图标：复制代码、笔记、在编辑器里打开、更多（越界检查评测、
-//   比较方式、保存后自动评测、打开题目网页）。
+// 做题小窗（Phase 11C §4.4；质感按 Phase 11 v2 §5 收敛）：唯一的做题界面，约 360pt 宽，贴在外部编辑器旁。
+// 沿用主窗口「外壳 + 内嵌面板」：
+// - 外壳（--bg-canvas）：标题栏（题号弱色、题名半粗、时空限制 `1 s  512 MB` 可原位编辑、图钉置顶）；
+//   同场多题时标题栏下一行题号条（字母 + ○ / ✗ / ✓，Ctrl+Tab 切题）；底栏（状态、停表、「复制」、笔记、
+//   在编辑器中打开、更多），底栏没有上边线。
+// - 内嵌面板（--bg-surface，圆角 12）：固定高度两行的结果区（主结论随结果着色 + 摘要；运行中底边变成 2px
+//   进度条、按钮变「停止」）；编译错误区；样例列表。面板内只用 1px 横线分隔。
 // 同一时间只有一个小窗；从列表点另一题时内容切换。快捷键 Ctrl+Enter 评测、Ctrl+Shift+C 复制。
-// 第五轮批 2：整场接收后直接打开第一题，题号行切题。
 
 import { computed, keymap, openUrl, Scroll, signal, Storage, Text, untracked, View } from "nsh";
 import { Input, Popover } from "nsh/base";
-import { displays, isAvailable as desktopAvailable, Window, type WindowRef } from "nsh/desktop";
+import { displays, isAvailable as desktopAvailable, Menu as DesktopMenu, Window, type WindowRef } from "nsh/desktop";
 import { t } from "../i18n";
 import { DIFFICULTY_LEVELS, difficultyLabel } from "../logic";
 import { Icon } from "../Icon";
-import { Btn, Chevron, createTransientFlag, DelayedSpinner, FOCUS_RING, IconBtn, tip, TruncText } from "../kit";
+import { Btn, Chevron, createTransientFlag, DelayedSpinner, FOCUS_RING, IconBtn, keyLabel, tip, TruncText } from "../kit";
 import { isSafeExternalUrl } from "../info/infoLogic";
 import { AppMenu, type MenuEntry } from "../Menu";
 import { Modal } from "../Modal";
 import { noteCount } from "../notes/notesBridge";
 import { goSettings, notesEnabled, preview } from "../store";
-import { popoverShadow } from "../theme";
+import { panelShadow, popoverShadow } from "../theme";
 import { MONO } from "../theme";
 import { TitleBar, useWindowTitle } from "../TitleBar";
 import { colorTransition, CONTROL, FONT_WEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
@@ -41,6 +39,7 @@ import {
   benchDetail,
   benchKey,
   benchNote,
+  benchProgress,
   benchReport,
   benchDifficulty,
   benchStatus,
@@ -49,6 +48,7 @@ import {
   copyBundled,
   copyBundledPreview,
   formatStopwatch,
+  isToolchainError,
   openBenchNotes,
   openBundledPreview,
   openInEditor,
@@ -60,18 +60,29 @@ import {
   setChecker,
   setLimits,
   startStopwatch,
+  stopBench,
   stopwatchRunning,
   stopwatchSeconds,
   suspendBench,
+  verdictTone,
   type BenchSibling,
+  type RunReport,
 } from "./benchStore";
-import { SampleList } from "./SampleList";
+import { BlockLabel, CodeLines, formatMemoryMb, sampleLabel, SampleList, splitLines, verdictShort } from "./SampleList";
 import { type VerdictState } from "./VerdictBadge";
 
 export const BENCH_MINI_WINDOW_ID = "practice-mini";
 const WIDTH = 360;
 const PIN_KEY = "practice.mini.pinned";
 const CHECKERS = ["wcmp", "rcmp6", "ncmp", "lcmp", "yesno"] as const;
+/** The result area's fixed height (M3): two lines, never shifting. */
+const RESULT_H = 56;
+/** The bottom bar's fixed height. */
+const BAR_H = CONTROL.lg + SPACE[12];
+/** 评测 / 停止 keep one width. */
+const RUN_W = 76;
+/** The inset panel's gap to the shell. */
+const INSET = SPACE[8];
 
 /** Whether the window floats above other windows (remembered). */
 export const benchMiniPinned = signal(false);
@@ -98,9 +109,10 @@ function setPinned(next: boolean) {
   }
 }
 
-/** The badge's state from the latest run. */
+/** The state of the latest run. */
 export const benchVerdict = computed<VerdictState>(() => {
   if (benchBusy()) return "running";
+  if (benchError()?.run) return "bad";
   if (benchError()) return "idle";
   const r = benchReport();
   if (!r) return "idle";
@@ -108,35 +120,63 @@ export const benchVerdict = computed<VerdictState>(() => {
   return r.ok ? "ok" : "bad";
 });
 
-/** The status summary in the permanent status row (§5). */
-function verdictLine(): string {
-  const r = benchReport();
-  if (benchBusy() && !r) return t("bench.running");
-  if (!r) return t("bench.notRun");
-  if (r.compile_error) return t("bench.compileError");
-  if (r.ok) return t("bench.allPassed");
-  return t("bench.passed", { passed: r.passed_cases, total: r.total_cases });
+export type HeadlineTone = "foreground" | "ok" | "bad";
+
+/** The result area's main conclusion (M3 / M7). */
+export function headline(state: { busy: boolean; done: number; total: number; runError: boolean; report?: RunReport }): { text: string; tone: HeadlineTone } {
+  if (state.busy) return { text: state.total > 0 ? t("bench.judgingProgress", { done: Math.min(state.done, state.total), total: state.total }) : t("bench.running"), tone: "foreground" };
+  if (state.runError) return { text: t("bench.cannotJudge"), tone: "bad" };
+  const r = state.report;
+  if (!r) return { text: t("bench.notRun"), tone: "foreground" };
+  if (r.compile_error) return { text: t("bench.compileError"), tone: "bad" };
+  if (r.ok) return r.verdict === "NO_EXPECTED" ? { text: t("bench.ranDone"), tone: "foreground" } : { text: t("bench.allPassed"), tone: "ok" };
+  return { text: t("bench.passed", { passed: r.passed_cases, total: r.total_cases }), tone: "bad" };
 }
 
+/** The first compiler error as `第 12 行  expected ';'` (M7); the first line of the output otherwise. */
+export function firstCompileError(stderr: string): string {
+  const lines = stderr.split("\n");
+  for (const line of lines) {
+    const m = /:(\d+):(?:\d+:)?\s*(?:fatal )?error:\s*(.*)$/.exec(line);
+    if (m) return `${t("bench.ceLine", { line: m[1] })}  ${m[2].trim()}`;
+  }
+  return lines.find((l) => l.trim())?.trim() ?? "";
+}
+
+/** The result area's summary parts, shown with space between them (M3). */
+export function summaryParts(report: RunReport | undefined, sampleCount: number, busy: boolean): string[] {
+  if (busy) return sampleCount > 0 ? [t("bench.sampleCount", { count: sampleCount })] : [];
+  if (sampleCount === 0 && !report?.compile_error) return [t("bench.noSamples")];
+  if (!report) return [t("bench.sampleCount", { count: sampleCount }), t("bench.idleRunHint", { keys: keyLabel("mod+enter") })];
+  if (report.compile_error) return [firstCompileError(report.compile_error.stderr || report.compile_stderr || report.compile_error.message || "")];
+  if (report.ok) {
+    const mem = formatMemoryMb(report.max_memory_kib);
+    return [t("bench.slowest", { time: `${report.max_cpu_time_ms}ms` }), ...(mem ? [t("bench.peak", { mem })] : [])];
+  }
+  const fail = report.cases.find((c) => verdictTone(c.verdict) === "bad" || verdictTone(c.verdict) === "warn");
+  return fail ? [`${t("bench.sampleLabel", { n: sampleLabel(fail.name) })} ${verdictShort(fail.verdict)}`] : [];
+}
+
+/** Stopwatch: running is primary text with ⏸; paused is muted with ▷; reset lives in the context menu. */
 function StopwatchPill() {
-  const canReset = () => !stopwatchRunning() && stopwatchSeconds() > 0;
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[2] }}>
     <View
       testID="bench-stopwatch"
       onPress={() => (stopwatchRunning() ? pauseStopwatch() : startStopwatch())}
+      onContextMenu={(e) =>
+        void DesktopMenu.popup([{ label: t("bench.stopwatchReset"), disabled: stopwatchRunning() || stopwatchSeconds() === 0, onSelect: resetStopwatch }], {
+          x: e.pagePosition.x,
+          y: e.pagePosition.y,
+        })
+      }
       tooltip={tip(stopwatchRunning() ? t("bench.stopwatchPause") : t("bench.stopwatchStart"))}
       class={`hover:bg-muted ${FOCUS_RING}`}
-      style={{ height: CONTROL.sm, paddingHorizontal: SPACE[6], borderRadius: RADIUS.xs, flexDirection: "row", alignItems: "center", gap: SPACE[4], flexShrink: 0, ...colorTransition() }}
+      style={{ height: CONTROL.md, paddingHorizontal: SPACE[8], borderRadius: RADIUS.sm, flexDirection: "row", alignItems: "center", gap: SPACE[6], flexShrink: 0, ...colorTransition() }}
     >
-      <Icon name={stopwatchRunning() ? "pause" : "play"} size="sm" tone={stopwatchRunning() ? "primary" : "muted-foreground"} />
-      <Text style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], minWidth: 36, numberOfLines: 1 }} class={stopwatchRunning() ? "text-foreground" : "text-muted-foreground"}>
+      <Icon name={stopwatchRunning() ? "pause" : "play"} size="sm" tone={stopwatchRunning() ? "foreground" : "muted-foreground"} />
+      <Text testID="bench-stopwatch-time" style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], minWidth: 36, numberOfLines: 1 }} class={stopwatchRunning() ? "text-foreground" : "text-muted-foreground"}>
         {formatStopwatch(stopwatchSeconds())}
       </Text>
-    </View>
-      <If when={canReset()}>
-        <IconBtn testID="bench-stopwatch-reset" icon="rotateCcw" size="sm" tone="muted-foreground" tooltip={tip(t("bench.stopwatchReset"))} onPress={resetStopwatch} />
-      </If>
     </View>
   );
 }
@@ -149,14 +189,19 @@ function sourceLabel(): string {
   return m.platform === "vp" ? t("bench.sourceVp", { id }) : formatPlatformProblemKey(m.platform, id, isEn());
 }
 
+/** `1 s  512 MB` (M6). */
+export function formatLimits(timeLimitMs: number, memoryLimitMb: number): string {
+  const time = timeLimitMs % 1000 === 0 ? `${timeLimitMs / 1000} s` : `${timeLimitMs} ms`;
+  return `${time}  ${memoryLimitMb} MB`;
+}
+
 function limitsLabel(): string {
   const m = benchDetail()?.meta;
   if (!m) return "";
-  const ms = m.time_limit_ms ?? 0;
-  return `${ms % 1000 === 0 ? `${ms / 1000}s` : `${ms}ms`} ${m.memory_limit_mb ?? 0}MB`;
+  return formatLimits(m.time_limit_ms ?? 0, m.memory_limit_mb ?? 0);
 }
 
-/** The title bar's one line (§5): problem-ID muted, title primary, limits muted. */
+/** The title bar's one line (M6): problem ID muted, title primary and semibold, limits faint. */
 function TitleLine() {
   const src = () => sourceLabel();
   const titleText = () => {
@@ -169,7 +214,7 @@ function TitleLine() {
   return (
     <View testID="bench-meta" style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6], flexShrink: 1, minWidth: 0 }}>
       <If when={src()}>
-        <Text style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], flexShrink: 0, numberOfLines: 1 }} class="text-muted-foreground">
+        <Text style={{ ...TYPE.body, fontVariant: ["tabular-nums"], flexShrink: 0, numberOfLines: 1 }} class="text-muted-foreground">
           {src()}
         </Text>
       </If>
@@ -257,39 +302,6 @@ function LimitsEditor() {
   );
 }
 
-/** In place of the verdict line when something could not be done; compiler trouble links to settings. */
-function ErrorLine() {
-  const e = () => benchError();
-  const short = () => {
-    const text = e()?.text ?? "";
-    const cut = text.indexOf("。");
-    return cut > 0 ? text.slice(0, cut) : text;
-  };
-  const compiler = () => e()?.code === "no_compiler" || e()?.code === "compiler_not_found";
-  const toSettings = () => {
-    goSettings("toolchain");
-    try {
-      Window.get("main")?.focus();
-    } catch {
-      // Headless.
-    }
-  };
-  return (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: SPACE[8] }}>
-      <Text testID="bench-error" style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-destructive">
-        {short()}
-      </Text>
-      <If when={compiler()}>
-        <View testID="bench-error-settings" onPress={toSettings} class={`group ${FOCUS_RING}`} style={{ borderRadius: RADIUS.xs }}>
-          <Text style={{ ...TYPE.caption, numberOfLines: 1 }} class="text-muted-foreground group-hover:text-foreground transition-colors">
-            {t("bench.openToolchain")}
-          </Text>
-        </View>
-      </If>
-    </View>
-  );
-}
-
 /** Opens a sibling problem in place, keeping whether the contest is being upsolved. */
 function switchTo(sib: BenchSibling) {
   if (sib.dir === benchDetail()?.dir) return;
@@ -305,53 +317,177 @@ function stepProblem(delta: number) {
   switchTo(list[(at + delta + list.length) % list.length]);
 }
 
-/** The contest's problems under the title bar (A B C …), each with its 做题 mark; only for contests. */
+/** The contest's problems between the title bar and the panel (M6); only for contests. */
 function ProblemStrip() {
-  const mark = (sib: BenchSibling): "ok" | "bad" | undefined => {
+  const mark = (sib: BenchSibling): "ok" | "bad" | "todo" | undefined => {
     const s = benchStatuses().get(sib.log_key.toLowerCase());
-    return s === "ac" ? "ok" : s === "attempted" ? "bad" : undefined;
+    return s === "ac" ? "ok" : s === "attempted" ? "bad" : s === "todo" ? "todo" : undefined;
   };
   keymap.bind({ "ctrl+tab": () => stepProblem(1), "ctrl+shift+tab": () => stepProblem(-1) });
   return (
-    <View testID="bench-problems" style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: SPACE[2], paddingHorizontal: SPACE[8], paddingBottom: SPACE[6], flexShrink: 0 }}>
+    <Scroll horizontal testID="bench-problems" style={{ flexShrink: 0 }} contentStyle={{ flexDirection: "row", alignItems: "center", gap: SPACE[2], paddingHorizontal: INSET, paddingBottom: SPACE[6] }}>
       <Each of={benchDetail()?.siblings ?? []} key={(s) => s.dir}>
         {(sib) => {
           const current = () => sib().dir === benchDetail()?.dir;
+          const m = () => mark(sib());
           return (
             <View
               testID={`bench-problem-${sib().index}`}
               onPress={() => switchTo(sib())}
               tooltip={tip(sib().title)}
-              class={`${current() ? "bg-muted" : "hover:bg-muted"} ${FOCUS_RING}`}
-              style={{ height: CONTROL.sm, minWidth: CONTROL.sm, maxWidth: 96, paddingHorizontal: SPACE[6], borderRadius: RADIUS.xs, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: SPACE[2], ...colorTransition() }}
+              class={`${current() ? "bg-accent" : "hover:bg-muted"} ${FOCUS_RING}`}
+              style={{ height: CONTROL.md, minWidth: CONTROL.md, paddingHorizontal: SPACE[8], borderRadius: RADIUS.sm, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: SPACE[4], flexShrink: 0, ...colorTransition() }}
             >
               <Text
-                style={{ ...TYPE.caption, fontWeight: current() ? FONT_WEIGHT.semibold : undefined, flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }}
-                class={current() ? "text-foreground" : "text-muted-foreground"}
+                style={{ ...TYPE.caption, fontWeight: current() ? FONT_WEIGHT.semibold : FONT_WEIGHT.regular, numberOfLines: 1 }}
+                class={current() ? "text-foreground" : "text-secondary-foreground"}
               >
                 {sib().index}
               </Text>
-              <If when={mark(sib())}>
-                <View testID={`bench-problem-${sib().index}-${mark(sib())}`}>
-                  <Icon name={mark(sib()) === "ok" ? "check" : "x"} size="sm" tone={mark(sib()) === "ok" ? "chart-2" : "destructive"} />
+              <If when={m()}>
+                <View testID={`bench-problem-${sib().index}-${m()}`}>
+                  <Icon name={m() === "ok" ? "check" : m() === "bad" ? "x" : "circle"} size="sm" tone={m() === "ok" ? "chart-2" : m() === "bad" ? "destructive" : "muted-foreground"} />
                 </View>
               </If>
             </View>
           );
         }}
       </Each>
+    </Scroll>
+  );
+}
+
+/** 评测, or 停止 while judging; one width either way. Greyed while no compiler can be found. */
+function RunButton() {
+  const running = () => benchBusy() !== undefined;
+  const blocked = () => !running() && isToolchainError(benchError()?.code);
+  return (
+    <If
+      when={running()}
+      else={
+        <Btn
+          testID="bench-run"
+          variant="primary"
+          icon="play"
+          label={t("bench.run")}
+          disabled={blocked()}
+          onPress={() => void runBench(false)}
+          tooltip={blocked() ? tip(benchError()?.text ?? "") : tip(t("bench.run"), "mod+enter")}
+          style={{ width: RUN_W }}
+        />
+      }
+    >
+      <Btn testID="bench-stop" variant="outline" icon="square" label={t("bench.stop")} onPress={stopBench} style={{ width: RUN_W }} />
+    </If>
+  );
+}
+
+/** Why the last action failed, in the summary line; compiler trouble links to the toolchain settings. */
+function ErrorSummary() {
+  const e = () => benchError();
+  const short = () => {
+    const text = e()?.text ?? "";
+    const cut = text.indexOf("。");
+    return cut > 0 ? text.slice(0, cut) : text;
+  };
+  const toSettings = () => {
+    goSettings("toolchain");
+    try {
+      Window.get("main")?.focus();
+    } catch {
+      // Headless.
+    }
+  };
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8], minWidth: 0 }}>
+      <Text testID="bench-error" style={{ ...TYPE.caption, flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-destructive">
+        {short()}
+      </Text>
+      <If when={isToolchainError(e()?.code)}>
+        <View testID="bench-error-settings" onPress={toSettings} class={`group ${FOCUS_RING}`} style={{ borderRadius: RADIUS.xs, flexShrink: 0 }}>
+          <Text style={{ ...TYPE.caption, numberOfLines: 1 }} class="text-muted-foreground group-hover:text-foreground transition-colors">
+            {t("bench.openToolchain")}
+          </Text>
+        </View>
+      </If>
     </View>
   );
 }
 
-function RunButton() {
-  const running = () => benchBusy() !== undefined;
+/** The fixed-height result area at the top of the panel (M3). */
+function ResultArea() {
+  const busy = () => benchBusy() !== undefined;
+  const total = () => benchDetail()?.samples.length ?? 0;
+  const head = () => headline({ busy: busy(), done: benchProgress(), total: total(), runError: Boolean(benchError()?.run), report: benchReport() });
+  const toneClass = () => (head().tone === "ok" ? "text-chart-2" : head().tone === "bad" ? "text-destructive" : "text-foreground");
+  const parts = () => summaryParts(benchReport(), total(), busy());
+  const progress = () => (total() > 0 ? Math.min(1, benchProgress() / total()) : 0);
   return (
-    <Btn testID="bench-run" variant="primary" icon={running() ? undefined : "play"} label={t("bench.run")} disabled={running()} onPress={() => void runBench(false)} tooltip={tip(t("bench.run"), "mod+enter")}>
-      <If when={running()}>
-        <DelayedSpinner active={running()} size={12} class="text-primary-foreground" />
+    <View
+      testID="bench-result"
+      class="border-b border-border"
+      style={{ height: RESULT_H, flexShrink: 0, paddingHorizontal: SPACE[12], flexDirection: "row", alignItems: "center", gap: SPACE[8] }}
+    >
+      <View style={{ flex: 1, minWidth: 0, gap: SPACE[2] }}>
+        <Text
+          testID="bench-verdict-line"
+          style={{ ...TYPE.title, fontVariant: ["tabular-nums"], numberOfLines: 1, textOverflow: "ellipsis" }}
+          class={`${toneClass()} transition-colors`}
+        >
+          {head().text}
+        </Text>
+        <View style={{ height: TYPE.caption.lineHeight, justifyContent: "center", minWidth: 0 }}>
+          <If
+            when={benchError() && !busy()}
+            else={
+              <If
+                when={benchNote() && !busy()}
+                else={
+                  <View testID="bench-summary" style={{ flexDirection: "row", alignItems: "center", gap: SPACE[12], minWidth: 0 }}>
+                    <Each of={parts()} key={(x) => x}>
+                      {(x) => (
+                        <Text style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-muted-foreground">
+                          {x()}
+                        </Text>
+                      )}
+                    </Each>
+                  </View>
+                }
+              >
+                <Text testID="bench-note" style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-muted-foreground">
+                  {benchNote() ?? ""}
+                </Text>
+              </If>
+            }
+          >
+            <ErrorSummary />
+          </If>
+        </View>
+      </View>
+      <RunButton />
+      {/* While judging, the bottom divider becomes a 2px progress bar (i/N); no spinner. */}
+      <If when={busy()}>
+        <View testID="bench-progress" style={{ position: "absolute", left: 0, right: 0, bottom: -1, height: 2 }}>
+          <View class="bg-primary" style={{ width: `${progress() * 100}%`, height: 2 }} />
+        </View>
       </If>
-    </Btn>
+    </View>
+  );
+}
+
+/** The compiler's output under the result area (M7): gone as soon as the next judge starts. */
+function CompileErrorArea() {
+  const text = () => {
+    const r = benchReport();
+    return r?.compile_error?.stderr || r?.compile_stderr || r?.compile_error?.message || "";
+  };
+  return (
+    <View class="border-b border-border" style={{ padding: SPACE[12] }}>
+      <View testID="bench-compile-error" class="group bg-muted border-l-2 border-destructive" style={{ borderRadius: RADIUS.xs, paddingLeft: SPACE[8], paddingRight: SPACE[4], paddingBottom: SPACE[6] }}>
+        <BlockLabel label={t("bench.compileError")} text={text()} testID="bench-compile-error" />
+        <CodeLines lines={splitLines(text())} testID="bench-compile-error-text" />
+      </View>
+    </View>
   );
 }
 
@@ -362,13 +498,34 @@ function openProblemPage() {
 
 const STATUSES: readonly Exclude<PracticeStatus, "none">[] = ["todo", "attempted", "ac"];
 
+/** 复制: a ghost button with words; 「已复制 ✓」 in place for 1.2s, never changing width (M5). */
+function CopyButton(props: { onPress: () => void; copied: boolean }) {
+  return (
+    <View
+      testID="bench-copy"
+      onPress={props.onPress}
+      tooltip={tip(t("bench.copyBundled"), "mod+shift+c")}
+      class={`hover:bg-muted active:bg-accent ${FOCUS_RING}`}
+      style={{ height: CONTROL.md, width: 72, borderRadius: RADIUS.sm, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: SPACE[4], flexShrink: 0, ...colorTransition() }}
+    >
+      <If when={benchCopying()} else={<Icon name={props.copied ? "check" : "copy"} size="sm" tone={props.copied ? "chart-2" : "secondary-foreground"} />}>
+        <View style={{ width: 14, height: 14, alignItems: "center", justifyContent: "center" }}>
+          <DelayedSpinner active={benchCopying()} size={12} class="text-muted-foreground" />
+        </View>
+      </If>
+      <Text testID="bench-copy-label" style={{ ...TYPE.caption, numberOfLines: 1 }} class="text-foreground">
+        {props.copied ? t("bench.bundledCopied") : t("bench.copy")}
+      </Text>
+    </View>
+  );
+}
+
 function BottomBar() {
-  const copied = createTransientFlag(1400);
+  const copied = createTransientFlag(1200);
   const running = () => benchBusy() !== undefined;
-  const order = () => STATUSES;
   // Phase 11E: rate the difficulty from the same menu; picking the checked level clears it.
   const statusEntries = computed<MenuEntry[]>(() => [
-    ...order().map((s) => ({ id: s, label: t(`training.practice.status.${s}`), checked: benchStatus() === s })),
+    ...STATUSES.map((s) => ({ id: s, label: t(`training.practice.status.${s}`), checked: benchStatus() === s })),
     { separator: true, id: "sep-difficulty" },
     { header: true, id: "difficulty-header", label: t("difficulty.title") },
     ...DIFFICULTY_LEVELS.map((d) => ({ id: `difficulty:${d}`, label: difficultyLabel(d), level: d, checked: benchDifficulty() === d })),
@@ -411,7 +568,7 @@ function BottomBar() {
     return "muted-foreground" as const;
   };
   return (
-    <View class="border-t border-border" style={{ height: CONTROL.lg + SPACE[12], flexShrink: 0, paddingHorizontal: SPACE[12], flexDirection: "row", alignItems: "center", gap: SPACE[4] }}>
+    <View testID="bench-bar" style={{ height: BAR_H, flexShrink: 0, paddingHorizontal: INSET, flexDirection: "row", alignItems: "center", gap: SPACE[2] }}>
       <AppMenu
         entries={statusEntries()}
         align="start"
@@ -425,8 +582,8 @@ function BottomBar() {
           setBenchStatus(id as PracticeStatus | "clear");
         }}
         trigger={
-          <View testID="bench-status" class={`hover:bg-muted ${FOCUS_RING}`} style={{ height: CONTROL.md, paddingHorizontal: SPACE[8], borderRadius: RADIUS.sm, flexDirection: "row", alignItems: "center", gap: SPACE[6], ...colorTransition() }}>
-            <View testID={`bench-status-icon-${statusIconName()}`}>
+          <View testID="bench-status" class={`hover:bg-muted ${FOCUS_RING}`} style={{ height: CONTROL.md, paddingHorizontal: SPACE[8], borderRadius: RADIUS.sm, flexDirection: "row", alignItems: "center", gap: SPACE[6], flexShrink: 0, ...colorTransition() }}>
+            <View testID={`bench-status-icon-${statusIconName()}`} style={{ opacity: benchStatus() === "ac" ? 0.7 : 1 }}>
               <Icon name={statusIconName()} size="sm" tone={statusIconTone()} />
             </View>
             <Text style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-foreground">
@@ -437,16 +594,8 @@ function BottomBar() {
         }
       />
       <StopwatchPill />
-      <View style={{ flex: 1 }} />
-      <If
-        when={benchCopying()}
-        else={<IconBtn testID="bench-copy" icon={copied.active() ? "check" : "copy"} tone={copied.active() ? "chart-2" : undefined} tooltip={tip(t("bench.copyBundled"), "mod+shift+c")} onPress={copy} />}
-      >
-        {/* Copying compiles the trimmed file once: a spinner in the button's place after 150ms. */}
-        <View testID="bench-copying" style={{ width: CONTROL.md, height: CONTROL.md, alignItems: "center", justifyContent: "center" }}>
-          <DelayedSpinner active={benchCopying()} size={12} class="text-muted-foreground" />
-        </View>
-      </If>
+      <View style={{ flex: 1, minWidth: 0 }} />
+      <CopyButton onPress={copy} copied={copied.active()} />
       <If when={notesEnabled()}>
         <IconBtn testID="bench-notes" icon="notebookPen" tooltip={tip(notes() > 0 ? t("bench.notesCount", { count: notes() }) : t("bench.notes"))} onPress={openBenchNotes} />
       </If>
@@ -553,28 +702,12 @@ function BundledCodeModal() {
   );
 }
 
-function StatusDot(props: { state: VerdictState }) {
-  const cls = () => {
-    switch (props.state) {
-      case "ok":
-        return "bg-chart-2";
-      case "bad":
-      case "ce":
-        return "bg-destructive";
-      case "running":
-        return "bg-primary";
-      default:
-        return "bg-muted-foreground";
-    }
-  };
-  return <View testID="bench-verdict" class={cls()} style={{ width: 6, height: 6, borderRadius: RADIUS.full, flexShrink: 0 }} />;
-}
-
 export function BenchMiniContent() {
   useWindowTitle(() => benchDetail()?.meta.title ?? t("bench.miniTitle"));
   return (
     <View testID="bench-mini" class="bg-background" style={{ flex: 1, minHeight: 0, flexDirection: "column" }}>
       <TitleBar
+        borderless
         leading={<TitleLine />}
         trailing={
           <View class={benchMiniPinned() ? "bg-accent" : undefined} style={{ borderRadius: RADIUS.sm }}>
@@ -602,56 +735,20 @@ export function BenchMiniContent() {
           </View>
         }
       >
-        {/* Permanent fixed-height status row (§5): zero layout shift. */}
+        {/* The inset panel (M2): result area and samples on --bg-surface. */}
         <View
-          class="border-b border-border"
-          style={{
-            minHeight: CONTROL.lg + SPACE[12],
-            paddingHorizontal: SPACE[12],
-            paddingVertical: SPACE[6],
-            flexDirection: "row",
-            alignItems: "center",
-            gap: SPACE[8],
-            flexShrink: 0,
-          }}
+          testID="bench-panel"
+          class="bg-card border border-border"
+          style={{ flex: 1, minHeight: 0, marginHorizontal: INSET, borderRadius: RADIUS.lg, overflow: "hidden", boxShadow: panelShadow() }}
         >
-          <StatusDot state={benchError() && !benchBusy() ? "bad" : benchVerdict()} />
-          <View style={{ flex: 1, minWidth: 0, gap: SPACE[2] }}>
-            <If
-              when={benchError() && !benchBusy()}
-              else={
-                <Text testID="bench-verdict-line" style={{ ...TYPE.body, fontWeight: FONT_WEIGHT.semibold, fontVariant: ["tabular-nums"], numberOfLines: 1, textOverflow: "ellipsis" }} class="text-foreground">
-                  {verdictLine()}
-                </Text>
-              }
-            >
-              <ErrorLine />
+          <ResultArea />
+          <Scroll smoothWheel style={{ flex: 1, minHeight: 0 }}>
+            <If when={benchReport()?.compile_error && !benchBusy()}>
+              <CompileErrorArea />
             </If>
-            <If when={benchNote()}>
-              <Text testID="bench-note" style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-muted-foreground">
-                {benchNote() ?? ""}
-              </Text>
-            </If>
-          </View>
-          <RunButton />
+            <SampleList />
+          </Scroll>
         </View>
-        <Scroll smoothWheel style={{ flex: 1, minHeight: 0 }} contentStyle={{ paddingBottom: SPACE[16] }}>
-          <If when={benchReport()?.compile_error}>
-            <View
-              selectable
-              testID="bench-compile-error"
-              class="bg-muted border-l-2 border-destructive"
-              style={{ marginHorizontal: SPACE[12], marginTop: SPACE[8], marginBottom: SPACE[8], paddingHorizontal: SPACE[8], paddingVertical: SPACE[6], maxHeight: 240 }}
-            >
-              <Scroll style={{ maxHeight: 224 }}>
-                <Text style={{ ...TYPE.caption, fontFamily: MONO }} class="text-foreground">
-                  {benchReport()?.compile_error?.stderr || benchReport()?.compile_stderr || ""}
-                </Text>
-              </Scroll>
-            </View>
-          </If>
-          <SampleList />
-        </Scroll>
         <BottomBar />
         <BundledCodeModal />
       </If>
@@ -698,6 +795,10 @@ export function openProblem(dir: string, context?: { key?: string; upsolve: bool
       restoreBounds: true,
     });
     const ref = miniRef;
+    // Back from fixing the toolchain: 评测 is no longer greyed by the old 「找不到编译器」.
+    ref.on("focusChange", (e) => {
+      if (e.focused && !untracked(benchBusy) && isToolchainError(untracked(benchError)?.code)) benchError.set(undefined);
+    });
     ref.on("close", () => {
       if (miniRef === ref) miniRef = null;
       suspendBench();

@@ -1,5 +1,8 @@
 import { describe, expect, open, test } from "nsh/test";
-import { formatStopwatch, verdictTone } from "./practice/benchStore";
+import { formatStopwatch, verdictTone, type CaseResult } from "./practice/benchStore";
+import { firstCompileError, formatLimits, headline, summaryParts } from "./practice/miniWindow";
+import { firstDiffLine, splitLines } from "./practice/SampleList";
+import { keyLabel } from "./kit";
 import { detectLayoutPreset, LAYOUT_PRESETS, parsePorts } from "./practice/PracticeSettings";
 import { filterEntries, groupEntries, indexInContest, practiceEntries, problemCode, type PracticeGroupBy } from "./training/practiceGroups";
 import type { PracticeLogItem, PracticeView } from "./training/types";
@@ -21,6 +24,26 @@ describe("Phase 11C practice workbench helpers", () => {
       expect(detectLayoutPreset(preset.contest, preset.single, preset.vp)).toBe(preset.id);
     }
     expect(detectLayoutPreset("{date:%Y%m%d}/{platform}/{contest}/{index}", "{platform}/{id}", "vp/{contest}/{index}")).toBe("custom");
+  });
+
+  test("mini window result area: headline, summary, limits and the first difference", () => {
+    expect(formatLimits(1000, 512)).toBe("1 s  512 MB");
+    expect(formatLimits(1500, 256)).toBe("1500 ms  256 MB");
+    expect(firstCompileError("main.cpp: In function 'int main()':\nmain.cpp:12:5: error: expected ';' before '}' token\n")).toBe("第 12 行  expected ';' before '}' token");
+    expect(firstCompileError("ld: something odd\n")).toBe("ld: something odd");
+    const base = { ok: true, verdict: "AC", sanitize: false, total_cases: 2, passed_cases: 2, max_cpu_time_ms: 12, max_memory_kib: 3072, cases: [] };
+    expect(headline({ busy: false, done: 0, total: 3, runError: false })).toEqual({ text: "未运行", tone: "foreground" });
+    expect(headline({ busy: true, done: 1, total: 3, runError: false })).toEqual({ text: "评测中 1/3", tone: "foreground" });
+    expect(headline({ busy: false, done: 0, total: 3, runError: true })).toEqual({ text: "无法评测", tone: "bad" });
+    expect(headline({ busy: false, done: 0, total: 2, runError: false, report: base })).toEqual({ text: "全部通过", tone: "ok" });
+    expect(headline({ busy: false, done: 0, total: 2, runError: false, report: { ...base, ok: false, verdict: "CE", compile_error: { stderr: "x" } } }).text).toBe("编译错误");
+    expect(summaryParts(undefined, 3, false)).toEqual(["3 个样例", `${keyLabel("mod+enter")} 评测`]);
+    expect(summaryParts(undefined, 0, false)).toEqual(["还没有样例"]);
+    expect(summaryParts(base, 2, false)).toEqual(["最慢 12ms", "峰值 3.0MB"]);
+    const wa: CaseResult = { index: 2, name: "02", verdict: "WA", cpu_time_ms: 1, wall_time_ms: 1, peak_memory_kib: 1, input: "", expected: "1\n2\n3\n", stdout: "1\n5\n3\n", stderr: "", checker_message: "", diff: [] };
+    expect(summaryParts({ ...base, ok: false, verdict: "WA", cases: [wa] }, 2, false)).toEqual(["样例 2 答案错误"]);
+    expect(firstDiffLine(wa, splitLines(wa.expected), splitLines(wa.stdout))).toEqual({ expected: 1, actual: 1 });
+    expect(firstDiffLine({ ...wa, diff: [{ kind: "changed", expected_line: 3, actual_line: 3 }] }, [], [])).toEqual({ expected: 2, actual: 2 });
   });
 
   test("做题 entries: flat by activity by default; grouped only by the chosen mode", () => {
@@ -92,36 +115,43 @@ describe("Phase 11C practice window (headless)", () => {
     const texts = app.texts();
     expect(texts).toContain("CF 1999A");
     expect(texts).toContain("Two Sums");
-    expect(texts).toContain("2s 256MB");
+    expect(texts).toContain("2 s  256 MB");
     expect(texts).toContain("00:00");
     expect(app.texts()).toContain("bad");
     expect(texts).toContain("1/2 通过");
     expect(texts).toContain("样例 1");
     expect(texts).toContain("样例 2");
-    expect(app.shows("id:bench-verdict")).toBe(true);
+    expect(app.shows("id:bench-result")).toBe(true);
+    expect(app.shows("id:bench-panel")).toBe(true);
+    expect(texts).toContain("样例 2 答案错误");
     expect(texts).toContain("评测");
     expect(texts).not.toContain("复制代码");
     expect(app.shows("id:bench-run-menu")).toBe(false);
     for (const id of ["bench-copy", "bench-editor", "bench-more"]) expect(app.shows(`id:${id}`)).toBe(true);
     expect(texts).not.toContain("笔记");
 
-    // Rows: number, mark and short code only.
-    expect(texts).toContain("WA");
+    // Rows: number and a fixed result slot (plain words for a failure, time and memory for a pass).
+    expect(texts).toContain("答案错误");
+    expect(texts).toContain("15ms  3.0MB");
     expect(texts).not.toContain("通过");
 
-    // The failing sample opens by itself with plain input / expected / actual; stderr stays folded.
+    // The failing sample stays open with 期望 │ 实际 side by side; the pass folds; stderr stays folded.
+    expect(app.shows("id:bench-sample-02-compare")).toBe(true);
     expect(app.shows("id:bench-sample-02-actual")).toBe(true);
-    // An open sample is a card with its own edit / delete.
+    expect(texts).toContain("期望");
+    expect(texts).toContain("实际");
+    // Edit / delete float in on the row itself; deleting takes a second press.
     expect(app.shows("id:bench-sample-02-edit")).toBe(true);
-    expect(app.shows("id:bench-sample-02-delete")).toBe(true);
-    expect(app.shows("id:bench-sample-01-edit")).toBe(false);
+    await app.press("id:bench-sample-02-delete");
+    expect(app.shows("id:bench-sample-02-row")).toBe(true);
     expect(texts).not.toContain("expected 4, found 5");
     expect(app.shows("id:bench-sample-01-actual")).toBe(false);
     expect(texts).toContain("调试输出 2 行");
     await app.press("id:bench-sample-02-stderr-toggle");
     await app.waitFor("id:bench-sample-02-stderr");
     await app.press("id:bench-sample-01-row");
-    await app.waitFor("id:bench-sample-01-actual");
+    await app.waitFor("id:bench-sample-01-expected");
+    expect(app.shows("id:bench-sample-01-actual")).toBe(false);
 
     // Bottom bar: status menu (3 states: 待做 / 尝试中 / 已过) and notes.
     expect(texts).toContain("待做");
@@ -137,21 +167,65 @@ describe("Phase 11C practice window (headless)", () => {
     await app.waitFor("id:bench-mini");
     await app.press("id:harness-no-compiler");
     await app.waitFor("id:bench-error");
+    expect(app.texts()).toContain("无法评测");
     expect(app.texts()).toContain("没有找到 C++ 编译器（g++ 或 clang++）");
     expect(app.shows("id:bench-error-settings")).toBe(true);
-    expect(app.shows("id:bench-verdict-line")).toBe(false);
-    expect(app.texts()).toContain("idle");
+    expect(app.enabled("id:bench-run")).toBe(false);
   });
 
-  test("the stopwatch resets only while paused, and the limits edit in place", async () => {
+  test("before a run every sample is open; a compile error folds them and shows the compiler output", async () => {
     const app = await open("./practiceBenchHarness.tsx", { width: 420, height: 900, platform: "linux" });
     await app.waitFor("id:bench-mini");
-    expect(app.shows("id:bench-stopwatch-reset")).toBe(false);
-    await app.press("id:harness-tick");
-    await app.waitFor("id:bench-stopwatch-reset", { timeout: 3000 });
-    await app.press("id:bench-stopwatch-reset");
-    await app.waitUntil(() => !app.shows("id:bench-stopwatch-reset"));
+    await app.press("id:harness-no-report");
+    await app.waitFor("id:bench-sample-01-input");
+    expect(app.shows("id:bench-sample-02-input")).toBe(true);
+    expect(app.texts()).toContain("未运行");
+    expect(app.texts()).toContain("2 个样例");
+
+    await app.press("id:harness-compile-error");
+    await app.waitFor("id:bench-compile-error");
+    expect(app.texts()).toContain("编译错误");
+    expect(app.texts()).toContain("第 12 行  expected ';' before '}' token");
+    expect(app.shows("id:bench-sample-01-input")).toBe(false);
+    expect(app.shows("id:bench-sample-02-input")).toBe(false);
+  });
+
+  test("judging shows progress and 停止 in the same place; the compile error goes at once", async () => {
+    const app = await open("./practiceBenchHarness.tsx", { width: 420, height: 900, platform: "linux" });
+    await app.waitFor("id:bench-mini");
+    await app.press("id:harness-compile-error");
+    await app.waitFor("id:bench-compile-error");
+    await app.press("id:harness-running");
+    await app.waitFor("id:bench-stop");
+    expect(app.texts()).toContain("评测中 1/2");
+    expect(app.shows("id:bench-progress")).toBe(true);
+    expect(app.shows("id:bench-run")).toBe(false);
+    expect(app.shows("id:bench-compile-error")).toBe(false);
+  });
+
+  test("a runtime error shows stderr in the 实际 column", async () => {
+    const app = await open("./practiceBenchHarness.tsx", { width: 420, height: 900, platform: "linux" });
+    await app.waitFor("id:bench-mini");
+    await app.press("id:harness-runtime-error");
+    await app.waitFor("id:bench-sample-02-runtime");
+    expect(app.texts()).toContain("Segmentation fault");
+    expect(app.texts()).toContain("运行出错");
+  });
+
+  test("without samples only the add form shows, open by default", async () => {
+    const app = await open("./practiceBenchHarness.tsx", { width: 420, height: 900, platform: "linux" });
+    await app.waitFor("id:bench-mini");
+    await app.press("id:harness-no-samples");
+    await app.waitFor("id:bench-new-sample-input");
+    expect(app.texts()).toContain("还没有样例");
+  });
+
+  test("the stopwatch counts and pauses in place, and the limits edit in place", async () => {
+    const app = await open("./practiceBenchHarness.tsx", { width: 420, height: 900, platform: "linux" });
+    await app.waitFor("id:bench-mini");
     expect(app.texts()).toContain("00:00");
+    await app.press("id:harness-tick");
+    await app.waitUntil(() => app.texts().includes("00:01"), { timeout: 3000 });
 
     await app.press("id:bench-limits-trigger");
     await app.waitFor("id:bench-limit-time");
@@ -164,7 +238,7 @@ describe("Phase 11C practice window (headless)", () => {
     expect(app.shows("id:bench-problems")).toBe(false);
     await app.press("id:harness-contest");
     await app.waitFor("id:bench-problems");
-    for (const id of ["bench-problem-A", "bench-problem-B", "bench-problem-C", "bench-problem-B-ok", "bench-problem-C-bad"]) expect(app.shows(`id:${id}`)).toBe(true);
+    for (const id of ["bench-problem-A", "bench-problem-B", "bench-problem-C", "bench-problem-A-todo", "bench-problem-B-ok", "bench-problem-C-bad"]) expect(app.shows(`id:${id}`)).toBe(true);
     expect(app.shows("id:bench-problem-A-ok")).toBe(false);
   });
 

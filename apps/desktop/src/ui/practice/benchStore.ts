@@ -117,8 +117,8 @@ export function parseRes<T>(res: JsonRes): { ok: true; data: T } | { ok: false; 
  * Something could not be done. The practice window has no Toast of its own, so the reason also
  * stays in place under its badge (`benchError`) until the next successful run.
  */
-function issue(text: string, code?: string) {
-  benchError.set({ text, code });
+function issue(text: string, code?: string, run?: boolean) {
+  benchError.set({ text, code, run });
   showToast({ tone: "issues", text });
 }
 
@@ -129,7 +129,16 @@ export const benchReport = signal<RunReport | undefined>(undefined);
 /** What is running now: a plain run or a sanitizer run. */
 export const benchBusy = signal<"run" | "asan" | undefined>(undefined);
 /** Why the last action could not be done (no compiler, a missing file …), shown in place. */
-export const benchError = signal<{ text: string; code?: string } | undefined>(undefined);
+export const benchError = signal<{ text: string; code?: string; run?: boolean } | undefined>(undefined);
+/** Samples the running judge has finished (for 「评测中 i/N」 and the progress bar). */
+export const benchProgress = signal(0);
+/** Bumped whenever a judge starts, so per-run view state (hand-opened samples) starts over. */
+export const benchRunSeq = signal(0);
+
+/** Error codes that mean no judge can run until the toolchain is fixed. */
+export function isToolchainError(code: string | undefined): boolean {
+  return code === "no_compiler" || code === "compiler_not_found";
+}
 /** Re-run samples whenever `main.cpp` is saved (default on). */
 export const benchAutoRun = signal(true);
 /**
@@ -297,7 +306,19 @@ async function watchSaves(dir: string, token: number) {
 export async function runBench(sanitize: boolean) {
   const d = untracked(benchDetail);
   if (!d || untracked(benchBusy)) return;
-  benchBusy.set(sanitize ? "asan" : "run");
+  batch(() => {
+    benchBusy.set(sanitize ? "asan" : "run");
+    benchProgress.set(0);
+    benchRunSeq.set(untracked(benchRunSeq) + 1);
+  });
+  // The judge runs off the UI thread; its finished-case count is read a few times a second.
+  const poll = setInterval(() => {
+    try {
+      benchProgress.set(preview.practiceRunProgress());
+    } catch {
+      // Headless.
+    }
+  }, 100);
   try {
     const res = parseRes<RunReport>(await preview.practiceRunAsync(d.dir, sanitize));
     if (untracked(benchDetail)?.dir !== d.dir) return;
@@ -305,9 +326,23 @@ export async function runBench(sanitize: boolean) {
       benchReport.set(res.data);
       benchError.set(undefined);
       benchNote.set(undefined);
-    } else issue(res.error, res.code);
+    } else if (res.code !== "cancelled") issue(res.error, res.code, true);
   } finally {
-    benchBusy.set(undefined);
+    clearInterval(poll);
+    batch(() => {
+      benchBusy.set(undefined);
+      benchProgress.set(0);
+    });
+  }
+}
+
+/** 停止: cancels the running judge; the previous result stays. */
+export function stopBench() {
+  if (!untracked(benchBusy)) return;
+  try {
+    preview.practiceRunCancel();
+  } catch {
+    // Headless.
   }
 }
 

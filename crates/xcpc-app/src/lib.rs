@@ -1657,6 +1657,14 @@ impl AppController {
         self.state.practice_source_stamp(&dir)
     }
 
+    pub fn practice_run_cancel(&self) {
+        self.state.practice_run_cancel();
+    }
+
+    pub fn practice_run_progress(&self) -> u32 {
+        self.state.practice_run_progress()
+    }
+
     pub fn practice_bundle(&self, dir: String) -> JsonReportResultJs {
         self.state.practice_bundle(&dir)
     }

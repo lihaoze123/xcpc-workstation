@@ -3123,6 +3123,16 @@ impl Preview {
         self.app.practice_source_stamp(dir)
     }
 
+    /// Stops the running sample judge; the run resolves with code `cancelled`.
+    pub fn practice_run_cancel(&self) {
+        self.app.practice_run_cancel();
+    }
+
+    /// Sample cases the running judge has finished (0 when idle).
+    pub fn practice_run_progress(&self) -> u32 {
+        self.app.practice_run_progress()
+    }
+
     /// 复制代码 off the UI thread: `main.cpp` as one file, expanding the snippets it uses and
     /// compiling once to make sure (`{ code, all_snippets, snippets }`).
     pub async fn practice_bundle_async(this: Instance<Self>, dir: String) -> JsonReportResultJs {

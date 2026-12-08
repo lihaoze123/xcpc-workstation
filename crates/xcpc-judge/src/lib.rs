@@ -76,7 +76,7 @@ pub use practice::{
     PracticeCounterexample, PracticeRunReport, PracticeRunRequest, PracticeSampleCase,
     PracticeStressReport, PracticeStressRequest, WINDOWS_LARGE_STACK_FLAG, compile_practice_cpp,
     compute_line_diff, discover_sample_cases, natural_cmp, practice_compile_flags_for_target,
-    resolve_hack_paths, run_cpp_samples, run_cpp_stress,
+    resolve_hack_paths, run_cpp_samples, run_cpp_samples_observed, run_cpp_stress,
 };
 pub use practice_bundle::{SnippetsBundle, bundle_snippets_solution, replace_snippets_include};
 pub use report::{

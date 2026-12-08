@@ -1,41 +1,36 @@
-// 小窗的样例列表 (Phase 11C §4.4, 2026-12-07 第三轮对齐)：一行一个样例（编号靠左；耗时、✓/✗、结果缩写靠右），
-// 整行点击展开 / 收起；展开只看输入 / 期望 / 实际三块纯文本（上下排列，适合窄窗；输出差异标注
-// 推迟到远期），调试输出默认折叠。展开内容缩进到序号之后、序号加粗，末尾有「编辑」「删除」文字链接，行的右键菜单里也有，
-// 末尾「+ 添加样例」原位打开上下两个输入框。
+// 小窗的样例列表（Phase 11 v2 §5 M1 / M4 / M7）：放在小窗的内嵌面板里，行与行之间只有 1px 横线。
+// - 行头 36pt：折叠箭头 + 「样例 N」+ 右侧固定宽度结果槽（✓ 12ms 3MB / ✗ 答案错误）；悬停浮出编辑、删除（删除要再点一次）。
+// - 未运行时全部展开；评测后通过的收起成一行、失败的保持展开；手动收放优先，直到下一次评测结果出来。
+// - 展开内容与行头文字左对齐：平时「输入 / 期望输出」上下排；失败时换成「期望 │ 实际」左右对照，
+//   首个差异行淡危险色底并滚到这一行；运行出错 / 超时，「实际」栏显示 stderr 摘要（最多 8 行），左侧 2px 红线。
+// - 单块超过 12 行截断，「展开全部（共 N 行）」；标签行悬停浮出复制。
+// - 没有样例时只有「+ 添加样例」，默认展开内联表单。
 
-import { computed, Scroll, signal, Text, View } from "nsh";
+import { Clipboard, computed, signal, Text, View, type JSX } from "nsh";
 import { Input } from "nsh/base";
+import { Menu as DesktopMenu } from "nsh/desktop";
 import { t } from "../i18n";
 import { Icon } from "../Icon";
-import { Btn, FOCUS_RING } from "../kit";
-import { Menu as DesktopMenu } from "nsh/desktop";
+import { Btn, createTransientFlag, FOCUS_RING, IconBtn, tip } from "../kit";
 import { MONO } from "../theme";
-import { colorTransition, FONT_WEIGHT, CONTROL, FONT_SIZE, LINE_HEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
-import {
-  benchDetail,
-  benchReport,
-  caseFor,
-  deleteSample,
-  saveSample,
-  verdictTone,
-  type BenchSample,
-  type CaseResult,
-  } from "./benchStore";
+import { colorTransition, CONTROL, FONT_SIZE, ICON_SIZE, LINE_HEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
+import { benchDetail, benchReport, caseFor, deleteSample, saveSample, verdictTone, type BenchSample, type CaseResult } from "./benchStore";
 
-/** A run's main reason in words, its short code kept for those who read them. */
-export function verdictWords(v: string): string {
+/** The plain words in a row's result slot and the result summary (`答案错误`); nothing for a pass. */
+export function verdictShort(v: string): string {
   switch (v) {
     case "AC":
-      return t("bench.verdict.ac");
+    case "OK":
+      return "";
     case "WA":
     case "PE":
-      return t("bench.verdict.wa", { code: v });
+      return t("bench.short.wa");
     case "TLE":
-      return t("bench.verdict.tle");
+      return t("bench.short.tle");
     case "MLE":
-      return t("bench.verdict.mle");
+      return t("bench.short.mle");
     case "RE":
-      return t("bench.verdict.re");
+      return t("bench.short.re");
     case "CE":
       return t("bench.compileError");
     case "NO_EXPECTED":
@@ -45,54 +40,130 @@ export function verdictWords(v: string): string {
   }
 }
 
-/** The short code shown in a row; nothing for a pass. */
-export function verdictCode(v: string): string {
-  if (v === "AC") return "";
-  if (v === "NO_EXPECTED") return t("bench.noExpected");
-  return v;
+/** `01` → `1`; other names as they are. */
+export function sampleLabel(name: string): string {
+  return /^\d+$/.test(name) ? String(Number(name)) : name;
 }
 
-/** ✓ / ✗ in the row; empty slot before the first run. */
-function RowMark(props: { result?: CaseResult; testID: string }) {
-  const tone = () => (props.result ? verdictTone(props.result.verdict) : undefined);
+export function formatMemoryMb(kib: number): string {
+  if (!kib || kib <= 0) return "";
+  const mb = kib / 1024;
+  return mb >= 10 ? `${Math.round(mb)}MB` : `${mb.toFixed(1)}MB`;
+}
+
+/** Lines of a sample file; the trailing newline every file ends with is not a line to show. */
+export function splitLines(s: string | null | undefined): string[] {
+  const body = (s ?? "").replace(/\n+$/, "");
+  return body ? body.split("\n") : [];
+}
+
+/** The 0-based first line where `actual` differs from `expected` (whitespace-insensitive per line). */
+export function firstDiffLine(result: CaseResult, expected: string[], actual: string[]): { expected: number; actual: number } | undefined {
+  const d = result.diff.find((x) => x.kind !== "equal");
+  if (d) {
+    const e = d.expected_line ?? d.actual_line ?? 1;
+    const a = d.actual_line ?? d.expected_line ?? 1;
+    return { expected: Math.max(0, e - 1), actual: Math.max(0, a - 1) };
+  }
+  const norm = (x: string | undefined) => (x ?? "").trim().split(/\s+/).join(" ");
+  for (let i = 0; i < Math.max(expected.length, actual.length); i++) {
+    if (norm(expected[i]) !== norm(actual[i])) return { expected: i, actual: i };
+  }
+  return undefined;
+}
+
+/** Lines shown per block before 「展开全部」. */
+export const MAX_LINES = 12;
+/** stderr lines shown for a runtime error or a timeout. */
+const STDERR_LINES = 8;
+/** Row height (M4). */
+const ROW_H = 36;
+/** Row side padding inside the panel. */
+const PAD = SPACE[12];
+/** Where a row's text starts: after the chevron; open content aligns with it. */
+const TEXT_INDENT = PAD + ICON_SIZE.sm + SPACE[6];
+/** The right-hand result slot keeps its width whatever it says. */
+const SLOT_W = 120;
+
+const MONO_TEXT = { fontFamily: MONO, fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption } as const;
+
+/**
+ * A run of monospace lines. Over `MAX_LINES` it shows a window (around `highlight` when there is
+ * one) until 「展开全部」; the highlighted line gets a faint danger background.
+ */
+export function CodeLines(props: { lines: string[]; highlight?: number; max?: number; testID?: string }) {
+  const all = signal(false);
+  const max = () => props.max ?? MAX_LINES;
+  const start = () => {
+    if (all() || props.lines.length <= max()) return 0;
+    const h = props.highlight;
+    if (h === undefined || h < max()) return 0;
+    return Math.min(Math.max(0, h - 3), props.lines.length - max());
+  };
+  const shown = () => (all() || props.lines.length <= max() ? props.lines : props.lines.slice(start(), start() + max()));
   return (
-    <View testID={props.testID} style={{ width: 16, flexShrink: 0, alignItems: "flex-end" }}>
-      <If when={tone() && tone() !== "muted"}>
-        <Icon name={tone() === "ok" ? "check" : "x"} size="sm" tone={tone() === "ok" ? "chart-2" : "destructive"} />
+    <View style={{ gap: SPACE[2] }}>
+      <View testID={props.testID} selectable>
+        <If
+          when={props.lines.length > 0}
+          else={
+            <Text style={{ ...MONO_TEXT, numberOfLines: 1 }} class="text-foreground">
+              {" "}
+            </Text>
+          }
+        >
+          <Each of={shown().map((line, i) => ({ line, at: start() + i }))} key={(x) => x.at}>
+            {(x) => (
+              <View class={x().at === props.highlight ? "bg-destructive/10" : undefined} style={{ borderRadius: RADIUS.xs, marginHorizontal: -SPACE[4], paddingHorizontal: SPACE[4] }}>
+                <Text style={MONO_TEXT} class="text-foreground">
+                  {x().line || " "}
+                </Text>
+              </View>
+            )}
+          </Each>
+        </If>
+      </View>
+      <If when={!all() && props.lines.length > max()}>
+        <View testID={props.testID ? `${props.testID}-all` : undefined} onPress={() => all.set(true)} class={`group ${FOCUS_RING}`} style={{ alignSelf: "flex-start", borderRadius: RADIUS.xs }}>
+          <Text style={{ ...TYPE.caption, numberOfLines: 1 }} class="text-muted-foreground group-hover:text-foreground transition-colors">
+            {t("bench.showAll", { count: props.lines.length })}
+          </Text>
+        </View>
       </If>
     </View>
   );
 }
 
-function CodeBlock(props: { label: string; text: string; testID?: string }) {
-  // Fit the content: the trailing newline every sample file ends with is not a line to show.
-  const body = () => props.text.replace(/\n+$/, "");
+/** A block's label row; copy floats in on hover. Fixed height so hovering never shifts anything. */
+export function BlockLabel(props: { label: string; text: string; testID?: string }) {
+  const copied = createTransientFlag(1200);
+  const copy = () =>
+    void Clipboard.writeText(props.text)
+      .then(() => copied.trigger())
+      .catch(() => {});
   return (
-    <View style={{ gap: SPACE[2] }}>
-      <If when={props.label}>
-        <Text style={{ ...TYPE.caption, numberOfLines: 1 }} class="text-muted-foreground">
-          {props.label}
-        </Text>
-      </If>
-      <View selectable class="bg-muted" style={{ borderRadius: RADIUS.xs, paddingHorizontal: SPACE[8], paddingVertical: SPACE[4], maxHeight: 200 }}>
-        <Scroll style={{ maxHeight: 192 }}>
-          <Text testID={props.testID} style={{ fontFamily: MONO, fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-foreground">
-            {body().length > 0 ? body() : " "}
-          </Text>
-        </Scroll>
+    <View style={{ height: CONTROL.sm, flexDirection: "row", alignItems: "center", gap: SPACE[4] }}>
+      <Text style={{ ...TYPE.caption, flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-muted-foreground">
+        {props.label}
+      </Text>
+      <View style={{ flex: 1 }} />
+      <View class={copied.active() ? undefined : "opacity-0 group-hover:opacity-100"}>
+        <IconBtn testID={props.testID ? `${props.testID}-copy` : undefined} icon={copied.active() ? "check" : "copy"} size="sm" tone={copied.active() ? "chart-2" : "muted-foreground"} tooltip={tip(t("bench.copy"))} onPress={copy} />
       </View>
     </View>
   );
 }
 
-/** `01` → `1`; other names as they are. */
-function sampleLabel(name: string): string {
-  return /^\d+$/.test(name) ? String(Number(name)) : name;
-}
-
-function lineCount(s: string): number {
-  const trimmed = s.replace(/\n+$/, "");
-  return trimmed ? trimmed.split("\n").length : 0;
+/** Label + borderless `--bg-elevated` block (stacked layout). */
+function CodeBlock(props: { label: string; text: string; testID?: string }) {
+  return (
+    <View class="group">
+      <BlockLabel label={props.label} text={props.text} testID={props.testID} />
+      <View class="bg-muted" style={{ borderRadius: RADIUS.sm, paddingHorizontal: SPACE[8], paddingVertical: SPACE[6] }}>
+        <CodeLines lines={splitLines(props.text)} testID={props.testID} />
+      </View>
+    </View>
+  );
 }
 
 function StderrFold(props: { text: string; testID: string }) {
@@ -103,19 +174,131 @@ function StderrFold(props: { text: string; testID: string }) {
         testID={`${props.testID}-toggle`}
         onPress={() => open.set(!open())}
         class={`hover:bg-muted ${FOCUS_RING}`}
-        style={{ height: CONTROL.sm, alignSelf: "flex-start", paddingHorizontal: SPACE[4], borderRadius: RADIUS.xs, flexDirection: "row", alignItems: "center", gap: SPACE[4], ...colorTransition() }}
+        style={{ height: CONTROL.sm, alignSelf: "flex-start", paddingHorizontal: SPACE[4], marginLeft: -SPACE[4], borderRadius: RADIUS.xs, flexDirection: "row", alignItems: "center", gap: SPACE[4], ...colorTransition() }}
       >
         <Icon name={open() ? "chevronDown" : "chevronRight"} size="sm" tone="muted-foreground" />
         <Text style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], numberOfLines: 1 }} class="text-muted-foreground">
-          {t("bench.stderr", { count: lineCount(props.text) })}
+          {t("bench.stderr", { count: splitLines(props.text).length })}
         </Text>
       </View>
       <If when={open()}>
-        <CodeBlock label="" text={props.text} testID={props.testID} />
+        <View class="bg-muted" style={{ borderRadius: RADIUS.sm, paddingHorizontal: SPACE[8], paddingVertical: SPACE[6] }}>
+          <CodeLines lines={splitLines(props.text)} testID={props.testID} />
+        </View>
       </If>
     </View>
   );
 }
+
+/** 「期望 │ 实际」 side by side for a failing sample (M4). */
+function Compare(props: { sample: BenchSample; result: CaseResult; testID: string }) {
+  const expected = computed(() => splitLines(props.sample.expected));
+  const runtime = () => ["RE", "TLE", "MLE"].includes(props.result.verdict) && props.result.stderr.trim().length > 0;
+  const actualText = () => (runtime() ? props.result.stderr : props.result.stdout);
+  const actual = computed(() => splitLines(actualText()));
+  const diff = computed(() => (runtime() ? undefined : firstDiffLine(props.result, expected(), actual())));
+  const column = (label: string, text: string, body: JSX.Element, id: string, divider: boolean) => (
+    <View class={divider ? "group border-r border-border" : "group"} style={{ flex: 1, minWidth: 0, paddingHorizontal: SPACE[8], paddingBottom: SPACE[6] }}>
+      <BlockLabel label={label} text={text} testID={id} />
+      {body}
+    </View>
+  );
+  return (
+    <View testID={`${props.testID}-compare`} class="bg-muted" style={{ flexDirection: "row", borderRadius: RADIUS.sm, overflow: "hidden" }}>
+      {column(t("bench.expectedShort"), props.sample.expected ?? "", <CodeLines lines={expected()} highlight={diff()?.expected} testID={`${props.testID}-expected`} />, `${props.testID}-expected`, true)}
+      {column(
+        t("bench.actualShort"),
+        actualText(),
+        <If when={runtime()} else={<CodeLines lines={actual()} highlight={diff()?.actual} testID={`${props.testID}-actual`} />}>
+          <View testID={`${props.testID}-runtime`} class="border-l-2 border-destructive" style={{ paddingLeft: SPACE[6] }}>
+            <CodeLines lines={actual()} max={STDERR_LINES} testID={`${props.testID}-actual`} />
+          </View>
+        </If>,
+        `${props.testID}-actual`,
+        false,
+      )}
+    </View>
+  );
+}
+
+function SampleBody(props: { sample: BenchSample; result?: CaseResult; testID: string }) {
+  const r = () => props.result;
+  const failing = () => {
+    const v = r()?.verdict;
+    return v !== undefined && (verdictTone(v) === "bad" || verdictTone(v) === "warn");
+  };
+  const hasExpected = () => props.sample.expected != null;
+  /** Without an answer to compare with, the output is what there is to look at. */
+  const showActual = () => Boolean(r()) && (!hasExpected() || r()?.verdict === "NO_EXPECTED");
+  const debugOutput = () => {
+    const res = r();
+    if (!res || !res.stderr.trim()) return "";
+    // A runtime error's stderr is already in the 实际 column.
+    if (failing() && ["RE", "TLE", "MLE"].includes(res.verdict)) return "";
+    return res.stderr;
+  };
+  return (
+    <View style={{ gap: SPACE[4], paddingLeft: TEXT_INDENT, paddingRight: PAD, paddingBottom: SPACE[12] }}>
+      <CodeBlock label={t("bench.input")} text={props.sample.input} testID={`${props.testID}-input`} />
+      <If
+        when={failing() && r()}
+        else={
+          <>
+            <If when={hasExpected()}>
+              <CodeBlock label={t("bench.expected")} text={props.sample.expected ?? ""} testID={`${props.testID}-expected`} />
+            </If>
+            <If when={showActual()}>
+              <CodeBlock label={t("bench.actual")} text={r()?.stdout ?? ""} testID={`${props.testID}-actual`} />
+            </If>
+          </>
+        }
+      >
+        <View style={{ paddingTop: SPACE[4] }}>
+          <Compare sample={props.sample} result={r()!} testID={props.testID} />
+        </View>
+      </If>
+      <If when={debugOutput()}>
+        <View style={{ paddingTop: SPACE[4] }}>
+          <StderrFold text={debugOutput()} testID={`${props.testID}-stderr`} />
+        </View>
+      </If>
+    </View>
+  );
+}
+
+/** The fixed-width slot at a row's right end: nothing before a run. */
+function ResultSlot(props: { result?: CaseResult; testID: string }) {
+  const tone = () => (props.result ? verdictTone(props.result.verdict) : undefined);
+  const stats = () => {
+    const r = props.result;
+    if (!r) return "";
+    const mem = formatMemoryMb(r.peak_memory_kib);
+    return mem ? `${r.cpu_time_ms}ms  ${mem}` : `${r.cpu_time_ms}ms`;
+  };
+  return (
+    <View testID={`${props.testID}-mark`} style={{ width: SLOT_W, flexShrink: 0, flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: SPACE[4] }}>
+      <If when={props.result}>
+        <If when={tone() === "ok" || tone() === "bad" || tone() === "warn"}>
+          <Icon name={tone() === "ok" ? "check" : "x"} size="sm" tone={tone() === "ok" ? "chart-2" : "destructive"} />
+        </If>
+        <If
+          when={tone() === "ok" || tone() === "muted"}
+          else={
+            <Text testID={`${props.testID}-verdict`} style={{ ...TYPE.caption, flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-destructive">
+              {verdictShort(props.result!.verdict)}
+            </Text>
+          }
+        >
+          <Text style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-muted-foreground">
+            {tone() === "muted" ? `${verdictShort(props.result!.verdict)}  ${stats()}` : stats()}
+          </Text>
+        </If>
+      </If>
+    </View>
+  );
+}
+
+const editorInputClass = "bg-card border border-border focus:border-input text-foreground";
 
 function SampleEditor(props: { initial?: BenchSample; onDone: () => void; testID: string }) {
   const input = signal(props.initial?.input ?? "");
@@ -133,8 +316,8 @@ function SampleEditor(props: { initial?: BenchSample; onDone: () => void; testID
         autoCorrect={false}
         value={value()}
         onChange={(e) => set(e.value)}
-        class="bg-background border border-border focus:border-input text-foreground"
-        style={{ minHeight: 72, maxHeight: 200, borderRadius: RADIUS.sm, padding: SPACE[8], fontFamily: MONO, fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }}
+        class={editorInputClass}
+        style={{ minHeight: 72, maxHeight: 200, borderRadius: RADIUS.sm, padding: SPACE[8], ...MONO_TEXT }}
       />
     </View>
   );
@@ -142,7 +325,7 @@ function SampleEditor(props: { initial?: BenchSample; onDone: () => void; testID
     if (saveSample(props.initial?.name, input(), expected())) props.onDone();
   };
   return (
-    <View testID={props.testID} style={{ gap: SPACE[8], paddingLeft: props.initial ? INDENT : SPACE[8], paddingRight: SPACE[8], paddingBottom: SPACE[8] }}>
+    <View testID={props.testID} style={{ gap: SPACE[8], paddingLeft: TEXT_INDENT, paddingRight: PAD, paddingBottom: SPACE[12] }}>
       {field(t("bench.input"), input, (v) => input.set(v), `${props.testID}-input`, true)}
       {field(t("bench.expected"), expected, (v) => expected.set(v), `${props.testID}-expected`)}
       <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: SPACE[8] }}>
@@ -153,92 +336,21 @@ function SampleEditor(props: { initial?: BenchSample; onDone: () => void; testID
   );
 }
 
-function formatMemoryMb(kib: number): string {
-  if (!kib || kib <= 0) return "";
-  const mb = kib / 1024;
-  return mb >= 10 ? `${Math.round(mb)}MB` : `${mb.toFixed(1)}MB`;
-}
-
-/** Row padding: open content aligns cleanly with sample rows. */
-const INDENT = SPACE[12];
-
-/** A quiet text link under an open sample. */
-function TextAction(props: { label: string; onPress: () => void; testID: string }) {
-  return (
-    <View testID={props.testID} onPress={props.onPress} class={`group ${FOCUS_RING}`} style={{ borderRadius: RADIUS.xs, paddingVertical: SPACE[2] }}>
-      <Text style={{ ...TYPE.caption, numberOfLines: 1 }} class="text-muted-foreground group-hover:text-foreground transition-colors">
-        {props.label}
-      </Text>
-    </View>
-  );
-}
-
-function SampleBody(props: { sample: BenchSample; result?: CaseResult; onEdit: () => void; testID: string }) {
-  const r = () => props.result;
-  const isWa = () => {
-    const v = r()?.verdict;
-    return v === "WA" || v === "PE";
-  };
-  return (
-    <View style={{ gap: SPACE[6], paddingLeft: INDENT, paddingRight: SPACE[12], paddingBottom: SPACE[8] }}>
-      <CodeBlock label={t("bench.input")} text={props.sample.input} testID={`${props.testID}-input`} />
-      <If
-        when={isWa() && r()}
-        else={
-          <View style={{ gap: SPACE[6] }}>
-            <CodeBlock label={t("bench.expected")} text={props.sample.expected ?? ""} testID={`${props.testID}-expected`} />
-            <If when={r()}>
-              <CodeBlock label={t("bench.actual")} text={r()?.stdout ?? ""} testID={`${props.testID}-actual`} />
-            </If>
-          </View>
-        }
-      >
-        {/* WA side-by-side comparison separated by a 1px vertical divider on secondary surface (§5). */}
-        <View class="bg-muted" style={{ flexDirection: "row", borderRadius: RADIUS.xs, overflow: "hidden" }}>
-          <View class="border-r border-border" style={{ flex: 1, minWidth: 0, paddingHorizontal: SPACE[8], paddingVertical: SPACE[6], gap: SPACE[2] }}>
-            <Text style={{ ...TYPE.caption, numberOfLines: 1 }} class="text-muted-foreground">
-              {t("bench.expected")}
-            </Text>
-            <View selectable>
-              <Scroll style={{ maxHeight: 192 }}>
-                <Text testID={`${props.testID}-expected`} style={{ fontFamily: MONO, fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-foreground">
-                  {(props.sample.expected ?? "").replace(/\n+$/, "") || " "}
-                </Text>
-              </Scroll>
-            </View>
-          </View>
-          <View style={{ flex: 1, minWidth: 0, paddingHorizontal: SPACE[8], paddingVertical: SPACE[6], gap: SPACE[2] }}>
-            <Text style={{ ...TYPE.caption, numberOfLines: 1 }} class="text-muted-foreground">
-              {t("bench.actual")}
-            </Text>
-            <View selectable>
-              <Scroll style={{ maxHeight: 192 }}>
-                <Text testID={`${props.testID}-actual`} style={{ fontFamily: MONO, fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-foreground">
-                  {(r()?.stdout ?? "").replace(/\n+$/, "") || " "}
-                </Text>
-              </Scroll>
-            </View>
-          </View>
-        </View>
-      </If>
-      <If when={(r()?.stderr ?? "").trim()}>
-        <StderrFold text={r()?.stderr ?? ""} testID={`${props.testID}-stderr`} />
-      </If>
-      <View style={{ flexDirection: "row", gap: SPACE[12] }}>
-        <TextAction testID={`${props.testID}-edit`} label={t("bench.editSample")} onPress={props.onEdit} />
-        <TextAction testID={`${props.testID}-delete`} label={t("bench.deleteSample")} onPress={() => deleteSample(props.sample.name)} />
-      </View>
-    </View>
-  );
-}
-
 function SampleRow(props: { sample: BenchSample; open: boolean; onToggle: () => void }) {
   const editing = signal(false);
+  const armed = createTransientFlag(3000);
   const result = () => caseFor(benchReport(), props.sample.name);
   const id = () => `bench-sample-${props.sample.name}`;
-  const mem = () => (result() ? formatMemoryMb(result()!.peak_memory_kib) : "");
+  const remove = () => {
+    if (!armed.active()) {
+      armed.trigger();
+      return;
+    }
+    armed.clear();
+    deleteSample(props.sample.name);
+  };
   return (
-    <View testID={id()} class="border-b border-border" style={{ gap: SPACE[2] }}>
+    <View testID={id()} class="border-b border-border">
       <View
         testID={`${id()}-row`}
         onPress={props.onToggle}
@@ -252,35 +364,32 @@ function SampleRow(props: { sample: BenchSample; open: boolean; onToggle: () => 
             { x: e.pagePosition.x, y: e.pagePosition.y },
           )
         }
-        class={`hover:bg-muted ${FOCUS_RING}`}
-        style={{ height: CONTROL.lg, paddingLeft: SPACE[12], paddingRight: SPACE[12], flexDirection: "row", alignItems: "center", gap: SPACE[8], ...colorTransition() }}
+        class={`group hover:bg-muted ${FOCUS_RING}`}
+        style={{ height: ROW_H, paddingLeft: PAD, paddingRight: PAD, flexDirection: "row", alignItems: "center", gap: SPACE[6], ...colorTransition() }}
       >
-        <Text style={{ ...TYPE.body, fontWeight: props.open || editing() ? FONT_WEIGHT.semibold : FONT_WEIGHT.regular, fontVariant: ["tabular-nums"], flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-foreground">
+        <Icon name={props.open || editing() ? "chevronDown" : "chevronRight"} size="sm" tone="muted-foreground" />
+        <Text style={{ ...TYPE.body, fontVariant: ["tabular-nums"], flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-foreground">
           {t("bench.sampleLabel", { n: sampleLabel(props.sample.name) })}
         </Text>
         <View style={{ flex: 1 }} />
-        <RowMark result={result()} testID={`${id()}-mark`} />
-        <If when={result() && verdictCode(result()!.verdict)}>
-          <Text testID={`${id()}-verdict`} style={{ ...TYPE.caption, flexShrink: 0, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-destructive">
-            {result() ? verdictCode(result()!.verdict) : ""}
-          </Text>
-        </If>
-        <If when={result()}>
-          <Text style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], flexShrink: 0, numberOfLines: 1 }} class="text-muted-foreground">
-            {`${result()!.cpu_time_ms}ms`}
-          </Text>
-        </If>
-        <If when={mem()}>
-          <Text style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], flexShrink: 0, numberOfLines: 1 }} class="text-muted-foreground">
-            {mem()}
-          </Text>
-        </If>
+        <View class={armed.active() ? undefined : "opacity-0 group-hover:opacity-100"} style={{ flexDirection: "row", alignItems: "center", gap: SPACE[2] }}>
+          <IconBtn testID={`${id()}-edit`} icon="pencil" size="sm" tone="muted-foreground" tooltip={tip(t("bench.editSample"))} onPress={() => editing.set(true)} />
+          <IconBtn
+            testID={`${id()}-delete`}
+            icon="trash"
+            size="sm"
+            tone={armed.active() ? "destructive" : "muted-foreground"}
+            tooltip={tip(armed.active() ? t("bench.deleteConfirm") : t("bench.deleteSample"))}
+            onPress={remove}
+          />
+        </View>
+        <ResultSlot result={result()} testID={id()} />
       </View>
       <If
         when={editing()}
         else={
           <If when={props.open}>
-            <SampleBody sample={props.sample} result={result()} onEdit={() => editing.set(true)} testID={id()} />
+            <SampleBody sample={props.sample} result={result()} testID={id()} />
           </If>
         }
       >
@@ -292,32 +401,52 @@ function SampleRow(props: { sample: BenchSample; open: boolean; onToggle: () => 
 
 export function SampleList() {
   const samples = computed(() => benchDetail()?.samples ?? []);
-  /** Rows opened or closed by hand; a failing row opens by itself after a run. */
-  const opened = signal<ReadonlySet<string>>(new Set());
-  const closed = signal<ReadonlySet<string>>(new Set());
-  const adding = signal(false);
+  /**
+   * Rows opened or closed by hand, for the result they were toggled under: a new result (or
+   * another problem) starts over from the defaults.
+   */
+  const hand = signal<{ dir?: string; report?: object; opened: ReadonlySet<string>; closed: ReadonlySet<string> }>({ opened: new Set(), closed: new Set() });
+  const current = () => {
+    const h = hand();
+    return h.dir === benchDetail()?.dir && h.report === benchReport() ? h : { opened: new Set<string>(), closed: new Set<string>() };
+  };
+  /** Before a run everything is open; after one, passes fold and failures stay open (M1). */
+  const defaultOpen = (name: string) => {
+    const rep = benchReport();
+    if (!rep) return true;
+    if (rep.compile_error) return false;
+    const r = caseFor(rep, name);
+    return !r || verdictTone(r.verdict) !== "ok";
+  };
   const isOpen = (name: string) => {
-    if (opened().has(name)) return true;
-    if (closed().has(name)) return false;
-    const r = caseFor(benchReport(), name);
-    return Boolean(r && verdictTone(r.verdict) === "bad");
+    const h = current();
+    if (h.opened.has(name)) return true;
+    if (h.closed.has(name)) return false;
+    return defaultOpen(name);
   };
   const toggle = (name: string) => {
     const now = isOpen(name);
-    const o = new Set(opened());
-    const c = new Set(closed());
+    const h = current();
+    const opened = new Set(h.opened);
+    const closed = new Set(h.closed);
     if (now) {
-      o.delete(name);
-      c.add(name);
+      opened.delete(name);
+      closed.add(name);
     } else {
-      c.delete(name);
-      o.add(name);
+      closed.delete(name);
+      opened.add(name);
     }
-    opened.set(o);
-    closed.set(c);
+    hand.set({ dir: benchDetail()?.dir, report: benchReport(), opened, closed });
   };
+  /** The add form: open by default only while there is no sample yet (M7). */
+  const addState = signal<{ dir?: string; open: boolean } | undefined>(undefined);
+  const adding = () => {
+    const s = addState();
+    return s && s.dir === benchDetail()?.dir ? s.open : samples().length === 0;
+  };
+  const setAdding = (open: boolean) => addState.set({ dir: benchDetail()?.dir, open });
   return (
-    <View testID="bench-samples" style={{ gap: SPACE[2] }}>
+    <View testID="bench-samples">
       <Each of={samples()} key={(s) => s.name}>
         {(s) => <SampleRow sample={s()} open={isOpen(s().name)} onToggle={() => toggle(s().name)} />}
       </Each>
@@ -326,9 +455,9 @@ export function SampleList() {
         else={
           <View
             testID="bench-add-sample"
-            onPress={() => adding.set(true)}
+            onPress={() => setAdding(true)}
             class={`hover:bg-muted ${FOCUS_RING}`}
-            style={{ height: CONTROL.lg, paddingLeft: SPACE[8], borderRadius: RADIUS.sm, flexDirection: "row", alignItems: "center", gap: SPACE[8], ...colorTransition() }}
+            style={{ height: ROW_H, paddingLeft: PAD, paddingRight: PAD, flexDirection: "row", alignItems: "center", gap: SPACE[6], ...colorTransition() }}
           >
             <Icon name="plus" size="sm" tone="muted-foreground" />
             <Text style={{ ...TYPE.body, numberOfLines: 1 }} class="text-muted-foreground">
@@ -337,7 +466,9 @@ export function SampleList() {
           </View>
         }
       >
-        <SampleEditor testID="bench-new-sample" onDone={() => adding.set(false)} />
+        <View style={{ paddingTop: SPACE[12] }}>
+          <SampleEditor testID="bench-new-sample" onDone={() => setAdding(false)} />
+        </View>
       </If>
     </View>
   );

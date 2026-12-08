@@ -1,6 +1,6 @@
 # Phase 11 UI/UX 收敛：实施复核（v2）与修复清单
 
-> **状态**：§2（A1–A3）、§3（B）、§4（C1–C7）已实施并通过全量测试（2026-12-08）；§5 做题小窗质感提升待下一批实施。
+> **状态**：§2（A1–A3）、§3（B）、§4（C1–C7）已实施并通过全量测试（2026-12-08）；§5 做题小窗质感提升已实施（2026-12-08，见 §5.5）。
 >
 > 复核对象：[Phase 11 UI/UX 收敛规划](../archive/specs/phase-11-ui-ux-convergence.md) 四批实施（change `owtlpnsq` → `propnystpymo`）。
 > 复核依据：56 张实机截图 `ui-audit-v2/`（浅色 01–48，深色 49–56），编号见下文括号；截图在仓库外，不入库。
@@ -95,6 +95,13 @@
 - 动效只允许颜色淡入和进度条推进，不弹、不缩放。
 - 浅色和深色都要实机复核，最小窗口 320×420 下不溢出、不折行（单行控件声明 `numberOfLines: 1`）。
 - 与 A3、C4 一起实施；完成后同步更新 `docs/design-system.md` 中做题小窗相关描述。
+
+### 5.5 实施记录
+
+- Core：`xcpc_judge::run_cpp_samples_observed` 逐样例计数，`State::practice_run_cancel / practice_run_progress` 暴露给桌面端（`practiceRunCancel` / `practiceRunProgress`），前端评测中每 100ms 读一次进度；取消返回 `cancelled`，界面保留上一次结果、不报错。
+- 「无法评测」只在编译器缺失时把「评测」置灰；小窗重新获得焦点时清掉这条错误，避免改完工具链回来仍被锁住（保存 `main.cpp` 的自动评测不受影响）。
+- 停表重置改到右键菜单；样例删除改为悬停图标 + 3 秒内再点一次确认。
+- 折叠箭头沿用 `ICON_SIZE.sm`（14px）：图标尺寸 token 没有 12px 档，不为此新增。
 
 ## 6. 截图问题
 

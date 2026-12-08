@@ -11,7 +11,9 @@ import {
   benchContext,
   benchDetail,
   benchError,
+  benchBusy,
   benchNote,
+  benchProgress,
   benchReport,
   benchStatuses,
   startStopwatch,
@@ -20,6 +22,7 @@ import {
   type RunReport,
 } from "./practice/benchStore";
 import { BenchMiniContent, benchVerdict } from "./practice/miniWindow";
+import { setAppearanceMode } from "./theme";
 import { ToastHost } from "./Toast";
 
 languagePref.set("zh-CN");
@@ -90,7 +93,7 @@ export default function PracticeBenchHarness() {
   return (
     <View style={{ flex: 1 }} class="bg-card">
       <Text testID="harness-verdict">{benchVerdict()}</Text>
-      <View testID="harness-no-compiler" onPress={() => benchError.set({ text: "没有找到 C++ 编译器（g++ 或 clang++）。请安装后重试。", code: "no_compiler" })}>
+      <View testID="harness-no-compiler" onPress={() => benchError.set({ text: "没有找到 C++ 编译器（g++ 或 clang++）。请安装后重试。", code: "no_compiler", run: true })}>
         <Text>no compiler</Text>
       </View>
       <View testID="harness-copied-all" onPress={() => benchNote.set("已复制。没认全用到了哪些板子，所以展开了全部板子。")}>
@@ -130,6 +133,58 @@ export default function PracticeBenchHarness() {
         }}
       >
         <Text>contest</Text>
+      </View>
+      <View testID="harness-dark" onPress={() => setAppearanceMode("dark")}>
+        <Text>dark</Text>
+      </View>
+      <View testID="harness-no-report" onPress={() => benchReport.set(undefined)}>
+        <Text>no report</Text>
+      </View>
+      <View
+        testID="harness-compile-error"
+        onPress={() =>
+          benchReport.set({
+            ...report,
+            verdict: "CE",
+            passed_cases: 0,
+            cases: [],
+            compile_error: { stderr: "main.cpp: In function 'int main()':\nmain.cpp:12:5: error: expected ';' before '}' token\n" },
+          })
+        }
+      >
+        <Text>compile error</Text>
+      </View>
+      <View
+        testID="harness-runtime-error"
+        onPress={() =>
+          benchReport.set({
+            ...report,
+            verdict: "RE",
+            cases: [report.cases[0], { ...report.cases[1], verdict: "RE", stdout: "", stderr: "Segmentation fault\n", diff: [] }],
+          })
+        }
+      >
+        <Text>runtime error</Text>
+      </View>
+      <View
+        testID="harness-running"
+        onPress={() => {
+          benchBusy.set("run");
+          benchProgress.set(1);
+        }}
+      >
+        <Text>running</Text>
+      </View>
+      <View
+        testID="harness-no-samples"
+        onPress={() => {
+          const d = benchDetail();
+          if (!d) return;
+          benchReport.set(undefined);
+          benchDetail.set({ ...d, samples: [], sample_count: 0 });
+        }}
+      >
+        <Text>no samples</Text>
       </View>
       <View
         testID="harness-tick"
