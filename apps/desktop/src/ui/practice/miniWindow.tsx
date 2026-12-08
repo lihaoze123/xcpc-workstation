@@ -6,8 +6,11 @@
 // - 内嵌面板（--bg-surface，圆角 12）：固定高度两行的结果区（左侧 32px 结果圆环，评测中按进度描环，§5.6；
 //   主结论主文本色 + 摘要；运行中按钮变「停止」）；编译错误区；样例列表。面板内只用 1px 横线分隔。
 // 同一时间只有一个小窗；从列表点另一题时内容切换。快捷键 Ctrl+Enter 评测、Ctrl+Shift+C 复制。
+// 胶囊态（标题栏「收起」，与图钉各自记忆、互不联动）：总高 96pt，标题栏只留题号题名，下面一行内嵌面板
+// 「结果圆环 + 单行结论 │ 评测 │ 复制」；时限、题号条、样例与底栏收起，停表照常在后台计时。
+// 自动评测无论结果如何都不弹开；点结论区或「展开」才展开。切换时窗口左上角不动，展开超出屏幕底边时才上移。
 
-import { computed, keymap, openUrl, Scroll, signal, Storage, Text, untracked, View } from "nsh";
+import { computed, keymap, openUrl, Scroll, signal, Storage, Text, untracked, View, type Bounds } from "nsh";
 import { Input, Popover } from "nsh/base";
 import { displays, isAvailable as desktopAvailable, Menu as DesktopMenu, Window, type WindowRef } from "nsh/desktop";
 import { t } from "../i18n";
@@ -21,8 +24,8 @@ import { noteCount } from "../notes/notesBridge";
 import { goSettings, notesEnabled, preview } from "../store";
 import { panelShadow, popoverShadow } from "../theme";
 import { MONO } from "../theme";
-import { TitleBar, useWindowTitle } from "../TitleBar";
-import { colorTransition, CONTROL, FONT_WEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
+import { TITLE_BAR, TitleBar, useWindowTitle } from "../TitleBar";
+import { colorTransition, CONTROL, FONT_WEIGHT, inner, RADIUS, SPACE, TYPE } from "../tokens";
 import { isEn } from "../training/locale";
 import { formatPlatformProblemKey, stripProblemIdPrefix, type PracticeStatus } from "../training/types";
 import {
@@ -74,6 +77,13 @@ import { ResultRing, type VerdictState } from "./ResultRing";
 export const BENCH_MINI_WINDOW_ID = "practice-mini";
 const WIDTH = 360;
 const PIN_KEY = "practice.mini.pinned";
+const COMPACT_KEY = "practice.mini.compact";
+const EXPANDED_H_KEY = "practice.mini.expandedHeight";
+/** The expanded window's least height. */
+const MIN_EXPANDED_H = 420;
+const MIN_W = 320;
+/** No width limit while the height is locked in the capsule. */
+const MAX_W = 100000;
 const CHECKERS = ["wcmp", "rcmp6", "ncmp", "lcmp", "yesno"] as const;
 /** The result area's fixed height (M3): two lines, never shifting. */
 const RESULT_H = 56;
@@ -83,6 +93,10 @@ const BAR_H = CONTROL.lg + SPACE[12];
 const RUN_W = 76;
 /** The inset panel's gap to the shell. */
 const INSET = SPACE[8];
+/** The capsule's one row, as tall as the bottom bar. */
+const CAPSULE_ROW_H = BAR_H;
+/** The capsule window's height: title bar, the row and the inset under it. */
+export const COMPACT_H = TITLE_BAR + CAPSULE_ROW_H + INSET;
 
 /** Whether the window floats above other windows (remembered). */
 export const benchMiniPinned = signal(false);
@@ -93,7 +107,87 @@ try {
 } catch {
   // Storage unavailable.
 }
+/** Whether the window is collapsed to the capsule (remembered, independent of the pin). */
+export const benchMiniCompact = signal(false);
+/** The expanded height to come back to (remembered). */
+let expandedHeight: number | undefined;
+try {
+  void Storage.getItem(COMPACT_KEY)
+    .then((v) => benchMiniCompact.set(v === "1"))
+    .catch(() => {});
+  void Storage.getItem(EXPANDED_H_KEY)
+    .then((v) => {
+      const n = Number(v);
+      if (Number.isFinite(n) && n >= MIN_EXPANDED_H) expandedHeight = n;
+    })
+    .catch(() => {});
+} catch {
+  // Storage unavailable.
+}
 let miniRef: WindowRef | null = null;
+
+function remember(key: string, value: string) {
+  try {
+    void Storage.setItem(key, value).catch(() => {});
+  } catch {
+    // Storage unavailable.
+  }
+}
+
+/**
+ * The usable area of the window's display: the one the platform reports, else the display that
+ * holds `at` (some window managers report none), else the primary one.
+ */
+function visibleBoundsAt(display: { visibleBounds: Bounds } | null, at: { x: number; y: number }): Bounds | undefined {
+  if (display) return display.visibleBounds;
+  const all = displays();
+  const inside = (b: Bounds) => at.x >= b.origin.x && at.x < b.origin.x + b.size.width && at.y >= b.origin.y && at.y < b.origin.y + b.size.height;
+  return (all.find((d) => inside(d.bounds)) ?? all.find((d) => d.primary) ?? all[0])?.visibleBounds;
+}
+
+/**
+ * Resizes the window for the capsule or the full layout. The top left corner stays; expanding
+ * moves the window up only as far as it takes to stay on its display.
+ */
+function fitWindow(ref: WindowRef, compact: boolean) {
+  const st = ref.state();
+  // `setBounds` sizes the outer frame; the size limits are content sizes.
+  const frameExtra = st ? Math.max(0, st.bounds.size.height - st.contentBounds.size.height) : 0;
+  if (compact) {
+    const h = st?.contentBounds.size.height ?? 0;
+    if (h >= MIN_EXPANDED_H) {
+      expandedHeight = Math.round(h);
+      remember(EXPANDED_H_KEY, String(expandedHeight));
+    }
+    ref.set({ minSize: { width: MIN_W, height: COMPACT_H }, maxSize: { width: MAX_W, height: COMPACT_H } });
+    ref.setBounds({ size: { height: COMPACT_H + frameExtra }, animated: true });
+    return;
+  }
+  const want = Math.max(MIN_EXPANDED_H, expandedHeight ?? firstPlacement().height);
+  const outer = want + frameExtra;
+  let origin: { y: number } | undefined;
+  const vis = st ? visibleBoundsAt(st.display, st.bounds.origin) : undefined;
+  if (st && vis) {
+    const bottom = vis.origin.y + vis.size.height;
+    if (st.bounds.origin.y + outer > bottom) origin = { y: Math.max(vis.origin.y, bottom - outer) };
+  }
+  ref.set({ maxSize: null });
+  ref.setBounds({ origin, size: { height: outer }, animated: true });
+  ref.set({ minSize: { width: MIN_W, height: MIN_EXPANDED_H } });
+}
+
+/** Collapses the window to the capsule or expands it again. */
+export function setCompact(next: boolean) {
+  if (untracked(benchMiniCompact) === next) return;
+  benchMiniCompact.set(next);
+  remember(COMPACT_KEY, next ? "1" : "0");
+  try {
+    const ref = Window.get(BENCH_MINI_WINDOW_ID) ?? miniRef;
+    if (ref) fitWindow(ref, next);
+  } catch {
+    // Headless.
+  }
+}
 
 function setPinned(next: boolean) {
   benchMiniPinned.set(next);
@@ -132,6 +226,33 @@ export function headline(state: { busy: boolean; done: number; total: number; ru
   if (r.compile_error) return t("bench.compileError");
   if (r.ok) return r.verdict === "NO_EXPECTED" ? t("bench.ranDone") : t("bench.allPassed");
   return t("bench.passed", { passed: r.passed_cases, total: r.total_cases });
+}
+
+/**
+ * The capsule's one line: the conclusion, then a muted detail (`error` when it is a reason that
+ * could not be done). A failed sample is named straight away (`样例 2 答案错误`).
+ */
+export function capsuleLine(state: { busy: boolean; done: number; total: number; runError: boolean; errorText?: string; report?: RunReport }): {
+  main: string;
+  sub?: string;
+  error?: boolean;
+} {
+  const main = headline(state);
+  if (state.busy) return { main };
+  if (state.errorText) return { main, sub: state.errorText, error: true };
+  const r = state.report;
+  if (!r) return { main, sub: state.total > 0 ? t("bench.sampleCount", { count: state.total }) : t("bench.noSamples") };
+  if (r.compile_error) return { main, sub: firstCompileError(r.compile_error.stderr || r.compile_stderr || r.compile_error.message || "") || undefined };
+  if (r.ok) return { main, sub: r.verdict === "NO_EXPECTED" ? undefined : t("bench.slowest", { time: `${r.max_cpu_time_ms}ms` }) };
+  return { main: summaryParts(r, state.total, false)[0] || main };
+}
+
+/** A short phrase for why the last action failed (the full reason goes in a tooltip). */
+export function shortError(e: { text: string; code?: string } | undefined): string {
+  if (!e) return "";
+  if (isToolchainError(e.code)) return t("bench.noCompilerShort");
+  const cut = e.text.indexOf("。");
+  return (cut > 0 ? e.text.slice(0, cut) : e.text).replace(/\s*[（(][^）)]*[）)]/g, "");
 }
 
 /** The first compiler error as `第 12 行  expected ';'` (M7); the first line of the output otherwise. */
@@ -224,7 +345,7 @@ function TitleLine() {
           {titleText()}
         </TruncText>
       </If>
-      <If when={benchDetail()}>
+      <If when={benchDetail() && !benchMiniCompact()}>
         <LimitsEditor />
       </If>
     </View>
@@ -324,7 +445,6 @@ function ProblemStrip() {
     const s = benchStatuses().get(sib.log_key.toLowerCase());
     return s === "ac" ? "ok" : s === "attempted" ? "bad" : s === "todo" ? "todo" : undefined;
   };
-  keymap.bind({ "ctrl+tab": () => stepProblem(1), "ctrl+shift+tab": () => stepProblem(-1) });
   return (
     <Scroll horizontal testID="bench-problems" style={{ flexShrink: 0 }} contentStyle={{ flexDirection: "row", alignItems: "center", gap: SPACE[2], paddingHorizontal: INSET, paddingBottom: SPACE[6] }}>
       <Each of={benchDetail()?.siblings ?? []} key={(s) => s.dir}>
@@ -387,12 +507,7 @@ function RunButton() {
 function ErrorSummary() {
   const e = () => benchError();
   /** A short phrase that fits beside the link (the first sentence without its parenthetical otherwise); the full reason is in the tooltip. */
-  const short = () => {
-    if (isToolchainError(e()?.code)) return t("bench.noCompilerShort");
-    const text = e()?.text ?? "";
-    const cut = text.indexOf("。");
-    return (cut > 0 ? text.slice(0, cut) : text).replace(/\s*[（(][^）)]*[）)]/g, "");
-  };
+  const short = () => shortError(e());
   const toSettings = () => {
     goSettings("toolchain");
     try {
@@ -478,7 +593,7 @@ function CompileErrorArea() {
   };
   return (
     <View class="border-b border-border" style={{ padding: SPACE[12] }}>
-      <View testID="bench-compile-error" class="group bg-muted border-l-2 border-destructive" style={{ borderRadius: RADIUS.xs, paddingLeft: SPACE[8], paddingRight: SPACE[4], paddingBottom: SPACE[6] }}>
+      <View testID="bench-compile-error" class="group bg-muted" style={{ borderRadius: RADIUS.sm, paddingHorizontal: SPACE[8], paddingBottom: SPACE[6] }}>
         <BlockLabel label={t("bench.compileError")} text={text()} testID="bench-compile-error" />
         <CodeLines lines={splitLines(text())} testID="bench-compile-error-text" />
       </View>
@@ -515,8 +630,89 @@ function CopyButton(props: { onPress: () => void; copied: boolean }) {
   );
 }
 
-function BottomBar() {
-  const copied = createTransientFlag(1200);
+/**
+ * The capsule's one row (inset panel): ring and conclusion (pressing them expands the window),
+ * 评测 / 停止 and 复制. It never grows: a failed run only changes the ring and the line.
+ */
+function CapsuleRow(props: { onCopy: () => void; copied: boolean }) {
+  const busy = () => benchBusy() !== undefined;
+  const total = () => benchDetail()?.samples.length ?? 0;
+  const line = () =>
+    capsuleLine({
+      busy: busy(),
+      done: benchProgress(),
+      total: total(),
+      runError: Boolean(benchError()?.run),
+      errorText: shortError(benchError()) || undefined,
+      report: benchReport(),
+    });
+  const progress = () => (total() > 0 ? Math.min(1, benchProgress() / total()) : 0);
+  const token = () => (benchError()?.run ? benchError() : benchReport());
+  /** Inner corners follow the panel's: 12 outer, 5 padding (border included). */
+  const pad = (CAPSULE_ROW_H - 2 - CONTROL.lg) / 2;
+  return (
+    <View
+      testID="bench-capsule"
+      class="bg-card border border-border"
+      style={{
+        height: CAPSULE_ROW_H,
+        flexShrink: 0,
+        marginHorizontal: INSET,
+        marginBottom: INSET,
+        borderRadius: RADIUS.lg,
+        boxShadow: panelShadow(),
+        paddingHorizontal: pad,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: SPACE[6],
+      }}
+    >
+      <View
+        testID="bench-capsule-expand"
+        onPress={() => setCompact(false)}
+        tooltip={tip(t("bench.expand"))}
+        class={`hover:bg-muted ${FOCUS_RING}`}
+        style={{
+          flex: 1,
+          minWidth: 0,
+          height: CONTROL.lg,
+          paddingRight: SPACE[6],
+          overflow: "hidden",
+          borderRadius: inner(RADIUS.lg, pad),
+          flexDirection: "row",
+          alignItems: "center",
+          gap: SPACE[8],
+          ...colorTransition(),
+        }}
+      >
+        <ResultRing testID="bench-verdict" state={benchVerdict()} progress={progress()} token={token()} />
+        {/* The conclusion is a short phrase and never gives way; the detail truncates instead. */}
+        <Text testID="bench-capsule-line" style={{ ...TYPE.body, fontWeight: FONT_WEIGHT.semibold, fontVariant: ["tabular-nums"], flexShrink: 0, numberOfLines: 1 }} class="text-foreground">
+          {line().main}
+        </Text>
+        <If when={line().sub}>
+          <Text
+            testID="bench-capsule-sub"
+            style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }}
+            class={line().error ? "text-destructive" : "text-muted-foreground"}
+          >
+            {line().sub ?? ""}
+          </Text>
+        </If>
+      </View>
+      <RunButton />
+      <IconBtn
+        testID="bench-copy"
+        icon={props.copied ? "check" : "copy"}
+        tone={props.copied ? "chart-2" : "secondary-foreground"}
+        tooltip={tip(t("bench.copyBundled"), "mod+shift+c")}
+        onPress={props.onCopy}
+      />
+    </View>
+  );
+}
+
+function BottomBar(props: { onCopy: () => void; copied: boolean }) {
   const running = () => benchBusy() !== undefined;
   // Phase 11E: rate the difficulty from the same menu; picking the checked level clears it.
   const statusEntries = computed<MenuEntry[]>(() => [
@@ -542,14 +738,6 @@ function BottomBar() {
     const key = benchKey();
     return key ? noteCount(`problems:${key}`) : 0;
   };
-  const copy = () =>
-    void copyBundled().then((ok) => {
-      if (ok) copied.trigger();
-    });
-  keymap.bind({
-    "mod+enter": () => void runBench(false),
-    "mod+shift+c": copy,
-  });
   const statusIconName = () => {
     const s = benchStatus();
     if (s === "ac") return "check" as const;
@@ -590,7 +778,7 @@ function BottomBar() {
       />
       <StopwatchPill />
       <View style={{ flex: 1, minWidth: 0 }} />
-      <CopyButton onPress={copy} copied={copied.active()} />
+      <CopyButton onPress={props.onCopy} copied={props.copied} />
       <If when={notesEnabled()}>
         <IconBtn testID="bench-notes" icon="notebookPen" tooltip={tip(notes() > 0 ? t("bench.notesCount", { count: notes() }) : t("bench.notes"))} onPress={openBenchNotes} />
       </If>
@@ -699,12 +887,33 @@ function BundledCodeModal() {
 
 export function BenchMiniContent() {
   useWindowTitle(() => benchDetail()?.meta.title ?? t("bench.miniTitle"));
+  const copied = createTransientFlag(1200);
+  const copy = () =>
+    void copyBundled().then((ok) => {
+      if (ok) copied.trigger();
+    });
+  // Bound here so they work in the capsule too.
+  keymap.bind({
+    "mod+enter": () => void runBench(false),
+    "mod+shift+c": copy,
+    "ctrl+tab": () => stepProblem(1),
+    "ctrl+shift+tab": () => stepProblem(-1),
+  });
   return (
     <View testID="bench-mini" class="bg-background" style={{ flex: 1, minHeight: 0, flexDirection: "column" }}>
       <TitleBar
         borderless
         leading={<TitleLine />}
         trailing={
+          <>
+          <IconBtn
+            testID="bench-compact"
+            icon={benchMiniCompact() ? "chevronDown" : "chevronUp"}
+            size="sm"
+            tone="muted-foreground"
+            tooltip={tip(benchMiniCompact() ? t("bench.expand") : t("bench.collapse"))}
+            onPress={() => setCompact(!benchMiniCompact())}
+          />
           <View class={benchMiniPinned() ? "bg-accent" : undefined} style={{ borderRadius: RADIUS.sm }}>
             <IconBtn
               testID="bench-pin"
@@ -715,36 +924,42 @@ export function BenchMiniContent() {
               onPress={() => setPinned(!benchMiniPinned())}
             />
           </View>
+          </>
         }
       />
-      <If when={(benchDetail()?.siblings.length ?? 0) > 1}>
+      <If when={!benchMiniCompact() && (benchDetail()?.siblings.length ?? 0) > 1}>
         <ProblemStrip />
       </If>
       <If
         when={benchDetail()}
         else={
-          <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: SPACE[20] }}>
-            <Text style={{ ...TYPE.caption, textAlign: "center" }} class="text-muted-foreground">
+          <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: benchMiniCompact() ? SPACE[8] : SPACE[20] }}>
+            <Text style={{ ...TYPE.caption, textAlign: "center", numberOfLines: benchMiniCompact() ? 1 : undefined, textOverflow: "ellipsis" }} class="text-muted-foreground">
               {t("bench.miniEmptyHint")}
             </Text>
           </View>
         }
       >
-        {/* The inset panel (M2): result area and samples on --bg-surface. */}
-        <View
-          testID="bench-panel"
-          class="bg-card border border-border"
-          style={{ flex: 1, minHeight: 0, marginHorizontal: INSET, borderRadius: RADIUS.lg, overflow: "hidden", boxShadow: panelShadow() }}
+        <If
+          when={!benchMiniCompact()}
+          else={<CapsuleRow onCopy={copy} copied={copied.active()} />}
         >
-          <ResultArea />
-          <Scroll smoothWheel style={{ flex: 1, minHeight: 0 }}>
-            <If when={benchReport()?.compile_error && !benchBusy() && !benchError()?.run}>
-              <CompileErrorArea />
-            </If>
-            <SampleList />
-          </Scroll>
-        </View>
-        <BottomBar />
+          {/* The inset panel (M2): result area and samples on --bg-surface. */}
+          <View
+            testID="bench-panel"
+            class="bg-card border border-border"
+            style={{ flex: 1, minHeight: 0, marginHorizontal: INSET, borderRadius: RADIUS.lg, overflow: "hidden", boxShadow: panelShadow() }}
+          >
+            <ResultArea />
+            <Scroll smoothWheel style={{ flex: 1, minHeight: 0 }}>
+              <If when={benchReport()?.compile_error && !benchBusy() && !benchError()?.run}>
+                <CompileErrorArea />
+              </If>
+              <SampleList />
+            </Scroll>
+          </View>
+          <BottomBar onCopy={copy} copied={copied.active()} />
+        </If>
         <BundledCodeModal />
       </If>
     </View>
@@ -779,13 +994,18 @@ export function openProblem(dir: string, context?: { key?: string; upsolve: bool
   }
   try {
     const place = firstPlacement();
+    const compact = untracked(benchMiniCompact);
     miniRef = Window.open(BenchMiniContent, {
       id: BENCH_MINI_WINDOW_ID,
       title: untracked(benchDetail)?.meta.title ?? t("bench.miniTitle"),
-      titleBar: { style: "hidden", height: 44 },
-      defaultSize: { width: WIDTH, height: place.height },
+      titleBar: { style: "hidden", height: TITLE_BAR },
+      defaultSize: { width: WIDTH, height: compact ? COMPACT_H : place.height },
       defaultPosition: place.position,
-      minSize: { width: 320, height: 420 },
+      // The capsule locks its height; restored bounds are clamped to it.
+      minSize: { width: MIN_W, height: compact ? COMPACT_H : MIN_EXPANDED_H },
+      maxSize: compact ? { width: MAX_W, height: COMPACT_H } : null,
+      // A side window: no maximize (it would fight the capsule's locked height and costs title bar room).
+      maximizable: false,
       level: untracked(benchMiniPinned) ? "floating" : "normal",
       restoreBounds: true,
     });

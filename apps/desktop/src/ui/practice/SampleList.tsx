@@ -2,7 +2,7 @@
 // - 行头 36pt：折叠箭头 + 「样例 N」+ 右侧固定宽度结果槽（✓ 12ms 3MB / ✗ 答案错误）；悬停浮出编辑、删除（删除要再点一次）。
 // - 未运行时全部展开；评测后通过的收起成一行、失败的保持展开；手动收放优先，直到下一次评测结果出来。
 // - 展开内容与行头文字左对齐：平时「输入 / 期望输出」上下排；失败时换成「期望 │ 实际」左右对照，
-//   首个差异行淡危险色底并滚到这一行；运行出错 / 超时，「实际」栏显示 stderr 摘要（最多 8 行），左侧 2px 红线。
+//   首个差异行淡危险色底并滚到这一行；运行出错 / 超时，「实际」栏显示 stderr 摘要（最多 8 行），不加色条（颜色只由结果圆环与结果槽承担）。
 // - 单块超过 12 行截断，「展开全部（共 N 行）」；标签行悬停浮出复制。
 // - 没有样例时只有「+ 添加样例」，默认展开内联表单。
 
@@ -210,7 +210,7 @@ function Compare(props: { sample: BenchSample; result: CaseResult; testID: strin
         t("bench.actualShort"),
         actualText(),
         <If when={runtime()} else={<CodeLines lines={actual()} highlight={diff()?.actual} testID={`${props.testID}-actual`} />}>
-          <View testID={`${props.testID}-runtime`} class="border-l-2 border-destructive" style={{ paddingLeft: SPACE[6] }}>
+          <View testID={`${props.testID}-runtime`}>
             <CodeLines lines={actual()} max={STDERR_LINES} testID={`${props.testID}-actual`} />
           </View>
         </If>,

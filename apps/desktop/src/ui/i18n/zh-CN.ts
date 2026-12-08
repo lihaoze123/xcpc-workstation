@@ -1691,6 +1691,8 @@ export const zhCN = {
   "bench.miniEmptyHint": "在主窗口打开一道题后，这里会显示它的运行结果。",
   "bench.pin": "置顶",
   "bench.unpin": "取消置顶",
+  "bench.collapse": "收起",
+  "bench.expand": "展开",
   "bench.judgingProgress": "评测中 {done}/{total}",
   "bench.stop": "停止",
   "bench.cannotJudge": "无法评测",

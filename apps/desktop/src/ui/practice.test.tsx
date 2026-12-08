@@ -1,7 +1,7 @@
 import { describe, expect, open, test } from "nsh/test";
 import { languagePref, systemLocale } from "./i18n";
 import { formatStopwatch, verdictTone, type CaseResult } from "./practice/benchStore";
-import { firstCompileError, formatLimits, headline, summaryParts, verdictState } from "./practice/miniWindow";
+import { capsuleLine, firstCompileError, formatLimits, headline, summaryParts, verdictState } from "./practice/miniWindow";
 import { firstDiffLine, splitLines } from "./practice/SampleList";
 import { keyLabel } from "./kit";
 import { detectLayoutPreset, LAYOUT_PRESETS, parsePorts } from "./practice/PracticeSettings";
@@ -56,6 +56,17 @@ describe("Phase 11C practice workbench helpers", () => {
     expect(summaryParts({ ...base, ok: false, verdict: "WA", cases: [wa] }, 2, false)).toEqual(["样例 2 答案错误"]);
     expect(firstDiffLine(wa, splitLines(wa.expected), splitLines(wa.stdout))).toEqual({ expected: 1, actual: 1 });
     expect(firstDiffLine({ ...wa, diff: [{ kind: "changed", expected_line: 3, actual_line: 3 }] }, [], [])).toEqual({ expected: 2, actual: 2 });
+
+    // The capsule's one line: a failed sample is named at once; details stay muted.
+    expect(capsuleLine({ busy: false, done: 0, total: 3, runError: false })).toEqual({ main: "未运行", sub: "3 个样例" });
+    expect(capsuleLine({ busy: true, done: 1, total: 3, runError: false, report: base })).toEqual({ main: "评测中 1/3" });
+    expect(capsuleLine({ busy: false, done: 0, total: 2, runError: false, report: base })).toEqual({ main: "全部通过", sub: "最慢 12ms" });
+    expect(capsuleLine({ busy: false, done: 0, total: 2, runError: false, report: { ...base, ok: false, verdict: "WA", cases: [wa] } })).toEqual({ main: "样例 2 答案错误" });
+    expect(capsuleLine({ busy: false, done: 0, total: 2, runError: false, report: { ...ce, compile_error: { stderr: "main.cpp:12:5: error: expected ';'\n" } } })).toEqual({
+      main: "编译错误",
+      sub: "第 12 行  expected ';'",
+    });
+    expect(capsuleLine({ busy: false, done: 0, total: 2, runError: true, errorText: "找不到编译器" })).toEqual({ main: "无法评测", sub: "找不到编译器", error: true });
   });
 
   test("做题 entries: flat by activity by default; grouped only by the chosen mode", () => {
@@ -217,6 +228,33 @@ describe("Phase 11C practice window (headless)", () => {
     expect(app.shows("id:bench-progress")).toBe(false);
     expect(app.shows("id:bench-run")).toBe(false);
     expect(app.shows("id:bench-compile-error")).toBe(false);
+  });
+
+  test("the capsule keeps one line with the ring, 评测 and 复制, and expands in place", async () => {
+    const app = await open("./practiceBenchHarness.tsx", { width: 420, height: 900, platform: "linux" });
+    await app.waitFor("id:bench-compact");
+    await app.press("id:harness-contest");
+    await app.waitFor("id:bench-problems");
+    await app.press("id:bench-compact");
+    await app.waitFor("id:bench-capsule");
+    for (const id of ["bench-panel", "bench-bar", "bench-problems", "bench-limits-trigger", "bench-stopwatch"]) expect(app.shows(`id:${id}`)).toBe(false);
+    for (const id of ["bench-verdict", "bench-run", "bench-copy"]) expect(app.shows(`id:${id}`)).toBe(true);
+    expect(app.texts()).toContain("样例 2 答案错误");
+    expect(app.texts()).toContain("Two Sums");
+    // Failures and judging only change the line, never the size.
+    await app.press("id:harness-compile-error");
+    await app.waitUntil(() => app.texts().includes("第 12 行  expected ';' before '}' token"));
+    expect(app.shows("id:bench-panel")).toBe(false);
+    await app.press("id:harness-running");
+    await app.waitFor("id:bench-stop");
+    expect(app.shows("id:bench-capsule")).toBe(true);
+    expect(app.texts()).toContain("评测中 1/2");
+    // Pressing the line expands it again.
+    await app.press("id:bench-capsule-expand");
+    await app.waitFor("id:bench-panel");
+    expect(app.shows("id:bench-capsule")).toBe(false);
+    expect(app.shows("id:bench-problems")).toBe(true);
+    expect(app.shows("id:bench-limits-trigger")).toBe(true);
   });
 
   test("a runtime error shows stderr in the 实际 column", async () => {

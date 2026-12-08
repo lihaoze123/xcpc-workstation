@@ -1693,6 +1693,8 @@ export const en: Record<MessageKey, string> = {
   "bench.miniEmptyHint": "Open a problem in the main window to see its results here.",
   "bench.pin": "Keep on top",
   "bench.unpin": "Stop keeping on top",
+  "bench.collapse": "Collapse",
+  "bench.expand": "Expand",
   "bench.judgingProgress": "Judging {done}/{total}",
   "bench.stop": "Stop",
   "bench.cannotJudge": "Can't judge",
