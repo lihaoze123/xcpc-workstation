@@ -1,6 +1,6 @@
 import { describe, expect, open, test } from "nsh/test";
 import { formatStopwatch, verdictTone, type CaseResult } from "./practice/benchStore";
-import { firstCompileError, formatLimits, headline, summaryParts } from "./practice/miniWindow";
+import { firstCompileError, formatLimits, headline, summaryParts, verdictState } from "./practice/miniWindow";
 import { firstDiffLine, splitLines } from "./practice/SampleList";
 import { keyLabel } from "./kit";
 import { detectLayoutPreset, LAYOUT_PRESETS, parsePorts } from "./practice/PracticeSettings";
@@ -32,11 +32,20 @@ describe("Phase 11C practice workbench helpers", () => {
     expect(firstCompileError("main.cpp: In function 'int main()':\nmain.cpp:12:5: error: expected ';' before '}' token\n")).toBe("第 12 行  expected ';' before '}' token");
     expect(firstCompileError("ld: something odd\n")).toBe("ld: something odd");
     const base = { ok: true, verdict: "AC", sanitize: false, total_cases: 2, passed_cases: 2, max_cpu_time_ms: 12, max_memory_kib: 3072, cases: [] };
-    expect(headline({ busy: false, done: 0, total: 3, runError: false })).toEqual({ text: "未运行", tone: "foreground" });
-    expect(headline({ busy: true, done: 1, total: 3, runError: false })).toEqual({ text: "评测中 1/3", tone: "foreground" });
-    expect(headline({ busy: false, done: 0, total: 3, runError: true })).toEqual({ text: "无法评测", tone: "bad" });
-    expect(headline({ busy: false, done: 0, total: 2, runError: false, report: base })).toEqual({ text: "全部通过", tone: "ok" });
-    expect(headline({ busy: false, done: 0, total: 2, runError: false, report: { ...base, ok: false, verdict: "CE", compile_error: { stderr: "x" } } }).text).toBe("编译错误");
+    expect(headline({ busy: false, done: 0, total: 3, runError: false })).toBe("未运行");
+    expect(headline({ busy: true, done: 1, total: 3, runError: false })).toBe("评测中 1/3");
+    expect(headline({ busy: false, done: 0, total: 3, runError: true })).toBe("无法评测");
+    expect(headline({ busy: false, done: 0, total: 2, runError: false, report: base })).toBe("全部通过");
+    const ce = { ...base, ok: false, verdict: "CE", compile_error: { stderr: "x" } };
+    expect(headline({ busy: false, done: 0, total: 2, runError: false, report: ce })).toBe("编译错误");
+    // §5.6 R3: the ring's states.
+    expect(verdictState({ busy: false, runError: false })).toBe("idle");
+    expect(verdictState({ busy: true, runError: false, report: base })).toBe("running");
+    expect(verdictState({ busy: false, runError: true, report: base })).toBe("blocked");
+    expect(verdictState({ busy: false, runError: false, report: base })).toBe("ok");
+    expect(verdictState({ busy: false, runError: false, report: { ...base, verdict: "NO_EXPECTED" } })).toBe("idle");
+    expect(verdictState({ busy: false, runError: false, report: ce })).toBe("ce");
+    expect(verdictState({ busy: false, runError: false, report: { ...base, ok: false, verdict: "WA" } })).toBe("bad");
     expect(summaryParts(undefined, 3, false)).toEqual(["3 个样例", `${keyLabel("mod+enter")} 评测`]);
     expect(summaryParts(undefined, 0, false)).toEqual(["还没有样例"]);
     expect(summaryParts(base, 2, false)).toEqual(["最慢 12ms", "峰值 3.0MB"]);
@@ -168,9 +177,10 @@ describe("Phase 11C practice window (headless)", () => {
     await app.press("id:harness-no-compiler");
     await app.waitFor("id:bench-error");
     expect(app.texts()).toContain("无法评测");
-    expect(app.texts()).toContain("没有找到 C++ 编译器（g++ 或 clang++）");
+    expect(app.texts()).toContain("找不到编译器");
     expect(app.shows("id:bench-error-settings")).toBe(true);
     expect(app.enabled("id:bench-run")).toBe(false);
+    expect(app.texts()).toContain("blocked");
   });
 
   test("before a run every sample is open; a compile error folds them and shows the compiler output", async () => {
@@ -198,7 +208,8 @@ describe("Phase 11C practice window (headless)", () => {
     await app.press("id:harness-running");
     await app.waitFor("id:bench-stop");
     expect(app.texts()).toContain("评测中 1/2");
-    expect(app.shows("id:bench-progress")).toBe(true);
+    expect(app.texts()).toContain("running");
+    expect(app.shows("id:bench-progress")).toBe(false);
     expect(app.shows("id:bench-run")).toBe(false);
     expect(app.shows("id:bench-compile-error")).toBe(false);
   });

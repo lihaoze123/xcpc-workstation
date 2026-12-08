@@ -3,8 +3,8 @@
 // - 外壳（--bg-canvas）：标题栏（题号弱色、题名半粗、时空限制 `1 s  512 MB` 可原位编辑、图钉置顶）；
 //   同场多题时标题栏下一行题号条（字母 + ○ / ✗ / ✓，Ctrl+Tab 切题）；底栏（状态、停表、「复制」、笔记、
 //   在编辑器中打开、更多），底栏没有上边线。
-// - 内嵌面板（--bg-surface，圆角 12）：固定高度两行的结果区（主结论随结果着色 + 摘要；运行中底边变成 2px
-//   进度条、按钮变「停止」）；编译错误区；样例列表。面板内只用 1px 横线分隔。
+// - 内嵌面板（--bg-surface，圆角 12）：固定高度两行的结果区（左侧 32px 结果圆环，评测中按进度描环，§5.6；
+//   主结论主文本色 + 摘要；运行中按钮变「停止」）；编译错误区；样例列表。面板内只用 1px 横线分隔。
 // 同一时间只有一个小窗；从列表点另一题时内容切换。快捷键 Ctrl+Enter 评测、Ctrl+Shift+C 复制。
 
 import { computed, keymap, openUrl, Scroll, signal, Storage, Text, untracked, View } from "nsh";
@@ -69,7 +69,7 @@ import {
   type RunReport,
 } from "./benchStore";
 import { BlockLabel, CodeLines, formatMemoryMb, sampleLabel, SampleList, splitLines, verdictShort } from "./SampleList";
-import { type VerdictState } from "./VerdictBadge";
+import { ResultRing, type VerdictState } from "./ResultRing";
 
 export const BENCH_MINI_WINDOW_ID = "practice-mini";
 const WIDTH = 360;
@@ -109,28 +109,29 @@ function setPinned(next: boolean) {
   }
 }
 
-/** The state of the latest run. */
-export const benchVerdict = computed<VerdictState>(() => {
-  if (benchBusy()) return "running";
-  if (benchError()?.run) return "bad";
-  if (benchError()) return "idle";
-  const r = benchReport();
+/** The result ring's state from the latest run (§5.6 R3). */
+export function verdictState(state: { busy: boolean; runError: boolean; report?: RunReport }): VerdictState {
+  if (state.busy) return "running";
+  if (state.runError) return "blocked";
+  const r = state.report;
   if (!r) return "idle";
   if (r.compile_error) return "ce";
-  return r.ok ? "ok" : "bad";
-});
+  if (r.ok) return r.verdict === "NO_EXPECTED" ? "idle" : "ok";
+  return "bad";
+}
 
-export type HeadlineTone = "foreground" | "ok" | "bad";
+/** The state of the latest run. */
+export const benchVerdict = computed<VerdictState>(() => verdictState({ busy: benchBusy() !== undefined, runError: Boolean(benchError()?.run), report: benchReport() }));
 
-/** The result area's main conclusion (M3 / M7). */
-export function headline(state: { busy: boolean; done: number; total: number; runError: boolean; report?: RunReport }): { text: string; tone: HeadlineTone } {
-  if (state.busy) return { text: state.total > 0 ? t("bench.judgingProgress", { done: Math.min(state.done, state.total), total: state.total }) : t("bench.running"), tone: "foreground" };
-  if (state.runError) return { text: t("bench.cannotJudge"), tone: "bad" };
+/** The result area's main conclusion (M3 / M7), in primary text: the ring carries the color (§5.6 R5). */
+export function headline(state: { busy: boolean; done: number; total: number; runError: boolean; report?: RunReport }): string {
+  if (state.busy) return state.total > 0 ? t("bench.judgingProgress", { done: Math.min(state.done, state.total), total: state.total }) : t("bench.running");
+  if (state.runError) return t("bench.cannotJudge");
   const r = state.report;
-  if (!r) return { text: t("bench.notRun"), tone: "foreground" };
-  if (r.compile_error) return { text: t("bench.compileError"), tone: "bad" };
-  if (r.ok) return r.verdict === "NO_EXPECTED" ? { text: t("bench.ranDone"), tone: "foreground" } : { text: t("bench.allPassed"), tone: "ok" };
-  return { text: t("bench.passed", { passed: r.passed_cases, total: r.total_cases }), tone: "bad" };
+  if (!r) return t("bench.notRun");
+  if (r.compile_error) return t("bench.compileError");
+  if (r.ok) return r.verdict === "NO_EXPECTED" ? t("bench.ranDone") : t("bench.allPassed");
+  return t("bench.passed", { passed: r.passed_cases, total: r.total_cases });
 }
 
 /** The first compiler error as `第 12 行  expected ';'` (M7); the first line of the output otherwise. */
@@ -385,10 +386,12 @@ function RunButton() {
 /** Why the last action failed, in the summary line; compiler trouble links to the toolchain settings. */
 function ErrorSummary() {
   const e = () => benchError();
+  /** A short phrase that fits beside the link (the first sentence without its parenthetical otherwise); the full reason is in the tooltip. */
   const short = () => {
+    if (isToolchainError(e()?.code)) return t("bench.noCompilerShort");
     const text = e()?.text ?? "";
     const cut = text.indexOf("。");
-    return cut > 0 ? text.slice(0, cut) : text;
+    return (cut > 0 ? text.slice(0, cut) : text).replace(/\s*[（(][^）)]*[）)]/g, "");
   };
   const toSettings = () => {
     goSettings("toolchain");
@@ -400,9 +403,9 @@ function ErrorSummary() {
   };
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8], minWidth: 0 }}>
-      <Text testID="bench-error" style={{ ...TYPE.caption, flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-destructive">
+      <TruncText testID="bench-error" label={e()?.text ?? ""} style={{ ...TYPE.caption, flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-destructive">
         {short()}
-      </Text>
+      </TruncText>
       <If when={isToolchainError(e()?.code)}>
         <View testID="bench-error-settings" onPress={toSettings} class={`group ${FOCUS_RING}`} style={{ borderRadius: RADIUS.xs, flexShrink: 0 }}>
           <Text style={{ ...TYPE.caption, numberOfLines: 1 }} class="text-muted-foreground group-hover:text-foreground transition-colors">
@@ -419,22 +422,20 @@ function ResultArea() {
   const busy = () => benchBusy() !== undefined;
   const total = () => benchDetail()?.samples.length ?? 0;
   const head = () => headline({ busy: busy(), done: benchProgress(), total: total(), runError: Boolean(benchError()?.run), report: benchReport() });
-  const toneClass = () => (head().tone === "ok" ? "text-chart-2" : head().tone === "bad" ? "text-destructive" : "text-foreground");
   const parts = () => summaryParts(benchReport(), total(), busy());
   const progress = () => (total() > 0 ? Math.min(1, benchProgress() / total()) : 0);
+  /** What the ring shows: a new one of these after a judge plays the arrival. */
+  const token = () => (benchError()?.run ? benchError() : benchReport());
   return (
     <View
       testID="bench-result"
       class="border-b border-border"
-      style={{ height: RESULT_H, flexShrink: 0, paddingHorizontal: SPACE[12], flexDirection: "row", alignItems: "center", gap: SPACE[8] }}
+      style={{ height: RESULT_H, flexShrink: 0, paddingHorizontal: SPACE[12], flexDirection: "row", alignItems: "center", gap: SPACE[12] }}
     >
+      <ResultRing testID="bench-verdict" state={benchVerdict()} progress={progress()} token={token()} />
       <View style={{ flex: 1, minWidth: 0, gap: SPACE[2] }}>
-        <Text
-          testID="bench-verdict-line"
-          style={{ ...TYPE.title, fontVariant: ["tabular-nums"], numberOfLines: 1, textOverflow: "ellipsis" }}
-          class={`${toneClass()} transition-colors`}
-        >
-          {head().text}
+        <Text testID="bench-verdict-line" style={{ ...TYPE.title, fontVariant: ["tabular-nums"], numberOfLines: 1, textOverflow: "ellipsis" }} class="text-foreground">
+          {head()}
         </Text>
         <View style={{ height: TYPE.caption.lineHeight, justifyContent: "center", minWidth: 0 }}>
           <If
@@ -465,12 +466,6 @@ function ResultArea() {
         </View>
       </View>
       <RunButton />
-      {/* While judging, the bottom divider becomes a 2px progress bar (i/N); no spinner. */}
-      <If when={busy()}>
-        <View testID="bench-progress" style={{ position: "absolute", left: 0, right: 0, bottom: -1, height: 2 }}>
-          <View class="bg-primary" style={{ width: `${progress() * 100}%`, height: 2 }} />
-        </View>
-      </If>
     </View>
   );
 }
@@ -743,7 +738,7 @@ export function BenchMiniContent() {
         >
           <ResultArea />
           <Scroll smoothWheel style={{ flex: 1, minHeight: 0 }}>
-            <If when={benchReport()?.compile_error && !benchBusy()}>
+            <If when={benchReport()?.compile_error && !benchBusy() && !benchError()?.run}>
               <CompileErrorArea />
             </If>
             <SampleList />

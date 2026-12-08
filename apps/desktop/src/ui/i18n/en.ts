@@ -1698,6 +1698,7 @@ export const en: Record<MessageKey, string> = {
   "bench.judgingProgress": "Judging {done}/{total}",
   "bench.stop": "Stop",
   "bench.cannotJudge": "Can't judge",
+  "bench.noCompilerShort": "No compiler found",
   "bench.ranDone": "Finished",
   "bench.sampleCount": "{count} samples",
   "bench.idleRunHint": "{keys} to judge",

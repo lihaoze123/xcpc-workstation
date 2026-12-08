@@ -1696,6 +1696,7 @@ export const zhCN = {
   "bench.judgingProgress": "评测中 {done}/{total}",
   "bench.stop": "停止",
   "bench.cannotJudge": "无法评测",
+  "bench.noCompilerShort": "找不到编译器",
   "bench.ranDone": "运行完成",
   "bench.sampleCount": "{count} 个样例",
   "bench.idleRunHint": "{keys} 评测",

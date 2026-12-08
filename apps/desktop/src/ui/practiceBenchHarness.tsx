@@ -138,6 +138,23 @@ export default function PracticeBenchHarness() {
       <View testID="harness-dark" onPress={() => setAppearanceMode("dark")}>
         <Text>dark</Text>
       </View>
+      <View
+        testID="harness-judge"
+        onPress={() => {
+          // A whole judge, slowed down: progress 0 → 1 → 2, then a fresh passing report.
+          benchBusy.set("run");
+          benchProgress.set(0);
+          setTimeout(() => benchProgress.set(1), 400);
+          setTimeout(() => benchProgress.set(2), 800);
+          setTimeout(() => {
+            benchReport.set({ ...report, ok: true, verdict: "AC", passed_cases: 2, cases: report.cases.map((c) => ({ ...c, verdict: "AC", stdout: c.expected ?? "" })) });
+            benchBusy.set(undefined);
+            benchProgress.set(0);
+          }, 1100);
+        }}
+      >
+        <Text>judge</Text>
+      </View>
       <View testID="harness-no-report" onPress={() => benchReport.set(undefined)}>
         <Text>no report</Text>
       </View>
