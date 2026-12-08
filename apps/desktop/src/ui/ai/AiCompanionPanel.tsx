@@ -9,16 +9,18 @@ import {
   computed,
   effect,
   Image,
+  openUrl,
   Scroll,
   signal,
   Text,
   View,
   type ScrollRef,
 } from "nsh";
-import { Input, Popover, TextView } from "nsh/base";
+import { Input, Popover, TextView, type TextViewClasses, type TextViewStyles } from "nsh/base";
 import { locale, t, type MessageKey } from "../i18n";
 import { Icon } from "../Icon";
-import { formatRelativeTime } from "../info/infoLogic";
+import { formatRelativeTime, isSafeExternalUrl } from "../info/infoLogic";
+import { READER_TEXT_CLASSES, READER_TEXT_STYLES } from "../info/WikiReader";
 import { Btn, Chevron, FOCUS_RING, IconBtn, tip } from "../kit";
 import { EmptyState, Toolbar } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
@@ -105,13 +107,19 @@ const DEFAULT_COMPANION_BRIDGE: AiCompanionBridge = {
   openAiSettings: () => goSettings("ai"),
 };
 
-/** Narrow-panel Markdown heading scale: capped at body+1 tier so headings never dwarf the main page title (C6). */
-const PANEL_TEXT_VIEW_CLASSES = {
-  heading1: "text-base font-semibold",
-  heading2: "text-sm font-semibold",
-  heading3: "text-sm font-medium",
-  heading4: "text-sm font-medium",
-} as const;
+/** Reuses the workstation's shared reader Markdown classes/styles with a compact narrow-panel heading scale (C6). */
+const PANEL_TEXT_VIEW_CLASSES: TextViewClasses = {
+  ...READER_TEXT_CLASSES,
+};
+
+const PANEL_TEXT_VIEW_STYLES: TextViewStyles = {
+  ...READER_TEXT_STYLES,
+  root: { fontSize: FONT_SIZE.body, lineHeight: LINE_HEIGHT.body },
+  heading1: { fontSize: FONT_SIZE.strong, lineHeight: LINE_HEIGHT.strong, fontWeight: FONT_WEIGHT.semibold },
+  heading2: { fontSize: FONT_SIZE.strong, lineHeight: LINE_HEIGHT.strong, fontWeight: FONT_WEIGHT.semibold },
+  heading3: { fontSize: FONT_SIZE.body, lineHeight: LINE_HEIGHT.body, fontWeight: FONT_WEIGHT.semibold },
+  heading4: { fontSize: FONT_SIZE.body, lineHeight: LINE_HEIGHT.body, fontWeight: FONT_WEIGHT.semibold },
+};
 
 function reasoningLabelKey(effort: AiReasoningEffort | undefined): MessageKey {
   switch (effort) {
@@ -710,8 +718,12 @@ function AssistantMarkdownBlock(props: { text: () => string; streaming: () => bo
         markdown={props.text()}
         options={{ streaming: props.streaming(), math: true }}
         classes={PANEL_TEXT_VIEW_CLASSES}
+        styles={PANEL_TEXT_VIEW_STYLES}
         tableScrollbar={true}
         selectable
+        onLinkPress={(e) => {
+          if (isSafeExternalUrl(e.url)) void openUrl(e.url).catch(() => {});
+        }}
         codeBlockActions={[
           {
             id: "copy",
