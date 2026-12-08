@@ -71,7 +71,10 @@ function StatusMark(props: { status: PracticeStatus; testID: string }) {
         <Icon name="x" size="sm" tone="chart-4" />
       </If>
       <If when={isPracticeDone(props.status)}>
-        <Icon name="check" size="sm" tone="chart-2" />
+        {/* C3: a solved row keeps its title in primary text; only the ✓ is quieted. */}
+        <View style={{ opacity: 0.7 }}>
+          <Icon name="check" size="sm" tone="chart-2" />
+        </View>
       </If>
     </View>
   );

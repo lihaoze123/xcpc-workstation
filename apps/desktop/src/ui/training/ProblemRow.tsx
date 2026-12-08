@@ -106,7 +106,7 @@ export function ProblemRow(props: {
       <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[4], flexShrink: 1, minWidth: 0 }}>
         <TruncText
           style={[props.dense ? TYPE.caption : TYPE.body, { flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }]}
-          class={item().solved ? "text-muted-foreground" : "text-foreground"}
+          class="text-foreground"
         >
           {displayTitle()}
         </TruncText>
