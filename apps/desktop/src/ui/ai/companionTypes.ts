@@ -1,8 +1,9 @@
 // Types, pure timeline/formatting helpers, and DI bridge for the Phase 12C AI Companion Panel.
 
 import type { JsonReportResultJs } from "xcpc-workstation/native";
+import type { MessageKey } from "../i18n";
 import type { AiExecutionMode } from "../store";
-import type { AiReasoningEffort } from "./types";
+import type { AiModelConfig, AiReasoningEffort } from "./types";
 
 export interface SessionSummary {
   session_id: string;
@@ -129,16 +130,25 @@ export type DesktopAgentEvent =
       input_tokens: number;
       output_tokens: number;
     }
-  | { type: "error"; session_id: string; message: string };
+  | { type: "error"; session_id: string; code?: string; message: string };
 
 export interface ToolCardItem {
   id: string;
   name: string;
   argsJson: string;
-  status: "running" | "ok" | "error";
+  status: "running" | "ok" | "error" | "stopped";
   outputText: string;
   durationMs: number;
   imageDataUri?: string;
+}
+
+/** Single model step within an assistant turn: rendered in actual arrival order (thinking -> text -> tools). */
+export interface AssistantStep {
+  id: string;
+  thinking: string;
+  thinkingActive: boolean;
+  text: string;
+  tools: ToolCardItem[];
 }
 
 export type TimelineEntry =
@@ -151,10 +161,7 @@ export type TimelineEntry =
   | {
       kind: "assistant";
       id: string;
-      thinking: string;
-      thinkingActive: boolean;
-      tools: ToolCardItem[];
-      text: string;
+      steps: AssistantStep[];
       streaming: boolean;
       inputTokens?: number;
       outputTokens?: number;
@@ -168,6 +175,7 @@ export type TimelineEntry =
   | {
       kind: "error";
       id: string;
+      code?: string;
       message: string;
     };
 
@@ -206,11 +214,12 @@ export function formatTokenCount(n: number): string {
   return `${(n / 1000).toFixed(1)}k`;
 }
 
-/** Formats duration compactly (`38ms`, `1.4s`). */
+/** Formats duration compactly (`38ms`, `1.4s`, `14s`). */
 export function formatDurationMs(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return "0ms";
   if (ms < 1000) return `${Math.round(ms)}ms`;
-  return `${(ms / 1000).toFixed(1)}s`;
+  const secs = ms / 1000;
+  return secs >= 10 ? `${Math.round(secs)}s` : `${secs.toFixed(1)}s`;
 }
 
 /** Extracts leading `/` command query when composer starts with `/` and has no whitespace yet. */
@@ -234,7 +243,253 @@ export function applyAtCompletion(text: string, startIndex: number, relPath: str
   return `${text.slice(0, startIndex)}${relPath} `;
 }
 
-/** Converts persisted JSONL `SessionEvent[]` + resolved blobs into display timeline entries. */
+/** Splits a relative file path into dimmed directory prefix and primary filename. */
+export function splitRelativePath(relPath: string): { dir: string; file: string } {
+  const idx = relPath.lastIndexOf("/");
+  if (idx < 0) return { dir: "", file: relPath };
+  return { dir: relPath.slice(0, idx + 1), file: relPath.slice(idx + 1) };
+}
+
+/** Heuristic: whether a model supports explicit reasoning effort levels (Phase 12 UX B4 / D5). */
+export function modelSupportsReasoning(model: AiModelConfig | undefined): boolean {
+  if (!model) return false;
+  if (model.reasoning_effort && model.reasoning_effort !== "default") return true;
+  const id = model.id.toLowerCase();
+  return (
+    /\b(o1|o3|o4)\b/.test(id) ||
+    id.startsWith("o1-") ||
+    id.startsWith("o3-") ||
+    id.startsWith("o4-") ||
+    id.includes("gpt-5") ||
+    id.includes("reasoner") ||
+    id.includes("deepseek-r1") ||
+    id.includes("thinking") ||
+    id.includes("qwq") ||
+    id.includes("claude-3-7") ||
+    id.includes("claude-sonnet-4") ||
+    id.includes("claude-opus-4") ||
+    id.includes("gemini-2.5") ||
+    id.includes("gemini-3")
+  );
+}
+
+export interface AiErrorPresentation {
+  messageKey: MessageKey;
+  action: "open_settings" | "retry";
+}
+
+/** Maps Core error code (with fallback inspection of raw message) to a user-facing message key and next action (A5). */
+export function resolveAiErrorInfo(code: string | undefined, rawMessage: string): AiErrorPresentation {
+  const c = (code ?? "").toLowerCase();
+  const raw = rawMessage.toLowerCase();
+  if (c === "auth" || raw.includes("http 401") || raw.includes("http 403") || raw.includes("invalid api key")) {
+    return { messageKey: "ai.panel.error.auth", action: "open_settings" };
+  }
+  if (c === "not_found" || raw.includes("http 404") || raw.includes("model not found")) {
+    return { messageKey: "ai.panel.error.notFound", action: "open_settings" };
+  }
+  if (c === "rate_limit" || raw.includes("http 429") || raw.includes("rate limit") || raw.includes("quota")) {
+    return { messageKey: "ai.panel.error.rateLimit", action: "retry" };
+  }
+  if (c === "timeout" || raw.includes("stream stalled") || raw.includes("timed out") || raw.includes("timeout")) {
+    return { messageKey: "ai.panel.error.timeout", action: "retry" };
+  }
+  if (c === "network" || raw.includes("network error") || raw.includes("dns") || raw.includes("connection refused")) {
+    return { messageKey: "ai.panel.error.network", action: "open_settings" };
+  }
+  if (c === "config" || raw.includes("invalid configuration") || raw.includes("ai.toml")) {
+    return { messageKey: "ai.panel.error.config", action: "open_settings" };
+  }
+  return { messageKey: "ai.panel.error.unknown", action: "retry" };
+}
+
+function cloneAssistantEntry(entry: Extract<TimelineEntry, { kind: "assistant" }>): Extract<TimelineEntry, { kind: "assistant" }> {
+  return {
+    ...entry,
+    steps: entry.steps.map((s) => ({ ...s, tools: [...s.tools] })),
+  };
+}
+
+function ensureStreamingTurn(
+  list: TimelineEntry[],
+  idSeed: string,
+): Extract<TimelineEntry, { kind: "assistant" }> {
+  const last = list[list.length - 1];
+  if (last && last.kind === "assistant" && last.streaming) {
+    const cloned = cloneAssistantEntry(last);
+    list[list.length - 1] = cloned;
+    return cloned;
+  }
+  const created: Extract<TimelineEntry, { kind: "assistant" }> = {
+    kind: "assistant",
+    id: idSeed,
+    steps: [],
+    streaming: true,
+  };
+  list.push(created);
+  return created;
+}
+
+function ensureCurrentStep(
+  turn: Extract<TimelineEntry, { kind: "assistant" }>,
+  startNewIfHasTools: boolean,
+): AssistantStep {
+  const last = turn.steps[turn.steps.length - 1];
+  if (!last || (startNewIfHasTools && last.tools.length > 0)) {
+    const step: AssistantStep = {
+      id: `${turn.id}-step-${turn.steps.length}`,
+      thinking: "",
+      thinkingActive: false,
+      text: "",
+      tools: [],
+    };
+    turn.steps.push(step);
+    return step;
+  }
+  return last;
+}
+
+function findToolInTurn(
+  turn: Extract<TimelineEntry, { kind: "assistant" }>,
+  toolId: string,
+): { step: AssistantStep; index: number } | undefined {
+  for (let i = turn.steps.length - 1; i >= 0; i -= 1) {
+    const step = turn.steps[i]!;
+    const idx = step.tools.findIndex((t) => t.id === toolId);
+    if (idx >= 0) return { step, index: idx };
+  }
+  return undefined;
+}
+
+/**
+ * Pure reducer applying a single streaming `DesktopAgentEvent` onto a `TimelineEntry[]`.
+ * Produces the exact same step-based structure as `buildDisplayTimeline` on persisted JSONL (A1).
+ */
+export function applyStreamEventToTimeline(
+  prevList: readonly TimelineEntry[],
+  ev: DesktopAgentEvent,
+  idSeed = `stream-${Date.now()}`,
+): { timeline: TimelineEntry[]; pausedAtStepLimit?: boolean; stepsExecuted?: number } {
+  const list = [...prevList];
+
+  switch (ev.type) {
+    case "thinking_delta": {
+      const turn = ensureStreamingTurn(list, idSeed);
+      const step = ensureCurrentStep(turn, true);
+      step.thinking += ev.delta;
+      step.thinkingActive = true;
+      return { timeline: list };
+    }
+    case "text_delta": {
+      const turn = ensureStreamingTurn(list, idSeed);
+      const step = ensureCurrentStep(turn, true);
+      step.thinkingActive = false;
+      step.text += ev.delta;
+      return { timeline: list };
+    }
+    case "tool_call_start": {
+      const turn = ensureStreamingTurn(list, idSeed);
+      const step = ensureCurrentStep(turn, false);
+      step.thinkingActive = false;
+      if (!step.tools.some((x) => x.id === ev.id)) {
+        step.tools.push({
+          id: ev.id,
+          name: ev.name,
+          argsJson: "",
+          status: "running",
+          outputText: "",
+          durationMs: 0,
+        });
+      }
+      return { timeline: list };
+    }
+    case "tool_call_args_delta": {
+      const turn = ensureStreamingTurn(list, idSeed);
+      const found = findToolInTurn(turn, ev.id);
+      if (found) {
+        const cur = found.step.tools[found.index]!;
+        found.step.tools[found.index] = { ...cur, argsJson: cur.argsJson + ev.delta };
+      }
+      return { timeline: list };
+    }
+    case "tool_exec_start": {
+      const turn = ensureStreamingTurn(list, idSeed);
+      const found = findToolInTurn(turn, ev.id);
+      if (found) {
+        const cur = found.step.tools[found.index]!;
+        found.step.tools[found.index] = { ...cur, argsJson: ev.args_json, status: "running" };
+      } else {
+        const step = ensureCurrentStep(turn, false);
+        step.thinkingActive = false;
+        step.tools.push({
+          id: ev.id,
+          name: ev.name,
+          argsJson: ev.args_json,
+          status: "running",
+          outputText: "",
+          durationMs: 0,
+        });
+      }
+      return { timeline: list };
+    }
+    case "tool_exec_finish": {
+      const turn = ensureStreamingTurn(list, idSeed);
+      const found = findToolInTurn(turn, ev.id);
+      if (found) {
+        const cur = found.step.tools[found.index]!;
+        found.step.tools[found.index] = {
+          ...cur,
+          status: ev.ok ? "ok" : "error",
+          outputText: ev.output_text,
+          durationMs: ev.duration_ms,
+          imageDataUri: ev.image_data_uri ?? cur.imageDataUri,
+        };
+      }
+      return { timeline: list };
+    }
+    case "usage": {
+      const turn = ensureStreamingTurn(list, idSeed);
+      turn.inputTokens = (turn.inputTokens ?? 0) + ev.input_tokens;
+      turn.outputTokens = (turn.outputTokens ?? 0) + ev.output_tokens;
+      return { timeline: list };
+    }
+    case "turn_complete": {
+      const last = list[list.length - 1];
+      if (last && last.kind === "assistant") {
+        const cloned = cloneAssistantEntry(last);
+        cloned.streaming = false;
+        for (const s of cloned.steps) s.thinkingActive = false;
+        cloned.durationMs = ev.duration_ms;
+        cloned.inputTokens = ev.input_tokens || cloned.inputTokens;
+        cloned.outputTokens = ev.output_tokens || cloned.outputTokens;
+        list[list.length - 1] = cloned;
+      }
+      return {
+        timeline: list,
+        pausedAtStepLimit: ev.paused_at_step_limit,
+        stepsExecuted: ev.steps_executed,
+      };
+    }
+    case "error": {
+      const last = list[list.length - 1];
+      if (last && last.kind === "assistant" && last.streaming) {
+        const cloned = cloneAssistantEntry(last);
+        cloned.streaming = false;
+        for (const s of cloned.steps) s.thinkingActive = false;
+        list[list.length - 1] = cloned;
+      }
+      list.push({
+        kind: "error",
+        id: `err-${Date.now()}`,
+        code: ev.code,
+        message: ev.message,
+      });
+      return { timeline: list };
+    }
+  }
+}
+
+/** Converts persisted JSONL `SessionEvent[]` + resolved blobs into step-structured timeline entries (A1). */
 export function buildDisplayTimeline(
   events: readonly SessionEvent[],
   blobs: Record<string, string>,
@@ -279,19 +534,21 @@ export function buildDisplayTimeline(
           toolIndex.set(tc.id, item);
           return item;
         });
+        const step: AssistantStep = {
+          id: ev.id,
+          thinking: ev.thinking ?? "",
+          thinkingActive: false,
+          text: ev.text,
+          tools,
+        };
         const prev = out[out.length - 1];
-        if (prev && prev.kind === "assistant" && prev.text === "" && tools.length > 0) {
-          if (ev.thinking) prev.thinking = prev.thinking ? `${prev.thinking}\n${ev.thinking}` : ev.thinking;
-          prev.tools.push(...tools);
-          if (ev.text) prev.text = ev.text;
+        if (prev && prev.kind === "assistant") {
+          prev.steps.push(step);
         } else {
           out.push({
             kind: "assistant",
             id: ev.id,
-            thinking: ev.thinking ?? "",
-            thinkingActive: false,
-            tools,
-            text: ev.text,
+            steps: [step],
             streaming: false,
           });
         }
@@ -316,16 +573,21 @@ export function buildDisplayTimeline(
             imageDataUri,
           };
           const prev = out[out.length - 1];
-          if (prev && prev.kind === "assistant") {
-            prev.tools.push(fallback);
+          if (prev && prev.kind === "assistant" && prev.steps.length > 0) {
+            prev.steps[prev.steps.length - 1]!.tools.push(fallback);
           } else {
             out.push({
               kind: "assistant",
               id: `tool-${i}`,
-              thinking: "",
-              thinkingActive: false,
-              tools: [fallback],
-              text: "",
+              steps: [
+                {
+                  id: `tool-step-${i}`,
+                  thinking: "",
+                  thinkingActive: false,
+                  text: "",
+                  tools: [fallback],
+                },
+              ],
               streaming: false,
             });
           }
@@ -359,7 +621,13 @@ export function compactToolPreview(output: string): string {
   return first.length > 80 ? `${first.slice(0, 80)}…` : first;
 }
 
-/** Extracts a concise human-readable action label and target detail for a compact tool row. */
+function basenameOf(p: string): string {
+  const trimmed = p.replace(/\/+$/, "");
+  const idx = trimmed.lastIndexOf("/");
+  return idx >= 0 ? trimmed.slice(idx + 1) : trimmed;
+}
+
+/** Extracts raw action label and target detail for technical display / tests. */
 export function formatToolDisplay(name: string, argsJson: string): { label: string; detail: string } {
   let parsed: Record<string, unknown> | undefined;
   try {
@@ -396,4 +664,98 @@ export function formatToolDisplay(name: string, argsJson: string): { label: stri
   }
 
   return { label: name, detail: "" };
+}
+
+const XCPC_ACTION_HUMAN_ZH: Record<string, string> = {
+  get_training_dashboard: "查看训练总览",
+  list_training_problems: "查看训练题目",
+  search_training_problems: "搜索训练题目",
+  get_training_problem: "查看题目详情",
+  list_problems: "查看题库列表",
+  get_problem: "读取题目",
+  read_problem: "读取题目",
+  write_problem: "保存题目",
+  create_problem: "新建题目",
+  build_package: "构建并校验题包",
+  stress_package: "对拍验证",
+  stress_practice: "对拍验证",
+  run_practice: "运行样例测试",
+  compile_and_diagnose: "编译题面预览",
+  render_page_png: "渲染页面预览",
+  list_contests: "查看比赛列表",
+  get_contest: "查看比赛",
+  list_notes: "查看笔记列表",
+  read_note: "读取笔记",
+  write_note: "保存笔记",
+  list_snippets: "查看算法模板",
+  read_snippet: "读取算法模板",
+  write_snippet: "保存算法模板",
+  list_skills: "查看技能",
+};
+
+const XCPC_ACTION_HUMAN_EN: Record<string, string> = {
+  get_training_dashboard: "View training overview",
+  list_training_problems: "List training problems",
+  search_training_problems: "Search training problems",
+  get_training_problem: "Inspect problem",
+  list_problems: "List problems",
+  get_problem: "Read problem",
+  read_problem: "Read problem",
+  write_problem: "Save problem",
+  create_problem: "Create problem",
+  build_package: "Build & verify package",
+  stress_package: "Stress test package",
+  stress_practice: "Stress test solution",
+  run_practice: "Run sample tests",
+  compile_and_diagnose: "Compile statement",
+  render_page_png: "Render page preview",
+  list_contests: "List contests",
+  get_contest: "Inspect contest",
+  list_notes: "List notes",
+  read_note: "Read note",
+  write_note: "Save note",
+  list_snippets: "List snippets",
+  read_snippet: "Read snippet",
+  write_snippet: "Save snippet",
+  list_skills: "List skills",
+};
+
+/** Returns a human-readable plain-language description of a tool call (D2). */
+export function formatToolHuman(name: string, argsJson: string, isZh: boolean): { action: string; target: string } {
+  const { label, detail } = formatToolDisplay(name, argsJson);
+
+  if (name === "read") {
+    const file = detail ? basenameOf(detail) : "";
+    return { action: isZh ? "读取" : "Read", target: file || (isZh ? "文件" : "file") };
+  }
+  if (name === "write") {
+    const file = detail ? basenameOf(detail) : "";
+    return { action: isZh ? "写入" : "Write", target: file || (isZh ? "文件" : "file") };
+  }
+  if (name === "edit") {
+    const file = detail ? basenameOf(detail) : "";
+    return { action: isZh ? "编辑" : "Edit", target: file || (isZh ? "文件" : "file") };
+  }
+  if (name === "list") {
+    const dir = detail ? (detail.endsWith("/") ? detail : `${detail}/`) : isZh ? "工作区" : "workspace";
+    return { action: isZh ? "浏览" : "Browse", target: dir };
+  }
+  if (name === "grep") {
+    return { action: isZh ? "搜索" : "Search", target: detail };
+  }
+  if (name === "load_skill") {
+    return { action: isZh ? "加载技能" : "Load skill", target: detail };
+  }
+  if (name === "xcpc") {
+    const map = isZh ? XCPC_ACTION_HUMAN_ZH : XCPC_ACTION_HUMAN_EN;
+    const human = map[label] ?? label.replace(/_/g, " ");
+    return { action: human, target: detail };
+  }
+  return { action: label.replace(/_/g, " "), target: detail };
+}
+
+/** Formats a single plain-language phrase for a tool call, e.g. "读取 meta.toml" or "查看训练总览". */
+export function formatToolPhrase(name: string, argsJson: string, isZh: boolean): string {
+  const { action, target } = formatToolHuman(name, argsJson, isZh);
+  return target ? `${action} ${target}` : action;
 }

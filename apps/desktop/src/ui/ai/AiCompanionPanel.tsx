@@ -1,4 +1,4 @@
-// Global right-side AI Companion Panel (Phase 12C §6.2 / §6.3, inspired by motty / dbx).
+// Global right-side AI Companion Panel (Phase 12C §6.2 / §6.3 + Phase 12 UX Review).
 // Mounted once at the main window root (`App.tsx`); never mounted in `practice_bench` or `o11y`.
 // Strictly obeys zero-interference (`aiEnabled === false` -> unmounted, zero background work)
 // and design-system §4 / §8 guardrails.
@@ -15,9 +15,10 @@ import {
   View,
   type ScrollRef,
 } from "nsh";
-import { Input, TextView } from "nsh/base";
-import { t, type MessageKey } from "../i18n";
+import { Input, Popover, TextView } from "nsh/base";
+import { locale, t, type MessageKey } from "../i18n";
 import { Icon } from "../Icon";
+import { formatRelativeTime } from "../info/infoLogic";
 import { Btn, Chevron, FOCUS_RING, IconBtn, tip } from "../kit";
 import { EmptyState } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
@@ -38,7 +39,7 @@ import {
   workspaceVersion,
   type AiExecutionMode,
 } from "../store";
-import { MONO, panelShadow } from "../theme";
+import { MONO, panelShadow, popoverShadow } from "../theme";
 import { TITLE_BAR } from "../TitleBar";
 import { showToast } from "../Toast";
 import {
@@ -49,16 +50,24 @@ import {
   LINE_HEIGHT,
   RADIUS,
   SPACE,
+  TOOLBAR,
 } from "../tokens";
 import {
   applyAtCompletion,
+  applyStreamEventToTimeline,
   buildDisplayTimeline,
   extractAtQuery,
   extractSlashQuery,
   formatDurationMs,
   formatTokenCount,
   formatToolDisplay,
+  formatToolHuman,
+  formatToolPhrase,
+  modelSupportsReasoning,
+  resolveAiErrorInfo,
+  splitRelativePath,
   type AiCompanionBridge,
+  type AssistantStep,
   type DesktopAgentEvent,
   type LoadedSessionPayload,
   type PendingImage,
@@ -96,6 +105,14 @@ const DEFAULT_COMPANION_BRIDGE: AiCompanionBridge = {
   },
   openAiSettings: () => goSettings("ai"),
 };
+
+/** Narrow-panel Markdown heading scale: capped at body+1 tier so headings never dwarf the main page title (C6). */
+const PANEL_TEXT_VIEW_CLASSES = {
+  heading1: "text-base font-semibold",
+  heading2: "text-sm font-semibold",
+  heading3: "text-sm font-medium",
+  heading4: "text-sm font-medium",
+} as const;
 
 function reasoningLabelKey(effort: AiReasoningEffort | undefined): MessageKey {
   switch (effort) {
@@ -145,36 +162,39 @@ function CompactTrigger(props: { testID: string; label: string; maxWidth?: numbe
   );
 }
 
-function ToolCallRow(props: { item: () => ToolCardItem }) {
-  const expanded = signal(false);
+/** Frameless tool row inside a step's process disclosure (D1 / D2 / B1 / B5). */
+function ToolCallRow(props: { item: () => ToolCardItem; defaultExpanded?: boolean }) {
+  const expanded = signal(Boolean(props.defaultExpanded));
   const copied = signal(false);
+  let copyTimer: ReturnType<typeof setTimeout> | undefined;
+  cleanup(() => {
+    if (copyTimer !== undefined) clearTimeout(copyTimer);
+  });
 
-  const display = computed(() => formatToolDisplay(props.item().name, props.item().argsJson));
+  const isZh = () => locale() === "zh-CN";
+  const human = computed(() => formatToolHuman(props.item().name, props.item().argsJson, isZh()));
+  const rawDisplay = computed(() => formatToolDisplay(props.item().name, props.item().argsJson));
+
   const copyOutput = () => {
     const out = props.item().outputText;
     if (!out) return;
     void Clipboard.writeText(out);
     copied.set(true);
-    setTimeout(() => copied.set(false), 1200);
+    if (copyTimer !== undefined) clearTimeout(copyTimer);
+    copyTimer = setTimeout(() => copied.set(false), 1400);
   };
 
   return (
-    <View
-      testID={`ai-tool-card-${props.item().id}`}
-      class="bg-card border border-border"
-      style={{
-        borderRadius: RADIUS.sm,
-        overflow: "hidden",
-      }}
-    >
-      {/* Compact single-line header: click to expand JSON args + output */}
+    <View testID={`ai-tool-card-${props.item().id}`} style={{ borderRadius: RADIUS.sm }}>
+      {/* Frameless single-line row (hover --bg-elevated / bg-muted) */}
       <View
         testID={`ai-tool-toggle-${props.item().id}`}
         onPress={() => expanded.set(!expanded())}
         class={`hover:bg-muted ${FOCUS_RING}`}
         style={{
-          height: CONTROL.md,
-          paddingHorizontal: SPACE[8],
+          height: CONTROL.sm,
+          paddingHorizontal: SPACE[6],
+          borderRadius: RADIUS.sm,
           flexDirection: "row",
           alignItems: "center",
           gap: SPACE[6],
@@ -190,32 +210,30 @@ function ToolCallRow(props: { item: () => ToolCardItem }) {
           style={{
             fontSize: FONT_SIZE.caption,
             lineHeight: LINE_HEIGHT.caption,
-            fontFamily: MONO,
             flexShrink: 0,
             numberOfLines: 1,
             textOverflow: "ellipsis",
           }}
-          class="text-foreground"
+          class={props.item().status === "error" ? "text-destructive" : "text-secondary-foreground"}
         >
-          {display().label}
+          {human().action}
         </Text>
-        <If when={display().detail.length > 0}>
+        <If when={human().target.length > 0}>
           <Text
             style={{
               flex: 1,
               minWidth: 0,
               fontSize: FONT_SIZE.micro,
               lineHeight: LINE_HEIGHT.micro,
-              fontFamily: MONO,
               numberOfLines: 1,
               textOverflow: "ellipsis",
             }}
             class="text-muted-foreground"
           >
-            {display().detail}
+            {human().target}
           </Text>
         </If>
-        <If when={display().detail.length === 0}>
+        <If when={human().target.length === 0}>
           <View style={{ flex: 1 }} />
         </If>
         <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6], flexShrink: 0 }}>
@@ -224,6 +242,19 @@ function ToolCallRow(props: { item: () => ToolCardItem }) {
           </If>
           <If when={props.item().status === "error"}>
             <Icon name="circleAlert" size="sm" tone="destructive" />
+          </If>
+          <If when={props.item().status === "stopped"}>
+            <Text
+              style={{
+                fontSize: FONT_SIZE.micro,
+                lineHeight: LINE_HEIGHT.micro,
+                numberOfLines: 1,
+                textOverflow: "ellipsis",
+              }}
+              class="text-muted-foreground"
+            >
+              {t("ai.panel.stopped")}
+            </Text>
           </If>
           <If when={props.item().status === "running"}>
             <Icon name="activity" size="sm" tone="muted-foreground" />
@@ -243,13 +274,13 @@ function ToolCallRow(props: { item: () => ToolCardItem }) {
         </View>
       </View>
 
-      {/* Inline rendered page thumbnail (render_page_png / read image) always visible */}
+      {/* Inline rendered page thumbnail always visible (D1) */}
       <If when={Boolean(props.item().imageDataUri)}>
         <View
           testID={`ai-tool-image-${props.item().id}`}
-          class="border-t border-border bg-muted"
           style={{
-            padding: SPACE[8],
+            paddingLeft: SPACE[20],
+            paddingVertical: SPACE[6],
             alignItems: "flex-start",
           }}
         >
@@ -260,12 +291,29 @@ function ToolCallRow(props: { item: () => ToolCardItem }) {
         </View>
       </If>
 
-      {/* Expanded details: JSON args + bounded scrollable output */}
+      {/* Expanded technical details: raw tool name, JSON args, bounded scrollable output */}
       <If when={expanded()}>
         <View
-          class="border-t border-border bg-muted"
-          style={{ padding: SPACE[8], gap: SPACE[6] }}
+          class="bg-muted"
+          style={{
+            marginLeft: SPACE[16],
+            marginTop: SPACE[4],
+            marginBottom: SPACE[4],
+            padding: SPACE[8],
+            borderRadius: RADIUS.sm,
+            gap: SPACE[6],
+          }}
         >
+          <Text
+            style={{
+              fontSize: FONT_SIZE.micro,
+              lineHeight: LINE_HEIGHT.micro,
+              fontFamily: MONO,
+            }}
+            class="text-muted-foreground"
+          >
+            {rawDisplay().detail ? `${rawDisplay().label} ${rawDisplay().detail}` : rawDisplay().label}
+          </Text>
           <If when={props.item().argsJson.trim().length > 0}>
             <Text
               style={{
@@ -284,7 +332,9 @@ function ToolCallRow(props: { item: () => ToolCardItem }) {
                 <Btn
                   size="sm"
                   variant="ghost"
+                  icon={copied() ? "check" : "copy"}
                   label={copied() ? t("ai.panel.copied") : t("ai.panel.copy")}
+                  style={{ minWidth: 72 }}
                   onPress={copyOutput}
                 />
               </View>
@@ -316,133 +366,412 @@ function ToolCallRow(props: { item: () => ToolCardItem }) {
   );
 }
 
-/** Renders tool calls compactly: when > 3 steps exist, folds older completed steps behind one disclosure row. */
-function ToolCallGroup(props: { tools: () => ToolCardItem[] }) {
-  const showOlder = signal(false);
+/**
+ * Single-line process disclosure collapsing thinking + tool calls for a step (D1 / D2).
+ * - While running: shows the active plain-language action (e.g. "正在读取 meta.toml").
+ * - After completion: auto-collapses into a concise summary (e.g. "查看了 3 个文件，用时 2.1s").
+ * - Failed tools and thumbnail-bearing tools remain visible even when collapsed.
+ */
+function StepProcessDisclosure(props: { step: () => AssistantStep; turnStreaming: () => boolean }) {
+  const open = signal(false);
+  const isZh = () => locale() === "zh-CN";
 
-  const split = computed(() => {
-    const all = props.tools();
-    if (all.length <= 3) {
-      return { older: [] as ToolCardItem[], recent: all };
+  const hasProcess = computed(
+    () =>
+      props.step().thinking.trim().length > 0 ||
+      props.step().thinkingActive ||
+      props.step().tools.length > 0,
+  );
+
+  const runningTool = computed(() => props.step().tools.find((tc) => tc.status === "running"));
+
+  const pinnedTools = computed(() =>
+    props.step().tools.filter((tc) => tc.status === "error" || Boolean(tc.imageDataUri)),
+  );
+
+  const summaryLabel = computed(() => {
+    const s = props.step();
+    const active = runningTool();
+    if (active) {
+      return t("ai.panel.processRunning", {
+        action: formatToolPhrase(active.name, active.argsJson, isZh()),
+      });
     }
-    // Keep the last 2 items always visible; fold earlier completed items (except image items).
-    const cutoff = all.length - 2;
-    const older: ToolCardItem[] = [];
-    const recent: ToolCardItem[] = [];
-    for (let i = 0; i < all.length; i += 1) {
-      const item = all[i]!;
-      if (i < cutoff && item.status !== "running" && !item.imageDataUri) {
-        older.push(item);
-      } else {
-        recent.push(item);
-      }
+    if (s.thinkingActive) {
+      return t("ai.panel.thinkingActive");
     }
-    return { older, recent };
+    if (s.tools.length === 0) {
+      return t("ai.panel.thinking");
+    }
+    const totalMs = s.tools.reduce((acc, tc) => acc + (tc.durationMs || 0), 0);
+    const dur = totalMs > 0 ? formatDurationMs(totalMs) : "";
+    if (s.tools.length === 1) {
+      const phrase = formatToolPhrase(s.tools[0]!.name, s.tools[0]!.argsJson, isZh());
+      return dur ? `${phrase}  ${t("ai.panel.processStepDuration", { duration: dur })}` : phrase;
+    }
+    const allFileReads = s.tools.every((tc) => tc.name === "read" || tc.name === "list" || tc.name === "grep");
+    if (allFileReads) {
+      return dur
+        ? t("ai.panel.processSummaryFilesDuration", { count: s.tools.length, duration: dur })
+        : t("ai.panel.processSummaryFiles", { count: s.tools.length });
+    }
+    return dur
+      ? t("ai.panel.processSummaryStepsDuration", { count: s.tools.length, duration: dur })
+      : t("ai.panel.processSummarySteps", { count: s.tools.length });
   });
 
   return (
-    <View style={{ gap: SPACE[4] }}>
-      <If when={split().older.length > 0}>
+    <If when={hasProcess()}>
+      <View style={{ gap: SPACE[4] }}>
         <View
-          testID="ai-tools-collapsed-toggle"
-          onPress={() => showOlder.set(!showOlder())}
+          testID={`ai-process-toggle-${props.step().id}`}
+          onPress={() => open.set(!open())}
           class={`hover:bg-muted ${FOCUS_RING}`}
           style={{
+            alignSelf: "flex-start",
             height: CONTROL.sm,
-            paddingHorizontal: SPACE[8],
+            paddingHorizontal: SPACE[6],
             borderRadius: RADIUS.sm,
             flexDirection: "row",
             alignItems: "center",
             gap: SPACE[6],
-            alignSelf: "flex-start",
             ...colorTransition(),
           }}
         >
           <Icon
-            name={showOlder() ? "chevronDown" : "chevronRight"}
+            name={open() ? "chevronDown" : "chevronRight"}
             size="sm"
             tone="muted-foreground"
           />
+          <If when={Boolean(runningTool()) || props.step().thinkingActive}>
+            <Icon name="activity" size="sm" tone="muted-foreground" />
+          </If>
           <Text
             style={{
-              fontSize: FONT_SIZE.micro,
-              lineHeight: LINE_HEIGHT.micro,
+              fontSize: FONT_SIZE.caption,
+              lineHeight: LINE_HEIGHT.caption,
               fontVariant: ["tabular-nums"],
               numberOfLines: 1,
               textOverflow: "ellipsis",
             }}
             class="text-muted-foreground"
           >
-            {t("ai.panel.toolStepsCollapsed", { count: split().older.length })}
+            {summaryLabel()}
           </Text>
         </View>
-      </If>
 
-      <If when={showOlder() && split().older.length > 0}>
-        <View style={{ gap: SPACE[4] }}>
-          <Each of={split().older} key={(tc) => tc.id}>
-            {(tc) => <ToolCallRow item={tc} />}
-          </Each>
+        {/* When collapsed, still surface failed tools and thumbnail tools (D1) */}
+        <If when={!open() && pinnedTools().length > 0}>
+          <View style={{ paddingLeft: SPACE[12], gap: SPACE[4] }}>
+            <Each of={pinnedTools()} key={(tc) => tc.id}>
+              {(tc) => <ToolCallRow item={tc} defaultExpanded={tc().status === "error"} />}
+            </Each>
+          </View>
+        </If>
+
+        {/* Expanded view: optional thinking + all frameless tool rows */}
+        <If when={open()}>
+          <View
+            class="border-l-2 border-border"
+            style={{ paddingLeft: SPACE[12], paddingVertical: SPACE[2], gap: SPACE[6] }}
+          >
+            <If when={props.step().thinking.trim().length > 0}>
+              <Text
+                style={{
+                  fontSize: FONT_SIZE.caption,
+                  lineHeight: LINE_HEIGHT.caption,
+                }}
+                class="text-muted-foreground"
+              >
+                {props.step().thinking}
+              </Text>
+            </If>
+            <If when={props.step().tools.length > 0}>
+              <View style={{ gap: SPACE[2] }}>
+                <Each of={props.step().tools} key={(tc) => tc.id}>
+                  {(tc) => <ToolCallRow item={tc} defaultExpanded={tc().status === "error"} />}
+                </Each>
+              </View>
+            </If>
+          </View>
+        </If>
+      </View>
+    </If>
+  );
+}
+
+/** User message bubble with inline copy confirmation (B1). */
+function UserMessageRow(props: {
+  msg: () => Extract<TimelineEntry, { kind: "user" }>;
+  editing: () => boolean;
+  editingText: () => string;
+  onChangeEditText: (v: string) => void;
+  onStartEdit: () => void;
+  onCancelEdit: () => void;
+  onSubmitEdit: () => void;
+}) {
+  const copied = signal(false);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  cleanup(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
+
+  const copyMsg = () => {
+    void Clipboard.writeText(props.msg().text);
+    copied.set(true);
+    if (timer !== undefined) clearTimeout(timer);
+    timer = setTimeout(() => copied.set(false), 1400);
+  };
+
+  return (
+    <View
+      testID={`ai-user-msg-${props.msg().id}`}
+      class="group"
+      style={{
+        flexDirection: "row",
+        justifyContent: "flex-end",
+        alignItems: "flex-start",
+        gap: SPACE[6],
+      }}
+    >
+      <If when={!props.editing() && !aiRunning()}>
+        <View
+          class={copied() ? "opacity-100" : "opacity-0 group-hover:opacity-100"}
+          style={{ flexDirection: "row", gap: SPACE[2], paddingTop: SPACE[4] }}
+        >
+          <IconBtn
+            testID={`ai-user-edit-${props.msg().id}`}
+            icon="pencil"
+            tooltip={tip(t("ai.panel.editResend"))}
+            onPress={props.onStartEdit}
+          />
+          <IconBtn
+            testID={`ai-user-copy-${props.msg().id}`}
+            icon={copied() ? "check" : "copy"}
+            tooltip={tip(copied() ? t("ai.panel.copied") : t("ai.panel.copy"))}
+            onPress={copyMsg}
+          />
         </View>
       </If>
 
-      <Each of={split().recent} key={(tc) => tc.id}>
-        {(tc) => <ToolCallRow item={tc} />}
-      </Each>
+      <View
+        class="bg-accent"
+        style={{
+          maxWidth: "85%",
+          borderRadius: RADIUS.lg,
+          paddingHorizontal: SPACE[12],
+          paddingVertical: SPACE[8],
+          gap: SPACE[8],
+        }}
+      >
+        <If when={props.msg().imageUris.length > 0}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: SPACE[6] }}>
+            <Each of={props.msg().imageUris} key={(uri) => uri.slice(0, 48)}>
+              {(uri) => (
+                <Image
+                  src={uri()}
+                  style={{
+                    width: 72,
+                    height: 72,
+                    borderRadius: RADIUS.sm,
+                  }}
+                />
+              )}
+            </Each>
+          </View>
+        </If>
+
+        <If when={!props.editing()}>
+          <Text
+            style={{
+              fontSize: FONT_SIZE.body,
+              lineHeight: LINE_HEIGHT.body,
+            }}
+            class="text-foreground"
+          >
+            {props.msg().text}
+          </Text>
+        </If>
+
+        <If when={props.editing()}>
+          <View style={{ gap: SPACE[8], minWidth: 220 }}>
+            <Input
+              testID={`ai-user-edit-input-${props.msg().id}`}
+              multiline
+              submitBehavior="submit"
+              value={props.editingText()}
+              onChange={(e) => props.onChangeEditText(e.value)}
+              onSubmit={props.onSubmitEdit}
+              class="bg-card border border-border text-foreground"
+              style={{
+                minHeight: 56,
+                borderRadius: RADIUS.sm,
+                padding: SPACE[8],
+                fontSize: FONT_SIZE.body,
+              }}
+            />
+            <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: SPACE[6] }}>
+              <Btn
+                size="sm"
+                variant="ghost"
+                label={t("common.cancel")}
+                onPress={props.onCancelEdit}
+              />
+              <Btn
+                testID={`ai-user-edit-submit-${props.msg().id}`}
+                size="sm"
+                variant="primary"
+                label={t("ai.panel.saveResend")}
+                onPress={props.onSubmitEdit}
+              />
+            </View>
+          </View>
+        </If>
+      </View>
     </View>
   );
 }
 
-function ThinkingBlock(props: { text: () => string; active: () => boolean }) {
-  const open = signal(false);
+/** Markdown text block with inline copy confirmation on code blocks (B1 / C6 / A2). */
+function AssistantMarkdownBlock(props: { text: () => string; streaming: () => boolean }) {
+  const copiedKey = signal<string | undefined>(undefined);
+  let copyTimer: ReturnType<typeof setTimeout> | undefined;
+  cleanup(() => {
+    if (copyTimer !== undefined) clearTimeout(copyTimer);
+  });
+
   return (
-    <View style={{ gap: SPACE[4] }}>
-      <View
-        onPress={() => open.set(!open())}
-        class={`hover:bg-muted ${FOCUS_RING}`}
-        style={{
-          alignSelf: "flex-start",
-          paddingVertical: SPACE[2],
-          paddingHorizontal: SPACE[6],
-          borderRadius: RADIUS.sm,
-          flexDirection: "row",
-          alignItems: "center",
-          gap: SPACE[6],
+    <View style={{ minWidth: 0 }}>
+      <TextView
+        markdown={props.text()}
+        options={{ streaming: props.streaming(), math: true }}
+        classes={PANEL_TEXT_VIEW_CLASSES}
+        tableScrollbar={true}
+        selectable
+        codeBlockActions={[
+          {
+            id: "copy",
+            label: copiedKey() ? t("ai.panel.copied") : t("ai.panel.copy"),
+          },
+        ]}
+        renderCodeBlockAction={(action) => {
+          const isCopied = copiedKey() !== undefined;
+          return (
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: SPACE[4],
+                minWidth: 56,
+                justifyContent: "center",
+              }}
+            >
+              <Icon
+                name={isCopied ? "check" : "copy"}
+                size="sm"
+                tone={isCopied ? "chart-2" : "muted-foreground"}
+              />
+              <Text
+                style={{
+                  fontSize: FONT_SIZE.micro,
+                  lineHeight: LINE_HEIGHT.micro,
+                  numberOfLines: 1,
+                  textOverflow: "ellipsis",
+                }}
+                class="text-muted-foreground"
+              >
+                {action.label}
+              </Text>
+            </View>
+          );
         }}
-      >
-        <Icon
-          name={open() ? "chevronDown" : "chevronRight"}
-          size="sm"
-          tone="muted-foreground"
-        />
+        onCodeBlockAction={(e) => {
+          if (e.id === "copy") {
+            void Clipboard.writeText(e.code.code);
+            copiedKey.set(e.code.code.slice(0, 64));
+            if (copyTimer !== undefined) clearTimeout(copyTimer);
+            copyTimer = setTimeout(() => copiedKey.set(undefined), 1400);
+          }
+        }}
+      />
+    </View>
+  );
+}
+
+/** Plain-language error card with contextual next action and copyable raw details (A5 / B1). */
+function ErrorBannerRow(props: {
+  entry: () => Extract<TimelineEntry, { kind: "error" }>;
+  onOpenSettings: () => void;
+  onRetry: () => void;
+}) {
+  const copied = signal(false);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  cleanup(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
+
+  const info = computed(() => resolveAiErrorInfo(props.entry().code, props.entry().message));
+
+  const copyDetail = () => {
+    void Clipboard.writeText(props.entry().message);
+    copied.set(true);
+    if (timer !== undefined) clearTimeout(timer);
+    timer = setTimeout(() => copied.set(false), 1400);
+  };
+
+  return (
+    <View
+      testID={`ai-error-${props.entry().id}`}
+      class="bg-muted border border-border"
+      style={{
+        padding: SPACE[12],
+        borderRadius: RADIUS.md,
+        gap: SPACE[8],
+      }}
+    >
+      <View style={{ flexDirection: "row", alignItems: "flex-start", gap: SPACE[8] }}>
+        <View style={{ paddingTop: SPACE[2] }}>
+          <Icon name="circleAlert" size="sm" tone="destructive" />
+        </View>
         <Text
           style={{
+            flex: 1,
+            minWidth: 0,
             fontSize: FONT_SIZE.caption,
             lineHeight: LINE_HEIGHT.caption,
-            numberOfLines: 1,
-            textOverflow: "ellipsis",
           }}
-          class="text-muted-foreground"
+          class="text-destructive"
         >
-          {props.active() ? t("ai.panel.thinkingActive") : t("ai.panel.thinking")}
+          {t(info().messageKey)}
         </Text>
       </View>
-      <If when={open() && props.text().trim().length > 0}>
-        <View
-          class="border-l-2 border-border"
-          style={{ paddingLeft: SPACE[12], paddingVertical: SPACE[2] }}
-        >
-          <Text
-            style={{
-              fontSize: FONT_SIZE.caption,
-              lineHeight: LINE_HEIGHT.caption,
-            }}
-            class="text-muted-foreground"
-          >
-            {props.text()}
-          </Text>
-        </View>
-      </If>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
+        <If when={info().action === "open_settings"}>
+          <Btn
+            testID={`ai-error-action-settings-${props.entry().id}`}
+            size="sm"
+            label={t("ai.panel.openSettings")}
+            onPress={props.onOpenSettings}
+          />
+        </If>
+        <If when={info().action === "retry"}>
+          <Btn
+            testID={`ai-error-action-retry-${props.entry().id}`}
+            size="sm"
+            label={t("ai.panel.retry")}
+            onPress={props.onRetry}
+          />
+        </If>
+        <Btn
+          testID={`ai-error-copy-detail-${props.entry().id}`}
+          size="sm"
+          variant="ghost"
+          icon={copied() ? "check" : "copy"}
+          label={copied() ? t("ai.panel.copied") : t("ai.panel.copyDetails")}
+          style={{ minWidth: 84 }}
+          onPress={copyDetail}
+        />
+      </View>
     </View>
   );
 }
@@ -469,7 +798,6 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
   const aiConfig = signal<AiConfig | undefined>(undefined);
   const sessions = signal<SessionSummary[]>([]);
   const activeSessionId = signal<string | undefined>(undefined);
-  const activeSessionTitle = signal<string>("");
   const timeline = signal<TimelineEntry[]>([]);
   const skills = signal<SkillSummary[]>([]);
   const atFiles = signal<string[]>([]);
@@ -481,10 +809,20 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
   const composerText = signal("");
   const pendingImages = signal<PendingImage[]>([]);
   const pausedAtStepLimit = signal(false);
+  const pausedStepCount = signal(25);
   const compacting = signal(false);
   const editingUserMsgId = signal<string | undefined>(undefined);
   const editingUserText = signal("");
   const userScrolledUp = signal(false);
+
+  // History popover state with 3-second two-click delete confirmation (A7 / B3 / D3).
+  const historyOpen = signal(false);
+  const confirmDeleteId = signal<string | undefined>(undefined);
+  let confirmDeleteTimer: ReturnType<typeof setTimeout> | undefined;
+
+  // Keyboard-navigable `/` and `@` popup menu state (A3 / A4).
+  const menuHighlightIdx = signal(0);
+  const menuDismissedFor = signal<string | null>(null);
 
   // Drag resize state (commits width atomically on release).
   let dragStartX = 0;
@@ -492,8 +830,9 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
   let scrollViewportH = 500;
   let lastScrollY = 0;
   let turnGen = 0;
+  let activeTurnIdSeed = "";
 
-  // 30Hz coalesced buffer for high-frequency streaming deltas to avoid per-token Markdown reparses.
+  // 30Hz coalesced buffer for high-frequency streaming deltas.
   let pendingThinking = "";
   let pendingText = "";
   const pendingArgs = new Map<string, string>();
@@ -508,7 +847,10 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
     pendingText = "";
     pendingArgs.clear();
   }
-  cleanup(() => clearDeltaBuffer());
+  cleanup(() => {
+    clearDeltaBuffer();
+    if (confirmDeleteTimer !== undefined) clearTimeout(confirmDeleteTimer);
+  });
 
   let scrollRef: ScrollRef | undefined;
 
@@ -540,6 +882,7 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
   });
 
   const visionEnabled = computed(() => Boolean(activeModelConfig()?.vision));
+  const showReasoningSelector = computed(() => modelSupportsReasoning(activeModelConfig()));
 
   const slashQuery = computed(() => extractSlashQuery(composerText()));
   const atToken = computed(() => extractAtQuery(composerText()));
@@ -562,6 +905,40 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
       (it) =>
         it.label.toLowerCase().includes(q) || it.desc.toLowerCase().includes(q),
     );
+  });
+
+  const visibleSlashItems = computed(() => {
+    if (menuDismissedFor() === composerText()) return [];
+    return slashItems().slice(0, 6);
+  });
+
+  const visibleAtFiles = computed(() => {
+    if (visibleSlashItems().length > 0) return [];
+    if (menuDismissedFor() === composerText()) return [];
+    return atFiles().slice(0, 6);
+  });
+
+  const activeMenuKind = computed<"slash" | "at" | null>(() => {
+    if (visibleSlashItems().length > 0) return "slash";
+    if (visibleAtFiles().length > 0) return "at";
+    return null;
+  });
+
+  const activeMenuLength = computed(() => {
+    const kind = activeMenuKind();
+    if (kind === "slash") return visibleSlashItems().length;
+    if (kind === "at") return visibleAtFiles().length;
+    return 0;
+  });
+
+  // Reset highlight index when menu items change.
+  effect(() => {
+    const len = activeMenuLength();
+    if (len === 0) {
+      menuHighlightIdx.set(0);
+    } else if (menuHighlightIdx() >= len) {
+      menuHighlightIdx.set(0);
+    }
   });
 
   function scrollToBottom(animated = false) {
@@ -589,7 +966,7 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
           selectedModelId.set(cfg.default_model);
         }
         const m = activeModelConfig();
-        if (m?.reasoning_effort) {
+        if (m?.reasoning_effort && selectedReasoning() === "default") {
           selectedReasoning.set(m.reasoning_effort);
         }
       }
@@ -607,7 +984,6 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
             await selectSession(sessParsed.data[0]!.session_id);
           } else {
             activeSessionId.set(undefined);
-            activeSessionTitle.set("");
             timeline.set([]);
             pausedAtStepLimit.set(false);
           }
@@ -629,10 +1005,10 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
       return;
     }
     activeSessionId.set(parsed.data.record.summary.session_id);
-    activeSessionTitle.set(parsed.data.record.summary.title || "");
     timeline.set(buildDisplayTimeline(parsed.data.record.events, parsed.data.blobs));
     pausedAtStepLimit.set(false);
     editingUserMsgId.set(undefined);
+    historyOpen.set(false);
     lastScrollY = 0;
     userScrolledUp.set(false);
     queueMicrotask(() => scrollToBottom(false));
@@ -643,7 +1019,6 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
       stopActiveTurn();
     }
     activeSessionId.set(undefined);
-    activeSessionTitle.set("");
     timeline.set([]);
     pausedAtStepLimit.set(false);
     editingUserMsgId.set(undefined);
@@ -652,24 +1027,33 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
     userScrolledUp.set(false);
   }
 
-  async function deleteCurrentSession() {
-    const sid = activeSessionId();
-    if (!sid) {
-      timeline.set([]);
+  async function deleteHistorySession(sessionId: string) {
+    if (confirmDeleteId() !== sessionId) {
+      confirmDeleteId.set(sessionId);
+      if (confirmDeleteTimer !== undefined) clearTimeout(confirmDeleteTimer);
+      confirmDeleteTimer = setTimeout(() => {
+        if (confirmDeleteId() === sessionId) confirmDeleteId.set(undefined);
+      }, 3000);
       return;
     }
-    if (aiRunning()) {
+    confirmDeleteId.set(undefined);
+    if (confirmDeleteTimer !== undefined) {
+      clearTimeout(confirmDeleteTimer);
+      confirmDeleteTimer = undefined;
+    }
+    if (activeSessionId() === sessionId && aiRunning()) {
       stopActiveTurn();
     }
-    const res = await bridge.deleteSession(sid);
+    const res = await bridge.deleteSession(sessionId);
     if (!res.ok) {
-      showToast({ tone: "issues", text: res.error || "删除会话失败" });
+      showToast({ tone: "issues", text: res.error || t("ai.panel.deleteSessionFailed") });
       return;
     }
-    activeSessionId.set(undefined);
-    activeSessionTitle.set("");
-    timeline.set([]);
-    pausedAtStepLimit.set(false);
+    if (activeSessionId() === sessionId) {
+      activeSessionId.set(undefined);
+      timeline.set([]);
+      pausedAtStepLimit.set(false);
+    }
     await refreshConfigAndSessions(false);
   }
 
@@ -741,26 +1125,6 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
     return parsed.data.session_id;
   }
 
-  function ensureStreamingAssistant(list: TimelineEntry[]) {
-    let last = list[list.length - 1];
-    if (!last || last.kind !== "assistant" || !last.streaming) {
-      last = {
-        kind: "assistant",
-        id: `stream-${Date.now()}`,
-        thinking: "",
-        thinkingActive: false,
-        tools: [],
-        text: "",
-        streaming: true,
-      };
-      list.push(last);
-    } else {
-      last = { ...last, tools: [...last.tools] };
-      list[list.length - 1] = last;
-    }
-    return last;
-  }
-
   function flushPendingDeltas() {
     if (flushTimer !== undefined) {
       clearTimeout(flushTimer);
@@ -768,25 +1132,31 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
     }
     if (!pendingThinking && !pendingText && pendingArgs.size === 0) return;
 
-    const list = [...timeline()];
-    const a = ensureStreamingAssistant(list);
+    let list = timeline();
+    const sid = activeSessionId() ?? "";
     if (pendingThinking) {
-      a.thinking += pendingThinking;
-      a.thinkingActive = true;
+      list = applyStreamEventToTimeline(
+        list,
+        { type: "thinking_delta", session_id: sid, delta: pendingThinking },
+        activeTurnIdSeed,
+      ).timeline;
       pendingThinking = "";
     }
     if (pendingText) {
-      a.thinkingActive = false;
-      a.text += pendingText;
+      list = applyStreamEventToTimeline(
+        list,
+        { type: "text_delta", session_id: sid, delta: pendingText },
+        activeTurnIdSeed,
+      ).timeline;
       pendingText = "";
     }
     if (pendingArgs.size > 0) {
       for (const [id, delta] of pendingArgs) {
-        const idx = a.tools.findIndex((x) => x.id === id);
-        if (idx >= 0) {
-          const cur = a.tools[idx]!;
-          a.tools[idx] = { ...cur, argsJson: cur.argsJson + delta };
-        }
+        list = applyStreamEventToTimeline(
+          list,
+          { type: "tool_call_args_delta", session_id: sid, id, delta },
+          activeTurnIdSeed,
+        ).timeline;
       }
       pendingArgs.clear();
     }
@@ -816,12 +1186,15 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
       list[list.length - 1] = {
         ...last,
         streaming: false,
-        thinkingActive: false,
-        tools: last.tools.map((tc) =>
-          tc.status === "running"
-            ? { ...tc, status: "error", outputText: tc.outputText || t("ai.panel.stopped") }
-            : tc,
-        ),
+        steps: last.steps.map((step) => ({
+          ...step,
+          thinkingActive: false,
+          tools: step.tools.map((tc) =>
+            tc.status === "running"
+              ? { ...tc, status: "stopped", outputText: tc.outputText || t("ai.panel.stopped") }
+              : tc,
+          ),
+        })),
       };
       timeline.set(list);
     }
@@ -845,96 +1218,17 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
       return;
     }
 
-    // Flush any buffered deltas before applying structural events to preserve ordering.
     flushPendingDeltas();
-
-    const list = [...timeline()];
-    const last = list[list.length - 1];
-    const ensureAssistant = () => ensureStreamingAssistant(list);
-
-    switch (ev.type) {
-      case "tool_call_start": {
-        const a = ensureAssistant();
-        a.thinkingActive = false;
-        if (!a.tools.some((x) => x.id === ev.id)) {
-          a.tools.push({
-            id: ev.id,
-            name: ev.name,
-            argsJson: "",
-            status: "running",
-            outputText: "",
-            durationMs: 0,
-          });
-        }
-        break;
-      }
-      case "tool_exec_start": {
-        const a = ensureAssistant();
-        const idx = a.tools.findIndex((x) => x.id === ev.id);
-        if (idx >= 0) {
-          const cur = a.tools[idx]!;
-          a.tools[idx] = { ...cur, argsJson: ev.args_json, status: "running" };
-        } else {
-          a.tools.push({
-            id: ev.id,
-            name: ev.name,
-            argsJson: ev.args_json,
-            status: "running",
-            outputText: "",
-            durationMs: 0,
-          });
-        }
-        break;
-      }
-      case "tool_exec_finish": {
-        const a = ensureAssistant();
-        const idx = a.tools.findIndex((x) => x.id === ev.id);
-        if (idx >= 0) {
-          const cur = a.tools[idx]!;
-          a.tools[idx] = {
-            ...cur,
-            status: ev.ok ? "ok" : "error",
-            outputText: ev.output_text,
-            durationMs: ev.duration_ms,
-            imageDataUri: ev.image_data_uri ?? cur.imageDataUri,
-          };
-        }
-        break;
-      }
-      case "usage": {
-        const a = ensureAssistant();
-        a.inputTokens = (a.inputTokens ?? 0) + ev.input_tokens;
-        a.outputTokens = (a.outputTokens ?? 0) + ev.output_tokens;
-        break;
-      }
-      case "turn_complete": {
-        if (last && last.kind === "assistant") {
-          list[list.length - 1] = {
-            ...last,
-            streaming: false,
-            thinkingActive: false,
-            durationMs: ev.duration_ms,
-            inputTokens: ev.input_tokens || last.inputTokens,
-            outputTokens: ev.output_tokens || last.outputTokens,
-          };
-        }
-        pausedAtStepLimit.set(ev.paused_at_step_limit);
-        break;
-      }
-      case "error": {
-        if (last && last.kind === "assistant" && last.streaming) {
-          list[list.length - 1] = { ...last, streaming: false, thinkingActive: false };
-        }
-        list.push({
-          kind: "error",
-          id: `err-${Date.now()}`,
-          message: ev.message,
-        });
-        break;
+    const res = applyStreamEventToTimeline(timeline(), ev, activeTurnIdSeed);
+    timeline.set(res.timeline);
+    if (res.pausedAtStepLimit !== undefined) {
+      pausedAtStepLimit.set(res.pausedAtStepLimit);
+      if (res.stepsExecuted && res.stepsExecuted > 0) {
+        pausedStepCount.set(res.stepsExecuted);
+      } else {
+        pausedStepCount.set(aiConfig()?.max_tool_steps ?? 25);
       }
     }
-
-    timeline.set(list);
     if (!userScrolledUp()) {
       queueMicrotask(() => scrollToBottom(false));
     }
@@ -970,6 +1264,7 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
     const sid = activeSessionId();
     if (!sid || compacting() || aiRunning()) return;
     compacting.set(true);
+    queueMicrotask(() => scrollToBottom(false));
     try {
       const res = await bridge.compactSession(
         JSON.stringify({
@@ -980,14 +1275,23 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
       );
       const parsed = parseAiReport<{ summary: string }>(res);
       if (!parsed.ok) {
-        showToast({ tone: "issues", text: parsed.error });
+        timeline.set([
+          ...timeline(),
+          {
+            kind: "error",
+            id: `err-${Date.now()}`,
+            code: res.code ?? undefined,
+            message: parsed.error,
+          },
+        ]);
         return;
       }
+      // Only leave the compact divider in the stream, no duplicate Toast (A6).
       timeline.set([
         ...timeline(),
         { kind: "compact", id: `compact-${Date.now()}`, summary: parsed.data.summary },
       ]);
-      showToast({ tone: "success", text: t("ai.panel.compactDone") });
+      queueMicrotask(() => scrollToBottom(false));
     } finally {
       compacting.set(false);
     }
@@ -998,7 +1302,7 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
     images?: PendingImage[];
     editMessageId?: string;
   }) {
-    if (aiRunning()) return;
+    if (aiRunning() || compacting()) return;
     bridge.flushEditors?.();
 
     const sid = await ensureActiveSession();
@@ -1021,9 +1325,6 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
         },
       ]);
     } else if (opts.userText !== undefined) {
-      if (!activeSessionTitle()) {
-        activeSessionTitle.set(opts.userText.slice(0, 24));
-      }
       timeline.set([
         ...timeline(),
         {
@@ -1046,22 +1347,115 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
       mode: aiMode(),
       providerId: activeProviderConfig()?.id,
       modelId: activeModelConfig()?.id,
-      reasoningEffort: selectedReasoning(),
+      reasoningEffort: showReasoningSelector() ? selectedReasoning() : "default",
     };
 
     const res = await bridge.startTurn(JSON.stringify(payload));
     if (!res.ok) {
-      showToast({ tone: "issues", text: res.error || "启动 AI 回合失败" });
+      timeline.set([
+        ...timeline(),
+        {
+          kind: "error",
+          id: `err-${Date.now()}`,
+          code: res.code ?? undefined,
+          message: res.error || t("ai.panel.startTurnFailed"),
+        },
+      ]);
       return;
     }
+    activeTurnIdSeed = `stream-${Date.now()}`;
     const myGen = ++turnGen;
     queueMicrotask(() => scrollToBottom(false));
     void pumpEvents(myGen);
   }
 
+  function retryLastError(errorId: string) {
+    if (aiRunning() || compacting()) return;
+    timeline.set(timeline().filter((e) => e.id !== errorId));
+    void launchTurn({});
+  }
+
+  function selectSlashItem(id: string) {
+    menuHighlightIdx.set(0);
+    menuDismissedFor.set(null);
+    if (id === "__compact__") {
+      composerText.set("");
+      void runCompact();
+      return;
+    }
+    if (id === "__new__") {
+      composerText.set("");
+      void startNewSession();
+      return;
+    }
+    if (id.startsWith("skill:")) {
+      const skillName = id.slice("skill:".length);
+      composerText.set(`/${skillName} `);
+    }
+  }
+
+  function selectAtFile(relPath: string) {
+    const tok = atToken();
+    if (!tok) return;
+    menuHighlightIdx.set(0);
+    menuDismissedFor.set(null);
+    composerText.set(applyAtCompletion(composerText(), tok.startIndex, relPath));
+    atFiles.set([]);
+  }
+
+  function acceptHighlightedMenuItem(): boolean {
+    const kind = activeMenuKind();
+    if (!kind) return false;
+    const idx = menuHighlightIdx();
+    if (kind === "slash") {
+      const item = visibleSlashItems()[idx];
+      if (!item) return false;
+      selectSlashItem(item.id);
+      return true;
+    }
+    if (kind === "at") {
+      const file = visibleAtFiles()[idx];
+      if (!file) return false;
+      selectAtFile(file);
+      return true;
+    }
+    return false;
+  }
+
+  function handleComposerKeyDown(e: { key: string; shift?: boolean; preventDefault?: () => void }) {
+    const kind = activeMenuKind();
+    const len = activeMenuLength();
+    if (!kind || len === 0) return;
+
+    if (e.key === "ArrowDown") {
+      e.preventDefault?.();
+      menuHighlightIdx.set((menuHighlightIdx() + 1) % len);
+      return;
+    }
+    if (e.key === "ArrowUp") {
+      e.preventDefault?.();
+      menuHighlightIdx.set((menuHighlightIdx() - 1 + len) % len);
+      return;
+    }
+    if (e.key === "Tab" || (e.key === "Enter" && !e.shift)) {
+      e.preventDefault?.();
+      acceptHighlightedMenuItem();
+      return;
+    }
+    if (e.key === "Escape") {
+      e.preventDefault?.();
+      menuDismissedFor.set(composerText());
+    }
+  }
+
   function handleSend() {
+    if (compacting()) return;
     if (aiRunning()) {
       stopActiveTurn();
+      return;
+    }
+    // If `/` or `@` menu is open, Enter accepts the highlighted item instead of sending (A3).
+    if (acceptHighlightedMenuItem()) {
       return;
     }
     const raw = composerText().trim();
@@ -1082,30 +1476,6 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
     composerText.set("");
     pendingImages.set([]);
     void launchTurn({ userText: raw, images: imgs });
-  }
-
-  function selectSlashItem(id: string) {
-    if (id === "__compact__") {
-      composerText.set("");
-      void runCompact();
-      return;
-    }
-    if (id === "__new__") {
-      composerText.set("");
-      void startNewSession();
-      return;
-    }
-    if (id.startsWith("skill:")) {
-      const skillName = id.slice("skill:".length);
-      composerText.set(`请加载并使用技能 ${skillName}：`);
-    }
-  }
-
-  function selectAtFile(relPath: string) {
-    const tok = atToken();
-    if (!tok) return;
-    composerText.set(applyAtCompletion(composerText(), tok.startIndex, relPath));
-    atFiles.set([]);
   }
 
   async function pickAttachment() {
@@ -1131,19 +1501,6 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
     };
     pendingImages.set([...pendingImages(), item]);
   }
-
-  const historyMenuEntries = computed<MenuEntry[]>(() => {
-    const list = sessions();
-    if (list.length === 0) {
-      return [{ id: "__empty__", label: t("ai.panel.historyEmpty"), disabled: true }];
-    }
-    return list.map((s) => ({
-      id: s.session_id,
-      label: s.title || t("ai.panel.newSession"),
-      checked: s.session_id === activeSessionId(),
-      note: String(s.message_count),
-    }));
-  });
 
   const modelMenuEntries = computed<MenuEntry[]>(() => {
     const list = availableModels();
@@ -1219,7 +1576,7 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
           testID="ai-panel-resize-handle"
           class="hover:bg-primary/20"
           style={{
-            width: 4,
+            width: SPACE[4],
             height: "100%",
             cursor: "ew-resize",
           }}
@@ -1257,15 +1614,16 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
             boxShadow: panelShadow(),
           }}
         >
-          {/* 1. Panel Header */}
+          {/* 1. Panel Header: aligned to main Toolbar height (B8), fixed title + 3 icons (D3) */}
           <View
             class="border-b border-border"
             style={{
-              height: CONTROL.lg + SPACE[8],
+              height: TOOLBAR,
               paddingHorizontal: SPACE[12],
               flexDirection: "row",
               alignItems: "center",
               gap: SPACE[6],
+              flexShrink: 0,
             }}
           >
             <Text
@@ -1281,7 +1639,7 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
               }}
               class="text-foreground"
             >
-              {activeSessionTitle() || t("ai.panel.title")}
+              {t("ai.panel.title")}
             </Text>
             <IconBtn
               testID="ai-panel-new-btn"
@@ -1289,16 +1647,28 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
               tooltip={tip(t("ai.panel.newSession"))}
               onPress={() => void startNewSession()}
             />
-            <AppMenu
-              entries={historyMenuEntries()}
-              onSelect={(id) => {
-                if (id !== "__empty__") void selectSession(id);
+            <Popover
+              open={historyOpen()}
+              onOpenChange={(e) => {
+                historyOpen.set(e.open);
+                if (!e.open) confirmDeleteId.set(undefined);
               }}
+              placement="bottom"
               align="end"
+              offset={SPACE[4]}
+              popupClass="bg-popover border border-border"
+              popupStyle={{
+                width: 280,
+                maxHeight: 320,
+                borderRadius: RADIUS.md,
+                padding: SPACE[4],
+                boxShadow: popoverShadow(),
+              }}
               trigger={
                 <View
                   testID="ai-panel-history-btn"
                   tooltip={tip(t("ai.panel.history"))}
+                  onPress={() => historyOpen.set(!historyOpen())}
                   class={`hover:bg-muted active:bg-accent ${FOCUS_RING}`}
                   style={{
                     width: CONTROL.sm,
@@ -1312,13 +1682,129 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
                   <Icon name="history" size="sm" tone="secondary-foreground" />
                 </View>
               }
-            />
-            <IconBtn
-              testID="ai-panel-delete-btn"
-              icon="trash"
-              tooltip={tip(t("ai.panel.deleteSession"))}
-              onPress={() => void deleteCurrentSession()}
-            />
+            >
+              <View testID="ai-history-popover" style={{ gap: SPACE[2] }}>
+                <If when={sessions().length === 0}>
+                  <View style={{ padding: SPACE[12], alignItems: "center" }}>
+                    <Text
+                      style={{
+                        fontSize: FONT_SIZE.caption,
+                        lineHeight: LINE_HEIGHT.caption,
+                      }}
+                      class="text-muted-foreground"
+                    >
+                      {t("ai.panel.historyEmpty")}
+                    </Text>
+                  </View>
+                </If>
+                <If when={sessions().length > 0}>
+                  <Scroll smoothWheel style={{ maxHeight: 300 }}>
+                    <View style={{ gap: SPACE[2] }}>
+                      <Each of={sessions()} key={(s) => s.session_id}>
+                        {(s) => {
+                          const active = () => s().session_id === activeSessionId();
+                          const armed = () => confirmDeleteId() === s().session_id;
+                          return (
+                            <View
+                              testID={`ai-history-row-${s().session_id}`}
+                              class={active() ? "bg-accent" : "hover:bg-muted"}
+                              style={{
+                                height: CONTROL.md,
+                                paddingHorizontal: SPACE[8],
+                                borderRadius: RADIUS.sm,
+                                flexDirection: "row",
+                                alignItems: "center",
+                                gap: SPACE[6],
+                                ...colorTransition(),
+                              }}
+                            >
+                              <View
+                                onPress={() => void selectSession(s().session_id)}
+                                style={{
+                                  flex: 1,
+                                  minWidth: 0,
+                                  height: "100%",
+                                  flexDirection: "row",
+                                  alignItems: "center",
+                                  gap: SPACE[6],
+                                }}
+                              >
+                                <View style={{ width: SPACE[12], alignItems: "center" }}>
+                                  <If when={active()}>
+                                    <Icon name="check" size="sm" tone="primary" />
+                                  </If>
+                                </View>
+                                <Text
+                                  style={{
+                                    flex: 1,
+                                    minWidth: 0,
+                                    fontSize: FONT_SIZE.caption,
+                                    lineHeight: LINE_HEIGHT.caption,
+                                    numberOfLines: 1,
+                                    textOverflow: "ellipsis",
+                                  }}
+                                  class="text-foreground"
+                                >
+                                  {s().title || t("ai.panel.newSession")}
+                                </Text>
+                                <Text
+                                  style={{
+                                    fontSize: FONT_SIZE.micro,
+                                    lineHeight: LINE_HEIGHT.micro,
+                                    fontVariant: ["tabular-nums"],
+                                    flexShrink: 0,
+                                    numberOfLines: 1,
+                                    textOverflow: "ellipsis",
+                                  }}
+                                  class="text-muted-foreground"
+                                >
+                                  {(() => {
+                                    const ms = Date.parse(s().updated_at);
+                                    return Number.isFinite(ms)
+                                      ? formatRelativeTime(Math.floor(ms / 1000), locale())
+                                      : "";
+                                  })()}
+                                </Text>
+                              </View>
+                              <View
+                                testID={`ai-history-delete-${s().session_id}`}
+                                onPress={() => void deleteHistorySession(s().session_id)}
+                                class={`hover:bg-destructive/15 ${FOCUS_RING}`}
+                                style={{
+                                  height: CONTROL.sm,
+                                  paddingHorizontal: armed() ? SPACE[6] : SPACE[4],
+                                  borderRadius: RADIUS.sm,
+                                  alignItems: "center",
+                                  justifyContent: "center",
+                                  flexShrink: 0,
+                                }}
+                              >
+                                <If when={armed()}>
+                                  <Text
+                                    style={{
+                                      fontSize: FONT_SIZE.micro,
+                                      lineHeight: LINE_HEIGHT.micro,
+                                      numberOfLines: 1,
+                                      textOverflow: "ellipsis",
+                                    }}
+                                    class="text-destructive"
+                                  >
+                                    {t("ai.panel.deleteSessionConfirm")}
+                                  </Text>
+                                </If>
+                                <If when={!armed()}>
+                                  <Icon name="trash" size="sm" tone="muted-foreground" />
+                                </If>
+                              </View>
+                            </View>
+                          );
+                        }}
+                      </Each>
+                    </View>
+                  </Scroll>
+                </If>
+              </View>
+            </Popover>
             <IconBtn
               testID="ai-panel-close-btn"
               icon="x"
@@ -1371,219 +1857,77 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
                   lastScrollY = y;
                 }}
               >
-                <If when={timeline().length === 0}>
-                  <View testID="ai-panel-welcome" style={{ gap: SPACE[12], paddingTop: SPACE[8] }}>
-                    <Text
-                      style={{
-                        fontSize: FONT_SIZE.caption,
-                        lineHeight: LINE_HEIGHT.caption,
-                      }}
-                      class="text-muted-foreground"
-                    >
-                      {t("ai.panel.welcomeHint")}
-                    </Text>
-                    <If when={skills().length > 0}>
-                      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: SPACE[6] }}>
-                        <Each of={skills().slice(0, 4)} key={(s) => s.name}>
-                          {(sk) => (
-                            <View
-                              testID={`ai-skill-chip-${sk().name}`}
-                              onPress={() => selectSlashItem(`skill:${sk().name}`)}
-                              class={`bg-muted hover:bg-accent border border-border ${FOCUS_RING}`}
-                              style={{
-                                height: CONTROL.sm,
-                                paddingHorizontal: SPACE[8],
-                                borderRadius: RADIUS.sm,
-                                justifyContent: "center",
-                                ...colorTransition(),
-                              }}
-                            >
-                              <Text
-                                style={{
-                                  fontSize: FONT_SIZE.micro,
-                                  lineHeight: LINE_HEIGHT.micro,
-                                  numberOfLines: 1,
-                                  textOverflow: "ellipsis",
-                                }}
-                                class="text-secondary-foreground"
-                              >
-                                {`/${sk().name}`}
-                              </Text>
-                            </View>
-                          )}
-                        </Each>
-                      </View>
-                    </If>
-                  </View>
-                </If>
-
+                {/* Empty configured session stays cleanly blank (D4) */}
                 <Each of={timeline()} key={(entry) => entry.id}>
                   {(entrySignal) => {
                     const entry = () => entrySignal();
 
                     return (
-                      <View style={{ gap: SPACE[8] }}>
-                        {/* User Message Bubble (right-aligned) */}
+                      <View style={{ gap: SPACE[8], minWidth: 0 }}>
+                        {/* User Message Bubble */}
                         <If when={entry().kind === "user"}>
                           {(() => {
                             const u = () => entry() as Extract<TimelineEntry, { kind: "user" }>;
-                            const isEditing = () => editingUserMsgId() === u().id;
                             return (
-                              <View
-                                testID={`ai-user-msg-${u().id}`}
-                                class="group"
-                                style={{
-                                  flexDirection: "row",
-                                  justifyContent: "flex-end",
-                                  alignItems: "flex-start",
-                                  gap: SPACE[6],
+                              <UserMessageRow
+                                msg={u}
+                                editing={() => editingUserMsgId() === u().id}
+                                editingText={() => editingUserText()}
+                                onChangeEditText={(v) => editingUserText.set(v)}
+                                onStartEdit={() => {
+                                  editingUserMsgId.set(u().id);
+                                  editingUserText.set(u().text);
                                 }}
-                              >
-                                <If when={!isEditing() && !aiRunning()}>
-                                  <View
-                                    class="opacity-0 group-hover:opacity-100"
-                                    style={{ flexDirection: "row", gap: SPACE[2], paddingTop: SPACE[4] }}
-                                  >
-                                    <IconBtn
-                                      testID={`ai-user-edit-${u().id}`}
-                                      icon="pencil"
-                                      tooltip={tip(t("ai.panel.editResend"))}
-                                      onPress={() => {
-                                        editingUserMsgId.set(u().id);
-                                        editingUserText.set(u().text);
-                                      }}
-                                    />
-                                    <IconBtn
-                                      icon="copy"
-                                      tooltip={tip(t("ai.panel.copy"))}
-                                      onPress={() => {
-                                        void Clipboard.writeText(u().text);
-                                        showToast({ tone: "success", text: t("ai.panel.copied") });
-                                      }}
-                                    />
-                                  </View>
-                                </If>
-
-                                <View
-                                  class="bg-accent"
-                                  style={{
-                                    maxWidth: "85%",
-                                    borderRadius: RADIUS.lg,
-                                    paddingHorizontal: SPACE[12],
-                                    paddingVertical: SPACE[8],
-                                    gap: SPACE[8],
-                                  }}
-                                >
-                                  <If when={u().imageUris.length > 0}>
-                                    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: SPACE[6] }}>
-                                      <Each of={u().imageUris} key={(uri) => uri.slice(0, 48)}>
-                                        {(uri) => (
-                                          <Image
-                                            src={uri()}
-                                            style={{
-                                              width: 72,
-                                              height: 72,
-                                              borderRadius: RADIUS.sm,
-                                            }}
-                                          />
-                                        )}
-                                      </Each>
-                                    </View>
-                                  </If>
-
-                                  <If when={!isEditing()}>
-                                    <Text
-                                      style={{
-                                        fontSize: FONT_SIZE.body,
-                                        lineHeight: LINE_HEIGHT.body,
-                                      }}
-                                      class="text-foreground"
-                                    >
-                                      {u().text}
-                                    </Text>
-                                  </If>
-
-                                  <If when={isEditing()}>
-                                    <View style={{ gap: SPACE[8], minWidth: 220 }}>
-                                      <Input
-                                        testID={`ai-user-edit-input-${u().id}`}
-                                        multiline
-                                        value={editingUserText()}
-                                        onChange={(e) => editingUserText.set(e.value)}
-                                        class="bg-card border border-border text-foreground"
-                                        style={{
-                                          minHeight: 56,
-                                          borderRadius: RADIUS.sm,
-                                          padding: SPACE[8],
-                                          fontSize: FONT_SIZE.body,
-                                        }}
-                                      />
-                                      <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: SPACE[6] }}>
-                                        <Btn
-                                          size="sm"
-                                          variant="ghost"
-                                          label={t("common.cancel")}
-                                          onPress={() => editingUserMsgId.set(undefined)}
-                                        />
-                                        <Btn
-                                          testID={`ai-user-edit-submit-${u().id}`}
-                                          size="sm"
-                                          variant="primary"
-                                          label={t("ai.panel.saveResend")}
-                                          onPress={() => {
-                                            const nextText = editingUserText().trim();
-                                            const targetId = u().id;
-                                            editingUserMsgId.set(undefined);
-                                            if (nextText) {
-                                              void launchTurn({
-                                                userText: nextText,
-                                                editMessageId: targetId,
-                                              });
-                                            }
-                                          }}
-                                        />
-                                      </View>
-                                    </View>
-                                  </If>
-                                </View>
-                              </View>
+                                onCancelEdit={() => editingUserMsgId.set(undefined)}
+                                onSubmitEdit={() => {
+                                  const nextText = editingUserText().trim();
+                                  const targetId = u().id;
+                                  editingUserMsgId.set(undefined);
+                                  if (nextText) {
+                                    void launchTurn({
+                                      userText: nextText,
+                                      editMessageId: targetId,
+                                    });
+                                  }
+                                }}
+                              />
                             );
                           })()}
                         </If>
 
-                        {/* Assistant Message (flat surface, no bubble border) */}
+                        {/* Assistant Message Turn: step-ordered (A1), process disclosure (D1), hover-only usage (D6) */}
                         <If when={entry().kind === "assistant"}>
                           {(() => {
                             const a = () =>
                               entry() as Extract<TimelineEntry, { kind: "assistant" }>;
                             return (
-                              <View testID={`ai-assistant-msg-${a().id}`} style={{ gap: SPACE[8] }}>
-                                <If when={a().thinking.trim().length > 0 || a().thinkingActive}>
-                                  <ThinkingBlock
-                                    text={() => a().thinking}
-                                    active={() => a().thinkingActive}
-                                  />
-                                </If>
+                              <View
+                                testID={`ai-assistant-msg-${a().id}`}
+                                class="group"
+                                style={{ gap: SPACE[8], minWidth: 0 }}
+                              >
+                                <Each of={a().steps} key={(step) => step.id}>
+                                  {(stepSig) => {
+                                    const step = () => stepSig();
+                                    return (
+                                      <View style={{ gap: SPACE[6], minWidth: 0 }}>
+                                        {/* Actual order: text emitted before tools, then process disclosure */}
+                                        <If when={step().text.trim().length > 0}>
+                                          <AssistantMarkdownBlock
+                                            text={() => step().text}
+                                            streaming={() => a().streaming}
+                                          />
+                                        </If>
+                                        <StepProcessDisclosure
+                                          step={step}
+                                          turnStreaming={() => a().streaming}
+                                        />
+                                      </View>
+                                    );
+                                  }}
+                                </Each>
 
-                                <If when={a().tools.length > 0}>
-                                  <ToolCallGroup tools={() => a().tools} />
-                                </If>
-
-                                <If when={a().text.trim().length > 0}>
-                                  <TextView
-                                    markdown={a().text}
-                                    options={{ streaming: a().streaming, math: true }}
-                                    selectable
-                                    codeBlockActions={[{ id: "copy", label: t("ai.panel.copy") }]}
-                                    onCodeBlockAction={(e) => {
-                                      if (e.id === "copy") {
-                                        void Clipboard.writeText(e.code.code);
-                                        showToast({ tone: "success", text: t("ai.panel.copied") });
-                                      }
-                                    }}
-                                  />
-                                </If>
-
+                                {/* Per-turn stats fade in on hover only (D6) */}
                                 <If
                                   when={
                                     !a().streaming &&
@@ -1593,6 +1937,7 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
                                   }
                                 >
                                   <View
+                                    class="opacity-0 group-hover:opacity-100"
                                     style={{
                                       flexDirection: "row",
                                       justifyContent: "flex-end",
@@ -1669,39 +2014,50 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
                           </View>
                         </If>
 
-                        {/* Error Banner */}
+                        {/* Plain-language Error Banner (A5) */}
                         <If when={entry().kind === "error"}>
-                          <View
-                            testID={`ai-error-${entry().id}`}
-                            class="bg-muted border border-border"
-                            style={{
-                              padding: SPACE[8],
-                              borderRadius: RADIUS.sm,
-                              flexDirection: "row",
-                              alignItems: "center",
-                              gap: SPACE[8],
-                            }}
-                          >
-                            <Icon name="circleAlert" size="sm" tone="destructive" />
-                            <Text
-                              style={{
-                                flex: 1,
-                                minWidth: 0,
-                                fontSize: FONT_SIZE.caption,
-                                lineHeight: LINE_HEIGHT.caption,
-                              }}
-                              class="text-destructive"
-                            >
-                              {(entry() as Extract<TimelineEntry, { kind: "error" }>).message}
-                            </Text>
-                          </View>
+                          {(() => {
+                            const errEntry = () =>
+                              entry() as Extract<TimelineEntry, { kind: "error" }>;
+                            return (
+                              <ErrorBannerRow
+                                entry={errEntry}
+                                onOpenSettings={() => bridge.openAiSettings?.()}
+                                onRetry={() => retryLastError(errEntry().id)}
+                              />
+                            );
+                          })()}
                         </If>
                       </View>
                     );
                   }}
                 </Each>
 
-                {/* Step-limit pause guardrail */}
+                {/* In-progress `/compact` indicator row (A6) */}
+                <If when={compacting()}>
+                  <View
+                    testID="ai-compacting-row"
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: SPACE[6],
+                      paddingVertical: SPACE[4],
+                    }}
+                  >
+                    <Icon name="activity" size="sm" tone="muted-foreground" />
+                    <Text
+                      style={{
+                        fontSize: FONT_SIZE.caption,
+                        lineHeight: LINE_HEIGHT.caption,
+                      }}
+                      class="text-muted-foreground"
+                    >
+                      {t("ai.panel.compacting")}
+                    </Text>
+                  </View>
+                </If>
+
+                {/* Step-limit pause guardrail (C9) */}
                 <If when={pausedAtStepLimit() && !aiRunning()}>
                   <View
                     testID="ai-step-limit-banner"
@@ -1720,10 +2076,11 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
                         minWidth: 0,
                         fontSize: FONT_SIZE.caption,
                         lineHeight: LINE_HEIGHT.caption,
+                        fontVariant: ["tabular-nums"],
                       }}
                       class="text-secondary-foreground"
                     >
-                      {t("ai.panel.stepLimitBanner")}
+                      {t("ai.panel.stepLimitBanner", { steps: pausedStepCount() })}
                     </Text>
                     <Btn
                       testID="ai-continue-run-btn"
@@ -1737,7 +2094,7 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
               </Scroll>
             </If>
 
-            {/* Floating "Back to bottom" pill */}
+            {/* Floating "Back to bottom" pill with popover background + shadow (B9) */}
             <If when={userScrolledUp() && availableModels().length > 0}>
               <View
                 style={{
@@ -1749,115 +2106,174 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
                   pointerEvents: "box-none",
                 }}
               >
-                <Btn
+                <View
                   testID="ai-scroll-bottom-btn"
-                  size="sm"
-                  icon="arrowDown"
-                  label={t("ai.panel.scrollToBottom")}
                   onPress={() => scrollToBottom(true)}
-                />
+                  class={`bg-popover border border-border hover:bg-muted ${FOCUS_RING}`}
+                  style={{
+                    height: CONTROL.sm,
+                    paddingHorizontal: SPACE[12],
+                    borderRadius: RADIUS.full,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: SPACE[4],
+                    boxShadow: popoverShadow(),
+                    ...colorTransition(),
+                  }}
+                >
+                  <Icon name="arrowDown" size="sm" tone="secondary-foreground" />
+                  <Text
+                    style={{
+                      fontSize: FONT_SIZE.micro,
+                      lineHeight: LINE_HEIGHT.micro,
+                      numberOfLines: 1,
+                      textOverflow: "ellipsis",
+                    }}
+                    class="text-secondary-foreground"
+                  >
+                    {t("ai.panel.scrollToBottom")}
+                  </Text>
+                </View>
               </View>
             </If>
           </View>
 
-          {/* 3. Bottom Composer Box */}
+          {/* 3. Bottom Composer Box (with anchored floating `/` & `@` overlays, A3 / A4 / A9) */}
           <If when={availableModels().length > 0}>
-            <View style={{ padding: SPACE[12], gap: SPACE[6] }}>
-              {/* `/` Slash Commands Popup */}
-              <If when={slashItems().length > 0}>
+            <View style={{ padding: SPACE[12], position: "relative" }}>
+              {/* `/` Slash Commands Floating Overlay (anchored above composer, no layout shift) */}
+              <If when={visibleSlashItems().length > 0}>
                 <View
                   testID="ai-slash-menu"
                   class="bg-popover border border-border"
                   style={{
+                    position: "absolute",
+                    bottom: "100%",
+                    left: SPACE[12],
+                    right: SPACE[12],
+                    marginBottom: SPACE[4],
+                    zIndex: 30,
                     borderRadius: RADIUS.md,
                     padding: SPACE[4],
                     gap: SPACE[2],
+                    boxShadow: popoverShadow(),
                   }}
                 >
-                  <Each of={slashItems().slice(0, 6)} key={(it) => it.id}>
-                    {(it) => (
-                      <View
-                        testID={`ai-slash-item-${it().id}`}
-                        onPress={() => selectSlashItem(it().id)}
-                        class={`hover:bg-muted ${FOCUS_RING}`}
-                        style={{
-                          height: CONTROL.md,
-                          paddingHorizontal: SPACE[8],
-                          borderRadius: RADIUS.sm,
-                          flexDirection: "row",
-                          alignItems: "center",
-                          gap: SPACE[8],
-                        }}
-                      >
-                        <Text
+                  <Each of={visibleSlashItems()} key={(it) => it.id}>
+                    {(it, idx) => {
+                      const highlighted = () => idx() === menuHighlightIdx();
+                      return (
+                        <View
+                          testID={`ai-slash-item-${it().id}`}
+                          onPress={() => selectSlashItem(it().id)}
+                          class={highlighted() ? `bg-accent ${FOCUS_RING}` : `hover:bg-muted ${FOCUS_RING}`}
                           style={{
-                            fontSize: FONT_SIZE.caption,
-                            lineHeight: LINE_HEIGHT.caption,
-                            fontFamily: MONO,
-                            numberOfLines: 1,
-                            textOverflow: "ellipsis",
+                            height: CONTROL.md,
+                            paddingHorizontal: SPACE[8],
+                            borderRadius: RADIUS.sm,
+                            flexDirection: "row",
+                            alignItems: "center",
+                            gap: SPACE[8],
                           }}
-                          class="text-foreground"
                         >
-                          {it().label}
-                        </Text>
-                        <Text
-                          style={{
-                            flex: 1,
-                            minWidth: 0,
-                            fontSize: FONT_SIZE.micro,
-                            lineHeight: LINE_HEIGHT.micro,
-                            numberOfLines: 1,
-                            textOverflow: "ellipsis",
-                          }}
-                          class="text-muted-foreground"
-                        >
-                          {it().desc}
-                        </Text>
-                      </View>
-                    )}
+                          <Text
+                            style={{
+                              fontSize: FONT_SIZE.caption,
+                              lineHeight: LINE_HEIGHT.caption,
+                              fontFamily: MONO,
+                              numberOfLines: 1,
+                              textOverflow: "ellipsis",
+                            }}
+                            class="text-foreground"
+                          >
+                            {it().label}
+                          </Text>
+                          <Text
+                            style={{
+                              flex: 1,
+                              minWidth: 0,
+                              fontSize: FONT_SIZE.micro,
+                              lineHeight: LINE_HEIGHT.micro,
+                              numberOfLines: 1,
+                              textOverflow: "ellipsis",
+                            }}
+                            class="text-muted-foreground"
+                          >
+                            {it().desc}
+                          </Text>
+                        </View>
+                      );
+                    }}
                   </Each>
                 </View>
               </If>
 
-              {/* `@` File Autocomplete Popup */}
-              <If when={atFiles().length > 0 && slashItems().length === 0}>
+              {/* `@` File Autocomplete Floating Overlay (same row height as `/`, dimmed directory prefix C8) */}
+              <If when={visibleAtFiles().length > 0}>
                 <View
                   testID="ai-at-menu"
                   class="bg-popover border border-border"
                   style={{
+                    position: "absolute",
+                    bottom: "100%",
+                    left: SPACE[12],
+                    right: SPACE[12],
+                    marginBottom: SPACE[4],
+                    zIndex: 30,
                     borderRadius: RADIUS.md,
                     padding: SPACE[4],
                     gap: SPACE[2],
+                    boxShadow: popoverShadow(),
                   }}
                 >
-                  <Each of={atFiles().slice(0, 6)} key={(f) => f}>
-                    {(f) => (
-                      <View
-                        testID={`ai-at-item-${f()}`}
-                        onPress={() => selectAtFile(f())}
-                        class={`hover:bg-muted ${FOCUS_RING}`}
-                        style={{
-                          height: CONTROL.sm,
-                          paddingHorizontal: SPACE[8],
-                          borderRadius: RADIUS.sm,
-                          justifyContent: "center",
-                        }}
-                      >
-                        <Text
+                  <Each of={visibleAtFiles()} key={(f) => f}>
+                    {(f, idx) => {
+                      const highlighted = () => idx() === menuHighlightIdx();
+                      const parts = () => splitRelativePath(f());
+                      return (
+                        <View
+                          testID={`ai-at-item-${f()}`}
+                          onPress={() => selectAtFile(f())}
+                          class={highlighted() ? `bg-accent ${FOCUS_RING}` : `hover:bg-muted ${FOCUS_RING}`}
                           style={{
-                            fontSize: FONT_SIZE.caption,
-                            lineHeight: LINE_HEIGHT.caption,
-                            fontFamily: MONO,
-                            numberOfLines: 1,
-                            textOverflow: "ellipsis",
+                            height: CONTROL.md,
+                            paddingHorizontal: SPACE[8],
+                            borderRadius: RADIUS.sm,
+                            flexDirection: "row",
+                            alignItems: "center",
                           }}
-                          class="text-foreground"
                         >
-                          {f()}
-                        </Text>
-                      </View>
-                    )}
+                          <If when={parts().dir.length > 0}>
+                            <Text
+                              style={{
+                                fontSize: FONT_SIZE.caption,
+                                lineHeight: LINE_HEIGHT.caption,
+                                fontFamily: MONO,
+                                flexShrink: 1,
+                                numberOfLines: 1,
+                                textOverflow: "ellipsis",
+                              }}
+                              class="text-muted-foreground"
+                            >
+                              {parts().dir}
+                            </Text>
+                          </If>
+                          <Text
+                            style={{
+                              fontSize: FONT_SIZE.caption,
+                              lineHeight: LINE_HEIGHT.caption,
+                              fontFamily: MONO,
+                              flexShrink: 0,
+                              numberOfLines: 1,
+                              textOverflow: "ellipsis",
+                            }}
+                            class="text-foreground"
+                          >
+                            {parts().file}
+                          </Text>
+                        </View>
+                      );
+                    }}
                   </Each>
                 </View>
               </If>
@@ -1908,8 +2324,13 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
                 <Input
                   testID="ai-composer-input"
                   multiline
+                  submitBehavior="submit"
                   value={composerText()}
-                  onChange={(e) => composerText.set(e.value)}
+                  onChange={(e) => {
+                    composerText.set(e.value);
+                    menuDismissedFor.set(null);
+                  }}
+                  onKeyDown={handleComposerKeyDown}
                   onSubmit={handleSend}
                   placeholder={
                     aiMode() === "ask"
@@ -1956,7 +2377,9 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
                         selectedProviderId.set(found.providerId);
                         selectedModelId.set(found.modelId);
                         const m = activeModelConfig();
-                        selectedReasoning.set(m?.reasoning_effort ?? "default");
+                        if (m?.reasoning_effort && m.reasoning_effort !== "default") {
+                          selectedReasoning.set(m.reasoning_effort);
+                        }
                       }
                     }}
                     align="start"
@@ -1969,20 +2392,25 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
                     }
                   />
 
-                  <AppMenu
-                    entries={reasoningEntries()}
-                    onSelect={(level) =>
-                      selectedReasoning.set(level as AiReasoningEffort)
-                    }
-                    align="start"
-                    trigger={
-                      <CompactTrigger
-                        testID="ai-reasoning-trigger"
-                        label={t(reasoningLabelKey(selectedReasoning()))}
-                        maxWidth={68}
-                      />
-                    }
-                  />
+                  {/* Reasoning effort selector: only shown for reasoning-capable models (B4 / D5) */}
+                  <If when={showReasoningSelector()}>
+                    <AppMenu
+                      entries={reasoningEntries()}
+                      onSelect={(level) =>
+                        selectedReasoning.set(level as AiReasoningEffort)
+                      }
+                      align="start"
+                      trigger={
+                        <CompactTrigger
+                          testID="ai-reasoning-trigger"
+                          label={t("ai.panel.thinkingEffortTrigger", {
+                            level: t(reasoningLabelKey(selectedReasoning())),
+                          })}
+                          maxWidth={88}
+                        />
+                      }
+                    />
+                  </If>
 
                   <View style={{ flex: 1 }} />
 
@@ -2017,9 +2445,10 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
                       alignItems: "center",
                       justifyContent: "center",
                       opacity:
-                        !aiRunning() &&
-                        !composerText().trim() &&
-                        pendingImages().length === 0
+                        compacting() ||
+                        (!aiRunning() &&
+                          !composerText().trim() &&
+                          pendingImages().length === 0)
                           ? 0.45
                           : 1,
                       ...colorTransition(),

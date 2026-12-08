@@ -84,6 +84,7 @@ export interface AiConnectionTestResponse {
   status?: number;
   latencyMs: number;
   modelCount?: number;
+  errorCode?: string;
   error?: string;
 }
 
