@@ -1,4 +1,5 @@
 import { describe, expect, open, test } from "nsh/test";
+import { languagePref, systemLocale } from "./i18n";
 import { formatStopwatch, verdictTone, type CaseResult } from "./practice/benchStore";
 import { firstCompileError, formatLimits, headline, summaryParts, verdictState } from "./practice/miniWindow";
 import { firstDiffLine, splitLines } from "./practice/SampleList";
@@ -27,6 +28,8 @@ describe("Phase 11C practice workbench helpers", () => {
   });
 
   test("mini window result area: headline, summary, limits and the first difference", () => {
+    systemLocale.set("zh-CN");
+    languagePref.set("system");
     expect(formatLimits(1000, 512)).toBe("1 s  512 MB");
     expect(formatLimits(1500, 256)).toBe("1500 ms  256 MB");
     expect(firstCompileError("main.cpp: In function 'int main()':\nmain.cpp:12:5: error: expected ';' before '}' token\n")).toBe("第 12 行  expected ';' before '}' token");
@@ -56,6 +59,8 @@ describe("Phase 11C practice workbench helpers", () => {
   });
 
   test("做题 entries: flat by activity by default; grouped only by the chosen mode", () => {
+    systemLocale.set("zh-CN");
+    languagePref.set("system");
     const item = (key: string, platform: string, problem_key: string, at: number, status: PracticeLogItem["status"] = "todo"): PracticeLogItem => ({ key, platform, problem_key, status, added_at: at, updated_at: at });
     const view: PracticeView = {
       vp_groups: [],
