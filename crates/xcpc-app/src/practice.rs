@@ -450,6 +450,135 @@ pub fn practice_view_with_resolver(
             })
             .chain(board_items),
     );
+    // Merge synced OJ problems automatically into Practice (Phase 11 §2.1),
+    // skipping any already tracked via VP bindings, contest groups, manual logs, or explicit Clear.
+    {
+        let mut seen_keys: std::collections::HashSet<(String, String)> =
+            std::collections::HashSet::new();
+        for g in &vp_groups {
+            for p in g.problems.iter().chain(g.removed.iter()) {
+                if let (Some(plat), Some(pk)) = (&p.platform, &p.problem_key) {
+                    seen_keys.insert((plat.trim().to_ascii_lowercase(), pk.trim().to_ascii_lowercase()));
+                }
+            }
+        }
+        for g in &contest_groups {
+            for p in &g.problems {
+                seen_keys.insert((
+                    p.platform.trim().to_ascii_lowercase(),
+                    p.problem_key.trim().to_ascii_lowercase(),
+                ));
+            }
+        }
+        for p in &loose_all {
+            seen_keys.insert((
+                p.platform.trim().to_ascii_lowercase(),
+                p.problem_key.trim().to_ascii_lowercase(),
+            ));
+        }
+        let mut cleared_at: HashMap<(String, String), i64> = HashMap::new();
+        for e in &logs {
+            if let Some(ref src) = e.source {
+                let k = (
+                    src.platform.trim().to_ascii_lowercase(),
+                    src.id.trim().to_ascii_lowercase(),
+                );
+                let ts = parse_rfc3339_to_unix_secs(&e.at).unwrap_or(0);
+                if e.status == TrainingLogStatus::Clear {
+                    cleared_at.insert(k, ts);
+                } else {
+                    cleared_at.remove(&k);
+                }
+            }
+        }
+        if let Ok(subs) = db.list_submissions(None) {
+            struct OjAgg {
+                platform: String,
+                problem_key: String,
+                title: Option<String>,
+                url: Option<String>,
+                ac: bool,
+                latest_at: i64,
+                earliest_at: i64,
+            }
+            let mut oj_map: HashMap<(String, String), OjAgg> = HashMap::new();
+            for sub in subs {
+                let p_low = sub.platform.trim().to_ascii_lowercase();
+                let k_low = sub.problem_key.trim().to_ascii_lowercase();
+                if p_low.is_empty() || k_low.is_empty() || p_low == "local" || p_low == "board" {
+                    continue;
+                }
+                let canon = (p_low.clone(), k_low.clone());
+                if seen_keys.contains(&canon) {
+                    continue;
+                }
+                let is_ac = matches!(
+                    sub.verdict.trim().to_ascii_uppercase().as_str(),
+                    "AC" | "OK" | "ACCEPTED"
+                );
+                let agg = oj_map.entry(canon).or_insert_with(|| OjAgg {
+                    platform: p_low,
+                    problem_key: sub.problem_key.clone(),
+                    title: sub.problem_title.clone(),
+                    url: sub.problem_url.clone(),
+                    ac: false,
+                    latest_at: sub.submitted_at,
+                    earliest_at: sub.submitted_at,
+                });
+                agg.ac |= is_ac;
+                if sub.submitted_at > agg.latest_at {
+                    agg.latest_at = sub.submitted_at;
+                }
+                if sub.submitted_at > 0
+                    && (agg.earliest_at == 0 || sub.submitted_at < agg.earliest_at)
+                {
+                    agg.earliest_at = sub.submitted_at;
+                }
+                if agg.title.is_none() && sub.problem_title.is_some() {
+                    agg.title = sub.problem_title;
+                }
+                if agg.url.is_none() && sub.problem_url.is_some() {
+                    agg.url = sub.problem_url;
+                }
+            }
+            for (canon, agg) in oj_map {
+                if let Some(&c_at) = cleared_at.get(&canon)
+                    && c_at >= agg.latest_at
+                {
+                    continue;
+                }
+                let key = format!("{}:{}", canon.0, canon.1);
+                let title = agg.title.and_then(|t| {
+                    let s = xcpc_domain::strip_problem_id_prefix(
+                        &t,
+                        &agg.problem_key,
+                        Some(&agg.platform),
+                    );
+                    (!s.is_empty()).then_some(s)
+                });
+                let difficulty = book.get_key(&key);
+                loose_all.push(PracticeLogItem {
+                    key,
+                    platform: agg.platform,
+                    problem_key: agg.problem_key,
+                    title,
+                    url: agg.url,
+                    difficulty,
+                    library_problem_id: None,
+                    status: if agg.ac {
+                        TrainingStatus::Ac
+                    } else {
+                        TrainingStatus::Attempted
+                    },
+                    added_at: agg.earliest_at,
+                    updated_at: agg.latest_at,
+                    contest_id: None,
+                    contest_name: None,
+                });
+            }
+        }
+    }
+
     let custom_groups = ws.read_practice_groups().map_err(storage)?.groups;
     let (done, loose) = loose_all.into_iter().partition(|item| is_done(item.status));
     Ok(PracticeView {

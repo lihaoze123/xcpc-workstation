@@ -20,13 +20,13 @@ import { isSafeExternalUrl } from "../info/infoLogic";
 import { AppMenu, type MenuEntry } from "../Menu";
 import { Modal } from "../Modal";
 import { noteCount } from "../notes/notesBridge";
-import { goSettings, notesEnabled } from "../store";
+import { goSettings, notesEnabled, preview } from "../store";
 import { popoverShadow } from "../theme";
 import { MONO } from "../theme";
 import { TitleBar, useWindowTitle } from "../TitleBar";
 import { colorTransition, CONTROL, FONT_WEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
 import { isEn } from "../training/locale";
-import { platformDisplayName, type PracticeStatus } from "../training/types";
+import { formatPlatformProblemKey, stripProblemIdPrefix, type PracticeStatus } from "../training/types";
 import {
   activateBench,
   benchAutoRun,
@@ -65,8 +65,8 @@ import {
   suspendBench,
   type BenchSibling,
 } from "./benchStore";
-import { SampleList, verdictWords } from "./SampleList";
-import { VerdictBadge, type VerdictState } from "./VerdictBadge";
+import { SampleList } from "./SampleList";
+import { type VerdictState } from "./VerdictBadge";
 
 export const BENCH_MINI_WINDOW_ID = "practice-mini";
 const WIDTH = 360;
@@ -108,15 +108,14 @@ export const benchVerdict = computed<VerdictState>(() => {
   return r.ok ? "ok" : "bad";
 });
 
-/** The line under the badge. */
+/** The status summary in the permanent status row (§5). */
 function verdictLine(): string {
   const r = benchReport();
   if (benchBusy() && !r) return t("bench.running");
-  if (!r) return (benchDetail()?.samples.length ?? 0) === 0 ? t("bench.noSamples") : t("bench.notRun");
+  if (!r) return t("bench.notRun");
   if (r.compile_error) return t("bench.compileError");
-  if (r.ok) return t("bench.passed", { passed: r.passed_cases, total: r.total_cases });
-  const first = r.cases.find((c) => c.verdict !== "AC" && c.verdict !== "NO_EXPECTED");
-  return t("bench.failedLine", { reason: verdictWords(first?.verdict ?? r.verdict), passed: r.passed_cases, total: r.total_cases });
+  if (r.ok) return t("bench.allPassed");
+  return t("bench.passed", { passed: r.passed_cases, total: r.total_cases });
 }
 
 function StopwatchPill() {
@@ -142,34 +141,43 @@ function StopwatchPill() {
   );
 }
 
-/** `洛谷 P1001` from the problem key. */
+/** `洛谷 P1000`, `CF 1900A`, etc. from the problem key (§2.5). */
 function sourceLabel(): string {
   const m = benchDetail()?.meta;
   if (!m) return "";
   const id = m.problem_key.includes(":") ? m.problem_key.slice(m.problem_key.indexOf(":") + 1) : m.problem_key;
-  return m.platform === "vp" ? t("bench.sourceVp", { id }) : `${platformDisplayName(m.platform, isEn())} ${id}`;
+  return m.platform === "vp" ? t("bench.sourceVp", { id }) : formatPlatformProblemKey(m.platform, id, isEn());
 }
 
 function limitsLabel(): string {
   const m = benchDetail()?.meta;
   if (!m) return "";
   const ms = m.time_limit_ms ?? 0;
-  return `${ms % 1000 === 0 ? `${ms / 1000}s` : `${ms}ms`}  ${m.memory_limit_mb ?? 0}MB`;
+  return `${ms % 1000 === 0 ? `${ms / 1000}s` : `${ms}ms`} ${m.memory_limit_mb ?? 0}MB`;
 }
 
-/** The title bar's one line: source, id and title, then the limits in a quiet tone. */
+/** The title bar's one line (§5): problem-ID muted, title primary, limits muted. */
 function TitleLine() {
-  const name = () => {
-    const title = benchDetail()?.meta.title;
-    if (!title) return t("bench.miniTitle");
-    const src = sourceLabel();
-    return src ? `${src} ${title}` : title;
+  const src = () => sourceLabel();
+  const titleText = () => {
+    const m = benchDetail()?.meta;
+    if (!m) return t("bench.miniTitle");
+    const id = m.problem_key.includes(":") ? m.problem_key.slice(m.problem_key.indexOf(":") + 1) : m.problem_key;
+    const cleaned = stripProblemIdPrefix(m.title ?? "", id, m.platform);
+    return cleaned || (!src() ? t("bench.miniTitle") : "");
   };
   return (
-    <View testID="bench-meta" style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8], flexShrink: 1, minWidth: 0 }}>
-      <TruncText testID="bench-title" style={{ ...TYPE.body, fontWeight: FONT_WEIGHT.semibold, flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-foreground">
-        {name()}
-      </TruncText>
+    <View testID="bench-meta" style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6], flexShrink: 1, minWidth: 0 }}>
+      <If when={src()}>
+        <Text style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], flexShrink: 0, numberOfLines: 1 }} class="text-muted-foreground">
+          {src()}
+        </Text>
+      </If>
+      <If when={titleText()}>
+        <TruncText testID="bench-title" style={{ ...TYPE.body, fontWeight: FONT_WEIGHT.semibold, flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-foreground">
+          {titleText()}
+        </TruncText>
+      </If>
       <If when={benchDetail()}>
         <LimitsEditor />
       </If>
@@ -267,12 +275,12 @@ function ErrorLine() {
     }
   };
   return (
-    <View style={{ alignItems: "center", gap: SPACE[4], paddingHorizontal: SPACE[16] }}>
-      <Text testID="bench-error" style={{ ...TYPE.body, textAlign: "center" }} class="text-destructive">
+    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: SPACE[8] }}>
+      <Text testID="bench-error" style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-destructive">
         {short()}
       </Text>
       <If when={compiler()}>
-        <View testID="bench-error-settings" onPress={toSettings} class={`group ${FOCUS_RING}`} style={{ borderRadius: RADIUS.xs, paddingVertical: SPACE[2] }}>
+        <View testID="bench-error-settings" onPress={toSettings} class={`group ${FOCUS_RING}`} style={{ borderRadius: RADIUS.xs }}>
           <Text style={{ ...TYPE.caption, numberOfLines: 1 }} class="text-muted-foreground group-hover:text-foreground transition-colors">
             {t("bench.openToolchain")}
           </Text>
@@ -365,18 +373,19 @@ function BottomBar() {
     { separator: true, id: "sep-difficulty" },
     { header: true, id: "difficulty-header", label: t("difficulty.title") },
     ...DIFFICULTY_LEVELS.map((d) => ({ id: `difficulty:${d}`, label: difficultyLabel(d), level: d, checked: benchDifficulty() === d })),
-    { separator: true, id: "sep" },
-    { id: "clear", label: t("bench.removeFromPractice"), icon: "x" as const, disabled: benchStatus() === "none" },
   ]);
   const moreEntries = computed<MenuEntry[]>(() => [
+    { id: "page", label: t("bench.openPage"), icon: "externalLink", disabled: !benchDetail()?.meta.url },
+    { id: "reveal", label: t("bench.revealDir"), icon: "folderOpen", disabled: !benchDetail()?.dir },
+    { separator: true, id: "s1" },
     { id: "preview-bundled", label: t("bench.previewBundled"), icon: "fileCode" },
     { id: "asan", label: t("bench.runSanitized"), icon: "shieldCheck", disabled: running() },
-    { separator: true, id: "s1" },
-    ...CHECKERS.map((c) => ({ id: `checker:${c}`, label: t(`bench.checker.${c}`), checked: benchDetail()?.meta.checker === c })),
     { separator: true, id: "s2" },
-    { id: "auto", label: t("bench.autoRun"), checked: benchAutoRun() },
+    ...CHECKERS.map((c) => ({ id: `checker:${c}`, label: t(`bench.checker.${c}`), checked: benchDetail()?.meta.checker === c })),
     { separator: true, id: "s3" },
-    { id: "page", label: t("bench.openPage"), icon: "externalLink", disabled: !benchDetail()?.meta.url },
+    { id: "auto", label: t("bench.autoRun"), checked: benchAutoRun() },
+    { separator: true, id: "s4" },
+    { id: "remove", label: t("bench.removeFromPractice"), icon: "trash", destructive: true, disabled: benchStatus() === "none" },
   ]);
   const notes = () => {
     const key = benchKey();
@@ -438,7 +447,12 @@ function BottomBar() {
           else if (id === "asan") void runBench(true);
           else if (id === "auto") benchAutoRun.set(!benchAutoRun());
           else if (id === "page") openProblemPage();
-          else if (id.startsWith("checker:")) setChecker(id.slice("checker:".length));
+          else if (id === "reveal") {
+            const dir = benchDetail()?.dir;
+            if (dir) void preview.revealInFolder?.(dir);
+          } else if (id === "remove") {
+            if (setBenchStatus("clear")) saved.trigger();
+          } else if (id.startsWith("checker:")) setChecker(id.slice("checker:".length));
         }}
         trigger={<IconBtn testID="bench-more" icon="ellipsis" tooltip={tip(t("bench.more"))} />}
       />
@@ -512,7 +526,6 @@ function BundledCodeModal() {
           </View>
         </If>
         <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: SPACE[8] }}>
-          <Btn testID="bench-bundled-cancel" variant="ghost" label={t("common.close")} onPress={closeBundledPreview} />
           <Btn
             testID="bench-bundled-copy"
             variant="primary"
@@ -527,24 +540,39 @@ function BundledCodeModal() {
   );
 }
 
+function StatusDot(props: { state: VerdictState }) {
+  const cls = () => {
+    switch (props.state) {
+      case "ok":
+        return "bg-chart-2";
+      case "bad":
+      case "ce":
+        return "bg-destructive";
+      case "running":
+        return "bg-primary";
+      default:
+        return "bg-muted-foreground";
+    }
+  };
+  return <View testID="bench-verdict" class={cls()} style={{ width: 6, height: 6, borderRadius: RADIUS.full, flexShrink: 0 }} />;
+}
+
 export function BenchMiniContent() {
   useWindowTitle(() => benchDetail()?.meta.title ?? t("bench.miniTitle"));
   return (
     <View testID="bench-mini" class="bg-background" style={{ flex: 1, minHeight: 0, flexDirection: "column" }}>
       <TitleBar
         leading={<TitleLine />}
-        hoverGroup
         trailing={
-          // Unpinned, the pin waits for the title bar to be hovered; pinned, it stays as a reminder.
-          <View class={benchMiniPinned() ? undefined : "opacity-0 group-hover:opacity-100 transition-opacity"}>
-          <IconBtn
-            testID="bench-pin"
-            icon={benchMiniPinned() ? "pinOff" : "pin"}
-            size="sm"
-            tone={benchMiniPinned() ? "primary" : "muted-foreground"}
-            tooltip={tip(benchMiniPinned() ? t("bench.unpin") : t("bench.pin"))}
-            onPress={() => setPinned(!benchMiniPinned())}
-          />
+          <View class={benchMiniPinned() ? "bg-accent" : undefined} style={{ borderRadius: RADIUS.sm }}>
+            <IconBtn
+              testID="bench-pin"
+              icon="pin"
+              size="sm"
+              tone={benchMiniPinned() ? "foreground" : "muted-foreground"}
+              tooltip={tip(benchMiniPinned() ? t("bench.unpin") : t("bench.pin"))}
+              onPress={() => setPinned(!benchMiniPinned())}
+            />
           </View>
         }
       />
@@ -561,9 +589,21 @@ export function BenchMiniContent() {
           </View>
         }
       >
-        <Scroll smoothWheel style={{ flex: 1, minHeight: 0 }} contentStyle={{ paddingBottom: SPACE[16] }}>
-          <View style={{ alignItems: "center", gap: SPACE[12], paddingTop: SPACE[16], paddingBottom: SPACE[20] }}>
-            <VerdictBadge testID="bench-verdict" state={benchVerdict()} />
+        {/* Permanent fixed-height status row (§5): zero layout shift. */}
+        <View
+          class="border-b border-border"
+          style={{
+            minHeight: CONTROL.lg + SPACE[12],
+            paddingHorizontal: SPACE[12],
+            paddingVertical: SPACE[6],
+            flexDirection: "row",
+            alignItems: "center",
+            gap: SPACE[8],
+            flexShrink: 0,
+          }}
+        >
+          <StatusDot state={benchError() && !benchBusy() ? "bad" : benchVerdict()} />
+          <View style={{ flex: 1, minWidth: 0, gap: SPACE[2] }}>
             <If
               when={benchError() && !benchBusy()}
               else={
@@ -575,14 +615,21 @@ export function BenchMiniContent() {
               <ErrorLine />
             </If>
             <If when={benchNote()}>
-              <Text testID="bench-note" style={{ ...TYPE.caption, textAlign: "center", paddingHorizontal: SPACE[16] }} class="text-muted-foreground">
+              <Text testID="bench-note" style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-muted-foreground">
                 {benchNote() ?? ""}
               </Text>
             </If>
-            <RunButton />
           </View>
+          <RunButton />
+        </View>
+        <Scroll smoothWheel style={{ flex: 1, minHeight: 0 }} contentStyle={{ paddingBottom: SPACE[16] }}>
           <If when={benchReport()?.compile_error}>
-            <View selectable testID="bench-compile-error" class="bg-destructive/8" style={{ marginHorizontal: SPACE[12], marginBottom: SPACE[12], borderRadius: RADIUS.sm, padding: SPACE[8], maxHeight: 240 }}>
+            <View
+              selectable
+              testID="bench-compile-error"
+              class="bg-muted border-l-2 border-destructive"
+              style={{ marginHorizontal: SPACE[12], marginTop: SPACE[8], marginBottom: SPACE[8], paddingHorizontal: SPACE[8], paddingVertical: SPACE[6], maxHeight: 240 }}
+            >
               <Scroll style={{ maxHeight: 224 }}>
                 <Text style={{ ...TYPE.caption, fontFamily: MONO }} class="text-foreground">
                   {benchReport()?.compile_error?.stderr || benchReport()?.compile_stderr || ""}
@@ -590,9 +637,7 @@ export function BenchMiniContent() {
               </Scroll>
             </View>
           </If>
-          <View style={{ paddingHorizontal: SPACE[4] }}>
-            <SampleList />
-          </View>
+          <SampleList />
         </Scroll>
         <BottomBar />
         <BundledCodeModal />

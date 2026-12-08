@@ -6,7 +6,7 @@
 
 import { asDifficulty, DIFFICULTY_LEVELS, difficultyLabel } from "../logic";
 import type { PracticeCustomGroup, PracticeStatus, PracticeView } from "./types";
-import { isPracticeDone, platformDisplayName } from "./types";
+import { formatPlatformProblemKey, isPracticeDone, platformDisplayName, stripProblemIdPrefix } from "./types";
 
 export type PracticeGroupBy = "none" | "group" | "platform" | "contest" | "difficulty";
 export const PRACTICE_GROUP_BY: readonly PracticeGroupBy[] = ["none", "group", "platform", "contest", "difficulty"];
@@ -56,18 +56,18 @@ export interface PracticeSection {
   entries: PracticeEntry[];
 }
 
-/** `{code, bare}` for a platform problem key. */
+/** `{code, bare}` for a platform problem key using Core's platform display table (§2.5). */
 export function problemCode(platform: string | null | undefined, problemKey: string | null | undefined, isEn = false): { code: string; bare: string } {
   const p = (platform ?? "").trim().toLowerCase();
   const k = (problemKey ?? "").trim();
   if (!k || !p || p === "local") return { code: "", bare: "" };
+  const code = formatPlatformProblemKey(p, k, isEn);
   if (p === "atcoder") {
     const m = /^([a-z0-9]+)_([a-z0-9]+)$/i.exec(k);
     const bare = m ? `${m[1].toUpperCase()} ${m[2].toUpperCase()}` : k;
-    return { code: bare, bare };
+    return { code, bare };
   }
-  if (p === "codeforces") return { code: `CF ${k}`, bare: k };
-  return { code: `${platformDisplayName(p, isEn)} ${k}`, bare: k };
+  return { code, bare: k };
 }
 
 /** The index of `problemKey` inside contest `contestId` (`2025D` in 2025 → `D`; `abc350_f` → `F`). */
@@ -107,7 +107,7 @@ export function practiceEntries(view: PracticeView | undefined, opts: { sheetOf?
       out.push({
         key: p.key,
         status: p.status,
-        title: p.title ?? null,
+        title: p.title && p.problem_key ? stripProblemIdPrefix(p.title, p.problem_key, p.platform ?? undefined) || null : (p.title ?? null),
         url: p.url ?? null,
         platform: p.platform ?? null,
         problemKey: p.problem_key ?? null,
@@ -136,7 +136,9 @@ export function practiceEntries(view: PracticeView | undefined, opts: { sheetOf?
     out.push({
       key: it.key,
       status: it.status,
-      title: it.title ?? (local ? it.problem_key : null),
+      title: local
+        ? (it.title ?? it.problem_key)
+        : (it.title ? stripProblemIdPrefix(it.title, it.problem_key, platform) || null : null),
       url: it.url ?? null,
       platform: local ? null : platform,
       problemKey: local ? null : it.problem_key,

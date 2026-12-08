@@ -17,7 +17,6 @@ import {
   type SkillManualStatus,
   type TrainingProgression,
 } from "./progressionLogic";
-import { SubmissionsTab } from "./SubmissionsTab";
 import {
   DEFAULT_SUBMISSIONS_FILTER,
   type SubmissionsFilter,
@@ -900,29 +899,6 @@ function TrainingTestHarness() {
         />
       </If>
 
-      <If when={mode() === "submissions"}>
-        <View style={{ flex: 1, height: "100%", minHeight: 0, overflow: "hidden", flexDirection: "column" }}>
-          <Text testID="harness-filter-state" style={{ fontSize: FONT_SIZE.micro }} class="text-foreground">
-            {JSON.stringify(filter())}
-          </Text>
-          <Text testID="harness-opened-state" style={{ fontSize: FONT_SIZE.micro }} class="text-foreground">
-            {openedRecord()}
-          </Text>
-          <SubmissionsTab
-            page={makeSampleSubmissions()}
-            platforms={["codeforces", "local"]}
-            filter={filter()}
-            onFilterChange={(next) => filter.set(next)}
-            onPageChange={() => {}}
-            onReload={() => {}}
-            submitRecord={(reqJson) => {
-              openedRecord.set(reqJson);
-              return { ok: true };
-            }}
-          />
-        </View>
-      </If>
-
       <If when={mode() === "native-difficulty"}>
         {(() => {
           setOjPlatformsMetadata([
@@ -943,42 +919,9 @@ function TrainingTestHarness() {
               },
             },
           ]);
-          const nativePage: SubmissionsPage = {
-            total: 1,
-            offset: 0,
-            limit: 50,
-            items: [
-              {
-                platform: "luogu",
-                submission_id: "lg-1",
-                handle: "12345",
-                problem_key: "P1001",
-                problem_title: "A+B Problem",
-                raw_rating: 5,
-                difficulty: 4,
-                difficulty_label: "提高+/省选-",
-                difficulty_label_en: "Medium+/Provincial-",
-                difficulty_color: "#3498db",
-                tags: ["dp"],
-                verdict: "AC",
-                submitted_at: 1730000000,
-                attempt_count: 1,
-                solved: true,
-                library_problem_id: null,
-              },
-            ],
-          };
           return (
             <View style={{ flex: 1, height: "100%", minHeight: 0, overflow: "hidden", flexDirection: "column", gap: SPACE[8] }}>
               <DifficultyCard distribution={{ levels: [0, 0, 12, 5, 0], unrated: 0 }} />
-              <SubmissionsTab
-                page={nativePage}
-                platforms={["luogu", "codeforces"]}
-                filter={filter()}
-                onFilterChange={(next) => filter.set(next)}
-                onPageChange={() => {}}
-                onReload={() => {}}
-              />
             </View>
           );
         })()}

@@ -216,7 +216,7 @@ function ProgressBand(props: {
   onOpenSkillTree?: (opts?: { domainId?: string; nodeId?: string }) => void;
   onOpenAchievements?: () => void;
   onOpenVp?: (sessionId: string) => void;
-  onOpenPractice?: (contestId?: string) => void;
+  onOpenPractice?: (contestId?: string, problemKey?: string) => void;
 }) {
   const p = () => props.progression;
   const lit = () => p().tree_summary.lit_nodes;
@@ -324,7 +324,7 @@ export function OverviewTab(props: {
   onOpenSkillTree?: (opts?: { domainId?: string; nodeId?: string }) => void;
   onOpenAchievements?: () => void;
   onOpenVp?: (sessionId: string) => void;
-  onOpenPractice?: (contestId?: string) => void;
+  onOpenPractice?: (contestId?: string, problemKey?: string) => void;
   onAccountConfigured?: () => void;
   onOpenManualLog?: () => void;
   /** The next upcoming OJ contest; pressing the line opens 信息 → 赛程. */

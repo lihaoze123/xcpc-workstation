@@ -153,9 +153,14 @@ function SampleEditor(props: { initial?: BenchSample; onDone: () => void; testID
   );
 }
 
-/** Row padding + number column + gap: open content lines up after the sample number. */
-const NAME_W = 28;
-const INDENT = SPACE[8] + NAME_W + SPACE[8];
+function formatMemoryMb(kib: number): string {
+  if (!kib || kib <= 0) return "";
+  const mb = kib / 1024;
+  return mb >= 10 ? `${Math.round(mb)}MB` : `${mb.toFixed(1)}MB`;
+}
+
+/** Row padding: open content aligns cleanly with sample rows. */
+const INDENT = SPACE[12];
 
 /** A quiet text link under an open sample. */
 function TextAction(props: { label: string; onPress: () => void; testID: string }) {
@@ -170,12 +175,51 @@ function TextAction(props: { label: string; onPress: () => void; testID: string 
 
 function SampleBody(props: { sample: BenchSample; result?: CaseResult; onEdit: () => void; testID: string }) {
   const r = () => props.result;
+  const isWa = () => {
+    const v = r()?.verdict;
+    return v === "WA" || v === "PE";
+  };
   return (
-    <View style={{ gap: SPACE[6], paddingLeft: INDENT, paddingRight: SPACE[8] }}>
+    <View style={{ gap: SPACE[6], paddingLeft: INDENT, paddingRight: SPACE[12], paddingBottom: SPACE[8] }}>
       <CodeBlock label={t("bench.input")} text={props.sample.input} testID={`${props.testID}-input`} />
-      <CodeBlock label={t("bench.expected")} text={props.sample.expected ?? ""} testID={`${props.testID}-expected`} />
-      <If when={r()}>
-        <CodeBlock label={t("bench.actual")} text={r()?.stdout ?? ""} testID={`${props.testID}-actual`} />
+      <If
+        when={isWa() && r()}
+        else={
+          <View style={{ gap: SPACE[6] }}>
+            <CodeBlock label={t("bench.expected")} text={props.sample.expected ?? ""} testID={`${props.testID}-expected`} />
+            <If when={r()}>
+              <CodeBlock label={t("bench.actual")} text={r()?.stdout ?? ""} testID={`${props.testID}-actual`} />
+            </If>
+          </View>
+        }
+      >
+        {/* WA side-by-side comparison separated by a 1px vertical divider on secondary surface (§5). */}
+        <View class="bg-muted" style={{ flexDirection: "row", borderRadius: RADIUS.xs, overflow: "hidden" }}>
+          <View class="border-r border-border" style={{ flex: 1, minWidth: 0, paddingHorizontal: SPACE[8], paddingVertical: SPACE[6], gap: SPACE[2] }}>
+            <Text style={{ ...TYPE.caption, numberOfLines: 1 }} class="text-muted-foreground">
+              {t("bench.expected")}
+            </Text>
+            <View selectable>
+              <Scroll style={{ maxHeight: 192 }}>
+                <Text testID={`${props.testID}-expected`} style={{ fontFamily: MONO, fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-foreground">
+                  {(props.sample.expected ?? "").replace(/\n+$/, "") || " "}
+                </Text>
+              </Scroll>
+            </View>
+          </View>
+          <View style={{ flex: 1, minWidth: 0, paddingHorizontal: SPACE[8], paddingVertical: SPACE[6], gap: SPACE[2] }}>
+            <Text style={{ ...TYPE.caption, numberOfLines: 1 }} class="text-muted-foreground">
+              {t("bench.actual")}
+            </Text>
+            <View selectable>
+              <Scroll style={{ maxHeight: 192 }}>
+                <Text testID={`${props.testID}-actual`} style={{ fontFamily: MONO, fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-foreground">
+                  {(r()?.stdout ?? "").replace(/\n+$/, "") || " "}
+                </Text>
+              </Scroll>
+            </View>
+          </View>
+        </View>
       </If>
       <If when={(r()?.stderr ?? "").trim()}>
         <StderrFold text={r()?.stderr ?? ""} testID={`${props.testID}-stderr`} />
@@ -192,8 +236,9 @@ function SampleRow(props: { sample: BenchSample; open: boolean; onToggle: () => 
   const editing = signal(false);
   const result = () => caseFor(benchReport(), props.sample.name);
   const id = () => `bench-sample-${props.sample.name}`;
+  const mem = () => (result() ? formatMemoryMb(result()!.peak_memory_kib) : "");
   return (
-    <View testID={id()} style={{ gap: SPACE[2], marginBottom: props.open || editing() ? SPACE[12] : 0 }}>
+    <View testID={id()} class="border-b border-border" style={{ gap: SPACE[2] }}>
       <View
         testID={`${id()}-row`}
         onPress={props.onToggle}
@@ -208,21 +253,28 @@ function SampleRow(props: { sample: BenchSample; open: boolean; onToggle: () => 
           )
         }
         class={`hover:bg-muted ${FOCUS_RING}`}
-        style={{ height: CONTROL.lg, paddingLeft: SPACE[8], paddingRight: SPACE[8], borderRadius: RADIUS.sm, flexDirection: "row", alignItems: "center", gap: SPACE[8], ...colorTransition() }}
+        style={{ height: CONTROL.lg, paddingLeft: SPACE[12], paddingRight: SPACE[12], flexDirection: "row", alignItems: "center", gap: SPACE[8], ...colorTransition() }}
       >
-        <Text style={{ ...TYPE.body, fontWeight: props.open || editing() ? FONT_WEIGHT.semibold : FONT_WEIGHT.regular, fontVariant: ["tabular-nums"], width: NAME_W, flexShrink: 0, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-foreground">
-          {sampleLabel(props.sample.name)}
+        <Text style={{ ...TYPE.body, fontWeight: props.open || editing() ? FONT_WEIGHT.semibold : FONT_WEIGHT.regular, fontVariant: ["tabular-nums"], flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-foreground">
+          {t("bench.sampleLabel", { n: sampleLabel(props.sample.name) })}
         </Text>
         <View style={{ flex: 1 }} />
-        <Text style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], flexShrink: 0, numberOfLines: 1 }} class="text-muted-foreground">
-          {result() ? `${result()!.cpu_time_ms}ms` : ""}
-        </Text>
+        <RowMark result={result()} testID={`${id()}-mark`} />
         <If when={result() && verdictCode(result()!.verdict)}>
-          <Text testID={`${id()}-verdict`} style={{ ...TYPE.caption, flexShrink: 0, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-muted-foreground">
+          <Text testID={`${id()}-verdict`} style={{ ...TYPE.caption, flexShrink: 0, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-destructive">
             {result() ? verdictCode(result()!.verdict) : ""}
           </Text>
         </If>
-        <RowMark result={result()} testID={`${id()}-mark`} />
+        <If when={result()}>
+          <Text style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], flexShrink: 0, numberOfLines: 1 }} class="text-muted-foreground">
+            {`${result()!.cpu_time_ms}ms`}
+          </Text>
+        </If>
+        <If when={mem()}>
+          <Text style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], flexShrink: 0, numberOfLines: 1 }} class="text-muted-foreground">
+            {mem()}
+          </Text>
+        </If>
       </View>
       <If
         when={editing()}

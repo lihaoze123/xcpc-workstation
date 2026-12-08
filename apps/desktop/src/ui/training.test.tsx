@@ -289,23 +289,13 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
     expect(app.shows("id:training-next-contest")).toBe(true);
     expect(app.texts()).toContain("Codeforces Round 2077 (Div. 2)");
 
-    // 做题 → 补题 has its search and 「+ 添加」; the time range is gone
+    // Empty 做题 shows anchored empty state with direct 「添加」 button (no split menu or sub-tabs, S1/S2)
     await app.press("id:training-tab-practice");
     expect(app.shows("id:training-window-90d")).toBe(false);
-    expect(app.shows("id:practice-search")).toBe(true);
-    expect(app.shows("id:training-manual-log-btn")).toBe(true);
-
-    // The status filter and 「分组方式」 share the sub-tab row (Phase 11C 第六轮)
-    expect(app.shows("id:practice-filter-todo")).toBe(true);
-    expect(app.shows("id:practice-group-by")).toBe(true);
-
-    // 「添加题目」 is one input: a link or a title (Phase 11C 第五轮批 2); the receiver is a
-    // checked entry of the same menu (第六轮)
+    expect(app.shows("id:practice-empty")).toBe(true);
+    expect(app.shows("id:practice-subtab-submissions")).toBe(false);
     expect(app.shows("id:companion-toggle")).toBe(false);
-    await app.press("id:training-manual-log-btn");
-    await app.waitUntil(() => app.texts().includes("添加题目"));
-    expect(app.texts()).toContain("接收浏览器插件发来的题目");
-    await app.press("text:添加题目");
+    await app.press("id:practice-empty-add");
     await app.waitFor("id:practice-new-input");
     expect(app.shows("id:manual-log-modal")).toBe(false);
     await app.type("id:practice-new-input", "Div 2: A");
@@ -314,12 +304,6 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
     expect(app.texts()).toContain("harness-new:Div 2: A");
     await app.press("id:practice-new-cancel");
     await app.waitUntil(() => !app.shows("id:practice-new-input"));
-
-    // 做题 → 提交 (Phase 10: submissions live under 做题) drops them
-    await app.press("id:practice-subtab-submissions");
-    expect(app.shows("id:training-sync-btn")).toBe(true);
-    expect(app.shows("id:practice-search")).toBe(false);
-    expect(app.shows("id:training-manual-log-btn")).toBe(false);
 
     // Switching back to Overview restores the time-range selector
     await app.press("id:training-tab-overview");
@@ -354,56 +338,6 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
     expect(app.shows("id:training-onboarding-manual-log-btn")).toBe(true);
     expect(app.shows("id:training-onboarding-manual-card")).toBe(false);
     expect(app.shows("id:training-kpi-total")).toBe(false);
-  });
-
-  test("SubmissionsTab uses single-row toolbar, a self-rated difficulty filter, and opens editorial", async () => {
-    const app = await open("./training/testHarness.tsx", {
-      width: 960,
-      height: 980,
-      storage: { mode: "submissions" },
-    });
-
-    expect(app.shows("id:training-submissions-scroll")).toBe(true);
-    // 「提交」 is the stream only: no 「按题目」 view (Phase 11C 第五轮).
-    expect(app.shows("id:submissions-mode-raw")).toBe(false);
-    expect(app.shows("id:submissions-mode-by-problem")).toBe(false);
-    // Phase 8E B-6: removed unsolved-only mode & sort dropdown
-    expect(app.shows("id:submissions-mode-unsolved")).toBe(false);
-    expect(app.shows("id:submissions-sort-menu")).toBe(false);
-    expect(app.shows("id:submissions-platform-menu")).toBe(true);
-    expect(app.shows("id:submissions-verdict-menu")).toBe(true);
-    // Phase 11E: the self-rated difficulty filter is always there
-    expect(app.shows("id:submissions-diff-menu")).toBe(true);
-    // 「加入做题」 replaces 「加入题库」 (Phase 10 §3)
-    expect(app.shows("id:submission-ingest-tree-dp-note")).toBe(false);
-
-    const initialTexts = app.texts();
-    // P-1: tags read through skill-tree aliases only; unmatched ones show as the OJ wrote them.
-    expect(initialTexts).toContain("greedy");
-    expect(initialTexts).toContain("尝试中");
-
-    // Select "未通过" from the result dropdown
-    await app.press("id:submissions-verdict-menu");
-    await app.press("未通过");
-    await new Promise((r) => setTimeout(r, 20));
-    const afterFailed = app.texts().find((s) => s.startsWith("{")) ?? "{}";
-    const parsedFailed = JSON.parse(afterFailed) as { unsolvedOnly: boolean; verdict: string; byProblem?: boolean };
-    expect(parsedFailed.unsolvedOnly).toBe(true);
-    expect(parsedFailed.byProblem).toBeUndefined();
-    expect(parsedFailed.verdict).toBe("");
-
-    // The self-rated difficulty dropdown is always there (Phase 11E): pick 「难」.
-    expect(app.shows("id:submissions-diff-menu")).toBe(true);
-    await app.press("id:submissions-diff-menu");
-    await app.press("难");
-    await new Promise((r) => setTimeout(r, 20));
-    const afterDiff = app.texts().find((s) => s.startsWith("{")) ?? "{}";
-    const parsedDiff = JSON.parse(afterDiff) as { minDifficulty: number | null; maxDifficulty: number | null };
-    expect(parsedDiff.minDifficulty).toBe(4);
-    expect(parsedDiff.maxDifficulty).toBe(4);
-
-    // A library problem only gets the weak 「在出题中打开」
-    expect(app.shows("id:submission-open-1900A")).toBe(true);
   });
 
   test("TrainingView shell renders 3 tabs, hides Sync when unconfigured, and submits ManualLogModal", async () => {
@@ -459,7 +393,9 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
     expect(app.shows("id:practice-row-board:icpc-sy/D")).toBe(true);
     expect(app.shows("id:practice-row-board:icpc-sy/A")).toBe(false);
     expect(app.texts().some((s) => s.startsWith("补题 "))).toBe(false);
-    expect(app.texts()).not.toContain("沈阳站");
+    expect(app.shows("id:practice-section-header-board:icpc-sy")).toBe(false);
+    // Contest groups appear in the left sidebar as normal groups with done/total (§2.4)
+    expect(app.shows("id:practice-sidebar-contest-board:icpc-sy")).toBe(true);
     // 待做 (default) leaves done problems out; 已完成 shows them
     expect(app.shows("id:practice-row-codeforces:1899b")).toBe(false);
     await app.press("id:practice-filter-done");
@@ -526,7 +462,7 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
     await app.waitFor("id:practice-section-header-group:数论专题");
     expect(app.shows("id:practice-section-header-group:")).toBe(true);
     const texts = app.texts();
-    expect(texts.indexOf("数论专题")).toBeLessThan(texts.indexOf("未分组"));
+    expect(texts.lastIndexOf("数论专题")).toBeLessThan(texts.lastIndexOf("未分组"));
     // The section checkbox selects its rows; ✕ clears
     await app.press("id:practice-section-header-group:数论专题-check");
     await app.waitFor("id:practice-batch-bar");
@@ -557,15 +493,19 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
     expect(app.shows("id:practice-section-header-difficulty:")).toBe(true);
   });
 
-  test("做题 → 提交 is where submissions live; overview drill-downs land there", async () => {
+  test("做题 3-pane: no Submissions sub-tab; clicking a row shows detail inspector", async () => {
     const app = await open("./training/testHarness.tsx", {
-      width: 960,
+      width: 1120,
       height: 980,
       storage: { mode: "practice" },
     });
     await app.press("id:training-tab-practice");
-    await app.press("id:practice-subtab-submissions");
-    expect(app.shows("id:training-practice")).toBe(false);
+    expect(app.shows("id:practice-subtab-submissions")).toBe(false);
+    expect(app.shows("id:practice-detail-pane")).toBe(true);
+    await app.press("id:practice-row-codeforces:1900a");
+    await app.waitFor("id:practice-detail-title");
+    expect(app.texts()).toContain("Cover in Water");
+    expect(app.shows("id:practice-detail-solve")).toBe(true);
   });
 
   test("信息 → 赛程 renders platform dropdown filter defaulting to 全部平台 (D-7)", async () => {
@@ -1284,13 +1224,9 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
     });
     await new Promise((r) => setTimeout(r, 40));
 
-    // Self-rated distribution in DifficultyCard; the native tier badge stays on submissions as a reference
+    // Self-rated distribution in DifficultyCard; no priority override modal exists
     expect(app.shows("id:training-buckets-card")).toBe(true);
     expect(app.shows("id:training-difficulty-4")).toBe(true);
-    expect(app.texts()).toContain("提高+/省选-");
-
-    // Phase 8E B-1: difficulty badge is read-only and no priority override modal exists
-    expect(app.shows("id:submission-diff-luogu-P1001")).toBe(true);
     expect(app.shows("id:priority-override-modal")).toBe(false);
   });
 

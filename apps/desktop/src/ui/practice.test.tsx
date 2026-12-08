@@ -48,7 +48,7 @@ describe("Phase 11C practice workbench helpers", () => {
       custom_groups: [{ name: "数据结构", keys: ["luogu:p3374"] }],
     };
     const all = practiceEntries(view, { sheetOf: (k) => (k === "luogu:p3374" ? "SFOI" : undefined) });
-    expect(problemCode("atcoder", "abc350_f").code).toBe("ABC350 F");
+    expect(problemCode("atcoder", "abc350_f").code).toBe("AtCoder ABC350 F");
     expect(problemCode("codeforces", "2025D").code).toBe("CF 2025D");
     expect(indexInContest("abc350_f", "abc350")).toBe("F");
     const labels = { ungrouped: "未分组", noContest: "未加入比赛", unrated: "未评定", platformTitle: (p: string) => p };
@@ -90,11 +90,14 @@ describe("Phase 11C practice window (headless)", () => {
     const app = await open("./practiceBenchHarness.tsx", { width: 420, height: 900, platform: "linux" });
     await app.waitFor("id:bench-mini");
     const texts = app.texts();
-    expect(texts).toContain("Codeforces 1999A Two Sums");
-    expect(texts).toContain("2s  256MB");
+    expect(texts).toContain("CF 1999A");
+    expect(texts).toContain("Two Sums");
+    expect(texts).toContain("2s 256MB");
     expect(texts).toContain("00:00");
     expect(app.texts()).toContain("bad");
-    expect(texts).toContain("答案错误（WA） 1/2");
+    expect(texts).toContain("1/2 通过");
+    expect(texts).toContain("样例 1");
+    expect(texts).toContain("样例 2");
     expect(app.shows("id:bench-verdict")).toBe(true);
     expect(texts).toContain("评测");
     expect(texts).not.toContain("复制代码");
@@ -197,7 +200,7 @@ describe("Phase 11C practice window (headless)", () => {
     expect(texts).toContain("已展开 dsu");
     expect(texts.some((x) => x.includes("struct DSU"))).toBe(true);
     expect(app.shows("id:bench-bundled-copy")).toBe(true);
-    await app.press("id:bench-bundled-cancel");
+    await app.press("id:bench-bundled-close");
     await app.waitUntil(() => !app.shows("id:bench-bundled-modal"));
   });
 
