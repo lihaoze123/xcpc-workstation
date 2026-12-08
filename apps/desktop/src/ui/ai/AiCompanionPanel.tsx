@@ -36,7 +36,8 @@ import {
   workspaceVersion,
   type AiExecutionMode,
 } from "../store";
-import { MONO } from "../theme";
+import { MONO, panelShadow } from "../theme";
+import { TITLE_BAR } from "../TitleBar";
 import { showToast } from "../Toast";
 import {
   colorTransition,
@@ -1037,43 +1038,73 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
     <If when={isEnabled() && isOpen()}>
       <View
         testID="ai-companion-panel"
-        class="bg-card border-l border-border"
+        class="bg-background"
         style={{
           width: panelWidth(),
           flexShrink: 0,
-          flexDirection: "row",
+          flexDirection: "column",
           height: "100%",
         }}
       >
-        {/* Left draggable resize handle (320..560pt, commits width on release) */}
+        {/* Top chrome strip matching TitleBar height so OS window controls (— □ ×) never overlap panel buttons */}
         <View
-          testID="ai-panel-resize-handle"
-          class="hover:bg-primary/20"
+          desktop={{ windowDrag: true }}
           style={{
-            width: 4,
-            height: "100%",
-            cursor: "ew-resize",
-          }}
-          onStartShouldSetResponder={() => true}
-          onResponderGrant={(e) => {
-            dragStartX = e.pageX;
-            dragStartWidth = panelWidth();
-          }}
-          onResponderMove={(e) => {
-            dragWidth.set(clampAiPanelWidth(dragStartWidth + (dragStartX - e.pageX)));
-          }}
-          onResponderRelease={() => {
-            const finalW = dragWidth();
-            dragWidth.set(undefined);
-            if (finalW !== undefined) setAiPanelWidth(finalW);
-          }}
-          onResponderTerminate={() => {
-            dragWidth.set(undefined);
+            height: TITLE_BAR,
+            flexShrink: 0,
           }}
         />
 
-        {/* Main vertical 3-part panel: Header + Stream + Composer */}
-        <View style={{ flex: 1, minWidth: 0, flexDirection: "column" }}>
+        <View
+          style={{
+            flex: 1,
+            minHeight: 0,
+            flexDirection: "row",
+          }}
+        >
+          {/* Left draggable resize handle (320..560pt, commits width on release) */}
+          <View
+            testID="ai-panel-resize-handle"
+            class="hover:bg-primary/20"
+            style={{
+              width: 4,
+              height: "100%",
+              cursor: "ew-resize",
+            }}
+            onStartShouldSetResponder={() => true}
+            onResponderGrant={(e) => {
+              dragStartX = e.pageX;
+              dragStartWidth = panelWidth();
+            }}
+            onResponderMove={(e) => {
+              dragWidth.set(clampAiPanelWidth(dragStartWidth + (dragStartX - e.pageX)));
+            }}
+            onResponderRelease={() => {
+              const finalW = dragWidth();
+              dragWidth.set(undefined);
+              if (finalW !== undefined) setAiPanelWidth(finalW);
+            }}
+            onResponderTerminate={() => {
+              dragWidth.set(undefined);
+            }}
+          />
+
+          {/* Main vertical 3-part panel card matching InsetPanel geometry */}
+          <View
+            class="bg-card border border-border"
+            style={{
+              flex: 1,
+              minWidth: 0,
+              minHeight: 0,
+              flexDirection: "column",
+              marginTop: SPACE[8],
+              marginRight: SPACE[8],
+              marginBottom: SPACE[8],
+              borderRadius: RADIUS.lg,
+              overflow: "hidden",
+              boxShadow: panelShadow(),
+            }}
+          >
           {/* 1. Panel Header */}
           <View
             class="border-b border-border"
@@ -1849,6 +1880,7 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
               </View>
             </View>
           </If>
+        </View>
         </View>
       </View>
     </If>
