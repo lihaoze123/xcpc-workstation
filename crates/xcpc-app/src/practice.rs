@@ -458,7 +458,10 @@ pub fn practice_view_with_resolver(
         for g in &vp_groups {
             for p in g.problems.iter().chain(g.removed.iter()) {
                 if let (Some(plat), Some(pk)) = (&p.platform, &p.problem_key) {
-                    seen_keys.insert((plat.trim().to_ascii_lowercase(), pk.trim().to_ascii_lowercase()));
+                    seen_keys.insert((
+                        plat.trim().to_ascii_lowercase(),
+                        pk.trim().to_ascii_lowercase(),
+                    ));
                 }
             }
         }
@@ -689,7 +692,9 @@ fn vp_group(
                     title = meta
                         .title
                         .filter(|s| !s.trim().is_empty())
-                        .map(|t| xcpc_domain::strip_problem_id_prefix(&t, &oj.id, Some(&oj.platform)))
+                        .map(|t| {
+                            xcpc_domain::strip_problem_id_prefix(&t, &oj.id, Some(&oj.platform))
+                        })
                         .filter(|s| !s.is_empty());
                     rating = meta.raw_rating;
                     if let Some(display) = resolver.resolve_display(&oj.platform, rating) {

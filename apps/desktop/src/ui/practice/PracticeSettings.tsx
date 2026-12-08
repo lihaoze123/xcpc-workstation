@@ -335,7 +335,7 @@ export function PracticePane(props: {
 
   return (
     <View testID="settings-practice-pane" style={{ gap: SPACE[32] }}>
-      <Section title={t("settings.practice.companionTitle")} description={t("settings.practice.companionDesc")}>
+      <Section description={t("settings.practice.companionDesc")}>
         <SectionRow
           first
           trailing={

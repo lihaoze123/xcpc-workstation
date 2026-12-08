@@ -8,7 +8,7 @@ import type { PluginRepoConfigJs, PluginSummaryJs } from "xcpc-workstation/nativ
 import { EXT_CATEGORIES, type ExtCategory, type ExtFilter } from "./extensionCategories";
 import { t } from "./i18n";
 import { Icon } from "./Icon";
-import { Btn, IconBtn, Segmented, tip, TruncText } from "./kit";
+import { Btn, Chevron, FOCUS_RING, IconBtn, tip, TruncText } from "./kit";
 import { FilterEmpty, PageLoading, Section, Spacer } from "./layout";
 import { AppMenu, MoreTrigger, type MenuEntry } from "./Menu";
 import { DialogHeader, Modal } from "./Modal";
@@ -33,6 +33,7 @@ import {
   installedPlugins,
   loadCatalog,
   loadingCatalog,
+  recommendedPackRows,
   repoErrors,
   trustInstalledPlugin,
   type CatalogEntryItem,
@@ -52,7 +53,7 @@ import { MONO } from "./theme";
 import { showToast } from "./Toast";
 import { formatPluginError } from "./tools/pluginErrors";
 import { parseJsonReport, type PluginToolGroup } from "./tools/types";
-import { FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE, TYPE } from "./tokens";
+import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE, TYPE } from "./tokens";
 
 const DEFAULT_OFFICIAL_REPO_URL =
   "https://github.com/lihaoze123/xcpc-plugins/releases/download/official-latest/index.json";
@@ -164,10 +165,34 @@ export function ExtensionsPane() {
     return filter === "all" ? rows() : rows().filter((r) => r.categories.includes(filter));
   });
 
-  const filterItems = computed(() => [
-    { value: "all" as ExtFilter, label: t("ext.cat.all"), testID: "ext-filter-all" },
-    ...EXT_CATEGORIES.map((c) => ({ value: c.id as ExtFilter, label: t(c.labelKey), testID: `ext-filter-${c.id}` })),
+  const filterMenuEntries = computed<MenuEntry[]>(() => [
+    { id: "all", label: t("ext.cat.all"), checked: extensionsFilter() === "all" },
+    ...EXT_CATEGORIES.map((c) => ({ id: c.id, label: t(c.labelKey), checked: extensionsFilter() === c.id })),
   ]);
+  const currentFilterLabel = () => {
+    const f = extensionsFilter();
+    if (f === "all") return t("ext.cat.all");
+    const cat = EXT_CATEGORIES.find((c) => c.id === f);
+    return cat ? t(cat.labelKey) : t("ext.cat.all");
+  };
+
+  // S16: Lightweight "装常用推荐" entry at the top of Extensions for uninstalled recommended catalog items
+  const recommendedUninstalled = computed(() =>
+    recommendedPackRows(catalogItems(), installedPlugins()).filter((r) => !r.installed && Boolean(r.catalog)),
+  );
+  const installingRecommended = signal(false);
+  const installRecommended = async () => {
+    const list = recommendedUninstalled();
+    if (list.length === 0 || installingRecommended()) return;
+    installingRecommended.set(true);
+    try {
+      for (const r of list) {
+        if (r.catalog) await installFromRepo(r.catalog);
+      }
+    } finally {
+      installingRecommended.set(false);
+    }
+  };
 
   const toolPluginIds = computed<Set<string>>(() => {
     void pluginsRevision();
@@ -316,12 +341,44 @@ export function ExtensionsPane() {
     <View testID="settings-extensions-pane" style={{ gap: SPACE[32] }}>
       <View style={{ gap: SPACE[12] }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
-          <Segmented
-            autoWidth
-            items={filterItems()}
-            value={extensionsFilter()}
-            onChange={(v) => extensionsFilter.set(v)}
+          <AppMenu
+            align="start"
+            minWidth={160}
+            entries={filterMenuEntries()}
+            onSelect={(id) => extensionsFilter.set(id as ExtFilter)}
+            trigger={
+              <View
+                testID="ext-filter-dropdown"
+                class={`border border-border bg-card hover:bg-muted active:bg-accent ${FOCUS_RING}`}
+                style={{
+                  height: CONTROL.md,
+                  paddingLeft: SPACE[12],
+                  paddingRight: SPACE[8],
+                  borderRadius: RADIUS.sm,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: SPACE[6],
+                  ...colorTransition(),
+                }}
+              >
+                <Text style={[TYPE.caption, { numberOfLines: 1, textOverflow: "ellipsis" }]} class="text-foreground">
+                  {currentFilterLabel()}
+                </Text>
+                <Chevron size="sm" tone="muted-foreground" />
+              </View>
+            }
           />
+          <If when={recommendedUninstalled().length > 0}>
+            <Btn
+              testID="ext-install-recommended"
+              variant="outline"
+              size="sm"
+              icon="download"
+              disabled={installingRecommended()}
+              label={t("ext.installRecommended")}
+              onPress={() => void installRecommended()}
+            />
+          </If>
           <Spacer />
           <IconBtn
             testID="ext-refresh"
@@ -548,8 +605,7 @@ export function ExtensionsPane() {
         <View testID="repo-manager-panel" style={{ gap: SPACE[12] }}>
           <View
             testID="official-repo-mirror-card"
-            class="bg-muted/40 border border-border"
-            style={{ borderRadius: RADIUS.md, padding: SPACE[12], gap: SPACE[8] }}
+            style={{ gap: SPACE[8], paddingTop: SPACE[4], paddingBottom: SPACE[4] }}
           >
             <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: SPACE[12] }}>
               <View style={{ flex: 1, minWidth: 0, gap: SPACE[2] }}>

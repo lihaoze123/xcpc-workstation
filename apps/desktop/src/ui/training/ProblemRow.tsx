@@ -9,6 +9,8 @@ import { Icon } from "../Icon";
 import { resolveLocalized, t, type LocalizedText } from "../i18n";
 import { FOCUS_RING, IconBtn, RatingBadge, tip, TruncText } from "../kit";
 import { colorTransition, CONTROL, RADIUS, SPACE, TYPE } from "../tokens";
+import { isEn } from "./locale";
+import { formatPlatformProblemKey, stripProblemIdPrefix } from "./types";
 
 export interface ProblemRowItem {
   platform?: string | null;
@@ -47,7 +49,14 @@ export function ProblemRow(props: {
 }) {
   const focusWithin = signal(false);
   const item = () => props.item;
-  const keyLabel = () => item().problem_key ?? item().problem_id ?? "";
+  const rawKey = () => item().problem_key ?? item().problem_id ?? "";
+  const keyLabel = () => {
+    const k = rawKey();
+    if (!k) return "";
+    return formatPlatformProblemKey(item().platform ?? "", k, isEn());
+  };
+  const displayTitle = () =>
+    stripProblemIdPrefix(item().platform ?? "", rawKey(), item().title) || keyLabel();
   const synced = () => item().solved && item().solved_by_oj === true;
   const canToggle = () => !props.readOnly && !synced() && !!props.onToggleAc;
   const noteText = () => (props.dense ? "" : resolveLocalized(item().note));
@@ -99,7 +108,7 @@ export function ProblemRow(props: {
           style={[props.dense ? TYPE.caption : TYPE.body, { flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }]}
           class={item().solved ? "text-muted-foreground" : "text-foreground"}
         >
-          {item().title || keyLabel()}
+          {displayTitle()}
         </TruncText>
         <If when={showInPractice()}>
           <Text
@@ -174,7 +183,7 @@ export function ProblemRow(props: {
             ...colorTransition(),
           }}
         >
-          <Icon name="check" size="sm" tone={item().solved ? "chart-2" : "muted-foreground"} />
+          <Icon name="check" size="sm" tone="muted-foreground" />
         </View>
       </If>
 

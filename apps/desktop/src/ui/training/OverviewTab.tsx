@@ -14,14 +14,16 @@ import type { VpSession } from "../info/types";
 import { DifficultyCard } from "./DifficultyCard";
 import { TagDistributionCard } from "./DistributionsRow";
 import { HeatmapCard } from "./HeatmapCard";
-import { zhEn } from "./locale";
+import { isEn, zhEn } from "./locale";
 import { OnboardingEmptyState, type OnboardingOjSource } from "./OnboardingEmptyState";
 import { SECTION_GAP, SECTION_HEAD_GAP, SectionTitle } from "./OverviewSection";
 import type { TrainingProgression } from "./progressionLogic";
 import { RatingChartCard } from "./RatingChartCard";
 import {
   formatCountdown,
+  formatPlatformProblemKey,
   isPracticeDone,
+  stripProblemIdPrefix,
   type ContestCalendarItem,
   type PracticeView,
   type TimeWindow,
@@ -112,7 +114,7 @@ const BAND_LINK = "text-foreground group-hover:text-ring";
 
 type NextProblemCandidate =
   | { kind: "vp"; sessionId: string; primary: string; secondary: string }
-  | { kind: "practice"; primary: string; secondary: string; url?: string | null; contestId?: string }
+  | { kind: "practice"; primary: string; secondary: string; url?: string | null; contestId?: string; problemKey?: string }
   | { kind: "skill"; primary: string; secondary: string; url?: string | null; domainId: string; nodeId: string };
 
 /** Resolves 「下一题」 with strict priority (Phase 10.5 §2.3):
@@ -160,6 +162,7 @@ export function resolveOverviewNextProblem(
           secondary: g.short_title || g.title,
           url: head.url,
           contestId: g.contest_id,
+          problemKey: head.key,
         },
       };
     }
@@ -173,24 +176,28 @@ export function resolveOverviewNextProblem(
         updatedAt: cg.updated_at,
         candidate: {
           kind: "practice",
-          primary: [head.problem_key, head.title].filter(Boolean).join(" "),
+          primary: [formatPlatformProblemKey(head.platform, head.problem_key, isEn()), head.title ? stripProblemIdPrefix(head.title, head.problem_key, head.platform) : ""].filter(Boolean).join(" "),
           secondary: cg.title,
           url: head.url,
           contestId: cg.key,
+          problemKey: head.key,
         },
       };
     }
   }
   if (bestGroup) return bestGroup.candidate;
 
-  // 3. Loose unsolved queue head
+  // 3. Loose unsolved queue head (C6: no redundant "做题" secondary label; §2.5 platform key + dedup)
   const looseHead = practice?.loose.find((it) => !isPracticeDone(it.status));
   if (looseHead) {
+    const code = formatPlatformProblemKey(looseHead.platform, looseHead.problem_key, isEn());
+    const cleanTitle = looseHead.title ? stripProblemIdPrefix(looseHead.title, looseHead.problem_key, looseHead.platform) : "";
     return {
       kind: "practice",
-      primary: [looseHead.problem_key, looseHead.title].filter(Boolean).join(" "),
-      secondary: t("training.tab.practice"),
+      primary: [code, cleanTitle].filter(Boolean).join(" ") || looseHead.problem_key,
+      secondary: "",
       url: looseHead.url,
+      problemKey: looseHead.key,
     };
   }
 
@@ -245,12 +252,8 @@ function ProgressBand(props: {
       return;
     }
     if (cand.kind === "practice") {
-      if (cand.url) {
-        const res = Preview.openExternalUrl(cand.url);
-        if (!res.ok && res.error) showToast({ tone: "issues", text: res.error });
-      } else {
-        props.onOpenPractice?.(cand.contestId);
-      }
+      // Q8: jump to Practice and select this problem instead of opening OJ externally.
+      props.onOpenPractice?.(cand.contestId, cand.problemKey);
       return;
     }
     if (cand.url) {
@@ -286,9 +289,11 @@ function ProgressBand(props: {
               <TruncText style={[TYPE.body, { flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }]} class={BAND_LINK}>
                 {cand().primary}
               </TruncText>
-              <TruncText style={[TYPE.caption, { flexShrink: 2, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }]} class="text-muted-foreground">
-                {cand().secondary}
-              </TruncText>
+              <If when={cand().secondary}>
+                <TruncText style={[TYPE.caption, { flexShrink: 2, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }]} class="text-muted-foreground">
+                  {cand().secondary}
+                </TruncText>
+              </If>
             </>
           )}
         </If>

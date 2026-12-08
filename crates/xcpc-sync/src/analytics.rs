@@ -2414,7 +2414,8 @@ fn enrich_submission_row_difficulty(
 ) {
     row.display_key = platform_problem_key(&row.platform, &row.problem_key);
     if let Some(ref title) = row.problem_title {
-        let cleaned = xcpc_domain::strip_problem_id_prefix(title, &row.problem_key, Some(&row.platform));
+        let cleaned =
+            xcpc_domain::strip_problem_id_prefix(title, &row.problem_key, Some(&row.platform));
         row.problem_title = (!cleaned.is_empty()).then_some(cleaned);
     }
     if let Some(d) = book.get(&row.platform, &row.problem_key) {

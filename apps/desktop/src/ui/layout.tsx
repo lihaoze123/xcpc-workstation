@@ -737,7 +737,7 @@ export function PageLoading(props: { active: boolean; size?: number; style?: Sty
 /** A flat titled group (Phase 8E-Craft D-1 & D-8): `strong` heading, optional description, no outer card frame.
  *  Uses whitespace (`gap: SPACE[16]`) rather than row dividers by default; pass `divided` only for dense lists. */
 export function Section(props: {
-  title: string;
+  title?: string;
   description?: string;
   trailing?: JSX.Element;
   divided?: boolean;
@@ -750,19 +750,23 @@ export function Section(props: {
       class={props.separated ? "border-t border-border" : undefined}
       style={[{ gap: SPACE[16], paddingTop: props.separated ? SPACE[24] : undefined }, props.style]}
     >
-      <View style={{ flexDirection: "row", alignItems: "flex-end", gap: SPACE[8] }}>
-        <View style={{ flex: 1, gap: SPACE[2] }}>
-          <Text style={TYPE.strong} class="text-foreground">
-            {props.title}
-          </Text>
-          {props.description && (
-            <Text style={TYPE.caption} class="text-secondary-foreground">
-              {props.description}
-            </Text>
-          )}
+      {(props.title || props.description || props.trailing) && (
+        <View style={{ flexDirection: "row", alignItems: "flex-end", gap: SPACE[8] }}>
+          <View style={{ flex: 1, gap: SPACE[2] }}>
+            {props.title && (
+              <Text style={TYPE.strong} class="text-foreground">
+                {props.title}
+              </Text>
+            )}
+            {props.description && (
+              <Text style={TYPE.caption} class="text-secondary-foreground">
+                {props.description}
+              </Text>
+            )}
+          </View>
+          {props.trailing}
         </View>
-        {props.trailing}
-      </View>
+      )}
       <View style={{ gap: props.divided ? SPACE[0] : SPACE[16] }}>{props.children}</View>
     </View>
   );

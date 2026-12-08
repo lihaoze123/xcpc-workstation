@@ -12,7 +12,7 @@ export type SheetSourceKind = "builtin" | "plugin" | "workspace";
 export type AchievementKind = "tiered" | "highlight" | "hidden";
 export type ProgressionSubTab = "skills" | "sheets" | "achievements";
 export type AchievementFilter = "all" | "unlocked" | "in_progress" | "easter_egg";
-export type SheetItemFilter = "all" | "unsolved" | "required";
+export type SheetItemFilter = "all" | "unsolved" | "solved" | "required";
 
 export interface ProgressionPresetOption {
   id: string;
@@ -684,6 +684,7 @@ export function filterSheetSections(
     const secNameMatch = q.length > 0 && resolveText(sec.name).toLowerCase().includes(q);
     const matchedItems = sec.items.filter((item) => {
       if (filter === "unsolved" && item.solved) return false;
+      if (filter === "solved" && !item.solved) return false;
       if (filter === "required" && !item.required) return false;
       if (q.length > 0 && !secNameMatch) {
         const hay = [

@@ -74,7 +74,7 @@ The training subsystem strictly separates **cross-workspace personal cache**, **
 | `<dataDir>/sync_config.json` | Global (shared across workspaces) | JSON | Per-platform handles, `auto_sync_on_startup`, `last_synced_at` timestamp | No |
 | `<dataDir>/oj_sync.db` | Global (shared across workspaces) | SQLite (WAL mode) | Rebuildable external OJ cache: accounts, rating history, submissions, problem metadata, contest schedules | No |
 | `<workspace>/training/logs.jsonl` | Current workspace | JSON Lines (append-only) | Manual status updates, standalone offline/external practice entries, and notes; VP problems are identified as `board:<contest-id>/<label>` | Optional |
-| `<workspace>/training/bindings.json` | Current workspace | JSON | VP contests bound to OJ contests; once OJ sync pulls an AC for a bound problem, it counts as upsolved | Optional |
+| `<workspace>/training/bindings.json` | Current workspace | JSON | VP contests bound to OJ contests; once OJ sync pulls an AC for a bound problem, it is marked solved | Optional |
 | `<workspace>/training/difficulty.toml` | Current workspace | TOML | Self-rated difficulty for training problems (1 very easy … 5 very hard), driving dashboard difficulty distribution, filters, and achievement thresholds | Optional |
 | `<workspace>/problems/<id>/problem.toml` | Current workspace | TOML | Problem metadata and external identities (`[[source]]`); **never stores training status** | Yes |
 
@@ -93,18 +93,17 @@ Both the desktop app and the `xcpc` CLI share the same `<dataDir>` (application 
 
 ### Runtime Status Derivation Rules
 
-A problem's effective training status (`none` / `todo` / `attempted` / `ac` / `upsolved`) is **not persisted in `problem.toml`**. Instead, it is derived dynamically at runtime by merging two sources:
+A problem's effective training status (`none` / `todo` / `attempted` / `ac`; legacy `upsolved` logs normalize to `ac`) is **not persisted in `problem.toml`**. Instead, it is derived dynamically at runtime by merging two sources:
 
 1. **External OJ sync status**: Matches the problem's `[[source]]` (`platform` and `id`, case-insensitive) against submissions in `oj_sync.db` to determine whether an external `AC` or `attempted` record exists.
 2. **Workspace-local log**: Scans `training/logs.jsonl` chronologically for the latest manual entry matching the current `problem_id` or `[[source]]` (`clear` removes any prior manual override).
 
-The merge precedence is **`ac` / `upsolved` > `attempted` > `todo` > `none`**:
+The merge precedence is **`ac` > `attempted` > `todo` > `none`**:
 
 | External OJ Sync Status | Latest Local Manual Entry | Effective Derived Status |
 | :--- | :--- | :--- |
-| External `AC` exists | `upsolved` | `upsolved` |
-| External `AC` exists | Any other value or none | `ac` |
-| External `attempted` only (no AC) | `ac` or `upsolved` | Manual value (`ac` / `upsolved`) |
+| External `AC` exists | Any value or none | `ac` |
+| External `attempted` only (no AC) | `ac` | `ac` |
 | External `attempted` only (no AC) | `none` / `todo` / `attempted` | `attempted` |
 | No external record | Any value | Manual value (`none` if absent) |
 

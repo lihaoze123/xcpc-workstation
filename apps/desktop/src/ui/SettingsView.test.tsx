@@ -94,13 +94,13 @@ describe("SettingsView AppearancePane theme presets (Phase 8G-3)", () => {
   });
 });
 
-describe("SettingsView navigation ordering (Phase 10.5 §4.2)", () => {
-  test("places accounts, extensions, and appearance ahead of workspace, layout, and toolchain", () => {
+describe("SettingsView navigation ordering (Phase 11 Q19)", () => {
+  test("places workspace, accounts, and practice ahead of appearance, editor, and about", () => {
     const ids = orderedSettingsNavItems(false).map((it) => it.id);
-    expect(ids.slice(0, 3)).toEqual(["accounts", "extensions", "appearance"]);
-    expect(ids.indexOf("appearance")).toBeLessThan(ids.indexOf("workspace"));
-    expect(ids.indexOf("appearance")).toBeLessThan(ids.indexOf("toolchain"));
-    expect(ids.indexOf("appearance")).toBeLessThan(ids.indexOf("layout"));
+    expect(ids.slice(0, 3)).toEqual(["workspace", "accounts", "practice"]);
+    expect(ids.indexOf("workspace")).toBeLessThan(ids.indexOf("appearance"));
+    expect(ids.indexOf("toolchain")).toBeLessThan(ids.indexOf("appearance"));
+    expect(ids.indexOf("layout")).toBeLessThan(ids.indexOf("appearance"));
   });
 
   test("demotes and subdues layout when authoring space is hidden", () => {
@@ -123,8 +123,7 @@ describe("SettingsView ToolchainPane environment assistant (Phase 11A, folded in
 
     await app.waitFor("id:env-doctor-summary");
     const texts = app.texts();
-    expect(texts).toContain("环境体检");
-    expect(texts).toContain("正常 7");
+    expect(texts).toContain("环境检查");
     expect(texts).toContain("提醒 2");
     expect(texts).toContain("缺失 1");
     expect(texts).toContain("sudo pacman -S clang");
@@ -140,7 +139,7 @@ describe("SettingsView ToolchainPane environment assistant (Phase 11A, folded in
     await app.press("id:env-doctor-show-all");
     await app.waitFor("id:env-doctor-item-companion_port");
 
-    await app.press("id:env-doctor-refresh-btn");
+    await app.press("id:toolchain-redetect-btn");
     await app.waitUntil(() => app.texts().includes("doctor:2"));
   });
 

@@ -51,7 +51,7 @@ export function NavLayoutPane() {
                 class={
                   dragging()
                     ? "bg-card border border-border"
-                    : `${index() === 0 ? "border border-transparent" : "border border-transparent border-t-border"} hover:bg-muted ${FOCUS_RING}`
+                    : `hover:bg-muted ${FOCUS_RING}`
                 }
                 style={{
                   height: ROW.list,
@@ -60,7 +60,7 @@ export function NavLayoutPane() {
                   flexDirection: "row",
                   alignItems: "center",
                   gap: SPACE[12],
-                  borderRadius: dragging() ? RADIUS.sm : RADIUS.none,
+                  borderRadius: RADIUS.sm,
                   zIndex: reorder.isElevated(index()) ? 2 : 0,
                   transform: reorder.rowTransform(index()),
                   boxShadow: reorder.isElevated(index()) ? popoverShadow() : "none",
@@ -73,7 +73,7 @@ export function NavLayoutPane() {
                     width: 16,
                     alignItems: "center",
                     justifyContent: "center",
-                    opacity: hovered() === sp() || dragging() ? 1 : 0,
+                    opacity: hovered() === sp() || dragging() ? 1 : 0.45,
                     ...opacityTransition(),
                   }}
                 >
@@ -87,24 +87,31 @@ export function NavLayoutPane() {
                   {spaceName(sp())}
                 </Text>
                 <If when={keys()}>{(k) => <Kbd keys={k()} faint />}</If>
-                <View
-                  tooltip={
-                    pinned()
-                      ? tip(t("settings.navLayout.pinned"))
-                      : locked()
-                        ? tip(t("settings.navLayout.lastOne"))
-                        : undefined
+                <If
+                  when={pinned()}
+                  else={
+                    <View
+                      tooltip={locked() ? tip(t("settings.navLayout.lastOne")) : undefined}
+                    >
+                      <Switch
+                        testID={`settings-nav-switch-${sp()}`}
+                        checked={shown()}
+                        disabled={locked()}
+                        onChange={(e) => setSpaceHidden(sp() as TopSpace, !e.checked)}
+                        trackClass={SWITCH_TRACK}
+                        thumbClass={SWITCH_THUMB}
+                      />
+                    </View>
                   }
                 >
-                  <Switch
-                    testID={`settings-nav-switch-${sp()}`}
-                    checked={shown()}
-                    disabled={locked()}
-                    onChange={(e) => setSpaceHidden(sp() as TopSpace, !e.checked)}
-                    trackClass={SWITCH_TRACK}
-                    thumbClass={SWITCH_THUMB}
-                  />
-                </View>
+                  <Text
+                    testID={`settings-nav-pinned-${sp()}`}
+                    style={[TYPE.caption, { numberOfLines: 1 }]}
+                    class="text-muted-foreground"
+                  >
+                    {t("settings.navLayout.pinnedShort")}
+                  </Text>
+                </If>
               </View>
             );
           }}

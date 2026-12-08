@@ -6,6 +6,7 @@
 import { cleanup, Clipboard, computed, effect, signal, Text, View } from "nsh";
 import { Command, type CommandEntry, type CommandItem, type CommandRef } from "nsh/base";
 import { t, resolveLocalized } from "./i18n";
+import { zhEn } from "./training/locale";
 import { Kbd, TruncText } from "./kit";
 import { Icon, type IconName } from "./Icon";
 import { FilterEmpty } from "./layout";
@@ -282,7 +283,7 @@ function actions(): Action[] {
     { id: "a:space-info", category: "nav", icon: "compass", label: t("space.info"), keywords: ["info", "feed", "rss", "directory", "nav", "信息", "动态", "导航", "xinxi", "dongtai", "daohang"], shortcut: spaceShortcut("info"), run: () => goSpace("info"), when: () => spaceEnabled("info") },
     { id: "a:info-wiki", category: "nav", icon: "bookOpen", label: t("palette.action.infoWiki"), keywords: ["info", "wiki", "oi-wiki", "cp-algorithms", "knowledge", "百科", "算法百科", "baike"], run: () => goInfo("wiki"), when: () => spaceEnabled("info") },
     { id: "a:info-board", category: "nav", icon: "trophy", label: t("palette.action.infoBoard"), keywords: ["info", "board", "standings", "vp", "xcpcio", "srk", "榜单", "模拟赛", "bangdan"], run: () => goInfo("board"), when: () => spaceEnabled("info") },
-    { id: "a:info-nav", category: "nav", icon: "globe", label: t("palette.action.infoNav"), keywords: ["info", "nav", "directory", "links", "bookmark", "信息", "导航", "链接", "daohang"], run: () => goInfo("nav"), when: () => spaceEnabled("info") },
+    { id: "a:info-nav", category: "nav", icon: "compass", label: t("palette.action.infoNav"), keywords: ["info", "nav", "directory", "links", "bookmark", "信息", "导航", "链接", "daohang"], run: () => goInfo("nav"), when: () => spaceEnabled("info") },
     { id: "a:info-feed", category: "nav", icon: "rss", label: t("palette.action.infoFeed"), keywords: ["info", "feed", "rss", "news", "blog", "信息", "动态", "订阅", "dongtai"], run: () => goInfo("feed"), when: () => spaceEnabled("info") },
     { id: "a:space-snippets", category: "nav", icon: "codeXml", label: t("space.snippets"), keywords: ["snippets", "trd", "algorithms", "算法库", "模板册", "suanfaku"], shortcut: spaceShortcut("snippets"), run: () => goSpace("snippets"), when: () => hasWorkspace() && spaceEnabled("snippets") },
     { id: "a:space-problems", category: "nav", icon: "libraryBig", label: t("authoring.tab.problems"), keywords: ["problems", "library", "authoring", "题库", "出题", "tiku"], run: () => goAuthoring("problems"), when: () => hasWorkspace() && spaceEnabled("authoring") },
@@ -669,8 +670,21 @@ function PaletteBody(props: { anchored: boolean; width: number }) {
             .map((line) => line.replace(/^[\s#>*\-]+/, "").trim())
             .find((line) => line.length > 0) ?? n.id;
         const metaParts: string[] = [];
-        const date = n.created?.slice(0, 10);
-        if (date) metaParts.push(date);
+        if (n.created) {
+          const ts = Date.parse(n.created);
+          if (Number.isFinite(ts)) {
+            const diffMin = Math.max(0, Math.floor((Date.now() - ts) / 60000));
+            const rel =
+              diffMin < 1
+                ? zhEn("刚刚", "Just now")
+                : diffMin < 60
+                  ? zhEn(`${diffMin} 分钟前`, `${diffMin}m ago`)
+                  : diffMin < 60 * 24
+                    ? zhEn(`${Math.floor(diffMin / 60)} 小时前`, `${Math.floor(diffMin / 60)}h ago`)
+                    : zhEn(`${Math.floor(diffMin / (60 * 24))} 天前`, `${Math.floor(diffMin / (60 * 24))}d ago`);
+            metaParts.push(rel);
+          }
+        }
         for (const tag of (n.tags ?? []).slice(0, 2)) {
           metaParts.push(`#${tag}`);
         }
@@ -738,7 +752,7 @@ function PaletteBody(props: { anchored: boolean; width: number }) {
         }
       } else {
         for (const n of noteHits().slice(0, 3)) {
-          out.push({ id: n.id, label: n.label, group: n.group, shortcut: null });
+          out.push({ id: n.id, label: n.label, group: t("palette.group.recent"), shortcut: null });
         }
         if (spaceEnabled("authoring")) {
           for (const h of allJumps.slice(0, 4)) {
@@ -839,9 +853,9 @@ function PaletteBody(props: { anchored: boolean; width: number }) {
     const wh = wikiHitOf(id);
     if (wh) return wh.meta;
     const sh = snipHitOf(id);
-    if (sh) return sh.slug;
+    if (sh) return sh.slug !== sh.label ? sh.slug : undefined;
     const hit = hitOf(id);
-    return hit && hit.kind !== "contest_item" ? hit.id : undefined;
+    return hit && hit.kind !== "contest_item" && hit.id !== hit.title ? hit.id : undefined;
   };
   const lead = (id: string) => {
     const nh = noteHitOf(id);

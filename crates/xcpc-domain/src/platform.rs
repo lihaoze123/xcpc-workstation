@@ -360,10 +360,7 @@ pub fn strip_problem_id_prefix(title: &str, problem_key: &str, platform: Option<
     if let Some(p) = platform {
         let norm = normalize_platform_id(p);
         if norm == "codeforces" {
-            let suffix: String = key
-                .chars()
-                .skip_while(char::is_ascii_digit)
-                .collect();
+            let suffix: String = key.chars().skip_while(char::is_ascii_digit).collect();
             if !suffix.is_empty() && suffix.len() <= 2 {
                 prefixes.push(suffix);
             }
@@ -537,13 +534,19 @@ mod tests {
     #[test]
     fn format_platform_problem_key_examples() {
         assert_eq!(format_platform_problem_key("luogu", "P1000"), "洛谷 P1000");
-        assert_eq!(format_platform_problem_key("codeforces", "1900A"), "CF 1900A");
+        assert_eq!(
+            format_platform_problem_key("codeforces", "1900A"),
+            "CF 1900A"
+        );
         assert_eq!(
             format_platform_problem_key("atcoder", "abc300_a"),
             "AtCoder ABC300 A"
         );
         assert_eq!(format_platform_problem_key("qoj", "1234"), "QOJ 1234");
-        assert_eq!(format_platform_problem_key("codeforces", "CF1900A"), "CF 1900A");
+        assert_eq!(
+            format_platform_problem_key("codeforces", "CF1900A"),
+            "CF 1900A"
+        );
     }
 
     #[test]
@@ -564,10 +567,7 @@ mod tests {
             strip_problem_id_prefix("A. Cover in Water", "1900A", Some("codeforces")),
             "Cover in Water"
         );
-        assert_eq!(
-            strip_problem_id_prefix("P1000", "P1000", Some("luogu")),
-            ""
-        );
+        assert_eq!(strip_problem_id_prefix("P1000", "P1000", Some("luogu")), "");
         // Should not strip P100 from P1000.
         assert_eq!(
             strip_problem_id_prefix("P1000 超级玛丽游戏", "P100", Some("luogu")),
@@ -579,7 +579,10 @@ mod tests {
     fn slugify_title_handles_chinese_english_and_fallback() {
         assert_eq!(slugify_title("线段树"), "xian-duan-shu");
         assert_eq!(slugify_title("Segment Tree"), "segment-tree");
-        assert_eq!(slugify_title("树状数组 Fenwick"), "shu-zhuang-shu-zu-fenwick");
+        assert_eq!(
+            slugify_title("树状数组 Fenwick"),
+            "shu-zhuang-shu-zu-fenwick"
+        );
         assert_eq!(slugify_title("!!!"), "");
 
         let existing = ["xian-duan-shu", "snippet-1"];

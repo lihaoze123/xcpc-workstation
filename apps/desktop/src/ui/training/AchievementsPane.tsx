@@ -20,6 +20,7 @@ import { HexBadge } from "./HexBadge";
 import { isEn } from "./locale";
 import {
   filterAchievements,
+  romanTier,
   type AchievementFilter,
   type AchievementState,
   type TrainingProgression,
@@ -46,21 +47,26 @@ function AchievementCard(props: {
 
   const unitText = () => resolveLocalized(a().unit);
 
-  // Compute per-segment fill fraction (0..1) for multi-tier 4-slot progress bar
-  const segments = () => {
+  // Compute continuous progress fraction (0..1) and tier step label (e.g. "I → II") for tiered achievements
+  const continuousPct = () => {
     const cur = a();
     const tiers = cur.tiers.length > 0 ? cur.tiers : [1];
-    return tiers.map((threshold, idx) => {
-      const prevThreshold = idx === 0 ? 0 : tiers[idx - 1];
-      let frac = 0;
-      if (cur.current_tier > idx) {
-        frac = 1;
-      } else if (cur.current_value > prevThreshold) {
-        const span = Math.max(1, threshold - prevThreshold);
-        frac = Math.min(1, Math.max(0, (cur.current_value - prevThreshold) / span));
-      }
-      return { idx, frac };
-    });
+    if (cur.current_tier >= tiers.length) return 100;
+    const prevThreshold = cur.current_tier > 0 ? tiers[cur.current_tier - 1] : 0;
+    const nextThreshold = tiers[cur.current_tier] ?? tiers[tiers.length - 1];
+    const span = Math.max(1, nextThreshold - prevThreshold);
+    const frac = Math.min(1, Math.max(0, (cur.current_value - prevThreshold) / span));
+    return Math.round(((cur.current_tier + frac) / tiers.length) * 100);
+  };
+
+  const tierStepLabel = () => {
+    const cur = a();
+    if (cur.kind !== "tiered") return "";
+    const tiers = cur.tiers.length > 0 ? cur.tiers : [1];
+    if (cur.current_tier >= tiers.length) return romanTier(tiers.length);
+    const nextRoman = romanTier(cur.current_tier + 1);
+    if (cur.current_tier === 0) return nextRoman;
+    return `${romanTier(cur.current_tier)} → ${nextRoman}`;
   };
 
   const formatUnit = (rawUnit: string, count: number): string => {
@@ -102,15 +108,17 @@ function AchievementCard(props: {
         ...colorTransition(),
       }}
     >
-      {/* Top row: 42x42 HexBadge + title/desc + optional New pill */}
+      {/* Top row: HexBadge (smaller/subtler when locked) + title/desc + optional New pill */}
       <View style={{ flexDirection: "row", alignItems: "flex-start", gap: SPACE[12] }}>
-        <HexBadge
-          testID={`achievement-hex-${a().id}`}
-          tier={badgeTier()}
-          unlocked={a().unlocked}
-          hiddenLocked={hiddenLocked()}
-          size={42}
-        />
+        <View style={{ width: 42, height: 42, alignItems: "center", justifyContent: "center", flexShrink: 0, opacity: a().unlocked ? 1 : 0.65 }}>
+          <HexBadge
+            testID={`achievement-hex-${a().id}`}
+            tier={badgeTier()}
+            unlocked={a().unlocked}
+            hiddenLocked={hiddenLocked()}
+            size={a().unlocked ? 42 : 34}
+          />
+        </View>
         <View style={{ flex: 1, minWidth: 0, gap: SPACE[4] }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6] }}>
             <TruncText
@@ -148,35 +156,38 @@ function AchievementCard(props: {
         </View>
       </View>
 
-      {/* Bottom row: 4-segment progress bar (for tiered) or trigger info + unlock date */}
+      {/* Bottom row: single continuous progress bar + tier label (for tiered) or trigger info + unlock date */}
       <View style={{ gap: SPACE[6] }}>
         <If when={a().kind === "tiered"}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[4] }}>
-            <Each of={segments()} key={(seg) => String(seg.idx)}>
-              {(seg) => (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
+            <View
+              class="bg-muted"
+              style={{
+                flex: 1,
+                height: 4,
+                borderRadius: RADIUS.full,
+                overflow: "hidden",
+              }}
+            >
+              <If when={continuousPct() > 0}>
                 <View
-                  class="bg-muted"
                   style={{
-                    flex: 1,
-                    height: 4,
+                    width: `${continuousPct()}%`,
+                    height: "100%",
                     borderRadius: RADIUS.full,
-                    overflow: "hidden",
+                    backgroundColor: token("primary"),
                   }}
-                >
-                  <If when={seg().frac > 0}>
-                    <View
-                      style={{
-                        width: `${Math.round(seg().frac * 100)}%`,
-                        height: "100%",
-                        borderRadius: RADIUS.full,
-                        // P-2: one progress color everywhere; 满阶 is told by the badge and 「已满阶」.
-                        backgroundColor: token("primary"),
-                      }}
-                    />
-                  </If>
-                </View>
-              )}
-            </Each>
+                />
+              </If>
+            </View>
+            <If when={tierStepLabel()}>
+              <Text
+                style={[TYPE.micro, { fontVariant: ["tabular-nums"], flexShrink: 0 }]}
+                class="text-muted-foreground"
+              >
+                {tierStepLabel()}
+              </Text>
+            </If>
           </View>
         </If>
 
@@ -246,7 +257,6 @@ export function AchievementsPane(props: {
     { value: "all" as const, label: t("training.progression.filterAll"), testID: "achievements-filter-all" },
     { value: "unlocked" as const, label: t("training.progression.filterUnlocked"), testID: "achievements-filter-unlocked" },
     { value: "in_progress" as const, label: t("training.progression.filterInProgress"), testID: "achievements-filter-in-progress" },
-    { value: "easter_egg" as const, label: t("training.progression.filterEasterEgg"), testID: "achievements-filter-easter-egg" },
   ]);
 
   const filtered = computed(() =>

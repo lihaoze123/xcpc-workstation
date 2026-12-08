@@ -654,7 +654,8 @@ const COUNT_PALETTE_DARK = ["#1B1B1F", "#113B4A", "#13617C", "#1689B0", "#45C4E8
 function buildHeatmapPalette(dark: boolean): readonly string[] {
   const pal = activeThemePalette();
   if (dark) {
-    const empty = pal.dark.muted ?? COUNT_PALETTE_DARK[0];
+    // Q9: lift dark level-0 cell to elevated surface so empty cells remain distinguishable from card bg.
+    const empty = pal.dark.accent ?? pal.dark.border ?? "#2C2E33";
     const anchor = pal.dark.ring ?? "#249AC2";
     const base = hexToOklch(anchor);
     if (!base) return COUNT_PALETTE_DARK;

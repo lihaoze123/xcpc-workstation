@@ -24,8 +24,6 @@ import { Preview } from "xcpc-workstation/native";
 import { Icon } from "../Icon";
 import { resolveLocalized, t } from "../i18n";
 import { Btn, Chip, FOCUS_RING, IconBtn, RatingBadge, tip, TruncText } from "../kit";
-import { NotesEntry } from "../notes/NotesEntry";
-import { notesEnabled } from "../store";
 import { PageLoading } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
 import { cardShadow, popoverShadow, skillTreePalette, token } from "../theme";
@@ -187,8 +185,8 @@ function SkillNodeCard(props: {
       <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6] }}>
         <TruncText
           style={{
-            ...TYPE.body,
-            fontWeight: FONT_WEIGHT.semibold,
+            ...TYPE.caption,
+            fontWeight: FONT_WEIGHT.regular,
             flex: 1,
             minWidth: 0,
             numberOfLines: 1,
@@ -459,21 +457,39 @@ export function SkillTreePane(props: {
     return entries;
   });
 
+  // When a node is selected (especially when the floating drawer opens in narrow mode),
+  // pan the canvas minimally so the selected node stays inside the visible area.
+  effect(() => {
+    const selId = props.selectedNodeId;
+    if (!selId) return;
+    const lay = dagLayout();
+    const pos = lay.nodes.find((n) => n.node.id === selId);
+    if (!pos) return;
+    const vp = canvasSize();
+    const tr = untracked(transform);
+    const rightReserve = narrowMode() ? INSPECTOR_W + SPACE[16] : SPACE[16];
+    const visW = Math.max(DAG_NODE_W + SPACE[32], vp.width - rightReserve);
+    const visH = Math.max(DAG_NODE_H + SPACE[32], vp.height - SPACE[32]);
+    const screenX = tr.tx + pos.x * tr.scale;
+    const screenY = tr.ty + pos.y * tr.scale;
+    const nodeW = DAG_NODE_W * tr.scale;
+    const nodeH = DAG_NODE_H * tr.scale;
+    let nextTx = tr.tx;
+    let nextTy = tr.ty;
+    if (screenX + nodeW > visW) nextTx -= screenX + nodeW - visW;
+    if (screenX < SPACE[16]) nextTx += SPACE[16] - screenX;
+    if (screenY + nodeH > visH) nextTy -= screenY + nodeH - visH;
+    if (screenY < SPACE[16]) nextTy += SPACE[16] - screenY;
+    if (nextTx !== tr.tx || nextTy !== tr.ty) {
+      transform.set({ scale: tr.scale, tx: Math.round(nextTx), ty: Math.round(nextTy) });
+    }
+  });
+
   const nextGapText = (node: SkillNodeState): string | null => {
     if (node.inferred || node.level === "proficient") return null;
     const gap = node.next_level_gap;
     if (!gap) return null;
     const level = levelDisplayLabel(gap.target_level);
-    if (gap.proficiency_needed > 0 && gap.required_items_remaining > 0) {
-      return t("training.progression.nextGapBoth", {
-        level,
-        points: gap.proficiency_needed,
-        count: gap.required_items_remaining,
-      });
-    }
-    if (gap.proficiency_needed > 0) {
-      return t("training.progression.nextGapProficiency", { level, points: gap.proficiency_needed });
-    }
     if (gap.required_items_remaining > 0) {
       return t("training.progression.nextGapRequired", { level, count: gap.required_items_remaining });
     }
@@ -777,7 +793,7 @@ export function SkillTreePane(props: {
               </If>
             </View>
 
-            <If when={linkedWikiDocs().length > 0 || notesEnabled()}>
+            <If when={linkedWikiDocs().length > 0}>
               <View
                 testID="skill-inspector-links"
                 style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: SPACE[16], rowGap: SPACE[6] }}
@@ -809,7 +825,6 @@ export function SkillTreePane(props: {
                     );
                   }}
                 </Each>
-                <NotesEntry testID="skill-inspector-notes" link={`skills:${sel().id}`} compact />
               </View>
             </If>
 
@@ -1214,10 +1229,6 @@ export function SkillTreePane(props: {
               <Each of={domains()} key={(d) => d.id}>
                 {(dom) => {
                   const active = () => dom().id === activeDomain()?.id;
-                  const pct = () =>
-                    dom().total_nodes > 0
-                      ? Math.min(100, Math.round((dom().lit_nodes / dom().total_nodes) * 100))
-                      : 0;
                   return (
                     <View
                       testID={`skill-domain-item-${dom().id}`}
@@ -1227,32 +1238,29 @@ export function SkillTreePane(props: {
                       }}
                       class={active() ? `bg-accent ${FOCUS_RING}` : `hover:bg-muted active:bg-accent ${FOCUS_RING}`}
                       style={{
+                        height: CONTROL.lg,
                         paddingLeft: SPACE[8],
                         paddingRight: SPACE[8],
-                        paddingTop: SPACE[8],
-                        paddingBottom: SPACE[8],
                         borderRadius: RADIUS.sm,
-                        gap: SPACE[6],
+                        flexDirection: "row",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: SPACE[4],
                         ...colorTransition(),
                       }}
                     >
-                      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: SPACE[4] }}>
-                        <TruncText
-                          style={[TYPE.body, { flex: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }]}
-                          class={active() ? "text-foreground" : "text-secondary-foreground"}
-                        >
-                          {resolveLocalized(dom().name) || dom().id}
-                        </TruncText>
-                        <Text
-                          style={[TYPE.caption, { fontVariant: ["tabular-nums"], flexShrink: 0 }]}
-                          class="text-muted-foreground"
-                        >
-                          {`${dom().lit_nodes}/${dom().total_nodes}`}
-                        </Text>
-                      </View>
-                      <View class="bg-muted" style={{ height: 3, borderRadius: RADIUS.full, overflow: "hidden" }}>
-                        <View class="bg-primary" style={{ width: `${pct()}%`, height: "100%", borderRadius: RADIUS.full }} />
-                      </View>
+                      <TruncText
+                        style={[TYPE.body, { flex: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }]}
+                        class={active() ? "text-foreground" : "text-secondary-foreground"}
+                      >
+                        {resolveLocalized(dom().name) || dom().id}
+                      </TruncText>
+                      <Text
+                        style={[TYPE.caption, { fontVariant: ["tabular-nums"], flexShrink: 0 }]}
+                        class="text-muted-foreground"
+                      >
+                        {`${dom().lit_nodes}/${dom().total_nodes}`}
+                      </Text>
                     </View>
                   );
                 }}

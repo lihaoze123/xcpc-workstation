@@ -58,7 +58,15 @@ export function TagDistributionCard(props: {
   return (
     <View testID="training-tags-card" style={{ flex: 1, minWidth: 280, minHeight: MIN_HEIGHT, gap: SPACE[12] }}>
       <SubTitle title={t("training.tags.title")} />
-      <If when={visible().length > 0} else={<SectionEmpty message={t("training.tags.empty")} style={{ height: 120 }} />}>
+      <If
+        when={visible().length > 0}
+        else={
+          <SectionEmpty
+            message={t("training.tags.empty")}
+            style={{ height: 80, alignItems: "flex-start", justifyContent: "flex-start", paddingTop: SPACE[8] }}
+          />
+        }
+      >
         {/* flexBasis 0 + minHeight 0: the list never grows the row; it fills what the 难度 column sets. */}
         <Scroll testID="training-tags-scroll" style={{ flex: 1, flexBasis: 0, minHeight: 0 }}>
           <View style={{ gap: SPACE[2] }}>

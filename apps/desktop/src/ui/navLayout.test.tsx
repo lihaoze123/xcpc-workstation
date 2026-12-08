@@ -17,8 +17,9 @@ describe("Settings → 侧栏 (Phase 10 §1.2)", () => {
     const after = app.texts().filter((s) => /^Ctrl\+\d$/.test(s));
     expect(after).toEqual(["Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4", "Ctrl+5"]);
 
-    // 工具 is pinned: its switch is disabled.
-    expect(app.enabled("id:settings-nav-switch-tools")).toBe(false);
+    // 工具 is pinned: shows muted 「常驻」 label instead of a toggle switch (Phase 11 Q13).
+    expect(app.shows("id:settings-nav-pinned-tools")).toBe(true);
+    expect(app.shows("id:settings-nav-switch-tools")).toBe(false);
 
     // Hide everything else but one: the last hideable space stays on.
     for (const sp of ["training", "notes", "info"]) await app.press(`id:settings-nav-switch-${sp}`);

@@ -279,9 +279,27 @@ function App() {
     void workspaceVersion();
     const cur = workspaceRoot();
     const recents = preview.recentWorkspaces().filter((p) => p !== cur).slice(0, 5);
+    const allPaths = cur ? [cur, ...recents] : recents;
+    const baseCounts = new Map<string, number>();
+    for (const p of allPaths) {
+      const b = pathBase(p);
+      baseCounts.set(b, (baseCounts.get(b) ?? 0) + 1);
+    }
+    const parentNote = (p: string): string | undefined => {
+      if ((baseCounts.get(pathBase(p)) ?? 0) <= 1) return undefined;
+      const parts = p.replace(/[\\/]+$/, "").split(/[\\/]/).filter(Boolean);
+      return parts.length >= 2 ? parts[parts.length - 2] : undefined;
+    };
+    const wsItems: MenuEntry[] = [];
+    if (cur) {
+      wsItems.push({ id: `current:${cur}`, label: pathBase(cur), note: parentNote(cur), checked: true });
+    }
+    for (const p of recents) {
+      wsItems.push({ id: `recent:${p}`, label: pathBase(p), note: parentNote(p), icon: "folder" });
+    }
     return [
-      ...recents.map((p): MenuEntry => ({ id: `recent:${p}`, label: pathBase(p), icon: "folder" })),
-      ...(recents.length > 0 ? [{ separator: true as const, id: "sep-recent" }] : []),
+      ...wsItems,
+      ...(wsItems.length > 0 ? [{ separator: true as const, id: "sep-recent" }] : []),
       { id: "open", label: t("shell.openOtherWorkspace"), icon: "folderOpen", keys: "mod+o" },
       { id: "new", label: t("shell.newWorkspaceEllipsis"), icon: "folderPlus" },
       ...(cur

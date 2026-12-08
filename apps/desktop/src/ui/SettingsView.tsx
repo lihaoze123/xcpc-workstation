@@ -128,15 +128,15 @@ interface SettingsNavItem {
 }
 
 const BASE_NAV_ITEMS: readonly SettingsNavItem[] = [
+  { id: "workspace", labelKey: "settings.nav.workspace", icon: "folder" },
   { id: "accounts", labelKey: "settings.nav.accounts", icon: "circleUser" },
+  { id: "practice", labelKey: "settings.nav.practice", icon: "flag" },
+  { id: "toolchain", labelKey: "settings.nav.toolchain", icon: "terminal" },
+  { id: "layout", labelKey: "settings.nav.layout", icon: "fileText" },
   { id: "extensions", labelKey: "settings.nav.extensions", icon: "package" },
   { id: "appearance", labelKey: "settings.nav.appearance", icon: "palette" },
   { id: "sidebar", labelKey: "settings.nav.sidebar", icon: "panelLeft" },
   { id: "editor", labelKey: "settings.nav.editor", icon: "squareCode" },
-  { id: "workspace", labelKey: "settings.nav.workspace", icon: "folder" },
-  { id: "toolchain", labelKey: "settings.nav.toolchain", icon: "terminal" },
-  { id: "practice", labelKey: "settings.nav.practice", icon: "flag" },
-  { id: "layout", labelKey: "settings.nav.layout", icon: "fileText" },
   { id: "shortcuts", labelKey: "settings.nav.shortcuts", icon: "keyboard" },
   { id: "about", labelKey: "settings.nav.about", icon: "info" },
 ];
@@ -170,7 +170,7 @@ const LANGUAGE_OPTIONS: readonly { value: LanguagePref; label: () => string }[] 
 
 const MIN_FONT_SIZE = 12;
 const MAX_FONT_SIZE = 18;
-const FONT_SIZE_STEP = 0.5;
+const FONT_SIZE_STEP = 1;
 const MIN_LINE_HEIGHT = 1.4;
 const MAX_LINE_HEIGHT = 1.8;
 const LINE_HEIGHT_STEP = 0.05;
@@ -426,7 +426,6 @@ function WorkspacePane(props: { active: boolean }) {
                       <View style={{ flex: 1, minWidth: 0 }}>
                         <Folder path={path()} />
                       </View>
-                      <Icon name="arrowRight" size="md" tone="muted-foreground" />
                     </View>
                     <Btn
                       testID={`settings-remove-recent-${pathBase(path())}`}
@@ -1425,21 +1424,11 @@ export function ToolchainPane(props: ToolchainPaneProps = {}) {
         </Section>
       </If>
 
-      {/* Environment Doctor (10-item local C++ readiness check) */}
+      {/* Environment Check (local C++ readiness) */}
       <View testID="env-doctor-section">
         <Section
           title={t("settings.env.doctorTitle")}
           description={t("settings.env.doctorDesc")}
-          trailing={
-            <Btn
-              testID="env-doctor-refresh-btn"
-              label={doctorRefreshed.active() ? t("settings.toolchain.refreshed") : t("settings.env.doctorRefresh")}
-              icon={doctorRefreshed.active() ? "check" : "refreshCw"}
-              disabled={doctorBusy()}
-              style={{ minWidth: 96 }}
-              onPress={() => void runDoctor(true)}
-            />
-          }
         >
           <If when={Boolean(doctorError())}>
             <SectionRow first>
@@ -1479,50 +1468,56 @@ export function ToolchainPane(props: ToolchainPaneProps = {}) {
                   >
                     <View
                       testID="env-doctor-summary"
-                      style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: SPACE[16] }}
+                      style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: SPACE[12] }}
                     >
-                      <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6] }}>
-                        <Icon name="circleCheck" size="sm" tone="chart-2" />
-                        <Text
-                          style={{
-                            fontSize: FONT_SIZE.caption,
-                            fontWeight: FONT_WEIGHT.semibold,
-                            fontVariant: ["tabular-nums"],
-                          }}
-                          class="text-foreground"
-                        >
-                          {t("settings.env.doctorOkCount", { count: String(report().ok_count) })}
-                        </Text>
-                      </View>
-                      <If when={report().warn_count > 0}>
-                        <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6] }}>
-                          <Icon name="triangleAlert" size="sm" tone="chart-4" />
-                          <Text
-                            style={{
-                              fontSize: FONT_SIZE.caption,
-                              fontWeight: FONT_WEIGHT.semibold,
-                              fontVariant: ["tabular-nums"],
-                            }}
-                            class="text-chart-4"
-                          >
-                            {t("settings.env.doctorWarnCount", { count: String(report().warn_count) })}
-                          </Text>
-                        </View>
-                      </If>
-                      <If when={report().missing_count > 0}>
-                        <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6] }}>
-                          <Icon name="circleAlert" size="sm" tone="destructive" />
-                          <Text
-                            style={{
-                              fontSize: FONT_SIZE.caption,
-                              fontWeight: FONT_WEIGHT.semibold,
-                              fontVariant: ["tabular-nums"],
-                            }}
-                            class="text-destructive"
-                          >
-                            {t("settings.env.doctorMissingCount", { count: String(report().missing_count) })}
-                          </Text>
-                        </View>
+                      <If
+                        when={report().warn_count > 0 || report().missing_count > 0}
+                        else={
+                          <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6] }}>
+                            <Icon name="circleCheck" size="sm" tone="chart-2" />
+                            <Text
+                              style={{
+                                fontSize: FONT_SIZE.caption,
+                                fontWeight: FONT_WEIGHT.semibold,
+                                fontVariant: ["tabular-nums"],
+                              }}
+                              class="text-foreground"
+                            >
+                              {t("settings.env.doctorAllReady")}
+                            </Text>
+                          </View>
+                        }
+                      >
+                        <If when={report().missing_count > 0}>
+                          <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6] }}>
+                            <Icon name="circleAlert" size="sm" tone="destructive" />
+                            <Text
+                              style={{
+                                fontSize: FONT_SIZE.caption,
+                                fontWeight: FONT_WEIGHT.semibold,
+                                fontVariant: ["tabular-nums"],
+                              }}
+                              class="text-destructive"
+                            >
+                              {t("settings.env.doctorMissingCount", { count: String(report().missing_count) })}
+                            </Text>
+                          </View>
+                        </If>
+                        <If when={report().warn_count > 0}>
+                          <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6] }}>
+                            <Icon name="triangleAlert" size="sm" tone="chart-4" />
+                            <Text
+                              style={{
+                                fontSize: FONT_SIZE.caption,
+                                fontWeight: FONT_WEIGHT.semibold,
+                                fontVariant: ["tabular-nums"],
+                              }}
+                              class="text-chart-4"
+                            >
+                              {t("settings.env.doctorWarnCount", { count: String(report().warn_count) })}
+                            </Text>
+                          </View>
+                        </If>
                       </If>
                     </View>
                   </SectionRow>
@@ -1885,7 +1880,7 @@ function AccountsPane() {
 
   return (
     <View testID="settings-accounts-pane" style={{ gap: SPACE[32] }}>
-      <Section title={t("settings.plugins.ojAccountsSection")}>
+      <Section>
         <OjAccountsCard
           mode="settings"
           plugins={ojPlugins()}
@@ -2089,10 +2084,9 @@ export function AppearancePane(props: {
                   accessibilityLabel={label()}
                   accessibilityState={{ checked: selected(), pressed: selected() }}
                   onPress={() => handleSelectPreset(preset().id)}
-                  class={`${selected() ? "bg-accent border-ring" : "bg-muted/45 border-border/70 hover:bg-muted"} ${FOCUS_RING}`}
+                  class={`${selected() ? "bg-accent" : "bg-muted/45 hover:bg-muted"} ${FOCUS_RING}`}
                   style={{
                     height: ROW.list,
-                    borderWidth: 1,
                     borderRadius: RADIUS.md,
                     paddingLeft: SPACE[12],
                     paddingRight: SPACE[12],
@@ -2204,14 +2198,19 @@ function EditorPane() {
         <SectionRow
           first
           trailing={
-            <Stepper
-              testIDPrefix="editor-font-size"
-              valueLabel={`${editorFontSize().toFixed(1).replace(/\.0$/, "")}px`}
-              canDec={editorFontSize() > MIN_FONT_SIZE}
-              canInc={editorFontSize() < MAX_FONT_SIZE}
-              onDec={decFontSize}
-              onInc={incFontSize}
-            />
+            <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6] }}>
+              <Stepper
+                testIDPrefix="editor-font-size"
+                valueLabel={String(Math.round(editorFontSize()))}
+                canDec={editorFontSize() > MIN_FONT_SIZE}
+                canInc={editorFontSize() < MAX_FONT_SIZE}
+                onDec={decFontSize}
+                onInc={incFontSize}
+              />
+              <Text style={{ fontSize: FONT_SIZE.caption }} class="text-muted-foreground">
+                px
+              </Text>
+            </View>
           }
         >
           <View style={{ gap: SPACE[2] }}>

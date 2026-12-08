@@ -389,8 +389,9 @@ export function ProblemSheetsPane(props: {
 
   const filterItems = computed(() => {
     const items: Array<{ value: SheetItemFilter; label: string; testID: string }> = [
+      { value: "unsolved" as const, label: t("training.practice.filter.todo"), testID: "sheets-filter-unsolved" },
+      { value: "solved" as const, label: t("training.practice.filter.done"), testID: "sheets-filter-solved" },
       { value: "all" as const, label: t("training.sheets.filterAll"), testID: "sheets-filter-all" },
-      { value: "unsolved" as const, label: t("training.sheets.filterUnsolved"), testID: "sheets-filter-unsolved" },
     ];
     // "Required only" means nothing when every problem is required.
     if (hasOptional()) {
@@ -560,51 +561,47 @@ export function ProblemSheetsPane(props: {
                   <View style={{ width: "100%", maxWidth: 880, alignSelf: "center", gap: SPACE[24] }}>
                   {/* Sheet header */}
                   <View style={{ gap: SPACE[16] }}>
-                    <View style={{ flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", flexWrap: "wrap", gap: SPACE[12] }}>
-                      <View style={{ flex: 1, minWidth: 220, gap: SPACE[4] }}>
-                        <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
-                          <Text style={TYPE.title} class="text-foreground">
-                            {resolveLocalized(sheet().name) || sheet().id}
-                          </Text>
-                          <Chip label={sourceBadgeLabel(sheet().source)} />
-                        </View>
-                        <If when={resolveLocalized(sheet().description)}>
-                          <Text style={TYPE.caption} class="text-secondary-foreground">
-                            {resolveLocalized(sheet().description)}
-                          </Text>
-                        </If>
-                      </View>
-
-                      <If when={sheet().editable && !props.readOnly}>
-                        <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
-                          <Btn
-                            testID="sheets-add-section-btn"
-                            label={t("training.sheets.addSection")}
-                            icon="plus"
-                            size="sm"
-                            variant="outline"
-                            onPress={() => {
-                              secError.set("");
-                              addSectionOpen.set(true);
-                            }}
-                          />
-                          <If when={sheet().sections.length > 0}>
-                            <Btn
-                              testID="sheets-add-item-btn"
-                              label={t("training.sheets.addItem")}
-                              icon="plus"
-                              size="sm"
-                              variant="primary"
-                              onPress={() => {
-                                itemError.set("");
-                                itemTargetSecId.set(props.focusedSectionId ?? sheet().sections[0]?.id ?? "");
-                                addItemOpen.set(true);
-                              }}
-                            />
+                    <If when={resolveLocalized(sheet().description) || (sheet().editable && !props.readOnly)}>
+                      <View style={{ flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", flexWrap: "wrap", gap: SPACE[12] }}>
+                        <View style={{ flex: 1, minWidth: 220, gap: SPACE[4] }}>
+                          <If when={resolveLocalized(sheet().description)}>
+                            <Text style={TYPE.caption} class="text-secondary-foreground">
+                              {resolveLocalized(sheet().description)}
+                            </Text>
                           </If>
                         </View>
-                      </If>
-                    </View>
+
+                        <If when={sheet().editable && !props.readOnly}>
+                          <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
+                            <Btn
+                              testID="sheets-add-section-btn"
+                              label={t("training.sheets.addSection")}
+                              icon="plus"
+                              size="sm"
+                              variant="outline"
+                              onPress={() => {
+                                secError.set("");
+                                addSectionOpen.set(true);
+                              }}
+                            />
+                            <If when={sheet().sections.length > 0}>
+                              <Btn
+                                testID="sheets-add-item-btn"
+                                label={t("training.sheets.addItem")}
+                                icon="plus"
+                                size="sm"
+                                variant="primary"
+                                onPress={() => {
+                                  itemError.set("");
+                                  itemTargetSecId.set(props.focusedSectionId ?? sheet().sections[0]?.id ?? "");
+                                  addItemOpen.set(true);
+                                }}
+                              />
+                            </If>
+                          </View>
+                        </If>
+                      </View>
+                    </If>
 
                     {/* Unified problem-count progress (Phase 8E A-6) */}
                     <View testID="sheets-progress" style={{ gap: SPACE[6] }}>

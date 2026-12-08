@@ -419,7 +419,7 @@ function SchemaFieldRow(props: {
           <If
             when={useSegmented()}
             else={
-              <View style={{ flex: 1 }}>
+              <View style={{ width: 240, maxWidth: "100%" }}>
                 <If
                   when={!props.readOnly}
                   else={
@@ -431,13 +431,13 @@ function SchemaFieldRow(props: {
                   <AppMenu
                     entries={choices().map((c) => ({ id: c.value, label: c.label, checked: c.value === strVal() }))}
                     onSelect={(v) => props.onCommit(v)}
-                    minWidth={180}
+                    minWidth={240}
                     trigger={
                       <View
                         class={`border border-border bg-card hover:bg-muted active:bg-accent ${FOCUS_RING}`}
                         style={{ height: CONTROL.lg, borderRadius: RADIUS.sm, paddingLeft: SPACE[12], paddingRight: SPACE[8], flexDirection: "row", alignItems: "center", gap: SPACE[6], ...colorTransition() }}
                       >
-                        <Text style={{ flex: 1, fontSize: FONT_SIZE.body }} class="text-foreground">{currentLabel()}</Text>
+                        <Text style={{ flex: 1, fontSize: FONT_SIZE.body, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-foreground">{currentLabel()}</Text>
                         <Chevron size="sm" tone="muted-foreground" />
                       </View>
                     }
@@ -489,7 +489,7 @@ function SchemaFieldRow(props: {
             style={{ position: "absolute", left: -7, top: 4, bottom: 4, width: 2, borderRadius: 1, opacity: props.overridden ? 1 : 0 }} // token-exempt: 2px override indicator bar
             class="bg-primary"
           />
-          <View style={{ flex: 1 }}>
+          <View style={{ width: 240, maxWidth: "100%" }}>
             <If
               when={!props.readOnly}
               else={
@@ -501,7 +501,7 @@ function SchemaFieldRow(props: {
               <AppMenu
                 entries={fontEntries()}
                 onSelect={(id) => props.onCommit(id === "__default__" ? "" : id)}
-                minWidth={220}
+                minWidth={240}
                 trigger={
                   <View
                     class={`border border-border bg-card hover:bg-muted active:bg-accent ${FOCUS_RING}`}
@@ -624,10 +624,86 @@ function TextOptionField(props: {
   const isColor = () => props.field.type === "color";
   const presetsOnly = () =>
     props.field.key === "body-size" && (props.field.presets?.length ?? 0) > 0;
+  const isLengthWithPresets = () =>
+    props.field.type === "length" && !presetsOnly() && (props.field.presets?.length ?? 0) > 0;
+  const customMode = signal(false);
+  const inPresets = () => (props.field.presets ?? []).includes(draft().trim());
+  const showCustomInput = () => customMode() || !inPresets();
   const swatchColor = () => {
     const v = draft().trim();
     return /^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3}|[0-9a-fA-F]{8})$/.test(v) ? v : "transparent";
   };
+
+  if (isLengthWithPresets()) {
+    const presetItems = () => [
+      ...(props.field.presets ?? []).map((p) => ({ value: p, label: p })),
+      { value: "__custom__", label: t("common.custom") },
+    ];
+    const segValue = () => (showCustomInput() ? "__custom__" : draft().trim());
+    return (
+      <View style={{ gap: SPACE[6] }}>
+        {/* token-exempt: compact field header row */}
+        <View style={{ flexDirection: "row", alignItems: "center", height: 18 }}>
+          <Text style={{ flex: 1, fontSize: FONT_SIZE.caption }} class="text-secondary-foreground">
+            {resolveLocalized(props.field.label)}
+          </Text>
+          <If when={props.overridden && !props.readOnly}>
+            <IconBtn icon="rotateCcw" size="sm" tooltip={tip(props.restoreTooltip)} onPress={() => { customMode.set(false); props.onRestore(); }} />
+          </If>
+        </View>
+        <View style={{ flexDirection: "row", alignItems: "center" }}>
+          <View
+            style={{ position: "absolute", left: -7, top: 4, bottom: 4, width: 2, borderRadius: 1, opacity: props.overridden ? 1 : 0 }} // token-exempt: 2px override indicator bar
+            class="bg-primary"
+          />
+          <Segmented
+            disabled={props.readOnly}
+            items={presetItems()}
+            autoWidth
+            value={segValue()}
+            onChange={(v) => {
+              if (props.readOnly) return;
+              if (v === "__custom__") {
+                customMode.set(true);
+              } else {
+                customMode.set(false);
+                draft.set(v);
+                props.onCommit(v);
+              }
+            }}
+          />
+        </View>
+        <If when={showCustomInput()}>
+          <Input
+            readonly={props.readOnly}
+            value={draft()}
+            placeholder={props.field.placeholder ? resolveLocalized(props.field.placeholder) : undefined}
+            autoCapitalize="none"
+            autoCorrect={false}
+            submitBehavior="blurAndSubmit"
+            onChange={(e) => draft.set(e.value)}
+            onFocus={() => {
+              if (!props.readOnly) focused = true;
+            }}
+            onBlur={() => {
+              if (!focused) return;
+              focused = false;
+              commit(untracked(draft));
+            }}
+            onSubmit={() => {
+              commit(untracked(draft));
+            }}
+            class={
+              props.readOnly
+                ? "h-8 px-2.5 rounded-md border border-border bg-muted/50 text-[13px] text-secondary-foreground placeholder:text-muted-foreground"
+                : "h-8 px-2.5 rounded-md border border-border bg-card text-[13px] text-foreground placeholder:text-muted-foreground focus:border-primary focus:ring-1 focus:ring-inset focus:ring-ring transition-colors"
+            }
+            style={{ width: 240, maxWidth: "100%", fontVariant: ["tabular-nums"] }}
+          />
+        </If>
+      </View>
+    );
+  }
 
   if (presetsOnly()) {
     const presetItems = () => (props.field.presets ?? []).map((p) => ({ value: p, label: p }));

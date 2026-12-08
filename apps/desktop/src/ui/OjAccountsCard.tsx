@@ -818,17 +818,7 @@ function OjAccountRow(props: {
 
         <If when={isSettings()}>
           <View style={{ height: CONTROL.lg, flexDirection: "row", alignItems: "center", gap: SPACE[8], flexShrink: 0 }}>
-            <If
-              when={isPendingTrust(p())}
-              else={
-                <Switch
-                  checked={p().enabled}
-                  onChange={(e) => toggleEnabled(e.checked)}
-                  trackClass="w-8 h-[18px] rounded-full bg-input checked:bg-primary transition-colors duration-[120ms]"
-                  thumbClass="size-[14px] m-[2px] rounded-full bg-white shadow-sm checked:translate-x-[14px] transition-transform duration-[120ms]"
-                />
-              }
-            >
+            <If when={isPendingTrust(p())}>
               <Btn
                 testID={`plugin-trust-btn-${p().id}`}
                 variant="outline"
@@ -1044,17 +1034,17 @@ export function OjAccountsCard(props: OjAccountsCardProps) {
   });
 
   const resolvedPlugins = computed<ExtendedPluginSummary[]>(() => {
-    if (props.plugins) return [...props.plugins];
-    if (props.sourcesOverride) {
-      // If running with real native plugins (not mocked tests), prefer full PluginSummaryJs
-      // so webLoggedIn, ojJson, and pendingTrust are available.
-      if (!props.verifyPlugin && !props.setSyncHandle) {
-        const native = localOverview();
-        if (native.length > 0) return native;
-      }
-      return props.sourcesOverride.map(sourceToStubPlugin);
+    const raw = props.plugins
+      ? [...props.plugins]
+      : props.sourcesOverride
+        ? !props.verifyPlugin && !props.setSyncHandle && localOverview().length > 0
+          ? localOverview()
+          : props.sourcesOverride.map(sourceToStubPlugin)
+        : localOverview();
+    if (props.mode === "settings") {
+      return raw.filter((p) => p.enabled || isPendingTrust(p));
     }
-    return localOverview();
+    return raw;
   });
 
   const handleReload = () => {

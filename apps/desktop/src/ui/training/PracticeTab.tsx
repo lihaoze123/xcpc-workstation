@@ -17,7 +17,7 @@ import { Preview } from "xcpc-workstation/native";
 import { t } from "../i18n";
 import { Icon } from "../Icon";
 import { Btn, Chevron, DifficultyDot, DifficultyText, FieldLabel, FOCUS_RING, IconBtn, SearchInput, Segmented, tip, TruncText } from "../kit";
-import { Collapsible, EmptyState, FilterEmpty, SectionEmpty, WithSidebar } from "../layout";
+import { Collapsible, EmptyState, FilterEmpty, SectionEmpty, Toolbar, WithSidebar } from "../layout";
 import { TriCheckbox } from "../library/cells";
 import { headerCheckboxState, sectionDifficulty, type CheckboxTriState } from "../logic";
 import { AppMenu, type MenuEntry } from "../Menu";
@@ -966,18 +966,7 @@ export function PracticeTab(props: {
           <View style={{ flex: 1, minWidth: 0, minHeight: 0, flexDirection: "row" }}>
             {/* Center pane: 52pt toolbar + aligned problem list */}
             <View style={{ flex: 1.25, minWidth: 360, minHeight: 0, flexDirection: "column", position: "relative" }}>
-              <View
-                testID="practice-toolbar"
-                class="border-b border-border"
-                style={{
-                  height: TOOLBAR,
-                  paddingHorizontal: SPACE[12],
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: SPACE[8],
-                  flexShrink: 0,
-                }}
-              >
+              <Toolbar testID="practice-toolbar">
                 <IconBtn
                   testID="practice-sidebar-toggle"
                   icon="panelLeft"
@@ -1012,7 +1001,7 @@ export function PracticeTab(props: {
                   tooltip={tip(t("training.practice.add"))}
                   onPress={props.onAdd}
                 />
-              </View>
+              </Toolbar>
 
               <Scroll
                 smoothWheel

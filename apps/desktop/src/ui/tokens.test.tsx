@@ -425,7 +425,7 @@ describe("Theme presets WCAG AA guardrails & brand-color linkage (theme-presets 
       expect(heatmapLevelColor(4, false)).not.toBe(defaultHeatmapLight);
       expect(heatmapLevelColor(4, true)).not.toBe(defaultHeatmapDark);
       expect(heatmapLevelColor(0, false)).toBe("#F8F2F3");
-      expect(heatmapLevelColor(0, true)).toBe("#1B1718");
+      expect(heatmapLevelColor(0, true)).toBe("#272021");
 
       const roseSkillLight = skillTreePalette(false);
       const roseSkillDark = skillTreePalette(true);

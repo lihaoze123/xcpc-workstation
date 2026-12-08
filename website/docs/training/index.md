@@ -74,7 +74,7 @@ xcpc sync --platform atcoder --full
 | `<dataDir>/sync_config.json` | 全局（跨工作区共享） | JSON | 各平台 Handle、`auto_sync_on_startup`、最近同步时间 `last_synced_at` | 否 |
 | `<dataDir>/oj_sync.db` | 全局（跨工作区共享） | SQLite（WAL 模式） | 可重建的外部 OJ 缓存：账号、Rating 历史、提交记录、题目元数据、赛程日历 | 否 |
 | `<workspace>/training/logs.jsonl` | 当前工作区 | JSON Lines（追加写入） | 手动状态变更、无题库关联的离线/外站做题记录与备注；VP 题以 `board:<比赛 ID>/<题号>` 标识 | 按需 |
-| `<workspace>/training/bindings.json` | 当前工作区 | JSON | VP 比赛与 OJ 比赛的绑定，OJ 同步到已绑定题的 AC 后该题自动记为已补 | 按需 |
+| `<workspace>/training/bindings.json` | 当前工作区 | JSON | VP 比赛与 OJ 比赛的绑定，OJ 同步到已绑定题的 AC 后该题自动记为已过 | 按需 |
 | `<workspace>/training/difficulty.toml` | 当前工作区 | TOML | 训练侧题目的自评难度（1 很简单 … 5 很难），驱动看板难度分布、筛选与成就门槛 | 按需 |
 | `<workspace>/problems/<id>/problem.toml` | 当前工作区 | TOML | 题目本体元数据与外部身份 `[[source]]`，**永不写入训练状态** | 是 |
 
@@ -93,18 +93,17 @@ xcpc sync --platform atcoder --full
 
 ### 运行时状态派生规则
 
-题目的有效训练状态（`none` / `todo` / `attempted` / `ac` / `upsolved`）**不持久化在 `problem.toml` 中**，而是在运行时由以下两路数据动态合并派生：
+题目的有效训练状态（`none` / `todo` / `attempted` / `ac`，历史日志中的 `upsolved` 自动归一化为 `ac`）**不持久化在 `problem.toml` 中**，而是在运行时由以下两路数据动态合并派生：
 
 1. **外部 OJ 同步状态**：通过题目的 `[[source]]`（`platform` 与 `id`，不区分大小写）匹配 `oj_sync.db` 中的提交记录，判定是否存在外部 `AC` 或 `attempted`。
 2. **工作区本地日志**：按时间顺序扫描 `training/logs.jsonl` 中匹配当前 `problem_id` 或 `[[source]]` 的最新一条手动记录（`clear` 用于清除之前的手动覆盖）。
 
-合并优先级为 **`ac` / `upsolved` > `attempted` > `todo` > `none`**，具体规则如下：
+合并优先级为 **`ac` > `attempted` > `todo` > `none`**，具体规则如下：
 
 | 外部 OJ 同步状态 | 本地最新手动记录 | 最终派生状态 |
 | :--- | :--- | :--- |
-| 已有外部 `AC` | `upsolved` | `upsolved` |
-| 已有外部 `AC` | 其他值或无记录 | `ac` |
-| 仅有外部 `attempted`（未 AC） | `ac` 或 `upsolved` | 采用手动值（`ac` / `upsolved`） |
+| 已有外部 `AC` | 任意值或无记录 | `ac` |
+| 仅有外部 `attempted`（未 AC） | `ac` | `ac` |
 | 仅有外部 `attempted`（未 AC） | `none` / `todo` / `attempted` | `attempted` |
 | 无外部记录 | 任意值 | 采用手动值（无记录时为 `none`） |
 

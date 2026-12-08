@@ -771,10 +771,7 @@ fn all_core_achievement_metrics_and_exact_date_backtracking() {
             note: None,
         })
         .unwrap();
-        vp_post_contest_ac_keys.insert((
-            "local".to_owned(),
-            format!("title:manual upsolve {i}"),
-        ));
+        vp_post_contest_ac_keys.insert(("local".to_owned(), format!("title:manual upsolve {i}")));
     }
 
     let opts = ProgressionOptions {
