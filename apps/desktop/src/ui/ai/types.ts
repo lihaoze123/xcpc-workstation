@@ -182,11 +182,28 @@ export interface FlattenedModelOption {
   key: string;
 }
 
+/** Normalizes a deserialized `AiConfig` so `providers` and each `provider.models` are always arrays. */
+export function normalizeAiConfig(raw: Partial<AiConfig> | undefined): AiConfig {
+  return {
+    default_provider: raw?.default_provider,
+    default_model: raw?.default_model,
+    max_tool_steps: raw?.max_tool_steps && raw.max_tool_steps > 0 ? raw.max_tool_steps : 25,
+    proxy: raw?.proxy,
+    providers: Array.isArray(raw?.providers)
+      ? raw.providers.map((p) => ({
+          ...p,
+          models: Array.isArray(p.models) ? p.models : [],
+        }))
+      : [],
+  };
+}
+
 /** Flattens all configured models across providers for the default model selector. */
-export function flattenAvailableModels(providers: readonly AiProviderConfig[]): FlattenedModelOption[] {
+export function flattenAvailableModels(providers: readonly AiProviderConfig[] | undefined): FlattenedModelOption[] {
   const out: FlattenedModelOption[] = [];
+  if (!Array.isArray(providers)) return out;
   for (const p of providers) {
-    for (const m of p.models) {
+    for (const m of p.models ?? []) {
       if (!m.id.trim()) continue;
       out.push({
         providerId: p.id,

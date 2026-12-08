@@ -23,6 +23,7 @@ import {
   flattenAvailableModels,
   inferVisionSupport,
   mergeFetchedModels,
+  normalizeAiConfig,
   parseAiReport,
   REASONING_EFFORTS,
   type AiConfig,
@@ -176,9 +177,15 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
         loadError.set(parsed.error);
         return;
       }
-      snapshot.set(parsed.data);
-      proxyDraft.set(parsed.data.config.proxy ?? "");
-      maxStepsDraft.set(String(parsed.data.config.max_tool_steps || 25));
+      const normalized: AiSettingsSnapshot = {
+        ...parsed.data,
+        config: normalizeAiConfig(parsed.data.config),
+        credentials: parsed.data.credentials ?? {},
+        presets: Array.isArray(parsed.data.presets) ? parsed.data.presets : [],
+      };
+      snapshot.set(normalized);
+      proxyDraft.set(normalized.config.proxy ?? "");
+      maxStepsDraft.set(String(normalized.config.max_tool_steps || 25));
       loadedOnce.set(true);
     } catch (e) {
       loadError.set(e instanceof Error ? e.message : String(e));
@@ -235,9 +242,15 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
         showToast({ tone: "issues", text: parsed.error });
         return;
       }
-      snapshot.set(parsed.data);
-      proxyDraft.set(parsed.data.config.proxy ?? "");
-      maxStepsDraft.set(String(parsed.data.config.max_tool_steps || 25));
+      const normalized: AiSettingsSnapshot = {
+        ...parsed.data,
+        config: normalizeAiConfig(parsed.data.config),
+        credentials: parsed.data.credentials ?? {},
+        presets: Array.isArray(parsed.data.presets) ? parsed.data.presets : [],
+      };
+      snapshot.set(normalized);
+      proxyDraft.set(normalized.config.proxy ?? "");
+      maxStepsDraft.set(String(normalized.config.max_tool_steps || 25));
     } catch (e) {
       if (prev) snapshot.set(prev);
       showToast({ tone: "issues", text: e instanceof Error ? e.message : String(e) });

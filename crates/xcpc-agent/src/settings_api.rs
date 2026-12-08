@@ -386,6 +386,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let initial = get_settings(Some(dir.path()));
         assert!(initial.ok);
+        let raw_val: serde_json::Value =
+            serde_json::from_str(initial.report_json.as_deref().unwrap()).unwrap();
+        assert!(
+            raw_val["config"]["providers"].is_array(),
+            "empty providers must serialize as [] for JS consumers"
+        );
         let snap: AiSettingsSnapshot =
             serde_json::from_str(initial.report_json.as_deref().unwrap()).unwrap();
         assert_eq!(snap.config.max_tool_steps, DEFAULT_MAX_TOOL_STEPS);

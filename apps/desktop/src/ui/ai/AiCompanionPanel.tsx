@@ -68,6 +68,7 @@ import {
 } from "./companionTypes";
 import {
   flattenAvailableModels,
+  normalizeAiConfig,
   parseAiReport,
   REASONING_EFFORTS,
   type AiConfig,
@@ -498,8 +499,8 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
 
       const cfgParsed = parseAiReport<AiSettingsSnapshot>(cfgRes);
       if (cfgParsed.ok) {
-        aiConfig.set(cfgParsed.data.config);
-        const cfg = cfgParsed.data.config;
+        const cfg = normalizeAiConfig(cfgParsed.data.config);
+        aiConfig.set(cfg);
         if (!selectedProviderId() && cfg.default_provider) {
           selectedProviderId.set(cfg.default_provider);
         }

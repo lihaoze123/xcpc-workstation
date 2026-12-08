@@ -168,7 +168,7 @@ pub struct ProviderConfig {
     pub headers: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub temperature: Option<f32>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub models: Vec<ModelConfig>,
 }
 
@@ -187,7 +187,7 @@ pub struct AiConfig {
     pub max_tool_steps: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proxy: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub providers: Vec<ProviderConfig>,
 }
 
