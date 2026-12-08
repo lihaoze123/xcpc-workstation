@@ -833,7 +833,7 @@ mod tests {
                     id: "m-1".to_owned(),
                     text: "帮我检查一下 A 题的样例和公式排版".to_owned(),
                     images: Vec::new(),
-                    created_at: "2026-12-08T12:00:00Z".to_owned(),
+                    created_at: "2099-01-01T00:00:00Z".to_owned(),
                 },
             )
             .unwrap();
@@ -854,7 +854,7 @@ mod tests {
                             serde_json::json!({"google": {"thought_signature": "sig"}}),
                         ),
                     }],
-                    created_at: "2026-12-08T12:00:01Z".to_owned(),
+                    created_at: "2099-01-01T00:00:01Z".to_owned(),
                 },
             )
             .unwrap();

@@ -647,6 +647,9 @@ pub struct AppPrefsJs {
     /// Last active tab inside the authoring space (`"problems"` or `"contests"`).
     #[prop(skip_none)]
     pub authoring_tab: Option<String>,
+    /// Whether the built-in AI assistant is enabled globally (factory default `true`).
+    #[prop(default = true)]
+    pub ai_enabled: bool,
 }
 
 impl Default for AppPrefsJs {
@@ -671,6 +674,7 @@ impl Default for AppPrefsJs {
             nav_order: Vec::new(),
             nav_hidden: Vec::new(),
             authoring_tab: None,
+            ai_enabled: true,
         }
     }
 }
@@ -3028,6 +3032,7 @@ impl From<xcpc_app::AppPrefsJs> for AppPrefsJs {
             nav_order: v.nav_order,
             nav_hidden: v.nav_hidden,
             authoring_tab: v.authoring_tab,
+            ai_enabled: v.ai_enabled,
         }
     }
 }
@@ -3054,6 +3059,7 @@ impl From<AppPrefsJs> for xcpc_app::AppPrefsJs {
             nav_order: v.nav_order,
             nav_hidden: v.nav_hidden,
             authoring_tab: v.authoring_tab,
+            ai_enabled: v.ai_enabled,
         }
     }
 }

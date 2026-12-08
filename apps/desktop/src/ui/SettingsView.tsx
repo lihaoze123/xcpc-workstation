@@ -20,6 +20,7 @@ import {
   type ToolchainStatusJs,
 } from "xcpc-workstation/native";
 import { BrandIcon } from "./BrandIcon";
+import { AiSettingsPane } from "./ai/AiSettingsPane";
 import { ErrorDisplay } from "./ErrorDisplay";
 import { ExtensionsPane } from "./ExtensionsPane";
 import { languagePref, locale, resolveLocalized, t, type LanguagePref, type MessageKey } from "./i18n";
@@ -134,6 +135,7 @@ const BASE_NAV_ITEMS: readonly SettingsNavItem[] = [
   { id: "toolchain", labelKey: "settings.nav.toolchain", icon: "terminal" },
   { id: "layout", labelKey: "settings.nav.layout", icon: "fileText" },
   { id: "extensions", labelKey: "settings.nav.extensions", icon: "package" },
+  { id: "ai", labelKey: "settings.nav.ai", icon: "bot" },
   { id: "appearance", labelKey: "settings.nav.appearance", icon: "palette" },
   { id: "sidebar", labelKey: "settings.nav.sidebar", icon: "panelLeft" },
   { id: "editor", labelKey: "settings.nav.editor", icon: "squareCode" },
@@ -2584,6 +2586,9 @@ export function SettingsView(props: { active?: boolean } = {}) {
             </If>
             <If when={active() === "extensions"}>
               <ExtensionsPane />
+            </If>
+            <If when={active() === "ai"}>
+              <AiSettingsPane />
             </If>
             <If when={active() === "appearance"}>
               <AppearancePane />

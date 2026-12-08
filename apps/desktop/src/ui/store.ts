@@ -307,6 +307,36 @@ export function setPracticeGroupBy(mode: PracticeGroupBy) {
   savePrefs({ practiceGroupBy: mode });
 }
 
+/**
+ * Global zero-trace switch for the built-in AI assistant (Phase 12B).
+ * Factory default is `true`. When `false`, all AI top-bar buttons, shortcuts (`Cmd+J`),
+ * command palette actions, and background agent activity are completely disabled.
+ */
+export const aiEnabled = signal<boolean>(prefs.aiEnabled !== false);
+
+/** Registered cleanup callbacks invoked immediately when `aiEnabled` transitions to `false`. */
+const aiDisableListeners = new Set<() => void>();
+
+export function onAiDisabled(fn: () => void): () => void {
+  aiDisableListeners.add(fn);
+  return () => aiDisableListeners.delete(fn);
+}
+
+export function setAiEnabled(enabled: boolean) {
+  if (aiEnabled() === enabled) return;
+  aiEnabled.set(enabled);
+  savePrefs({ aiEnabled: enabled });
+  if (!enabled) {
+    for (const fn of aiDisableListeners) {
+      try {
+        fn();
+      } catch {
+        // Best-effort abort/teardown.
+      }
+    }
+  }
+}
+
 /** Flushes any pending debounced preferences write to disk immediately. */
 export function flushPrefs() {
   if (prefsTimer !== undefined) {
@@ -459,6 +489,7 @@ export type SettingsSection =
   | "practice"
   | "accounts"
   | "extensions"
+  | "ai"
   | "appearance"
   | "sidebar"
   | "editor"

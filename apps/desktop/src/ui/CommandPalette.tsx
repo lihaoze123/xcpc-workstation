@@ -33,6 +33,7 @@ import { openNoteById } from "./notes/notesNav";
 import {
   activeSnippetStudio,
   activeTrdStudio,
+  aiEnabled,
   archivedExpanded,
   closeWorkspace,
   dialog,
@@ -298,6 +299,7 @@ function actions(): Action[] {
     { id: "a:appearance", category: "nav", icon: "palette", label: t("palette.action.appearance"), keywords: ["appearance", "theme", "dark", "light", "language", "外观", "主题", "语言", "waiguan", "yuyan"], run: () => goSettings("appearance") },
     { id: "a:editor", category: "nav", icon: "squareCode", label: t("palette.action.editorSettings"), keywords: ["editor", "font", "vim", "ligature", "编辑器", "字号", "行高", "连字", "bianjiqi"], run: () => goSettings("editor") },
     { id: "a:toolchain", category: "nav", icon: "terminal", label: t("palette.action.toolchain"), keywords: ["toolchain", "compiler", "g++", "clang++", "cxx", "编译器", "工具链", "bianyiqi"], run: () => goSettings("toolchain") },
+    { id: "a:ai-settings", category: "nav", icon: "bot", label: t("palette.action.aiSettings"), keywords: ["ai", "agent", "llm", "model", "provider", "openai", "deepseek", "助手", "模型", "zhushou", "moxing"], run: () => goSettings("ai"), when: () => aiEnabled() },
     { id: "a:shortcuts", category: "nav", icon: "code", label: t("palette.action.shortcuts"), keywords: ["shortcut", "shortcuts", "key", "help", "快捷键", "kuaijiejian"], shortcut: "mod+/", run: () => shortcutsOpen.set(true) },
     { id: "a:about", category: "nav", icon: "fileText", label: t("palette.action.about"), keywords: ["about", "version", "update", "关于", "版本", "更新", "guanyu"], run: () => goSettings("about") },
     { id: "a:diagnostics", category: "nav", icon: "activity", label: t("palette.action.diagnostics"), keywords: ["o11y", "diagnostics", "perf", "trace", "metrics", "logs", "诊断", "性能", "监控", "日志", "zhenduan", "xingneng"], shortcut: "ctrl+shift+d", run: () => openDiagnosticsWindow() },

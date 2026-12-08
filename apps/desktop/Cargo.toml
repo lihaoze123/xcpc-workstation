@@ -12,6 +12,7 @@ nsh-icon = "0.2.4"
 nsh-core.workspace = true
 nsh-base = { workspace = true, features = ["math"] }
 xcpc-app.workspace = true
+xcpc-agent = { workspace = true, features = ["client"] }
 xcpc-domain.workspace = true
 xcpc-storage.workspace = true
 xcpc-trace.workspace = true

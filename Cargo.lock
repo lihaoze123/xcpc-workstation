@@ -6530,6 +6530,7 @@ dependencies = [
  "nsh-icon-lucide",
  "nsh-o11y",
  "serde_json",
+ "xcpc-agent",
  "xcpc-app",
  "xcpc-domain",
  "xcpc-storage",

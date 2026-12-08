@@ -618,6 +618,10 @@ pub struct AppPrefsJs {
     pub nav_hidden: Vec<String>,
     /// Last active tab inside the authoring space (`"problems"` or `"contests"`).
     pub authoring_tab: Option<String>,
+    /// Whether the built-in AI assistant is enabled globally (factory default `true`).
+    /// When `false`, all AI top-bar buttons, shortcuts, command palette entries, and background
+    /// agent activity are completely disabled.
+    pub ai_enabled: bool,
 }
 
 impl Default for AppPrefsJs {
@@ -642,6 +646,7 @@ impl Default for AppPrefsJs {
             nav_order: Vec::new(),
             nav_hidden: Vec::new(),
             authoring_tab: None,
+            ai_enabled: true,
         }
     }
 }

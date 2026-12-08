@@ -739,6 +739,107 @@ impl Preview {
         }
     }
 
+    // ---- Phase 12B: Built-in AI assistant settings, credentials & provider probes ------
+
+    /// Loads `<dataDir>/ai/ai.toml` and per-provider credential status off the UI thread.
+    pub async fn ai_get_settings_async(this: Instance<Self>) -> JsonReportResultJs {
+        if this.is_disposed() {
+            return JsonReportResultJs::err("disposed", "preview disposed");
+        }
+        let data_dir = this.with(|p| p.app.state.data_dir.clone());
+        blocking(move || xcpc_agent::settings_api::get_settings(data_dir.as_deref()).into())
+            .await
+            .unwrap_or_else(|e| {
+                JsonReportResultJs::err("io", format!("ai settings task failed: {e}"))
+            })
+    }
+
+    /// Validates and atomically persists `<dataDir>/ai/ai.toml` off the UI thread.
+    pub async fn ai_save_config_async(
+        this: Instance<Self>,
+        config_json: String,
+    ) -> JsonReportResultJs {
+        if this.is_disposed() {
+            return JsonReportResultJs::err("disposed", "preview disposed");
+        }
+        let data_dir = this.with(|p| p.app.state.data_dir.clone());
+        blocking(move || {
+            xcpc_agent::settings_api::save_settings(data_dir.as_deref(), &config_json).into()
+        })
+        .await
+        .unwrap_or_else(|e| JsonReportResultJs::err("io", format!("ai save task failed: {e}")))
+    }
+
+    /// Saves or clears a provider API key via OS keyring (with `0600` file fallback) off the UI thread.
+    pub async fn ai_set_api_key_async(
+        this: Instance<Self>,
+        provider_id: String,
+        api_key: String,
+    ) -> JsonReportResultJs {
+        if this.is_disposed() {
+            return JsonReportResultJs::err("disposed", "preview disposed");
+        }
+        let data_dir = this.with(|p| p.app.state.data_dir.clone());
+        blocking(move || {
+            xcpc_agent::settings_api::set_provider_api_key(
+                data_dir.as_deref(),
+                &provider_id,
+                &api_key,
+            )
+            .into()
+        })
+        .await
+        .unwrap_or_else(|e| {
+            JsonReportResultJs::err("io", format!("ai credential task failed: {e}"))
+        })
+    }
+
+    /// Tests connectivity to `{base_url}/models` asynchronously and returns latency + status.
+    pub async fn ai_test_connection_async(
+        this: Instance<Self>,
+        req_json: String,
+    ) -> JsonReportResultJs {
+        if this.is_disposed() {
+            return JsonReportResultJs::err("disposed", "preview disposed");
+        }
+        let data_dir = this.with(|p| p.app.state.data_dir.clone());
+        xcpc_agent::settings_api::test_provider_connection(data_dir, req_json)
+            .await
+            .into()
+    }
+
+    /// Fetches `{base_url}/models` asynchronously with vision capability heuristics.
+    pub async fn ai_fetch_models_async(
+        this: Instance<Self>,
+        req_json: String,
+    ) -> JsonReportResultJs {
+        if this.is_disposed() {
+            return JsonReportResultJs::err("disposed", "preview disposed");
+        }
+        let data_dir = this.with(|p| p.app.state.data_dir.clone());
+        xcpc_agent::settings_api::fetch_provider_models(data_dir, req_json)
+            .await
+            .into()
+    }
+
+    /// Ensures `<dataDir>/ai/ai.toml` exists and reveals it in the system file manager.
+    pub async fn open_ai_config_file(this: Instance<Self>) -> ActionResult {
+        if this.is_disposed() {
+            return ActionResult::err("disposed", "preview disposed");
+        }
+        let ensured = this.with(|p| {
+            xcpc_agent::settings_api::ensure_config_file(p.app.state.data_dir.as_deref())
+        });
+        let path = match ensured {
+            Ok(p) => p,
+            Err(e) => return ActionResult::err("io", e),
+        };
+        match reveal_path(path).await {
+            Ok(()) => ActionResult::ok(),
+            Err(e) => ActionResult::err("io", e),
+        }
+    }
+
     // ---- Problem library & editing -----------------------------------------------------
 
     /// Searches indexed problems using structured filters and normalized text matching.

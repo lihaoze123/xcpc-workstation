@@ -12,6 +12,7 @@ pub mod credentials;
 pub mod dispatcher;
 pub mod primitives;
 pub mod session;
+pub mod settings_api;
 pub mod skills;
 
 #[cfg(feature = "client")]
