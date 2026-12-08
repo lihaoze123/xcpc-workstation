@@ -1,14 +1,14 @@
 // Settings → 侧栏 (Phase 10 §1.2): the one place that orders and shows/hides nav rail spaces.
 // Each row is grip + icon + name + switch; rows drag with the shared zero-reflow reorder
-// (compositor-only `translateY`, one atomic commit on drop). 工具 and 设置 are always shown, and
-// the last visible hideable space cannot be switched off. `mod+N` follows the order shown.
+// (compositor-only `translateY`, one atomic commit on drop). 设置 is pinned at the bottom, and
+// the last visible top space cannot be switched off. `mod+N` follows the order shown.
 
 import { computed, signal, Text, View } from "nsh";
 import { Switch } from "nsh/base";
 import { t } from "./i18n";
 import { Icon } from "./Icon";
 import { FOCUS_RING, Kbd, tip } from "./kit";
-import { isPinnedSpace, moveItem, orderedTopSpaces, shortcutForSpace, spaceName, type TopSpace } from "./logic";
+import { moveItem, orderedTopSpaces, shortcutForSpace, spaceName, type TopSpace } from "./logic";
 import { SPACE_ICON } from "./NavRail";
 import { canHideSpace, navHidden, navOpts, navOrder, setNavOrder, setSpaceHidden } from "./store";
 import { createReorder } from "./studio/reorder";
@@ -38,9 +38,8 @@ export function NavLayoutPane() {
         <Each of={order()} key={(s) => s}>
           {(sp, index) => {
             const dragging = () => reorder.drag()?.from === index();
-            const pinned = () => isPinnedSpace(sp());
-            const shown = () => pinned() || !navHidden().includes(sp());
-            const locked = () => pinned() || (shown() && !canHideSpace(sp()));
+            const shown = () => !navHidden().includes(sp());
+            const locked = () => shown() && !canHideSpace(sp());
             const keys = () => shortcutForSpace(sp(), navOpts());
             return (
               <View
@@ -88,31 +87,16 @@ export function NavLayoutPane() {
                 </Text>
                 <If when={keys()}>{(k) => <Kbd keys={k()} faint />}</If>
                 <View style={{ width: 36, alignItems: "flex-end", justifyContent: "center", flexShrink: 0 }}>
-                  <If
-                    when={pinned()}
-                    else={
-                      <View
-                        tooltip={locked() ? tip(t("settings.navLayout.lastOne")) : undefined}
-                      >
-                        <Switch
-                          testID={`settings-nav-switch-${sp()}`}
-                          checked={shown()}
-                          disabled={locked()}
-                          onChange={(e) => setSpaceHidden(sp() as TopSpace, !e.checked)}
-                          trackClass={SWITCH_TRACK}
-                          thumbClass={SWITCH_THUMB}
-                        />
-                      </View>
-                    }
-                  >
-                    <Text
-                      testID={`settings-nav-pinned-${sp()}`}
-                      style={[TYPE.caption, { numberOfLines: 1 }]}
-                      class="text-muted-foreground"
-                    >
-                      {t("settings.navLayout.pinnedShort")}
-                    </Text>
-                  </If>
+                  <View tooltip={locked() ? tip(t("settings.navLayout.lastOne")) : undefined}>
+                    <Switch
+                      testID={`settings-nav-switch-${sp()}`}
+                      checked={shown()}
+                      disabled={locked()}
+                      onChange={(e) => setSpaceHidden(sp() as TopSpace, !e.checked)}
+                      trackClass={SWITCH_TRACK}
+                      thumbClass={SWITCH_THUMB}
+                    />
+                  </View>
                 </View>
               </View>
             );

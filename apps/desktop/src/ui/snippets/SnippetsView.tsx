@@ -2,12 +2,12 @@
 // library (wide `Sidebar` keeping its search toolbar) beside the selected snippet, and the TRD
 // list (standard `Sidebar`, 「+ 新建模板册」 in its bottom row) with a collapsible Archived section.
 
-import { cleanup, Clipboard, colorScheme, computed, effect, keymap, openUrl, Scroll, signal, Text, View } from "nsh";
+import { Clipboard, colorScheme, computed, effect, keymap, openUrl, Scroll, signal, Text, View } from "nsh";
 import { Editor, Popover, ResizablePanel, ResizablePanelGroup, TextView } from "nsh/base";
 import type { PreviewRequest } from "xcpc-workstation/native";
 import { Icon } from "../Icon";
 import { t, type MessageKey } from "../i18n";
-import { Btn, Chevron, Chip, createTransientFlag, DelayedSpinner, FOCUS_RING, IconBtn, Lock, SearchInput, Segmented, tip, TruncText } from "../kit";
+import { Btn, Chevron, Chip, createTransientFlag, FOCUS_RING, IconBtn, Lock, SearchInput, Segmented, tip, TruncText } from "../kit";
 import {
   Collapsible,
   createListMotion,
@@ -687,17 +687,8 @@ function SnippetDetailPane(props: {
   const previewTemplate = signal<string>("trd-compact");
   const detailTab = signal<"code" | "notes">("code");
   const verifying = signal(false);
-  const showVerifySpinner = signal(false);
   const copiedFlag = createTransientFlag(1500);
-  let verifySpinTimer: ReturnType<typeof setTimeout> | undefined;
   let canvasCtrl: CanvasController | undefined;
-
-  effect(() => {
-    const busy = verifying();
-    clearTimeout(verifySpinTimer);
-    if (!busy) showVerifySpinner.set(false);
-    else verifySpinTimer = setTimeout(() => showVerifySpinner.set(true), 150);
-  });
 
   function load(s: string) {
     const parsed = parseJsonPayload<SnippetDetailPayload>(preview.loadSnippetJson(s));
@@ -720,10 +711,6 @@ function SnippetDetailPane(props: {
     if (!changed) {
       canvasCtrl?.compile();
     }
-  });
-
-  cleanup(() => {
-    clearTimeout(verifySpinTimer);
   });
 
   function copyBundled() {
@@ -880,14 +867,12 @@ function SnippetDetailPane(props: {
                 />
                 <Btn
                   variant="outline"
-                  icon={showVerifySpinner() ? undefined : "play"}
+                  icon="play"
                   label={verifying() ? t("snippets.action.verifying") : t("snippets.action.verify")}
                   disabled={verifying()}
                   onPress={runVerify}
                   style={{ minWidth: 96 }}
-                >
-                  <DelayedSpinner active={verifying()} size={13} />
-                </Btn>
+                />
               </If>
               <AppMenu
                 align="end"

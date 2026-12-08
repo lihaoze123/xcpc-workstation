@@ -401,7 +401,7 @@ export function spaceHidden(s: Space): boolean {
 export function firstVisibleSpace(): Space {
   // With no workspace, any workspace-bound space shows the welcome view.
   if (!hasWorkspace()) return "training";
-  return visibleSpaces(navOpts())[0] ?? "tools";
+  return visibleSpaces(navOpts())[0] ?? "settings";
 }
 
 /** Persists a new nav rail order. */

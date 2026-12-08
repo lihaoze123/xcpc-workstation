@@ -275,7 +275,7 @@ const WORKSPACE_SPACES: ReadonlySet<Space> = new Set<Space>(["training", "notes"
 
 /** Spaces that can never be hidden. */
 export function isPinnedSpace(s: Space): boolean {
-  return s === "tools" || s === "settings";
+  return s === "settings";
 }
 
 export function isTopSpace(s: string): s is TopSpace {

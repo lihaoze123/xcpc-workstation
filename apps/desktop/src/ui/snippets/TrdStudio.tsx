@@ -3,12 +3,12 @@
 // Properties drawer (`信息 | 版式` with `TemplateOptionsEditor`), Export PDF split button,
 // and Finalize / Reopen flow.
 
-import { cleanup, computed, effect, keymap, Scroll, signal, Text, View } from "nsh";
+import { computed, effect, keymap, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import type { PreviewRequest } from "xcpc-workstation/native";
 import { Icon } from "../Icon";
 import { t } from "../i18n";
-import { Btn, createTransientFlag, DelayedSpinner, IconBtn, Lock, Segmented, tip, TruncText } from "../kit";
+import { Btn, createTransientFlag, IconBtn, Lock, Segmented, tip, TruncText } from "../kit";
 import { InsetPanel } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
 import { Modal } from "../Modal";
@@ -53,18 +53,8 @@ export function TrdStudio(props: { active: boolean }) {
   const propTab = signal<"info" | "layout">("info");
   const newChapterTitle = signal("");
   const exporting = signal(false);
-  const showExportSpinner = signal(false);
-  let exportSpinTimer: ReturnType<typeof setTimeout> | undefined;
   let canvasCtrl: CanvasController | undefined;
   let fittedForId = "";
-
-  effect(() => {
-    const busy = exporting();
-    clearTimeout(exportSpinTimer);
-    if (!busy) showExportSpinner.set(false);
-    else exportSpinTimer = setTimeout(() => showExportSpinner.set(true), 150);
-  });
-  cleanup(() => clearTimeout(exportSpinTimer));
 
   const exportedFlag = createTransientFlag(1800);
   const finalizeOpen = signal(false);
@@ -401,14 +391,12 @@ export function TrdStudio(props: { active: boolean }) {
             <View style={{ flexDirection: "row", alignItems: "center" }}>
               <Btn
                 variant="primary"
-                icon={exportedFlag.active() ? "check" : showExportSpinner() ? undefined : "fileDown"}
+                icon={exportedFlag.active() ? "check" : "fileDown"}
                 label={exportedFlag.active() ? t("snippets.trd.exported") : t("snippets.trd.exportPdf")}
                 disabled={exporting() || info().readOnly}
                 onPress={() => void exportPdf()}
                 style={{ borderTopRightRadius: RADIUS.none, borderBottomRightRadius: RADIUS.none, width: 108 }}
-              >
-                <DelayedSpinner active={exporting()} size={13} />
-              </Btn>
+              />
               <If
                 when={!exporting() && !info().readOnly}
                 else={

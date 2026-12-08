@@ -8,7 +8,7 @@ import type { PreviewRequest } from "xcpc-workstation/native";
 import { edText, RichMarkdownEditor, SourceModeToggle, type RichMarkdownEditorRef } from "../editor";
 import { Icon } from "../Icon";
 import { t, type MessageKey } from "../i18n";
-import { Btn, Chip, createTransientFlag, DelayedSpinner, IconBtn, Segmented, tip, TruncText } from "../kit";
+import { Btn, Chip, createTransientFlag, IconBtn, Segmented, tip, TruncText } from "../kit";
 import { SectionEmpty } from "../layout";
 import { InsetPanel } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
@@ -57,7 +57,6 @@ export function SnippetStudio(props: { active: boolean }) {
   const dirtyCode = signal(false);
   const dirtyNotes = signal(false);
   const verifying = signal(false);
-  const showVerifySpinner = signal(false);
 
   // Editable metadata fields inside the collapsible Info drawer (review A)
   const metaTitle = signal("");
@@ -69,19 +68,12 @@ export function SnippetStudio(props: { active: boolean }) {
   const newVerifyTarget = signal("");
   const newVerifyAdapter = signal("");
 
-  let verifySpinTimer: ReturnType<typeof setTimeout> | undefined;
   let autoSaveTimer: ReturnType<typeof setTimeout> | undefined;
   let compileTimer: ReturnType<typeof setTimeout> | undefined;
   let canvasCtrl: CanvasController | undefined;
   let notesEditorRef: RichMarkdownEditorRef | undefined;
   let syncingNotes = false;
 
-  effect(() => {
-    const busy = verifying();
-    clearTimeout(verifySpinTimer);
-    if (!busy) showVerifySpinner.set(false);
-    else verifySpinTimer = setTimeout(() => showVerifySpinner.set(true), 150);
-  });
   const copiedFlag = createTransientFlag(1500);
 
   function resolveTemplateFor(targetSlug: string) {
@@ -245,7 +237,6 @@ export function SnippetStudio(props: { active: boolean }) {
 
   cleanup(() => {
     flushSave();
-    clearTimeout(verifySpinTimer);
     clearTimeout(autoSaveTimer);
     clearTimeout(compileTimer);
   });
@@ -420,14 +411,12 @@ export function SnippetStudio(props: { active: boolean }) {
               />
               <Btn
                 variant="primary"
-                icon={showVerifySpinner() ? undefined : "play"}
+                icon="play"
                 label={verifying() ? t("snippets.action.verifying") : t("snippets.action.verify")}
                 disabled={verifying()}
                 onPress={() => runVerify("single")}
                 style={{ width: 104 }}
-              >
-                <DelayedSpinner active={verifying()} size={13} />
-              </Btn>
+              />
             </If>
             <IconBtn
               testID="snippet-info-toggle"

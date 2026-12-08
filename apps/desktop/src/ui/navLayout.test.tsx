@@ -2,7 +2,7 @@ import { describe, expect, open, test } from "nsh/test";
 import { spaceVisible, visibleSpaces } from "./logic";
 
 describe("Settings → 侧栏 (Phase 10 §1.2)", () => {
-  test("lists spaces in rail order, hides one, and never lets tools or the last space be switched off", async () => {
+  test("lists spaces in rail order, hides any top space including tools, and keeps the last one on", async () => {
     const app = await open("./navLayoutHarness.tsx", { width: 680, height: 480, platform: "linux" });
 
     for (const sp of ["training", "notes", "info", "snippets", "authoring", "tools"]) {
@@ -17,14 +17,16 @@ describe("Settings → 侧栏 (Phase 10 §1.2)", () => {
     const after = app.texts().filter((s) => /^Ctrl\+\d$/.test(s));
     expect(after).toEqual(["Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4", "Ctrl+5"]);
 
-    // 工具 is pinned: shows muted 「常驻」 label instead of a toggle switch (Phase 11 Q13).
-    expect(app.shows("id:settings-nav-pinned-tools")).toBe(true);
-    expect(app.shows("id:settings-nav-switch-tools")).toBe(false);
+    // 工具 is toggleable like any other top space (no pinned label).
+    expect(app.shows("id:settings-nav-pinned-tools")).toBe(false);
+    expect(app.shows("id:settings-nav-switch-tools")).toBe(true);
+    await app.press("id:settings-nav-switch-tools");
+    expect(app.texts().filter((s) => /^Ctrl\+\d$/.test(s))).toEqual(["Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4"]);
 
-    // Hide everything else but one: the last hideable space stays on.
+    // Hide everything else but one: the last visible space stays on.
     for (const sp of ["training", "notes", "info"]) await app.press(`id:settings-nav-switch-${sp}`);
     expect(app.enabled("id:settings-nav-switch-authoring")).toBe(false);
-    expect(app.texts().filter((s) => /^Ctrl\+\d$/.test(s))).toEqual(["Ctrl+1", "Ctrl+2"]);
+    expect(app.texts().filter((s) => /^Ctrl\+\d$/.test(s))).toEqual(["Ctrl+1"]);
   });
 
   test("allows read-only info browsing without an open workspace", () => {

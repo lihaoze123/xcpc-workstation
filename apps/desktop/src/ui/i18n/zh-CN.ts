@@ -363,8 +363,6 @@ export const zhCN = {
   "settings.nav.appearance": "外观",
   "settings.nav.sidebar": "侧栏",
   "settings.navLayout.desc": "拖动调整顺序，快捷键按显示顺序分配。",
-  "settings.navLayout.pinned": "工具始终显示",
-  "settings.navLayout.pinnedShort": "常驻",
   "settings.navLayout.lastOne": "至少保留一个空间",
   "settings.nav.editor": "编辑器",
   "settings.nav.shortcuts": "快捷键",

@@ -365,8 +365,6 @@ export const en: Record<MessageKey, string> = {
   "settings.nav.appearance": "Appearance",
   "settings.nav.sidebar": "Sidebar",
   "settings.navLayout.desc": "Drag to reorder. Shortcuts follow the order shown.",
-  "settings.navLayout.pinned": "Tools is always shown",
-  "settings.navLayout.pinnedShort": "Pinned",
   "settings.navLayout.lastOne": "Keep at least one space",
   "settings.nav.editor": "Editor",
   "settings.nav.shortcuts": "Shortcuts",
