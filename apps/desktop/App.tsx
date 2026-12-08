@@ -527,9 +527,8 @@ function App() {
   );
 
   return (
-    <View style={{ flex: 1, flexDirection: "row", minWidth: 0 }} class="bg-background">
-      <View style={{ flex: 1, minWidth: 0 }}>
-        <If when={hasWorkspace()} else={noWorkspaceShell}>
+    <View style={{ flex: 1, minWidth: 0, position: "relative" }} class="bg-background">
+      <If when={hasWorkspace()} else={noWorkspaceShell}>
         <View style={{ flex: 1 }}>
           {shell}
           <If when={studioMounted()}>
@@ -624,8 +623,7 @@ function App() {
         <NewSnippetModal />
         <NewTrdModal />
       </If>
-      </View>
-      <AiCompanionPanel />
+      <AiCompanionPanel docked />
       <CommandPalette />
       <If when={brandReplayOpen()}>
         <BrandReplayOverlay version={appVersion} />

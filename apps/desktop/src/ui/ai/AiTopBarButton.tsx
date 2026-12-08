@@ -1,8 +1,6 @@
 // Quiet top-bar `bot` toggle button for the built-in AI assistant (Phase 12C §6.1 / §6.2).
 // Renders nothing when `aiEnabled() === false` (zero-trace guarantee).
-// When the AI panel is collapsed, lives in the main TitleBar's trailing slot.
-// When the AI panel is expanded, moves to the panel's top chrome strip so it stays
-// anchored at the window's top-right next to OS window controls (never jumping to the middle).
+// Always lives in the full-width TitleBar's trailing slot next to OS window controls.
 // Right-click offers one-click 「关闭内置 AI 助手」.
 
 import { View } from "nsh";
@@ -13,16 +11,11 @@ import { FOCUS_RING, tip } from "../kit";
 import { aiEnabled, aiPanelOpen, aiRunning, setAiEnabled, toggleAiPanel } from "../store";
 import { colorTransition, CONTROL, RADIUS } from "../tokens";
 
-export function AiTopBarButton(props: { inPanelChrome?: boolean } = {}) {
-  const visible = () => {
-    if (!aiEnabled()) return false;
-    return props.inPanelChrome ? aiPanelOpen() : !aiPanelOpen();
-  };
-
+export function AiTopBarButton() {
   return (
-    <If when={visible()}>
+    <If when={aiEnabled()}>
       <View
-        testID={props.inPanelChrome ? "ai-topbar-toggle-panel" : "ai-topbar-toggle"}
+        testID="ai-topbar-toggle"
         role="button"
         accessibilityLabel={t("ai.panel.toggle")}
         accessibilityState={{ selected: aiPanelOpen() }}

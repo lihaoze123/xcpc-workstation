@@ -362,6 +362,13 @@ export const aiRunning = signal<boolean>(false);
 export const aiPanelWidth = signal<number>(
   clampAiPanelWidth(prefs.aiPanelWidth ?? AI_PANEL_DEFAULT_WIDTH),
 );
+/** Live width while dragging the AI panel resize handle; `undefined` when idle. */
+export const aiPanelDragWidth = signal<number | undefined>(undefined);
+/** Reserved right inset below the full-width TitleBar while the AI companion panel is docked open. */
+export function aiPanelRightInset(): number {
+  if (!aiEnabled() || !aiPanelOpen()) return 0;
+  return aiPanelDragWidth() ?? aiPanelWidth();
+}
 /** Persisted execution mode (`"ask"` | `"agent"`, default `"agent"`). */
 export const aiMode = signal<AiExecutionMode>(prefs.aiMode === "ask" ? "ask" : "agent");
 /** Counter bumped when user requests a new AI session from Cmd+K. */

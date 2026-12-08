@@ -7,6 +7,7 @@ import { cleanup, createAnimatedValue, effect, signal, Text, untracked, View, ty
 import { t } from "./i18n";
 import { Icon, type IconName } from "./Icon";
 import { DelayedSpinner, FOCUS_RING, IconBtn, Segmented, tip, TruncText } from "./kit";
+import { aiPanelRightInset } from "./store";
 import { panelShadow, popoverShadow } from "./theme";
 import {
   animateLayoutStandard,
@@ -40,6 +41,10 @@ export function InsetPanel(props: {
   testID?: string;
   children?: JSX.Element;
 }) {
+  const rightInset = () => {
+    const aiW = aiPanelRightInset();
+    return aiW > 0 ? SPACE[4] + aiW : SPACE[8];
+  };
   return (
     <View
       testID={props.testID}
@@ -50,7 +55,7 @@ export function InsetPanel(props: {
         minHeight: 0,
         flexDirection: props.direction ?? "column",
         marginTop: SPACE[8],
-        marginRight: SPACE[8],
+        marginRight: rightInset(),
         marginBottom: SPACE[8],
         marginLeft: props.flushLeft ? SPACE[0] : SPACE[8],
         borderRadius: RADIUS.lg,
