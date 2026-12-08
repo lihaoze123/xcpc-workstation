@@ -593,7 +593,24 @@
 4. **11D 赛后复盘与训练规划 MCP + Skill（已完成）**：明确聚焦赛后复盘与规划（不介入做题 Debug），补齐 7 个 MCP 工具（`get_practice_view`、`bind_practice`、`info_get_vp_detail`、`list_training_submissions`、`list_upcoming_contests`、`add_problem_sheet_item`、`set_domain_skill_status`），新增 `xcpc://guides/training-and-vp` 与 `skills/xcpc-training-review/`（并纳入 `xcpc init --with-skills`），同步更新中英双语文档站。
 5. **11E 题目难度模型重做（已完成）**：不再替用户决定题目难度，完全由用户自己评价（做完顺手评、批量设难度）。2026-12-07 对齐：5 档命名尺度、训练侧存 `training/difficulty.toml`、题库 `problem.toml` 改为同一尺度、删除跨平台优先级换算，详见 [Phase 11 规格](./archive/specs/phase-11-practice-companion-and-ai-coach.md) §9。
 
-**不做（Phase 11）**：托管下载/安装编译器、GDB 或 `clangd` 及 `PATH` shim、自研 C++ IDE、代选手向外部 OJ 提交代码、多语言运行时/非 C++ 语言支持、做题伴侣本地交互题调试 / 复杂编译档位矩阵 / 题面预览、MCP 本地跑样/对拍工具、在主仓库硬编码 `QOJ`/`VJudge` 插件、防剧透主动挑题器、多人 Handle VP 自动同步。
+**不做（Phase 11）**：托管下载/安装编译器、GDB 或 `clangd` 及 `PATH` shim、自研 C++ IDE、代选手向外部 OJ 提交代码、多语言运行时/非 C++ 语言支持、做题伴侣本地交互题调试 / 复杂编译档位矩阵 / 题面预览、MCP 本地跑样/对拍工具（注：Phase 12A 按「靠选手自觉、内外工具对称」原则补齐共享 `run_practice` / `stress_practice`）、在主仓库硬编码 `QOJ`/`VJudge` 插件、防剧透主动挑题器、多人 Handle VP 自动同步。
+
+## Phase 12：内置 AI 助手（极简原子工具核、双协议多服务商与全局伴随面板）（已排期，待实施）
+
+2026-12-08 `/grill-me` 深度对齐定稿，详细规格见 [specs/phase-12-builtin-ai-agent.md](./specs/phase-12-builtin-ai-agent.md)。参考 `pi` 的极简低上下文工具心智与 `t8y2/dbx`、`t8y2/motty` 的右侧伴随式交互面板，在不打扰纯手工或外部 MCP/CLI 用户的前提下，按 **12A → 12B → 12C** 三步推进：
+
+1. **12A Core `crates/xcpc-agent`（工具核下沉、双协议流式与会话/Skills 引擎）**：
+   - 将原 `xcpc-mcp` 工具分发核与 `guides` 下沉至 `crates/xcpc-agent` 供桌面内置 Agent 与 `xcpc mcp` 100% 对称共用，并补齐本地做题跑样/对拍工具（`run_practice`、`stress_practice`）；
+   - 固定 **6 个常驻工具**（`read`、`write`、`edit`、`list`、`load_skill`、`xcpc` 统一网关，全程静态 Schema 保 KV Prompt Cache，基础开销 `~1k tokens`，不开放任意 `bash`），内置 4 套官方 Skills 与 5 篇 Guides 并支持全局 `<dataDir>/skills/`、工作区 `skills/`（含 `.agents/skills/`）同名覆盖及 `AGENTS.md` 自动注入；
+   - 基于 `tokio` + `reqwest`（`rustls-tls` + `stream` + `socks`，对齐 `t8y2/dbx` 并通过 `client` feature 与 `xcpc` CLI 隔离）实现 **OpenAI Chat Completions** 与 **OpenAI Responses API（`store: false` 本地无状态维护历史）** SSE 流式客户端，完整支持 0ms 流式硬中断、视觉多模态（用户附图与 `render_page_png` 排版自检回传看图）、思考流（Reasoning）解析、`<dataDir>/ai/ai.toml` + 系统 `keyring`（含环境变量与无钥匙串桌面 `0600` 文件回退）凭据、按工作区分桶的 JSONL 会话存储、早期消息编辑截断重发与 `/compact` 上下文压缩。
+2. **12B「设置 → AI」与全局零痕迹总开关**：
+   - 落地全局 `aiEnabled` 总开关（支持在「设置 → AI」或右键顶栏 AI 图标随时彻底关闭：关闭后彻底隐藏顶栏入口、快捷键与 `Cmd+K` 词条，零后台开销、零干扰外部 MCP/CLI 用户）；
+   - 落地「设置 → AI」页：常用预设服务商种子（OpenAI / DeepSeek / OpenRouter / SiliconFlow / Ollama / 自定义）、协议切换、`keyring` API Key 托管与连通性探测、`/models` 拉取勾选与手动填模型 ID 双通路、模型视觉与思考档位标记及打开 `ai.toml` 入口。
+3. **12C 全局右侧伴随 Agent 面板、多模态闭环与文档收口**：
+   - 跨全部普通空间（含无工作区浏览态）与沉浸式出版/算法库/TRD 工作室挂载可拖拽调宽的全局右侧并排侧栏（顶栏 `bot` 图标 + `Cmd+J`，不占左侧 `NavRail` 一级槽位，低耦合通过磁盘工作区原子读写与 `notify` 热刷新联动）；
+   - 对标 `motty` / `dbx` 落地用户消息气泡、可折叠思考过程、透明工具调用卡片（常驻显示工具参数、状态、耗时与限高可展开输出，内联预览 `render_page_png` 缩略图）、原生 `TextView` 回复正文（KaTeX 公式 + 代码高亮 + 本轮 Token/耗时统计）与底部组合输入盒（`Ask` 只读 / `Agent` 读写零确认切换、模型/思考档位选择、粘贴/选图、`/` Skills 与 `/compact` 菜单、随时硬中断停止）；同步更新中英双语 `website/` 文档。
+
+**不做（Phase 12）**：任意本机 `bash` / Shell 工具、侵入左侧编辑器的 Ghost Text 补全 / `Cmd+I` 行内改写浮窗 / 内联 Diff 审批、通用外部 MCP Client、第三方插件注入自定义 AI Tool、子 Agent 并行编排、内嵌本地 GGUF 推理引擎、第三方订阅 OAuth 登录、原生 Anthropic/Gemini 私有协议、CLI 终端交互式聊天 TUI、独立浮动 AI 窗口或左侧一级导航空间。
 
 ## 待定与远期（尚未排期）
 
