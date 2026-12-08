@@ -66,6 +66,7 @@ import { isReducedMotion, panelExitMs, panelTransform, panelTransition } from ".
 import { traceInteraction, traceSpan, traceUntilPaint } from "../trace";
 import { editorSourceMode, popoverShadow, token } from "../theme";
 import { TitleBar } from "../TitleBar";
+import { AiTopBarButton } from "../ai/AiTopBarButton";
 import { AssetsGalleryModal } from "./AssetsGalleryModal";
 import { BuildConsole, type BuildConsoleController } from "./BuildConsole";
 import { ContestCheckBar } from "./ContestCheckBar";
@@ -1433,6 +1434,7 @@ export function StudioView(props: { active: boolean }) {
                 onReveal={(b) => void reveal(b)}
               />
             </If>
+            <AiTopBarButton />
           </View>
         }
       />

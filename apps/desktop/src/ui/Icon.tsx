@@ -5,8 +5,10 @@ import { Icon as NshIcon } from "nsh-icon";
 import { ICON_SIZE, iconStrokeWidth, type IconSize } from "./tokens";
 import {
   Activity,
+  ArrowDown,
   ArrowLeft,
   ArrowRight,
+  ArrowUp,
   AtSign,
   Bold,
   Bookmark,
@@ -45,6 +47,7 @@ import {
   GripVertical,
   Hash,
   Heading,
+  History,
   Image,
   Info,
   Italic,
@@ -101,8 +104,10 @@ import {
 
 const ICONS = {
   activity: Activity,
+  arrowDown: ArrowDown,
   arrowLeft: ArrowLeft,
   arrowRight: ArrowRight,
+  arrowUp: ArrowUp,
   atSign: AtSign,
   bold: Bold,
   bookmark: Bookmark,
@@ -142,6 +147,7 @@ const ICONS = {
   gripVertical: GripVertical,
   hash: Hash,
   heading: Heading,
+  history: History,
   image: Image,
   info: Info,
   italic: Italic,

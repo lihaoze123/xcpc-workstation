@@ -327,6 +327,13 @@ export function setAiEnabled(enabled: boolean) {
   aiEnabled.set(enabled);
   savePrefs({ aiEnabled: enabled });
   if (!enabled) {
+    aiPanelOpen.set(false);
+    aiRunning.set(false);
+    try {
+      preview.aiCancelTurn();
+    } catch {
+      // Best-effort abort.
+    }
     for (const fn of aiDisableListeners) {
       try {
         fn();
@@ -335,6 +342,51 @@ export function setAiEnabled(enabled: boolean) {
       }
     }
   }
+}
+
+export type AiExecutionMode = "ask" | "agent";
+export const AI_PANEL_MIN_WIDTH = 320;
+export const AI_PANEL_MAX_WIDTH = 560;
+export const AI_PANEL_DEFAULT_WIDTH = 380;
+
+export function clampAiPanelWidth(w: number): number {
+  if (!Number.isFinite(w)) return AI_PANEL_DEFAULT_WIDTH;
+  return Math.round(Math.max(AI_PANEL_MIN_WIDTH, Math.min(AI_PANEL_MAX_WIDTH, w)));
+}
+
+/** Whether the right-side AI companion panel is currently expanded (default collapsed). */
+export const aiPanelOpen = signal<boolean>(false);
+/** Whether an AI turn is actively streaming in the background. */
+export const aiRunning = signal<boolean>(false);
+/** Persisted right-side AI panel width in points (`320..560`, default `380`). */
+export const aiPanelWidth = signal<number>(
+  clampAiPanelWidth(prefs.aiPanelWidth ?? AI_PANEL_DEFAULT_WIDTH),
+);
+/** Persisted execution mode (`"ask"` | `"agent"`, default `"agent"`). */
+export const aiMode = signal<AiExecutionMode>(prefs.aiMode === "ask" ? "ask" : "agent");
+/** Counter bumped when user requests a new AI session from Cmd+K. */
+export const aiNewSessionNonce = signal<number>(0);
+
+export function toggleAiPanel() {
+  if (!aiEnabled()) return;
+  aiPanelOpen.set(!aiPanelOpen());
+}
+
+export function openAiPanelNewSession() {
+  if (!aiEnabled()) return;
+  aiPanelOpen.set(true);
+  aiNewSessionNonce.set(aiNewSessionNonce() + 1);
+}
+
+export function setAiMode(mode: AiExecutionMode) {
+  aiMode.set(mode);
+  savePrefs({ aiMode: mode });
+}
+
+export function setAiPanelWidth(width: number) {
+  const clamped = clampAiPanelWidth(width);
+  aiPanelWidth.set(clamped);
+  savePrefs({ aiPanelWidth: clamped });
 }
 
 /** Flushes any pending debounced preferences write to disk immediately. */

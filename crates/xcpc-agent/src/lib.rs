@@ -17,3 +17,5 @@ pub mod skills;
 
 #[cfg(feature = "client")]
 pub mod client;
+#[cfg(feature = "client")]
+pub mod desktop_runtime;

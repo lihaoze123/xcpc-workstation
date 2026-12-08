@@ -15,6 +15,7 @@ import { Modal } from "../Modal";
 import { PreviewCanvas, type CanvasController } from "../studio/PreviewCanvas";
 import { TemplateOptionsEditor, TemplatePicker } from "../TemplateOptionsEditor";
 import { TitleBar } from "../TitleBar";
+import { AiTopBarButton } from "../ai/AiTopBarButton";
 import { showToast } from "../Toast";
 import {
   activeTrdStudio,
@@ -451,6 +452,7 @@ export function TrdStudio(props: { active: boolean }) {
               tone={propsOpen() ? "foreground" : "secondary-foreground"}
               onPress={() => propsOpen.set(!propsOpen())}
             />
+            <AiTopBarButton />
           </View>
         }
       />

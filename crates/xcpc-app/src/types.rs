@@ -622,6 +622,10 @@ pub struct AppPrefsJs {
     /// When `false`, all AI top-bar buttons, shortcuts, command palette entries, and background
     /// agent activity are completely disabled.
     pub ai_enabled: bool,
+    /// Last active AI execution mode (`"ask"` or `"agent"`, default `"agent"`).
+    pub ai_mode: Option<String>,
+    /// Persisted right-side AI companion panel width (`320.0..=560.0`, default `380.0`).
+    pub ai_panel_width: Option<f64>,
 }
 
 impl Default for AppPrefsJs {
@@ -647,6 +651,8 @@ impl Default for AppPrefsJs {
             nav_hidden: Vec::new(),
             authoring_tab: None,
             ai_enabled: true,
+            ai_mode: None,
+            ai_panel_width: None,
         }
     }
 }

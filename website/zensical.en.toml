@@ -62,6 +62,7 @@ nav = [
     { "Security & Trust Gate" = "plugins/security.md" },
   ] },
   { "CLI & AI Agent" = [
+    { "Built-in AI Assistant" = "cli-mcp/builtin-ai.md" },
     { "CLI Reference" = "cli-mcp/cli.md" },
     { "MCP Server" = "cli-mcp/mcp.md" },
     { "Official AI Skills" = "cli-mcp/skills.md" },

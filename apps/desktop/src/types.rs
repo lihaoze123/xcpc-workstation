@@ -650,6 +650,12 @@ pub struct AppPrefsJs {
     /// Whether the built-in AI assistant is enabled globally (factory default `true`).
     #[prop(default = true)]
     pub ai_enabled: bool,
+    /// Last active AI execution mode (`"ask"` or `"agent"`).
+    #[prop(skip_none)]
+    pub ai_mode: Option<String>,
+    /// Persisted right-side AI companion panel width (`320..=560`).
+    #[prop(skip_none)]
+    pub ai_panel_width: Option<f64>,
 }
 
 impl Default for AppPrefsJs {
@@ -675,6 +681,8 @@ impl Default for AppPrefsJs {
             nav_hidden: Vec::new(),
             authoring_tab: None,
             ai_enabled: true,
+            ai_mode: None,
+            ai_panel_width: None,
         }
     }
 }
@@ -3033,6 +3041,8 @@ impl From<xcpc_app::AppPrefsJs> for AppPrefsJs {
             nav_hidden: v.nav_hidden,
             authoring_tab: v.authoring_tab,
             ai_enabled: v.ai_enabled,
+            ai_mode: v.ai_mode,
+            ai_panel_width: v.ai_panel_width,
         }
     }
 }
@@ -3060,6 +3070,8 @@ impl From<AppPrefsJs> for xcpc_app::AppPrefsJs {
             nav_hidden: v.nav_hidden,
             authoring_tab: v.authoring_tab,
             ai_enabled: v.ai_enabled,
+            ai_mode: v.ai_mode,
+            ai_panel_width: v.ai_panel_width,
         }
     }
 }

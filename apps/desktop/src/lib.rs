@@ -59,6 +59,17 @@ fn native(registry: &mut Registry) {
 #[class]
 pub struct Preview {
     app: xcpc_app::AppController,
+    /// Lazily initialized only when the user actually interacts with the built-in AI assistant,
+    /// guaranteeing zero background state/threads when `aiEnabled === false` (§6.1).
+    ai_runtime: std::sync::OnceLock<Arc<xcpc_agent::desktop_runtime::DesktopAgentRuntime>>,
+}
+
+impl Drop for Preview {
+    fn drop(&mut self) {
+        if let Some(rt) = self.ai_runtime.get() {
+            rt.cancel_active();
+        }
+    }
 }
 
 #[class]
@@ -71,7 +82,10 @@ impl Preview {
         linux_chrome::strip_titlebar_icon_once();
         let app = xcpc_app::AppController::new(data_dir);
         app.enable_web_session_bridge();
-        Preview { app }
+        Preview {
+            app,
+            ai_runtime: std::sync::OnceLock::new(),
+        }
     }
 
     /// The workspace of the test fixture `contest-zh`.
@@ -838,6 +852,325 @@ impl Preview {
             Ok(()) => ActionResult::ok(),
             Err(e) => ActionResult::err("io", e),
         }
+    }
+
+    // ---- Phase 12C: Built-in AI companion sessions, streaming turns & attachments ------
+
+    /// Lists AI sessions for the current workspace bucket (or `_global` when no workspace).
+    pub async fn ai_list_sessions_async(this: Instance<Self>) -> JsonReportResultJs {
+        if this.is_disposed() {
+            return JsonReportResultJs::err("disposed", "preview disposed");
+        }
+        let (rt, data_dir, ws_root) = this.with(|p| {
+            let rt =
+                Arc::clone(p.ai_runtime.get_or_init(|| {
+                    Arc::new(xcpc_agent::desktop_runtime::DesktopAgentRuntime::new())
+                }));
+            (
+                rt,
+                p.app.state.data_dir.clone(),
+                p.app.state.workspace_root(),
+            )
+        });
+        blocking(move || {
+            rt.list_sessions(data_dir.as_deref(), ws_root.as_deref())
+                .into()
+        })
+        .await
+        .unwrap_or_else(|e| JsonReportResultJs::err("io", format!("list sessions failed: {e}")))
+    }
+
+    /// Creates a new empty AI session in the current workspace bucket.
+    pub async fn ai_create_session_async(
+        this: Instance<Self>,
+        provider_id: Option<String>,
+        model_id: Option<String>,
+    ) -> JsonReportResultJs {
+        if this.is_disposed() {
+            return JsonReportResultJs::err("disposed", "preview disposed");
+        }
+        let (rt, data_dir, ws_root) = this.with(|p| {
+            let rt =
+                Arc::clone(p.ai_runtime.get_or_init(|| {
+                    Arc::new(xcpc_agent::desktop_runtime::DesktopAgentRuntime::new())
+                }));
+            (
+                rt,
+                p.app.state.data_dir.clone(),
+                p.app.state.workspace_root(),
+            )
+        });
+        blocking(move || {
+            rt.create_session(
+                data_dir.as_deref(),
+                ws_root.as_deref(),
+                provider_id.as_deref(),
+                model_id.as_deref(),
+            )
+            .into()
+        })
+        .await
+        .unwrap_or_else(|e| JsonReportResultJs::err("io", format!("create session failed: {e}")))
+    }
+
+    /// Loads a session record and resolves its content-hashed image blobs.
+    pub async fn ai_load_session_async(
+        this: Instance<Self>,
+        session_id: String,
+    ) -> JsonReportResultJs {
+        if this.is_disposed() {
+            return JsonReportResultJs::err("disposed", "preview disposed");
+        }
+        let (rt, data_dir, ws_root) = this.with(|p| {
+            let rt =
+                Arc::clone(p.ai_runtime.get_or_init(|| {
+                    Arc::new(xcpc_agent::desktop_runtime::DesktopAgentRuntime::new())
+                }));
+            (
+                rt,
+                p.app.state.data_dir.clone(),
+                p.app.state.workspace_root(),
+            )
+        });
+        blocking(move || {
+            rt.load_session(data_dir.as_deref(), ws_root.as_deref(), &session_id)
+                .into()
+        })
+        .await
+        .unwrap_or_else(|e| JsonReportResultJs::err("io", format!("load session failed: {e}")))
+    }
+
+    /// Deletes a session JSONL file from the current bucket.
+    pub async fn ai_delete_session_async(
+        this: Instance<Self>,
+        session_id: String,
+    ) -> JsonReportResultJs {
+        if this.is_disposed() {
+            return JsonReportResultJs::err("disposed", "preview disposed");
+        }
+        let (rt, data_dir, ws_root) = this.with(|p| {
+            let rt =
+                Arc::clone(p.ai_runtime.get_or_init(|| {
+                    Arc::new(xcpc_agent::desktop_runtime::DesktopAgentRuntime::new())
+                }));
+            (
+                rt,
+                p.app.state.data_dir.clone(),
+                p.app.state.workspace_root(),
+            )
+        });
+        blocking(move || {
+            rt.delete_session(data_dir.as_deref(), ws_root.as_deref(), &session_id)
+                .into()
+        })
+        .await
+        .unwrap_or_else(|e| JsonReportResultJs::err("io", format!("delete session failed: {e}")))
+    }
+
+    /// Lists available skills (workspace > user global > built-in) for the `/` menu.
+    pub async fn ai_list_skills_async(this: Instance<Self>) -> JsonReportResultJs {
+        if this.is_disposed() {
+            return JsonReportResultJs::err("disposed", "preview disposed");
+        }
+        let (rt, data_dir, ws_root) = this.with(|p| {
+            let rt =
+                Arc::clone(p.ai_runtime.get_or_init(|| {
+                    Arc::new(xcpc_agent::desktop_runtime::DesktopAgentRuntime::new())
+                }));
+            (
+                rt,
+                p.app.state.data_dir.clone(),
+                p.app.state.workspace_root(),
+            )
+        });
+        blocking(move || {
+            rt.list_skills(data_dir.as_deref(), ws_root.as_deref())
+                .into()
+        })
+        .await
+        .unwrap_or_else(|e| JsonReportResultJs::err("io", format!("list skills failed: {e}")))
+    }
+
+    /// Lists matching relative file paths in the workspace and practice root for `@` completion.
+    pub async fn ai_list_files_async(this: Instance<Self>, query: String) -> JsonReportResultJs {
+        if this.is_disposed() {
+            return JsonReportResultJs::err("disposed", "preview disposed");
+        }
+        let (rt, ws_root, practice_root) = this.with(|p| {
+            let rt =
+                Arc::clone(p.ai_runtime.get_or_init(|| {
+                    Arc::new(xcpc_agent::desktop_runtime::DesktopAgentRuntime::new())
+                }));
+            (
+                rt,
+                p.app.state.workspace_root(),
+                p.app.state.practice_root(),
+            )
+        });
+        blocking(move || {
+            rt.list_workspace_files(ws_root.as_deref(), practice_root.as_deref(), &query, 24)
+                .into()
+        })
+        .await
+        .unwrap_or_else(|e| JsonReportResultJs::err("io", format!("list files failed: {e}")))
+    }
+
+    /// Starts (or continues / edits-and-resends) an asynchronous streaming AI turn.
+    pub async fn ai_start_turn_async(this: Instance<Self>, req_json: String) -> JsonReportResultJs {
+        if this.is_disposed() {
+            return JsonReportResultJs::err("disposed", "preview disposed");
+        }
+        let (rt, data_dir, ws_root, practice_root) = this.with(|p| {
+            let rt =
+                Arc::clone(p.ai_runtime.get_or_init(|| {
+                    Arc::new(xcpc_agent::desktop_runtime::DesktopAgentRuntime::new())
+                }));
+            (
+                rt,
+                p.app.state.data_dir.clone(),
+                p.app.state.workspace_root(),
+                p.app.state.practice_root(),
+            )
+        });
+        rt.start_turn(
+            data_dir,
+            ws_root,
+            practice_root,
+            Default::default(),
+            req_json,
+        )
+        .await
+        .into()
+    }
+
+    /// Awaits the next JSON-encoded streaming event from the active AI turn (`null` when done).
+    pub async fn ai_next_event_async(this: Instance<Self>) -> Option<String> {
+        if this.is_disposed() {
+            return None;
+        }
+        let rt = this.with(|p| p.ai_runtime.get().cloned())?;
+        rt.next_event_json().await
+    }
+
+    /// Cancels any active AI turn immediately (0ms). Safe no-op when runtime was never initialized.
+    pub fn ai_cancel_turn(&self) {
+        if let Some(rt) = self.ai_runtime.get() {
+            rt.cancel_active();
+        }
+    }
+
+    /// Compacts the current session history via the active model and appends a checkpoint.
+    pub async fn ai_compact_session_async(
+        this: Instance<Self>,
+        req_json: String,
+    ) -> JsonReportResultJs {
+        if this.is_disposed() {
+            return JsonReportResultJs::err("disposed", "preview disposed");
+        }
+        let (rt, data_dir, ws_root) = this.with(|p| {
+            let rt =
+                Arc::clone(p.ai_runtime.get_or_init(|| {
+                    Arc::new(xcpc_agent::desktop_runtime::DesktopAgentRuntime::new())
+                }));
+            (
+                rt,
+                p.app.state.data_dir.clone(),
+                p.app.state.workspace_root(),
+            )
+        });
+        rt.compact_session(data_dir, ws_root, req_json).await.into()
+    }
+
+    /// Opens a native image picker (PNG/JPEG/WebP, max 5 MiB) for multimodal composer attachments.
+    pub async fn ai_pick_image_async(
+        this: Instance<Self>,
+        labels: Option<DialogLabelsJs>,
+    ) -> JsonReportResultJs {
+        if this.is_disposed() {
+            return JsonReportResultJs::err("disposed", "preview disposed");
+        }
+        let title = label_or(labels.as_ref().and_then(|l| l.title.as_deref()), "添加图片");
+        let button = label_or(
+            labels.as_ref().and_then(|l| l.button_label.as_deref()),
+            "选择",
+        );
+        let filter_label = label_or(
+            labels.as_ref().and_then(|l| l.filter_label.as_deref()),
+            "Images",
+        );
+        let dialog = OpenDialog::files()
+            .title(title)
+            .button_label(button)
+            .filter(FileFilter::new(
+                filter_label,
+                ["png", "jpg", "jpeg", "webp"],
+            ));
+        let picked = match pick_paths(dialog).await {
+            Ok(Some(paths)) => match paths.into_iter().next() {
+                Some(p) => p,
+                None => {
+                    return xcpc_app::JsonReportResultJs::ok(
+                        Some(serde_json::json!({ "cancelled": true }).to_string()),
+                        None,
+                    )
+                    .into();
+                }
+            },
+            Ok(None) => {
+                return xcpc_app::JsonReportResultJs::ok(
+                    Some(serde_json::json!({ "cancelled": true }).to_string()),
+                    None,
+                )
+                .into();
+            }
+            Err(e) => return JsonReportResultJs::err("io", format!("选择图片失败：{e}")),
+        };
+        blocking(move || {
+            use base64::Engine as _;
+            const MAX_ATTACH_BYTES: u64 = 5 * 1024 * 1024;
+            let meta = match std::fs::metadata(&picked) {
+                Ok(m) => m,
+                Err(e) => return JsonReportResultJs::err("io", format!("读取图片失败：{e}")),
+            };
+            if meta.len() > MAX_ATTACH_BYTES {
+                return JsonReportResultJs::err("too_large", "图片超过 5 MiB 上限");
+            }
+            let bytes = match std::fs::read(&picked) {
+                Ok(b) => b,
+                Err(e) => return JsonReportResultJs::err("io", format!("读取图片失败：{e}")),
+            };
+            let ext = picked
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("png")
+                .to_ascii_lowercase();
+            let mime = match ext.as_str() {
+                "jpg" | "jpeg" => "image/jpeg",
+                "webp" => "image/webp",
+                _ => "image/png",
+            };
+            let name = picked
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("image.png")
+                .to_owned();
+            let data_base64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+            xcpc_app::JsonReportResultJs::ok(
+                Some(
+                    serde_json::json!({
+                        "cancelled": false,
+                        "name": name,
+                        "mimeType": mime,
+                        "dataBase64": data_base64,
+                    })
+                    .to_string(),
+                ),
+                None,
+            )
+            .into()
+        })
+        .await
+        .unwrap_or_else(|e| JsonReportResultJs::err("io", format!("读取图片任务失败：{e}")))
     }
 
     // ---- Problem library & editing -----------------------------------------------------

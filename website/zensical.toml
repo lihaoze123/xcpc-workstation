@@ -60,6 +60,7 @@ nav = [
     { "安全边界与信任门控" = "plugins/security.md" },
   ] },
   { "CLI 与 AI Agent" = [
+    { "内置 AI 助手" = "cli-mcp/builtin-ai.md" },
     { "命令行手册（CLI）" = "cli-mcp/cli.md" },
     { "MCP 服务接入" = "cli-mcp/mcp.md" },
     { "官方 AI Skill" = "cli-mcp/skills.md" },

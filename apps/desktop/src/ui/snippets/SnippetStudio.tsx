@@ -15,6 +15,7 @@ import { AppMenu, type MenuEntry } from "../Menu";
 import { NotesEntry } from "../notes/NotesEntry";
 import { PreviewCanvas, type CanvasController } from "../studio/PreviewCanvas";
 import { TitleBar } from "../TitleBar";
+import { AiTopBarButton } from "../ai/AiTopBarButton";
 import { showToast } from "../Toast";
 import {
   activeSnippetStudio,
@@ -425,6 +426,7 @@ export function SnippetStudio(props: { active: boolean }) {
               tone={infoOpen() ? "foreground" : "secondary-foreground"}
               onPress={() => infoOpen.set(!infoOpen())}
             />
+            <AiTopBarButton />
           </View>
         }
       />

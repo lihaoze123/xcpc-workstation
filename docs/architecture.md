@@ -81,7 +81,7 @@ crates/
   xcpc-packages   # 生态数据包（Phase 3B）：Polygon ZIP 导入（单题/整场 + tylax 转换）、DOMjudge / Hydro 最小集合导出
   xcpc-plugin     # 混合沙箱插件引擎（Phase 4A）：内嵌 QuickJS、白名单 HTTP、HTML 选择器、keyring 凭据托管、oj_source / tool 扩展点
   xcpc-sync       # 外部 OJ 同步调度与看板聚合（Phase 4A/4B）：调度 oj_source 插件落盘全局 <dataDir>/oj_sync.db
-  xcpc-agent      # 内置 AI 助手与共享工具核（Phase 12，已排期）：下沉原 xcpc-mcp 工具分发核供桌面端与 stdio MCP 共用，提供 6 常驻原语、Skills 装载、OpenAI Chat Completions / Responses API 流式客户端与全局会话存储
+  xcpc-agent      # 内置 AI 助手与共享工具核（Phase 12 已落地）：下沉原 xcpc-mcp 工具分发核与 guides 供桌面端与 stdio MCP 共用（含 run_practice / stress_practice），提供 6 常驻原语、三层 Skills 装载、ai.toml + 三级凭据、分桶 JSONL 会话存储，以及 client feature 下的双协议 SSE 流式引擎与 DesktopAgentRuntime
   xcpc-mcp        # `xcpc` 二进制：CLI 子命令 + `xcpc mcp`
 apps/
   desktop         # NSH mixed app：TSX UI + 调用 Core 的 Rust native module

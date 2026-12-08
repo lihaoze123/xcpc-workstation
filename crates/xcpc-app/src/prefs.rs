@@ -415,6 +415,16 @@ fn parse_prefs_json(text: &str) -> Option<StoredPrefs> {
     if let Some(ai_enabled) = obj.get("aiEnabled").and_then(JsonValue::as_bool) {
         app.ai_enabled = ai_enabled;
     }
+    app.ai_mode = match obj.get("aiMode").and_then(JsonValue::as_str).map(str::trim) {
+        Some("ask") => Some("ask".to_owned()),
+        Some("agent") => Some("agent".to_owned()),
+        _ => None,
+    };
+    app.ai_panel_width = obj
+        .get("aiPanelWidth")
+        .and_then(JsonValue::as_f64)
+        .filter(|w| w.is_finite())
+        .map(|w| w.clamp(320.0, 560.0));
 
     let mut frecency = HashMap::new();
     if let Some(frec_obj) = obj.get("frecency").and_then(JsonValue::as_object) {
@@ -546,6 +556,14 @@ fn serialize_prefs_json(prefs: &StoredPrefs) -> String {
         root["libraryCheckerLocalRepoPath"] = JsonValue::from(repo.as_str());
     }
     root["aiEnabled"] = JsonValue::from(prefs.app.ai_enabled);
+    if let Some(ref mode) = prefs.app.ai_mode {
+        root["aiMode"] = JsonValue::from(mode.as_str());
+    }
+    if let Some(width) = prefs.app.ai_panel_width
+        && width.is_finite()
+    {
+        root["aiPanelWidth"] = JsonValue::from(width.clamp(320.0, 560.0));
+    }
     if let Some(ref window_state) = prefs.window_state {
         root["windowState"] = window_state.clone();
     }

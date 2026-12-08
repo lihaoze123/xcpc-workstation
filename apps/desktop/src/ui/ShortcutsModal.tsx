@@ -10,7 +10,7 @@ import { FOCUS_RING, IconBtn, Kbd, keyLabel, TruncText } from "./kit";
 import { FilterEmpty } from "./layout";
 import { shortcutForSpace, type NavOpts, type Space } from "./logic";
 import { Modal } from "./Modal";
-import { navOpts, spaceHidden } from "./store";
+import { aiEnabled, navOpts, spaceHidden } from "./store";
 
 import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, ROW, SPACE } from "./tokens";
 export interface ShortcutItem {
@@ -54,6 +54,7 @@ const SHORTCUT_GROUP_DEFS: readonly ShortcutGroupDef[] = [
     titleKey: "shortcuts.group.global",
     items: [
       { id: "palette", labelKey: "shortcuts.item.palette", keys: "mod+k", keywords: ["command", "search", "jump", "命令", "跳转"] },
+      { id: "ai-toggle", labelKey: "shortcuts.ai.toggle", keys: "mod+j", keywords: ["ai", "agent", "assistant", "助手", "面板"] },
       { id: "shortcuts", labelKey: "shortcuts.item.shortcuts", keys: "mod+/", keywords: ["shortcut", "help", "key", "帮助", "快捷键"] },
       { id: "space-training", labelKey: "shortcuts.item.spaceTraining", keys: "mod+1", keywords: ["training", "dashboard", "训练", "看板"] },
       { id: "space-notes", labelKey: "shortcuts.item.spaceNotes", keys: "mod+2", keywords: ["notes", "memo", "journal", "笔记", "复盘"] },
@@ -153,6 +154,7 @@ export function getShortcutGroups(): ShortcutGroup[] {
         if (!dyn) return [];
         resolvedKeys = dyn;
       }
+      if (it.id === "ai-toggle" && !aiEnabled()) return [];
       return [
         {
           id: it.id,

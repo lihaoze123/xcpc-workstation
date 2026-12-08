@@ -35,6 +35,8 @@ import jetBrainsMonoRegularFontUrl from "./src/ui/fonts/JetBrainsMono-Regular.wo
 import jetBrainsMonoSemiBoldFontUrl from "./src/ui/fonts/JetBrainsMono-SemiBold.woff2?url";
 import { fontsReady, popoverShadow, uiFontSource } from "./src/ui/theme";
 import { TITLE_BAR, TitleBar, useWindowTitle } from "./src/ui/TitleBar";
+import { AiCompanionPanel } from "./src/ui/ai/AiCompanionPanel";
+import { AiTopBarButton } from "./src/ui/ai/AiTopBarButton";
 import { bindDiagnosticsLifecycle, openDiagnosticsWindow } from "./src/ui/o11y/windowManager";
 import { startCompanion } from "./src/ui/practice/companionStore";
 import { syncTraceStatus, traceInteraction } from "./src/ui/trace";
@@ -42,6 +44,7 @@ import { hydrateUpdaterPrefs, scheduleStartupUpdateCheck } from "./src/ui/update
 import {
   activeSnippetStudio,
   activeTrdStudio,
+  aiEnabled,
   brandReplayOpen,
   canHideSpace,
   firstVisibleSpace,
@@ -69,6 +72,7 @@ import {
   startPluginWatch,
   startWatch,
   studio,
+  toggleAiPanel,
   workspaceVersion,
 } from "./src/ui/store";
 
@@ -257,6 +261,9 @@ function App() {
 
   keymap.bind({
     "mod+k": () => traceInteraction("palette.toggle", () => paletteOpen.set(!paletteOpen())),
+    "mod+j": () => {
+      if (aiEnabled()) toggleAiPanel();
+    },
     "mod+/": () => shortcutsOpen.set(!shortcutsOpen()),
     "ctrl+shift+d": () => openDiagnosticsWindow(),
     "mod+1": () => goVisibleSlot(0),
@@ -413,6 +420,7 @@ function App() {
             <Kbd keys="mod+k" faint />
           </View>
         }
+        trailing={<AiTopBarButton />}
       />
       <View style={{ flex: 1, flexDirection: "row", minHeight: 0 }}>
         <NavRail
@@ -482,13 +490,16 @@ function App() {
             />
           }
           trailing={
-            <Btn
-              size="sm"
-              variant="outline"
-              icon="folderOpen"
-              label={t("brand.openExistingFolder")}
-              onPress={() => void pickWorkspace()}
-            />
+            <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
+              <Btn
+                size="sm"
+                variant="outline"
+                icon="folderOpen"
+                label={t("brand.openExistingFolder")}
+                onPress={() => void pickWorkspace()}
+              />
+              <AiTopBarButton />
+            </View>
           }
         />
         <View style={{ flex: 1, flexDirection: "row", minHeight: 0 }}>
@@ -516,8 +527,9 @@ function App() {
   );
 
   return (
-    <View style={{ flex: 1 }} class="bg-background">
-      <If when={hasWorkspace()} else={noWorkspaceShell}>
+    <View style={{ flex: 1, flexDirection: "row", minWidth: 0 }} class="bg-background">
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <If when={hasWorkspace()} else={noWorkspaceShell}>
         <View style={{ flex: 1 }}>
           {shell}
           <If when={studioMounted()}>
@@ -612,6 +624,8 @@ function App() {
         <NewSnippetModal />
         <NewTrdModal />
       </If>
+      </View>
+      <AiCompanionPanel />
       <CommandPalette />
       <If when={brandReplayOpen()}>
         <BrandReplayOverlay version={appVersion} />
