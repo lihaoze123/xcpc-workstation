@@ -595,7 +595,7 @@
 
 **不做（Phase 11）**：托管下载/安装编译器、GDB 或 `clangd` 及 `PATH` shim、自研 C++ IDE、代选手向外部 OJ 提交代码、多语言运行时/非 C++ 语言支持、做题伴侣本地交互题调试 / 复杂编译档位矩阵 / 题面预览、MCP 本地跑样/对拍工具（注：Phase 12A 按「靠选手自觉、内外工具对称」原则补齐共享 `run_practice` / `stress_practice`）、在主仓库硬编码 `QOJ`/`VJudge` 插件、防剧透主动挑题器、多人 Handle VP 自动同步。
 
-## Phase 12：内置 AI 助手（极简原子工具核、双协议多服务商与全局伴随面板）（已排期，待实施）
+## Phase 12：内置 AI 助手（极简原子工具核、双协议多服务商与全局伴随面板）（已完成 12A–12C 与 UX 审查修复，已发布 `v0.12.0-beta.1`）
 
 2026-12-08 `/grill-me` 深度对齐定稿，详细规格见 [specs/phase-12-builtin-ai-agent.md](./specs/phase-12-builtin-ai-agent.md)。参考 `pi` 的极简低上下文工具心智与 `t8y2/dbx`、`t8y2/motty` 的右侧伴随式交互面板，在不打扰纯手工或外部 MCP/CLI 用户的前提下，按 **12A → 12B → 12C** 三步推进：
 
