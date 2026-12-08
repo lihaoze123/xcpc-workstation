@@ -12,6 +12,7 @@ import type { NoteAssetImportResult, NoteLinkCandidates, NoteLinkKind, NoteLinks
 
 export interface NotesBridgeHost {
   notesList?: (reqJson: string) => JsonReportResultJs;
+  notesListAsync?: (reqJson: string) => Promise<JsonReportResultJs>;
   notesWrite?: (reqJson: string) => JsonReportResultJs;
   notesSetPinned?: (id: string, pinned: boolean) => JsonReportResultJs;
   notesDelete?: (id: string) => ActionResult;
@@ -57,6 +58,19 @@ export function notesList(req: NotesListRequest): NotesListResult {
   } catch {
     return EMPTY_LIST;
   }
+}
+
+export async function notesListAsync(req: NotesListRequest): Promise<NotesListResult> {
+  const h = host();
+  if (typeof h.notesListAsync === "function") {
+    try {
+      const res = await h.notesListAsync(JSON.stringify(req));
+      return parseInfoReport<NotesListResult>(res, EMPTY_LIST);
+    } catch {
+      return EMPTY_LIST;
+    }
+  }
+  return notesList(req);
 }
 
 export function notesWrite(req: { id?: string; body: string; links?: NoteLinks; pinned?: boolean }): {

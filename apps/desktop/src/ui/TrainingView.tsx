@@ -612,24 +612,44 @@ export function TrainingView(props: TrainingViewProps) {
     tab.set(req.tab);
   });
 
+  let practiceReqSeq = 0;
+
+  const applyPracticeData = (next: PracticeView | undefined) => {
+    practice.set(next);
+    const activeVp = next?.vp_groups.find((g) => g.active);
+    if (activeVp) {
+      attachVpSession(activeVp.session, activeVp.duration_seconds);
+    }
+  };
+
   const loadPractice = () => {
     try {
-      let next: PracticeView | undefined;
       if (props.fetchPractice) {
-        next = props.fetchPractice();
-        practice.set(next);
-      } else {
-        const res = preview.trainingPractice();
-        if (res.ok && res.reportJson) {
-          next = JSON.parse(res.reportJson) as PracticeView;
-          practice.set(next);
-        } else if (res.error) {
-          showToast({ tone: "issues", text: res.error });
-        }
+        applyPracticeData(props.fetchPractice());
+        return;
       }
-      const activeVp = next?.vp_groups.find((g) => g.active);
-      if (activeVp) {
-        attachVpSession(activeVp.session, activeVp.duration_seconds);
+      if (typeof preview.trainingPracticeAsync === "function") {
+        const seq = ++practiceReqSeq;
+        void preview
+          .trainingPracticeAsync()
+          .then((res) => {
+            if (seq !== practiceReqSeq) return;
+            if (res.ok && res.reportJson) {
+              applyPracticeData(JSON.parse(res.reportJson) as PracticeView);
+            } else if (res.error) {
+              showToast({ tone: "issues", text: res.error });
+            }
+          })
+          .catch(() => {
+            // Ignore in headless tests without a native workspace.
+          });
+        return;
+      }
+      const res = preview.trainingPractice();
+      if (res.ok && res.reportJson) {
+        applyPracticeData(JSON.parse(res.reportJson) as PracticeView);
+      } else if (res.error) {
+        showToast({ tone: "issues", text: res.error });
       }
     } catch {
       // Ignore in headless tests without a native workspace.
@@ -682,14 +702,12 @@ export function TrainingView(props: TrainingViewProps) {
   };
 
 
+  let lastPracticeStamp = "";
   effect(() => {
-    void revision();
-    void workspaceVersion();
-    void pluginsRevision();
-    void reloadTick();
-    void practiceRevision();
-    void practiceLocalRevision();
+    const stamp = `${revision()}|${workspaceVersion()}|${pluginsRevision()}|${reloadTick()}|${practiceRevision()}|${practiceLocalRevision()}`;
     if (!props.active) return;
+    if (stamp === lastPracticeStamp) return;
+    lastPracticeStamp = stamp;
     loadPractice();
   });
 
@@ -735,15 +753,13 @@ export function TrainingView(props: TrainingViewProps) {
 
   const vpOpen = () => Boolean(activeVpSessionId()) && vpInTraining() && tab() === "practice";
 
-  // Reload active data when view is active or workspace/filter inputs change.
+  // Reload active data when view is active and workspace/filter inputs actually changed.
+  let lastOverviewStamp = "";
   effect(() => {
-    void revision();
-    void workspaceVersion();
-    void pluginsRevision();
-    void snippetsRevision();
-    void reloadTick();
-    void selectedPreset();
+    const stamp = `${revision()}|${workspaceVersion()}|${pluginsRevision()}|${snippetsRevision()}|${reloadTick()}|${selectedPreset()}|${windowVal()}`;
     if (!props.active) return;
+    if (stamp === lastOverviewStamp) return;
+    lastOverviewStamp = stamp;
     loadOjSources();
     loadDashboard();
     void loadProgression();

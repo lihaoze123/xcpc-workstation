@@ -10,14 +10,14 @@
 //   press toggles instead of opening, and a floating bar changes the status, moves to a group, sets
 //   the difficulty (Phase 11E) or removes from 做题. Esc clears.
 
-import { computed, effect, keymap, Scroll, signal, Text, View, type JSX, type ViewRef } from "nsh";
+import { computed, effect, keymap, List, Scroll, signal, Text, View, type JSX, type ListRef, type ViewRef } from "nsh";
 import { Menu as DesktopMenu } from "nsh/desktop";
 import { Input } from "nsh/base";
 import { Preview } from "xcpc-workstation/native";
 import { t } from "../i18n";
 import { Icon } from "../Icon";
 import { Btn, Chevron, DifficultyDot, DifficultyText, FieldLabel, FOCUS_RING, IconBtn, SearchInput, Segmented, tip, TruncText } from "../kit";
-import { Collapsible, EmptyState, FilterEmpty, SectionEmpty, Toolbar, WithSidebar } from "../layout";
+import { EmptyState, FilterEmpty, SectionEmpty, Toolbar, WithSidebar } from "../layout";
 import { TriCheckbox } from "../library/cells";
 import { headerCheckboxState, sectionDifficulty, type CheckboxTriState } from "../logic";
 import { AppMenu, type MenuEntry } from "../Menu";
@@ -25,7 +25,7 @@ import { DialogHeader, Modal } from "../Modal";
 import { noteCount } from "../notes/notesBridge";
 import { notesEnabled, openNotes, preview } from "../store";
 import { showToast } from "../Toast";
-import { animateLayoutStandard, chevronTransition, colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, RADIUS, ROW, SPACE, TOOLBAR, TYPE } from "../tokens";
+import { chevronTransition, colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, RADIUS, ROW, SPACE, TOOLBAR, TYPE } from "../tokens";
 import { isEn } from "./locale";
 import {
   filterEntries,
@@ -434,8 +434,7 @@ export function PracticeTab(props: {
   const activeKey = signal<string | null>(null);
   const bindTarget = signal<BindTarget | null>(null);
   const collapsed = signal<ReadonlySet<string>>(new Set());
-  const rowRefs = new Map<string, ViewRef>();
-  let listRef: ViewRef | undefined;
+  let listRef: ListRef | undefined;
   const searching = () => Boolean(props.query.trim());
 
   const customGroups = computed(() => props.data?.custom_groups ?? []);
@@ -521,17 +520,28 @@ export function PracticeTab(props: {
   /** One width per list, so titles line up across sections. */
   const codeWidth = computed(() => (groupBy() === "contest" && sections().every(lettersOnly) ? 40 : 104));
 
-  // A row that moves (its status changed, a sync landed) slides to its new place instead of jumping.
-  let lastOrder = "";
-  let lastMode = "";
-  effect(() => {
-    const order = sections()
-      .flatMap((s) => s.entries.map((e) => e.key))
-      .join("\n");
-    const mode = `${groupBy()}|${filter()}|${props.query}`;
-    if (lastOrder && order !== lastOrder && mode === lastMode) animateLayoutStandard(listRef);
-    lastOrder = order;
-    lastMode = mode;
+  /** Flattened virtualized rows (section headers + visible entries) for O(viewport) rendering. */
+  type FlatPracticeItem =
+    | { kind: "header"; id: string; section: PracticeSection; first: boolean }
+    | { kind: "row"; id: string; entry: PracticeEntry; section: PracticeSection };
+
+  const flatItems = computed<FlatPracticeItem[]>(() => {
+    const secs = sections();
+    const showHeaders = groupBy() !== "none" && secs.length > 1;
+    const col = collapsed();
+    const out: FlatPracticeItem[] = [];
+    for (let i = 0; i < secs.length; i++) {
+      const s = secs[i]!;
+      if (showHeaders) {
+        out.push({ kind: "header", id: `h:${groupBy()}:${s.key}`, section: s, first: i === 0 });
+      }
+      if (!col.has(s.key)) {
+        for (const e of s.entries) {
+          out.push({ kind: "row", id: `r:${e.key}`, entry: e, section: s });
+        }
+      }
+    }
+    return out;
   });
 
   // ── Multi-select ───────────────────────────────────────────────────────────
@@ -725,7 +735,8 @@ export function PracticeTab(props: {
       const match = all().find((e) => e.key.toLowerCase() === focus.problemKey!.toLowerCase());
       if (match) {
         activeKey.set(match.key);
-        rowRefs.get(match.key)?.reveal({ vertical: "center", animated: false });
+        const idx = flatItems().findIndex((it) => it.kind === "row" && it.entry.key === match.key);
+        if (idx >= 0) listRef?.scrollToIndex({ index: idx, viewPosition: 0.5, animated: false });
         return;
       }
     }
@@ -734,7 +745,8 @@ export function PracticeTab(props: {
       const first = orderedKeys().find((k) => all().find((e) => e.key === k)?.vp?.contestId === focus.contestId);
       if (first) {
         activeKey.set(first);
-        rowRefs.get(first)?.reveal({ vertical: "start", animated: false });
+        const idx = flatItems().findIndex((it) => it.kind === "row" && it.entry.key === first);
+        if (idx >= 0) listRef?.scrollToIndex({ index: idx, viewPosition: 0, animated: false });
       }
     }
   });
@@ -773,7 +785,6 @@ export function PracticeTab(props: {
       code={codeOf(q.e, q.s)}
       codeWidth={codeWidth()}
       testID={`practice-row-${q.e.key}`}
-      rowRef={(r) => rowRefs.set(q.e.key, r)}
       active={activeKey() === q.e.key}
       onActivate={() => activeKey.set(q.e.key)}
       onOpen={props.onOpenBench ? () => props.onOpenBench?.(request(q.e)) : undefined}
@@ -1003,45 +1014,57 @@ export function PracticeTab(props: {
                 />
               </Toolbar>
 
-              <Scroll
+              <List
+                ref={(r: ListRef) => {
+                  listRef = r;
+                }}
+                each={flatItems()}
+                keyExtractor={(it) => it.id}
                 smoothWheel
                 testID="training-practice-scroll"
                 style={{ flex: 1, minHeight: 0 }}
-                contentStyle={{ paddingHorizontal: SPACE[4], paddingTop: SPACE[8], paddingBottom: SPACE[48] + 44 }}
-              >
-                <View ref={(r: ViewRef) => (listRef = r)} style={{ width: "100%", gap: SPACE[12] }}>
-                  <If when={sections().length === 0}>
-                    <If when={searching()} else={<SectionEmpty message={emptyMessage()} />}>
-                      <FilterEmpty message={t("training.practice.noMatches")} onClear={props.onClearQuery} />
-                    </If>
+                contentStyle={{
+                  paddingHorizontal: SPACE[4],
+                  paddingTop: SPACE[8],
+                  paddingBottom: SPACE[48] + 44,
+                  gap: SPACE[2],
+                }}
+                empty={
+                  <If when={searching()} else={<SectionEmpty message={emptyMessage()} />}>
+                    <FilterEmpty message={t("training.practice.noMatches")} onClear={props.onClearQuery} />
                   </If>
-                  <Each of={sections()} key={(s) => `${groupBy()}:${s.key}`}>
-                    {(s) => (
-                      <View testID={`practice-section-${s().key}`} style={{ gap: SPACE[2] }}>
-                        <If when={groupBy() !== "none" && sections().length > 1}>
+                }
+              >
+                {(item) => (
+                  <If
+                    when={item().kind === "header"}
+                    else={
+                      <Row
+                        e={(item() as Extract<FlatPracticeItem, { kind: "row" }>).entry}
+                        s={(item() as Extract<FlatPracticeItem, { kind: "row" }>).section}
+                      />
+                    }
+                  >
+                    {(() => {
+                      const h = () => item() as Extract<FlatPracticeItem, { kind: "header" }>;
+                      return (
+                        <View style={{ paddingTop: h().first ? 0 : SPACE[8] }}>
                           <SectionHeader
-                            testID={`practice-section-header-${s().key}`}
-                            section={s()}
-                            collapsed={collapsed().has(s().key)}
-                            onToggle={() => toggleCollapse(s().key)}
-                            tri={headerCheckboxState(selected(), s().entries.map((e) => e.key))}
+                            testID={`practice-section-header-${h().section.key}`}
+                            section={h().section}
+                            collapsed={collapsed().has(h().section.key)}
+                            onToggle={() => toggleCollapse(h().section.key)}
+                            tri={headerCheckboxState(selected(), h().section.entries.map((e) => e.key))}
                             anySelected={selected().size > 0}
-                            onToggleSelect={props.readOnly ? undefined : () => toggleSection(s())}
-                            onContextMenu={s().groupName ? (x, y) => sectionMenu(s(), x, y) : undefined}
+                            onToggleSelect={props.readOnly ? undefined : () => toggleSection(h().section)}
+                            onContextMenu={h().section.groupName ? (x, y) => sectionMenu(h().section, x, y) : undefined}
                           />
-                        </If>
-                        <Collapsible open={!collapsed().has(s().key)}>
-                          <View style={{ gap: SPACE[2] }}>
-                            <Each of={s().entries} key={(e) => e.key}>
-                              {(e) => <Row e={e()} s={s()} />}
-                            </Each>
-                          </View>
-                        </Collapsible>
-                      </View>
-                    )}
-                  </Each>
-                </View>
-              </Scroll>
+                        </View>
+                      );
+                    })()}
+                  </If>
+                )}
+              </List>
 
               <If when={selected().size > 0}>
                 <PracticeBatchBar

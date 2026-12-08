@@ -2884,6 +2884,25 @@ impl Preview {
         self.app.notes_list(req_json).into()
     }
 
+    /// 笔记: async variant of `notes_list` so inspector panes never block the UI thread.
+    pub async fn notes_list_async(this: Instance<Self>, req_json: String) -> JsonReportResultJs {
+        if this.is_disposed() {
+            return JsonReportResultJs {
+                ok: false,
+                error: Some("Preview disposed".to_owned()),
+                ..Default::default()
+            };
+        }
+        let state = this.with(|p| p.app.state.clone());
+        blocking(move || state.notes_list(&req_json).into())
+            .await
+            .unwrap_or_else(|e| JsonReportResultJs {
+                ok: false,
+                error: Some(format!("notes_list_async task failed: {e}")),
+                ..Default::default()
+            })
+    }
+
     /// 笔记: creates or rewrites a note (`{ id?, body, links?, pinned? }` as JSON).
     pub fn notes_write(&self, req_json: String) -> JsonReportResultJs {
         self.app.notes_write(req_json).into()
@@ -3001,6 +3020,25 @@ impl Preview {
     /// 训练 → 做题: VP groups (status per problem) and loose problems.
     pub fn training_practice(&self) -> JsonReportResultJs {
         self.app.training_practice().into()
+    }
+
+    /// Async variant of `training_practice` so large problem sets never block the UI thread.
+    pub async fn training_practice_async(this: Instance<Self>) -> JsonReportResultJs {
+        if this.is_disposed() {
+            return JsonReportResultJs {
+                ok: false,
+                error: Some("Preview disposed".to_owned()),
+                ..Default::default()
+            };
+        }
+        let state = this.with(|p| p.app.state.clone());
+        blocking(move || state.training_practice().into())
+            .await
+            .unwrap_or_else(|e| JsonReportResultJs {
+                ok: false,
+                error: Some(format!("training_practice_async task failed: {e}")),
+                ..Default::default()
+            })
     }
 
     /// Sets a 做题 problem's status by key (`board:<contest>/<label>` or a loose problem's key).

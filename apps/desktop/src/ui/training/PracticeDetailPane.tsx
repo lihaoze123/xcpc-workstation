@@ -6,7 +6,7 @@
 // 4. 笔记：关联本题的笔记列表 + 末行「+ 记笔记」
 // 5. 来源：所属题单章节 / 比赛分组，可跳转
 
-import { computed, Scroll, Text, View } from "nsh";
+import { computed, effect, Scroll, signal, Text, View } from "nsh";
 import { Preview } from "xcpc-workstation/native";
 import { t } from "../i18n";
 import { Icon } from "../Icon";
@@ -14,7 +14,8 @@ import { Btn, Chevron, DifficultyDot, FOCUS_RING, IconBtn, tip, TruncText } from
 import { SectionEmpty } from "../layout";
 import { DIFFICULTY_LEVELS, difficultyLabel } from "../logic";
 import { AppMenu, type MenuEntry } from "../Menu";
-import { notesList } from "../notes/notesBridge";
+import { notesListAsync } from "../notes/notesBridge";
+import type { NoteView } from "../notes/types";
 import { notesEnabled, openNotes, preview, revision } from "../store";
 import { colorTransition, CONTROL, FONT_WEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
 import { isEn } from "./locale";
@@ -137,11 +138,25 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
     }
   });
 
-  const linkedNotes = computed(() => {
-    revision();
+  const linkedNotes = signal<NoteView[]>([]);
+  let notesReqSeq = 0;
+  effect(() => {
+    void revision();
     const e = entry();
-    if (!e || !notesEnabled()) return [];
-    return notesList({ link: `problems:${e.key}`, limit: 10 }).notes;
+    const enabled = notesEnabled();
+    if (!e || !enabled) {
+      notesReqSeq += 1;
+      linkedNotes.set([]);
+      return;
+    }
+    const seq = ++notesReqSeq;
+    const linkKey = `problems:${e.key}`;
+    queueMicrotask(() => {
+      void notesListAsync({ link: linkKey, limit: 10 }).then((res) => {
+        if (seq !== notesReqSeq) return;
+        linkedNotes.set(res.notes);
+      });
+    });
   });
 
   const statusLabel = (s: PracticeStatus) =>
