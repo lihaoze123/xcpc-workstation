@@ -146,7 +146,7 @@ describe("SettingsView ToolchainPane environment assistant (Phase 11A, folded in
   test("PCH builds from its doctor row, then offers rebuild and clean there", async () => {
     const app = await open("./toolchainTestHarness.tsx", {
       width: 820,
-      height: 900,
+      height: 1400,
       platform: "linux",
     });
 
