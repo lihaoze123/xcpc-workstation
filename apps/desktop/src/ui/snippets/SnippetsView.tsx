@@ -23,7 +23,8 @@ import {
 } from "../layout";
 import { StatusMark } from "../studio/StatusSlot";
 import { isSafeExternalUrl } from "../info/infoLogic";
-import { MissingImage, READER_TEXT_CLASSES, READER_TEXT_STYLES } from "../info/WikiReader";
+import { READER_TEXT_CLASSES, READER_TEXT_STYLES } from "../markdown";
+import { MissingImage } from "../info/WikiReader";
 import { wikiResolveSkill } from "../info/wikiBridge";
 import { extractWikiRefsFromText, inkWikiFormulas, parseWikiUri } from "../info/wikiLogic";
 import { AppMenu, MoreTrigger, type MenuEntry } from "../Menu";

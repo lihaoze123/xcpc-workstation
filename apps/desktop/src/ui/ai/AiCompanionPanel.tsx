@@ -9,18 +9,17 @@ import {
   computed,
   effect,
   Image,
-  openUrl,
   Scroll,
   signal,
   Text,
   View,
   type ScrollRef,
 } from "nsh";
-import { Input, Popover, TextView, type TextViewClasses, type TextViewStyles } from "nsh/base";
+import { Input, Popover, TextView } from "nsh/base";
+import { formatRelativeTime } from "../format";
 import { locale, t, type MessageKey } from "../i18n";
 import { Icon } from "../Icon";
-import { formatRelativeTime, isSafeExternalUrl } from "../info/infoLogic";
-import { READER_TEXT_CLASSES, READER_TEXT_STYLES } from "../info/WikiReader";
+import { COMPACT_TEXT_CLASSES, COMPACT_TEXT_STYLES, openSafeExternalUrl } from "../markdown";
 import { Btn, Chevron, FOCUS_RING, IconBtn, tip } from "../kit";
 import { EmptyState, Toolbar } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
@@ -105,20 +104,6 @@ const DEFAULT_COMPANION_BRIDGE: AiCompanionBridge = {
     flushAllBeforeQuit();
   },
   openAiSettings: () => goSettings("ai"),
-};
-
-/** Reuses the workstation's shared reader Markdown classes/styles with a compact narrow-panel heading scale (C6). */
-const PANEL_TEXT_VIEW_CLASSES: TextViewClasses = {
-  ...READER_TEXT_CLASSES,
-};
-
-const PANEL_TEXT_VIEW_STYLES: TextViewStyles = {
-  ...READER_TEXT_STYLES,
-  root: { fontSize: FONT_SIZE.body, lineHeight: LINE_HEIGHT.body },
-  heading1: { fontSize: FONT_SIZE.strong, lineHeight: LINE_HEIGHT.strong, fontWeight: FONT_WEIGHT.semibold },
-  heading2: { fontSize: FONT_SIZE.strong, lineHeight: LINE_HEIGHT.strong, fontWeight: FONT_WEIGHT.semibold },
-  heading3: { fontSize: FONT_SIZE.body, lineHeight: LINE_HEIGHT.body, fontWeight: FONT_WEIGHT.semibold },
-  heading4: { fontSize: FONT_SIZE.body, lineHeight: LINE_HEIGHT.body, fontWeight: FONT_WEIGHT.semibold },
 };
 
 function reasoningLabelKey(effort: AiReasoningEffort | undefined): MessageKey {
@@ -717,13 +702,11 @@ function AssistantMarkdownBlock(props: { text: () => string; streaming: () => bo
       <TextView
         markdown={props.text()}
         options={{ streaming: props.streaming(), math: true }}
-        classes={PANEL_TEXT_VIEW_CLASSES}
-        styles={PANEL_TEXT_VIEW_STYLES}
+        classes={COMPACT_TEXT_CLASSES}
+        styles={COMPACT_TEXT_STYLES}
         tableScrollbar={true}
         selectable
-        onLinkPress={(e) => {
-          if (isSafeExternalUrl(e.url)) void openUrl(e.url).catch(() => {});
-        }}
+        onLinkPress={(e) => openSafeExternalUrl(e.url)}
         codeBlockActions={[
           {
             id: "copy",

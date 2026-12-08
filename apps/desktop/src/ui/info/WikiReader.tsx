@@ -41,10 +41,15 @@ import { FOCUS_RING, IconBtn, tip, TruncText } from "../kit";
 import { AppMenu } from "../Menu";
 import { jumpToSkillNode, notesEnabled } from "../store";
 import { withAlpha } from "../oklch";
-import { INLINE_CODE_CLASS, MONO, popoverShadow, token } from "../theme";
+import {
+  isSafeExternalUrl,
+  openSafeExternalUrl,
+  READER_TEXT_CLASSES,
+  READER_TEXT_STYLES,
+} from "../markdown";
+import { MONO, popoverShadow, token } from "../theme";
 import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
 import type { SkillNodeState } from "../training/progressionLogic";
-import { isSafeExternalUrl } from "./infoLogic";
 import type { SkillWikiLink, TaslAttribution, WikiDoc, WikiPack } from "./types";
 import { wikiReadAsset } from "./wikiBridge";
 import { NotesEntry } from "../notes/NotesEntry";
@@ -69,21 +74,8 @@ export interface WikiLinkedSnippet {
 export const READER_MAX_WIDTH = 740;
 
 
-/** Long-form text in the readers (wiki and feed): colors and monospace runs. */
-export const READER_TEXT_CLASSES: TextViewClasses = {
-  root: "text-foreground",
-  link: "text-primary",
-  code: `${INLINE_CODE_CLASS} px-1`,
-};
-export const READER_TEXT_STYLES: TextViewStyles = {
-  code: { fontFamily: MONO },
-  codeBlockCode: { fontFamily: MONO },
-  summary: { fontWeight: FONT_WEIGHT.semibold },
-};
-
 function openExternalSafe(url: string | null | undefined) {
-  if (!url || !isSafeExternalUrl(url)) return;
-  void openUrl(url).catch(() => {});
+  openSafeExternalUrl(url);
 }
 
 // ── Local images (`xcpc-asset://`) ───────────────────────────────────────────

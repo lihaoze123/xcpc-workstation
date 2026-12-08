@@ -52,7 +52,8 @@ import {
   siteOriginKey,
 } from "./infoLogic";
 import type { FeedRenderDoc, FeedStatusFilter, InfoItem, InfoItemSummary, InfoSource } from "./types";
-import { MissingImage, READER_TEXT_CLASSES, READER_TEXT_STYLES } from "./WikiReader";
+import { READER_TEXT_CLASSES, READER_TEXT_STYLES } from "../markdown";
+import { MissingImage } from "./WikiReader";
 import { inkWikiFormulas } from "./wikiLogic";
 
 function openExternalSafe(url: string) {
