@@ -59,7 +59,7 @@ export function splitLines(s: string | null | undefined): string[] {
 
 /** The 0-based first line where `actual` differs from `expected` (whitespace-insensitive per line). */
 export function firstDiffLine(result: CaseResult, expected: string[], actual: string[]): { expected: number; actual: number } | undefined {
-  const d = result.diff.find((x) => x.kind !== "equal");
+  const d = (result.diff ?? []).find((x) => x.kind !== "equal");
   if (d) {
     const e = d.expected_line ?? d.actual_line ?? 1;
     const a = d.actual_line ?? d.expected_line ?? 1;
@@ -193,8 +193,8 @@ function StderrFold(props: { text: string; testID: string }) {
 /** 「期望 │ 实际」 side by side for a failing sample (M4). */
 function Compare(props: { sample: BenchSample; result: CaseResult; testID: string }) {
   const expected = computed(() => splitLines(props.sample.expected));
-  const runtime = () => ["RE", "TLE", "MLE"].includes(props.result.verdict) && props.result.stderr.trim().length > 0;
-  const actualText = () => (runtime() ? props.result.stderr : props.result.stdout);
+  const runtime = () => ["RE", "TLE", "MLE"].includes(props.result.verdict) && (props.result.stderr ?? "").trim().length > 0;
+  const actualText = () => (runtime() ? (props.result.stderr ?? "") : (props.result.stdout ?? ""));
   const actual = computed(() => splitLines(actualText()));
   const diff = computed(() => (runtime() ? undefined : firstDiffLine(props.result, expected(), actual())));
   const column = (label: string, text: string, body: JSX.Element, id: string, divider: boolean) => (
@@ -232,10 +232,11 @@ function SampleBody(props: { sample: BenchSample; result?: CaseResult; testID: s
   const showActual = () => Boolean(r()) && (!hasExpected() || r()?.verdict === "NO_EXPECTED");
   const debugOutput = () => {
     const res = r();
-    if (!res || !res.stderr.trim()) return "";
+    const stderr = res?.stderr ?? "";
+    if (!res || !stderr.trim()) return "";
     // A runtime error's stderr is already in the 实际 column.
     if (failing() && ["RE", "TLE", "MLE"].includes(res.verdict)) return "";
-    return res.stderr;
+    return stderr;
   };
   return (
     <View style={{ gap: SPACE[4], paddingLeft: TEXT_INDENT, paddingRight: PAD, paddingBottom: SPACE[12] }}>

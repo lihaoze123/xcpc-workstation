@@ -79,9 +79,10 @@ export interface CaseResult {
   input: string;
   expected?: string | null;
   stdout: string;
-  stderr: string;
-  checker_message: string;
-  diff: DiffLine[];
+  /** Left out by Core when empty, like `checker_message` and `diff`. */
+  stderr?: string;
+  checker_message?: string;
+  diff?: DiffLine[];
 }
 
 export interface CompileFailure {

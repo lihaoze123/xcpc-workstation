@@ -66,7 +66,8 @@ const report: RunReport = {
   max_cpu_time_ms: 18,
   max_memory_kib: 3200,
   cases: [
-    { index: 0, name: "01", verdict: "AC", cpu_time_ms: 15, wall_time_ms: 16, peak_memory_kib: 3100, input: "1 2\n", expected: "3\n", stdout: "3\n", stderr: "", checker_message: "", diff: [] },
+    // As Core sends it: empty `stderr`, `checker_message` and `diff` are left out.
+    { index: 0, name: "01", verdict: "AC", cpu_time_ms: 15, wall_time_ms: 16, peak_memory_kib: 3100, input: "1 2\n", expected: "3\n", stdout: "3\n" },
     {
       index: 1,
       name: "02",
