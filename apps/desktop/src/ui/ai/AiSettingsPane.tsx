@@ -8,7 +8,7 @@ import { computed, effect, Scroll, signal, Text, View } from "nsh";
 import { Input, Switch } from "nsh/base";
 import { t, type MessageKey } from "../i18n";
 import { Icon } from "../Icon";
-import { Btn, Chevron, FOCUS_RING, IconBtn, Segmented, tip } from "../kit";
+import { Btn, Chevron, FOCUS_RING, IconBtn, tip } from "../kit";
 import { Section, SectionRow } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
 import { DialogHeader, Modal } from "../Modal";
@@ -17,6 +17,7 @@ import { aiEnabled as globalAiEnabled, preview, setAiEnabled as setGlobalAiEnabl
 import { MONO } from "../theme";
 import { showToast } from "../Toast";
 import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
+import { resolveAiErrorInfo } from "./companionTypes";
 import {
   createProviderFromPreset,
   FALLBACK_PRESETS,
@@ -25,7 +26,6 @@ import {
   mergeFetchedModels,
   normalizeAiConfig,
   parseAiReport,
-  REASONING_EFFORTS,
   type AiConfig,
   type AiConnectionTestResponse,
   type AiFetchedModel,
@@ -33,11 +33,9 @@ import {
   type AiModelConfig,
   type AiProbeRequest,
   type AiProviderConfig,
-  type AiReasoningEffort,
   type AiSetApiKeyResponse,
   type AiSettingsBridge,
   type AiSettingsSnapshot,
-  type AiWireProtocol,
   type ProviderCredentialStatus,
   type ProviderPreset,
 } from "./types";
@@ -106,21 +104,6 @@ function MenuTrigger(props: { testID: string; label: string; minWidth?: number }
   );
 }
 
-function reasoningLabelKey(effort: AiReasoningEffort | undefined): MessageKey {
-  switch (effort) {
-    case "none":
-      return "settings.ai.reasoning.none";
-    case "low":
-      return "settings.ai.reasoning.low";
-    case "medium":
-      return "settings.ai.reasoning.medium";
-    case "high":
-      return "settings.ai.reasoning.high";
-    default:
-      return "settings.ai.reasoning.default";
-  }
-}
-
 function keyPlaceholderKey(status: ProviderCredentialStatus | undefined): MessageKey {
   if (!status || !status.hasApiKey) return "settings.ai.apiKeyPlaceholderEmpty";
   switch (status.source) {
@@ -159,8 +142,8 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
 
   // Draft values for debounced / onBlur persistence.
   const proxyDraft = signal("");
-  const maxStepsDraft = signal("25");
   const keyDrafts = signal<Record<string, string>>({});
+  const keyErrors = signal<Record<string, string>>({});
   const manualModelDrafts = signal<Record<string, string>>({});
   const probeStates = signal<Record<string, ProbeUiState>>({});
   const fetchingProviderId = signal<string | undefined>(undefined);
@@ -185,7 +168,6 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
       };
       snapshot.set(normalized);
       proxyDraft.set(normalized.config.proxy ?? "");
-      maxStepsDraft.set(String(normalized.config.max_tool_steps || 25));
       loadedOnce.set(true);
     } catch (e) {
       loadError.set(e instanceof Error ? e.message : String(e));
@@ -250,7 +232,6 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
       };
       snapshot.set(normalized);
       proxyDraft.set(normalized.config.proxy ?? "");
-      maxStepsDraft.set(String(normalized.config.max_tool_steps || 25));
     } catch (e) {
       if (prev) snapshot.set(prev);
       showToast({ tone: "issues", text: e instanceof Error ? e.message : String(e) });
@@ -270,14 +251,6 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
       ...cfg,
       proxy: trimmed || undefined,
     }));
-  }
-
-  function commitMaxSteps() {
-    const parsed = Number.parseInt(maxStepsDraft().trim(), 10);
-    const clamped = Number.isFinite(parsed) ? Math.max(1, Math.min(200, parsed)) : 25;
-    maxStepsDraft.set(String(clamped));
-    if (clamped === config().max_tool_steps) return;
-    mutateConfig((cfg) => ({ ...cfg, max_tool_steps: clamped }));
   }
 
   function addProviderByPresetId(presetId: string) {
@@ -319,11 +292,12 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
   async function saveApiKey(providerId: string, rawKey: string) {
     const trimmed = rawKey.trim();
     if (!trimmed) return;
+    keyErrors.set({ ...keyErrors(), [providerId]: "" });
     try {
       const res = await bridge.setApiKey(providerId, trimmed);
       const parsed = parseAiReport<AiSetApiKeyResponse>(res);
       if (!parsed.ok) {
-        showToast({ tone: "issues", text: parsed.error });
+        keyErrors.set({ ...keyErrors(), [providerId]: parsed.error });
         return;
       }
       keyDrafts.set({ ...keyDrafts(), [providerId]: "" });
@@ -343,24 +317,22 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
             prev.usingFallbackCredentials || parsed.data.backend === "fallback_file",
         });
       }
-      showToast({
-        tone: "success",
-        text:
-          parsed.data.backend === "fallback_file"
-            ? t("settings.ai.keySavedFallback")
-            : t("settings.ai.keySavedKeyring"),
-      });
+      // Auto-commit on blur is silent on success (B2); updated placeholder is the confirmation.
     } catch (e) {
-      showToast({ tone: "issues", text: e instanceof Error ? e.message : String(e) });
+      keyErrors.set({
+        ...keyErrors(),
+        [providerId]: e instanceof Error ? e.message : String(e),
+      });
     }
   }
 
   async function clearApiKey(providerId: string) {
+    keyErrors.set({ ...keyErrors(), [providerId]: "" });
     try {
       const res = await bridge.setApiKey(providerId, "");
       const parsed = parseAiReport<AiSetApiKeyResponse>(res);
       if (!parsed.ok) {
-        showToast({ tone: "issues", text: parsed.error });
+        keyErrors.set({ ...keyErrors(), [providerId]: parsed.error });
         return;
       }
       keyDrafts.set({ ...keyDrafts(), [providerId]: "" });
@@ -377,9 +349,11 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
           usingFallbackCredentials: stillFallback,
         });
       }
-      showToast({ tone: "success", text: t("settings.ai.keyCleared") });
     } catch (e) {
-      showToast({ tone: "issues", text: e instanceof Error ? e.message : String(e) });
+      keyErrors.set({
+        ...keyErrors(),
+        [providerId]: e instanceof Error ? e.message : String(e),
+      });
     }
   }
 
@@ -531,7 +505,7 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
   async function openConfigFile() {
     const res = await bridge.openConfigFile();
     if (!res.ok) {
-      showToast({ tone: "issues", text: res.error || "无法打开配置文件" });
+      showToast({ tone: "issues", text: res.error || t("ai.panel.error.config") });
     }
   }
 
@@ -700,32 +674,6 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
 
             <SectionRow
               trailing={
-                <Input
-                  testID="ai-max-steps-input"
-                  value={maxStepsDraft()}
-                  onChange={(e) => maxStepsDraft.set(e.value)}
-                  onBlur={commitMaxSteps}
-                  onSubmit={commitMaxSteps}
-                  class={INPUT_CLASS}
-                  style={{
-                    width: 84,
-                    height: CONTROL.md,
-                    borderRadius: RADIUS.sm,
-                    paddingHorizontal: SPACE[8],
-                    fontSize: FONT_SIZE.caption,
-                    fontVariant: ["tabular-nums"],
-                  }}
-                />
-              }
-            >
-              <Label
-                text={t("settings.ai.maxSteps")}
-                hint={t("settings.ai.maxStepsHint")}
-              />
-            </SectionRow>
-
-            <SectionRow
-              trailing={
                 <Btn
                   testID="ai-open-config-btn"
                   size="sm"
@@ -774,25 +722,33 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
             </If>
 
             <Each of={config().providers} key={(p) => p.id}>
-              {(providerSignal) => {
+              {(providerSignal, idx) => {
                 const p = () => providerSignal();
                 const pid = p().id;
+                const isLast = () => idx() === config().providers.length - 1;
+                const editingName = signal(false);
                 const nameDraft = signal(p().name);
                 const baseUrlDraft = signal(p().base_url);
 
                 effect(() => {
                   const cur = p();
-                  if (nameDraft() !== cur.name) nameDraft.set(cur.name);
+                  if (!editingName() && nameDraft() !== cur.name) nameDraft.set(cur.name);
                   if (baseUrlDraft() !== cur.base_url) baseUrlDraft.set(cur.base_url);
                 });
 
                 const credStatus = () => snapshot()?.credentials[pid];
                 const probe = () => probeStates()[pid];
+                const keyErr = () => keyErrors()[pid] ?? "";
                 const isFetching = () => fetchingProviderId() === pid;
 
                 const commitName = () => {
+                  editingName.set(false);
                   const trimmed = nameDraft().trim();
-                  if (!trimmed || trimmed === p().name) return;
+                  if (!trimmed) {
+                    nameDraft.set(p().name);
+                    return;
+                  }
+                  if (trimmed === p().name) return;
                   updateProvider(pid, { name: trimmed });
                 };
                 const commitBaseUrl = () => {
@@ -801,18 +757,27 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
                   updateProvider(pid, { base_url: trimmed });
                 };
 
+                const probeFailureText = () => {
+                  const pr = probe();
+                  if (!pr) return t("settings.ai.testFailed");
+                  const raw = pr.error || pr.result?.error || (pr.result?.status ? `HTTP ${pr.result.status}` : "");
+                  const code = pr.result?.errorCode ?? undefined;
+                  if (!code && !raw) return t("settings.ai.testFailed");
+                  return t(resolveAiErrorInfo(code, raw).messageKey);
+                };
+
                 return (
                   <View
                     testID={`ai-provider-${pid}`}
                     style={{
                       paddingTop: SPACE[16],
-                      paddingBottom: SPACE[16],
-                      borderBottomWidth: 1,
+                      paddingBottom: isLast() ? SPACE[4] : SPACE[16],
+                      borderBottomWidth: isLast() ? 0 : 1,
                       gap: SPACE[12],
                     }}
                     class="border-border"
                   >
-                    {/* 顶行：名称 + 协议分段 + 删除 */}
+                    {/* 顶行：小标题（悬停高光、点击原位编辑，C3）+ 删除（已移除协议分段控件 D2/C1） */}
                     <View
                       style={{
                         flexDirection: "row",
@@ -820,32 +785,56 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
                         gap: SPACE[8],
                       }}
                     >
-                      <Input
-                        testID={`ai-provider-name-${pid}`}
-                        value={nameDraft()}
-                        onChange={(e) => nameDraft.set(e.value)}
-                        onBlur={commitName}
-                        onSubmit={commitName}
-                        placeholder={t("settings.ai.providerName")}
-                        class={INPUT_CLASS}
-                        style={{
-                          flex: 1,
-                          minWidth: 0,
-                          height: CONTROL.md,
-                          borderRadius: RADIUS.sm,
-                          paddingHorizontal: SPACE[8],
-                          fontSize: FONT_SIZE.body,
-                          fontWeight: FONT_WEIGHT.semibold,
-                        }}
-                      />
-                      <Segmented<AiWireProtocol>
-                        value={p().protocol}
-                        items={[
-                          { value: "chat-completions", label: t("settings.ai.protocolChat") },
-                          { value: "responses", label: t("settings.ai.protocolResponses") },
-                        ]}
-                        onChange={(next) => updateProvider(pid, { protocol: next })}
-                      />
+                      <If when={!editingName()}>
+                        <View
+                          testID={`ai-provider-name-display-${pid}`}
+                          onPress={() => editingName.set(true)}
+                          class={`hover:bg-muted ${FOCUS_RING}`}
+                          style={{
+                            flex: 1,
+                            minWidth: 0,
+                            height: CONTROL.md,
+                            borderRadius: RADIUS.sm,
+                            paddingHorizontal: SPACE[6],
+                            justifyContent: "center",
+                            ...colorTransition(),
+                          }}
+                        >
+                          <Text
+                            style={{
+                              fontSize: FONT_SIZE.body,
+                              lineHeight: LINE_HEIGHT.body,
+                              fontWeight: FONT_WEIGHT.semibold,
+                              numberOfLines: 1,
+                              textOverflow: "ellipsis",
+                            }}
+                            class="text-foreground"
+                          >
+                            {p().name || p().id}
+                          </Text>
+                        </View>
+                      </If>
+                      <If when={editingName()}>
+                        <Input
+                          testID={`ai-provider-name-${pid}`}
+                          autoFocus
+                          value={nameDraft()}
+                          onChange={(e) => nameDraft.set(e.value)}
+                          onBlur={commitName}
+                          onSubmit={commitName}
+                          placeholder={t("settings.ai.providerName")}
+                          class={INPUT_CLASS}
+                          style={{
+                            flex: 1,
+                            minWidth: 0,
+                            height: CONTROL.md,
+                            borderRadius: RADIUS.sm,
+                            paddingHorizontal: SPACE[8],
+                            fontSize: FONT_SIZE.body,
+                            fontWeight: FONT_WEIGHT.semibold,
+                          }}
+                        />
+                      </If>
                       <IconBtn
                         testID={`ai-provider-remove-${pid}`}
                         icon="trash"
@@ -961,7 +950,26 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
                       </View>
                     </View>
 
-                    {/* 原位连通性测试反馈 */}
+                    {/* API Key 原位保存失败提示（B2：成功静默，失败原位红字） */}
+                    <If when={keyErr().length > 0}>
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[12] }}>
+                        <View style={{ width: 72 }} />
+                        <Text
+                          testID={`ai-provider-key-error-${pid}`}
+                          style={{
+                            flex: 1,
+                            minWidth: 0,
+                            fontSize: FONT_SIZE.caption,
+                            lineHeight: LINE_HEIGHT.caption,
+                          }}
+                          class="text-destructive"
+                        >
+                          {keyErr()}
+                        </Text>
+                      </View>
+                    </If>
+
+                    {/* 原位连通性测试反馈（C5 去毫秒数，A5 白话错误原因） */}
                     <If when={Boolean(probe() && !probe()?.busy)}>
                       <View
                         testID={`ai-provider-probe-result-${pid}`}
@@ -986,12 +994,9 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
                             >
                               {probe()?.result?.modelCount !== undefined
                                 ? t("settings.ai.testOkModels", {
-                                    ms: probe()!.result!.latencyMs,
                                     count: probe()!.result!.modelCount!,
                                   })
-                                : t("settings.ai.testOk", {
-                                    ms: probe()!.result!.latencyMs,
-                                  })}
+                                : t("settings.ai.testOk")}
                             </Text>
                           </View>
                         </If>
@@ -1007,9 +1012,7 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
                               }}
                               class="text-destructive"
                             >
-                              {probe()?.error ||
-                                probe()?.result?.error ||
-                                (probe()?.result?.status ? `HTTP ${probe()!.result!.status}` : "连接失败")}
+                              {probeFailureText()}
                             </Text>
                           </View>
                         </If>
@@ -1017,13 +1020,13 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
                       </View>
                     </If>
 
-                    {/* 模型列表管理：拉取勾选 + 手动输入 */}
+                    {/* 模型列表管理：拉取勾选 + 手动输入（统一 SPACE[12] 间距和 CONTROL.md 高度，C2） */}
                     <View style={{ gap: SPACE[8], marginTop: SPACE[4] }}>
                       <View
                         style={{
                           flexDirection: "row",
                           alignItems: "center",
-                          gap: SPACE[8],
+                          gap: SPACE[12],
                         }}
                       >
                         <Text
@@ -1051,7 +1054,7 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
                             style={{
                               flex: 1,
                               minWidth: 0,
-                              height: CONTROL.sm,
+                              height: CONTROL.md,
                               borderRadius: RADIUS.sm,
                               paddingHorizontal: SPACE[8],
                               fontSize: FONT_SIZE.caption,
@@ -1104,12 +1107,6 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
                             {(modelSignal) => {
                               const m = () => modelSignal();
                               const mid = m().id;
-                              const reasoningEntries = (): MenuEntry[] =>
-                                REASONING_EFFORTS.map((level) => ({
-                                  id: level,
-                                  label: t(reasoningLabelKey(level)),
-                                  checked: (m().reasoning_effort ?? "default") === level,
-                                }));
 
                               return (
                                 <View
@@ -1163,23 +1160,6 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
                                     />
                                   </View>
 
-                                  <AppMenu
-                                    entries={reasoningEntries()}
-                                    onSelect={(level) =>
-                                      updateModel(pid, mid, {
-                                        reasoning_effort: level as AiReasoningEffort,
-                                      })
-                                    }
-                                    align="end"
-                                    trigger={
-                                      <MenuTrigger
-                                        testID={`ai-model-reasoning-${pid}-${mid}`}
-                                        label={`${t("settings.ai.reasoning")} ${t(reasoningLabelKey(m().reasoning_effort))}`}
-                                        minWidth={96}
-                                      />
-                                    }
-                                  />
-
                                   <IconBtn
                                     testID={`ai-model-remove-${pid}-${mid}`}
                                     icon="x"
@@ -1202,17 +1182,31 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
         </View>
       </If>
 
-      {/* 获取模型列表勾选导入弹窗 */}
+      {/* 获取模型列表勾选导入弹窗（B6：SPACE[20] 内边距、右上角 ×、description 放服务商名、方形勾选框、已添加行无勾选框） */}
       <Modal
         open={Boolean(fetchModal())}
         onClose={() => fetchModal.set(undefined)}
         width={480}
       >
-        <View testID="ai-fetch-models-modal" style={{ gap: SPACE[12] }}>
-          <DialogHeader
-            icon="download"
-            title={`${t("settings.ai.fetchModalTitle")} (${fetchModal()?.providerName ?? ""})`}
-          />
+        <View
+          testID="ai-fetch-models-modal"
+          style={{ padding: SPACE[20], gap: SPACE[12] }}
+        >
+          <View style={{ flexDirection: "row", alignItems: "flex-start", gap: SPACE[8] }}>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <DialogHeader
+                icon="download"
+                title={t("settings.ai.fetchModalTitle")}
+                description={fetchModal()?.providerName ?? ""}
+              />
+            </View>
+            <IconBtn
+              testID="ai-fetch-models-close-btn"
+              icon="x"
+              tooltip={tip(t("common.close"))}
+              onPress={() => fetchModal.set(undefined)}
+            />
+          </View>
 
           <Input
             testID="ai-fetch-models-search"
@@ -1271,11 +1265,27 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
                         gap: SPACE[8],
                       }}
                     >
-                      <Icon
-                        name={already() || checked() ? "circleCheck" : "circle"}
-                        size="sm"
-                        tone={already() || checked() ? "foreground" : "muted-foreground"}
-                      />
+                      <If when={!already()}>
+                        <View
+                          class={
+                            checked()
+                              ? "bg-primary border border-primary"
+                              : "bg-card border border-border"
+                          }
+                          style={{
+                            width: SPACE[16],
+                            height: SPACE[16],
+                            borderRadius: RADIUS.xs,
+                            alignItems: "center",
+                            justifyContent: "center",
+                            flexShrink: 0,
+                          }}
+                        >
+                          <If when={checked()}>
+                            <Icon name="check" size="sm" tone="primary-foreground" />
+                          </If>
+                        </View>
+                      </If>
                       <Text
                         style={{
                           flex: 1,
@@ -1286,11 +1296,11 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
                           numberOfLines: 1,
                           textOverflow: "ellipsis",
                         }}
-                        class="text-foreground"
+                        class={already() ? "text-muted-foreground" : "text-foreground"}
                       >
                         {item().id}
                       </Text>
-                      <If when={item().vision}>
+                      <If when={item().vision && !already()}>
                         <Text
                           style={{
                             fontSize: FONT_SIZE.micro,

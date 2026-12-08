@@ -93,15 +93,23 @@ describe("Phase 12B AiSettingsPane headless UI", () => {
     });
 
     await app.waitFor("id:ai-provider-test-deepseek");
+    // D7 / D5 / C3 assertions: no max-steps input, no per-model reasoning selector, provider name renders as heading display.
+    expect(app.shows("id:ai-max-steps-input")).toBe(false);
+    expect(app.shows("id:ai-model-reasoning-deepseek-deepseek-chat")).toBe(false);
+    expect(app.shows("id:ai-provider-name-display-deepseek")).toBe(true);
+
     await app.press("id:ai-provider-test-deepseek");
     await app.waitFor("id:ai-provider-probe-result-deepseek");
-    expect(app.texts().some((line) => line.includes("连接正常 42ms（2 个模型）"))).toBe(true);
+    // C5: no latency ms exposed in connection test result.
+    expect(app.texts().some((line) => line.includes("连接正常，可用 2 个模型"))).toBe(true);
+    expect(app.texts().some((line) => line.includes("42ms"))).toBe(false);
 
     await app.press("id:ai-open-config-btn");
     await app.waitUntil(() => app.texts().includes("open:1"));
 
     await app.press("id:ai-provider-fetch-models-deepseek");
     await app.waitFor("id:ai-fetch-models-modal");
+    expect(app.shows("id:ai-fetch-models-close-btn")).toBe(true);
     await app.press("id:ai-fetch-model-item-gpt-5");
     await app.press("id:ai-fetch-models-import-btn");
     await app.waitFor("id:ai-model-row-deepseek-gpt-5");
