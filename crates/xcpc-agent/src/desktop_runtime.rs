@@ -1150,7 +1150,10 @@ mod tests {
             "rate_limit"
         );
         assert_eq!(ClientError::Network("dns".into()).error_code(), "network");
-        assert_eq!(ClientError::Timeout("stalled".into()).error_code(), "timeout");
+        assert_eq!(
+            ClientError::Timeout("stalled".into()).error_code(),
+            "timeout"
+        );
         assert_eq!(
             ClientError::InvalidConfig("bad url".into()).error_code(),
             "config"

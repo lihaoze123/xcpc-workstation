@@ -392,9 +392,7 @@ pub(crate) async fn send_with_cancel(
             res = req.send() => res.map_err(|e| map_reqwest_error(e, secrets)),
         }
     } else {
-        req.send()
-            .await
-            .map_err(|e| map_reqwest_error(e, secrets))
+        req.send().await.map_err(|e| map_reqwest_error(e, secrets))
     }
 }
 

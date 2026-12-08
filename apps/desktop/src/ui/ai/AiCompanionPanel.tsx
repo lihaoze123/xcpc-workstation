@@ -20,7 +20,7 @@ import { locale, t, type MessageKey } from "../i18n";
 import { Icon } from "../Icon";
 import { formatRelativeTime } from "../info/infoLogic";
 import { Btn, Chevron, FOCUS_RING, IconBtn, tip } from "../kit";
-import { EmptyState } from "../layout";
+import { EmptyState, Toolbar } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
 import {
   aiEnabled,
@@ -50,7 +50,6 @@ import {
   LINE_HEIGHT,
   RADIUS,
   SPACE,
-  TOOLBAR,
 } from "../tokens";
 import {
   applyAtCompletion,
@@ -1614,18 +1613,8 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
             boxShadow: panelShadow(),
           }}
         >
-          {/* 1. Panel Header: aligned to main Toolbar height (B8), fixed title + 3 icons (D3) */}
-          <View
-            class="border-b border-border"
-            style={{
-              height: TOOLBAR,
-              paddingHorizontal: SPACE[12],
-              flexDirection: "row",
-              alignItems: "center",
-              gap: SPACE[6],
-              flexShrink: 0,
-            }}
-          >
+          {/* 1. Panel Header: reuses Toolbar for exact height/divider alignment (B8) + fixed title & 3 icons (D3) */}
+          <Toolbar>
             <Text
               testID="ai-panel-header-title"
               style={{
@@ -1811,7 +1800,7 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
               tooltip={tip(t("ai.panel.close"), "mod+j")}
               onPress={closePanel}
             />
-          </View>
+          </Toolbar>
 
           {/* 2. Conversation Message Stream */}
           <View style={{ flex: 1, minHeight: 0, position: "relative" }}>
