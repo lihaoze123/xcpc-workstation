@@ -5991,7 +5991,7 @@ dependencies = [
 
 [[package]]
 name = "xcpc-app"
-version = "0.11.0-beta.2"
+version = "0.11.0-beta.3"
 dependencies = [
  "base64 0.22.1",
  "notify",
@@ -6015,7 +6015,7 @@ dependencies = [
 
 [[package]]
 name = "xcpc-convert"
-version = "0.11.0-beta.2"
+version = "0.11.0-beta.3"
 dependencies = [
  "mitex",
  "pulldown-cmark",
@@ -6033,7 +6033,7 @@ dependencies = [
 
 [[package]]
 name = "xcpc-desktop"
-version = "0.11.0-beta.2"
+version = "0.11.0-beta.3"
 dependencies = [
  "base64 0.22.1",
  "nsh-base",
@@ -6050,7 +6050,7 @@ dependencies = [
 
 [[package]]
 name = "xcpc-domain"
-version = "0.11.0-beta.2"
+version = "0.11.0-beta.3"
 dependencies = [
  "pinyin",
  "serde",
@@ -6061,7 +6061,7 @@ dependencies = [
 
 [[package]]
 name = "xcpc-engine"
-version = "0.11.0-beta.2"
+version = "0.11.0-beta.3"
 dependencies = [
  "comemo",
  "flate2",
@@ -6084,7 +6084,7 @@ dependencies = [
 
 [[package]]
 name = "xcpc-info"
-version = "0.11.0-beta.2"
+version = "0.11.0-beta.3"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -6111,7 +6111,7 @@ dependencies = [
 
 [[package]]
 name = "xcpc-judge"
-version = "0.11.0-beta.2"
+version = "0.11.0-beta.3"
 dependencies = [
  "dirs",
  "libc",
@@ -6133,7 +6133,7 @@ dependencies = [
 
 [[package]]
 name = "xcpc-lint"
-version = "0.11.0-beta.2"
+version = "0.11.0-beta.3"
 dependencies = [
  "pulldown-cmark",
  "serde",
@@ -6146,7 +6146,7 @@ dependencies = [
 
 [[package]]
 name = "xcpc-mcp"
-version = "0.11.0-beta.2"
+version = "0.11.0-beta.3"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -6170,7 +6170,7 @@ dependencies = [
 
 [[package]]
 name = "xcpc-packages"
-version = "0.11.0-beta.2"
+version = "0.11.0-beta.3"
 dependencies = [
  "chrono",
  "quick-xml 0.38.4",
@@ -6192,7 +6192,7 @@ dependencies = [
 
 [[package]]
 name = "xcpc-plugin"
-version = "0.11.0-beta.2"
+version = "0.11.0-beta.3"
 dependencies = [
  "base64 0.22.1",
  "keyring",
@@ -6218,7 +6218,7 @@ dependencies = [
 
 [[package]]
 name = "xcpc-storage"
-version = "0.11.0-beta.2"
+version = "0.11.0-beta.3"
 dependencies = [
  "chrono",
  "image",
@@ -6241,7 +6241,7 @@ dependencies = [
 
 [[package]]
 name = "xcpc-sync"
-version = "0.11.0-beta.2"
+version = "0.11.0-beta.3"
 dependencies = [
  "rusqlite",
  "serde",
@@ -6256,7 +6256,7 @@ dependencies = [
 
 [[package]]
 name = "xcpc-trace"
-version = "0.11.0-beta.2"
+version = "0.11.0-beta.3"
 dependencies = [
  "serde",
  "serde_json",
