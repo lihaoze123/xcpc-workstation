@@ -5,7 +5,8 @@ import { languagePref } from "../i18n";
 import { ToastHost } from "../Toast";
 import { FONT_SIZE, SPACE } from "../tokens";
 import { AiCompanionPanel } from "./AiCompanionPanel";
-import type { AiCompanionBridge, DesktopAgentEvent } from "./companionTypes";
+import type { ActiveViewSnapshot } from "./activeView";
+import type { AiCompanionBridge, DesktopAgentEvent, StartTurnPayload } from "./companionTypes";
 import { FALLBACK_PRESETS, type AiSettingsSnapshot } from "./types";
 
 languagePref.set("zh-CN");
@@ -51,6 +52,13 @@ export default function AiCompanionHarness() {
   const compactedCount = signal(0);
   const cancelledCount = signal(0);
   const loadedHistoryCount = signal(0);
+  const lastActiveViewTag = signal("none");
+  const mockActiveView: ActiveViewSnapshot = {
+    kind: "studio:problem",
+    id: "a-plus-b",
+    path: "problems/a-plus-b/",
+    title: "A + B",
+  };
 
   let eventQueue: (string | null)[] = [];
   let holdStream = false;
@@ -154,7 +162,12 @@ export default function AiCompanionHarness() {
       return { ok: true, reportJson: JSON.stringify(matched) };
     },
     async startTurn(payloadJson: string) {
-      const payload = JSON.parse(payloadJson) as { userText?: string };
+      const payload = JSON.parse(payloadJson) as StartTurnPayload;
+      lastActiveViewTag.set(
+        payload.activeView
+          ? `${payload.activeView.kind}:${payload.activeView.path ?? payload.activeView.id ?? ""}`
+          : "none",
+      );
       if (payload.userText?.includes("HANG")) {
         holdStream = true;
         eventQueue = [
@@ -263,6 +276,9 @@ export default function AiCompanionHarness() {
     openAiSettings() {
       openedSettings.set(openedSettings() + 1);
     },
+    getActiveView() {
+      return mockActiveView;
+    },
   };
 
   return (
@@ -293,6 +309,9 @@ export default function AiCompanionHarness() {
           </Text>
           <Text testID="harness-history" style={{ fontSize: FONT_SIZE.micro }}>
             {`history:${loadedHistoryCount()}`}
+          </Text>
+          <Text testID="harness-active-view" style={{ fontSize: FONT_SIZE.micro }}>
+            {`view:${lastActiveViewTag()}`}
           </Text>
         </View>
       </View>

@@ -3,6 +3,7 @@
 import type { JsonReportResultJs } from "xcpc-workstation/native";
 import type { MessageKey } from "../i18n";
 import type { AiExecutionMode } from "../store";
+import type { ActiveViewSnapshot } from "./activeView";
 import type { AiModelConfig, AiReasoningEffort } from "./types";
 
 export interface SessionSummary {
@@ -45,6 +46,7 @@ export type SessionEvent =
       id: string;
       text: string;
       images?: BlobRef[];
+      view_context?: ActiveViewSnapshot;
       created_at: string;
     }
   | {
@@ -194,6 +196,7 @@ export interface AiCompanionBridge {
   pickImage(): Promise<JsonReportResultJs>;
   flushEditors?(): void;
   openAiSettings?(): void;
+  getActiveView?(): ActiveViewSnapshot | undefined;
 }
 
 export interface StartTurnPayload {
@@ -205,6 +208,7 @@ export interface StartTurnPayload {
   providerId?: string;
   modelId?: string;
   reasoningEffort?: AiReasoningEffort;
+  activeView?: ActiveViewSnapshot;
 }
 
 /** Formats token count compactly (`842`, `1.2k`, `12.5k`). */

@@ -1,4 +1,5 @@
 import { describe, expect, open, test } from "nsh/test";
+import { resolveActiveView } from "./activeView";
 import {
   applyAtCompletion,
   applyStreamEventToTimeline,
@@ -195,6 +196,148 @@ describe("Phase 12C AI companion pure helpers", () => {
       expect(rAsst.outputTokens).toBe(186);
     }
   });
+
+  test("resolves activeView snapshot across all v0.12 §2.2 views and keeps user bubbles raw", () => {
+    const problemTitles = new Map([["a-plus-b", "A + B"]]);
+    const contestTitles = new Map([["icpc-2026", "ICPC 2026"]]);
+
+    // Studio problem & contest (with selected problem code) take priority over underlying space.
+    expect(
+      resolveActiveView({
+        space: "training",
+        studio: { target: "problem", id: "a-plus-b" },
+        problemTitles,
+      }),
+    ).toEqual({
+      kind: "studio:problem",
+      id: "a-plus-b",
+      path: "problems/a-plus-b/",
+      title: "A + B",
+    });
+
+    expect(
+      resolveActiveView({
+        space: "authoring",
+        studio: { target: "contest", id: "icpc-2026", label: "C" },
+        contestTitles,
+      }),
+    ).toEqual({
+      kind: "studio:contest",
+      id: "icpc-2026",
+      path: "contests/icpc-2026/",
+      title: "ICPC 2026",
+      problemCode: "C",
+    });
+
+    // Snippet & TRD studios and library selections.
+    expect(
+      resolveActiveView({
+        space: "snippets",
+        activeSnippetStudio: "dsu",
+      }),
+    ).toEqual({
+      kind: "snippet",
+      id: "dsu",
+      path: "snippets/dsu/",
+    });
+
+    expect(
+      resolveActiveView({
+        space: "snippets",
+        activeTrdStudio: "icpc-trd",
+      }),
+    ).toEqual({
+      kind: "trd",
+      id: "icpc-trd",
+      path: "trds/icpc-trd/",
+    });
+
+    // Practice problem (with local dir & title) vs active VP in training space.
+    expect(
+      resolveActiveView({
+        space: "training",
+        vpInTraining: true,
+        practice: { key: "cf-1000-a", relPath: "cf/1000A/", title: "Codehorses T-shirts" },
+      }),
+    ).toEqual({
+      kind: "practice",
+      id: "cf-1000-a",
+      path: "@practice/cf/1000A/",
+      title: "Codehorses T-shirts",
+    });
+
+    expect(
+      resolveActiveView({
+        space: "training",
+        vpInTraining: true,
+        activeVpSessionId: "vp-42",
+        practice: { key: "cf-1000-a" },
+      }),
+    ).toEqual({
+      kind: "vp",
+      id: "vp-42",
+    });
+
+    // Note in notes space.
+    expect(
+      resolveActiveView({
+        space: "notes",
+        activeNoteId: "2026-12-09-dp",
+      }),
+    ).toEqual({
+      kind: "note",
+      id: "2026-12-09-dp",
+      path: "notes/2026-12-09-dp.md",
+    });
+
+    // Board, VP (when training hidden), and Wiki in info space.
+    expect(
+      resolveActiveView({
+        space: "info",
+        infoSubTab: "board",
+        boardOpenContestId: "icpc-shanghai-2025",
+      }),
+    ).toEqual({
+      kind: "board",
+      id: "icpc-shanghai-2025",
+    });
+
+    expect(
+      resolveActiveView({
+        space: "info",
+        infoSubTab: "wiki",
+        wikiRecent: ["oi-wiki:graph/scc.md"],
+      }),
+    ).toEqual({
+      kind: "wiki",
+      id: "oi-wiki:graph/scc.md",
+    });
+
+    // Unrelated spaces return undefined.
+    expect(resolveActiveView({ space: "settings" })).toBeUndefined();
+
+    // Persisted user_message with view_context renders ONLY raw text in timeline.
+    const replayed = buildDisplayTimeline(
+      [
+        {
+          type: "user_message",
+          id: "u-ctx",
+          text: "检查一下这道题",
+          view_context: {
+            kind: "studio:problem",
+            id: "a-plus-b",
+            path: "problems/a-plus-b/",
+            title: "A + B",
+          },
+          created_at: "2026-12-09T00:00:00Z",
+        },
+      ],
+      {},
+    );
+    expect(replayed).toEqual([
+      { kind: "user", id: "u-ctx", text: "检查一下这道题", imageUris: [] },
+    ]);
+  });
 });
 
 describe("Phase 12C AiCompanionPanel headless UI", () => {
@@ -224,10 +367,12 @@ describe("Phase 12C AiCompanionPanel headless UI", () => {
     await app.waitUntil(() => !app.shows("id:ai-slash-menu"));
     await app.submit("id:ai-composer-input");
 
-    // Verifies pre-turn editor flush, thumbnail tool row pinned visible even when process collapsed, and token stats.
+    // Verifies pre-turn editor flush, silent activeView injection, thumbnail tool row pinned visible, and token stats.
     await app.waitFor("id:ai-tool-card-call-1");
     await app.waitFor("id:ai-tool-image-call-1");
     await app.waitUntil(() => app.texts().includes("flushed:1"));
+    expect(app.texts().includes("view:studio:problem:problems/a-plus-b/")).toBe(true);
+    expect(app.texts().some((line) => line.includes("<current_view"))).toBe(false);
     expect(app.texts().some((line) => line.includes("输入 1.2k"))).toBe(true);
     expect(app.texts().some((line) => line.includes("输出 186"))).toBe(true);
 

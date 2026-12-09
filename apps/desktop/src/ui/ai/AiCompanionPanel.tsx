@@ -52,6 +52,7 @@ import {
   RADIUS,
   SPACE,
 } from "../tokens";
+import { collectActiveView } from "./activeView";
 import {
   applyAtCompletion,
   applyStreamEventToTimeline,
@@ -104,6 +105,7 @@ const DEFAULT_COMPANION_BRIDGE: AiCompanionBridge = {
     flushAllBeforeQuit();
   },
   openAiSettings: () => goSettings("ai"),
+  getActiveView: () => collectActiveView(),
 };
 
 function reasoningLabelKey(effort: AiReasoningEffort | undefined): MessageKey {
@@ -1395,6 +1397,7 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
       ]);
     }
 
+    const activeView = bridge.getActiveView?.();
     const payload: StartTurnPayload = {
       sessionId: sid,
       userText: opts.userText,
@@ -1407,6 +1410,7 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
       providerId: activeProviderConfig()?.id,
       modelId: activeModelConfig()?.id,
       reasoningEffort: showReasoningSelector() ? selectedReasoning() : "default",
+      ...(activeView ? { activeView } : {}),
     };
 
     const res = await bridge.startTurn(JSON.stringify(payload));

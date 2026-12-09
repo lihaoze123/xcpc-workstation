@@ -63,6 +63,124 @@ pub struct BlobRef {
     pub rel_path: String,
 }
 
+/// Silent snapshot of the object currently focused in the left main window.
+///
+/// Persisted as optional metadata on [`SessionEvent::UserMessage`] so multi-turn
+/// replay preserves which object the user was viewing, while never rendered in UI bubbles.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActiveViewContext {
+    /// Domain view kind: `"studio:problem"`, `"studio:contest"`, `"snippet"`, `"trd"`,
+    /// `"practice"`, `"note"`, `"vp"`, `"board"`, or `"wiki"`.
+    pub kind: String,
+    /// Primary domain identifier (problem slug, contest id, snippet slug, trd id,
+    /// practice problem key, note id, vp session id, board contest id, or `<pack_id>:<doc_path>`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// Workspace-relative or `@practice/`-relative path when applicable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// Optional human-readable title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Optional selected problem code within a contest studio (e.g. `"A"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem_code: Option<String>,
+}
+
+impl ActiveViewContext {
+    /// Trims fields and discards empty/unusable contexts (requires non-empty `kind`
+    /// and at least one of `id` or `path`).
+    pub fn normalized(self) -> Option<Self> {
+        let trim_opt = |opt: Option<String>| -> Option<String> {
+            opt.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())
+        };
+        let kind = self.kind.trim().to_owned();
+        if kind.is_empty() {
+            return None;
+        }
+        let id = trim_opt(self.id);
+        let path = trim_opt(self.path);
+        if id.is_none() && path.is_none() {
+            return None;
+        }
+        Some(Self {
+            kind,
+            id,
+            path,
+            title: trim_opt(self.title),
+            problem_code: trim_opt(self.problem_code),
+        })
+    }
+
+    /// Formats a guaranteed single-line `<current_view ... />` metadata tag to prepend
+    /// to the user message sent to the LLM (never appended to the static system prompt).
+    pub fn to_prompt_tag(&self) -> String {
+        let mut out = String::from("<current_view kind=\"");
+        push_xml_attr(&mut out, &self.kind);
+        out.push('"');
+        if let Some(id) = self.id.as_deref() {
+            out.push_str(" id=\"");
+            push_xml_attr(&mut out, id);
+            out.push('"');
+        }
+        if let Some(path) = self.path.as_deref() {
+            out.push_str(" path=\"");
+            push_xml_attr(&mut out, path);
+            out.push('"');
+        }
+        if let Some(code) = self.problem_code.as_deref() {
+            out.push_str(" problem_code=\"");
+            push_xml_attr(&mut out, code);
+            out.push('"');
+        }
+        if let Some(title) = self.title.as_deref() {
+            out.push_str(" title=\"");
+            push_xml_attr(&mut out, title);
+            out.push('"');
+        }
+        out.push_str(
+            " note=\"User is currently viewing this object on the left; prioritize it when they refer to 这道题/这个板子/这篇笔记/这场VP, otherwise ignore.\" />",
+        );
+        out
+    }
+}
+
+fn push_xml_attr(out: &mut String, raw: &str) {
+    let mut prev_ws = false;
+    for ch in raw.chars() {
+        match ch {
+            '\r' | '\n' | '\t' | ' ' => {
+                if !prev_ws {
+                    out.push(' ');
+                    prev_ws = true;
+                }
+            }
+            '&' => {
+                out.push_str("&amp;");
+                prev_ws = false;
+            }
+            '"' => {
+                out.push_str("&quot;");
+                prev_ws = false;
+            }
+            '<' => {
+                out.push_str("&lt;");
+                prev_ws = false;
+            }
+            '>' => {
+                out.push_str("&gt;");
+                prev_ws = false;
+            }
+            c if c.is_control() => {}
+            c => {
+                out.push(c);
+                prev_ws = false;
+            }
+        }
+    }
+}
+
 /// Persisted tool call attached to an assistant message.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StoredToolCall {
@@ -108,6 +226,8 @@ pub enum SessionEvent {
         text: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         images: Vec<BlobRef>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        view_context: Option<ActiveViewContext>,
         created_at: String,
     },
     AssistantMessage {
@@ -530,6 +650,7 @@ impl SessionStore {
         user_message_id: &str,
         edited_text: String,
         edited_images: Vec<BlobRef>,
+        edited_view_context: Option<ActiveViewContext>,
     ) -> Result<SessionRecord, SessionError> {
         let mut record = self.load_session(bucket_id, session_id)?;
         let Some(pos) = record.events.iter().position(|ev| {
@@ -549,6 +670,7 @@ impl SessionStore {
             id: user_message_id.to_owned(),
             text: edited_text,
             images: edited_images,
+            view_context: edited_view_context,
             created_at: Utc::now().to_rfc3339(),
         });
 
@@ -821,6 +943,7 @@ mod tests {
                     id: "m-2".to_owned(),
                     text: "Second session question".to_owned(),
                     images: Vec::new(),
+                    view_context: None,
                     created_at: "2026-12-08T10:00:00Z".to_owned(),
                 },
             )
@@ -833,6 +956,7 @@ mod tests {
                     id: "m-1".to_owned(),
                     text: "帮我检查一下 A 题的样例和公式排版".to_owned(),
                     images: Vec::new(),
+                    view_context: None,
                     created_at: "2099-01-01T00:00:00Z".to_owned(),
                 },
             )
@@ -899,6 +1023,7 @@ mod tests {
                 id: "u1".to_owned(),
                 text: "First question".to_owned(),
                 images: Vec::new(),
+                view_context: None,
                 created_at: "2026-12-08T10:00:01Z".to_owned(),
             },
             SessionEvent::AssistantMessage {
@@ -913,6 +1038,7 @@ mod tests {
                 id: "u2".to_owned(),
                 text: "Second question (typo)".to_owned(),
                 images: Vec::new(),
+                view_context: None,
                 created_at: "2026-12-08T10:00:03Z".to_owned(),
             },
             SessionEvent::AssistantMessage {
@@ -936,6 +1062,7 @@ mod tests {
                 "u2",
                 "Second question (edited)".to_owned(),
                 Vec::new(),
+                None,
             )
             .unwrap();
 
@@ -971,6 +1098,7 @@ mod tests {
                 id: "u1".to_owned(),
                 text: "Old question 1".to_owned(),
                 images: Vec::new(),
+                view_context: None,
                 created_at: "2026-12-08T10:00:01Z".to_owned(),
             },
             SessionEvent::CompactCheckpoint {
@@ -981,6 +1109,7 @@ mod tests {
                 id: "u2".to_owned(),
                 text: "Middle question".to_owned(),
                 images: Vec::new(),
+                view_context: None,
                 created_at: "2026-12-08T10:02:00Z".to_owned(),
             },
             SessionEvent::CompactCheckpoint {
@@ -991,6 +1120,7 @@ mod tests {
                 id: "u3".to_owned(),
                 text: "Newest question".to_owned(),
                 images: Vec::new(),
+                view_context: None,
                 created_at: "2026-12-08T10:04:00Z".to_owned(),
             },
         ];
@@ -1012,5 +1142,131 @@ mod tests {
             other => panic!("expected UserMessage, got {other:?}"),
         }
         assert_eq!(events.len(), 6);
+    }
+
+    #[test]
+    fn user_message_view_context_round_trips_and_omits_when_none() {
+        let data_dir = tempfile::tempdir().unwrap();
+        let store = SessionStore::new(data_dir.path());
+        let header = store
+            .create_session(None, Some("openai"), Some("gpt-5"))
+            .unwrap();
+
+        let ctx = ActiveViewContext {
+            kind: "studio:contest".to_owned(),
+            id: Some("icpc-2026".to_owned()),
+            path: Some("contests/icpc-2026/".to_owned()),
+            title: Some("ICPC 2026".to_owned()),
+            problem_code: Some("B".to_owned()),
+        };
+
+        store
+            .append_event(
+                &header.bucket_id,
+                &header.session_id,
+                &SessionEvent::UserMessage {
+                    id: "u-ctx".to_owned(),
+                    text: "检查一下这道题的样例".to_owned(),
+                    images: Vec::new(),
+                    view_context: Some(ctx.clone()),
+                    created_at: "2026-12-09T00:00:00Z".to_owned(),
+                },
+            )
+            .unwrap();
+
+        store
+            .append_event(
+                &header.bucket_id,
+                &header.session_id,
+                &SessionEvent::UserMessage {
+                    id: "u-plain".to_owned(),
+                    text: "纯文本消息".to_owned(),
+                    images: Vec::new(),
+                    view_context: None,
+                    created_at: "2026-12-09T00:01:00Z".to_owned(),
+                },
+            )
+            .unwrap();
+
+        // Raw JSONL omits `view_context` when None and keeps `text` strictly raw.
+        let jsonl = fs::read_to_string(
+            data_dir
+                .path()
+                .join("ai")
+                .join("sessions")
+                .join(&header.bucket_id)
+                .join(format!("{}.jsonl", header.session_id)),
+        )
+        .unwrap();
+        let lines: Vec<&str> = jsonl.lines().collect();
+        assert!(lines[1].contains("\"view_context\""));
+        assert!(!lines[2].contains("view_context"));
+
+        let loaded = store
+            .load_session(&header.bucket_id, &header.session_id)
+            .unwrap();
+        // Auto-derived title uses raw user text, never `<current_view ... />`.
+        assert_eq!(loaded.summary.title, "检查一下这道题的样例");
+        match &loaded.events[1] {
+            SessionEvent::UserMessage {
+                text, view_context, ..
+            } => {
+                assert_eq!(text, "检查一下这道题的样例");
+                assert_eq!(view_context.as_ref(), Some(&ctx));
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
+        match &loaded.events[2] {
+            SessionEvent::UserMessage {
+                text, view_context, ..
+            } => {
+                assert_eq!(text, "纯文本消息");
+                assert_eq!(view_context, &None);
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn active_view_context_tag_is_single_line_and_escaped() {
+        let ctx = ActiveViewContext {
+            kind: "practice".to_owned(),
+            id: Some("cf-1000-a".to_owned()),
+            path: Some("@practice/cf/1000A/".to_owned()),
+            title: Some("Line1\n\"Quoted\" <Tag> & More".to_owned()),
+            problem_code: None,
+        };
+        let tag = ctx.to_prompt_tag();
+        assert!(!tag.contains('\n'));
+        assert!(!tag.contains('\r'));
+        assert!(tag.starts_with("<current_view kind=\"practice\" "));
+        assert!(tag.ends_with(" />"));
+        assert!(tag.contains("id=\"cf-1000-a\""));
+        assert!(tag.contains("path=\"@practice/cf/1000A/\""));
+        assert!(tag.contains("title=\"Line1 &quot;Quoted&quot; &lt;Tag&gt; &amp; More\""));
+
+        // Empty or incomplete contexts normalize to None.
+        assert!(
+            ActiveViewContext {
+                kind: "   ".to_owned(),
+                id: Some("x".to_owned()),
+                path: None,
+                title: None,
+                problem_code: None,
+            }
+            .normalized()
+            .is_none()
+        );
+        assert!(
+            ActiveViewContext {
+                kind: "note".to_owned(),
+                id: Some(" ".to_owned()),
+                path: None,
+                title: Some("Title only".to_owned()),
+                problem_code: None,
+            }
+            .normalized()
+            .is_none()
+        );
     }
 }

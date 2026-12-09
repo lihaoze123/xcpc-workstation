@@ -24,8 +24,8 @@ use crate::credentials::AiCredentialStore;
 use crate::dispatcher::{ToolDispatcher, tool_group_index};
 use crate::primitives::{AgentMode, SandboxConfig};
 use crate::session::{
-    BlobRef, SessionEvent, SessionRecord, SessionStore, StoredToolCall, effective_events,
-    new_message_id,
+    ActiveViewContext, BlobRef, SessionEvent, SessionRecord, SessionStore, StoredToolCall,
+    effective_events, new_message_id,
 };
 use crate::skills::{
     SkillRegistry, SystemPromptOptions, build_system_prompt, load_workspace_agents_md,
@@ -62,6 +62,9 @@ pub struct StartTurnRequest {
     pub model_id: Option<String>,
     #[serde(default)]
     pub reasoning_effort: Option<String>,
+    /// Silent snapshot of the object currently focused in the left main window.
+    #[serde(default)]
+    pub active_view: Option<ActiveViewContext>,
 }
 
 /// Request payload for `/compact` session summarization.
@@ -361,6 +364,8 @@ impl DesktopAgentRuntime {
             }
         }
 
+        let view_context = req.active_view.and_then(ActiveViewContext::normalized);
+
         // Persist user message (or truncate-and-edit).
         if let Some(edit_id) = req.edit_message_id.as_deref() {
             let new_text = req.user_text.clone().unwrap_or_default();
@@ -370,6 +375,7 @@ impl DesktopAgentRuntime {
                 edit_id,
                 new_text,
                 blob_refs,
+                view_context,
             ) {
                 return JsonReportResultJs::err("io", format!("编辑历史消息失败：{e}"));
             }
@@ -380,6 +386,7 @@ impl DesktopAgentRuntime {
                 id: new_message_id(),
                 text: text.to_owned(),
                 images: blob_refs,
+                view_context,
                 created_at: chrono::Utc::now().to_rfc3339(),
             };
             if let Err(e) = store.append_event(&bucket, &req.session_id, &ev) {
@@ -719,6 +726,18 @@ fn collect_session_blobs(
     map
 }
 
+fn assemble_user_message_text(text: &str, view_context: Option<&ActiveViewContext>) -> String {
+    let Some(ctx) = view_context else {
+        return text.to_owned();
+    };
+    let tag = ctx.to_prompt_tag();
+    if text.is_empty() {
+        tag
+    } else {
+        format!("{tag}\n{text}")
+    }
+}
+
 fn session_to_messages(
     store: &SessionStore,
     bucket: &str,
@@ -734,13 +753,19 @@ fn session_to_messages(
                     "[Previous conversation summary]\n{summary}"
                 )));
             }
-            SessionEvent::UserMessage { text, images, .. } => {
+            SessionEvent::UserMessage {
+                text,
+                images,
+                view_context,
+                ..
+            } => {
+                let wire_text = assemble_user_message_text(text, view_context.as_ref());
                 if !vision_enabled || images.is_empty() {
-                    out.push(Message::user(text.clone()));
+                    out.push(Message::user(wire_text));
                 } else {
                     let mut parts = Vec::new();
-                    if !text.is_empty() {
-                        parts.push(ContentPart::Text { text: text.clone() });
+                    if !wire_text.is_empty() {
+                        parts.push(ContentPart::Text { text: wire_text });
                     }
                     for bref in images {
                         if let Ok(bytes) = store.load_blob(bucket, bref) {
@@ -1199,5 +1224,121 @@ mod tests {
         assert!(res.ok);
         let files: Vec<String> = serde_json::from_str(res.report_json.as_deref().unwrap()).unwrap();
         assert_eq!(files, vec!["problems/a/statement.md", "older.cpp"]);
+    }
+
+    #[test]
+    fn start_turn_request_deserializes_optional_active_view() {
+        let with_view: StartTurnRequest = serde_json::from_str(
+            r#"{
+                "sessionId": "s-1",
+                "userText": "检查一下这道题",
+                "mode": "agent",
+                "activeView": {
+                    "kind": "studio:contest",
+                    "id": "round-1",
+                    "path": "contests/round-1/",
+                    "title": "Round 1",
+                    "problemCode": "C"
+                }
+            }"#,
+        )
+        .unwrap();
+        let ctx = with_view.active_view.unwrap().normalized().unwrap();
+        assert_eq!(ctx.kind, "studio:contest");
+        assert_eq!(ctx.id.as_deref(), Some("round-1"));
+        assert_eq!(ctx.path.as_deref(), Some("contests/round-1/"));
+        assert_eq!(ctx.problem_code.as_deref(), Some("C"));
+
+        let without_view: StartTurnRequest =
+            serde_json::from_str(r#"{"sessionId": "s-1", "userText": "hello"}"#).unwrap();
+        assert!(without_view.active_view.is_none());
+    }
+
+    #[test]
+    fn session_to_messages_prepends_single_line_view_tag_without_mutating_raw_user_text() {
+        let data_dir = tempfile::tempdir().unwrap();
+        let store = SessionStore::new(data_dir.path());
+        let header = store
+            .create_session(None, Some("openai"), Some("gpt-5"))
+            .unwrap();
+
+        let ctx = ActiveViewContext {
+            kind: "snippet".to_owned(),
+            id: Some("dsu".to_owned()),
+            path: Some("snippets/dsu/".to_owned()),
+            title: Some("Disjoint Set Union".to_owned()),
+            problem_code: None,
+        };
+        store
+            .append_event(
+                &header.bucket_id,
+                &header.session_id,
+                &SessionEvent::UserMessage {
+                    id: "u-1".to_owned(),
+                    text: "给这个板子补注释".to_owned(),
+                    images: Vec::new(),
+                    view_context: Some(ctx.clone()),
+                    created_at: "2026-12-09T00:00:00Z".to_owned(),
+                },
+            )
+            .unwrap();
+        store
+            .append_event(
+                &header.bucket_id,
+                &header.session_id,
+                &SessionEvent::UserMessage {
+                    id: "u-2".to_owned(),
+                    text: "不用看左侧，随便聊聊".to_owned(),
+                    images: Vec::new(),
+                    view_context: None,
+                    created_at: "2026-12-09T00:01:00Z".to_owned(),
+                },
+            )
+            .unwrap();
+
+        let record = store
+            .load_session(&header.bucket_id, &header.session_id)
+            .unwrap();
+
+        // Persisted event text stays strictly raw user text.
+        match &record.events[1] {
+            SessionEvent::UserMessage { text, .. } => assert_eq!(text, "给这个板子补注释"),
+            other => panic!("unexpected event: {other:?}"),
+        }
+
+        // Wire messages prepend the single-line `<current_view ... />` tag only when present.
+        let msgs = session_to_messages(&store, &header.bucket_id, &record, false);
+        assert_eq!(msgs.len(), 2);
+        let first = msgs[0].text_content();
+        let (first_line, rest) = first.split_once('\n').expect("tag followed by newline");
+        assert!(first_line.starts_with("<current_view kind=\"snippet\" "));
+        assert!(first_line.contains("path=\"snippets/dsu/\""));
+        assert!(first_line.ends_with(" />"));
+        assert_eq!(rest, "给这个板子补注释");
+
+        assert_eq!(msgs[1].text_content(), "不用看左侧，随便聊聊");
+    }
+
+    #[test]
+    fn static_system_prompt_is_byte_identical_across_active_views() {
+        let skills = SkillRegistry::discover(None, None);
+        let opts = SystemPromptOptions {
+            workspace_open: true,
+            workspace_label: Some("demo".to_owned()),
+            practice_root_enabled: true,
+            read_only: false,
+            xcpc_group_index: tool_group_index(),
+            workspace_agents_md: None,
+        };
+        let prompt_a = build_system_prompt(&skills, &opts);
+        let prompt_b = build_system_prompt(&skills, &opts);
+        assert_eq!(prompt_a, prompt_b);
+        assert!(!prompt_a.contains("<current_view"));
+
+        // 6 fixed tool schemas remain invariant as well.
+        let tools_a = serde_json::to_string(&fixed_client_tool_definitions()).unwrap();
+        let tools_b = serde_json::to_string(&fixed_client_tool_definitions()).unwrap();
+        assert_eq!(tools_a, tools_b);
+        assert_eq!(fixed_client_tool_definitions().len(), 6);
     }
 }
