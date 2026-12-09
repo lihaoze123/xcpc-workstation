@@ -429,3 +429,79 @@ export function applyTagInputRules(session: RichEditorSession): boolean {
   void TAG_CHAR_RE;
   return false;
 }
+
+export interface PendingInlineCode {
+  openPos: number;
+  closePos: number;
+}
+
+/**
+ * Detects when the caret is typing non-empty text inside a single-backtick pair `` `...|` ``
+ * (the common workflow of typing `` `` `` first, arrowing left, and typing inside).
+ */
+export function detectPendingInlineCode(session: RichEditorSession): PendingInlineCode | null {
+  if (!session.isEditable || session.composing) return null;
+  const sel = session.selection;
+  if (sel.type !== "text" || typeof sel.anchor !== "number" || sel.anchor !== sel.head) {
+    return null;
+  }
+  const pos = sel.anchor;
+  const resolved = resolvePos(session, pos);
+  if (!resolved || resolved.parent === "codeBlock") return null;
+  if (session.isActive("code")) return null;
+
+  const textAfter = session.textBetween(pos, resolved.end, "");
+  // Must have a single unescaped closing backtick right after the caret (not `` or ```).
+  if (!textAfter.startsWith("`") || textAfter.startsWith("``")) return null;
+
+  const textBefore = session.textBetween(resolved.start, pos, "");
+  let openIdx = -1;
+  for (let i = textBefore.length - 1; i >= 0; i -= 1) {
+    const ch = textBefore[i];
+    if (ch === "\n") break;
+    if (ch === "`" && !isEscaped(textBefore, i)) {
+      if (i > 0 && textBefore[i - 1] === "`") return null;
+      openIdx = i;
+      break;
+    }
+  }
+  if (openIdx < 0) return null;
+  const content = textBefore.slice(openIdx + 1);
+  if (content.length === 0) return null;
+
+  return {
+    openPos: resolved.start + openIdx,
+    closePos: pos + 1,
+  };
+}
+
+/**
+ * Converts a previously tracked `` `...` `` pair into an inline `code` mark when the caret
+ * exits the pair (e.g. pressing Right Arrow past the closing backtick or clicking elsewhere)
+ * or overtypes the closing backtick.
+ */
+export function applyPendingInlineCode(
+  session: RichEditorSession,
+  pending: PendingInlineCode,
+  opts?: { consumeExtraClosingBacktick?: boolean; keepCaretAfter?: boolean },
+): boolean {
+  if (!session.isEditable || session.composing) return false;
+  const endPos = opts?.consumeExtraClosingBacktick ? pending.closePos + 1 : pending.closePos;
+  const resolved = resolvePos(session, pending.openPos);
+  if (!resolved || resolved.parent === "codeBlock") return false;
+  if (pending.openPos < resolved.start || endPos > resolved.end) return false;
+
+  const raw = session.textBetween(pending.openPos, endPos, "");
+  const expectedTail = opts?.consumeExtraClosingBacktick ? "``" : "`";
+  if (!raw.startsWith("`") || !raw.endsWith(expectedTail)) return false;
+  const code = raw.slice(1, raw.length - expectedTail.length);
+  if (code.length === 0 || code.includes("`")) return false;
+
+  return session.run(
+    insertContentAt(
+      { from: pending.openPos, to: endPos },
+      { type: "text", text: code, marks: [{ type: "code" }] },
+      opts?.keepCaretAfter ? undefined : { updateSelection: false },
+    ),
+  );
+}

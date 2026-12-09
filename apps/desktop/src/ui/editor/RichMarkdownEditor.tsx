@@ -42,12 +42,15 @@ import { SourceEditor, type SourceEditorRef } from "./SourceEditor";
 import { TableMenu } from "./TableMenu";
 import {
   applyMathInputRules,
+  applyPendingInlineCode,
   applyTagInputRules,
   buildEditorExtensions,
   buildEditorPlugins,
+  detectPendingInlineCode,
   MENTION_SUGGESTION_KEY,
   SLASH_SUGGESTION_KEY,
   TRIGGER_PREFIXES,
+  type PendingInlineCode,
 } from "./extensions";
 import { markdownToRichDoc, richDocToMarkdown } from "./markdownCodec";
 import {
@@ -475,11 +478,32 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
     syncMathEnterCapture();
   }
 
+  let pendingInlineCode: PendingInlineCode | null = null;
+
   const offUpdate = session.on("update", () => {
     if (disposed) return;
     if (!convertingMath && !suppressEmit) {
       convertingMath = true;
-      const converted = applyMathInputRules(session) || (props.enableTags ? applyTagInputRules(session) : false);
+      let converted = applyMathInputRules(session) || (props.enableTags ? applyTagInputRules(session) : false);
+      if (!converted) {
+        const prevPending = pendingInlineCode;
+        const nextPending = detectPendingInlineCode(session);
+        if (nextPending) {
+          pendingInlineCode = nextPending;
+        } else if (prevPending) {
+          // Handle overtyping the closing backtick inside `` `foo|` `` -> `` `foo`|` ``.
+          const sel = session.selection;
+          if (sel.type === "text" && sel.anchor === sel.head && sel.anchor === prevPending.closePos) {
+            converted = applyPendingInlineCode(session, prevPending, {
+              consumeExtraClosingBacktick: true,
+              keepCaretAfter: true,
+            });
+          }
+          pendingInlineCode = null;
+        }
+      } else {
+        pendingInlineCode = null;
+      }
       convertingMath = false;
       if (converted) return;
     }
@@ -498,6 +522,24 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
 
   const offSelection = session.on("selectionUpdate", () => {
     if (disposed) return;
+    if (pendingInlineCode && !convertingMath && !suppressEmit) {
+      const sel = session.selection;
+      const inside =
+        sel.type === "text" &&
+        typeof sel.anchor === "number" &&
+        sel.anchor === sel.head &&
+        sel.anchor > pendingInlineCode.openPos &&
+        sel.anchor < pendingInlineCode.closePos;
+      if (!inside) {
+        const pending = pendingInlineCode;
+        pendingInlineCode = null;
+        const steppedPastClose =
+          sel.type === "text" && sel.anchor === sel.head && sel.anchor === pending.closePos;
+        convertingMath = true;
+        applyPendingInlineCode(session, pending, { keepCaretAfter: steppedPastClose });
+        convertingMath = false;
+      }
+    }
     rev.set(untracked(rev) + 1);
     syncSuggestions();
   });
