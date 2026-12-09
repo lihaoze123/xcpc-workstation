@@ -125,7 +125,6 @@ interface SettingsNavItem {
   readonly id: SettingsSection;
   readonly labelKey: MessageKey;
   readonly icon: IconName;
-  readonly subdued?: boolean;
 }
 
 const BASE_NAV_ITEMS: readonly SettingsNavItem[] = [
@@ -137,20 +136,12 @@ const BASE_NAV_ITEMS: readonly SettingsNavItem[] = [
   { id: "extensions", labelKey: "settings.nav.extensions", icon: "package" },
   { id: "ai", labelKey: "settings.nav.ai", icon: "bot" },
   { id: "appearance", labelKey: "settings.nav.appearance", icon: "palette" },
-  { id: "sidebar", labelKey: "settings.nav.sidebar", icon: "panelLeft" },
-  { id: "editor", labelKey: "settings.nav.editor", icon: "squareCode" },
   { id: "shortcuts", labelKey: "settings.nav.shortcuts", icon: "keyboard" },
   { id: "about", labelKey: "settings.nav.about", icon: "info" },
 ];
 
 export function orderedSettingsNavItems(authoringHidden: boolean): readonly SettingsNavItem[] {
-  if (!authoringHidden) return BASE_NAV_ITEMS;
-  const withoutLayout = BASE_NAV_ITEMS.filter((it) => it.id !== "layout");
-  const layoutItem = BASE_NAV_ITEMS.find((it) => it.id === "layout")!;
-  const aboutIdx = withoutLayout.findIndex((it) => it.id === "about");
-  const next = [...withoutLayout];
-  next.splice(aboutIdx >= 0 ? aboutIdx : next.length, 0, { ...layoutItem, subdued: true });
-  return next;
+  return authoringHidden ? BASE_NAV_ITEMS.filter((it) => it.id !== "layout") : BASE_NAV_ITEMS;
 }
 
 const NAV_ITEM_HEIGHT = CONTROL.lg;
@@ -2016,174 +2007,186 @@ export function AppearancePane(props: {
   };
 
   return (
-    <View style={{ gap: SPACE[16] }}>
-      <SectionRow
-        first
-        trailing={
-          <Segmented
-            items={appearanceItems()}
-            value={appearanceMode()}
-            onChange={(mode) => updateAppearanceMode(mode)}
-            itemWidth={76}
-          />
-        }
-      >
-        <View style={{ gap: SPACE[2] }}>
-          <Text style={{ fontSize: FONT_SIZE.body, lineHeight: LINE_HEIGHT.body, fontWeight: FONT_WEIGHT.semibold }} class="text-foreground">
-            {t("settings.appearance.themeMode")}
-          </Text>
-          <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-muted-foreground">
-            {t("settings.appearance.themeModeDesc")}
-          </Text>
-        </View>
-      </SectionRow>
-      <SectionRow
-        trailing={
-          <Segmented
-            items={languageItems()}
-            value={languagePref()}
-            onChange={(pref) => updateLanguagePref(pref)}
-            itemWidth={76}
-          />
-        }
-      >
-        <View style={{ gap: SPACE[2] }}>
-          <Text style={{ fontSize: FONT_SIZE.body, lineHeight: LINE_HEIGHT.body, fontWeight: FONT_WEIGHT.semibold }} class="text-foreground">
-            {t("settings.appearance.language")}
-          </Text>
-          <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-muted-foreground">
-            {t("settings.appearance.languageDesc")}
-          </Text>
-        </View>
-      </SectionRow>
-      <View style={{ gap: SPACE[12], paddingTop: SPACE[2], paddingBottom: SPACE[2] }}>
-        <View style={{ gap: SPACE[2] }}>
-          <Text style={{ fontSize: FONT_SIZE.body, lineHeight: LINE_HEIGHT.body, fontWeight: FONT_WEIGHT.semibold }} class="text-foreground">
-            {t("settings.appearance.colorPreset")}
-          </Text>
-          <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-muted-foreground">
-            {t("settings.appearance.colorPresetDesc")}
-          </Text>
-        </View>
-        <View
-          testID="theme-preset-grid"
-          role="radiogroup"
-          accessibilityLabel={t("settings.appearance.colorPreset")}
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
-            gap: SPACE[8],
-          }}
+    <View style={{ gap: SPACE[32] }}>
+      <View testID="settings-appearance-theme" style={{ gap: SPACE[16] }}>
+        <SectionRow
+          first
+          trailing={
+            <Segmented
+              items={appearanceItems()}
+              value={appearanceMode()}
+              onChange={(mode) => updateAppearanceMode(mode)}
+              itemWidth={76}
+            />
+          }
         >
-          <Each of={THEME_PRESETS} key={(p) => p.id}>
-            {(preset) => {
-              const selected = () => activeThemePreset() === preset().id;
-              const label = () => t(preset().nameKey as MessageKey);
-              return (
-                <View
-                  testID={`theme-preset-${preset().id}`}
-                  role="radio"
-                  accessibilityLabel={label()}
-                  accessibilityState={{ checked: selected(), pressed: selected() }}
-                  onPress={() => handleSelectPreset(preset().id)}
-                  class={`${selected() ? "bg-accent" : "hover:bg-muted"} ${FOCUS_RING}`}
-                  style={{
-                    height: ROW.list,
-                    borderRadius: RADIUS.md,
-                    paddingLeft: SPACE[12],
-                    paddingRight: SPACE[12],
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: SPACE[8],
-                    ...colorTransition(),
-                  }}
-                >
-                  <View
-                    style={{
-                      width: PRESET_SWATCH_SIZE,
-                      height: PRESET_SWATCH_SIZE,
-                      borderRadius: RADIUS.full,
-                      borderWidth: 1,
-                      overflow: "hidden",
-                      flexDirection: "row",
-                      flexShrink: 0,
-                    }}
-                    class="border-border"
-                  >
-                    <View style={{ flex: 1, height: "100%", backgroundColor: preset().swatchBg }} />
-                    <View style={{ flex: 1, height: "100%", backgroundColor: preset().swatchAccent }} />
-                  </View>
-                  <TruncText
-                    style={{
-                      flex: 1,
-                      minWidth: 0,
-                      numberOfLines: 1,
-                      textOverflow: "ellipsis",
-                      fontSize: FONT_SIZE.body,
-                      lineHeight: LINE_HEIGHT.body,
-                    }}
-                    class={selected() ? "text-foreground" : "text-secondary-foreground"}
-                  >
-                    {label()}
-                  </TruncText>
-                  <View
-                    style={{
-                      width: ICON_SIZE.sm,
-                      height: ICON_SIZE.sm,
-                      alignItems: "center",
-                      justifyContent: "center",
-                      flexShrink: 0,
-                    }}
-                  >
-                    <If when={selected()}>
-                      <Icon name="check" size="sm" color={token("ring")} />
-                    </If>
-                  </View>
-                </View>
-              );
-            }}
-          </Each>
-        </View>
-        <If when={presetError()}>
-          <ErrorDisplay error={presetError()} onDismiss={() => presetError.set(undefined)} />
-        </If>
-      </View>
-      <SectionRow
-        trailing={
-          <Btn
-            label={t("settings.appearance.openThemeFile")}
-            icon="palette"
-            onPress={() => void preview.openThemeFile()}
-            testID="open-theme-file"
-          />
-        }
-      >
-        <View style={{ gap: SPACE[2] }}>
-          <Text style={{ fontSize: FONT_SIZE.body, lineHeight: LINE_HEIGHT.body, fontWeight: FONT_WEIGHT.semibold }} class="text-foreground">
-            {t("settings.appearance.themeCustom")}
-          </Text>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: SPACE[8] }}>
-            <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-muted-foreground">
-              {t("settings.appearance.themeCustomDesc")}
+          <View style={{ gap: SPACE[2] }}>
+            <Text style={{ fontSize: FONT_SIZE.body, lineHeight: LINE_HEIGHT.body, fontWeight: FONT_WEIGHT.semibold }} class="text-foreground">
+              {t("settings.appearance.themeMode")}
             </Text>
-            <If when={hasCustomColorOverrides()}>
-              <Text
-                testID="theme-custom-overrides-active"
-                style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }}
-                class="text-ring"
-              >
-                {t("settings.appearance.customOverridesActive")}
-              </Text>
-            </If>
+            <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-muted-foreground">
+              {t("settings.appearance.themeModeDesc")}
+            </Text>
           </View>
+        </SectionRow>
+        <SectionRow
+          trailing={
+            <Segmented
+              items={languageItems()}
+              value={languagePref()}
+              onChange={(pref) => updateLanguagePref(pref)}
+              itemWidth={76}
+            />
+          }
+        >
+          <View style={{ gap: SPACE[2] }}>
+            <Text style={{ fontSize: FONT_SIZE.body, lineHeight: LINE_HEIGHT.body, fontWeight: FONT_WEIGHT.semibold }} class="text-foreground">
+              {t("settings.appearance.language")}
+            </Text>
+            <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-muted-foreground">
+              {t("settings.appearance.languageDesc")}
+            </Text>
+          </View>
+        </SectionRow>
+        <View style={{ gap: SPACE[12], paddingTop: SPACE[2], paddingBottom: SPACE[2] }}>
+          <View style={{ gap: SPACE[2] }}>
+            <Text style={{ fontSize: FONT_SIZE.body, lineHeight: LINE_HEIGHT.body, fontWeight: FONT_WEIGHT.semibold }} class="text-foreground">
+              {t("settings.appearance.colorPreset")}
+            </Text>
+            <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-muted-foreground">
+              {t("settings.appearance.colorPresetDesc")}
+            </Text>
+          </View>
+          <View
+            testID="theme-preset-grid"
+            role="radiogroup"
+            accessibilityLabel={t("settings.appearance.colorPreset")}
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+              gap: SPACE[8],
+            }}
+          >
+            <Each of={THEME_PRESETS} key={(p) => p.id}>
+              {(preset) => {
+                const selected = () => activeThemePreset() === preset().id;
+                const label = () => t(preset().nameKey as MessageKey);
+                return (
+                  <View
+                    testID={`theme-preset-${preset().id}`}
+                    role="radio"
+                    accessibilityLabel={label()}
+                    accessibilityState={{ checked: selected(), pressed: selected() }}
+                    onPress={() => handleSelectPreset(preset().id)}
+                    class={`${selected() ? "bg-accent" : "hover:bg-muted"} ${FOCUS_RING}`}
+                    style={{
+                      height: ROW.list,
+                      borderRadius: RADIUS.md,
+                      paddingLeft: SPACE[12],
+                      paddingRight: SPACE[12],
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: SPACE[8],
+                      ...colorTransition(),
+                    }}
+                  >
+                    <View
+                      style={{
+                        width: PRESET_SWATCH_SIZE,
+                        height: PRESET_SWATCH_SIZE,
+                        borderRadius: RADIUS.full,
+                        borderWidth: 1,
+                        overflow: "hidden",
+                        flexDirection: "row",
+                        flexShrink: 0,
+                      }}
+                      class="border-border"
+                    >
+                      <View style={{ flex: 1, height: "100%", backgroundColor: preset().swatchBg }} />
+                      <View style={{ flex: 1, height: "100%", backgroundColor: preset().swatchAccent }} />
+                    </View>
+                    <TruncText
+                      style={{
+                        flex: 1,
+                        minWidth: 0,
+                        numberOfLines: 1,
+                        textOverflow: "ellipsis",
+                        fontSize: FONT_SIZE.body,
+                        lineHeight: LINE_HEIGHT.body,
+                      }}
+                      class={selected() ? "text-foreground" : "text-secondary-foreground"}
+                    >
+                      {label()}
+                    </TruncText>
+                    <View
+                      style={{
+                        width: ICON_SIZE.sm,
+                        height: ICON_SIZE.sm,
+                        alignItems: "center",
+                        justifyContent: "center",
+                        flexShrink: 0,
+                      }}
+                    >
+                      <If when={selected()}>
+                        <Icon name="check" size="sm" color={token("ring")} />
+                      </If>
+                    </View>
+                  </View>
+                );
+              }}
+            </Each>
+          </View>
+          <If when={presetError()}>
+            <ErrorDisplay error={presetError()} onDismiss={() => presetError.set(undefined)} />
+          </If>
         </View>
-      </SectionRow>
+        <SectionRow
+          trailing={
+            <Btn
+              label={t("settings.appearance.openThemeFile")}
+              icon="palette"
+              onPress={() => void preview.openThemeFile()}
+              testID="open-theme-file"
+            />
+          }
+        >
+          <View style={{ gap: SPACE[2] }}>
+            <Text style={{ fontSize: FONT_SIZE.body, lineHeight: LINE_HEIGHT.body, fontWeight: FONT_WEIGHT.semibold }} class="text-foreground">
+              {t("settings.appearance.themeCustom")}
+            </Text>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: SPACE[8] }}>
+              <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-muted-foreground">
+                {t("settings.appearance.themeCustomDesc")}
+              </Text>
+              <If when={hasCustomColorOverrides()}>
+                <Text
+                  testID="theme-custom-overrides-active"
+                  style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }}
+                  class="text-ring"
+                >
+                  {t("settings.appearance.customOverridesActive")}
+                </Text>
+              </If>
+            </View>
+          </View>
+        </SectionRow>
+      </View>
+
+      <Section
+        separated
+        title={t("settings.nav.sidebar")}
+        description={t("settings.navLayout.desc")}
+      >
+        <NavLayoutPane />
+      </Section>
+
+      <EditorTypographySection />
     </View>
   );
 }
 
-/** Settings → 编辑器 (P-5): font size, line height ratio, ligatures, Vim mode. */
-function EditorPane() {
+/** Editor typography section inside Settings → 外观: font size, line height ratio, ligatures. */
+function EditorTypographySection() {
   const isDefaultTypography = () =>
     editorFontSize() === DEFAULT_EDITOR_FONT_SIZE &&
     editorLineHeight() === DEFAULT_EDITOR_LINE_HEIGHT &&
@@ -2195,8 +2198,22 @@ function EditorPane() {
   const incLineHeight = () => updateEditorLineHeight(Math.min(MAX_LINE_HEIGHT, Number((editorLineHeight() + LINE_HEIGHT_STEP).toFixed(2))));
 
   return (
-    <View style={{ gap: SPACE[16] }}>
-      <View style={{ gap: SPACE[16] }}>
+    <Section
+      separated
+      title={t("settings.nav.editor")}
+      trailing={
+        <If when={!isDefaultTypography()}>
+          <Btn
+            testID="editor-reset-typography"
+            label={t("common.restoreDefault")}
+            icon="rotateCcw"
+            variant="ghost"
+            onPress={resetEditorTypography}
+          />
+        </If>
+      }
+    >
+      <View testID="settings-editor-typography" style={{ gap: SPACE[16] }}>
         <SectionRow
           first
           trailing={
@@ -2271,12 +2288,7 @@ function EditorPane() {
           </View>
         </SectionRow>
       </View>
-      <If when={!isDefaultTypography()}>
-        <View style={{ flexDirection: "row", justifyContent: "flex-end" }}>
-          <Btn label={t("common.restoreDefault")} icon="rotateCcw" variant="ghost" onPress={resetEditorTypography} />
-        </View>
-      </If>
-    </View>
+    </Section>
   );
 }
 
@@ -2477,6 +2489,13 @@ export function SettingsView(props: { active?: boolean } = {}) {
   const isActive = () => props.active ?? true;
   const navItems = computed(() => orderedSettingsNavItems(spaceHidden("authoring")));
 
+  effect(() => {
+    const items = navItems();
+    if (!items.some((it) => it.id === settingsSection()) && items[0]) {
+      settingsSection.set(items[0].id);
+    }
+  });
+
   const active = () => settingsSection();
   const activeIndex = () => Math.max(0, navItems().findIndex((it) => it.id === active()));
   const activeNavItem = () => navItems()[activeIndex()] ?? navItems()[0]!;
@@ -2512,7 +2531,6 @@ export function SettingsView(props: { active?: boolean } = {}) {
             <Each of={navItems()} key={(it) => it.id}>
               {(item) => {
                 const selected = () => active() === item().id;
-                const subdued = () => Boolean(item().subdued && !selected());
                 return (
                   <View
                     testID={`settings-nav-${item().id}`}
@@ -2526,7 +2544,6 @@ export function SettingsView(props: { active?: boolean } = {}) {
                       flexDirection: "row",
                       alignItems: "center",
                       gap: SPACE[8],
-                      opacity: subdued() ? 0.65 : 1,
                       ...colorTransition(),
                     }}
                   >
@@ -2543,7 +2560,7 @@ export function SettingsView(props: { active?: boolean } = {}) {
                         numberOfLines: 1,
                         textOverflow: "ellipsis",
                       }}
-                      class={selected() ? "text-foreground" : subdued() ? "text-muted-foreground" : "text-secondary-foreground"}
+                      class={selected() ? "text-foreground" : "text-secondary-foreground"}
                     >
                       {t(item().labelKey)}
                     </Text>
@@ -2592,17 +2609,6 @@ export function SettingsView(props: { active?: boolean } = {}) {
             </If>
             <If when={active() === "appearance"}>
               <AppearancePane />
-            </If>
-            <If when={active() === "sidebar"}>
-              <View style={{ gap: SPACE[12] }}>
-                <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-muted-foreground">
-                  {t("settings.navLayout.desc")}
-                </Text>
-                <NavLayoutPane />
-              </View>
-            </If>
-            <If when={active() === "editor"}>
-              <EditorPane />
             </If>
             <If when={active() === "shortcuts"}>
               <ShortcutsList />

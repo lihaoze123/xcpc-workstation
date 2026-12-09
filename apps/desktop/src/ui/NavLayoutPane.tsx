@@ -1,4 +1,4 @@
-// Settings → 侧栏 (Phase 10 §1.2): the one place that orders and shows/hides nav rail spaces.
+// Settings → 外观 (侧栏导航分节): the one place that orders and shows/hides nav rail spaces.
 // Each row is grip + icon + name + switch; rows drag with the shared zero-reflow reorder
 // (compositor-only `translateY`, one atomic commit on drop). 设置 is pinned at the bottom, and
 // the last visible top space cannot be switched off. `mod+N` follows the order shown.

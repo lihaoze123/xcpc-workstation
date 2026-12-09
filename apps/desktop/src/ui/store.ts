@@ -509,6 +509,9 @@ export function setSpaceHidden(s: TopSpace, hidden: boolean) {
   const next = hidden ? [...cur, s] : cur.filter((x) => x !== s);
   navHidden.set(next);
   savePrefs({ navHidden: next });
+  if (hidden && s === "authoring" && settingsSection() === "layout") {
+    settingsSection.set(firstVisibleSettingsSection());
+  }
   if (hidden && space() === s) goSpace(firstVisibleSpace());
 }
 
@@ -543,17 +546,31 @@ function initialSpace(): Space {
 export const space = signal<Space>(initialSpace());
 export type SettingsSection =
   | "workspace"
-  | "layout"
-  | "toolchain"
-  | "practice"
   | "accounts"
+  | "practice"
+  | "toolchain"
+  | "layout"
   | "extensions"
   | "ai"
   | "appearance"
-  | "sidebar"
-  | "editor"
   | "shortcuts"
   | "about";
+/** Accepted by `goSettings`: includes legacy `"sidebar"` / `"editor"` aliases that map to `"appearance"`. */
+export type SettingsSectionTarget = SettingsSection | "sidebar" | "editor";
+
+export function firstVisibleSettingsSection(): SettingsSection {
+  return "workspace";
+}
+
+export function resolveSettingsSection(
+  section: SettingsSectionTarget,
+  authoringHidden = spaceHidden("authoring"),
+): SettingsSection {
+  if (section === "sidebar" || section === "editor") return "appearance";
+  if (section === "layout" && authoringHidden) return firstVisibleSettingsSection();
+  return section;
+}
+
 export const settingsSection = signal<SettingsSection>("accounts");
 /** Category filter of Settings → Extensions (Phase 9D §5.1). */
 export const extensionsFilter = signal<ExtFilter>("all");
@@ -744,8 +761,12 @@ export function goSpace(next: Space) {
     studio.set(undefined);
     activeSnippetStudio.set(undefined);
     activeTrdStudio.set(undefined);
-    if (target === "settings" && !hasWorkspace() && (settingsSection() === "workspace" || settingsSection() === "layout")) {
-      settingsSection.set("accounts");
+    if (target === "settings") {
+      if (!hasWorkspace() && (settingsSection() === "workspace" || settingsSection() === "layout")) {
+        settingsSection.set("accounts");
+      } else if (settingsSection() === "layout" && spaceHidden("authoring")) {
+        settingsSection.set(firstVisibleSettingsSection());
+      }
     }
     space.set(target);
   });
@@ -1005,9 +1026,9 @@ export function clearNotesContext() {
 export const toolchainAdvancedOpen = signal(false);
 
 /** Navigates directly to a specific settings section. */
-export function goSettings(section: SettingsSection, opts?: { expandAdvanced?: boolean }) {
+export function goSettings(section: SettingsSectionTarget, opts?: { expandAdvanced?: boolean }) {
   if (opts?.expandAdvanced) toolchainAdvancedOpen.set(true);
-  settingsSection.set(section);
+  settingsSection.set(resolveSettingsSection(section));
   goSpace("settings");
 }
 

@@ -1,5 +1,12 @@
 import { describe, expect, open, test } from "nsh/test";
 import { orderedSettingsNavItems } from "./SettingsView";
+import {
+  goSettings,
+  navHidden,
+  resolveSettingsSection,
+  setSpaceHidden,
+  settingsSection,
+} from "./store";
 import { THEME_PRESETS } from "./theme";
 
 describe("SettingsView AppearancePane theme presets (Phase 8G-3)", () => {
@@ -92,24 +99,91 @@ describe("SettingsView AppearancePane theme presets (Phase 8G-3)", () => {
     expect(app.accessibility("id:theme-preset-default")?.checked).toBe("true");
     expect(app.accessibility("id:theme-preset-rose-blush")?.checked).toBe("false");
   });
+
+  test("renders merged sidebar and editor typography sections in order inside AppearancePane", async () => {
+    const app = await open("./settingsTestHarness.tsx", {
+      width: 760,
+      height: 1200,
+      platform: "linux",
+    });
+
+    await app.waitFor("id:settings-appearance-theme");
+    expect(app.shows("id:settings-nav-layout")).toBe(true);
+    expect(app.shows("id:settings-editor-typography")).toBe(true);
+
+    const texts = app.texts();
+    const themeIdx = texts.indexOf("主题模式");
+    const sidebarIdx = texts.indexOf("侧栏");
+    const editorIdx = texts.indexOf("编辑器");
+    expect(themeIdx).toBeGreaterThanOrEqual(0);
+    expect(sidebarIdx).toBeGreaterThan(themeIdx);
+    expect(editorIdx).toBeGreaterThan(sidebarIdx);
+
+    // Editor typography stepper works inline and shows reset button when modified.
+    expect(app.shows("id:editor-reset-typography")).toBe(false);
+    await app.press("id:editor-font-size-inc");
+    await app.waitFor("id:editor-reset-typography");
+    await app.press("id:editor-reset-typography");
+    await app.waitUntil(() => !app.shows("id:editor-reset-typography"));
+  });
 });
 
-describe("SettingsView navigation ordering (Phase 11 Q19)", () => {
-  test("places workspace, accounts, and practice ahead of appearance, editor, and about", () => {
+describe("SettingsView navigation convergence (v0.12 §2.1)", () => {
+  test("shows 10 items when authoring is visible, without standalone sidebar or editor entries", () => {
     const ids = orderedSettingsNavItems(false).map((it) => it.id);
-    expect(ids.slice(0, 3)).toEqual(["workspace", "accounts", "practice"]);
-    expect(ids.indexOf("workspace")).toBeLessThan(ids.indexOf("appearance"));
-    expect(ids.indexOf("toolchain")).toBeLessThan(ids.indexOf("appearance"));
-    expect(ids.indexOf("layout")).toBeLessThan(ids.indexOf("appearance"));
+    expect(ids).toEqual([
+      "workspace",
+      "accounts",
+      "practice",
+      "toolchain",
+      "layout",
+      "extensions",
+      "ai",
+      "appearance",
+      "shortcuts",
+      "about",
+    ]);
   });
 
-  test("demotes and subdues layout when authoring space is hidden", () => {
-    const items = orderedSettingsNavItems(true);
-    const ids = items.map((it) => it.id);
-    expect(ids.indexOf("layout")).toBeGreaterThan(ids.indexOf("shortcuts"));
-    expect(ids.indexOf("layout")).toBeLessThan(ids.indexOf("about"));
-    const layout = items.find((it) => it.id === "layout");
-    expect(layout?.subdued).toBe(true);
+  test("hides layout completely (9 items) when authoring space is hidden", () => {
+    const ids = orderedSettingsNavItems(true).map((it) => it.id);
+    expect(ids).toEqual([
+      "workspace",
+      "accounts",
+      "practice",
+      "toolchain",
+      "extensions",
+      "ai",
+      "appearance",
+      "shortcuts",
+      "about",
+    ]);
+    expect(ids).not.toContain("layout");
+  });
+
+  test("maps sidebar/editor jumps to appearance and falls back from layout when authoring is hidden", () => {
+    expect(resolveSettingsSection("sidebar", false)).toBe("appearance");
+    expect(resolveSettingsSection("editor", false)).toBe("appearance");
+    expect(resolveSettingsSection("layout", false)).toBe("layout");
+    expect(resolveSettingsSection("layout", true)).toBe("workspace");
+
+    const prevHidden = navHidden();
+    const prevSection = settingsSection();
+    try {
+      navHidden.set([]);
+      goSettings("editor");
+      expect(settingsSection()).toBe("appearance");
+
+      goSettings("sidebar");
+      expect(settingsSection()).toBe("appearance");
+
+      settingsSection.set("layout");
+      setSpaceHidden("authoring", true);
+      expect(settingsSection()).toBe("workspace");
+    } finally {
+      navHidden.set(prevHidden);
+      settingsSection.set(prevSection);
+    }
   });
 });
 

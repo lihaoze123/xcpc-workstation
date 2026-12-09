@@ -1,7 +1,8 @@
 import { describe, expect, open, test } from "nsh/test";
 import { spaceVisible, visibleSpaces } from "./logic";
+import { navHidden, setSpaceHidden, settingsSection } from "./store";
 
-describe("Settings → 侧栏 (Phase 10 §1.2)", () => {
+describe("Settings → 外观 / 侧栏导航 (v0.12 §2.1)", () => {
   test("lists spaces in rail order, hides any top space including tools, and keeps the last one on", async () => {
     const app = await open("./navLayoutHarness.tsx", { width: 680, height: 480, platform: "linux" });
 
@@ -27,6 +28,20 @@ describe("Settings → 侧栏 (Phase 10 §1.2)", () => {
     for (const sp of ["training", "notes", "info"]) await app.press(`id:settings-nav-switch-${sp}`);
     expect(app.enabled("id:settings-nav-switch-authoring")).toBe(false);
     expect(app.texts().filter((s) => /^Ctrl\+\d$/.test(s))).toEqual(["Ctrl+1"]);
+  });
+
+  test("falls back from layout settings section when hiding authoring space", () => {
+    const prevHidden = navHidden();
+    const prevSection = settingsSection();
+    try {
+      navHidden.set([]);
+      settingsSection.set("layout");
+      setSpaceHidden("authoring", true);
+      expect(settingsSection()).toBe("workspace");
+    } finally {
+      navHidden.set(prevHidden);
+      settingsSection.set(prevSection);
+    }
   });
 
   test("allows read-only info browsing without an open workspace", () => {

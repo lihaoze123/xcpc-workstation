@@ -1,15 +1,31 @@
-// Headless test harness for `SettingsView.test.tsx` (AppearancePane theme presets).
+// Headless test harness for `SettingsView.test.tsx` (AppearancePane merged sections: theme, sidebar, editor).
 
-import { mount, signal, Text, View } from "nsh";
+import { mount, Scroll, signal, Text, View } from "nsh";
 import { languagePref } from "./i18n";
 import { AppearancePane } from "./SettingsView";
-import { activeThemePreset, hasCustomColorOverrides, type ThemePresetId } from "./theme";
+import { info, navHidden } from "./store";
+import {
+  activeThemePreset,
+  DEFAULT_EDITOR_FONT_SIZE,
+  DEFAULT_EDITOR_LIGATURES,
+  DEFAULT_EDITOR_LINE_HEIGHT,
+  hasCustomColorOverrides,
+  setEditorFontSize,
+  setEditorLigatures,
+  setEditorLineHeight,
+  type ThemePresetId,
+} from "./theme";
 import { FONT_SIZE, SPACE } from "./tokens";
 
-// Pin locale so headless tests do not depend on CI's C.UTF-8 environment.
+// Pin locale and defaults so headless tests do not depend on CI environment.
 languagePref.set("zh-CN");
 activeThemePreset.set("default");
 hasCustomColorOverrides.set(false);
+setEditorFontSize(DEFAULT_EDITOR_FONT_SIZE);
+setEditorLineHeight(DEFAULT_EDITOR_LINE_HEIGHT);
+setEditorLigatures(DEFAULT_EDITOR_LIGATURES);
+navHidden.set([]);
+info.set({ ...info(), root: "/tmp/ws" });
 
 export default function SettingsTestHarness() {
   const lastSelected = signal<string>("");
@@ -46,7 +62,9 @@ export default function SettingsTestHarness() {
           {lastSelected()}
         </Text>
       </View>
-      <AppearancePane onSelectPreset={onSelectPreset} />
+      <Scroll style={{ flex: 1 }}>
+        <AppearancePane onSelectPreset={onSelectPreset} />
+      </Scroll>
     </View>
   );
 }
