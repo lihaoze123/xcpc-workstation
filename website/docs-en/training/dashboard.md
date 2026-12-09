@@ -14,10 +14,10 @@ Switching to the **Training** space in the desktop app presents three sub-views 
 
 ### 1. Overview
 
-The Overview is a panoramic dashboard, top to bottom: **header → next contest → progress band → heatmap → Difficulty & Tags → OJ section** (cross-platform numbers first, per-OJ data last; recent to long-term). Sections are separated by whitespace only.
+The Overview is a panoramic dashboard, top to bottom: **next contest → header → progress band → heatmap → Difficulty & Tags → OJ section** (cross-platform numbers first, per-OJ data last; recent to long-term). Sections are separated by whitespace only.
 
 - **Header**: three centered columns — **Solved** (all-time, with "+N in 30 days"), **Streak** (N days, with the longest streak), and **Today** (solved, with today's submission count). These numbers are fixed and never follow the time window; zero is shown like any other number.
-- **Next contest**: when a contest is coming up, one line under the header reads "Next  contest name  in N h"; clicking it opens **Info → Schedule**. It is hidden when nothing is scheduled.
+- **Next contest**: when a contest is coming up, one line at the very top of the Overview reads "Next  contest name  in N h"; clicking it opens **Info → Schedule**. It is hidden when nothing is scheduled.
 - **Progress band**: **Skills x / y** with a progress bar opens the Skill Tree on the next node to light; **Next** (problem key, title, and topic) opens the problem on its OJ; **Achievements x / y** with the latest unlock opens the Achievements page.
 - **Past-Year Heatmap**: a rolling 52–53 week grid ending today with Monday-start weeks. Shades adapt to your own P25 / P50 / P75 daily solve counts over the past year, with a "Less → More" legend. The readout row shows today by default and switches to the hovered or pinned day (`Solved N, Hardest: <Problem> <Difficulty>`, picked by the difficulty you rated).
 - **Difficulty & Tags**: the time window on the right of the section title — **90 Days `90d`**, **Past Year `year`**, **All Time `all`** (default All) — **only affects the difficulty bars and the tag table**. Difficulty is always the one you rate yourself (Very easy / Easy / Medium / Hard / Very hard, see "Rating difficulty" below); platform-native difficulty is never counted.
