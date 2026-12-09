@@ -737,7 +737,7 @@ export function PageLoading(props: { active: boolean; size?: number; style?: Sty
   );
 }
 
-/** A flat titled group (Phase 8E-Craft D-1 & D-8): `strong` heading, optional description, no outer card frame.
+/** A flat titled group (Phase 8E-Craft D-1 & D-8, v0.12 V2): `heading` title, optional description, no outer card frame.
  *  Uses whitespace (`gap: SPACE[16]`) rather than row dividers by default; pass `divided` only for dense lists. */
 export function Section(props: {
   title?: string;
@@ -757,7 +757,7 @@ export function Section(props: {
         <View style={{ flexDirection: "row", alignItems: "flex-end", gap: SPACE[8] }}>
           <View style={{ flex: 1, gap: SPACE[2] }}>
             {props.title && (
-              <Text style={TYPE.strong} class="text-foreground">
+              <Text style={TYPE.heading} class="text-foreground">
                 {props.title}
               </Text>
             )}

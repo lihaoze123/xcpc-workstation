@@ -16,8 +16,9 @@ export const FONT_SIZE = {
   caption: 12,
   body: 13,
   strong: 14,
-  title: 18,
-  display: 26,
+  heading: 16,
+  title: 20,
+  display: 32,
 } as const;
 
 export type FontSizeToken = keyof typeof FONT_SIZE;
@@ -27,8 +28,9 @@ export const LINE_HEIGHT = {
   caption: 16,
   body: 19,
   strong: 20,
-  title: 24,
-  display: 30,
+  heading: 22,
+  title: 26,
+  display: 36,
 } as const;
 
 export const TYPE: Record<FontSizeToken, TextStyle> = {
@@ -38,16 +40,28 @@ export const TYPE: Record<FontSizeToken, TextStyle> = {
   caption: { fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption, fontWeight: FONT_WEIGHT.regular },
   /** Primary body copy, list rows, buttons, inputs, menus. */
   body: { fontSize: FONT_SIZE.body, lineHeight: LINE_HEIGHT.body, fontWeight: FONT_WEIGHT.regular },
-  /** Section headings, card titles. */
+  /** Card titles, emphasized property values. */
   strong: { fontSize: FONT_SIZE.strong, lineHeight: LINE_HEIGHT.strong, fontWeight: FONT_WEIGHT.semibold },
-  /** DetailHeader titles. */
-  title: { fontSize: FONT_SIZE.title, lineHeight: LINE_HEIGHT.title, fontWeight: FONT_WEIGHT.semibold, letterSpacing: -0.25 },
+  /** Section headings (overview sections, detail blocks, settings sections, build sections). */
+  heading: {
+    fontSize: FONT_SIZE.heading,
+    lineHeight: LINE_HEIGHT.heading,
+    fontWeight: FONT_WEIGHT.semibold,
+    letterSpacing: -0.15,
+  },
+  /** DetailHeader titles, contest names, wiki article titles. */
+  title: {
+    fontSize: FONT_SIZE.title,
+    lineHeight: LINE_HEIGHT.title,
+    fontWeight: FONT_WEIGHT.semibold,
+    letterSpacing: -0.35,
+  },
   /** Training overview hero figures (`tabular-nums`). */
   display: {
     fontSize: FONT_SIZE.display,
     lineHeight: LINE_HEIGHT.display,
     fontWeight: FONT_WEIGHT.semibold,
-    letterSpacing: -0.5,
+    letterSpacing: -0.7,
     fontVariant: ["tabular-nums"],
   },
 };

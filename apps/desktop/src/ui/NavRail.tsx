@@ -64,7 +64,7 @@ function Item(props: {
       class={
         on()
           ? "focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
-          : "hover:bg-muted/70 active:bg-accent/60 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+          : "hover:bg-sidebar-accent/55 active:bg-sidebar-accent/80 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
       }
     >
       <Icon name={SPACE_ICON[props.space]} size="lg" tone={on() ? "foreground" : "secondary-foreground"} />
@@ -138,7 +138,7 @@ export function NavRail(props: {
             transform: `translateY(${topIndicatorY()}px)`,
             ...(slideTop() ? indicatorTransition() : opacityTransition()),
           }}
-          class="bg-accent"
+          class="bg-sidebar-accent"
         />
         <View
           testID="nav-indicator-settings"
@@ -152,7 +152,7 @@ export function NavRail(props: {
             opacity: props.space === "settings" ? 1 : 0,
             ...opacityTransition(),
           }}
-          class="bg-accent"
+          class="bg-sidebar-accent"
         />
         <Each of={topList()} key={(sp) => sp}>
           {(sp) => item(sp())}

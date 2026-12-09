@@ -4,6 +4,7 @@
 
 import { describe, expect, test } from "nsh/test";
 import { FOCUS_RING, SOLID_FOCUS_RING } from "./kit";
+import { hexToOklch } from "./oklch";
 import { computeDropDeltaY, computeReleaseVelocity } from "./studio/reorder";
 import {
   activeThemePalette,
@@ -151,41 +152,45 @@ export function scanSourceForTokenViolations(file: string, source: string): Toke
 }
 
 describe("Design tokens (Phase 6D §2)", () => {
-  test("typography scale matches §2.1 exact values and restricts weights to 400 & 600", () => {
+  test("typography scale matches §5 exact values and restricts weights to 400 & 600", () => {
     expect(Object.values(FONT_WEIGHT).sort()).toEqual([400, 600]);
     expect(FONT_SIZE).toEqual({
       micro: 11,
       caption: 12,
       body: 13,
       strong: 14,
-      title: 18,
-      display: 26,
+      heading: 16,
+      title: 20,
+      display: 32,
     });
     expect(LINE_HEIGHT).toEqual({
       micro: 14,
       caption: 16,
       body: 19,
       strong: 20,
-      title: 24,
-      display: 30,
+      heading: 22,
+      title: 26,
+      display: 36,
     });
     expect(TYPE.micro).toEqual({ fontSize: 11, lineHeight: 14, fontWeight: 600 });
     expect(TYPE.caption).toEqual({ fontSize: 12, lineHeight: 16, fontWeight: 400 });
     expect(TYPE.body).toEqual({ fontSize: 13, lineHeight: 19, fontWeight: 400 });
     expect(TYPE.strong).toEqual({ fontSize: 14, lineHeight: 20, fontWeight: 600 });
-    expect(TYPE.title).toEqual({ fontSize: 18, lineHeight: 24, fontWeight: 600, letterSpacing: -0.25 });
+    expect(TYPE.heading).toEqual({ fontSize: 16, lineHeight: 22, fontWeight: 600, letterSpacing: -0.15 });
+    expect(TYPE.title).toEqual({ fontSize: 20, lineHeight: 26, fontWeight: 600, letterSpacing: -0.35 });
     expect(TYPE.display).toEqual({
-      fontSize: 26,
-      lineHeight: 30,
+      fontSize: 32,
+      lineHeight: 36,
       fontWeight: 600,
-      letterSpacing: -0.5,
+      letterSpacing: -0.7,
       fontVariant: ["tabular-nums"],
     });
   });
 
-  test("tracking and font stacks match Phase 6E §1 & §3", () => {
-    expect(TYPE.title.letterSpacing).toBe(-0.25);
-    expect(TYPE.display.letterSpacing).toBe(-0.5);
+  test("tracking and font stacks match Phase 6E §1 & §3 and v0.12 V2", () => {
+    expect(TYPE.heading.letterSpacing).toBe(-0.15);
+    expect(TYPE.title.letterSpacing).toBe(-0.35);
+    expect(TYPE.display.letterSpacing).toBe(-0.7);
     expect(TYPE.micro.letterSpacing).toBeUndefined();
     expect(TYPE.caption.letterSpacing).toBeUndefined();
     expect(TYPE.body.letterSpacing).toBeUndefined();
@@ -308,13 +313,26 @@ describe("Dark mode WCAG contrast invariants (dark-mode-ui-polish §3)", () => {
     BASE_DARK_THEME.card,
     BASE_DARK_THEME.popover,
     BASE_DARK_THEME.accent,
+    BASE_DARK_THEME["sidebar-accent"],
   ];
   const lightSurfaces = [
     BASE_LIGHT_THEME.background,
     BASE_LIGHT_THEME.card,
     BASE_LIGHT_THEME.popover,
     BASE_LIGHT_THEME.accent,
+    BASE_LIGHT_THEME["sidebar-accent"],
   ];
+
+  test("default shell/panel/selected-shell tokens match v0.12 V1 spec", () => {
+    expect(BASE_LIGHT_THEME.background).toBe("#F4F4F5");
+    expect(BASE_LIGHT_THEME.card).toBe("#FFFFFF");
+    expect(BASE_LIGHT_THEME.accent).toBe("#EBEBED");
+    expect(BASE_LIGHT_THEME["sidebar-accent"]).toBe("#E4E4E7");
+    expect(BASE_DARK_THEME.background).toBe("#09090B");
+    expect(BASE_DARK_THEME.card).toBe("#141416");
+    expect(BASE_DARK_THEME.accent).toBe("#232327");
+    expect(BASE_DARK_THEME["sidebar-accent"]).toBe("#232327");
+  });
 
   test("dark foreground, muted-foreground, and text accent (ring) meet WCAG AA >= 4.5:1 across all surfaces", () => {
     for (const bg of darkSurfaces) {
@@ -365,6 +383,19 @@ describe("Theme presets WCAG AA guardrails & brand-color linkage (theme-presets 
       expect(light.secondary).toBe(light.muted);
       expect(dark.secondary).toBe(dark.muted);
       expect(dark.popover).toBe(dark.muted);
+      expect(dark["sidebar-accent"]).toBe(dark.accent);
+
+      // V1 shell/panel/shell-selected separation invariants in OKLCH
+      const lightCardOklch = hexToOklch(light.card)!;
+      const lightBgOklch = hexToOklch(light.background)!;
+      const lightShellSelOklch = hexToOklch(light["sidebar-accent"])!;
+      expect(lightCardOklch.l - lightBgOklch.l).toBeGreaterThanOrEqual(0.025);
+      expect(lightBgOklch.c).toBeLessThanOrEqual(0.0085);
+      expect(lightBgOklch.l - lightShellSelOklch.l).toBeGreaterThanOrEqual(0.04);
+
+      const darkBgOklch = hexToOklch(dark.background)!;
+      const darkCardOklch = hexToOklch(dark.card)!;
+      expect(darkCardOklch.l - darkBgOklch.l).toBeGreaterThanOrEqual(0.045);
 
       // White text (#FFFFFF) on primary & sidebar-primary >= 4.5:1 in both modes
       for (const palette of [light, dark]) {
@@ -372,17 +403,51 @@ describe("Theme presets WCAG AA guardrails & brand-color linkage (theme-presets 
         expect(contrastRatio("#FFFFFF", palette["sidebar-primary"])).toBeGreaterThanOrEqual(4.5);
       }
 
-      // ring (text accent / focus ring) on card, popover, accent >= 4.5:1 in both modes
+      // foreground and ring (text accent / focus ring) on card, popover, accent, sidebar-accent >= 4.5:1 in both modes
       for (const palette of [light, dark]) {
-        for (const surface of [palette.card, palette.popover, palette.accent]) {
+        for (const surface of [palette.card, palette.popover, palette.accent, palette["sidebar-accent"]]) {
+          expect(contrastRatio(palette.foreground, surface)).toBeGreaterThanOrEqual(4.5);
           expect(contrastRatio(palette.ring, surface)).toBeGreaterThanOrEqual(4.5);
         }
       }
 
-      // Dark mode muted-foreground on card, popover, accent >= 4.5:1
-      for (const surface of [dark.card, dark.popover, dark.accent]) {
+      // Dark mode muted-foreground on card, popover, accent, sidebar-accent >= 4.5:1
+      for (const surface of [dark.card, dark.popover, dark.accent, dark["sidebar-accent"]]) {
         expect(contrastRatio(dark["muted-foreground"], surface)).toBeGreaterThanOrEqual(4.5);
       }
+    }
+  });
+
+  test("all 9 presets × 2 modes heatmap palettes separate level 0 from canvas/card and level 0 from level 1 (v0.12 V3)", () => {
+    try {
+      for (const preset of THEME_PRESETS) {
+        applyThemeOverrides({ preset: preset.id, lightColors: [], darkColors: [] });
+        const pal = activeThemePalette();
+
+        // Light mode: level 0 separated from both white card and --bg-canvas; level 0 -> level 1 sharp perceptual step
+        const lLevels = [0, 1, 2, 3, 4].map((lv) => hexToOklch(heatmapLevelColor(lv, false))!);
+        const lCard = hexToOklch(pal.light.card)!;
+        const lCanvas = hexToOklch(pal.light.background)!;
+        expect(lCard.l - lLevels[0].l).toBeGreaterThanOrEqual(0.05);
+        expect(Math.abs(lCanvas.l - lLevels[0].l)).toBeGreaterThanOrEqual(0.025);
+        expect(lLevels[0].l - lLevels[1].l).toBeGreaterThanOrEqual(0.1);
+        for (let i = 1; i < 4; i++) {
+          expect(lLevels[i].l).toBeGreaterThan(lLevels[i + 1].l);
+        }
+
+        // Dark mode: level 0 separated from both --bg-canvas and card; level 0 -> level 1 sharp perceptual step
+        const dLevels = [0, 1, 2, 3, 4].map((lv) => hexToOklch(heatmapLevelColor(lv, true))!);
+        const dCanvas = hexToOklch(pal.dark.background)!;
+        const dCard = hexToOklch(pal.dark.card)!;
+        expect(dLevels[0].l - dCanvas.l).toBeGreaterThanOrEqual(0.09);
+        expect(dLevels[0].l - dCard.l).toBeGreaterThanOrEqual(0.05);
+        expect(dLevels[1].l - dLevels[0].l).toBeGreaterThanOrEqual(0.11);
+        for (let i = 1; i < 4; i++) {
+          expect(dLevels[i + 1].l).toBeGreaterThan(dLevels[i].l);
+        }
+      }
+    } finally {
+      applyThemeOverrides({ preset: "default", lightColors: [], darkColors: [] });
     }
   });
 
@@ -424,7 +489,7 @@ describe("Theme presets WCAG AA guardrails & brand-color linkage (theme-presets 
       expect(heatmapLevelColor(4, false)).toBe("#96425A");
       expect(heatmapLevelColor(4, false)).not.toBe(defaultHeatmapLight);
       expect(heatmapLevelColor(4, true)).not.toBe(defaultHeatmapDark);
-      expect(heatmapLevelColor(0, false)).toBe("#F8F2F3");
+      expect(heatmapLevelColor(0, false)).toBe("#ECE8E9");
       expect(heatmapLevelColor(0, true)).toBe("#272021");
 
       const roseSkillLight = skillTreePalette(false);
@@ -441,7 +506,7 @@ describe("Theme presets WCAG AA guardrails & brand-color linkage (theme-presets 
       const roseVarsLight = buildThemeCssVars("light");
       const roseVarsDark = buildThemeCssVars("dark");
       expect(roseVarsLight["--xcpc-primary"]).toBe("#96425A");
-      expect(roseVarsLight["--xcpc-bg"]).toBe("#FDF9FA");
+      expect(roseVarsLight["--xcpc-bg"]).toBe("#F8F3F4");
       expect(roseVarsDark["--xcpc-primary"]).toBe("#A04761");
       expect(roseVarsDark["--xcpc-bg"]).toBe("#0B0809");
 
@@ -454,7 +519,7 @@ describe("Theme presets WCAG AA guardrails & brand-color linkage (theme-presets 
       expect(activeThemePreset()).toBe("rose-blush");
       expect(hasCustomColorOverrides()).toBe(true);
       expect(activeThemePalette().light.primary).toBe("#123456");
-      expect(activeThemePalette().light.background).toBe("#FDF9FA");
+      expect(activeThemePalette().light.background).toBe("#F8F3F4");
       expect(activeThemePalette().dark.ring).toBe("#ABCDEF");
       expect(buildThemeCssVars("light")["--xcpc-primary"]).toBe("#123456");
       expect(heatmapLevelColor(4, false)).toBe("#123456");

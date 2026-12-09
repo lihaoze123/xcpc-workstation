@@ -635,39 +635,45 @@ export function buildRollingHeatmapGrid(
   return { weeks, days, monthStarts };
 }
 
-// Fallback 5-step teal-blue scale (§3.4); dynamically derived in OKLCH from `activeThemePalette()` below.
-const COUNT_PALETTE_LIGHT = ["#EFEFF1", "#CBE5EE", "#7DC0D6", "#2B92B3", "#0B6989"];
-const COUNT_PALETTE_DARK = ["#1B1B1F", "#113B4A", "#13617C", "#1689B0", "#45C4E8"];
+// Fallback 5-step teal-blue scale (§3.4, v0.12 V3); dynamically derived in OKLCH from `activeThemePalette()` below.
+const COUNT_PALETTE_LIGHT = ["#E9E9EA", "#A3CBDF", "#70ABC6", "#4089A9", "#0B6989"];
+const COUNT_PALETTE_DARK = ["#232327", "#0A4C62", "#197290", "#3098BE", "#54C0E9"];
 
 function buildHeatmapPalette(dark: boolean): readonly string[] {
   const pal = activeThemePalette();
   if (dark) {
-    // Q9: lift dark level-0 cell to elevated surface so empty cells remain distinguishable from card bg.
-    const empty = pal.dark.accent ?? pal.dark.border ?? "#2C2E33";
+    // Q9 + v0.12 V3: level-0 sits clearly above both shell (`--bg-canvas`) and card (`--bg-surface`);
+    // level-1 jumps sharply in perceptual lightness + chroma so active days read immediately.
+    const empty = pal.dark.accent ?? pal.dark.border ?? COUNT_PALETTE_DARK[0];
     const anchor = pal.dark.ring ?? "#249AC2";
     const base = hexToOklch(anchor);
     if (!base) return COUNT_PALETTE_DARK;
-    const lowL = 0.33;
-    const topL = Math.max(0.74, base.l);
+    const lowL = 0.39;
+    const topL = Math.max(0.76, base.l);
     return [
       empty,
-      oklchToHex({ l: lowL, c: base.c * 0.45, h: base.h }),
-      oklchToHex({ l: lowL + (topL - lowL) * 0.33, c: base.c * 0.72, h: base.h }),
-      oklchToHex({ l: lowL + (topL - lowL) * 0.66, c: base.c * 0.92, h: base.h }),
+      oklchToHex({ l: lowL, c: base.c * 0.62, h: base.h }),
+      oklchToHex({ l: lowL + (topL - lowL) * 0.34, c: base.c * 0.8, h: base.h }),
+      oklchToHex({ l: lowL + (topL - lowL) * 0.67, c: base.c * 0.94, h: base.h }),
       oklchToHex({ l: topL, c: base.c, h: base.h }),
     ];
   }
-  const empty = pal.light.muted ?? COUNT_PALETTE_LIGHT[0];
+  // v0.12 V3: level-0 separates cleanly from both white card (`L=1.0`) and shell `--bg-canvas` (`L≈0.967`),
+  // while level-1 drops to `L=0.82` with stronger chroma (`ΔL ≥ 0.11`) for instant visual separation.
+  const canvasOklch = hexToOklch(pal.light.background ?? "#F4F4F5");
+  const empty = canvasOklch
+    ? oklchToHex({ l: 0.935, c: Math.min(canvasOklch.c, 0.004), h: canvasOklch.h })
+    : COUNT_PALETTE_LIGHT[0];
   const anchor = pal.light.primary ?? "#0B6989";
   const base = hexToOklch(anchor);
   if (!base) return COUNT_PALETTE_LIGHT;
-  const hiL = 0.9;
+  const hiL = 0.82;
   const loL = base.l;
   return [
     empty,
-    oklchToHex({ l: hiL, c: base.c * 0.35, h: base.h }),
-    oklchToHex({ l: loL + (hiL - loL) * 0.67, c: base.c * 0.7, h: base.h }),
-    oklchToHex({ l: loL + (hiL - loL) * 0.33, c: base.c * 0.92, h: base.h }),
+    oklchToHex({ l: hiL, c: base.c * 0.55, h: base.h }),
+    oklchToHex({ l: loL + (hiL - loL) * 0.67, c: base.c * 0.78, h: base.h }),
+    oklchToHex({ l: loL + (hiL - loL) * 0.33, c: base.c * 0.94, h: base.h }),
     anchor.toUpperCase(),
   ];
 }

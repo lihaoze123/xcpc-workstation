@@ -8,11 +8,12 @@ export { token };
 // --bg-paper-stage `sidebar`, --border-subtle `border`, --border-strong `input`,
 // --text-secondary `secondary-foreground`, --text-muted `muted-foreground`,
 // --accent-primary `primary`, --accent-hover `sidebar-primary`, the selected state's
-// light gray `accent` (one step above the `muted` hover),
+// light gray `accent` (one step above the `muted` hover), the shell's selected state
+// `--bg-selected-shell` `sidebar-accent` (one step deeper than `--bg-canvas` for NavRail),
 // a warning's amber `chart-4`, solid danger button fill `chart-5` (split from
 // `destructive` text so dark-mode white-on-red buttons keep ≥4.5:1 contrast).
 export const BASE_LIGHT_THEME: Record<string, string> = {
-  background: "#FAFAFA",
+  background: "#F4F4F5",
   foreground: "#09090B",
   card: "#FFFFFF",
   "card-foreground": "#09090B",
@@ -30,6 +31,7 @@ export const BASE_LIGHT_THEME: Record<string, string> = {
   "secondary-foreground": "#52525B",
   sidebar: "#E4E4E7",
   "sidebar-primary": "#09546D",
+  "sidebar-accent": "#E4E4E7",
   "chart-2": "#15803D",
   "chart-4": "#B45309",
   "chart-5": "#B91C1C",
@@ -40,7 +42,7 @@ export const BASE_LIGHT_THEME: Record<string, string> = {
 export const BASE_DARK_THEME: Record<string, string> = {
   background: "#09090B",
   foreground: "#FAFAFA",
-  card: "#111113",
+  card: "#141416",
   "card-foreground": "#FAFAFA",
   popover: "#18181B",
   "popover-foreground": "#FAFAFA",
@@ -56,6 +58,7 @@ export const BASE_DARK_THEME: Record<string, string> = {
   "secondary-foreground": "#A1A1AA",
   sidebar: "#141417",
   "sidebar-primary": "#0C6F91",
+  "sidebar-accent": "#232327",
   "chart-2": "#4ADE80",
   "chart-4": "#FBBF24",
   "chart-5": "#DC2626",
@@ -128,7 +131,7 @@ export interface ThemePresetMeta {
   dark: Record<string, string>;
 }
 
-/** Built-in soft-tint + accent color presets (docs/specs/theme-presets.md §3). */
+/** Built-in soft-tint + accent color presets (docs/specs/theme-presets.md §3, v0.12 V1 OKLCH re-derivation). */
 export const THEME_PRESETS: readonly ThemePresetMeta[] = [
   {
     id: "default",
@@ -136,7 +139,7 @@ export const THEME_PRESETS: readonly ThemePresetMeta[] = [
     swatchBg: "#E4E4E7",
     swatchAccent: "#0B6989",
     light: {
-      background: "#FAFAFA",
+      background: "#F4F4F5",
       muted: "#F4F4F5",
       secondary: "#F4F4F5",
       accent: "#EBEBED",
@@ -145,11 +148,12 @@ export const THEME_PRESETS: readonly ThemePresetMeta[] = [
       sidebar: "#E4E4E7",
       primary: "#0B6989",
       "sidebar-primary": "#09546D",
+      "sidebar-accent": "#E4E4E7",
       ring: "#0B6989",
     },
     dark: {
       background: "#09090B",
-      card: "#111113",
+      card: "#141416",
       popover: "#18181B",
       muted: "#18181B",
       secondary: "#18181B",
@@ -159,6 +163,7 @@ export const THEME_PRESETS: readonly ThemePresetMeta[] = [
       sidebar: "#141417",
       primary: "#0E7FA6",
       "sidebar-primary": "#0C6F91",
+      "sidebar-accent": "#232327",
       ring: "#249AC2",
     },
   },
@@ -168,7 +173,7 @@ export const THEME_PRESETS: readonly ThemePresetMeta[] = [
     swatchBg: "#D8E8DD",
     swatchAccent: "#396F4F",
     light: {
-      background: "#F8FBF9",
+      background: "#F1F5F3",
       muted: "#F1F5F2",
       secondary: "#F1F5F2",
       accent: "#E6EEE8",
@@ -177,11 +182,12 @@ export const THEME_PRESETS: readonly ThemePresetMeta[] = [
       sidebar: "#E4E4E7",
       primary: "#396F4F",
       "sidebar-primary": "#2C5F41",
+      "sidebar-accent": "#E0E6E2",
       ring: "#396F4F",
     },
     dark: {
       background: "#080A08",
-      card: "#0F1210",
+      card: "#131513",
       popover: "#161917",
       muted: "#161917",
       secondary: "#161917",
@@ -191,6 +197,7 @@ export const THEME_PRESETS: readonly ThemePresetMeta[] = [
       sidebar: "#141417",
       primary: "#3C7653",
       "sidebar-primary": "#316647",
+      "sidebar-accent": "#1E2420",
       ring: "#7EBB94",
     },
   },
@@ -200,7 +207,7 @@ export const THEME_PRESETS: readonly ThemePresetMeta[] = [
     swatchBg: "#D7E5F1",
     swatchAccent: "#1A6AA1",
     light: {
-      background: "#F8FAFD",
+      background: "#F1F5F8",
       muted: "#F1F5F8",
       secondary: "#F1F5F8",
       accent: "#E5EDF4",
@@ -209,11 +216,12 @@ export const THEME_PRESETS: readonly ThemePresetMeta[] = [
       sidebar: "#E4E4E7",
       primary: "#1A6AA1",
       "sidebar-primary": "#0B5A8D",
+      "sidebar-accent": "#DFE5EA",
       ring: "#1A6AA1",
     },
     dark: {
       background: "#08090B",
-      card: "#0F1113",
+      card: "#121516",
       popover: "#16191B",
       muted: "#16191B",
       secondary: "#16191B",
@@ -223,6 +231,7 @@ export const THEME_PRESETS: readonly ThemePresetMeta[] = [
       sidebar: "#141417",
       primary: "#1E71AC",
       "sidebar-primary": "#126298",
+      "sidebar-accent": "#1E2327",
       ring: "#6FB2E9",
     },
   },
@@ -232,7 +241,7 @@ export const THEME_PRESETS: readonly ThemePresetMeta[] = [
     swatchBg: "#E3E1F1",
     swatchAccent: "#64549B",
     light: {
-      background: "#FAFAFD",
+      background: "#F4F4F8",
       muted: "#F4F3F8",
       secondary: "#F4F3F8",
       accent: "#ECEAF3",
@@ -241,11 +250,12 @@ export const THEME_PRESETS: readonly ThemePresetMeta[] = [
       sidebar: "#E4E4E7",
       primary: "#64549B",
       "sidebar-primary": "#544686",
+      "sidebar-accent": "#E4E3EA",
       ring: "#64549B",
     },
     dark: {
       background: "#09090B",
-      card: "#111113",
+      card: "#141416",
       popover: "#18181B",
       muted: "#18181B",
       secondary: "#18181B",
@@ -255,6 +265,7 @@ export const THEME_PRESETS: readonly ThemePresetMeta[] = [
       sidebar: "#141417",
       primary: "#6B5BA5",
       "sidebar-primary": "#5D4E92",
+      "sidebar-accent": "#222127",
       ring: "#AC9FE8",
     },
   },
@@ -264,7 +275,7 @@ export const THEME_PRESETS: readonly ThemePresetMeta[] = [
     swatchBg: "#D5E8E1",
     swatchAccent: "#1F7059",
     light: {
-      background: "#F8FBFA",
+      background: "#F1F5F4",
       muted: "#F0F5F3",
       secondary: "#F0F5F3",
       accent: "#E4EFEA",
@@ -273,11 +284,12 @@ export const THEME_PRESETS: readonly ThemePresetMeta[] = [
       sidebar: "#E4E4E7",
       primary: "#1F7059",
       "sidebar-primary": "#115F4A",
+      "sidebar-accent": "#DFE7E3",
       ring: "#1F7059",
     },
     dark: {
       background: "#080A09",
-      card: "#0F1211",
+      card: "#121514",
       popover: "#161918",
       muted: "#161918",
       secondary: "#161918",
@@ -287,6 +299,7 @@ export const THEME_PRESETS: readonly ThemePresetMeta[] = [
       sidebar: "#141417",
       primary: "#21785F",
       "sidebar-primary": "#156852",
+      "sidebar-accent": "#1D2421",
       ring: "#6BC2A5",
     },
   },
@@ -296,7 +309,7 @@ export const THEME_PRESETS: readonly ThemePresetMeta[] = [
     swatchBg: "#F1DDE1",
     swatchAccent: "#96425A",
     light: {
-      background: "#FDF9FA",
+      background: "#F8F3F4",
       muted: "#F8F2F3",
       secondary: "#F8F2F3",
       accent: "#F3E9EB",
@@ -305,11 +318,12 @@ export const THEME_PRESETS: readonly ThemePresetMeta[] = [
       sidebar: "#E4E4E7",
       primary: "#96425A",
       "sidebar-primary": "#81354C",
+      "sidebar-accent": "#EAE2E4",
       ring: "#96425A",
     },
     dark: {
       background: "#0B0809",
-      card: "#131011",
+      card: "#161314",
       popover: "#1B1718",
       muted: "#1B1718",
       secondary: "#1B1718",
@@ -319,6 +333,7 @@ export const THEME_PRESETS: readonly ThemePresetMeta[] = [
       sidebar: "#141417",
       primary: "#A04761",
       "sidebar-primary": "#8D3C53",
+      "sidebar-accent": "#272021",
       ring: "#E38EA3",
     },
   },
@@ -328,7 +343,7 @@ export const THEME_PRESETS: readonly ThemePresetMeta[] = [
     swatchBg: "#DFE6D6",
     swatchAccent: "#58693C",
     light: {
-      background: "#F9FBF8",
+      background: "#F3F5F1",
       muted: "#F3F5F1",
       secondary: "#F3F5F1",
       accent: "#EAEDE5",
@@ -337,11 +352,12 @@ export const THEME_PRESETS: readonly ThemePresetMeta[] = [
       sidebar: "#E4E4E7",
       primary: "#58693C",
       "sidebar-primary": "#495930",
+      "sidebar-accent": "#E3E6DF",
       ring: "#58693C",
     },
     dark: {
       background: "#090908",
-      card: "#11120F",
+      card: "#141512",
       popover: "#181916",
       muted: "#181916",
       secondary: "#181916",
@@ -351,6 +367,7 @@ export const THEME_PRESETS: readonly ThemePresetMeta[] = [
       sidebar: "#141417",
       primary: "#5D6F3F",
       "sidebar-primary": "#506034",
+      "sidebar-accent": "#21231D",
       ring: "#A2B781",
     },
   },
@@ -360,7 +377,7 @@ export const THEME_PRESETS: readonly ThemePresetMeta[] = [
     swatchBg: "#DCE3F2",
     swatchAccent: "#435AA0",
     light: {
-      background: "#F9FAFD",
+      background: "#F3F4F8",
       muted: "#F2F4F8",
       secondary: "#F2F4F8",
       accent: "#E8ECF4",
@@ -369,11 +386,12 @@ export const THEME_PRESETS: readonly ThemePresetMeta[] = [
       sidebar: "#E4E4E7",
       primary: "#435AA0",
       "sidebar-primary": "#364B8B",
+      "sidebar-accent": "#E2E4EB",
       ring: "#435AA0",
     },
     dark: {
       background: "#08090B",
-      card: "#101113",
+      card: "#131417",
       popover: "#17181B",
       muted: "#17181B",
       secondary: "#17181B",
@@ -383,6 +401,7 @@ export const THEME_PRESETS: readonly ThemePresetMeta[] = [
       sidebar: "#141417",
       primary: "#4A63AC",
       "sidebar-primary": "#3E5598",
+      "sidebar-accent": "#202228",
       ring: "#8AA5ED",
     },
   },
@@ -392,7 +411,7 @@ export const THEME_PRESETS: readonly ThemePresetMeta[] = [
     swatchBg: "#F0DFD7",
     swatchAccent: "#9F4D1A",
     light: {
-      background: "#FCF9F8",
+      background: "#F8F3F1",
       muted: "#F8F3F1",
       secondary: "#F8F3F1",
       accent: "#F3EAE5",
@@ -401,11 +420,12 @@ export const THEME_PRESETS: readonly ThemePresetMeta[] = [
       sidebar: "#E4E4E7",
       primary: "#9F4D1A",
       "sidebar-primary": "#8B3F0E",
+      "sidebar-accent": "#EAE3DF",
       ring: "#9F4D1A",
     },
     dark: {
       background: "#0B0908",
-      card: "#13110F",
+      card: "#161412",
       popover: "#1B1816",
       muted: "#1B1816",
       secondary: "#1B1816",
@@ -415,6 +435,7 @@ export const THEME_PRESETS: readonly ThemePresetMeta[] = [
       sidebar: "#141417",
       primary: "#A8511C",
       "sidebar-primary": "#944512",
+      "sidebar-accent": "#27211E",
       ring: "#ED9A6F",
     },
   },
@@ -563,11 +584,11 @@ export function sheetRim(): string {
   return colorScheme() === "dark" ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0)";
 }
 
-/** Ambient shadow (light) + `sheet-rim` inner highlight (dark) for the inset workspace panel (§3). */
+/** Ambient shadow (light) + `sheet-rim` inner highlight (dark) for the inset workspace panel (§4, v0.12 V1). */
 export function panelShadow(): string {
   return colorScheme() === "dark"
-    ? `0 1px 2px rgba(0,0,0,0.28), inset 0 0 0 1px ${sheetRim()}`
-    : "0 1px 2px rgba(0,0,0,0.035)";
+    ? `0 1px 3px rgba(0,0,0,0.5), inset 0 0 0 1px ${sheetRim()}`
+    : "0 1px 3px rgba(0,0,0,0.06)";
 }
 
 /** Modal backdrop scrim color: deeper in dark mode for clear layer separation. */
