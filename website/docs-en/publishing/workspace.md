@@ -18,7 +18,7 @@ my-xcpc/
 │       ├── meta.toml         # Title, URL, limits, checker, and elapsed stopwatch time
 │       ├── main.cpp          # Solution source file
 │       └── samples/          # Sample I/O files (01.in / 01.ans ...)
-├── notes/                    # Memos-style rich-text notes (one Markdown file per note)
+├── notes/                    # Timeline rich-text notes (one Markdown file per note)
 │   ├── 20261209-103000.md    # Frontmatter links and inline #tags
 │   └── assets/               # Pasted note images
 ├── training/                 # Training & progression data (Git-tracked)

@@ -134,7 +134,7 @@ xcpc env setup --editor clangd --dir ~/XCPC
 
 ## 4. 配置 Competitive Companion 浏览器一键接题
 
-XCPC Workstation 内建与 **Competitive Companion** 兼容的本地接题监听服务，无需额外安装独立 CPH 插件即可一键把浏览器中的题目和样例拉入本地做题队列。
+XCPC Workstation 内建与 **Competitive Companion** 兼容的本地接题监听服务，无需额外安装独立接题插件即可一键把浏览器中的题目和样例拉入本地做题队列。
 
 1. **安装浏览器扩展**：在 Chrome Web Store 或 Firefox Add-ons 安装 [Competitive Companion](https://github.com/jmerle/competitive-companion)。
 2. **确认监听端口**：
@@ -158,4 +158,4 @@ xcpc practice listen --port 10043 --once
 
 - [快速上手](./quickstart.md)：沿着选手路线走通接题、做题小窗评测、本地 VP 与笔记复盘。
 - [做题队列与悬浮小窗](../training/practice-workbench.md)：了解做题目录结构、胶囊态快捷键、自定义测试点与三文件对拍。
-- [常见问题（FAQ）](../reference/faq.md)：遇到国内 OJ 登录、CPH 接题失败或 `snippets.h` 补全问题时快速排查。
+- [常见问题（FAQ）](../reference/faq.md)：遇到国内 OJ 登录、浏览器接题失败或 `snippets.h` 补全问题时快速排查。

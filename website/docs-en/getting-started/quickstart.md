@@ -11,7 +11,7 @@ Pick the track that matches what you want to do first — you can get up and run
 3. Enter your Codeforces / AtCoder handles in the onboarding card or **Settings → Accounts**. To add Luogu, NowCoder, or QOJ individually, click **Add OJ…** at the bottom to install the official extension in place and complete built-in web sign-in if required.
 4. Once verified, incremental sync starts automatically. Open **Training → Overview** for your past-year heatmap, 5-level self-rated difficulty distribution, tag breakdown, and per-OJ Rating curves, and explore **Skill Tree**, **Problem Sheets**, and **Achievements** in the same space.
 
-### 2. CPH Capture & Floating Practice Window
+### 2. Browser Capture & Floating Practice Window
 
 After completing [C++ & Editor Environment](./cpp-environment.md), run through your daily solving loop:
 
@@ -27,7 +27,7 @@ After completing [C++ & Editor Environment](./cpp-environment.md), run through y
    - **Schedule / Directory / Feeds**: Check upcoming contests, maintain favorite links and group IDs, and read official announcements plus custom RSS / Atom / JSON Feeds with `j` / `k` keyboard navigation.
    - **Boards & Local VP**: Install a standings source via **Get More** or import local `.srk.json` / XCPCIO / CLICS files. Open any spoiler-free contest page and click **Start VP** for a 5-hour live frozen simulation with pinned team-row keyboard scoring, post-contest unfreeze, and suggested upsolve order.
    - **Offline Wiki**: Install an offline knowledge pack or mount a local `git clone` of OI-wiki / CP-Algorithms for millisecond full-text search and offline KaTeX rendering.
-2. Switch to **Notes**: Write ideas, mistake logs, and VP postmortems in a Memos-style stream with KaTeX math, `/` slash commands, `#tag` filters, and `@` links to problems, VPs, wiki pages, skill nodes, and snippets. Promote reusable code blocks into **Snippets** in one click, and typeset a print-grade **Team Reference Document (TRD)** before contests.
+2. Switch to **Notes**: Write ideas, mistake logs, and VP postmortems in a timeline stream with KaTeX math, `/` slash commands, `#tag` filters, and `@` links to problems, VPs, wiki pages, skill nodes, and snippets. Promote reusable code blocks into **Snippets** in one click, and typeset a print-grade **Team Reference Document (TRD)** before contests.
 3. Toggle the **Built-in AI Companion Panel** on the right anytime to ask directly about the problem, snippet, note, or VP currently open (e.g., "check edge cases in this solution", "review this VP") — or turn off the master switch in **Settings → AI** for zero UI trace.
 
 ---
@@ -84,7 +84,7 @@ xcpc -w ./my-xcpc export xcpc contest welcome-round
 ## Continue Exploring
 
 - Multi-platform sync, floating practice window, skill tree, and sheets: [Training & Practice](../training/index.md)
-- Memos rich-text notes and bidirectional links: [Notes](../notes/index.md)
+- Rich-text notes timeline and bidirectional links: [Notes](../notes/index.md)
 - Schedule, directory, feeds, offline standings & local VP, and offline wiki: [Info Hub](../info/index.md)
 - `snippets.h` single-file bundler, three-source verification, and TRD publishing: [Snippets & TRD](../templates-trd/index.md)
 - Built-in AI companion panel and external MCP clients: [Built-in AI Assistant](../cli-mcp/builtin-ai.md) · [MCP Server](../cli-mcp/mcp.md)

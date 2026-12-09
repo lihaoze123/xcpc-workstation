@@ -39,15 +39,15 @@
 
 ### 2. 本地做题闭环与富文本笔记复盘
 
-- **CPH 接题、悬浮做题小窗与本地评测**：内建 Competitive Companion 本地监听（默认端口 `10043`），在浏览器一键把题目与样例接入本地做题队列；贴边置顶的独立做题小窗支持保存即自动评测、逐行差异对照、单文件展开复制，以及仅占单行高度的**胶囊态**（单屏写代码不遮挡编辑器）。配套无工作区依赖的 `xcpc env`、`xcpc run`、`xcpc stress` 与 `xcpc practice` 命令行，开箱完成编译器体检、VS Code / `clangd` 配置与 `bits/stdc++.h.gch` 预编译头缓存。
-- **Memos 式富文本笔记与双向关联**：在「笔记」空间随手记录思路、错题与赛后复盘，支持流式与全屏富文本编辑、KaTeX 公式、`/` 斜杠命令、`#tag` 分类、`@` 关联题目 / VP / 百科词条 / 技能节点 / 算法模板，以及一键沉淀为个人算法模板。
+- **浏览器一键接题、悬浮做题小窗与本地评测**：内建 Competitive Companion 本地监听（默认端口 `10043`），在浏览器一键把题目与样例接入本地做题队列；贴边置顶的独立做题小窗支持保存即自动评测、逐行差异对照、单文件展开复制，以及仅占单行高度的**胶囊态**（单屏写代码不遮挡编辑器）。配套无工作区依赖的 `xcpc env`、`xcpc run`、`xcpc stress` 与 `xcpc practice` 命令行，开箱完成编译器体检、VS Code / `clangd` 配置与 `bits/stdc++.h.gch` 预编译头缓存。
+- **时间流富文本笔记与双向关联**：在「笔记」空间随手记录思路、错题与赛后复盘，支持流式与全屏富文本编辑、KaTeX 公式、`/` 斜杠命令、`#tag` 分类、`@` 关联题目 / VP / 百科词条 / 技能节点 / 算法模板，以及一键沉淀为个人算法模板。
 
 <p align="center">
   <img src="./docs/images/practice.png" width="100%" alt="XCPC Workstation 做题队列与贴边置顶做题小窗评测实景" />
 </p>
 
 <p align="center">
-  <img src="./docs/images/notes.png" width="100%" alt="XCPC Workstation 笔记空间：Memos 式富文本复盘时间流、公式与双向关联" />
+  <img src="./docs/images/notes.png" width="100%" alt="XCPC Workstation 笔记空间：富文本复盘时间流、公式与双向关联" />
 </p>
 
 ### 3. 备赛信息中心

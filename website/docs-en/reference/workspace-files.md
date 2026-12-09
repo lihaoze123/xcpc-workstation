@@ -26,7 +26,7 @@ Located in the user's global data directory at `<dataDir>/practice.toml` (option
 | `[platform_aliases]` | `table` | No | Built-in short names | Map from canonical platform names to short directory names (e.g. `codeforces = "cf"`, `atcoder = "atc"`). |
 | `skeleton_default` | `string` | No | Built-in template | Global default C++ skeleton supporting `{{title}}`, `{{url}}`, `{{platform}}`, `{{id}}`, and `{{date}}`. |
 | `[skeleton_by_platform]` | `table` | No | `{}` | Per-platform C++ skeleton overrides (keyed by platform name or alias). |
-| `companion_enabled` | `bool` | No | `false` | Whether the desktop Competitive Companion (CPH) receiver is enabled. |
+| `companion_enabled` | `bool` | No | `false` | Whether the desktop Competitive Companion browser capture listener is enabled. |
 | `companion_ports` | `u16[]` | No | `[10043]` | Localhost-only (`127.0.0.1`) listening ports for the receiver. |
 | `companion_action` | `string` | No | `"notify"` | Action after receiving a problem: `"notify"`, `"open"` (open in floating practice window), or `"editor"` (open in external editor). |
 | `editor_preset` | `string` | No | `"vscode"` | External editor preset: `"vscode"`, `"cursor"`, `"nvim"`, `"clion"`, or `"custom"`. |

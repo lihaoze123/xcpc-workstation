@@ -32,11 +32,11 @@ A local-first all-in-one personal XCPC workstation for daily competitive program
 
 ### Practice Queue, Floating Practice Window &amp; Rich Notes
 
-Built-in Competitive Companion capture pulls problems and sample cases straight into your local practice queue. The pinned floating practice window compiles and runs tests automatically on save, renders line-by-line diffs, copies bundled single-file code in one click, and folds into a single-row **compact capsule mode** that stays out of your editor's way. Capture thoughts and postmortems in the Memos-style **Notes** space with KaTeX math, `/` slash commands, `#tag` filters, and `@` links to problems, VPs, wiki pages, and snippets.
+Built-in Competitive Companion capture pulls problems and sample cases straight into your local practice queue. The pinned floating practice window compiles and runs tests automatically on save, renders line-by-line diffs, copies bundled single-file code in one click, and folds into a single-row **compact capsule mode** that stays out of your editor's way. Capture thoughts and postmortems in the timeline-based **Notes** space with KaTeX math, `/` slash commands, `#tag` filters, and `@` links to problems, VPs, wiki pages, and snippets.
 
 ![Practice Workbench and floating practice window running sample tests](assets/images/practice.png)
 
-![Notes space: Memos-style rich-text review stream with bidirectional links](assets/images/notes.png)
+![Notes space: rich-text review timeline with bidirectional links](assets/images/notes.png)
 
 ### Offline Standings, 5-Hour Local VP &amp; Offline Algorithm Wiki
 
@@ -75,7 +75,7 @@ For contest setters and teams, plain-text open directories, live-reference conte
   </a>
   <a class="xcpc-card" href="notes/">
     <div class="xcpc-card-title">Notes</div>
-    <p class="xcpc-card-desc">Memos stream, inline and fullscreen rich-text editing, KaTeX math &amp; <code>/</code> slash commands, <code>#tag</code>, <code>@</code> links to problems / VPs / wiki / skills / snippets, and one-click promotion to snippets.</p>
+    <p class="xcpc-card-desc">Timeline stream, inline and fullscreen rich-text editing, KaTeX math &amp; <code>/</code> slash commands, <code>#tag</code>, <code>@</code> links to problems / VPs / wiki / skills / snippets, and one-click promotion to snippets.</p>
   </a>
   <a class="xcpc-card" href="info/">
     <div class="xcpc-card-title">Info Hub</div>

@@ -22,7 +22,7 @@ Syncing Luogu, NowCoder, or QOJ under **Settings → Accounts** fails with an un
 
 ---
 
-## 2. Competitive Companion (CPH) Fails to Send Problems
+## 2. Competitive Companion Fails to Send Problems
 
 ### Symptom
 

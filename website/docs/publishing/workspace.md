@@ -18,7 +18,7 @@ my-xcpc/
 │       ├── meta.toml         # 题目标题、链接、时空限制、Checker 与计时
 │       ├── main.cpp          # 选手代码
 │       └── samples/          # 样例输入输出（01.in / 01.ans ...）
-├── notes/                    # Memos 式富文本笔记（每条笔记一个 Markdown 文件）
+├── notes/                    # 时间流富文本笔记（每条笔记一个 Markdown 文件）
 │   ├── 20261209-103000.md    # 含 frontmatter 关联对象与正文 #tag
 │   └── assets/               # 笔记粘贴配图
 ├── training/                 # 训练与成长数据（进 Git）

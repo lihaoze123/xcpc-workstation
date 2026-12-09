@@ -39,15 +39,15 @@
 
 ### 2. Local Practice Loop &amp; Rich Notes
 
-- **CPH Capture, Floating Practice Window &amp; Local Judging**: Built-in Competitive Companion listener (default port `10043`) pulls problems and sample tests straight into your local practice queue. The pinned floating practice window runs tests automatically on save, displays line-by-line diffs, copies bundled single-file code in one click, and collapses into a single-row **compact capsule mode** so it never blocks your editor on single-screen setups. Standalone `xcpc env`, `xcpc run`, `xcpc stress`, and `xcpc practice` commands work globally for compiler diagnostics, VS Code / `clangd` setup, and `bits/stdc++.h.gch` precompiled header caching.
-- **Memos-Style Rich Notes &amp; Bidirectional Links**: Capture ideas, mistakes, and contest postmortems in the **Notes** space with stream and fullscreen rich-text editing, KaTeX math, `/` slash commands, `#tag` filtering, `@` links to problems, VPs, wiki pages, skills, and snippets, plus one-click promotion to an algorithm snippet.
+- **Browser Capture, Floating Practice Window &amp; Local Judging**: Built-in Competitive Companion listener (default port `10043`) pulls problems and sample tests straight into your local practice queue. The pinned floating practice window runs tests automatically on save, displays line-by-line diffs, copies bundled single-file code in one click, and collapses into a single-row **compact capsule mode** so it never blocks your editor on single-screen setups. Standalone `xcpc env`, `xcpc run`, `xcpc stress`, and `xcpc practice` commands work globally for compiler diagnostics, VS Code / `clangd` setup, and `bits/stdc++.h.gch` precompiled header caching.
+- **Timeline Rich Notes &amp; Bidirectional Links**: Capture ideas, mistakes, and contest postmortems in the **Notes** space with stream and fullscreen rich-text editing, KaTeX math, `/` slash commands, `#tag` filtering, `@` links to problems, VPs, wiki pages, skills, and snippets, plus one-click promotion to an algorithm snippet.
 
 <p align="center">
   <img src="./docs/images/practice-en.png" width="100%" alt="XCPC Workstation Practice Workbench and pinned floating practice window running local sample tests" />
 </p>
 
 <p align="center">
-  <img src="./docs/images/notes-en.png" width="100%" alt="XCPC Workstation Notes space: Memos-style rich-text review stream with math formulas and bidirectional links" />
+  <img src="./docs/images/notes-en.png" width="100%" alt="XCPC Workstation Notes space: rich-text review timeline with math formulas and bidirectional links" />
 </p>
 
 ### 3. Contest Info Hub

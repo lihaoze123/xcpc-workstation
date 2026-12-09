@@ -4,7 +4,7 @@ title: Notes
 
 # Notes
 
-**Notes** is a **Memos-style timeline** designed for fast, everyday competitive programming capture: contest postmortems, why a problem got stuck, key observations, edge cases, and topics to revisit. Every note is a plain Markdown file under `<workspace>/notes/`, versioned cleanly with Git and automatically synced if you edit it in VS Code, Obsidian, or any other external editor.
+**Notes** is a **card-based timeline** designed for fast, everyday competitive programming capture: contest postmortems, why a problem got stuck, key observations, edge cases, and topics to revisit. Every note is a plain Markdown file under `<workspace>/notes/`, versioned cleanly with Git and automatically synced if you edit it in VS Code, Obsidian, or any other external editor.
 
 ![XCPC Workstation Notes timeline: collapsible single-line composer, KaTeX math, code blocks, #tags, and @ cross-space link chips](../assets/images/notes.png)
 

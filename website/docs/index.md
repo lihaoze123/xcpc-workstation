@@ -32,11 +32,11 @@ hide:
 
 ### 做题队列、悬浮做题小窗与富文本笔记
 
-内建 Competitive Companion 本地接题，一键拉取题目与样例进入做题队列；独立悬浮做题小窗支持保存即自动评测、逐行差异对照、单文件展开复制与不挡编辑器的**胶囊态**。复盘与灵感随手记在 Memos 式「笔记」空间中，支持 KaTeX 公式、`/` 斜杠命令、`#tag` 与 `@` 关联题目 / VP / 百科 / 模板。
+内建 Competitive Companion 本地接题，一键拉取题目与样例进入做题队列；独立悬浮做题小窗支持保存即自动评测、逐行差异对照、单文件展开复制与不挡编辑器的**胶囊态**。复盘与灵感随手记在时间流「笔记」空间中，支持 KaTeX 公式、`/` 斜杠命令、`#tag` 与 `@` 关联题目 / VP / 百科 / 模板。
 
 ![做题队列与悬浮做题小窗评测实景](assets/images/practice.png)
 
-![笔记空间：Memos 式富文本复盘时间流与双向关联](assets/images/notes.png)
+![笔记空间：富文本复盘时间流与双向关联](assets/images/notes.png)
 
 ### 离线看榜、5 小时本地 VP 与离线算法百科
 
@@ -75,7 +75,7 @@ hide:
   </a>
   <a class="xcpc-card" href="notes/">
     <div class="xcpc-card-title">笔记</div>
-    <p class="xcpc-card-desc">Memos 时间流、流式与全屏富文本编辑、公式与 <code>/</code> 斜杠命令、<code>#tag</code>、<code>@</code> 关联题目 / VP / 词条 / 技能 / 模板，以及一键沉淀为算法模板。</p>
+    <p class="xcpc-card-desc">时间流记录、流式与全屏富文本编辑、公式与 <code>/</code> 斜杠命令、<code>#tag</code>、<code>@</code> 关联题目 / VP / 词条 / 技能 / 模板，以及一键沉淀为算法模板。</p>
   </a>
   <a class="xcpc-card" href="info/">
     <div class="xcpc-card-title">信息中心</div>

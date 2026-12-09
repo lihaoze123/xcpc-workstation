@@ -26,7 +26,7 @@ XCPC Workstation 采用**开放目录作为单一事实源**，所有做题元�
 | `[platform_aliases]` | `table` | 否 | 内置常用简称 | 平台标准名到目录简称的映射（如 `codeforces = "cf"`、`atcoder = "atc"`）。 |
 | `skeleton_default` | `string` | 否 | 内置模板 | 全局默认 C++ 代码骨架，支持 `{{title}}`、`{{url}}`、`{{platform}}`、`{{id}}`、`{{date}}` 占位符。 |
 | `[skeleton_by_platform]` | `table` | 否 | `{}` | 按平台名或简称覆写的 C++ 代码骨架。 |
-| `companion_enabled` | `bool` | 否 | `false` | 是否启用桌面端 Competitive Companion（CPH）接收器。 |
+| `companion_enabled` | `bool` | 否 | `false` | 是否启用桌面端 Competitive Companion 浏览器接题监听。 |
 | `companion_ports` | `u16[]` | 否 | `[10043]` | 接收器监听端口列表（仅绑定 `127.0.0.1`）。 |
 | `companion_action` | `string` | 否 | `"notify"` | 收到单题后的默认动作：`"notify"`（仅提示）、`"open"`（切至做题小窗）或 `"editor"`（用外部编辑器打开源文件）。 |
 | `editor_preset` | `string` | 否 | `"vscode"` | 外部编辑器预设：`"vscode"`、`"cursor"`、`"nvim"`、`"clion"` 或 `"custom"`。 |
