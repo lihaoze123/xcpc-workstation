@@ -333,7 +333,7 @@ export function platformDisplayName(platform: string, isEn = false): string {
 /** Problem-ID-surface short platform prefix (practice rows, mini window, sheets, palette). */
 export function platformShortName(platform: string, isEn = false): string {
   const key = platform.trim().toLowerCase();
-  if (!key || key === "local" || key === "manual" || key === "board") return "";
+  if (!key || key === "local" || key === "manual" || key === "custom" || key === "board") return "";
   const core = resolvePlatformEntry(platform);
   if (core) return isEn ? core.short_name_en : core.short_name;
   return platformDisplayName(platform, isEn);
@@ -368,7 +368,7 @@ export function stripProblemIdPrefix(title: string, problemKey: string, platform
   const key = problemKey.trim();
   if (!cur || !key) return cur;
   const norm = platform ? (PLATFORM_ALIASES[platform.trim().toLowerCase()] ?? platform.trim().toLowerCase()) : "";
-  if (norm === "local" || norm === "manual" || norm === "board") return cur;
+  if (norm === "local" || norm === "manual" || norm === "custom" || norm === "board") return cur;
   const candidates = new Set<string>([key]);
   if (platform) {
     const formattedZh = formatPlatformProblemKey(platform, key, false);
@@ -377,7 +377,9 @@ export function stripProblemIdPrefix(title: string, problemKey: string, platform
     if (formattedEn) candidates.add(formattedEn);
     const shortZh = platformShortName(platform, false);
     const shortEn = platformShortName(platform, true);
-    for (const p of [shortZh, shortEn]) {
+    const fullZh = platformDisplayName(platform, false);
+    const fullEn = platformDisplayName(platform, true);
+    for (const p of [shortZh, shortEn, fullZh, fullEn]) {
       if (p) {
         candidates.add(`${p} ${key}`);
         candidates.add(`${p}${key}`);

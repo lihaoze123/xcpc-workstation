@@ -27,7 +27,8 @@ import { MONO } from "../theme";
 import { TITLE_BAR, TitleBar, useWindowTitle } from "../TitleBar";
 import { colorTransition, CONTROL, FONT_WEIGHT, inner, RADIUS, SPACE, TYPE } from "../tokens";
 import { isEn } from "../training/locale";
-import { formatPlatformProblemKey, stripProblemIdPrefix, type PracticeStatus } from "../training/types";
+import { problemIdentity } from "../training/problemIdentity";
+import type { PracticeStatus } from "../training/types";
 import {
   activateBench,
   benchAutoRun,
@@ -222,7 +223,7 @@ export function headline(state: { busy: boolean; done: number; total: number; ru
   if (state.busy) return state.total > 0 ? t("bench.judgingProgress", { done: Math.min(state.done, state.total), total: state.total }) : t("bench.running");
   if (state.runError) return t("bench.cannotJudge");
   const r = state.report;
-  if (!r) return t("bench.notRun");
+  if (!r) return state.total === 0 ? t("bench.noSamples") : t("bench.notRun");
   if (r.compile_error) return t("bench.compileError");
   if (r.ok) return r.verdict === "NO_EXPECTED" ? t("bench.ranDone") : t("bench.allPassed");
   return t("bench.passed", { passed: r.passed_cases, total: r.total_cases });
@@ -241,7 +242,7 @@ export function capsuleLine(state: { busy: boolean; done: number; total: number;
   if (state.busy) return { main };
   if (state.errorText) return { main, sub: state.errorText, error: true };
   const r = state.report;
-  if (!r) return { main, sub: state.total > 0 ? t("bench.sampleCount", { count: state.total }) : t("bench.noSamples") };
+  if (!r) return state.total > 0 ? { main, sub: t("bench.sampleCount", { count: state.total }) } : { main };
   if (r.compile_error) return { main, sub: firstCompileError(r.compile_error.stderr || r.compile_stderr || r.compile_error.message || "") || undefined };
   if (r.ok) return { main, sub: r.verdict === "NO_EXPECTED" ? undefined : t("bench.slowest", { time: `${r.max_cpu_time_ms}ms` }) };
   return { main: summaryParts(r, state.total, false)[0] || main };
@@ -268,7 +269,7 @@ export function firstCompileError(stderr: string): string {
 /** The result area's summary parts, shown with space between them (M3). */
 export function summaryParts(report: RunReport | undefined, sampleCount: number, busy: boolean): string[] {
   if (busy) return sampleCount > 0 ? [t("bench.sampleCount", { count: sampleCount })] : [];
-  if (sampleCount === 0 && !report?.compile_error) return [t("bench.noSamples")];
+  if (sampleCount === 0 && !report?.compile_error) return [];
   if (!report) return [t("bench.sampleCount", { count: sampleCount }), t("bench.idleRunHint", { keys: keyLabel("mod+enter") })];
   if (report.compile_error) return [firstCompileError(report.compile_error.stderr || report.compile_stderr || report.compile_error.message || "")];
   if (report.ok) {
@@ -303,12 +304,29 @@ function StopwatchPill() {
   );
 }
 
-/** `洛谷 P1000`, `CF 1900A`, etc. from the problem key (§2.5). */
-function sourceLabel(): string {
+/** Unified problem identity for the mini window title bar (D2). */
+function metaIdentity() {
   const m = benchDetail()?.meta;
-  if (!m) return "";
-  const id = m.problem_key.includes(":") ? m.problem_key.slice(m.problem_key.indexOf(":") + 1) : m.problem_key;
-  return m.platform === "vp" ? t("bench.sourceVp", { id }) : formatPlatformProblemKey(m.platform, id, isEn());
+  if (!m) return undefined;
+  const rawId = m.problem_key.includes(":") ? m.problem_key.slice(m.problem_key.indexOf(":") + 1) : m.problem_key;
+  if (m.platform === "vp") {
+    const code = t("bench.sourceVp", { id: rawId });
+    const title = (m.title ?? "").trim();
+    return {
+      code,
+      title,
+      isManual: false,
+      slug: rawId,
+      display: [code, title].filter(Boolean).join(" "),
+    };
+  }
+  return problemIdentity({
+    platform: m.platform,
+    problemKey: m.problem_key,
+    title: m.title,
+    slug: rawId,
+    isEn: isEn(),
+  });
 }
 
 /** `1 s  512 MB` (M6). */
@@ -323,25 +341,29 @@ function limitsLabel(): string {
   return formatLimits(m.time_limit_ms ?? 0, m.memory_limit_mb ?? 0);
 }
 
-/** The title bar's one line (M6): problem ID muted, title primary and semibold, limits faint. */
+/** The title bar's one line (M6 / D2): problem ID muted mono, title primary and semibold, limits faint. */
 function TitleLine() {
-  const src = () => sourceLabel();
+  const id = () => metaIdentity();
+  const src = () => id()?.code ?? "";
   const titleText = () => {
-    const m = benchDetail()?.meta;
-    if (!m) return t("bench.miniTitle");
-    const id = m.problem_key.includes(":") ? m.problem_key.slice(m.problem_key.indexOf(":") + 1) : m.problem_key;
-    const cleaned = stripProblemIdPrefix(m.title ?? "", id, m.platform);
-    return cleaned || (!src() ? t("bench.miniTitle") : "");
+    const cur = id();
+    if (!cur) return t("bench.miniTitle");
+    return cur.title || (!cur.code ? t("bench.miniTitle") : "");
   };
   return (
     <View testID="bench-meta" style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6], flexShrink: 1, minWidth: 0 }}>
       <If when={src()}>
-        <Text style={{ ...TYPE.body, fontVariant: ["tabular-nums"], flexShrink: 0, numberOfLines: 1 }} class="text-muted-foreground">
+        <Text testID="bench-code" style={{ ...TYPE.body, fontFamily: MONO, flexShrink: 0, numberOfLines: 1 }} class="text-muted-foreground">
           {src()}
         </Text>
       </If>
       <If when={titleText()}>
-        <TruncText testID="bench-title" style={{ ...TYPE.body, fontWeight: FONT_WEIGHT.semibold, flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-foreground">
+        <TruncText
+          testID="bench-title"
+          tooltip={id()?.isManual && id()?.slug && id()?.slug !== titleText() ? tip(id()!.slug) : undefined}
+          style={{ ...TYPE.body, fontWeight: FONT_WEIGHT.semibold, flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }}
+          class="text-foreground"
+        >
           {titleText()}
         </TruncText>
       </If>
@@ -478,22 +500,29 @@ function ProblemStrip() {
   );
 }
 
-/** 评测, or 停止 while judging; one width either way. Greyed while no compiler can be found. */
+/** 评测, or 停止 while judging; one width either way. Secondary/disabled when no samples exist (D4) or no compiler can be found. */
 function RunButton() {
   const running = () => benchBusy() !== undefined;
-  const blocked = () => !running() && isToolchainError(benchError()?.code);
+  const noSamples = () => (benchDetail()?.samples.length ?? 0) === 0;
+  const blocked = () => !running() && (noSamples() || isToolchainError(benchError()?.code));
   return (
     <If
       when={running()}
       else={
         <Btn
           testID="bench-run"
-          variant="primary"
+          variant={noSamples() ? "outline" : "primary"}
           icon="play"
           label={t("bench.run")}
           disabled={blocked()}
           onPress={() => void runBench(false)}
-          tooltip={blocked() ? tip(benchError()?.text ?? "") : tip(t("bench.run"), "mod+enter")}
+          tooltip={
+            noSamples()
+              ? tip(t("bench.noSamples"))
+              : blocked()
+                ? tip(benchError()?.text ?? "")
+                : tip(t("bench.run"), "mod+enter")
+          }
           style={{ width: RUN_W }}
         />
       }
@@ -886,7 +915,7 @@ function BundledCodeModal() {
 }
 
 export function BenchMiniContent() {
-  useWindowTitle(() => benchDetail()?.meta.title ?? t("bench.miniTitle"));
+  useWindowTitle(() => metaIdentity()?.display || t("bench.miniTitle"));
   const copied = createTransientFlag(1200);
   const copy = () =>
     void copyBundled().then((ok) => {
@@ -894,7 +923,9 @@ export function BenchMiniContent() {
     });
   // Bound here so they work in the capsule too.
   keymap.bind({
-    "mod+enter": () => void runBench(false),
+    "mod+enter": () => {
+      if ((benchDetail()?.samples.length ?? 0) > 0) void runBench(false);
+    },
     "mod+shift+c": copy,
     "ctrl+tab": () => stepProblem(1),
     "ctrl+shift+tab": () => stepProblem(-1),

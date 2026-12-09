@@ -17,13 +17,12 @@ import { HeatmapCard } from "./HeatmapCard";
 import { isEn, zhEn } from "./locale";
 import { OnboardingEmptyState, type OnboardingOjSource } from "./OnboardingEmptyState";
 import { SECTION_GAP, SECTION_HEAD_GAP, SectionTitle } from "./OverviewSection";
+import { problemIdentity } from "./problemIdentity";
 import type { TrainingProgression } from "./progressionLogic";
 import { RatingChartCard } from "./RatingChartCard";
 import {
   formatCountdown,
-  formatPlatformProblemKey,
   isPracticeDone,
-  stripProblemIdPrefix,
   type ContestCalendarItem,
   type PracticeView,
   type TimeWindow,
@@ -77,21 +76,29 @@ function HeaderMetric(props: { label: string; value: string; sub: string; testID
       <Text style={TYPE.caption} class="text-muted-foreground">
         {props.label}
       </Text>
-      <Text style={[TYPE.display, { fontVariant: ["tabular-nums"] }]} class="text-foreground">
+      <Text style={[TYPE.title, { fontVariant: ["tabular-nums"], numberOfLines: 1, textOverflow: "ellipsis" }]} class="text-foreground">
         {props.value}
       </Text>
-      <TruncText
-        style={[TYPE.caption, { fontVariant: ["tabular-nums"], numberOfLines: 1, textOverflow: "ellipsis" }]}
-        class="text-muted-foreground"
-      >
-        {props.sub}
-      </TruncText>
+      <View style={{ minHeight: LINE_HEIGHT.caption, maxWidth: "100%", justifyContent: "center", alignItems: "center" }}>
+        <TruncText
+          style={[TYPE.caption, { fontVariant: ["tabular-nums"], numberOfLines: 1, textOverflow: "ellipsis" }]}
+          class="text-muted-foreground"
+        >
+          {props.sub}
+        </TruncText>
+      </View>
     </View>
   );
 }
 
-/** One progress-band column: a single click target; hover only tints its primary text (no blocks). */
-function BandSegment(props: { label: string; onPress?: () => void; testID?: string; children?: JSX.Element }) {
+/** One progress-band column (B5): unified 3-tier layout (caption label -> main value -> sub info). */
+function BandSegment(props: {
+  label: string;
+  onPress?: () => void;
+  testID?: string;
+  value: JSX.Element;
+  sub?: JSX.Element;
+}) {
   return (
     <View
       testID={props.testID}
@@ -102,8 +109,11 @@ function BandSegment(props: { label: string; onPress?: () => void; testID?: stri
       <Text style={TYPE.caption} class="text-muted-foreground">
         {props.label}
       </Text>
-      <View style={{ height: LINE_HEIGHT.strong, maxWidth: "100%", flexDirection: "row", alignItems: "center", justifyContent: "center", gap: SPACE[8], minWidth: 0 }}>
-        {props.children}
+      <View style={{ height: LINE_HEIGHT.title, maxWidth: "100%", flexDirection: "row", alignItems: "center", justifyContent: "center", minWidth: 0 }}>
+        {props.value}
+      </View>
+      <View style={{ minHeight: LINE_HEIGHT.caption, maxWidth: "100%", justifyContent: "center", alignItems: "center", minWidth: 0 }}>
+        {props.sub}
       </View>
     </View>
   );
@@ -154,11 +164,18 @@ export function resolveOverviewNextProblem(
     const head = g.problems.find((p) => !isPracticeDone(p.status));
     if (!head) continue;
     if (!bestGroup || g.updated_at > bestGroup.updatedAt) {
+      const id = problemIdentity({
+        platform: head.platform,
+        problemKey: head.problem_key,
+        title: head.title,
+        slug: head.key,
+        isEn: isEn(),
+      });
       bestGroup = {
         updatedAt: g.updated_at,
         candidate: {
           kind: "practice",
-          primary: [head.label, head.title].filter(Boolean).join(" "),
+          primary: id.isManual ? [head.label, head.title].filter(Boolean).join(" ") : id.display,
           secondary: g.short_title || g.title,
           url: head.url,
           contestId: g.contest_id,
@@ -172,11 +189,18 @@ export function resolveOverviewNextProblem(
     const head = cg.problems.find((p) => !isPracticeDone(p.status));
     if (!head) continue;
     if (!bestGroup || cg.updated_at > bestGroup.updatedAt) {
+      const id = problemIdentity({
+        platform: head.platform,
+        problemKey: head.problem_key,
+        title: head.title,
+        slug: head.key,
+        isEn: isEn(),
+      });
       bestGroup = {
         updatedAt: cg.updated_at,
         candidate: {
           kind: "practice",
-          primary: [formatPlatformProblemKey(head.platform, head.problem_key, isEn()), head.title ? stripProblemIdPrefix(head.title, head.problem_key, head.platform) : ""].filter(Boolean).join(" "),
+          primary: id.display,
           secondary: cg.title,
           url: head.url,
           contestId: cg.key,
@@ -187,14 +211,19 @@ export function resolveOverviewNextProblem(
   }
   if (bestGroup) return bestGroup.candidate;
 
-  // 3. Loose unsolved queue head (C6: no redundant "做题" secondary label; §2.5 platform key + dedup)
+  // 3. Loose unsolved queue head (C6: no redundant "做题" secondary label; D2 unified problemIdentity)
   const looseHead = practice?.loose.find((it) => !isPracticeDone(it.status));
   if (looseHead) {
-    const code = formatPlatformProblemKey(looseHead.platform, looseHead.problem_key, isEn());
-    const cleanTitle = looseHead.title ? stripProblemIdPrefix(looseHead.title, looseHead.problem_key, looseHead.platform) : "";
+    const id = problemIdentity({
+      platform: looseHead.platform,
+      problemKey: looseHead.problem_key,
+      title: looseHead.title,
+      slug: looseHead.problem_key || looseHead.key,
+      isEn: isEn(),
+    });
     return {
       kind: "practice",
-      primary: [code, cleanTitle].filter(Boolean).join(" ") || looseHead.problem_key,
+      primary: id.display,
       secondary: "",
       url: looseHead.url,
       problemKey: looseHead.key,
@@ -204,9 +233,16 @@ export function resolveOverviewNextProblem(
   // 4. Skill tree fallback
   const rec = progression?.recommended_problems[0];
   if (rec) {
+    const id = problemIdentity({
+      platform: rec.platform,
+      problemKey: rec.problem_key ?? rec.problem_id,
+      title: rec.title,
+      slug: rec.problem_id ?? rec.problem_key,
+      isEn: isEn(),
+    });
     return {
       kind: "skill",
-      primary: [rec.problem_key ?? rec.problem_id, rec.title].filter(Boolean).join(" "),
+      primary: id.display,
       secondary: resolveLocalized(rec.node_name) || rec.node_id,
       url: rec.url,
       domainId: rec.domain_id,
@@ -266,49 +302,72 @@ function ProgressBand(props: {
 
   return (
     <View testID="training-progression-strip" style={{ flexDirection: "row", gap: SPACE[24] }}>
-      <BandSegment testID="progression-strip-skills" label={zhEn("点亮", "Lit")} onPress={openSkills}>
-        <Text style={[TYPE.strong, { fontVariant: ["tabular-nums"], flexShrink: 0 }]} class={BAND_LINK}>
-          {`${lit()} / ${total()}`}
-        </Text>
-        <View style={{ width: 96, flexShrink: 1, height: SPACE[4], borderRadius: RADIUS.full, overflow: "hidden" }} class="bg-muted">
-          <View class="bg-primary" style={{ width: `${total() > 0 ? (lit() / total()) * 100 : 0}%`, height: SPACE[4] }} />
-        </View>
-      </BandSegment>
+      <BandSegment
+        testID="progression-strip-skills"
+        label={t("training.progression.overallProgress")}
+        onPress={openSkills}
+        value={
+          <Text style={[TYPE.title, { fontVariant: ["tabular-nums"], numberOfLines: 1 }]} class={BAND_LINK}>
+            {`${lit()} / ${total()}`}
+          </Text>
+        }
+        sub={
+          <View
+            testID="progression-strip-skills-bar"
+            style={{ width: 96, height: SPACE[4], borderRadius: RADIUS.full, overflow: "hidden" }}
+            class="bg-muted"
+          >
+            <View class="bg-primary" style={{ width: `${total() > 0 ? (lit() / total()) * 100 : 0}%`, height: SPACE[4] }} />
+          </View>
+        }
+      />
 
-      <BandSegment testID="progression-strip-next-problem" label={t("training.progression.stripNext")} onPress={openNext}>
-        <If
-          when={next()}
-          else={
-            <Text style={TYPE.body} class="text-secondary-foreground">
-              {t("training.progression.stripAllLit")}
-            </Text>
-          }
-        >
-          {(cand) => (
-            <>
-              <TruncText style={[TYPE.body, { flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }]} class={BAND_LINK}>
+      <BandSegment
+        testID="progression-strip-next-problem"
+        label={t("training.progression.stripNext")}
+        onPress={openNext}
+        value={
+          <If
+            when={next()}
+            else={
+              <Text style={[TYPE.title, { numberOfLines: 1, textOverflow: "ellipsis" }]} class="text-secondary-foreground">
+                {t("training.progression.stripAllLit")}
+              </Text>
+            }
+          >
+            {(cand) => (
+              <TruncText style={[TYPE.title, { flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }]} class={BAND_LINK}>
                 {cand().primary}
               </TruncText>
-              <If when={cand().secondary}>
-                <TruncText style={[TYPE.caption, { flexShrink: 2, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }]} class="text-muted-foreground">
-                  {cand().secondary}
-                </TruncText>
-              </If>
-            </>
-          )}
-        </If>
-      </BandSegment>
+            )}
+          </If>
+        }
+        sub={
+          <If when={next()?.secondary}>
+            <TruncText style={[TYPE.caption, { numberOfLines: 1, textOverflow: "ellipsis" }]} class="text-muted-foreground">
+              {next()!.secondary}
+            </TruncText>
+          </If>
+        }
+      />
 
-      <BandSegment testID="progression-strip-achievements" label={zhEn("成就", "Achievements")} onPress={props.onOpenAchievements}>
-        <Text style={[TYPE.strong, { fontVariant: ["tabular-nums"], flexShrink: 0 }]} class={BAND_LINK}>
-          {`${ach().unlocked_count} / ${ach().total_count}`}
-        </Text>
-        <If when={latest()}>
-          <TruncText style={[TYPE.caption, { flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }]} class="text-muted-foreground">
-            {zhEn(`最近：${latest()}`, `Latest: ${latest()}`)}
-          </TruncText>
-        </If>
-      </BandSegment>
+      <BandSegment
+        testID="progression-strip-achievements"
+        label={zhEn("成就", "Achievements")}
+        onPress={props.onOpenAchievements}
+        value={
+          <Text style={[TYPE.title, { fontVariant: ["tabular-nums"], numberOfLines: 1 }]} class={BAND_LINK}>
+            {`${ach().unlocked_count} / ${ach().total_count}`}
+          </Text>
+        }
+        sub={
+          <If when={latest()}>
+            <TruncText style={[TYPE.caption, { numberOfLines: 1, textOverflow: "ellipsis" }]} class="text-muted-foreground">
+              {zhEn(`最近：${latest()}`, `Latest: ${latest()}`)}
+            </TruncText>
+          </If>
+        }
+      />
     </View>
   );
 }

@@ -617,6 +617,8 @@ export function computeChainHighlight(
 
 export const DAG_MIN_SCALE = 0.35;
 export const DAG_MAX_SCALE = 1.6;
+/** Auto-fit minimum scale (B11): node cards render at `TYPE.caption`, so scale >= 1 keeps text >= `caption`. */
+export const DAG_FIT_MIN_SCALE = 1;
 
 export interface DagTransform {
   scale: number;
@@ -628,7 +630,12 @@ export function clampDagScale(scale: number): number {
   return Math.min(DAG_MAX_SCALE, Math.max(DAG_MIN_SCALE, Math.round(scale * 1000) / 1000));
 }
 
-/** Computes a centered fit-to-viewport transform for a domain DAG canvas. */
+/**
+ * Computes a fit-to-viewport transform for a domain DAG canvas (B11):
+ * clamps scale >= `DAG_FIT_MIN_SCALE` so node text never shrinks below `caption`;
+ * when the fitted graph exceeds the viewport, anchors near the top-left so root nodes are visible
+ * and the user can pan smoothly.
+ */
 export function computeFitTransform(
   contentW: number,
   contentH: number,
@@ -641,9 +648,11 @@ export function computeFitTransform(
   const usableW = Math.max(120, viewportW - 32);
   const usableH = Math.max(120, viewportH - 80);
   const rawScale = Math.min(usableW / contentW, usableH / contentH, 1.05);
-  const scale = clampDagScale(rawScale);
-  const tx = Math.round((viewportW - contentW * scale) / 2);
-  const ty = Math.round((viewportH - contentH * scale) / 2) - 8;
+  const scale = clampDagScale(Math.max(DAG_FIT_MIN_SCALE, rawScale));
+  const scaledW = contentW * scale;
+  const scaledH = contentH * scale;
+  const tx = scaledW <= viewportW ? Math.round((viewportW - scaledW) / 2) : 16;
+  const ty = scaledH <= viewportH ? Math.round((viewportH - scaledH) / 2) - 8 : 16;
   return { scale, tx, ty };
 }
 

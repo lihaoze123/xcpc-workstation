@@ -17,9 +17,11 @@ import { AppMenu, type MenuEntry } from "../Menu";
 import { notesListAsync } from "../notes/notesBridge";
 import type { NoteView } from "../notes/types";
 import { notesEnabled, openNotes, preview, revision } from "../store";
+import { MONO } from "../theme";
 import { colorTransition, CONTROL, FONT_WEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
 import { isEn } from "./locale";
 import type { PracticeEntry } from "./practiceGroups";
+import { problemIdentity } from "./problemIdentity";
 import {
   type PracticeStatus,
   type SubmissionViewRow,
@@ -90,6 +92,32 @@ function formatLimits(ms: number | null | undefined, mb: number | null | undefin
 
 export function PracticeDetailPane(props: PracticeDetailPaneProps) {
   const entry = () => props.entry;
+  const paneWidth = signal(340);
+
+  const identity = computed(() => {
+    const e = entry();
+    if (!e) return null;
+    return problemIdentity({
+      platform: e.platform,
+      problemKey: e.problemKey,
+      title: e.title,
+      slug: e.slug ?? e.key,
+      isEn: isEn(),
+    });
+  });
+
+  /** B3: 5 difficulty pills stay on ONE line; tighten padding/gap when narrow, dots + tooltip at narrowest. */
+  const diffDensity = computed<"normal" | "compact" | "dots">(() => {
+    const innerW = paneWidth() - SPACE[20] * 2;
+    if (isEn()) {
+      if (innerW >= 380) return "normal";
+      if (innerW >= 320) return "compact";
+      return "dots";
+    }
+    if (innerW >= 330) return "normal";
+    if (innerW >= 260) return "compact";
+    return "dots";
+  });
 
   const localByKey = computed<Map<string, LocalPracticeSummary>>(() => {
     revision();
@@ -211,8 +239,12 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
   return (
     <View
       testID="practice-detail-pane"
+      onLayout={(ev) => {
+        const w = ev.bounds.size.width;
+        if (w > 0 && Math.abs(w - paneWidth()) > 1) paneWidth.set(w);
+      }}
       class="bg-card border-l border-border"
-      style={{ flex: 1, minWidth: 320, minHeight: 0, flexDirection: "column" }}
+      style={{ flexBasis: 340, flexGrow: 0, flexShrink: 1, minWidth: 320, minHeight: 0, flexDirection: "column" }}
     >
       <If
         when={entry()}
@@ -237,15 +269,15 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
                 }}
               >
                 <View style={{ gap: SPACE[2], minWidth: 0 }}>
-                  <If when={e().code || limitsLabel()}>
+                  <If when={((e().vp ? e().code : identity()?.code) || "") !== "" || limitsLabel() !== ""}>
                     <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[12], minWidth: 0 }}>
-                      <If when={e().code}>
+                      <If when={(e().vp ? e().code : identity()?.code) || ""}>
                         <Text
                           testID="practice-detail-code"
-                          style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], numberOfLines: 1 }}
+                          style={{ ...TYPE.caption, fontFamily: MONO, numberOfLines: 1 }}
                           class="text-muted-foreground"
                         >
-                          {e().code}
+                          {(e().vp ? e().code : identity()?.code) || ""}
                         </Text>
                       </If>
                       <If when={limitsLabel()}>
@@ -261,10 +293,15 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
                   </If>
                   <TruncText
                     testID="practice-detail-title"
+                    tooltip={
+                      !e().vp && identity()?.isManual && identity()?.slug && identity()?.slug !== identity()?.title
+                        ? tip(identity()!.slug)
+                        : undefined
+                    }
                     style={{ ...TYPE.title, fontWeight: FONT_WEIGHT.semibold, numberOfLines: 2, textOverflow: "ellipsis" }}
                     class="text-foreground"
                   >
-                    {e().title || e().code || e().key}
+                    {identity()?.title || (e().vp ? e().code : identity()?.code) || e().title || e().code || e().key}
                   </TruncText>
                 </View>
 
@@ -341,18 +378,29 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
 
               {/* Scrollable flat sections */}
               <Scroll smoothWheel style={{ flex: 1, minHeight: 0 }} contentStyle={{ paddingBottom: SPACE[32] }}>
-                {/* 2. Difficulty 5-level row */}
+                {/* 2. Difficulty 5-level row (B3: single line, never wraps) */}
                 <View class="border-b border-border" style={{ paddingHorizontal: SPACE[20], paddingVertical: SPACE[16], gap: SPACE[8] }}>
                   <Text style={{ ...TYPE.caption, fontWeight: FONT_WEIGHT.semibold, numberOfLines: 1 }} class="text-muted-foreground">
                     {t("difficulty.title")}
                   </Text>
-                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: SPACE[6] }}>
+                  <View
+                    testID="practice-detail-diff-row"
+                    style={{
+                      flexDirection: "row",
+                      flexWrap: "nowrap",
+                      alignItems: "center",
+                      gap: diffDensity() === "compact" ? SPACE[4] : SPACE[6],
+                    }}
+                  >
                     <Each of={[...DIFFICULTY_LEVELS]} key={(d) => String(d)}>
                       {(d) => {
                         const active = () => e().difficulty === d();
+                        const dotsOnly = () => diffDensity() === "dots";
+                        const compact = () => diffDensity() === "compact";
                         return (
                           <View
                             testID={`practice-detail-diff-${d()}`}
+                            tooltip={dotsOnly() ? tip(difficultyLabel(d())) : undefined}
                             onPress={
                               props.readOnly
                                 ? undefined
@@ -361,21 +409,27 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
                             class={`${active() ? "bg-accent border-border" : "border-transparent hover:bg-muted"} border ${FOCUS_RING}`}
                             style={{
                               height: CONTROL.sm,
-                              paddingHorizontal: SPACE[8],
+                              width: dotsOnly() ? CONTROL.sm : undefined,
+                              paddingHorizontal: dotsOnly() ? 0 : compact() ? SPACE[4] : SPACE[8],
                               borderRadius: RADIUS.sm,
                               flexDirection: "row",
                               alignItems: "center",
-                              gap: SPACE[6],
+                              justifyContent: dotsOnly() ? "center" : undefined,
+                              gap: compact() ? SPACE[4] : SPACE[6],
+                              flexShrink: dotsOnly() ? 0 : 1,
+                              minWidth: 0,
                               ...colorTransition(),
                             }}
                           >
                             <DifficultyDot level={d()} />
-                            <Text
-                              style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis" }}
-                              class={active() ? "text-foreground" : "text-muted-foreground"}
-                            >
-                              {difficultyLabel(d())}
-                            </Text>
+                            <If when={!dotsOnly()}>
+                              <Text
+                                style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis" }}
+                                class={active() ? "text-foreground" : "text-muted-foreground"}
+                              >
+                                {difficultyLabel(d())}
+                              </Text>
+                            </If>
                           </View>
                         );
                       }}

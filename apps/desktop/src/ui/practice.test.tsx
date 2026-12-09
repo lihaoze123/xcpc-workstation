@@ -6,6 +6,7 @@ import { firstDiffLine, splitLines } from "./practice/SampleList";
 import { keyLabel } from "./kit";
 import { detectLayoutPreset, LAYOUT_PRESETS, parsePorts } from "./practice/PracticeSettings";
 import { filterEntries, groupEntries, indexInContest, practiceEntries, problemCode, type PracticeGroupBy } from "./training/practiceGroups";
+import { isManualPlatform, problemIdentity } from "./training/problemIdentity";
 import type { PracticeLogItem, PracticeView } from "./training/types";
 
 describe("Phase 11C practice workbench helpers", () => {
@@ -36,6 +37,7 @@ describe("Phase 11C practice workbench helpers", () => {
     expect(firstCompileError("ld: something odd\n")).toBe("ld: something odd");
     const base = { ok: true, verdict: "AC", sanitize: false, total_cases: 2, passed_cases: 2, max_cpu_time_ms: 12, max_memory_kib: 3072, cases: [] };
     expect(headline({ busy: false, done: 0, total: 3, runError: false })).toBe("未运行");
+    expect(headline({ busy: false, done: 0, total: 0, runError: false })).toBe("还没有样例");
     expect(headline({ busy: true, done: 1, total: 3, runError: false })).toBe("评测中 1/3");
     expect(headline({ busy: false, done: 0, total: 3, runError: true })).toBe("无法评测");
     expect(headline({ busy: false, done: 0, total: 2, runError: false, report: base })).toBe("全部通过");
@@ -50,7 +52,7 @@ describe("Phase 11C practice workbench helpers", () => {
     expect(verdictState({ busy: false, runError: false, report: ce })).toBe("ce");
     expect(verdictState({ busy: false, runError: false, report: { ...base, ok: false, verdict: "WA" } })).toBe("bad");
     expect(summaryParts(undefined, 3, false)).toEqual(["3 个样例", `${keyLabel("mod+enter")} 评测`]);
-    expect(summaryParts(undefined, 0, false)).toEqual(["还没有样例"]);
+    expect(summaryParts(undefined, 0, false)).toEqual([]);
     expect(summaryParts(base, 2, false)).toEqual(["最慢 12ms", "峰值 3.0MB"]);
     const wa: CaseResult = { index: 2, name: "02", verdict: "WA", cpu_time_ms: 1, wall_time_ms: 1, peak_memory_kib: 1, input: "", expected: "1\n2\n3\n", stdout: "1\n5\n3\n", stderr: "", checker_message: "", diff: [] };
     expect(summaryParts({ ...base, ok: false, verdict: "WA", cases: [wa] }, 2, false)).toEqual(["样例 2 答案错误"]);
@@ -59,6 +61,7 @@ describe("Phase 11C practice workbench helpers", () => {
 
     // The capsule's one line: a failed sample is named at once; details stay muted.
     expect(capsuleLine({ busy: false, done: 0, total: 3, runError: false })).toEqual({ main: "未运行", sub: "3 个样例" });
+    expect(capsuleLine({ busy: false, done: 0, total: 0, runError: false })).toEqual({ main: "还没有样例" });
     expect(capsuleLine({ busy: true, done: 1, total: 3, runError: false, report: base })).toEqual({ main: "评测中 1/3" });
     expect(capsuleLine({ busy: false, done: 0, total: 2, runError: false, report: base })).toEqual({ main: "全部通过", sub: "最慢 12ms" });
     expect(capsuleLine({ busy: false, done: 0, total: 2, runError: false, report: { ...base, ok: false, verdict: "WA", cases: [wa] } })).toEqual({ main: "样例 2 答案错误" });
@@ -67,6 +70,61 @@ describe("Phase 11C practice workbench helpers", () => {
       sub: "第 12 行  expected ';'",
     });
     expect(capsuleLine({ busy: false, done: 0, total: 2, runError: true, errorText: "找不到编译器" })).toEqual({ main: "无法评测", sub: "找不到编译器", error: true });
+  });
+
+  test("problemIdentity (D2): platform code, manual/custom without prefix, and duplicate prefix stripping", () => {
+    // (a) Platform problems -> canonical short name + code
+    const cf = problemIdentity({ platform: "codeforces", problemKey: "2025D", title: "Attribute Checks" });
+    expect(cf).toEqual({
+      code: "CF 2025D",
+      bareCode: "2025D",
+      title: "Attribute Checks",
+      display: "CF 2025D Attribute Checks",
+      isManual: false,
+      slug: "2025D",
+    });
+
+    const lgZh = problemIdentity({ platform: "luogu", problemKey: "P1000", title: "超级玛丽游戏", isEn: false });
+    expect(lgZh.code).toBe("洛谷 P1000");
+    expect(lgZh.display).toBe("洛谷 P1000 超级玛丽游戏");
+
+    const lgEn = problemIdentity({ platform: "luogu", problemKey: "P1000", title: "A+B", isEn: true });
+    expect(lgEn.code).toBe("Luogu P1000");
+
+    const atc = problemIdentity({ platform: "atcoder", problemKey: "abc350_f", title: "Transpose" });
+    expect(atc.code).toBe("AtCoder ABC350 F");
+    expect(atc.bareCode).toBe("ABC350 F");
+
+    const prefixedKey = problemIdentity({ platform: "codeforces", problemKey: "codeforces:2025D", title: "Attribute Checks" });
+    expect(prefixedKey.code).toBe("CF 2025D");
+    expect(prefixedKey.bareCode).toBe("2025D");
+
+    // (b) Manual / custom / local problems -> NO platform prefix, title only, slug preserved
+    for (const plat of ["custom", "manual", "local", "", null, undefined]) {
+      expect(isManualPlatform(plat)).toBe(true);
+      const res = problemIdentity({ platform: plat, problemKey: "cf-2025d-custom", title: "My DP Problem" });
+      expect(res.isManual).toBe(true);
+      expect(res.code).toBe("");
+      expect(res.bareCode).toBe("");
+      expect(res.title).toBe("My DP Problem");
+      expect(res.display).toBe("My DP Problem");
+      expect(res.slug).toBe("cf-2025d-custom");
+      expect(res.display.toLowerCase()).not.toContain("custom");
+    }
+    const manualNoTitle = problemIdentity({ platform: "custom", problemKey: "my-slug", title: "" });
+    expect(manualNoTitle.title).toBe("my-slug");
+    expect(manualNoTitle.code).toBe("");
+
+    // (c) Title already starting with the problem code -> strip duplicate prefix
+    expect(problemIdentity({ platform: "codeforces", problemKey: "2025D", title: "CF 2025D Attribute Checks" }).title).toBe("Attribute Checks");
+    expect(problemIdentity({ platform: "codeforces", problemKey: "2025D", title: "2025D. Attribute Checks" }).title).toBe("Attribute Checks");
+    expect(problemIdentity({ platform: "codeforces", problemKey: "2025D", title: "Codeforces 2025D - Attribute Checks" }).title).toBe("Attribute Checks");
+    expect(problemIdentity({ platform: "codeforces", problemKey: "2025D", title: "CF2025D: Attribute Checks" }).title).toBe("Attribute Checks");
+    expect(problemIdentity({ platform: "codeforces", problemKey: "2025D", title: "CF 2025D" })).toMatchObject({
+      code: "CF 2025D",
+      title: "",
+      display: "CF 2025D",
+    });
   });
 
   test("做题 entries: flat by activity by default; grouped only by the chosen mode", () => {
@@ -266,12 +324,28 @@ describe("Phase 11C practice window (headless)", () => {
     expect(app.texts()).toContain("运行出错");
   });
 
-  test("without samples only the add form shows, open by default", async () => {
+  test("without samples (D4): shows empty prompt instead of blank editor, and disables 评测 in expanded and capsule modes", async () => {
     const app = await open("./practiceBenchHarness.tsx", { width: 420, height: 900, platform: "linux" });
     await app.waitFor("id:bench-mini");
     await app.press("id:harness-no-samples");
-    await app.waitFor("id:bench-new-sample-input");
+    await app.waitFor("id:bench-samples-empty");
+    expect(app.shows("id:bench-new-sample-input")).toBe(false);
     expect(app.texts()).toContain("还没有样例");
+    expect(app.texts()).toContain("添加样例");
+    expect(app.texts()).toContain("也可以用浏览器接题");
+    expect(app.enabled("id:bench-run")).toBe(false);
+
+    // Capsule mode also disables 评测 when no samples exist.
+    await app.press("id:bench-compact");
+    await app.waitFor("id:bench-capsule");
+    expect(app.texts()).toContain("还没有样例");
+    expect(app.enabled("id:bench-run")).toBe(false);
+
+    // Expanding and pressing 添加样例 opens the inline editor on demand.
+    await app.press("id:bench-capsule-expand");
+    await app.waitFor("id:bench-samples-empty");
+    await app.press("id:bench-add-sample");
+    await app.waitFor("id:bench-new-sample-input");
   });
 
   test("the stopwatch counts and pauses in place, and the limits edit in place", async () => {

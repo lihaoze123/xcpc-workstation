@@ -439,11 +439,11 @@ export function SampleList() {
     }
     hand.set({ dir: benchDetail()?.dir, report: benchReport(), opened, closed });
   };
-  /** The add form: open by default only while there is no sample yet (M7). */
+  /** The add form: never auto-expanded when no samples exist (D4). */
   const addState = signal<{ dir?: string; open: boolean } | undefined>(undefined);
   const adding = () => {
     const s = addState();
-    return s && s.dir === benchDetail()?.dir ? s.open : samples().length === 0;
+    return s && s.dir === benchDetail()?.dir ? s.open : false;
   };
   const setAdding = (open: boolean) => addState.set({ dir: benchDetail()?.dir, open });
   return (
@@ -454,17 +454,48 @@ export function SampleList() {
       <If
         when={adding()}
         else={
-          <View
-            testID="bench-add-sample"
-            onPress={() => setAdding(true)}
-            class={`hover:bg-muted ${FOCUS_RING}`}
-            style={{ height: ROW_H, paddingLeft: PAD, paddingRight: PAD, flexDirection: "row", alignItems: "center", gap: SPACE[6], ...colorTransition() }}
+          <If
+            when={samples().length === 0}
+            else={
+              <View
+                testID="bench-add-sample"
+                onPress={() => setAdding(true)}
+                class={`hover:bg-muted ${FOCUS_RING}`}
+                style={{ height: ROW_H, paddingLeft: PAD, paddingRight: PAD, flexDirection: "row", alignItems: "center", gap: SPACE[6], ...colorTransition() }}
+              >
+                <Icon name="plus" size="sm" tone="muted-foreground" />
+                <Text style={{ ...TYPE.body, numberOfLines: 1 }} class="text-muted-foreground">
+                  {t("bench.addSample")}
+                </Text>
+              </View>
+            }
           >
-            <Icon name="plus" size="sm" tone="muted-foreground" />
-            <Text style={{ ...TYPE.body, numberOfLines: 1 }} class="text-muted-foreground">
-              {t("bench.addSample")}
-            </Text>
-          </View>
+            <View
+              testID="bench-samples-empty"
+              style={{
+                paddingHorizontal: SPACE[16],
+                paddingVertical: SPACE[32],
+                alignItems: "center",
+                justifyContent: "center",
+                gap: SPACE[8],
+              }}
+            >
+              <Btn
+                testID="bench-add-sample"
+                variant="outline"
+                icon="plus"
+                label={t("bench.addSampleAction")}
+                onPress={() => setAdding(true)}
+              />
+              <Text
+                testID="bench-empty-companion-hint"
+                style={{ ...TYPE.caption, textAlign: "center" }}
+                class="text-muted-foreground"
+              >
+                {t("bench.emptyCompanionHint")}
+              </Text>
+            </View>
+          </If>
         }
       >
         <View style={{ paddingTop: SPACE[12] }}>

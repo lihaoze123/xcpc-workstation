@@ -40,6 +40,7 @@ import {
   SPACE,
   TYPE,
 } from "../tokens";
+import { isEn } from "./locale";
 import { ProblemRow } from "./ProblemRow";
 import { practiceCanonicalKey } from "./types";
 import {
@@ -72,7 +73,8 @@ import {
   type TrainingProgression,
 } from "./progressionLogic";
 
-const DOMAIN_RAIL_W = 188;
+const DOMAIN_RAIL_W_ZH = 188;
+const DOMAIN_RAIL_W_EN = 240;
 const INSPECTOR_W = 296;
 const NARROW_BREAKPOINT = 960;
 const DOT_GRID_STEP = 20;
@@ -1188,12 +1190,12 @@ export function SkillTreePane(props: {
           overflow: "hidden",
         }}
       >
-          {/* Left 188px Domain Rail */}
+          {/* Left Domain Rail (B10: wider in English so Dynamic Programming / Computational Geometry do not clip) */}
           <View
             testID="skill-domain-rail"
             class="bg-card border-r border-border"
             style={{
-              width: DOMAIN_RAIL_W,
+              width: isEn() ? DOMAIN_RAIL_W_EN : DOMAIN_RAIL_W_ZH,
               flexShrink: 0,
               minHeight: 0,
               flexDirection: "column",
@@ -1250,6 +1252,7 @@ export function SkillTreePane(props: {
                       }}
                     >
                       <TruncText
+                        label={resolveLocalized(dom().name) || dom().id}
                         style={[TYPE.body, { flex: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }]}
                         class={active() ? "text-foreground" : "text-secondary-foreground"}
                       >

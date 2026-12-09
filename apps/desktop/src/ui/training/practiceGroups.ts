@@ -5,8 +5,9 @@
 //   own section; the rest 「未加入比赛」), 难度 (5 self-rated levels, then 「未评定」). No automatic groups.
 
 import { asDifficulty, DIFFICULTY_LEVELS, difficultyLabel } from "../logic";
+import { isManualPlatform, problemIdentity } from "./problemIdentity";
 import type { PracticeCustomGroup, PracticeStatus, PracticeView } from "./types";
-import { formatPlatformProblemKey, isPracticeDone, platformDisplayName, stripProblemIdPrefix } from "./types";
+import { isPracticeDone } from "./types";
 
 export type PracticeGroupBy = "none" | "group" | "platform" | "contest" | "difficulty";
 export const PRACTICE_GROUP_BY: readonly PracticeGroupBy[] = ["none", "group", "platform", "contest", "difficulty"];
@@ -36,6 +37,10 @@ export interface PracticeEntry {
   bareCode: string;
   /** The problem's index inside its contest (`A`, `D1`), else the bare code. */
   index: string;
+  /** True for manual / custom / local problems with no OJ platform prefix. */
+  isManual?: boolean;
+  /** Raw slug/key for tooltip or copy path on manual problems. */
+  slug?: string;
   contest?: { key: string; title: string; platform: string };
   sheet?: string;
   /** A VP problem: its round, for 「打开榜单」 and 「编辑链接」. */
@@ -58,16 +63,9 @@ export interface PracticeSection {
 
 /** `{code, bare}` for a platform problem key using Core's platform display table (§2.5). */
 export function problemCode(platform: string | null | undefined, problemKey: string | null | undefined, isEn = false): { code: string; bare: string } {
-  const p = (platform ?? "").trim().toLowerCase();
-  const k = (problemKey ?? "").trim();
-  if (!k || !p || p === "local") return { code: "", bare: "" };
-  const code = formatPlatformProblemKey(p, k, isEn);
-  if (p === "atcoder") {
-    const m = /^([a-z0-9]+)_([a-z0-9]+)$/i.exec(k);
-    const bare = m ? `${m[1].toUpperCase()} ${m[2].toUpperCase()}` : k;
-    return { code, bare };
-  }
-  return { code, bare: k };
+  if (isManualPlatform(platform)) return { code: "", bare: "" };
+  const id = problemIdentity({ platform, problemKey, isEn });
+  return { code: id.code, bare: id.bareCode };
 }
 
 /** The index of `problemKey` inside contest `contestId` (`2025D` in 2025 → `D`; `abc350_f` → `F`). */
@@ -102,21 +100,23 @@ export function practiceEntries(view: PracticeView | undefined, opts: { sheetOf?
       const d = derived[p.key];
       const contestKey = d?.key ?? `board:${g.contest_id}`;
       if (!titles.has(contestKey)) titles.set(contestKey, g.short_title || g.title);
-      const oj = problemCode(p.platform, p.problem_key, isEn);
+      const id = problemIdentity({ platform: p.platform, problemKey: p.problem_key, title: p.title, slug: p.key, isEn });
       const prefix = (g.short_title || "").trim();
       out.push({
         key: p.key,
         status: p.status,
-        title: p.title && p.problem_key ? stripProblemIdPrefix(p.title, p.problem_key, p.platform ?? undefined) || null : (p.title ?? null),
+        title: id.isManual ? (p.title ?? null) : (id.title || null),
         url: p.url ?? null,
-        platform: p.platform ?? null,
-        problemKey: p.problem_key ?? null,
+        platform: id.isManual ? null : (p.platform ?? null),
+        problemKey: id.isManual ? null : (p.problem_key ?? null),
         difficulty: p.difficulty ?? null,
         libraryProblemId: null,
         activity: g.updated_at,
-        code: oj.code || (prefix ? `${prefix} ${p.label}` : p.label),
-        bareCode: oj.bare || (prefix ? `${prefix} ${p.label}` : p.label),
+        code: id.code || (prefix ? `${prefix} ${p.label}` : p.label),
+        bareCode: id.bareCode || (prefix ? `${prefix} ${p.label}` : p.label),
         index: p.label,
+        isManual: false,
+        slug: id.slug,
         contest: { key: contestKey, title: "", platform: d?.platform ?? p.platform ?? "" },
         vp: { contestId: g.contest_id, sessionId: g.session.id, label: p.label, manualBinding: p.manual_binding, bindingUrl: g.binding_url ?? null },
         upsolve: true,
@@ -127,8 +127,13 @@ export function practiceEntries(view: PracticeView | undefined, opts: { sheetOf?
 
   const loose = (it: PracticeView["loose"][number], contest?: { key: string; platform: string; contestId: string }) => {
     const platform = it.platform.trim().toLowerCase();
-    const local = !platform || platform === "local";
-    const oj = problemCode(platform, it.problem_key, isEn);
+    const id = problemIdentity({
+      platform: it.platform,
+      problemKey: it.problem_key,
+      title: it.title,
+      slug: it.problem_key || it.key,
+      isEn,
+    });
     const d = contest ? undefined : derived[it.key];
     const c = contest ?? (d ? { key: d.key, platform: d.platform, contestId: d.contest_id } : undefined);
     if (d && !titles.has(d.key)) titles.set(d.key, d.title);
@@ -136,18 +141,18 @@ export function practiceEntries(view: PracticeView | undefined, opts: { sheetOf?
     out.push({
       key: it.key,
       status: it.status,
-      title: local
-        ? (it.title ?? it.problem_key)
-        : (it.title ? stripProblemIdPrefix(it.title, it.problem_key, platform) || null : null),
+      title: id.title || null,
       url: it.url ?? null,
-      platform: local ? null : platform,
-      problemKey: local ? null : it.problem_key,
+      platform: id.isManual ? null : platform,
+      problemKey: id.isManual ? null : it.problem_key,
       difficulty: it.difficulty ?? null,
       libraryProblemId: it.library_problem_id ?? null,
       activity: Math.max(it.updated_at, it.added_at),
-      code: oj.code,
-      bareCode: oj.bare,
-      index: c ? indexInContest(it.problem_key, c.contestId) : oj.bare,
+      code: id.code,
+      bareCode: id.bareCode,
+      index: c ? indexInContest(it.problem_key, c.contestId) : id.bareCode,
+      isManual: id.isManual,
+      slug: id.slug,
       contest: c ? { key: c.key, title: "", platform: c.platform } : undefined,
       sheet,
       upsolve: Boolean(it.contest_id),

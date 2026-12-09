@@ -394,13 +394,24 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
     expect(app.shows("id:practice-row-board:icpc-sy/A")).toBe(false);
     expect(app.texts().some((s) => s.startsWith("补题 "))).toBe(false);
     expect(app.shows("id:practice-section-header-board:icpc-sy")).toBe(false);
-    // Contest groups appear in the left sidebar as normal groups with done/total (§2.4)
+    // Contest groups appear in the left sidebar as normal groups with filtered counts (B2)
+    const countAfter = (label: string) => {
+      const xs = app.texts();
+      const idx = xs.indexOf(label);
+      return idx >= 0 ? xs[idx + 1] : undefined;
+    };
     expect(app.shows("id:practice-sidebar-contest-board:icpc-sy")).toBe(true);
-    // 待做 (default) leaves done problems out; 已完成 shows them
+    expect(countAfter("全部")).toBe("4");
+    expect(countAfter("杭州站")).toBe("0");
+    // 待做 (default) leaves done problems out; 已完成 shows them and updates sidebar counts (B2)
     expect(app.shows("id:practice-row-codeforces:1899b")).toBe(false);
     await app.press("id:practice-filter-done");
     expect(app.shows("id:practice-row-board:icpc-hz/A")).toBe(true);
     expect(app.shows("id:practice-row-board:icpc-sy/C")).toBe(false);
+    expect(countAfter("全部")).toBe("4");
+    expect(countAfter("杭州站")).toBe("1");
+    await app.press("id:practice-filter-all");
+    expect(countAfter("全部")).toBe("8");
     await app.press("id:practice-filter-todo");
     // No algorithm tags anywhere
     expect(app.texts().some((s) => s.includes("greedy") || s.includes("dp"))).toBe(false);
@@ -485,7 +496,9 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
     await app.press("难");
     await app.waitUntil(() => app.texts().join(" ").includes("difficulty:board:icpc-sy/C,luogu:p3374=4"));
     await app.waitUntil(() => !app.shows("id:practice-batch-bar"));
-    expect(app.texts()).toContain("难");
+    // D1: rows show a compact difficulty dot (with tooltip) rather than full text
+    expect(app.shows("id:practice-row-luogu:p3374-diff-dot")).toBe(true);
+    expect(app.shows("id:practice-row-board:icpc-sy/C-diff-dot")).toBe(true);
     // 分组方式 → 难度: the rated rows form 「难」, the rest 「未评定」
     await app.press("id:practice-group-by");
     await app.press("text:难度");
@@ -658,11 +671,12 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
     // Cross-domain prereq ("external-prereq") must not produce a dangling edge in single-domain canvas
     expect(denseLayout.edges.every((e) => e.fromId !== "external-prereq")).toBe(true);
     const denseFit = computeFitTransform(denseLayout.width, denseLayout.height, 640, 480);
-    expect(denseFit.scale).toBeGreaterThanOrEqual(0.35);
+    // B11: auto-fit clamps scale >= 1 so node font size stays >= caption (preferring panning over shrinking text)
+    expect(denseFit.scale).toBeGreaterThanOrEqual(1);
     expect(denseFit.scale).toBeLessThanOrEqual(1.6);
 
     const fit = computeFitTransform(layout.width, layout.height, 800, 500);
-    expect(fit.scale).toBeGreaterThanOrEqual(0.35);
+    expect(fit.scale).toBeGreaterThanOrEqual(1);
     expect(fit.scale).toBeLessThanOrEqual(1.6);
     const zoomed = zoomAtPoint(fit, fit.scale * 1.25, 400, 250);
     expect(zoomed.scale).toBeGreaterThan(fit.scale);
@@ -927,11 +941,13 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
     });
     await new Promise((r) => setTimeout(r, 40));
 
-    // Unread dot on the Growth tab; Overview strip shows one concrete next problem (8D §8)
+    // Unread dot on the Growth tab; Overview strip shows unified Skills label (D9) and canonical Next Problem (D2)
     expect(app.shows("id:training-tab-progression-dot")).toBe(true);
     expect(app.shows("id:training-progression-strip")).toBe(true);
     expect(app.shows("id:progression-strip-next-problem")).toBe(true);
-    expect(app.texts()).toContain("P3374 树状数组 1");
+    expect(app.texts()).toContain("技能");
+    expect(app.texts()).not.toContain("点亮");
+    expect(app.texts()).toContain("洛谷 P3374 树状数组 1");
 
     // 点亮 jumps to the Skill Tree with the next node to light selected
     await app.press("id:progression-strip-skills");

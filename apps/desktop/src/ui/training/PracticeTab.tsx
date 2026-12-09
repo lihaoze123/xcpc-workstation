@@ -16,16 +16,17 @@ import { Input } from "nsh/base";
 import { Preview } from "xcpc-workstation/native";
 import { t } from "../i18n";
 import { Icon } from "../Icon";
-import { Btn, Chevron, DifficultyDot, DifficultyText, FieldLabel, FOCUS_RING, IconBtn, SearchInput, Segmented, tip, TruncText } from "../kit";
+import { Btn, Chevron, DifficultyDot, FieldLabel, FOCUS_RING, IconBtn, SearchInput, Segmented, tip, TruncText } from "../kit";
 import { EmptyState, FilterEmpty, SectionEmpty, Toolbar, WithSidebar } from "../layout";
 import { TriCheckbox } from "../library/cells";
-import { headerCheckboxState, sectionDifficulty, type CheckboxTriState } from "../logic";
+import { asDifficulty, difficultyLabel, headerCheckboxState, sectionDifficulty, type CheckboxTriState } from "../logic";
 import { AppMenu, type MenuEntry } from "../Menu";
 import { DialogHeader, Modal } from "../Modal";
 import { noteCount } from "../notes/notesBridge";
 import { notesEnabled, openNotes, preview } from "../store";
+import { MONO } from "../theme";
 import { showToast } from "../Toast";
-import { chevronTransition, colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, RADIUS, ROW, SPACE, TOOLBAR, TYPE } from "../tokens";
+import { chevronTransition, colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, RADIUS, ROW, SIDEBAR, SPACE, TOOLBAR, TYPE } from "../tokens";
 import { isEn } from "./locale";
 import {
   filterEntries,
@@ -48,6 +49,10 @@ type SetStatus = (key: string, status: PracticeStatus | "clear") => void;
 type BindResult = { ok: boolean; error?: string | null; reportJson?: string | null };
 
 const STATUS_ORDER: readonly Exclude<PracticeStatus, "none">[] = ["todo", "attempted", "ac"];
+const PRACTICE_LIST_MIN_W = 300;
+const PRACTICE_DETAIL_MIN_W = 320;
+/** Auto-collapse the group sidebar when main width cannot comfortably fit sidebar + list + detail (D1 / D3). */
+const PRACTICE_SIDEBAR_COLLAPSE_W = SIDEBAR.standard + PRACTICE_LIST_MIN_W + PRACTICE_DETAIL_MIN_W;
 
 export function practiceStatusLabel(status: PracticeStatus): string {
   return status === "none" ? t("training.practice.status.todo") : t(`training.practice.status.${status}`);
@@ -65,7 +70,7 @@ function StatusMark(props: { status: PracticeStatus; testID: string }) {
     <View
       testID={props.testID}
       tooltip={props.status === "none" || props.status === "todo" ? undefined : tip(practiceStatusLabel(props.status))}
-      style={{ width: 40, flexShrink: 0, flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: SPACE[2] }}
+      style={{ width: 20, flexShrink: 0, flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: SPACE[2] }}
     >
       <If when={props.status === "attempted"}>
         <Icon name="x" size="sm" tone="chart-4" />
@@ -103,6 +108,8 @@ function PracticeRow(props: {
   const focusWithin = signal(false);
   let lastClickAt = 0;
   const notes = () => (notesEnabled() ? noteCount(`problems:${e().key}`) : 0);
+  const diffLevel = () => asDifficulty(e().difficulty);
+  const displayTitle = () => e().title || (props.code ? "" : e().code || e().key);
   return (
     <View
       testID={props.testID}
@@ -147,12 +154,21 @@ function PracticeRow(props: {
           <TriCheckbox testID={`${props.testID}-check`} state={props.selected ? "all" : "none"} visible={() => hovered() || props.selected || props.anySelected} />
         </If>
       </View>
-      <Text style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], width: props.codeWidth, flexShrink: 0, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-muted-foreground">
-        {props.code}
-      </Text>
+      <If when={props.codeWidth > 0}>
+        <Text
+          style={{ ...TYPE.caption, fontFamily: MONO, width: props.codeWidth, flexShrink: 0, numberOfLines: 1, textOverflow: "ellipsis" }}
+          class="text-muted-foreground"
+        >
+          {props.code}
+        </Text>
+      </If>
       <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: SPACE[6] }}>
-        <TruncText style={{ ...TYPE.body, flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-foreground">
-          {e().title ?? ""}
+        <TruncText
+          tooltip={e().isManual && e().slug && e().slug !== displayTitle() ? tip(e().slug!) : undefined}
+          style={{ ...TYPE.body, flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }}
+          class="text-foreground"
+        >
+          {displayTitle()}
         </TruncText>
         <If when={notes() > 0}>
           <View
@@ -177,7 +193,17 @@ function PracticeRow(props: {
         </If>
       </View>
 
-      <DifficultyText level={e().difficulty} />
+      <View
+        testID={`${props.testID}-diff`}
+        tooltip={diffLevel() ? tip(difficultyLabel(diffLevel()!)) : undefined}
+        style={{ width: 14, height: 14, alignItems: "center", justifyContent: "center", flexShrink: 0 }}
+      >
+        <If when={diffLevel()}>
+          <View testID={`${props.testID}-diff-dot`}>
+            <DifficultyDot level={diffLevel()!} />
+          </View>
+        </If>
+      </View>
       <StatusMark testID={`${props.testID}-status`} status={e().status} />
     </View>
   );
@@ -429,7 +455,9 @@ export function PracticeTab(props: {
 }) {
   const filter = () => props.filter ?? "todo";
   const groupBy = () => props.groupBy ?? "none";
-  const sidebarOpen = signal(true);
+  const containerWidth = signal(1200);
+  const userSidebarOpen = signal<boolean | null>(null);
+  const tightDrawerOpen = signal(false);
   const sidebarScope = signal<SidebarScope>({ kind: "all" });
   const activeKey = signal<string | null>(null);
   const bindTarget = signal<BindTarget | null>(null);
@@ -446,20 +474,23 @@ export function PracticeTab(props: {
   });
 
   const all = computed(() => practiceEntries(props.data, { sheetOf: props.sheetOf, isEn: isEn() }));
+  const filteredAll = computed(() => filterEntries(all(), filter()));
 
-  // Contest groups for left sidebar (demoted to normal groups with trophy icon + done/total, §2.4).
+  // Contest groups for left sidebar (demoted to normal groups with trophy icon + filtered count, §2.4 & B2).
   const sidebarContests = computed(() => {
+    const list = filteredAll();
+    const countFor = (key: string) =>
+      list.filter((e) => e.contest?.key === key || (e.vp && `board:${e.vp.contestId}` === key)).length;
     const map = new Map<
       string,
-      { key: string; title: string; done: number; total: number; sessionId?: string; contestId?: string; bindingUrl?: string | null }
+      { key: string; title: string; count: number; sessionId?: string; contestId?: string; bindingUrl?: string | null }
     >();
     for (const g of props.data?.vp_groups ?? []) {
       const key = `board:${g.contest_id}`;
       map.set(key, {
         key,
         title: g.short_title || g.title,
-        done: g.done,
-        total: g.total,
+        count: countFor(key),
         sessionId: g.session.id,
         contestId: g.contest_id,
         bindingUrl: g.binding_url ?? null,
@@ -467,15 +498,36 @@ export function PracticeTab(props: {
     }
     for (const c of props.data?.contest_groups ?? []) {
       if (!map.has(c.key)) {
-        map.set(c.key, { key: c.key, title: c.title, done: c.done, total: c.total });
+        map.set(c.key, { key: c.key, title: c.title, count: countFor(c.key) });
       }
     }
     return [...map.values()];
   });
 
+  const customGroupCounts = computed(() => {
+    const list = filteredAll();
+    const m = new Map<string, number>();
+    for (const g of customGroups()) {
+      const set = new Set(g.keys.map((k) => k.toLowerCase()));
+      m.set(g.name, list.filter((e) => set.has(e.key.toLowerCase())).length);
+    }
+    return m;
+  });
+
+  const hasExtraGroups = computed(() => sidebarContests().length > 0 || customGroups().length > 0);
+  const isTight = computed(() => containerWidth() > 0 && containerWidth() < PRACTICE_SIDEBAR_COLLAPSE_W);
+  const sidebarOpen = computed(() => (isTight() ? tightDrawerOpen() : (userSidebarOpen() ?? hasExtraGroups())));
+  effect(() => {
+    if (!isTight()) tightDrawerOpen.set(false);
+  });
+  const toggleSidebar = () => {
+    if (isTight()) tightDrawerOpen.set(!tightDrawerOpen());
+    else userSidebarOpen.set(!sidebarOpen());
+  };
+
   const ungroupedCount = computed(() => {
     const gMap = groupOfKey();
-    return all().filter((e) => !e.contest && !gMap.has(e.key.toLowerCase())).length;
+    return filteredAll().filter((e) => !e.contest && !gMap.has(e.key.toLowerCase())).length;
   });
 
   const scopedEntries = computed(() => {
@@ -517,8 +569,9 @@ export function PracticeTab(props: {
   /** In a round's section only its letters; under 来源 no platform; elsewhere the full code. */
   const lettersOnly = (s: PracticeSection) => groupBy() === "contest" && s.platform !== undefined;
   const codeOf = (e: PracticeEntry, s: PracticeSection) => (lettersOnly(s) ? e.index : groupBy() === "platform" ? e.bareCode : e.code);
-  /** One width per list, so titles line up across sections. */
-  const codeWidth = computed(() => (groupBy() === "contest" && sections().every(lettersOnly) ? 40 : 104));
+  const hasAnyCode = computed(() => visible().some((e) => Boolean(e.code)));
+  /** One width per list, so titles line up across sections (0 when all rows are manual problems). */
+  const codeWidth = computed(() => (!hasAnyCode() ? 0 : groupBy() === "contest" && sections().every(lettersOnly) ? 40 : 104));
 
   /** Flattened virtualized rows (section headers + visible entries) for O(viewport) rendering. */
   type FlatPracticeItem =
@@ -819,26 +872,28 @@ export function PracticeTab(props: {
         <Text style={{ ...TYPE.caption, flex: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }} class={scopeMatches({ kind: "all" }) ? "text-foreground" : "text-muted-foreground"}>
           {t("training.practice.allProblems")}
         </Text>
-        <Text style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], numberOfLines: 1 }} class="text-muted-foreground">
-          {String(all().length)}
+        <Text testID="practice-sidebar-all-count" style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], numberOfLines: 1 }} class="text-muted-foreground">
+          {String(filteredAll().length)}
         </Text>
       </View>
 
-      {/* Ungrouped */}
-      <View
-        testID="practice-sidebar-ungrouped"
-        onPress={() => sidebarScope.set({ kind: "ungrouped" })}
-        class={`${scopeMatches({ kind: "ungrouped" }) ? "bg-accent" : "hover:bg-muted"} ${FOCUS_RING}`}
-        style={{ height: CONTROL.md, paddingHorizontal: SPACE[8], borderRadius: RADIUS.sm, flexDirection: "row", alignItems: "center", gap: SPACE[8], ...colorTransition() }}
-      >
-        <Icon name="folder" size="sm" tone={scopeMatches({ kind: "ungrouped" }) ? "foreground" : "muted-foreground"} />
-        <Text style={{ ...TYPE.caption, flex: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }} class={scopeMatches({ kind: "ungrouped" }) ? "text-foreground" : "text-muted-foreground"}>
-          {t("training.practice.sidebar.ungrouped")}
-        </Text>
-        <Text style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], numberOfLines: 1 }} class="text-muted-foreground">
-          {String(ungroupedCount())}
-        </Text>
-      </View>
+      {/* Ungrouped (only meaningful when contest or custom groups exist) */}
+      <If when={hasExtraGroups()}>
+        <View
+          testID="practice-sidebar-ungrouped"
+          onPress={() => sidebarScope.set({ kind: "ungrouped" })}
+          class={`${scopeMatches({ kind: "ungrouped" }) ? "bg-accent" : "hover:bg-muted"} ${FOCUS_RING}`}
+          style={{ height: CONTROL.md, paddingHorizontal: SPACE[8], borderRadius: RADIUS.sm, flexDirection: "row", alignItems: "center", gap: SPACE[8], ...colorTransition() }}
+        >
+          <Icon name="folder" size="sm" tone={scopeMatches({ kind: "ungrouped" }) ? "foreground" : "muted-foreground"} />
+          <Text style={{ ...TYPE.caption, flex: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }} class={scopeMatches({ kind: "ungrouped" }) ? "text-foreground" : "text-muted-foreground"}>
+            {t("training.practice.sidebar.ungrouped")}
+          </Text>
+          <Text testID="practice-sidebar-ungrouped-count" style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], numberOfLines: 1 }} class="text-muted-foreground">
+            {String(ungroupedCount())}
+          </Text>
+        </View>
+      </If>
 
       {/* Contest groups (trophy icon + name + done/total, §2.4) */}
       <Each of={sidebarContests()} key={(c) => c.key}>
@@ -869,8 +924,8 @@ export function PracticeTab(props: {
               <TruncText style={{ ...TYPE.caption, flex: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }} class={isSel() ? "text-foreground" : "text-muted-foreground"}>
                 {c().title}
               </TruncText>
-              <Text style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], flexShrink: 0, numberOfLines: 1 }} class="text-muted-foreground">
-                {`${c().done}/${c().total}`}
+              <Text testID={`practice-sidebar-contest-${c().key}-count`} style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], flexShrink: 0, numberOfLines: 1 }} class="text-muted-foreground">
+                {String(c().count)}
               </Text>
               <If when={menuItems().length > 0}>
                 <View class="opacity-0 group-hover:opacity-100">
@@ -933,8 +988,8 @@ export function PracticeTab(props: {
               <TruncText style={{ ...TYPE.caption, flex: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }} class={isSel() ? "text-foreground" : "text-muted-foreground"}>
                 {g().name}
               </TruncText>
-              <Text style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], flexShrink: 0, numberOfLines: 1 }} class="text-muted-foreground">
-                {String(g().keys.length)}
+              <Text testID={`practice-sidebar-group-${g().name}-count`} style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], flexShrink: 0, numberOfLines: 1 }} class="text-muted-foreground">
+                {String(customGroupCounts().get(g().name) ?? 0)}
               </Text>
             </View>
           );
@@ -958,7 +1013,14 @@ export function PracticeTab(props: {
   ) : undefined;
 
   return (
-    <View testID="training-practice" style={{ flex: 1, minHeight: 0, flexDirection: "column" }}>
+    <View
+      testID="training-practice"
+      onLayout={(e) => {
+        const w = e.bounds.size.width;
+        if (w > 0 && Math.abs(w - containerWidth()) > 1) containerWidth.set(w);
+      }}
+      style={{ flex: 1, minHeight: 0, flexDirection: "column" }}
+    >
       <If
         when={!isEmpty()}
         else={
@@ -973,10 +1035,10 @@ export function PracticeTab(props: {
           />
         }
       >
-        <WithSidebar open={sidebarOpen()} width="standard" sidebar={sidebarContent} footer={sidebarFooter} testID="practice-with-sidebar">
+        <WithSidebar open={sidebarOpen()} width="standard" float={isTight()} sidebar={sidebarContent} footer={sidebarFooter} testID="practice-with-sidebar">
           <View style={{ flex: 1, minWidth: 0, minHeight: 0, flexDirection: "row" }}>
-            {/* Center pane: 52pt toolbar + aligned problem list */}
-            <View style={{ flex: 1.25, minWidth: 360, minHeight: 0, flexDirection: "column", position: "relative" }}>
+            {/* Center pane: 52pt toolbar + aligned problem list (extra width goes here, D1) */}
+            <View style={{ flex: 1, minWidth: PRACTICE_LIST_MIN_W, minHeight: 0, flexDirection: "column", position: "relative" }}>
               <Toolbar testID="practice-toolbar">
                 <IconBtn
                   testID="practice-sidebar-toggle"
@@ -984,7 +1046,7 @@ export function PracticeTab(props: {
                   size="sm"
                   tone={sidebarOpen() ? "foreground" : "muted-foreground"}
                   tooltip={tip(t(sidebarOpen() ? "sidebar.collapse" : "sidebar.expand"))}
-                  onPress={() => sidebarOpen.set(!sidebarOpen())}
+                  onPress={toggleSidebar}
                 />
                 <If when={props.onQueryChange}>
                   <SearchInput
