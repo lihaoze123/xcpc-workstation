@@ -24,6 +24,7 @@ import { Btn, Chevron, FOCUS_RING, IconBtn, tip } from "../kit";
 import { EmptyState, Toolbar } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
 import {
+  aiConfigRevision,
   aiEnabled,
   aiMode,
   aiNewSessionNonce,
@@ -1140,23 +1141,29 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
     await refreshConfigAndSessions(false);
   }
 
-  // Track workspace changes and panel open state outside effect tracking loops.
+  // Track workspace changes, AI settings updates, and panel open state outside effect tracking loops.
   let lastWsVer = -1;
   let lastNewNonce = aiNewSessionNonce();
+  let lastConfigRev = aiConfigRevision();
+  let lastOpen = false;
   let initialized = false;
   effect(() => {
     const enabled = isEnabled();
     const open = isOpen();
     const wsVer = workspaceVersion();
     const nonce = aiNewSessionNonce();
+    const cfgRev = aiConfigRevision();
 
     if (!enabled) {
       initialized = false;
+      lastOpen = false;
       return;
     }
     if (lastWsVer !== -1 && wsVer !== lastWsVer) {
       stopActiveTurn();
       lastWsVer = wsVer;
+      lastConfigRev = cfgRev;
+      lastOpen = open;
       if (open) {
         queueMicrotask(() => void refreshConfigAndSessions(true));
       } else {
@@ -1171,9 +1178,18 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
       queueMicrotask(() => void startNewSession());
     }
 
+    const configChanged = cfgRev !== lastConfigRev;
+    lastConfigRev = cfgRev;
+    const justOpened = open && !lastOpen;
+    lastOpen = open;
+
     if (open && !initialized) {
       initialized = true;
       queueMicrotask(() => void refreshConfigAndSessions(true));
+    } else if (open && (configChanged || justOpened)) {
+      queueMicrotask(() => void refreshConfigAndSessions(false));
+    } else if (!open && configChanged) {
+      initialized = false;
     }
   });
 

@@ -372,6 +372,12 @@ export function aiPanelRightInset(): number {
 export const aiMode = signal<AiExecutionMode>(prefs.aiMode === "ask" ? "ask" : "agent");
 /** Counter bumped when user requests a new AI session from Cmd+K. */
 export const aiNewSessionNonce = signal<number>(0);
+/** Counter bumped whenever AI config or API keys are updated in Settings → AI. */
+export const aiConfigRevision = signal<number>(0);
+
+export function bumpAiConfigRevision() {
+  aiConfigRevision.set(aiConfigRevision() + 1);
+}
 
 export function toggleAiPanel() {
   if (!aiEnabled()) return;

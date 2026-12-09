@@ -13,7 +13,12 @@ import { Section, SectionRow } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
 import { DialogHeader, Modal } from "../Modal";
 import { SWITCH_THUMB, SWITCH_TRACK } from "../practice/companionStore";
-import { aiEnabled as globalAiEnabled, preview, setAiEnabled as setGlobalAiEnabled } from "../store";
+import {
+  aiEnabled as globalAiEnabled,
+  bumpAiConfigRevision,
+  preview,
+  setAiEnabled as setGlobalAiEnabled,
+} from "../store";
 import { MONO } from "../theme";
 import { showToast } from "../Toast";
 import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
@@ -168,6 +173,7 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
       };
       snapshot.set(normalized);
       proxyDraft.set(normalized.config.proxy ?? "");
+      bumpAiConfigRevision();
       loadedOnce.set(true);
     } catch (e) {
       loadError.set(e instanceof Error ? e.message : String(e));
@@ -232,6 +238,7 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
       };
       snapshot.set(normalized);
       proxyDraft.set(normalized.config.proxy ?? "");
+      bumpAiConfigRevision();
     } catch (e) {
       if (prev) snapshot.set(prev);
       showToast({ tone: "issues", text: e instanceof Error ? e.message : String(e) });
@@ -318,6 +325,7 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
         });
       }
       // Auto-commit on blur is silent on success (B2); updated placeholder is the confirmation.
+      bumpAiConfigRevision();
     } catch (e) {
       keyErrors.set({
         ...keyErrors(),
@@ -349,6 +357,7 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
           usingFallbackCredentials: stillFallback,
         });
       }
+      bumpAiConfigRevision();
     } catch (e) {
       keyErrors.set({
         ...keyErrors(),
