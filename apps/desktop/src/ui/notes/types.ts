@@ -106,3 +106,38 @@ export function contextDraftLink(link: string, label: NoteLabelText, vpSession?:
   if ((NOTE_LINK_KINDS as readonly string[]).includes(kind)) return { kind: kind as NoteLinkKind, target, label };
   return undefined;
 }
+
+/**
+ * Extracts a clean single-line plain-text summary from a note's Markdown body (B19):
+ * strips headings/quotes/lists, `[[target|label]]` / `[[target]]` wiki-links, `$...$` / `$$...$$`
+ * math delimiters, inline code, images/links, and emphasis markers.
+ */
+export function extractNotePlainSummary(body: string, fallback = ""): string {
+  const lines = body.split(/\r?\n/);
+  let inFence = false;
+  for (const raw of lines) {
+    const trimmed = raw.trim();
+    if (/^(`{3,}|~{3,})/.test(trimmed)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence || !trimmed) continue;
+    if (/^[-*_]{3,}$/.test(trimmed)) continue;
+
+    const cleaned = trimmed
+      .replace(/^(?:#{1,6}\s+|>\s*|[-*+]\s+(?:\[[ xX]\]\s+)?|\d+\.\s+)/, "")
+      .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+      .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, "$2")
+      .replace(/\[\[([^\]]+)\]\]/g, "$1")
+      .replace(/\$\$([^$]+)\$\$/g, "$1")
+      .replace(/\$([^$\n]+)\$/g, "$1")
+      .replace(/`([^`]+)`/g, "$1")
+      .replace(/(\*\*|__|~~)(.*?)\1/g, "$2")
+      .replace(/(\*|_)(.*?)\1/g, "$2")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (cleaned.length > 0) return cleaned;
+  }
+  return fallback;
+}

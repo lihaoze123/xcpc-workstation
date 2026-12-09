@@ -12,6 +12,7 @@ import {
   snippetStatusStyle,
   suggestSnippetSlug,
 } from "./snippets/snippetLogic";
+import { buildTrdSwitcherEntries } from "./snippets/SnippetsView";
 import type { SnippetSummaryItem, TrdChapter, TrdPreflightIssue, TrdSummaryItem } from "./snippets/types";
 
 describe("Phase 10 NavRail order, hiding and dynamic shortcuts", () => {
@@ -167,6 +168,27 @@ describe("Phase 5 Snippet & TRD pure logic", () => {
     const parts = partitionTrds(trds);
     expect(parts.active.map((x) => x.id)).toEqual(["icpc-2026"]);
     expect(parts.archived.map((x) => x.id)).toEqual(["old-2024"]);
+  });
+
+  test("builds TRD header switcher dropdown entries with active, archived, and new action (S6)", () => {
+    const trds: TrdSummaryItem[] = [
+      { id: "icpc-2026", name: "icpc-2026", frozen: false, archived: false, chapter_count: 1, item_count: 2 },
+      { id: "old-2024", name: "old-2024", frozen: true, archived: true, chapter_count: 1, item_count: 1 },
+    ];
+    const entries = buildTrdSwitcherEntries(trds, "icpc-2026", false, {
+      archived: "已归档",
+      newTrd: "新建手册",
+    });
+    expect(entries.map((e) => e.id)).toEqual([
+      "trd:icpc-2026",
+      "sep-archived",
+      "hdr-archived",
+      "trd:old-2024",
+      "sep-new-trd",
+      "__new__",
+    ]);
+    expect(entries[0] && "checked" in entries[0] && entries[0].checked).toBe(true);
+    expect(entries[5] && "disabled" in entries[5] && entries[5].disabled).toBe(false);
   });
 
   test("extracts fenced code block from editorial Markdown", () => {

@@ -38,15 +38,26 @@ const LEFT_LABEL_W = 22;
 const RIGHT_PAD = 2;
 const TOP_LABEL_H = 18;
 const CELL_GAP = 3;
+/** B24: minimum readable heatmap square size so narrow panes trim older months instead of crushing cells. */
+const MIN_CELL_SIZE = 10;
 
-function computeGridGeometry(width: number, weeks: number) {
-  const safeWeeks = Math.max(1, weeks);
-  const availW = Math.max(200, width - LEFT_LABEL_W - RIGHT_PAD);
-  const step = (availW + CELL_GAP) / safeWeeks;
-  const cellSize = Math.max(6, Math.min(18, step - CELL_GAP));
+export function computeVisibleHeatmapSlice(
+  grid: ReturnType<typeof buildRollingHeatmapGrid>,
+  width: number,
+) {
+  const availW = Math.max(120, width - LEFT_LABEL_W - RIGHT_PAD);
+  const maxWeeks = Math.max(4, Math.floor((availW + CELL_GAP) / (MIN_CELL_SIZE + CELL_GAP)));
+  let startWeek = 0;
+  if (grid.weeks > maxWeeks) {
+    const fittingMonth = grid.monthStarts.find((m) => grid.weeks - m.weekIndex <= maxWeeks);
+    startWeek = fittingMonth ? fittingMonth.weekIndex : Math.max(0, grid.weeks - maxWeeks);
+  }
+  const visibleWeeks = Math.max(1, grid.weeks - startWeek);
+  const step = (availW + CELL_GAP) / visibleWeeks;
+  const cellSize = Math.max(MIN_CELL_SIZE, Math.min(18, step - CELL_GAP));
   const actualStep = cellSize + CELL_GAP;
   const height = Math.ceil(TOP_LABEL_H + 7 * actualStep - CELL_GAP + 4);
-  return { cellSize, step: actualStep, height };
+  return { startWeek, visibleWeeks, cellSize, step: actualStep, height };
 }
 
 export function HeatmapCard(props: { cells: readonly HeatmapCell[]; endDate?: Date }) {
@@ -59,7 +70,7 @@ export function HeatmapCard(props: { cells: readonly HeatmapCell[]; endDate?: Da
   const today = () => grid().days[grid().days.length - 1];
   const readoutDay = () => hovered() ?? pinned() ?? today();
 
-  const cellMetrics = computed(() => computeGridGeometry(canvasWidth(), grid().weeks));
+  const cellMetrics = computed(() => computeVisibleHeatmapSlice(grid(), canvasWidth()));
 
   const dayLookup = computed(() => {
     const map = new Map<string, HeatmapGridDay>();
@@ -68,11 +79,11 @@ export function HeatmapCard(props: { cells: readonly HeatmapCell[]; endDate?: Da
   });
 
   const hitDay = (x: number, y: number): HeatmapGridDay | undefined => {
-    const { step } = cellMetrics();
+    const { step, startWeek } = cellMetrics();
     const gx = x - LEFT_LABEL_W;
     const gy = y - TOP_LABEL_H;
     if (gx < 0 || gy < 0) return undefined;
-    const w = Math.floor(gx / step);
+    const w = Math.floor(gx / step) + startWeek;
     const d = Math.floor(gy / step);
     if (d < 0 || d > 6) return undefined;
     return dayLookup().get(`${w}:${d}`);
@@ -123,7 +134,7 @@ export function HeatmapCard(props: { cells: readonly HeatmapCell[]; endDate?: Da
             const g = grid();
             const th = thresholds();
             const sel = hovered() ?? pinned();
-            const { cellSize, step } = computeGridGeometry(size.width, g.weeks);
+            const { startWeek, cellSize, step } = computeVisibleHeatmapSlice(g, size.width);
             const mutedText = token("muted-foreground");
             const fg = token("foreground");
             const monthLabels = en ? MONTH_LABELS_EN : MONTH_LABELS_ZH;
@@ -135,10 +146,14 @@ export function HeatmapCard(props: { cells: readonly HeatmapCell[]; endDate?: Da
             cx.textBaseline = "top";
             cx.textAlign = "left";
 
+            const visibleMonths = g.monthStarts.filter((m) => m.weekIndex >= startWeek);
             let prevX = -999;
-            for (const m of g.monthStarts) {
-              const mx = LEFT_LABEL_W + m.weekIndex * step;
-              if (mx - prevX >= 28 && mx < size.width - 18) {
+            for (let i = 0; i < visibleMonths.length; i++) {
+              const m = visibleMonths[i]!;
+              const isLast = i === visibleMonths.length - 1;
+              const rawX = LEFT_LABEL_W + (m.weekIndex - startWeek) * step;
+              const mx = isLast ? Math.min(rawX, Math.max(LEFT_LABEL_W, size.width - 26)) : rawX;
+              if (mx - prevX >= 26) {
                 cx.fillText(monthLabels[m.month - 1] ?? "", mx, 2);
                 prevX = mx;
               }
@@ -151,7 +166,8 @@ export function HeatmapCard(props: { cells: readonly HeatmapCell[]; endDate?: Da
 
             const radius = Math.min(3, Math.max(1.5, cellSize * 0.22));
             for (const d of g.days) {
-              const x = LEFT_LABEL_W + d.weekIndex * step;
+              if (d.weekIndex < startWeek) continue;
+              const x = LEFT_LABEL_W + (d.weekIndex - startWeek) * step;
               const y = TOP_LABEL_H + d.dayOfWeek * step;
               cx.fillStyle = heatmapLevelColor(heatmapLevel(d.acCount, th), dark);
               cx.beginPath();

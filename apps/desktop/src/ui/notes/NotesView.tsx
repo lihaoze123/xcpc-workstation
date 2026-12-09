@@ -6,7 +6,7 @@
 //   Core-rendered `TextView`, fold toggle, link chips, pin/unpin, promote-to-snippet, and
 //   fullscreen reading / split-pane live-preview editor overlay.
 
-import { batch, cleanup, computed, effect, Scroll, signal, Text, untracked, View, type JSX } from "nsh";
+import { batch, cleanup, computed, effect, keymap, Scroll, signal, Text, untracked, View, type JSX, type ViewRef } from "nsh";
 import { insertContent } from "nsh/base";
 import { RichMarkdownEditor, type RichMarkdownEditorRef } from "../editor";
 import { Icon } from "../Icon";
@@ -31,7 +31,7 @@ import {
 } from "../store";
 import { showToast } from "../Toast";
 import { cardFadeImage } from "../theme";
-import { colorTransition, CONTROL, FONT_SIZE, GUTTER, LINE_HEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
+import { animateLayoutStandard, colorTransition, CONTROL, FONT_SIZE, GUTTER, LINE_HEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
 import { LinkChip } from "./LinkChip";
 import { LINK_ICON, labelText, openNoteLink } from "./linkUi";
 import { MentionPopover } from "./MentionPopover";
@@ -66,6 +66,8 @@ export { LinkChip } from "./LinkChip";
 
 /** The reading column's width (spec §4.2: about 720pt). */
 const COLUMN_W = 720;
+/** S7: collapsed single-line composer height. */
+const COLLAPSED_COMPOSER_H = CONTROL.lg + SPACE[12];
 /** A card taller than this folds behind 「展开」. */
 const FOLD_H = 360;
 const PAGE = 30;
@@ -93,14 +95,24 @@ function NoteComposer(props: {
   initialBody?: { text: string; seq: number };
   /** Optional leading control in the toolbar row (e.g. sidebar toggle on the top composer). */
   leading?: JSX.Element;
+  /** S7: collapse to a 44pt single line when idle & empty; expand in-place with spring on click / `N`. */
+  collapsible?: boolean;
+  /** Invoked immediately before toggling collapsed/expanded so the parent column can `animateLayoutStandard`. */
+  onBeforeLayoutChange?: () => void;
+  /** Exposes an imperative expand trigger (e.g. for the `N` shortcut). */
+  onExpandRef?: (expand: () => void) => void;
   onDone: (note?: NoteView) => void;
   onOpenFullscreen: (draft: { note?: NoteView; body: string; links: DraftLink[] }) => void;
   testID?: string;
 }) {
   const editing = Boolean(props.note);
+  const collapsible = Boolean(props.collapsible && !editing);
   let text = props.note?.body ?? "";
   let editorRef: RichMarkdownEditorRef | undefined;
+  const expanded = signal(!collapsible || text.trim().length > 0);
   const empty = signal(text.trim().length === 0);
+  let pointerInside = false;
+  let blurTimer: ReturnType<typeof setTimeout> | undefined;
   const links = signal<DraftLink[]>(
     props.note
       ? linkPairs(props.note.links).map(({ kind, target }) => ({
@@ -112,6 +124,21 @@ function NoteComposer(props: {
   );
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   let dirty = false;
+
+  function setExpanded(next: boolean) {
+    if (!collapsible || untracked(expanded) === next) return;
+    if (blurTimer !== undefined) {
+      clearTimeout(blurTimer);
+      blurTimer = undefined;
+    }
+    props.onBeforeLayoutChange?.();
+    expanded.set(next);
+    if (next) {
+      requestAnimationFrame(() => editorRef?.focus());
+    }
+  }
+
+  props.onExpandRef?.(() => setExpanded(true));
 
   // A new note follows the context it is written in.
   effect(() => {
@@ -128,6 +155,7 @@ function NoteComposer(props: {
     if (text.trim()) return;
     text = body.text;
     empty.set(!text.trim());
+    if (text.trim()) setExpanded(true);
     editorRef?.setMarkdown(text);
   });
 
@@ -152,7 +180,10 @@ function NoteComposer(props: {
   }
 
   // Leaving the space (or the card) mid-edit keeps what was typed.
-  cleanup(() => void save());
+  cleanup(() => {
+    if (blurTimer !== undefined) clearTimeout(blurTimer);
+    void save();
+  });
 
   function scheduleSave() {
     if (!editing) return;
@@ -183,6 +214,7 @@ function NoteComposer(props: {
     empty.set(true);
     editorRef?.setMarkdown("");
     links.set([...(props.initialLinks ?? [])]);
+    setExpanded(false);
     // Our own writes raise no watch event: re-read now.
     refresh();
     props.onDone(res.note);
@@ -264,89 +296,156 @@ function NoteComposer(props: {
     });
   }
 
+  function scheduleCollapseOnBlur() {
+    if (!collapsible || !untracked(expanded)) return;
+    if (blurTimer !== undefined) clearTimeout(blurTimer);
+    blurTimer = setTimeout(() => {
+      blurTimer = undefined;
+      if (pointerInside) return;
+      if (editorRef?.isFocused()) return;
+      if (text.trim().length > 0) return;
+      setExpanded(false);
+    }, 120);
+  }
+
   return (
     <View
       testID={props.testID}
       class="border-b border-border"
-      style={{ paddingVertical: SPACE[12], gap: SPACE[8], ...colorTransition() }}
+      onMouseEnter={() => {
+        pointerInside = true;
+      }}
+      onMouseLeave={() => {
+        pointerInside = false;
+      }}
+      onBlur={scheduleCollapseOnBlur}
+      style={{ overflow: "hidden", ...colorTransition() }}
     >
-      <RichMarkdownEditor
-        mode="stream"
-        slashScope="general"
-        enableMention
-        enableTags
-        active={props.active}
-        minHeight={68}
-        maxHeight={360}
-        autoFocus={editing}
-        defaultValue={text}
-        placeholder={t("notes.composer.placeholder")}
-        readOnly={false}
-        resolveImageSrc={resolveNoteImageSrc}
-        onRef={(r) => {
-          editorRef = r;
-        }}
-        onChange={(v) => {
-          text = v;
-          empty.set(v.trim().length === 0);
-          scheduleSave();
-        }}
-        onPasteImage={(ext, bytes) => {
-          const res = notesImportImage(ext, bytes);
-          if (res.error) showToast({ tone: "issues", text: res.error });
-          return res.rel ?? null;
-        }}
-        onInsertImage={handlePickAsset}
-        onSubmit={publish}
-        onCancel={editing ? finish : undefined}
-        renderMentionMenu={(state) => (
-          <MentionPopover
-            caretX={state.anchor?.origin.x ?? 0}
-            initialQuery={state.query}
-            onSelect={(link) => {
-              state.replace("");
-              addLink(link);
+      <If
+        when={expanded()}
+        else={
+          <View
+            testID="notes-composer-collapsed"
+            style={{
+              height: COLLAPSED_COMPOSER_H,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: SPACE[8],
             }}
-            onCancel={() => state.dismiss()}
-          />
-        )}
-      />
-      <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6], minHeight: CONTROL.sm }}>
-        {props.leading}
-        <NoteInsertMenu
-          testID={editing ? "notes-card-editor-add-asset" : "notes-composer-add-asset"}
-          onAction={handleInsertAction}
-        />
-        <View style={{ flex: 1, minWidth: 0, flexDirection: "row", flexWrap: "wrap", gap: SPACE[6] }}>
-          <Each of={links()} key={(l) => linkKey(l.kind, l.target)}>
-            {(l) => <LinkChip kind={l().kind} label={labelText(l().label)} onRemove={() => removeLink(l())} />}
-          </Each>
-        </View>
-        <IconBtn
-          testID={editing ? "notes-card-editor-fullscreen" : "notes-composer-fullscreen"}
-          size="sm"
-          icon="maximize2"
-          tone="muted-foreground"
-          tooltip={tip(t("notes.fullscreen.open"))}
-          onPress={openFullscreen}
-        />
-        <If
-          when={editing}
-          else={
-            <Btn
-              testID="notes-publish"
+          >
+            {props.leading}
+            <View
+              testID="notes-composer-trigger"
+              onPress={() => setExpanded(true)}
+              class={`hover:bg-muted/60 ${FOCUS_RING}`}
+              style={{
+                flex: 1,
+                minWidth: 0,
+                height: CONTROL.lg,
+                paddingHorizontal: SPACE[8],
+                borderRadius: RADIUS.sm,
+                justifyContent: "center",
+                ...colorTransition(),
+              }}
+            >
+              <Text
+                style={{ ...TYPE.body, numberOfLines: 1, textOverflow: "ellipsis" }}
+                class="text-muted-foreground"
+              >
+                {t("notes.composer.placeholder")}
+              </Text>
+            </View>
+            <IconBtn
+              testID="notes-composer-fullscreen"
               size="sm"
-              variant="primary"
-              label={t("notes.composer.publish")}
-              disabled={empty()}
-              tooltip={tip(t("notes.composer.publish"), "mod+enter")}
-              onPress={publish}
+              icon="maximize2"
+              tone="muted-foreground"
+              tooltip={tip(t("notes.fullscreen.open"))}
+              onPress={openFullscreen}
             />
-          }
-        >
-          <Btn size="sm" variant="ghost" label={t("notes.composer.done")} tooltip={tip(t("notes.composer.done"), "mod+enter")} onPress={publish} />
-        </If>
-      </View>
+          </View>
+        }
+      >
+        <View style={{ paddingVertical: SPACE[12], gap: SPACE[8] }}>
+          <RichMarkdownEditor
+            mode="stream"
+            slashScope="general"
+            enableMention
+            enableTags
+            active={props.active}
+            minHeight={68}
+            maxHeight={360}
+            autoFocus={editing || collapsible}
+            defaultValue={text}
+            placeholder={t("notes.composer.placeholder")}
+            readOnly={false}
+            resolveImageSrc={resolveNoteImageSrc}
+            onRef={(r) => {
+              editorRef = r;
+            }}
+            onChange={(v) => {
+              text = v;
+              empty.set(v.trim().length === 0);
+              scheduleSave();
+            }}
+            onPasteImage={(ext, bytes) => {
+              const res = notesImportImage(ext, bytes);
+              if (res.error) showToast({ tone: "issues", text: res.error });
+              return res.rel ?? null;
+            }}
+            onInsertImage={handlePickAsset}
+            onSubmit={publish}
+            onCancel={editing ? finish : () => text.trim().length === 0 && setExpanded(false)}
+            renderMentionMenu={(state) => (
+              <MentionPopover
+                caretX={state.anchor?.origin.x ?? 0}
+                initialQuery={state.query}
+                onSelect={(link) => {
+                  state.replace("");
+                  addLink(link);
+                }}
+                onCancel={() => state.dismiss()}
+              />
+            )}
+          />
+          <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6], minHeight: CONTROL.sm }}>
+            {props.leading}
+            <NoteInsertMenu
+              testID={editing ? "notes-card-editor-add-asset" : "notes-composer-add-asset"}
+              onAction={handleInsertAction}
+            />
+            <View style={{ flex: 1, minWidth: 0, flexDirection: "row", flexWrap: "wrap", gap: SPACE[6] }}>
+              <Each of={links()} key={(l) => linkKey(l.kind, l.target)}>
+                {(l) => <LinkChip kind={l().kind} label={labelText(l().label)} onRemove={() => removeLink(l())} />}
+              </Each>
+            </View>
+            <IconBtn
+              testID={editing ? "notes-card-editor-fullscreen" : "notes-composer-fullscreen"}
+              size="sm"
+              icon="maximize2"
+              tone="muted-foreground"
+              tooltip={tip(t("notes.fullscreen.open"))}
+              onPress={openFullscreen}
+            />
+            <If
+              when={editing}
+              else={
+                <Btn
+                  testID="notes-publish"
+                  size="sm"
+                  variant="primary"
+                  label={t("notes.composer.publish")}
+                  disabled={empty()}
+                  tooltip={tip(t("notes.composer.publish"), "mod+enter")}
+                  onPress={publish}
+                />
+              }
+            >
+              <Btn size="sm" variant="ghost" label={t("notes.composer.done")} tooltip={tip(t("notes.composer.done"), "mod+enter")} onPress={publish} />
+            </If>
+          </View>
+        </View>
+      </If>
     </View>
   );
 }
@@ -518,6 +617,18 @@ export function NotesView(props: { active: boolean }) {
   const context = () => notesContext()?.link;
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
   let lastHandledOpenSeq = 0;
+  let columnRef: ViewRef | undefined;
+  let expandTopComposer: (() => void) | undefined;
+
+  keymap.bind(
+    "n",
+    () => {
+      if (!props.active || readOnly() || editingId() || fullscreen()) return false;
+      expandTopComposer?.();
+      return true;
+    },
+    { when: "notEditing" },
+  );
 
   // 150ms debounced search: input stays instantaneous while backend queries are throttled.
   function onSearchChange(v: string) {
@@ -826,7 +937,7 @@ export function NotesView(props: { active: boolean }) {
                 }}
                 contentStyle={{ paddingHorizontal: GUTTER, paddingTop: SPACE[24], paddingBottom: SPACE[48], alignItems: "center" }}
               >
-                <View style={{ width: "100%", maxWidth: COLUMN_W, gap: SPACE[12] }}>
+                <View ref={(r) => (columnRef = r)} style={{ width: "100%", maxWidth: COLUMN_W, gap: SPACE[12] }}>
                   <If
                     when={!readOnly()}
                     else={
@@ -837,6 +948,11 @@ export function NotesView(props: { active: boolean }) {
                   >
                     <NoteComposer
                       testID="notes-composer"
+                      collapsible
+                      onBeforeLayoutChange={() => animateLayoutStandard(columnRef)}
+                      onExpandRef={(fn) => {
+                        expandTopComposer = fn;
+                      }}
                       active={() => props.active && !editingId() && !fullscreen()}
                       initialLinks={initialLinks()}
                       initialBody={notesContext()?.body ? { text: notesContext()!.body!, seq: notesContext()!.seq } : undefined}

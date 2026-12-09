@@ -28,7 +28,7 @@ import { Icon, type IconName } from "./Icon";
 import { Btn, createTransientFlag, FOCUS_RING, IconBtn, Segmented, tip, TruncText } from "./kit";
 import { practiceSettings } from "./practice/companionStore";
 import { PracticePane } from "./practice/PracticeSettings";
-import { Collapsible, DetailHeader, GUTTER, Section, SectionRow } from "./layout";
+import { Collapsible, GUTTER, Section, SectionRow } from "./layout";
 import { abbreviateHome, pathBase } from "./logic";
 import { AppMenu, MoreTrigger, type MenuEntry } from "./Menu";
 import { DialogHeader, Modal } from "./Modal";
@@ -2552,7 +2552,6 @@ export function SettingsView(props: { active?: boolean } = {}) {
 
   const active = () => settingsSection();
   const activeIndex = () => Math.max(0, navItems().findIndex((it) => it.id === active()));
-  const activeNavItem = () => navItems()[activeIndex()] ?? navItems()[0]!;
 
   return (
     <View style={{ flex: 1, flexDirection: "row" }} class="bg-card">
@@ -2628,9 +2627,8 @@ export function SettingsView(props: { active?: boolean } = {}) {
         </View>
       </View>
 
-      {/* Right detail pane: full-width Scroll (scrollbar flush right) with centered 680px reading column */}
+      {/* Right detail pane: full-width Scroll (scrollbar flush right) with centered 680px reading column (S4: no redundant page header) */}
       <View style={{ flex: 1, minWidth: 0, flexDirection: "column" }} class="bg-card">
-        <DetailHeader bordered title={t(activeNavItem().labelKey)} />
         <Scroll smoothWheel style={{ flex: 1 }} contentStyle={{ alignItems: "center" }}>
           <View
             style={{

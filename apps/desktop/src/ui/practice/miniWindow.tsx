@@ -614,17 +614,27 @@ function ResultArea() {
   );
 }
 
+/** Strips the problem directory prefix from compiler diagnostics so `main.cpp:6:18` stays readable (B23). */
+export function relativizeCompilePaths(stderr: string, problemDir: string | undefined): string {
+  if (!stderr || !problemDir) return stderr;
+  const trimmed = problemDir.replace(/[\\/]+$/, "");
+  if (!trimmed) return stderr;
+  const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/[\\/]/g, "[\\\\/]");
+  return stderr.replace(new RegExp(`${escaped}[\\\\/]`, "g"), "");
+}
+
 /** The compiler's output under the result area (M7): gone as soon as the next judge starts. */
 function CompileErrorArea() {
-  const text = () => {
+  const rawText = () => {
     const r = benchReport();
     return r?.compile_error?.stderr || r?.compile_stderr || r?.compile_error?.message || "";
   };
+  const displayText = () => relativizeCompilePaths(rawText(), benchDetail()?.dir);
   return (
     <View class="border-b border-border" style={{ padding: SPACE[12] }}>
       <View testID="bench-compile-error" class="group bg-muted" style={{ borderRadius: RADIUS.sm, paddingHorizontal: SPACE[8], paddingBottom: SPACE[6] }}>
-        <BlockLabel label={t("bench.compileError")} text={text()} testID="bench-compile-error" />
-        <CodeLines lines={splitLines(text())} testID="bench-compile-error-text" />
+        <BlockLabel label={t("bench.compileError")} text={rawText()} testID="bench-compile-error" />
+        <CodeLines lines={splitLines(displayText())} testID="bench-compile-error-text" />
       </View>
     </View>
   );

@@ -489,6 +489,9 @@ function ContestPanel(props: { id: string; active: boolean }) {
   });
 
   const hasRated = computed(() => items().some((x) => x.item.difficulty != null));
+  const hasStatus = computed(() =>
+    items().some((x) => x.item.missing || markForPackageStatus(x.item.packageStatus) !== "unchecked"),
+  );
   const canDrag = () => !viewOnly() && items().length > 1;
   // P-3: date, then subtitle, spaced (no separators); the language shows only when not the default (中文).
   const metaItems = computed(() =>
@@ -794,44 +797,48 @@ function ContestPanel(props: { id: string; active: boolean }) {
                             <Icon name="gripVertical" size="sm" tone="muted-foreground" />
                           </View>
                           <Text
-                            style={{ width: 28, flexShrink: 0, numberOfLines: 1, ...TYPE.strong, fontVariant: ["tabular-nums"] }}
+                            style={{ width: 22, flexShrink: 0, numberOfLines: 1, ...TYPE.strong, fontVariant: ["tabular-nums"] }}
                             class="text-foreground"
                           >
                             {x().label}
                           </Text>
-                          <If
-                            when={x().item.missing}
-                            else={
-                              <TruncText
-                                style={{ ...TYPE.body, flex: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }}
-                                class="text-foreground"
-                              >
-                                {x().item.title}
-                              </TruncText>
-                            }
-                          >
-                            <Text
-                              style={{ ...TYPE.body, flex: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }}
-                              class="text-destructive"
+                          <View style={{ flex: 1, minWidth: 0 }}>
+                            <If
+                              when={x().item.missing}
+                              else={
+                                <TruncText
+                                  style={{ ...TYPE.body, numberOfLines: 1, textOverflow: "ellipsis" }}
+                                  class="text-foreground"
+                                >
+                                  {x().item.title}
+                                </TruncText>
+                              }
                             >
-                              {t("contests.missingSuffix", { title: x().item.title })}
-                            </Text>
-                          </If>
-                          <If
-                            when={x().item.missing}
-                            else={
-                              <StatusMark
-                                kind={markForPackageStatus(x().item.packageStatus)}
-                                tooltip={x().item.packageStatus === "failed" ? tip(t("library.package.failed")) : undefined}
-                              />
-                            }
-                          >
-                            <View style={{ flexShrink: 0 }} tooltip={tip(t("contests.missingProblemTooltip"))}>
-                              <Icon name="triangleAlert" size="sm" tone="destructive" />
-                            </View>
+                              <Text
+                                style={{ ...TYPE.body, numberOfLines: 1, textOverflow: "ellipsis" }}
+                                class="text-destructive"
+                              >
+                                {t("contests.missingSuffix", { title: x().item.title })}
+                              </Text>
+                            </If>
+                          </View>
+                          <If when={hasStatus()}>
+                            <If
+                              when={x().item.missing}
+                              else={
+                                <StatusMark
+                                  kind={markForPackageStatus(x().item.packageStatus)}
+                                  tooltip={x().item.packageStatus === "failed" ? tip(t("library.package.failed")) : undefined}
+                                />
+                              }
+                            >
+                              <View style={{ flexShrink: 0 }} tooltip={tip(t("contests.missingProblemTooltip"))}>
+                                <Icon name="triangleAlert" size="sm" tone="destructive" />
+                              </View>
+                            </If>
                           </If>
                           <Text
-                            style={{ width: 110, flexShrink: 0, numberOfLines: 1, textOverflow: "ellipsis", ...TYPE.caption, textAlign: "right", fontVariant: ["tabular-nums"] }}
+                            style={{ width: 92, flexShrink: 0, numberOfLines: 1, textOverflow: "ellipsis", ...TYPE.caption, textAlign: "right", fontVariant: ["tabular-nums"] }}
                             class="text-secondary-foreground"
                           >
                             {[x().item.limits.time, x().item.limits.memory].filter(Boolean).join(" / ")}

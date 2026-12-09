@@ -41,6 +41,7 @@ import {
   TYPE,
 } from "../tokens";
 import { isEn } from "./locale";
+import { openProblemInPractice } from "./openInPractice";
 import { ProblemRow } from "./ProblemRow";
 import { practiceCanonicalKey } from "./types";
 import {
@@ -79,7 +80,8 @@ const INSPECTOR_W = 296;
 const NARROW_BREAKPOINT = 960;
 const DOT_GRID_STEP = 20;
 const MAX_RECENT_SHOWN = 3;
-const NODE_BAR_H = 3;
+/** S3: thickened 4px bottom progress bar on skill tree node cards. */
+const NODE_BAR_H = 4;
 
 function levelDisplayLabel(level: MasteryLevel): string {
   switch (level) {
@@ -104,13 +106,12 @@ function proficiencyBarColor(node: SkillNodeState): string {
   return pal.tealLight;
 }
 
-/** One tier, one border (Phase 8E A-8): canvas never distinguishes proven / inferred / manual. */
+/** S3: node states expressed via solid surfaces & 4px tier progress bar (no dashed borders). */
 function nodeCardSurfaceStyle(node: SkillNodeState, selected: boolean): ViewStyle {
   const pal = skillTreePalette();
   const teal = token("primary");
 
   let borderWidth = 1;
-  let borderStyle: "solid" | "dashed" = "solid";
   let borderColor = token("border");
   let backgroundColor = token("card");
   let boxShadow = cardShadow();
@@ -128,22 +129,32 @@ function nodeCardSurfaceStyle(node: SkillNodeState, selected: boolean): ViewStyl
     borderWidth = 1.25;
     borderColor = token("chart-4");
   } else if (node.recommended_next) {
-    borderWidth = 1.25;
-    borderStyle = "dashed";
-    borderColor = pal.tealSoft;
+    // S3: solid brand border (replaces dashed border).
+    borderWidth = 1.5;
+    borderColor = teal;
   } else {
-    borderColor = token("input");
-    backgroundColor = colorScheme() === "dark" ? pal.untouchedBg : token("card");
+    // S3: untouched — light muted surface, thin border, no shadow.
+    borderColor = token("border");
+    backgroundColor = colorScheme() === "dark" ? pal.untouchedBg : token("muted");
     boxShadow = "none";
   }
 
   if (selected) {
-    borderStyle = "solid";
     borderColor = teal;
     boxShadow = `0 0 0 2px ${teal}`;
   }
 
-  return { borderWidth, borderStyle, borderColor, backgroundColor, boxShadow };
+  return { borderWidth, borderStyle: "solid", borderColor, backgroundColor, boxShadow };
+}
+
+/** S3: tier-based bottom progress bar fill percentage. */
+function nodeTierBarPct(node: SkillNodeState): number {
+  if (node.level === "proficient") return 100;
+  if (node.level === "familiar") return Math.max(66, Math.min(100, node.proficiency));
+  if (node.level === "novice" || node.level === "learning") {
+    return Math.max(33, Math.min(100, node.proficiency));
+  }
+  return 0;
 }
 
 function SkillNodeCard(props: {
@@ -157,8 +168,9 @@ function SkillNodeCard(props: {
 }) {
   const n = () => props.node;
   const quiet = () => n().level === "untouched" && !n().recommended_next;
-  const barPct = () =>
-    n().level === "proficient" ? 100 : Math.min(100, Math.max(0, n().proficiency));
+  const proficient = () => n().level === "proficient";
+  const showRecBadge = () => n().recommended_next && !proficient();
+  const barPct = () => nodeTierBarPct(n());
 
   return (
     <View
@@ -188,19 +200,39 @@ function SkillNodeCard(props: {
         <TruncText
           style={{
             ...TYPE.caption,
-            fontWeight: FONT_WEIGHT.regular,
+            fontWeight: proficient() ? FONT_WEIGHT.semibold : FONT_WEIGHT.regular,
             flex: 1,
             minWidth: 0,
             numberOfLines: 1,
             textOverflow: "ellipsis",
           }}
-          class={quiet() ? "text-secondary-foreground" : "text-foreground"}
+          class={quiet() ? "text-muted-foreground" : "text-foreground"}
         >
           {resolveLocalized(n().name) || n().id}
         </TruncText>
+        <If when={showRecBadge()}>
+          <View
+            testID={`skill-node-rec-badge-${n().id}`}
+            class="bg-primary"
+            style={{
+              height: 16, // token-exempt: compact S3 recommended pill inside 48pt node card
+              paddingHorizontal: SPACE[4],
+              borderRadius: RADIUS.xs,
+              justifyContent: "center",
+              flexShrink: 0,
+            }}
+          >
+            <Text
+              style={{ ...TYPE.micro, numberOfLines: 1, textOverflow: "ellipsis" }}
+              class="text-primary-foreground"
+            >
+              {isEn() ? "Next" : "推荐"}
+            </Text>
+          </View>
+        </If>
       </View>
 
-      {/* Bottom 3px proficiency bar, strictly clipped to rounded bottom corners (D-11). */}
+      {/* Bottom 4px proficiency bar, strictly clipped to rounded bottom corners (S3). */}
       <If when={barPct() > 0}>
         <View
           style={{
@@ -583,118 +615,7 @@ export function SkillTreePane(props: {
       style={{ flex: 1, minHeight: 0 }}
       contentStyle={{ padding: SPACE[16], gap: SPACE[24], paddingBottom: SPACE[24] }}
     >
-      <If
-        when={selectedNode()}
-        else={
-          /* Domain overview: coverage + up to 3 recommended problems */
-          <View testID="skill-inspector-domain-overview" style={{ gap: SPACE[24] }}>
-            <If when={activeDomain()}>
-              {(dom) => (
-                <View style={{ gap: SPACE[4] }}>
-                  <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: SPACE[4] }}>
-                    <TruncText
-                      style={[TYPE.strong, { flex: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }]}
-                      class="text-foreground"
-                    >
-                      {resolveLocalized(dom().name) || dom().id}
-                    </TruncText>
-                    <If when={!props.readOnly && props.onSetDomainStatus}>
-                      <AppMenu
-                        entries={domainMenuEntries()}
-                        align="end"
-                        minWidth={176}
-                        onSelect={(id) => props.onSetDomainStatus?.(dom().id, id as SkillManualStatus)}
-                        trigger={
-                          <IconBtn
-                            testID="skill-domain-status-menu"
-                            icon="ellipsis"
-                            size="sm"
-                            tooltip={tip(t("training.progression.manualLabel"))}
-                          />
-                        }
-                      />
-                    </If>
-                  </View>
-                  <Text style={[TYPE.caption, { fontVariant: ["tabular-nums"] }]} class="text-muted-foreground">
-                    {t("training.progression.domainCoverage", { lit: dom().lit_nodes, total: dom().total_nodes })}
-                  </Text>
-                </View>
-              )}
-            </If>
-
-            <View testID="skill-domain-recommendations" style={{ gap: SPACE[8] }}>
-              {sectionLabel(t("training.progression.recommendedTitle"))}
-              <If
-                when={domainRecommendations().length > 0}
-                else={
-                  <Text style={TYPE.caption} class="text-muted-foreground">
-                    {hasSheets()
-                      ? t("training.progression.recommendedEmpty")
-                      : t("training.progression.recommendedNoSheetsHint")}
-                  </Text>
-                }
-              >
-                <View>
-                  <Each of={domainRecommendations()} key={(r) => `${r.sheet_id}:${r.section_id}:${sheetItemKey(r)}`}>
-                    {(rec) => (
-                      <View style={{ gap: SPACE[2] }}>
-                        <ProblemRow
-                          testID={`skill-rec-problem-${rec().problem_key ?? rec().problem_id ?? rec().title}`}
-                          dense
-                          item={{ ...rec(), solved: false }}
-                          readOnly={props.readOnly || !props.onToggleSheetItemAc}
-                          inPractice={(() => {
-                            const ck = practiceCanonicalKey(rec().platform, rec().problem_key, rec().problem_id);
-                            return Boolean(ck && props.inPracticeKeys?.has(ck));
-                          })()}
-                          onToggleAc={() => toggleItemAc({ ...rec(), solved: false })}
-                          onOpenExternal={openExternal}
-                          onOpenLibrary={props.onOpenProblemEditorial}
-                          onAddToPractice={
-                            props.onAddSheetItemToPractice
-                              ? () =>
-                                  props.onAddSheetItemToPractice?.({
-                                    platform: rec().platform ?? null,
-                                    problem_key: rec().problem_key ?? null,
-                                    problem_id: rec().problem_id ?? null,
-                                    title: rec().title,
-                                    url: rec().url ?? null,
-                                    rating: null,
-                                    required: rec().required,
-                                    note: rec().note ?? null,
-                                    solved: false,
-                                    solved_by_oj: false,
-                                    has_editorial: false,
-                                  })
-                              : undefined
-                          }
-                        />
-                        <View
-                          testID={`skill-rec-node-${rec().node_id}`}
-                          onPress={() => jumpToNode(rec().node_id)}
-                          class={`hover:bg-muted ${FOCUS_RING}`}
-                          style={{
-                            alignSelf: "flex-start",
-                            marginLeft: SPACE[4],
-                            paddingLeft: SPACE[4],
-                            paddingRight: SPACE[4],
-                            borderRadius: RADIUS.xs,
-                            ...colorTransition(),
-                          }}
-                        >
-                          <Text style={TYPE.caption} class="text-secondary-foreground">
-                            {resolveLocalized(rec().node_name) || rec().node_id}
-                          </Text>
-                        </View>
-                      </View>
-                    )}
-                  </Each>
-                </View>
-              </If>
-            </View>
-          </View>
-        }
-      >
+      <If when={selectedNode()}>
         {(sel) => (
           <View testID="skill-inspector-node-detail" style={{ gap: SPACE[24] }}>
             {/* 1. Header: name + ⋯ status menu; level & percentage; bar; gap hint */}
@@ -1413,7 +1334,7 @@ export function SkillTreePane(props: {
                     } else if (edge.kind === "recommended") {
                       cx.strokeStyle = pal.recommendedEdge;
                       cx.lineWidth = 1.5;
-                      cx.setLineDash([4, 4]);
+                      cx.setLineDash([]);
                     } else {
                       cx.strokeStyle = pal.mutedEdge;
                       cx.lineWidth = 1.35;
@@ -1451,15 +1372,136 @@ export function SkillTreePane(props: {
               </Each>
             </View>
 
-            {/* Bottom-center floating frosted zoom HUD: centered in the visible canvas area (Phase 8E §5) */}
+            {/* S3: Floating bottom-left domain recommendation card when no node is selected (visible at all widths) */}
+            <If when={!selectedNode()}>
+              <View
+                testID="skill-domain-recommendations"
+                class="bg-popover border border-border"
+                style={{
+                  position: "absolute",
+                  left: SPACE[16],
+                  bottom: SPACE[16],
+                  width: Math.min(280, Math.max(200, canvasSize().width - SPACE[32])),
+                  borderRadius: RADIUS.lg,
+                  padding: SPACE[12],
+                  gap: SPACE[8],
+                  boxShadow: popoverShadow(),
+                }}
+              >
+                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: SPACE[6] }}>
+                  <Text style={[TYPE.caption, { fontWeight: FONT_WEIGHT.semibold, flex: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }]} class="text-foreground">
+                    {t("training.progression.recommendedTitle")}
+                  </Text>
+                  <If when={activeDomain()}>
+                    {(dom) => (
+                      <Text style={[TYPE.caption, { fontVariant: ["tabular-nums"], flexShrink: 0 }]} class="text-muted-foreground">
+                        {`${dom().lit_nodes}/${dom().total_nodes}`}
+                      </Text>
+                    )}
+                  </If>
+                  <If when={!props.readOnly && props.onSetDomainStatus && activeDomain()}>
+                    <AppMenu
+                      entries={domainMenuEntries()}
+                      align="end"
+                      minWidth={176}
+                      onSelect={(id) => {
+                        const dom = activeDomain();
+                        if (dom) props.onSetDomainStatus?.(dom.id, id as SkillManualStatus);
+                      }}
+                      trigger={
+                        <IconBtn
+                          testID="skill-domain-status-menu"
+                          icon="ellipsis"
+                          size="sm"
+                          tooltip={tip(t("training.progression.manualLabel"))}
+                        />
+                      }
+                    />
+                  </If>
+                </View>
+
+                <If
+                  when={domainRecommendations().length > 0}
+                  else={
+                    <Text style={TYPE.caption} class="text-muted-foreground">
+                      {hasSheets()
+                        ? t("training.progression.recommendedEmpty")
+                        : t("training.progression.recommendedNoSheetsHint")}
+                    </Text>
+                  }
+                >
+                  <View style={{ gap: SPACE[2] }}>
+                    <Each of={domainRecommendations().slice(0, 3)} key={(r) => `${r.sheet_id}:${r.section_id}:${sheetItemKey(r)}`}>
+                      {(rec) => (
+                        <View
+                          testID={`skill-rec-problem-${rec().problem_key ?? rec().problem_id ?? rec().title}`}
+                          class="group hover:bg-muted"
+                          style={{
+                            borderRadius: RADIUS.sm,
+                            paddingLeft: SPACE[6],
+                            paddingRight: SPACE[4],
+                            paddingVertical: SPACE[4],
+                            flexDirection: "row",
+                            alignItems: "center",
+                            gap: SPACE[4],
+                            ...colorTransition(),
+                          }}
+                        >
+                          <View
+                            onPress={() =>
+                              void openProblemInPractice({
+                                platform: rec().platform ?? undefined,
+                                problemId: rec().problem_key ?? undefined,
+                                slug: rec().problem_id ?? undefined,
+                                title: rec().title,
+                                url: rec().url ?? undefined,
+                              })
+                            }
+                            class={FOCUS_RING}
+                            style={{ flex: 1, minWidth: 0, gap: SPACE[2], borderRadius: RADIUS.xs }}
+                          >
+                            <TruncText
+                              style={[TYPE.body, { numberOfLines: 1, textOverflow: "ellipsis" }]}
+                              class="text-foreground"
+                            >
+                              {rec().title}
+                            </TruncText>
+                            <TruncText
+                              style={[TYPE.caption, { numberOfLines: 1, textOverflow: "ellipsis" }]}
+                              class="text-muted-foreground"
+                            >
+                              {resolveLocalized(rec().node_name) || rec().node_id}
+                            </TruncText>
+                          </View>
+                          <If when={Boolean(rec().url)}>
+                            <View class="opacity-0 group-hover:opacity-100" style={{ flexShrink: 0 }}>
+                              <IconBtn
+                                testID={`skill-rec-open-oj-${rec().problem_key ?? rec().problem_id ?? rec().title}`}
+                                icon="externalLink"
+                                size="sm"
+                                tone="muted-foreground"
+                                tooltip={tip(t("bench.openPage"))}
+                                onPress={() => openExternal(rec().url)}
+                              />
+                            </View>
+                          </If>
+                        </View>
+                      )}
+                    </Each>
+                  </View>
+                </If>
+              </View>
+            </If>
+
+            {/* Bottom floating frosted zoom HUD: centered when wide, right-aligned when narrow with rec card */}
             <View
               testID="skill-zoom-hud-wrap"
               style={{
                 position: "absolute",
                 left: 0,
-                right: narrowMode() && Boolean(selectedNode()) ? INSPECTOR_W : 0,
+                right: narrowMode() && Boolean(selectedNode()) ? INSPECTOR_W : SPACE[16],
                 bottom: SPACE[16],
-                alignItems: "center",
+                alignItems: !selectedNode() && canvasSize().width < 680 ? "flex-end" : "center",
                 pointerEvents: "box-none",
               }}
             >
@@ -1516,7 +1558,7 @@ export function SkillTreePane(props: {
               </View>
             </View>
           </View>
-          {/* Right 296px inspector (overlay drawer when narrow) */}
+          {/* Right 296px inspector: shown only when a node is selected (overlay drawer when narrow, S3) */}
           <If
             when={!narrowMode()}
             else={
@@ -1551,13 +1593,15 @@ export function SkillTreePane(props: {
               </>
             }
           >
-            <View
-              testID="skill-inspector"
-              class="bg-card border-l border-border"
-              style={{ width: INSPECTOR_W, flexShrink: 0, minHeight: 0, flexDirection: "column" }}
-            >
-              {inspectorBody()}
-            </View>
+            <If when={selectedNode()}>
+              <View
+                testID="skill-inspector"
+                class="bg-card border-l border-border"
+                style={{ width: INSPECTOR_W, flexShrink: 0, minHeight: 0, flexDirection: "column" }}
+              >
+                {inspectorBody()}
+              </View>
+            </If>
           </If>
       </View>
     </If>

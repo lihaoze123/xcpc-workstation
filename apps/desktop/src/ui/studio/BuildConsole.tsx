@@ -1408,19 +1408,11 @@ export function BuildConsole(props: {
             }}
             class="border-border bg-background/70"
           >
-            {/* 题型 first: how this problem is judged, run and scored (§5.2) */}
-            <TreeRow
-              testID="tree-item-type"
-              icon="settings"
-              label={t("build.tree.type")}
-              sub={typeSummary()}
-              active={selection().kind === "problemType"}
-              onPress={() => selection.set({ kind: "problemType" })}
-            />
-
-            {/* 检查结果: the matrix, plus memory check / tester code once they have results */}
+            {/* B25: 评测结果 at top; omit section header when it's a single-item section */}
             <View style={{ gap: SPACE[2] }}>
-              <TreeSectionHeader label={t("build.tree.checkResults")} />
+              <If when={Boolean(sanitizerReport()) || testerSubs().length > 0 || externalRunning()}>
+                <TreeSectionHeader label={t("build.tree.checkResults")} />
+              </If>
               <TreeRow
                 testID="tree-item-results"
                 icon="table"
@@ -1448,6 +1440,16 @@ export function BuildConsole(props: {
                 />
               </If>
             </View>
+
+            {/* 题型: how this problem is judged, run and scored (§5.2) */}
+            <TreeRow
+              testID="tree-item-type"
+              icon="settings"
+              label={t("build.tree.type")}
+              sub={typeSummary()}
+              active={selection().kind === "problemType"}
+              onPress={() => selection.set({ kind: "problemType" })}
+            />
 
             {/* 校验与评测: shown by problem type (no 评测器 for an interactive problem without its own checker) */}
             <View style={{ gap: SPACE[2] }}>
@@ -4041,7 +4043,7 @@ function TreeRow(props: {
         style={{
           flex: 1,
           fontSize: FONT_SIZE.body,
-          fontWeight: FONT_WEIGHT.semibold,
+          fontWeight: props.active ? FONT_WEIGHT.semibold : FONT_WEIGHT.regular,
           fontVariant: ["tabular-nums"],
           numberOfLines: 1,
           textOverflow: "ellipsis",

@@ -15,7 +15,7 @@ import {
   View,
   type ScrollRef,
 } from "nsh";
-import { Input, Popover, TextView } from "nsh/base";
+import { Input, Popover, TextView, type TextViewStyles } from "nsh/base";
 import { formatRelativeTime } from "../format";
 import { locale, t, type MessageKey } from "../i18n";
 import { Icon } from "../Icon";
@@ -692,7 +692,28 @@ function UserMessageRow(props: {
   );
 }
 
-/** Markdown text block with inline copy confirmation on code blocks (B1 / C6 / A2). */
+/** Constrained Markdown styles for narrow (320pt) AI panel so wide tables scroll horizontally instead of clipping (B26). */
+const AI_MARKDOWN_STYLES: TextViewStyles = {
+  ...COMPACT_TEXT_STYLES,
+  root: {
+    ...COMPACT_TEXT_STYLES.root,
+    width: "100%",
+    minWidth: 0,
+  },
+  table: {
+    width: "100%",
+    maxWidth: "100%",
+    minWidth: 0,
+  },
+  tableScroll: {
+    width: "100%",
+    maxWidth: "100%",
+    minWidth: 0,
+    paddingBottom: SPACE[6],
+  },
+};
+
+/** Markdown text block with inline copy confirmation on code blocks (B1 / C6 / A2 / B26). */
 function AssistantMarkdownBlock(props: { text: () => string; streaming: () => boolean }) {
   const copiedKey = signal<string | undefined>(undefined);
   let copyTimer: ReturnType<typeof setTimeout> | undefined;
@@ -701,12 +722,12 @@ function AssistantMarkdownBlock(props: { text: () => string; streaming: () => bo
   });
 
   return (
-    <View style={{ minWidth: 0 }}>
+    <View style={{ width: "100%", maxWidth: "100%", minWidth: 0 }}>
       <TextView
         markdown={props.text()}
         options={{ streaming: props.streaming(), math: true }}
         classes={COMPACT_TEXT_CLASSES}
-        styles={COMPACT_TEXT_STYLES}
+        styles={AI_MARKDOWN_STYLES}
         tableScrollbar={true}
         selectable
         onLinkPress={(e) => openSafeExternalUrl(e.url)}
@@ -1894,7 +1915,7 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
                 }}
                 smoothWheel
                 style={{ flex: 1 }}
-                contentStyle={{ padding: SPACE[12], gap: SPACE[16] }}
+                contentStyle={{ width: "100%", padding: SPACE[12], gap: SPACE[16] }}
                 onLayout={(e) => {
                   if (e.bounds.size.height > 0) scrollViewportH = e.bounds.size.height;
                 }}

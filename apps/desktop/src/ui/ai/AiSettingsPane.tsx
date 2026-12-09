@@ -566,8 +566,8 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
 
   return (
     <View testID="ai-settings-pane" style={{ gap: SPACE[24] }}>
-      {/* 1. 总开关区 */}
-      <Section title={t("settings.ai.masterTitle")}>
+      {/* 1. 总开关区（S4：单节时不重复显示分节标题，启用后有多节再显分节标题） */}
+      <Section title={isEnabled() ? t("settings.ai.masterTitle") : undefined}>
         <SectionRow
           first
           trailing={

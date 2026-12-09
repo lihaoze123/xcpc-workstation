@@ -9,13 +9,11 @@ import { Icon } from "../Icon";
 import { t, type MessageKey } from "../i18n";
 import { Btn, Chevron, Chip, createTransientFlag, FOCUS_RING, IconBtn, Lock, SearchInput, Segmented, tip, TruncText } from "../kit";
 import {
-  Collapsible,
   createListMotion,
   DetailHeader,
   EmptyState,
   FilterEmpty,
   GUTTER,
-  SidebarAction,
   SidebarToggle,
   SpaceTabs,
   Toolbar,
@@ -70,7 +68,7 @@ import type {
 } from "./types";
 import { runSnippetVerifyJob } from "./verifyJob";
 
-import { anchorOrigin, colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, overlayTransform, overlayTransition, popupEndingStyle, popupStartingStyle, RADIUS, ROW, SPACE, TOOLBAR, type AnchorPlacement } from "../tokens";
+import { anchorOrigin, colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, overlayTransform, overlayTransition, popupEndingStyle, popupStartingStyle, RADIUS, ROW, SPACE, TOOLBAR, TYPE, type AnchorPlacement } from "../tokens";
 // Per review S-4: formula cards are a type (Σ icon), not a verification status.
 const STATUS_FILTERS: { id: SnippetStatusFilter; labelKey: MessageKey }[] = [
   { id: "all", labelKey: "snippets.filter.all" },
@@ -89,14 +87,11 @@ export function SnippetsView(props: { active: boolean }) {
   const tagFilter = signal<string>("");
   const filterOpen = signal(false);
   const filterPlacement = signal<AnchorPlacement>("bottom");
-  const archivedOpen = signal(false);
   const deleteSnippetTarget = signal<SnippetSummaryItem | undefined>(undefined);
   const deleteTrdTarget = signal<TrdSummaryItem | undefined>(undefined);
   const snippetListMotion = createListMotion();
-  const trdListMotion = createListMotion();
   // Watch the unfiltered list: typing in the search box must stay a 1-frame swap, not a structural animation.
   snippetListMotion.watchKeys(() => snippetList().map((s) => s.slug));
-  trdListMotion.watchKeys(() => trdParts().active.map((t) => t.id));
 
   function loadLists() {
     if (!info().root) return;
@@ -503,7 +498,7 @@ export function SnippetsView(props: { active: boolean }) {
         </If>
       </If>
 
-      {/* Sub-view 2: 模板册 */}
+      {/* Sub-view 2: 手册 (S6: two columns — outline + fit-width preview; header title is the switcher dropdown) */}
       <If when={snippetsSubTab() === "trds"}>
         <If
           when={trdList().length > 0}
@@ -525,97 +520,18 @@ export function SnippetsView(props: { active: boolean }) {
             />
           }
         >
-          <View style={{ flex: 1, flexDirection: "row", minHeight: 0 }}>
-            <WithSidebar
-              open={sidebarOpen("trd") || !selectedTrdId()}
-              testID="trd-sidebar"
-              footer={
-                <SidebarAction
-                  testID="trd-new"
-                  icon="plus"
-                  label={t("snippets.newTrd")}
-                  disabled={info().readOnly}
-                  onPress={() => newTrdModalOpen.set(true)}
-                />
-              }
-              sidebar={
-              <>
-              <Scroll style={{ flex: 1 }} contentStyle={{ padding: SPACE[8], gap: SPACE[2] }}>
-                <View ref={(r) => trdListMotion.containerRef(r)} style={{ gap: SPACE[2] }}>
-                  <Each of={trdParts().active} key={(trd) => trd.id}>
-                    {(trd) => (
-                      <View style={trdListMotion.rowStyle(trd().id)}>
-                        <TrdRow
-                          item={trd()}
-                          selected={trd().id === selectedTrdId()}
-                          onSelect={() => selectedTrdId.set(trd().id)}
-                          onOpen={() => openTrdStudio(trd().id)}
-                        />
-                      </View>
-                    )}
-                  </Each>
-                </View>
-
-                <If when={trdParts().archived.length > 0}>
-                  <View style={{ marginTop: SPACE[8] }}>
-                    <View
-                      onPress={() => archivedOpen.set(!archivedOpen())}
-                      style={{
-                        height: CONTROL.md,
-                        paddingLeft: SPACE[8],
-                        paddingRight: SPACE[8],
-                        borderRadius: RADIUS.sm,
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: SPACE[6],
-                      }}
-                      class={`hover:bg-muted ${FOCUS_RING}`}
-                    >
-                      <Icon
-                        name={archivedOpen() ? "chevronDown" : "chevronRight"}
-                        size="sm"
-                        tone="muted-foreground"
-                      />
-                      <Text style={{ fontSize: FONT_SIZE.caption }} class="text-muted-foreground">
-                        {t("snippets.trd.archived")}
-                      </Text>
-                      <Text style={{ fontSize: FONT_SIZE.caption, fontVariant: ["tabular-nums"] }} class="text-muted-foreground">
-                        {String(trdParts().archived.length)}
-                      </Text>
-                    </View>
-                    <Collapsible open={archivedOpen()}>
-                      <View style={{ gap: SPACE[2], marginTop: SPACE[2] }}>
-                        <Each of={trdParts().archived} key={(trd) => trd.id}>
-                          {(trd) => (
-                            <TrdRow
-                              item={trd()}
-                              muted
-                              selected={trd().id === selectedTrdId()}
-                              onSelect={() => selectedTrdId.set(trd().id)}
-                              onOpen={() => openTrdStudio(trd().id)}
-                            />
-                          )}
-                        </Each>
-                      </View>
-                    </Collapsible>
-                  </View>
-                </If>
-              </Scroll>
-              </>
-              }
-            >
-
-            <View style={{ flex: 1, minWidth: 0 }}>
-              <If when={!!selectedTrdId()}>
-                <TrdDetailPane
-                  id={selectedTrdId()!}
-                  allSnippets={snippetList()}
-                  active={props.active && snippetsSubTab() === "trds"}
-                  onRequestDelete={(item) => deleteTrdTarget.set(item)}
-                />
-              </If>
-            </View>
-            </WithSidebar>
+          <View style={{ flex: 1, minHeight: 0 }}>
+            <If when={!!selectedTrdId()}>
+              <TrdDetailPane
+                id={selectedTrdId()!}
+                allTrds={trdList()}
+                allSnippets={snippetList()}
+                active={props.active && snippetsSubTab() === "trds"}
+                onSelectTrd={(nextId) => selectedTrdId.set(nextId)}
+                onNewTrd={() => newTrdModalOpen.set(true)}
+                onRequestDelete={(item) => deleteTrdTarget.set(item)}
+              />
+            </If>
           </View>
         </If>
       </If>
@@ -1127,63 +1043,47 @@ function SnippetDetailPane(props: {
   );
 }
 
-function TrdRow(props: {
-  item: TrdSummaryItem;
-  selected: boolean;
-  muted?: boolean;
-  onSelect: () => void;
-  onOpen: () => void;
-}) {
-  return (
-    <View
-      testID={`trd-row-${props.item.id}`}
-      onPress={(e) => {
-        props.onSelect();
-        if (e.clickCount >= 2) props.onOpen();
-      }}
-      class={props.selected ? `bg-accent ${FOCUS_RING}` : `hover:bg-muted active:bg-accent ${FOCUS_RING}`}
-      style={{
-        height: 54,
-        paddingLeft: SPACE[12],
-        paddingRight: SPACE[12],
-        borderRadius: RADIUS.md,
-        flexDirection: "row",
-        alignItems: "center",
-        gap: SPACE[8],
-        opacity: props.muted && !props.selected ? 0.78 : 1,
-        ...colorTransition(),
-      }}
-    >
-      <View style={{ flex: 1, minWidth: 0, gap: SPACE[2] }}>
-        <TruncText
-          style={{ numberOfLines: 1, textOverflow: "ellipsis", fontSize: FONT_SIZE.body, lineHeight: LINE_HEIGHT.body }}
-          class="text-foreground"
-        >
-          {props.item.name}
-        </TruncText>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
-          <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption, fontVariant: ["tabular-nums"] }} class="text-muted-foreground">
-            {t("snippets.trd.chapterCount", {
-              chapters: props.item.chapter_count,
-              items: props.item.item_count,
-            })}
-          </Text>
-          <If when={props.item.frozen}>
-            <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-muted-foreground">
-              {t("snippets.trd.finalized")}
-            </Text>
-          </If>
-        </View>
-      </View>
-      <Lock closed={props.item.frozen} size="sm" />
-    </View>
-  );
+/** Builds the S6 header switcher dropdown entries for TRDs (active, archived, then `+ 新建手册`). */
+export function buildTrdSwitcherEntries(
+  trds: readonly TrdSummaryItem[],
+  activeId: string,
+  readOnly: boolean,
+  labels: { archived: string; newTrd: string },
+): MenuEntry[] {
+  const parts = partitionTrds(trds);
+  const out: MenuEntry[] = parts.active.map((trd) => ({
+    id: `trd:${trd.id}`,
+    label: trd.name,
+    checked: trd.id === activeId,
+  }));
+  if (parts.archived.length > 0) {
+    if (out.length > 0) out.push({ separator: true, id: "sep-archived" });
+    out.push({ header: true, id: "hdr-archived", label: labels.archived });
+    for (const trd of parts.archived) {
+      out.push({
+        id: `trd:${trd.id}`,
+        label: trd.name,
+        checked: trd.id === activeId,
+      });
+    }
+  }
+  out.push({ separator: true, id: "sep-new-trd" });
+  out.push({
+    id: "__new__",
+    label: labels.newTrd,
+    icon: "plus",
+    disabled: readOnly,
+  });
+  return out;
 }
 
 function TrdDetailPane(props: {
   id: string;
+  allTrds: readonly TrdSummaryItem[];
   allSnippets: readonly SnippetSummaryItem[];
   active: boolean;
+  onSelectTrd: (id: string) => void;
+  onNewTrd: () => void;
   onRequestDelete: (item: TrdSummaryItem) => void;
 }) {
   const payload = signal<TrdDetailPayload | undefined>(undefined);
@@ -1208,6 +1108,19 @@ function TrdDetailPane(props: {
   const frozen = () => Boolean(detail()?.meta.frozen);
   const archived = () => Boolean(detail()?.meta.archived);
   const chapters = () => detail()?.meta.chapter ?? [];
+  const itemCount = () => chapters().reduce((acc, c) => acc + (c.items ?? []).length, 0);
+  const chapterSummary = () =>
+    t("snippets.trd.chapterCount", {
+      chapters: chapters().length,
+      items: itemCount(),
+    });
+
+  const switcherEntries = computed<MenuEntry[]>(() =>
+    buildTrdSwitcherEntries(props.allTrds, props.id, info().readOnly, {
+      archived: t("snippets.trd.archived"),
+      newTrd: t("snippets.newTrd"),
+    }),
+  );
 
   const trdPreviewRequest = computed<PreviewRequest>(() => ({
     target: "trd",
@@ -1249,145 +1162,193 @@ function TrdDetailPane(props: {
       <DetailHeader
         bordered
         leading={
-            <SidebarToggle
-              testID="trd-sidebar-toggle"
-              open={sidebarOpen("trd")}
-              onToggle={() => setSidebarOpen("trd", !sidebarOpen("trd"))}
-            />
-          }
-          title={detail()?.meta.name ?? props.id}
-          badge={
-            frozen() ? (
-              <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[4] }}>
-                <Lock closed size="sm" />
-                <Text style={{ fontSize: FONT_SIZE.caption }} class="text-muted-foreground">
-                  {t("snippets.trd.finalized")}
-                </Text>
-              </View>
-            ) : undefined
-          }
-          second={
-            detail() && (detail()!.meta.author || detail()!.meta.date) ? (
-              <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[12] }}>
-                <If when={!!detail()!.meta.author}>
-                  <Text style={{ fontSize: FONT_SIZE.body }} class="text-secondary-foreground">
-                    {detail()!.meta.author!}
-                  </Text>
-                </If>
-                <If when={!!detail()!.meta.date}>
-                  <Text style={{ fontSize: FONT_SIZE.body, fontVariant: ["tabular-nums"] }} class="text-muted-foreground">
-                    {detail()!.meta.date!}
-                  </Text>
-                </If>
-              </View>
-            ) : undefined
-          }
-          actions={
-            <>
-              <Btn
-                variant="primary"
-                icon={frozen() || archived() ? "bookOpen" : "pencil"}
-                label={frozen() || archived() ? t("common.view") : t("common.edit")}
-                onPress={() => openTrdStudio(props.id)}
-              />
-              <AppMenu
-                align="end"
-                entries={moreEntries()}
-                onSelect={(id) => {
-                  if (id === "archive") toggleArchive();
-                  else if (id === "reveal") void preview.revealInFolder(`trds/${props.id}`);
-                  else if (id === "delete" && detail()) {
-                    props.onRequestDelete({
-                      id: props.id,
-                      name: detail()!.meta.name,
-                      author: detail()!.meta.author,
-                      date: detail()!.meta.date,
-                      template: detail()!.meta.template,
-                      frozen: frozen(),
-                      archived: archived(),
-                      chapter_count: chapters().length,
-                      item_count: chapters().reduce((acc, c) => acc + (c.items ?? []).length, 0),
-                    });
-                  }
+          <AppMenu
+            align="start"
+            minWidth={220}
+            entries={switcherEntries()}
+            onSelect={(selected) => {
+              if (selected === "__new__") props.onNewTrd();
+              else if (selected.startsWith("trd:")) props.onSelectTrd(selected.slice(4));
+            }}
+            trigger={
+              <View
+                testID="trd-switcher"
+                tooltip={tip(chapterSummary())}
+                class={`hover:bg-muted active:bg-accent ${FOCUS_RING}`}
+                style={{
+                  height: CONTROL.md,
+                  maxWidth: 320,
+                  paddingHorizontal: SPACE[8],
+                  borderRadius: RADIUS.sm,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: SPACE[6],
+                  ...colorTransition(),
                 }}
-                trigger={<MoreTrigger />}
-              />
-            </>
-          }
-        />
+              >
+                <Text
+                  style={{ ...TYPE.title, flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }}
+                  class="text-foreground"
+                >
+                  {detail()?.meta.name ?? props.id}
+                </Text>
+                <Icon name="chevronDown" size="sm" tone="muted-foreground" />
+              </View>
+            }
+          />
+        }
+        title=""
+        badge={
+          frozen() ? (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[4] }}>
+              <Lock closed size="sm" />
+              <Text style={{ fontSize: FONT_SIZE.caption }} class="text-muted-foreground">
+                {t("snippets.trd.finalized")}
+              </Text>
+            </View>
+          ) : undefined
+        }
+        second={
+          detail() && (detail()!.meta.author || detail()!.meta.date) ? (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[12] }}>
+              <If when={!!detail()!.meta.author}>
+                <Text style={{ fontSize: FONT_SIZE.body }} class="text-secondary-foreground">
+                  {detail()!.meta.author!}
+                </Text>
+              </If>
+              <If when={!!detail()!.meta.date}>
+                <Text style={{ fontSize: FONT_SIZE.body, fontVariant: ["tabular-nums"] }} class="text-muted-foreground">
+                  {detail()!.meta.date!}
+                </Text>
+              </If>
+            </View>
+          ) : undefined
+        }
+        actions={
+          <>
+            <Btn
+              variant="primary"
+              icon={frozen() || archived() ? "bookOpen" : "pencil"}
+              label={frozen() || archived() ? t("common.view") : t("common.edit")}
+              onPress={() => openTrdStudio(props.id)}
+            />
+            <AppMenu
+              align="end"
+              entries={moreEntries()}
+              onSelect={(id) => {
+                if (id === "archive") toggleArchive();
+                else if (id === "reveal") void preview.revealInFolder(`trds/${props.id}`);
+                else if (id === "delete" && detail()) {
+                  props.onRequestDelete({
+                    id: props.id,
+                    name: detail()!.meta.name,
+                    author: detail()!.meta.author,
+                    date: detail()!.meta.date,
+                    template: detail()!.meta.template,
+                    frozen: frozen(),
+                    archived: archived(),
+                    chapter_count: chapters().length,
+                    item_count: itemCount(),
+                  });
+                }
+              }}
+              trigger={<MoreTrigger />}
+            />
+          </>
+        }
+      />
 
-      {/* D-10: Left chapter outline + right compiled book PDF preview */}
+      {/* S6: Two columns — left chapter outline (count in footer) + right fit-width compiled book PDF preview */}
       <ResizablePanelGroup handleClass="bg-border w-px group-hover:bg-primary/50 group-active:bg-primary transition-colors">
         <ResizablePanel size={248} minSize={180} maxSize={360}>
-          <Scroll style={{ flex: 1 }} contentStyle={{ padding: SPACE[16], gap: SPACE[12] }}>
-            <Each of={chapters()} key={(c) => c.title}>
-              {(ch, idx) => (
-                <View
-                  style={{
-                    paddingTop: idx() === 0 ? SPACE[0] : SPACE[12],
-                    borderTopWidth: idx() === 0 ? 0 : 1,
-                    gap: SPACE[6],
-                  }}
-                  class="border-border"
-                >
-                  <TruncText
+          <View style={{ flex: 1, minHeight: 0, flexDirection: "column" }}>
+            <Scroll style={{ flex: 1 }} contentStyle={{ padding: SPACE[16], gap: SPACE[12] }}>
+              <Each of={chapters()} key={(c) => c.title}>
+                {(ch, idx) => (
+                  <View
                     style={{
-                      fontSize: FONT_SIZE.body,
-                      fontWeight: FONT_WEIGHT.semibold,
-                      numberOfLines: 1,
-                      textOverflow: "ellipsis",
+                      paddingTop: idx() === 0 ? SPACE[0] : SPACE[12],
+                      borderTopWidth: idx() === 0 ? 0 : 1,
+                      gap: SPACE[6],
                     }}
-                    class="text-foreground"
+                    class="border-border"
                   >
-                    {ch().title}
-                  </TruncText>
-                  <View style={{ gap: SPACE[4] }}>
-                    <Each of={ch().items ?? []} key={(slug) => slug}>
-                      {(slug) => {
-                        const meta = () => props.allSnippets.find((s) => s.slug === slug());
-                        return (
-                          <View
-                            style={{
-                              height: CONTROL.sm,
-                              paddingLeft: SPACE[6],
-                              paddingRight: SPACE[6],
-                              borderRadius: RADIUS.xs,
-                              flexDirection: "row",
-                              alignItems: "center",
-                              gap: SPACE[6],
-                            }}
-                          >
-                            <If
-                              when={Boolean(meta())}
-                              else={
-                                <>
-                                  <Icon name="circleAlert" size="sm" tone="destructive" />
-                                  <TruncText
-                                    style={{ fontSize: FONT_SIZE.caption, flex: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }}
-                                    class="text-destructive"
-                                  >
-                                    {slug()}
-                                  </TruncText>
-                                </>
-                              }
-                            >
-                              <Icon name={meta()!.has_code ? "code" : "sigma"} size="sm" tone="muted-foreground" />
-                              <TruncText
-                                style={{ fontSize: FONT_SIZE.caption, flex: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }}
-                                class="text-secondary-foreground"
-                              >
-                                {meta()!.title}
-                              </TruncText>
-                            </If>
-                          </View>
-                        );
+                    <TruncText
+                      style={{
+                        fontSize: FONT_SIZE.body,
+                        fontWeight: FONT_WEIGHT.semibold,
+                        numberOfLines: 1,
+                        textOverflow: "ellipsis",
                       }}
-                    </Each>
+                      class="text-foreground"
+                    >
+                      {ch().title}
+                    </TruncText>
+                    <View style={{ gap: SPACE[4] }}>
+                      <Each of={ch().items ?? []} key={(slug) => slug}>
+                        {(slug) => {
+                          const meta = () => props.allSnippets.find((s) => s.slug === slug());
+                          return (
+                            <View
+                              style={{
+                                height: CONTROL.sm,
+                                paddingLeft: SPACE[6],
+                                paddingRight: SPACE[6],
+                                borderRadius: RADIUS.xs,
+                                flexDirection: "row",
+                                alignItems: "center",
+                                gap: SPACE[6],
+                              }}
+                            >
+                              <If
+                                when={Boolean(meta())}
+                                else={
+                                  <>
+                                    <Icon name="circleAlert" size="sm" tone="destructive" />
+                                    <TruncText
+                                      style={{ fontSize: FONT_SIZE.caption, flex: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }}
+                                      class="text-destructive"
+                                    >
+                                      {slug()}
+                                    </TruncText>
+                                  </>
+                                }
+                              >
+                                <Icon name={meta()!.has_code ? "code" : "sigma"} size="sm" tone="muted-foreground" />
+                                <TruncText
+                                  style={{ fontSize: FONT_SIZE.caption, flex: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }}
+                                  class="text-secondary-foreground"
+                                >
+                                  {meta()!.title}
+                                </TruncText>
+                              </If>
+                            </View>
+                          );
+                        }}
+                      </Each>
+                    </View>
                   </View>
-                </View>
-              )}
-            </Each>
-          </Scroll>
+                )}
+              </Each>
+            </Scroll>
+            <View
+              testID="trd-outline-footer"
+              style={{
+                paddingHorizontal: SPACE[16],
+                paddingVertical: SPACE[8],
+                borderTopWidth: 1,
+                flexShrink: 0,
+              }}
+              class="border-border"
+            >
+              <Text
+                style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], numberOfLines: 1, textOverflow: "ellipsis" }}
+                class="text-muted-foreground"
+              >
+                {chapterSummary()}
+              </Text>
+            </View>
+          </View>
         </ResizablePanel>
 
         <ResizablePanel minSize={320}>

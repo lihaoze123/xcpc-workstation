@@ -28,7 +28,7 @@ import {
   type PluginCommandAction,
   type RegisteredPluginCommand,
 } from "./tools/types";
-import type { NotesListResult } from "./notes/types";
+import { extractNotePlainSummary, type NotesListResult } from "./notes/types";
 import { openNoteById } from "./notes/notesNav";
 import {
   activeSnippetStudio,
@@ -670,11 +670,7 @@ function PaletteBody(props: { anchored: boolean; width: number }) {
       const notes = parsed.notes ?? [];
       const labels = parsed.labels ?? {};
       return notes.map((n) => {
-        const firstLine =
-          n.body
-            .split(/\r?\n/)
-            .map((line) => line.replace(/^[\s#>*\-]+/, "").trim())
-            .find((line) => line.length > 0) ?? n.id;
+        const firstLine = extractNotePlainSummary(n.body, n.id);
         const metaParts: string[] = [];
         if (n.created) {
           const ts = Date.parse(n.created);

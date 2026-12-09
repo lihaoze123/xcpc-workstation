@@ -5,7 +5,7 @@ import { describe, expect, open, test } from "nsh/test";
 import { resolveProblemJump } from "./notes/linkUi";
 import { setNotesBridgeOverride } from "./notes/notesBridge";
 import { extractSnippetSeedFromNote } from "./notes/promoteSnippet";
-import { contextDraftLink, linkPairs, linksFromDraft } from "./notes/types";
+import { contextDraftLink, extractNotePlainSummary, linkPairs, linksFromDraft } from "./notes/types";
 
 describe("笔记 link helpers", () => {
   test("a context adds its own link; a VP round adds its latest VP", () => {
@@ -48,6 +48,14 @@ describe("笔记 link helpers", () => {
     expect(formulaOnly.notesContent).toContain("\\mu(d)");
   });
 
+  test("extractNotePlainSummary strips Markdown, math, and wiki-link syntax (B19)", () => {
+    expect(extractNotePlainSummary("## 复盘 [[cf:2025D]] 的 **$k$ 步转移**\n详细内容")).toBe("复盘 cf:2025D 的 k 步转移");
+    expect(extractNotePlainSummary("```cpp\nint x;\n```\n> [题解](https://example.com) `O(n)` [[skills:dp|动态规划]]")).toBe(
+      "题解 O(n) 动态规划",
+    );
+    expect(extractNotePlainSummary("   \n---\n", "fallback-id")).toBe("fallback-id");
+  });
+
   test("resolveProblemJump routes loose practice problems back to Practice before external URL", () => {
     setNotesBridgeOverride({
       trainingPractice: () => ({
@@ -88,10 +96,17 @@ describe("笔记 space", () => {
   test("lists notes newest first with tags in the sidebar, and a tag narrows the timeline", async () => {
     const app = await open("./notesTestHarness.tsx", { width: 1100, height: 760, platform: "linux" });
     expect(app.shows("id:notes-composer")).toBe(true);
+    // S7: composer starts collapsed as a single-line bar with sidebar toggle and fullscreen trigger.
+    expect(app.shows("id:notes-composer-collapsed")).toBe(true);
+    expect(app.shows("id:notes-sidebar-toggle")).toBe(true);
+    expect(app.shows("id:notes-composer-fullscreen")).toBe(true);
+    expect(app.shows("id:notes-publish")).toBe(false);
     expect(app.count("id:note-card-20261204-143000")).toBe(1);
     expect(app.count("id:note-card-20261203-090000")).toBe(1);
     expect(app.texts()).toContain("沈阳站 F");
-    // An empty composer cannot publish.
+    // Expanding the composer reveals the toolbar; an empty composer cannot publish.
+    await app.press("id:notes-composer-trigger");
+    await app.waitFor("id:notes-publish");
     expect(app.enabled("id:notes-publish")).toBe(false);
     // Zero pinned notes: sidebar pinned filter does not take space.
     expect(app.shows("id:notes-filter-pinned")).toBe(false);
@@ -168,6 +183,8 @@ describe("笔记 space", () => {
 
   test("composer + button opens the 5-item insert menu", async () => {
     const app = await open("./notesTestHarness.tsx", { width: 1100, height: 760, platform: "linux" });
+    await app.press("id:notes-composer-trigger");
+    await app.waitFor("id:notes-composer-add-asset");
     await app.press("id:notes-composer-add-asset");
     await app.waitFor("text:插入图片");
     expect(app.texts()).toContain("添加附件");
@@ -182,7 +199,9 @@ describe("笔记 space", () => {
     await app.waitFor("id:notes-context");
     expect(app.count("id:note-card-20261203-090000")).toBe(0);
     expect(app.count("id:note-card-20261204-143000")).toBe(1);
-    // The composer starts with the round's latest VP linked.
+    // Expand composer: it starts with the round's latest VP linked.
+    await app.press("id:notes-composer-trigger");
+    await app.waitFor("id:notes-publish");
     expect(app.texts().filter((s) => s === "沈阳站").length).toBeGreaterThanOrEqual(2);
 
     await app.press("id:notes-context-clear");
