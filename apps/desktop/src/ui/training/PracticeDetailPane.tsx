@@ -302,7 +302,7 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
             when={props.vpGroupContext}
             else={
               <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: SPACE[24] }}>
-                <SectionEmpty message={t("training.practice.detail.empty")} />
+                <SectionEmpty message={t("training.practice.detail.empty")} style={{ maxWidth: 240 }} />
               </View>
             }
           >

@@ -12,7 +12,7 @@ import {
   snippetStatusStyle,
   suggestSnippetSlug,
 } from "./snippets/snippetLogic";
-import { buildTrdSwitcherEntries } from "./snippets/SnippetsView";
+import { buildTrdSwitcherEntries, SNIPPET_DETAIL_ACTIONS } from "./snippets/SnippetsView";
 import type { SnippetSummaryItem, TrdChapter, TrdPreflightIssue, TrdSummaryItem } from "./snippets/types";
 
 describe("Phase 10 NavRail order, hiding and dynamic shortcuts", () => {
@@ -206,5 +206,13 @@ describe("Phase 5 Snippet & TRD pure logic", () => {
     expect(snippetStatusStyle("stale", true, true).fg).toBe("#FBBF24");
     expect(snippetStatusStyle("unverified", false, true).fg).toBe("#D4D4D8");
     expect(snippetStatusStyle("unverified", false, false).labelKey).toBe("snippets.status.formula");
+  });
+
+  test("P4: SnippetDetailPane uses outline Copy and primary Edit before MoreTrigger; TrdDetailPane keeps primary Edit", () => {
+    expect(SNIPPET_DETAIL_ACTIONS.copyVariant).toBe("outline");
+    expect(SNIPPET_DETAIL_ACTIONS.editVariant).toBe("primary");
+    expect(SNIPPET_DETAIL_ACTIONS.order).toEqual(["verify", "copy", "edit", "more"]);
+    expect(SNIPPET_DETAIL_ACTIONS.trdEditVariant).toBe("primary");
+    expect(SNIPPET_DETAIL_ACTIONS.trdOrder).toEqual(["edit", "more"]);
   });
 });

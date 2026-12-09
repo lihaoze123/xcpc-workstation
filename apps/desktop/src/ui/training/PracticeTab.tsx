@@ -171,14 +171,15 @@ function PracticeRow(props: {
       </View>
       {/* R5: status icon at leading edge, left of code/title. */}
       <StatusMark testID={`${props.testID}-status`} status={e().status} />
-      {/* B28: only render code column when this row has a code, so manual/local problems stay flush left. */}
-      <If when={Boolean(props.code)}>
+      {/* B28/B37: only render code column when this row has a code; never cap at 96px when title is empty. */}
+      <If when={Boolean(props.code) && Boolean(displayTitle())}>
         <Text
+          testID={`${props.testID}-code`}
           style={{
             ...TYPE.caption,
             fontVariant: ["tabular-nums"],
             width: props.codeWidth > 0 && props.codeWidth <= 40 ? props.codeWidth : undefined,
-            maxWidth: 96,
+            maxWidth: 140,
             flexShrink: 0,
             numberOfLines: 1,
             textOverflow: "ellipsis",
@@ -190,11 +191,12 @@ function PracticeRow(props: {
       </If>
       <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: SPACE[6] }}>
         <TruncText
+          testID={`${props.testID}-title`}
           tooltip={e().isManual && e().slug && e().slug !== displayTitle() ? tip(e().slug!) : undefined}
           style={{ ...TYPE.body, flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }}
           class="text-foreground"
         >
-          {displayTitle()}
+          {displayTitle() || props.code}
         </TruncText>
         <If when={e().optional}>
           <View
@@ -526,6 +528,135 @@ function sheetItemsToEntries(
   return out;
 }
 
+const PLATFORM_CANON: Record<string, string> = {
+  cf: "codeforces",
+  codeforces: "codeforces",
+  at: "atcoder",
+  ac: "atcoder",
+  atc: "atcoder",
+  atcoder: "atcoder",
+  lg: "luogu",
+  luogu: "luogu",
+  nc: "nowcoder",
+  nowcoder: "nowcoder",
+};
+
+function canonicalPlatform(p: string | null | undefined): string {
+  const k = (p ?? "").trim().toLowerCase();
+  return PLATFORM_CANON[k] ?? k;
+}
+
+/**
+ * B37: Normalizes entries where a trailing title was accidentally stored inside `problemKey` / `code`
+ * (e.g. `code: "CF 2025D Attribute Checks"`, `title: ""`), and deduplicates duplicate rows for the
+ * same problem (same canonical OJ key or a manual/custom shadow row like `"2025D Attribute Checks"`
+ * duplicating `CF 2025D` `"Attribute Checks"`).
+ */
+export function dedupeAndNormalizePracticeEntries(entries: readonly PracticeEntry[]): PracticeEntry[] {
+  // 1. Normalize entries whose bareCode/code contains `<problem_id> <title>`.
+  const normalized: PracticeEntry[] = entries.map((e) => {
+    if (e.isManual || !e.bareCode) return e;
+    const m = /^([A-Za-z]*\d+[A-Za-z0-9_-]*)\s+(.+)$/.exec(e.bareCode.trim());
+    if (!m) return e;
+    const idPart = m[1]!;
+    const rest = m[2]!.trim();
+    // Preserve AtCoder formatted bare codes like `ABC350 A` / `ARC180 F` / `ABC350 Ex`.
+    if (/^[A-Za-z]\d?$|^Ex$/i.test(rest)) return e;
+    const nextTitle = e.title?.trim() ? e.title : rest;
+    const suffixIdx = e.code.toLowerCase().lastIndexOf(rest.toLowerCase());
+    const nextCode =
+      suffixIdx > 0 ? e.code.slice(0, suffixIdx).trim() : e.code.replace(e.bareCode, idPart).trim();
+    return {
+      ...e,
+      bareCode: idPart,
+      code: nextCode || idPart,
+      title: nextTitle,
+      problemKey: e.problemKey === e.bareCode ? idPart : e.problemKey,
+    };
+  });
+
+  // 2. Deduplicate by exact key and canonical OJ `(platform, bareCode)`.
+  const statusRank = (s: PracticeStatus) => (isPracticeDone(s) ? 3 : s === "attempted" ? 2 : s === "todo" ? 1 : 0);
+  const mergePair = (a: PracticeEntry, b: PracticeEntry): PracticeEntry => {
+    // Prefer entry with VP/contest context, then non-empty title, then higher status/activity.
+    const score = (x: PracticeEntry) =>
+      (x.vp ? 8 : 0) + (x.contest ? 4 : 0) + (x.title ? 2 : 0) + (x.url ? 1 : 0);
+    const primary = score(b) > score(a) ? b : a;
+    const secondary = primary === a ? b : a;
+    const bestStatus = statusRank(b.status) > statusRank(a.status) ? b.status : a.status;
+    return {
+      ...primary,
+      status: bestStatus,
+      title: primary.title || secondary.title,
+      url: primary.url || secondary.url,
+      difficulty: primary.difficulty ?? secondary.difficulty,
+      libraryProblemId: primary.libraryProblemId ?? secondary.libraryProblemId,
+      activity: Math.max(a.activity, b.activity),
+      sheet: primary.sheet ?? secondary.sheet,
+    };
+  };
+
+  const byKey = new Map<string, PracticeEntry>();
+  const byOj = new Map<string, string>(); // canonical `platform:bareCode` -> map key in `byKey`
+  const order: string[] = [];
+
+  for (const e of normalized) {
+    const lk = e.key.trim().toLowerCase();
+    const plat = canonicalPlatform(e.platform);
+    const normCode = e.bareCode.trim().toLowerCase().replace(/\s+/g, "");
+    const ojKey = !e.isManual && plat && normCode ? `${plat}:${normCode}` : "";
+
+    const existingKey = byKey.has(lk) ? lk : ojKey ? byOj.get(ojKey) : undefined;
+    if (existingKey && byKey.has(existingKey)) {
+      const merged = mergePair(byKey.get(existingKey)!, e);
+      byKey.set(existingKey, merged);
+      if (ojKey) byOj.set(ojKey, existingKey);
+    } else {
+      byKey.set(lk, e);
+      order.push(lk);
+      if (ojKey) byOj.set(ojKey, lk);
+    }
+  }
+
+  // 3. Drop manual/custom shadow rows that duplicate an existing canonical OJ entry
+  //    (e.g. manual `"2025D Attribute Checks"` / slug `"cf-2025d"` alongside `CF 2025D` `"Attribute Checks"`).
+  const ojEntries = order
+    .map((k) => ({ mapKey: k, entry: byKey.get(k)! }))
+    .filter(({ entry }) => !entry.isManual && Boolean(entry.bareCode));
+
+  const dropped = new Set<string>();
+  for (const mapKey of order) {
+    const e = byKey.get(mapKey)!;
+    if (!e.isManual) continue;
+    const rawTitle = (e.title ?? "").trim().toLowerCase();
+    const rawSlug = (e.slug ?? e.key).trim().toLowerCase().replace(/[^a-z0-9]+/g, "");
+    if (!rawTitle && !rawSlug) continue;
+    const match = ojEntries.find(({ entry: oj }) => {
+      const bare = oj.bareCode.trim().toLowerCase();
+      const bareCompact = bare.replace(/\s+/g, "");
+      const codeLower = oj.code.trim().toLowerCase();
+      const ojTitle = (oj.title ?? "").trim().toLowerCase();
+      if (!bare) return false;
+      const titleMatches =
+        rawTitle === `${bare} ${ojTitle}`.trim() ||
+        rawTitle === `${codeLower} ${ojTitle}`.trim() ||
+        (Boolean(ojTitle) && rawTitle.startsWith(bare) && rawTitle.endsWith(ojTitle));
+      const slugMatches =
+        Boolean(rawSlug) &&
+        Boolean(bareCompact) &&
+        rawSlug.endsWith(bareCompact) &&
+        (!ojTitle || !rawTitle || rawTitle.includes(ojTitle) || rawTitle.includes(bare));
+      return titleMatches || slugMatches;
+    });
+    if (match) {
+      dropped.add(mapKey);
+      byKey.set(match.mapKey, mergePair(match.entry, e));
+    }
+  }
+
+  return order.filter((k) => !dropped.has(k)).map((k) => byKey.get(k)!);
+}
+
 export function PracticeTab(props: {
   data: PracticeView | undefined;
   /** S1: Problem sheets merged into Practice left sidebar. */
@@ -587,7 +718,7 @@ export function PracticeTab(props: {
     return m;
   });
 
-  const all = computed(() => practiceEntries(props.data, { sheetOf: props.sheetOf, isEn: isEn() }));
+  const all = computed(() => dedupeAndNormalizePracticeEntries(practiceEntries(props.data, { sheetOf: props.sheetOf, isEn: isEn() })));
   const allByKey = computed(() => {
     const m = new Map<string, PracticeEntry>();
     for (const e of all()) m.set(e.key.toLowerCase(), e);
@@ -1473,15 +1604,7 @@ export function PracticeTab(props: {
                         />
                       </If>
                       <View style={{ flex: 1 }} />
-                      <Btn
-                        testID="training-manual-log-btn"
-                        icon="plus"
-                        variant="primary"
-                        disabled={props.readOnly}
-                        tooltip={tip(t("training.practice.add"))}
-                        onPress={props.onAdd}
-                      />
-                      {/* S5: Competitive Companion receiver toggle at far right of center toolbar */}
+                      {/* P1 / P2: Competitive Companion receiver toggle sits to the left of primary `+`; solid icon + secondary-foreground top-right dot when on, muted without dot when off. */}
                       <View
                         testID="practice-companion-toggle"
                         tooltip={tip(companionTooltip())}
@@ -1518,18 +1641,26 @@ export function PracticeTab(props: {
                         <If when={companionEnabled()}>
                           <View
                             testID="practice-companion-dot"
-                            class={companionConflictPorts().length > 0 ? "bg-destructive" : "bg-chart-2"}
+                            class="bg-secondary-foreground"
                             style={{
                               width: 6,
                               height: 6,
                               borderRadius: RADIUS.full,
                               position: "absolute",
                               right: 4,
-                              bottom: 4,
+                              top: 4,
                             }}
                           />
                         </If>
                       </View>
+                      <Btn
+                        testID="training-manual-log-btn"
+                        icon="plus"
+                        variant="primary"
+                        disabled={props.readOnly}
+                        tooltip={tip(t("training.practice.add"))}
+                        onPress={props.onAdd}
+                      />
                     </>
                   }
                 >

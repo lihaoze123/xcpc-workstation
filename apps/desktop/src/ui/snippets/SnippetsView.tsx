@@ -776,14 +776,7 @@ function SnippetDetailPane(props: {
               </If>
               <If when={hasCode()}>
                 <Btn
-                  testID="snippet-copy-single-file-btn"
-                  variant="primary"
-                  icon={copiedFlag.active() ? "check" : "copy"}
-                  label={copiedFlag.active() ? t("snippets.action.copied") : t("snippets.action.copySingleFile")}
-                  onPress={copyBundled}
-                  style={{ minWidth: 108 }}
-                />
-                <Btn
+                  testID="snippet-verify-btn"
                   variant="outline"
                   icon="play"
                   label={verifying() ? t("snippets.action.verifying") : t("snippets.action.verify")}
@@ -791,10 +784,18 @@ function SnippetDetailPane(props: {
                   onPress={runVerify}
                   style={{ minWidth: 96 }}
                 />
+                <Btn
+                  testID="snippet-copy-single-file-btn"
+                  variant="outline"
+                  icon={copiedFlag.active() ? "check" : "copy"}
+                  label={copiedFlag.active() ? t("snippets.action.copied") : t("snippets.action.copySingleFile")}
+                  onPress={copyBundled}
+                  style={{ minWidth: 108 }}
+                />
               </If>
               <Btn
                 testID="snippet-edit-btn"
-                variant={hasCode() ? "outline" : "primary"}
+                variant="primary"
                 icon="pencil"
                 label={t("common.edit")}
                 onPress={() => openSnippetStudio(props.slug)}
@@ -1042,6 +1043,15 @@ function SnippetDetailPane(props: {
     </View>
   );
 }
+
+/** P4: Canonical action hierarchy for SnippetDetailPane (Templates) and TrdDetailPane (TRD). */
+export const SNIPPET_DETAIL_ACTIONS = {
+  copyVariant: "outline" as const,
+  editVariant: "primary" as const,
+  order: ["verify", "copy", "edit", "more"] as const,
+  trdEditVariant: "primary" as const,
+  trdOrder: ["edit", "more"] as const,
+};
 
 /** Builds the S6 header switcher dropdown entries for TRDs (active, archived, then `+ 新建手册`). */
 export function buildTrdSwitcherEntries(

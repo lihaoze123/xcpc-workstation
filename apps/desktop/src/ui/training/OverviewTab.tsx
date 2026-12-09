@@ -30,23 +30,17 @@ import {
   type TimeWindow,
   type TrainingDashboardData,
 } from "./types";
-import { runningVpRemaining } from "./vpSessionStore";
 
-
-function formatRemainingHm(seconds: number): string {
-  const s = Math.max(0, Math.floor(seconds));
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  return `${h}:${String(m).padStart(2, "0")}`;
-}
-
-/** R4: unique cross-page VP summary above stats: 「进行中  比赛名  剩余 h:mm」, click opens live board, hover reveals ↗. */
-function LiveVpLine(props: { session: VpSession; onPress?: () => void }) {
+/** P5: One quiet status line above the 3×2 stats grid: 「下一场  <name>  还有 N 天/小时」, hover reveals ↗. */
+function NextContestLine(props: { contest: ContestCalendarItem; onPress?: () => void }) {
+  const nowSec = signal(Math.floor(Date.now() / 1000));
+  const timer = setInterval(() => nowSec.set(Math.floor(Date.now() / 1000)), 30_000);
+  cleanup(() => clearInterval(timer));
   return (
     <View
-      testID="training-live-vp-line"
+      testID="training-next-contest"
       onPress={props.onPress}
-      tooltip={tip(props.session.contest_title || props.session.contest_id)}
+      tooltip={tip(zhEn("查看赛程", "Open schedule"))}
       class={`group hover:bg-muted active:bg-accent ${FOCUS_RING}`}
       style={{
         flexDirection: "row",
@@ -62,45 +56,6 @@ function LiveVpLine(props: { session: VpSession; onPress?: () => void }) {
       }}
     >
       <Text style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis", flexShrink: 0 }} class="text-secondary-foreground">
-        {t("training.practice.vp.inProgress")}
-      </Text>
-      <Text style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis", flexShrink: 1 }} class="text-foreground">
-        {props.session.contest_title || props.session.contest_id}
-      </Text>
-      <Text style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis", flexShrink: 0, fontVariant: ["tabular-nums"] }} class="text-secondary-foreground">
-        {t("training.practice.remaining", { time: formatRemainingHm(runningVpRemaining()) })}
-      </Text>
-      <View testID="training-live-vp-arrow" class="opacity-0 group-hover:opacity-100" style={{ flexShrink: 0, ...colorTransition() }}>
-        <Icon name="externalLink" size="sm" tone="secondary-foreground" />
-      </View>
-    </View>
-  );
-}
-
-/** One quiet line under the header: 「下一场  <name>  还有 3 小时」 (Phase 10 §1.1). */
-function NextContestLine(props: { contest: ContestCalendarItem; onPress?: () => void }) {
-  const nowSec = signal(Math.floor(Date.now() / 1000));
-  const timer = setInterval(() => nowSec.set(Math.floor(Date.now() / 1000)), 30_000);
-  cleanup(() => clearInterval(timer));
-  return (
-    <View
-      testID="training-next-contest"
-      onPress={props.onPress}
-      tooltip={tip(zhEn("查看赛程", "Open schedule"))}
-      class={`hover:bg-muted active:bg-accent ${FOCUS_RING}`}
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        alignSelf: "center",
-        maxWidth: "100%",
-        gap: SPACE[12],
-        height: CONTROL.md,
-        paddingLeft: SPACE[12],
-        paddingRight: SPACE[12],
-        borderRadius: RADIUS.md,
-      }}
-    >
-      <Text style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis", flexShrink: 0 }} class="text-secondary-foreground">
         {zhEn("下一场", "Next")}
       </Text>
       <Text style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis", flexShrink: 1 }} class="text-foreground">
@@ -112,6 +67,9 @@ function NextContestLine(props: { contest: ContestCalendarItem; onPress?: () => 
           `in ${formatCountdown(props.contest.start_time, nowSec(), true)}`,
         )}
       </Text>
+      <View testID="training-next-contest-arrow" class="opacity-0 group-hover:opacity-100" style={{ flexShrink: 0, ...colorTransition() }}>
+        <Icon name="externalLink" size="sm" tone="secondary-foreground" />
+      </View>
     </View>
   );
 }
@@ -504,15 +462,10 @@ export function OverviewTab(props: {
           <If when={d()}>
             {(cur) => (
               <>
-                {/* Header + progress band read as one block */}
+                {/* P5: 下一场 status line sits above the uniform 3×2 stats grid; no VP line in Overview. */}
                 <View style={{ gap: SPACE[24] }}>
-                  <If when={props.runningVp && props.runningVp.ended_at == null ? props.runningVp : undefined}>
-                    {(vp) => (
-                      <LiveVpLine
-                        session={vp()}
-                        onPress={() => props.onOpenVp?.(vp().id)}
-                      />
-                    )}
+                  <If when={props.nextContest}>
+                    <NextContestLine contest={props.nextContest!} onPress={props.onOpenSchedule} />
                   </If>
                   <View testID="training-overview-band" style={{ flexDirection: "row", gap: SPACE[24] }}>
                     <HeaderMetric
@@ -534,9 +487,6 @@ export function OverviewTab(props: {
                       sub={t("training.kpi.subsCount", { count: cur().kpi.today_submissions })}
                     />
                   </View>
-                  <If when={!(props.runningVp && props.runningVp.ended_at == null) && props.nextContest}>
-                    <NextContestLine contest={props.nextContest!} onPress={props.onOpenSchedule} />
-                  </If>
                   <If when={props.progression}>
                     {(prog) => (
                       <ProgressBand

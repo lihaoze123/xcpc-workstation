@@ -1329,7 +1329,7 @@ export const zhCN = {
   "training.practice.remove": "移出",
   "training.practice.openBench": "做题",
   "training.practice.viewContest": "查看比赛",
-  "training.practice.detail.empty": "选择一道题查看详情，双击或按 Enter 打开做题小窗",
+  "training.practice.detail.empty": "选择题目查看详情\n双击或按 Enter 打开小窗",
   "training.practice.detail.submissions": "提交记录",
   "training.practice.detail.noSubmissions": "暂无 OJ 提交记录",
   "training.practice.detail.notes": "笔记",

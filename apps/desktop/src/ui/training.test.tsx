@@ -1,6 +1,8 @@
 import { describe, expect, open, test } from "nsh/test";
 import { en, resolveLocalized, zhCN } from "./i18n";
 import { resolveOverviewNextProblem } from "./training/OverviewTab";
+import { dedupeAndNormalizePracticeEntries } from "./training/PracticeTab";
+import type { PracticeEntry } from "./training/practiceGroups";
 import { openProblemInPractice, resolveOpenInPracticeTarget } from "./training/openInPractice";
 import {
   attachVpSession,
@@ -1588,5 +1590,133 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
       activeVpHost.set(prevHost);
       space.set(prevSpace);
     }
+  });
+
+  test("P1/P2: Practice toolbar places companion receiver toggle to the left of primary `+` at far-right corner", async () => {
+    const app = await open("./training/testHarness.tsx", {
+      width: 1120,
+      height: 820,
+      storage: { mode: "practice" },
+    });
+    await app.press("id:training-tab-practice");
+    await app.waitFor("id:practice-companion-toggle");
+    const bar = app.layout("id:practice-toolbar");
+    const comp = app.layout("id:practice-companion-toggle");
+    const addBtn = app.layout("id:training-manual-log-btn");
+    expect(bar).toBeTruthy();
+    expect(comp).toBeTruthy();
+    expect(addBtn).toBeTruthy();
+    if (bar && comp && addBtn) {
+      // P1/P2: companion receiver sits to the left of primary `+`; `+` is at the far right corner.
+      expect(comp.x + comp.width).toBeLessThanOrEqual(addBtn.x + 1);
+      expect(addBtn.x + addBtn.width).toBeLessThanOrEqual(bar.x + bar.width + 1);
+    }
+  });
+
+  test("P5: Overview puts NextContestLine above the uniform 3×2 stats grid and omits running-VP line", async () => {
+    const app = await open("./training/testHarness.tsx", {
+      width: 960,
+      height: 980,
+      storage: { mode: "shell-populated" },
+    });
+    await new Promise((r) => setTimeout(r, 40));
+    expect(app.shows("id:training-live-vp-line")).toBe(false);
+    expect(app.shows("id:training-next-contest")).toBe(true);
+    expect(app.shows("id:training-overview-band")).toBe(true);
+    expect(app.shows("id:training-progression-strip")).toBe(true);
+    const nextLine = app.layout("id:training-next-contest");
+    const band = app.layout("id:training-overview-band");
+    const strip = app.layout("id:training-progression-strip");
+    expect(nextLine).toBeTruthy();
+    expect(band).toBeTruthy();
+    expect(strip).toBeTruthy();
+    if (nextLine && band && strip) {
+      // NextContestLine sits strictly above the first stats row.
+      expect(nextLine.y + nextLine.height).toBeLessThanOrEqual(band.y + 1);
+      // Both stats rows sit cleanly stacked with uniform 24pt gap (no middle slot).
+      const gap = strip.y - (band.y + band.height);
+      expect(gap).toBeGreaterThanOrEqual(20);
+      expect(gap).toBeLessThanOrEqual(28);
+    }
+  });
+
+  test("B37: dedupeAndNormalizePracticeEntries splits embedded title from code and deduplicates shadow 2025D rows", () => {
+    const manualShadow: PracticeEntry = {
+      key: "custom:cf-2025d",
+      status: "attempted",
+      title: "2025D Attribute Checks",
+      url: null,
+      platform: null,
+      problemKey: null,
+      difficulty: null,
+      libraryProblemId: null,
+      activity: 100,
+      code: "",
+      bareCode: "",
+      index: "",
+      isManual: true,
+      slug: "cf-2025d",
+      upsolve: false,
+      openTarget: "local:2025D Attribute Checks",
+    };
+    const ojMalformed: PracticeEntry = {
+      key: "codeforces:2025d attribute checks",
+      status: "todo",
+      title: null,
+      url: "https://codeforces.com/problemset/problem/2025/D",
+      platform: "codeforces",
+      problemKey: "2025D Attribute Checks",
+      difficulty: 3,
+      libraryProblemId: null,
+      activity: 200,
+      code: "CF 2025D Attribute Checks",
+      bareCode: "2025D Attribute Checks",
+      index: "2025D Attribute Checks",
+      isManual: false,
+      slug: "2025D Attribute Checks",
+      upsolve: false,
+      openTarget: "https://codeforces.com/problemset/problem/2025/D",
+    };
+    const atcoderOk: PracticeEntry = {
+      key: "atcoder:abc350_f",
+      status: "todo",
+      title: "Transpose",
+      url: "https://atcoder.jp/contests/abc350/tasks/abc350_f",
+      platform: "atcoder",
+      problemKey: "abc350_f",
+      difficulty: null,
+      libraryProblemId: null,
+      activity: 150,
+      code: "AtCoder ABC350 F",
+      bareCode: "ABC350 F",
+      index: "F",
+      isManual: false,
+      slug: "abc350_f",
+      upsolve: false,
+      openTarget: "atcoder:abc350_f",
+    };
+
+    const res = dedupeAndNormalizePracticeEntries([manualShadow, ojMalformed, atcoderOk]);
+    expect(res.length).toBe(2);
+    const cf = res.find((e) => e.platform === "codeforces")!;
+    expect(cf).toBeDefined();
+    expect(cf.code).toBe("CF 2025D");
+    expect(cf.bareCode).toBe("2025D");
+    expect(cf.title).toBe("Attribute Checks");
+    expect(cf.status).toBe("attempted");
+    // AtCoder `ABC350 F` must not be mis-split.
+    const atc = res.find((e) => e.platform === "atcoder")!;
+    expect(atc.code).toBe("AtCoder ABC350 F");
+    expect(atc.bareCode).toBe("ABC350 F");
+    expect(atc.title).toBe("Transpose");
+  });
+
+  test("B41: PracticeDetailPane empty-state hint uses balanced semantic line break without orphan word", () => {
+    const zhLines = zhCN["training.practice.detail.empty"].split("\n");
+    const enLines = en["training.practice.detail.empty"].split("\n");
+    expect(zhLines.length).toBe(2);
+    expect(zhLines[0]!.length).toBeGreaterThanOrEqual(6);
+    expect(zhLines[1]!.length).toBeGreaterThanOrEqual(8);
+    expect(enLines.length).toBe(2);
   });
 });

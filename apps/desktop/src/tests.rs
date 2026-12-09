@@ -96,7 +96,8 @@ fn static_ui_design_token_guardrail() {
         for entry in std::fs::read_dir(&dir).unwrap().flatten() {
             let path = entry.path();
             if path.is_dir() {
-                if path.file_name().and_then(|s| s.to_str()) == Some("tokens") {
+                let dir_name = path.file_name().and_then(|s| s.to_str());
+                if dir_name == Some("tokens") || dir_name == Some(".nsh") {
                     continue;
                 }
                 stack.push(path);
@@ -275,7 +276,8 @@ fn static_ui_convergence_guardrail() {
         for entry in std::fs::read_dir(&dir).unwrap().flatten() {
             let path = entry.path();
             if path.is_dir() {
-                if path.file_name().and_then(|s| s.to_str()) == Some("tokens") {
+                let dir_name = path.file_name().and_then(|s| s.to_str());
+                if dir_name == Some("tokens") || dir_name == Some(".nsh") {
                     continue;
                 }
                 stack.push(path);
@@ -441,7 +443,8 @@ fn static_ui_motion_guardrail() {
         for entry in std::fs::read_dir(&dir).unwrap().flatten() {
             let path = entry.path();
             if path.is_dir() {
-                if path.file_name().and_then(|s| s.to_str()) == Some("tokens") {
+                let dir_name = path.file_name().and_then(|s| s.to_str());
+                if dir_name == Some("tokens") || dir_name == Some(".nsh") {
                     continue;
                 }
                 stack.push(path);
@@ -775,9 +778,320 @@ fn static_ui_color_budget_guardrail() {
         }
     }
 
+    // P5: OverviewTab must not render a running-VP line; NextContestLine sits above stats.
+    let overview_tab =
+        std::fs::read_to_string(manifest.join("src/ui/training/OverviewTab.tsx")).unwrap();
+    if overview_tab.contains("training-live-vp-line")
+        || overview_tab.contains("function LiveVpLine")
+    {
+        violations.push(
+            "src/ui/training/OverviewTab.tsx: LiveVpLine / training-live-vp-line is forbidden by v0.12 P5"
+                .to_string(),
+        );
+    }
+    if let (Some(next_pos), Some(band_pos)) = (
+        overview_tab.find("<NextContestLine"),
+        overview_tab.find("testID=\"training-overview-band\""),
+    ) && next_pos > band_pos
+    {
+        violations.push(
+            "src/ui/training/OverviewTab.tsx: NextContestLine must appear above training-overview-band (v0.12 P5)"
+                .to_string(),
+        );
+    }
+
+    // R1 / P4: Single-view brand-solid primary button budget (<= 1 per sub-page across every space).
+    let count_primary = |slice: &str| -> usize {
+        slice.matches("variant=\"primary\"").count()
+            + slice.matches("variant={").filter(|_| false).count()
+    };
+    let count_primary_expr = |slice: &str| -> usize {
+        let literal = slice.matches("variant=\"primary\"").count();
+        let ternary = slice
+            .match_indices("variant={")
+            .filter(|&(idx, _)| {
+                let tail = &slice[idx..slice.len().min(idx + 120)];
+                let end = tail.find('}').unwrap_or(tail.len());
+                tail[..end].contains("\"primary\"")
+            })
+            .count();
+        literal + ternary
+    };
+
+    // 1. Training space sub-pages
+    if count_primary_expr(&overview_tab) > 0 {
+        violations.push(
+            "R1 (Training → Overview): OverviewTab must have 0 primary solid buttons".to_string(),
+        );
+    }
+    let skill_tree =
+        std::fs::read_to_string(manifest.join("src/ui/training/SkillTreePane.tsx")).unwrap();
+    if count_primary_expr(&skill_tree) > 0 {
+        violations.push(
+            "R1 (Training → Skill Tree): SkillTreePane must have 0 primary solid buttons"
+                .to_string(),
+        );
+    }
+    let achievements =
+        std::fs::read_to_string(manifest.join("src/ui/training/AchievementsPane.tsx")).unwrap();
+    if count_primary_expr(&achievements) > 0 {
+        violations.push(
+            "R1 (Training → Achievements): AchievementsPane must have 0 primary solid buttons"
+                .to_string(),
+        );
+    }
+    if count_primary_expr(&detail_pane) > 1 {
+        violations.push(
+            "R1 (Training → Practice Detail): PracticeDetailPane must have <= 1 primary solid button"
+                .to_string(),
+        );
+    }
+
+    // 2. Notes space sub-pages
+    let notes_view = std::fs::read_to_string(manifest.join("src/ui/notes/NotesView.tsx")).unwrap();
+    if count_primary_expr(&notes_view) > 1 {
+        violations
+            .push("R1 (Notes → Stream): NotesView must have <= 1 primary solid button".to_string());
+    }
+    let notes_full =
+        std::fs::read_to_string(manifest.join("src/ui/notes/NoteFullscreenView.tsx")).unwrap();
+    if count_primary_expr(&notes_full) > 1 {
+        violations.push(
+            "R1 (Notes → Fullscreen): NoteFullscreenView must have <= 1 primary solid button"
+                .to_string(),
+        );
+    }
+
+    // 3. Info space sub-pages
+    let schedule_view =
+        std::fs::read_to_string(manifest.join("src/ui/info/ScheduleView.tsx")).unwrap();
+    if count_primary_expr(&schedule_view) > 0 {
+        violations.push(
+            "R1 (Info → Schedule): ScheduleView must have 0 primary solid buttons".to_string(),
+        );
+    }
+    let feed_view = std::fs::read_to_string(manifest.join("src/ui/info/FeedView.tsx")).unwrap();
+    if count_primary_expr(&feed_view) > 1 {
+        violations
+            .push("R1 (Info → Feed): FeedView must have <= 1 primary solid button".to_string());
+    }
+    let wiki_view = std::fs::read_to_string(manifest.join("src/ui/info/WikiView.tsx")).unwrap();
+    if count_primary_expr(&wiki_view) > 1 {
+        violations
+            .push("R1 (Info → Wiki): WikiView must have <= 1 primary solid button".to_string());
+    }
+
+    // 4. Snippets space sub-pages (P4: explicitly cover both Snippets and TRD detail panes)
+    let snippets_view =
+        std::fs::read_to_string(manifest.join("src/ui/snippets/SnippetsView.tsx")).unwrap();
+    let snippet_pane_start = snippets_view
+        .find("function SnippetDetailPane(")
+        .expect("SnippetDetailPane not found in SnippetsView.tsx");
+    let trd_pane_start = snippets_view
+        .find("function TrdDetailPane(")
+        .expect("TrdDetailPane not found in SnippetsView.tsx");
+    let snippet_pane = &snippets_view[snippet_pane_start..trd_pane_start];
+    let trd_pane = &snippets_view[trd_pane_start..];
+    if count_primary_expr(snippet_pane) != 1 {
+        violations.push(format!(
+            "R1/P4 (Snippets → Templates): SnippetDetailPane must have exactly 1 primary solid button (Edit), found {}",
+            count_primary_expr(snippet_pane)
+        ));
+    }
+    if let Some(copy_pos) = snippet_pane.find("testID=\"snippet-copy-single-file-btn\"") {
+        let copy_tag = &snippet_pane[copy_pos..snippet_pane.len().min(copy_pos + 220)];
+        if !copy_tag.contains("variant=\"outline\"") {
+            violations.push(
+                "P4 (Snippets → Templates): snippet-copy-single-file-btn must be variant=\"outline\""
+                    .to_string(),
+            );
+        }
+    } else {
+        violations
+            .push("P4 (Snippets → Templates): snippet-copy-single-file-btn not found".to_string());
+    }
+    if let Some(edit_pos) = snippet_pane.find("testID=\"snippet-edit-btn\"") {
+        let edit_tag = &snippet_pane[edit_pos..snippet_pane.len().min(edit_pos + 160)];
+        if !edit_tag.contains("variant=\"primary\"") {
+            violations.push(
+                "P4 (Snippets → Templates): snippet-edit-btn must be variant=\"primary\""
+                    .to_string(),
+            );
+        }
+    } else {
+        violations.push("P4 (Snippets → Templates): snippet-edit-btn not found".to_string());
+    }
+    if count_primary_expr(trd_pane) != 1 {
+        violations.push(format!(
+            "R1/P4 (Snippets → TRD): TrdDetailPane must have exactly 1 primary solid button (Edit), found {}",
+            count_primary_expr(trd_pane)
+        ));
+    }
+
+    // 5. Authoring space sub-pages (detail headers)
+    let library_view = std::fs::read_to_string(manifest.join("src/ui/LibraryView.tsx")).unwrap();
+    if let Some(hdr) = library_view.find("<DetailHeader") {
+        let slice = &library_view[hdr..library_view.len().min(hdr + 2600)];
+        if count_primary(slice) > 1 {
+            violations.push(
+                "R1 (Authoring → Problems): LibraryView DetailHeader must have <= 1 primary solid button"
+                    .to_string(),
+            );
+        }
+    }
+    let contests_view = std::fs::read_to_string(manifest.join("src/ui/ContestsView.tsx")).unwrap();
+    if let Some(hdr) = contests_view.find("<DetailHeader") {
+        let slice = &contests_view[hdr..contests_view.len().min(hdr + 2600)];
+        if count_primary_expr(slice) > 1 {
+            violations.push(
+                "R1 (Authoring → Contests): ContestsView DetailHeader must have <= 1 primary solid button"
+                    .to_string(),
+            );
+        }
+    }
+
+    // 6. Tools space
+    let tools_view = std::fs::read_to_string(manifest.join("src/ui/ToolsView.tsx")).unwrap();
+    if count_primary_expr(&tools_view) > 1 {
+        violations.push("R1 (Tools): ToolsView must have <= 1 primary solid button".to_string());
+    }
+
     assert!(
         violations.is_empty(),
-        "v0.12 R1/R2/R3/R5/R7 color budget guardrail violations:\n{}",
+        "v0.12 R1/R2/R3/R5/R7/P4/P5 color budget guardrail violations:\n{}",
+        violations.join("\n")
+    );
+}
+
+#[test]
+fn static_ui_primary_action_position_guardrail() {
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut violations = Vec::new();
+
+    // P1: Inside any <Toolbar>...</Toolbar> across UI files, a solid primary button
+    // (`variant="primary"`) may only be followed by a `⋯` menu (`<AppMenu` / `MoreTrigger` /
+    // `icon="ellipsis"`) or the end of the toolbar/branch — never another action button.
+    let mut stack = vec![manifest.join("src/ui")];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if !name.ends_with(".tsx") || name.ends_with(".test.tsx") || name.contains("Harness") {
+                continue;
+            }
+            let rel = path.strip_prefix(manifest).unwrap_or(&path).display();
+            let text = std::fs::read_to_string(&path).unwrap();
+            let mut offset = 0;
+            while let Some(open_pos) = text[offset..].find("<Toolbar") {
+                let abs_open = offset + open_pos;
+                let Some(close_rel) = text[abs_open..].find("</Toolbar>") else {
+                    break;
+                };
+                let toolbar_body = &text[abs_open..abs_open + close_rel];
+                offset = abs_open + close_rel + "</Toolbar>".len();
+
+                // Check each `variant="primary"` occurrence inside this Toolbar.
+                let mut p_off = 0;
+                while let Some(vp) = toolbar_body[p_off..].find("variant=\"primary\"") {
+                    let abs_vp = p_off + vp;
+                    p_off = abs_vp + "variant=\"primary\"".len();
+                    // Advance past the closing `/>` of this <Btn ... />
+                    let Some(btn_end_rel) = toolbar_body[abs_vp..].find("/>") else {
+                        continue;
+                    };
+                    let after_btn = &toolbar_body[abs_vp + btn_end_rel + 2..];
+                    // Stop at the end of the current JSX fragment / <If> branch / `else={...}` prop.
+                    let branch_end = [
+                        after_btn.find("</>"),
+                        after_btn.find("</If>"),
+                        after_btn.find("</View>"),
+                        after_btn.find('}'),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .min()
+                    .unwrap_or(after_btn.len());
+                    let trailing = after_btn[..branch_end].trim();
+                    if trailing.is_empty() {
+                        continue;
+                    }
+                    // Trailing elements after primary button in a Toolbar may only be a `⋯` menu.
+                    let is_more_menu = trailing.starts_with("<AppMenu")
+                        && (trailing.contains("MoreTrigger")
+                            || trailing.contains("icon=\"ellipsis\""));
+                    if !is_more_menu {
+                        let line = text[..abs_open + abs_vp].matches('\n').count() + 1;
+                        violations.push(format!(
+                            "{rel}:{line}: P1 violation — Toolbar primary button is followed by non-`⋯` element"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    // P1 & P2: PracticeTab toolbar puts companion receiver toggle to the left of primary `+`,
+    // and uses a top-right `bg-secondary-foreground` dot (no green `bg-chart-2` or brand `bg-primary`).
+    let practice_tab =
+        std::fs::read_to_string(manifest.join("src/ui/training/PracticeTab.tsx")).unwrap();
+    if let Some(tb_start) = practice_tab.find("testID=\"practice-toolbar\"") {
+        let tb_end = practice_tab[tb_start..]
+            .find("</Toolbar>")
+            .map_or(practice_tab.len(), |e| tb_start + e);
+        let tb = &practice_tab[tb_start..tb_end];
+        if let (Some(comp_pos), Some(add_pos)) = (
+            tb.find("testID=\"practice-companion-toggle\""),
+            tb.find("testID=\"training-manual-log-btn\""),
+        ) {
+            if comp_pos > add_pos {
+                violations.push(
+                    "src/ui/training/PracticeTab.tsx: P1/P2 violation — practice-companion-toggle must be placed to the left of training-manual-log-btn (`+`)".to_string(),
+                );
+            }
+        } else {
+            violations.push(
+                "src/ui/training/PracticeTab.tsx: P1/P2 guardrail missing practice-companion-toggle or training-manual-log-btn in practice-toolbar".to_string(),
+            );
+        }
+        if let Some(dot_pos) = tb.find("testID=\"practice-companion-dot\"") {
+            let dot_slice = &tb[dot_pos..tb.len().min(dot_pos + 520)];
+            if dot_slice.contains("bg-chart-2") || dot_slice.contains("bg-primary") {
+                violations.push(
+                    "src/ui/training/PracticeTab.tsx: P2 violation — practice-companion-dot must use secondary-foreground, not chart-2 or primary".to_string(),
+                );
+            }
+            if !dot_slice.contains("bg-secondary-foreground") || !dot_slice.contains("top: 4") {
+                violations.push(
+                    "src/ui/training/PracticeTab.tsx: P2 violation — practice-companion-dot must be bg-secondary-foreground at top-right (top: 4)".to_string(),
+                );
+            }
+        }
+    }
+
+    // P1 & P4: SnippetsView DetailHeader (Templates & TRD) puts primary Edit at the right corner,
+    // followed only by `⋯` (MoreTrigger).
+    let snippets_view =
+        std::fs::read_to_string(manifest.join("src/ui/snippets/SnippetsView.tsx")).unwrap();
+    if let (Some(copy_pos), Some(edit_pos), Some(more_pos)) = (
+        snippets_view.find("testID=\"snippet-copy-single-file-btn\""),
+        snippets_view.find("testID=\"snippet-edit-btn\""),
+        snippets_view.find("trigger={<MoreTrigger />}"),
+    ) && !(copy_pos < edit_pos && edit_pos < more_pos)
+    {
+        violations.push(
+            "src/ui/snippets/SnippetsView.tsx: P1/P4 violation — SnippetDetailPane action order must be [Copy (outline)] [Edit (primary)] [⋯]".to_string(),
+        );
+    }
+
+    assert!(
+        violations.is_empty(),
+        "v0.12 P1/P2/P4 primary action position guardrail violations:\n{}",
         violations.join("\n")
     );
 }

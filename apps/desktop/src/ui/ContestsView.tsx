@@ -560,23 +560,6 @@ function ContestPanel(props: { id: string; active: boolean }) {
         }
         actions={
           <>
-            <Btn
-              variant={detail().items.length > 0 || viewOnly() ? "primary" : "outline"}
-              icon={viewOnly() ? "fileText" : "pencil"}
-              label={viewOnly() ? t("common.view") : t("common.edit")}
-              tooltip={tip(
-                detail().archived
-                  ? t("contests.editTooltip.archived")
-                  : detail().frozen
-                    ? t("contests.editTooltip.finalized")
-                    : readOnly()
-                      ? t("contests.editTooltip.readOnly")
-                      : t("contests.editTooltip.editable"),
-                "enter",
-              )}
-              onPress={() => open()}
-              testID="contest-edit"
-            />
             <If
               when={detail().archived}
               else={
@@ -619,6 +602,23 @@ function ContestPanel(props: { id: string; active: boolean }) {
                 testID="contest-unarchive"
               />
             </If>
+            <Btn
+              variant={detail().items.length > 0 || viewOnly() ? "primary" : "outline"}
+              icon={viewOnly() ? "fileText" : "pencil"}
+              label={viewOnly() ? t("common.view") : t("common.edit")}
+              tooltip={tip(
+                detail().archived
+                  ? t("contests.editTooltip.archived")
+                  : detail().frozen
+                    ? t("contests.editTooltip.finalized")
+                    : readOnly()
+                      ? t("contests.editTooltip.readOnly")
+                      : t("contests.editTooltip.editable"),
+                "enter",
+              )}
+              onPress={() => open()}
+              testID="contest-edit"
+            />
             <AppMenu
               align="end"
               entries={[

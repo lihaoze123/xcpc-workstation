@@ -1331,7 +1331,7 @@ export const en: Record<MessageKey, string> = {
   "training.practice.remove": "Remove",
   "training.practice.openBench": "Solve",
   "training.practice.viewContest": "View Contest",
-  "training.practice.detail.empty": "Select a problem to inspect; double-click or press Enter to solve",
+  "training.practice.detail.empty": "Select a problem to inspect\nDouble-click or press Enter to solve",
   "training.practice.detail.submissions": "Submissions",
   "training.practice.detail.noSubmissions": "No OJ submissions yet",
   "training.practice.detail.notes": "Notes",
