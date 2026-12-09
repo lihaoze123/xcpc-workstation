@@ -224,8 +224,16 @@ fn format_inline_code(code_text: &str) -> String {
     out
 }
 
+/// Chinese punctuation marks that should collapse to a single mark when dropping an empty
+/// inline-code span leaves two identical marks adjacent (e.g. `编译器、``、预编译头` → `编译器、预编译头`).
+/// Intentionally excludes `…` and `—` so ellipses (`……`) and em-dashes (`——`) are never altered.
+fn is_collapsible_cjk_punct(ch: char) -> bool {
+    matches!(ch, '、' | '，' | '；' | '：' | '。')
+}
+
 /// Drops empty or whitespace-only CommonMark inline code spans (e.g. `` ` ` ``, `` ``   `` ``)
-/// as well as unmatched bare double-backtick artifacts (` `` `) left by stripped empty `<code>`.
+/// as well as unmatched bare double-backtick artifacts (` `` `) left by stripped empty `<code>`,
+/// collapsing any adjacent duplicate Chinese punctuation exposed by the removal (B33/B39).
 fn strip_empty_inline_code(line: &str) -> String {
     if !line.contains('`') {
         return line.to_string();
@@ -244,13 +252,27 @@ fn strip_empty_inline_code(line: &str) -> String {
                 let inner = &line[open_end..span_end - tick_len];
                 if !inner.trim().is_empty() {
                     out.push_str(&line[i..span_end]);
+                    i = span_end;
+                } else {
+                    i = span_end;
+                    if let (Some(prev), Some(next)) = (out.chars().last(), line[i..].chars().next())
+                        && prev == next
+                        && is_collapsible_cjk_punct(prev)
+                    {
+                        i += next.len_utf8();
+                    }
                 }
-                i = span_end;
                 continue;
             }
             // Bare unmatched ` `` ` is an empty inline-code artifact (not a valid CommonMark span).
             if tick_len == 2 {
                 i = open_end;
+                if let (Some(prev), Some(next)) = (out.chars().last(), line[i..].chars().next())
+                    && prev == next
+                    && is_collapsible_cjk_punct(prev)
+                {
+                    i += next.len_utf8();
+                }
                 continue;
             }
             out.push_str(&line[i..open_end]);
@@ -407,6 +429,7 @@ pub fn html_to_markdown(html: &str, base_url: Option<&Url>) -> String {
         list_stack: Vec::new(),
         in_pre: false,
         in_item: false,
+        dropped_empty_code: false,
     };
 
     ctx.walk_children(fragment.root_element());
@@ -427,6 +450,9 @@ struct RenderCtx<'a> {
     in_pre: bool,
     /// Rendering a list item's content: a list there is nested (tight, no blank line before).
     in_item: bool,
+    /// Set when an empty/whitespace-only inline `<code>` element was dropped, so a duplicate
+    /// Chinese punctuation mark immediately following it collapses into one (B39).
+    dropped_empty_code: bool,
 }
 
 impl<'a> RenderCtx<'a> {
@@ -482,15 +508,26 @@ impl<'a> RenderCtx<'a> {
                     } else {
                         let collapsed = collapse_inline_whitespace(&text.text);
                         if !collapsed.is_empty() {
+                            let mut slice = collapsed.as_str();
+                            if self.dropped_empty_code {
+                                self.dropped_empty_code = false;
+                                if let (Some(prev), Some(next)) =
+                                    (self.out.chars().last(), slice.chars().next())
+                                    && prev == next
+                                    && is_collapsible_cjk_punct(prev)
+                                {
+                                    slice = &slice[next.len_utf8()..];
+                                }
+                            }
                             // Avoid leading space right after newline
                             if (self.out.is_empty()
                                 || self.out.ends_with('\n')
                                 || self.out.ends_with(' '))
-                                && collapsed.starts_with(' ')
+                                && slice.starts_with(' ')
                             {
-                                self.out.push_str(collapsed.trim_start_matches(' '));
+                                self.out.push_str(slice.trim_start_matches(' '));
                             } else {
-                                self.out.push_str(&collapsed);
+                                self.out.push_str(slice);
                             }
                         }
                     }
@@ -591,8 +628,12 @@ impl<'a> RenderCtx<'a> {
                     self.walk_children(el);
                 } else {
                     let code_text = el.text().collect::<String>();
-                    if !code_text.is_empty() {
-                        self.out.push_str(&format_inline_code(&code_text));
+                    let formatted = format_inline_code(&code_text);
+                    if formatted.is_empty() {
+                        self.dropped_empty_code = true;
+                    } else {
+                        self.dropped_empty_code = false;
+                        self.out.push_str(&formatted);
                     }
                 }
             }
@@ -629,6 +670,7 @@ impl<'a> RenderCtx<'a> {
                     list_stack: Vec::new(),
                     in_pre: false,
                     in_item: false,
+                    dropped_empty_code: false,
                 };
                 sub.walk_children(el);
                 let body = collapse_blank_lines(&sub.out);
@@ -681,6 +723,7 @@ impl<'a> RenderCtx<'a> {
                     list_stack: Vec::new(),
                     in_pre: false,
                     in_item: true,
+                    dropped_empty_code: false,
                 };
                 sub.walk_children(el);
                 let body = collapse_blank_lines(&sub.out);
@@ -751,6 +794,7 @@ impl<'a> RenderCtx<'a> {
             list_stack: Vec::new(),
             in_pre: self.in_pre,
             in_item: false,
+            dropped_empty_code: false,
         };
         sub.walk_children(el);
         sub.out
@@ -807,6 +851,7 @@ fn collect_table_rows(el: ElementRef<'_>, base_url: Option<&Url>, rows: &mut Vec
                                     list_stack: Vec::new(),
                                     in_pre: false,
                                     in_item: false,
+                                    dropped_empty_code: false,
                                 };
                                 sub.walk_children(cell_el);
                                 cells.push(sub.out.trim().to_string());

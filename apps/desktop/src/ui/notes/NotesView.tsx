@@ -6,7 +6,7 @@
 //   Core-rendered `TextView`, fold toggle, link chips, pin/unpin, promote-to-snippet, and
 //   fullscreen reading / split-pane live-preview editor overlay.
 
-import { batch, cleanup, computed, effect, keymap, Scroll, signal, Text, untracked, View, type JSX, type ViewRef } from "nsh";
+import { batch, cleanup, colorScheme, computed, effect, keymap, Scroll, signal, Text, untracked, View, type JSX, type ViewRef } from "nsh";
 import { insertContent } from "nsh/base";
 import { RichMarkdownEditor, type RichMarkdownEditorRef } from "../editor";
 import { Icon } from "../Icon";
@@ -456,6 +456,7 @@ function NoteCard(props: {
   note: NoteView;
   labels: Record<string, NoteLinkLabel>;
   readOnly: boolean;
+  renderKey: () => string;
   onEdit: () => void;
   onFullscreen: () => void;
   onTogglePin: () => void;
@@ -500,7 +501,7 @@ function NoteCard(props: {
       <View style={{ position: "relative" }}>
         <View style={folds() && !expanded() ? { maxHeight: FOLD_H, overflow: "hidden" } : undefined}>
           <View onLayout={(e) => fullHeight.set(e.bounds.size.height)}>
-            <NoteMarkdownView doc={() => props.note.render} maxWidth={COLUMN_W} />
+            <NoteMarkdownView doc={() => props.note.render} maxWidth={COLUMN_W} renderKey={props.renderKey} />
           </View>
         </View>
         <If when={folds() && !expanded()}>
@@ -603,6 +604,18 @@ interface FullscreenState {
 
 export function NotesView(props: { active: boolean }) {
   const rev = activeRevision(() => props.active);
+  // B38: Defer mounting note cards (and their TextView KaTeX canvases) until NotesView is first
+  // active/visible (`display: "flex"`), and only sync appearance remounts while active. Mounting
+  // inline-attachment math canvases inside `display: "none"` leaves their child Canvas frames at
+  // 0×0 in NSH 0.8.1 on GTK4 even after the stage switches to `display: "flex"`.
+  const hasActivated = signal(props.active);
+  const activeScheme = signal(untracked(colorScheme));
+  effect(() => {
+    if (!props.active) return;
+    if (!untracked(hasActivated)) hasActivated.set(true);
+    const scheme = colorScheme();
+    if (untracked(activeScheme) !== scheme) activeScheme.set(scheme);
+  });
   const queryInput = signal("");
   const debouncedQuery = signal("");
   const tag = signal<string | undefined>(undefined);
@@ -664,6 +677,9 @@ export function NotesView(props: { active: boolean }) {
   });
 
   const data = computed<NotesListResult>(() => {
+    if (!hasActivated()) {
+      return { notes: [], total: 0, all: 0, pinned: 0, tags: [], labels: {} };
+    }
     void rev();
     return notesList({
       query: debouncedQuery() || undefined,
@@ -1020,6 +1036,7 @@ export function NotesView(props: { active: boolean }) {
                               note={n()}
                               labels={data().labels}
                               readOnly={readOnly()}
+                              renderKey={activeScheme}
                               onEdit={() => editingId.set(n().id)}
                               onFullscreen={() => fullscreen.set({ note: n() })}
                               onTogglePin={() => togglePin(n())}

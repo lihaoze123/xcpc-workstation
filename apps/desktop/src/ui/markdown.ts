@@ -105,20 +105,64 @@ export const COMPACT_TEXT_STYLES: TextViewStyles = {
 };
 
 const BARE_EMPTY_BACKTICKS = /(?<!`)``(?!`)/g;
+const COLLAPSIBLE_CJK_PUNCT = new Set(["、", "，", "；", "：", "。"]);
+
+function stripBareBackticksInText(text: string): { text: string; droppedStart: boolean; droppedEnd: boolean } {
+  let out = "";
+  let i = 0;
+  let droppedStart = false;
+  let droppedEnd = false;
+  BARE_EMPTY_BACKTICKS.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = BARE_EMPTY_BACKTICKS.exec(text)) !== null) {
+    const start = m.index;
+    const end = start + m[0].length;
+    if (start === 0) droppedStart = true;
+    if (end === text.length) droppedEnd = true;
+    out += text.slice(i, start);
+    i = end;
+    const prev = out.length > 0 ? out[out.length - 1] : "";
+    const next = i < text.length ? text[i] : "";
+    if (prev && prev === next && COLLAPSIBLE_CJK_PUNCT.has(prev)) {
+      i += 1;
+    }
+  }
+  out += text.slice(i);
+  return { text: out, droppedStart, droppedEnd };
+}
 
 function cleanInlines(content: readonly TextViewInline[]): TextViewInline[] {
   const out: TextViewInline[] = [];
+  let droppedEmptyCode = false;
   for (const node of content) {
     switch (node.type) {
       case "code":
-        if (node.code.trim().length > 0) out.push(node);
+        if (node.code.trim().length > 0) {
+          out.push(node);
+          droppedEmptyCode = false;
+        } else {
+          droppedEmptyCode = true;
+        }
         break;
       case "text": {
-        if (!node.text.includes("``")) {
-          out.push(node);
+        const res = node.text.includes("``")
+          ? stripBareBackticksInText(node.text)
+          : { text: node.text, droppedStart: false, droppedEnd: false };
+        let cleaned = res.text;
+        if ((droppedEmptyCode || res.droppedStart) && cleaned.length > 0 && out.length > 0) {
+          const prev = out[out.length - 1];
+          if (prev.type === "text" && prev.text.length > 0) {
+            const lastCh = prev.text[prev.text.length - 1];
+            if (COLLAPSIBLE_CJK_PUNCT.has(lastCh) && cleaned[0] === lastCh) {
+              cleaned = cleaned.slice(1);
+            }
+          }
+        }
+        if (cleaned.length > 0) {
+          out.push(cleaned === node.text ? node : { ...node, text: cleaned });
+          droppedEmptyCode = res.droppedEnd;
         } else {
-          const cleaned = node.text.replace(BARE_EMPTY_BACKTICKS, "");
-          if (cleaned.length > 0) out.push({ ...node, text: cleaned });
+          droppedEmptyCode = droppedEmptyCode || res.droppedStart || res.droppedEnd;
         }
         break;
       }
@@ -133,9 +177,11 @@ function cleanInlines(content: readonly TextViewInline[]): TextViewInline[] {
       case "textStyle":
       case "link":
         out.push({ ...node, content: cleanInlines(node.content) });
+        droppedEmptyCode = false;
         break;
       default:
         out.push(node);
+        droppedEmptyCode = false;
     }
   }
   return out;

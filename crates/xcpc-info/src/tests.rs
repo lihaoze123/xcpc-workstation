@@ -590,7 +590,7 @@ fn sanitize_preserves_inline_code_with_angle_brackets_and_backticks() {
 
 #[test]
 fn sanitize_drops_empty_inline_code_nodes_and_bare_double_backticks() {
-    // B33: Bare `` artifact on a line is dropped without breaking surrounding prose.
+    // B33/B39: Bare `` artifact on a line is dropped and adjacent duplicate CJK punctuation collapses.
     let bare_out = sanitize_content(
         "统一体检编译器、``、预编译头",
         ContentFormat::Markdown,
@@ -600,18 +600,40 @@ fn sanitize_drops_empty_inline_code_nodes_and_bare_double_backticks() {
         !bare_out.contains("``"),
         "bare `` should be dropped: {bare_out}"
     );
-    assert_eq!(bare_out, "统一体检编译器、、预编译头");
+    assert_eq!(bare_out, "统一体检编译器、预编译头");
+
+    // B39: Other collapsible Chinese punctuation (`，`, `；`) and multiple dropped spans collapse,
+    // while ellipses (`……`) and em-dashes (`——`) stay untouched.
+    assert_eq!(
+        sanitize_content(
+            "甲、` `、` `、乙\n丙，``，丁\n戊；` `；己",
+            ContentFormat::Markdown,
+            None
+        ),
+        "甲、乙\n丙，丁\n戊；己"
+    );
+    assert_eq!(
+        sanitize_content(
+            "省略…``…保持原样\n破折—``—保持原样",
+            ContentFormat::Markdown,
+            None
+        ),
+        "省略……保持原样\n破折——保持原样"
+    );
 
     // B33: Whitespace-only inline code spans are dropped while valid code spans stay intact.
     let md_in = "A ` ` B ``   `` C `vector<int>` D `` `x` ``";
     let md_out = sanitize_content(md_in, ContentFormat::Markdown, None);
     assert_eq!(md_out, "A  B  C `vector<int>` D `` `x` ``");
 
-    // HTML empty / whitespace-only <code> tags produce no inline code.
-    let html_in = "<p>A <code></code> B <code>   \n\t </code> C <code>ok</code></p>";
+    // HTML empty / whitespace-only <code> tags produce no inline code and collapse duplicate `、`.
+    let html_in = "<p>编译器、<code></code>、预编译头；<code> </code>；A <code></code> B <code>   \n\t </code> C <code>ok</code></p>";
     let html_out = sanitize_content(html_in, ContentFormat::Html, None);
     assert!(!html_out.contains("``"), "got: {html_out}");
     assert!(!html_out.contains("` `"), "got: {html_out}");
+    assert!(!html_out.contains("、、"), "got: {html_out}");
+    assert!(!html_out.contains("；；"), "got: {html_out}");
+    assert!(html_out.contains("编译器、预编译头；"), "got: {html_out}");
     assert!(html_out.contains("`ok`"), "got: {html_out}");
 }
 

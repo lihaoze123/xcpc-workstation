@@ -220,25 +220,47 @@ describe("笔记 space", () => {
     expect(app.count("id:note-card-20261204-143000")).toBe(1);
   });
 
-  test("NoteMarkdownView renders inline and block KaTeX formulas via native currentColor path (B32)", async () => {
-    const app = await open("./notes/noteMathTestHarness.tsx", { width: 800, height: 600, platform: "linux" });
+  test("NoteMarkdownView and deferred NotesView render inline and block KaTeX nodes with non-zero bounds (B32/B38)", async () => {
+    const app = await open("./notes/noteMathTestHarness.tsx", { width: 960, height: 760, platform: "linux" });
     expect(app.shows("id:note-math-host")).toBe(true);
-    const labels: string[] = [];
-    const walk = (node: { label?: string | null; children?: Array<{ label?: string | null; children?: unknown[] }> } | null) => {
-      if (!node) return;
-      if (node.label) labels.push(node.label);
-      for (const ch of node.children ?? []) walk(ch as typeof node);
+
+    const collectLabels = (rootSelector: string): string[] => {
+      const labels: string[] = [];
+      const walk = (node: { label?: string | null; children?: Array<{ label?: string | null; children?: unknown[] }> } | null) => {
+        if (!node) return;
+        if (node.label) labels.push(node.label);
+        for (const ch of node.children ?? []) walk(ch as typeof node);
+      };
+      walk(app.accessibility(rootSelector));
+      return labels;
     };
-    walk(app.accessibility());
-    // Every inline and block math node is typeset cleanly without `\color{#rrggbbaa}{...}` wrapping.
-    expect(labels).toContain("k");
-    expect(labels).toContain("i");
-    expect(labels).toContain("dp[i] \\leftarrow dp[i] + \\text{diff}[i]");
-    expect(labels).toContain("O(m^2 + n)");
-    expect(labels.some((l) => l.includes("\\color{"))).toBe(false);
-    // Prose stays intact and formulas did not fall back to raw TeX code spans.
+
+    const assertRenderedFormulas = (hostSelector: string) => {
+      const labels = collectLabels(hostSelector);
+      const expected = ["k", "i", "dp[i] \\leftarrow dp[i] + \\text{diff}[i]", "O(m^2 + n)"];
+      for (const tex of expected) {
+        expect(labels).toContain(tex);
+        const box = app.layout(`${hostSelector} >> label:${tex}`);
+        expect(box).not.toBeNull();
+        expect(box!.hidden).toBe(false);
+        expect(box!.width).toBeGreaterThan(0);
+        expect(box!.height).toBeGreaterThan(0);
+      }
+      expect(labels.some((l) => l.includes("\\color{"))).toBe(false);
+    };
+
+    // Direct visible NoteMarkdownView renders every inline & block KaTeX node with real geometry.
+    assertRenderedFormulas("id:note-math-host");
     const texts = app.texts().join("\n");
     expect(texts).toContain("状态转移只依赖当前已分配的总点数");
     expect(texts).not.toContain("\\leftarrow");
+
+    // B38: NotesView mounted inside a hidden (`display: "none"`) SpaceStage must defer mounting
+    // note cards until activated so inline-attachment math canvases never get stuck at 0×0 on GTK4.
+    expect(app.count("id:note-card-20261209-math")).toBe(0);
+
+    await app.press("id:toggle-hidden-stage");
+    await app.waitFor("id:note-card-20261209-math");
+    assertRenderedFormulas("id:note-card-20261209-math");
   });
 });

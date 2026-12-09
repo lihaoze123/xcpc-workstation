@@ -931,21 +931,37 @@ describe("Phase 9B Boards & Local VP logic", () => {
 
     await app.waitFor("id:vp-view");
     await app.waitFor("id:vp-pinned-row");
+    // B40: Freeze window on the live VP progress bar must use neutral gray (not brand light blue)
+    // while maintaining subtle contrast against the track.
+    expect(app.shows("id:vp-progress-bar")).toBe(true);
+    expect(app.shows("id:vp-progress-freeze-segment")).toBe(true);
+    const trackBg = app.viewStyle("id:vp-progress-bar")?.backgroundColor ?? "";
+    const freezeBg = app.viewStyle("id:vp-progress-freeze-segment")?.backgroundColor ?? "";
+    expect(freezeBg).toMatch(/^#[0-9a-f]{8}$/i);
+    expect(freezeBg.toLowerCase()).not.toBe(trackBg.toLowerCase());
+    const r = Number.parseInt(freezeBg.slice(1, 3), 16);
+    const g = Number.parseInt(freezeBg.slice(3, 5), 16);
+    const b = Number.parseInt(freezeBg.slice(5, 7), 16);
+    expect(Math.max(r, g, b) - Math.min(r, g, b)).toBeLessThanOrEqual(8);
+
     // Allow several frames / microtasks to pass; effect must not re-fire in a loop.
     await new Promise((r) => setTimeout(r, 150));
     const countText = app.texts().find((s) => s.startsWith("calls:")) ?? "";
     expect(countText).toBe("calls:1/1");
   });
 
-  test("B33: stripEmptyInlineCode removes empty code nodes and bare double-backticks from cached feed docs", () => {
+  test("B33/B39: stripEmptyInlineCode removes empty code nodes, bare double-backticks, and duplicate CJK punctuation", () => {
     const cleaned = stripEmptyInlineCode([
       {
         type: "paragraph",
         content: [
           { type: "text", text: "统一体检编译器、``、预编译头、" },
           { type: "code", code: "" },
+          { type: "text", text: "、构建脚本，" },
           { type: "code", code: "   " },
+          { type: "text", text: "，以及 " },
           { type: "code", code: "<bits/stdc++.h>" },
+          { type: "text", text: "；``；省略…``…和破折—``—保持原样" },
           { type: "strong", content: [{ type: "code", code: " " }, { type: "text", text: "保留" }] },
         ],
       },
@@ -955,6 +971,12 @@ describe("Phase 9B Boards & Local VP logic", () => {
     expect(serialized).not.toContain('"code":""');
     expect(serialized).not.toContain('"code":"   "');
     expect(serialized).not.toContain('"code":" "');
+    expect(serialized).not.toContain("、、");
+    expect(serialized).not.toContain("，，");
+    expect(serialized).not.toContain("；；");
+    expect(serialized).toContain("统一体检编译器、预编译头、");
+    expect(serialized).toContain("构建脚本，");
+    expect(serialized).toContain("省略……和破折——保持原样");
     expect(serialized).toContain("<bits/stdc++.h>");
     expect(serialized).toContain("保留");
   });

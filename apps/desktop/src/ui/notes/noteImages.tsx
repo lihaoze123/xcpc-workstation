@@ -1,7 +1,7 @@
 // Shared Core-rendered Markdown + KaTeX + image renderer for note cards, fullscreen reader,
 // and fullscreen split-pane live preview.
 
-import { computed, Image, openUrl, View, type JSX } from "nsh";
+import { colorScheme, computed, Image, openUrl, View, type JSX } from "nsh";
 import { TextView, type TextViewImage } from "nsh/base";
 import { isSafeExternalUrl } from "../info/infoLogic";
 import type { FeedRenderDoc } from "../info/types";
@@ -52,31 +52,45 @@ export function renderNoteImage(image: TextViewImage, maxWidth = DEFAULT_MAX_W):
 }
 
 /**
- * Renders a Core `FeedRenderDoc` via NSH's native KaTeX `TextView` path (B32).
- * Leaves TeX unwrapped so NSH paints formulas with reactive `currentColor` (`text-foreground`)
- * across light/dark appearance switches and preserves clean `$…$` copy text.
+ * Renders a Core `FeedRenderDoc` via NSH's native KaTeX `TextView` path (B32/B38).
+ * - Leaves TeX unwrapped so NSH paints formulas with `currentColor` (`text-foreground`) and
+ *   preserves clean `$…$` copy text.
+ * - Keys `<TextView>` on `renderKey` (defaulting to `colorScheme`) so light/dark switches repaint
+ *   inline math canvases cleanly (working around NSH 0.8.1's `mark_view_painted` stopping at
+ *   `Kind::Text`). Callers inside a `display: "none"` stage (such as `NotesView`) should pass a
+ *   visibility-gated `renderKey` and defer mounting until visible so NSH's inline-attachment math
+ *   canvases receive non-zero layout frames.
  */
-export function NoteMarkdownView(props: { doc: () => FeedRenderDoc; maxWidth?: number }) {
+export function NoteMarkdownView(props: {
+  doc: () => FeedRenderDoc;
+  maxWidth?: number;
+  renderKey?: () => string;
+}) {
   const blocks = computed(() => props.doc().blocks);
   const footnotes = computed(() => props.doc().footnotes ?? []);
+  const keyList = computed(() => [props.renderKey ? props.renderKey() : colorScheme()]);
 
   return (
-    <TextView
-      document={{ blocks: blocks(), footnotes: footnotes() }}
-      selectable
-      classes={READER_TEXT_CLASSES}
-      styles={READER_TEXT_STYLES}
-      onLinkPress={(e) => {
-        if (isSafeExternalUrl(e.url)) void openUrl(e.url).catch(() => {});
-      }}
-      renderImage={(img) => renderNoteImage(img, props.maxWidth ?? DEFAULT_MAX_W)}
-      renderCustom={(node) =>
-        node.name === "blockedImage" ? (
-          <MissingImage label={node.attributes?.label ?? ""} url={node.attributes?.url ?? null} />
-        ) : (
-          <View />
-        )
-      }
-    />
+    <Each of={keyList()} key={(k) => k}>
+      {() => (
+        <TextView
+          document={{ blocks: blocks(), footnotes: footnotes() }}
+          selectable
+          classes={READER_TEXT_CLASSES}
+          styles={READER_TEXT_STYLES}
+          onLinkPress={(e) => {
+            if (isSafeExternalUrl(e.url)) void openUrl(e.url).catch(() => {});
+          }}
+          renderImage={(img) => renderNoteImage(img, props.maxWidth ?? DEFAULT_MAX_W)}
+          renderCustom={(node) =>
+            node.name === "blockedImage" ? (
+              <MissingImage label={node.attributes?.label ?? ""} url={node.attributes?.url ?? null} />
+            ) : (
+              <View />
+            )
+          }
+        />
+      )}
+    </Each>
   );
 }

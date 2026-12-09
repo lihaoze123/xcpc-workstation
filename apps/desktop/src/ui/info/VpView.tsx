@@ -361,7 +361,6 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
 
 
   const frozenTint = () => oklchToHex({ l: colorScheme() === "dark" ? 0.74 : 0.5, c: 0.09, h: 235 });
-  const freezeSegmentBg = () => oklchToHex({ l: colorScheme() === "dark" ? 0.42 : 0.86, c: 0.05, h: 235 });
 
   function ProblemPopover(p: { index: number }) {
     const problemRuns = () => runs().filter((r) => r.problem_index === p.index);
@@ -540,13 +539,13 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
         }
       />
 
-      {/* Progress line on the header's bottom edge: elapsed fill over the tinted freeze window. */}
+      {/* Progress line on the header's bottom edge: elapsed fill over a neutral-gray freeze window (B40). */}
       <If when={!finished()}>
         <View testID="vp-progress-bar" class="bg-border" style={{ height: PROGRESS_H, flexShrink: 0, flexDirection: "row", position: "relative" }}>
           {progress().freezeWidthRatio > 0 ? (
             <View style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, flexDirection: "row" }}>
               <View style={{ flex: progress().freezeStartRatio }} />
-              <View testID="vp-progress-freeze-segment" style={{ flex: progress().freezeWidthRatio, backgroundColor: freezeSegmentBg() }} />
+              <View testID="vp-progress-freeze-segment" class="bg-input" style={{ flex: progress().freezeWidthRatio }} />
             </View>
           ) : null}
           <View

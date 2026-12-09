@@ -7,6 +7,7 @@
 
 import {
   cleanup,
+  colorScheme,
   effect,
   keymap,
   Overlay,
@@ -48,6 +49,62 @@ const BLOCK_MATH_CLASSES = {
 const BLOCK_MATH_STYLES = {
   root: { alignItems: "center" as const },
 };
+
+/**
+ * Thin wrapper around NSH `<TextView>` for KaTeX math inside `<RichEditor>` node views.
+ * Works around two NSH 0.8.1 GTK4 defects:
+ * 1. Mounting a `<TextView>` while an ancestor is `display: "none"` emits `Frame { w: 0, h: 0 }`
+ *    for the inner math `<Canvas>` and never re-emits it when shown. Detecting a `0 -> >0` layout
+ *    transition remounts `<TextView>` once at its real visible size.
+ * 2. `mark_view_painted` stops at `Kind::Text`, so light/dark theme switches do not repaint
+ *    `currentColor` math canvases unless `<TextView>` remounts with `colorScheme()`.
+ */
+function MathTextView(props: {
+  markdown: string;
+  classes: { root: string; paragraph: string };
+  styles: Record<string, unknown>;
+}) {
+  const remountGen = signal(0);
+  let sawFirstLayout = false;
+  let needsRemountOnShow = false;
+  let rafId: number | undefined = requestAnimationFrame(() => {
+    rafId = undefined;
+    if (!sawFirstLayout) needsRemountOnShow = true;
+  });
+  cleanup(() => {
+    if (rafId !== undefined) cancelAnimationFrame(rafId);
+  });
+  const renderKey = () => `${colorScheme()}:${remountGen()}`;
+
+  return (
+    <View
+      onLayout={(e) => {
+        const w = e.bounds.size.width;
+        const h = e.bounds.size.height;
+        if (w <= 0 || h <= 0) {
+          needsRemountOnShow = true;
+          return;
+        }
+        sawFirstLayout = true;
+        if (needsRemountOnShow) {
+          needsRemountOnShow = false;
+          remountGen.update((n) => n + 1);
+        }
+      }}
+    >
+      <Each of={[renderKey()]} key={(k: string) => k}>
+        {() => (
+          <TextView
+            markdown={props.markdown}
+            options={{ math: true, html: false, links: false, images: false }}
+            classes={props.classes}
+            styles={props.styles}
+          />
+        )}
+      </Each>
+    </View>
+  );
+}
 
 function readNodeLatex(props: RichNodeViewProps): string {
   const raw = props.node.attrs?.latex;
@@ -212,9 +269,8 @@ export function InlineMathNodeView(props: RichNodeViewProps) {
           </Text>
         }
       >
-        <TextView
+        <MathTextView
           markdown={`$${latex()}$`}
-          options={{ math: true, html: false, links: false, images: false }}
           classes={INLINE_MATH_CLASSES}
           styles={INLINE_MATH_STYLES}
         />
@@ -473,9 +529,8 @@ export function BlockMathNodeView(props: RichNodeViewProps) {
                 </Text>
               }
             >
-              <TextView
+              <MathTextView
                 markdown={`$$\n${latex().trim()}\n$$`}
-                options={{ math: true, html: false, links: false, images: false }}
                 classes={BLOCK_MATH_CLASSES}
                 styles={BLOCK_MATH_STYLES}
               />
