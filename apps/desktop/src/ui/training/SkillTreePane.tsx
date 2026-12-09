@@ -1,10 +1,10 @@
-//「成长 → 技能树」three-pane Blueprint DAG (Phase 8B/8C, collapsed by 8D):
-// - Left 188px domain rail: overall progress + domains (name, lit/total, 3px bar)
+//「成长 → 技能树」three-pane Blueprint DAG (Phase 8B/8C, collapsed by 8D, refined by v0.12 P3):
+// - Left domain rail: overall progress + domains (name, lit/total) + domain recommended problems (≤ 3)
 // - Center dot-grid DAG canvas: Core-derived layers, barycenter-ordered rows, routed long edges,
-//   GPU transform pan/zoom, hover lineage highlight, cards = name + 3px proficiency bar
-// - Right 296px inspector: domain recommendations (≤ 3 problems) when nothing is selected,
-//   otherwise node header, sheet problems, prerequisites and recent solves. Narrow windows turn it
-//   into an overlay drawer. Esc returns to the domain overview.
+//   GPU transform pan/zoom, left-anchored on inspector toggle with minimal spring pan only on occlusion,
+//   grayscale proficiency cards with brand stroke reserved for selected & recommended-next focus
+// - Right 296px inspector: node header, sheet problems, prerequisites and recent solves when a node
+//   is selected. Narrow windows turn it into an overlay drawer. Esc closes the inspector.
 
 import {
   Canvas,
@@ -38,6 +38,10 @@ import {
   panelTransition,
   RADIUS,
   SPACE,
+  spatialEnabled,
+  SPRING,
+  springCss,
+  springSettleMs,
   TYPE,
 } from "../tokens";
 import { isEn } from "./locale";
@@ -54,9 +58,8 @@ import {
 import type { WikiDocToc, WikiSearchHit } from "../info/types";
 import { pluginsRevision } from "../store";
 import {
-  clampDagScale,
   computeChainHighlight,
-  DAG_FIT_MIN_SCALE,
+  computeFitTransform,
   DAG_NODE_H,
   DAG_NODE_W,
   findInferredSourceNode,
@@ -65,7 +68,6 @@ import {
   sheetItemKey,
   zoomAtPoint,
   type DagTransform,
-  type DomainDagLayout,
   type MasteryLevel,
   type ProblemSheetItemState,
   type RecommendedProblem,
@@ -84,60 +86,54 @@ const DOT_GRID_STEP = 20;
 const MAX_RECENT_SHOWN = 3;
 /** S3: thickened 4px bottom progress bar on skill tree node cards. */
 const NODE_BAR_H = 4;
-/** B31: bottom-left recommendation card and bottom-right zoom HUD avoidance bounds. */
-const REC_CARD_MAX_W = 280;
-const REC_CARD_MIN_W = 180;
-const ZOOM_HUD_EST_W = 196;
 
 /**
- * Computes a fit-to-viewport transform that keeps DAG nodes clear of the bottom-left
- * recommendation card (when visible) and the bottom-right zoom HUD (B31).
+ * P3: Computes the minimal pan adjustment needed to keep a selected node inside the visible
+ * canvas bounds (e.g., when the right inspector opens and would cover the selected node).
+ * Never changes scale, and returns the exact input transform unchanged when the node is not occluded.
  */
-function computeSafeFitTransform(
-  lay: DomainDagLayout,
-  vp: { width: number; height: number },
-  recObstacle: { width: number; height: number; bottom: number } | null,
-): DagTransform {
-  if (lay.width <= 0 || lay.height <= 0 || vp.width <= 0 || vp.height <= 0) {
-    return { scale: 1, tx: 0, ty: 0 };
+export function computeInspectorOcclusionPan(params: {
+  transform: DagTransform;
+  nodeX: number;
+  nodeY: number;
+  visibleWidth: number;
+  visibleHeight: number;
+  margin?: number;
+}): DagTransform {
+  const { transform: tr, nodeX, nodeY, visibleWidth, visibleHeight } = params;
+  const margin = params.margin ?? SPACE[16];
+  const nodeW = DAG_NODE_W * tr.scale;
+  const nodeH = DAG_NODE_H * tr.scale;
+  const visW = Math.max(nodeW + margin * 2, visibleWidth);
+  const visH = Math.max(nodeH + margin * 2, visibleHeight);
+  const screenX = tr.tx + nodeX * tr.scale;
+  const screenY = tr.ty + nodeY * tr.scale;
+  const rightLimit = visW - margin;
+  const bottomLimit = visH - margin;
+
+  let nextTx = tr.tx;
+  let nextTy = tr.ty;
+  let changed = false;
+
+  if (screenX + nodeW > rightLimit) {
+    nextTx -= screenX + nodeW - rightLimit;
+    changed = true;
   }
-  const hudBottomReserve = SPACE[16] + CONTROL.lg + SPACE[12];
-  const recBottomReserve = recObstacle ? recObstacle.bottom + recObstacle.height + SPACE[12] : 0;
-  const safeBottom = Math.max(hudBottomReserve, recBottomReserve);
-  const usableW = Math.max(120, vp.width - SPACE[32]);
-  const usableH = Math.max(120, vp.height - SPACE[16] - safeBottom);
-
-  const rawScale = Math.min(usableW / lay.width, usableH / lay.height, 1.05);
-  const scale = clampDagScale(Math.max(DAG_FIT_MIN_SCALE, rawScale));
-  const scaledW = lay.width * scale;
-  const scaledH = lay.height * scale;
-
-  let tx = scaledW <= usableW ? Math.round(SPACE[16] + (usableW - scaledW) / 2) : SPACE[16];
-  const ty = scaledH <= usableH ? Math.round(SPACE[16] + (usableH - scaledH) / 2) : SPACE[16];
-
-  // If min-scale keeps the graph taller than the band above the recommendation card,
-  // shift right when any node intersects the bottom-left card and horizontal room permits.
-  if (recObstacle && scaledH > usableH && lay.nodes.length > 0) {
-    const obsRight = SPACE[16] + recObstacle.width + SPACE[12];
-    const obsTop = vp.height - recObstacle.bottom - recObstacle.height - SPACE[12];
-    const hitsObstacle = lay.nodes.some((n) => {
-      const nx = tx + n.x * scale;
-      const ny = ty + n.y * scale;
-      const nw = DAG_NODE_W * scale;
-      const nh = DAG_NODE_H * scale;
-      return nx < obsRight && nx + nw > SPACE[16] && ny + nh > obsTop;
-    });
-    if (hitsObstacle) {
-      const rightSpace = vp.width - SPACE[16] - obsRight;
-      if (rightSpace >= scaledW) {
-        tx = Math.round(obsRight + (rightSpace - scaledW) / 2);
-      } else if (obsRight < vp.width - DAG_NODE_W * scale - SPACE[16]) {
-        tx = Math.round(obsRight);
-      }
-    }
+  if (nextTx + nodeX * tr.scale < margin) {
+    nextTx += margin - (nextTx + nodeX * tr.scale);
+    changed = true;
+  }
+  if (screenY + nodeH > bottomLimit) {
+    nextTy -= screenY + nodeH - bottomLimit;
+    changed = true;
+  }
+  if (nextTy + nodeY * tr.scale < margin) {
+    nextTy += margin - (nextTy + nodeY * tr.scale);
+    changed = true;
   }
 
-  return { scale, tx, ty };
+  if (!changed) return tr;
+  return { scale: tr.scale, tx: Math.round(nextTx), ty: Math.round(nextTy) };
 }
 
 function levelDisplayLabel(level: MasteryLevel): string {
@@ -155,18 +151,19 @@ function levelDisplayLabel(level: MasteryLevel): string {
   }
 }
 
-/** Bar color by unified tier only (Phase 8E A-8: canvas does not distinguish proven/inferred/manual). */
-function proficiencyBarColor(node: SkillNodeState): string {
-  const pal = skillTreePalette();
-  if (node.level === "proficient") return pal.tealDeep;
-  if (node.level === "familiar") return token("primary");
-  return pal.tealLight;
+/** P3: grayscale proficiency bar — dark neutral gray for proficient, neutral gray for in-progress tiers. */
+export function proficiencyBarColor(node: SkillNodeState): string {
+  if (node.level === "proficient") return token("secondary-foreground");
+  return token("muted-foreground");
 }
 
-/** S3: node states expressed via solid surfaces & 4px tier progress bar (no dashed borders). */
-function nodeCardSurfaceStyle(node: SkillNodeState, selected: boolean): ViewStyle {
+/**
+ * P3: grayscale node surfaces by mastery tier; brand color (`primary`) is reserved strictly
+ * for the focus strokes of the currently selected node and "recommended next" node (R1).
+ */
+export function nodeCardSurfaceStyle(node: SkillNodeState, selected: boolean): ViewStyle {
   const pal = skillTreePalette();
-  const teal = token("primary");
+  const brand = token("primary");
 
   let borderWidth = 1;
   let borderColor = token("border");
@@ -174,31 +171,27 @@ function nodeCardSurfaceStyle(node: SkillNodeState, selected: boolean): ViewStyl
   let boxShadow = cardShadow();
 
   if (node.level === "proficient") {
-    borderWidth = 1.5;
-    borderColor = pal.tealDeep;
-    boxShadow = `inset 0 0 0 1px ${pal.tealInner}, ${cardShadow()}`;
-  } else if (node.level === "familiar") {
-    borderWidth = 1.25;
-    borderColor = teal;
-  } else if (node.level === "novice") {
-    borderColor = pal.tealLight;
-  } else if (node.level === "learning") {
-    borderWidth = 1.25;
-    borderColor = token("chart-4");
-  } else if (node.recommended_next) {
-    // S3: solid brand border (replaces dashed border).
-    borderWidth = 1.5;
-    borderColor = teal;
-  } else {
-    // S3: untouched — light muted surface, thin border, no shadow.
+    borderWidth = 1;
+    borderColor = token("foreground");
+  } else if (node.level === "familiar" || node.level === "novice" || node.level === "learning") {
+    borderWidth = 1;
+    borderColor = token("input");
+  } else if (!node.recommended_next) {
+    // Untouched: light muted surface, thin border, no shadow.
     borderColor = token("border");
     backgroundColor = colorScheme() === "dark" ? pal.untouchedBg : token("muted");
     boxShadow = "none";
   }
 
+  if (node.recommended_next && !selected) {
+    borderWidth = 1.5;
+    borderColor = brand;
+  }
+
   if (selected) {
-    borderColor = teal;
-    boxShadow = `0 0 0 2px ${teal}`;
+    borderWidth = 1.5;
+    borderColor = brand;
+    boxShadow = `0 0 0 2px ${brand}`;
   }
 
   return { borderWidth, borderStyle: "solid", borderColor, backgroundColor, boxShadow };
@@ -333,15 +326,44 @@ export function SkillTreePane(props: {
   onOpenProblemEditorial?: (problemId: string) => void;
 }) {
   const paneWidth = signal(1120);
+  const paneMeasured = signal(false);
   const canvasSize = signal({ width: 640, height: 480 });
-  const recCardSize = signal({ width: 0, height: 0 });
-  const zoomHudWidth = signal(ZOOM_HUD_EST_W);
+  const canvasMeasured = signal(false);
   const transform = signal<DagTransform>({ scale: 1, tx: 24, ty: 24 });
+  const panAnimating = signal(false);
   const hoveredNodeId = signal<string | null>(null);
   const dragging = signal(false);
   let pointerDown = false;
   let dragOrigin = { x: 0, y: 0, tx: 0, ty: 0 };
   let lastFitKey = "";
+  let panSettleTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const clearPanAnimation = () => {
+    if (panSettleTimer !== undefined) {
+      clearTimeout(panSettleTimer);
+      panSettleTimer = undefined;
+    }
+    if (untracked(panAnimating)) {
+      panAnimating.set(false);
+    }
+  };
+
+  const triggerPanAnimation = (next: DagTransform) => {
+    if (panSettleTimer !== undefined) {
+      clearTimeout(panSettleTimer);
+      panSettleTimer = undefined;
+    }
+    if (spatialEnabled()) {
+      panAnimating.set(true);
+      panSettleTimer = setTimeout(() => {
+        panSettleTimer = undefined;
+        panAnimating.set(false);
+      }, springSettleMs(SPRING.smooth));
+    } else {
+      panAnimating.set(false);
+    }
+    transform.set(next);
+  };
 
   const narrowMode = computed(() => paneWidth() < NARROW_BREAKPOINT);
 
@@ -430,6 +452,7 @@ export function SkillTreePane(props: {
   cleanup(() => {
     if (drawerHideTimer !== undefined) clearTimeout(drawerHideTimer);
     if (drawerOpenRaf !== undefined) cancelAnimationFrame(drawerOpenRaf);
+    if (panSettleTimer !== undefined) clearTimeout(panSettleTimer);
   });
 
   const selectedBoundSections = computed(() => {
@@ -500,49 +523,33 @@ export function SkillTreePane(props: {
     wikiLinkRev.set(wikiLinkRev() + 1);
   };
 
-  // B31: keep bottom-left recommendation card and bottom-right zoom HUD mutually non-overlapping.
-  const recAvailW = computed(() => canvasSize().width - SPACE[16] * 2 - zoomHudWidth() - SPACE[12]);
-  const recStackedAboveHud = computed(() => recAvailW() < REC_CARD_MIN_W);
-  const recCardWidth = computed(() =>
-    recStackedAboveHud()
-      ? Math.min(REC_CARD_MAX_W, Math.max(REC_CARD_MIN_W, canvasSize().width - SPACE[32]))
-      : Math.min(REC_CARD_MAX_W, recAvailW()),
-  );
-  const recCardBottom = computed(() => (recStackedAboveHud() ? SPACE[16] + CONTROL.lg + SPACE[12] : SPACE[16]));
-
-  const estimatedRecHeight = () => {
-    const count = Math.min(3, domainRecommendations().length);
-    return count > 0 ? 56 + count * 46 : 76;
-  };
-
-  const currentRecObstacle = () => {
-    if (selectedNode()) return null;
-    const measured = recCardSize();
-    return {
-      width: measured.width > 0 ? measured.width : recCardWidth(),
-      height: measured.height > 0 ? measured.height : estimatedRecHeight(),
-      bottom: recCardBottom(),
-    };
-  };
-
+  // P3: Fit centers the DAG purely by tree bounds (no floating card obstacle on canvas).
   const fitCanvas = () => {
-    transform.set(computeSafeFitTransform(dagLayout(), canvasSize(), currentRecObstacle()));
+    clearPanAnimation();
+    const lay = dagLayout();
+    const vp = canvasSize();
+    transform.set(computeFitTransform(lay.width, lay.height, vp.width, vp.height));
   };
 
+  // P3: Only auto-fit on initial canvas measurement or when switching domains / node set.
+  // Opening or closing the right inspector changes canvas width without triggering a re-fit,
+  // keeping the tree anchored at its left edge with scale and position preserved.
   effect(() => {
     const domId = activeDomain()?.id ?? "";
-    const vp = canvasSize();
+    const measured = canvasMeasured();
     const lay = dagLayout();
-    const recH = untracked(selectedNode) ? 0 : recCardSize().height;
+    const vp = untracked(canvasSize);
     if (!domId || vp.width <= 0 || vp.height <= 0) return;
-    const key = `${domId}:${lay.nodes.length}:${Math.round(vp.width / 20)}:${Math.round(vp.height / 20)}:${Math.round(recH / 20)}`;
+    const key = `${domId}:${lay.nodes.length}:${measured ? 1 : 0}`;
     if (key !== lastFitKey) {
       lastFitKey = key;
-      transform.set(computeSafeFitTransform(lay, vp, untracked(currentRecObstacle)));
+      clearPanAnimation();
+      transform.set(computeFitTransform(lay.width, lay.height, vp.width, vp.height));
     }
   });
 
   const stepZoom = (factor: number) => {
+    clearPanAnimation();
     const vp = canvasSize();
     transform.set(
       zoomAtPoint(transform(), transform().scale * factor, vp.width / 2, vp.height / 2),
@@ -569,8 +576,10 @@ export function SkillTreePane(props: {
     return entries;
   });
 
-  // When a node is selected (especially when the floating drawer opens in narrow mode),
-  // pan the canvas minimally so the selected node stays inside the visible area.
+  // P3: When a node is selected and the right inspector opens, keep the tree left-anchored
+  // without re-fitting. Only when the selected node would be occluded by the inspector (or out
+  // of bounds), pan minimally via a warm GPU spring so the node stays visible with margin.
+  // Closing the inspector does not snap or jump back.
   effect(() => {
     const selId = props.selectedNodeId;
     if (!selId) return;
@@ -579,21 +588,23 @@ export function SkillTreePane(props: {
     if (!pos) return;
     const vp = canvasSize();
     const tr = untracked(transform);
-    const rightReserve = narrowMode() ? INSPECTOR_W + SPACE[16] : SPACE[16];
-    const visW = Math.max(DAG_NODE_W + SPACE[32], vp.width - rightReserve);
-    const visH = Math.max(DAG_NODE_H + SPACE[32], vp.height - SPACE[32]);
-    const screenX = tr.tx + pos.x * tr.scale;
-    const screenY = tr.ty + pos.y * tr.scale;
-    const nodeW = DAG_NODE_W * tr.scale;
-    const nodeH = DAG_NODE_H * tr.scale;
-    let nextTx = tr.tx;
-    let nextTy = tr.ty;
-    if (screenX + nodeW > visW) nextTx -= screenX + nodeW - visW;
-    if (screenX < SPACE[16]) nextTx += SPACE[16] - screenX;
-    if (screenY + nodeH > visH) nextTy -= screenY + nodeH - visH;
-    if (screenY < SPACE[16]) nextTy += SPACE[16] - screenY;
-    if (nextTx !== tr.tx || nextTy !== tr.ty) {
-      transform.set({ scale: tr.scale, tx: Math.round(nextTx), ty: Math.round(nextTy) });
+    const domainRailW = isEn() ? DOMAIN_RAIL_W_EN : DOMAIN_RAIL_W_ZH;
+    let visibleWidth = vp.width;
+    if (narrowMode()) {
+      visibleWidth = Math.max(0, vp.width - INSPECTOR_W);
+    } else if (paneMeasured() && paneWidth() > domainRailW + INSPECTOR_W) {
+      // Predict the post-shrink canvas width synchronously before Yoga's next onLayout fires.
+      visibleWidth = Math.min(vp.width, paneWidth() - domainRailW - INSPECTOR_W);
+    }
+    const next = computeInspectorOcclusionPan({
+      transform: tr,
+      nodeX: pos.x,
+      nodeY: pos.y,
+      visibleWidth,
+      visibleHeight: vp.height,
+    });
+    if (next.tx !== tr.tx || next.ty !== tr.ty) {
+      triggerPanAnimation(next);
     }
   });
 
@@ -1176,8 +1187,11 @@ export function SkillTreePane(props: {
           }
         }}
         onLayout={(e) => {
-          if (e.bounds.size.width > 0 && Math.abs(e.bounds.size.width - paneWidth()) > 1) {
-            paneWidth.set(e.bounds.size.width);
+          if (e.bounds.size.width > 0) {
+            if (Math.abs(e.bounds.size.width - paneWidth()) > 1) {
+              paneWidth.set(e.bounds.size.width);
+            }
+            if (!paneMeasured()) paneMeasured.set(true);
           }
         }}
         class="bg-card"
@@ -1221,11 +1235,11 @@ export function SkillTreePane(props: {
               </View>
             </View>
 
-            {/* Domains */}
+            {/* Domains + P3: Domain recommended problems below domain list */}
             <Scroll
               smoothWheel
               style={{ flex: 1, minHeight: 0 }}
-              contentStyle={{ padding: SPACE[8], gap: SPACE[4] }}
+              contentStyle={{ padding: SPACE[8], gap: SPACE[4], paddingBottom: SPACE[16] }}
             >
               <Each of={domains()} key={(d) => d.id}>
                 {(dom) => {
@@ -1267,6 +1281,120 @@ export function SkillTreePane(props: {
                   );
                 }}
               </Each>
+
+              {/* P3: Recommended problems for active domain (always visible in left rail, max 3 problem titles) */}
+              <View
+                testID="skill-domain-recommendations"
+                style={{ marginTop: SPACE[12], gap: SPACE[4] }}
+              >
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    paddingLeft: SPACE[8],
+                    paddingRight: SPACE[4],
+                    gap: SPACE[4],
+                  }}
+                >
+                  <Text
+                    style={[TYPE.caption, { flex: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }]}
+                    class="text-secondary-foreground"
+                  >
+                    {t("training.progression.recommendedTitle")}
+                  </Text>
+                  <If when={!props.readOnly && props.onSetDomainStatus && activeDomain()}>
+                    <AppMenu
+                      entries={domainMenuEntries()}
+                      align="end"
+                      minWidth={176}
+                      onSelect={(id) => {
+                        const dom = activeDomain();
+                        if (dom) props.onSetDomainStatus?.(dom.id, id as SkillManualStatus);
+                      }}
+                      trigger={
+                        <IconBtn
+                          testID="skill-domain-status-menu"
+                          icon="ellipsis"
+                          size="sm"
+                          tooltip={tip(t("training.progression.manualLabel"))}
+                        />
+                      }
+                    />
+                  </If>
+                </View>
+
+                <If
+                  when={domainRecommendations().length > 0}
+                  else={
+                    <Text
+                      style={[TYPE.caption, { paddingLeft: SPACE[8], paddingRight: SPACE[8] }]}
+                      class="text-muted-foreground"
+                    >
+                      {hasSheets()
+                        ? t("training.progression.recommendedEmpty")
+                        : t("training.progression.recommendedNoSheetsHint")}
+                    </Text>
+                  }
+                >
+                  <View style={{ gap: SPACE[2] }}>
+                    <Each
+                      of={domainRecommendations().slice(0, 3)}
+                      key={(r) => `${r.sheet_id}:${r.section_id}:${sheetItemKey(r)}`}
+                    >
+                      {(rec) => (
+                        <View
+                          testID={`skill-rec-problem-${rec().problem_key ?? rec().problem_id ?? rec().title}`}
+                          class="group hover:bg-muted"
+                          style={{
+                            height: CONTROL.md,
+                            borderRadius: RADIUS.sm,
+                            paddingLeft: SPACE[8],
+                            paddingRight: SPACE[4],
+                            flexDirection: "row",
+                            alignItems: "center",
+                            gap: SPACE[4],
+                            ...colorTransition(),
+                          }}
+                        >
+                          <View
+                            onPress={() =>
+                              void openProblemInPractice({
+                                platform: rec().platform ?? undefined,
+                                problemId: rec().problem_key ?? undefined,
+                                slug: rec().problem_id ?? undefined,
+                                title: rec().title,
+                                url: rec().url ?? undefined,
+                              })
+                            }
+                            class={FOCUS_RING}
+                            style={{ flex: 1, minWidth: 0, height: CONTROL.md, justifyContent: "center", borderRadius: RADIUS.xs }}
+                          >
+                            <TruncText
+                              style={[TYPE.caption, { numberOfLines: 1, textOverflow: "ellipsis" }]}
+                              class="text-foreground"
+                            >
+                              {rec().title}
+                            </TruncText>
+                          </View>
+                          <If when={Boolean(rec().url)}>
+                            <View class="opacity-0 group-hover:opacity-100" style={{ flexShrink: 0 }}>
+                              <IconBtn
+                                testID={`skill-rec-open-oj-${rec().problem_key ?? rec().problem_id ?? rec().title}`}
+                                icon="externalLink"
+                                size="sm"
+                                tone="muted-foreground"
+                                tooltip={tip(t("bench.openPage"))}
+                                onPress={() => openExternal(rec().url)}
+                              />
+                            </View>
+                          </If>
+                        </View>
+                      )}
+                    </Each>
+                  </View>
+                </If>
+              </View>
             </Scroll>
           </View>
 
@@ -1285,11 +1413,15 @@ export function SkillTreePane(props: {
             onLayout={(e) => {
               const w = e.bounds.size.width;
               const h = e.bounds.size.height;
-              if (w > 0 && h > 0 && (Math.abs(w - canvasSize().width) > 1 || Math.abs(h - canvasSize().height) > 1)) {
-                canvasSize.set({ width: w, height: h });
+              if (w > 0 && h > 0) {
+                if (Math.abs(w - canvasSize().width) > 1 || Math.abs(h - canvasSize().height) > 1) {
+                  canvasSize.set({ width: w, height: h });
+                }
+                if (!canvasMeasured()) canvasMeasured.set(true);
               }
             }}
             onPressDown={(e) => {
+              clearPanAnimation();
               pointerDown = true;
               const cur = transform();
               dragOrigin = { x: e.position.x, y: e.position.y, tx: cur.tx, ty: cur.ty };
@@ -1319,6 +1451,7 @@ export function SkillTreePane(props: {
               if (dragging()) dragging.set(false);
             }}
             onWheel={(e) => {
+              clearPanAnimation();
               const cur = transform();
               const dy = e.delta.y;
               const factor = e.modifiers.control || e.modifiers.platform
@@ -1327,6 +1460,7 @@ export function SkillTreePane(props: {
               transform.set(zoomAtPoint(cur, cur.scale * factor, e.position.x, e.position.y));
             }}
             onPinch={(e) => {
+              clearPanAnimation();
               const cur = transform();
               const factor = Math.max(0.5, 1 + e.delta);
               transform.set(zoomAtPoint(cur, cur.scale * factor, e.position.x, e.position.y));
@@ -1341,6 +1475,12 @@ export function SkillTreePane(props: {
                 width: canvasSize().width + DOT_GRID_STEP * 2,
                 height: canvasSize().height + DOT_GRID_STEP * 2,
                 transform: dotGridTransform(),
+                ...(panAnimating() && spatialEnabled()
+                  ? {
+                      transitionProperty: "transform",
+                      transitionTimingFunction: springCss(SPRING.smooth),
+                    }
+                  : {}),
                 pointerEvents: "none",
               }}
               draw={(cx, size) => {
@@ -1357,6 +1497,7 @@ export function SkillTreePane(props: {
 
             {/* GPU-transformed Blueprint world layer (edges Canvas + positioned node cards) */}
             <View
+              testID="skill-dag-world"
               style={{
                 position: "absolute",
                 left: 0,
@@ -1365,6 +1506,12 @@ export function SkillTreePane(props: {
                 height: dagLayout().height,
                 transformOrigin: "top left",
                 transform: `translate(${transform().tx}px, ${transform().ty}px) scale(${transform().scale})`,
+                ...(panAnimating() && spatialEnabled()
+                  ? {
+                      transitionProperty: "transform",
+                      transitionTimingFunction: springCss(SPRING.smooth),
+                    }
+                  : {}),
               }}
             >
               {/* Edges: Béziers between layers, straight runs through reserved lanes */}
@@ -1382,7 +1529,7 @@ export function SkillTreePane(props: {
                   const lay = dagLayout();
                   const hov = hoveredNodeId();
                   const activeEdges = chain().activeEdgeKeys;
-                  const teal = token("primary");
+                  const litEdge = token("secondary-foreground");
 
                   cx.clearRect(0, 0, size.width, size.height);
                   cx.lineCap = "round";
@@ -1406,8 +1553,8 @@ export function SkillTreePane(props: {
 
                     cx.globalAlpha = isActive ? 1 : 0.14;
                     if (edge.kind === "lit") {
-                      cx.strokeStyle = teal;
-                      cx.lineWidth = 1.75;
+                      cx.strokeStyle = litEdge;
+                      cx.lineWidth = 1.5;
                       cx.setLineDash([]);
                     } else if (edge.kind === "recommended") {
                       cx.strokeStyle = pal.recommendedEdge;
@@ -1450,139 +1597,7 @@ export function SkillTreePane(props: {
               </Each>
             </View>
 
-            {/* S3 / B31: Floating bottom-left domain recommendation card when no node is selected (avoids zoom HUD) */}
-            <If when={!selectedNode()}>
-              <View
-                testID="skill-domain-recommendations"
-                class="bg-popover border border-border"
-                onLayout={(e) => {
-                  const w = e.bounds.size.width;
-                  const h = e.bounds.size.height;
-                  if (
-                    w > 0 &&
-                    h > 0 &&
-                    (Math.abs(w - recCardSize().width) > 1 || Math.abs(h - recCardSize().height) > 1)
-                  ) {
-                    recCardSize.set({ width: w, height: h });
-                  }
-                }}
-                style={{
-                  position: "absolute",
-                  left: SPACE[16],
-                  bottom: recCardBottom(),
-                  width: recCardWidth(),
-                  borderRadius: RADIUS.lg,
-                  padding: SPACE[12],
-                  gap: SPACE[8],
-                  boxShadow: popoverShadow(),
-                }}
-              >
-                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: SPACE[6] }}>
-                  <Text style={[TYPE.caption, { fontWeight: FONT_WEIGHT.semibold, flex: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }]} class="text-foreground">
-                    {t("training.progression.recommendedTitle")}
-                  </Text>
-                  <If when={activeDomain()}>
-                    {(dom) => (
-                      <Text style={[TYPE.caption, { fontVariant: ["tabular-nums"], flexShrink: 0 }]} class="text-muted-foreground">
-                        {`${dom().lit_nodes}/${dom().total_nodes}`}
-                      </Text>
-                    )}
-                  </If>
-                  <If when={!props.readOnly && props.onSetDomainStatus && activeDomain()}>
-                    <AppMenu
-                      entries={domainMenuEntries()}
-                      align="end"
-                      minWidth={176}
-                      onSelect={(id) => {
-                        const dom = activeDomain();
-                        if (dom) props.onSetDomainStatus?.(dom.id, id as SkillManualStatus);
-                      }}
-                      trigger={
-                        <IconBtn
-                          testID="skill-domain-status-menu"
-                          icon="ellipsis"
-                          size="sm"
-                          tooltip={tip(t("training.progression.manualLabel"))}
-                        />
-                      }
-                    />
-                  </If>
-                </View>
-
-                <If
-                  when={domainRecommendations().length > 0}
-                  else={
-                    <Text style={TYPE.caption} class="text-muted-foreground">
-                      {hasSheets()
-                        ? t("training.progression.recommendedEmpty")
-                        : t("training.progression.recommendedNoSheetsHint")}
-                    </Text>
-                  }
-                >
-                  <View style={{ gap: SPACE[2] }}>
-                    <Each of={domainRecommendations().slice(0, 3)} key={(r) => `${r.sheet_id}:${r.section_id}:${sheetItemKey(r)}`}>
-                      {(rec) => (
-                        <View
-                          testID={`skill-rec-problem-${rec().problem_key ?? rec().problem_id ?? rec().title}`}
-                          class="group hover:bg-muted"
-                          style={{
-                            borderRadius: RADIUS.sm,
-                            paddingLeft: SPACE[6],
-                            paddingRight: SPACE[4],
-                            paddingVertical: SPACE[4],
-                            flexDirection: "row",
-                            alignItems: "center",
-                            gap: SPACE[4],
-                            ...colorTransition(),
-                          }}
-                        >
-                          <View
-                            onPress={() =>
-                              void openProblemInPractice({
-                                platform: rec().platform ?? undefined,
-                                problemId: rec().problem_key ?? undefined,
-                                slug: rec().problem_id ?? undefined,
-                                title: rec().title,
-                                url: rec().url ?? undefined,
-                              })
-                            }
-                            class={FOCUS_RING}
-                            style={{ flex: 1, minWidth: 0, gap: SPACE[2], borderRadius: RADIUS.xs }}
-                          >
-                            <TruncText
-                              style={[TYPE.body, { numberOfLines: 1, textOverflow: "ellipsis" }]}
-                              class="text-foreground"
-                            >
-                              {rec().title}
-                            </TruncText>
-                            <TruncText
-                              style={[TYPE.caption, { numberOfLines: 1, textOverflow: "ellipsis" }]}
-                              class="text-secondary-foreground"
-                            >
-                              {resolveLocalized(rec().node_name) || rec().node_id}
-                            </TruncText>
-                          </View>
-                          <If when={Boolean(rec().url)}>
-                            <View class="opacity-0 group-hover:opacity-100" style={{ flexShrink: 0 }}>
-                              <IconBtn
-                                testID={`skill-rec-open-oj-${rec().problem_key ?? rec().problem_id ?? rec().title}`}
-                                icon="externalLink"
-                                size="sm"
-                                tone="muted-foreground"
-                                tooltip={tip(t("bench.openPage"))}
-                                onPress={() => openExternal(rec().url)}
-                              />
-                            </View>
-                          </If>
-                        </View>
-                      )}
-                    </Each>
-                  </View>
-                </If>
-              </View>
-            </If>
-
-            {/* B31: Bottom-right floating frosted zoom HUD (never collides with bottom-left recommendation card) */}
+            {/* Bottom-right floating frosted zoom HUD */}
             <View
               testID="skill-zoom-hud-wrap"
               style={{
@@ -1596,12 +1611,6 @@ export function SkillTreePane(props: {
               <View
                 testID="skill-zoom-hud"
                 class="bg-popover border border-border"
-                onLayout={(e) => {
-                  const w = e.bounds.size.width;
-                  if (w > 0 && Math.abs(w - zoomHudWidth()) > 1) {
-                    zoomHudWidth.set(w);
-                  }
-                }}
                 style={{
                   height: CONTROL.lg,
                   borderRadius: RADIUS.full,
