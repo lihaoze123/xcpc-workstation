@@ -21,7 +21,7 @@ Ships with the built-in `builtin:xcpc-default` **10-domain, 110-node** horizonta
   - **Path B (Cross-Platform Tag Solves)**: Solved problems across all platforms accumulate proficiency by matching algorithm tags;
   - The higher path wins and receives a `+15` bonus from linked verified workspace **Algorithm Snippets** (`snippets/`), mapping to **5 proficiency levels**: `untouched` / `learning` / **`novice` / `familiar` / `proficient`**.
 - **Single lit/proficient definition**: Proven progress, inferred proficiency (triggered when downstream skills reach `familiar`), and manual `proficient` overrides all share one consistent definition across the Skill Tree canvas, domain sidebar, Overview progress band, and Milestone Achievements.
-- **Layered presentation**: Both the domain sidebar header and the Overview progress band show **Lit x / 110** with a progress bar. Canvas node cards convey level only, while provenance ("Solved N problems", "Inferred from X", or "Manually marked") appears exclusively in the right-hand inspector.
+- **Layered presentation**: Both the domain sidebar header and the Overview progress band show **Skills x / 110** with a progress bar. Canvas node cards convey level only, while provenance ("Solved N problems", "Inferred from X", or "Manually marked") appears exclusively in the right-hand inspector.
 
 ### Recommendations & Manual Overrides
 

@@ -18,7 +18,7 @@ Press `Ctrl+/` (`⌘+/` on macOS) anywhere in the desktop app to open the search
 | Toggle Built-in AI Assistant | `Ctrl+J` | Main window global (only active when the built-in AI assistant is enabled). |
 | Keyboard Shortcuts | `Ctrl+/` | Global. |
 | Go to the Nth sidebar space | `Ctrl+1` … `Ctrl+6` | Main navigation. Keys follow the sidebar order, by default **Training**, **Info**, **Snippets**, **Authoring**, **Tools**, **Settings**; reordering or hiding spaces in **Settings → Sidebar** shifts them accordingly. |
-| Open Workspace | `Ctrl+O` | Global. |
+| Open Folder… | `Ctrl+O` | Global. Opens an existing workspace or initializes a new one based on folder state. |
 | Close overlay or go back | `Esc` | Global. |
 
 ---

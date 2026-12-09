@@ -4,14 +4,14 @@ title: 团队参考手册（TRD）
 
 # 团队参考手册（TRD）
 
-团队参考手册（TRD）存放在工作区的 `trds/<id>/` 目录下，采用**活引用**机制组织 `snippets/` 中的算法模板与纯公式卡片：日常维护模板时手册内容自动同步更新，赛前印刷前再通过预检与定稿冻结锁定确定版本。
+团队参考手册（TRD，在桌面端位于 **「算法库 → 手册」**）存放在工作区的 `trds/<id>/` 目录下，采用**活引用**机制组织 `snippets/` 中的算法模板与纯公式卡片：日常维护模板时手册内容自动同步更新，赛前印刷前再通过预检与定稿冻结锁定确定版本。
 
 ## `trd.toml` 章节编排
 
 每份手册由 `trds/<id>/trd.toml` 定义元信息、模板选项与章节列表：
 
 ```toml
-name = "2026 ICPC 区域赛模板册"
+name = "2026 ICPC 区域赛参考手册"
 author = "Team Alpha"
 date = "2026 年 11 月"
 template = "trd-compact"      # 可选：trd-compact（默认）、trd-book 或自定义 templates/<name>.typ
@@ -38,7 +38,7 @@ items = ["dsu"]
 ```bash
 # 按章节编排（--chapter 可重复传入，格式为 "章节标题:slug1,slug2"）
 xcpc trd compose icpc-regional \
-  --name "2026 ICPC 区域赛模板册" \
+  --name "2026 ICPC 区域赛参考手册" \
   --author "Team Alpha" \
   --date "2026 年 11 月" \
   --template trd-compact \

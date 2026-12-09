@@ -2,6 +2,8 @@
 
 XCPC Workstation uses an **open directory** as its Single Source of Truth. A workspace is an ordinary local folder where all problems, contests, templates, and training logs are stored as human-readable Markdown and TOML files, with no proprietary binary database.
 
+Click **Open Folder…** (`Ctrl+O`) on the welcome page or under **Settings → Workspace** to open or initialize a workspace in one step: existing workspaces open directly, empty folders initialize silently, and non-empty folders without `workspace.toml` prompt for confirmation before initializing in place.
+
 ## Directory Layout
 
 A typical workspace root (identified by the presence of `workspace.toml`) has the following layout:

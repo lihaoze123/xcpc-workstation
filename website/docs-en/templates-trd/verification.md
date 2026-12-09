@@ -117,4 +117,4 @@ xcpc snippet verify --all -j 4
 | `--force` | Bypass cached results in `.xcpc/snippet-verify/<slug>.json` and re-run |
 | `-j, --jobs <N>` | Parallel job count for underlying problem builds |
 
-In the desktop **Snippets** space, click **Verify** in the snippet detail sidebar, or click **Verify & Downstream** in the editor's **Verify** tab to inspect per-source verdicts, passed case counts, and error details. To verify the entire library, run **Verify All Snippets** from the Command Palette.
+In the desktop **Snippets → Snippets** tab, click **Verify** in the snippet detail pane, or click **Verify & Downstream** in the editor's **Verify** tab to inspect per-source verdicts, passed case counts, and error details; the list shows a red indicator only when verification fails (passed and unverified items stay quiet). To verify the entire library, run **Verify All Snippets** from the Command Palette.

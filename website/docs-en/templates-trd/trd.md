@@ -4,7 +4,7 @@ title: Team Reference Document (TRD)
 
 # Team Reference Document (TRD)
 
-Team Reference Documents (TRDs) live under `trds/<id>/` in the workspace and assemble algorithm snippets and formula cards from `snippets/` via **live references**: as you maintain and verify snippets during training, the handbook updates automatically; before printing for a contest, run pre-checks and finalize to lock an immutable version.
+Team Reference Documents (TRDs, located under **Snippets → TRD** in the desktop app) live under `trds/<id>/` in the workspace and assemble algorithm snippets and formula cards from `snippets/` via **live references**: as you maintain and verify snippets during training, the handbook updates automatically; before printing for a contest, run pre-checks and finalize to lock an immutable version.
 
 ## Chapter Composition (`trd.toml`)
 

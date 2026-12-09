@@ -44,7 +44,7 @@ Algorithm snippets and Team Reference Documents live under `snippets/` and `trds
 
 ## Desktop Snippets Space Workflow
 
-The desktop app provides a dedicated **Snippets** space in the main navigation (containing **Snippets** and **Handbooks** tabs, with a detail view showing full code, checksums, dependencies, reverse references, and verification status), splitting daily maintenance and pre-contest composition into two focused studios:
+The desktop app provides a dedicated **Snippets** space in the main navigation (containing **Snippets** and **TRD** tabs, where **TRD** refers to Team Reference Documents; the snippet detail view features **Copy Single File** as its primary action alongside full code, checksums, dependencies, reverse references, and **Verify**), splitting daily maintenance and pre-contest composition into two focused studios:
 
 - **Snippet Studio (`SnippetStudio`)**:
   - Edit `code.hpp` and `notes.md` side by side, inspect verification results in the **Verify** tab, and manage metadata and `[[verify]]` declarations in the right-hand properties drawer.
