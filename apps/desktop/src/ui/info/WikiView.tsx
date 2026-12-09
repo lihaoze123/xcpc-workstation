@@ -13,6 +13,7 @@ import {
   keymap,
   Scroll,
   signal,
+  Storage,
   Text,
   untracked,
   View,
@@ -103,6 +104,38 @@ const READING_MIN_WIDTH = 560;
 /** Packs sync quietly once per app session, the first time the wiki is shown. */
 let backgroundSyncDone = false;
 
+const WIKI_LAST_READ_KEY = "xcpc.wiki.lastRead";
+
+interface WikiLastRead {
+  docUid: string;
+  scrollY: number;
+}
+
+async function loadLastReadWiki(): Promise<WikiLastRead | null> {
+  try {
+    const raw = await Storage.getItem(WIKI_LAST_READ_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<WikiLastRead>;
+    if (typeof parsed.docUid === "string" && parsed.docUid.trim()) {
+      return {
+        docUid: parsed.docUid,
+        scrollY: typeof parsed.scrollY === "number" && Number.isFinite(parsed.scrollY) ? Math.max(0, parsed.scrollY) : 0,
+      };
+    }
+  } catch {
+    // Ignore storage errors in headless tests.
+  }
+  return null;
+}
+
+function saveLastReadWiki(docUid: string, scrollY: number): void {
+  try {
+    Storage.setItem(WIKI_LAST_READ_KEY, JSON.stringify({ docUid, scrollY: Math.max(0, Math.round(scrollY)) }));
+  } catch {
+    // Ignore storage errors in headless tests.
+  }
+}
+
 // ── Navigation tree ──────────────────────────────────────────────────────────
 
 function WikiNavTreeNode(props: {
@@ -113,20 +146,25 @@ function WikiNavTreeNode(props: {
   onSelectedRow: (row: ViewRef) => void;
   expandedKeys: () => ReadonlySet<string>;
   onToggleExpand: (key: string) => void;
-  onSelectDoc: (node: WikiNavNode) => void;
+  onSelectDoc: (node: WikiNavNode, newTab?: boolean) => void;
 }) {
   const hasChildren = () => Boolean(props.node.children && props.node.children.length > 0);
   const nodeKey = () => wikiNavKey(props.node, props.depth, props.index);
   const expanded = () => props.expandedKeys().has(nodeKey());
   const isSelected = () => Boolean(props.node.doc_uid && props.node.doc_uid === props.activeDocUid);
   let rowRef: ViewRef | null = null;
+  let suppressNextPress = false;
   effect(() => {
     if (isSelected() && rowRef) props.onSelectedRow(rowRef);
   });
 
   function handlePress() {
+    if (suppressNextPress) {
+      suppressNextPress = false;
+      return;
+    }
     if (props.node.doc_uid || props.node.rel_path) {
-      props.onSelectDoc(props.node);
+      props.onSelectDoc(props.node, false);
     } else if (hasChildren()) {
       props.onToggleExpand(nodeKey());
     }
@@ -162,6 +200,17 @@ function WikiNavTreeNode(props: {
         <View
           testID={`wiki-toc-node-${nodeKey()}`}
           onPress={handlePress}
+          onMouseUp={(e) => {
+            if (!(props.node.doc_uid || props.node.rel_path)) return;
+            if (e.button === "middle") {
+              props.onSelectDoc(props.node, true);
+              return;
+            }
+            if (e.button === "left" && (e.modifiers.control || e.modifiers.platform)) {
+              suppressNextPress = true;
+              props.onSelectDoc(props.node, true);
+            }
+          }}
           style={{ flex: 1, minWidth: 0, justifyContent: "center", height: "100%" }}
         >
           <TruncText
@@ -331,14 +380,24 @@ function RecentReads(props: { onOpen: (docUid: string) => void }) {
     <If
       when={docs().length > 0}
       else={
-        <View testID="wiki-home-prompt" style={{ width: "100%", maxWidth: 520, alignSelf: "center", paddingTop: SPACE[48], paddingHorizontal: SPACE[8] }}>
-          <Text style={TYPE.body} class="text-muted-foreground">
+        <View
+          testID="wiki-home-prompt"
+          style={{
+            width: "100%",
+            maxWidth: 420,
+            alignSelf: "center",
+            alignItems: "center",
+            justifyContent: "center",
+            paddingHorizontal: SPACE[16],
+          }}
+        >
+          <Text style={{ ...TYPE.body, textAlign: "center" }} class="text-muted-foreground">
             {t("info.wiki.selectPrompt")}
           </Text>
         </View>
       }
     >
-      <View testID="wiki-recent" style={{ width: "100%", maxWidth: 520, alignSelf: "center", paddingTop: SPACE[48], gap: SPACE[8] }}>
+      <View testID="wiki-recent" style={{ width: "100%", maxWidth: 520, alignSelf: "center", gap: SPACE[8] }}>
         <Text style={TYPE.caption} class="text-muted-foreground">
           {t("info.wiki.recent")}
         </Text>
@@ -517,7 +576,7 @@ export function WikiView(props: { active: boolean }) {
     }
   }
 
-  function loadDocument(docUid: string, opts?: { anchor?: string | null; newTab?: boolean }) {
+  function loadDocument(docUid: string, opts?: { anchor?: string | null; newTab?: boolean; restoreScrollY?: number }) {
     const doc = wikiGetDoc(docUid);
     if (!doc) return;
 
@@ -532,11 +591,16 @@ export function WikiView(props: { active: boolean }) {
       { docUid: doc.doc_uid, packId: doc.pack_id, title: doc.title, anchor: opts?.anchor ?? null },
       { newTab: opts?.newTab },
     );
+    const nextViewKey = `${tabRes.activeTabId}:${doc.doc_uid}`;
+    if (typeof opts?.restoreScrollY === "number" && opts.restoreScrollY > 0) {
+      tabScrollY.set(nextViewKey, opts.restoreScrollY);
+    }
     tabs.set(tabRes.tabs);
     activeTabId.set(tabRes.activeTabId);
     currentDoc.set(doc);
     expandToDoc(doc);
     pushWikiRecent(doc.doc_uid);
+    saveLastReadWiki(doc.doc_uid, tabScrollY.get(nextViewKey) ?? 0);
     if (!docked()) floatingOpen.set(false);
 
     const links = doc.skill_links && doc.skill_links.length > 0 ? doc.skill_links : wikiGetSkillLinksForDoc(doc.doc_uid);
@@ -557,9 +621,9 @@ export function WikiView(props: { active: boolean }) {
     openPage({ title: crumb.title, docUid: crumb.docUid ?? null, relPath: crumb.relPath ?? null });
   }
 
-  function handleSelectNavNode(node: WikiNavNode) {
-    if (node.doc_uid) loadDocument(node.doc_uid);
-    else if (node.rel_path && activePackId()) openByPath(activePackId()!, node.rel_path);
+  function handleSelectNavNode(node: WikiNavNode, newTab = false) {
+    if (node.doc_uid) loadDocument(node.doc_uid, { newTab });
+    else if (node.rel_path && activePackId()) openByPath(activePackId()!, node.rel_path, null, newTab);
   }
 
   function showNoPage() {
@@ -739,25 +803,50 @@ export function WikiView(props: { active: boolean }) {
     }
   }
 
+  // S13: open last-read entry (restoring scroll) or first-time KB home entry on initial visit.
+  let initialDocRestored = false;
+  function openInitialDocIfNeeded() {
+    if (initialDocRestored) return;
+    if (untracked(packs).length === 0 || untracked(currentDoc) || untracked(tabs).length > 0) return;
+    initialDocRestored = true;
+    void loadLastReadWiki().then((saved) => {
+      if (untracked(currentDoc) || untracked(tabs).length > 0 || untracked(wikiFocusTarget)) return;
+      if (saved && wikiGetDoc(saved.docUid)) {
+        loadDocument(saved.docUid, { restoreScrollY: saved.scrollY });
+        return;
+      }
+      const recentUid = untracked(wikiRecent)[0];
+      if (recentUid && wikiGetDoc(recentUid)) {
+        loadDocument(recentUid);
+        return;
+      }
+      const home = flattenWikiNav(untracked(navTree))[0];
+      if (home) openPage(home);
+    });
+  }
+
   // Packs and workspace context when the wiki is shown; one quiet background sync per session.
   effect(() => {
     if (!props.active) return;
     void infoRevision();
     void pluginsRevision();
-    loadPacks();
-    if (!backgroundSyncDone && untracked(packs).length > 0) {
-      backgroundSyncDone = true;
-      void wikiSyncPack(null).then((res) => {
-        if (!res.ok) return;
-        const parsed = res.reports.reduce((n, r) => n + (r.files_parsed ?? 0), 0);
-        loadPacks();
-        if (parsed > 0) {
-          const pid = untracked(activePackId);
-          if (pid) loadNavForPack(pid);
-          reloadShownDoc();
-        }
-      });
-    }
+    untracked(() => {
+      loadPacks();
+      if (!untracked(wikiFocusTarget)) openInitialDocIfNeeded();
+      if (!backgroundSyncDone && untracked(packs).length > 0) {
+        backgroundSyncDone = true;
+        void wikiSyncPack(null).then((res) => {
+          if (!res.ok) return;
+          const parsed = res.reports.reduce((n, r) => n + (r.files_parsed ?? 0), 0);
+          loadPacks();
+          if (parsed > 0) {
+            const pid = untracked(activePackId);
+            if (pid) loadNavForPack(pid);
+            reloadShownDoc();
+          }
+        });
+      }
+    });
   });
 
   effect(() => {
@@ -1048,8 +1137,8 @@ export function WikiView(props: { active: boolean }) {
                       );
                     }}
                   </Each>
+                  <IconBtn testID="wiki-new-tab-btn" icon="plus" size="sm" tooltip={tip(t("info.wiki.newTab"), "mod+t")} onPress={handleNewTab} />
                 </If>
-                <IconBtn testID="wiki-new-tab-btn" icon="plus" size="sm" tooltip={tip(t("info.wiki.newTab"), "mod+t")} onPress={handleNewTab} />
               </View>
               {/* Page-only actions: gone without a page, but their slots stay (no shift). */}
               <View
@@ -1080,7 +1169,11 @@ export function WikiView(props: { active: boolean }) {
               anchor={activeAnchor()}
               viewKey={viewKey()}
               restoreY={tabScrollY.get(viewKey()) ?? 0}
-              onScrollY={(y) => tabScrollY.set(untracked(viewKey), y)}
+              onScrollY={(y) => {
+                tabScrollY.set(untracked(viewKey), y);
+                const doc = untracked(currentDoc);
+                if (doc) saveLastReadWiki(doc.doc_uid, y);
+              }}
               findRequest={findRequest()}
               onOpenSnippet={(slug) => jumpToSnippet(slug)}
               onLinkSkill={handleLinkSkill}

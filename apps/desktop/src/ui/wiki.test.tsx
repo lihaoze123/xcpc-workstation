@@ -287,8 +287,10 @@ describe("Phase 9C WikiView Headless UI", () => {
     await app.press("id:wiki-toc-node-doc-seg");
     await app.waitFor("id:wiki-doc-title");
 
-    // A new tab: the strip appears, the reader lists the recently read page.
-    await app.press("id:wiki-new-tab-btn");
+    // S13: single-tab hides the tab strip and `+`; Ctrl+T opens a second tab and reveals both.
+    expect(app.accessibility("id:wiki-new-tab-btn")).toBeNull();
+    await app.keyboard.press("mod+t");
+    await app.waitFor("id:wiki-new-tab-btn");
     await app.waitFor("id:wiki-recent-doc-seg");
     await app.press("id:wiki-recent-doc-seg");
     await app.waitFor("id:wiki-doc-title");

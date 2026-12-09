@@ -8,7 +8,7 @@
 //   solved, penalty) and an entry to the round's review notes (笔记, Phase 10 §4.4). What to
 //   upsolve lives in 训练 → 做题 (Phase 10 §2.3), where this view opens.
 
-import { cleanup, colorScheme, computed, effect, keymap, signal, Text, View } from "nsh";
+import { cleanup, colorScheme, computed, effect, keymap, signal, Text, untracked, View } from "nsh";
 import { Input } from "nsh/base";
 import { Preview } from "xcpc-workstation/native";
 import { t } from "../i18n";
@@ -266,14 +266,22 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
 
 
   effect(() => {
-    if (!props.sessionId) return;
-    loadSessionAndRuns(true);
-    void recomputeStandings();
+    const sid = props.sessionId;
+    if (!sid) return;
+    untracked(() => {
+      loadSessionAndRuns(true);
+      void recomputeStandings();
+    });
   });
 
   let filterTimer: ReturnType<typeof setTimeout> | undefined;
+  let filterInitialized = false;
   effect(() => {
     void teamQuery();
+    if (!filterInitialized) {
+      filterInitialized = true;
+      return;
+    }
     if (filterTimer) clearTimeout(filterTimer);
     filterTimer = setTimeout(() => void recomputeStandings(), 120);
   });
@@ -282,7 +290,7 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
   effect(() => {
     if (finished() || !session()) return;
     const unsub = subscribeVpTick(() => {
-      if (attachedToBg()) void recomputeStandings();
+      if (untracked(attachedToBg)) void recomputeStandings();
     });
     cleanup(unsub);
   });
@@ -290,7 +298,7 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
   // Time up: the VP ends by itself and opens the review.
   effect(() => {
     if (!session() || !standings() || finished() || finishing()) return;
-    if (remaining() <= 0) void finishVp();
+    if (remaining() <= 0) untracked(() => void finishVp());
   });
 
   cleanup(() => {

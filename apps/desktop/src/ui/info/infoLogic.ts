@@ -554,6 +554,14 @@ export function pairBoardWarmups(contests: readonly BoardContestSummary[]): Boar
 /** Types first in this order; the rest keep the order they first appear in (the fallback type last). */
 export const BOARD_TYPE_ORDER: readonly string[] = ["ICPC", "CCPC", "省赛", "校赛"];
 
+/** Short display label for a board type in the toolbar segmented control (S9). */
+export function boardTypeDisplay(key: string): { label: string; tooltip?: string } {
+  if (/^universal\s*cup$/i.test(key.trim())) {
+    return { label: "UCup", tooltip: key };
+  }
+  return { label: key };
+}
+
 /** The name a contest goes by in its section: the source's short name, else the title without 「- 正式赛」. */
 export function boardShortName(c: Pick<BoardContestSummary, "title" | "meta">): string {
   const short = c.meta.short_title?.trim();
@@ -715,6 +723,73 @@ export function formatContestMonthDay(unixSecs: number | null | undefined): stri
   if (!unixSecs || unixSecs <= 0) return "";
   const d = new Date(unixSecs * 1000);
   return `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+const WEEKDAYS_ZH = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"] as const;
+const WEEKDAYS_EN = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+
+/** Fixed-width schedule timestamp (`周X MM-DD HH:mm` / `Mon MM-DD HH:mm`, S11). */
+export function formatScheduleDateTime(unixSecs: number, en: boolean): string {
+  const d = new Date(unixSecs * 1000);
+  const wd = en ? WEEKDAYS_EN[d.getDay()] : WEEKDAYS_ZH[d.getDay()];
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  const hh = String(d.getHours()).padStart(2, "0");
+  const min = String(d.getMinutes()).padStart(2, "0");
+  return `${wd} ${mm}-${dd} ${hh}:${min}`;
+}
+
+/** Platform short label and dot color for schedule rows (S11). */
+export function schedulePlatformBadge(platform: string, dark = false): { short: string; color: string; fullName: string } {
+  const key = platform.trim().toLowerCase();
+  switch (key) {
+    case "codeforces":
+    case "cf":
+      return { short: "CF", color: dark ? "#60a5fa" : "#2563eb", fullName: "Codeforces" };
+    case "atcoder":
+    case "at":
+      return { short: "AT", color: dark ? "#34d399" : "#059669", fullName: "AtCoder" };
+    case "luogu":
+      return { short: "LG", color: dark ? "#f87171" : "#dc2626", fullName: "Luogu" };
+    case "nowcoder":
+    case "nc":
+      return { short: "NC", color: dark ? "#fbbf24" : "#d97706", fullName: "NowCoder" };
+    case "leetcode":
+    case "lc":
+      return { short: "LC", color: dark ? "#fb923c" : "#ea580c", fullName: "LeetCode" };
+    case "qoj":
+      return { short: "QOJ", color: dark ? "#a78bfa" : "#7c3aed", fullName: "QOJ" };
+    case "ucup":
+    case "universal_cup":
+    case "universal cup":
+      return { short: "UCup", color: dark ? "#c084fc" : "#9333ea", fullName: "Universal Cup" };
+    default: {
+      const clean = platform.trim();
+      return {
+        short: clean.slice(0, 4).toUpperCase() || "OJ",
+        color: dark ? "#9ca3af" : "#6b7280",
+        fullName: clean || "OJ",
+      };
+    }
+  }
+}
+
+/** Plain right-aligned countdown for upcoming contests (S11: `< 24h` shows `还有 N 小时`). */
+export function formatScheduleCountdown(targetSec: number, nowSec: number, en: boolean): string {
+  const diff = Math.max(0, Math.floor(targetSec - nowSec));
+  if (diff < 60) {
+    return en ? "in <1m" : "即将开始";
+  }
+  if (diff < 3600) {
+    const mins = Math.max(1, Math.floor(diff / 60));
+    return en ? `in ${mins}m` : `还有 ${mins} 分钟`;
+  }
+  if (diff < 86400) {
+    const hours = Math.max(1, Math.floor(diff / 3600));
+    return en ? `in ${hours}h` : `还有 ${hours} 小时`;
+  }
+  const days = Math.max(1, Math.floor(diff / 86400));
+  return en ? `in ${days}d` : `还有 ${days} 天`;
 }
 
 /**

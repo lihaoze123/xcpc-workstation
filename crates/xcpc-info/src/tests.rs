@@ -560,6 +560,34 @@ fn html_sanitization_xss_images_math_and_relative_urls() {
     assert!(summary.ends_with('…'));
 }
 
+#[test]
+fn sanitize_preserves_inline_code_with_angle_brackets_and_backticks() {
+    // B14: Markdown inline code containing `<bits/stdc++.h>` or `vector<int>` must not be stripped
+    // by inline HTML sanitization, and `[a](b)` inside code must remain literal.
+    let md_in = "统一体检编译器、`<bits/stdc++.h>`、`vector<int>`、`` `a<b>` ``、以及 `[x](javascript:1)` 和 <span>raw</span>";
+    let md_out = sanitize_content(md_in, ContentFormat::Markdown, None);
+    assert!(md_out.contains("`<bits/stdc++.h>`"), "got: {md_out}");
+    assert!(md_out.contains("`vector<int>`"), "got: {md_out}");
+    assert!(md_out.contains("`` `a<b>` ``"), "got: {md_out}");
+    assert!(md_out.contains("`[x](javascript:1)`"), "got: {md_out}");
+    assert!(!md_out.contains("<span>"), "got: {md_out}");
+    assert!(md_out.contains("raw"), "got: {md_out}");
+
+    // B14: HTML `<code>` containing angle brackets or multi-backtick sequences must pick a
+    // CommonMark fence longer than any internal backtick run.
+    let html_in = "<p>Use <code>&lt;bits/stdc++.h&gt;</code> and <code>foo `` bar</code> and <code>`edge`</code>.</p>";
+    let html_md = sanitize_content(html_in, ContentFormat::Html, None);
+    assert!(html_md.contains("`<bits/stdc++.h>`"), "got: {html_md}");
+    assert!(html_md.contains("```foo `` bar```"), "got: {html_md}");
+    assert!(html_md.contains("`` `edge` ``"), "got: {html_md}");
+
+    // End-to-end render_feed_markdown produces real RenderInline::Code nodes with intact text.
+    let rendered = crate::feed_render::render_feed_markdown(&md_out, None);
+    let json = serde_json::to_string(&rendered).unwrap();
+    assert!(json.contains("<bits/stdc++.h>"), "rendered: {json}");
+    assert!(json.contains("vector<int>"), "rendered: {json}");
+}
+
 // ---------------------------------------------------------------------------
 // 7. Network Fetcher (304, No Referer, Hop-by-hop Redirect, Size Cap)
 // ---------------------------------------------------------------------------

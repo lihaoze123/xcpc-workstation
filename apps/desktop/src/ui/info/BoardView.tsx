@@ -11,11 +11,12 @@
 // Each deeper level stacks over the one below, which stays mounted (hidden) so going back keeps
 // its scroll position; every level has only a 「←」 at its top left.
 
-import { colorScheme, computed, effect, Scroll, signal, Text, View, type JSX } from "nsh";
+import { colorScheme, computed, effect, Scroll, signal, Text, untracked, View, type JSX } from "nsh";
+import { Preview } from "xcpc-workstation/native";
 import { locale, t } from "../i18n";
 import { Icon } from "../Icon";
 import { Btn, DelayedSpinner, FOCUS_RING, IconBtn, SearchInput, Segmented, tip, TruncText } from "../kit";
-import { DetailHeader, EmptyState, FilterEmpty, SubTabs } from "../layout";
+import { DetailHeader, EmptyState, FilterEmpty, Toolbar } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
 import {
   activeVpSessionId,
@@ -29,9 +30,12 @@ import {
 } from "../store";
 import { showToast } from "../Toast";
 import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, GUTTER, LINE_HEIGHT, RADIUS, SPACE, TOOLBAR, TYPE } from "../tokens";
+import { openProblemInPractice } from "../training/openInPractice";
+import type { PracticeBoardProblem, PracticeView } from "../training/types";
 import {
   boardGroupPath,
   boardShortName,
+  boardTypeDisplay,
   buildBoardTree,
   filterBoardContests,
   formatClockHms,
@@ -42,6 +46,7 @@ import {
   isVpFinished,
   pairBoardWarmups,
   parseInfoReport,
+  resolveProblemLabels,
   type BoardListEntry,
   type BoardSection,
 } from "./infoLogic";
@@ -66,6 +71,14 @@ export function boardColumnCount(width: number): number {
   return Math.max(1, Math.min(MAX_COLUMNS, Math.floor((inner + COLUMN_GAP) / (COLUMN_MIN_W + COLUMN_GAP))));
 }
 
+/** Fixed pixel width of one column in the browse grid (B17: keeps odd last rows aligned). */
+export function boardColumnWidth(containerWidth: number, cols: number): number | undefined {
+  if (containerWidth <= 0 || cols <= 0) return undefined;
+  const inner = Math.max(0, containerWidth - (GUTTER - SPACE[8]) * 2);
+  if (inner <= 0) return undefined;
+  return Math.floor((inner - COLUMN_GAP * (cols - 1)) / cols);
+}
+
 function Fact(props: { label: string; children: JSX.Element }) {
   return (
     <View style={{ gap: SPACE[2] }}>
@@ -79,7 +92,11 @@ function Fact(props: { label: string; children: JSX.Element }) {
 
 function sessionSummary(s: VpSession): string {
   if (!isVpFinished(s)) return `${t("info.vp.status.running")} ${formatClockHms(s.elapsed_seconds)}`;
-  const parts = [s.final_rank != null ? `#${s.final_rank}` : "", t("info.vp.review.solvedCount", { count: s.solved_count })];
+  const parts = [
+    t("info.vp.review.solvedCount", { count: s.solved_count }),
+    t("info.vp.review.penaltyValue", { penalty: s.penalty_minutes }),
+    s.final_rank != null ? `#${s.final_rank}` : "",
+  ];
   return parts.filter(Boolean).join("  ");
 }
 
@@ -90,7 +107,10 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
   const query = signal("");
   const typeTab = signal<string | null>(null);
   const columns = signal(1);
+  const gridWidth = signal(0);
   const showWarmup = signal(false);
+  const boundProblems = signal<Record<string, PracticeBoardProblem>>({});
+  const hoveredProblem = signal<string | null>(null);
 
   const applyFreeze = signal(true);
   const ruleSet = signal<BoardRuleSet>("original");
@@ -116,7 +136,7 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
   effect(() => {
     if (!props.active) return;
     void infoRevision();
-    loadDirectory();
+    untracked(() => loadDirectory());
   });
 
   // ── Browse ─────────────────────────────────────────────────────────────────
@@ -208,16 +228,52 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
   effect(() => {
     const focus = boardFocusContestId();
     if (!focus) return;
-    if (!openContestPage(focus)) return;
-    const c = openEntry()?.contest;
-    if (c) typeTab.set(boardGroupPath(c, otherLabel(), undatedLabel()).type);
-    query.set("");
-    boardFocusContestId.set(null);
+    untracked(() => {
+      if (!openContestPage(focus)) return;
+      const c = openEntry()?.contest;
+      if (c) typeTab.set(boardGroupPath(c, otherLabel(), undatedLabel()).type);
+      query.set("");
+      boardFocusContestId.set(null);
+    });
   });
 
   // The open contest left the index (its source was removed): back to browsing.
   effect(() => {
-    if (boardOpenContestId() && contests().length > 0 && !openEntry()) closeContestPage();
+    if (boardOpenContestId() && contests().length > 0 && !openEntry()) {
+      untracked(() => closeContestPage());
+    }
+  });
+
+  // Load any bound OJ titles/URLs for the open contest's spoiler-free problem list (S12).
+  effect(() => {
+    const cid = openContest()?.id;
+    void infoRevision();
+    untracked(() => {
+      if (!cid) {
+        boundProblems.set({});
+        return;
+      }
+      try {
+        const res = preview.trainingPractice();
+        if (!res.ok || !res.reportJson) {
+          boundProblems.set({});
+          return;
+        }
+        const view = JSON.parse(res.reportJson) as PracticeView;
+        const group = view.vp_groups.find((g) => g.contest_id === cid);
+        if (!group) {
+          boundProblems.set({});
+          return;
+        }
+        const map: Record<string, PracticeBoardProblem> = {};
+        for (const p of [...group.problems, ...(group.in_contest_ac ?? []), ...group.removed]) {
+          if (p.label) map[p.label] = p;
+        }
+        boundProblems.set(map);
+      } catch {
+        boundProblems.set({});
+      }
+    });
   });
 
   function defaultTeamName(): string {
@@ -302,7 +358,8 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
     void teamQuery();
     if (!cid) return;
     if (filterTimer) clearTimeout(filterTimer);
-    filterTimer = setTimeout(() => void loadStandings(cid), standings() ? 80 : 0);
+    const delay = untracked(standings) ? 80 : 0;
+    filterTimer = setTimeout(() => void loadStandings(cid), delay);
   });
 
   async function toggleTimeline(row: BoardRow) {
@@ -343,7 +400,7 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
     );
   }
 
-  function ContestRow(p: { entry: BoardListEntry; sectionLabel: string | null }) {
+  function ContestRow(p: { entry: BoardListEntry; sectionLabel: string | null; colWidth?: number }) {
     const c = p.entry.contest;
     const hasShort = Boolean(c.meta.short_title?.trim());
     const mine = () => entrySessions(p.entry);
@@ -354,7 +411,16 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
         class={`hover:bg-muted ${FOCUS_RING}`}
         onPress={() => openContestPage(c.id)}
         tooltip={hasShort ? tip(c.title) : undefined}
-        style={{ flex: 1, flexBasis: 0, minWidth: 0, flexDirection: "row", alignItems: "center", gap: SPACE[8], height: CONTROL.lg, paddingHorizontal: SPACE[8], borderRadius: RADIUS.sm, ...colorTransition() }}
+        style={{
+          ...(p.colWidth ? { width: p.colWidth, flexShrink: 0 } : { flex: 1, flexBasis: 0, minWidth: 0 }),
+          flexDirection: "row",
+          alignItems: "center",
+          gap: SPACE[8],
+          height: CONTROL.lg,
+          paddingHorizontal: SPACE[8],
+          borderRadius: RADIUS.sm,
+          ...colorTransition(),
+        }}
       >
         {hasShort ? (
           <Text style={textStyle} class="text-foreground">
@@ -376,6 +442,7 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
   }
 
   function SectionGrid(p: { section: BoardSection }) {
+    const colW = () => boardColumnWidth(gridWidth(), columns());
     const rows = () => {
       const n = columns();
       const out: BoardListEntry[][] = [];
@@ -393,7 +460,13 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
         </If>
         {rows().map((row) => (
           <View style={{ flexDirection: "row", gap: COLUMN_GAP }}>
-            {Array.from({ length: columns() }, (_, i) => (row[i] ? <ContestRow entry={row[i]} sectionLabel={p.section.label} /> : <View style={{ flex: 1, flexBasis: 0, minWidth: 0 }} />))}
+            {Array.from({ length: columns() }, (_, i) =>
+              row[i] ? (
+                <ContestRow entry={row[i]} sectionLabel={p.section.label} colWidth={colW()} />
+              ) : (
+                <View style={colW() ? { width: colW()!, flexShrink: 0 } : { flex: 1, flexBasis: 0, minWidth: 0 }} />
+              ),
+            )}
           </View>
         ))}
       </View>
@@ -402,24 +475,39 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
 
   const browse = (
     <View style={{ flex: 1, minHeight: 0 }} testID="board-browse">
-      <SubTabs
+      <Toolbar
         testID="board-type-tabs"
-        items={tree().map((tab) => ({ value: tab.key, label: tab.key, testID: `board-type-${tab.key}` }))}
-        value={searching() ? "" : (currentType() ?? "")}
-        onChange={(v) => {
-          query.set("");
-          typeTab.set(v);
-        }}
-        trailing={
-          <SearchInput
-            testID="board-search-input"
-            value={query()}
-            placeholder={t("info.board.searchPlaceholder")}
-            onChange={(v) => query.set(v)}
-            style={{ width: SEARCH_W, flexShrink: 1, minWidth: 120 }}
+        style={{ gap: SPACE[12], paddingHorizontal: GUTTER }}
+      >
+        <If when={tree().length > 0}>
+          <Segmented
+            size="md"
+            autoWidth
+            items={tree().map((tab) => {
+              const display = boardTypeDisplay(tab.key);
+              return {
+                value: tab.key,
+                label: display.label,
+                tooltip: display.tooltip,
+                testID: `board-type-${tab.key}`,
+              };
+            })}
+            value={searching() ? "" : (currentType() ?? "")}
+            onChange={(v) => {
+              query.set("");
+              typeTab.set(v);
+            }}
           />
-        }
-      />
+        </If>
+        <View style={{ flex: 1 }} />
+        <SearchInput
+          testID="board-search-input"
+          value={query()}
+          placeholder={t("info.board.searchPlaceholder")}
+          onChange={(v) => query.set(v)}
+          style={{ width: SEARCH_W, flexShrink: 1, minWidth: 120 }}
+        />
+      </Toolbar>
 
       <If when={Boolean(runningSession())}>
         <View style={{ paddingHorizontal: GUTTER - SPACE[8], paddingBottom: SPACE[4], flexShrink: 0 }}>
@@ -456,7 +544,10 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
           testID="board-contest-list"
           onLayout={(e) => {
             const w = e.bounds.size.width;
-            if (w > 0) columns.set(boardColumnCount(w));
+            if (w > 0) {
+              gridWidth.set(w);
+              columns.set(boardColumnCount(w));
+            }
           }}
         >
           <View style={{ paddingLeft: GUTTER - SPACE[8], paddingRight: GUTTER - SPACE[8], paddingBottom: SPACE[24], gap: SPACE[12] }}>
@@ -476,6 +567,24 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
     const path = boardGroupPath(c, otherLabel(), undatedLabel());
     return path.section ?? path.type;
   };
+
+  const openContestProblems = computed(() => {
+    const c = openContest();
+    if (!c) return [];
+    const labels = resolveProblemLabels(c.meta.problem_labels, c.problem_count);
+    const bound = boundProblems();
+    return labels.map((label) => {
+      const b = bound[label];
+      return {
+        label,
+        title: b?.title?.trim() || `${boardShortName(c)} ${label}`,
+        url: b?.url?.trim() || null,
+        slug: b?.key || `board:${c.id}/${label}`,
+        platform: b?.platform ?? undefined,
+        problemId: b?.problem_key ?? undefined,
+      };
+    });
+  });
 
   const contestPage = (
     <View style={{ flex: 1, minHeight: 0 }} testID="board-contest-page">
@@ -583,6 +692,96 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
                   <IconBtn size="sm" icon="trash" tone="muted-foreground" tooltip={tip(t("info.vp.deleteSession"))} onPress={() => handleDeleteSession(s.id)} />
                 </View>
               ))}
+            </View>
+          </If>
+
+          <If when={openContestProblems().length > 0}>
+            <View style={{ gap: SPACE[6] }} testID="board-contest-problems">
+              <Text style={{ ...TYPE.caption, fontWeight: FONT_WEIGHT.semibold }} class="text-muted-foreground">
+                {t("info.board.overview.problems")}
+              </Text>
+              {Array.from({ length: Math.ceil(openContestProblems().length / 2) }, (_, rowIdx) => {
+                const list = openContestProblems();
+                const left = list[rowIdx * 2];
+                const right = list[rowIdx * 2 + 1];
+                const renderItem = (item: (typeof list)[number]) => (
+                  <View
+                    testID={`board-problem-${item.label}`}
+                    class={`hover:bg-muted ${FOCUS_RING}`}
+                    onMouseEnter={() => hoveredProblem.set(item.label)}
+                    onMouseLeave={() => {
+                      if (hoveredProblem() === item.label) hoveredProblem.set(null);
+                    }}
+                    onPress={() =>
+                      void openProblemInPractice({
+                        slug: item.slug,
+                        platform: item.platform,
+                        problemId: item.problemId,
+                        title: item.title,
+                        url: item.url ?? undefined,
+                      })
+                    }
+                    style={{
+                      flex: 1,
+                      flexBasis: 0,
+                      minWidth: 0,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: SPACE[8],
+                      height: CONTROL.lg,
+                      paddingHorizontal: SPACE[8],
+                      borderRadius: RADIUS.sm,
+                      ...colorTransition(),
+                    }}
+                  >
+                    <Text
+                      style={{
+                        ...TYPE.body,
+                        fontWeight: FONT_WEIGHT.semibold,
+                        width: 22,
+                        flexShrink: 0,
+                        numberOfLines: 1,
+                        textOverflow: "ellipsis",
+                      }}
+                      class="text-muted-foreground"
+                    >
+                      {item.label}
+                    </Text>
+                    <TruncText
+                      style={{
+                        flex: 1,
+                        minWidth: 0,
+                        fontSize: FONT_SIZE.body,
+                        lineHeight: LINE_HEIGHT.body,
+                        numberOfLines: 1,
+                        textOverflow: "ellipsis",
+                      }}
+                      class="text-foreground"
+                    >
+                      {item.title}
+                    </TruncText>
+                    {item.url && hoveredProblem() === item.label ? (
+                      <IconBtn
+                        testID={`board-problem-open-${item.label}`}
+                        size="sm"
+                        icon="externalLink"
+                        tone="muted-foreground"
+                        tooltip={tip(t("info.vp.openProblemTooltip", { label: item.label }))}
+                        onPress={() => {
+                          const res = Preview.openExternalUrl(item.url!);
+                          if (!res.ok && res.error) showToast({ tone: "issues", text: res.error });
+                        }}
+                      />
+                    ) : null}
+                  </View>
+                );
+                return (
+                  <View style={{ flexDirection: "row", gap: COLUMN_GAP }}>
+                    {renderItem(left)}
+                    {right ? renderItem(right) : <View style={{ flex: 1, flexBasis: 0, minWidth: 0 }} />}
+                  </View>
+                );
+              })}
             </View>
           </If>
         </View>

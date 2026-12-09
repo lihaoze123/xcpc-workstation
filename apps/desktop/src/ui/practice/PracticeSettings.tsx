@@ -13,6 +13,12 @@ import { AppMenu, type MenuEntry } from "../Menu";
 import { preview } from "../store";
 import { MONO } from "../theme";
 import { showToast } from "../Toast";
+import {
+  SCHEDULE_REMINDER_OPTIONS,
+  scheduleReminderMinutes,
+  setScheduleReminderMinutes,
+  type ScheduleReminderMinutes,
+} from "../info/scheduleReminder";
 import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
 import { parseRes } from "./benchStore";
 import {
@@ -172,6 +178,13 @@ export function PracticePane(props: {
 
   const actionEntries = computed<MenuEntry[]>(() => ACTIONS.map((a) => ({ id: a, label: t(`settings.practice.action.${a}`), checked: cfg()?.companion_action === a })));
   const editorEntries = computed<MenuEntry[]>(() => EDITORS.map((e) => ({ id: e, label: t(`settings.practice.editor.${e}`), checked: cfg()?.editor_preset === e })));
+  const reminderEntries = computed<MenuEntry[]>(() =>
+    SCHEDULE_REMINDER_OPTIONS.map((mins) => ({
+      id: String(mins),
+      label: t("settings.practice.scheduleReminderOption", { minutes: mins }),
+      checked: scheduleReminderMinutes() === mins,
+    })),
+  );
   const portErrors = () => (cfg()?.companion_enabled ? companionStatus().ports.filter((p) => !p.ok) : []);
 
   // Each problem's place: preset selector + live example; 「自定义」 expands all three
@@ -733,6 +746,30 @@ export function PracticePane(props: {
           }
         >
           <Label text={t("settings.practice.templateLabel")} hint={t("settings.practice.templateHint")} />
+        </SectionRow>
+
+        <SectionRow
+          trailing={
+            <AppMenu
+              entries={reminderEntries()}
+              align="end"
+              minWidth={160}
+              onSelect={(id) => {
+                const mins = Number(id) as ScheduleReminderMinutes;
+                if ((SCHEDULE_REMINDER_OPTIONS as readonly number[]).includes(mins)) {
+                  setScheduleReminderMinutes(mins);
+                }
+              }}
+              trigger={
+                <MenuTrigger
+                  testID="settings-practice-schedule-reminder"
+                  label={t("settings.practice.scheduleReminderOption", { minutes: scheduleReminderMinutes() })}
+                />
+              }
+            />
+          }
+        >
+          <Label text={t("settings.practice.scheduleReminderLabel")} hint={t("settings.practice.scheduleReminderHint")} />
         </SectionRow>
       </Section>
     </View>

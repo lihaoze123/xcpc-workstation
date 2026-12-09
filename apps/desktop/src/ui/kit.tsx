@@ -672,7 +672,7 @@ export type SegmentedSize = "sm" | "md";
 export const SEGMENT_RADIUS = inner(RADIUS.md, SPACE[2] + 1);
 
 export function Segmented<T extends string>(props: {
-  items: readonly { value: T; label: string; keys?: string; testID?: string; dot?: boolean }[];
+  items: readonly { value: T; label: string; keys?: string; tooltip?: string; testID?: string; dot?: boolean }[];
   value: T;
   onChange: (value: T) => void;
   /** Visual height: `"md"` (28pt toolbar, default) or `"sm"` (24pt section header). */
@@ -805,7 +805,7 @@ export function Segmented<T extends string>(props: {
               onPress={() => {
                 if (!props.disabled) props.onChange(item().value);
               }}
-              tooltip={item().keys ? tip(item().label, item().keys) : undefined}
+              tooltip={item().tooltip ? tip(item().tooltip!) : item().keys ? tip(item().label, item().keys) : undefined}
               class={
                 props.disabled
                   ? ""

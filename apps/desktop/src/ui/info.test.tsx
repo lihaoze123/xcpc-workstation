@@ -2,6 +2,13 @@
 
 import { describe, expect, open, test } from "nsh/test";
 import { en, languagePref, zhCN } from "./i18n";
+import { boardColumnWidth } from "./info/BoardView";
+import {
+  clearAllScheduleReminders,
+  DEFAULT_SCHEDULE_REMINDER_MINUTES,
+  scheduleReminderMinutes,
+  setScheduleReminderMinutes,
+} from "./info/scheduleReminder";
 import {
   extractUrlHost,
   formatAbsoluteDateTime,
@@ -34,11 +41,15 @@ import {
   boardGroupPath,
   boardRowDate,
   boardShortName,
+  boardTypeDisplay,
   BOARD_TYPE_ORDER,
   buildBoardTree,
   formatContestMonthDay,
+  formatScheduleCountdown,
+  formatScheduleDateTime,
   isWarmupContest,
   pairBoardWarmups,
+  schedulePlatformBadge,
   computeVpProgress,
   extractBoardYears,
   filterBoardContests,
@@ -858,5 +869,58 @@ describe("Phase 9B Boards & Local VP logic", () => {
       expect(zhVal.includes("|")).toBe(false);
       expect(enVal.includes("|")).toBe(false);
     }
+  });
+
+  test("S9 boardTypeDisplay maps Universal Cup to UCup with full-name tooltip", () => {
+    expect(boardTypeDisplay("Universal Cup")).toEqual({ label: "UCup", tooltip: "Universal Cup" });
+    expect(boardTypeDisplay("ICPC")).toEqual({ label: "ICPC" });
+    expect(boardTypeDisplay("省赛")).toEqual({ label: "省赛" });
+  });
+
+  test("B17 boardColumnWidth computes deterministic fixed column width", () => {
+    expect(boardColumnWidth(0, 2)).toBeUndefined();
+    const w2 = boardColumnWidth(800, 2);
+    expect(typeof w2).toBe("number");
+    expect(w2!).toBeGreaterThan(300);
+    const w3 = boardColumnWidth(1100, 3);
+    expect(typeof w3).toBe("number");
+    expect(w3!).toBeGreaterThan(300);
+  });
+
+  test("S11 schedule formatting helpers and reminder preference", () => {
+    const dtZh = formatScheduleDateTime(1733745900, false);
+    const dtEn = formatScheduleDateTime(1733745900, true);
+    expect(dtZh).toMatch(/^周[日一二三四五六] \d{2}-\d{2} \d{2}:\d{2}$/);
+    expect(dtEn).toMatch(/^(Sun|Mon|Tue|Wed|Thu|Fri|Sat) \d{2}-\d{2} \d{2}:\d{2}$/);
+
+    expect(schedulePlatformBadge("codeforces").short).toBe("CF");
+    expect(schedulePlatformBadge("atcoder").short).toBe("AT");
+
+    const now = 1_700_000_000;
+    expect(formatScheduleCountdown(now + 5 * 3600, now, false)).toBe("还有 5 小时");
+    expect(formatScheduleCountdown(now + 5 * 3600, now, true)).toBe("in 5h");
+    expect(formatScheduleCountdown(now + 48 * 3600, now, false)).toBe("还有 2 天");
+    expect(formatScheduleCountdown(now + 25 * 60, now, false)).toBe("还有 25 分钟");
+
+    expect(scheduleReminderMinutes()).toBe(DEFAULT_SCHEDULE_REMINDER_MINUTES);
+    setScheduleReminderMinutes(30);
+    expect(scheduleReminderMinutes()).toBe(30);
+    setScheduleReminderMinutes(DEFAULT_SCHEDULE_REMINDER_MINUTES);
+    clearAllScheduleReminders();
+  });
+
+  test("Live VP regression: mounting unfinished VpView does not infinite-loop reactive effects", async () => {
+    await using app = await open("./infoVpLiveTestHarness.tsx", {
+      width: 900,
+      height: 600,
+      platform: "linux",
+    });
+
+    await app.waitFor("id:vp-view");
+    await app.waitFor("id:vp-pinned-row");
+    // Allow several frames / microtasks to pass; effect must not re-fire in a loop.
+    await new Promise((r) => setTimeout(r, 150));
+    const countText = app.texts().find((s) => s.startsWith("calls:")) ?? "";
+    expect(countText).toBe("calls:1/1");
   });
 });

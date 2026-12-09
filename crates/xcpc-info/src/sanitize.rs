@@ -156,10 +156,92 @@ fn strip_dangerous_html_blocks(input: &str) -> String {
     s
 }
 
+/// Returns `(tick_count, end_byte_exclusive)` when `s[start..]` opens a closed CommonMark inline
+/// code span on the same line, or `None` when the backticks are unmatched.
+fn find_inline_code_span_end(s: &str, start: usize) -> Option<usize> {
+    let bytes = s.as_bytes();
+    let mut open_end = start;
+    while open_end < bytes.len() && bytes[open_end] == b'`' {
+        open_end += 1;
+    }
+    let tick_len = open_end - start;
+    if tick_len == 0 {
+        return None;
+    }
+    let mut i = open_end;
+    while i < bytes.len() {
+        if bytes[i] == b'`' {
+            let run_start = i;
+            while i < bytes.len() && bytes[i] == b'`' {
+                i += 1;
+            }
+            if i - run_start == tick_len {
+                return Some(i);
+            }
+        } else {
+            i += 1;
+        }
+    }
+    None
+}
+
+/// Formats `code_text` as a CommonMark inline code span whose backtick fence is strictly longer
+/// than any backtick run inside `code_text`.
+fn format_inline_code(code_text: &str) -> String {
+    let normalized = code_text.replace(['\r', '\n'], " ");
+    if normalized.is_empty() {
+        return String::new();
+    }
+    let mut max_run = 0usize;
+    let mut cur_run = 0usize;
+    for b in normalized.bytes() {
+        if b == b'`' {
+            cur_run += 1;
+            if cur_run > max_run {
+                max_run = cur_run;
+            }
+        } else {
+            cur_run = 0;
+        }
+    }
+    let ticks = "`".repeat(max_run + 1);
+    let needs_pad = normalized.starts_with('`')
+        || normalized.ends_with('`')
+        || (normalized.starts_with(' ')
+            && normalized.ends_with(' ')
+            && !normalized.bytes().all(|b| b == b' '));
+    let mut out = String::with_capacity(normalized.len() + ticks.len() * 2 + 2);
+    out.push_str(&ticks);
+    if needs_pad {
+        out.push(' ');
+        out.push_str(&normalized);
+        out.push(' ');
+    } else {
+        out.push_str(&normalized);
+    }
+    out.push_str(&ticks);
+    out
+}
+
 fn strip_inline_html_tags(line: &str) -> String {
     let mut out = String::with_capacity(line.len());
     let mut chars = line.char_indices().peekable();
     while let Some((idx, ch)) = chars.next() {
+        if ch == '`' {
+            if let Some(span_end) = find_inline_code_span_end(line, idx) {
+                out.push_str(&line[idx..span_end]);
+                while let Some(&(next_idx, _)) = chars.peek() {
+                    if next_idx < span_end {
+                        chars.next();
+                    } else {
+                        break;
+                    }
+                }
+                continue;
+            }
+            out.push(ch);
+            continue;
+        }
         if ch == '<' {
             let rest = &line[idx + 1..];
             // Only strip if it looks like an HTML tag (<tag ...> or </tag>)
@@ -199,6 +281,13 @@ fn sanitize_markdown_links_and_images(line: &str, base_url: Option<&Url>) -> Str
     let mut i = 0;
 
     while i < bytes.len() {
+        if bytes[i] == b'`'
+            && let Some(span_end) = find_inline_code_span_end(line, i)
+        {
+            out.push_str(&line[i..span_end]);
+            i = span_end;
+            continue;
+        }
         let is_img = bytes[i] == b'!' && bytes.get(i + 1) == Some(&b'[');
         let is_link = bytes[i] == b'[';
 
@@ -462,16 +551,7 @@ impl<'a> RenderCtx<'a> {
                 } else {
                     let code_text = el.text().collect::<String>();
                     if !code_text.is_empty() {
-                        let ticks = if code_text.contains('`') { "``" } else { "`" };
-                        self.out.push_str(ticks);
-                        if code_text.starts_with('`') || code_text.ends_with('`') {
-                            self.out.push(' ');
-                            self.out.push_str(&code_text);
-                            self.out.push(' ');
-                        } else {
-                            self.out.push_str(&code_text);
-                        }
-                        self.out.push_str(ticks);
+                        self.out.push_str(&format_inline_code(&code_text));
                     }
                 }
             }

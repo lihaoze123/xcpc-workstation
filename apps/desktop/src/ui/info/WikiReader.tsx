@@ -32,8 +32,10 @@ import {
   type TextViewCodeAction,
   type TextViewCustomNode,
   type TextViewImage,
+  type TextViewInline,
   type TextViewLinkPressEvent,
   type TextViewStyles,
+  type TextViewTable,
 } from "nsh/base";
 import { resolveLocalized, t } from "../i18n";
 import { Icon } from "../Icon";
@@ -751,7 +753,160 @@ export function WikiReader(props: WikiReaderProps) {
   const textClasses = READER_TEXT_CLASSES;
   const textStyles = READER_TEXT_STYLES;
 
-  function renderBlocks(blocks: TextViewBlock[]): JSX.Element {
+  const tableCellStyles: TextViewStyles = {
+    ...textStyles,
+    root: { fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption },
+  };
+  const tableHeaderCellStyles: TextViewStyles = {
+    ...textStyles,
+    root: { fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption, fontWeight: FONT_WEIGHT.semibold },
+  };
+
+  function estimateInlineWidth(inlines: readonly TextViewInline[]): number {
+    let w = 0;
+    for (const node of inlines) {
+      switch (node.type) {
+        case "text":
+          for (const ch of node.text) {
+            w += ch.charCodeAt(0) > 0x7f ? 13 : 7.5;
+          }
+          break;
+        case "code":
+          w += node.code.length * 7.8 + 10;
+          break;
+        case "math":
+          // Estimate visual width of rendered inline TeX (commands like \frac, \log take less space than raw source).
+          w += Math.max(24, node.tex.replace(/\\[a-zA-Z]+/g, "xx").length * 7.2 + 8);
+          break;
+        case "strong":
+        case "emphasis":
+        case "strikethrough":
+        case "superscript":
+        case "subscript":
+        case "highlight":
+        case "textStyle":
+        case "link":
+          w += estimateInlineWidth(node.content);
+          break;
+        default:
+          w += 16;
+          break;
+      }
+    }
+    return w;
+  }
+
+  /** Flexbox table renderer (B15): avoids CSS Grid mis-measuring row height for cells with inline KaTeX math. */
+  function WikiTable(p: { table: TextViewTable }): JSX.Element {
+    const colCount = () => {
+      const headCols = p.table.head.reduce((acc, c) => acc + (c.colspan ?? 1), 0);
+      const bodyCols = (p.table.rows ?? []).reduce(
+        (max, r) => Math.max(max, r.reduce((acc, c) => acc + (c.colspan ?? 1), 0)),
+        0,
+      );
+      return Math.max(1, headCols, bodyCols);
+    };
+    const colWidths = computed(() => {
+      const n = colCount();
+      const widths = Array.from({ length: n }, () => 72);
+      const allRows = [...(p.table.head.length > 0 ? [p.table.head] : []), ...(p.table.rows ?? [])];
+      for (const row of allRows) {
+        let col = 0;
+        for (const cell of row) {
+          const span = Math.max(1, cell.colspan ?? 1);
+          if (span === 1 && col < n) {
+            const est = Math.min(320, Math.max(72, Math.ceil(estimateInlineWidth(cell.content) + SPACE[24])));
+            if (est > widths[col]) widths[col] = est;
+          }
+          col += span;
+        }
+      }
+      return widths;
+    });
+    const totalW = () => colWidths().reduce((a, b) => a + b, 0);
+    const fitsContainer = () => totalW() <= READER_MAX_WIDTH;
+
+    const renderRow = (cells: { content: TextViewInline[]; colspan?: number }[], isHeader: boolean, isLast: boolean) => {
+      const n = colCount();
+      const ws = colWidths();
+      const fits = fitsContainer();
+      const padded: { content: TextViewInline[]; colspan: number; startCol: number }[] = [];
+      let col = 0;
+      for (const cell of cells) {
+        if (col >= n) break;
+        const span = Math.min(Math.max(1, cell.colspan ?? 1), n - col);
+        padded.push({ content: cell.content, colspan: span, startCol: col });
+        col += span;
+      }
+      while (col < n) {
+        padded.push({ content: [], colspan: 1, startCol: col });
+        col += 1;
+      }
+      return (
+        <View
+          class={`${isHeader ? "bg-muted/50" : ""} ${isLast ? "" : "border-b border-border"}`}
+          style={{ flexDirection: "row", alignItems: "stretch" }}
+        >
+          {padded.map((cell, idx) => {
+            const spanW = ws.slice(cell.startCol, cell.startCol + cell.colspan).reduce((a, b) => a + b, 0);
+            const align = p.table.align?.[cell.startCol] ?? "left";
+            const alignItems = align === "center" ? "center" : align === "right" ? "flex-end" : "flex-start";
+            const lastCell = idx === padded.length - 1;
+            return (
+              <View
+                class={lastCell ? undefined : "border-r border-border"}
+                style={{
+                  ...(fits ? { flex: spanW, flexBasis: 0, minWidth: 64 } : { width: spanW, flexShrink: 0 }),
+                  paddingHorizontal: SPACE[8],
+                  paddingVertical: SPACE[6],
+                  justifyContent: "center",
+                  alignItems,
+                }}
+              >
+                {cell.content.length > 0 ? (
+                  <TextView
+                    document={{ blocks: [{ type: "paragraph", content: cell.content }] }}
+                    selectable
+                    classes={textClasses}
+                    styles={isHeader ? tableHeaderCellStyles : tableCellStyles}
+                    onLinkPress={handleLink}
+                    renderImage={renderWikiImage}
+                    renderCustom={(node) => {
+                      if (node.name === "blockedImage") {
+                        return <MissingImage label={node.attributes?.label ?? ""} url={node.attributes?.url ?? null} />;
+                      }
+                      return <View />;
+                    }}
+                  />
+                ) : null}
+              </View>
+            );
+          })}
+        </View>
+      );
+    };
+
+    const bodyRows = () => p.table.rows ?? [];
+    const hasHead = () => p.table.head.length > 0;
+
+    return (
+      <Scroll horizontal testID="wiki-flex-table" style={{ width: "100%" }}>
+        <View
+          class="border border-border"
+          style={{
+            borderRadius: RADIUS.sm,
+            overflow: "hidden",
+            ...(fitsContainer() ? { width: "100%", minWidth: "100%" } : { width: totalW() }),
+          }}
+        >
+          {hasHead() ? renderRow(p.table.head, true, bodyRows().length === 0) : null}
+          {bodyRows().map((r, i) => renderRow(r, false, i === bodyRows().length - 1))}
+        </View>
+      </Scroll>
+    );
+  }
+
+  function renderTextView(blocks: TextViewBlock[]): JSX.Element {
     return (
       <TextView
         document={{ blocks }}
@@ -772,6 +927,27 @@ export function WikiReader(props: WikiReaderProps) {
         }}
       />
     );
+  }
+
+  function renderBlocks(blocks: TextViewBlock[]): JSX.Element {
+    if (!blocks.some((b) => b.type === "table")) {
+      return renderTextView(blocks);
+    }
+    const parts: JSX.Element[] = [];
+    let chunk: TextViewBlock[] = [];
+    for (const block of blocks) {
+      if (block.type === "table") {
+        if (chunk.length > 0) {
+          parts.push(renderTextView(chunk));
+          chunk = [];
+        }
+        parts.push(<WikiTable table={block} />);
+      } else {
+        chunk.push(block);
+      }
+    }
+    if (chunk.length > 0) parts.push(renderTextView(chunk));
+    return <View style={{ gap: SPACE[12] }}>{parts}</View>;
   }
 
   return (
@@ -797,7 +973,7 @@ export function WikiReader(props: WikiReaderProps) {
         {/* The scroll view is never torn down between pages or tabs: a `Scroll` mounted again in
             its place stops taking wheel input (B-4), so a tab without a page shows its empty
             state inside it. */}
-        <If when={Boolean(props.doc)} else={<View style={{ flex: 1, alignSelf: "stretch" }}>{props.empty}</View>}>
+        <If when={Boolean(props.doc)} else={<View style={{ flex: 1, alignSelf: "stretch", justifyContent: "center", alignItems: "center" }}>{props.empty}</View>}>
         <View style={{ width: "100%", maxWidth: READER_MAX_WIDTH, gap: SPACE[24] }}>
           {/* Header */}
           <View style={{ gap: SPACE[8] }}>
