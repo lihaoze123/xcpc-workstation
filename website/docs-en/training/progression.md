@@ -4,7 +4,7 @@ title: "Progression: Skill Tree, Sheets & Achievements"
 
 # Progression: Skill Tree, Sheets & Achievements
 
-Under **Training → Progression**, the second-level tab row at the top of the content area switches between **Skill Tree**, **Problem Sheets**, and **Achievements**. Progression is derived from your **full-history training data** (`oj_sync.db`, the workspace problem library, `training/logs.jsonl`, and verified Algorithm Snippets), independent of the Overview time-window filter, and is fully accessible via the `xcpc training` CLI and MCP tools.
+In the desktop **Training** space, top-level tabs sit flat as **Overview / Practice / Skill Tree / Achievements**, while **Problem Sheets** live inside the **Practice** left sidebar so you can inspect and solve sheet problems with the same detail pane and practice window. Progression is derived from your **full-history training data** (`oj_sync.db`, the workspace problem library, `training/logs.jsonl`, and verified Algorithm Snippets), independent of the Overview time-window filter, and is fully accessible via the `xcpc training` CLI and MCP tools.
 
 ![XCPC Workstation Progression View: Algorithm Skill Tree DAG canvas, domain progress sidebar, and node inspector](../assets/images/progression.png)
 
@@ -25,7 +25,7 @@ Ships with the built-in `builtin:xcpc-default` **10-domain, 110-node** horizonta
 
 ### Recommendations & Manual Overrides
 
-- **Domain and node recommendations**: With no node selected, the inspector lists up to 3 concrete recommended problems (`recommended_problems`) for the current domain; selecting a node shows its prerequisites, linked sheet sections, verified snippets, and targeted practice problems.
+- **Domain and node recommendations**: With no node selected, a floating card at the bottom-left of the canvas lists up to 3 recommended problems for the current domain (clicking adds the problem to Practice and selects it, while hovering reveals an external OJ link); selecting a node opens the right-hand inspector with prerequisites, linked sheet sections, verified snippets, and targeted practice problems.
 - **Per-node and per-domain overrides**: Open the `⋯` menu on a node or domain inspector to mark a node as **Learning** or **Proficient**, use **Mark Domain Proficient** to batch-mark a domain, or **Reset to Auto** at any time.
 - **Zero-pollution atomic storage**: All manual overrides are written atomically to `<workspace>/training/skill-states.toml` with RFC 3339 `marked_at` timestamps and never modify `problem.toml`.
 

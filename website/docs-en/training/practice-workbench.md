@@ -31,14 +31,14 @@ The built-in `main.cpp` template starts with `#include "snippets.h"`: the standa
 ## Receiving problems from the browser (Competitive Companion)
 
 1. Install the [Competitive Companion](https://github.com/jmerle/competitive-companion) browser extension;
-2. Check **Receive Problems from Browser Extension** in the **+ Add** menu of **Training → Practice → Problems**, or turn on **Receive problems from the browser extension** in **Settings → Practice** (off by default; only data from this computer, `127.0.0.1`, is accepted; the default port is `10043`, several ports may be listed, matching the extension's settings);
+2. Click the receiver toggle on the right end of the **Training → Practice** list toolbar (or **Enable Browser Receiver** in the empty state, or turn it on under **Settings → Practice**; off by default, accepts only local `127.0.0.1` payloads on port `10043` by default, with right-click access to **Receiver settings…**);
 3. Click the extension on a problem page: the problem, its samples and `main.cpp` are saved to the practice folder, and it appears in **Problems** as To do.
 
 After receiving one problem the app can **Just notify**, **Open the practice window** or **Open in editor** (which also opens the practice window). When a whole contest arrives at once, every problem is saved and the practice window opens on the first one; the problem row under its title bar switches to the others.
 
 ## Adding a problem by hand
 
-When the browser extension cannot help (a campus OJ or an offline contest, for example), choose **Add → Add Problem** at the top right of **Problems**, then paste the problem link (the platform and problem ID are recognized) or just type its title. Enter creates the practice folder, records it as To do and opens the practice window. Limits default to 2s / 256MB and can be changed in the practice window's title bar; add samples in the practice window.
+When the browser extension cannot help (a campus OJ or an offline contest, for example), click **+** at the top right of the **Practice** list (or **+ Add Manually** in the empty state), then paste the problem link (platform and problem ID are recognized automatically) or type a title. The left sidebar brings together custom groups, VP rounds, and **Problem Sheets** so selecting a sheet shows its problems with the same detail pane and practice window. Limits default to 2s / 256MB and can be changed in the practice window's title bar; add samples in the practice window.
 
 ## Writing code in VS Code
 
