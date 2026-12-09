@@ -233,7 +233,7 @@ export function ContestsView(props: { active: boolean }) {
               {/* The date truncates; the lock keeps a fixed 16pt slot and never shrinks (Phase 9D G-6). */}
               <TruncText
                 style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], flex: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }}
-                class="text-muted-foreground"
+                class="text-secondary-foreground"
               >
                 {date() ?? ""}
               </TruncText>
@@ -381,7 +381,7 @@ export function ContestsView(props: { active: boolean }) {
                   ...chevronTransition(),
                 }}
               />
-              <Text style={{ fontSize: FONT_SIZE.caption, fontWeight: FONT_WEIGHT.semibold }} class="text-muted-foreground">
+              <Text style={{ fontSize: FONT_SIZE.caption, fontWeight: FONT_WEIGHT.semibold }} class="text-secondary-foreground">
                 {t("contests.archived")}
               </Text>
               <Text style={{ fontSize: FONT_SIZE.caption, fontVariant: ["tabular-nums"] }} class="text-muted-foreground">
@@ -739,7 +739,7 @@ function ContestPanel(props: { id: string; active: boolean }) {
                   <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: SPACE[12], rowGap: SPACE[2], paddingLeft: SPACE[8] }}>
                     <Each of={metaItems()} key="index">
                       {(meta) => (
-                        <Text style={{ ...TYPE.caption, fontVariant: ["tabular-nums"] }} class="text-muted-foreground">
+                        <Text style={{ ...TYPE.caption, fontVariant: ["tabular-nums"] }} class="text-secondary-foreground">
                           {meta()}
                         </Text>
                       )}

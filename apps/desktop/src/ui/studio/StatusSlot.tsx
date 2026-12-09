@@ -75,8 +75,7 @@ export function StatusMark(props: {
         <Icon
           name="check"
           size="sm"
-          tone={slot() ? "chart-2" : "muted-foreground"}
-          style={slot() ? undefined : { opacity: 0.6 }}
+          tone="chart-2"
         />
       </If>
       <If when={slot() && props.kind === "running"}>

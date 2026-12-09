@@ -546,7 +546,7 @@ function NoteCard(props: {
           </View>
         </If>
         <View tooltip={tip(formatAbsoluteDateTime(created()))} style={{ flexShrink: 0 }}>
-          <Text style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], numberOfLines: 1 }} class="text-muted-foreground">
+          <Text style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], numberOfLines: 1 }} class="text-secondary-foreground">
             {formatRelativeTime(created(), locale())}
           </Text>
         </View>
@@ -890,7 +890,7 @@ export function NotesView(props: { active: boolean }) {
         </Each>
         <If when={data().tags.length > 0}>
           <View style={{ paddingTop: SPACE[8], paddingHorizontal: SPACE[8], paddingBottom: SPACE[2] }}>
-            <Text style={{ ...TYPE.caption, numberOfLines: 1 }} class="text-muted-foreground">
+            <Text style={{ ...TYPE.caption, numberOfLines: 1 }} class="text-secondary-foreground">
               {t("library.filter.tags")}
             </Text>
           </View>

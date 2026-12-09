@@ -72,7 +72,7 @@ function Label(props: { text: string; hint?: string }) {
         {props.text}
       </Text>
       <If when={Boolean(props.hint)}>
-        <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-muted-foreground">
+        <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-secondary-foreground">
           {props.hint ?? ""}
         </Text>
       </If>
@@ -617,7 +617,7 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
               }}
               class="bg-muted border-border"
             >
-              <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-muted-foreground">
+              <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-secondary-foreground">
                 {t("settings.ai.fallbackNotice")}
               </Text>
             </View>
@@ -861,7 +861,7 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
                           numberOfLines: 1,
                           textOverflow: "ellipsis",
                         }}
-                        class="text-muted-foreground"
+                        class="text-secondary-foreground"
                       >
                         {t("settings.ai.baseUrl")}
                       </Text>
@@ -901,7 +901,7 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
                           numberOfLines: 1,
                           textOverflow: "ellipsis",
                         }}
-                        class="text-muted-foreground"
+                        class="text-secondary-foreground"
                       >
                         {t("settings.ai.apiKey")}
                       </Text>
@@ -992,7 +992,7 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
                                 lineHeight: LINE_HEIGHT.caption,
                                 fontVariant: ["tabular-nums"],
                               }}
-                              class="text-muted-foreground"
+                              class="text-secondary-foreground"
                             >
                               {probe()?.result?.modelCount !== undefined
                                 ? t("settings.ai.testOkModels", {
@@ -1039,7 +1039,7 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
                             numberOfLines: 1,
                             textOverflow: "ellipsis",
                           }}
-                          class="text-muted-foreground"
+                          class="text-secondary-foreground"
                         >
                           {t("settings.ai.models")}
                         </Text>
@@ -1147,7 +1147,7 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
                                         numberOfLines: 1,
                                         textOverflow: "ellipsis",
                                       }}
-                                      class="text-muted-foreground"
+                                      class="text-secondary-foreground"
                                     >
                                       {t("settings.ai.vision")}
                                     </Text>

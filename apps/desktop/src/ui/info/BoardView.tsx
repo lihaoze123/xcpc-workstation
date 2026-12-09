@@ -82,7 +82,7 @@ export function boardColumnWidth(containerWidth: number, cols: number): number |
 function Fact(props: { label: string; children: JSX.Element }) {
   return (
     <View style={{ gap: SPACE[2] }}>
-      <Text style={{ ...TYPE.caption, numberOfLines: 1 }} class="text-muted-foreground">
+      <Text style={{ ...TYPE.caption, numberOfLines: 1 }} class="text-secondary-foreground">
         {props.label}
       </Text>
       {props.children}
@@ -434,7 +434,7 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
         <If when={mine().length > 0}>
           <VpStatus list={mine()} />
         </If>
-        <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.body, fontVariant: ["tabular-nums"], flexShrink: 0, numberOfLines: 1 }} class="text-muted-foreground">
+        <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.body, fontVariant: ["tabular-nums"], flexShrink: 0, numberOfLines: 1 }} class="text-secondary-foreground">
           {boardRowDate(c, p.sectionLabel)}
         </Text>
       </View>
@@ -453,7 +453,7 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
       <View testID={`board-section-${p.section.key}`} style={{ gap: SPACE[2] }}>
         <If when={Boolean(sectionLabel(p.section))}>
           <View style={{ height: CONTROL.md, justifyContent: "flex-end", paddingHorizontal: SPACE[8], paddingBottom: SPACE[4] }}>
-            <Text style={{ ...TYPE.caption, fontWeight: FONT_WEIGHT.semibold, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-muted-foreground">
+            <Text style={{ ...TYPE.caption, fontWeight: FONT_WEIGHT.semibold, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-secondary-foreground">
               {sectionLabel(p.section) ?? ""}
             </Text>
           </View>
@@ -524,7 +524,7 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
             <TruncText style={{ flex: 1, minWidth: 0, fontSize: FONT_SIZE.body, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-secondary-foreground">
               {runningSession()?.contest_title ?? ""}
             </TruncText>
-            <Text style={{ fontSize: FONT_SIZE.caption, fontVariant: ["tabular-nums"], flexShrink: 0, numberOfLines: 1 }} class="text-muted-foreground">
+            <Text style={{ fontSize: FONT_SIZE.caption, fontVariant: ["tabular-nums"], flexShrink: 0, numberOfLines: 1 }} class="text-secondary-foreground">
               {formatClockHms(runningSession()?.elapsed_seconds ?? 0)}
             </Text>
           </View>
@@ -667,7 +667,7 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
 
           <If when={contestSessions().length > 0}>
             <View style={{ gap: SPACE[4] }} testID="board-contest-sessions">
-              <Text style={{ ...TYPE.caption, fontWeight: FONT_WEIGHT.semibold }} class="text-muted-foreground">
+              <Text style={TYPE.heading} class="text-foreground">
                 {t("info.board.mine")}
               </Text>
               {contestSessions().map((s) => (
@@ -697,7 +697,7 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
 
           <If when={openContestProblems().length > 0}>
             <View style={{ gap: SPACE[6] }} testID="board-contest-problems">
-              <Text style={{ ...TYPE.caption, fontWeight: FONT_WEIGHT.semibold }} class="text-muted-foreground">
+              <Text style={TYPE.heading} class="text-foreground">
                 {t("info.board.overview.problems")}
               </Text>
               {Array.from({ length: Math.ceil(openContestProblems().length / 2) }, (_, rowIdx) => {
@@ -743,7 +743,7 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
                         numberOfLines: 1,
                         textOverflow: "ellipsis",
                       }}
-                      class="text-muted-foreground"
+                      class="text-secondary-foreground"
                     >
                       {item.label}
                     </Text>
@@ -843,7 +843,7 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
                 <TruncText style={{ fontSize: FONT_SIZE.body, fontWeight: FONT_WEIGHT.semibold, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-foreground">
                   {timelineTeam()?.team_name ?? ""}
                 </TruncText>
-                <TruncText style={{ fontSize: FONT_SIZE.caption, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-muted-foreground">
+                <TruncText style={{ fontSize: FONT_SIZE.caption, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-secondary-foreground">
                   {timelineTeam()?.organization ?? ""}
                 </TruncText>
               </View>
@@ -862,7 +862,7 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
               <View style={{ padding: SPACE[12], gap: SPACE[2] }}>
                 {timelineEntries().map((entry) => (
                   <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[12], height: CONTROL.md }}>
-                    <Text style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], width: 40, textAlign: "right" }} class="text-muted-foreground">
+                    <Text style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], width: 40, textAlign: "right" }} class="text-secondary-foreground">
                       {formatRunTimestamp(entry.timestamp_seconds)}
                     </Text>
                     <Text style={{ ...TYPE.body, fontWeight: FONT_WEIGHT.semibold, width: 24 }} class="text-foreground">

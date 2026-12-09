@@ -603,7 +603,7 @@ export function SkillTreePane(props: {
   };
 
   const sectionLabel = (text: string) => (
-    <Text style={TYPE.caption} class="text-muted-foreground">
+    <Text style={TYPE.caption} class="text-secondary-foreground">
       {text}
     </Text>
   );
@@ -688,7 +688,7 @@ export function SkillTreePane(props: {
                             : "skill-inspector-source"
                       }
                       style={[TYPE.caption, { fontVariant: ["tabular-nums"] }]}
-                      class="text-muted-foreground"
+                      class="text-secondary-foreground"
                     >
                       {srcText()}
                     </Text>
@@ -709,7 +709,7 @@ export function SkillTreePane(props: {
               </If>
               <If when={nextGapText(sel())}>
                 {(gapHint) => (
-                  <Text style={[TYPE.caption, { fontVariant: ["tabular-nums"] }]} class="text-muted-foreground">
+                  <Text style={[TYPE.caption, { fontVariant: ["tabular-nums"] }]} class="text-secondary-foreground">
                     {gapHint()}
                   </Text>
                 )}
@@ -1468,7 +1468,7 @@ export function SkillTreePane(props: {
                             </TruncText>
                             <TruncText
                               style={[TYPE.caption, { numberOfLines: 1, textOverflow: "ellipsis" }]}
-                              class="text-muted-foreground"
+                              class="text-secondary-foreground"
                             >
                               {resolveLocalized(rec().node_name) || rec().node_id}
                             </TruncText>

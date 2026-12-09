@@ -59,13 +59,13 @@ function LiveVpLine(props: { session: VpSession; onPress?: () => void }) {
         borderRadius: RADIUS.md,
       }}
     >
-      <Text style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis", flexShrink: 0 }} class="text-muted-foreground">
+      <Text style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis", flexShrink: 0 }} class="text-secondary-foreground">
         {t("training.practice.vp.inProgress")}
       </Text>
       <Text style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis", flexShrink: 1 }} class="text-foreground">
         {props.session.contest_title || props.session.contest_id}
       </Text>
-      <Text style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis", flexShrink: 0, fontVariant: ["tabular-nums"] }} class="text-muted-foreground">
+      <Text style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis", flexShrink: 0, fontVariant: ["tabular-nums"] }} class="text-secondary-foreground">
         {t("training.practice.remaining", { time: formatRemainingHm(runningVpRemaining()) })}
       </Text>
     </View>
@@ -95,13 +95,13 @@ function NextContestLine(props: { contest: ContestCalendarItem; onPress?: () => 
         borderRadius: RADIUS.md,
       }}
     >
-      <Text style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis", flexShrink: 0 }} class="text-muted-foreground">
+      <Text style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis", flexShrink: 0 }} class="text-secondary-foreground">
         {zhEn("下一场", "Next")}
       </Text>
       <Text style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis", flexShrink: 1 }} class="text-foreground">
         {props.contest.name}
       </Text>
-      <Text style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis", flexShrink: 0, fontVariant: ["tabular-nums"] }} class="text-muted-foreground">
+      <Text style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis", flexShrink: 0, fontVariant: ["tabular-nums"] }} class="text-secondary-foreground">
         {zhEn(
           `还有 ${formatCountdown(props.contest.start_time, nowSec())}`,
           `in ${formatCountdown(props.contest.start_time, nowSec(), true)}`,
@@ -114,7 +114,7 @@ function NextContestLine(props: { contest: ContestCalendarItem; onPress?: () => 
 function HeaderMetric(props: { label: string; value: string; sub: string; testID?: string }) {
   return (
     <View testID={props.testID} style={{ flex: 1, minWidth: 0, gap: SPACE[4], alignItems: "center" }}>
-      <Text style={TYPE.caption} class="text-muted-foreground">
+      <Text style={TYPE.caption} class="text-secondary-foreground">
         {props.label}
       </Text>
       <Text style={[TYPE.title, { fontVariant: ["tabular-nums"], numberOfLines: 1, textOverflow: "ellipsis" }]} class="text-foreground">
@@ -123,7 +123,7 @@ function HeaderMetric(props: { label: string; value: string; sub: string; testID
       <View style={{ minHeight: LINE_HEIGHT.caption, maxWidth: "100%", justifyContent: "center", alignItems: "center" }}>
         <TruncText
           style={[TYPE.caption, { fontVariant: ["tabular-nums"], numberOfLines: 1, textOverflow: "ellipsis" }]}
-          class="text-muted-foreground"
+          class="text-secondary-foreground"
         >
           {props.sub}
         </TruncText>
@@ -147,7 +147,7 @@ function BandSegment(props: {
       class={props.onPress ? `group ${FOCUS_RING}` : undefined}
       style={{ flex: 1, minWidth: 0, gap: SPACE[4], alignItems: "center", borderRadius: RADIUS.xs }}
     >
-      <Text style={TYPE.caption} class="text-muted-foreground">
+      <Text style={TYPE.caption} class="text-secondary-foreground">
         {props.label}
       </Text>
       <View style={{ height: LINE_HEIGHT.title, maxWidth: "100%", flexDirection: "row", alignItems: "center", justifyContent: "center", minWidth: 0 }}>
@@ -397,7 +397,7 @@ function ProgressBand(props: {
         }
         sub={
           <If when={next()?.secondary}>
-            <TruncText style={[TYPE.caption, { numberOfLines: 1, textOverflow: "ellipsis" }]} class="text-muted-foreground">
+            <TruncText style={[TYPE.caption, { numberOfLines: 1, textOverflow: "ellipsis" }]} class="text-secondary-foreground">
               {next()!.secondary}
             </TruncText>
           </If>
@@ -415,7 +415,7 @@ function ProgressBand(props: {
         }
         sub={
           <If when={latest()}>
-            <TruncText style={[TYPE.caption, { numberOfLines: 1, textOverflow: "ellipsis" }]} class="text-muted-foreground">
+            <TruncText style={[TYPE.caption, { numberOfLines: 1, textOverflow: "ellipsis" }]} class="text-secondary-foreground">
               {zhEn(`最近：${latest()}`, `Latest: ${latest()}`)}
             </TruncText>
           </If>

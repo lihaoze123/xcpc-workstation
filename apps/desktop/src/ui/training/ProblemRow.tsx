@@ -96,7 +96,7 @@ export function ProblemRow(props: {
       <If when={keyLabel()}>
         <Text
           style={[TYPE.caption, { fontVariant: ["tabular-nums"], flexShrink: 0 }]}
-          class="text-muted-foreground"
+          class="text-secondary-foreground"
         >
           {keyLabel()}
         </Text>
@@ -140,7 +140,7 @@ export function ProblemRow(props: {
         <If when={noteText()}>
           <TruncText
             style={[TYPE.caption, { numberOfLines: 1, textOverflow: "ellipsis" }]}
-            class="text-muted-foreground"
+            class="text-secondary-foreground"
           >
             {noteText()}
           </TruncText>
@@ -183,7 +183,7 @@ export function ProblemRow(props: {
             ...colorTransition(),
           }}
         >
-          <Icon name="check" size="sm" tone="muted-foreground" />
+          <Icon name="check" size="sm" tone={item().solved ? "chart-2" : "muted-foreground"} />
         </View>
       </If>
 

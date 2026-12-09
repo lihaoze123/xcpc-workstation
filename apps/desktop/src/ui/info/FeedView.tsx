@@ -525,13 +525,13 @@ export function FeedView(props: {
                           <If when={!singleSource()}>
                             <>
                               <SiteIcon size={14} title={sourceLabel()} seed={sourceSeed(row().source_id, sourceLabel())} iconKey={sourceIconKey(row().source_id)} fallbackIcon="rss" />
-                              <TruncText style={{ ...TYPE.caption, flexShrink: 1, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-muted-foreground">
+                              <TruncText style={{ ...TYPE.caption, flexShrink: 1, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-secondary-foreground">
                                 {sourceLabel()}
                               </TruncText>
                             </>
                           </If>
                           {ts() ? (
-                            <Text style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], flexShrink: 0 }} class="text-muted-foreground">
+                            <Text style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], flexShrink: 0 }} class="text-secondary-foreground">
                               {ts()}
                             </Text>
                           ) : null}
@@ -629,7 +629,7 @@ export function FeedView(props: {
                           </Text>
                         </View>
                         {item().author ? (
-                          <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-muted-foreground">
+                          <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-secondary-foreground">
                             {item().author}
                           </Text>
                         ) : null}
@@ -640,7 +640,7 @@ export function FeedView(props: {
                               lineHeight: LINE_HEIGHT.caption,
                               fontVariant: ["tabular-nums"],
                             }}
-                            class="text-muted-foreground"
+                            class="text-secondary-foreground"
                           >
                             {absTime()}
                           </Text>
@@ -660,7 +660,7 @@ export function FeedView(props: {
                               >
                                 <Text
                                   style={{ fontSize: FONT_SIZE.micro, lineHeight: LINE_HEIGHT.micro }}
-                                  class="text-muted-foreground"
+                                  class="text-secondary-foreground"
                                 >
                                   {tag()}
                                 </Text>

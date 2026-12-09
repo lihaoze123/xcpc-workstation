@@ -1,10 +1,10 @@
-// "难度" block of the overview's 难度与标签 section (Phase 11E): solved problems per self-rated
-// level (很简单 .. 很难, then 未评定), one brand color, length = count; hover darkens, click drills
-// into 提交 filtered to that level. No platform switch, no trend.
+// "难度" block of the overview's 难度与标签 section (Phase 11E, v0.12 V3): solved problems per
+// self-rated level (很简单 .. 很难, then 未评定), tier-colored bars (neutral gray for unrated),
+// length = count; hover brightens, click drills into 做题 filtered to that level.
 
 import { Text, View } from "nsh";
 import { locale, t } from "../i18n";
-import { FOCUS_RING, TruncText } from "../kit";
+import { difficultyColor, FOCUS_RING, TruncText } from "../kit";
 import { SectionEmpty } from "../layout";
 import { DIFFICULTY_LEVELS, difficultyLabel } from "../logic";
 import { SubTitle } from "./OverviewSection";
@@ -12,12 +12,13 @@ import type { DifficultyDistribution } from "./types";
 
 import { colorTransition, CONTROL, RADIUS, SPACE, TYPE } from "../tokens";
 
-/** One distribution row: label, single-brand-color bar (hover darkens), count. */
+/** One distribution row: label, tier-colored bar (neutral gray for unrated), count. */
 function DistributionRow(props: {
   label: string;
   count: number;
   max: number;
   labelWidth: number;
+  barColor?: string;
   muted?: boolean;
   onPress?: () => void;
   testID?: string;
@@ -48,8 +49,14 @@ function DistributionRow(props: {
       <View style={{ flex: 1, height: SPACE[8] }}>
         <If when={props.count > 0}>
           <View
-            class={props.muted ? "bg-muted-foreground/35" : "bg-primary/75 group-hover:bg-primary"}
-            style={{ width: `${pct()}%`, height: SPACE[8], borderRadius: RADIUS.xs, ...colorTransition() }}
+            class={props.muted ? "bg-muted-foreground/35" : "opacity-85 group-hover:opacity-100"}
+            style={{
+              width: `${pct()}%`,
+              height: SPACE[8],
+              borderRadius: RADIUS.xs,
+              backgroundColor: props.muted ? undefined : props.barColor,
+              ...colorTransition(),
+            }}
           />
         </If>
       </View>
@@ -91,6 +98,7 @@ export function DifficultyCard(props: {
                 count={levels()[d() - 1] ?? 0}
                 max={maxCount()}
                 labelWidth={labelWidth()}
+                barColor={difficultyColor(d())}
                 onPress={() => props.onSelectLevel?.(d())}
               />
             )}

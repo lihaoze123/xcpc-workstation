@@ -945,7 +945,7 @@ export function LibraryView(props: { active: boolean }) {
                     <View style={{ gap: SPACE[12] }}>
                       {/* Group 1: Difficulty */}
                       <View style={{ gap: SPACE[6] }}>
-                        <Text style={{ fontSize: FONT_SIZE.caption, fontWeight: FONT_WEIGHT.semibold }} class="text-muted-foreground">
+                        <Text style={{ fontSize: FONT_SIZE.caption, fontWeight: FONT_WEIGHT.semibold }} class="text-secondary-foreground">
                           {t("difficulty.title")}
                         </Text>
                         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: SPACE[4] }}>
@@ -969,7 +969,7 @@ export function LibraryView(props: { active: boolean }) {
                       {/* Group 2: Tags */}
                       <If when={facets().tags.length > 0}>
                         <View style={{ gap: SPACE[6] }}>
-                          <Text style={{ fontSize: FONT_SIZE.caption, fontWeight: FONT_WEIGHT.semibold }} class="text-muted-foreground">
+                          <Text style={{ fontSize: FONT_SIZE.caption, fontWeight: FONT_WEIGHT.semibold }} class="text-secondary-foreground">
                             {t("library.filter.tags")}
                           </Text>
                           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: SPACE[4] }}>
@@ -993,7 +993,7 @@ export function LibraryView(props: { active: boolean }) {
                       {/* Group 3: Source platform */}
                       <If when={facets().platforms.length > 0}>
                         <View style={{ gap: SPACE[6] }}>
-                          <Text style={{ fontSize: FONT_SIZE.caption, fontWeight: FONT_WEIGHT.semibold }} class="text-muted-foreground">
+                          <Text style={{ fontSize: FONT_SIZE.caption, fontWeight: FONT_WEIGHT.semibold }} class="text-secondary-foreground">
                             {t("library.filter.source")}
                           </Text>
                           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: SPACE[4] }}>
@@ -1019,7 +1019,7 @@ export function LibraryView(props: { active: boolean }) {
 
                       {/* Group-by */}
                       <View style={{ gap: SPACE[6] }}>
-                        <Text style={{ fontSize: FONT_SIZE.caption, fontWeight: FONT_WEIGHT.semibold }} class="text-muted-foreground">
+                        <Text style={{ fontSize: FONT_SIZE.caption, fontWeight: FONT_WEIGHT.semibold }} class="text-secondary-foreground">
                           {t("library.groupBy.label")}
                         </Text>
                         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: SPACE[4] }}>
@@ -1042,7 +1042,7 @@ export function LibraryView(props: { active: boolean }) {
 
                       {/* Sort radio group at the bottom (§8.1) */}
                       <View style={{ gap: SPACE[2] }}>
-                        <Text style={{ fontSize: FONT_SIZE.caption, fontWeight: FONT_WEIGHT.semibold, paddingBottom: SPACE[2] }} class="text-muted-foreground">
+                        <Text style={{ fontSize: FONT_SIZE.caption, fontWeight: FONT_WEIGHT.semibold, paddingBottom: SPACE[2] }} class="text-secondary-foreground">
                           {sortSectionTitle()}
                         </Text>
                         <SortRadioRow

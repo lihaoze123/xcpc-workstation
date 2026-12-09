@@ -93,7 +93,7 @@ import {
   type PendingDeleteTarget,
 } from "./PackageModals";
 
-import { CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, ROW, SPACE } from "../tokens";
+import { CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, ROW, SPACE, TYPE } from "../tokens";
 export interface BuildConsoleController {
   triggerPrimaryRun(): void;
   closePopovers(): boolean;
@@ -3706,7 +3706,7 @@ export function BuildConsole(props: {
                   style={{ height: 46, paddingLeft: SPACE[20], paddingRight: SPACE[16], borderBottomWidth: 1, flexDirection: "row", alignItems: "center", flexShrink: 0 }}
                   class="border-border"
                 >
-                  <Text style={{ fontSize: FONT_SIZE.strong, fontWeight: FONT_WEIGHT.semibold }} class="text-foreground">
+                  <Text style={TYPE.heading} class="text-foreground">
                     {t("build.tree.memoryCheck")}
                   </Text>
                 </View>
@@ -3751,7 +3751,7 @@ export function BuildConsole(props: {
                                     {sanitizerTargetName(f().target, mainName())}
                                   </Text>
                                   <If when={!!f().test_name}>
-                                    <Text style={{ fontSize: FONT_SIZE.caption }} class="text-muted-foreground">
+                                    <Text style={{ fontSize: FONT_SIZE.caption }} class="text-secondary-foreground">
                                       {f().test_name!}
                                     </Text>
                                   </If>
@@ -3788,7 +3788,7 @@ export function BuildConsole(props: {
                   style={{ height: 46, paddingLeft: SPACE[20], paddingRight: SPACE[16], borderBottomWidth: 1, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: SPACE[8], flexShrink: 0 }}
                   class="border-border"
                 >
-                  <Text style={{ fontSize: FONT_SIZE.strong, fontWeight: FONT_WEIGHT.semibold }} class="text-foreground">
+                  <Text style={TYPE.heading} class="text-foreground">
                     {t("build.tree.testerCode", { count: testerSubs().length })}
                   </Text>
                   <If when={!!externalMarkdown()}>
@@ -3816,13 +3816,13 @@ export function BuildConsole(props: {
                   >
                     <View style={{ height: CONTROL.lg, paddingLeft: SPACE[8], paddingRight: SPACE[8], flexDirection: "row", alignItems: "center", gap: SPACE[12] }}>
                       <If when={showTesterColumn()}>
-                        <Text style={{ width: 88, fontSize: FONT_SIZE.caption }} class="text-muted-foreground">{t("build.external.colTester")}</Text>
+                        <Text style={{ width: 88, fontSize: FONT_SIZE.caption }} class="text-secondary-foreground">{t("build.external.colTester")}</Text>
                       </If>
-                      <Text style={{ flex: 1, fontSize: FONT_SIZE.caption }} class="text-muted-foreground">{t("build.external.colFile")}</Text>
-                      <Text style={{ width: 64, fontSize: FONT_SIZE.caption }} class="text-muted-foreground">{t("build.external.colVerdict")}</Text>
-                      <Text style={{ width: 72, fontSize: FONT_SIZE.caption, textAlign: "right" }} class="text-muted-foreground">{t("build.external.colPassed")}</Text>
-                      <Text style={{ width: 80, fontSize: FONT_SIZE.caption, textAlign: "right" }} class="text-muted-foreground">{t("build.external.colTime")}</Text>
-                      <Text style={{ width: 112, fontSize: FONT_SIZE.caption }} class="text-muted-foreground">{t("build.external.colRatio")}</Text>
+                      <Text style={{ flex: 1, fontSize: FONT_SIZE.caption }} class="text-secondary-foreground">{t("build.external.colFile")}</Text>
+                      <Text style={{ width: 64, fontSize: FONT_SIZE.caption }} class="text-secondary-foreground">{t("build.external.colVerdict")}</Text>
+                      <Text style={{ width: 72, fontSize: FONT_SIZE.caption, textAlign: "right" }} class="text-secondary-foreground">{t("build.external.colPassed")}</Text>
+                      <Text style={{ width: 80, fontSize: FONT_SIZE.caption, textAlign: "right" }} class="text-secondary-foreground">{t("build.external.colTime")}</Text>
+                      <Text style={{ width: 112, fontSize: FONT_SIZE.caption }} class="text-secondary-foreground">{t("build.external.colRatio")}</Text>
                       <View style={{ width: 28 }} />
                     </View>
                     <Each of={testerSubs()} key={(s) => `${s.tester ?? ""}:${s.file_path}`}>
@@ -3977,7 +3977,7 @@ function TypeSetting(props: { label: string; hint?: string; children?: JSX.Eleme
       </Text>
       <View style={{ flexDirection: "row" }}>{props.children}</View>
       <If when={props.hint}>
-        <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.body }} class="text-muted-foreground">
+        <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.body }} class="text-secondary-foreground">
           {props.hint}
         </Text>
       </If>
@@ -4000,7 +4000,7 @@ function TreeSectionHeader(props: { label: string; action?: ReturnType<typeof Ic
       }}
     >
       {/* P2: 11px muted regular weight for clear hierarchy */}
-      <Text style={{ fontSize: FONT_SIZE.caption, fontWeight: FONT_WEIGHT.regular, letterSpacing: 0.2 }} class="text-muted-foreground">
+      <Text style={{ fontSize: FONT_SIZE.caption, fontWeight: FONT_WEIGHT.regular, letterSpacing: 0.2 }} class="text-secondary-foreground">
         {props.label}
       </Text>
       {props.action}

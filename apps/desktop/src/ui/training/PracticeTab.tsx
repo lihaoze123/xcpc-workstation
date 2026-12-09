@@ -81,13 +81,10 @@ function StatusMark(props: { status: PracticeStatus; testID: string }) {
       style={{ width: 20, flexShrink: 0, flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: SPACE[2] }}
     >
       <If when={props.status === "attempted"}>
-        <Icon name="x" size="sm" tone="chart-4" />
+        <Icon name="x" size="sm" tone="destructive" />
       </If>
       <If when={isPracticeDone(props.status)}>
-        {/* C3: a solved row keeps its title in primary text; only the ✓ is quieted. */}
-        <View style={{ opacity: 0.7 }}>
-          <Icon name="check" size="sm" tone="chart-2" />
-        </View>
+        <Icon name="check" size="sm" tone="chart-2" />
       </If>
     </View>
   );
@@ -165,7 +162,7 @@ function PracticeRow(props: {
       <If when={props.codeWidth > 0}>
         <Text
           style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], width: props.codeWidth, flexShrink: 0, numberOfLines: 1, textOverflow: "ellipsis" }}
-          class="text-muted-foreground"
+          class="text-secondary-foreground"
         >
           {props.code}
         </Text>
@@ -295,7 +292,7 @@ function SectionHeader(props: {
           {props.section.title}
         </TruncText>
         <If when={props.section.platform}>
-          <Text style={{ ...TYPE.caption, flexShrink: 0, numberOfLines: 1 }} class="text-muted-foreground">
+          <Text style={{ ...TYPE.caption, flexShrink: 0, numberOfLines: 1 }} class="text-secondary-foreground">
             {platformDisplayName(props.section.platform ?? "", isEn())}
           </Text>
         </If>

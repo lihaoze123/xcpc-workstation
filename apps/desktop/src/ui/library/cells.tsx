@@ -178,7 +178,7 @@ export function LibraryListRow(props: {
         </View>
       </If>
 
-      {/* Problem ID (mono, muted, matching Practice list rows) */}
+      {/* Problem ID (mono, secondary text, matching Practice list rows) */}
       <TruncText
         style={{
           ...TYPE.caption,
@@ -188,7 +188,7 @@ export function LibraryListRow(props: {
           numberOfLines: 1,
           textOverflow: "ellipsis",
         }}
-        class="text-muted-foreground"
+        class="text-secondary-foreground"
       >
         {props.row.id}
       </TruncText>
@@ -219,7 +219,7 @@ export function LibraryListRow(props: {
             numberOfLines: 1,
             textOverflow: "ellipsis",
           }}
-          class="text-muted-foreground"
+          class="text-secondary-foreground"
         >
           {tagText()}
         </TruncText>

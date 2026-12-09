@@ -231,7 +231,7 @@ function Folder(props: { path: string; note?: string }) {
             {pathBase(props.path)}
           </TruncText>
           {props.note && (
-            <Text style={{ fontSize: FONT_SIZE.caption }} class="text-muted-foreground">
+            <Text style={{ fontSize: FONT_SIZE.caption }} class="text-secondary-foreground">
               {props.note}
             </Text>
           )}
@@ -239,7 +239,7 @@ function Folder(props: { path: string; note?: string }) {
         <TruncText
           label={props.path}
           style={{ numberOfLines: 1, textOverflow: "ellipsis", fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption, fontFamily: MONO }}
-          class="text-muted-foreground"
+          class="text-secondary-foreground"
         >
           {abbreviateHome(props.path)}
         </TruncText>
@@ -386,7 +386,7 @@ function WorkspacePane(props: { active: boolean }) {
         </If>
         <If when={recent().length > 0}>
           <View style={{ gap: SPACE[6] }}>
-            <Text style={{ fontSize: FONT_SIZE.caption }} class="text-muted-foreground">
+            <Text style={{ fontSize: FONT_SIZE.caption }} class="text-secondary-foreground">
               {t("settings.workspace.recent")}
             </Text>
             <View style={{ gap: SPACE[4] }}>
@@ -465,7 +465,7 @@ function WorkspacePane(props: { active: boolean }) {
           <If when={Boolean(pendingInitFolder())}>
             <Text
               style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption, numberOfLines: 1, textOverflow: "ellipsis" }}
-              class="text-muted-foreground"
+              class="text-secondary-foreground"
             >
               {abbreviateHome(pendingInitFolder() ?? "")}
             </Text>
@@ -1337,7 +1337,7 @@ export function ToolchainPane(props: ToolchainPaneProps = {}) {
                 <Text testID="toolchain-not-found" style={{ fontSize: FONT_SIZE.strong, fontWeight: FONT_WEIGHT.semibold }} class="text-foreground">
                   {t("settings.toolchain.notFound")}
                 </Text>
-                <Text style={{ fontSize: FONT_SIZE.caption }} class="text-muted-foreground">
+                <Text style={{ fontSize: FONT_SIZE.caption }} class="text-secondary-foreground">
                   {t("settings.toolchain.noDetected")}
                 </Text>
               </View>
@@ -1384,7 +1384,7 @@ export function ToolchainPane(props: ToolchainPaneProps = {}) {
                     <TruncText
                       tooltip={tip(compiler().path)}
                       style={{ numberOfLines: 1, textOverflow: "ellipsis", fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption, fontFamily: MONO }}
-                      class="text-muted-foreground"
+                      class="text-secondary-foreground"
                     >
                       {middleTruncatePath(compiler().path, 42)}
                     </TruncText>
@@ -1401,7 +1401,7 @@ export function ToolchainPane(props: ToolchainPaneProps = {}) {
               <Text style={{ fontSize: FONT_SIZE.body, fontWeight: FONT_WEIGHT.semibold }} class="text-foreground">
                 {t("settings.toolchain.customPathLabel")}
               </Text>
-              <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-muted-foreground">
+              <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-secondary-foreground">
                 {t("settings.toolchain.overrideDesc")}
               </Text>
             </View>
@@ -1445,7 +1445,7 @@ export function ToolchainPane(props: ToolchainPaneProps = {}) {
             {(c, idx) => (
               <SectionRow first={idx() === 0}>
                 <View style={{ gap: SPACE[6] }}>
-                  <Text style={{ fontSize: FONT_SIZE.caption }} class="text-muted-foreground">
+                  <Text style={{ fontSize: FONT_SIZE.caption }} class="text-secondary-foreground">
                     {c().label}
                   </Text>
                   <CopyableCommand command={c().command} />
@@ -1615,7 +1615,7 @@ export function ToolchainPane(props: ToolchainPaneProps = {}) {
                             <If when={expanded() && Boolean(item().detail)}>
                               <Text
                                 style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }}
-                                class="text-muted-foreground"
+                                class="text-secondary-foreground"
                               >
                                 {item().detail}
                               </Text>
@@ -1625,7 +1625,7 @@ export function ToolchainPane(props: ToolchainPaneProps = {}) {
                                 <Each of={item().install_commands} key={(cmd) => `${cmd.label}:${cmd.command}`}>
                                   {(cmd) => (
                                     <View style={{ gap: SPACE[4] }}>
-                                      <Text style={{ fontSize: FONT_SIZE.caption }} class="text-muted-foreground">
+                                      <Text style={{ fontSize: FONT_SIZE.caption }} class="text-secondary-foreground">
                                         {cmd().label}
                                       </Text>
                                       <CopyableCommand command={cmd().command} />
@@ -1710,13 +1710,13 @@ export function ToolchainPane(props: ToolchainPaneProps = {}) {
             </Section>
 
             <View style={{ paddingLeft: SPACE[16], gap: SPACE[6] }}>
-              <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.body }} class="text-muted-foreground">
+              <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.body }} class="text-secondary-foreground">
                 {t("settings.toolchain.advancedPath")}
               </Text>
-              <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.body }} class="text-muted-foreground">
+              <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.body }} class="text-secondary-foreground">
                 {t("settings.toolchain.advancedEnv")}
               </Text>
-              <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.body }} class="text-muted-foreground">
+              <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.body }} class="text-secondary-foreground">
                 {t("settings.toolchain.advancedFlags")}
               </Text>
               <If when={Boolean(status().envOverride)}>
@@ -1955,7 +1955,7 @@ function AccountsPane() {
               <Text style={{ fontSize: FONT_SIZE.body, lineHeight: LINE_HEIGHT.body, fontWeight: FONT_WEIGHT.semibold }} class="text-foreground">
                 {t("settings.plugins.syncNowLabel")}
               </Text>
-              <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption, fontVariant: ["tabular-nums"] }} class="text-muted-foreground">
+              <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption, fontVariant: ["tabular-nums"] }} class="text-secondary-foreground">
                 {hasConfiguredAccount()
                   ? t("settings.plugins.lastSyncedAt", { time: formatSyncTime(effectiveLastSyncedAt()) })
                   : t("settings.plugins.fillAccountFirst")}
@@ -2066,7 +2066,7 @@ export function AppearancePane(props: {
             <Text style={{ fontSize: FONT_SIZE.body, lineHeight: LINE_HEIGHT.body, fontWeight: FONT_WEIGHT.semibold }} class="text-foreground">
               {t("settings.appearance.themeMode")}
             </Text>
-            <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-muted-foreground">
+            <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-secondary-foreground">
               {t("settings.appearance.themeModeDesc")}
             </Text>
           </View>
@@ -2085,7 +2085,7 @@ export function AppearancePane(props: {
             <Text style={{ fontSize: FONT_SIZE.body, lineHeight: LINE_HEIGHT.body, fontWeight: FONT_WEIGHT.semibold }} class="text-foreground">
               {t("settings.appearance.language")}
             </Text>
-            <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-muted-foreground">
+            <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-secondary-foreground">
               {t("settings.appearance.languageDesc")}
             </Text>
           </View>
@@ -2095,7 +2095,7 @@ export function AppearancePane(props: {
             <Text style={{ fontSize: FONT_SIZE.body, lineHeight: LINE_HEIGHT.body, fontWeight: FONT_WEIGHT.semibold }} class="text-foreground">
               {t("settings.appearance.colorPreset")}
             </Text>
-            <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-muted-foreground">
+            <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-secondary-foreground">
               {t("settings.appearance.colorPresetDesc")}
             </Text>
           </View>
@@ -2197,7 +2197,7 @@ export function AppearancePane(props: {
               {t("settings.appearance.themeCustom")}
             </Text>
             <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: SPACE[8] }}>
-              <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-muted-foreground">
+              <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-secondary-foreground">
                 {t("settings.appearance.themeCustomDesc")}
               </Text>
               <If when={hasCustomColorOverrides()}>
@@ -2220,10 +2220,10 @@ export function AppearancePane(props: {
         style={{ marginTop: SPACE[8], paddingTop: SPACE[32], gap: SPACE[16] }}
       >
         <View style={{ gap: SPACE[4] }}>
-          <Text style={TYPE.title} class="text-foreground">
+          <Text style={TYPE.heading} class="text-foreground">
             {t("settings.nav.sidebar")}
           </Text>
-          <Text style={TYPE.caption} class="text-muted-foreground">
+          <Text style={TYPE.caption} class="text-secondary-foreground">
             {t("settings.navLayout.desc")}
           </Text>
         </View>
@@ -2254,7 +2254,7 @@ function EditorTypographySection() {
       style={{ marginTop: SPACE[8], paddingTop: SPACE[32], gap: SPACE[16] }}
     >
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: SPACE[8] }}>
-        <Text style={TYPE.title} class="text-foreground">
+        <Text style={TYPE.heading} class="text-foreground">
           {t("settings.nav.editor")}
         </Text>
         <If when={!isDefaultTypography()}>
@@ -2280,7 +2280,7 @@ function EditorTypographySection() {
                 onDec={decFontSize}
                 onInc={incFontSize}
               />
-              <Text style={{ fontSize: FONT_SIZE.caption, width: 18, numberOfLines: 1 }} class="text-muted-foreground">
+              <Text style={{ fontSize: FONT_SIZE.caption, width: 18, numberOfLines: 1 }} class="text-secondary-foreground">
                 px
               </Text>
             </View>
@@ -2290,7 +2290,7 @@ function EditorTypographySection() {
             <Text style={{ fontSize: FONT_SIZE.body, lineHeight: LINE_HEIGHT.body, fontWeight: FONT_WEIGHT.semibold }} class="text-foreground">
               {t("settings.editor.fontSize")}
             </Text>
-            <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-muted-foreground">
+            <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-secondary-foreground">
               {t("settings.editor.fontSizeDesc")}
             </Text>
           </View>
@@ -2315,7 +2315,7 @@ function EditorTypographySection() {
             <Text style={{ fontSize: FONT_SIZE.body, lineHeight: LINE_HEIGHT.body, fontWeight: FONT_WEIGHT.semibold }} class="text-foreground">
               {t("settings.editor.lineHeight")}
             </Text>
-            <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-muted-foreground">
+            <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-secondary-foreground">
               {t("settings.editor.lineHeightDesc")}
             </Text>
           </View>
@@ -2336,7 +2336,7 @@ function EditorTypographySection() {
             <Text style={{ fontSize: FONT_SIZE.body, lineHeight: LINE_HEIGHT.body, fontWeight: FONT_WEIGHT.semibold }} class="text-foreground">
               {t("settings.editor.ligatures")}
             </Text>
-            <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-muted-foreground">
+            <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-secondary-foreground">
               {t("settings.editor.ligaturesDesc")}
             </Text>
           </View>
@@ -2390,7 +2390,7 @@ export function AboutPane(props?: { devShell?: boolean }) {
           <Text
             testID="about-version"
             style={{ fontSize: FONT_SIZE.body, lineHeight: LINE_HEIGHT.body }}
-            class="text-muted-foreground"
+            class="text-secondary-foreground"
           >
             {formatAppVersion(about)}
           </Text>
@@ -2444,7 +2444,7 @@ export function AboutPane(props?: { devShell?: boolean }) {
               <Text style={{ fontSize: FONT_SIZE.body, lineHeight: LINE_HEIGHT.body, fontWeight: FONT_WEIGHT.semibold }} class="text-foreground">
                 {t("settings.about.previewUpdates")}
               </Text>
-              <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-muted-foreground">
+              <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-secondary-foreground">
                 {t("settings.about.previewUpdatesDesc")}
               </Text>
             </View>
@@ -2480,7 +2480,7 @@ export function AboutPane(props?: { devShell?: boolean }) {
             <Text style={{ fontSize: FONT_SIZE.body, lineHeight: LINE_HEIGHT.body, fontWeight: FONT_WEIGHT.semibold }} class="text-foreground">
               {t("settings.about.diagnostics")}
             </Text>
-            <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-muted-foreground">
+            <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-secondary-foreground">
               {t("settings.about.diagnosticsDesc")}
             </Text>
           </View>

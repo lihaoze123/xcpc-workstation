@@ -3,7 +3,7 @@
 // plain right-aligned countdowns (solid pill only for running contests), hover actions (open
 // page + pre-contest NSH Notifications reminder).
 
-import { cleanup, colorScheme, computed, effect, Scroll, signal, Text, untracked, View } from "nsh";
+import { cleanup, computed, effect, Scroll, signal, Text, untracked, View } from "nsh";
 import { Switch } from "nsh/base";
 import { Icon as NshIcon } from "nsh-icon";
 import { Bell, BellRing } from "nsh-icon-lucide";
@@ -107,7 +107,6 @@ export function ScheduleView(props: {
   });
 
   const isEn = () => locale() === "en";
-  const dark = () => colorScheme() === "dark";
 
   const platforms = computed(() => {
     const set = new Set(seenPlatforms());
@@ -288,7 +287,7 @@ export function ScheduleView(props: {
                           const rowKey = () => scheduleContestKey(item());
                           const isHovered = () => hoveredKey() === rowKey();
                           const isArmed = () => armedScheduleReminders().has(rowKey());
-                          const plat = () => schedulePlatformBadge(item().platform, dark());
+                          const plat = () => schedulePlatformBadge(item().platform);
                           const isUpcoming = () => item().status === "upcoming";
                           const isRunning = () => item().status === "running";
                           const urgent = () => isUpcoming() && item().start_time - nowSec() < 86400;
@@ -328,31 +327,21 @@ export function ScheduleView(props: {
                                     numberOfLines: 1,
                                     textOverflow: "ellipsis",
                                   }}
-                                  class="text-muted-foreground"
+                                  class="text-secondary-foreground"
                                 >
                                   {formatScheduleDateTime(item().start_time, isEn())}
                                 </Text>
 
-                                {/* Platform: colored dot + short label, no border/box */}
+                                {/* Platform: short label in secondary text, no colored dot (V3 / S11) */}
                                 <View
                                   tooltip={tip(plat().fullName)}
                                   style={{
-                                    width: 52,
+                                    width: 44,
                                     flexShrink: 0,
                                     flexDirection: "row",
                                     alignItems: "center",
-                                    gap: SPACE[6],
                                   }}
                                 >
-                                  <View
-                                    style={{
-                                      width: 6,
-                                      height: 6,
-                                      borderRadius: RADIUS.full,
-                                      backgroundColor: plat().color,
-                                      flexShrink: 0,
-                                    }}
-                                  />
                                   <Text
                                     style={{
                                       ...TYPE.caption,
@@ -386,7 +375,7 @@ export function ScheduleView(props: {
                                       numberOfLines: 1,
                                       textOverflow: "ellipsis",
                                     }}
-                                    class="text-muted-foreground"
+                                    class="text-secondary-foreground"
                                   >
                                     {formatDuration(item().duration_sec, isEn())}
                                   </Text>
@@ -471,7 +460,7 @@ export function ScheduleView(props: {
                                         numberOfLines: 1,
                                         textOverflow: "ellipsis",
                                       }}
-                                      class={urgent() ? "text-foreground" : "text-muted-foreground"}
+                                      class={urgent() ? "text-foreground" : "text-secondary-foreground"}
                                     >
                                       {formatScheduleCountdown(item().start_time, nowSec(), isEn())}
                                     </Text>
@@ -483,7 +472,7 @@ export function ScheduleView(props: {
                                         numberOfLines: 1,
                                         textOverflow: "ellipsis",
                                       }}
-                                      class="text-muted-foreground"
+                                      class="text-secondary-foreground"
                                     >
                                       {t("training.contests.finished")}
                                     </Text>

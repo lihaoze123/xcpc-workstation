@@ -500,3 +500,186 @@ fn static_ui_motion_guardrail() {
         violations.join("\n")
     );
 }
+
+#[test]
+fn static_ui_metadata_no_muted_guardrail() {
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+
+    // v0.12 V2 guardrail (design-system.md §3.1): metadata slots (problem IDs, limits,
+    // timestamps, sources/platforms, setting/section descriptions) must use
+    // `text-secondary-foreground`, never `text-muted-foreground` (reserved for placeholders,
+    // disabled states, shortcut hints, and counts).
+    let metadata_slots: &[(&str, &str, &str)] = &[
+        (
+            "src/ui/layout.tsx",
+            "Section description",
+            "{props.description}",
+        ),
+        (
+            "src/ui/training/OverviewSection.tsx",
+            "SectionTitle summary",
+            "{props.summary!}",
+        ),
+        (
+            "src/ui/training/OverviewSection.tsx",
+            "SubTitle",
+            "{props.title}",
+        ),
+        (
+            "src/ui/training/ProblemRow.tsx",
+            "ProblemRow key",
+            "{keyLabel()}",
+        ),
+        (
+            "src/ui/training/ProblemRow.tsx",
+            "ProblemRow note",
+            "{noteText()}",
+        ),
+        (
+            "src/ui/training/PracticeTab.tsx",
+            "PracticeRow code",
+            "{props.code}",
+        ),
+        (
+            "src/ui/training/PracticeTab.tsx",
+            "SectionHeader platform",
+            "platformDisplayName(props.section.platform",
+        ),
+        (
+            "src/ui/training/PracticeDetailPane.tsx",
+            "PropRow label",
+            "{props.label}",
+        ),
+        (
+            "src/ui/training/PracticeDetailPane.tsx",
+            "detail code",
+            "{codeText()}",
+        ),
+        (
+            "src/ui/training/PracticeDetailPane.tsx",
+            "detail limits",
+            "{limitsLabel()}",
+        ),
+        (
+            "src/ui/training/PracticeDetailPane.tsx",
+            "submission language",
+            "{s().language ?? \"\"}",
+        ),
+        (
+            "src/ui/training/PracticeDetailPane.tsx",
+            "submission time",
+            "formatRelUnix(s().submitted_at",
+        ),
+        (
+            "src/ui/info/ScheduleView.tsx",
+            "schedule timestamp",
+            "formatScheduleDateTime(item().start_time",
+        ),
+        (
+            "src/ui/info/ScheduleView.tsx",
+            "schedule duration",
+            "formatDuration(item().duration_sec",
+        ),
+        (
+            "src/ui/info/ScheduleView.tsx",
+            "schedule countdown",
+            "formatScheduleCountdown(item().start_time",
+        ),
+        ("src/ui/info/FeedView.tsx", "feed source", "{sourceLabel()}"),
+        ("src/ui/info/FeedView.tsx", "feed timestamp", "{ts()}"),
+        ("src/ui/info/FeedView.tsx", "feed author", "{item().author}"),
+        (
+            "src/ui/info/FeedView.tsx",
+            "feed absolute time",
+            "{absTime()}",
+        ),
+        (
+            "src/ui/info/BoardView.tsx",
+            "board row date",
+            "boardRowDate(c, p.sectionLabel)",
+        ),
+        (
+            "src/ui/info/BoardView.tsx",
+            "board VP clock",
+            "formatClockHms(runningSession()",
+        ),
+        (
+            "src/ui/info/BoardView.tsx",
+            "board run timestamp",
+            "formatRunTimestamp(entry.timestamp_seconds)",
+        ),
+        (
+            "src/ui/library/cells.tsx",
+            "library problem id",
+            "{props.row.id}",
+        ),
+        ("src/ui/library/cells.tsx", "library tags", "{tagText()}"),
+        (
+            "src/ui/notes/NotesView.tsx",
+            "note timestamp",
+            "formatRelativeTime(created(), locale())",
+        ),
+        (
+            "src/ui/practice/PracticeSettings.tsx",
+            "PracticeSettings hint",
+            "{props.hint ?? \"\"}",
+        ),
+        (
+            "src/ui/ai/AiSettingsPane.tsx",
+            "AiSettingsPane hint",
+            "{props.hint ?? \"\"}",
+        ),
+    ];
+
+    let mut violations = Vec::new();
+    for &(rel, slot_name, needle) in metadata_slots {
+        let path = manifest.join(rel);
+        let text =
+            std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("failed to read {rel}: {e}"));
+        let lines: Vec<&str> = text.lines().collect();
+        let mut matched = false;
+        for (idx, line) in lines.iter().enumerate() {
+            if !line.contains(needle) {
+                continue;
+            }
+            matched = true;
+            // Walk back up to 8 lines to the enclosing <Text / <TruncText opening tag.
+            let start = idx.saturating_sub(8);
+            for j in (start..=idx).rev() {
+                let candidate = lines[j];
+                if candidate.contains("text-muted-foreground")
+                    && !candidate.contains("placeholder:text-muted-foreground")
+                    && !candidate.contains("// muted-exempt:")
+                {
+                    violations.push(format!(
+                        "{rel}:{}: metadata slot `{slot_name}` uses `text-muted-foreground` (use `text-secondary-foreground`)",
+                        j + 1
+                    ));
+                }
+                if candidate.contains("<Text") || candidate.contains("<TruncText") {
+                    break;
+                }
+            }
+        }
+        if !matched {
+            violations.push(format!(
+                "{rel}: metadata guardrail needle `{needle}` for `{slot_name}` not found (update guardrail if refactored)"
+            ));
+        }
+    }
+
+    // v0.12 V3 guardrail: ScheduleView must not render platform color dots.
+    let schedule_text =
+        std::fs::read_to_string(manifest.join("src/ui/info/ScheduleView.tsx")).unwrap();
+    if schedule_text.contains("backgroundColor: plat().color") {
+        violations.push(
+            "src/ui/info/ScheduleView.tsx: platform color dot forbidden by v0.12 V3 (use plain secondary-foreground short label)".to_string(),
+        );
+    }
+
+    assert!(
+        violations.is_empty(),
+        "v0.12 V2/V3 metadata & platform-dot guardrail violations:\n{}",
+        violations.join("\n")
+    );
+}

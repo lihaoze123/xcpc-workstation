@@ -115,7 +115,7 @@ function PropRow(props: { label: string; testID?: string; children: JSX.Element 
     >
       <Text
         style={{ ...TYPE.caption, width: PROP_LABEL_W, flexShrink: 0, numberOfLines: 1, textOverflow: "ellipsis" }}
-        class="text-muted-foreground"
+        class="text-secondary-foreground"
       >
         {props.label}
       </Text>
@@ -284,9 +284,8 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
   const verdictColorClass = (v: string) => {
     const tone = verdictTone(v);
     if (tone === "ac") return "text-chart-2";
-    if (tone === "wa") return "text-destructive";
-    if (tone === "tle") return "text-chart-3";
-    return "text-muted-foreground";
+    if (tone === "wa" || tone === "tle") return "text-destructive";
+    return "text-secondary-foreground";
   };
 
   return (
@@ -312,7 +311,7 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
                   <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
                     <If when={vp().active}>
                       <View class="bg-primary" style={{ width: 6, height: 6, borderRadius: RADIUS.full, flexShrink: 0 }} />
-                      <Text style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], numberOfLines: 1 }} class="text-muted-foreground">
+                      <Text style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], numberOfLines: 1 }} class="text-secondary-foreground">
                         {t("training.practice.remaining", { time: formatClockHms(vp().remainingSec) })}
                       </Text>
                     </If>
@@ -366,7 +365,7 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
                       <Text
                         testID="practice-detail-code"
                         style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], numberOfLines: 1, textOverflow: "ellipsis" }}
-                        class="text-muted-foreground"
+                        class="text-secondary-foreground"
                       >
                         {codeText()}
                       </Text>
@@ -375,7 +374,7 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
                       <Text
                         testID="practice-detail-limits"
                         style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], numberOfLines: 1 }}
-                        class="text-muted-foreground"
+                        class="text-secondary-foreground"
                       >
                         {limitsLabel()}
                       </Text>
@@ -600,7 +599,7 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
 
                 {/* 3. Submissions timeline */}
                 <View class="border-b border-border" style={{ paddingHorizontal: SPACE[20], paddingVertical: SPACE[16], gap: SPACE[8] }}>
-                  <Text style={{ ...TYPE.caption, fontWeight: FONT_WEIGHT.semibold, numberOfLines: 1 }} class="text-muted-foreground">
+                  <Text style={{ ...TYPE.heading, numberOfLines: 1 }} class="text-foreground">
                     {t("training.practice.detail.submissions")}
                   </Text>
                   <If
@@ -613,36 +612,47 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
                   >
                     <View style={{ gap: SPACE[2] }}>
                       <Each of={submissions()} key={(s) => s.submission_id}>
-                        {(s) => (
-                          <View
-                            class="border-b border-border/60"
-                            style={{
-                              height: CONTROL.md,
-                              flexDirection: "row",
-                              alignItems: "center",
-                              gap: SPACE[8],
-                            }}
-                          >
-                            <Text
-                              style={{ ...TYPE.caption, fontWeight: FONT_WEIGHT.semibold, width: 52, flexShrink: 0, numberOfLines: 1 }}
-                              class={verdictColorClass(s().verdict)}
+                        {(s) => {
+                          const tone = () => verdictTone(s().verdict);
+                          return (
+                            <View
+                              class="border-b border-border/60"
+                              style={{
+                                height: CONTROL.md,
+                                flexDirection: "row",
+                                alignItems: "center",
+                                gap: SPACE[8],
+                              }}
                             >
-                              {verdictDisplayLabel(s().verdict, isEn())}
-                            </Text>
-                            <Text
-                              style={{ ...TYPE.caption, flex: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }}
-                              class="text-muted-foreground"
-                            >
-                              {s().language ?? ""}
-                            </Text>
-                            <Text
-                              style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], flexShrink: 0, numberOfLines: 1 }}
-                              class="text-muted-foreground"
-                            >
-                              {s().submitted_at > 0 ? formatRelUnix(s().submitted_at, isEn()) : ""}
-                            </Text>
-                          </View>
-                        )}
+                              <View style={{ width: 14, alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                                <If when={tone() === "ac"}>
+                                  <Icon name="check" size="sm" tone="chart-2" />
+                                </If>
+                                <If when={tone() === "wa" || tone() === "tle"}>
+                                  <Icon name="x" size="sm" tone="destructive" />
+                                </If>
+                              </View>
+                              <Text
+                                style={{ ...TYPE.caption, fontWeight: FONT_WEIGHT.semibold, width: 44, flexShrink: 0, numberOfLines: 1 }}
+                                class={verdictColorClass(s().verdict)}
+                              >
+                                {verdictDisplayLabel(s().verdict, isEn())}
+                              </Text>
+                              <Text
+                                style={{ ...TYPE.caption, flex: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }}
+                                class="text-secondary-foreground"
+                              >
+                                {s().language ?? ""}
+                              </Text>
+                              <Text
+                                style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], flexShrink: 0, numberOfLines: 1 }}
+                                class="text-secondary-foreground"
+                              >
+                                {s().submitted_at > 0 ? formatRelUnix(s().submitted_at, isEn()) : ""}
+                              </Text>
+                            </View>
+                          );
+                        }}
                       </Each>
                     </View>
                   </If>
@@ -651,7 +661,7 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
                 {/* 4. Linked Notes */}
                 <If when={notesEnabled()}>
                   <View class="border-b border-border" style={{ paddingHorizontal: SPACE[20], paddingVertical: SPACE[16], gap: SPACE[8] }}>
-                    <Text style={{ ...TYPE.caption, fontWeight: FONT_WEIGHT.semibold, numberOfLines: 1 }} class="text-muted-foreground">
+                    <Text style={{ ...TYPE.heading, numberOfLines: 1 }} class="text-foreground">
                       {t("training.practice.detail.notes")}
                     </Text>
                     <View style={{ gap: SPACE[4] }}>
@@ -705,7 +715,7 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
                 {/* 5. Sources (contest / sheet / active VP finish) */}
                 <If when={Boolean(e().contest || e().sheet || e().vp)}>
                   <View style={{ paddingHorizontal: SPACE[20], paddingVertical: SPACE[16], gap: SPACE[8] }}>
-                    <Text style={{ ...TYPE.caption, fontWeight: FONT_WEIGHT.semibold, numberOfLines: 1 }} class="text-muted-foreground">
+                    <Text style={{ ...TYPE.heading, numberOfLines: 1 }} class="text-foreground">
                       {t("training.practice.detail.sources")}
                     </Text>
                     <View style={{ gap: SPACE[4] }}>

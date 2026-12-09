@@ -110,7 +110,7 @@ function Label(props: { text: string; hint?: string }) {
         {props.text}
       </Text>
       <If when={props.hint}>
-        <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-muted-foreground">
+        <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-secondary-foreground">
           {props.hint ?? ""}
         </Text>
       </If>
@@ -353,7 +353,7 @@ export function PracticePane(props: {
           first
           trailing={
             <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[12] }}>
-              <Text style={{ ...TYPE.caption, numberOfLines: 1 }} class="text-muted-foreground">
+              <Text style={{ ...TYPE.caption, numberOfLines: 1 }} class="text-secondary-foreground">
                 {t("settings.practice.portsLabel")}
               </Text>
               <Input
@@ -572,7 +572,7 @@ export function PracticePane(props: {
               </View>
 
               <View style={{ gap: SPACE[6] }}>
-                <Text style={{ ...TYPE.caption, fontWeight: FONT_WEIGHT.semibold }} class="text-muted-foreground">
+                <Text style={{ ...TYPE.caption, fontWeight: FONT_WEIGHT.semibold }} class="text-secondary-foreground">
                   {t("settings.practice.layoutChipsLabel")}
                 </Text>
                 <View style={{ flexDirection: "row", flexWrap: "wrap", gap: SPACE[6] }}>
@@ -589,7 +589,7 @@ export function PracticePane(props: {
                     </Button>
                   ))}
                 </View>
-                <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-muted-foreground">
+                <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-secondary-foreground">
                   {t("settings.practice.layoutHint")}
                 </Text>
               </View>
@@ -621,7 +621,7 @@ export function PracticePane(props: {
                       : (layoutPreview().source_file.error ?? "")}
                   </TruncText>
                 </View>
-                <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-muted-foreground">
+                <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-secondary-foreground">
                   {t("settings.practice.layoutSourceFileHint")}
                 </Text>
               </View>
@@ -643,7 +643,7 @@ export function PracticePane(props: {
                     <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
                       <Text
                         style={{ width: 120, fontSize: FONT_SIZE.caption, fontFamily: MONO, numberOfLines: 1, textOverflow: "ellipsis" }}
-                        class="text-muted-foreground"
+                        class="text-secondary-foreground"
                       >
                         {platform}
                       </Text>

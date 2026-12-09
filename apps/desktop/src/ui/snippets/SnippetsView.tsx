@@ -304,7 +304,7 @@ export function SnippetsView(props: { active: boolean }) {
                   <Scroll style={{ maxHeight: 336 }}>
                     <View style={{ gap: SPACE[12] }}>
                       <View style={{ gap: SPACE[6] }}>
-                        <Text style={{ fontSize: FONT_SIZE.caption, fontWeight: FONT_WEIGHT.semibold }} class="text-muted-foreground">
+                        <Text style={{ fontSize: FONT_SIZE.caption, fontWeight: FONT_WEIGHT.semibold }} class="text-secondary-foreground">
                           {t("snippets.filter.all")}
                         </Text>
                         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: SPACE[4] }}>
@@ -340,7 +340,7 @@ export function SnippetsView(props: { active: boolean }) {
                       </View>
                       <If when={allTags().length > 0}>
                         <View style={{ gap: SPACE[6] }}>
-                          <Text style={{ fontSize: FONT_SIZE.caption, fontWeight: FONT_WEIGHT.semibold }} class="text-muted-foreground">
+                          <Text style={{ fontSize: FONT_SIZE.caption, fontWeight: FONT_WEIGHT.semibold }} class="text-secondary-foreground">
                             {t("snippets.newModal.tags")}
                           </Text>
                           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: SPACE[4] }}>
@@ -841,7 +841,7 @@ function SnippetDetailPane(props: {
           >
             <If when={deps().length > 0}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6] }}>
-                <Text style={{ fontSize: FONT_SIZE.caption }} class="text-muted-foreground">
+                <Text style={{ fontSize: FONT_SIZE.caption }} class="text-secondary-foreground">
                   {t("snippets.section.deps")}
                 </Text>
                 <Each of={deps()} key={(id) => id}>
@@ -851,7 +851,7 @@ function SnippetDetailPane(props: {
             </If>
             <If when={reverseDeps().length > 0}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6] }}>
-                <Text style={{ fontSize: FONT_SIZE.caption }} class="text-muted-foreground">
+                <Text style={{ fontSize: FONT_SIZE.caption }} class="text-secondary-foreground">
                   {t("snippets.section.reverseDeps")}
                 </Text>
                 <Each of={reverseDeps()} key={(id) => id}>
@@ -861,7 +861,7 @@ function SnippetDetailPane(props: {
             </If>
             <If when={relatedProblems().length > 0}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6] }}>
-                <Text style={{ fontSize: FONT_SIZE.caption }} class="text-muted-foreground">
+                <Text style={{ fontSize: FONT_SIZE.caption }} class="text-secondary-foreground">
                   {t("snippets.section.relatedProblems")}
                 </Text>
                 <Each of={relatedProblems()} key={(id) => id}>
@@ -1202,7 +1202,7 @@ function TrdDetailPane(props: {
           frozen() ? (
             <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[4] }}>
               <Lock closed size="sm" />
-              <Text style={{ fontSize: FONT_SIZE.caption }} class="text-muted-foreground">
+              <Text style={{ fontSize: FONT_SIZE.caption }} class="text-secondary-foreground">
                 {t("snippets.trd.finalized")}
               </Text>
             </View>
@@ -1217,7 +1217,7 @@ function TrdDetailPane(props: {
                 </Text>
               </If>
               <If when={!!detail()!.meta.date}>
-                <Text style={{ fontSize: FONT_SIZE.body, fontVariant: ["tabular-nums"] }} class="text-muted-foreground">
+                <Text style={{ fontSize: FONT_SIZE.body, fontVariant: ["tabular-nums"] }} class="text-secondary-foreground">
                   {detail()!.meta.date!}
                 </Text>
               </If>
