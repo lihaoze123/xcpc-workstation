@@ -2554,6 +2554,8 @@ export function SettingsView(props: { active?: boolean } = {}) {
                     />
                     <Text
                       style={{
+                        flex: 1,
+                        minWidth: 0,
                         fontSize: FONT_SIZE.body,
                         lineHeight: LINE_HEIGHT.body,
                         fontWeight: selected() ? FONT_WEIGHT.semibold : FONT_WEIGHT.regular,

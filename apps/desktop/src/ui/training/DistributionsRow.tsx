@@ -62,8 +62,9 @@ export function TagDistributionCard(props: {
         when={visible().length > 0}
         else={
           <SectionEmpty
+            align="start"
             message={t("training.tags.empty")}
-            style={{ height: 80, alignItems: "flex-start", justifyContent: "flex-start", paddingTop: SPACE[8] }}
+            style={{ height: 80, paddingTop: SPACE[8] }}
           />
         }
       >

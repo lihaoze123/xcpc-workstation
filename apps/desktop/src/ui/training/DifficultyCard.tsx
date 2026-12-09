@@ -3,7 +3,7 @@
 // into 提交 filtered to that level. No platform switch, no trend.
 
 import { Text, View } from "nsh";
-import { t } from "../i18n";
+import { locale, t } from "../i18n";
 import { FOCUS_RING, TruncText } from "../kit";
 import { SectionEmpty } from "../layout";
 import { DIFFICULTY_LEVELS, difficultyLabel } from "../logic";
@@ -68,6 +68,7 @@ export function DifficultyCard(props: {
   const unrated = () => props.distribution?.unrated ?? 0;
   const ratedTotal = () => levels().reduce((a, b) => a + b, 0);
   const maxCount = () => Math.max(1, ...levels(), unrated());
+  const labelWidth = () => (locale() === "en" ? 72 : 56);
   return (
     <View testID="training-trend-chart" style={{ flex: 1, minWidth: 320, gap: SPACE[12] }}>
       <SubTitle title={t("difficulty.title")} />
@@ -75,8 +76,9 @@ export function DifficultyCard(props: {
         when={ratedTotal() > 0}
         else={
           <SectionEmpty
+            align="start"
             message={t("training.difficulty.emptyRated")}
-            style={{ height: 80, alignItems: "flex-start", justifyContent: "flex-start", paddingTop: SPACE[8] }}
+            style={{ height: 80, paddingTop: SPACE[8] }}
           />
         }
       >
@@ -88,7 +90,7 @@ export function DifficultyCard(props: {
                 label={difficultyLabel(d())}
                 count={levels()[d() - 1] ?? 0}
                 max={maxCount()}
-                labelWidth={56}
+                labelWidth={labelWidth()}
                 onPress={() => props.onSelectLevel?.(d())}
               />
             )}
@@ -99,7 +101,7 @@ export function DifficultyCard(props: {
               label={t("difficulty.unrated")}
               count={unrated()}
               max={maxCount()}
-              labelWidth={56}
+              labelWidth={labelWidth()}
               muted
             />
           </If>

@@ -544,7 +544,7 @@ export function isHiddenInternalTag(tag: string): boolean {
 export function formatTagLabel(tag: string, isEn = false): string {
   if (isEn) return tag;
   const key = tag.trim().toLowerCase();
-  return TAG_ZH_LABELS[key] ?? tag;
+  return TAG_ZH_LABELS[key] ?? TAG_ZH_LABELS[key.replace(/[-_]+/g, " ")] ?? tag;
 }
 
 /** Generates clean round Y-axis tick values covering `[minY, maxY]` (including 3000+). */

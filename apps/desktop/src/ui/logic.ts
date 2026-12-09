@@ -531,7 +531,7 @@ export function errorCopy(code: string | null | undefined, raw?: string | null):
     case "missing_testdata":
       return { message: t("error.missingTestdata"), next: t("error.missingTestdataNext"), rule: true };
     case "pdf_compile_failed":
-      return { message: t("error.pdfCompileFailed"), next: t("error.pdfCompileFailedNext"), rule };
+      return { message: t("error.pdfCompileFailed"), next: raw || t("error.pdfCompileFailedNext"), rule };
     case "invalid_format":
       return { message: t("error.invalidFormat"), rule };
     case "unsupported":

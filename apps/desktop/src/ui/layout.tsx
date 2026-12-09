@@ -717,10 +717,11 @@ export function FilterEmpty(props: {
 }
 
 /** Block / card / panel-level empty state (Phase 6F §3): a single muted line, no icon. */
-export function SectionEmpty(props: { message: string; style?: StyleProp<ViewStyle> }) {
+export function SectionEmpty(props: { message: string; align?: "center" | "start"; style?: StyleProp<ViewStyle> }) {
+  const isStart = () => props.align === "start";
   return (
-    <View style={[{ paddingHorizontal: SPACE[16], paddingVertical: SPACE[20], alignItems: "center", justifyContent: "center" }, props.style]}>
-      <Text style={TYPE.caption} class="text-muted-foreground">
+    <View style={[{ paddingHorizontal: SPACE[16], paddingVertical: SPACE[20], alignItems: isStart() ? "flex-start" : "center", justifyContent: isStart() ? "flex-start" : "center" }, props.style]}>
+      <Text style={[TYPE.caption, { textAlign: isStart() ? "left" : "center" }]} class="text-muted-foreground">
         {props.message}
       </Text>
     </View>
@@ -781,6 +782,7 @@ export function SectionRow(props: {
   trailing?: JSX.Element;
   first?: boolean;
   divided?: boolean;
+  wrap?: boolean;
   style?: StyleProp<ViewStyle>;
 }) {
   const showBorder = () => Boolean(props.divided) && !props.first;
@@ -794,6 +796,7 @@ export function SectionRow(props: {
           paddingTop: props.divided ? SPACE[12] : SPACE[2],
           paddingBottom: props.divided ? SPACE[12] : SPACE[2],
           flexDirection: "row",
+          flexWrap: props.wrap ? "wrap" : undefined,
           alignItems: "center",
           gap: SPACE[12],
           borderTopWidth: showBorder() ? 1 : 0,
@@ -802,7 +805,7 @@ export function SectionRow(props: {
       ]}
       class={showBorder() ? "border-border" : undefined}
     >
-      <View style={{ flex: 1, minWidth: 0 }}>{props.children}</View>
+      <View style={{ flex: 1, minWidth: props.wrap ? 180 : 0 }}>{props.children}</View>
       {props.trailing}
     </View>
   );

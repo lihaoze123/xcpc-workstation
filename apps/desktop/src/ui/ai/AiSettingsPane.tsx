@@ -646,6 +646,7 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
             </SectionRow>
 
             <SectionRow
+              wrap
               trailing={
                 <Input
                   testID="ai-proxy-input"
@@ -657,6 +658,7 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
                   class={INPUT_CLASS}
                   style={{
                     width: 240,
+                    maxWidth: "100%",
                     height: CONTROL.md,
                     borderRadius: RADIUS.sm,
                     paddingHorizontal: SPACE[8],
