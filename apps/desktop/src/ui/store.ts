@@ -345,9 +345,8 @@ export function setAiEnabled(enabled: boolean) {
 }
 
 export type AiExecutionMode = "ask" | "agent";
-export const AI_PANEL_MIN_WIDTH = 320;
-export const AI_PANEL_MAX_WIDTH = 560;
-export const AI_PANEL_DEFAULT_WIDTH = 380;
+import { AI_PANEL_DEFAULT_WIDTH, AI_PANEL_MAX_WIDTH, AI_PANEL_MIN_WIDTH } from "./tokens";
+export { AI_PANEL_DEFAULT_WIDTH, AI_PANEL_MAX_WIDTH, AI_PANEL_MIN_WIDTH };
 
 export function clampAiPanelWidth(w: number): number {
   if (!Number.isFinite(w)) return AI_PANEL_DEFAULT_WIDTH;
@@ -775,7 +774,35 @@ export function goSpace(next: Space) {
 
 // ── Phase 9A/9B/9C: Info Hub navigation state ────────────────────────────────
 
-export const infoSubTab = signal<"feed" | "nav" | "schedule" | "board" | "wiki">("nav");
+export type InfoSubTab = "schedule" | "board" | "wiki" | "feed" | "nav";
+const INFO_SUB_TAB_STORAGE_KEY = "xcpc.infoSubTab.v1";
+const VALID_INFO_SUB_TABS: ReadonlySet<string> = new Set(["schedule", "board", "wiki", "feed", "nav"]);
+
+export const infoSubTab = signal<InfoSubTab>("schedule");
+let infoSubTabExplicitlySet = false;
+
+export function setInfoSubTab(tab: InfoSubTab) {
+  infoSubTabExplicitlySet = true;
+  infoSubTab.set(tab);
+  try {
+    void Storage.setItem(INFO_SUB_TAB_STORAGE_KEY, tab).catch(() => {});
+  } catch {
+    // Headless test environments may not expose Storage.
+  }
+}
+
+// Restore last visited Info sub-tab asynchronously on launch (default: "schedule").
+try {
+  void Storage.getItem(INFO_SUB_TAB_STORAGE_KEY)
+    .then((raw) => {
+      if (!infoSubTabExplicitlySet && raw && VALID_INFO_SUB_TABS.has(raw)) {
+        infoSubTab.set(raw as InfoSubTab);
+      }
+    })
+    .catch(() => {});
+} catch {
+  // Headless test environments may not expose Storage.
+}
 export const infoRevision = signal(0);
 export const infoSourceManagerOpen = signal(false);
 export const infoSyncTrigger = signal(0);
@@ -819,12 +846,12 @@ export function bumpInfoRevision() {
 }
 
 export function goInfo(
-  tab?: "feed" | "nav" | "schedule" | "board" | "wiki",
+  tab?: InfoSubTab,
   opts?: { openSourceManager?: boolean; triggerSync?: boolean },
 ) {
   if (spaceHidden("info")) return;
   batch(() => {
-    if (tab) infoSubTab.set(tab);
+    if (tab) setInfoSubTab(tab);
     if (opts?.openSourceManager) infoSourceManagerOpen.set(true);
     if (opts?.triggerSync) infoSyncTrigger.set(infoSyncTrigger() + 1);
   });
@@ -834,7 +861,7 @@ export function goInfo(
 export function goInfoWiki(target?: Omit<WikiFocusTargetState, "seq">) {
   if (spaceHidden("info")) return;
   batch(() => {
-    infoSubTab.set("wiki");
+    setInfoSubTab("wiki");
     if (target) {
       wikiFocusTarget.set({ ...target, seq: ++wikiFocusSeq });
     }
@@ -1090,20 +1117,57 @@ function adopt(next: WorkspaceInfo, failContext: string) {
   return true;
 }
 
-/** The system's folder dialog, then the workspace there. */
-export async function pickWorkspace() {
-  const before = info().root;
-  const next = await preview.pickWorkspace({
-    title: t("dialog.pickWorkspace.title"),
-    buttonLabel: t("dialog.pickWorkspace.button"),
+/** Non-empty non-workspace folder awaiting user confirmation before initialization (D6). */
+export const pendingInitFolder = signal<string | undefined>(undefined);
+
+/** Unified "Open Folder…" flow (D6):
+ *  - Existing workspace (`workspace.toml` present) → open directly.
+ *  - Empty directory → initialize silently & open.
+ *  - Non-empty non-workspace directory → prompt confirmation via `pendingInitFolder`.
+ */
+export async function openFolder() {
+  const picked = await preview.pickFolder({
+    title: t("dialog.pickFolder.title"),
+    buttonLabel: t("dialog.pickFolder.button"),
   });
-  if (next.root === before && !next.error) return;
-  if (next.root === "" && !next.error) return; // cancelled with none open
-  if (next.root === before && next.error) {
-    openError.set({ error: next.error, context: t("ctx.openWorkspace") });
+  if (picked.cancelled) return;
+  if (picked.error) {
+    openError.set({ error: picked.error, context: t("ctx.openWorkspace") });
     return;
   }
-  adopt(next, t("ctx.openWorkspace"));
+  if (picked.isWorkspace && picked.workspaceRoot) {
+    adopt(preview.openWorkspace(picked.workspaceRoot, false), t("ctx.openWorkspace"));
+    return;
+  }
+  const inspect = (preview as { inspectFolder?: (path: string) => string }).inspectFolder;
+  const kind = typeof inspect === "function" ? inspect.call(preview, picked.path) : "empty";
+  if (kind === "workspace") {
+    adopt(preview.openWorkspace(picked.path, false), t("ctx.openWorkspace"));
+    return;
+  }
+  if (kind === "non_empty") {
+    pendingInitFolder.set(picked.path);
+    return;
+  }
+  adopt(preview.initWorkspace(picked.path, null), t("ctx.newWorkspace"));
+}
+
+/** Confirms initializing the pending non-empty directory as a new workspace (D6). */
+export function confirmInitPendingFolder() {
+  const dir = pendingInitFolder();
+  pendingInitFolder.set(undefined);
+  if (!dir) return;
+  adopt(preview.initWorkspace(dir, null), t("ctx.newWorkspace"));
+}
+
+/** Dismisses the non-empty folder initialization confirmation dialog (D6). */
+export function cancelInitPendingFolder() {
+  pendingInitFolder.set(undefined);
+}
+
+/** The system's folder dialog, unified with `openFolder()` (D6). */
+export async function pickWorkspace() {
+  return openFolder();
 }
 
 /** A folder to make a workspace in: opens it when it already is one. */

@@ -431,7 +431,7 @@ export function SnippetsView(props: { active: boolean }) {
                     <Each of={filteredSnippets()} key={(s) => s.slug}>
                       {(s) => {
                         const selected = () => s().slug === selectedSnippetSlug();
-                          const needsStatusNote = () => s().has_code && (s().status === "unverified" || s().status === "failed");
+                          const isFailed = () => s().has_code && s().status === "failed";
                           return (
                             <View
                               testID={`snippet-row-${s().slug}`}
@@ -460,19 +460,21 @@ export function SnippetsView(props: { active: boolean }) {
                               >
                                 {s().title}
                               </TruncText>
-                              <If when={needsStatusNote()}>
+                              <If when={isFailed()}>
                                 <Text
                                   style={{ fontSize: FONT_SIZE.caption, numberOfLines: 1 }}
-                                  class={s().status === "failed" ? "text-destructive" : "text-muted-foreground"}
+                                  class="text-destructive"
                                 >
-                                  {s().status === "failed" ? t("snippets.status.failed") : t("snippets.status.unverified")}
+                                  {t("snippets.status.failed")}
                                 </Text>
                               </If>
                             </View>
-                            <StatusMark
-                              kind={snippetMark(s().status, s().has_code)}
-                              tooltip={s().status === "failed" && s().has_code ? tip(t("snippets.status.failed")) : undefined}
-                            />
+                            <If when={isFailed()}>
+                              <StatusMark
+                                kind={snippetMark(s().status, s().has_code)}
+                                tooltip={tip(t("snippets.status.failed"))}
+                              />
+                            </If>
                           </View>
                         );
                     }}
@@ -856,11 +858,10 @@ function SnippetDetailPane(props: {
                   }}
                 />
               </If>
-              <Btn variant="primary" icon="pencil" label={t("common.edit")} onPress={() => openSnippetStudio(props.slug)} />
               <If when={hasCode()}>
                 <Btn
                   testID="snippet-copy-single-file-btn"
-                  variant="outline"
+                  variant="primary"
                   icon={copiedFlag.active() ? "check" : "copy"}
                   label={copiedFlag.active() ? t("snippets.action.copied") : t("snippets.action.copySingleFile")}
                   onPress={copyBundled}
@@ -875,6 +876,13 @@ function SnippetDetailPane(props: {
                   style={{ minWidth: 96 }}
                 />
               </If>
+              <Btn
+                testID="snippet-edit-btn"
+                variant={hasCode() ? "outline" : "primary"}
+                icon="pencil"
+                label={t("common.edit")}
+                onPress={() => openSnippetStudio(props.slug)}
+              />
               <AppMenu
                 align="end"
                 entries={moreEntries()}
@@ -1388,7 +1396,7 @@ function TrdDetailPane(props: {
             controller={(c) => {
               canvasCtrl = c;
             }}
-            readerMode
+            hud
             active={props.active}
           />
         </ResizablePanel>

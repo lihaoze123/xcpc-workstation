@@ -46,7 +46,9 @@ import {
   activeRevision,
   brandReplayOpen,
   cachedPluginsOverview,
+  cancelInitPendingFolder,
   closeWorkspace,
+  confirmInitPendingFolder,
   ensureToolchainLoaded,
   errorOf,
   globalLastSyncedAt,
@@ -54,9 +56,10 @@ import {
   info,
   notifyPluginsChanged,
   openError,
+  openFolder,
   openGetMore,
   openRecent,
-  pickWorkspace,
+  pendingInitFolder,
   pluginsRevision,
   preview,
   quickStartPersonalWorkspace,
@@ -64,7 +67,6 @@ import {
   refreshPluginsOverview,
   refreshToolchain,
   removeRecentWorkspace,
-  requestNewWorkspace,
   resetEditorTypography,
   selectThemePreset,
   setGlobalLastSyncedAt,
@@ -120,7 +122,7 @@ import {
 } from "./studio/buildLogic";
 
 import { NavLayoutPane } from "./NavLayoutPane";
-import { CONTROL, FONT_SIZE, FONT_WEIGHT, ICON_SIZE, LINE_HEIGHT, RADIUS, ROW, SPACE } from "./tokens";
+import { CONTROL, FONT_SIZE, FONT_WEIGHT, ICON_SIZE, LINE_HEIGHT, RADIUS, ROW, SPACE, TYPE } from "./tokens";
 interface SettingsNavItem {
   readonly id: SettingsSection;
   readonly labelKey: MessageKey;
@@ -438,10 +440,47 @@ function WorkspacePane(props: { active: boolean }) {
           <ErrorDisplay error={sectionError()} onDismiss={clearErrors} />
         </If>
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: SPACE[8] }}>
-          <Btn label={t("settings.workspace.openExisting")} icon="folderOpen" onPress={() => void pickWorkspace()} />
-          <Btn label={t("settings.workspace.newWorkspace")} icon="folderPlus" onPress={() => requestNewWorkspace()} />
+          <Btn
+            testID="settings-workspace-open-folder"
+            label={t("brand.openFolder")}
+            icon="folderOpen"
+            tooltip={tip(t("brand.openFolder"), "mod+o")}
+            onPress={() => void openFolder()}
+          />
         </View>
       </Section>
+
+      <Modal
+        open={Boolean(pendingInitFolder())}
+        onClose={cancelInitPendingFolder}
+        width={420}
+        testID="settings-init-non-empty-folder-modal"
+      >
+        <View style={{ padding: SPACE[20], gap: SPACE[16] }}>
+          <DialogHeader
+            icon="folderPlus"
+            title={t("dialog.initNonEmptyFolder.title")}
+            description={t("dialog.initNonEmptyFolder.desc")}
+          />
+          <If when={Boolean(pendingInitFolder())}>
+            <Text
+              style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption, numberOfLines: 1, textOverflow: "ellipsis" }}
+              class="text-muted-foreground"
+            >
+              {abbreviateHome(pendingInitFolder() ?? "")}
+            </Text>
+          </If>
+          <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: SPACE[8] }}>
+            <Btn variant="outline" label={t("common.cancel")} onPress={cancelInitPendingFolder} />
+            <Btn
+              testID="settings-init-non-empty-folder-confirm"
+              variant="primary"
+              label={t("dialog.initNonEmptyFolder.confirm")}
+              onPress={confirmInitPendingFolder}
+            />
+          </View>
+        </View>
+      </Modal>
 
       <Section
         title={t("settings.mcp.title")}
@@ -1895,17 +1934,20 @@ function AccountsPane() {
                   size="sm"
                   icon="refreshCw"
                   disabled={syncing() || !hasConfiguredAccount()}
+                  style={syncing() || !hasConfiguredAccount() ? { opacity: 0.42 } : undefined}
                   tooltip={!hasConfiguredAccount() ? tip(t("settings.plugins.fillAccountFirst")) : undefined}
                   onPress={() => void runManualSync(false)}
                 />
-                <AppMenu
-                  align="end"
-                  entries={syncMoreEntries()}
-                  onSelect={(id) => {
-                    if (id === "fullSync") void runManualSync(true);
-                  }}
-                  trigger={<MoreTrigger testID="plugins-sync-more" />}
-                />
+                <View style={syncing() || !hasConfiguredAccount() ? { opacity: 0.42, pointerEvents: "none" } : undefined}>
+                  <AppMenu
+                    align="end"
+                    entries={syncMoreEntries()}
+                    onSelect={(id) => {
+                      if (id === "fullSync") void runManualSync(true);
+                    }}
+                    trigger={<MoreTrigger testID="plugins-sync-more" />}
+                  />
+                </View>
               </View>
             }
           >
@@ -2172,13 +2214,21 @@ export function AppearancePane(props: {
         </SectionRow>
       </View>
 
-      <Section
-        separated
-        title={t("settings.nav.sidebar")}
-        description={t("settings.navLayout.desc")}
+      <View
+        testID="settings-appearance-sidebar-section"
+        class="border-t border-border"
+        style={{ marginTop: SPACE[8], paddingTop: SPACE[32], gap: SPACE[16] }}
       >
+        <View style={{ gap: SPACE[4] }}>
+          <Text style={TYPE.title} class="text-foreground">
+            {t("settings.nav.sidebar")}
+          </Text>
+          <Text style={TYPE.caption} class="text-muted-foreground">
+            {t("settings.navLayout.desc")}
+          </Text>
+        </View>
         <NavLayoutPane />
-      </Section>
+      </View>
 
       <EditorTypographySection />
     </View>
@@ -2198,10 +2248,15 @@ function EditorTypographySection() {
   const incLineHeight = () => updateEditorLineHeight(Math.min(MAX_LINE_HEIGHT, Number((editorLineHeight() + LINE_HEIGHT_STEP).toFixed(2))));
 
   return (
-    <Section
-      separated
-      title={t("settings.nav.editor")}
-      trailing={
+    <View
+      testID="settings-appearance-editor-section"
+      class="border-t border-border"
+      style={{ marginTop: SPACE[8], paddingTop: SPACE[32], gap: SPACE[16] }}
+    >
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: SPACE[8] }}>
+        <Text style={TYPE.title} class="text-foreground">
+          {t("settings.nav.editor")}
+        </Text>
         <If when={!isDefaultTypography()}>
           <Btn
             testID="editor-reset-typography"
@@ -2211,8 +2266,7 @@ function EditorTypographySection() {
             onPress={resetEditorTypography}
           />
         </If>
-      }
-    >
+      </View>
       <View testID="settings-editor-typography" style={{ gap: SPACE[16] }}>
         <SectionRow
           first
@@ -2288,7 +2342,7 @@ function EditorTypographySection() {
           </View>
         </SectionRow>
       </View>
-    </Section>
+    </View>
   );
 }
 

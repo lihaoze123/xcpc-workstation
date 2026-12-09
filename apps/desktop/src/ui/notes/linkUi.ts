@@ -13,7 +13,7 @@ export const LINK_ICON: Record<NoteLinkKind, IconName> = {
   problems: "flag",
   vps: "trophy",
   wikis: "bookOpen",
-  skills: "activity",
+  skills: "combine",
   snippets: "codeXml",
 };
 

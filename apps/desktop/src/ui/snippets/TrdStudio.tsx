@@ -55,7 +55,6 @@ export function TrdStudio(props: { active: boolean }) {
   const newChapterTitle = signal("");
   const exporting = signal(false);
   let canvasCtrl: CanvasController | undefined;
-  let fittedForId = "";
 
   const exportedFlag = createTransientFlag(1800);
   const finalizeOpen = signal(false);
@@ -703,13 +702,6 @@ export function TrdStudio(props: { active: boolean }) {
             request={previewRequest}
             controller={(c) => {
               canvasCtrl = c;
-            }}
-            onResult={(r) => {
-              const id = trdId();
-              if (r.pages.length > 0 && id && fittedForId !== id) {
-                fittedForId = id;
-                setTimeout(() => canvasCtrl?.fitWidth(), 0);
-              }
             }}
             hud
             active={props.active}

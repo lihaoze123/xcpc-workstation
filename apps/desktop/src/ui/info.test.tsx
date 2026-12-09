@@ -205,10 +205,12 @@ function makeNavEntry(partial: Partial<NavEntry> & Pick<NavEntry, "id" | "title"
 }
 
 describe("Phase 9A Info Hub refinement: default tab, table layout, search & custom entry", () => {
-  test("defaults Info Hub sub-tab to Directory (nav) first", () => {
-    expect(infoSubTab()).toBe("nav");
+  test("defaults Info Hub sub-tab to Schedule (schedule) first (D7)", () => {
+    expect(infoSubTab()).toBe("schedule");
+    expect(zhCN["info.tab.schedule"]).toBe("赛程");
     expect(zhCN["info.tab.nav"]).toBe("导航");
     expect(zhCN["info.tab.feed"]).toBe("动态");
+    expect(en["info.tab.schedule"]).toBe("Schedule");
     expect(en["info.tab.nav"]).toBe("Directory");
     expect(en["info.tab.feed"]).toBe("Feed");
     expect(zhCN["info.feed.emptyNoSources.cta"]).toBe("添加订阅");

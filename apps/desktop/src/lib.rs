@@ -255,6 +255,12 @@ impl Preview {
         self.app.open_workspace(path, read_only).into()
     }
 
+    /// Classifies `path` as `"workspace"`, `"empty"`, or `"non_empty"` for the unified
+    /// "Open Folder" flow (D6).
+    pub fn inspect_folder(&self, path: String) -> String {
+        self.app.inspect_folder(&path)
+    }
+
     /// Initializes a new XCPC workspace at `path` (creating `workspace.toml`, `problems/`,
     /// `contests/`, `.gitignore`, and a static `AGENTS.md` if absent) and switches to it.
     pub fn init_workspace(&self, path: String, template: Option<String>) -> WorkspaceInfo {

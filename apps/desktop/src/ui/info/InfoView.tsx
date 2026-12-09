@@ -26,6 +26,7 @@ import {
   infoSyncTrigger,
   preview,
   refresh,
+  setInfoSubTab,
 } from "../store";
 import { showToast } from "../Toast";
 import { BoardView } from "./BoardView";
@@ -180,14 +181,14 @@ export function InfoView(props: { active: boolean }) {
       <SpaceTabs
         testID="info-toolbar"
         items={[
-          { value: "nav" as const, label: t("info.tab.nav"), testID: "info-tab-nav" },
-          { value: "feed" as const, label: t("info.tab.feed"), testID: "info-tab-feed" },
           { value: "schedule" as const, label: t("info.tab.schedule"), testID: "info-tab-schedule" },
           { value: "board" as const, label: t("info.tab.board"), testID: "info-tab-board" },
           { value: "wiki" as const, label: t("info.tab.wiki"), testID: "info-tab-wiki" },
+          { value: "feed" as const, label: t("info.tab.feed"), testID: "info-tab-feed" },
+          { value: "nav" as const, label: t("info.tab.nav"), testID: "info-tab-nav" },
         ]}
         value={infoSubTab()}
-        onChange={(v) => infoSubTab.set(v)}
+        onChange={(v) => setInfoSubTab(v)}
         trailing={
           <>
             <If when={infoSubTab() !== "wiki" && infoSubTab() !== "schedule" && !boardDeep() && hasTabSources()}>

@@ -206,11 +206,10 @@ export function snippetStatusStyle(
   }
 }
 
-/** The list / title status mark (Phase 8F-Refine G-6): only conclusions — failed or passed. */
-export function snippetMark(status: SnippetVerifyStatus, hasCode: boolean): "issues" | "passed" | "none" {
+/** The list / title status mark (D8): show red signal ONLY when verification failed; hide passed/unverified. */
+export function snippetMark(status: SnippetVerifyStatus, hasCode: boolean): "issues" | "none" {
   if (!hasCode) return "none";
   if (status === "failed") return "issues";
-  if (status === "passed") return "passed";
   return "none";
 }
 

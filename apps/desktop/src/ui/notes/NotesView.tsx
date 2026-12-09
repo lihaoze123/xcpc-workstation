@@ -6,7 +6,7 @@
 //   Core-rendered `TextView`, fold toggle, link chips, pin/unpin, promote-to-snippet, and
 //   fullscreen reading / split-pane live-preview editor overlay.
 
-import { batch, cleanup, computed, effect, Scroll, signal, Text, untracked, View } from "nsh";
+import { batch, cleanup, computed, effect, Scroll, signal, Text, untracked, View, type JSX } from "nsh";
 import { insertContent } from "nsh/base";
 import { RichMarkdownEditor, type RichMarkdownEditorRef } from "../editor";
 import { Icon } from "../Icon";
@@ -91,6 +91,8 @@ function NoteComposer(props: {
   initialLinks?: DraftLink[];
   /** Text a new note starts with (e.g. 「用时 23:41」 from the practice window). */
   initialBody?: { text: string; seq: number };
+  /** Optional leading control in the toolbar row (e.g. sidebar toggle on the top composer). */
+  leading?: JSX.Element;
   onDone: (note?: NoteView) => void;
   onOpenFullscreen: (draft: { note?: NoteView; body: string; links: DraftLink[] }) => void;
   testID?: string;
@@ -310,6 +312,7 @@ function NoteComposer(props: {
         )}
       />
       <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6], minHeight: CONTROL.sm }}>
+        {props.leading}
         <NoteInsertMenu
           testID={editing ? "notes-card-editor-add-asset" : "notes-composer-add-asset"}
           onAction={handleInsertAction}
@@ -563,6 +566,16 @@ export function NotesView(props: { active: boolean }) {
 
   const pinnedCount = () => data().pinned ?? 0;
 
+  // Per-category counts across the workspace (B12: shown on every category, muted when 0).
+  const kindCounts = computed<Record<NoteLinkKind, number>>(() => {
+    void rev();
+    const out = {} as Record<NoteLinkKind, number>;
+    for (const k of NOTE_LINK_KINDS) {
+      out[k] = notesList({ link_kind: k, limit: 0 }).total;
+    }
+    return out;
+  });
+
   // If the last pinned note is unpinned while viewing the pinned filter, return to all notes.
   effect(() => {
     if (pinnedOnly() && pinnedCount() === 0) {
@@ -714,7 +727,7 @@ export function NotesView(props: { active: boolean }) {
           testID="notes-tag-all"
           icon="list"
           label={t("notes.allNotes")}
-          count={data().all > 0 ? data().all : undefined}
+          count={data().all}
           active={!tag() && !pinnedOnly() && !linkKind()}
           onPress={() =>
             batch(() => {
@@ -749,6 +762,7 @@ export function NotesView(props: { active: boolean }) {
               testID={`notes-kind-${k()}`}
               icon={LINK_ICON[k()]}
               label={t(`notes.kind.${k()}`)}
+              count={kindCounts()[k()]}
               active={linkKind() === k() && !tag() && !pinnedOnly()}
               onPress={() =>
                 batch(() => {
@@ -802,10 +816,6 @@ export function NotesView(props: { active: boolean }) {
         else={
           <WithSidebar open={sidebarOpen("notes")} width="wide" testID="notes-sidebar" sidebar={sidebar}>
             <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
-              <Toolbar>
-                <SidebarToggle testID="notes-sidebar-toggle" open={sidebarOpen("notes")} onToggle={() => setSidebarOpen("notes", !sidebarOpen("notes"))} />
-                <View style={{ flex: 1 }} />
-              </Toolbar>
               <Scroll
                 testID="notes-scroll"
                 style={{ flex: 1, minHeight: 0 }}
@@ -817,12 +827,26 @@ export function NotesView(props: { active: boolean }) {
                 contentStyle={{ paddingHorizontal: GUTTER, paddingTop: SPACE[24], paddingBottom: SPACE[48], alignItems: "center" }}
               >
                 <View style={{ width: "100%", maxWidth: COLUMN_W, gap: SPACE[12] }}>
-                  <If when={!readOnly()}>
+                  <If
+                    when={!readOnly()}
+                    else={
+                      <View style={{ flexDirection: "row", alignItems: "center", minHeight: CONTROL.sm }}>
+                        <SidebarToggle testID="notes-sidebar-toggle" open={sidebarOpen("notes")} onToggle={() => setSidebarOpen("notes", !sidebarOpen("notes"))} />
+                      </View>
+                    }
+                  >
                     <NoteComposer
                       testID="notes-composer"
                       active={() => props.active && !editingId() && !fullscreen()}
                       initialLinks={initialLinks()}
                       initialBody={notesContext()?.body ? { text: notesContext()!.body!, seq: notesContext()!.seq } : undefined}
+                      leading={
+                        <SidebarToggle
+                          testID="notes-sidebar-toggle"
+                          open={sidebarOpen("notes")}
+                          onToggle={() => setSidebarOpen("notes", !sidebarOpen("notes"))}
+                        />
+                      }
                       onDone={() => {}}
                       onOpenFullscreen={(draft) =>
                         fullscreen.set({

@@ -252,6 +252,14 @@ impl AppController {
         }
     }
 
+    /// Inspects a folder to decide how the unified "Open Folder" flow should handle it:
+    /// - `"workspace"`: already an XCPC workspace (`workspace.toml` in `path` or an ancestor) → open directly.
+    /// - `"empty"`: empty (or not-yet-created) directory → initialize silently & open.
+    /// - `"non_empty"`: contains other files and is not a workspace → prompt user confirmation before initializing.
+    pub fn inspect_folder(&self, path: &str) -> String {
+        classify_workspace_folder(Path::new(path)).to_owned()
+    }
+
     /// Initializes a new XCPC workspace at `path` (creating `workspace.toml`, `problems/`,
     /// `contests/`, `.gitignore`, and a static `AGENTS.md` if absent) and switches to it.
     pub fn init_workspace(&self, path: String, template: Option<String>) -> WorkspaceInfo {
@@ -2696,5 +2704,80 @@ pub fn normalize_system_locale(raw: &str) -> &'static str {
     }
 }
 
+/// Classifies `dir` for the unified "Open Folder" entry point (D6):
+/// - `"workspace"` if `dir` contains `workspace.toml` (or lies inside an existing workspace),
+/// - `"empty"` if `dir` does not exist or has zero directory entries,
+/// - `"non_empty"` if `dir` has existing files/subdirectories and is not a workspace.
+pub fn classify_workspace_folder(dir: &Path) -> &'static str {
+    if dir.join("workspace.toml").is_file() || Workspace::discover(dir, false).is_ok() {
+        return "workspace";
+    }
+    if !dir.exists() {
+        return "empty";
+    }
+    match std::fs::read_dir(dir) {
+        Ok(mut entries) => {
+            if entries.next().is_some() {
+                "non_empty"
+            } else {
+                "empty"
+            }
+        }
+        Err(_) => "non_empty",
+    }
+}
+
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod folder_inspect_tests {
+    use super::{AppController, classify_workspace_folder};
+
+    #[test]
+    fn classify_workspace_folder_distinguishes_workspace_empty_and_non_empty() {
+        let base = std::env::temp_dir().join(format!(
+            "xcpc-folder-inspect-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&base).unwrap();
+
+        // 1. Empty directory → "empty"
+        let empty_dir = base.join("empty");
+        std::fs::create_dir_all(&empty_dir).unwrap();
+        assert_eq!(classify_workspace_folder(&empty_dir), "empty");
+
+        // 2. Non-existent directory → "empty"
+        let missing_dir = base.join("does-not-exist");
+        assert_eq!(classify_workspace_folder(&missing_dir), "empty");
+
+        // 3. Non-empty non-workspace directory → "non_empty"
+        let non_empty_dir = base.join("other-files");
+        std::fs::create_dir_all(&non_empty_dir).unwrap();
+        std::fs::write(non_empty_dir.join("notes.txt"), "hello").unwrap();
+        assert_eq!(classify_workspace_folder(&non_empty_dir), "non_empty");
+
+        // 4. Existing workspace (and nested child inside it) → "workspace"
+        let ws_dir = base.join("my-ws");
+        std::fs::create_dir_all(&ws_dir).unwrap();
+        xcpc_storage::init_workspace_with_template(&ws_dir, None).unwrap();
+        assert_eq!(classify_workspace_folder(&ws_dir), "workspace");
+        let nested = ws_dir.join("problems");
+        assert_eq!(classify_workspace_folder(&nested), "workspace");
+
+        // 5. AppController::inspect_folder delegates cleanly
+        let app = AppController::new(None);
+        assert_eq!(app.inspect_folder(&empty_dir.to_string_lossy()), "empty");
+        assert_eq!(
+            app.inspect_folder(&non_empty_dir.to_string_lossy()),
+            "non_empty"
+        );
+        assert_eq!(app.inspect_folder(&ws_dir.to_string_lossy()), "workspace");
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}

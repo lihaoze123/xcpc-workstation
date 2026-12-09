@@ -26,20 +26,23 @@ import { t } from "./i18n";
 import { Icon } from "./Icon";
 import { Btn, FOCUS_RING, tip } from "./kit";
 import { abbreviateHome, pathBase } from "./logic";
+import { DialogHeader, Modal } from "./Modal";
 
 // Documented exception (§8.5): brand intro stagger uses an exponential ease-out curve.
 const EASE_EXPO_CURVE = Easing.bezier(0.16, 1, 0.3, 1);
 import { formatAppVersion, readAboutInfo } from "./SettingsView";
 import {
+  cancelInitPendingFolder,
+  confirmInitPendingFolder,
   defaultPersonalWorkspaceDir,
   info,
   openError,
+  openFolder,
   openRecent,
-  pickWorkspace,
+  pendingInitFolder,
   preview,
   quickStartPersonalWorkspace,
   removeRecentWorkspace,
-  requestNewWorkspace,
   workspaceVersion,
 } from "./store";
 import { showToast } from "./Toast";
@@ -181,16 +184,6 @@ export function NoWorkspaceView(props: NoWorkspaceViewProps) {
     }
   };
 
-  const handleNew = () => {
-    if (props.replayOnly || visibleStage() < 2) {
-      snapToFinal();
-      return;
-    }
-    snapToFinal();
-    if (props.onNew) props.onNew();
-    else requestNewWorkspace();
-  };
-
   const handleOpen = () => {
     if (props.replayOnly || visibleStage() < 2) {
       snapToFinal();
@@ -198,7 +191,7 @@ export function NoWorkspaceView(props: NoWorkspaceViewProps) {
     }
     snapToFinal();
     if (props.onOpen) props.onOpen();
-    else void pickWorkspace();
+    else void openFolder();
   };
 
   const personalDirRaw = defaultPersonalWorkspaceDir();
@@ -280,27 +273,18 @@ export function NoWorkspaceView(props: NoWorkspaceViewProps) {
               flexDirection: "row",
               alignItems: "center",
               justifyContent: "center",
-              gap: SPACE[16],
               pointerEvents: !props.replayOnly && visibleStage() >= 2 ? "auto" : "none",
               opacity: opacities[2],
               transform: [{ translateY: offsets[2] }],
             }}
           >
             <Btn
-              testID="new-workspace"
-              variant="ghost"
-              size="sm"
-              label={t("brand.chooseFolder")}
-              onPress={handleNew}
-              textStyle={{ fontSize: FONT_SIZE.caption, fontWeight: FONT_WEIGHT.regular }}
-            />
-            <Btn
               testID="open-workspace"
               variant="ghost"
               size="sm"
-              label={t("brand.openExistingFolder")}
+              label={t("brand.openFolder")}
               onPress={handleOpen}
-              tooltip={props.replayOnly ? undefined : tip(t("brand.openExistingFolder"), "mod+o")}
+              tooltip={props.replayOnly ? undefined : tip(t("brand.openFolder"), "mod+o")}
               textStyle={{ fontSize: FONT_SIZE.caption, fontWeight: FONT_WEIGHT.regular }}
             />
           </View>
@@ -463,6 +447,38 @@ export function NoWorkspaceView(props: NoWorkspaceViewProps) {
           {t("brand.madeWithLove")}
         </Text>
       </View>
+
+      <Modal
+        open={!props.replayOnly && Boolean(pendingInitFolder())}
+        onClose={cancelInitPendingFolder}
+        width={420}
+        testID="init-non-empty-folder-modal"
+      >
+        <View style={{ padding: SPACE[20], gap: SPACE[16] }}>
+          <DialogHeader
+            icon="folderPlus"
+            title={t("dialog.initNonEmptyFolder.title")}
+            description={t("dialog.initNonEmptyFolder.desc")}
+          />
+          <If when={Boolean(pendingInitFolder())}>
+            <Text
+              style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption, numberOfLines: 1, textOverflow: "ellipsis" }}
+              class="text-muted-foreground"
+            >
+              {truncateMiddle(abbreviateHome(pendingInitFolder() ?? ""), 52)}
+            </Text>
+          </If>
+          <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: SPACE[8] }}>
+            <Btn variant="outline" label={t("common.cancel")} onPress={cancelInitPendingFolder} />
+            <Btn
+              testID="init-non-empty-folder-confirm"
+              variant="primary"
+              label={t("dialog.initNonEmptyFolder.confirm")}
+              onPress={confirmInitPendingFolder}
+            />
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
