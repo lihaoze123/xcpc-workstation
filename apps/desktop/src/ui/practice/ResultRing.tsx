@@ -27,6 +27,12 @@ const CHECK: [number, number][] = [
 const CHECK_LEN = Math.hypot(4, 4) + Math.hypot(7.5, 8.5);
 const CROSS = 4.5;
 const CROSS_LEN = Math.hypot(2 * CROSS, 2 * CROSS);
+// Push hidden dash offsets well past the dash boundary + round-cap radius (`MARK_STROKE / 2`)
+// into the 2*L gap so `lineCap = "round"` never paints a dot or subpixel cap at the origin.
+const DASH_HIDE_PAD = 4;
+const ARC_HIDDEN = CIRC + DASH_HIDE_PAD;
+const CHECK_HIDDEN = CHECK_LEN + DASH_HIDE_PAD;
+const CROSS_HIDDEN = CROSS_LEN + DASH_HIDE_PAD;
 const EASE_OUT = Easing.bezier(0.2, 0, 0, 1);
 
 const RESULTS: ReadonlySet<VerdictState> = new Set(["ok", "bad", "ce", "blocked"]);
@@ -36,7 +42,7 @@ const RESULTS: ReadonlySet<VerdictState> = new Set(["ok", "bad", "ce", "blocked"
  * only when a judge ends with a new one, never when 停止 brings the old one back.
  */
 export function ResultRing(props: { state: VerdictState; progress: number; token?: unknown; testID?: string }) {
-  const arc = createAnimatedValue(CIRC); // dash offset: CIRC (hidden) → 0 (closed)
+  const arc = createAnimatedValue(ARC_HIDDEN); // dash offset: ARC_HIDDEN (hidden) → 0 (closed)
   const tint = createAnimatedValue(1); // ring color: 0 primary → 1 result color
   const fill = createAnimatedValue(0); // result fill and the instant marks: 0 → 1
   const mark1 = createAnimatedValue(0); // first stroke offset → 0
@@ -47,7 +53,7 @@ export function ResultRing(props: { state: VerdictState; progress: number; token
 
   const settle = (state: VerdictState) => {
     const result = RESULTS.has(state);
-    arc.set(result ? 0 : CIRC);
+    arc.set(result ? 0 : ARC_HIDDEN);
     tint.set(1);
     fill.set(result ? 1 : 0);
     mark1.set(0);
@@ -56,10 +62,10 @@ export function ResultRing(props: { state: VerdictState; progress: number; token
 
   const arrive = (state: VerdictState) => {
     const full = progressShown >= 1;
-    const markLen = state === "ok" ? CHECK_LEN : CROSS_LEN;
+    const markHidden = state === "ok" ? CHECK_HIDDEN : CROSS_HIDDEN;
     const drawn = state === "ok" || state === "bad";
-    mark1.set(drawn ? markLen : 0);
-    mark2.set(state === "bad" ? CROSS_LEN : 0);
+    mark1.set(drawn ? markHidden : 0);
+    mark2.set(state === "bad" ? CROSS_HIDDEN : 0);
     const marks = () => {
       if (!drawn) return;
       void mark1.timing(0, { duration: scaledDuration(state === "ok" ? 200 : 120), easing: EASE_OUT }).then((r) => {
@@ -87,7 +93,7 @@ export function ResultRing(props: { state: VerdictState; progress: number; token
       if (was !== "running") {
         tokenBeforeRun = token;
         progressShown = 0;
-        arc.set(CIRC);
+        arc.set(ARC_HIDDEN);
         tint.set(0);
         fill.set(0);
         mark1.set(0);
@@ -95,8 +101,9 @@ export function ResultRing(props: { state: VerdictState; progress: number; token
       }
       if (progress !== progressShown) {
         progressShown = progress;
-        if (isReducedMotion()) arc.set(CIRC * (1 - progress));
-        else void arc.timing(CIRC * (1 - progress), { duration: scaledDuration(150), easing: EASE_OUT });
+        const targetOffset = progress <= 0 ? ARC_HIDDEN : CIRC * (1 - progress);
+        if (isReducedMotion()) arc.set(targetOffset);
+        else void arc.timing(targetOffset, { duration: scaledDuration(150), easing: EASE_OUT });
       }
       return;
     }
