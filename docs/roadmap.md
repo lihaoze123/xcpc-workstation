@@ -612,9 +612,9 @@
 
 **不做（Phase 12）**：任意本机 `bash` / Shell 工具、侵入左侧编辑器的 Ghost Text 补全 / `Cmd+I` 行内改写浮窗 / 内联 Diff 审批、通用外部 MCP Client、第三方插件注入自定义 AI Tool、子 Agent 并行编排、内嵌本地 GGUF 推理引擎、第三方订阅 OAuth 登录、原生 Anthropic/Gemini 私有协议、CLI 终端交互式聊天 TUI、独立浮动 AI 窗口或左侧一级导航空间。
 
-## Phase 12.5：`v0.12.0` 全站收敛、跨空间减法与选手主线门面重构（已对齐待实施）
+## Phase 12.5：`v0.12.0` 全站收敛、跨空间减法与选手主线门面重构（已完成并随 `v0.12.0-rc.0` 发布）
 
-2026-12-08 `/grill-me` 对齐定稿，详细规格见 [specs/v0.12-convergence.md](./specs/v0.12-convergence.md)。以 `v0.12.0` 收口 Phase 10–12 连续演进后的全站体验与对外门面（不做新大模块，保留 `0.x` 做减法自由度），按三步推进：
+2026-12-08 `/grill-me` 对齐定稿，详细规格见 [archive/specs/v0.12-convergence.md](./archive/specs/v0.12-convergence.md)（五轮实机走查记录见 [archive/specs/v0.12-walkthrough-ux-review.md](./archive/specs/v0.12-walkthrough-ux-review.md)）。以 `v0.12.0` 收口 Phase 10–12 连续演进后的全站体验与对外门面（不做新大模块，保留 `0.x` 做减法自由度），按三步推进：
 
 1. **跨空间减法、AI 视图感知与遗留清理**：「设置」左栏将「侧栏」与「编辑器」并入「外观」分节，并在隐藏「出题」时彻底隐藏「排版」（刷题用户由 12 项减至 9 项）；内置 AI 伴随面板在回合请求层静默注入左侧当前视图定位（零 UI 胶囊、不破系统提示词 KV Cache，直接支持「这道题 / 这个板子 / 这场 VP」指代）；清理已移除的 Vim 模式残留词条与死角。
 2. **双画像 × 深浅色 `linux-cua` 全站实机走查**：覆盖「纯刷题选手」与「命题人」双画像、浅/深双主题及 AI 面板并排窄宽压测（`320pt` / `560pt`）；明确缺陷与规范违例直接修复，功能裁剪与交互取舍项列清单拍板。
