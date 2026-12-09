@@ -429,4 +429,69 @@ describe("Phase 11C practice window (headless)", () => {
     await app.waitFor("id:bench-status-icon-check");
     expect(app.texts()).toContain("已过");
   });
+
+  test("V4: inset panel hugs short content, exposes shell canvas below, keeps bottom bar anchored, and clamps with scroll on overflow", async () => {
+    // Tall window: short content should NOT stretch bench-panel to fill the whole stage.
+    const app = await open("./practiceBenchHarness.tsx", { width: 420, height: 900, platform: "linux" });
+    await app.waitFor("id:bench-panel");
+
+    const mini = app.layout("id:bench-mini")!;
+    const stage = app.layout("id:bench-stage")!;
+    const panelInitial = app.layout("id:bench-panel")!;
+    const barInitial = app.layout("id:bench-bar")!;
+    expect(mini).not.toBeNull();
+    expect(stage).not.toBeNull();
+    expect(panelInitial).not.toBeNull();
+    expect(barInitial).not.toBeNull();
+
+    // Panel hugs content and leaves shell canvas exposed below.
+    expect(panelInitial.height).toBeGreaterThan(56);
+    expect(panelInitial.height).toBeLessThan(stage.height - 50);
+    // Bottom bar stays anchored to the bottom of the mini window.
+    expect(Math.abs(barInitial.y + barInitial.height - (mini.y + mini.height))).toBeLessThanOrEqual(1);
+
+    // Expanding sample 1 grows the panel; collapsing it shrinks the panel back.
+    await app.press("id:bench-sample-01-row");
+    await app.waitFor("id:bench-sample-01-expected");
+    const panelExpanded = app.layout("id:bench-panel")!;
+    expect(panelExpanded.height).toBeGreaterThan(panelInitial.height);
+    expect(panelExpanded.height).toBeLessThan(stage.height);
+    const barAfterExpand = app.layout("id:bench-bar")!;
+    expect(barAfterExpand.y).toBe(barInitial.y);
+
+    await app.press("id:bench-sample-01-row");
+    await app.waitUntil(() => !app.shows("id:bench-sample-01-expected"));
+    const panelCollapsed = app.layout("id:bench-panel")!;
+    expect(panelCollapsed.height).toBeLessThan(panelExpanded.height);
+
+    // Empty samples state hugs its compact empty prompt cleanly without filling the window.
+    await app.press("id:harness-no-samples");
+    await app.waitFor("id:bench-samples-empty");
+    const panelEmpty = app.layout("id:bench-panel")!;
+    expect(panelEmpty.height).toBeGreaterThan(56);
+    expect(panelEmpty.height).toBeLessThan(panelInitial.height);
+
+    // Opening the inline add-sample editor grows the panel.
+    await app.press("id:bench-add-sample");
+    await app.waitFor("id:bench-new-sample-input");
+    const panelAdding = app.layout("id:bench-panel")!;
+    expect(panelAdding.height).toBeGreaterThan(panelEmpty.height);
+
+    // Short window where content exceeds available height: panel clamps to stage and bottom bar stays anchored.
+    const shortApp = await open("./practiceBenchHarness.tsx", { width: 420, height: 420, platform: "linux" });
+    await shortApp.waitFor("id:bench-panel");
+    await shortApp.press("id:bench-sample-01-row");
+    await shortApp.waitFor("id:bench-sample-01-expected");
+    await shortApp.press("id:bench-add-sample");
+    await shortApp.waitFor("id:bench-new-sample-input");
+
+    const shortMini = shortApp.layout("id:bench-mini")!;
+    const shortStage = shortApp.layout("id:bench-stage")!;
+    const shortPanel = shortApp.layout("id:bench-panel")!;
+    const shortBar = shortApp.layout("id:bench-bar")!;
+    const shortScroll = shortApp.layout("id:bench-scroll")!;
+    expect(Math.abs(shortPanel.height - shortStage.height)).toBeLessThanOrEqual(1);
+    expect(shortScroll.height).toBeLessThan(shortPanel.height);
+    expect(Math.abs(shortBar.y + shortBar.height - (shortMini.y + shortMini.height))).toBeLessThanOrEqual(1);
+  });
 });

@@ -10,7 +10,7 @@
 // 「结果圆环 + 单行结论 │ 评测 │ 复制」；时限、题号条、样例与底栏收起，停表照常在后台计时。
 // 自动评测无论结果如何都不弹开；点结论区或「展开」才展开。切换时窗口左上角不动，展开超出屏幕底边时才上移。
 
-import { computed, keymap, openUrl, Scroll, signal, Storage, Text, untracked, View, type Bounds } from "nsh";
+import { computed, effect, keymap, openUrl, Scroll, signal, Storage, Text, untracked, View, type Bounds, type ViewRef } from "nsh";
 import { Input, Popover } from "nsh/base";
 import { displays, isAvailable as desktopAvailable, Menu as DesktopMenu, Window, type WindowRef } from "nsh/desktop";
 import { t } from "../i18n";
@@ -25,7 +25,7 @@ import { goSettings, notesEnabled, preview } from "../store";
 import { panelShadow, popoverShadow } from "../theme";
 import { MONO } from "../theme";
 import { TITLE_BAR, TitleBar, useWindowTitle } from "../TitleBar";
-import { colorTransition, CONTROL, FONT_WEIGHT, inner, RADIUS, SPACE, TYPE } from "../tokens";
+import { animateLayoutStandard, colorTransition, CONTROL, FONT_WEIGHT, inner, RADIUS, SPACE, TYPE } from "../tokens";
 import { isEn } from "../training/locale";
 import { problemIdentity } from "../training/problemIdentity";
 import type { PracticeStatus } from "../training/types";
@@ -341,7 +341,7 @@ function limitsLabel(): string {
   return formatLimits(m.time_limit_ms ?? 0, m.memory_limit_mb ?? 0);
 }
 
-/** The title bar's one line (M6 / D2): problem ID muted mono, title primary and semibold, limits faint. */
+/** The title bar's one line (M6 / D2 / V2): problem ID secondary mono, title primary and semibold, limits secondary. */
 function TitleLine() {
   const id = () => metaIdentity();
   const src = () => id()?.code ?? "";
@@ -353,7 +353,7 @@ function TitleLine() {
   return (
     <View testID="bench-meta" style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6], flexShrink: 1, minWidth: 0 }}>
       <If when={src()}>
-        <Text testID="bench-code" style={{ ...TYPE.body, fontFamily: MONO, flexShrink: 0, numberOfLines: 1 }} class="text-muted-foreground">
+        <Text testID="bench-code" style={{ ...TYPE.body, fontFamily: MONO, flexShrink: 0, numberOfLines: 1 }} class="text-secondary-foreground">
           {src()}
         </Text>
       </If>
@@ -408,7 +408,7 @@ function LimitsEditor() {
         class="bg-muted border border-border text-foreground focus:ring-1 focus:ring-inset focus:ring-ring"
         style={{ height: CONTROL.md, width: 72, borderRadius: RADIUS.sm, paddingHorizontal: SPACE[8], ...TYPE.caption, fontVariant: ["tabular-nums"] }}
       />
-      <Text style={{ ...TYPE.caption, numberOfLines: 1 }} class="text-muted-foreground">
+      <Text style={{ ...TYPE.caption, numberOfLines: 1 }} class="text-secondary-foreground">
         {unit}
       </Text>
     </View>
@@ -427,7 +427,7 @@ function LimitsEditor() {
       popupStyle={{ padding: SPACE[12], gap: SPACE[8], borderRadius: RADIUS.md, boxShadow: popoverShadow() }}
       trigger={
         <View testID="bench-limits-trigger" tooltip={tip(t("bench.editLimits"))} class={`hover:bg-muted ${FOCUS_RING}`} style={{ height: CONTROL.sm, paddingHorizontal: SPACE[4], borderRadius: RADIUS.xs, justifyContent: "center", flexShrink: 0, ...colorTransition() }}>
-          <Text testID="bench-limits" style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], numberOfLines: 1 }} class="text-muted-foreground">
+          <Text testID="bench-limits" style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], numberOfLines: 1 }} class="text-secondary-foreground">
             {limitsLabel()}
           </Text>
         </View>
@@ -552,7 +552,7 @@ function ErrorSummary() {
       </TruncText>
       <If when={isToolchainError(e()?.code)}>
         <View testID="bench-error-settings" onPress={toSettings} class={`group ${FOCUS_RING}`} style={{ borderRadius: RADIUS.xs, flexShrink: 0 }}>
-          <Text style={{ ...TYPE.caption, numberOfLines: 1 }} class="text-muted-foreground group-hover:text-foreground transition-colors">
+          <Text style={{ ...TYPE.caption, numberOfLines: 1 }} class="text-secondary-foreground group-hover:text-foreground transition-colors">
             {t("bench.openToolchain")}
           </Text>
         </View>
@@ -591,7 +591,7 @@ function ResultArea() {
                   <View testID="bench-summary" style={{ flexDirection: "row", alignItems: "center", gap: SPACE[12], minWidth: 0 }}>
                     <Each of={parts()} key={(x) => x}>
                       {(x) => (
-                        <Text style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-muted-foreground">
+                        <Text style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-secondary-foreground">
                           {x()}
                         </Text>
                       )}
@@ -599,7 +599,7 @@ function ResultArea() {
                   </View>
                 }
               >
-                <Text testID="bench-note" style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-muted-foreground">
+                <Text testID="bench-note" style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-secondary-foreground">
                   {benchNote() ?? ""}
                 </Text>
               </If>
@@ -624,7 +624,7 @@ export function relativizeCompilePaths(stderr: string, problemDir: string | unde
 }
 
 /** The compiler's output under the result area (M7): gone as soon as the next judge starts. */
-function CompileErrorArea() {
+function CompileErrorArea(props: { onBeforeLayoutChange?: () => void }) {
   const rawText = () => {
     const r = benchReport();
     return r?.compile_error?.stderr || r?.compile_stderr || r?.compile_error?.message || "";
@@ -634,7 +634,7 @@ function CompileErrorArea() {
     <View class="border-b border-border" style={{ padding: SPACE[12] }}>
       <View testID="bench-compile-error" class="group bg-muted" style={{ borderRadius: RADIUS.sm, paddingHorizontal: SPACE[8], paddingBottom: SPACE[6] }}>
         <BlockLabel label={t("bench.compileError")} text={rawText()} testID="bench-compile-error" />
-        <CodeLines lines={splitLines(displayText())} testID="bench-compile-error-text" />
+        <CodeLines lines={splitLines(displayText())} testID="bench-compile-error-text" onBeforeLayoutChange={props.onBeforeLayoutChange} />
       </View>
     </View>
   );
@@ -733,7 +733,7 @@ function CapsuleRow(props: { onCopy: () => void; copied: boolean }) {
           <Text
             testID="bench-capsule-sub"
             style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }}
-            class={line().error ? "text-destructive" : "text-muted-foreground"}
+            class={line().error ? "text-destructive" : "text-secondary-foreground"}
           >
             {line().sub ?? ""}
           </Text>
@@ -867,18 +867,18 @@ function BundledCodeModal() {
         </View>
         <If when={benchBundlePreview()}>
           <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: SPACE[12] }}>
-            <Text testID="bench-bundled-lines" style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], numberOfLines: 1 }} class="text-muted-foreground">
+            <Text testID="bench-bundled-lines" style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], numberOfLines: 1 }} class="text-secondary-foreground">
               {t("bench.bundledLines", { count: lineCount() })}
             </Text>
             <If when={(benchBundlePreview()?.snippets.length ?? 0) > 0}>
-              <Text testID="bench-bundled-snippets" style={{ ...TYPE.caption, flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-muted-foreground">
+              <Text testID="bench-bundled-snippets" style={{ ...TYPE.caption, flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-secondary-foreground">
                 {t("bench.bundledSnippets", { names: (benchBundlePreview()?.snippets ?? []).join(", ") })}
               </Text>
             </If>
           </View>
         </If>
         <If when={benchBundlePreview()?.all_snippets}>
-          <Text testID="bench-bundled-all-note" style={{ ...TYPE.caption }} class="text-muted-foreground">
+          <Text testID="bench-bundled-all-note" style={{ ...TYPE.caption }} class="text-secondary-foreground">
             {t("bench.bundledAllNote")}
           </Text>
         </If>
@@ -931,6 +931,32 @@ export function BenchMiniContent() {
     void copyBundled().then((ok) => {
       if (ok) copied.trigger();
     });
+  let panelRef: ViewRef | undefined;
+  const animatePanel = () => {
+    if (!untracked(benchMiniCompact)) animateLayoutStandard(panelRef);
+  };
+  let panelInitialized = false;
+  effect(() => {
+    const compact = benchMiniCompact();
+    const detail = benchDetail();
+    const report = benchReport();
+    const busy = benchBusy();
+    const runErr = Boolean(benchError()?.run);
+    void detail?.dir;
+    void detail?.samples;
+    void report;
+    void busy;
+    void runErr;
+    if (compact || !detail) {
+      panelInitialized = false;
+      return;
+    }
+    if (!panelInitialized) {
+      panelInitialized = true;
+      return;
+    }
+    animateLayoutStandard(panelRef);
+  });
   // Bound here so they work in the capsule too.
   keymap.bind({
     "mod+enter": () => {
@@ -985,19 +1011,25 @@ export function BenchMiniContent() {
           when={!benchMiniCompact()}
           else={<CapsuleRow onCopy={copy} copied={copied.active()} />}
         >
-          {/* The inset panel (M2): result area and samples on --bg-surface. */}
-          <View
-            testID="bench-panel"
-            class="bg-card border border-border"
-            style={{ flex: 1, minHeight: 0, marginHorizontal: INSET, borderRadius: RADIUS.lg, overflow: "hidden", boxShadow: panelShadow() }}
-          >
-            <ResultArea />
-            <Scroll smoothWheel style={{ flex: 1, minHeight: 0 }}>
-              <If when={benchReport()?.compile_error && !benchBusy() && !benchError()?.run}>
-                <CompileErrorArea />
-              </If>
-              <SampleList />
-            </Scroll>
+          {/* V4: shell stage fills space between title bar and fixed bottom bar; panel hugs content up to available height, exposing --bg-canvas below when short. */}
+          <View testID="bench-stage" style={{ flex: 1, minHeight: 0, flexDirection: "column" }}>
+            {/* The inset panel (M2 / V4): result area and samples on --bg-surface. */}
+            <View
+              ref={(r) => {
+                panelRef = r;
+              }}
+              testID="bench-panel"
+              class="bg-card border border-border"
+              style={{ flexShrink: 1, minHeight: 0, maxHeight: "100%", marginHorizontal: INSET, borderRadius: RADIUS.lg, overflow: "hidden", boxShadow: panelShadow() }}
+            >
+              <ResultArea />
+              <Scroll smoothWheel testID="bench-scroll" style={{ flexShrink: 1, minHeight: 0 }}>
+                <If when={benchReport()?.compile_error && !benchBusy() && !benchError()?.run}>
+                  <CompileErrorArea onBeforeLayoutChange={animatePanel} />
+                </If>
+                <SampleList onBeforeLayoutChange={animatePanel} />
+              </Scroll>
+            </View>
           </View>
           <BottomBar onCopy={copy} copied={copied.active()} />
         </If>

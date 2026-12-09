@@ -91,7 +91,7 @@ const MONO_TEXT = { fontFamily: MONO, fontSize: FONT_SIZE.caption, lineHeight: L
  * A run of monospace lines. Over `MAX_LINES` it shows a window (around `highlight` when there is
  * one) until 「展开全部」; the highlighted line gets a faint danger background.
  */
-export function CodeLines(props: { lines: string[]; highlight?: number; max?: number; testID?: string }) {
+export function CodeLines(props: { lines: string[]; highlight?: number; max?: number; testID?: string; onBeforeLayoutChange?: () => void }) {
   const all = signal(false);
   const max = () => props.max ?? MAX_LINES;
   const start = () => {
@@ -124,7 +124,15 @@ export function CodeLines(props: { lines: string[]; highlight?: number; max?: nu
         </If>
       </View>
       <If when={!all() && props.lines.length > max()}>
-        <View testID={props.testID ? `${props.testID}-all` : undefined} onPress={() => all.set(true)} class={`group ${FOCUS_RING}`} style={{ alignSelf: "flex-start", borderRadius: RADIUS.xs }}>
+        <View
+          testID={props.testID ? `${props.testID}-all` : undefined}
+          onPress={() => {
+            props.onBeforeLayoutChange?.();
+            all.set(true);
+          }}
+          class={`group ${FOCUS_RING}`}
+          style={{ alignSelf: "flex-start", borderRadius: RADIUS.xs }}
+        >
           <Text style={{ ...TYPE.caption, numberOfLines: 1 }} class="text-muted-foreground group-hover:text-foreground transition-colors">
             {t("bench.showAll", { count: props.lines.length })}
           </Text>
@@ -155,24 +163,27 @@ export function BlockLabel(props: { label: string; text: string; testID?: string
 }
 
 /** Label + borderless `--bg-elevated` block (stacked layout). */
-function CodeBlock(props: { label: string; text: string; testID?: string }) {
+function CodeBlock(props: { label: string; text: string; testID?: string; onBeforeLayoutChange?: () => void }) {
   return (
     <View class="group">
       <BlockLabel label={props.label} text={props.text} testID={props.testID} />
       <View class="bg-muted" style={{ borderRadius: RADIUS.sm, paddingHorizontal: SPACE[8], paddingVertical: SPACE[6] }}>
-        <CodeLines lines={splitLines(props.text)} testID={props.testID} />
+        <CodeLines lines={splitLines(props.text)} testID={props.testID} onBeforeLayoutChange={props.onBeforeLayoutChange} />
       </View>
     </View>
   );
 }
 
-function StderrFold(props: { text: string; testID: string }) {
+function StderrFold(props: { text: string; testID: string; onBeforeLayoutChange?: () => void }) {
   const open = signal(false);
   return (
     <View style={{ gap: SPACE[4] }}>
       <View
         testID={`${props.testID}-toggle`}
-        onPress={() => open.set(!open())}
+        onPress={() => {
+          props.onBeforeLayoutChange?.();
+          open.set(!open());
+        }}
         class={`hover:bg-muted ${FOCUS_RING}`}
         style={{ height: CONTROL.sm, alignSelf: "flex-start", paddingHorizontal: SPACE[4], marginLeft: -SPACE[4], borderRadius: RADIUS.xs, flexDirection: "row", alignItems: "center", gap: SPACE[4], ...colorTransition() }}
       >
@@ -183,7 +194,7 @@ function StderrFold(props: { text: string; testID: string }) {
       </View>
       <If when={open()}>
         <View class="bg-muted" style={{ borderRadius: RADIUS.sm, paddingHorizontal: SPACE[8], paddingVertical: SPACE[6] }}>
-          <CodeLines lines={splitLines(props.text)} testID={props.testID} />
+          <CodeLines lines={splitLines(props.text)} testID={props.testID} onBeforeLayoutChange={props.onBeforeLayoutChange} />
         </View>
       </If>
     </View>
@@ -191,7 +202,7 @@ function StderrFold(props: { text: string; testID: string }) {
 }
 
 /** 「期望 │ 实际」 side by side for a failing sample (M4). */
-function Compare(props: { sample: BenchSample; result: CaseResult; testID: string }) {
+function Compare(props: { sample: BenchSample; result: CaseResult; testID: string; onBeforeLayoutChange?: () => void }) {
   const expected = computed(() => splitLines(props.sample.expected));
   const runtime = () => ["RE", "TLE", "MLE"].includes(props.result.verdict) && (props.result.stderr ?? "").trim().length > 0;
   const actualText = () => (runtime() ? (props.result.stderr ?? "") : (props.result.stdout ?? ""));
@@ -205,13 +216,22 @@ function Compare(props: { sample: BenchSample; result: CaseResult; testID: strin
   );
   return (
     <View testID={`${props.testID}-compare`} class="bg-muted" style={{ flexDirection: "row", borderRadius: RADIUS.sm, overflow: "hidden" }}>
-      {column(t("bench.expectedShort"), props.sample.expected ?? "", <CodeLines lines={expected()} highlight={diff()?.expected} testID={`${props.testID}-expected`} />, `${props.testID}-expected`, true)}
+      {column(
+        t("bench.expectedShort"),
+        props.sample.expected ?? "",
+        <CodeLines lines={expected()} highlight={diff()?.expected} testID={`${props.testID}-expected`} onBeforeLayoutChange={props.onBeforeLayoutChange} />,
+        `${props.testID}-expected`,
+        true,
+      )}
       {column(
         t("bench.actualShort"),
         actualText(),
-        <If when={runtime()} else={<CodeLines lines={actual()} highlight={diff()?.actual} testID={`${props.testID}-actual`} />}>
+        <If
+          when={runtime()}
+          else={<CodeLines lines={actual()} highlight={diff()?.actual} testID={`${props.testID}-actual`} onBeforeLayoutChange={props.onBeforeLayoutChange} />}
+        >
           <View testID={`${props.testID}-runtime`}>
-            <CodeLines lines={actual()} max={STDERR_LINES} testID={`${props.testID}-actual`} />
+            <CodeLines lines={actual()} max={STDERR_LINES} testID={`${props.testID}-actual`} onBeforeLayoutChange={props.onBeforeLayoutChange} />
           </View>
         </If>,
         `${props.testID}-actual`,
@@ -221,7 +241,7 @@ function Compare(props: { sample: BenchSample; result: CaseResult; testID: strin
   );
 }
 
-function SampleBody(props: { sample: BenchSample; result?: CaseResult; testID: string }) {
+function SampleBody(props: { sample: BenchSample; result?: CaseResult; testID: string; onBeforeLayoutChange?: () => void }) {
   const r = () => props.result;
   const failing = () => {
     const v = r()?.verdict;
@@ -240,27 +260,27 @@ function SampleBody(props: { sample: BenchSample; result?: CaseResult; testID: s
   };
   return (
     <View style={{ gap: SPACE[4], paddingLeft: TEXT_INDENT, paddingRight: PAD, paddingBottom: SPACE[12] }}>
-      <CodeBlock label={t("bench.input")} text={props.sample.input} testID={`${props.testID}-input`} />
+      <CodeBlock label={t("bench.input")} text={props.sample.input} testID={`${props.testID}-input`} onBeforeLayoutChange={props.onBeforeLayoutChange} />
       <If
         when={failing() && r()}
         else={
           <>
             <If when={hasExpected()}>
-              <CodeBlock label={t("bench.expected")} text={props.sample.expected ?? ""} testID={`${props.testID}-expected`} />
+              <CodeBlock label={t("bench.expected")} text={props.sample.expected ?? ""} testID={`${props.testID}-expected`} onBeforeLayoutChange={props.onBeforeLayoutChange} />
             </If>
             <If when={showActual()}>
-              <CodeBlock label={t("bench.actual")} text={r()?.stdout ?? ""} testID={`${props.testID}-actual`} />
+              <CodeBlock label={t("bench.actual")} text={r()?.stdout ?? ""} testID={`${props.testID}-actual`} onBeforeLayoutChange={props.onBeforeLayoutChange} />
             </If>
           </>
         }
       >
         <View style={{ paddingTop: SPACE[4] }}>
-          <Compare sample={props.sample} result={r()!} testID={props.testID} />
+          <Compare sample={props.sample} result={r()!} testID={props.testID} onBeforeLayoutChange={props.onBeforeLayoutChange} />
         </View>
       </If>
       <If when={debugOutput()}>
         <View style={{ paddingTop: SPACE[4] }}>
-          <StderrFold text={debugOutput()} testID={`${props.testID}-stderr`} />
+          <StderrFold text={debugOutput()} testID={`${props.testID}-stderr`} onBeforeLayoutChange={props.onBeforeLayoutChange} />
         </View>
       </If>
     </View>
@@ -337,8 +357,12 @@ function SampleEditor(props: { initial?: BenchSample; onDone: () => void; testID
   );
 }
 
-function SampleRow(props: { sample: BenchSample; open: boolean; onToggle: () => void }) {
+function SampleRow(props: { sample: BenchSample; open: boolean; onToggle: () => void; onBeforeLayoutChange?: () => void }) {
   const editing = signal(false);
+  const setEditing = (next: boolean) => {
+    props.onBeforeLayoutChange?.();
+    editing.set(next);
+  };
   const armed = createTransientFlag(3000);
   const result = () => caseFor(benchReport(), props.sample.name);
   const id = () => `bench-sample-${props.sample.name}`;
@@ -348,6 +372,7 @@ function SampleRow(props: { sample: BenchSample; open: boolean; onToggle: () => 
       return;
     }
     armed.clear();
+    props.onBeforeLayoutChange?.();
     deleteSample(props.sample.name);
   };
   return (
@@ -358,9 +383,16 @@ function SampleRow(props: { sample: BenchSample; open: boolean; onToggle: () => 
         onContextMenu={(e) =>
           void DesktopMenu.popup(
             [
-              { label: t("bench.editSample"), onSelect: () => editing.set(true) },
+              { label: t("bench.editSample"), onSelect: () => setEditing(true) },
               { type: "separator" as const },
-              { label: t("bench.deleteSample"), destructive: true, onSelect: () => deleteSample(props.sample.name) },
+              {
+                label: t("bench.deleteSample"),
+                destructive: true,
+                onSelect: () => {
+                  props.onBeforeLayoutChange?.();
+                  deleteSample(props.sample.name);
+                },
+              },
             ],
             { x: e.pagePosition.x, y: e.pagePosition.y },
           )
@@ -374,7 +406,7 @@ function SampleRow(props: { sample: BenchSample; open: boolean; onToggle: () => 
         </Text>
         <View style={{ flex: 1 }} />
         <View class={armed.active() ? undefined : "opacity-0 group-hover:opacity-100"} style={{ flexDirection: "row", alignItems: "center", gap: SPACE[2] }}>
-          <IconBtn testID={`${id()}-edit`} icon="pencil" size="sm" tone="muted-foreground" tooltip={tip(t("bench.editSample"))} onPress={() => editing.set(true)} />
+          <IconBtn testID={`${id()}-edit`} icon="pencil" size="sm" tone="muted-foreground" tooltip={tip(t("bench.editSample"))} onPress={() => setEditing(true)} />
           <IconBtn
             testID={`${id()}-delete`}
             icon="trash"
@@ -390,17 +422,17 @@ function SampleRow(props: { sample: BenchSample; open: boolean; onToggle: () => 
         when={editing()}
         else={
           <If when={props.open}>
-            <SampleBody sample={props.sample} result={result()} testID={id()} />
+            <SampleBody sample={props.sample} result={result()} testID={id()} onBeforeLayoutChange={props.onBeforeLayoutChange} />
           </If>
         }
       >
-        <SampleEditor initial={props.sample} testID={`${id()}-editor`} onDone={() => editing.set(false)} />
+        <SampleEditor initial={props.sample} testID={`${id()}-editor`} onDone={() => setEditing(false)} />
       </If>
     </View>
   );
 }
 
-export function SampleList() {
+export function SampleList(props: { onBeforeLayoutChange?: () => void } = {}) {
   const samples = computed(() => benchDetail()?.samples ?? []);
   /**
    * Rows opened or closed by hand, for the result they were toggled under: a new result (or
@@ -426,6 +458,7 @@ export function SampleList() {
     return defaultOpen(name);
   };
   const toggle = (name: string) => {
+    props.onBeforeLayoutChange?.();
     const now = isOpen(name);
     const h = current();
     const opened = new Set(h.opened);
@@ -445,11 +478,14 @@ export function SampleList() {
     const s = addState();
     return s && s.dir === benchDetail()?.dir ? s.open : false;
   };
-  const setAdding = (open: boolean) => addState.set({ dir: benchDetail()?.dir, open });
+  const setAdding = (open: boolean) => {
+    props.onBeforeLayoutChange?.();
+    addState.set({ dir: benchDetail()?.dir, open });
+  };
   return (
     <View testID="bench-samples">
       <Each of={samples()} key={(s) => s.name}>
-        {(s) => <SampleRow sample={s()} open={isOpen(s().name)} onToggle={() => toggle(s().name)} />}
+        {(s) => <SampleRow sample={s()} open={isOpen(s().name)} onToggle={() => toggle(s().name)} onBeforeLayoutChange={props.onBeforeLayoutChange} />}
       </Each>
       <If
         when={adding()}
