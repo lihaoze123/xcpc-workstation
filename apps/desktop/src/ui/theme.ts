@@ -564,7 +564,7 @@ export const monoFont = computed(() => (fontsReady() ? MONO : "monospace"));
 
 /** Inline code on paper (editor and reader): a muted fill, a hairline rim and a warm ink, a quiet
  *  layer off the prose. */
-export const INLINE_CODE_CLASS = "bg-muted border border-border/60 rounded-md text-[#7A4E33] dark:text-[#D9B48F]";
+export const INLINE_CODE_CLASS = "bg-muted border border-border/60 rounded-md text-foreground";
 
 /** A bottom fade into the dialog surface (`card`), so a scrolled list never shows half a row.
  *  The clear end is `card` at zero alpha, so the fade blends rather than passing through grey. */

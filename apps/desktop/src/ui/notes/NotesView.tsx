@@ -498,7 +498,7 @@ function NoteCard(props: {
       }}
     >
       <View style={{ position: "relative" }}>
-        <View style={{ maxHeight: expanded() ? undefined : FOLD_H, overflow: "hidden" }}>
+        <View style={folds() && !expanded() ? { maxHeight: FOLD_H, overflow: "hidden" } : undefined}>
           <View onLayout={(e) => fullHeight.set(e.bounds.size.height)}>
             <NoteMarkdownView doc={() => props.note.render} maxWidth={COLUMN_W} />
           </View>

@@ -1,14 +1,12 @@
 // Shared Core-rendered Markdown + KaTeX + image renderer for note cards, fullscreen reader,
 // and fullscreen split-pane live preview.
 
-import { colorScheme, computed, Image, openUrl, View, type JSX } from "nsh";
+import { computed, Image, openUrl, View, type JSX } from "nsh";
 import { TextView, type TextViewImage } from "nsh/base";
 import { isSafeExternalUrl } from "../info/infoLogic";
 import type { FeedRenderDoc } from "../info/types";
 import { READER_TEXT_CLASSES, READER_TEXT_STYLES } from "../markdown";
 import { MissingImage, naturalSize } from "../info/WikiReader";
-import { inkWikiFormulas } from "../info/wikiLogic";
-import { token } from "../theme";
 import { RADIUS, SPACE } from "../tokens";
 import { notesReadAsset } from "./notesBridge";
 
@@ -53,16 +51,14 @@ export function renderNoteImage(image: TextViewImage, maxWidth = DEFAULT_MAX_W):
   );
 }
 
-/** Renders a Core `FeedRenderDoc` with KaTeX formula ink matching the active color scheme. */
+/**
+ * Renders a Core `FeedRenderDoc` via NSH's native KaTeX `TextView` path (B32).
+ * Leaves TeX unwrapped so NSH paints formulas with reactive `currentColor` (`text-foreground`)
+ * across light/dark appearance switches and preserves clean `$…$` copy text.
+ */
 export function NoteMarkdownView(props: { doc: () => FeedRenderDoc; maxWidth?: number }) {
-  const ink = computed(() => {
-    void colorScheme();
-    return token("foreground") || null;
-  });
-  const blocks = computed(() => inkWikiFormulas(props.doc().blocks, ink()));
-  const footnotes = computed(() =>
-    (props.doc().footnotes ?? []).map((f) => ({ ...f, children: inkWikiFormulas(f.children, ink()) })),
-  );
+  const blocks = computed(() => props.doc().blocks);
+  const footnotes = computed(() => props.doc().footnotes ?? []);
 
   return (
     <TextView

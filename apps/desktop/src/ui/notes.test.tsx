@@ -219,4 +219,26 @@ describe("笔记 space", () => {
     await app.waitUntil(() => app.count("id:note-card-20261203-090000") === 0);
     expect(app.count("id:note-card-20261204-143000")).toBe(1);
   });
+
+  test("NoteMarkdownView renders inline and block KaTeX formulas via native currentColor path (B32)", async () => {
+    const app = await open("./notes/noteMathTestHarness.tsx", { width: 800, height: 600, platform: "linux" });
+    expect(app.shows("id:note-math-host")).toBe(true);
+    const labels: string[] = [];
+    const walk = (node: { label?: string | null; children?: Array<{ label?: string | null; children?: unknown[] }> } | null) => {
+      if (!node) return;
+      if (node.label) labels.push(node.label);
+      for (const ch of node.children ?? []) walk(ch as typeof node);
+    };
+    walk(app.accessibility());
+    // Every inline and block math node is typeset cleanly without `\color{#rrggbbaa}{...}` wrapping.
+    expect(labels).toContain("k");
+    expect(labels).toContain("i");
+    expect(labels).toContain("dp[i] \\leftarrow dp[i] + \\text{diff}[i]");
+    expect(labels).toContain("O(m^2 + n)");
+    expect(labels.some((l) => l.includes("\\color{"))).toBe(false);
+    // Prose stays intact and formulas did not fall back to raw TeX code spans.
+    const texts = app.texts().join("\n");
+    expect(texts).toContain("状态转移只依赖当前已分配的总点数");
+    expect(texts).not.toContain("\\leftarrow");
+  });
 });

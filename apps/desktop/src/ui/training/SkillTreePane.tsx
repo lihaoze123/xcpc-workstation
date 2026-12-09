@@ -54,8 +54,9 @@ import {
 import type { WikiDocToc, WikiSearchHit } from "../info/types";
 import { pluginsRevision } from "../store";
 import {
+  clampDagScale,
   computeChainHighlight,
-  computeFitTransform,
+  DAG_FIT_MIN_SCALE,
   DAG_NODE_H,
   DAG_NODE_W,
   findInferredSourceNode,
@@ -64,6 +65,7 @@ import {
   sheetItemKey,
   zoomAtPoint,
   type DagTransform,
+  type DomainDagLayout,
   type MasteryLevel,
   type ProblemSheetItemState,
   type RecommendedProblem,
@@ -82,6 +84,61 @@ const DOT_GRID_STEP = 20;
 const MAX_RECENT_SHOWN = 3;
 /** S3: thickened 4px bottom progress bar on skill tree node cards. */
 const NODE_BAR_H = 4;
+/** B31: bottom-left recommendation card and bottom-right zoom HUD avoidance bounds. */
+const REC_CARD_MAX_W = 280;
+const REC_CARD_MIN_W = 180;
+const ZOOM_HUD_EST_W = 196;
+
+/**
+ * Computes a fit-to-viewport transform that keeps DAG nodes clear of the bottom-left
+ * recommendation card (when visible) and the bottom-right zoom HUD (B31).
+ */
+function computeSafeFitTransform(
+  lay: DomainDagLayout,
+  vp: { width: number; height: number },
+  recObstacle: { width: number; height: number; bottom: number } | null,
+): DagTransform {
+  if (lay.width <= 0 || lay.height <= 0 || vp.width <= 0 || vp.height <= 0) {
+    return { scale: 1, tx: 0, ty: 0 };
+  }
+  const hudBottomReserve = SPACE[16] + CONTROL.lg + SPACE[12];
+  const recBottomReserve = recObstacle ? recObstacle.bottom + recObstacle.height + SPACE[12] : 0;
+  const safeBottom = Math.max(hudBottomReserve, recBottomReserve);
+  const usableW = Math.max(120, vp.width - SPACE[32]);
+  const usableH = Math.max(120, vp.height - SPACE[16] - safeBottom);
+
+  const rawScale = Math.min(usableW / lay.width, usableH / lay.height, 1.05);
+  const scale = clampDagScale(Math.max(DAG_FIT_MIN_SCALE, rawScale));
+  const scaledW = lay.width * scale;
+  const scaledH = lay.height * scale;
+
+  let tx = scaledW <= usableW ? Math.round(SPACE[16] + (usableW - scaledW) / 2) : SPACE[16];
+  const ty = scaledH <= usableH ? Math.round(SPACE[16] + (usableH - scaledH) / 2) : SPACE[16];
+
+  // If min-scale keeps the graph taller than the band above the recommendation card,
+  // shift right when any node intersects the bottom-left card and horizontal room permits.
+  if (recObstacle && scaledH > usableH && lay.nodes.length > 0) {
+    const obsRight = SPACE[16] + recObstacle.width + SPACE[12];
+    const obsTop = vp.height - recObstacle.bottom - recObstacle.height - SPACE[12];
+    const hitsObstacle = lay.nodes.some((n) => {
+      const nx = tx + n.x * scale;
+      const ny = ty + n.y * scale;
+      const nw = DAG_NODE_W * scale;
+      const nh = DAG_NODE_H * scale;
+      return nx < obsRight && nx + nw > SPACE[16] && ny + nh > obsTop;
+    });
+    if (hitsObstacle) {
+      const rightSpace = vp.width - SPACE[16] - obsRight;
+      if (rightSpace >= scaledW) {
+        tx = Math.round(obsRight + (rightSpace - scaledW) / 2);
+      } else if (obsRight < vp.width - DAG_NODE_W * scale - SPACE[16]) {
+        tx = Math.round(obsRight);
+      }
+    }
+  }
+
+  return { scale, tx, ty };
+}
 
 function levelDisplayLabel(level: MasteryLevel): string {
   switch (level) {
@@ -211,24 +268,19 @@ function SkillNodeCard(props: {
           {resolveLocalized(n().name) || n().id}
         </TruncText>
         <If when={showRecBadge()}>
-          <View
+          <Text
             testID={`skill-node-rec-badge-${n().id}`}
-            class="bg-primary"
             style={{
-              height: 16, // token-exempt: compact S3 recommended pill inside 48pt node card
-              paddingHorizontal: SPACE[4],
-              borderRadius: RADIUS.xs,
-              justifyContent: "center",
+              ...TYPE.micro,
+              fontWeight: FONT_WEIGHT.regular,
               flexShrink: 0,
+              numberOfLines: 1,
+              textOverflow: "ellipsis",
             }}
+            class="text-secondary-foreground"
           >
-            <Text
-              style={{ ...TYPE.micro, numberOfLines: 1, textOverflow: "ellipsis" }}
-              class="text-primary-foreground"
-            >
-              {isEn() ? "Next" : "推荐"}
-            </Text>
-          </View>
+            {isEn() ? "Next" : "推荐"}
+          </Text>
         </If>
       </View>
 
@@ -282,6 +334,8 @@ export function SkillTreePane(props: {
 }) {
   const paneWidth = signal(1120);
   const canvasSize = signal({ width: 640, height: 480 });
+  const recCardSize = signal({ width: 0, height: 0 });
+  const zoomHudWidth = signal(ZOOM_HUD_EST_W);
   const transform = signal<DagTransform>({ scale: 1, tx: 24, ty: 24 });
   const hoveredNodeId = signal<string | null>(null);
   const dragging = signal(false);
@@ -446,21 +500,45 @@ export function SkillTreePane(props: {
     wikiLinkRev.set(wikiLinkRev() + 1);
   };
 
+  // B31: keep bottom-left recommendation card and bottom-right zoom HUD mutually non-overlapping.
+  const recAvailW = computed(() => canvasSize().width - SPACE[16] * 2 - zoomHudWidth() - SPACE[12]);
+  const recStackedAboveHud = computed(() => recAvailW() < REC_CARD_MIN_W);
+  const recCardWidth = computed(() =>
+    recStackedAboveHud()
+      ? Math.min(REC_CARD_MAX_W, Math.max(REC_CARD_MIN_W, canvasSize().width - SPACE[32]))
+      : Math.min(REC_CARD_MAX_W, recAvailW()),
+  );
+  const recCardBottom = computed(() => (recStackedAboveHud() ? SPACE[16] + CONTROL.lg + SPACE[12] : SPACE[16]));
+
+  const estimatedRecHeight = () => {
+    const count = Math.min(3, domainRecommendations().length);
+    return count > 0 ? 56 + count * 46 : 76;
+  };
+
+  const currentRecObstacle = () => {
+    if (selectedNode()) return null;
+    const measured = recCardSize();
+    return {
+      width: measured.width > 0 ? measured.width : recCardWidth(),
+      height: measured.height > 0 ? measured.height : estimatedRecHeight(),
+      bottom: recCardBottom(),
+    };
+  };
+
   const fitCanvas = () => {
-    const lay = dagLayout();
-    const vp = canvasSize();
-    transform.set(computeFitTransform(lay.width, lay.height, vp.width, vp.height));
+    transform.set(computeSafeFitTransform(dagLayout(), canvasSize(), currentRecObstacle()));
   };
 
   effect(() => {
     const domId = activeDomain()?.id ?? "";
     const vp = canvasSize();
     const lay = dagLayout();
+    const recH = untracked(selectedNode) ? 0 : recCardSize().height;
     if (!domId || vp.width <= 0 || vp.height <= 0) return;
-    const key = `${domId}:${lay.nodes.length}:${Math.round(vp.width / 20)}:${Math.round(vp.height / 20)}`;
+    const key = `${domId}:${lay.nodes.length}:${Math.round(vp.width / 20)}:${Math.round(vp.height / 20)}:${Math.round(recH / 20)}`;
     if (key !== lastFitKey) {
       lastFitKey = key;
-      transform.set(computeFitTransform(lay.width, lay.height, vp.width, vp.height));
+      transform.set(computeSafeFitTransform(lay, vp, untracked(currentRecObstacle)));
     }
   });
 
@@ -1372,16 +1450,27 @@ export function SkillTreePane(props: {
               </Each>
             </View>
 
-            {/* S3: Floating bottom-left domain recommendation card when no node is selected (visible at all widths) */}
+            {/* S3 / B31: Floating bottom-left domain recommendation card when no node is selected (avoids zoom HUD) */}
             <If when={!selectedNode()}>
               <View
                 testID="skill-domain-recommendations"
                 class="bg-popover border border-border"
+                onLayout={(e) => {
+                  const w = e.bounds.size.width;
+                  const h = e.bounds.size.height;
+                  if (
+                    w > 0 &&
+                    h > 0 &&
+                    (Math.abs(w - recCardSize().width) > 1 || Math.abs(h - recCardSize().height) > 1)
+                  ) {
+                    recCardSize.set({ width: w, height: h });
+                  }
+                }}
                 style={{
                   position: "absolute",
                   left: SPACE[16],
-                  bottom: SPACE[16],
-                  width: Math.min(280, Math.max(200, canvasSize().width - SPACE[32])),
+                  bottom: recCardBottom(),
+                  width: recCardWidth(),
                   borderRadius: RADIUS.lg,
                   padding: SPACE[12],
                   gap: SPACE[8],
@@ -1493,21 +1582,26 @@ export function SkillTreePane(props: {
               </View>
             </If>
 
-            {/* Bottom floating frosted zoom HUD: centered when wide, right-aligned when narrow with rec card */}
+            {/* B31: Bottom-right floating frosted zoom HUD (never collides with bottom-left recommendation card) */}
             <View
               testID="skill-zoom-hud-wrap"
               style={{
                 position: "absolute",
-                left: 0,
-                right: narrowMode() && Boolean(selectedNode()) ? INSPECTOR_W : SPACE[16],
+                right: narrowMode() && Boolean(selectedNode()) ? INSPECTOR_W + SPACE[16] : SPACE[16],
                 bottom: SPACE[16],
-                alignItems: !selectedNode() && canvasSize().width < 680 ? "flex-end" : "center",
+                alignItems: "flex-end",
                 pointerEvents: "box-none",
               }}
             >
               <View
                 testID="skill-zoom-hud"
                 class="bg-popover border border-border"
+                onLayout={(e) => {
+                  const w = e.bounds.size.width;
+                  if (w > 0 && Math.abs(w - zoomHudWidth()) > 1) {
+                    zoomHudWidth.set(w);
+                  }
+                }}
                 style={{
                   height: CONTROL.lg,
                   borderRadius: RADIUS.full,
