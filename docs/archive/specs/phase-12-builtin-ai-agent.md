@@ -1,6 +1,6 @@
 # Phase 12：内置 AI 助手（极简原子工具核、双协议多服务商与全局伴随面板）
 
-> 2026-12-08 `/grill-me` 深度对齐定稿（仅落盘设计规格，尚未开始代码实现）。
+> **状态**：已完成并归档（2026-12-08 随 `v0.12.0-beta.1` 落地；实机 UX 审查修订见 [phase-12-ux-review.md](./phase-12-ux-review.md)）。
 > 参考设计：[`pi`（`@earendil-works/pi-coding-agent`）](https://pi.dev) 的极简低上下文工具心智，以及 [`t8y2/dbx`](https://github.com/t8y2/dbx) 与 [`t8y2/motty`](https://github.com/t8y2/motty) 的右侧伴随式 AI 交互面板。
 
 ---

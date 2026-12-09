@@ -156,7 +156,7 @@ name = "two-sum"           # 可选：Polygon 短名（首次 create 时默认�
 
 ### 6.2 GUI 轻量入口
 
-遵循 [design-system.md](../design-system.md) 的克制原则，不单开一级导航页，融入现有工作流：
+遵循 [design-system.md](../../design-system.md) 的克制原则，不单开一级导航页，融入现有工作流：
 
 - **出版工作室导出分体按钮（`▾` 菜单）** 与 **`Cmd+K` 命令面板**：在 DOMjudge / Hydro 导出项旁追加「推送至 Polygon」。
 - **推送确认弹窗**：

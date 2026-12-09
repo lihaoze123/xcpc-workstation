@@ -1,7 +1,7 @@
 # 规格：榜单与本地 VP（Board & Local VP，Info Hub Phase 2）
 
 > 状态：设计已对齐，排期在 [info-hub.md](./hub.md)（Phase 1：`动态 | 导航`）之后的下一阶段；后续 Phase 3 见 [info-wiki.md](./wiki.md)。  
-> 关联文档：统一需求文档 [info-prd.md](./prd.md)、生态调研 [info-hub-ecosystem-research.md](../../research/info-hub-ecosystem-research.md)。
+> 关联文档：统一需求文档 [info-prd.md](./prd.md)、生态调研 [info-hub-ecosystem-research.md](../../../research/info-hub-ecosystem-research.md)。
 
 本规格在「信息」空间（[info-hub.md](./hub.md)）的基础上扩展第三个顶部分段 **`榜单`**（`动态 | 导航 | 榜单`），为 XCPC 选手提供离线优先的历年赛站榜单查阅与 5 小时本地虚拟参赛（VP）模拟赛工作台。
 
@@ -15,7 +15,7 @@
 2. **防剧透本地 VP 模拟赛**：提供独立的防剧透选赛入口，任选一场历史赛站开启 5 小时倒计时模拟赛，按当前经过时间动态重算真实赛场实时排名与各题过题数（可选还原最后 1 小时封榜），配备经典封榜窗口进度条，还原真实跟榜体感。
 3. **零依赖手动记分**：置顶的本队行就是记分面板，点某题格子（或按题号键）弹出浮层一键 `+AC` / `+WA`，浮层内可改时间、删误触（按「做减法」原则移除外部 OJ 自动同步，保持轻量离线闭环）。
 4. **开放源扩展、零 Core 硬编码**：Core 原生内置三套国际/社区开放榜单协议解析器——**RankLand（`.srk.json` v0.3.14，MIT）**、**XCPCIO 静态协议**（`contest_list.json` + `config.json`/`team.json`/`run.json`）与 **CLICS Contest API**（DOMjudge `/api/v4` 及本地 Contest Package）；非标准外榜（如 `rank.iccpc.cn`/CSGOJ、Codeforces Gym、QOJ、牛客）统一隔离在 QuickJS `info_source` 插件层。官方榜单目录索引（如 `rankland-index`）以插件形式按需在线拉取，**严禁将 AGPL-3.0 的 `srk-collection` 仓库数据打包进主程序本体**。
-5. **与「训练」无感衔接**：VP 成绩与逐题时间轴自动保存在用户全局历史中（复盘笔记在「笔记」空间，按场次关联）；VP 结束时赛中 AC 的题以稳定标识 `board:<contest_id>/<题号>` 静默写入当前工作区的 `training/logs.jsonl`（未打开工作区或只读时跳过），该场全部题进入「训练 → 做题」（Phase 10，见 [phase-10-training-notes-authoring.md](../../archive/specs/phase-10-training-notes-authoring.md) §2）。
+5. **与「训练」无感衔接**：VP 成绩与逐题时间轴自动保存在用户全局历史中（复盘笔记在「笔记」空间，按场次关联）；VP 结束时赛中 AC 的题以稳定标识 `board:<contest_id>/<题号>` 静默写入当前工作区的 `training/logs.jsonl`（未打开工作区或只读时跳过），该场全部题进入「训练 → 做题」（Phase 10，见 [phase-10-training-notes-authoring.md](../phase-10-training-notes-authoring.md) §2）。
 6. **VP 赛制与封榜灵活度**：「开始 VP」默认按原比赛规则并模拟封榜，旁边的「选项」菜单可切换赛制（「跟随原比赛」「ICPC / 传统 CCPC」「CCPC 2026」）与是否封榜（`usesFreeze`）；倍速与 ±5 分钟校正收在 VP 顶栏的 `⋯` 菜单里。终榜只按原比赛规则展示，不提供赛制切换与封榜态开关。
 
 ### 1.2 明确不做

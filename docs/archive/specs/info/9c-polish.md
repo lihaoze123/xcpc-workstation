@@ -2,7 +2,7 @@
 
 > 状态：**已实施，待用户验收**（2026-12-03 `/grill-me` 与用户逐项对齐 Q1–Q13，同日 linux-cua 实机走查；四批实施进度见 §9）
 > 证据来源：linux-cua 实机走查（隔离 profile `XDG_DATA_HOME=<scratch>/xdg`，挂载 `/tmp/wiki-regress` 下的 OI Wiki（465 篇）与 CP-Algorithms（168 篇）克隆，工作区为 `tests/fixtures/olymp-ref/contest-zh` 副本，窗口约 960pt 宽，浅色、简体中文）+ CLI 实测 + 代码根因排查。截图归档在仓库外 `2026-11-19-statement-handoff/2026-12-03-phase9c-review/shots/`（下文「截图 NN」指其中 `NN-*.png`）。
-> 关联文档：[wiki.md](./wiki.md)（§2、§4、§5.2、§6）、[9a-polish.md](./9a-polish.md)、[design-system.md](../../design-system.md)
+> 关联文档：[wiki.md](./wiki.md)（§2、§4、§5.2、§6）、[9a-polish.md](./9a-polish.md)、[design-system.md](../../../design-system.md)
 
 实施顺序见 §8，共四批，每批完成后用 linux-cua 重走对应路径；四批完成后跑全量本地门禁，**不推送**，等用户验收。
 

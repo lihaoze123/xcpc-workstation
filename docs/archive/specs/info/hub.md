@@ -2,7 +2,7 @@
 
 2026-12-02 基于产品对齐与现状架构审计（`crates/xcpc-plugin`、`crates/xcpc-sync`、`crates/xcpc-app`、`crates/xcpc-mcp`、`apps/desktop`）整理。
 
-本规格为 XCPC Workstation 新增独立一级空间 **「信息」（Info）**，以「精选资源导航 + 动态资讯流」双视图（默认进入「导航」）汇聚 XCPC 选手日常所需的榜单/OJ/资料/交流群入口以及自主订阅的博客与社区动态，并通过「原生订阅源 + Tier-2 纯声明式提取 + 插件 `info_source` 能力」三层机制实现开放可扩展（三期统一需求见 [info-prd.md](./prd.md)，Phase 2「榜单 + 本地 VP」见 [info-board-vp.md](./board-vp.md)，Phase 3「离线百科」见 [info-wiki.md](./wiki.md)，生态调研见 [info-hub-ecosystem-research.md](../../research/info-hub-ecosystem-research.md)）。落地后同步更新 [design-system.md](../../design-system.md)、[plugin-development.md](../../plugin-development.md)、`packages/plugin-sdk/` 以及中英双语文档站（`website/docs/`、`website/docs-en/`）。
+本规格为 XCPC Workstation 新增独立一级空间 **「信息」（Info）**，以「精选资源导航 + 动态资讯流」双视图（默认进入「导航」）汇聚 XCPC 选手日常所需的榜单/OJ/资料/交流群入口以及自主订阅的博客与社区动态，并通过「原生订阅源 + Tier-2 纯声明式提取 + 插件 `info_source` 能力」三层机制实现开放可扩展（三期统一需求见 [info-prd.md](./prd.md)，Phase 2「榜单 + 本地 VP」见 [info-board-vp.md](./board-vp.md)，Phase 3「离线百科」见 [info-wiki.md](./wiki.md)，生态调研见 [info-hub-ecosystem-research.md](../../../research/info-hub-ecosystem-research.md)）。落地后同步更新 [design-system.md](../../../design-system.md)、[plugin-development.md](../../../plugin-development.md)、`packages/plugin-sdk/` 以及中英双语文档站（`website/docs/`、`website/docs-en/`）。
 
 ---
 
@@ -406,7 +406,7 @@ export interface InfoSourcePlugin {
 
 ## 8. 桌面端 UI 与交互规格
 
-严格遵循 [design-system.md](../../design-system.md)（内嵌浮层面板、面板内无嵌套卡片、留白优先、克制细线、空态单口径、`tabular-nums`）。
+严格遵循 [design-system.md](../../../design-system.md)（内嵌浮层面板、面板内无嵌套卡片、留白优先、克制细线、空态单口径、`tabular-nums`）。
 
 ### 8.1 顶栏结构
 

@@ -2,7 +2,7 @@
 
 > 状态：**已对齐，待用户审阅确认后实施**（2026-12-03 linux-cua 双 profile 实机走查 + 独立审阅 + `/grill-me` 28 项逐项裁决）
 > 证据来源：linux-cua 实机走查（隔离 `empty-xdg` 空 profile + 真实插件/百科 `rich-xdg` profile，窗口 `960×980`，浅色、简体中文）、用户补充截图（比赛、算法库、训练、信息四个空间）与代码核查。
-> 关联文档：[design-system.md](../design-system.md)、[info/prd.md](./info/prd.md)、[info/hub.md](./info/hub.md)、[info/board-vp.md](./info/board-vp.md)、[info/wiki.md](./info/wiki.md)、[info/9a-polish.md](./info/9a-polish.md)、[info/9c-polish.md](./info/9c-polish.md)、[plugin-development.md](../plugin-development.md)
+> 关联文档：[design-system.md](../../design-system.md)、[info/prd.md](./info/prd.md)、[info/hub.md](./info/hub.md)、[info/board-vp.md](./info/board-vp.md)、[info/wiki.md](./info/wiki.md)、[info/9a-polish.md](./info/9a-polish.md)、[info/9c-polish.md](./info/9c-polish.md)、[plugin-development.md](../../plugin-development.md)
 
 **定位**：`v0.9.0` 正式版前的全局收敛。范围从「信息」空间扩大到**全部一级空间**：先修共享组件，再应用到各空间，然后做信息空间专项（榜单改版、动态阅读器），最后理顺插件市场的信息架构。不新增与收敛无关的业务功能。
 
@@ -63,7 +63,7 @@
 ### G-1 一级空间子页面切换统一为 `SpaceTabs`
 
 - **问题**：同一层级有三种实现：信息用胶囊 `Segmented`（`InfoView.tsx`），算法库用二级 `SubTabs`、不在 `Toolbar` 里、行高 40pt（`snippets/SnippetsView.tsx`），训练用下划线 Tab + `52pt` `Toolbar`（合规）。所以三个空间的标签和分割线高度都不一样。
-- **决定**：按 [design-system.md](../design-system.md) §5.3「下划线 Tab = 导航级」统一。新增 `SpaceTabs` 组件，内部为 `Toolbar` + `Segmented underline autoWidth`，`trailing` 放本页动作。一级空间的子页面切换只能用它；胶囊只用于参数级切换（如「按提交 / 按题目」）；`SubTabs` 只用于空间内的二级导航（如训练「成长」下的「技能树 / 题单 / 成就」）。
+- **决定**：按 [design-system.md](../../design-system.md) §5.3「下划线 Tab = 导航级」统一。新增 `SpaceTabs` 组件，内部为 `Toolbar` + `Segmented underline autoWidth`，`trailing` 放本页动作。一级空间的子页面切换只能用它；胶囊只用于参数级切换（如「按提交 / 按题目」）；`SubTabs` 只用于空间内的二级导航（如训练「成长」下的「技能树 / 题单 / 成就」）。
 - **涉及**：信息（`导航 | 动态 | 榜单 | 百科`）、算法库（`算法库 | 模板册`）、训练（改为复用组件）。
 
 ### G-2 空态固定锚点

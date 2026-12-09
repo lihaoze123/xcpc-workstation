@@ -506,7 +506,7 @@
 
 ## Phase 9：「信息」空间（动态导航、榜单与本地 VP、离线算法百科，已完成，`v0.9.0`）
 
-2026-12-02 `/grill-me` 对齐确认并正式排期，聚焦「信息（Info）」模块完整三期，详细规格见 [specs/info/prd.md](./specs/info/prd.md)、[specs/info/hub.md](./specs/info/hub.md)、[specs/info/board-vp.md](./specs/info/board-vp.md)、[specs/info/wiki.md](./specs/info/wiki.md) 与 [specs/9d-convergence.md](./specs/9d-convergence.md)。9A–9C 已完成并依次发布 `v0.9.0-beta.0`–`beta.2`，2026-12-03 增设 **Phase 9D（全局 UI/UX 收敛）** 统一全部一级空间的共享组件、改版榜单与插件市场入口并收口 9A/9B/9C 遗留，验收通过后统一发布 **`v0.9.0`** 正式版与 `@xcpc-workstation/plugin-sdk` **`v0.5.0`**。
+2026-12-02 `/grill-me` 对齐确认并正式排期，聚焦「信息（Info）」模块完整三期，详细规格见 [specs/info/prd.md](./archive/specs/info/prd.md)、[specs/info/hub.md](./archive/specs/info/hub.md)、[specs/info/board-vp.md](./archive/specs/info/board-vp.md)、[specs/info/wiki.md](./archive/specs/info/wiki.md) 与 [specs/9d-convergence.md](./archive/specs/9d-convergence.md)。9A–9C 已完成并依次发布 `v0.9.0-beta.0`–`beta.2`，2026-12-03 增设 **Phase 9D（全局 UI/UX 收敛）** 统一全部一级空间的共享组件、改版榜单与插件市场入口并收口 9A/9B/9C 遗留，验收通过后统一发布 **`v0.9.0`** 正式版与 `@xcpc-workstation/plugin-sdk` **`v0.5.0`**。
 
 ### Phase 9A：资源导航与动态资讯流（已完成，`v0.9.0-beta.0`）
 
@@ -518,7 +518,7 @@
 3. **桌面端 UI（`apps/desktop`）**：
    - 左侧导航升级为 7 槽位（新增「信息」`compass` / `Cmd+5`，支持 `workspace.toml` `info = false` 隐藏并顺延后续快捷键）；落地 **`导航 | 动态`** 双视图（默认进入「导航」，左侧按来源分组分类栏、右侧单分类支持网格与表格布局、一键复制与行内详情展开；「动态」为纯净阅读器，支持 `j/k/m/s/o/r` 键盘流）与带内联过滤编辑的 `SourceManagerModal`，遵循全站空态单口径与零导航红点原则。
 4. **外部独立插件联调与验收**：
-   - 以独立外部第三方插件仓库完成真实生态数据源联调（`xcpc-plugin-xcpc-link`、`xcpc-plugin-acmer-info`、`xcpc-plugin-official-notices`、`xcpc-plugin-junjie-updates`）；完成 9A 的 linux-cua 实机走查、UI 精修（见 [specs/info/9a-polish.md](./specs/info/9a-polish.md)）、文档与双语 `website/` 同步，通过全量本地门禁后切出 **`v0.9.0-beta.0`**。
+   - 以独立外部第三方插件仓库完成真实生态数据源联调（`xcpc-plugin-xcpc-link`、`xcpc-plugin-acmer-info`、`xcpc-plugin-official-notices`、`xcpc-plugin-junjie-updates`）；完成 9A 的 linux-cua 实机走查、UI 精修（见 [specs/info/9a-polish.md](./archive/specs/info/9a-polish.md)）、文档与双语 `website/` 同步，通过全量本地门禁后切出 **`v0.9.0-beta.0`**。
 
 ### Phase 9B：离线看榜与本地 VP 模拟赛（已完成，`v0.9.0-beta.1`）
 
@@ -548,7 +548,7 @@
 
 ### Phase 9D：全局 UI/UX 收敛（已完成，9D-1 `v0.9.0-beta.3`，9D-2 `v0.9.0-beta.4`，9D-3 `v0.9.0-rc.0`，正式版 `v0.9.0`）
 
-2026-12-03 linux-cua 双 profile 实机走查 + 独立审阅 + `/grill-me` 28 项对齐，详细规格见 [specs/9d-convergence.md](./specs/9d-convergence.md)。范围从「信息」空间扩大为全部一级空间，`v0.9.0` 正式版前不新增与收敛无关的业务功能。分三个子阶段、七个本地验收点，只在子阶段末发版：
+2026-12-03 linux-cua 双 profile 实机走查 + 独立审阅 + `/grill-me` 28 项对齐，详细规格见 [specs/9d-convergence.md](./archive/specs/9d-convergence.md)。范围从「信息」空间扩大为全部一级空间，`v0.9.0` 正式版前不新增与收敛无关的业务功能。分三个子阶段、七个本地验收点，只在子阶段末发版：
 
 1. **9D-1 共享骨架（`v0.9.0-beta.3`）**：1a 静态部分，包括一级空间子页面切换统一为 `SpaceTabs`、空态以内嵌面板约 `38%` 处为固定锚点、空态与引导用锚点而有内容页面顶部对齐、`Segmented` 同心圆角与列表行圆角、刷新图标 / 日期字体 / 页头 / 侧栏宽度收敛与 token 扫描，并应用到全部空间；1b 侧栏收起和展开在开始时一次提交宽度、只有侧栏滑动而主区不动（新增 `WithSidebar`，迁移全部列表-详情视图与百科侧栏）。
 2. **9D-2 信息专项（`v0.9.0-beta.4`）**：2a 导航表格、百科首页、管理源弹窗、`Cmd+K` 分段过滤与动态列表精修；2b 榜单改为全宽「类型 → 赛季 / 省份 → 比赛」分层浏览，层级与短名由插件契约 `group` / `short_title` 提供（删除标题关键字推断），比赛页不含结果、「开始 VP」与「查看终榜」并列，终榜去掉单元格小卡片、打星显示 `*`、深层页隐藏顶栏源管理并保活；官方榜单源插件同步改为直连 `algoux/srk-collection`；2c 动态阅读器改用 Core 渲染的 `TextView` 并补 KaTeX / 知乎公式识别。
@@ -597,7 +597,7 @@
 
 ## Phase 12：内置 AI 助手（极简原子工具核、双协议多服务商与全局伴随面板）（已完成 12A–12C 与 UX 审查修复，已发布 `v0.12.0-beta.1`）
 
-2026-12-08 `/grill-me` 深度对齐定稿，详细规格见 [specs/phase-12-builtin-ai-agent.md](./specs/phase-12-builtin-ai-agent.md)。参考 `pi` 的极简低上下文工具心智与 `t8y2/dbx`、`t8y2/motty` 的右侧伴随式交互面板，在不打扰纯手工或外部 MCP/CLI 用户的前提下，按 **12A → 12B → 12C** 三步推进：
+2026-12-08 `/grill-me` 深度对齐定稿，详细规格见 [specs/phase-12-builtin-ai-agent.md](./archive/specs/phase-12-builtin-ai-agent.md)。参考 `pi` 的极简低上下文工具心智与 `t8y2/dbx`、`t8y2/motty` 的右侧伴随式交互面板，在不打扰纯手工或外部 MCP/CLI 用户的前提下，按 **12A → 12B → 12C** 三步推进：
 
 1. **12A Core `crates/xcpc-agent`（工具核下沉、双协议流式与会话/Skills 引擎）**：
    - 将原 `xcpc-mcp` 工具分发核与 `guides` 下沉至 `crates/xcpc-agent` 供桌面内置 Agent 与 `xcpc mcp` 100% 对称共用，并补齐本地做题跑样/对拍工具（`run_practice`、`stress_practice`）；
@@ -612,7 +612,17 @@
 
 **不做（Phase 12）**：任意本机 `bash` / Shell 工具、侵入左侧编辑器的 Ghost Text 补全 / `Cmd+I` 行内改写浮窗 / 内联 Diff 审批、通用外部 MCP Client、第三方插件注入自定义 AI Tool、子 Agent 并行编排、内嵌本地 GGUF 推理引擎、第三方订阅 OAuth 登录、原生 Anthropic/Gemini 私有协议、CLI 终端交互式聊天 TUI、独立浮动 AI 窗口或左侧一级导航空间。
 
+## Phase 12.5：`v0.12.0` 全站收敛、跨空间减法与选手主线门面重构（已对齐待实施）
+
+2026-12-08 `/grill-me` 对齐定稿，详细规格见 [specs/v0.12-convergence.md](./specs/v0.12-convergence.md)。以 `v0.12.0` 收口 Phase 10–12 连续演进后的全站体验与对外门面（不做新大模块，保留 `0.x` 做减法自由度），按三步推进：
+
+1. **跨空间减法、AI 视图感知与遗留清理**：「设置」左栏将「侧栏」与「编辑器」并入「外观」分节，并在隐藏「出题」时彻底隐藏「排版」（刷题用户由 12 项减至 9 项）；内置 AI 伴随面板在回合请求层静默注入左侧当前视图定位（零 UI 胶囊、不破系统提示词 KV Cache，直接支持「这道题 / 这个板子 / 这场 VP」指代）；清理已移除的 Vim 模式残留词条与死角。
+2. **双画像 × 深浅色 `linux-cua` 全站实机走查**：覆盖「纯刷题选手」与「命题人」双画像、浅/深双主题及 AI 面板并排窄宽压测（`320pt` / `560pt`）；明确缺陷与规范违例直接修复，功能裁剪与交互取舍项列清单拍板。
+3. **选手主线优先的 `README` / 双语文档站重构与全套截图换新**：按刷题选手第一受众重排 `README` 与 `website/`（文档站顶栏将「题库与出版 + 题目构建与导出」合并为单一「命题与出版」，前置放大「训练与做题 / 笔记 / 信息中心 / 算法模板与 TRD / 内置 AI」并彻底清除过期特性描述）；定型后用 `linux-cua` 统一重拍全套中英双语截图，并新增「做题与小窗」「笔记复盘」「内置 AI 面板」三组独立双语图，全量过检后发布 `v0.12.0`。
+
 ## 待定与远期（尚未排期）
+
+- **通过 Polygon API 单向推送至 Codeforces Polygon**（设计已对齐，暂不排期，规格见 [specs/backlog/polygon-api-export.md](./specs/backlog/polygon-api-export.md)）：本地单一事实源单向推送与 `[polygon]` 绑定复推（题面受限 TeX 映射、生成器脚本与子任务原生映射、Working Copy 优先与 `--dry-run` 预检）。
 
 - **极简领域化 Git 与离线盲验流转（原 Phase 8，2026-11-29 确认延后至远期）**（规格见 [specs/workspace-vcs-and-handoff.md](./specs/backlog/workspace-vcs-and-handoff.md)）：当前需求边界与交互形态仍不够明确，暂移出近期排期。保留两步方案供后续重评——极薄离线流转（`crates/xcpc-packages` 白名单脱敏盲验包 ZIP 导出与 `xcpc import dir` 单题目录安全合入）与极简领域化 Git 主干闭环（系统 `git` CLI 轻量 wrapper `crates/xcpc-vcs`、顶栏版本状态胶囊与按题归组提交、工作室历史源码 `DiffView` 与安全恢复、只读 MCP 查询），坚持零新增主导航、零新增配置字段，不做 `libgit2`/`gix`、分支管理 UI、三方冲突合并编辑器、历史 PDF 视觉 Diff 与 Git 托管平台 PR API。
 - **Vello 预览渲染引擎与 `nsh-gpu` 零拷贝演进（原 Phase 6H，2026-11-28 确认整体延后）**（规格见 [specs/phase-6h-vello-preview.md](./archive/specs/phase-6h-vello-preview.md)）：保留两阶段设计（`xcpc-engine` 可选 feature `vello-preview` 解耦 Sparse Strips 转换器与按页矢量场景缓存 → 接入 `nsh-gpu` `<GpuPageView>` 零拷贝直连，撤掉 512px 分块瓦片与 48 MiB `PIXELS` 缓存）。**重启前置条件**：上游 `longbridge/nsh` 合入 Windows D3D12 `GpuView` 后端且 `nsh-gpu` 与 Vello 对齐同一 `wgpu` 主版本后再统一评估重启。

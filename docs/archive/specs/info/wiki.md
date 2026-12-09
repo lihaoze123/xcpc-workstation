@@ -1,7 +1,7 @@
 # 规格：离线算法百科引擎（Offline Wiki & Knowledge Packs，Info Hub Phase 3）
 
 > 状态：设计已对齐，排期在 [info-hub.md](./hub.md)（Phase 1：`动态 | 导航`）与 [info-board-vp.md](./board-vp.md)（Phase 2：`榜单`）之后的第三阶段。  
-> 关联文档：统一需求文档 [info-prd.md](./prd.md)、深度调研 [info-wiki-ecosystem-research.md](../../research/info-wiki-ecosystem-research.md)。
+> 关联文档：统一需求文档 [info-prd.md](./prd.md)、深度调研 [info-wiki-ecosystem-research.md](../../../research/info-wiki-ecosystem-research.md)。
 
 本规格在「信息」空间中扩展第四个顶部分段 **`百科`**（`动态 | 导航 | 榜单 | 百科`），在不引入 Python / MkDocs / Node 运行时且不原创维护正文的前提下，将 OI-wiki、CP-Algorithms 与个人算法笔记仓库转化为离线毫秒级可检索、可批注、并与技能树、算法库、只读 MCP 全链路联动的本地参考书。
 
@@ -16,7 +16,7 @@
    - **纯声明式 `knowledge_pack` 插件**：零 JS、免 `pending_trust` 信任弹窗，采用 `.tar.zst` 固实压缩与 `64 MiB` 门禁（超限自动拆分媒体伴生包），附带 CC BY-SA 4.0 TASL 署名元数据与可选 `skill_nodes` 映射表。
 2. **纯 Rust 零外部运行时解析**：基于现有 `pulldown-cmark` + `mitex` + `rusqlite`（FTS5）完成 `mkdocs.yml` / `literate-nav` 解析、OI-wiki 高频静态语法子集渲染与本地数学公式渲染，离线毫秒级首屏。
 3. **中文算法场景三层混合检索**：规避 SQLite FTS5 `unicode61` 中文零召回与 `trigram` 最短 3 字符盲区，以「竞赛别名/标题直达 + 外部内容 `trigram` + 纯 Rust 预切分 CJK Bigram/ASCII 无内容辅助表」实现 1 字符到长句全覆盖。
-4. **抗重构三方联动**（个人笔记自 Phase 10 起统一在「笔记」空间，落盘工作区 `notes/`，词条页尾只留「记一笔 / 笔记 N」入口，见 [phase-10-training-notes-authoring.md](../../archive/specs/phase-10-training-notes-authoring.md) §4）：通过逻辑 `doc_uid` + `pack_redirects` 传递闭包抵御上游目录重构；双向打通「训练 → 成长」技能树、`snippets/drafts/` 一键存板子草稿（含署名）与 4 个渐进式只读 MCP 工具。
+4. **抗重构三方联动**（个人笔记自 Phase 10 起统一在「笔记」空间，落盘工作区 `notes/`，词条页尾只留「记一笔 / 笔记 N」入口，见 [phase-10-training-notes-authoring.md](../phase-10-training-notes-authoring.md) §4）：通过逻辑 `doc_uid` + `pack_redirects` 传递闭包抵御上游目录重构；双向打通「训练 → 成长」技能树、`snippets/drafts/` 一键存板子草稿（含署名）与 4 个渐进式只读 MCP 工具。
 
 ### 1.2 明确不做（Non-Goals）
 

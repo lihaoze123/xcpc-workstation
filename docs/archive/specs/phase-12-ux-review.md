@@ -3,8 +3,8 @@
 > **状态**：A / B / C 与 §5 D1–D7 全部实施完成并通过全量本地检查（2026-12-08），D8 保持 `Agent / Ask` 不改；随 `v0.12.0-beta.1` 发布。
 >
 > 审查对象：[Phase 12 规格](./phase-12-builtin-ai-agent.md) 12B / 12C 实施（change `slzsxspyqwqq` → `mrplmouqkkqz`），实现位置 `apps/desktop/src/ui/ai/`。
-> 审查依据：6 张实机截图（浅色，01 设置页、02 获取模型弹窗、03 / 04 对话流、05 `/` 菜单、06 空会话 + `@` 菜单；截图在仓库外，不入库），对照 [design-system.md](../design-system.md)、AGENTS.md 文案与流畅感约束，以及代码走查。
-> 实施规则沿用 [Phase 11 v2 复核](../archive/specs/phase-11-ux-review-v2.md)：每批 `jj commit` 不推送，推送前跑完 AGENTS.md 规定的全量检查。
+> 审查依据：6 张实机截图（浅色，01 设置页、02 获取模型弹窗、03 / 04 对话流、05 `/` 菜单、06 空会话 + `@` 菜单；截图在仓库外，不入库），对照 [design-system.md](../../design-system.md)、AGENTS.md 文案与流畅感约束，以及代码走查。
+> 实施规则沿用 [Phase 11 v2 复核](./phase-11-ux-review-v2.md)：每批 `jj commit` 不推送，推送前跑完 AGENTS.md 规定的全量检查。
 
 ## 1. 结论
 

@@ -6,8 +6,8 @@
 > - Phase 2（榜单与本地 VP）：[info-board-vp.md](./board-vp.md)
 > - Phase 3（离线算法百科）：[info-wiki.md](./wiki.md)  
 > 关联调研：
-> - 资讯、导航、看榜与 VP 调研：[info-hub-ecosystem-research.md](../../research/info-hub-ecosystem-research.md)
-> - 离线算法百科与知识包调研：[info-wiki-ecosystem-research.md](../../research/info-wiki-ecosystem-research.md)
+> - 资讯、导航、看榜与 VP 调研：[info-hub-ecosystem-research.md](../../../research/info-hub-ecosystem-research.md)
+> - 离线算法百科与知识包调研：[info-wiki-ecosystem-research.md](../../../research/info-wiki-ecosystem-research.md)
 
 ---
 
@@ -81,4 +81,4 @@ XCPC 选手在日常刷题、组队模拟赛与区域赛备赛中，高频依赖
 
 - **性能**：界面切换零闪白；百科与动态检索 `< 30 ms`；500 队 × 5000 发提交榜单全量重算 `< 5 ms`；耗时 `< 150 ms` 操作不展示 loading。
 - **存储隔离**：动态/导航/VP 历史/个人批注/技能映射存 `<dataDir>/info.db`；大体积赛站榜单压缩缓存存 `<dataDir>/board_cache/`（支持一键清理）；百科只读索引存 `<dataDir>/wiki_index.db`（可随时从上游重建），物理杜绝对上游目录的任何回写。
-- **双语与设计系统**：完整支持 `zh-CN` / `en` 双语，严格遵守 [design-system.md](../../design-system.md)（内嵌面板无嵌套卡片、数字 `tabular-nums`、空态单口径、克制细线）。
+- **双语与设计系统**：完整支持 `zh-CN` / `en` 双语，严格遵守 [design-system.md](../../../design-system.md)（内嵌面板无嵌套卡片、数字 `tabular-nums`、空态单口径、克制细线）。

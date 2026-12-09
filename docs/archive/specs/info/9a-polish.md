@@ -2,7 +2,7 @@
 
 > 状态：**已实施，待用户验收**（2026-12-02 `/grill-me` 对齐范围与方向，同日 linux-cua 实机走查；用户决定「全部直接修」，实施进度见 §9）
 > 证据来源：linux-cua 实机走查（隔离 profile `XDG_DATA_HOME=<scratch>/profile` 从零开始，工作区为 `tests/fixtures/olymp-ref/contest-zh` 副本，窗口约 1000pt 宽，浅色与深色、简体中文与 English 各过一遍）+ 本地对抗源与压测导航清单 + 代码根因排查。截图、走查笔记与 fixture 归档在仓库外 `2026-11-19-statement-handoff/2026-12-02-phase9a-review/`（下文「截图 NN」指其中 `shots/NN-*.png`）。
-> 关联文档：[hub.md](./hub.md)（§2、§5.1、§8）、[design-system.md](../../design-system.md)、[plugin-development.md](../../plugin-development.md)
+> 关联文档：[hub.md](./hub.md)（§2、§5.1、§8）、[design-system.md](../../../design-system.md)、[plugin-development.md](../../../plugin-development.md)
 
 实施顺序：**§3 P0 缺陷 → §4 结构性（「太素」）→ §5 P1 → §6 P2**。§3 不需讨论，直接修；§4 起每一簇先给改后线框，与用户对齐后再实施。每簇完成后用 linux-cua 重走对应路径，最后跑全量本地门禁。
 
