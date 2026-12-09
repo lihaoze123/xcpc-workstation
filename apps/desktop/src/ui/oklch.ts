@@ -20,10 +20,10 @@ const MIN_GRAPHIC_CONTRAST = 3.05; // small margin over 3:1 so hex rounding neve
 
 function parseHex(hex: string): [number, number, number] | null {
   const clean = hex.trim().replace(/^#/, "");
-  if (/^[0-9a-fA-F]{3}$/.test(clean)) {
+  if (/^[0-9a-fA-F]{3}$/.test(clean) || /^[0-9a-fA-F]{4}$/.test(clean)) {
     return [0, 1, 2].map((i) => parseInt(clean[i] + clean[i], 16) / 255) as [number, number, number];
   }
-  if (/^[0-9a-fA-F]{6}$/.test(clean)) {
+  if (/^[0-9a-fA-F]{6}$/.test(clean) || /^[0-9a-fA-F]{8}$/.test(clean)) {
     return [0, 2, 4].map((i) => parseInt(clean.slice(i, i + 2), 16) / 255) as [number, number, number];
   }
   return null;

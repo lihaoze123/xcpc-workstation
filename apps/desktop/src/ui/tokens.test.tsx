@@ -4,7 +4,7 @@
 
 import { describe, expect, test } from "nsh/test";
 import { FOCUS_RING, SOLID_FOCUS_RING } from "./kit";
-import { hexToOklch } from "./oklch";
+import { hexToOklch, withAlpha } from "./oklch";
 import { computeDropDeltaY, computeReleaseVelocity } from "./studio/reorder";
 import {
   activeThemePalette,
@@ -628,5 +628,13 @@ describe("Motion tokens, slow-motion scaling, and reduced-motion tiers (Phase 6G
     ];
     // Window [170..220]: oldest inside/at cutoff is t=180 (y=10) -> (40-10)/40ms = 750 pt/s
     expect(computeReleaseVelocity(samples, 220)).toBe(750);
+  });
+
+  test("withAlpha and hexToOklch parse NSH 8-digit #rrggbbaa and 4-digit #rgba tokens", () => {
+    expect(withAlpha("#ffffffff", 0)).toBe("rgba(255, 255, 255, 0)");
+    expect(withAlpha("#141416ff", 0)).toBe("rgba(20, 20, 22, 0)");
+    expect(withAlpha("#0B6989ff", 0.25)).toBe("rgba(11, 105, 137, 0.25)");
+    expect(withAlpha("#fff8", 0.5)).toBe("rgba(255, 255, 255, 0.5)");
+    expect(hexToOklch("#0B6989ff")).toEqual(hexToOklch("#0B6989"));
   });
 });
