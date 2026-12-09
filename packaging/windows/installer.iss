@@ -46,14 +46,12 @@ OutputBaseFilename=xcpc-workstation-{#MyAppVersion}-windows-x86_64-setup
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
-ChangesEnvironment=yes
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
-Name: "addtopath"; Description: "将 xcpc 命令行工具添加到用户 PATH (Add xcpc CLI to user PATH)"; GroupDescription: "CLI / MCP"
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -98,12 +96,6 @@ begin
   else
     Delete(Paths, P - 1, Length(Path) + 1);
   RegWriteExpandStringValue(HKEY_CURRENT_USER, EnvironmentKey, 'Path', Paths);
-end;
-
-procedure CurStepChanged(CurStep: TSetupStep);
-begin
-  if (CurStep = ssPostInstall) and WizardIsTaskSelected('addtopath') then
-    EnvAddPath(ExpandConstant('{app}'));
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);

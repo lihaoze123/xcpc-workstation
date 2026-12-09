@@ -94,6 +94,7 @@ function SpaceStage(props: {
   children?: JSX.Element;
 }) {
   const isStudio = props.variant === "studio";
+  const mounted = signal(props.visible);
   const revealed = signal(props.visible && (!isStudio || !props.animateOnMount));
   const displayed = signal(props.visible);
   let initialized = false;
@@ -102,6 +103,9 @@ function SpaceStage(props: {
 
   effect(() => {
     const isVisible = props.visible;
+    if (isVisible && !mounted()) {
+      mounted.set(true);
+    }
     const first = !initialized;
     initialized = true;
     if (raf !== undefined) {
@@ -168,7 +172,7 @@ function SpaceStage(props: {
           : undefined),
       }}
     >
-      {props.children}
+      <If when={mounted()}>{props.children}</If>
     </View>
   );
 }

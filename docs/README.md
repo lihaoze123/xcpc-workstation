@@ -1,6 +1,6 @@
 # XCPC Workstation 文档
 
-XCPC Workstation 是本地优先的 **个人 XCPC 全流程工作站**（支持 Linux、Windows 与 macOS Apple Silicon）。涵盖多平台训练看板、CPH 级做题伴侣与算法技能树成长体系、Memos 式富文本笔记、「信息」模块（赛程、导航、动态阅读器、离线看榜与本地 VP、离线算法百科）、Living TRD 活体板子书与可验证算法库、开放目录题库与活引用组卷、与 [`polygon-chinese-template`](https://github.com/lihaoze123/polygon-chinese-template)（`olymp.sty` 中文版）版式一致的 Typst 题面出版、本地 Polygon 出题验题与 XCPC 标准包流转、混合沙箱插件生态与统一「设置 → 扩展」管理、基于 `nsh-o11y` 的独立诊断窗口，并内置可彻底关闭的右侧伴随 AI 助手与原生 CLI / MCP 支持。Phase 0–12.5 均已落地（`v0.12.0-rc.0`），演进路线见 [roadmap.md](./roadmap.md)。
+XCPC Workstation 是本地优先的 **个人 XCPC 全流程工作站**（支持 Linux、Windows 与 macOS Apple Silicon）。涵盖多平台训练看板、CPH 级做题伴侣与算法技能树成长体系、Memos 式富文本笔记、「信息」模块（赛程、导航、动态阅读器、离线看榜与本地 VP、离线算法百科）、Living TRD 活体板子书与可验证算法库、开放目录题库与活引用组卷、与 [`polygon-chinese-template`](https://github.com/lihaoze123/polygon-chinese-template)（`olymp.sty` 中文版）版式一致的 Typst 题面出版、本地 Polygon 出题验题与 XCPC 标准包流转、混合沙箱插件生态与统一「设置 → 扩展」管理、基于 `nsh-o11y` 的独立诊断窗口，并内置可彻底关闭的右侧伴随 AI 助手与原生 CLI / MCP 支持。Phase 0–12.5 均已落地（`v0.12.0-rc.1`），演进路线见 [roadmap.md](./roadmap.md)。
 
 > 面向外部用户的中英双语产品文档站位于仓库根目录的 [`website/`](../website)（Zensical），与本目录的内部工程/设计文档分离。
 

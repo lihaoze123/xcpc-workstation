@@ -7,7 +7,7 @@
 //   tables and footnotes are its own; images stay placeholder cards (zero remote fetches).
 // - Keyboard shortcuts: j/k/Up/Down, m, s, o, r.
 
-import { batch, colorScheme, computed, effect, keymap, openUrl, Scroll, signal, Text, View, type ScrollRef } from "nsh";
+import { batch, colorScheme, computed, effect, keymap, List, openUrl, Scroll, signal, Text, View, type ScrollRef } from "nsh";
 import { TextView } from "nsh/base";
 import { locale, resolveLocalized, t } from "../i18n";
 import { Icon } from "../Icon";
@@ -480,9 +480,13 @@ export function FeedView(props: {
                 />
               }
             >
-              <Scroll style={{ flex: 1 }} contentInset={{ top: SPACE[6], bottom: SPACE[6] }}>
-                <Each of={items()} key={(it) => it.id}>
-                  {(it) => {
+              <List
+                each={items()}
+                keyExtractor={(it) => it.id}
+                style={{ flex: 1, minHeight: 0 }}
+                contentStyle={{ paddingTop: SPACE[6], paddingBottom: SPACE[6] }}
+              >
+                {(it) => {
                     const row = () => it();
                     const isSelected = () => selectedId() === row().id;
                     // No publish date, no time: the fetch time would read 「3 分钟前」 on every row.
@@ -547,8 +551,7 @@ export function FeedView(props: {
                       </View>
                     );
                   }}
-                </Each>
-              </Scroll>
+              </List>
             </If>
           </View>
 

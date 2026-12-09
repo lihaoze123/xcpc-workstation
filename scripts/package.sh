@@ -172,8 +172,9 @@ record_summary() {
 }
 
 package_linux() {
+  local linux_rustflags="${RUSTFLAGS:+${RUSTFLAGS} }-C force-unwind-tables=no"
   echo "==> Packaging Linux CLI (xcpc)..."
-  cargo build --release -p xcpc-mcp
+  RUSTFLAGS="$linux_rustflags" cargo build --release -p xcpc-mcp
   local cli_stage="$stage/linux-cli"
   mkdir -p "$cli_stage"
   cp "$repo_root/target/release/xcpc" "$cli_stage/xcpc"
@@ -192,7 +193,7 @@ package_linux() {
   # Do not pass --icon on Linux: NSH's hidden GTK titlebar draws a misaligned 16px
   # icon in the top-left corner when bundled; Linux launcher/taskbar icons come from
   # .desktop + hicolor icon sets installed by .deb / .pkg.tar.zst / AppImage.
-  (cd "$repo_root/apps/desktop" && nsh package --target linux -o "$desk_stage")
+  (cd "$repo_root/apps/desktop" && RUSTFLAGS="$linux_rustflags" nsh package --target linux -o "$desk_stage")
 
   local app_dir
   app_dir=$(find "$desk_stage" -mindepth 1 -maxdepth 1 -type d | head -n 1)
@@ -211,9 +212,8 @@ package_linux() {
   done < <(find "$app_dir" -maxdepth 1 -type f -executable -print0)
   [[ $found_bin -eq 1 ]] || { echo "error: no ELF executable found in $app_dir" >&2; exit 1; }
 
-  # Include xcpc CLI beside the desktop runner in the portable archive.
-  cp "$cli_stage/xcpc" "$app_dir/xcpc"
-  chmod +x "$app_dir/xcpc"
+  # Ship statement fonts externally beside the desktop binary (offline-ready, lazy-loaded).
+  python3 "$repo_root/scripts/copy-bundled-fonts.py" "$app_dir/fonts"
 
   local desk_archive="$out_dir/xcpc-workstation-${app_version}-linux-x86_64.tar.gz"
   GZIP=-9 tar -C "$desk_stage" -czf "$desk_archive" "$app_name"
@@ -254,8 +254,8 @@ package_windows() {
   done < <(find "$app_dir" -maxdepth 1 -type f -iname '*.exe' -print0)
   [[ $found_bin -eq 1 ]] || { echo "error: no .exe executable found in $app_dir" >&2; exit 1; }
 
-  # Include xcpc.exe beside the desktop runner in the portable archive.
-  cp "$cli_stage/xcpc.exe" "$app_dir/xcpc.exe"
+  # Ship statement fonts externally beside the desktop binary (offline-ready, lazy-loaded).
+  python3 "$repo_root/scripts/copy-bundled-fonts.py" "$app_dir/fonts"
 
   local desk_archive="$out_dir/xcpc-workstation-${app_version}-windows-x86_64.zip"
   zip_dir "$desk_stage" "$app_name" "$desk_archive"
@@ -293,9 +293,8 @@ package_macos() {
   local app_name
   app_name=$(basename "$app_bundle")
 
-  # Bundle xcpc CLI inside .app/Contents/MacOS/ beside the desktop binary and re-sign ad-hoc.
-  cp "$cli_stage/xcpc" "$app_bundle/Contents/MacOS/xcpc"
-  chmod +x "$app_bundle/Contents/MacOS/xcpc"
+  # Ship statement fonts externally inside .app/Contents/Resources/fonts/ and re-sign ad-hoc.
+  python3 "$repo_root/scripts/copy-bundled-fonts.py" "$app_bundle/Contents/Resources/fonts"
   codesign --force --deep --sign - "$app_bundle"
 
   local desk_raw=0

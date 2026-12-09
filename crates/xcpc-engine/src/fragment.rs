@@ -4,7 +4,7 @@
 //! enforces source byte length, wall-clock compilation timeout, and rendered pixel dimensions,
 //! and outputs either crisp vector SVG (`typst-svg`) or transparent PNG (`typst-render`).
 
-use std::sync::{Arc, OnceLock, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use typst::diag::{FileError, FileResult};
@@ -72,29 +72,40 @@ struct SharedFragmentRuntime {
     fonts_text: String,
 }
 
-fn shared_runtime() -> &'static SharedFragmentRuntime {
-    static RT: OnceLock<SharedFragmentRuntime> = OnceLock::new();
-    RT.get_or_init(|| {
-        let opts = FontOptions::from_env();
-        let mut store = FontStore::new();
-        for dir in &opts.dirs {
-            store.extend(typst_kit::fonts::scan(dir));
-        }
-        #[cfg(any(not(debug_assertions), feature = "bundled-fonts"))]
-        store.extend(crate::bundled_fonts());
-        if opts.system {
-            #[cfg(windows)]
-            crate::load_windows_cjk_fonts(&mut store);
-            #[cfg(not(windows))]
-            store.extend(typst_kit::fonts::system());
-        }
-        let (fonts_text, _) = resolve_cjk_fonts(store.book());
-        SharedFragmentRuntime {
-            library: Arc::new(LazyHash::new(Library::default())),
-            fonts: Arc::new(store),
-            fonts_text,
-        }
-    })
+static FRAGMENT_RT: Mutex<Option<Arc<SharedFragmentRuntime>>> = Mutex::new(None);
+
+pub(crate) fn clear_shared_runtime() {
+    if let Ok(mut guard) = FRAGMENT_RT.lock() {
+        *guard = None;
+    }
+}
+
+fn shared_runtime() -> Arc<SharedFragmentRuntime> {
+    let mut guard = FRAGMENT_RT.lock().unwrap();
+    if let Some(rt) = guard.as_ref() {
+        return Arc::clone(rt);
+    }
+    let opts = FontOptions::from_env();
+    let mut store = FontStore::new();
+    for dir in &opts.dirs {
+        store.extend(typst_kit::fonts::scan(dir));
+    }
+    #[cfg(feature = "bundled-fonts")]
+    store.extend(crate::bundled_fonts());
+    if opts.system {
+        #[cfg(windows)]
+        crate::load_windows_cjk_fonts(&mut store);
+        #[cfg(not(windows))]
+        store.extend(typst_kit::fonts::system());
+    }
+    let (fonts_text, _) = resolve_cjk_fonts(store.book());
+    let rt = Arc::new(SharedFragmentRuntime {
+        library: Arc::new(LazyHash::new(Library::default())),
+        fonts: Arc::new(store),
+        fonts_text,
+    });
+    *guard = Some(Arc::clone(&rt));
+    rt
 }
 
 /// Strictly pure-memory Typst [`World`] that refuses all host/workspace disk reads and

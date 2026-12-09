@@ -73,8 +73,12 @@ export function ScheduleView(props: {
   const nowSec = signal(Math.floor(Date.now() / 1000));
   let silentSyncedOnce = false;
 
-  const timer = setInterval(() => nowSec.set(Math.floor(Date.now() / 1000)), 30_000);
-  cleanup(() => clearInterval(timer));
+  effect(() => {
+    if (!props.active) return;
+    nowSec.set(Math.floor(Date.now() / 1000));
+    const timer = setInterval(() => nowSec.set(Math.floor(Date.now() / 1000)), 30_000);
+    cleanup(() => clearInterval(timer));
+  });
 
   effect(() => {
     void revision();

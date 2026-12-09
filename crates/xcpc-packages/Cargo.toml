@@ -21,5 +21,5 @@ tempfile.workspace = true
 thiserror.workspace = true
 toml.workspace = true
 toml_edit.workspace = true
-tylax = "0.3"
+tylax = { version = "0.3", default-features = false }
 zip = { version = "2", default-features = false, features = ["deflate"] }

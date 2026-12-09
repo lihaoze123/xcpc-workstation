@@ -115,11 +115,14 @@ jobs:
             apps/desktop/.nsh/rust -> apps/desktop/.nsh/rust/target
 
       - name: Build xcpc CLI (release)
+        env:
+          RUSTFLAGS: "-C force-unwind-tables=no"
         run: cargo build --release -p xcpc-mcp
 
       - name: Package Linux desktop & CLI archives
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
+          RUSTFLAGS: "-C force-unwind-tables=no"
         run: |
           mkdir -p dist stage/linux-desktop stage/linux-cli
           cp target/release/xcpc stage/linux-cli/xcpc
@@ -136,19 +139,16 @@ jobs:
           (cd apps/desktop && nsh package --target linux --app-version "$VERSION" -o ../../stage/linux-desktop)
           APP_DIR=$(find stage/linux-desktop -mindepth 1 -maxdepth 1 -type d | head -n 1)
           APP_NAME=$(basename "$APP_DIR")
-          cp stage/linux-cli/xcpc "$APP_DIR/xcpc"
-          chmod +x "$APP_DIR/xcpc"
+          python3 scripts/copy-bundled-fonts.py "$APP_DIR/fonts"
           GZIP=-9 tar -C stage/linux-desktop -czf "dist/xcpc-workstation-${VERSION}-linux-x86_64.tar.gz" "$APP_NAME"
 
-          # Keep clean app_dir (without duplicating xcpc) for .deb / AppImage / Arch packaging
-          rm -f "$APP_DIR/xcpc"
           mv "$APP_DIR" stage/linux-app-dir
 
       - name: Build .deb package
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          packaging/linux/build-deb.sh stage/linux-app-dir stage/linux-cli/xcpc "$VERSION" dist
+          packaging/linux/build-deb.sh stage/linux-app-dir "$VERSION" dist
 
       - name: Build AppImage
         env:
@@ -158,7 +158,7 @@ jobs:
             "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
           chmod +x /tmp/appimagetool
           APPIMAGETOOL=/tmp/appimagetool packaging/linux/build-appimage.sh \
-            stage/linux-app-dir stage/linux-cli/xcpc "$VERSION" dist
+            stage/linux-app-dir "$VERSION" dist
 
       - name: Upload Linux release assets
         uses: actions/upload-artifact@v4
@@ -168,7 +168,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload staged payload for Arch package
-        run: tar -C stage -cf stage/arch-payload.tar linux-app-dir linux-cli/xcpc
+        run: tar -C stage -cf stage/arch-payload.tar linux-app-dir
 
       - name: Upload Arch payload tarball
         uses: actions/upload-artifact@v4
@@ -205,7 +205,6 @@ jobs:
           chown -R builder:builder /tmp/arch-build
           su - builder -c "cd /tmp/arch-build && \
             XCPC_PAYLOAD_DIR='$PWD/stage/linux-app-dir' \
-            XCPC_CLI_BIN='$PWD/stage/linux-cli/xcpc' \
             XCPC_REPO_ROOT='$PWD' \
             makepkg -f --nodeps --noconfirm"
           cp /tmp/arch-build/*.pkg.tar.zst dist/
@@ -299,7 +298,7 @@ jobs:
           Pop-Location
 
           $appDir = (Get-ChildItem -Path stage\windows-desktop -Directory | Select-Object -First 1).FullName
-          Copy-Item stage\windows-cli\xcpc.exe (Join-Path $appDir "xcpc.exe")
+          python scripts\copy-bundled-fonts.py (Join-Path $appDir "fonts")
 
           Compress-Archive -Path $appDir -DestinationPath "dist\xcpc-workstation-$($env:VERSION)-windows-x86_64.zip" -CompressionLevel Optimal -Force
 
@@ -424,9 +423,8 @@ jobs:
           test -n "$APP_BUNDLE"
           APP_NAME=$(basename "$APP_BUNDLE")
 
-          # Include xcpc CLI inside .app/Contents/MacOS/ beside the desktop binary.
-          cp stage/macos-cli/xcpc "$APP_BUNDLE/Contents/MacOS/xcpc"
-          chmod +x "$APP_BUNDLE/Contents/MacOS/xcpc"
+          # Ship statement fonts externally inside .app/Contents/Resources/fonts/.
+          python3 scripts/copy-bundled-fonts.py "$APP_BUNDLE/Contents/Resources/fonts"
 
           if [[ "$SIGNING_ENABLED" == "true" ]]; then
             codesign --force --deep --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$APP_BUNDLE"
@@ -544,9 +542,10 @@ jobs:
               sys.exit(f"latest.json missing platforms: expected {sorted(expected)}, got {sorted(actual)}")
           '
 
-      - name: Generate SHA256SUMS.txt
+      - name: Generate SHA256SUMS.txt and artifact size summary
         working-directory: dist
         run: |
+          ls -lh
           sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt
 

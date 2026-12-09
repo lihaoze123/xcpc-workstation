@@ -25,7 +25,7 @@ use typst::diag::{FileError, FileResult};
 use typst::foundations::Bytes;
 use typst::syntax::package::{PackageSpec, PackageVersion};
 use typst::syntax::{FileId, Source, VirtualPath};
-use typst_kit::downloader::{Downloader, SystemDownloader};
+use typst_kit::downloader::Downloader;
 use typst_kit::packages::{FsPackages, SystemPackages, UniversePackages};
 
 struct BundledPackage {
@@ -159,16 +159,18 @@ fn normalize_archive_path(raw: &str) -> String {
         .to_owned()
 }
 
-/// Downloader that respects `XCPC_OFFLINE=1` at call time.
+/// Downloader backed by workspace `ureq` (rustls) that respects `XCPC_OFFLINE=1` at call time.
 struct ConfigurableDownloader {
-    inner: SystemDownloader,
+    agent: ureq::Agent,
 }
 
 impl ConfigurableDownloader {
     fn new() -> Self {
-        Self {
-            inner: SystemDownloader::new(concat!("xcpc-workstation/", env!("CARGO_PKG_VERSION"))),
-        }
+        let agent = ureq::AgentBuilder::new()
+            .user_agent(concat!("xcpc-workstation/", env!("CARGO_PKG_VERSION")))
+            .timeout(std::time::Duration::from_secs(30))
+            .build();
+        Self { agent }
     }
 
     fn is_offline() -> bool {
@@ -182,18 +184,26 @@ impl ConfigurableDownloader {
 }
 
 impl Downloader for ConfigurableDownloader {
-    fn stream(&self, key: &dyn Any, url: &str) -> io::Result<(Option<usize>, Box<dyn Read>)> {
+    fn stream(&self, _key: &dyn Any, url: &str) -> io::Result<(Option<usize>, Box<dyn Read>)> {
         if Self::is_offline() {
             return Err(io::Error::other("offline mode enabled (XCPC_OFFLINE=1)"));
         }
-        self.inner.stream(key, url)
+        let resp = self
+            .agent
+            .get(url)
+            .call()
+            .map_err(|err| io::Error::other(err.to_string()))?;
+        let len = resp
+            .header("Content-Length")
+            .and_then(|v| v.parse::<usize>().ok());
+        Ok((len, resp.into_reader()))
     }
 
     fn download(&self, key: &dyn Any, url: &str) -> io::Result<Vec<u8>> {
-        if Self::is_offline() {
-            return Err(io::Error::other("offline mode enabled (XCPC_OFFLINE=1)"));
-        }
-        self.inner.download(key, url)
+        let (len, mut reader) = self.stream(key, url)?;
+        let mut buf = Vec::with_capacity(len.unwrap_or(0));
+        reader.read_to_end(&mut buf)?;
+        Ok(buf)
     }
 }
 

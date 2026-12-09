@@ -690,8 +690,8 @@ pub fn compute_progression(
     let (problems_by_id, source_map, manual_logs, editorials, verified_snippets) =
         if let Some(ws) = workspace {
             let (p_map, s_map) = load_workspace_problem_maps(ws)?;
-            let logs = ws.read_training_logs()?;
-            let eds = ws.list_editorials()?;
+            let logs = ws.read_training_logs_arc()?;
+            let eds = ws.list_editorial_summaries_fast(&p_map);
             let snips = match &opts.verified_snippets_override {
                 Some(override_snips) => override_snips.clone(),
                 None => scan_verified_snippets(ws),
@@ -702,7 +702,7 @@ pub fn compute_progression(
             (
                 HashMap::new(),
                 HashMap::new(),
-                Vec::new(),
+                std::sync::Arc::from([]),
                 Vec::new(),
                 snips,
             )
@@ -1939,7 +1939,7 @@ fn evaluate_skill_tree(
     let mut node_tag_solves: Vec<u64> = vec![0; tree.nodes.len()];
     let mut node_tag_weight_sum: Vec<u64> = vec![0; tree.nodes.len()];
     let mut node_max_difficulty: Vec<Option<Difficulty>> = vec![None; tree.nodes.len()];
-    let mut node_problems: Vec<Vec<MatchedProblemRef>> = vec![Vec::new(); tree.nodes.len()];
+    let mut node_problems: Vec<Vec<usize>> = vec![Vec::new(); tree.nodes.len()];
     let mut node_proven_lit_at: Vec<Option<i64>> = node_earliest_snippet_at.clone();
     let mut node_proven_familiar_at: Vec<Option<i64>> = vec![None; tree.nodes.len()];
     let mut node_proven_proficient_at: Vec<Option<i64>> = vec![None; tree.nodes.len()];
@@ -1948,18 +1948,23 @@ fn evaluate_skill_tree(
     let mut domain_unique_solves: HashMap<&str, HashSet<(String, String)>> = HashMap::new();
     let mut problem_domains: HashMap<(String, String), HashSet<String>> = HashMap::new();
 
-    for prob in solved_problems {
-        let mut matched_indices = HashSet::new();
+    let mut matched_indices: Vec<usize> = Vec::new();
+    for (prob_idx, prob) in solved_problems.iter().enumerate() {
+        matched_indices.clear();
         for norm_tag in &prob.norm_tags {
             if let Some(indices) = tag_to_nodes.get(norm_tag) {
                 matched_indices.extend(indices.iter().copied());
             }
         }
-        for idx in matched_indices {
+        if matched_indices.is_empty() {
+            continue;
+        }
+        matched_indices.sort_unstable();
+        matched_indices.dedup();
+        for &idx in &matched_indices {
             let def = &tree.nodes[idx];
             let (familiar_min, proficient_min) = node_thresholds(def.thresholds.as_ref());
             let eff_diff = prob.difficulty;
-            let display = resolver.resolve_display(&prob.platform, prob.rating);
             node_tag_solves[idx] += 1;
             node_tag_weight_sum[idx] =
                 node_tag_weight_sum[idx].saturating_add(tag_problem_weight(eff_diff));
@@ -1986,21 +1991,7 @@ fn evaluate_skill_tree(
                 node_proven_proficient_at[idx] = Some(prob.first_ac_at);
             }
 
-            node_problems[idx].push(MatchedProblemRef {
-                platform: prob.platform.clone(),
-                problem_key: prob.problem_key.clone(),
-                title: prob.title.clone(),
-                url: prob.url.clone(),
-                rating: prob.rating,
-                difficulty: eff_diff,
-                difficulty_label: display.as_ref().map(|d| d.label.clone()),
-                difficulty_label_en: display.as_ref().and_then(|d| d.label_en.clone()),
-                difficulty_color: display.as_ref().map(|d| d.color.clone()),
-                solved_at: prob.first_ac_at,
-                solved_date: unix_secs_to_ymd_str(prob.first_ac_at),
-                library_problem_id: prob.library_problem_id.clone(),
-                has_editorial: prob.has_editorial,
-            });
+            node_problems[idx].push(prob_idx);
 
             domain_unique_solves
                 .entry(def.domain.as_str())
@@ -2248,14 +2239,38 @@ fn evaluate_skill_tree(
             proven_proficient_map.insert(def.id.clone(), ts);
         }
 
-        let mut recent = std::mem::take(&mut node_problems[idx]);
-        recent.sort_by(|a, b| {
-            b.solved_at
-                .cmp(&a.solved_at)
+        let mut recent_indices = std::mem::take(&mut node_problems[idx]);
+        recent_indices.sort_by(|&a_idx, &b_idx| {
+            let a = &solved_problems[a_idx];
+            let b = &solved_problems[b_idx];
+            b.first_ac_at
+                .cmp(&a.first_ac_at)
                 .then_with(|| a.platform.cmp(&b.platform))
                 .then_with(|| a.problem_key.cmp(&b.problem_key))
         });
-        recent.truncate(MAX_RECENT_PROBLEMS_PER_NODE);
+        recent_indices.truncate(MAX_RECENT_PROBLEMS_PER_NODE);
+        let recent: Vec<MatchedProblemRef> = recent_indices
+            .into_iter()
+            .map(|p_idx| {
+                let prob = &solved_problems[p_idx];
+                let display = resolver.resolve_display(&prob.platform, prob.rating);
+                MatchedProblemRef {
+                    platform: prob.platform.clone(),
+                    problem_key: prob.problem_key.clone(),
+                    title: prob.title.clone(),
+                    url: prob.url.clone(),
+                    rating: prob.rating,
+                    difficulty: prob.difficulty,
+                    difficulty_label: display.as_ref().map(|d| d.label.clone()),
+                    difficulty_label_en: display.as_ref().and_then(|d| d.label_en.clone()),
+                    difficulty_color: display.as_ref().map(|d| d.color.clone()),
+                    solved_at: prob.first_ac_at,
+                    solved_date: unix_secs_to_ymd_str(prob.first_ac_at),
+                    library_problem_id: prob.library_problem_id.clone(),
+                    has_editorial: prob.has_editorial,
+                }
+            })
+            .collect();
 
         let required_remaining = if has_sheet_items && r_tot > 0 && o_tot > 0 {
             r_tot.saturating_sub(r_ac)

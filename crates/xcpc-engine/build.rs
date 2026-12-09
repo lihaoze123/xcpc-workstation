@@ -45,9 +45,8 @@ fn main() {
     println!("cargo:rerun-if-env-changed=XCPC_FONT_DIRS");
     println!("cargo:rerun-if-env-changed=XCPC_SKIP_EMBED_FONTS");
 
-    let is_release = env::var_os("CARGO_CFG_DEBUG_ASSERTIONS").is_none();
     let is_feature = env::var_os("CARGO_FEATURE_BUNDLED_FONTS").is_some();
-    if !is_release && !is_feature {
+    if !is_feature {
         return;
     }
 

@@ -317,9 +317,9 @@ const CJK_ROLES: &[(&str, &[&str])] = &[
 ];
 
 /// Whether Latin Modern and JetBrains Mono fonts are embedded directly in this binary.
-pub const HAS_BUNDLED_FONTS: bool = cfg!(any(not(debug_assertions), feature = "bundled-fonts"));
+pub const HAS_BUNDLED_FONTS: bool = cfg!(feature = "bundled-fonts");
 
-#[cfg(any(not(debug_assertions), feature = "bundled-fonts"))]
+#[cfg(feature = "bundled-fonts")]
 const BUNDLED_FONT_BYTES: &[&[u8]] = &[
     include_bytes!(concat!(env!("OUT_DIR"), "/fonts/lmroman10-regular.otf")),
     include_bytes!(concat!(env!("OUT_DIR"), "/fonts/lmroman10-bold.otf")),
@@ -350,20 +350,20 @@ const BUNDLED_FONT_BYTES: &[&[u8]] = &[
     )),
 ];
 
-#[cfg(any(not(debug_assertions), feature = "bundled-fonts"))]
+#[cfg(feature = "bundled-fonts")]
 struct BundledFontSource {
     data: &'static [u8],
     index: u32,
 }
 
-#[cfg(any(not(debug_assertions), feature = "bundled-fonts"))]
+#[cfg(feature = "bundled-fonts")]
 impl typst_kit::fonts::FontSource for BundledFontSource {
     fn load(&self) -> Option<Font> {
         Font::new(Bytes::new(self.data), self.index)
     }
 }
 
-#[cfg(any(not(debug_assertions), feature = "bundled-fonts"))]
+#[cfg(feature = "bundled-fonts")]
 fn bundled_fonts() -> impl Iterator<Item = (BundledFontSource, typst::text::FontInfo)> {
     BUNDLED_FONT_BYTES.iter().flat_map(|&data| {
         typst::text::FontInfo::iter(data)
@@ -383,7 +383,13 @@ fn bundled_fonts() -> impl Iterator<Item = (BundledFontSource, typst::text::Font
 /// Releases all globally memoized Typst AST, layout, and glyph-shaping caches.
 pub fn evict_typst_cache() {
     comemo::evict(0);
+    fragment::clear_shared_runtime();
+    if let Ok(mut guard) = FULL_SYSTEM_STORE.lock() {
+        *guard = None;
+    }
 }
+
+static FULL_SYSTEM_STORE: Mutex<Option<Arc<FontStore>>> = Mutex::new(None);
 
 /// Scans a single font file on disk into `store` without keeping its raw bytes in memory.
 #[cfg(windows)]
@@ -776,7 +782,7 @@ impl Engine {
         for dir in &fonts.dirs {
             store.extend(typst_kit::fonts::scan(dir));
         }
-        #[cfg(any(not(debug_assertions), feature = "bundled-fonts"))]
+        #[cfg(feature = "bundled-fonts")]
         store.extend(bundled_fonts());
         let full_system_fonts_loaded = if fonts.system {
             #[cfg(windows)]
@@ -847,6 +853,39 @@ impl Engine {
         }
     }
 
+    /// Releases cached font byte buffers, extra-font stores, parsed sources, and the
+    /// current main document so idle memory can be returned to the OS.
+    pub fn release_cached_memory(&mut self) {
+        self.reset_files();
+        self.main = Source::new(main_id(), String::new());
+        self.active_extra_fonts = None;
+        self.active_extra_font_key = None;
+        self.extra_font_cache.clear();
+        self.extra_font_cache.shrink_to_fit();
+        let mut store = FontStore::new();
+        for dir in &self.font_options.dirs {
+            store.extend(typst_kit::fonts::scan(dir));
+        }
+        #[cfg(feature = "bundled-fonts")]
+        store.extend(bundled_fonts());
+        let full_system_fonts_loaded = if self.font_options.system {
+            #[cfg(windows)]
+            {
+                load_windows_cjk_fonts(&mut store);
+                false
+            }
+            #[cfg(not(windows))]
+            {
+                store.extend(typst_kit::fonts::system());
+                true
+            }
+        } else {
+            true
+        };
+        self.fonts = Arc::new(store);
+        self.full_system_fonts_loaded = full_system_fonts_loaded;
+    }
+
     /// Loads the full OS system font database on demand when a custom template references
     /// a system font outside the bundled + targeted CJK set. Returns `true` if new system
     /// fonts were loaded and the caller should re-compile.
@@ -854,21 +893,25 @@ impl Engine {
         if !self.font_options.system || self.full_system_fonts_loaded {
             return false;
         }
-        static FULL_SYSTEM_STORE: OnceLock<Arc<FontStore>> = OnceLock::new();
         let store = if self.font_options.dirs.is_empty() {
-            Arc::clone(FULL_SYSTEM_STORE.get_or_init(|| {
+            let mut guard = FULL_SYSTEM_STORE.lock().unwrap();
+            if let Some(existing) = guard.as_ref() {
+                Arc::clone(existing)
+            } else {
                 let mut s = FontStore::new();
-                #[cfg(any(not(debug_assertions), feature = "bundled-fonts"))]
+                #[cfg(feature = "bundled-fonts")]
                 s.extend(bundled_fonts());
                 s.extend(typst_kit::fonts::system());
-                Arc::new(s)
-            }))
+                let arc = Arc::new(s);
+                *guard = Some(Arc::clone(&arc));
+                arc
+            }
         } else {
             let mut s = FontStore::new();
             for dir in &self.font_options.dirs {
                 s.extend(typst_kit::fonts::scan(dir));
             }
-            #[cfg(any(not(debug_assertions), feature = "bundled-fonts"))]
+            #[cfg(feature = "bundled-fonts")]
             s.extend(bundled_fonts());
             s.extend(typst_kit::fonts::system());
             Arc::new(s)

@@ -702,6 +702,15 @@ pub fn canonicalize_clean(path: &Path) -> std::io::Result<PathBuf> {
     path.canonicalize().map(|p| strip_verbatim_prefix(&p))
 }
 
+type FileStamp = (Option<SystemTime>, u64);
+type TrainingLogsCache = Arc<Mutex<Option<(FileStamp, Arc<[TrainingLogEntry]>)>>>;
+type ProblemMetaCache = Arc<Mutex<HashMap<String, (FileStamp, ProblemMeta)>>>;
+
+fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let meta = fs::metadata(path).ok()?;
+    Some((meta.modified().ok(), meta.len()))
+}
+
 /// An open workspace.
 #[derive(Debug, Clone)]
 pub struct Workspace {
@@ -709,6 +718,8 @@ pub struct Workspace {
     read_only: bool,
     self_writes: Option<SelfWriteTracker>,
     notes_cache: Arc<Mutex<notes::NotesCache>>,
+    training_logs_cache: TrainingLogsCache,
+    problem_meta_cache: ProblemMetaCache,
 }
 
 impl Workspace {
@@ -724,6 +735,8 @@ impl Workspace {
             read_only,
             self_writes: None,
             notes_cache: Arc::new(Mutex::new(notes::NotesCache::default())),
+            training_logs_cache: Arc::new(Mutex::new(None)),
+            problem_meta_cache: Arc::new(Mutex::new(HashMap::new())),
         })
     }
 
@@ -750,15 +763,38 @@ impl Workspace {
         self.read_only
     }
 
-    /// Reads all manual status events from `training/logs.jsonl`.
-    ///
-    /// Returns an empty list if `training/logs.jsonl` does not exist yet; skips blank lines;
-    /// returns [`Error::Invalid`] on malformed JSON and [`Error::PathEscape`] if the path
-    /// escapes the workspace (e.g. via a symlink).
-    pub fn read_training_logs(&self) -> Result<Vec<TrainingLogEntry>> {
+    /// Releases in-memory metadata, notes, and training log caches so idle memory
+    /// can be reclaimed by the OS.
+    pub fn clear_caches(&self) {
+        if let Ok(mut guard) = self.training_logs_cache.lock() {
+            *guard = None;
+        }
+        if let Ok(mut guard) = self.problem_meta_cache.lock() {
+            guard.clear();
+            guard.shrink_to_fit();
+        }
+    }
+
+    /// Reads all manual status events from `training/logs.jsonl` as a shared slice
+    /// without deep-cloning on cache hits.
+    pub fn read_training_logs_arc(&self) -> Result<Arc<[TrainingLogEntry]>> {
+        let abs = self.resolve(TRAINING_LOGS_REL_PATH)?;
+        let stamp = file_stamp(&abs);
+        if let Some(st) = stamp
+            && let Ok(guard) = self.training_logs_cache.lock()
+            && let Some((cached_stamp, cached_entries)) = guard.as_ref()
+            && *cached_stamp == st
+        {
+            return Ok(Arc::clone(cached_entries));
+        }
         let raw = match self.read_text(TRAINING_LOGS_REL_PATH) {
             Ok(text) => text,
-            Err(Error::NotFound(_)) => return Ok(Vec::new()),
+            Err(Error::NotFound(_)) => {
+                if let Ok(mut guard) = self.training_logs_cache.lock() {
+                    *guard = None;
+                }
+                return Ok(Arc::from([]));
+            }
             Err(e) => return Err(e),
         };
         let mut entries = Vec::new();
@@ -774,7 +810,60 @@ impl Workspace {
                 })?;
             entries.push(entry);
         }
-        Ok(entries)
+        let arc: Arc<[TrainingLogEntry]> = entries.into();
+        if let Some(st) = file_stamp(&abs)
+            && let Ok(mut guard) = self.training_logs_cache.lock()
+        {
+            *guard = Some((st, Arc::clone(&arc)));
+        }
+        Ok(arc)
+    }
+
+    /// Reads all manual status events from `training/logs.jsonl`.
+    ///
+    /// Returns an empty list if `training/logs.jsonl` does not exist yet; skips blank lines;
+    /// returns [`Error::Invalid`] on malformed JSON and [`Error::PathEscape`] if the path
+    /// escapes the workspace (e.g. via a symlink).
+    pub fn read_training_logs(&self) -> Result<Vec<TrainingLogEntry>> {
+        Ok(self.read_training_logs_arc()?.to_vec())
+    }
+
+    /// Fast editorial summary scan reusing already-loaded `ProblemMeta` titles and avoiding
+    /// per-problem `canonicalize()`, `problem.toml` re-parses, and `editorial.md` file reads.
+    pub fn list_editorial_summaries_fast(
+        &self,
+        problems_by_id: &HashMap<String, ProblemMeta>,
+    ) -> Vec<EditorialSummary> {
+        let problems_dir = self.root.join("problems");
+        let mut out = Vec::new();
+        for (id, meta) in problems_by_id {
+            let ed_path = problems_dir.join(id).join("editorial.md");
+            let Ok(md) = fs::metadata(&ed_path) else {
+                continue;
+            };
+            if !md.is_file() || md.len() == 0 {
+                continue;
+            }
+            let updated_at = md
+                .modified()
+                .map(system_time_to_rfc3339_utc)
+                .unwrap_or_else(|_| "1970-01-01T00:00:00Z".to_owned());
+            out.push(EditorialSummary {
+                problem_id: id.clone(),
+                title: meta.title.clone(),
+                difficulty: meta.difficulty,
+                tags: meta.tags.clone(),
+                sources: meta.sources.clone(),
+                excerpt: String::new(),
+                updated_at,
+            });
+        }
+        out.sort_by(|a, b| {
+            b.updated_at
+                .cmp(&a.updated_at)
+                .then_with(|| a.problem_id.cmp(&b.problem_id))
+        });
+        out
     }
 
     /// Atomically appends one status event line to `training/logs.jsonl`.
@@ -1489,6 +1578,8 @@ impl Workspace {
             read_only: self.read_only,
             self_writes: Some(tracker),
             notes_cache: Arc::clone(&self.notes_cache),
+            training_logs_cache: Arc::clone(&self.training_logs_cache),
+            problem_meta_cache: Arc::clone(&self.problem_meta_cache),
         }
     }
 
@@ -1704,11 +1795,60 @@ impl Workspace {
     pub fn load_problem_meta(&self, id: &str) -> Result<ProblemMeta> {
         check_id(id)?;
         let meta_path = format!("problems/{id}/problem.toml");
+        let abs = self.resolve(&meta_path)?;
+        if let Some(stamp) = file_stamp(&abs)
+            && let Ok(guard) = self.problem_meta_cache.lock()
+            && let Some((cached_stamp, cached_meta)) = guard.get(id)
+            && *cached_stamp == stamp
+        {
+            return Ok(cached_meta.clone());
+        }
         let raw = self.read_text(&meta_path).map_err(|e| match e {
             Error::NotFound(_) => Error::NotFound(format!("problem {id:?}")),
             other => other,
         })?;
-        parse_toml(&meta_path, &raw)
+        let meta: ProblemMeta = parse_toml(&meta_path, &raw)?;
+        if let Some(stamp) = file_stamp(&abs)
+            && let Ok(mut guard) = self.problem_meta_cache.lock()
+        {
+            guard.insert(id.to_owned(), (stamp, meta.clone()));
+        }
+        Ok(meta)
+    }
+
+    /// Lightweight problem loader for [`index::WorkspaceIndex`]: loads `problem.toml`,
+    /// statements, and optional editorial while skipping `samples/*.in|*.ans`.
+    pub(crate) fn load_problem_for_index(&self, id: &str) -> Result<Problem> {
+        check_id(id)?;
+        let dir = format!("problems/{id}");
+        let meta = self.load_problem_meta(id)?;
+        let mut statements = Vec::new();
+        for language in [None, Some(Language::Chinese), Some(Language::English)] {
+            let name = match language {
+                None => "statement.md".to_owned(),
+                Some(l) => format!("statement.{}.md", l.suffix()),
+            };
+            let path = format!("{dir}/{name}");
+            if let Some(text) = self.read_optional(&path)? {
+                statements.push(Statement {
+                    language,
+                    file: TextFile { path, text },
+                });
+            }
+        }
+        let editorial_path = format!("{dir}/editorial.md");
+        let editorial = self.read_optional(&editorial_path)?.map(|text| TextFile {
+            path: editorial_path,
+            text,
+        });
+        Ok(Problem {
+            id: id.to_owned(),
+            dir,
+            meta,
+            statements,
+            samples: Vec::new(),
+            editorial,
+        })
     }
 
     pub fn load_problem(&self, id: &str) -> Result<Problem> {

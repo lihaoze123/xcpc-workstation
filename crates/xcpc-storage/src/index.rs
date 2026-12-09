@@ -72,9 +72,39 @@ impl WorkspaceIndex {
             declared_groups: ws.workspace_groups(),
             ..Self::default()
         };
-        for id in ws.list_problems()? {
-            if let Ok(entry) = load_indexed_problem(ws, &id) {
-                index.problems.insert(id, entry);
+        let problem_ids = ws.list_problems()?;
+        let workers = std::thread::available_parallelism()
+            .map(|n| n.get().min(8))
+            .unwrap_or(1);
+        if workers > 1 && problem_ids.len() >= 32 {
+            let chunk_size = problem_ids.len().div_ceil(workers);
+            let loaded: Vec<Vec<(String, IndexedProblem)>> = std::thread::scope(|s| {
+                let handles: Vec<_> = problem_ids
+                    .chunks(chunk_size)
+                    .map(|chunk| {
+                        s.spawn(move || {
+                            let mut out = Vec::with_capacity(chunk.len());
+                            for id in chunk {
+                                if let Ok(entry) = load_indexed_problem(ws, id) {
+                                    out.push((id.clone(), entry));
+                                }
+                            }
+                            out
+                        })
+                    })
+                    .collect();
+                handles.into_iter().filter_map(|h| h.join().ok()).collect()
+            });
+            for batch in loaded {
+                for (id, entry) in batch {
+                    index.problems.insert(id, entry);
+                }
+            }
+        } else {
+            for id in problem_ids {
+                if let Ok(entry) = load_indexed_problem(ws, &id) {
+                    index.problems.insert(id, entry);
+                }
             }
         }
         for id in ws.list_contests()? {
@@ -483,7 +513,7 @@ impl WorkspaceIndex {
 }
 
 fn load_indexed_problem(ws: &Workspace, id: &str) -> Result<IndexedProblem> {
-    let problem = ws.load_problem(id)?;
+    let problem = ws.load_problem_for_index(id)?;
     let has_solutions = !ws.list_solutions(id)?.is_empty();
     let statement_path = problem
         .statement(problem.default_language())

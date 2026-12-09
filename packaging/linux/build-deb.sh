@@ -1,22 +1,20 @@
 #!/usr/bin/env bash
-# Build a Debian/Ubuntu .deb package from a packaged Linux desktop directory and xcpc CLI binary.
+# Build a Debian/Ubuntu .deb package from a packaged Linux desktop directory.
 #
-# Usage: packaging/linux/build-deb.sh <app_dir> <cli_bin> <version> <out_dir>
+# Usage: packaging/linux/build-deb.sh <app_dir> <version> <out_dir>
 set -euo pipefail
 
-if [[ $# -ne 4 ]]; then
-  echo "Usage: $0 <app_dir> <cli_bin> <version> <out_dir>" >&2
+if [[ $# -ne 3 ]]; then
+  echo "Usage: $0 <app_dir> <version> <out_dir>" >&2
   exit 2
 fi
 
 app_dir=$1
-cli_bin=$2
-version=$3
-out_dir=$4
+version=$2
+out_dir=$3
 
 repo_root=$(cd "$(dirname "$0")/../.." && pwd)
 [[ -d "$app_dir" ]] || { echo "error: app_dir not found: $app_dir" >&2; exit 1; }
-[[ -f "$cli_bin" ]] || { echo "error: cli_bin not found: $cli_bin" >&2; exit 1; }
 command -v dpkg-deb >/dev/null || { echo "error: dpkg-deb not found in PATH" >&2; exit 1; }
 
 # Convert SemVer prerelease (e.g. 0.2.0-beta.1) to Debian version (0.2.0~beta.1)
@@ -39,14 +37,12 @@ install -dm755 \
   "$root/usr/share/doc/xcpc-workstation"
 
 cp -a "$app_dir/." "$root/opt/xcpc-workstation/"
-install -Dm755 "$cli_bin" "$root/opt/xcpc-workstation/xcpc"
 
 cat > "$root/usr/bin/xcpc-workstation" <<EOF
 #!/usr/bin/env sh
 exec "/opt/xcpc-workstation/$runner_name" "\$@"
 EOF
 chmod 755 "$root/usr/bin/xcpc-workstation"
-ln -s /opt/xcpc-workstation/xcpc "$root/usr/bin/xcpc"
 
 install -Dm644 \
   "$repo_root/packaging/linux/dev.xcpc.workstation.desktop" \

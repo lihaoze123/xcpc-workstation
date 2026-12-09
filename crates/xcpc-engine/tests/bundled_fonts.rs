@@ -1,7 +1,7 @@
 //! Bundled Latin Modern and JetBrains Mono fonts work in release (and
 //! `bundled-fonts` feature) builds without `XCPC_FONT_DIRS` or system fonts.
 
-#[cfg(any(not(debug_assertions), feature = "bundled-fonts"))]
+#[cfg(feature = "bundled-fonts")]
 #[test]
 fn bundled_fonts_compile_without_dirs_or_system() {
     use xcpc_engine::{Engine, FontOptions};

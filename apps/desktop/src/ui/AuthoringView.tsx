@@ -2,7 +2,7 @@
 // each sub-view keeping its own list toolbar (as 算法库 does). Both stay mounted so switching
 // tabs keeps filters, selection and scroll; the hidden one does no work (`active` is false).
 
-import { View, type JSX } from "nsh";
+import { effect, signal, View, type JSX } from "nsh";
 import { ContestsView } from "./ContestsView";
 import { t } from "./i18n";
 import { SpaceTabs } from "./layout";
@@ -10,7 +10,12 @@ import { LibraryView } from "./LibraryView";
 import { authoringTab, setAuthoringTab, type AuthoringTab } from "./store";
 
 // Stacked and hidden, not `display: none` (which tears down native views and their scroll offsets).
+// Lazily mounts on first visit so entering 出题 does not mount both LibraryView and ContestsView at once.
 function Pane(props: { visible: boolean; children: JSX.Element }) {
+  const mounted = signal(props.visible);
+  effect(() => {
+    if (props.visible && !mounted()) mounted.set(true);
+  });
   return (
     <View
       style={{
@@ -24,7 +29,7 @@ function Pane(props: { visible: boolean; children: JSX.Element }) {
         pointerEvents: props.visible ? "auto" : "none",
       }}
     >
-      {props.children}
+      <If when={mounted()}>{props.children}</If>
     </View>
   );
 }

@@ -67,3 +67,67 @@ for name, actual, limit in checks:
 if failed:
     sys.exit(1)
 PY
+
+# Extreme 2,000-problem / 100-contest / 20,000-log workspace gate (pass SKIP_STRESS_GATE=1 to skip).
+if [[ "${SKIP_STRESS_GATE:-0}" != "1" ]]; then
+  BUDGET_STRESS_OPEN_MS="${BUDGET_STRESS_OPEN_MS:-150}"
+  BUDGET_STRESS_DASHBOARD_MS="${BUDGET_STRESS_DASHBOARD_MS:-90}"
+  BUDGET_STRESS_PROGRESSION_MS="${BUDGET_STRESS_PROGRESSION_MS:-220}"
+  BUDGET_STRESS_PRACTICE_MS="${BUDGET_STRESS_PRACTICE_MS:-90}"
+  BUDGET_STRESS_SUBMISSIONS_MS="${BUDGET_STRESS_SUBMISSIONS_MS:-60}"
+  BUDGET_STRESS_PREVIEW_EDIT_P95_MS="${BUDGET_STRESS_PREVIEW_EDIT_P95_MS:-25}"
+  BUDGET_STRESS_EXPORT_PDF_MS="${BUDGET_STRESS_EXPORT_PDF_MS:-50}"
+
+  echo
+  echo "[perf-gate] Building stress_bench (--profile bench-fast)..."
+  cargo build --profile bench-fast -p xcpc-app --example stress_bench
+  STRESS_BIN="$ROOT/target/bench-fast/examples/stress_bench"
+
+  echo "[perf-gate] Running 2,000-problem extreme stress workload..."
+  STRESS_JSON="$("$STRESS_BIN" --json)"
+  echo "$STRESS_JSON"
+
+  python3 - "$STRESS_JSON" \
+    "$BUDGET_STRESS_OPEN_MS" \
+    "$BUDGET_STRESS_DASHBOARD_MS" \
+    "$BUDGET_STRESS_PROGRESSION_MS" \
+    "$BUDGET_STRESS_PRACTICE_MS" \
+    "$BUDGET_STRESS_SUBMISSIONS_MS" \
+    "$BUDGET_STRESS_PREVIEW_EDIT_P95_MS" \
+    "$BUDGET_STRESS_EXPORT_PDF_MS" <<'PY'
+import json
+import sys
+
+data = json.loads(sys.argv[1])
+t = data["timingsMs"]
+m = data["memoryMiB"]
+
+checks = [
+    ("stress.openWorkspace", t["openWorkspace"], float(sys.argv[2])),
+    ("stress.trainingDashboardAll", t["trainingDashboardAll"], float(sys.argv[3])),
+    ("stress.trainingProgression", t["trainingProgression"], float(sys.argv[4])),
+    ("stress.trainingPractice", t["trainingPractice"], float(sys.argv[5])),
+    ("stress.trainingSubmissions", t["trainingSubmissions"], float(sys.argv[6])),
+    ("stress.previewContest15pEditP95", t["previewContest15pEditP95"], float(sys.argv[7])),
+    ("stress.exportPdfContest15p", t["exportPdfContest15p"], float(sys.argv[8])),
+]
+
+failed = False
+print("\n[perf-gate] Extreme Stress Summary (2,000p / 100c / 20,000 logs):")
+for name, actual, limit in checks:
+    status = "PASS" if actual <= limit else "FAIL"
+    if status == "FAIL":
+        failed = True
+    print(f"  {status:4s}  {name:<36s}  {actual:6.2f} ms  (budget <= {limit:.1f} ms)")
+
+reclaimed = m["afterPreviewRss"] - m["afterReclaimRss"]
+if sys.platform.startswith("linux"):
+    status = "PASS" if reclaimed >= 15.0 else "FAIL"
+    if status == "FAIL":
+        failed = True
+    print(f"  {status:4s}  {'stress.reclaimMemoryMiB':<36s}  {reclaimed:6.2f} MiB (budget >= 15.0 MiB)")
+
+if failed:
+    sys.exit(1)
+PY
+fi

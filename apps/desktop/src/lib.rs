@@ -124,15 +124,48 @@ impl Preview {
         static FONT_CSS: OnceLock<String> = OnceLock::new();
         FONT_CSS
             .get_or_init(|| {
-                let b64 = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
-                let inter = b64(include_bytes!("ui/fonts/InterVariable.woff2"));
-                let mono_reg = b64(include_bytes!("ui/fonts/JetBrainsMono-Regular.woff2"));
-                let mono_sb = b64(include_bytes!("ui/fonts/JetBrainsMono-SemiBold.woff2"));
-                format!(
-                    "@font-face{{font-family:'Inter';font-style:normal;font-weight:100 900;font-display:swap;src:url('data:font/woff2;base64,{inter}') format('woff2');}}\n\
-                     @font-face{{font-family:'JetBrains Mono';font-style:normal;font-weight:400;font-display:swap;src:url('data:font/woff2;base64,{mono_reg}') format('woff2');}}\n\
-                     @font-face{{font-family:'JetBrains Mono';font-style:normal;font-weight:600;font-display:swap;src:url('data:font/woff2;base64,{mono_sb}') format('woff2');}}"
-                )
+                let read_font = |name: &str| -> Option<String> {
+                    let mut candidates: Vec<PathBuf> = Vec::new();
+                    if let Ok(exe) = std::env::current_exe()
+                        && let Some(dir) = exe.parent()
+                    {
+                        candidates.push(dir.join("nsh/assets/src/ui/fonts").join(name));
+                        // macOS .app bundle: Contents/MacOS/<exe> -> Contents/Resources/nsh/assets/...
+                        if let Some(contents) = dir.parent() {
+                            candidates.push(
+                                contents
+                                    .join("Resources/nsh/assets/src/ui/fonts")
+                                    .join(name),
+                            );
+                        }
+                    }
+                    candidates.push(
+                        Path::new(env!("CARGO_MANIFEST_DIR"))
+                            .join("src/ui/fonts")
+                            .join(name),
+                    );
+                    candidates
+                        .into_iter()
+                        .find_map(|p| std::fs::read(p).ok())
+                        .map(|bytes| base64::engine::general_purpose::STANDARD.encode(bytes))
+                };
+                let mut rules = Vec::new();
+                if let Some(inter) = read_font("InterVariable.woff2") {
+                    rules.push(format!(
+                        "@font-face{{font-family:'Inter';font-style:normal;font-weight:100 900;font-display:swap;src:url('data:font/woff2;base64,{inter}') format('woff2');}}"
+                    ));
+                }
+                if let Some(mono_reg) = read_font("JetBrainsMono-Regular.woff2") {
+                    rules.push(format!(
+                        "@font-face{{font-family:'JetBrains Mono';font-style:normal;font-weight:400;font-display:swap;src:url('data:font/woff2;base64,{mono_reg}') format('woff2');}}"
+                    ));
+                }
+                if let Some(mono_sb) = read_font("JetBrainsMono-SemiBold.woff2") {
+                    rules.push(format!(
+                        "@font-face{{font-family:'JetBrains Mono';font-style:normal;font-weight:600;font-display:swap;src:url('data:font/woff2;base64,{mono_sb}') format('woff2');}}"
+                    ));
+                }
+                rules.join("\n")
             })
             .clone()
     }

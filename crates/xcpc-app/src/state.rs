@@ -60,7 +60,17 @@ fn trim_process_working_set(trim_ws: bool) {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn trim_process_working_set(_trim_ws: bool) {
+    unsafe extern "C" {
+        fn malloc_trim(pad: usize) -> std::ffi::c_int;
+    }
+    unsafe {
+        let _ = malloc_trim(0);
+    }
+}
+
+#[cfg(not(any(windows, all(target_os = "linux", target_env = "gnu"))))]
 fn trim_process_working_set(_trim_ws: bool) {}
 
 /// Watch receiver shared with `Preview::next_change` outside `State`'s mutex.
@@ -412,11 +422,27 @@ impl State {
             compiler.cached = None;
             if clear_pixels {
                 compiler.active.clear();
+                compiler.engine.release_cached_memory();
+            } else {
+                compiler.engine.reset_files();
             }
-            compiler.engine.reset_files();
         }
         if let Ok(mut math) = self.math_engine.try_lock() {
-            math.reset_files();
+            if clear_pixels {
+                math.release_cached_memory();
+            } else {
+                math.reset_files();
+            }
+        }
+        if clear_pixels {
+            if let Ok(mut snap) = self.snapshot.try_lock() {
+                *snap = None;
+            }
+            if let Ok(core) = self.core.try_lock()
+                && let Some(ref ws) = core.workspace
+            {
+                ws.clear_caches();
+            }
         }
         xcpc_engine::evict_typst_cache();
         trim_process_working_set(clear_pixels);

@@ -223,6 +223,7 @@ impl PixelCache {
             }
         });
         self.total_bytes = self.total_bytes.saturating_sub(freed);
+        self.entries.shrink_to_fit();
     }
 
     /// Drops high-DPI zoomed tile layers for `owner` (keeping lightweight base whole-page
@@ -239,6 +240,7 @@ impl PixelCache {
             }
         });
         self.total_bytes = self.total_bytes.saturating_sub(freed);
+        self.entries.shrink_to_fit();
     }
 }
 

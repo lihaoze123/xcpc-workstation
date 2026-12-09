@@ -3,7 +3,7 @@
 // (40pt single-line rows, unified filter+sort popover, 28pt active filter chip bar, `+` split menu),
 // multi-select floating batch bar, and right-hand reader-mode ProblemInspector / BatchInspector.
 
-import { batch, cleanup, Clipboard, computed, effect, keymap, Scroll, signal, Text, View, type InputRef, type ScrollRef } from "nsh";
+import { batch, cleanup, Clipboard, computed, effect, keymap, List, Scroll, signal, Text, View, type InputRef, type ListRef } from "nsh";
 import {
   Editor,
   Popover,
@@ -169,7 +169,7 @@ export function LibraryView(props: { active: boolean }) {
   const outerWidth = signal(1280);
   const narrowSidebarOverride = signal<boolean | undefined>(undefined);
   const width = signal(440); // list container width
-  let listScroll: ScrollRef | undefined;
+  let listScroll: ListRef | undefined;
   let listHeight = 0;
   let listScrollY = 0;
   let search: InputRef | undefined;
@@ -1221,10 +1221,19 @@ export function LibraryView(props: { active: boolean }) {
                   }
                 >
                   <If when={rows().length > 0} else={<View style={{ flex: 1 }}>{emptyElement()}</View>}>
-                    <Scroll
-                      ref={(r) => (listScroll = r)}
+                    <List
+                      ref={(r: ListRef) => {
+                        listScroll = r;
+                      }}
+                      each={rows()}
+                      keyExtractor={(r) => r.id}
                       testID="library-list"
-                      style={{ flex: 1 }}
+                      style={{ flex: 1, minHeight: 0 }}
+                      contentStyle={{
+                        paddingTop: SPACE[4],
+                        paddingBottom: 72, // token-exempt: clearance above batch floating bar
+                        gap: SPACE[2],
+                      }}
                       onLayout={(e) => {
                         listHeight = e.bounds.size.height;
                       }}
@@ -1232,25 +1241,20 @@ export function LibraryView(props: { active: boolean }) {
                         listScrollY = e.offset.y;
                       }}
                     >
-                      {/* token-exempt: clearance above batch floating bar */}
-                      <View style={{ paddingTop: SPACE[4], paddingBottom: 72, gap: SPACE[2] }}>
-                        <Each of={rows()} key={(r) => r.id}>
-                          {(row) => (
-                            <LibraryListRow
-                              row={row()}
-                              showDifficultyCol={workspaceColPresence().hasDifficulty}
-                              showStatusCol={workspaceColPresence().hasStatus}
-                                      selected={selection().selectedIds.has(row().id)}
-                              anySelected={selection().selectedIds.size > 0}
-                              focused={visibleSelected() === row().id && selection().selectedIds.size === 0}
-                              onRowClick={(id, opts) => applySel({ kind: "click", id, ...opts })}
-                              onRowDoubleClick={(id) => openStudio({ target: "problem", id })}
-                              onRowContextMenu={(r, x, y) => openContextMenuForRow(r, x, y)}
-                            />
-                          )}
-                        </Each>
-                      </View>
-                    </Scroll>
+                      {(row) => (
+                        <LibraryListRow
+                          row={row()}
+                          showDifficultyCol={workspaceColPresence().hasDifficulty}
+                          showStatusCol={workspaceColPresence().hasStatus}
+                          selected={selection().selectedIds.has(row().id)}
+                          anySelected={selection().selectedIds.size > 0}
+                          focused={visibleSelected() === row().id && selection().selectedIds.size === 0}
+                          onRowClick={(id, opts) => applySel({ kind: "click", id, ...opts })}
+                          onRowDoubleClick={(id) => openStudio({ target: "problem", id })}
+                          onRowContextMenu={(r, x, y) => openContextMenuForRow(r, x, y)}
+                        />
+                      )}
+                    </List>
                   </If>
                 </If>
               </View>

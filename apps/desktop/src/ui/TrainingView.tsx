@@ -710,7 +710,8 @@ export function TrainingView(props: TrainingViewProps) {
   let lastPracticeStamp = "";
   effect(() => {
     const stamp = `${revision()}|${workspaceVersion()}|${pluginsRevision()}|${reloadTick()}|${practiceRevision()}|${practiceLocalRevision()}`;
-    if (!props.active) return;
+    const curTab = tab();
+    if (!props.active || (curTab !== "overview" && curTab !== "practice")) return;
     if (stamp === lastPracticeStamp) return;
     lastPracticeStamp = stamp;
     loadPractice();
@@ -758,15 +759,24 @@ export function TrainingView(props: TrainingViewProps) {
 
   const vpOpen = () => Boolean(activeVpSessionId()) && vpInTraining() && tab() === "practice";
 
-  // Reload active data when view is active and workspace/filter inputs actually changed.
-  let lastOverviewStamp = "";
+  // Reload only the dataset required by the active sub-tab when workspace/filter inputs changed.
+  let lastDashboardStamp = "";
   effect(() => {
-    const stamp = `${revision()}|${workspaceVersion()}|${pluginsRevision()}|${snippetsRevision()}|${reloadTick()}|${selectedPreset()}|${windowVal()}`;
-    if (!props.active) return;
-    if (stamp === lastOverviewStamp) return;
-    lastOverviewStamp = stamp;
+    const stamp = `${revision()}|${workspaceVersion()}|${pluginsRevision()}|${reloadTick()}|${windowVal()}`;
+    if (!props.active || tab() !== "overview") return;
+    if (stamp === lastDashboardStamp) return;
+    lastDashboardStamp = stamp;
     loadOjSources();
     loadDashboard();
+  });
+
+  let lastProgressionStamp = "";
+  effect(() => {
+    const stamp = `${revision()}|${workspaceVersion()}|${pluginsRevision()}|${snippetsRevision()}|${reloadTick()}|${selectedPreset()}`;
+    const curTab = tab();
+    if (!props.active || (curTab !== "overview" && curTab !== "skills" && curTab !== "achievements")) return;
+    if (stamp === lastProgressionStamp) return;
+    lastProgressionStamp = stamp;
     void loadProgression();
   });
 

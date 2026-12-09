@@ -1082,7 +1082,7 @@ pub fn query_submissions_with_resolver(
 
     let (problems_by_id, source_map, manual_logs, book) = if let Some(ws) = workspace {
         let (p_map, s_map) = load_workspace_problem_maps(ws)?;
-        let logs = ws.read_training_logs()?;
+        let logs = ws.read_training_logs_arc()?;
         let book = DifficultyBook::new(ws.read_training_difficulties()?)
             .with_library(p_map.iter().map(|(id, m)| (id.as_str(), m)));
         (p_map, s_map, logs, book)
@@ -1090,7 +1090,7 @@ pub fn query_submissions_with_resolver(
         (
             HashMap::new(),
             HashMap::new(),
-            Vec::new(),
+            std::sync::Arc::from([]),
             DifficultyBook::default(),
         )
     };
@@ -1359,7 +1359,7 @@ pub struct PracticeLogItem {
 /// Lists the non-VP problems currently in 做题 (latest event is not `clear`), newest first.
 /// `board:` identities are skipped; VP groups are assembled by the caller.
 pub fn practice_log_items(db: &SyncDb, workspace: &Workspace) -> Result<Vec<PracticeLogItem>> {
-    let logs = workspace.read_training_logs()?;
+    let logs = workspace.read_training_logs_arc()?;
     if logs.is_empty() {
         return Ok(Vec::new());
     }
@@ -1508,7 +1508,7 @@ pub fn set_practice_status(
     if workspace.is_read_only() {
         return Err(xcpc_storage::Error::ReadOnly.into());
     }
-    let logs = workspace.read_training_logs()?;
+    let logs = workspace.read_training_logs_arc()?;
     let r = PracticeResolution::load(db, workspace)?;
     let key = key.trim();
     let latest = logs.iter().rev().find(|entry| {
@@ -2201,7 +2201,7 @@ fn lookup_library_problem_id(
 struct WorkspaceTrainingInfo {
     source_map: HashMap<(String, String), String>,
     problems_by_id: HashMap<String, ProblemMeta>,
-    logs: Vec<TrainingLogEntry>,
+    logs: std::sync::Arc<[TrainingLogEntry]>,
     board_bindings: HashMap<(String, String), (String, String)>,
     backlog: Vec<WorkspaceBacklogItem>,
     todo_count: u64,
@@ -2235,7 +2235,7 @@ fn collect_workspace_training_info(
         .map(|(id, meta)| (id.as_str(), meta.sources.as_slice()))
         .collect();
     let synced_map = db.get_problems_sync_statuses(&lookup_items)?;
-    let logs = workspace.read_training_logs()?;
+    let logs = workspace.read_training_logs_arc()?;
     let bindings = workspace.read_training_bindings()?;
     let mut board_bindings = HashMap::new();
     for (contest_id, cb) in &bindings.contests {

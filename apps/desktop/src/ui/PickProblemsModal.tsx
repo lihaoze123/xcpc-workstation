@@ -7,14 +7,14 @@ import {
   cleanup,
   computed,
   effect,
-  Scroll,
+  List,
   signal,
   Text,
   untracked,
   View,
   type InputRef,
   type KeyEvent,
-  type ScrollRef,
+  type ListRef,
 } from "nsh";
 import { Input } from "nsh/base";
 import { Btn, Chip, Chevron, DifficultyText, FOCUS_RING, tip, TruncText } from "./kit";
@@ -103,10 +103,11 @@ export function PickProblemsBody(props: { contestId: string }) {
   const level = signal<DifficultyLevel | undefined>(undefined);
   const platform = signal<string | undefined>(undefined);
   const picked = signal<string[]>([]);
+  const pickedSet = computed(() => new Set(picked()));
   const highlighted = signal(0);
   const error = signal<UiError | undefined>(undefined);
   let searchInput: InputRef | undefined;
-  let listScroll: ScrollRef | undefined;
+  let listScroll: ListRef | undefined;
   let listHeight = PICK_LIST_HEIGHT;
   let listScrollY = 0;
   let searchFocused = false;
@@ -393,17 +394,18 @@ export function PickProblemsBody(props: { contestId: string }) {
             </View>
           }
         >
-          <Scroll
-            ref={(r) => (listScroll = r)}
+          <List
+            ref={(r: ListRef) => (listScroll = r)}
+            each={rows()}
+            keyExtractor={(p) => p.id}
             style={{ height: PICK_LIST_HEIGHT }}
+            contentStyle={{ padding: SPACE[6], gap: PICK_ROW_GAP }}
             onLayout={(e) => (listHeight = e.bounds.size.height)}
             onScroll={(e) => (listScrollY = e.offset.y)}
           >
-            <View style={{ padding: SPACE[6], gap: PICK_ROW_GAP }}>
-              <Each of={rows()} key={(p) => p.id}>
-                {(p, idx) => {
-                  const inContest = () => existingIds().has(p().id);
-                  const checked = () => picked().includes(p().id);
+            {(p, idx) => {
+              const inContest = () => existingIds().has(p().id);
+              const checked = () => pickedSet().has(p().id);
                   const capReached = () => !checked() && picked().length >= remaining();
                   const disabled = () => inContest() || capReached();
                   const focused = () => !disabled() && highlighted() === idx();
@@ -497,12 +499,10 @@ export function PickProblemsBody(props: { contestId: string }) {
                           {t("pickProblems.alreadyAdded")}
                         </Text>
                       </If>
-                    </View>
-                  );
-                }}
-              </Each>
-            </View>
-          </Scroll>
+                </View>
+              );
+            }}
+          </List>
         </If>
       </If>
 

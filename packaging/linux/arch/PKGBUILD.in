@@ -13,7 +13,6 @@ sha256sums=()
 
 package() {
   local payload="${XCPC_PAYLOAD_DIR:?XCPC_PAYLOAD_DIR must point to staged desktop app directory}"
-  local cli_bin="${XCPC_CLI_BIN:?XCPC_CLI_BIN must point to xcpc CLI binary}"
   local repo="${XCPC_REPO_ROOT:?XCPC_REPO_ROOT must point to repository root}"
   local runner=""
   local candidate
@@ -33,14 +32,12 @@ package() {
 
   install -dm755 "$pkgdir/opt/xcpc-workstation" "$pkgdir/usr/bin"
   cp -a "$payload/." "$pkgdir/opt/xcpc-workstation/"
-  install -Dm755 "$cli_bin" "$pkgdir/opt/xcpc-workstation/xcpc"
 
   cat > "$pkgdir/usr/bin/xcpc-workstation" <<EOF
 #!/usr/bin/env sh
 exec "/opt/xcpc-workstation/$runner_name" "\$@"
 EOF
   chmod 755 "$pkgdir/usr/bin/xcpc-workstation"
-  ln -s /opt/xcpc-workstation/xcpc "$pkgdir/usr/bin/xcpc"
 
   install -Dm644 \
     "$repo/packaging/linux/dev.xcpc.workstation.desktop" \

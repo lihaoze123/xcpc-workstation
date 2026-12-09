@@ -4,7 +4,7 @@ members = ["crates/*", "apps/desktop"]
 
 [workspace.package]
 edition = "2024"
-version = "0.12.0-rc.0"
+version = "0.12.0-rc.1"
 license = "Apache-2.0"
 publish = false
 
@@ -32,7 +32,7 @@ typst-render = "0.15.1"
 typst-svg = "0.15.1"
 tiny-skia = "0.12"
 typst-pdf = "0.15.1"
-typst-kit = { version = "0.15.1", default-features = false, features = ["scan-fonts", "system-packages", "system-downloader"] }
+typst-kit = { version = "0.15.1", default-features = false, features = ["scan-fonts", "system-packages"] }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 tar = "0.4"
 zstd = "0.14"
