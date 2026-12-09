@@ -187,6 +187,8 @@ package_linux() {
   echo "==> Packaging Linux desktop..."
   local desk_stage="$stage/linux-desktop"
   mkdir -p "$desk_stage"
+  mkdir -p "$repo_root/apps/desktop/.nsh/rust"
+  [[ -f "$repo_root/apps/desktop/.nsh/rust/Cargo.lock" ]] || cp "$repo_root/Cargo.lock" "$repo_root/apps/desktop/.nsh/rust/Cargo.lock"
   # Do not pass --icon on Linux: NSH's hidden GTK titlebar draws a misaligned 16px
   # icon in the top-left corner when bundled; Linux launcher/taskbar icons come from
   # .desktop + hicolor icon sets installed by .deb / .pkg.tar.zst / AppImage.
@@ -233,6 +235,8 @@ package_windows() {
   echo "==> Packaging Windows desktop..."
   local desk_stage="$stage/windows-desktop"
   mkdir -p "$desk_stage"
+  mkdir -p "$repo_root/apps/desktop/.nsh/rust"
+  [[ -f "$repo_root/apps/desktop/.nsh/rust/Cargo.lock" ]] || cp "$repo_root/Cargo.lock" "$repo_root/apps/desktop/.nsh/rust/Cargo.lock"
   (cd "$repo_root/apps/desktop" && nsh package --target windows --icon "$app_icon" -o "$desk_stage")
 
   local app_dir
@@ -279,6 +283,8 @@ package_macos() {
   echo "==> Packaging macOS arm64 desktop (.app, .tar.gz, .dmg)..."
   local desk_stage="$stage/macos-desktop"
   mkdir -p "$desk_stage"
+  mkdir -p "$repo_root/apps/desktop/.nsh/rust"
+  [[ -f "$repo_root/apps/desktop/.nsh/rust/Cargo.lock" ]] || cp "$repo_root/Cargo.lock" "$repo_root/apps/desktop/.nsh/rust/Cargo.lock"
   (cd "$repo_root/apps/desktop" && nsh package --target macos --arch arm64 --app-version "$app_version" --icon "$app_icon" -o "$desk_stage")
 
   local app_bundle

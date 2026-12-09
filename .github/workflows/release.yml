@@ -126,6 +126,11 @@ jobs:
           chmod +x stage/linux-cli/xcpc
           GZIP=-9 tar -C stage/linux-cli -czf "dist/xcpc-cli-${VERSION}-linux-x86_64.tar.gz" xcpc
 
+          # Seed .nsh/rust/Cargo.lock from root Cargo.lock so nsh-icon-lucide's
+          # unbounded `nsh-core = ">=0.7"` stays pinned to nsh-core 0.8.1.
+          mkdir -p apps/desktop/.nsh/rust
+          test -f apps/desktop/.nsh/rust/Cargo.lock || cp Cargo.lock apps/desktop/.nsh/rust/Cargo.lock
+
           # Omit --icon on Linux so NSH's hidden GTK titlebar stays clean; Linux
           # launcher/taskbar icons come from .desktop + hicolor in .deb/.pkg.tar.zst/AppImage.
           (cd apps/desktop && nsh package --target linux --app-version "$VERSION" -o ../../stage/linux-desktop)
@@ -284,6 +289,11 @@ jobs:
           Copy-Item target\release\xcpc.exe stage\windows-cli\xcpc.exe
           Compress-Archive -Path stage\windows-cli\xcpc.exe -DestinationPath "dist\xcpc-cli-$($env:VERSION)-windows-x86_64.zip" -CompressionLevel Optimal -Force
 
+          New-Item -ItemType Directory -Force -Path apps\desktop\.nsh\rust | Out-Null
+          if (-not (Test-Path apps\desktop\.nsh\rust\Cargo.lock)) {
+            Copy-Item Cargo.lock apps\desktop\.nsh\rust\Cargo.lock
+          }
+
           Push-Location apps\desktop
           nsh package --target windows --app-version $env:VERSION --icon ..\..\assets\brand\icon-512.png -o ..\..\stage\windows-desktop
           Pop-Location
@@ -404,6 +414,9 @@ jobs:
           if [[ "$SIGNING_ENABLED" == "true" ]]; then
             SIGN_ARGS=(--sign "$APPLE_SIGNING_IDENTITY")
           fi
+
+          mkdir -p apps/desktop/.nsh/rust
+          test -f apps/desktop/.nsh/rust/Cargo.lock || cp Cargo.lock apps/desktop/.nsh/rust/Cargo.lock
 
           (cd apps/desktop && nsh package --target macos --arch arm64 --app-version "$VERSION" --icon ../../assets/brand/icon-512.png "${SIGN_ARGS[@]}" -o ../../stage/macos-desktop)
 

@@ -120,6 +120,8 @@ jobs:
       - name: Type check & headless tests
         working-directory: apps/desktop
         run: |
+          mkdir -p .nsh/rust
+          test -f .nsh/rust/Cargo.lock || cp ../../Cargo.lock .nsh/rust/Cargo.lock
           nsh check
           nsh test
 
@@ -188,5 +190,7 @@ jobs:
       - name: Desktop type check & headless tests
         working-directory: apps/desktop
         run: |
+          mkdir -p .nsh/rust
+          test -f .nsh/rust/Cargo.lock || cp ../../Cargo.lock .nsh/rust/Cargo.lock
           nsh check
           nsh test
