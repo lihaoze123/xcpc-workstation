@@ -1,6 +1,7 @@
 import { describe, expect, open, test } from "nsh/test";
 import { en, resolveLocalized, zhCN } from "./i18n";
 import { resolveOverviewNextProblem } from "./training/OverviewTab";
+import { openProblemInPractice, resolveOpenInPracticeTarget } from "./training/openInPractice";
 import {
   attachVpSession,
   clearRunningVp,
@@ -340,7 +341,7 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
     expect(app.shows("id:training-kpi-total")).toBe(false);
   });
 
-  test("TrainingView shell renders 3 tabs, hides Sync when unconfigured, and submits ManualLogModal", async () => {
+  test("TrainingView shell renders 4 flattened tabs (S1), hides Sync when unconfigured, and submits ManualLogModal", async () => {
     const app = await open("./training/testHarness.tsx", {
       width: 960,
       height: 980,
@@ -351,8 +352,10 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
     expect(app.shows("id:training-topbar")).toBe(true);
     expect(app.shows("id:training-tab-overview")).toBe(true);
     expect(app.shows("id:training-tab-practice")).toBe(true);
+    expect(app.shows("id:training-tab-skills")).toBe(true);
+    expect(app.shows("id:training-tab-achievements")).toBe(true);
     expect(app.shows("id:training-tab-submissions")).toBe(false);
-    expect(app.shows("id:training-tab-progression")).toBe(true);
+    expect(app.shows("id:training-tab-progression")).toBe(false);
     expect(app.shows("id:training-tab-contests")).toBe(false);
     expect(app.shows("id:training-tab-editorials")).toBe(false);
     // No upcoming contest: no 下一场 line
@@ -437,8 +440,11 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
     await app.press("id:practice-section-header-sheet:SFOI 洛谷综合题单-toggle");
     await app.waitUntil(() => !app.shows("id:practice-row-luogu:p3374"));
 
-    // Search under 全部 narrows by round title too
+    // Search under 全部 narrows by round title too (B21: expand search icon if collapsed in narrow center pane)
     await app.press("id:practice-filter-all");
+    if (app.shows("id:practice-search-toggle")) {
+      await app.press("id:practice-search-toggle");
+    }
     await app.type("id:practice-search", "杭州");
     await app.waitUntil(() => !app.shows("id:practice-row-board:icpc-sy/D"));
     expect(app.shows("id:practice-row-board:icpc-hz/A")).toBe(true);
@@ -941,23 +947,22 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
     });
     await new Promise((r) => setTimeout(r, 40));
 
-    // Unread dot on the Growth tab; Overview strip shows unified Skills label (D9) and canonical Next Problem (D2)
-    expect(app.shows("id:training-tab-progression-dot")).toBe(true);
+    // S1: Unread dot sits directly on the flattened Achievements tab; Overview strip shows unified Skills label (D9) and canonical Next Problem (D2)
+    expect(app.shows("id:training-tab-achievements-dot")).toBe(true);
     expect(app.shows("id:training-progression-strip")).toBe(true);
     expect(app.shows("id:progression-strip-next-problem")).toBe(true);
     expect(app.texts()).toContain("技能");
     expect(app.texts()).not.toContain("点亮");
     expect(app.texts()).toContain("洛谷 P3374 树状数组 1");
 
-    // 点亮 jumps to the Skill Tree with the next node to light selected
+    // 技能 jumps to the Skill Tree tab with the next node to light selected
     await app.press("id:progression-strip-skills");
     await new Promise((r) => setTimeout(r, 30));
     expect(app.shows("id:training-skill-tree-pane")).toBe(true);
     expect(app.shows("id:progression-preset-menu")).toBe(true);
     expect(app.shows("id:skill-inspector-node-detail")).toBe(true);
-    // Only one dot at a time: inside Growth it moves from the tab to the Achievements segment
-    expect(app.shows("id:training-tab-progression-dot")).toBe(false);
-    expect(app.shows("id:progression-subtab-achievements-dot")).toBe(true);
+    // Unread dot remains on Achievements tab until user visits Achievements
+    expect(app.shows("id:training-tab-achievements-dot")).toBe(true);
     // No top recommendation strip, no legend, no "required" tags (8D §2, §3.2, §5.1)
     expect(app.shows("id:skill-recommendations-strip")).toBe(false);
     expect(app.shows("id:skill-legend-capsule")).toBe(false);
@@ -992,25 +997,17 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
     expect(app.shows("id:skill-inspector-bound-sheets")).toBe(true);
     expect(app.shows("id:skill-snippet-card-fenwick-tree")).toBe(true);
 
-    // "Open sheet section" -> Sheets sub-tab with attribution; one progress, no duplicate skill chip
+    // S1: "Open sheet section" jumps to Practice tab with the sheet selected in the left sidebar
     await app.press("id:skill-open-sheet-section-ds-bit");
-    await new Promise((r) => setTimeout(r, 30));
-    expect(app.shows("id:training-sheets-pane")).toBe(true);
-    expect(app.shows("id:sheets-switcher")).toBe(true);
-    expect(app.shows("id:sheet-attribution-footer")).toBe(true);
-    expect(app.texts()).toContain("致谢：StudyingFather");
-    // A1 regression: ProblemRow must render the real title, never the platform slug.
+    await new Promise((r) => setTimeout(r, 40));
+    expect(app.shows("id:training-practice")).toBe(true);
+    expect(app.shows("id:practice-sidebar-sheet-builtin:sfoi-luogu")).toBe(true);
+    expect(app.shows("id:practice-companion-toggle")).toBe(true);
     expect(app.texts()).toContain("树状数组 1");
     expect(app.texts()).not.toContain("luogu");
-    expect(app.shows("id:sheet-section-node-ds-bit-bit")).toBe(false);
 
-    // Same-named section title jumps straight back to the skill tree
-    await app.press("id:sheet-section-title-ds-bit");
-    await new Promise((r) => setTimeout(r, 30));
-    expect(app.shows("id:training-skill-tree-pane")).toBe(true);
-
-    // Achievements: hides preset menu, shows grid, hidden title ？？？, marks seen, dot cleared
-    await app.press("id:progression-subtab-achievements");
+    // Achievements tab: hides preset menu, shows grid, hidden title ？？？, marks seen, dot cleared
+    await app.press("id:training-tab-achievements");
     await new Promise((r) => setTimeout(r, 40));
     expect(app.shows("id:progression-preset-menu")).toBe(false);
     expect(app.shows("id:training-achievements-scroll")).toBe(true);
@@ -1018,17 +1015,17 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
     expect(app.shows("id:achievement-card-midnight-ac")).toBe(true);
     expect(app.texts()).toContain("？？？");
     expect(app.texts()).toContain("seen:1");
-    expect(app.shows("id:progression-subtab-achievements-dot")).toBe(false);
+    expect(app.shows("id:training-tab-achievements-dot")).toBe(false);
   });
 
-  test("Growth shows a recoverable error state instead of spinning when Core reports a broken config", async () => {
+  test("Skill Tree shows a recoverable error state instead of spinning when Core reports a broken config", async () => {
     const app = await open("./training/testHarness.tsx", {
       width: 1120,
       height: 820,
       storage: { mode: "progression-error" },
     });
     await new Promise((r) => setTimeout(r, 40));
-    await app.press("id:training-tab-progression");
+    await app.press("id:training-tab-skills");
     await new Promise((r) => setTimeout(r, 30));
     expect(app.shows("id:progression-error-state")).toBe(true);
     expect(app.texts()).toContain("training/progression.toml 第 3 行");
@@ -1386,7 +1383,7 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
     expect(p2?.kind).toBe("practice");
     expect(p2?.primary).toContain("2000D");
 
-    // 1. Running VP beats everything
+    // S10: Next Problem slot only shows problems (never a running VP banner)
     const p1 = resolveOverviewNextProblem(
       withGroups,
       {
@@ -1404,8 +1401,44 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
       },
       prog,
     );
-    expect(p1?.kind).toBe("vp");
-    expect(p1?.primary).toBe("ICPC Xian");
+    expect(p1?.kind).toBe("practice");
+    expect(p1?.primary).toContain("2000D");
+  });
+
+  test("S8: openProblemInPractice resolves target, records todo with keep_existing, and focuses Practice without opening mini-window", async () => {
+    const r1 = resolveOpenInPracticeTarget({ platform: "Codeforces", problemId: "2025D", title: "Attribute Checks" });
+    expect(r1.focusKey).toBe("codeforces:2025D");
+    const r2 = resolveOpenInPracticeTarget({ slug: "atcoder:abc350_a" });
+    expect(r2.platform).toBe("atcoder");
+    expect(r2.problemKey).toBe("abc350_a");
+    expect(r2.focusKey).toBe("atcoder:abc350_a");
+
+    const calls: string[] = [];
+    let bumped = 0;
+    let focused = "";
+    await openProblemInPractice(
+      { platform: "codeforces", problemId: "2025D", title: "Attribute Checks", url: "https://codeforces.com/problemset/problem/2025/D" },
+      {
+        recordLog: (json) => {
+          calls.push(json);
+          return { ok: true };
+        },
+        bumpRevision: () => {
+          bumped += 1;
+        },
+        focus: (k) => {
+          focused = k;
+        },
+      },
+    );
+    expect(calls.length).toBe(1);
+    const parsed = JSON.parse(calls[0]!) as Record<string, unknown>;
+    expect(parsed.status).toBe("todo");
+    expect(parsed.keep_existing).toBe(true);
+    expect(parsed.platform).toBe("codeforces");
+    expect(parsed.problem_key).toBe("2025D");
+    expect(bumped).toBe(1);
+    expect(focused).toBe("codeforces:2025D");
   });
 
   test("Phase 10.5 Wave 2: collectInPracticeKeys gathers open loose, contest_groups, and bound vp_groups keys only", () => {

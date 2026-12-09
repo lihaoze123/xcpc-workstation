@@ -5,7 +5,7 @@ import type { BoardMedal, VpSession } from "../info/types";
 
 
 export type TimeWindow = "30d" | "90d" | "year" | "all";
-export type TrainingTab = "overview" | "practice" | "progression";
+export type TrainingTab = "overview" | "practice" | "skills" | "achievements";
 export type ManualLogStatus = "ac" | "attempted" | "todo";
 
 export interface ProblemSourceItem {

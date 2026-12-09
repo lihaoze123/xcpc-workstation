@@ -242,7 +242,20 @@ fn is_done(status: TrainingStatus) -> bool {
 fn contest_labels(svc: &InfoService, contest_id: &str) -> Option<(Vec<String>, Value)> {
     let summary = svc.get_board_contest_meta(contest_id).ok()??;
     let mut meta = summary.meta;
+    if meta.problem_count == 0 && summary.problem_count > 0 {
+        meta.problem_count = summary.problem_count;
+    }
     meta.ensure_problem_labels();
+    if meta.problem_labels.is_empty()
+        && summary.is_cached
+        && let Ok(data) = svc.load_board_contest_data(contest_id, false)
+    {
+        let mut cached_meta = data.meta;
+        cached_meta.ensure_problem_labels();
+        if !cached_meta.problem_labels.is_empty() {
+            meta.problem_labels = cached_meta.problem_labels;
+        }
+    }
     let extra = serde_json::to_value(&meta.extra).unwrap_or(Value::Null);
     Some((meta.problem_labels, extra))
 }
@@ -616,7 +629,18 @@ fn vp_group(
     let labels = match &summary {
         Some(s) => {
             let mut meta = s.meta.clone();
+            if meta.problem_count == 0 && s.problem_count > 0 {
+                meta.problem_count = s.problem_count;
+            }
             meta.ensure_problem_labels();
+            if meta.problem_labels.is_empty()
+                && s.is_cached
+                && let Ok(data) = svc.load_board_contest_data(&contest_id, false)
+            {
+                let mut cached_meta = data.meta;
+                cached_meta.ensure_problem_labels();
+                meta.problem_labels = cached_meta.problem_labels;
+            }
             meta.problem_labels
         }
         None => {

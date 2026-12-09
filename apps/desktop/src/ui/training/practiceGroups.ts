@@ -43,6 +43,8 @@ export interface PracticeEntry {
   slug?: string;
   contest?: { key: string; title: string; platform: string };
   sheet?: string;
+  /** True for optional items in a ProblemSheet (S1). */
+  optional?: boolean;
   /** A VP problem: its round, for 「打开榜单」 and 「编辑链接」. */
   vp?: { contestId: string; sessionId: string; label: string; manualBinding: boolean; bindingUrl: string | null };
   /** Upsolving (a VP or contest round): 「已补」 comes first in the practice window. */

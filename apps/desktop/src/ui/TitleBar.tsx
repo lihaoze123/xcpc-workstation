@@ -2,12 +2,16 @@
 // `nsh/base`'s `TitleBar` for window-control safe areas and drag/double-click, while
 // keeping the window's title in sync with what is open (§6.4).
 
-import { colorScheme, effect, signal, View, type JSX } from "nsh";
+import { colorScheme, effect, signal, Text, View, type JSX } from "nsh";
 import { TitleBar as BaseTitleBar } from "nsh/base";
 import { currentWindow, titleBar } from "nsh/desktop";
 import { Preview } from "xcpc-workstation/native";
+import { formatClockHms } from "./info/infoLogic";
+import { FOCUS_RING, tip } from "./kit";
+import { activeVpSessionId, focusPracticeContest } from "./store";
+import { colorTransition, CONTROL, RADIUS, SPACE, TYPE } from "./tokens";
+import { hasRunningVp, runningVpRemaining, runningVpSession } from "./training/vpSessionStore";
 
-import { SPACE } from "./tokens";
 export const TITLE_BAR = 44;
 
 /** Measured bounds of the primary window's TitleBar `center` slot (e.g. search pill),
@@ -77,8 +81,49 @@ export function TitleBar(props: {
       {/* The center is centered on the window, not between the sides, so the command
           palette (centered on the window too) opens right over it. Rendered after the
           flex row so hit-testing reaches the center trigger above the middle spacer;
-          `box-none` on both wrappers keeps empty areas draggable. */}
-      <View style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0, alignItems: "center", justifyContent: "center", pointerEvents: "box-none" }}>
+          `box-none` on wrappers keeps empty areas draggable.
+          S10: persistent running-VP pill sits immediately to the left of the search pill. */}
+      <View style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0, flexDirection: "row", alignItems: "center", pointerEvents: "box-none" }}>
+        <View style={{ flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "flex-end", paddingRight: SPACE[8], pointerEvents: "box-none" }}>
+          <If when={!secondary && props.center && hasRunningVp()}>
+            {() => {
+              const session = () => runningVpSession();
+              return (
+                <View
+                  testID="titlebar-vp-pill"
+                  desktop={{ windowDrag: false }}
+                  tooltip={tip(session()?.contest_title || session()?.contest_id || "VP")}
+                  onPress={() => {
+                    const s = session();
+                    if (!s) return;
+                    activeVpSessionId.set(null);
+                    focusPracticeContest(s.contest_id);
+                  }}
+                  class={`bg-muted hover:bg-accent border border-border ${FOCUS_RING}`}
+                  style={{
+                    height: CONTROL.sm,
+                    paddingHorizontal: SPACE[8],
+                    borderRadius: RADIUS.full,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: SPACE[6],
+                    flexShrink: 0,
+                    ...colorTransition(),
+                  }}
+                >
+                  <View class="bg-primary" style={{ width: 6, height: 6, borderRadius: RADIUS.full, flexShrink: 0 }} />
+                  <Text
+                    testID="titlebar-vp-pill-text"
+                    style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], numberOfLines: 1, textOverflow: "ellipsis" }}
+                    class="text-foreground"
+                  >
+                    {`VP ${formatClockHms(runningVpRemaining())}`}
+                  </Text>
+                </View>
+              );
+            }}
+          </If>
+        </View>
         {props.center ? (
           <View
             style={{ pointerEvents: "box-none" }}
@@ -96,6 +141,7 @@ export function TitleBar(props: {
             {props.center}
           </View>
         ) : null}
+        <View style={{ flex: 1, pointerEvents: "box-none" }} />
       </View>
     </>
   );

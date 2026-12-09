@@ -9,9 +9,10 @@ import type { ResolvedProblemUrlJs } from "xcpc-workstation/native";
 import { resolveLocalized, t } from "./i18n";
 import { Icon } from "./Icon";
 import { Btn, Chevron, FOCUS_RING, IconBtn, tip, TruncText } from "./kit";
-import { SpaceTabs, SubTabs } from "./layout";
+import { SpaceTabs } from "./layout";
 import { AppMenu, type MenuEntry } from "./Menu";
-import { formatClockHms } from "./info/infoLogic";
+import { parseInfoReport } from "./info/infoLogic";
+import type { VpFinishSummary } from "./info/types";
 import { VpView } from "./info/VpView";
 import {
   activeVpSessionId,
@@ -103,7 +104,8 @@ import {
 import {
   attachVpSession,
   hasRunningVp,
-  runningVpRemaining,
+  markVpFinished,
+  runningVpElapsed,
   runningVpSession,
 } from "./training/vpSessionStore";
 
@@ -211,12 +213,9 @@ export function TrainingView(props: TrainingViewProps) {
   const progression = signal<TrainingProgression | undefined>(undefined);
   const progressionError = signal<ProgressionLoadError | null>(null);
   const dismissedWarningKey = signal("");
-  const progressionSubTab = signal<ProgressionSubTab>("skills");
   const selectedPreset = signal<string | null>(null);
   const selectedDomainId = signal<string>("");
   const selectedNodeId = signal<string | null>(null);
-  const selectedSheetId = signal<string>("");
-  const focusedSectionId = signal<string | null>(null);
   const submissions = signal<SubmissionsPage>(EMPTY_SUBMISSIONS_PAGE);
   const ojSources = signal<OnboardingOjSource[]>([]);
 
@@ -226,7 +225,7 @@ export function TrainingView(props: TrainingViewProps) {
   const practice = signal<PracticeView | undefined>(undefined);
   const practiceQuery = signal("");
   const practiceFilter = signal<PracticeFilter>("todo");
-  const practiceFocus = signal<{ contestId?: string; problemKey?: string; seq: number } | undefined>(undefined);
+  const practiceFocus = signal<{ contestId?: string; problemKey?: string; sheetId?: string; sectionId?: string; seq: number } | undefined>(undefined);
   const syncing = signal(false);
   const reloadTick = signal(0);
   const viewWidth = signal(1120);
@@ -390,10 +389,6 @@ export function TrainingView(props: TrainingViewProps) {
       const fallback = next.domains.some((d) => d.id === nextDomain) ? nextDomain! : next.domains[0]?.id;
       selectedDomainId.set(fallback ?? "");
     }
-    const curSheet = untracked(selectedSheetId);
-    if (!curSheet || !next.sheets.some((s) => s.id === curSheet)) {
-      selectedSheetId.set(next.sheets[0]?.id ?? "");
-    }
   };
 
   const loadProgression = async (opts?: { notifyNew?: boolean }): Promise<{
@@ -492,25 +487,12 @@ export function TrainingView(props: TrainingViewProps) {
   const openSkillTree = (opts?: { domainId?: string; nodeId?: string }) => {
     if (opts?.domainId) selectedDomainId.set(opts.domainId);
     if (opts?.nodeId !== undefined) selectedNodeId.set(opts.nodeId);
-    progressionSubTab.set("skills");
-    tab.set("progression");
+    tab.set("skills");
   };
 
   const openSheetSection = (sheetId: string, sectionId: string) => {
-    selectedSheetId.set(sheetId);
-    focusedSectionId.set(sectionId);
-    progressionSubTab.set("sheets");
-    tab.set("progression");
-  };
-
-  const jumpToSkillNodeFromSheet = (nodeId: string) => {
-    const target = progression()?.nodes.find((n) => n.id === nodeId);
-    if (target) {
-      selectedDomainId.set(target.domain);
-    }
-    selectedNodeId.set(nodeId);
-    progressionSubTab.set("skills");
-    tab.set("progression");
+    practiceFocus.set({ sheetId, sectionId, seq: Date.now() });
+    tab.set("practice");
   };
 
   const handleToggleSheetItemAc = (req: ToggleSheetItemAcRequest) => {
@@ -592,22 +574,44 @@ export function TrainingView(props: TrainingViewProps) {
   };
 
   const openAchievements = () => {
-    progressionSubTab.set("achievements");
-    tab.set("progression");
+    tab.set("achievements");
   };
 
-  // Honor external route requests (e.g. clicking "View" on achievement Toast from Snippets space).
+  const handleFinishVp = async (sessionId: string) => {
+    try {
+      const elapsedSec = runningVpSession()?.id === sessionId ? runningVpElapsed() : 0;
+      const res = await preview.infoFinishVpAsync(sessionId, elapsedSec);
+      if (!res.ok) {
+        showToast({ tone: "issues", text: res.error ?? t("training.practice.vp.finish") });
+        return;
+      }
+      const summary = parseInfoReport<VpFinishSummary | null>(res, null);
+      if (summary?.session) {
+        markVpFinished(summary.session);
+      } else if (runningVpSession()?.id === sessionId) {
+        markVpFinished({ ...runningVpSession()!, ended_at: Math.floor(Date.now() / 1000) });
+      }
+      reloadTick.set(reloadTick() + 1);
+    } catch {
+      // Ignore in headless tests without native info DB.
+    }
+  };
+
+  // Honor external route requests (e.g. clicking "View" on achievement Toast, S1 flattened tabs, S8 openProblemInPractice).
   effect(() => {
     const req = trainingRouteRequest();
     if (!req || req.seq === lastHandledRouteSeq) return;
     lastHandledRouteSeq = req.seq;
     if (req.domainId) selectedDomainId.set(req.domainId);
     if (req.nodeId !== undefined) selectedNodeId.set(req.nodeId);
-    if (req.sheetId) selectedSheetId.set(req.sheetId);
-    if (req.sectionId !== undefined) focusedSectionId.set(req.sectionId);
-    if (req.subTab) progressionSubTab.set(req.subTab);
-    if (req.contestId) {
-      practiceFocus.set({ contestId: req.contestId, seq: req.seq });
+    if (req.contestId || req.problemKey || req.sheetId) {
+      practiceFocus.set({
+        contestId: req.contestId,
+        problemKey: req.problemKey,
+        sheetId: req.sheetId,
+        sectionId: req.sectionId,
+        seq: req.seq,
+      });
     }
     tab.set(req.tab);
   });
@@ -939,28 +943,13 @@ export function TrainingView(props: TrainingViewProps) {
   const tabItems = computed(() => [
     { value: "overview" as const, label: t("training.tab.overview"), testID: "training-tab-overview" },
     { value: "practice" as const, label: t("training.tab.practice"), testID: "training-tab-practice" },
-    {
-      value: "progression" as const,
-      label: t("training.tab.progression"),
-      testID: "training-tab-progression",
-      // One dot at a time (8D §9.3): on the tab until the user is inside Growth.
-      dot: unreadAchievementsCount() > 0 && tab() !== "progression",
-    },
-  ]);
-
-  const practiceSubItems = computed(() => [
-    { value: "upsolve" as const, label: t("training.practice.sub.upsolve"), testID: "practice-subtab-upsolve" },
-    { value: "submissions" as const, label: t("training.practice.sub.submissions"), testID: "practice-subtab-submissions" },
-  ]);
-
-  const progressionSubItems = computed(() => [
-    { value: "skills" as const, label: t("training.progression.subSkills"), testID: "progression-subtab-skills" },
-    { value: "sheets" as const, label: t("training.progression.subSheets"), testID: "progression-subtab-sheets" },
+    { value: "skills" as const, label: t("training.progression.subSkills"), testID: "training-tab-skills" },
     {
       value: "achievements" as const,
       label: t("training.progression.subAchievements"),
-      testID: "progression-subtab-achievements",
-      dot: unreadAchievementsCount() > 0,
+      testID: "training-tab-achievements",
+      // S1: achievement unread dot sits directly on the Achievements tab.
+      dot: unreadAchievementsCount() > 0 && tab() !== "achievements",
     },
   ]);
 
@@ -1003,27 +992,62 @@ export function TrainingView(props: TrainingViewProps) {
         onChange={(next) => tab.set(next)}
         trailing={
           <>
-              <If when={hasConfiguredAccounts()}>
-                <IconBtn
-                  testID="training-sync-btn"
-                  icon="refreshCw"
-                  disabled={syncing()}
-                  tooltip={tip(syncTooltipLabel(), undefined, "bottom")}
-                  style={
-                    syncing()
-                      ? {
-                          animationName: "spin",
-                          animationDuration: 700,
-                          animationIterationCount: "infinite",
-                          animationTimingFunction: "linear",
-                          animationFrameRate: 30,
-                        }
-                      : undefined
-                  }
-                  onPress={() => void runSync()}
-                />
-              </If>
-
+            <If when={tab() === "skills" && (progression()?.available_presets.length ?? 0) > 1}>
+              <AppMenu
+                entries={presetMenuEntries()}
+                align="end"
+                minWidth={200}
+                onSelect={(presetId) => {
+                  selectedPreset.set(presetId);
+                  selectedNodeId.set(null);
+                }}
+                trigger={
+                  <View
+                    testID="progression-preset-menu"
+                    class={`border border-border bg-card hover:bg-muted active:bg-accent ${FOCUS_RING}`}
+                    style={{
+                      height: CONTROL.md,
+                      maxWidth: isNarrowToolbar() ? 120 : 180,
+                      paddingLeft: SPACE[8],
+                      paddingRight: SPACE[8],
+                      borderRadius: RADIUS.sm,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: SPACE[6],
+                      ...colorTransition(),
+                    }}
+                  >
+                    <TruncText
+                      style={[TYPE.caption, { flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }]}
+                      class="text-foreground"
+                    >
+                      {resolveLocalized(progression()?.active_preset_name) || progression()?.active_preset_id || ""}
+                    </TruncText>
+                    <Chevron />
+                  </View>
+                }
+              />
+            </If>
+            <If when={hasConfiguredAccounts()}>
+              <IconBtn
+                testID="training-sync-btn"
+                icon="refreshCw"
+                disabled={syncing()}
+                tooltip={tip(syncTooltipLabel(), undefined, "bottom")}
+                style={
+                  syncing()
+                    ? {
+                        animationName: "spin",
+                        animationDuration: 700,
+                        animationIterationCount: "infinite",
+                        animationTimingFunction: "linear",
+                        animationFrameRate: 30,
+                      }
+                    : undefined
+                }
+                onPress={() => void runSync()}
+              />
+            </If>
           </>
         }
       />
@@ -1070,56 +1094,9 @@ export function TrainingView(props: TrainingViewProps) {
         </If>
 
         <If when={tab() === "practice"}>
-          <If when={!vpOpen() && hasRunningVp()}>
-            {() => {
-              const s = runningVpSession()!;
-              return (
-                <View
-                  testID="training-running-vp-bar"
-                  class="bg-primary/8 border-b border-border"
-                  style={{
-                    height: CONTROL.lg + SPACE[4],
-                    paddingLeft: SPACE[20],
-                    paddingRight: SPACE[20],
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: SPACE[12],
-                    flexShrink: 0,
-                  }}
-                >
-                  <Icon name="play" size="sm" tone="primary" />
-                  <Text
-                    style={{ ...TYPE.caption, fontWeight: FONT_WEIGHT.semibold, flexShrink: 0, numberOfLines: 1, textOverflow: "ellipsis" }}
-                    class="text-primary"
-                  >
-                    {t("training.practice.runningVp")}
-                  </Text>
-                  <TruncText
-                    style={{ ...TYPE.body, flex: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }}
-                    class="text-foreground"
-                  >
-                    {s.contest_title || s.contest_id}
-                  </TruncText>
-                  <Text
-                    testID="training-running-vp-remaining"
-                    style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], flexShrink: 0, numberOfLines: 1 }}
-                    class="text-muted-foreground"
-                  >
-                    {t("training.practice.remaining", { time: formatClockHms(runningVpRemaining()) })}
-                  </Text>
-                  <Btn
-                    testID="training-running-vp-resume"
-                    size="sm"
-                    variant="primary"
-                    label={t("info.board.resumeVp")}
-                    onPress={() => activeVpSessionId.set(s.id)}
-                  />
-                </View>
-              );
-            }}
-          </If>
           <PracticeTab
             data={practice()}
+            sheets={progression()?.sheets ?? []}
             query={practiceQuery()}
             onQueryChange={(q) => practiceQuery.set(q)}
             readOnly={readOnly()}
@@ -1132,6 +1109,7 @@ export function TrainingView(props: TrainingViewProps) {
             onSetStatus={setPracticeStatus}
             onSetStatusMany={setPracticeStatusMany}
             onOpenVp={(id) => activeVpSessionId.set(id)}
+            onFinishVp={(id) => void handleFinishVp(id)}
             onOpenLibrary={(id) => openStudio({ target: "problem", id })}
             onAdd={() => newProblemOpen.set(true)}
             onBrowseBoards={() => goInfo("board")}
@@ -1146,115 +1124,47 @@ export function TrainingView(props: TrainingViewProps) {
           />
         </If>
 
-        <If when={tab() === "progression"}>
-          <SubTabs
-            testID="progression-subtabs"
-            bordered
-            items={progressionSubItems()}
-            value={progressionSubTab()}
-            onChange={(sub) => progressionSubTab.set(sub)}
-            trailing={
-              <If when={progressionSubTab() === "skills" && (progression()?.available_presets.length ?? 0) > 1}>
-                <AppMenu
-                  entries={presetMenuEntries()}
-                  align="end"
-                  minWidth={200}
-                  onSelect={(presetId) => {
-                    selectedPreset.set(presetId);
-                    selectedNodeId.set(null);
-                  }}
-                  trigger={
-                    <View
-                      testID="progression-preset-menu"
-                      class={`border border-border bg-card hover:bg-muted active:bg-accent ${FOCUS_RING}`}
-                      style={{
-                        height: CONTROL.md,
-                        maxWidth: isNarrowToolbar() ? 120 : 180,
-                        paddingLeft: SPACE[8],
-                        paddingRight: SPACE[8],
-                        borderRadius: RADIUS.sm,
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: SPACE[6],
-                        ...colorTransition(),
-                      }}
-                    >
-                      <TruncText
-                        style={[TYPE.caption, { flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }]}
-                        class="text-foreground"
-                      >
-                        {resolveLocalized(progression()?.active_preset_name) || progression()?.active_preset_id || ""}
-                      </TruncText>
-                      <Chevron />
-                    </View>
-                  }
-                />
-              </If>
-            }
-          />
-        </If>
-
-        <If when={tab() === "progression" && progressionError()}>
+        <If when={(tab() === "skills" || tab() === "achievements") && progressionError()}>
           <ProgressionErrorState
             error={progressionError()!}
             onRetry={() => void loadProgression()}
           />
         </If>
 
-        <If when={tab() === "progression" && !progressionError() && activeWarning()}>
+        <If when={(tab() === "skills" || tab() === "achievements") && !progressionError() && activeWarning()}>
           <ProgressionWarningBar
             issue={activeWarning()!}
             onDismiss={() => dismissedWarningKey.set(warningKey(activeWarning()!))}
           />
         </If>
 
-        <If when={tab() === "progression" && !progressionError()}>
-          <If when={progressionSubTab() === "skills"}>
-            <SkillTreePane
-              progression={progression()}
-              selectedDomainId={selectedDomainId()}
-              selectedNodeId={selectedNodeId()}
-              readOnly={readOnly()}
-              inPracticeKeys={inPracticeKeys()}
-              onSelectDomain={(domId) => selectedDomainId.set(domId)}
-              onSelectNode={(nodeId) => selectedNodeId.set(nodeId)}
-              onSetNodeStatus={handleSetSkillStatus}
-              onSetDomainStatus={handleSetDomainSkillStatus}
-              onToggleSheetItemAc={handleToggleSheetItemAc}
-              onAddSheetItemToPractice={handleAddSheetItemToPractice}
-              onOpenSheetSection={openSheetSection}
-              onDrilldownNode={handleDrilldownSkillNode}
-              onOpenSnippet={openSnippet}
-              onOpenWiki={(target) => goInfoWiki(target)}
-              onOpenProblemEditorial={openProblemEditorial}
-            />
-          </If>
-          <If when={progressionSubTab() === "sheets"}>
-            <ProblemSheetsPane
-              progression={progression()}
-              selectedSheetId={selectedSheetId()}
-              focusedSectionId={focusedSectionId()}
-              readOnly={readOnly()}
-              inPracticeKeys={inPracticeKeys()}
-              resolveProblemUrl={props.resolveProblemUrl}
-              onSelectSheet={(sid) => selectedSheetId.set(sid)}
-              onFocusSection={(secId) => focusedSectionId.set(secId)}
-              onJumpToSkillNode={jumpToSkillNodeFromSheet}
-              onToggleItemAc={handleToggleSheetItemAc}
-              onAddItemToPractice={handleAddSheetItemToPractice}
-              onOpenProblemEditorial={openProblemEditorial}
-              onCreateSheet={handleCreateSheet}
-              onAddSection={handleAddSheetSection}
-              onAddItem={handleAddSheetItem}
-            />
-          </If>
-          <If when={progressionSubTab() === "achievements"}>
-            <AchievementsPane
-              progression={progression()}
-              active={props.active && tab() === "progression" && progressionSubTab() === "achievements"}
-              onMarkSeen={handleMarkAchievementsSeen}
-            />
-          </If>
+        <If when={tab() === "skills" && !progressionError()}>
+          <SkillTreePane
+            progression={progression()}
+            selectedDomainId={selectedDomainId()}
+            selectedNodeId={selectedNodeId()}
+            readOnly={readOnly()}
+            inPracticeKeys={inPracticeKeys()}
+            onSelectDomain={(domId) => selectedDomainId.set(domId)}
+            onSelectNode={(nodeId) => selectedNodeId.set(nodeId)}
+            onSetNodeStatus={handleSetSkillStatus}
+            onSetDomainStatus={handleSetDomainSkillStatus}
+            onToggleSheetItemAc={handleToggleSheetItemAc}
+            onAddSheetItemToPractice={handleAddSheetItemToPractice}
+            onOpenSheetSection={openSheetSection}
+            onDrilldownNode={handleDrilldownSkillNode}
+            onOpenSnippet={openSnippet}
+            onOpenWiki={(target) => goInfoWiki(target)}
+            onOpenProblemEditorial={openProblemEditorial}
+          />
+        </If>
+
+        <If when={tab() === "achievements" && !progressionError()}>
+          <AchievementsPane
+            progression={progression()}
+            active={props.active && tab() === "achievements"}
+            onMarkSeen={handleMarkAchievementsSeen}
+          />
         </If>
 
       </View>

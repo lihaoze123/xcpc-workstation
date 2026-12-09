@@ -928,13 +928,14 @@ export function jumpToProblem(problemId: string) {
 
 export interface TrainingRouteRequest {
   tab: TrainingTab;
-  subTab?: "skills" | "sheets" | "achievements";
   domainId?: string;
   nodeId?: string;
   sheetId?: string;
   sectionId?: string;
   /** 做题: the VP group to scroll to. */
   contestId?: string;
+  /** 做题: the problem key to select and scroll to (S8). */
+  problemKey?: string;
   seq: number;
 }
 
@@ -976,7 +977,13 @@ export function focusPracticeContest(contestId: string) {
   routeTraining({ tab: "practice", contestId });
 }
 
-/** Navigates directly to Training -> Progression -> Achievements (e.g. from a Toast action). */
+/** Jumps to a problem in 训练 → 做题 and selects it without opening the practice mini-window (S8). */
+export function focusPracticeProblem(problemKey: string) {
+  if (spaceHidden("training")) return;
+  routeTraining({ tab: "practice", problemKey });
+}
+
+/** Navigates directly to Training -> Achievements (S1 flattened tabs). */
 export function openTrainingAchievements() {
   if (spaceHidden("training")) return;
   batch(() => {
@@ -984,8 +991,7 @@ export function openTrainingAchievements() {
     activeSnippetStudio.set(undefined);
     activeTrdStudio.set(undefined);
     trainingRouteRequest.set({
-      tab: "progression",
-      subTab: "achievements",
+      tab: "achievements",
       seq: ++trainingRouteSeq,
     });
     space.set("training");
@@ -993,7 +999,7 @@ export function openTrainingAchievements() {
   savePrefs({ lastSpace: "training", lastTarget: null, lastId: null, lastLabel: null });
 }
 
-/** Navigates directly to Training -> Progression -> Skill Tree and selects `nodeId`. */
+/** Navigates directly to Training -> Skill Tree and selects `nodeId` (S1 flattened tabs). */
 export function jumpToSkillNode(nodeId: string, domainId?: string) {
   if (spaceHidden("training")) return;
   batch(() => {
@@ -1001,8 +1007,7 @@ export function jumpToSkillNode(nodeId: string, domainId?: string) {
     activeSnippetStudio.set(undefined);
     activeTrdStudio.set(undefined);
     trainingRouteRequest.set({
-      tab: "progression",
-      subTab: "skills",
+      tab: "skills",
       domainId,
       nodeId,
       seq: ++trainingRouteSeq,

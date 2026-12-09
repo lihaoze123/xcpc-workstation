@@ -1,28 +1,27 @@
-// 训练 → 做题 右栏详情面板 (Phase 11 §2.6):
-// DetailHeader + 平铺区块（无卡片）：
-// 1. 头部：平台题号、题名；右侧状态下拉 + 实色主按钮「做题」+ 描边「在编辑器中打开」+ ⋯
-// 2. 难度：一行 5 档点选
-// 3. 提交记录：该题的 OJ 提交时间线（时间 / 结果 / 语言）
-// 4. 笔记：关联本题的笔记列表 + 末行「+ 记笔记」
-// 5. 来源：所属题单章节 / 比赛分组，可跳转
+// 训练 → 做题 右栏详情面板 (S2 / S10):
+// 标题（第一行题号+限制 caption/muted，第二行题名 title）
+// + 一行操作（主按钮「做题」+ 图标按钮：在编辑器中打开、在 OJ 打开、⋯）
+// + 属性表（状态 ▾ / 难度 ▾ / 标签 / 样例 N 组，固定行高，无值显示「—」，切题不跳动）
+// + 下方提交记录、笔记时间线与来源。
 
-import { computed, effect, Scroll, signal, Text, View } from "nsh";
+import { computed, effect, Scroll, signal, Text, View, type JSX } from "nsh";
 import { Preview } from "xcpc-workstation/native";
 import { t } from "../i18n";
 import { Icon } from "../Icon";
 import { Btn, Chevron, DifficultyDot, FOCUS_RING, IconBtn, tip, TruncText } from "../kit";
 import { SectionEmpty } from "../layout";
-import { DIFFICULTY_LEVELS, difficultyLabel } from "../logic";
+import { asDifficulty, DIFFICULTY_LEVELS, difficultyLabel } from "../logic";
 import { AppMenu, type MenuEntry } from "../Menu";
 import { notesListAsync } from "../notes/notesBridge";
 import type { NoteView } from "../notes/types";
+import { formatClockHms } from "../info/infoLogic";
 import { notesEnabled, openNotes, preview, revision } from "../store";
-import { MONO } from "../theme";
-import { colorTransition, CONTROL, FONT_WEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
+import { colorTransition, CONTROL, FONT_WEIGHT, RADIUS, ROW, SPACE, TYPE } from "../tokens";
 import { isEn } from "./locale";
 import type { PracticeEntry } from "./practiceGroups";
 import { problemIdentity } from "./problemIdentity";
 import {
+  formatTagLabel,
   type PracticeStatus,
   type SubmissionViewRow,
   verdictDisplayLabel,
@@ -30,6 +29,7 @@ import {
 } from "./types";
 
 const STATUS_ORDER: readonly Exclude<PracticeStatus, "none">[] = ["todo", "attempted", "ac"];
+const PROP_LABEL_W = 56;
 
 function openExternal(url: string | null | undefined) {
   if (!url) return;
@@ -55,15 +55,26 @@ function noteSummary(body: string): string {
   return first || body.trim().slice(0, 80);
 }
 
+export interface VpGroupDetailContext {
+  sessionId: string;
+  contestId: string;
+  title: string;
+  active: boolean;
+  remainingSec: number;
+}
+
 export interface PracticeDetailPaneProps {
   entry: PracticeEntry | null;
   readOnly: boolean;
+  /** S10: selected VP group info so 「结束 VP」 lives in the VP group's detail. */
+  vpGroupContext?: VpGroupDetailContext | null;
   onSetStatus: (key: string, status: PracticeStatus | "clear") => void;
   onSetDifficulty: (key: string, level: number | null) => void;
   onOpenBench?: (entry: PracticeEntry) => void;
   onOpenInEditor?: (entry: PracticeEntry) => void;
   onBindContest?: (contestId: string, currentUrl: string) => void;
   onOpenVp?: (sessionId: string) => void;
+  onFinishVp?: (sessionId: string) => void;
   onOpenLibrary?: (problemId: string) => void;
   fetchSubmissions?: (platform: string, problemKey: string) => SubmissionViewRow[];
 }
@@ -71,6 +82,7 @@ export interface PracticeDetailPaneProps {
 interface LocalPracticeSummary {
   dir: string;
   log_key: string;
+  sample_count?: number;
   meta?: {
     time_limit_ms?: number | null;
     memory_limit_mb?: number | null;
@@ -90,9 +102,32 @@ function formatLimits(ms: number | null | undefined, mb: number | null | undefin
   return parts.join("  ");
 }
 
+function PropRow(props: { label: string; testID?: string; children: JSX.Element }) {
+  return (
+    <View
+      testID={props.testID}
+      style={{
+        height: ROW.table,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: SPACE[12],
+      }}
+    >
+      <Text
+        style={{ ...TYPE.caption, width: PROP_LABEL_W, flexShrink: 0, numberOfLines: 1, textOverflow: "ellipsis" }}
+        class="text-muted-foreground"
+      >
+        {props.label}
+      </Text>
+      <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center" }}>
+        {props.children}
+      </View>
+    </View>
+  );
+}
+
 export function PracticeDetailPane(props: PracticeDetailPaneProps) {
   const entry = () => props.entry;
-  const paneWidth = signal(340);
 
   const identity = computed(() => {
     const e = entry();
@@ -104,19 +139,6 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
       slug: e.slug ?? e.key,
       isEn: isEn(),
     });
-  });
-
-  /** B3: 5 difficulty pills stay on ONE line; tighten padding/gap when narrow, dots + tooltip at narrowest. */
-  const diffDensity = computed<"normal" | "compact" | "dots">(() => {
-    const innerW = paneWidth() - SPACE[20] * 2;
-    if (isEn()) {
-      if (innerW >= 380) return "normal";
-      if (innerW >= 320) return "compact";
-      return "dots";
-    }
-    if (innerW >= 330) return "normal";
-    if (innerW >= 260) return "compact";
-    return "dots";
   });
 
   const localByKey = computed<Map<string, LocalPracticeSummary>>(() => {
@@ -146,6 +168,8 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
     return formatLimits(meta?.time_limit_ms, meta?.memory_limit_mb);
   });
 
+  const sampleCount = computed(() => localEntry()?.sample_count ?? 0);
+
   const submissions = computed<SubmissionViewRow[]>(() => {
     revision();
     const e = entry();
@@ -164,6 +188,22 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
     } catch {
       return [];
     }
+  });
+
+  const problemTags = computed<string[]>(() => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const s of submissions()) {
+      for (const raw of s.tags ?? []) {
+        const label = formatTagLabel(raw, isEn());
+        const key = label.toLowerCase();
+        if (label && !seen.has(key)) {
+          seen.add(key);
+          out.push(label);
+        }
+      }
+    }
+    return out;
   });
 
   const linkedNotes = signal<NoteView[]>([]);
@@ -200,13 +240,26 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
     }));
   });
 
+  const difficultyMenuEntries = computed<MenuEntry[]>(() => {
+    const e = entry();
+    if (!e) return [];
+    const items: MenuEntry[] = DIFFICULTY_LEVELS.map((d) => ({
+      id: String(d),
+      label: difficultyLabel(d),
+      checked: e.difficulty === d,
+      swatch: <DifficultyDot level={d} />,
+    }));
+    if (e.difficulty != null) {
+      items.push({ separator: true, id: "sep-clear-diff" });
+      items.push({ id: "clear", label: t("difficulty.clear") });
+    }
+    return items;
+  });
+
   const moreEntries = computed<MenuEntry[]>(() => {
     const e = entry();
     if (!e) return [];
     const items: MenuEntry[] = [];
-    if (e.url) {
-      items.push({ id: "page", label: t("bench.openPage"), icon: "externalLink" });
-    }
     if (localEntry()?.dir) {
       items.push({ id: "reveal", label: t("bench.revealDir"), icon: "folderOpen" });
     }
@@ -239,58 +292,95 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
   return (
     <View
       testID="practice-detail-pane"
-      onLayout={(ev) => {
-        const w = ev.bounds.size.width;
-        if (w > 0 && Math.abs(w - paneWidth()) > 1) paneWidth.set(w);
-      }}
       class="bg-card border-l border-border"
       style={{ flexBasis: 340, flexGrow: 0, flexShrink: 1, minWidth: 320, minHeight: 0, flexDirection: "column" }}
     >
       <If
         when={entry()}
         else={
-          <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: SPACE[24] }}>
-            <SectionEmpty message={t("training.practice.detail.empty")} />
-          </View>
+          <If
+            when={props.vpGroupContext}
+            else={
+              <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: SPACE[24] }}>
+                <SectionEmpty message={t("training.practice.detail.empty")} />
+              </View>
+            }
+          >
+            {(vp) => (
+              <View style={{ flex: 1, padding: SPACE[20], gap: SPACE[16] }}>
+                <View style={{ gap: SPACE[4] }}>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
+                    <If when={vp().active}>
+                      <View class="bg-primary" style={{ width: 6, height: 6, borderRadius: RADIUS.full, flexShrink: 0 }} />
+                      <Text style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], numberOfLines: 1 }} class="text-muted-foreground">
+                        {t("training.practice.remaining", { time: formatClockHms(vp().remainingSec) })}
+                      </Text>
+                    </If>
+                  </View>
+                  <TruncText style={{ ...TYPE.title, fontWeight: FONT_WEIGHT.semibold, numberOfLines: 2, textOverflow: "ellipsis" }} class="text-foreground">
+                    {vp().title}
+                  </TruncText>
+                </View>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
+                  <If when={props.onOpenVp}>
+                    <Btn
+                      testID="practice-vp-detail-board"
+                      variant="outline"
+                      icon="trophy"
+                      label={t("training.practice.viewContest")}
+                      onPress={() => props.onOpenVp?.(vp().sessionId)}
+                    />
+                  </If>
+                  <If when={vp().active && props.onFinishVp}>
+                    <Btn
+                      testID="practice-vp-detail-finish"
+                      variant="outline"
+                      label={t("training.practice.vp.finish")}
+                      onPress={() => props.onFinishVp?.(vp().sessionId)}
+                    />
+                  </If>
+                </View>
+              </View>
+            )}
+          </If>
         }
       >
         {() => {
           const e = () => entry()!;
+          const codeText = () => (e().vp ? e().code : identity()?.code) || "";
           return (
             <View style={{ flex: 1, minHeight: 0, flexDirection: "column" }}>
-              {/* 1. Header */}
+              {/* 1. Title + single-line actions (S2) */}
               <View
                 class="border-b border-border"
                 style={{
                   paddingHorizontal: SPACE[20],
                   paddingVertical: SPACE[16],
-                  gap: SPACE[8],
+                  gap: SPACE[12],
                   flexShrink: 0,
                 }}
               >
                 <View style={{ gap: SPACE[2], minWidth: 0 }}>
-                  <If when={((e().vp ? e().code : identity()?.code) || "") !== "" || limitsLabel() !== ""}>
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[12], minWidth: 0 }}>
-                      <If when={(e().vp ? e().code : identity()?.code) || ""}>
-                        <Text
-                          testID="practice-detail-code"
-                          style={{ ...TYPE.caption, fontFamily: MONO, numberOfLines: 1 }}
-                          class="text-muted-foreground"
-                        >
-                          {(e().vp ? e().code : identity()?.code) || ""}
-                        </Text>
-                      </If>
-                      <If when={limitsLabel()}>
-                        <Text
-                          testID="practice-detail-limits"
-                          style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], numberOfLines: 1 }}
-                          class="text-muted-foreground"
-                        >
-                          {limitsLabel()}
-                        </Text>
-                      </If>
-                    </View>
-                  </If>
+                  <View style={{ minHeight: 16, flexDirection: "row", alignItems: "center", gap: SPACE[12], minWidth: 0 }}>
+                    <If when={codeText()}>
+                      <Text
+                        testID="practice-detail-code"
+                        style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], numberOfLines: 1, textOverflow: "ellipsis" }}
+                        class="text-muted-foreground"
+                      >
+                        {codeText()}
+                      </Text>
+                    </If>
+                    <If when={limitsLabel()}>
+                      <Text
+                        testID="practice-detail-limits"
+                        style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], numberOfLines: 1 }}
+                        class="text-muted-foreground"
+                      >
+                        {limitsLabel()}
+                      </Text>
+                    </If>
+                  </View>
                   <TruncText
                     testID="practice-detail-title"
                     tooltip={
@@ -301,39 +391,11 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
                     style={{ ...TYPE.title, fontWeight: FONT_WEIGHT.semibold, numberOfLines: 2, textOverflow: "ellipsis" }}
                     class="text-foreground"
                   >
-                    {identity()?.title || (e().vp ? e().code : identity()?.code) || e().title || e().code || e().key}
+                    {identity()?.title || codeText() || e().title || e().code || e().key}
                   </TruncText>
                 </View>
 
-                <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: SPACE[8] }}>
-                  <If when={!props.readOnly}>
-                    <AppMenu
-                      entries={statusMenuEntries()}
-                      align="start"
-                      minWidth={140}
-                      onSelect={(id) => props.onSetStatus(e().key, id as PracticeStatus)}
-                      trigger={
-                        <View
-                          testID="practice-detail-status"
-                          class={`border border-border hover:bg-muted ${FOCUS_RING}`}
-                          style={{
-                            height: CONTROL.md,
-                            paddingHorizontal: SPACE[8],
-                            borderRadius: RADIUS.sm,
-                            flexDirection: "row",
-                            alignItems: "center",
-                            gap: SPACE[6],
-                            ...colorTransition(),
-                          }}
-                        >
-                          <Text style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-foreground">
-                            {statusLabel(e().status)}
-                          </Text>
-                          <Chevron />
-                        </View>
-                      }
-                    />
-                  </If>
+                <View testID="practice-detail-actions" style={{ flexDirection: "row", flexWrap: "nowrap", alignItems: "center", gap: SPACE[8] }}>
                   <If when={props.onOpenBench}>
                     <Btn
                       testID="practice-detail-solve"
@@ -344,22 +406,27 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
                     />
                   </If>
                   <If when={props.onOpenInEditor}>
-                    <Btn
+                    <IconBtn
                       testID="practice-detail-editor"
-                      variant="outline"
                       icon="squareCode"
-                      label={t("bench.openEditor")}
+                      tooltip={tip(t("bench.openEditor"))}
                       onPress={() => props.onOpenInEditor?.(e())}
                     />
                   </If>
+                  <IconBtn
+                    testID="practice-detail-oj"
+                    icon="externalLink"
+                    disabled={!e().url}
+                    tooltip={tip(t("bench.openPage"))}
+                    onPress={() => openExternal(e().url)}
+                  />
                   <If when={moreEntries().length > 0}>
                     <AppMenu
                       entries={moreEntries()}
                       align="end"
                       minWidth={180}
                       onSelect={(id) => {
-                        if (id === "page") openExternal(e().url);
-                        else if (id === "reveal") {
+                        if (id === "reveal") {
                           const dir = localEntry()?.dir;
                           if (dir) void preview.revealInFolder?.(dir);
                         } else if (id === "bind-contest" && e().vp) {
@@ -378,63 +445,157 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
 
               {/* Scrollable flat sections */}
               <Scroll smoothWheel style={{ flex: 1, minHeight: 0 }} contentStyle={{ paddingBottom: SPACE[32] }}>
-                {/* 2. Difficulty 5-level row (B3: single line, never wraps) */}
-                <View class="border-b border-border" style={{ paddingHorizontal: SPACE[20], paddingVertical: SPACE[16], gap: SPACE[8] }}>
-                  <Text style={{ ...TYPE.caption, fontWeight: FONT_WEIGHT.semibold, numberOfLines: 1 }} class="text-muted-foreground">
-                    {t("difficulty.title")}
-                  </Text>
-                  <View
-                    testID="practice-detail-diff-row"
-                    style={{
-                      flexDirection: "row",
-                      flexWrap: "nowrap",
-                      alignItems: "center",
-                      gap: diffDensity() === "compact" ? SPACE[4] : SPACE[6],
-                    }}
-                  >
-                    <Each of={[...DIFFICULTY_LEVELS]} key={(d) => String(d)}>
-                      {(d) => {
-                        const active = () => e().difficulty === d();
-                        const dotsOnly = () => diffDensity() === "dots";
-                        const compact = () => diffDensity() === "compact";
-                        return (
+                {/* 2. Property table: fixed row heights, "—" for empty values (S2) */}
+                <View
+                  testID="practice-detail-props"
+                  class="border-b border-border"
+                  style={{ paddingHorizontal: SPACE[20], paddingVertical: SPACE[12] }}
+                >
+                  {/* Status */}
+                  <PropRow label={t("training.practice.prop.status")} testID="practice-detail-prop-status">
+                    <If
+                      when={!props.readOnly}
+                      else={
+                        <Text style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-foreground">
+                          {statusLabel(e().status)}
+                        </Text>
+                      }
+                    >
+                      <AppMenu
+                        entries={statusMenuEntries()}
+                        align="start"
+                        minWidth={140}
+                        onSelect={(id) => props.onSetStatus(e().key, id as PracticeStatus)}
+                        trigger={
                           <View
-                            testID={`practice-detail-diff-${d()}`}
-                            tooltip={dotsOnly() ? tip(difficultyLabel(d())) : undefined}
-                            onPress={
-                              props.readOnly
-                                ? undefined
-                                : () => props.onSetDifficulty(e().key, active() ? null : d())
-                            }
-                            class={`${active() ? "bg-accent border-border" : "border-transparent hover:bg-muted"} border ${FOCUS_RING}`}
+                            testID="practice-detail-status"
+                            class={`hover:bg-muted ${FOCUS_RING}`}
                             style={{
                               height: CONTROL.sm,
-                              width: dotsOnly() ? CONTROL.sm : undefined,
-                              paddingHorizontal: dotsOnly() ? 0 : compact() ? SPACE[4] : SPACE[8],
+                              paddingHorizontal: SPACE[8],
+                              marginLeft: -SPACE[8],
                               borderRadius: RADIUS.sm,
                               flexDirection: "row",
                               alignItems: "center",
-                              justifyContent: dotsOnly() ? "center" : undefined,
-                              gap: compact() ? SPACE[4] : SPACE[6],
-                              flexShrink: dotsOnly() ? 0 : 1,
-                              minWidth: 0,
+                              gap: SPACE[6],
                               ...colorTransition(),
                             }}
                           >
-                            <DifficultyDot level={d()} />
-                            <If when={!dotsOnly()}>
-                              <Text
-                                style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis" }}
-                                class={active() ? "text-foreground" : "text-muted-foreground"}
-                              >
-                                {difficultyLabel(d())}
-                              </Text>
-                            </If>
+                            <Text style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-foreground">
+                              {statusLabel(e().status)}
+                            </Text>
+                            <Chevron />
                           </View>
-                        );
-                      }}
-                    </Each>
-                  </View>
+                        }
+                      />
+                    </If>
+                  </PropRow>
+
+                  {/* Difficulty: rated = single pill opening 5-level menu; unrated = 5 clickable dots */}
+                  <PropRow label={t("difficulty.title")} testID="practice-detail-prop-difficulty">
+                    <If
+                      when={asDifficulty(e().difficulty) != null}
+                      else={
+                        <View
+                          testID="practice-detail-diff-dots"
+                          style={{ flexDirection: "row", alignItems: "center", gap: SPACE[4], marginLeft: -SPACE[4] }}
+                        >
+                          <Each of={[...DIFFICULTY_LEVELS]} key={(d) => String(d)}>
+                            {(d) => (
+                              <View
+                                testID={`practice-detail-diff-${d()}`}
+                                tooltip={tip(difficultyLabel(d()))}
+                                onPress={props.readOnly ? undefined : () => props.onSetDifficulty(e().key, d())}
+                                class={`hover:bg-muted ${FOCUS_RING}`}
+                                style={{
+                                  width: CONTROL.sm,
+                                  height: CONTROL.sm,
+                                  borderRadius: RADIUS.sm,
+                                  alignItems: "center",
+                                  justifyContent: "center",
+                                  ...colorTransition(),
+                                }}
+                              >
+                                <DifficultyDot level={d()} />
+                              </View>
+                            )}
+                          </Each>
+                        </View>
+                      }
+                    >
+                      <If
+                        when={!props.readOnly}
+                        else={
+                          <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6] }}>
+                            <DifficultyDot level={asDifficulty(e().difficulty)!} />
+                            <Text style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-foreground">
+                              {difficultyLabel(asDifficulty(e().difficulty)!)}
+                            </Text>
+                          </View>
+                        }
+                      >
+                        <AppMenu
+                          entries={difficultyMenuEntries()}
+                          align="start"
+                          minWidth={160}
+                          onSelect={(id) => {
+                            if (id === "clear") props.onSetDifficulty(e().key, null);
+                            else props.onSetDifficulty(e().key, Number(id));
+                          }}
+                          trigger={
+                            <View
+                              testID="practice-detail-diff-pill"
+                              class={`bg-muted hover:bg-accent ${FOCUS_RING}`}
+                              style={{
+                                height: CONTROL.sm,
+                                paddingHorizontal: SPACE[8],
+                                borderRadius: RADIUS.sm,
+                                flexDirection: "row",
+                                alignItems: "center",
+                                gap: SPACE[6],
+                                ...colorTransition(),
+                              }}
+                            >
+                              <DifficultyDot level={asDifficulty(e().difficulty)!} />
+                              <Text style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-foreground">
+                                {difficultyLabel(asDifficulty(e().difficulty)!)}
+                              </Text>
+                              <Chevron />
+                            </View>
+                          }
+                        />
+                      </If>
+                    </If>
+                  </PropRow>
+
+                  {/* Tags */}
+                  <PropRow label={t("training.practice.prop.tags")} testID="practice-detail-prop-tags">
+                    <If
+                      when={problemTags().length > 0}
+                      else={
+                        <Text style={{ ...TYPE.caption, numberOfLines: 1 }} class="text-muted-foreground">
+                          {"—"}
+                        </Text>
+                      }
+                    >
+                      <TruncText
+                        style={{ ...TYPE.caption, flex: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }}
+                        class="text-foreground"
+                      >
+                        {problemTags().join("  ")}
+                      </TruncText>
+                    </If>
+                  </PropRow>
+
+                  {/* Samples */}
+                  <PropRow label={t("training.practice.prop.samples")} testID="practice-detail-prop-samples">
+                    <Text
+                      style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], numberOfLines: 1 }}
+                      class={sampleCount() > 0 ? "text-foreground" : "text-muted-foreground"}
+                    >
+                      {sampleCount() > 0 ? t("training.practice.prop.samplesCount", { count: sampleCount() }) : "—"}
+                    </Text>
+                  </PropRow>
                 </View>
 
                 {/* 3. Submissions timeline */}
@@ -541,7 +702,7 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
                   </View>
                 </If>
 
-                {/* 5. Sources (contest / sheet) */}
+                {/* 5. Sources (contest / sheet / active VP finish) */}
                 <If when={Boolean(e().contest || e().sheet || e().vp)}>
                   <View style={{ paddingHorizontal: SPACE[20], paddingVertical: SPACE[16], gap: SPACE[8] }}>
                     <Text style={{ ...TYPE.caption, fontWeight: FONT_WEIGHT.semibold, numberOfLines: 1 }} class="text-muted-foreground">
@@ -549,25 +710,37 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
                     </Text>
                     <View style={{ gap: SPACE[4] }}>
                       <If when={e().vp}>
-                        <View
-                          testID="practice-detail-source-vp"
-                          onPress={() => props.onOpenVp?.(e().vp!.sessionId)}
-                          class={`hover:bg-muted ${FOCUS_RING}`}
-                          style={{
-                            height: CONTROL.md,
-                            paddingHorizontal: SPACE[8],
-                            borderRadius: RADIUS.sm,
-                            flexDirection: "row",
-                            alignItems: "center",
-                            gap: SPACE[8],
-                            alignSelf: "flex-start",
-                            ...colorTransition(),
-                          }}
-                        >
-                          <Icon name="trophy" size="sm" tone="muted-foreground" />
-                          <Text style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-foreground">
-                            {e().contest?.title ?? e().vp!.contestId}
-                          </Text>
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
+                          <View
+                            testID="practice-detail-source-vp"
+                            onPress={() => props.onOpenVp?.(e().vp!.sessionId)}
+                            class={`hover:bg-muted ${FOCUS_RING}`}
+                            style={{
+                              height: CONTROL.md,
+                              paddingHorizontal: SPACE[8],
+                              borderRadius: RADIUS.sm,
+                              flexDirection: "row",
+                              alignItems: "center",
+                              gap: SPACE[8],
+                              flexShrink: 1,
+                              minWidth: 0,
+                              ...colorTransition(),
+                            }}
+                          >
+                            <Icon name="trophy" size="sm" tone="muted-foreground" />
+                            <Text style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-foreground">
+                              {e().contest?.title ?? e().vp!.contestId}
+                            </Text>
+                          </View>
+                          <If when={props.vpGroupContext?.active && props.vpGroupContext.sessionId === e().vp!.sessionId && props.onFinishVp}>
+                            <Btn
+                              testID="practice-detail-vp-finish"
+                              size="sm"
+                              variant="outline"
+                              label={t("training.practice.vp.finish")}
+                              onPress={() => props.onFinishVp?.(e().vp!.sessionId)}
+                            />
+                          </If>
                         </View>
                       </If>
                       <If when={e().contest && !e().vp}>

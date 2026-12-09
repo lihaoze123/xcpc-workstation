@@ -6,7 +6,7 @@
 import { cleanup, computed, Scroll, signal, Text, View, type JSX } from "nsh";
 import { Preview } from "xcpc-workstation/native";
 import { resolveLocalized, t } from "../i18n";
-import { FOCUS_RING, Segmented, tip, TruncText } from "../kit";
+import { FOCUS_RING, IconBtn, Segmented, tip, TruncText } from "../kit";
 import { showToast } from "../Toast";
 import { PanelAnchorSpacer } from "../layout";
 import { CONTROL, LINE_HEIGHT, RADIUS, SPACE, TOOLBAR, TYPE } from "../tokens";
@@ -16,6 +16,7 @@ import { TagDistributionCard } from "./DistributionsRow";
 import { HeatmapCard } from "./HeatmapCard";
 import { isEn, zhEn } from "./locale";
 import { OnboardingEmptyState, type OnboardingOjSource } from "./OnboardingEmptyState";
+import { openProblemInPractice, type OpenInPracticeTarget } from "./openInPractice";
 import { SECTION_GAP, SECTION_HEAD_GAP, SectionTitle } from "./OverviewSection";
 import { problemIdentity } from "./problemIdentity";
 import type { TrainingProgression } from "./progressionLogic";
@@ -28,9 +29,49 @@ import {
   type TimeWindow,
   type TrainingDashboardData,
 } from "./types";
+import { runningVpRemaining } from "./vpSessionStore";
 
 
-/** One header cell: caption label, display number, caption sub line. 0 looks like any number. */
+function formatRemainingHm(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  return `${h}:${String(m).padStart(2, "0")}`;
+}
+
+/** S10: replaces 「下一场」 while a VP is running: 「进行中  比赛名  剩余 h:mm」. */
+function LiveVpLine(props: { session: VpSession; onPress?: () => void }) {
+  return (
+    <View
+      testID="training-live-vp-line"
+      onPress={props.onPress}
+      tooltip={tip(props.session.contest_title || props.session.contest_id)}
+      class={`hover:bg-muted active:bg-accent ${FOCUS_RING}`}
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        alignSelf: "center",
+        maxWidth: "100%",
+        gap: SPACE[12],
+        height: CONTROL.md,
+        paddingLeft: SPACE[12],
+        paddingRight: SPACE[12],
+        borderRadius: RADIUS.md,
+      }}
+    >
+      <Text style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis", flexShrink: 0 }} class="text-muted-foreground">
+        {t("training.practice.vp.inProgress")}
+      </Text>
+      <Text style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis", flexShrink: 1 }} class="text-foreground">
+        {props.session.contest_title || props.session.contest_id}
+      </Text>
+      <Text style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis", flexShrink: 0, fontVariant: ["tabular-nums"] }} class="text-muted-foreground">
+        {t("training.practice.remaining", { time: formatRemainingHm(runningVpRemaining()) })}
+      </Text>
+    </View>
+  );
+}
+
 /** One quiet line under the header: 「下一场  <name>  还有 3 小时」 (Phase 10 §1.1). */
 function NextContestLine(props: { contest: ContestCalendarItem; onPress?: () => void }) {
   const nowSec = signal(Math.floor(Date.now() / 1000));
@@ -122,45 +163,30 @@ function BandSegment(props: {
 /** The clickable text of a band column: foreground, link color while its column is hovered. */
 const BAND_LINK = "text-foreground group-hover:text-ring";
 
-type NextProblemCandidate =
-  | { kind: "vp"; sessionId: string; primary: string; secondary: string }
-  | { kind: "practice"; primary: string; secondary: string; url?: string | null; contestId?: string; problemKey?: string }
-  | { kind: "skill"; primary: string; secondary: string; url?: string | null; domainId: string; nodeId: string };
+type NextProblemCandidate = {
+  kind: "practice" | "skill";
+  primary: string;
+  secondary: string;
+  target: OpenInPracticeTarget;
+  contestId?: string;
+  domainId?: string;
+  nodeId?: string;
+};
 
-/** Resolves 「下一题」 with strict priority (Phase 10.5 §2.3):
- *  1. Running VP
- *  2. Head unsolved problem of the most recently active unfinished VP or official contest group
- *  3. Head of loose unsolved queue
- *  4. Skill tree `recommended_problems[0]` fallback
+/** Resolves 「下一题」 (S8 / S10): problems only (never a running VP banner).
+ *  1. Head unsolved problem of the most recently active unfinished VP or official contest group
+ *  2. Head of loose unsolved queue
+ *  3. Skill tree `recommended_problems[0]` fallback
  */
 export function resolveOverviewNextProblem(
   practice: PracticeView | undefined,
-  runningVp: VpSession | null | undefined,
+  _runningVp: VpSession | null | undefined,
   progression: TrainingProgression | undefined,
 ): NextProblemCandidate | undefined {
-  // 1. Running VP
-  if (runningVp && runningVp.ended_at == null) {
-    return {
-      kind: "vp",
-      sessionId: runningVp.id,
-      primary: runningVp.contest_title || runningVp.contest_id,
-      secondary: t("training.practice.runningVp"),
-    };
-  }
-  const activeVpGroup = practice?.vp_groups.find((g) => g.active);
-  if (activeVpGroup) {
-    return {
-      kind: "vp",
-      sessionId: activeVpGroup.session.id,
-      primary: activeVpGroup.short_title || activeVpGroup.title,
-      secondary: t("training.practice.runningVp"),
-    };
-  }
-
-  // 2. Most recently active unfinished VP or official contest group head unsolved problem
+  // 1. Most recently active unfinished VP or official contest group head unsolved problem
   let bestGroup: { updatedAt: number; candidate: NextProblemCandidate } | undefined;
   for (const g of practice?.vp_groups ?? []) {
-    if (g.active || g.done >= g.total) continue;
+    if (g.done >= g.total) continue;
     const head = g.problems.find((p) => !isPracticeDone(p.status));
     if (!head) continue;
     if (!bestGroup || g.updated_at > bestGroup.updatedAt) {
@@ -177,9 +203,14 @@ export function resolveOverviewNextProblem(
           kind: "practice",
           primary: id.isManual ? [head.label, head.title].filter(Boolean).join(" ") : id.display,
           secondary: g.short_title || g.title,
-          url: head.url,
+          target: {
+            slug: head.key,
+            platform: head.platform ?? undefined,
+            problemId: head.problem_key ?? undefined,
+            title: head.title ?? undefined,
+            url: head.url ?? undefined,
+          },
           contestId: g.contest_id,
-          problemKey: head.key,
         },
       };
     }
@@ -202,16 +233,21 @@ export function resolveOverviewNextProblem(
           kind: "practice",
           primary: id.display,
           secondary: cg.title,
-          url: head.url,
+          target: {
+            slug: head.key,
+            platform: head.platform || undefined,
+            problemId: head.problem_key || undefined,
+            title: head.title ?? undefined,
+            url: head.url ?? undefined,
+          },
           contestId: cg.key,
-          problemKey: head.key,
         },
       };
     }
   }
   if (bestGroup) return bestGroup.candidate;
 
-  // 3. Loose unsolved queue head (C6: no redundant "做题" secondary label; D2 unified problemIdentity)
+  // 2. Loose unsolved queue head (C6: no redundant "做题" secondary label; D2 unified problemIdentity)
   const looseHead = practice?.loose.find((it) => !isPracticeDone(it.status));
   if (looseHead) {
     const id = problemIdentity({
@@ -225,12 +261,17 @@ export function resolveOverviewNextProblem(
       kind: "practice",
       primary: id.display,
       secondary: "",
-      url: looseHead.url,
-      problemKey: looseHead.key,
+      target: {
+        slug: looseHead.key,
+        platform: looseHead.platform || undefined,
+        problemId: looseHead.problem_key || undefined,
+        title: looseHead.title ?? undefined,
+        url: looseHead.url ?? undefined,
+      },
     };
   }
 
-  // 4. Skill tree fallback
+  // 3. Skill tree fallback
   const rec = progression?.recommended_problems[0];
   if (rec) {
     const id = problemIdentity({
@@ -244,7 +285,13 @@ export function resolveOverviewNextProblem(
       kind: "skill",
       primary: id.display,
       secondary: resolveLocalized(rec.node_name) || rec.node_id,
-      url: rec.url,
+      target: {
+        slug: rec.problem_id ?? rec.problem_key ?? undefined,
+        platform: rec.platform ?? undefined,
+        problemId: rec.problem_key ?? rec.problem_id ?? undefined,
+        title: rec.title || undefined,
+        url: rec.url ?? undefined,
+      },
       domainId: rec.domain_id,
       nodeId: rec.node_id,
     };
@@ -283,21 +330,13 @@ function ProgressBand(props: {
       props.onOpenSkillTree?.();
       return;
     }
-    if (cand.kind === "vp") {
-      props.onOpenVp?.(cand.sessionId);
-      return;
-    }
-    if (cand.kind === "practice") {
-      // Q8: jump to Practice and select this problem instead of opening OJ externally.
-      props.onOpenPractice?.(cand.contestId, cand.problemKey);
-      return;
-    }
-    if (cand.url) {
-      const res = Preview.openExternalUrl(cand.url);
-      if (!res.ok && res.error) showToast({ tone: "issues", text: res.error });
-    } else {
-      props.onOpenSkillTree?.({ domainId: cand.domainId, nodeId: cand.nodeId });
-    }
+    void openProblemInPractice(cand.target);
+  };
+  const openNextExternal = () => {
+    const url = next()?.target.url;
+    if (!url) return;
+    const res = Preview.openExternalUrl(url);
+    if (!res.ok && res.error) showToast({ tone: "issues", text: res.error });
   };
 
   return (
@@ -336,9 +375,23 @@ function ProgressBand(props: {
             }
           >
             {(cand) => (
-              <TruncText style={[TYPE.title, { flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }]} class={BAND_LINK}>
-                {cand().primary}
-              </TruncText>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[4], maxWidth: "100%", minWidth: 0 }}>
+                <TruncText style={[TYPE.title, { flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }]} class={BAND_LINK}>
+                  {cand().primary}
+                </TruncText>
+                <If when={cand().target.url}>
+                  <View class="opacity-0 group-hover:opacity-100" style={{ flexShrink: 0 }}>
+                    <IconBtn
+                      testID="progression-strip-next-oj"
+                      icon="externalLink"
+                      size="sm"
+                      tone="muted-foreground"
+                      tooltip={tip(t("bench.openPage"))}
+                      onPress={openNextExternal}
+                    />
+                  </View>
+                </If>
+              </View>
             )}
           </If>
         }
@@ -468,8 +521,20 @@ export function OverviewTab(props: {
                       sub={t("training.kpi.subsCount", { count: cur().kpi.today_submissions })}
                     />
                   </View>
-                  <If when={props.nextContest}>
-                    {(c) => <NextContestLine contest={c()} onPress={props.onOpenSchedule} />}
+                  <If
+                    when={props.runningVp && props.runningVp.ended_at == null ? props.runningVp : undefined}
+                    else={
+                      <If when={props.nextContest}>
+                        {(c) => <NextContestLine contest={c()} onPress={props.onOpenSchedule} />}
+                      </If>
+                    }
+                  >
+                    {(vp) => (
+                      <LiveVpLine
+                        session={vp()}
+                        onPress={() => props.onOpenPractice?.(vp().contest_id)}
+                      />
+                    )}
                   </If>
                   <If when={props.progression}>
                     {(prog) => (
