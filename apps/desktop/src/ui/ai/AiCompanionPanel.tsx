@@ -44,6 +44,7 @@ import { MONO, panelShadow, popoverShadow } from "../theme";
 import { TITLE_BAR } from "../TitleBar";
 import { showToast } from "../Toast";
 import {
+  AI_PANEL_DEFAULT_WIDTH,
   colorTransition,
   CONTROL,
   FONT_SIZE,
@@ -887,7 +888,7 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
 
   // Drag resize state (commits width atomically on release).
   let dragStartX = 0;
-  let dragStartWidth = 380;
+  let dragStartWidth: number = AI_PANEL_DEFAULT_WIDTH;
   let scrollViewportH = 500;
   let lastScrollY = 0;
   let turnGen = 0;

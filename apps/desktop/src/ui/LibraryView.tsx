@@ -346,8 +346,8 @@ export function LibraryView(props: { active: boolean }) {
     let hasStatus = false;
     for (const p of all) {
       if (!hasDifficulty && p.difficulty != null) hasDifficulty = true;
-      // D-10: row-end status slot only shows actionable package states (failed / stale).
-      if (!hasStatus && (p.packageStatus === "failed" || p.packageStatus === "stale")) {
+      // B7: row-end status slot shows verified / failed / stale package states consistently.
+      if (!hasStatus && (p.packageStatus === "verified_fresh" || p.packageStatus === "failed" || p.packageStatus === "stale")) {
         hasStatus = true;
       }
       if (hasDifficulty && hasStatus) break;

@@ -9,6 +9,13 @@ import {
 } from "./logic";
 import { nextEnabledIndex } from "./PickProblemsModal";
 import { languagePref } from "./i18n";
+import { resolveStudioPreviewHidden } from "./studio/StudioView";
+import {
+  AI_PANEL_DEFAULT_WIDTH,
+  AI_PANEL_MAX_WIDTH,
+  AI_PANEL_MIN_WIDTH,
+  STUDIO_DUAL_PANE_MIN_WIDTH,
+} from "./tokens";
 
 describe("Duplicate problem ID suggestion", () => {
   test("appends -copy and increments -copy-2, -copy-3 on collision", () => {
@@ -132,5 +139,64 @@ describe("Contest archive partitioning and filtering", () => {
     } finally {
       languagePref.set(prev);
     }
+  });
+});
+
+describe("B6 preview_compile_failed error copy", () => {
+  test("uses plain preview wording without leaking raw internal file paths", () => {
+    const prev = languagePref();
+    try {
+      languagePref.set("zh-CN");
+      const zh = errorCopy("preview_compile_failed", "workspace.toml:1\n未找到模板");
+      expect(zh.rule).toBe(false);
+      expect(zh.message).toBe("题面预览失败");
+      expect(zh.next).toBe("检查工作区配置");
+      expect(zh.message).not.toContain("workspace.toml");
+      expect(zh.next).not.toContain("workspace.toml");
+
+      languagePref.set("en");
+      const en = errorCopy("preview_compile_failed", "workspace.toml:1\nmissing template");
+      expect(en.rule).toBe(false);
+      expect(en.message).toBe("Statement preview failed");
+      expect(en.next).toBe("Check workspace configuration");
+      expect(en.message).not.toContain("workspace.toml");
+      expect(en.next).not.toContain("workspace.toml");
+    } finally {
+      languagePref.set(prev);
+    }
+  });
+});
+
+describe("D3 AI panel width tokens and Studio narrow single-pane fallback", () => {
+  test("exports named layout tokens for AI panel and Studio dual-pane threshold", () => {
+    expect(AI_PANEL_DEFAULT_WIDTH).toBe(360);
+    expect(AI_PANEL_MIN_WIDTH).toBe(320);
+    expect(AI_PANEL_MAX_WIDTH).toBe(560);
+    expect(STUDIO_DUAL_PANE_MIN_WIDTH).toBe(860);
+  });
+
+  test("auto-collapses preview below threshold and restores user preference when widened", () => {
+    const base = {
+      focusMode: false,
+      isFullConsole: false,
+      userPreviewCollapsed: false,
+      narrowOverride: undefined as "show" | "hide" | undefined,
+    };
+
+    // Wide enough -> dual-pane.
+    expect(resolveStudioPreviewHidden({ ...base, containerWidth: STUDIO_DUAL_PANE_MIN_WIDTH })).toBe(false);
+    // Below threshold (e.g. AI panel docked open) -> auto single-pane edit.
+    expect(resolveStudioPreviewHidden({ ...base, containerWidth: STUDIO_DUAL_PANE_MIN_WIDTH - 1 })).toBe(true);
+    // Manual top-bar preview toggle while narrow -> opens preview.
+    expect(resolveStudioPreviewHidden({ ...base, containerWidth: 720, narrowOverride: "show" })).toBe(false);
+    // Manual top-bar preview toggle again while narrow -> hides preview.
+    expect(resolveStudioPreviewHidden({ ...base, containerWidth: 720, narrowOverride: "hide" })).toBe(true);
+    // Widening back (AI closed, override cleared) -> restores user's dual-pane preference.
+    expect(resolveStudioPreviewHidden({ ...base, containerWidth: 1080, narrowOverride: undefined })).toBe(false);
+    // User had manually collapsed preview before -> stays collapsed when widened back.
+    expect(resolveStudioPreviewHidden({ ...base, userPreviewCollapsed: true, containerWidth: 1080 })).toBe(true);
+    // Focus mode / full authoring console always hides preview.
+    expect(resolveStudioPreviewHidden({ ...base, focusMode: true, containerWidth: 1200 })).toBe(true);
+    expect(resolveStudioPreviewHidden({ ...base, isFullConsole: true, containerWidth: 1200 })).toBe(true);
   });
 });

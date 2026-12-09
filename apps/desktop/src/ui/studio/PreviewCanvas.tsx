@@ -33,7 +33,7 @@ import {
 import { ErrorDisplay } from "../ErrorDisplay";
 import { Icon, type IconName } from "../Icon";
 import { t } from "../i18n";
-import { FOCUS_RING, tip, TruncText } from "../kit";
+import { Btn, FOCUS_RING, tip, TruncText } from "../kit";
 import { PageLoading } from "../layout";
 import {
   BASE_SCALE,
@@ -1424,24 +1424,45 @@ export function PreviewCanvas(props: {
 
       {/* Typesetting failure overlay */}
       <If when={pages().length === 0 ? failure() : undefined}>
-        {(f) => (
-          <View style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, alignItems: "center", justifyContent: "center", padding: SPACE[32] }}>
-            <ErrorDisplay
-              align="center"
-              error={{ code: "pdf_compile_failed", error: f().message || undefined }}
-              locate={
-                f().file
-                  ? [
-                      {
-                        label: `${f().file}${f().line ? `:${f().line}` : ""}`,
-                        onPress: () => props.onDiagnostic?.(f()),
-                      },
-                    ]
-                  : undefined
-              }
-            />
-          </View>
-        )}
+        {(f) => {
+          const detailParts = [
+            f().file ? `${f().file}${f().line ? `:${f().line}` : ""}` : undefined,
+            f().message || undefined,
+          ].filter(Boolean);
+          const openContainingFolder = async () => {
+            const file = f().file;
+            const root = info().root;
+            if (file) {
+              const res = await preview.revealInFolder(file);
+              if (res.ok) return;
+            }
+            if (root) {
+              await preview.revealInFolder(root);
+            }
+          };
+          return (
+            <View style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, alignItems: "center", justifyContent: "center", padding: SPACE[32] }}>
+              <ErrorDisplay
+                align="center"
+                error={{
+                  code: "preview_compile_failed",
+                  error: detailParts.join("\n") || undefined,
+                }}
+                action={
+                  info().root ? (
+                    <Btn
+                      size="sm"
+                      variant="ghost"
+                      icon="folderOpen"
+                      label={t("error.openContainingFolder")}
+                      onPress={() => void openContainingFolder()}
+                    />
+                  ) : undefined
+                }
+              />
+            </View>
+          );
+        }}
       </If>
 
       {/* Unified floating HUD capsule */}

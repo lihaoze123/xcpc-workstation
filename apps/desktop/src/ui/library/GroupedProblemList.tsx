@@ -50,30 +50,32 @@ export function GroupedProblemList(props: {
                       onMouseLeave={() => groupHovered.set(false)}
                       style={{
                         height: CONTROL.lg,
-                        paddingLeft: SPACE[8],
+                        paddingLeft: SPACE[12],
                         flexDirection: "row",
                         alignItems: "center",
                         borderBottomWidth: 1,
                       }}
                       class="bg-muted/70 border-border"
                     >
-                      <View
-                        class={FOCUS_RING}
-                        style={{ width: 24, height: CONTROL.lg, alignItems: "center", justifyContent: "center", flexShrink: 0 }}
-                        onPress={() => props.onToggleGroupSelect(rowIds())}
-                      >
-                        <TriCheckbox
-                          state={groupTri()}
-                          visible={() => groupHovered() || groupTri() !== "none" || props.selectedIds.size > 0}
-                        />
-                      </View>
+                      <If when={groupHovered() || groupTri() !== "none" || props.selectedIds.size > 0}>
+                        <View
+                          class={FOCUS_RING}
+                          style={{ width: 20, height: CONTROL.lg, alignItems: "center", justifyContent: "center", flexShrink: 0 }}
+                          onPress={() => props.onToggleGroupSelect(rowIds())}
+                        >
+                          <TriCheckbox
+                            state={groupTri()}
+                            visible={true}
+                          />
+                        </View>
+                      </If>
                       <View
                         onPress={() => toggleCollapse(sec().key)}
                         class={`hover:bg-muted/70 ${FOCUS_RING}`}
                         style={{
                           flex: 1,
                           height: CONTROL.lg,
-                          paddingLeft: SPACE[8],
+                          paddingLeft: SPACE[4],
                           paddingRight: SPACE[12],
                           flexDirection: "row",
                           alignItems: "center",

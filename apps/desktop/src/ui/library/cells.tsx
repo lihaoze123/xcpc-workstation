@@ -10,6 +10,7 @@ import type { CheckboxTriState } from "../logic";
 import { colorTransition } from "../tokens";
 import { StatusMark } from "../studio/StatusSlot";
 import { markForPackageStatus } from "../studio/statusLogic";
+import { MONO } from "../theme";
 import { RADIUS, ROW, SPACE, TYPE } from "../tokens";
 
 export type LibraryRow = ProblemSummaryJs & {
@@ -121,7 +122,7 @@ function LibraryStatusIcon(props: { row: LibraryRow }) {
   );
 }
 
-/** 40pt single-line problem list row (§8.1, D-10): inset rounded capsule, checkbox slot, title, tags, rating, actionable status. */
+/** 40pt single-line problem list row (§8.1, D-10, B7): inset rounded capsule, hover-only checkbox, mono ID, title, tags, rating, status. */
 export function LibraryListRow(props: {
   row: LibraryRow;
   showDifficultyCol: boolean;
@@ -135,6 +136,7 @@ export function LibraryListRow(props: {
 }) {
   const hovered = signal(false);
   const tagText = () => formatRowTags(props.row.tags, 2);
+  const showCheckbox = () => hovered() || props.selected || props.anySelected;
 
   return (
     <View
@@ -143,7 +145,7 @@ export function LibraryListRow(props: {
       onPress={(e) => {
         const mod = e.modifiers.control || e.modifiers.platform;
         const shift = e.modifiers.shift;
-        const isCheckboxSlot = e.position.x <= 36;
+        const isCheckboxSlot = showCheckbox() && e.position.x <= 36;
         if (e.clickCount >= 2 && !isCheckboxSlot && !mod && !shift) {
           props.onRowDoubleClick(props.row.id);
           return;
@@ -156,7 +158,7 @@ export function LibraryListRow(props: {
         height: ROW.list,
         marginLeft: SPACE[8],
         marginRight: SPACE[8],
-        paddingLeft: SPACE[8],
+        paddingLeft: SPACE[12],
         paddingRight: SPACE[12],
         borderRadius: RADIUS.sm,
         flexDirection: "row",
@@ -166,13 +168,30 @@ export function LibraryListRow(props: {
         ...colorTransition(),
       }}
     >
-      {/* Reserved checkbox slot (§6.3): visible on hover, when selected, or when any item is selected. */}
-      <View style={{ width: 24, alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-        <TriCheckbox
-          state={props.selected ? "all" : "none"}
-          visible={() => hovered() || props.selected || props.anySelected}
-        />
-      </View>
+      {/* Hover / multi-select checkbox (B7): rendered only when hovered or in multi-select mode; never reserves blank gutter width. */}
+      <If when={showCheckbox()}>
+        <View style={{ width: 16, height: 16, alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+          <TriCheckbox
+            state={props.selected ? "all" : "none"}
+            visible={true}
+          />
+        </View>
+      </If>
+
+      {/* Problem ID (mono, muted, matching Practice list rows) */}
+      <TruncText
+        style={{
+          ...TYPE.caption,
+          fontFamily: MONO,
+          flexShrink: 0,
+          maxWidth: 120,
+          numberOfLines: 1,
+          textOverflow: "ellipsis",
+        }}
+        class="text-muted-foreground"
+      >
+        {props.row.id}
+      </TruncText>
 
       {/* Title (TYPE.body, flex width, single-line ellipsis) */}
       <TruncText

@@ -76,6 +76,14 @@ export const SIDEBAR = {
   list: 340,
 } as const;
 
+/** Right-side AI companion panel width bounds and default (D3). */
+export const AI_PANEL_MIN_WIDTH = 320;
+export const AI_PANEL_MAX_WIDTH = 560;
+export const AI_PANEL_DEFAULT_WIDTH = 360;
+
+/** Minimum main-area width required to show Studio's dual-pane editor + preview side-by-side (D3). */
+export const STUDIO_DUAL_PANE_MIN_WIDTH = 860;
+
 /** Vector icon sizes (14 / 16 / 20 pt). */
 export const ICON_SIZE = {
   /** Pairs with `CONTROL.sm` (24pt) controls and inline table cells. */

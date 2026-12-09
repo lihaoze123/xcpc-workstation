@@ -13,6 +13,9 @@ export {
 } from "./type";
 
 export {
+  AI_PANEL_DEFAULT_WIDTH,
+  AI_PANEL_MAX_WIDTH,
+  AI_PANEL_MIN_WIDTH,
   CONTROL,
   GUTTER,
   ICON_SIZE,
@@ -23,6 +26,7 @@ export {
   ROW,
   SIDEBAR,
   SPACE,
+  STUDIO_DUAL_PANE_MIN_WIDTH,
   TOOLBAR,
   type ControlSize,
   type IconSize,

@@ -37,6 +37,7 @@ import {
 } from "../tools/types";
 import {
   activeRevision,
+  aiPanelRightInset,
   book as storeBook,
   closeStudio,
   dialog,
@@ -80,7 +81,7 @@ import { Outline } from "./Outline";
 import { PreviewCanvas, type CanvasController } from "./PreviewCanvas";
 import { Samples } from "./Samples";
 
-import { CONTROL, FONT_SIZE, FONT_WEIGHT, RADIUS, ROW, SPACE, TYPE } from "../tokens";
+import { CONTROL, FONT_SIZE, FONT_WEIGHT, RADIUS, ROW, SPACE, STUDIO_DUAL_PANE_MIN_WIDTH, TYPE } from "../tokens";
 type StudioMode = "statement" | "authoring";
 type Tab = "statement" | "samples" | "editorial";
 const lastStudioModeByProblem = new Map<string, "statement" | "authoring">();
@@ -105,6 +106,27 @@ export function shouldReserveInspectorInset(opts: {
   const minContainer =
     INSPECTOR_WIDTH + INSPECTOR_MIN_CONTENT_WIDTH + (opts.isAuthoring ? AUTHORING_TREE_WIDTH : 0);
   return opts.containerWidth >= minContainer;
+}
+
+/**
+ * Computes whether Studio's preview pane should be hidden (D3 narrow single-pane fallback).
+ * When the remaining main-area width drops below `STUDIO_DUAL_PANE_MIN_WIDTH`, Studio
+ * automatically collapses into single-pane edit unless the user explicitly overrides it
+ * via the top-bar preview toggle; this never mutates the user's saved `previewCollapsed` preference.
+ */
+export function resolveStudioPreviewHidden(opts: {
+  focusMode: boolean;
+  isFullConsole: boolean;
+  userPreviewCollapsed: boolean;
+  containerWidth: number;
+  narrowOverride: "show" | "hide" | undefined;
+}): boolean {
+  if (opts.focusMode || opts.isFullConsole) return true;
+  const isNarrow = opts.containerWidth > 0 && opts.containerWidth < STUDIO_DUAL_PANE_MIN_WIDTH;
+  if (isNarrow) {
+    return opts.narrowOverride !== "show";
+  }
+  return opts.userPreviewCollapsed;
 }
 const TAB_DEFS: readonly { value: Tab; labelKey: MessageKey; keys: string }[] = [
   { value: "statement", labelKey: "studio.tab.statement", keys: "alt+1" },
@@ -151,8 +173,8 @@ export function StudioView(props: { active: boolean }) {
   const assetsOpen = signal(false);
   const assetsHasTypstBlock = signal(false);
   const previewCollapsed = signal(false);
+  const narrowPreviewOverride = signal<"show" | "hide" | undefined>(undefined);
   const focusMode = signal(false);
-  const previewHidden = computed(() => focusMode() || previewCollapsed() || isFullConsole());
 
   // Single-commit right inset for full-width panes (Authoring + Statement with preview hidden):
   // reserve INSPECTOR_WIDTH immediately on open (zero mid-slide reflow, matching Sidebar §8.1),
@@ -163,9 +185,29 @@ export function StudioView(props: { active: boolean }) {
     if (measured > 0) return measured;
     const winW = windowSize().width;
     if (winW <= 0) return 0;
+    const aiW = aiPanelRightInset();
+    const insetMargins = aiW > 0 ? SPACE[8] + SPACE[4] + aiW : SPACE[8] * 2;
     const hasOutline = target()?.target === "contest" && !focusMode() && !isAuthoring();
-    return Math.max(0, winW - (hasOutline ? OUTLINE_FALLBACK_WIDTH : 0));
+    return Math.max(0, winW - insetMargins - (hasOutline ? OUTLINE_FALLBACK_WIDTH : 0));
   });
+  const isNarrowForDualPane = computed(() => {
+    const w = effectiveBodyWidth();
+    return w > 0 && w < STUDIO_DUAL_PANE_MIN_WIDTH;
+  });
+  effect(() => {
+    if (!isNarrowForDualPane() && untracked(narrowPreviewOverride) !== undefined) {
+      narrowPreviewOverride.set(undefined);
+    }
+  });
+  const previewHidden = computed(() =>
+    resolveStudioPreviewHidden({
+      focusMode: focusMode(),
+      isFullConsole: isFullConsole(),
+      userPreviewCollapsed: previewCollapsed(),
+      containerWidth: effectiveBodyWidth(),
+      narrowOverride: narrowPreviewOverride(),
+    }),
+  );
   const wantsContentInset = computed(() =>
     shouldReserveInspectorInset({
       inspectorOpen: inspectorOpen(),
@@ -1137,6 +1179,14 @@ export function StudioView(props: { active: boolean }) {
   }
 
   function togglePreview() {
+    if (isNarrowForDualPane()) {
+      const nextShow = previewHidden();
+      batch(() => {
+        if (focusMode()) focusMode.set(false);
+        narrowPreviewOverride.set(nextShow ? "show" : "hide");
+      });
+      return;
+    }
     if (focusMode()) {
       batch(() => {
         focusMode.set(false);
