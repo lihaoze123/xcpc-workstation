@@ -25,7 +25,7 @@ Ships with the built-in `builtin:xcpc-default` **10-domain, 110-node** horizonta
 
 ### Recommendations & Manual Overrides
 
-- **Domain and node recommendations**: With no node selected, a floating card at the bottom-left of the canvas lists up to 3 recommended problems for the current domain (clicking adds the problem to Practice and selects it, while hovering reveals an external OJ link); selecting a node opens the right-hand inspector with prerequisites, linked sheet sections, verified snippets, and targeted practice problems.
+- **Domain and node recommendations**: Under the domain list on the left, **Recommended problems** lists up to 3 problems for the current domain, whether or not a node is selected (clicking adds the problem to Practice and selects it, while hovering reveals an external OJ link); selecting a node opens the right-hand inspector with prerequisites, linked sheet sections, verified snippets, and targeted practice problems.
 - **Per-node and per-domain overrides**: Open the `⋯` menu on a node or domain inspector to mark a node as **Learning** or **Proficient**, use **Mark Domain Proficient** to batch-mark a domain, or **Reset to Auto** at any time.
 - **Zero-pollution atomic storage**: All manual overrides are written atomically to `<workspace>/training/skill-states.toml` with RFC 3339 `marked_at` timestamps and never modify `problem.toml`.
 
