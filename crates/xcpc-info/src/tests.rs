@@ -588,6 +588,33 @@ fn sanitize_preserves_inline_code_with_angle_brackets_and_backticks() {
     assert!(json.contains("vector<int>"), "rendered: {json}");
 }
 
+#[test]
+fn sanitize_drops_empty_inline_code_nodes_and_bare_double_backticks() {
+    // B33: Bare `` artifact on a line is dropped without breaking surrounding prose.
+    let bare_out = sanitize_content(
+        "统一体检编译器、``、预编译头",
+        ContentFormat::Markdown,
+        None,
+    );
+    assert!(
+        !bare_out.contains("``"),
+        "bare `` should be dropped: {bare_out}"
+    );
+    assert_eq!(bare_out, "统一体检编译器、、预编译头");
+
+    // B33: Whitespace-only inline code spans are dropped while valid code spans stay intact.
+    let md_in = "A ` ` B ``   `` C `vector<int>` D `` `x` ``";
+    let md_out = sanitize_content(md_in, ContentFormat::Markdown, None);
+    assert_eq!(md_out, "A  B  C `vector<int>` D `` `x` ``");
+
+    // HTML empty / whitespace-only <code> tags produce no inline code.
+    let html_in = "<p>A <code></code> B <code>   \n\t </code> C <code>ok</code></p>";
+    let html_out = sanitize_content(html_in, ContentFormat::Html, None);
+    assert!(!html_out.contains("``"), "got: {html_out}");
+    assert!(!html_out.contains("` `"), "got: {html_out}");
+    assert!(html_out.contains("`ok`"), "got: {html_out}");
+}
+
 // ---------------------------------------------------------------------------
 // 7. Network Fetcher (304, No Referer, Hop-by-hop Redirect, Size Cap)
 // ---------------------------------------------------------------------------

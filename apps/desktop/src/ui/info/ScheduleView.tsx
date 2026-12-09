@@ -36,7 +36,7 @@ import {
   type ContestCalendarItem,
   type ContestTimeGroup,
 } from "../training/types";
-import { formatScheduleCountdown, formatScheduleDateTime, schedulePlatformBadge } from "./infoLogic";
+import { formatScheduleCountdown, formatScheduleDateTime, formatScheduleRunningRemaining, schedulePlatformBadge } from "./infoLogic";
 import {
   armedScheduleReminders,
   scheduleContestKey,
@@ -422,33 +422,21 @@ export function ScheduleView(props: {
                                   </If>
                                 </View>
 
-                                {/* Right: plain right-aligned countdown; only running keeps solid pill */}
+                                {/* Right: plain right-aligned remaining / countdown text (R6②: no solid pill) */}
                                 <View style={{ minWidth: 84, alignItems: "flex-end", justifyContent: "center", flexShrink: 0 }}>
                                   <If when={isRunning()}>
-                                    <View
+                                    <Text
                                       testID={`contest-countdown-${item().platform}-${item().contest_id}`}
-                                      class="bg-primary"
                                       style={{
-                                        paddingVertical: SPACE[2],
-                                        paddingHorizontal: SPACE[8],
-                                        borderRadius: RADIUS.full,
-                                        justifyContent: "center",
-                                        alignItems: "center",
+                                        ...TYPE.caption,
+                                        fontVariant: ["tabular-nums"],
+                                        numberOfLines: 1,
+                                        textOverflow: "ellipsis",
                                       }}
+                                      class="text-secondary-foreground"
                                     >
-                                      <Text
-                                        style={{
-                                          fontSize: FONT_SIZE.micro,
-                                          lineHeight: LINE_HEIGHT.micro,
-                                          fontWeight: FONT_WEIGHT.semibold,
-                                          numberOfLines: 1,
-                                          textOverflow: "ellipsis",
-                                        }}
-                                        class="text-primary-foreground"
-                                      >
-                                        {t("info.schedule.running")}
-                                      </Text>
-                                    </View>
+                                      {formatScheduleRunningRemaining(item().start_time + item().duration_sec, nowSec(), isEn())}
+                                    </Text>
                                   </If>
                                   <If when={isUpcoming()}>
                                     <Text

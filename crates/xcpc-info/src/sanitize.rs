@@ -97,7 +97,8 @@ fn sanitize_markdown(md: &str, base_url: Option<&Url>) -> String {
 
         let line_no_html = strip_inline_html_tags(line);
         let line_safe_links = sanitize_markdown_links_and_images(&line_no_html, base_url);
-        out_lines.push(line_safe_links);
+        let line_no_empty_code = strip_empty_inline_code(&line_safe_links);
+        out_lines.push(line_no_empty_code);
     }
 
     collapse_blank_lines(&out_lines.join("\n"))
@@ -189,7 +190,7 @@ fn find_inline_code_span_end(s: &str, start: usize) -> Option<usize> {
 /// than any backtick run inside `code_text`.
 fn format_inline_code(code_text: &str) -> String {
     let normalized = code_text.replace(['\r', '\n'], " ");
-    if normalized.is_empty() {
+    if normalized.trim().is_empty() {
         return String::new();
     }
     let mut max_run = 0usize;
@@ -220,6 +221,46 @@ fn format_inline_code(code_text: &str) -> String {
         out.push_str(&normalized);
     }
     out.push_str(&ticks);
+    out
+}
+
+/// Drops empty or whitespace-only CommonMark inline code spans (e.g. `` ` ` ``, `` ``   `` ``)
+/// as well as unmatched bare double-backtick artifacts (` `` `) left by stripped empty `<code>`.
+fn strip_empty_inline_code(line: &str) -> String {
+    if !line.contains('`') {
+        return line.to_string();
+    }
+    let bytes = line.as_bytes();
+    let mut out = String::with_capacity(line.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'`' {
+            let mut open_end = i;
+            while open_end < bytes.len() && bytes[open_end] == b'`' {
+                open_end += 1;
+            }
+            let tick_len = open_end - i;
+            if let Some(span_end) = find_inline_code_span_end(line, i) {
+                let inner = &line[open_end..span_end - tick_len];
+                if !inner.trim().is_empty() {
+                    out.push_str(&line[i..span_end]);
+                }
+                i = span_end;
+                continue;
+            }
+            // Bare unmatched ` `` ` is an empty inline-code artifact (not a valid CommonMark span).
+            if tick_len == 2 {
+                i = open_end;
+                continue;
+            }
+            out.push_str(&line[i..open_end]);
+            i = open_end;
+            continue;
+        }
+        let ch = line[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
     out
 }
 

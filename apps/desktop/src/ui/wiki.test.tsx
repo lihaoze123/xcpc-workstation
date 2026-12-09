@@ -325,4 +325,25 @@ describe("Phase 9C WikiView Headless UI", () => {
     // Opening a page puts the floating sidebar away (it slides out, then unmounts).
     await app.waitUntil(() => app.accessibility("id:wiki-sidebar-floating") === null);
   });
+
+  test("B34: WikiTable rows with inline KaTeX formulas keep compact height", async () => {
+    const app = await open("./info/wikiTableTestHarness.tsx", { width: 1024, height: 760, platform: "linux" });
+    await app.waitFor("id:wiki-flex-table");
+    const r0 = app.layout("id:wiki-table-row-0");
+    const r1 = app.layout("id:wiki-table-row-1");
+    const r2 = app.layout("id:wiki-table-row-2");
+    const c11 = app.layout("id:wiki-cell-1-1");
+    const c24 = app.layout("id:wiki-cell-2-4");
+    expect(r0).not.toBeNull();
+    expect(r1).not.toBeNull();
+    expect(r2).not.toBeNull();
+    // Table fits within READER_MAX_WIDTH (740) without clipping trailing columns off-screen.
+    expect(r1!.width).toBeLessThanOrEqual(740);
+    expect(r1!.clipped).toBe(false);
+    expect(c24!.clipped).toBe(false);
+    // Formula column is not inflated by `\color{#...}{...}` ink wrapper, and row heights stay tight.
+    expect(c11!.width).toBeLessThan(200);
+    expect(r1!.height).toBeLessThanOrEqual(48);
+    expect(r2!.height).toBeLessThanOrEqual(64);
+  });
 });

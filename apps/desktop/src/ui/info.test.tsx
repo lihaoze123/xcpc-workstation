@@ -2,6 +2,7 @@
 
 import { describe, expect, open, test } from "nsh/test";
 import { en, languagePref, zhCN } from "./i18n";
+import { stripEmptyInlineCode } from "./markdown";
 import { boardColumnWidth } from "./info/BoardView";
 import {
   clearAllScheduleReminders,
@@ -47,6 +48,8 @@ import {
   formatContestMonthDay,
   formatScheduleCountdown,
   formatScheduleDateTime,
+  formatScheduleRunningRemaining,
+  formatVpRemainingHm,
   isWarmupContest,
   pairBoardWarmups,
   schedulePlatformBadge,
@@ -902,6 +905,16 @@ describe("Phase 9B Boards & Local VP logic", () => {
     expect(formatScheduleCountdown(now + 48 * 3600, now, false)).toBe("还有 2 天");
     expect(formatScheduleCountdown(now + 25 * 60, now, false)).toBe("还有 25 分钟");
 
+    // R6②: running schedule rows show plain right-aligned remaining time (no solid pill).
+    expect(formatScheduleRunningRemaining(now + 2 * 86400 + 3600, now, false)).toBe("剩余 2 天");
+    expect(formatScheduleRunningRemaining(now + 2 * 86400 + 3600, now, true)).toBe("2d left");
+    expect(formatScheduleRunningRemaining(now + 5400, now, false)).toBe("剩余 1:30");
+    expect(formatScheduleRunningRemaining(now + 5400, now, true)).toBe("1:30 left");
+
+    // R4: VP remaining time outside live scoreboard uses h:mm (no seconds).
+    expect(formatVpRemainingHm(17295)).toBe("4:48");
+    expect(formatVpRemainingHm(0)).toBe("0:00");
+
     expect(scheduleReminderMinutes()).toBe(DEFAULT_SCHEDULE_REMINDER_MINUTES);
     setScheduleReminderMinutes(30);
     expect(scheduleReminderMinutes()).toBe(30);
@@ -922,5 +935,27 @@ describe("Phase 9B Boards & Local VP logic", () => {
     await new Promise((r) => setTimeout(r, 150));
     const countText = app.texts().find((s) => s.startsWith("calls:")) ?? "";
     expect(countText).toBe("calls:1/1");
+  });
+
+  test("B33: stripEmptyInlineCode removes empty code nodes and bare double-backticks from cached feed docs", () => {
+    const cleaned = stripEmptyInlineCode([
+      {
+        type: "paragraph",
+        content: [
+          { type: "text", text: "统一体检编译器、``、预编译头、" },
+          { type: "code", code: "" },
+          { type: "code", code: "   " },
+          { type: "code", code: "<bits/stdc++.h>" },
+          { type: "strong", content: [{ type: "code", code: " " }, { type: "text", text: "保留" }] },
+        ],
+      },
+    ]);
+    const serialized = JSON.stringify(cleaned);
+    expect(serialized).not.toContain("``");
+    expect(serialized).not.toContain('"code":""');
+    expect(serialized).not.toContain('"code":"   "');
+    expect(serialized).not.toContain('"code":" "');
+    expect(serialized).toContain("<bits/stdc++.h>");
+    expect(serialized).toContain("保留");
   });
 });

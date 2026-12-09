@@ -432,6 +432,14 @@ export function vpRemainingSeconds(elapsedSeconds: number, durationSeconds: numb
   return Math.max(0, dur - el);
 }
 
+/** Formats remaining seconds as `h:mm` (R4: used everywhere outside the live VP scoreboard). */
+export function formatVpRemainingHm(totalSeconds: number): string {
+  const clamped = Math.max(0, Math.floor(Number.isFinite(totalSeconds) ? totalSeconds : 0));
+  const h = Math.floor(clamped / 3600);
+  const m = Math.floor((clamped % 3600) / 60);
+  return `${h}:${String(m).padStart(2, "0")}`;
+}
+
 /** True once a VP session has been finished (`ended_at != null`). */
 export function isVpFinished(session: Pick<VpSession, "ended_at"> | null | undefined): boolean {
   return session != null && session.ended_at != null;
@@ -790,6 +798,17 @@ export function formatScheduleCountdown(targetSec: number, nowSec: number, en: b
   }
   const days = Math.max(1, Math.floor(diff / 86400));
   return en ? `in ${days}d` : `还有 ${days} 天`;
+}
+
+/** Plain right-aligned remaining time for a running contest in Schedule (R6②: no solid pill). */
+export function formatScheduleRunningRemaining(endTimeSec: number, nowSec: number, en: boolean): string {
+  const diff = Math.max(0, Math.floor(endTimeSec - nowSec));
+  if (diff >= 86400) {
+    const days = Math.max(1, Math.floor(diff / 86400));
+    return en ? `${days}d left` : `剩余 ${days} 天`;
+  }
+  const hm = formatVpRemainingHm(diff);
+  return en ? `${hm} left` : `剩余 ${hm}`;
 }
 
 /**

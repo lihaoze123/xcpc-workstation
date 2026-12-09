@@ -274,7 +274,7 @@ function TeamCell(props: { row: BoardRow; pinned?: PinnedRowConfig | null }) {
                 numberOfLines: 1,
                 textOverflow: "ellipsis",
               }}
-              class={props.pinned ? "text-primary" : "text-foreground"}
+              class="text-foreground"
             >
               {props.row.team_name}
             </TruncText>
@@ -351,7 +351,7 @@ function StandingsRowView(props: {
   const medalBar = () => (!row().is_unofficial && !row().is_virtual ? medalAccentStyle(row().medal, props.dark)?.bar : undefined);
   const clickable = () => Boolean(props.onSelectTeam && !row().is_virtual);
   const zebra = () => !props.pinned && !props.selected && !row().is_virtual && props.rowIndex % 2 === 1;
-  const tint = () => (props.pinned || row().is_virtual ? "bg-primary/8" : props.selected ? "bg-accent" : zebra() ? "bg-muted/25" : undefined);
+  const tint = () => (props.pinned || row().is_virtual ? "bg-accent" : props.selected ? "bg-accent" : zebra() ? "bg-muted/25" : undefined);
 
   return (
     <View

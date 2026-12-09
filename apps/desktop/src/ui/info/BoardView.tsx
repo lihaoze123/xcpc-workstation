@@ -32,21 +32,23 @@ import { showToast } from "../Toast";
 import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, GUTTER, LINE_HEIGHT, RADIUS, SPACE, TOOLBAR, TYPE } from "../tokens";
 import { openProblemInPractice } from "../training/openInPractice";
 import type { PracticeBoardProblem, PracticeView } from "../training/types";
+import { runningVpRemaining, runningVpSession } from "../training/vpSessionStore";
 import {
   boardGroupPath,
   boardShortName,
   boardTypeDisplay,
   buildBoardTree,
   filterBoardContests,
-  formatClockHms,
   formatContestDate,
   formatContestDuration,
   boardRowDate,
   formatRunTimestamp,
+  formatVpRemainingHm,
   isVpFinished,
   pairBoardWarmups,
   parseInfoReport,
   resolveProblemLabels,
+  vpRemainingSeconds,
   type BoardListEntry,
   type BoardSection,
 } from "./infoLogic";
@@ -90,8 +92,15 @@ function Fact(props: { label: string; children: JSX.Element }) {
   );
 }
 
-function sessionSummary(s: VpSession): string {
-  if (!isVpFinished(s)) return `${t("info.vp.status.running")} ${formatClockHms(s.elapsed_seconds)}`;
+function sessionRemainingSeconds(s: VpSession, durationSeconds?: number): number {
+  if (runningVpSession()?.id === s.id) return runningVpRemaining();
+  return vpRemainingSeconds(s.elapsed_seconds, durationSeconds ?? 18000);
+}
+
+function sessionSummary(s: VpSession, durationSeconds?: number): string {
+  if (!isVpFinished(s)) {
+    return t("info.vp.clockRemaining", { remaining: formatVpRemainingHm(sessionRemainingSeconds(s, durationSeconds)) });
+  }
   const parts = [
     t("info.vp.review.solvedCount", { count: s.solved_count }),
     t("info.vp.review.penaltyValue", { penalty: s.penalty_minutes }),
@@ -176,6 +185,8 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
     ...(e.warmup ? (sessionsByContest().get(e.warmup.id) ?? []) : []),
   ];
   const runningSession = computed(() => sessions().find((s) => !isVpFinished(s)) ?? null);
+  const contestDurationById = (contestId: string): number =>
+    contests().find((c) => c.id === contestId)?.duration_seconds ?? 18000;
 
   // ── Contest page ───────────────────────────────────────────────────────────
   const openEntry = computed(() => {
@@ -393,7 +404,7 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
     return (
       <Text
         style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.body, fontVariant: ["tabular-nums"], flexShrink: 0, numberOfLines: 1 }}
-        class={running() ? "text-primary" : "text-secondary-foreground"}
+        class="text-secondary-foreground"
       >
         {label()}
       </Text>
@@ -517,15 +528,21 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
             onPress={() => openVp(runningSession()!)}
             style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8], height: CONTROL.lg, paddingHorizontal: SPACE[8], borderRadius: RADIUS.sm, ...colorTransition() }}
           >
-            <Icon name="play" size="sm" tone="primary" />
+            <Icon name="play" size="sm" tone="secondary-foreground" />
             <Text style={{ fontSize: FONT_SIZE.body, numberOfLines: 1, flexShrink: 0 }} class="text-foreground">
               {t("info.board.resumeVp")}
             </Text>
             <TruncText style={{ flex: 1, minWidth: 0, fontSize: FONT_SIZE.body, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-secondary-foreground">
               {runningSession()?.contest_title ?? ""}
             </TruncText>
-            <Text style={{ fontSize: FONT_SIZE.caption, fontVariant: ["tabular-nums"], flexShrink: 0, numberOfLines: 1 }} class="text-secondary-foreground">
-              {formatClockHms(runningSession()?.elapsed_seconds ?? 0)}
+            <Text testID="board-continue-vp-remaining" style={{ fontSize: FONT_SIZE.caption, fontVariant: ["tabular-nums"], flexShrink: 0, numberOfLines: 1 }} class="text-secondary-foreground">
+              {runningSession()
+                ? t("info.vp.clockRemaining", {
+                    remaining: formatVpRemainingHm(
+                      sessionRemainingSeconds(runningSession()!, contestDurationById(runningSession()!.contest_id)),
+                    ),
+                  })
+                : ""}
             </Text>
           </View>
         </View>
@@ -561,11 +578,15 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
   );
 
   // ── Contest page ───────────────────────────────────────────────────────────
-  const contestPageTitle = () => {
+  const contestBreadcrumb = () => {
     const c = openEntry()?.contest;
-    if (!c) return "";
+    if (!c) return t("info.vp.backToBoards");
     const path = boardGroupPath(c, otherLabel(), undatedLabel());
-    return path.section ?? path.type;
+    if (path.section) {
+      if (path.section.toLowerCase().startsWith(path.type.toLowerCase())) return path.section;
+      return `${path.type} ${path.section}`;
+    }
+    return path.type;
   };
 
   const openContestProblems = computed(() => {
@@ -588,14 +609,38 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
 
   const contestPage = (
     <View style={{ flex: 1, minHeight: 0 }} testID="board-contest-page">
-      <DetailHeader
-        leading={<IconBtn testID="board-contest-back" icon="arrowLeft" tooltip={tip(t("info.vp.backToBoards"))} onPress={closeContestPage} />}
-        title={contestPageTitle()}
-      />
+      <View style={{ height: TOOLBAR, justifyContent: "center", paddingLeft: SPACE[12], paddingRight: GUTTER, flexShrink: 0 }}>
+        <View
+          testID="board-contest-back"
+          onPress={closeContestPage}
+          class={`hover:bg-muted active:bg-accent ${FOCUS_RING}`}
+          style={{
+            alignSelf: "flex-start",
+            maxWidth: "100%",
+            height: CONTROL.md,
+            paddingHorizontal: SPACE[8],
+            borderRadius: RADIUS.sm,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: SPACE[6],
+            ...colorTransition(),
+          }}
+        >
+          <Icon name="arrowLeft" size="sm" tone="secondary-foreground" />
+          <TruncText style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-secondary-foreground">
+            {contestBreadcrumb()}
+          </TruncText>
+        </View>
+      </View>
       <Scroll style={{ flex: 1 }} testID="board-detail">
         <View style={{ paddingHorizontal: GUTTER, paddingTop: SPACE[8], paddingBottom: SPACE[24], gap: SPACE[20], maxWidth: DETAIL_MAX_W + GUTTER * 2 }}>
-          <Text testID="board-detail-title" style={{ ...TYPE.title }} class="text-foreground">
-            {openContest()?.title ?? ""}
+          <Text
+            testID="board-detail-title"
+            style={{ ...TYPE.title }}
+            class="text-foreground"
+            tooltip={openContest()?.meta.short_title?.trim() ? tip(openContest()!.title) : undefined}
+          >
+            {openContest() ? boardShortName(openContest()!) : ""}
           </Text>
 
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: SPACE[24] }}>
@@ -675,19 +720,31 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
                   testID={`board-session-${s.id}`}
                   class={`hover:bg-muted ${FOCUS_RING}`}
                   onPress={() => openSession(s)}
-                  style={{ flexDirection: "row", alignItems: "center", gap: SPACE[12], height: CONTROL.lg, paddingLeft: SPACE[8], paddingRight: SPACE[4], marginLeft: -SPACE[8], borderRadius: RADIUS.sm, ...colorTransition() }}
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    alignSelf: "flex-start",
+                    maxWidth: "100%",
+                    gap: SPACE[12],
+                    height: CONTROL.lg,
+                    paddingLeft: SPACE[8],
+                    paddingRight: SPACE[4],
+                    marginLeft: -SPACE[8],
+                    borderRadius: RADIUS.sm,
+                    ...colorTransition(),
+                  }}
                 >
-                  <Text style={{ ...TYPE.body, fontVariant: ["tabular-nums"], width: 92, flexShrink: 0, numberOfLines: 1 }} class="text-secondary-foreground">
+                  <Text style={{ ...TYPE.body, fontVariant: ["tabular-nums"], flexShrink: 0, numberOfLines: 1 }} class="text-secondary-foreground">
                     {formatContestDate(s.started_at)}
                   </Text>
-                  <TruncText style={{ flex: 1, minWidth: 0, fontSize: FONT_SIZE.body, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-foreground">
+                  <TruncText style={{ flexShrink: 1, minWidth: 0, fontSize: FONT_SIZE.body, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-foreground">
                     {s.team_name}
                   </TruncText>
                   {isVpFinished(s) && isPodiumMedal(s.final_medal) ? (
                     <Text style={{ ...TYPE.body, color: medalAccentStyle(s.final_medal)?.fg, flexShrink: 0, numberOfLines: 1 }}>{medalLabel(s.final_medal)}</Text>
                   ) : null}
-                  <Text style={{ ...TYPE.body, fontVariant: ["tabular-nums"], flexShrink: 0, numberOfLines: 1 }} class={isVpFinished(s) ? "text-secondary-foreground" : "text-primary"}>
-                    {sessionSummary(s)}
+                  <Text style={{ ...TYPE.body, fontVariant: ["tabular-nums"], flexShrink: 0, numberOfLines: 1 }} class="text-secondary-foreground">
+                    {sessionSummary(s, openContest()?.duration_seconds)}
                   </Text>
                   <IconBtn size="sm" icon="trash" tone="muted-foreground" tooltip={tip(t("info.vp.deleteSession"))} onPress={() => handleDeleteSession(s.id)} />
                 </View>
@@ -698,7 +755,7 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
           <If when={openContestProblems().length > 0}>
             <View style={{ gap: SPACE[6] }} testID="board-contest-problems">
               <Text style={TYPE.heading} class="text-foreground">
-                {t("info.board.overview.problems")}
+                {t("info.board.problemsSection")}
               </Text>
               {Array.from({ length: Math.ceil(openContestProblems().length / 2) }, (_, rowIdx) => {
                 const list = openContestProblems();

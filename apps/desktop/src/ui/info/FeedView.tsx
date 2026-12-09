@@ -31,6 +31,7 @@ import {
   colorTransition,
   CONTROL,
   FONT_SIZE,
+  FONT_WEIGHT,
   GUTTER,
   LINE_HEIGHT,
   opacityTransition,
@@ -52,7 +53,7 @@ import {
   siteOriginKey,
 } from "./infoLogic";
 import type { FeedRenderDoc, FeedStatusFilter, InfoItem, InfoItemSummary, InfoSource } from "./types";
-import { READER_TEXT_CLASSES, READER_TEXT_STYLES } from "../markdown";
+import { READER_TEXT_CLASSES, READER_TEXT_STYLES, stripEmptyInlineCode } from "../markdown";
 import { MissingImage } from "./WikiReader";
 import { inkWikiFormulas } from "./wikiLogic";
 
@@ -68,8 +69,10 @@ export function FeedReaderBody(props: { render: FeedRenderDoc; fallbackUrl: stri
     void colorScheme();
     return token("foreground");
   });
-  const blocks = computed(() => inkWikiFormulas(props.render.blocks, ink()));
-  const footnotes = computed(() => (props.render.footnotes ?? []).map((f) => ({ ...f, children: inkWikiFormulas(f.children, ink()) })));
+  const blocks = computed(() => inkWikiFormulas(stripEmptyInlineCode(props.render.blocks), ink()));
+  const footnotes = computed(() =>
+    (props.render.footnotes ?? []).map((f) => ({ ...f, children: inkWikiFormulas(stripEmptyInlineCode(f.children), ink()) })),
+  );
   return (
     <If
       when={blocks().length > 0}
@@ -502,25 +505,19 @@ export function FeedView(props: {
                           ...colorTransition(),
                         }}
                       >
-                        <View style={{ flexDirection: "row", alignItems: "flex-start", gap: SPACE[8] }}>
-                          <Text
-                            style={{
-                              flex: 1,
-                              fontSize: FONT_SIZE.body,
-                              lineHeight: LINE_HEIGHT.body,
-                              numberOfLines: 2,
-                              textOverflow: "ellipsis",
-                            }}
-                            class="text-foreground"
-                          >
-                            {row().title}
-                          </Text>
-                          {/* Unread dot sits at the trailing edge so titles keep one left edge. */}
-                          <View
-                            class={row().is_read ? "bg-transparent" : "bg-primary"}
-                            style={{ width: 6, height: 6, borderRadius: RADIUS.full, marginTop: SPACE[6], flexShrink: 0 }}
-                          />
-                        </View>
+                        <Text
+                          testID={`info-feed-title-${row().id}`}
+                          style={{
+                            fontSize: FONT_SIZE.body,
+                            lineHeight: LINE_HEIGHT.body,
+                            fontWeight: row().is_read ? FONT_WEIGHT.regular : FONT_WEIGHT.semibold,
+                            numberOfLines: 2,
+                            textOverflow: "ellipsis",
+                          }}
+                          class={row().is_read ? "text-secondary-foreground" : "text-foreground"}
+                        >
+                          {row().title}
+                        </Text>
                         <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6], height: CONTROL.sm }}>
                           <If when={!singleSource()}>
                             <>

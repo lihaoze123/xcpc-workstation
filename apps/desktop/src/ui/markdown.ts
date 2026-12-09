@@ -3,7 +3,7 @@
 // one source of truth without cross-importing feature modules.
 
 import { openUrl } from "nsh";
-import type { TextViewClasses, TextViewStyles } from "nsh/base";
+import type { TextViewBlock, TextViewClasses, TextViewInline, TextViewStyles } from "nsh/base";
 import { INLINE_CODE_CLASS, MONO } from "./theme";
 import { FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE } from "./tokens";
 
@@ -103,3 +103,71 @@ export const COMPACT_TEXT_STYLES: TextViewStyles = {
     lineHeight: LINE_HEIGHT.caption,
   },
 };
+
+const BARE_EMPTY_BACKTICKS = /(?<!`)``(?!`)/g;
+
+function cleanInlines(content: readonly TextViewInline[]): TextViewInline[] {
+  const out: TextViewInline[] = [];
+  for (const node of content) {
+    switch (node.type) {
+      case "code":
+        if (node.code.trim().length > 0) out.push(node);
+        break;
+      case "text": {
+        if (!node.text.includes("``")) {
+          out.push(node);
+        } else {
+          const cleaned = node.text.replace(BARE_EMPTY_BACKTICKS, "");
+          if (cleaned.length > 0) out.push({ ...node, text: cleaned });
+        }
+        break;
+      }
+      case "strong":
+      case "emphasis":
+      case "strikethrough":
+      case "underline":
+      case "superscript":
+      case "subscript":
+      case "small":
+      case "highlight":
+      case "textStyle":
+      case "link":
+        out.push({ ...node, content: cleanInlines(node.content) });
+        break;
+      default:
+        out.push(node);
+    }
+  }
+  return out;
+}
+
+/**
+ * Drops empty/whitespace-only inline code nodes and bare ` `` ` artifacts in text runs before
+ * rendering (B33: guards against already-cached feed items sanitized before the B14/B33 fix).
+ */
+export function stripEmptyInlineCode(blocks: readonly TextViewBlock[]): TextViewBlock[] {
+  return blocks.map((b): TextViewBlock => {
+    switch (b.type) {
+      case "paragraph":
+        return { ...b, content: cleanInlines(b.content) };
+      case "heading":
+        return { ...b, content: cleanInlines(b.content) };
+      case "blockquote":
+        return { ...b, children: stripEmptyInlineCode(b.children) };
+      case "list":
+        return { ...b, items: b.items.map((it) => ({ ...it, children: stripEmptyInlineCode(it.children) })) };
+      case "details":
+        return { ...b, summary: cleanInlines(b.summary), children: stripEmptyInlineCode(b.children) };
+      case "table":
+        return {
+          ...b,
+          head: b.head.map((c) => ({ ...c, content: cleanInlines(c.content) })),
+          rows: b.rows?.map((r) => r.map((c) => ({ ...c, content: cleanInlines(c.content) }))),
+        };
+      case "custom":
+        return b.children ? { ...b, children: stripEmptyInlineCode(b.children) } : b;
+      default:
+        return b;
+    }
+  });
+}
