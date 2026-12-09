@@ -21,7 +21,7 @@ import { Icon } from "../Icon";
 import { Btn, Chevron, DifficultyDot, FieldLabel, FOCUS_RING, IconBtn, SearchInput, Segmented, tip, TruncText } from "../kit";
 import { EmptyState, FilterEmpty, SectionEmpty, Toolbar, WithSidebar } from "../layout";
 import { TriCheckbox } from "../library/cells";
-import { asDifficulty, difficultyLabel, headerCheckboxState, sectionDifficulty, type CheckboxTriState } from "../logic";
+import { headerCheckboxState, sectionDifficulty, type CheckboxTriState } from "../logic";
 import { AppMenu, type MenuEntry } from "../Menu";
 import { DialogHeader, Modal } from "../Modal";
 import { noteCount } from "../notes/notesBridge";
@@ -58,8 +58,13 @@ const PRACTICE_LIST_MIN_W = 300;
 const PRACTICE_DETAIL_MIN_W = 320;
 /** Auto-collapse the group sidebar when main width cannot comfortably fit sidebar + list + detail (D1 / D3). */
 const PRACTICE_SIDEBAR_COLLAPSE_W = SIDEBAR.standard + PRACTICE_LIST_MIN_W + PRACTICE_DETAIL_MIN_W;
-/** Collapse the center toolbar search box into an icon button below this width so Filter never clips (B21). */
-const PRACTICE_SEARCH_COLLAPSE_W = 460;
+/** Collapse the center toolbar search box into an icon button below this width (B21). */
+const PRACTICE_SEARCH_COLLAPSE_W = 500;
+/** Fold secondary toolbar controls into `⋯` below this width so primary `+` never clips (B29). */
+export const PRACTICE_TOOLBAR_COMPACT_W = 370;
+export function isPracticeToolbarCompact(width: number): boolean {
+  return width > 0 && width < PRACTICE_TOOLBAR_COMPACT_W;
+}
 const COMPANION_EXT_URL = "https://github.com/jmerle/competitive-companion#readme";
 
 export function practiceStatusLabel(status: PracticeStatus): string {
@@ -72,25 +77,29 @@ function openExternal(url: string | null | undefined) {
   if (!res.ok && res.error) showToast({ tone: "issues", text: res.error });
 }
 
-/** The quiet status mark at a row's end: 尝试中 ✗, 已过 ✓; 待做 shows nothing. */
+/** The quiet status mark at a row's leading edge (R5): 尝试中 circle-dashed, 已过 check (0.7); 待做 nothing. */
 function StatusMark(props: { status: PracticeStatus; testID: string }) {
   return (
     <View
       testID={props.testID}
       tooltip={props.status === "none" || props.status === "todo" ? undefined : tip(practiceStatusLabel(props.status))}
-      style={{ width: 20, flexShrink: 0, flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: SPACE[2] }}
+      style={{ width: 16, flexShrink: 0, flexDirection: "row", alignItems: "center", justifyContent: "center" }}
     >
       <If when={props.status === "attempted"}>
-        <Icon name="x" size="sm" tone="destructive" />
+        <View testID={`${props.testID}-attempted`}>
+          <Icon name="circleDashed" size="sm" tone="secondary-foreground" />
+        </View>
       </If>
       <If when={isPracticeDone(props.status)}>
-        <Icon name="check" size="sm" tone="chart-2" />
+        <View testID={`${props.testID}-ac`} style={{ opacity: 0.7 }}>
+          <Icon name="check" size="sm" tone="chart-2" />
+        </View>
       </If>
     </View>
   );
 }
 
-/** One 40pt problem row: click selects for right pane, double-click opens mini window (§2.6). */
+/** One 40pt problem row: click selects for right pane, double-click opens mini window (§2.6, R2/R5/B28). */
 function PracticeRow(props: {
   entry: PracticeEntry;
   /** What the code column shows in this grouping. */
@@ -113,8 +122,8 @@ function PracticeRow(props: {
   const focusWithin = signal(false);
   let lastClickAt = 0;
   const notes = () => (notesEnabled() ? noteCount(`problems:${e().key}`) : 0);
-  const diffLevel = () => asDifficulty(e().difficulty);
   const displayTitle = () => e().title || (props.code ? "" : e().code || e().key);
+  const actionsVisible = () => hovered() || focusWithin();
   return (
     <View
       testID={props.testID}
@@ -148,20 +157,32 @@ function PracticeRow(props: {
         borderRadius: RADIUS.sm,
         flexDirection: "row",
         alignItems: "center",
-        gap: SPACE[12],
+        gap: SPACE[8],
+        position: "relative",
         cursor: "pointer",
         ...colorTransition(),
       }}
     >
       {/* The checkbox slot (as 题库): shown on hover, when selected, or while anything is selected. */}
-      <View style={{ width: 24, marginRight: -SPACE[4], alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+      <View style={{ width: 20, marginRight: -SPACE[4], alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
         <If when={props.onSelect}>
           <TriCheckbox testID={`${props.testID}-check`} state={props.selected ? "all" : "none"} visible={() => hovered() || props.selected || props.anySelected} />
         </If>
       </View>
-      <If when={props.codeWidth > 0}>
+      {/* R5: status icon at leading edge, left of code/title. */}
+      <StatusMark testID={`${props.testID}-status`} status={e().status} />
+      {/* B28: only render code column when this row has a code, so manual/local problems stay flush left. */}
+      <If when={Boolean(props.code)}>
         <Text
-          style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], width: props.codeWidth, flexShrink: 0, numberOfLines: 1, textOverflow: "ellipsis" }}
+          style={{
+            ...TYPE.caption,
+            fontVariant: ["tabular-nums"],
+            width: props.codeWidth > 0 && props.codeWidth <= 40 ? props.codeWidth : undefined,
+            maxWidth: 96,
+            flexShrink: 0,
+            numberOfLines: 1,
+            textOverflow: "ellipsis",
+          }}
           class="text-secondary-foreground"
         >
           {props.code}
@@ -206,28 +227,31 @@ function PracticeRow(props: {
         </If>
       </View>
 
-      {/* Hover actions: only the two that open the problem. */}
-      <View class={focusWithin() ? "" : "opacity-0 group-hover:opacity-100"} style={{ flexDirection: "row", alignItems: "center", gap: SPACE[4], flexShrink: 0, ...colorTransition() }}>
-        <If when={props.onOpenInEditor}>
-          <IconBtn testID={`${props.testID}-editor`} icon="squareCode" size="sm" tone="muted-foreground" tooltip={tip(t("bench.openEditor"))} onPress={() => props.onOpenInEditor?.()} />
-        </If>
-        <If when={props.onOpen && e().url}>
-          <IconBtn testID={`${props.testID}-page`} icon="externalLink" size="sm" tone="muted-foreground" tooltip={tip(t("bench.openPage"))} onPress={() => openExternal(e().url)} />
-        </If>
-      </View>
-
-      <View
-        testID={`${props.testID}-diff`}
-        tooltip={diffLevel() ? tip(difficultyLabel(diffLevel()!)) : undefined}
-        style={{ width: 14, height: 14, alignItems: "center", justifyContent: "center", flexShrink: 0 }}
-      >
-        <If when={diffLevel()}>
-          <View testID={`${props.testID}-diff-dot`}>
-            <DifficultyDot level={diffLevel()!} />
-          </View>
-        </If>
-      </View>
-      <StatusMark testID={`${props.testID}-status`} status={e().status} />
+      {/* R5 / B28: hover-only trailing actions as zero-width-cost overlay so title gets full width. */}
+      <If when={props.onOpenInEditor || (props.onOpen && e().url)}>
+        <View
+          class={actionsVisible() ? (props.selected || props.active ? "bg-accent" : "bg-muted") : "opacity-0 group-hover:opacity-100"}
+          style={{
+            position: "absolute",
+            right: SPACE[6],
+            top: 0,
+            bottom: 0,
+            paddingLeft: SPACE[8],
+            flexDirection: "row",
+            alignItems: "center",
+            gap: SPACE[4],
+            pointerEvents: actionsVisible() ? "auto" : "none",
+            ...colorTransition(),
+          }}
+        >
+          <If when={props.onOpenInEditor}>
+            <IconBtn testID={`${props.testID}-editor`} icon="squareCode" size="sm" tone="muted-foreground" tooltip={tip(t("bench.openEditor"))} onPress={() => props.onOpenInEditor?.()} />
+          </If>
+          <If when={props.onOpen && e().url}>
+            <IconBtn testID={`${props.testID}-page`} icon="externalLink" size="sm" tone="muted-foreground" tooltip={tip(t("bench.openPage"))} onPress={() => openExternal(e().url)} />
+          </If>
+        </View>
+      </If>
     </View>
   );
 }
@@ -1168,31 +1192,41 @@ export function PracticeTab(props: {
               >
                 {c().title}
               </TruncText>
-              <Text testID={`practice-sidebar-contest-${c().key}-count`} style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], flexShrink: 0, numberOfLines: 1 }} class="text-muted-foreground">
-                {String(c().count)}
-              </Text>
-              <If when={menuItems().length > 0}>
-                <View class="opacity-0 group-hover:opacity-100">
-                  <AppMenu
-                    entries={menuItems()}
-                    align="end"
-                    minWidth={170}
-                    onSelect={(id) => {
-                      if (id === "view" && c().sessionId) props.onOpenVp(c().sessionId!);
-                      else if (id === "finish-vp" && c().sessionId) props.onFinishVp?.(c().sessionId!);
-                      else if (id === "bind" && c().contestId) {
-                        bindTarget.set({ kind: "contest", contestId: c().contestId!, label: "", current: c().bindingUrl ?? "" });
-                      } else if (id === "remove-unsolved") {
-                        const targets = all()
-                          .filter((e) => (e.contest?.key === c().key || (e.vp && `board:${e.vp.contestId}` === c().key)) && !isPracticeDone(e.status))
-                          .map((e) => ({ key: e.key, status: "clear" as const }));
-                        if (targets.length > 0) props.onSetStatusMany(targets);
-                      }
-                    }}
-                    trigger={<IconBtn icon="ellipsis" size="sm" tone="muted-foreground" tooltip={tip(t("bench.more"))} />}
-                  />
-                </View>
-              </If>
+              {/* B30: count shares trailing slot with hover `⋯` so counts align flush-right with all other rows. */}
+              <View style={{ position: "relative", minWidth: CONTROL.sm, height: CONTROL.sm, alignItems: "flex-end", justifyContent: "center", flexShrink: 0 }}>
+                <Text
+                  testID={`practice-sidebar-contest-${c().key}-count`}
+                  style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], numberOfLines: 1 }}
+                  class={menuItems().length > 0 ? "text-muted-foreground group-hover:opacity-0" : "text-muted-foreground"}
+                >
+                  {String(c().count)}
+                </Text>
+                <If when={menuItems().length > 0}>
+                  <View
+                    class="opacity-0 group-hover:opacity-100"
+                    style={{ position: "absolute", right: -SPACE[4], top: 0, bottom: 0, justifyContent: "center", ...colorTransition() }}
+                  >
+                    <AppMenu
+                      entries={menuItems()}
+                      align="end"
+                      minWidth={170}
+                      onSelect={(id) => {
+                        if (id === "view" && c().sessionId) props.onOpenVp(c().sessionId!);
+                        else if (id === "finish-vp" && c().sessionId) props.onFinishVp?.(c().sessionId!);
+                        else if (id === "bind" && c().contestId) {
+                          bindTarget.set({ kind: "contest", contestId: c().contestId!, label: "", current: c().bindingUrl ?? "" });
+                        } else if (id === "remove-unsolved") {
+                          const targets = all()
+                            .filter((e) => (e.contest?.key === c().key || (e.vp && `board:${e.vp.contestId}` === c().key)) && !isPracticeDone(e.status))
+                            .map((e) => ({ key: e.key, status: "clear" as const }));
+                          if (targets.length > 0) props.onSetStatusMany(targets);
+                        }
+                      }}
+                      trigger={<IconBtn icon="ellipsis" size="sm" tone="muted-foreground" tooltip={tip(t("bench.more"))} />}
+                    />
+                  </View>
+                </If>
+              </View>
             </View>
           );
         }}
@@ -1403,95 +1437,198 @@ export function PracticeTab(props: {
                   tooltip={tip(t(sidebarOpen() ? "sidebar.collapse" : "sidebar.expand"))}
                   onPress={toggleSidebar}
                 />
-                <If when={props.onQueryChange}>
-                  <If
-                    when={listPaneWidth() < PRACTICE_SEARCH_COLLAPSE_W && !searchExpanded() && !props.query.trim()}
-                    else={
-                      <SearchInput
-                        testID="practice-search"
-                        value={props.query}
-                        onChange={(v) => props.onQueryChange?.(v)}
-                        placeholder={t("training.practice.search")}
-                        style={{ width: listPaneWidth() < PRACTICE_SEARCH_COLLAPSE_W ? 120 : 180, flexShrink: 1, minWidth: 96 }}
+                <If
+                  when={isPracticeToolbarCompact(listPaneWidth())}
+                  else={
+                    <>
+                      <If when={props.onQueryChange}>
+                        <If
+                          when={listPaneWidth() < PRACTICE_SEARCH_COLLAPSE_W && !searchExpanded() && !props.query.trim()}
+                          else={
+                            <SearchInput
+                              testID="practice-search"
+                              value={props.query}
+                              onChange={(v) => props.onQueryChange?.(v)}
+                              placeholder={t("training.practice.search")}
+                              style={{ width: listPaneWidth() < PRACTICE_SEARCH_COLLAPSE_W ? 120 : 180, flexShrink: 1, minWidth: 96 }}
+                            />
+                          }
+                        >
+                          <IconBtn
+                            testID="practice-search-toggle"
+                            icon="search"
+                            size="sm"
+                            tone="muted-foreground"
+                            tooltip={tip(t("training.practice.search"))}
+                            onPress={() => searchExpanded.set(true)}
+                          />
+                        </If>
+                      </If>
+                      <If when={props.onFilterChange && props.onGroupByChange}>
+                        <PracticeListControls
+                          filter={filter()}
+                          onFilter={(f) => props.onFilterChange?.(f)}
+                          groupBy={groupBy()}
+                          onGroupBy={(g) => props.onGroupByChange?.(g)}
+                        />
+                      </If>
+                      <View style={{ flex: 1 }} />
+                      <Btn
+                        testID="training-manual-log-btn"
+                        icon="plus"
+                        variant="primary"
+                        disabled={props.readOnly}
+                        tooltip={tip(t("training.practice.add"))}
+                        onPress={props.onAdd}
                       />
+                      {/* S5: Competitive Companion receiver toggle at far right of center toolbar */}
+                      <View
+                        testID="practice-companion-toggle"
+                        tooltip={tip(companionTooltip())}
+                        onPress={() => toggleCompanionSilent(!companionEnabled())}
+                        onContextMenu={(ev) =>
+                          void DesktopMenu.popup(
+                            [
+                              {
+                                label: t("training.practice.companion.settings"),
+                                onSelect: () => goSettings("practice"),
+                              },
+                            ],
+                            { x: ev.pagePosition.x, y: ev.pagePosition.y },
+                          )
+                        }
+                        class={`hover:bg-muted active:bg-accent ${FOCUS_RING}`}
+                        style={{
+                          width: CONTROL.md,
+                          height: CONTROL.md,
+                          borderRadius: RADIUS.sm,
+                          alignItems: "center",
+                          justifyContent: "center",
+                          position: "relative",
+                          flexShrink: 0,
+                          ...colorTransition(),
+                        }}
+                      >
+                        <NshIcon
+                          icon={RadioReceiver}
+                          size={ICON_SIZE.sm}
+                          strokeWidth={iconStrokeWidth("sm")}
+                          class={companionEnabled() ? "text-foreground" : "text-muted-foreground"}
+                        />
+                        <If when={companionEnabled()}>
+                          <View
+                            testID="practice-companion-dot"
+                            class={companionConflictPorts().length > 0 ? "bg-destructive" : "bg-chart-2"}
+                            style={{
+                              width: 6,
+                              height: 6,
+                              borderRadius: RADIUS.full,
+                              position: "absolute",
+                              right: 4,
+                              bottom: 4,
+                            }}
+                          />
+                        </If>
+                      </View>
+                    </>
+                  }
+                >
+                  {/* B29: compact toolbar folds secondary controls into `⋯` so primary `+` never clips. */}
+                  <If
+                    when={props.onQueryChange && (searchExpanded() || Boolean(props.query.trim()))}
+                    else={
+                      <>
+                        <If when={props.onFilterChange}>
+                          <Segmented
+                            size="sm"
+                            autoWidth
+                            items={[
+                              { value: "todo" as const, label: t("training.practice.filter.todo"), testID: "practice-filter-todo" },
+                              { value: "done" as const, label: t("training.practice.filter.done"), testID: "practice-filter-done" },
+                              { value: "all" as const, label: t("training.practice.filter.all"), testID: "practice-filter-all" },
+                            ]}
+                            value={filter()}
+                            onChange={(f) => props.onFilterChange?.(f)}
+                          />
+                        </If>
+                        <View style={{ flex: 1 }} />
+                        <AppMenu
+                          entries={[
+                            ...(props.onQueryChange
+                              ? [{ id: "search", label: t("training.practice.search"), icon: "search" as const }]
+                              : []),
+                            ...(props.onGroupByChange
+                              ? [
+                                  { separator: true as const, id: "sep-gb" },
+                                  { header: true as const, id: "gb-header", label: t("library.groupBy.label") },
+                                  ...PRACTICE_GROUP_BY.map((m) => ({
+                                    id: `gb:${m}`,
+                                    label: groupByLabel(m),
+                                    checked: groupBy() === m,
+                                  })),
+                                ]
+                              : []),
+                            { separator: true as const, id: "sep-comp" },
+                            {
+                              id: "companion-toggle",
+                              label: companionTooltip(),
+                              checked: companionEnabled(),
+                            },
+                            {
+                              id: "companion-settings",
+                              label: t("training.practice.companion.settings"),
+                              icon: "settings" as const,
+                            },
+                          ]}
+                          align="end"
+                          minWidth={180}
+                          onSelect={(id) => {
+                            if (id === "search") searchExpanded.set(true);
+                            else if (id.startsWith("gb:")) props.onGroupByChange?.(id.slice(3) as PracticeGroupBy);
+                            else if (id === "companion-toggle") toggleCompanionSilent(!companionEnabled());
+                            else if (id === "companion-settings") goSettings("practice");
+                          }}
+                          trigger={<IconBtn testID="practice-toolbar-more" icon="ellipsis" size="sm" tone="muted-foreground" tooltip={tip(t("bench.more"))} />}
+                        />
+                        <Btn
+                          testID="training-manual-log-btn"
+                          icon="plus"
+                          variant="primary"
+                          disabled={props.readOnly}
+                          tooltip={tip(t("training.practice.add"))}
+                          onPress={props.onAdd}
+                        />
+                      </>
                     }
                   >
+                    <SearchInput
+                      testID="practice-search"
+                      value={props.query}
+                      onChange={(v) => props.onQueryChange?.(v)}
+                      placeholder={t("training.practice.search")}
+                      style={{ flex: 1, minWidth: 80 }}
+                    />
                     <IconBtn
-                      testID="practice-search-toggle"
-                      icon="search"
+                      testID="practice-search-close"
+                      icon="x"
                       size="sm"
                       tone="muted-foreground"
-                      tooltip={tip(t("training.practice.search"))}
-                      onPress={() => searchExpanded.set(true)}
-                    />
-                  </If>
-                </If>
-                <If when={props.onFilterChange && props.onGroupByChange}>
-                  <PracticeListControls
-                    filter={filter()}
-                    onFilter={(f) => props.onFilterChange?.(f)}
-                    groupBy={groupBy()}
-                    onGroupBy={(g) => props.onGroupByChange?.(g)}
-                  />
-                </If>
-                <View style={{ flex: 1 }} />
-                <Btn
-                  testID="training-manual-log-btn"
-                  icon="plus"
-                  variant="primary"
-                  disabled={props.readOnly}
-                  tooltip={tip(t("training.practice.add"))}
-                  onPress={props.onAdd}
-                />
-                {/* S5: Competitive Companion receiver toggle at far right of center toolbar */}
-                <View
-                  testID="practice-companion-toggle"
-                  tooltip={tip(companionTooltip())}
-                  onPress={() => toggleCompanionSilent(!companionEnabled())}
-                  onContextMenu={(ev) =>
-                    void DesktopMenu.popup(
-                      [
-                        {
-                          label: t("training.practice.companion.settings"),
-                          onSelect: () => goSettings("practice"),
-                        },
-                      ],
-                      { x: ev.pagePosition.x, y: ev.pagePosition.y },
-                    )
-                  }
-                  class={`hover:bg-muted active:bg-accent ${FOCUS_RING}`}
-                  style={{
-                    width: CONTROL.md,
-                    height: CONTROL.md,
-                    borderRadius: RADIUS.sm,
-                    alignItems: "center",
-                    justifyContent: "center",
-                    position: "relative",
-                    flexShrink: 0,
-                    ...colorTransition(),
-                  }}
-                >
-                  <NshIcon
-                    icon={RadioReceiver}
-                    size={ICON_SIZE.sm}
-                    strokeWidth={iconStrokeWidth("sm")}
-                    class={companionEnabled() ? "text-foreground" : "text-muted-foreground"}
-                  />
-                  <If when={companionEnabled()}>
-                    <View
-                      testID="practice-companion-dot"
-                      class={companionConflictPorts().length > 0 ? "bg-destructive" : "bg-chart-2"}
-                      style={{
-                        width: 6,
-                        height: 6,
-                        borderRadius: RADIUS.full,
-                        position: "absolute",
-                        right: 4,
-                        bottom: 4,
+                      tooltip={tip(t("common.close"))}
+                      onPress={() => {
+                        props.onQueryChange?.("");
+                        searchExpanded.set(false);
                       }}
                     />
+                    <Btn
+                      testID="training-manual-log-btn"
+                      icon="plus"
+                      variant="primary"
+                      disabled={props.readOnly}
+                      tooltip={tip(t("training.practice.add"))}
+                      onPress={props.onAdd}
+                    />
                   </If>
-                </View>
+                </If>
               </Toolbar>
 
               <List

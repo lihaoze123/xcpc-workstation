@@ -15,6 +15,7 @@ import { parseInfoReport } from "./info/infoLogic";
 import type { VpFinishSummary } from "./info/types";
 import { VpView } from "./info/VpView";
 import {
+  activeVpHost,
   activeVpSessionId,
   globalLastSyncedAt,
   goInfo,
@@ -1073,6 +1074,7 @@ export function TrainingView(props: TrainingViewProps) {
             onOpenSkillTree={openSkillTree}
             onOpenAchievements={openAchievements}
             onOpenVp={(id) => {
+              activeVpHost.set("training");
               activeVpSessionId.set(id);
               tab.set("practice");
             }}
@@ -1108,7 +1110,10 @@ export function TrainingView(props: TrainingViewProps) {
             focus={practiceFocus()}
             onSetStatus={setPracticeStatus}
             onSetStatusMany={setPracticeStatusMany}
-            onOpenVp={(id) => activeVpSessionId.set(id)}
+            onOpenVp={(id) => {
+              activeVpHost.set("training");
+              activeVpSessionId.set(id);
+            }}
             onFinishVp={(id) => void handleFinishVp(id)}
             onOpenLibrary={(id) => openStudio({ target: "problem", id })}
             onAdd={() => newProblemOpen.set(true)}

@@ -463,9 +463,9 @@ function stepProblem(delta: number) {
 
 /** The contest's problems between the title bar and the panel (M6); only for contests. */
 function ProblemStrip() {
-  const mark = (sib: BenchSibling): "ok" | "bad" | "todo" | undefined => {
+  const mark = (sib: BenchSibling): "ok" | "attempted" | undefined => {
     const s = benchStatuses().get(sib.log_key.toLowerCase());
-    return s === "ac" ? "ok" : s === "attempted" ? "bad" : s === "todo" ? "todo" : undefined;
+    return s === "ac" ? "ok" : s === "attempted" ? "attempted" : undefined;
   };
   return (
     <Scroll horizontal testID="bench-problems" style={{ flexShrink: 0 }} contentStyle={{ flexDirection: "row", alignItems: "center", gap: SPACE[2], paddingHorizontal: INSET, paddingBottom: SPACE[6] }}>
@@ -488,8 +488,8 @@ function ProblemStrip() {
                 {sib().index}
               </Text>
               <If when={m()}>
-                <View testID={`bench-problem-${sib().index}-${m()}`}>
-                  <Icon name={m() === "ok" ? "check" : m() === "bad" ? "x" : "circle"} size="sm" tone={m() === "ok" ? "chart-2" : m() === "bad" ? "destructive" : "muted-foreground"} />
+                <View testID={`bench-problem-${sib().index}-${m()}`} style={{ opacity: m() === "ok" ? 0.7 : 1 }}>
+                  <Icon name={m() === "ok" ? "check" : "circleDashed"} size="sm" tone={m() === "ok" ? "chart-2" : "secondary-foreground"} />
                 </View>
               </If>
             </View>
@@ -780,14 +780,13 @@ function BottomBar(props: { onCopy: () => void; copied: boolean }) {
   const statusIconName = () => {
     const s = benchStatus();
     if (s === "ac") return "check" as const;
-    if (s === "attempted") return "x" as const;
-    return "circle" as const;
+    if (s === "attempted") return "circleDashed" as const;
+    return null;
   };
   const statusIconTone = () => {
     const s = benchStatus();
     if (s === "ac") return "chart-2" as const;
-    if (s === "attempted") return "destructive" as const;
-    return "muted-foreground" as const;
+    return "secondary-foreground" as const;
   };
   return (
     <View testID="bench-bar" style={{ height: BAR_H, flexShrink: 0, paddingHorizontal: INSET, flexDirection: "row", alignItems: "center", gap: SPACE[2] }}>
@@ -805,9 +804,13 @@ function BottomBar(props: { onCopy: () => void; copied: boolean }) {
         }}
         trigger={
           <View testID="bench-status" class={`hover:bg-muted ${FOCUS_RING}`} style={{ height: CONTROL.md, paddingHorizontal: SPACE[8], borderRadius: RADIUS.sm, flexDirection: "row", alignItems: "center", gap: SPACE[6], flexShrink: 0, ...colorTransition() }}>
-            <View testID={`bench-status-icon-${statusIconName()}`} style={{ opacity: benchStatus() === "ac" ? 0.7 : 1 }}>
-              <Icon name={statusIconName()} size="sm" tone={statusIconTone()} />
-            </View>
+            <If when={statusIconName()}>
+              {(name) => (
+                <View testID={`bench-status-icon-${name()}`} style={{ opacity: benchStatus() === "ac" ? 0.7 : 1 }}>
+                  <Icon name={name()} size="sm" tone={statusIconTone()} />
+                </View>
+              )}
+            </If>
             <Text style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-foreground">
               {benchStatus() === "none" ? t("bench.notInPractice") : t(`training.practice.status.${benchStatus() as Exclude<PracticeStatus, "none">}`)}
             </Text>

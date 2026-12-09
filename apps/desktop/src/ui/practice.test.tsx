@@ -366,7 +366,8 @@ describe("Phase 11C practice window (headless)", () => {
     expect(app.shows("id:bench-problems")).toBe(false);
     await app.press("id:harness-contest");
     await app.waitFor("id:bench-problems");
-    for (const id of ["bench-problem-A", "bench-problem-B", "bench-problem-C", "bench-problem-A-todo", "bench-problem-B-ok", "bench-problem-C-bad"]) expect(app.shows(`id:${id}`)).toBe(true);
+    for (const id of ["bench-problem-A", "bench-problem-B", "bench-problem-C", "bench-problem-B-ok", "bench-problem-C-attempted"]) expect(app.shows(`id:${id}`)).toBe(true);
+    expect(app.shows("id:bench-problem-A-todo")).toBe(false);
     expect(app.shows("id:bench-problem-A-ok")).toBe(false);
   });
 
@@ -416,13 +417,16 @@ describe("Phase 11C practice window (headless)", () => {
     await app.waitFor("id:bench-add-sample");
   });
 
-  test("bottom status bar icon tracks todo, attempted, and ac states (A3)", async () => {
+  test("bottom status bar icon tracks todo, attempted, and ac states (R5)", async () => {
     const app = await open("./practiceBenchHarness.tsx", { width: 420, height: 900, platform: "linux" });
     await app.waitFor("id:bench-status");
-    expect(app.shows("id:bench-status-icon-circle")).toBe(true);
+    // R5: todo draws no icon.
+    expect(app.shows("id:bench-status-icon-circle")).toBe(false);
+    expect(app.shows("id:bench-status-icon-circleDashed")).toBe(false);
+    expect(app.shows("id:bench-status-icon-check")).toBe(false);
 
     await app.press("id:harness-status-attempted");
-    await app.waitFor("id:bench-status-icon-x");
+    await app.waitFor("id:bench-status-icon-circleDashed");
     expect(app.texts()).toContain("尝试中");
 
     await app.press("id:harness-status-ac");

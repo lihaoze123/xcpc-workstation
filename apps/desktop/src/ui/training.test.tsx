@@ -502,9 +502,9 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
     await app.press("难");
     await app.waitUntil(() => app.texts().join(" ").includes("difficulty:board:icpc-sy/C,luogu:p3374=4"));
     await app.waitUntil(() => !app.shows("id:practice-batch-bar"));
-    // D1: rows show a compact difficulty dot (with tooltip) rather than full text
-    expect(app.shows("id:practice-row-luogu:p3374-diff-dot")).toBe(true);
-    expect(app.shows("id:practice-row-board:icpc-sy/C-diff-dot")).toBe(true);
+    // R2: list rows omit difficulty dots; difficulty is shown in detail inspector & difficulty grouping
+    expect(app.shows("id:practice-row-luogu:p3374-diff-dot")).toBe(false);
+    expect(app.shows("id:practice-row-board:icpc-sy/C-diff-dot")).toBe(false);
     // 分组方式 → 难度: the rated rows form 「难」, the rest 「未评定」
     await app.press("id:practice-group-by");
     await app.press("text:难度");
@@ -1544,6 +1544,49 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
       expect(enVal.includes("·")).toBe(false);
       expect(zhVal.includes("|")).toBe(false);
       expect(enVal.includes("|")).toBe(false);
+    }
+  });
+
+  test("B29: narrow practice toolbar folds secondary controls into overflow menu and keeps primary + unclipped", async () => {
+    const app = await open("./training/testHarness.tsx", {
+      width: 680,
+      height: 820,
+      storage: { mode: "practice" },
+    });
+    await app.press("id:training-tab-practice");
+    await app.waitFor("id:practice-toolbar-more");
+    expect(app.shows("id:training-manual-log-btn")).toBe(true);
+    const bar = app.layout("id:practice-toolbar");
+    const addBtn = app.layout("id:training-manual-log-btn");
+    expect(bar).toBeTruthy();
+    expect(addBtn).toBeTruthy();
+    if (bar && addBtn) {
+      expect(addBtn.x + addBtn.width).toBeLessThanOrEqual(bar.x + bar.width + 1);
+      expect(addBtn.width).toBeGreaterThanOrEqual(24);
+    }
+  });
+
+  test("B36: openVp preserves info space host when entered from 信息 → 榜单", async () => {
+    const { activeVpHost, activeVpSessionId, openVp, space, vpInTraining } = await import("./store");
+    const prevSpace = space();
+    const prevVp = activeVpSessionId();
+    const prevHost = activeVpHost();
+    try {
+      space.set("info");
+      openVp("vp-info-test");
+      expect(space()).toBe("info");
+      expect(activeVpSessionId()).toBe("vp-info-test");
+      expect(vpInTraining()).toBe(false);
+
+      space.set("training");
+      openVp("vp-training-test");
+      expect(space()).toBe("training");
+      expect(activeVpSessionId()).toBe("vp-training-test");
+      expect(vpInTraining()).toBe(true);
+    } finally {
+      activeVpSessionId.set(prevVp);
+      activeVpHost.set(prevHost);
+      space.set(prevSpace);
     }
   });
 });

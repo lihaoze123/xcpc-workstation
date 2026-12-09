@@ -807,6 +807,8 @@ export const infoRevision = signal(0);
 export const infoSourceManagerOpen = signal(false);
 export const infoSyncTrigger = signal(0);
 export const activeVpSessionId = signal<string | null>(null);
+/** Which space hosts the active VP live standings ("info" when opened from 信息 → 榜单, "training" otherwise, B36). */
+export const activeVpHost = signal<"training" | "info">("training");
 /** A board contest to open next (set after a local import). */
 export const boardFocusContestId = signal<string | null>(null);
 /** The board contest page that is open (its formal round's id); `null` on the browse page. */
@@ -960,15 +962,28 @@ export function bumpPracticeRevision() {
   practiceRevision.set(untracked(practiceRevision) + 1);
 }
 
-/** Opens a VP (Phase 10 §2.4): over 训练 → 做题, or over the board when 训练 is hidden. */
+/** Opens a VP (B36): stays in 信息 → 榜单 when opened from 信息 or when 训练 is hidden; else opens over 训练 → 做题. */
 export function openVp(sessionId: string) {
-  activeVpSessionId.set(sessionId);
-  if (!spaceHidden("training")) routeTraining({ tab: "practice" });
+  const fromInfo = untracked(space) === "info";
+  const host: "training" | "info" = fromInfo || spaceHidden("training") ? "info" : "training";
+  batch(() => {
+    activeVpHost.set(host);
+    activeVpSessionId.set(sessionId);
+    if (host === "info" && untracked(infoSubTab) !== "board") {
+      setInfoSubTab("board");
+    }
+  });
+  if (host === "training") {
+    routeTraining({ tab: "practice" });
+  } else if (!fromInfo && !spaceHidden("info")) {
+    goInfo("board");
+  }
 }
 
-/** Whether VPs open in 训练 → 做题 (else the board hosts them). */
+/** Whether the active VP opens in 训练 → 做题 (else 信息 → 榜单 hosts it). */
 export function vpInTraining(): boolean {
-  return !spaceHidden("training");
+  if (spaceHidden("training")) return false;
+  return activeVpHost() === "training";
 }
 
 /** Jumps to a VP'd contest's group in 训练 → 做题. */

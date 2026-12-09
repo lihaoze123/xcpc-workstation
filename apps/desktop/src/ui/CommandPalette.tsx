@@ -7,6 +7,7 @@ import { cleanup, Clipboard, computed, effect, signal, Text, View } from "nsh";
 import { Command, type CommandEntry, type CommandItem, type CommandRef } from "nsh/base";
 import { t, resolveLocalized } from "./i18n";
 import { zhEn } from "./training/locale";
+import { hasRunningVp, runningVpSession } from "./training/vpSessionStore";
 import { Kbd, TruncText } from "./kit";
 import { Icon, type IconName } from "./Icon";
 import { FilterEmpty } from "./layout";
@@ -54,6 +55,7 @@ import {
   openStudio,
   openToolPlugin,
   openTrdStudio,
+  openVp,
   paletteOpen,
   pickWorkspace,
   pluginsRevision,
@@ -136,6 +138,7 @@ function actions(): Action[] {
   const opts = navOpts();
   const spaceShortcut = (sp: Space) =>
     inStudio || activeSnippetStudio() || activeTrdStudio() ? undefined : shortcutForSpace(sp, opts);
+  const runningVp = hasRunningVp() ? runningVpSession() : null;
 
   const list: Action[] = [
     { id: "a:export-statements", category: "context", icon: "fileDown", label: t("palette.action.exportStatements"), keywords: ["pdf", "export", "statement", "statements", "导出", "题面册", "daochu", "timian"], run: () => s!.exportBook("statements"), when: () => inStudio },
@@ -281,6 +284,18 @@ function actions(): Action[] {
       contextWhen: () => !inStudio && curSpace === "snippets",
     },
     // ── Navigation / Jump actions ────────────────────────────────────────────
+    ...(runningVp
+      ? [
+          {
+            id: "a:resume-vp",
+            category: "nav" as const,
+            icon: "trophy" as const,
+            label: t("palette.action.resumeVp", { name: runningVp.contest_title || runningVp.contest_id }),
+            keywords: ["vp", "virtual", "resume", "continue", "board", "standings", "继续", "模拟赛", "榜单", runningVp.contest_title || "", runningVp.contest_id],
+            run: () => openVp(runningVp.id),
+          },
+        ]
+      : []),
     { id: "a:space-training", category: "nav", icon: "activity", label: t("space.training"), keywords: ["training", "dashboard", "calendar", "submissions", "训练", "看板", "xunlian"], shortcut: spaceShortcut("training"), run: () => goSpace("training"), when: () => hasWorkspace() && spaceEnabled("training") },
     { id: "a:space-notes", category: "nav", icon: "notebookPen", label: t("space.notes"), keywords: ["notes", "memo", "journal", "笔记", "复盘", "biji"], shortcut: spaceShortcut("notes"), run: () => goSpace("notes"), when: () => hasWorkspace() && spaceEnabled("notes") },
     { id: "a:space-info", category: "nav", icon: "compass", label: t("space.info"), keywords: ["info", "feed", "rss", "directory", "nav", "信息", "动态", "导航", "xinxi", "dongtai", "daohang"], shortcut: spaceShortcut("info"), run: () => goSpace("info"), when: () => spaceEnabled("info") },

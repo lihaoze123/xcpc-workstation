@@ -601,7 +601,7 @@ fn static_ui_metadata_no_muted_guardrail() {
         (
             "src/ui/info/BoardView.tsx",
             "board VP clock",
-            "formatClockHms(runningSession()",
+            "remaining: formatVpRemainingHm(",
         ),
         (
             "src/ui/info/BoardView.tsx",
@@ -680,6 +680,104 @@ fn static_ui_metadata_no_muted_guardrail() {
     assert!(
         violations.is_empty(),
         "v0.12 V2/V3 metadata & platform-dot guardrail violations:\n{}",
+        violations.join("\n")
+    );
+}
+
+#[test]
+fn static_ui_color_budget_guardrail() {
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut violations = Vec::new();
+
+    // R3: TitleBar must not render a running-VP pill.
+    let titlebar = std::fs::read_to_string(manifest.join("src/ui/TitleBar.tsx")).unwrap();
+    if titlebar.contains("titlebar-vp-pill") || titlebar.contains("hasRunningVp") {
+        violations.push(
+            "src/ui/TitleBar.tsx: VP pill is forbidden by v0.12 R3 (remove titlebar-vp-pill / hasRunningVp)".to_string(),
+        );
+    }
+
+    // R2: DifficultyCard must use uniform neutral gray 6pt bars (no tier colors).
+    let diff_card =
+        std::fs::read_to_string(manifest.join("src/ui/training/DifficultyCard.tsx")).unwrap();
+    if diff_card.contains("difficultyColor") {
+        violations.push(
+            "src/ui/training/DifficultyCard.tsx: tier-colored bars are forbidden by v0.12 R2 (use neutral gray)"
+                .to_string(),
+        );
+    }
+    if diff_card.contains("height: SPACE[8]") {
+        violations.push(
+            "src/ui/training/DifficultyCard.tsx: distribution bar height must be 6pt (SPACE[6]), not SPACE[8] (v0.12 R2)"
+                .to_string(),
+        );
+    }
+
+    // R2 & R5: PracticeTab list rows must not render DifficultyDot or red `x` for attempted status.
+    let practice_tab =
+        std::fs::read_to_string(manifest.join("src/ui/training/PracticeTab.tsx")).unwrap();
+    if practice_tab.contains("-diff-dot") {
+        violations.push(
+            "src/ui/training/PracticeTab.tsx: problem list rows must not render difficulty color dots (v0.12 R2)"
+                .to_string(),
+        );
+    }
+    if let Some(start) = practice_tab.find("function StatusMark")
+        && let Some(end) = practice_tab[start..].find("function PracticeRow")
+    {
+        let status_mark = &practice_tab[start..start + end];
+        if status_mark.contains("name=\"x\"") || status_mark.contains("tone=\"destructive\"") {
+            violations.push(
+                "src/ui/training/PracticeTab.tsx: StatusMark must not use red x for attempted status (v0.12 R5: use circleDashed + secondary-foreground)".to_string(),
+            );
+        }
+        if !status_mark.contains("circleDashed") {
+            violations.push(
+                "src/ui/training/PracticeTab.tsx: StatusMark must use circleDashed for attempted status (v0.12 R5)"
+                    .to_string(),
+            );
+        }
+    }
+
+    // R2 & R7: PracticeDetailPane difficulty value must be a plain-text dropdown (no bg-muted pill),
+    // and narrow detail section headings must not use TYPE.heading.
+    let detail_pane =
+        std::fs::read_to_string(manifest.join("src/ui/training/PracticeDetailPane.tsx")).unwrap();
+    if let Some(pos) = detail_pane.find("practice-detail-diff-pill") {
+        let snippet = &detail_pane[pos..detail_pane.len().min(pos + 200)];
+        if snippet.contains("`bg-muted ") || snippet.contains("\"bg-muted ") {
+            violations.push(
+                "src/ui/training/PracticeDetailPane.tsx: difficulty trigger must be plain-text dropdown without bg-muted pill (v0.12 R2)".to_string(),
+            );
+        }
+    }
+    if detail_pane.contains("TYPE.heading") {
+        violations.push(
+            "src/ui/training/PracticeDetailPane.tsx: narrow detail section titles must use TYPE.caption semibold secondary-foreground, not TYPE.heading (v0.12 R7)".to_string(),
+        );
+    }
+
+    // R5: miniWindow must use circleDashed + secondary-foreground for attempted status, never red x.
+    let mini_win =
+        std::fs::read_to_string(manifest.join("src/ui/practice/miniWindow.tsx")).unwrap();
+    if let Some(pos) = mini_win.find("const statusIconName") {
+        let snippet = &mini_win[pos..mini_win.len().min(pos + 500)];
+        if snippet.contains("\"x\"") || snippet.contains("\"destructive\"") {
+            violations.push(
+                "src/ui/practice/miniWindow.tsx: statusIconName/statusIconTone must not use red x for attempted status (v0.12 R5)".to_string(),
+            );
+        }
+        if !snippet.contains("circleDashed") {
+            violations.push(
+                "src/ui/practice/miniWindow.tsx: statusIconName must return circleDashed for attempted status (v0.12 R5)"
+                    .to_string(),
+            );
+        }
+    }
+
+    assert!(
+        violations.is_empty(),
+        "v0.12 R1/R2/R3/R5/R7 color budget guardrail violations:\n{}",
         violations.join("\n")
     );
 }

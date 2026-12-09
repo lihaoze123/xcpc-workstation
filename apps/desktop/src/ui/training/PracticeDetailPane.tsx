@@ -22,6 +22,7 @@ import type { PracticeEntry } from "./practiceGroups";
 import { problemIdentity } from "./problemIdentity";
 import {
   formatTagLabel,
+  isPracticeDone,
   type PracticeStatus,
   type SubmissionViewRow,
   verdictDisplayLabel,
@@ -308,14 +309,13 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
             {(vp) => (
               <View style={{ flex: 1, padding: SPACE[20], gap: SPACE[16] }}>
                 <View style={{ gap: SPACE[4] }}>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
-                    <If when={vp().active}>
-                      <View class="bg-primary" style={{ width: 6, height: 6, borderRadius: RADIUS.full, flexShrink: 0 }} />
+                  <If when={vp().active}>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
                       <Text style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], numberOfLines: 1 }} class="text-secondary-foreground">
                         {t("training.practice.remaining", { time: formatClockHms(vp().remainingSec) })}
                       </Text>
-                    </If>
-                  </View>
+                    </View>
+                  </If>
                   <TruncText style={{ ...TYPE.title, fontWeight: FONT_WEIGHT.semibold, numberOfLines: 2, textOverflow: "ellipsis" }} class="text-foreground">
                     {vp().title}
                   </TruncText>
@@ -346,10 +346,32 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
       >
         {() => {
           const e = () => entry()!;
-          const codeText = () => (e().vp ? e().code : identity()?.code) || "";
+          const rawCode = () => (e().vp ? e().code : identity()?.code) || "";
+          const detailTitle = () => {
+            let base = (identity()?.title || e().title || "").trim();
+            const c = rawCode().trim();
+            if (base && c && base.toLowerCase().startsWith(c.toLowerCase())) {
+              const rest = base.slice(c.length).replace(/^[\s.:：\-—]+/, "").trim();
+              if (rest) base = rest;
+            }
+            if (e().vp && base) {
+              const lbl = e().vp!.label.trim();
+              if (lbl && base.toLowerCase().startsWith(lbl.toLowerCase())) {
+                const rest = base.slice(lbl.length).replace(/^[\s.:：\-—]+/, "").trim();
+                if (rest) base = rest;
+              }
+            }
+            return base || c || e().code || e().key;
+          };
+          // R7: small identity line only when distinct from the large title (omitted for local/manual problems).
+          const codeText = () => {
+            const c = rawCode().trim();
+            if (!c) return "";
+            return c.toLowerCase() === detailTitle().trim().toLowerCase() ? "" : c;
+          };
           return (
             <View style={{ flex: 1, minHeight: 0, flexDirection: "column" }}>
-              {/* 1. Title + single-line actions (S2) */}
+              {/* 1. Title + single-line actions (S2 / R7) */}
               <View
                 class="border-b border-border"
                 style={{
@@ -360,26 +382,28 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
                 }}
               >
                 <View style={{ gap: SPACE[2], minWidth: 0 }}>
-                  <View style={{ minHeight: 16, flexDirection: "row", alignItems: "center", gap: SPACE[12], minWidth: 0 }}>
-                    <If when={codeText()}>
-                      <Text
-                        testID="practice-detail-code"
-                        style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], numberOfLines: 1, textOverflow: "ellipsis" }}
-                        class="text-secondary-foreground"
-                      >
-                        {codeText()}
-                      </Text>
-                    </If>
-                    <If when={limitsLabel()}>
-                      <Text
-                        testID="practice-detail-limits"
-                        style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], numberOfLines: 1 }}
-                        class="text-secondary-foreground"
-                      >
-                        {limitsLabel()}
-                      </Text>
-                    </If>
-                  </View>
+                  <If when={codeText() || limitsLabel()}>
+                    <View style={{ minHeight: 16, flexDirection: "row", alignItems: "center", gap: SPACE[12], minWidth: 0 }}>
+                      <If when={codeText()}>
+                        <Text
+                          testID="practice-detail-code"
+                          style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], numberOfLines: 1, textOverflow: "ellipsis" }}
+                          class="text-secondary-foreground"
+                        >
+                          {codeText()}
+                        </Text>
+                      </If>
+                      <If when={limitsLabel()}>
+                        <Text
+                          testID="practice-detail-limits"
+                          style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], numberOfLines: 1 }}
+                          class="text-secondary-foreground"
+                        >
+                          {limitsLabel()}
+                        </Text>
+                      </If>
+                    </View>
+                  </If>
                   <TruncText
                     testID="practice-detail-title"
                     tooltip={
@@ -390,7 +414,7 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
                     style={{ ...TYPE.title, fontWeight: FONT_WEIGHT.semibold, numberOfLines: 2, textOverflow: "ellipsis" }}
                     class="text-foreground"
                   >
-                    {identity()?.title || codeText() || e().title || e().code || e().key}
+                    {detailTitle()}
                   </TruncText>
                 </View>
 
@@ -450,14 +474,24 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
                   class="border-b border-border"
                   style={{ paddingHorizontal: SPACE[20], paddingVertical: SPACE[12] }}
                 >
-                  {/* Status */}
+                  {/* Status (R5: circle-dashed secondary-foreground for attempted, check chart-2 0.7 for ac, none for todo) */}
                   <PropRow label={t("training.practice.prop.status")} testID="practice-detail-prop-status">
                     <If
                       when={!props.readOnly}
                       else={
-                        <Text style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-foreground">
-                          {statusLabel(e().status)}
-                        </Text>
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6] }}>
+                          <If when={e().status === "attempted"}>
+                            <Icon name="circleDashed" size="sm" tone="secondary-foreground" />
+                          </If>
+                          <If when={isPracticeDone(e().status)}>
+                            <View style={{ opacity: 0.7 }}>
+                              <Icon name="check" size="sm" tone="chart-2" />
+                            </View>
+                          </If>
+                          <Text style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-foreground">
+                            {statusLabel(e().status)}
+                          </Text>
+                        </View>
                       }
                     >
                       <AppMenu
@@ -480,6 +514,14 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
                               ...colorTransition(),
                             }}
                           >
+                            <If when={e().status === "attempted"}>
+                              <Icon name="circleDashed" size="sm" tone="secondary-foreground" />
+                            </If>
+                            <If when={isPracticeDone(e().status)}>
+                              <View style={{ opacity: 0.7 }}>
+                                <Icon name="check" size="sm" tone="chart-2" />
+                              </View>
+                            </If>
                             <Text style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-foreground">
                               {statusLabel(e().status)}
                             </Text>
@@ -544,10 +586,11 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
                           trigger={
                             <View
                               testID="practice-detail-diff-pill"
-                              class={`bg-muted hover:bg-accent ${FOCUS_RING}`}
+                              class={`hover:bg-muted ${FOCUS_RING}`}
                               style={{
                                 height: CONTROL.sm,
                                 paddingHorizontal: SPACE[8],
+                                marginLeft: -SPACE[8],
                                 borderRadius: RADIUS.sm,
                                 flexDirection: "row",
                                 alignItems: "center",
@@ -597,9 +640,9 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
                   </PropRow>
                 </View>
 
-                {/* 3. Submissions timeline */}
-                <View class="border-b border-border" style={{ paddingHorizontal: SPACE[20], paddingVertical: SPACE[16], gap: SPACE[8] }}>
-                  <Text style={{ ...TYPE.heading, numberOfLines: 1 }} class="text-foreground">
+                {/* 3. Submissions timeline (R7: caption semibold secondary-foreground, no section dividers) */}
+                <View style={{ paddingHorizontal: SPACE[20], paddingTop: SPACE[20], paddingBottom: SPACE[8], gap: SPACE[8] }}>
+                  <Text style={{ ...TYPE.caption, fontWeight: FONT_WEIGHT.semibold, numberOfLines: 1 }} class="text-secondary-foreground">
                     {t("training.practice.detail.submissions")}
                   </Text>
                   <If
@@ -658,10 +701,10 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
                   </If>
                 </View>
 
-                {/* 4. Linked Notes */}
+                {/* 4. Linked Notes (R7: caption semibold secondary-foreground, no section dividers) */}
                 <If when={notesEnabled()}>
-                  <View class="border-b border-border" style={{ paddingHorizontal: SPACE[20], paddingVertical: SPACE[16], gap: SPACE[8] }}>
-                    <Text style={{ ...TYPE.heading, numberOfLines: 1 }} class="text-foreground">
+                  <View style={{ paddingHorizontal: SPACE[20], paddingTop: SPACE[20], paddingBottom: SPACE[8], gap: SPACE[8] }}>
+                    <Text style={{ ...TYPE.caption, fontWeight: FONT_WEIGHT.semibold, numberOfLines: 1 }} class="text-secondary-foreground">
                       {t("training.practice.detail.notes")}
                     </Text>
                     <View style={{ gap: SPACE[4] }}>
@@ -714,8 +757,8 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
 
                 {/* 5. Sources (contest / sheet / active VP finish) */}
                 <If when={Boolean(e().contest || e().sheet || e().vp)}>
-                  <View style={{ paddingHorizontal: SPACE[20], paddingVertical: SPACE[16], gap: SPACE[8] }}>
-                    <Text style={{ ...TYPE.heading, numberOfLines: 1 }} class="text-foreground">
+                  <View style={{ paddingHorizontal: SPACE[20], paddingTop: SPACE[20], paddingBottom: SPACE[8], gap: SPACE[8] }}>
+                    <Text style={{ ...TYPE.caption, fontWeight: FONT_WEIGHT.semibold, numberOfLines: 1 }} class="text-secondary-foreground">
                       {t("training.practice.detail.sources")}
                     </Text>
                     <View style={{ gap: SPACE[4] }}>

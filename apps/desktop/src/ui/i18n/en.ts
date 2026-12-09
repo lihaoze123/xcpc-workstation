@@ -341,6 +341,7 @@ export const en: Record<MessageKey, string> = {
   "palette.action.switchWorkspace": "Switch Workspace",
   "palette.action.newWorkspace": "New Workspace",
   "palette.action.closeWorkspace": "Close Workspace",
+  "palette.action.resumeVp": "Resume VP: {name}",
 
   // ── Settings View ──────────────────────────────────────────────────────────
   "settings.nav.workspace": "Workspace",
@@ -2135,6 +2136,7 @@ export const en: Record<MessageKey, string> = {
   "info.board.overview.duration": "Duration",
   "info.board.overview.round": "Round",
   "info.board.overview.problems": "Problems",
+  "info.board.problemsSection": "Problems",
   "info.board.problemsCount": "{count} problems",
   "info.board.importLocal": "Import from file",
   "info.board.importFile": "Import File (.srk.json / .zip)",

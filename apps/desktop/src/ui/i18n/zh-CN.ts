@@ -339,6 +339,7 @@ export const zhCN = {
   "palette.action.switchWorkspace": "切换工作区",
   "palette.action.newWorkspace": "新建工作区",
   "palette.action.closeWorkspace": "关闭工作区",
+  "palette.action.resumeVp": "继续 VP：{name}",
 
   // ── Settings View ──────────────────────────────────────────────────────────
   "settings.nav.workspace": "工作区",
@@ -2133,6 +2134,7 @@ export const zhCN = {
   "info.board.overview.duration": "时长",
   "info.board.overview.round": "场次",
   "info.board.overview.problems": "题数",
+  "info.board.problemsSection": "题目",
   "info.board.problemsCount": "{count} 题",
   "info.board.importLocal": "从文件导入",
   "info.board.importFile": "选择文件（.srk.json / .zip）",

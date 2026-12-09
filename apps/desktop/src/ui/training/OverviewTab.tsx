@@ -6,10 +6,11 @@
 import { cleanup, computed, Scroll, signal, Text, View, type JSX } from "nsh";
 import { Preview } from "xcpc-workstation/native";
 import { resolveLocalized, t } from "../i18n";
+import { Icon } from "../Icon";
 import { FOCUS_RING, IconBtn, Segmented, tip, TruncText } from "../kit";
 import { showToast } from "../Toast";
 import { PanelAnchorSpacer } from "../layout";
-import { CONTROL, LINE_HEIGHT, RADIUS, SPACE, TOOLBAR, TYPE } from "../tokens";
+import { colorTransition, CONTROL, LINE_HEIGHT, RADIUS, SPACE, TOOLBAR, TYPE } from "../tokens";
 import type { VpSession } from "../info/types";
 import { DifficultyCard } from "./DifficultyCard";
 import { TagDistributionCard } from "./DistributionsRow";
@@ -39,14 +40,14 @@ function formatRemainingHm(seconds: number): string {
   return `${h}:${String(m).padStart(2, "0")}`;
 }
 
-/** S10: replaces 「下一场」 while a VP is running: 「进行中  比赛名  剩余 h:mm」. */
+/** R4: unique cross-page VP summary above stats: 「进行中  比赛名  剩余 h:mm」, click opens live board, hover reveals ↗. */
 function LiveVpLine(props: { session: VpSession; onPress?: () => void }) {
   return (
     <View
       testID="training-live-vp-line"
       onPress={props.onPress}
       tooltip={tip(props.session.contest_title || props.session.contest_id)}
-      class={`hover:bg-muted active:bg-accent ${FOCUS_RING}`}
+      class={`group hover:bg-muted active:bg-accent ${FOCUS_RING}`}
       style={{
         flexDirection: "row",
         alignItems: "center",
@@ -57,6 +58,7 @@ function LiveVpLine(props: { session: VpSession; onPress?: () => void }) {
         paddingLeft: SPACE[12],
         paddingRight: SPACE[12],
         borderRadius: RADIUS.md,
+        ...colorTransition(),
       }}
     >
       <Text style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis", flexShrink: 0 }} class="text-secondary-foreground">
@@ -68,6 +70,9 @@ function LiveVpLine(props: { session: VpSession; onPress?: () => void }) {
       <Text style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis", flexShrink: 0, fontVariant: ["tabular-nums"] }} class="text-secondary-foreground">
         {t("training.practice.remaining", { time: formatRemainingHm(runningVpRemaining()) })}
       </Text>
+      <View testID="training-live-vp-arrow" class="opacity-0 group-hover:opacity-100" style={{ flexShrink: 0, ...colorTransition() }}>
+        <Icon name="externalLink" size="sm" tone="secondary-foreground" />
+      </View>
     </View>
   );
 }
@@ -501,6 +506,14 @@ export function OverviewTab(props: {
               <>
                 {/* Header + progress band read as one block */}
                 <View style={{ gap: SPACE[24] }}>
+                  <If when={props.runningVp && props.runningVp.ended_at == null ? props.runningVp : undefined}>
+                    {(vp) => (
+                      <LiveVpLine
+                        session={vp()}
+                        onPress={() => props.onOpenVp?.(vp().id)}
+                      />
+                    )}
+                  </If>
                   <View testID="training-overview-band" style={{ flexDirection: "row", gap: SPACE[24] }}>
                     <HeaderMetric
                       testID="training-kpi-total"
@@ -521,20 +534,8 @@ export function OverviewTab(props: {
                       sub={t("training.kpi.subsCount", { count: cur().kpi.today_submissions })}
                     />
                   </View>
-                  <If
-                    when={props.runningVp && props.runningVp.ended_at == null ? props.runningVp : undefined}
-                    else={
-                      <If when={props.nextContest}>
-                        {(c) => <NextContestLine contest={c()} onPress={props.onOpenSchedule} />}
-                      </If>
-                    }
-                  >
-                    {(vp) => (
-                      <LiveVpLine
-                        session={vp()}
-                        onPress={() => props.onOpenPractice?.(vp().contest_id)}
-                      />
-                    )}
+                  <If when={!(props.runningVp && props.runningVp.ended_at == null) && props.nextContest}>
+                    <NextContestLine contest={props.nextContest!} onPress={props.onOpenSchedule} />
                   </If>
                   <If when={props.progression}>
                     {(prog) => (

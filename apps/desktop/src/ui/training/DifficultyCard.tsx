@@ -1,10 +1,10 @@
-// "难度" block of the overview's 难度与标签 section (Phase 11E, v0.12 V3): solved problems per
-// self-rated level (很简单 .. 很难, then 未评定), tier-colored bars (neutral gray for unrated),
-// length = count; hover brightens, click drills into 做题 filtered to that level.
+// "难度" block of the overview's 难度与标签 section (Phase 11E, v0.12 R2): solved problems per
+// self-rated level (很简单 .. 很难, then 未评定), uniform neutral gray bars (6pt height, no tier
+// colors, no highlight on max bar), length = count; click drills into 做题 filtered to that level.
 
-import { Text, View } from "nsh";
+import { colorScheme, Text, View } from "nsh";
 import { locale, t } from "../i18n";
-import { difficultyColor, FOCUS_RING, TruncText } from "../kit";
+import { FOCUS_RING, TruncText } from "../kit";
 import { SectionEmpty } from "../layout";
 import { DIFFICULTY_LEVELS, difficultyLabel } from "../logic";
 import { SubTitle } from "./OverviewSection";
@@ -12,18 +12,21 @@ import type { DifficultyDistribution } from "./types";
 
 import { colorTransition, CONTROL, RADIUS, SPACE, TYPE } from "../tokens";
 
-/** One distribution row: label, tier-colored bar (neutral gray for unrated), count. */
+const BAR_LIGHT = "#A1A1AA";
+const BAR_DARK = "#52525B";
+
+/** One distribution row: label, uniform neutral gray 6pt bar, right-aligned foreground count. */
 function DistributionRow(props: {
   label: string;
   count: number;
   max: number;
   labelWidth: number;
-  barColor?: string;
   muted?: boolean;
   onPress?: () => void;
   testID?: string;
 }) {
   const pct = () => (props.count > 0 ? Math.max(2, (props.count / props.max) * 100) : 0);
+  const barColor = () => (colorScheme() === "dark" ? BAR_DARK : BAR_LIGHT);
   return (
     <View
       testID={props.testID}
@@ -46,15 +49,16 @@ function DistributionRow(props: {
       >
         {props.label}
       </TruncText>
-      <View style={{ flex: 1, height: SPACE[8] }}>
+      <View style={{ flex: 1, height: SPACE[6] }}>
         <If when={props.count > 0}>
           <View
-            class={props.muted ? "bg-muted-foreground/35" : "opacity-85 group-hover:opacity-100"}
+            testID={props.testID ? `${props.testID}-bar` : undefined}
+            class={props.muted ? "opacity-60" : "opacity-90 group-hover:opacity-100"}
             style={{
               width: `${pct()}%`,
-              height: SPACE[8],
+              height: SPACE[6],
               borderRadius: RADIUS.xs,
-              backgroundColor: props.muted ? undefined : props.barColor,
+              backgroundColor: barColor(),
               ...colorTransition(),
             }}
           />
@@ -98,7 +102,6 @@ export function DifficultyCard(props: {
                 count={levels()[d() - 1] ?? 0}
                 max={maxCount()}
                 labelWidth={labelWidth()}
-                barColor={difficultyColor(d())}
                 onPress={() => props.onSelectLevel?.(d())}
               />
             )}
