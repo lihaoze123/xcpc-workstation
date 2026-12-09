@@ -447,7 +447,7 @@ function StepProcessDisclosure(props: {
   const runningTool = computed(() => props.step().tools.find((tc) => tc.status === "running"));
 
   const pinnedTools = computed(() =>
-    props.step().tools.filter((tc) => tc.status === "error" || Boolean(tc.imageDataUri)),
+    props.step().tools.filter((tc) => Boolean(tc.imageDataUri)),
   );
 
   const summaryLabel = computed(() => {
@@ -521,11 +521,11 @@ function StepProcessDisclosure(props: {
           </Text>
         </View>
 
-        {/* When collapsed, still surface failed tools and thumbnail tools (D1) */}
+        {/* When collapsed, keep only rendered thumbnail tool rows visible; failed steps fold with the parent */}
         <If when={!open() && pinnedTools().length > 0}>
           <View style={{ paddingLeft: SPACE[12], gap: SPACE[4] }}>
             <Each of={pinnedTools()} key={(tc) => tc.id}>
-              {(tc) => <ToolCallRow item={tc} defaultExpanded={tc().status === "error"} />}
+              {(tc) => <ToolCallRow item={tc} />}
             </Each>
           </View>
         </If>
