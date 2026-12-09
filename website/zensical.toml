@@ -1,6 +1,6 @@
 [project]
 site_name = "XCPC Workstation"
-site_description = "本地优先的个人 XCPC 全流程工作站：多平台训练看板与成长体系、离线看榜与本地 VP、离线算法百科与动态阅读、算法模板与团队参考手册（TRD）、开放目录题库与 Typst 题面出版、题目构建与导出、插件生态与 MCP。"
+site_description = "本地优先的个人 XCPC 全流程工作站：多平台训练看板与成长体系、做题小窗与富文本笔记、离线看榜与本地 VP、离线算法百科、算法模板与团队参考手册（TRD）、内置 AI 助手与命令行、题面排版出版与题目构建。"
 site_url = "https://lihaoze123.github.io/xcpc-workstation/"
 repo_url = "https://github.com/lihaoze123/xcpc-workstation"
 repo_name = "lihaoze123/xcpc-workstation"
@@ -15,13 +15,12 @@ nav = [
   { "快速开始" = [
     "getting-started/index.md",
     { "下载与安装" = "getting-started/installation.md" },
+    { "C++ 与编辑器环境配置" = "getting-started/cpp-environment.md" },
     { "快速上手" = "getting-started/quickstart.md" },
-    { "字体配置" = "getting-started/fonts.md" },
   ] },
-  { "训练看板" = [
+  { "训练与做题" = [
     "training/index.md",
-    { "数据视图与记录" = "training/dashboard.md" },
-    { "做题小窗与接题" = "training/practice-workbench.md" },
+    { "做题队列与悬浮小窗" = "training/practice-workbench.md" },
     { "成长：技能树、题单与成就" = "training/progression.md" },
   ] },
   { "笔记" = "notes/index.md" },
@@ -31,45 +30,53 @@ nav = [
     { "离线看榜与本地 VP" = "info/boards-and-vp.md" },
     { "离线算法百科" = "info/wiki.md" },
   ] },
-  { "算法模板与参考手册" = [
+  { "算法库与手册" = [
     "templates-trd/index.md",
     { "算法模板与单文件展开" = "templates-trd/snippets.md" },
     { "三源自动验证" = "templates-trd/verification.md" },
     { "团队参考手册（TRD）" = "templates-trd/trd.md" },
   ] },
-  { "题库与出版" = [
-    { "工作区与开放目录" = "publishing/workspace.md" },
-    { "题库组织与检索" = "publishing/library.md" },
-    { "出版工作室" = "publishing/studio.md" },
-    { "模板与主题定制" = "publishing/templates.md" },
-    { "组卷与定稿归档" = "publishing/contests.md" },
-  ] },
-  { "题目构建与导出" = [
-    "problem-build/index.md",
-    { "传统题与严格验收" = "problem-build/traditional.md" },
-    { "交互、通信与 OI 子任务" = "problem-build/interactive-and-oi.md" },
-    { "数据包导入与导出" = "problem-build/import-export.md" },
-  ] },
-  { "插件生态与开发" = [
-    "plugins/index.md",
-    { "开发工作流与 CLI" = "plugins/development.md" },
-    { "工具插件（无头与 WebView）" = "plugins/tool-plugins.md" },
-    { "排版模板插件" = "plugins/template-plugins.md" },
-    { "训练成长包插件" = "plugins/training-packs.md" },
-    { "OJ 数据源与扩展点" = "plugins/oj-and-extensions.md" },
-    { "安全边界与信任门控" = "plugins/security.md" },
-  ] },
-  { "CLI 与 AI Agent" = [
+  { "AI 与命令行" = [
     { "内置 AI 助手" = "cli-mcp/builtin-ai.md" },
     { "命令行手册（CLI）" = "cli-mcp/cli.md" },
     { "MCP 服务接入" = "cli-mcp/mcp.md" },
     { "官方 AI Skill" = "cli-mcp/skills.md" },
   ] },
-  { "参考与排障" = [
-    { "配置文件速查" = "reference/workspace-files.md" },
-    { "快捷键速查" = "reference/shortcuts.md" },
-    { "开发者诊断与可访问性" = "reference/diagnostics.md" },
-    { "常见问题（FAQ）" = "reference/faq.md" },
+  { "命题与出版" = [
+    { "题面排版与组卷" = [
+      { "工作区与开放目录" = "publishing/workspace.md" },
+      { "题库组织与检索" = "publishing/library.md" },
+      { "出版工作室" = "publishing/studio.md" },
+      { "模板与主题定制" = "publishing/templates.md" },
+      { "字体配置" = "publishing/fonts.md" },
+      { "组卷与定稿归档" = "publishing/contests.md" },
+    ] },
+    { "题目构建与数据包" = [
+      "problem-build/index.md",
+      { "传统题与严格验收" = "problem-build/traditional.md" },
+      { "交互、通信与 OI 子任务" = "problem-build/interactive-and-oi.md" },
+      { "数据包导入与导出" = "problem-build/import-export.md" },
+    ] },
+  ] },
+  { "开发与参考" = [
+    { "扩展与工具箱" = [
+      { "扩展安装与选手工具箱" = "reference/extensions-and-tools.md" },
+    ] },
+    { "参考与排障" = [
+      { "配置文件速查" = "reference/workspace-files.md" },
+      { "快捷键速查" = "reference/shortcuts.md" },
+      { "开发者诊断与可访问性" = "reference/diagnostics.md" },
+      { "常见问题（FAQ）" = "reference/faq.md" },
+    ] },
+    { "插件开发（SDK）" = [
+      "plugins/index.md",
+      { "开发工作流与 CLI" = "plugins/development.md" },
+      { "工具插件（无头与 WebView）" = "plugins/tool-plugins.md" },
+      { "排版模板插件" = "plugins/template-plugins.md" },
+      { "训练成长包插件" = "plugins/training-packs.md" },
+      { "OJ 数据源与扩展点" = "plugins/oj-and-extensions.md" },
+      { "安全边界与信任门控" = "plugins/security.md" },
+    ] },
   ] },
 ]
 

@@ -2,65 +2,62 @@
 title: "Progression: Skill Tree, Sheets & Achievements"
 ---
 
-# Progression: Skill Tree, Sheets & Achievements
+# Progression: Skill Tree, Sheets &amp; Achievements
 
-In the desktop **Training** space, top-level tabs sit flat as **Overview / Practice / Skill Tree / Achievements**, while **Problem Sheets** live inside the **Practice** left sidebar so you can inspect and solve sheet problems with the same detail pane and practice window. Progression is derived from your **full-history training data** (`oj_sync.db`, the workspace problem library, `training/logs.jsonl`, and verified Algorithm Snippets), independent of the Overview time-window filter, and is fully accessible via the `xcpc training` CLI and MCP tools.
+In the desktop **Training** space, top-level tabs sit flat as **Overview / Practice / Skill Tree / Achievements**, while **Problem Sheets** live inside the **Practice** left sidebar so you can inspect and solve sheet problems with the same detail pane and floating practice window. Progression is derived from your **full-history training data** (synced OJ submissions, manual logs, and verified Algorithm Snippets), independent of the Overview time window, and is fully exposed through the `xcpc training` CLI and MCP tools.
 
-![XCPC Workstation Progression View: Algorithm Skill Tree DAG canvas, domain progress sidebar, and node inspector](../assets/images/progression.png)
+![XCPC Workstation Skill Tree blueprint canvas: 4px progress bar nodes, grayscale mastery, primary highlight on selected and recommended nodes, and left domain recommendations](../assets/images/progression.png)
 
 ---
 
 ## Algorithm Skill Tree
 
-Ships with the built-in `builtin:xcpc-default` **10-domain, 110-node** horizontal DAG reconstructed from StudyingFather's Luogu Problem List taxonomy, covering the full competitive programming curriculum from fundamentals to computational geometry.
+Ships with the built-in `builtin:xcpc-default` horizontal DAG curriculum adapted from StudyingFather's Luogu Problem List taxonomy, covering the full competitive programming spectrum from fundamentals, data structures, dynamic programming, and graph theory to mathematics, strings, and computational geometry.
 
-### Unified 0–100 Proficiency & Single Counting Standard
+### Blueprint Canvas &amp; Visual Hierarchy
 
-- **Rating-independent dual-path scoring**:
-  - **Path A (Problem Sheet Sections)**: When a node is bound to problem sheet sections, required/optional problem completion drives its proficiency score;
-  - **Path B (Cross-Platform Tag Solves)**: Solved problems across all platforms accumulate proficiency by matching algorithm tags;
-  - The higher path wins and receives a `+15` bonus from linked verified workspace **Algorithm Snippets** (`snippets/`), mapping to **5 proficiency levels**: `untouched` / `learning` / **`novice` / `familiar` / `proficient`**.
-- **Single lit/proficient definition**: Proven progress, inferred proficiency (triggered when downstream skills reach `familiar`), and manual `proficient` overrides all share one consistent definition across the Skill Tree canvas, domain sidebar, Overview progress band, and Milestone Achievements.
-- **Layered presentation**: Both the domain sidebar header and the Overview progress band show **Skills x / 110** with a progress bar. Canvas node cards convey level only, while provenance ("Solved N problems", "Inferred from X", or "Manually marked") appears exclusively in the right-hand inspector.
+- **Clean blueprint presentation**: Each node card pairs its title with a crisp `4px` progress bar and restrained grayscale shading across five proficiency levels (`untouched` / `learning` / `novice` / `familiar` / `proficient`). Only the **currently selected node** and the **next recommended node** are highlighted in the primary accent color so your eyes land immediately on where you are and what to tackle next.
+- **Unified 0–100 proficiency &amp; single counting standard**:
+  - Scoring is completely independent of platform ratings: each node takes the higher of **bound sheet section completion** and **cross-platform tag solves**, plus a bonus from linked verified workspace [Algorithm Snippets](../templates-trd/snippets.md).
+  - Proven progress, proficiency inferred from downstream nodes (once a downstream topic reaches `familiar`), and manual `proficient` marks all share one consistent counting rule across the Skill Tree canvas, domain rail, Overview progress band, and Achievements.
+  - Provenance details ("Solved N problems", "Inferred from X", or "Manually marked") live in the right-hand node inspector, keeping the canvas uncluttered.
 
-### Recommendations & Manual Overrides
+### Left Domain Rail Recommendations &amp; Manual Overrides
 
-- **Domain and node recommendations**: Under the domain list on the left, **Recommended problems** lists up to 3 problems for the current domain, whether or not a node is selected (clicking adds the problem to Practice and selects it, while hovering reveals an external OJ link); selecting a node opens the right-hand inspector with prerequisites, linked sheet sections, verified snippets, and targeted practice problems.
-- **Per-node and per-domain overrides**: Open the `⋯` menu on a node or domain inspector to mark a node as **Learning** or **Proficient**, use **Mark Domain Proficient** to batch-mark a domain, or **Reset to Auto** at any time.
-- **Zero-pollution atomic storage**: All manual overrides are written atomically to `<workspace>/training/skill-states.toml` with RFC 3339 `marked_at` timestamps and never modify `problem.toml`.
+- **Click-to-practice domain recommendations**: Below the domain list on the left rail, **Recommended problems** surfaces up to three targeted problems for the active domain. Click any recommendation to add it to **Training → Practice** and select it immediately, or hover to reveal the **`↗`** button that opens the original OJ problem page in your browser. Selecting a node opens the right-hand inspector with prerequisites, linked sheet sections, verified Algorithm Snippets, offline wiki articles, and targeted practice problems.
+- **Per-node and per-domain overrides**: For fundamentals you already know outside synced platforms, open the `⋯` menu on any node or domain inspector to mark it **Learning** or **Proficient**, batch-mark an entire domain via **Mark Domain Proficient**, or **Reset to Auto** anytime. Manual overrides are stored atomically in `<workspace>/training/skill-states.toml` and tracked cleanly with your workspace.
 
 ---
 
 ## Problem Sheets
 
-Problem Sheets unify three sources in ascending order of precedence:
+Browse and solve Problem Sheets directly from the **Training → Practice** left sidebar. Three sheet layers merge in ascending order of precedence:
 
-1. **Built-in sheet `builtin:sfoi-luogu`**: Adapted from **StudyingFather**'s [SFOI-Team/luogu-problem-list](https://github.com/SFOI-Team/luogu-problem-list) v2.0 (110 sections, 725 problems), shared under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) and [SATA](https://github.com/zTrix/sata-license). Author attribution, source links, and license notices are displayed in both the desktop UI footer and CLI.
-2. **Plugin sheets (`training_pack`)**: Declarative topic sheets shipped by installed `training_pack` plugins.
-3. **Workspace editable sheets (`training/sheets/*.toml`)**: Personal or team sheets tracked in Git inside the workspace; matching IDs override lower-priority sources.
+1. **Built-in sheet `builtin:sfoi-luogu`**: Adapted from **StudyingFather**'s [SFOI-Team/luogu-problem-list](https://github.com/SFOI-Team/luogu-problem-list) v2.0, shared under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) and [SATA](https://github.com/zTrix/sata-license). Author attribution, source links, and license notices are displayed in both the UI footer and CLI.
+2. **Plugin sheets (`training_pack`)**: Declarative topic sheets provided by installed `training_pack` extensions.
+3. **Workspace custom sheets (`training/sheets/*.toml`)**: Personal or team sheets tracked in Git inside your workspace; matching IDs override lower-priority sources.
 
-### Counting & Workflow
+### Counting &amp; Solving Loop
 
-- **Strict solve counting**: The sheet sidebar, section headers, and overall progress always count **solved problems / total problems** (independent of skill-tree inference).
-- **Runtime AC derivation**: Per-problem AC status is derived at runtime from `oj_sync.db`, the workspace library, and `training/logs.jsonl` — personal progress is never written into `training/sheets/*.toml`.
-- **Streamlined practice loop**: Rows display native difficulty dots and labels from synced metadata. Clicking a row opens a workspace library problem, or else the problem's OJ page. Hover an unsolved problem and click **+** to add it to Practice (under a group named after the sheet), alongside one-click local AC toggling and bidirectional navigation between sheet sections and skill tree nodes.
+- **Strict solve counting**: Sheet progress always counts actual solved problems divided by total problems (independent of skill-tree inference). Solve status is derived at runtime from OJ sync and local logs without writing personal progress back into sheet files.
+- **Direct practice loop**: Hover any unsolved row and click **+** to add it to your **Practice** queue (grouped under the sheet's name) and solve it in the floating window, toggle local AC status in one click, or jump bidirectionally between sheet sections and Skill Tree nodes.
 
 ---
 
 ## Milestone Achievements
 
-Ships with **42** built-in declarative achievements powered by **26 declarative metric primitives**:
+Achievements are computed automatically from your full training history:
 
-- **19 four-tier badges** (Bronze I / Silver II / Gold III / Max IV double-ring): Covering solve volume, active streaks, high-difficulty breakthroughs, multi-platform practice, domain mastery, problem-sheet completion, and verified snippets;
-- **15 highlight milestones** and **8 hidden achievements** (including 3 problem-sheet milestones);
-- **Deterministic date backtracking**: Evaluates full submission history, sheet records, inferred/manual `marked_at` timestamps, and workspace artifact timestamps in ascending chronological order to determine exact unlock dates and trigger problems;
-- **Thresholds use your own difficulty**: Achievements with a difficulty threshold (Medium, Hard, or Very hard and above) only count the difficulty you rated yourself (`training/difficulty.toml`, or the matching library problem's `difficulty`); unrated problems are not counted and platform-native difficulty is never used.
+- **Multi-tier badges** (Bronze I / Silver II / Gold III / Max IV double-ring): Covering solve volume, active streaks, high-difficulty breakthroughs, multi-platform breadth, domain mastery, sheet completion, and verified snippets.
+- **Highlight milestones &amp; hidden achievements**: Capturing memorable moments and surprises along the way.
+- **Deterministic date backtracking**: Evaluates full submission history, sheet records, manual skill timestamps, and workspace artifacts in chronological order to pinpoint exact unlock dates and trigger problems.
+- **Self-rated difficulty thresholds**: Achievements requiring Medium, Hard, or Very hard solves count only your own self-rated difficulty (see [Rating Difficulty](./index.md#rating-difficulty)); unrated problems and platform-native ratings are excluded.
 
 ---
 
 ## Workspace Customization (`training/progression.toml`)
 
-Without writing a plugin, create `training/progression.toml` in your workspace to switch to a plugin-provided preset, disable built-in or plugin sheets, add custom tag aliases, or overlay custom nodes and declarative achievements onto the base graph:
+Without writing a plugin, create `training/progression.toml` in your workspace to switch to a plugin-provided preset, hide built-in or plugin sheets, add personal tag aliases, or overlay custom nodes and declarative achievements:
 
 ```toml
 # Switch to a preset provided by an installed training_pack plugin (defaults to "builtin:xcpc-default")
@@ -69,7 +66,7 @@ preset = "plugin:my-training-pack/icpc-sprint"
 # Optional: hide built-in or plugin sheets and exclude them from proficiency/recommendations/achievements
 disabled_sheets = ["builtin:sfoi-luogu"]
 
-# Add custom tag aliases to existing nodes to match fine-grained library or OJ tags
+# Add custom tag aliases to existing nodes to match fine-grained OJ tags
 [tag_aliases]
 segtree = ["segment-tree", "zkw-segtree"]
 
@@ -82,64 +79,30 @@ prereqs = ["dp-cht"]
 tags = ["slope-trick"]
 ```
 
-For the complete configuration schema and all 26 declarative achievement metrics, see [Training Pack Plugins](../plugins/training-packs.md) and [Configuration File Reference](../reference/workspace-files.md).
+For the complete configuration schema and declarative achievement metrics, see [Training Pack Plugins](../plugins/training-packs.md) and [Configuration Files](../reference/workspace-files.md).
 
 ---
 
 ## Progression CLI Reference
 
-All commands below belong to `xcpc training` and support the global `--json` flag; write operations are blocked under `--read-only`.
-
-### `xcpc training progression` — Inspect Skill Tree, Sheets & Achievements
-
-Computes and outputs full-history skill tree 0–100 proficiency, concrete recommended problems (`recommended_problems`), active problem sheets, linked verified Algorithm Snippets, and achievement progress with backtracked unlock dates:
+All commands below belong to `xcpc training` and support `--json`; write operations are blocked under `--read-only`.
 
 ```bash
-# Inspect progression using the workspace's active preset
+# Inspect skill tree proficiency, recommended problems, active sheets, and achievement dates
 xcpc training progression
-
-# Temporarily evaluate against a specific preset in JSON format
 xcpc training progression --preset builtin:xcpc-default --json
-```
 
-### `xcpc training skill-set` — Set or Clear a Skill Node's Manual Status
-
-Atomically updates `<workspace>/training/skill-states.toml` (recording `marked_at`) and prints the updated derived node state:
-
-```bash
-# Mark nodes as learning or proficient
+# Set or reset a single skill node (learning / proficient / auto)
 xcpc training skill-set dsu proficient
-xcpc training skill-set bbst learning
-
-# Revert to automatic derivation
 xcpc training skill-set bbst auto
-```
 
-### `xcpc training domain-set` — Batch-Set or Clear a Domain's Manual Status
-
-Batch-updates manual overrides for all nodes in a skill domain that have not yet reached the target status, or clears all manual overrides in that domain (atomically updates `<workspace>/training/skill-states.toml`):
-
-```bash
-# Mark all nodes in a domain as proficient
+# Batch-set or reset an entire skill domain
 xcpc training domain-set intro proficient
-
-# Clear all manual overrides in the domain and revert to automatic derivation
 xcpc training domain-set intro auto
-```
 
-### `xcpc training sheets` — Inspect & Manage Problem Sheets
-
-List active built-in, plugin, and workspace problem sheets with completion progress and attribution metadata, or create and extend workspace sheets under `training/sheets/`:
-
-```bash
-# List all active problem sheets (with source, progress, and attribution summary)
+# List, inspect, or create workspace problem sheets
 xcpc training sheets list
-xcpc training sheets list --json
-
-# Show sections, per-problem AC status, and full attribution/license details
 xcpc training sheets show builtin:sfoi-luogu
-
-# Create a workspace sheet and append an item
 xcpc training sheets create my-dp-sprint --name "动态规划专项" --name-en "DP Sprint"
 xcpc training sheets add-item my-dp-sprint linear-dp \
   --platform luogu \
@@ -152,5 +115,6 @@ xcpc training sheets add-item my-dp-sprint linear-dp \
 
 ## Next Steps
 
-- Explore the Overview dashboard, Submissions search, and manual logging: [Dashboard Views & Manual Logging](./dashboard.md)
+- View the training overview dashboard, multi-platform sync, and self-rated difficulty: [Overview &amp; Multi-Platform Sync](./index.md)
+- Jump from sheets and recommendations straight into local solving: [Practice Queue &amp; Floating Window](./practice-workbench.md)
 - Package and share custom skill tree presets, sheets, and achievements: [Training Pack Plugins](../plugins/training-packs.md)

@@ -4,18 +4,25 @@ title: Official AI Skills Guide
 
 # Official AI Skills Guide
 
-In addition to the underlying [MCP Server](./mcp.md) and [CLI](./cli.md), XCPC Workstation provides four official AI Skills that codify engineering workflows for Problem Authoring & Export, post-contest review & training planning, Algorithm Snippets & Team Reference Document (TRD) curation, and plugin development into reusable agent instructions.
+In addition to the underlying [MCP Server](./mcp.md) and [CLI](./cli.md), XCPC Workstation provides four official AI Skills that codify engineering workflows for post-contest review & training planning, Algorithm Snippets & Team Reference Document (TRD) curation, Problem Authoring & Export, and plugin development into reusable agent instructions.
 
 ---
 
-## Installation & Activation
+## Activation & Installation
 
-### 1. Install the Built-in Official Skills via `xcpc init --with-skills`
+### 1. Desktop Built-in AI Assistant (Out of the Box)
 
-Passing `--with-skills` when initializing a workspace atomically writes both embedded official Skills — **`xcpc-problem-creator`** and **`xcpc-training-review`** — into `.agents/skills/`:
+All **4 official Skills** (`xcpc-training-review`, `xcpc-trd-curator`, `xcpc-problem-creator`, and `xcpc-plugin-creator`) are built directly into the desktop [Built-in AI Assistant](./builtin-ai.md) with zero setup:
+
+- Open the right-side AI companion panel and type `/` to invoke any official Skill on demand.
+- To customize or override a built-in Skill, place a matching directory under `<workspace>/skills/<name>/SKILL.md` or `<dataDir>/skills/<name>/SKILL.md`.
+
+### 2. External AI Clients via `xcpc init --with-skills`
+
+When working with external MCP clients (Claude Desktop, Cursor, Codex, etc.), passing `--with-skills` during workspace initialization atomically writes the two embedded workspace Skills — **`xcpc-problem-creator`** and **`xcpc-training-review`** — into `.agents/skills/`:
 
 ```bash
-# Initialize an empty workspace and install the built-in official Skills
+# Initialize an empty workspace and install the built-in workspace Skills
 xcpc init ./my-contest --with-skills
 
 # Or include example problems and contests as well
@@ -39,20 +46,38 @@ This command writes the following 6 files:
 !!! note "Safe to Re-run"
     `xcpc init --with-skills` never overwrites an existing manually edited `AGENTS.md`, so it can safely be re-run in an existing workspace to install or refresh the built-in official Skill files.
 
-### 2. Install Additional Official Skills (`xcpc-trd-curator` & `xcpc-plugin-creator`)
+### 3. Installing the Remaining Two Skills for External Clients (`xcpc-trd-curator` & `xcpc-plugin-creator`)
 
-The repository's `skills/` directory maintains two additional official Skills:
+The repository's `skills/` directory also maintains the other two official Skills:
 
 - `skills/xcpc-trd-curator/SKILL.md`
 - `skills/xcpc-plugin-creator/SKILL.md`
 
-To use them in a workspace or globally, copy the corresponding directories into your workspace's `.agents/skills/` folder (or your AI client's global Skills directory). When paired with `xcpc mcp`, the agent automatically loads the relevant Skill upon recognizing a matching task.
+To use them in external AI clients, copy the corresponding directories into your workspace's `.agents/skills/` folder (or your AI client's global Skills directory). When paired with `xcpc mcp`, the agent automatically loads the relevant Skill upon recognizing a matching task.
 
 ---
 
 ## Overview of the Four Official Skills
 
-### 1. `xcpc-problem-creator` — Problem Authoring, Verification & Publishing
+### 1. `xcpc-training-review` — Post-Contest Review & Training Planning
+
+- **Scope**: Focused strictly on **post-contest review, weakness diagnosis, and knowledge crystallization** — never live-contest or practice-time coding or debugging.
+- **Core Workflow**:
+  1. **Post-Contest VP Review**: Call `info_list_vp_sessions` / `info_get_vp_detail` and `get_practice_view` to inspect submission timestamps, WA counts, stuck intervals, field solve rates, and medal-line gaps, diagnose problem ordering and penalty loss, bind VP contests or OJ problem IDs with `bind_practice` when needed, and write structured review notes to `notes/` via `write_note`.
+  2. **Weakness Diagnosis & Weekly Plan**: Combine `get_training_dashboard`, `get_training_progression`, `list_training_submissions`, and `list_upcoming_contests` to identify recurring mistakes, weak topics, and upcoming contest schedules; pair with self-rated difficulty (`set_training_difficulty`) to build weekly training plans, append targeted problems to `training/sheets/*.toml` via `add_problem_sheet_item`, and update domain proficiency via `set_domain_skill_status` as needed.
+  3. **Post-Contest Knowledge Capture**: Review upsolved problem notes via `list_notes` / `read_note` and distill reusable techniques, implementations, or formula cards into `snippets/` using `search_snippets`, `write_snippet`, and `verify_snippet`.
+- **Scope Boundary**: Post-contest review, planning, and knowledge curation only; XCPC Workstation deliberately does not expose local sample-run or stress-test execution tools over MCP, and this Skill never assists with live-contest or practice-time code writing or debugging.
+
+### 2. `xcpc-trd-curator` — Algorithm Snippets & Team Reference Document (TRD)
+
+- **Scope**: Curating and refactoring verifiable Algorithm Snippets (`snippets/`), maintaining cross-snippet dependencies and cascade verification, bundling single-file C++ for OJ submission, and composing printable Team Reference Documents (`trds/`).
+- **Core Workflow**:
+  1. **Add & Verify Snippets**: Check for duplicates via `search_snippets`, then use `write_snippet` to author valid C++ in `code.hpp` (starting with `#pragma once`, declaring dependencies directly via `#include "<slug>/code.hpp"` without maintaining a separate dependency list) and `notes.md` (also supporting code-free formula cards). Pair with `self` / `problem` / `library_checker` verification cases and confirm `passed` via `verify_snippet`.
+  2. **Refactor & Cascade Regression**: Before refactoring a foundational snippet, inspect `reverse_deps` and its cumulative short hash with `get_snippet`. After editing, always run `verify_snippet(slug, cascade: true)` to regress all downstream dependents; never delete failing `[[verify]]` entries to hide regressions.
+  3. **Single-File Bundling**: Expand modular snippets recursively into a single self-contained C++ file via `bundle_code` (or `xcpc bundle`), with optional compact comment-stripping mode.
+  4. **Compose & Finalize**: Arrange chapters and choose a template (`trd-compact` landscape multi-column / `trd-book` portrait handbook) with `compose_trd`, run `compile_and_diagnose(target: "trd")` to catch missing transitive or cyclic dependencies, spot-check the table of contents and cumulative hash margin with `render_page_png`, and lock the snapshot with `freeze_trd(strict: true)`.
+
+### 3. `xcpc-problem-creator` — Problem Authoring, Verification & Publishing
 
 - **Scope**: End-to-end creation or refactoring of competitive programming problems, covering **standard problems**, **stdio interactive problems (`interactor.cpp`)**, **multi-run communication problems (`runs = N`)**, and **OI subtasks / partial scoring (`[[subtask]]`)**.
 - **Core Workflow (7-Step Loop)**:
@@ -64,24 +89,6 @@ To use them in a workspace or globally, copy the corresponding directories into 
   6. **Strict Verification & Editorial**: Run full `build_package(mode: "verify")` to satisfy all hard gates (including slowest `std` runtime `≤ 50%` of time limit and acyclic subtask dependencies), then write `editorial.md` matching `std.cpp`.
   7. **Typesetting & Visual Inspection**: Run `compile_and_diagnose` to ensure zero statement/editorial errors or page overflows, then inspect formulas, sample tables, and pagination with `render_page_png`.
 - **Built-in Guardrails**: Strictly forbids silently relaxing `[limits]`, deleting failing tests or loosening `expect`/`score` to turn checks green, writing stub validators, silently overwriting hand-crafted sample outputs, or substituting `debug` mode for full `verify` acceptance.
-
-### 2. `xcpc-training-review` — Post-Contest Review & Training Planning
-
-- **Scope**: Focused strictly on **post-contest review, weakness diagnosis, and knowledge crystallization** — never live-contest or practice-time coding or debugging.
-- **Core Workflow**:
-  1. **Post-Contest VP Review**: Call `info_list_vp_sessions` / `info_get_vp_detail` and `get_practice_view` to inspect submission timestamps, WA counts, stuck intervals, field solve rates, and medal-line gaps, diagnose problem ordering and penalty loss, bind VP contests or OJ problem IDs with `bind_practice` when needed, and write structured review notes to `notes/` via `write_note`.
-  2. **Weakness Diagnosis & Weekly Plan**: Combine `get_training_dashboard`, `get_training_progression`, `list_training_submissions`, and `list_upcoming_contests` to identify recurring mistakes, weak topics, and upcoming contest schedules; pair with self-rated difficulty (`set_training_difficulty`) to build weekly training plans, append targeted problems to `training/sheets/*.toml` via `add_problem_sheet_item`, and update domain proficiency via `set_domain_skill_status` as needed.
-  3. **Post-Contest Knowledge Capture**: Review upsolved problem notes via `list_notes` / `read_note` and distill reusable techniques, implementations, or formula cards into `snippets/` using `search_snippets`, `write_snippet`, and `verify_snippet`.
-- **Scope Boundary**: Post-contest review, planning, and knowledge curation only; XCPC Workstation deliberately does not expose local sample-run or stress-test execution tools over MCP, and this Skill never assists with live-contest or practice-time code writing or debugging.
-
-### 3. `xcpc-trd-curator` — Algorithm Snippets & Team Reference Document (TRD)
-
-- **Scope**: Curating and refactoring verifiable Algorithm Snippets (`snippets/`), maintaining cross-snippet dependencies and cascade verification, bundling single-file C++ for OJ submission, and composing printable Team Reference Documents (`trds/`).
-- **Core Workflow**:
-  1. **Add & Verify Snippets**: Check for duplicates via `search_snippets`, then use `write_snippet` to author valid C++ in `code.hpp` (starting with `#pragma once`, declaring dependencies directly via `#include "<slug>/code.hpp"` without maintaining a separate dependency list) and `notes.md` (also supporting code-free formula cards). Pair with `self` / `problem` / `library_checker` verification cases and confirm `passed` via `verify_snippet`.
-  2. **Refactor & Cascade Regression**: Before refactoring a foundational snippet, inspect `reverse_deps` and its cumulative short hash with `get_snippet`. After editing, always run `verify_snippet(slug, cascade: true)` to regress all downstream dependents; never delete failing `[[verify]]` entries to hide regressions.
-  3. **Single-File Bundling**: Expand modular snippets recursively into a single self-contained C++ file via `bundle_code` (or `xcpc bundle`), with optional compact comment-stripping mode.
-  4. **Compose & Finalize**: Arrange chapters and choose a template (`trd-compact` landscape multi-column / `trd-book` portrait handbook) with `compose_trd`, run `compile_and_diagnose(target: "trd")` to catch missing transitive or cyclic dependencies, spot-check the table of contents and cumulative hash margin with `render_page_png`, and lock the snapshot with `freeze_trd(strict: true)`.
 
 ### 4. `xcpc-plugin-creator` — Hybrid Sandbox Plugin Development
 
@@ -101,7 +108,7 @@ To use them in a workspace or globally, copy the corresponding directories into 
 
 | Goal | Recommended Stack |
 | :--- | :--- |
-| End-to-end problem authoring & verification | `xcpc mcp` + `xcpc-problem-creator` Skill + [Problem Authoring & Export](../problem-build/index.md) |
-| Post-contest VP review & training planning | `xcpc mcp` + `xcpc-training-review` Skill + [Dashboard Views & Manual Logging](../training/dashboard.md) |
-| Algorithm Snippet curation & TRD publishing | `xcpc mcp` + `xcpc-trd-curator` Skill + [Algorithm Snippets & TRD](../templates-trd/index.md) |
+| Post-contest VP review & training planning | Built-in AI Assistant / `xcpc mcp` + `xcpc-training-review` Skill + [Overview & Multi-Platform Sync](../training/index.md) |
+| Algorithm Snippet curation & TRD publishing | Built-in AI Assistant / `xcpc mcp` + `xcpc-trd-curator` Skill + [Algorithm Snippets & TRD](../templates-trd/index.md) |
+| End-to-end problem authoring & verification | Built-in AI Assistant / `xcpc mcp` + `xcpc-problem-creator` Skill + [Problem Authoring & Export](../problem-build/index.md) |
 | Building OJ data sources or interactive tool plugins | `xcpc plugin` CLI + `xcpc-plugin-creator` Skill + [Plugin Development Guide](../plugins/development.md) |

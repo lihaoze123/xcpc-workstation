@@ -4,7 +4,7 @@ title: 三源自动验证
 
 # 三源自动验证
 
-为确保团队参考手册里的每一份算法代码都经过真实测试而非「凭印象维护」，XCPC Workstation 为算法模板设计了统一的**三源验证引擎**：支持自包含单元测试、工作区本地题库联测，以及直连 [Library Checker](https://judge.yosupo.jp/) 权威模板题库自动拉取验证。
+为确保日常写题 `#include` 调用以及印进团队参考手册的每一份算法代码都经过真实测试而非「凭印象维护」，XCPC Workstation 为算法模板设计了统一的**三源验证引擎**：支持自包含单元测试、工作区本地题库联测，以及直连 [Library Checker](https://judge.yosupo.jp/) 权威模板题库自动拉取验证。
 
 ## 三种验证来源
 
@@ -57,7 +57,7 @@ title: 三源自动验证
 为适应国内网络环境与无网/弱网赛前备战场景，Library Checker 题源解析遵循严格的优先级顺序：
 
 1. **本地缓存命中**：若 `~/.cache/xcpc/library-checker/<problem>/` 下已存在 `info.toml`、`checker.cpp` 与 `sol/correct.cpp`，直接离线复用，不发起任何网络请求。
-2. **本地 Git 仓库**：若配置了本地 `library-checker-problems` 克隆路径（在 **「设置 → 工具链与环境」** 的「权威题库验板源」中配置「本地克隆目录」，或设置环境变量 `XCPC_LC_REPO`），直接从本地仓库拷贝题源到缓存目录。
+2. **本地 Git 仓库**：若配置了本地 `library-checker-problems` 克隆路径（在 **「设置 → 工具链」** 的 Library Checker 题源中配置本地克隆目录，或设置环境变量 `XCPC_LC_REPO`），直接从本地仓库拷贝题源到缓存目录。
 3. **远程 HTTP 拉取（支持镜像）**：从 GitHub Raw 拉取；可通过设置中的「镜像前缀」或环境变量 `XCPC_LC_MIRROR` 指定镜像前缀（例如 `https://ghproxy.net/https://raw.githubusercontent.com`）。
 
 !!! note "离线安全降级（不误杀已验证状态）"

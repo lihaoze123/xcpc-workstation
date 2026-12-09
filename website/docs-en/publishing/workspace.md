@@ -10,9 +10,25 @@ A typical workspace root (identified by the presence of `workspace.toml`) has th
 
 ```text
 my-xcpc/
-├── workspace.toml            # Workspace config (default template, template options, groups, feature toggles)
+├── workspace.toml            # Workspace config (default template, template options, persistent groups)
 ├── .gitignore                # Automatically ignores .xcpc/ and build/ on init
 ├── AGENTS.md                 # Workspace-level AI Agent collaboration guide (written on init, user-maintained)
+├── practice/                 # Local practice directory (can be pointed to an external folder in Settings → Practice)
+│   └── codeforces/1999/A/
+│       ├── meta.toml         # Title, URL, limits, checker, and elapsed stopwatch time
+│       ├── main.cpp          # Solution source file
+│       └── samples/          # Sample I/O files (01.in / 01.ans ...)
+├── notes/                    # Memos-style rich-text notes (one Markdown file per note)
+│   ├── 20261209-103000.md    # Frontmatter links and inline #tags
+│   └── assets/               # Pasted note images
+├── training/                 # Training & progression data (Git-tracked)
+│   ├── logs.jsonl            # Append-only manual training log
+│   ├── difficulty.toml       # 5-tier self-rated difficulty
+│   ├── bindings.json         # Local VP board-to-OJ contest bindings
+│   ├── progression.toml      # Skill tree, problem sheets, and achievements customization
+│   └── sheets/               # Custom workspace problem sheets
+├── snippets/                 # Algorithm snippets library (see Snippets & TRD)
+├── trds/                     # Team Reference Documents (TRD) directory
 ├── templates/                # Workspace Typst templates (<name>.typ, directly editable and Git-tracked)
 │   ├── olymp-classic.typ
 │   └── preamble.typ          # Optional: shared custom macros and styles injected across templates
@@ -35,17 +51,13 @@ my-xcpc/
 │       ├── template.typ      # Optional: contest-specific template override
 │       ├── assets/           # Optional: contest-specific images or cover logos
 │       └── snapshot/         # Present only when finalized (frozen): source copies + template + PDFs (Git-tracked)
-├── snippets/                 # Optional: algorithm snippets library (see Algorithm Snippets & TRD)
-├── trds/                     # Optional: Team Reference Documents (TRD) directory
-├── training/
-│   └── logs.jsonl            # Append-only local training log (Git-tracked)
 ├── build/                    # Exported PDFs, PNGs, OJ ZIPs, and generated test data (not in Git)
 └── .xcpc/                    # Local derived workspace data (always in .gitignore, never in Git)
 ```
 
 ## `workspace.toml` Configuration
 
-`workspace.toml` may be empty or declare workspace-level defaults as needed:
+`workspace.toml` may be empty or declare workspace-level defaults as needed (sidebar space visibility and ordering are personal preferences configured under **Settings → Appearance** rather than stored in `workspace.toml`):
 
 ```toml
 # Workspace default publishing template (maps to templates/<name>.typ)
@@ -53,12 +65,6 @@ template = "olymp-classic"
 
 # Declared persistent problem groups (ordered)
 groups = ["Regional Candidates", "Daily Practice", "Fundamentals"]
-
-# Optional: set to false in collaborative contest repos to hide the Training navigation item
-training = true
-
-# Optional: set to false to hide the Snippets navigation item
-snippets = true
 
 # Workspace-level template default options (namespaced by template ID)
 [template-options.olymp-classic]
@@ -75,14 +81,14 @@ To keep workspaces clean across Git collaboration and multi-device syncing, XCPC
 
 | Data Category | Location | Git-Tracked | Notes |
 | :--- | :--- | :---: | :--- |
-| Problems, contests, templates, snippets, TRDs, training logs | Inside workspace | **Yes** | Single source of truth; directly editable in external editors with live reload in the desktop app. |
+| Problems, contests, templates, snippets, TRDs, practice dirs, notes, and training configs | Inside workspace | **Yes** | Single source of truth; directly editable in external editors with live reload in the desktop app. |
 | Finalized contest snapshots (`contests/<id>/snapshot/`) | Inside workspace | **Yes** | Locks all source files, active template, and PDFs at finalization for permanent reproducibility. |
 | Build artifacts (`build/`) | Inside workspace | **No** | Exported temporary PDFs, PNGs, OJ package ZIPs, and generated test data. |
 | Local workspace derived directory (`.xcpc/`) | Inside workspace | **No** | Added to `.gitignore` by `xcpc init`; never committed to the repository. |
-| Global appearance, OJ sync DB, plugins, build cache | User global data/cache dir (`<dataDir>` / `~/.cache/xcpc/`) | **No** | Includes `<dataDir>/theme.toml`, `<dataDir>/oj_sync.db`, `<dataDir>/plugins/`, OS keychain credentials, and the three-tier build cache shared across workspaces. |
+| Global appearance, practice & AI configs, OJ sync DB, plugins, build cache | User global data/cache dir (`<dataDir>` / `~/.cache/xcpc/`) | **No** | Includes `<dataDir>/theme.toml`, `<dataDir>/practice.toml`, `<dataDir>/ai/ai.toml`, `<dataDir>/oj_sync.db`, `<dataDir>/plugins/`, OS keychain credentials, and the three-tier build cache shared across workspaces. |
 
-!!! note "Training Status Never Pollutes Library Files"
-    Per-problem training status (`ac` / `upsolved` / `attempted` / `todo`) is **never written into `problem.toml`**. It is derived at runtime by merging `training/logs.jsonl` with the global `<dataDir>/oj_sync.db`. Sharing a problem library across a team will never cause Git merge conflicts over personal practice history.
+!!! note "Training Records Never Pollute Library Files"
+    Personal solve history and training records are **never written into `problem.toml`**. They live separately under `training/` and the global `<dataDir>/oj_sync.db`. Sharing a problem library across a team will never cause Git merge conflicts over personal practice history.
 
 ## Concurrent Write Protection & External Editors
 

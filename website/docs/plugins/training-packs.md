@@ -23,7 +23,7 @@ title: 训练成长包插件指南
 
 Rust Core 在每次计算训练进度时，严格按照以下**三层合并顺序**解析最终定义：
 
-1. **基础预设层**：`builtin:xcpc-default`（内置 10 领域 110 节点默认技能树）与内置题单 `builtin:sfoi-luogu`（可在 `training/progression.toml` 的 `disabled_sheets` 中禁用），或用户选中的 `plugin:<plugin_id>/<tree_id>`；若所选预设不可用，自动安全回退至 `builtin:xcpc-default` 并给出提示。
+1. **基础预设层**：`builtin:xcpc-default`（内置默认算法技能树）与内置题单 `builtin:sfoi-luogu`（可在 `training/progression.toml` 的 `disabled_sheets` 中禁用），或用户选中的 `plugin:<plugin_id>/<tree_id>`；若所选预设不可用，自动安全回退至 `builtin:xcpc-default` 并给出提示。
 2. **已启用插件层**：所有已启用且校验通过的 `training_pack` 插件的 `overlay` 技能树、`problem_sheets` 题单与 `achievement_packs`，按 `plugin_id` 字典序确定性叠加（同名题单 `id` 覆写内置题单）。
 3. **工作区覆写层**：工作区内的 `training/progression.toml` 与 `training/sheets/*.toml`（最高优先级），可追加或覆写领域、节点、标签别名、题单与自定义成就。
 

@@ -4,18 +4,25 @@ title: 官方 AI Skill 指南
 
 # 官方 AI Skill 指南
 
-除了提供底层 [MCP 服务](./mcp.md) 与 [CLI 工具](./cli.md) 外，XCPC Workstation 还提供四套官方 AI Skill，用于将算法竞赛出题、赛后复盘与训练规划、算法模板与团队参考手册（TRD）维护、以及插件开发的工程规范固化为可复用的 Agent 工作流。
+除了提供底层 [MCP 服务](./mcp.md) 与 [CLI 工具](./cli.md) 外，XCPC Workstation 还提供四套官方 AI Skill，用于将赛后复盘与训练规划、算法模板与团队参考手册（TRD）维护、算法竞赛出题验题以及插件开发的工程规范固化为可复用的 Agent 工作流。
 
 ---
 
-## 安装与启用方式
+## 启用与安装方式
 
-### 1. 通过 `xcpc init --with-skills` 安装内置官方 Skill
+### 1. 桌面端内置 AI 助手（开箱即用）
 
-初始化工作区时附加 `--with-skills`，`xcpc` 会将内嵌在二进制中的 **`xcpc-problem-creator`** 与 **`xcpc-training-review`** 两套 Skill 原子化写入工作区的 `.agents/skills/` 目录：
+全部 **4 套官方 Skill**（`xcpc-training-review`、`xcpc-trd-curator`、`xcpc-problem-creator`、`xcpc-plugin-creator`）均已直接内置于桌面端 [内置 AI 助手](./builtin-ai.md) 中，无需任何手动安装：
+
+- 在主窗口右侧展开 AI 伴随面板后，输入 `/` 即可直接选择并调用任意官方 Skill；
+- 如需微调指令或追加个人习惯，可在工作区 `skills/<name>/SKILL.md` 或用户全局 `<dataDir>/skills/<name>/SKILL.md` 中放置同名文件覆盖默认版本。
+
+### 2. 外部 AI 客户端：`xcpc init --with-skills`
+
+若使用外部 MCP 客户端（如 Claude Desktop、Cursor、Codex 等），在初始化工作区时附加 `--with-skills`，`xcpc` 会将内嵌在二进制中的 **`xcpc-problem-creator`** 与 **`xcpc-training-review`** 两套工作区 Skill 原子化写入 `.agents/skills/` 目录：
 
 ```bash
-# 初始化空白工作区并安装内置官方 Skill
+# 初始化空白工作区并安装内置工作区 Skill
 xcpc init ./my-contest --with-skills
 
 # 或同时填充示例题目与比赛
@@ -39,20 +46,38 @@ xcpc init ./my-contest --example --with-skills
 !!! note "安全重复运行"
     `xcpc init --with-skills` 不会覆盖工作区中已手动编辑过的 `AGENTS.md`，可用于在已有工作区中补装或更新内置官方 Skill 文件。
 
-### 2. 安装其他官方 Skill（`xcpc-trd-curator` 与 `xcpc-plugin-creator`）
+### 3. 在外部客户端中安装其余两套 Skill（`xcpc-trd-curator` 与 `xcpc-plugin-creator`）
 
-仓库的 `skills/` 目录同时维护了其余两个官方 Skill：
+仓库的 `skills/` 目录同时维护了其余两套官方 Skill：
 
 - `skills/xcpc-trd-curator/SKILL.md`
 - `skills/xcpc-plugin-creator/SKILL.md`
 
-如需在工作区或全局 Agent 环境中使用它们，可直接将对应目录复制到工作区的 `.agents/skills/` 下（或复制到所用 AI 工具的全局 Skills 目录）。搭配 `xcpc mcp` 接入后，Agent 在识别到对应任务意图时会自动加载相关规范。
+如需在外部 AI 客户端中使用它们，可直接将对应目录复制到工作区的 `.agents/skills/` 下（或复制到所用 AI 工具的全局 Skills 目录）。搭配 `xcpc mcp` 接入后，Agent 在识别到对应任务意图时会自动加载相关规范。
 
 ---
 
 ## 四大官方 Skill 详解
 
-### 1. `xcpc-problem-creator` — 题目构建、验收与出版
+### 1. `xcpc-training-review` — 赛后复盘与训练规划
+
+- **适用场景**：聚焦**赛后复盘、训练短板诊断与知识沉淀**，不介入赛中或日常做题时的代码编写与调试。
+- **核心协作流程**：
+  1. **赛后 VP 复盘**：调用 `info_list_vp_sessions` / `info_get_vp_detail` 与 `get_practice_view`，基于逐次提交时间、WA 次数、卡题间隔、全场过题率与奖牌线差距分析开题顺序与罚时损耗；按需调用 `bind_practice` 绑定 VP 场次与 OJ 题号，并通过 `write_note` 将结构化复盘写入工作区 `notes/`。
+  2. **短板诊断与周计划**：综合 `get_training_dashboard`、`get_training_progression`、`list_training_submissions` 与 `list_upcoming_contests` 诊断近期失分点、薄弱知识点与赛程节奏，结合自评难度（`set_training_difficulty`）生成每周训练计划，使用 `add_problem_sheet_item` 增量维护 `training/sheets/*.toml` 自定义题单，按需用 `set_domain_skill_status` 更新领域熟练度。
+  3. **赛后知识沉淀**：通过 `list_notes` / `read_note` 回顾已补题复盘与代码总结，配合 `search_snippets` / `write_snippet` / `verify_snippet` 将可复用的通用技巧、模板或纯公式卡沉淀进 `snippets/`。
+- **职责边界**：仅用于赛后复盘、训练规划与知识整理；工作站不在 MCP 中暴露本地跑样或对拍执行工具，也不在赛中或做题期间代写或调试代码。
+
+### 2. `xcpc-trd-curator` — 算法模板库与团队参考手册（TRD）维护
+
+- **适用场景**：整理与重构可验证算法模板（`snippets/`）、维护跨模板依赖与级联验证、展开单文件代码提交 OJ，以及编排出版赛场团队参考手册（`trds/`）。
+- **核心协作流程**：
+  1. **新增与沉淀模板**：先用 `search_snippets` 查重，再通过 `write_snippet` 编写合法 C++ 的 `code.hpp`（以 `#pragma once` 开头，依赖直接通过 `#include "<slug>/code.hpp"` 声明，无需重复维护依赖表）与 `notes.md`（支持无代码的纯公式卡片），配套 `self` / `problem` / `library_checker` 三源验证并调用 `verify_snippet` 确认 `passed`。
+  2. **重构精简与级联回归**：重构底层模板前先用 `get_snippet` 检查 `reverse_deps` 与累计短哈希；修改后必须执行 `verify_snippet(slug, cascade: true)` 一次性回归全部下游依赖，禁止删除失败的 `[[verify]]` 项消红。
+  3. **单文件展开**：通过 `bundle_code`（或终端 `xcpc bundle`）将模块化模板递归展开为单文件 C++，支持去注释紧凑模式。
+  4. **组册与赛前定稿**：使用 `compose_trd` 编排章节与模板（`trd-compact` 横版多栏 / `trd-book` 竖版讲义），调用 `compile_and_diagnose(target: "trd")` 排查缺失传递依赖与环依赖，用 `render_page_png` 抽检目录与累计哈希边栏，最终通过 `freeze_trd(strict: true)` 固化快照。
+
+### 3. `xcpc-problem-creator` — 题目构建、验收与出版
 
 - **适用场景**：端到端创作或重构算法竞赛题目，覆盖**传统题**、**stdio 交互题（`interactor.cpp`）**、**多轮通信题（`runs = N`）**与 **OI 子任务 / 部分分（`[[subtask]]`）**。
 - **核心协作流程（7 步闭环）**：
@@ -64,24 +89,6 @@ xcpc init ./my-contest --example --with-skills
   6. **严格验收与撰写题解**：执行全量 `build_package(mode: "verify")` 满足全部硬门禁（含标程最慢点 `≤ 50%` 时限、子任务依赖无环等），并撰写与标程一致的 `editorial.md`。
   7. **出版与视觉自检**：调用 `compile_and_diagnose` 检查题面与题解册无错误/无溢出，再调用 `render_page_png` 逐页目检公式、样例表与分页。
 - **内建反偷懒红线**：严禁私自放宽 `[limits]`、严禁删除失败测试点或改松 `expect`/`score` 消红、严禁空壳 Validator 或静默覆盖手工样例输出、严禁以 `debug` 模式冒充全量 `verify` 验收。
-
-### 2. `xcpc-training-review` — 赛后复盘与训练规划
-
-- **适用场景**：聚焦**赛后复盘、训练短板诊断与知识沉淀**，不介入赛中或日常做题时的代码编写与调试。
-- **核心协作流程**：
-  1. **赛后 VP 复盘**：调用 `info_list_vp_sessions` / `info_get_vp_detail` 与 `get_practice_view`，基于逐次提交时间、WA 次数、卡题间隔、全场过题率与奖牌线差距分析开题顺序与罚时损耗；按需调用 `bind_practice` 绑定 VP 场次与 OJ 题号，并通过 `write_note` 将结构化复盘写入工作区 `notes/`。
-  2. **短板诊断与周计划**：综合 `get_training_dashboard`、`get_training_progression`、`list_training_submissions` 与 `list_upcoming_contests` 诊断近期失分点、薄弱知识点与赛程节奏，结合自评难度（`set_training_difficulty`）生成每周训练计划，使用 `add_problem_sheet_item` 增量维护 `training/sheets/*.toml` 自定义题单，按需用 `set_domain_skill_status` 更新领域熟练度。
-  3. **赛后知识沉淀**：通过 `list_notes` / `read_note` 回顾已补题复盘与代码总结，配合 `search_snippets` / `write_snippet` / `verify_snippet` 将可复用的通用技巧、模板或纯公式卡沉淀进 `snippets/`。
-- **职责边界**：仅用于赛后复盘、训练规划与知识整理；工作站不在 MCP 中暴露本地跑样或对拍执行工具，也不在赛中或做题期间代写或调试代码。
-
-### 3. `xcpc-trd-curator` — 算法模板库与团队参考手册（TRD）维护
-
-- **适用场景**：整理与重构可验证算法模板（`snippets/`）、维护跨模板依赖与级联验证、展开单文件代码提交 OJ，以及编排出版赛场团队参考手册（`trds/`）。
-- **核心协作流程**：
-  1. **新增与沉淀模板**：先用 `search_snippets` 查重，再通过 `write_snippet` 编写合法 C++ 的 `code.hpp`（以 `#pragma once` 开头，依赖直接通过 `#include "<slug>/code.hpp"` 声明，无需重复维护依赖表）与 `notes.md`（支持无代码的纯公式卡片），配套 `self` / `problem` / `library_checker` 三源验证并调用 `verify_snippet` 确认 `passed`。
-  2. **重构精简与级联回归**：重构底层模板前先用 `get_snippet` 检查 `reverse_deps` 与累计短哈希；修改后必须执行 `verify_snippet(slug, cascade: true)` 一次性回归全部下游依赖，禁止删除失败的 `[[verify]]` 项消红。
-  3. **单文件展开**：通过 `bundle_code`（或终端 `xcpc bundle`）将模块化模板递归展开为单文件 C++，支持去注释紧凑模式。
-  4. **组册与赛前定稿**：使用 `compose_trd` 编排章节与模板（`trd-compact` 横版多栏 / `trd-book` 竖版讲义），调用 `compile_and_diagnose(target: "trd")` 排查缺失传递依赖与环依赖，用 `render_page_png` 抽检目录与累计哈希边栏，最终通过 `freeze_trd(strict: true)` 固化快照。
 
 ### 4. `xcpc-plugin-creator` — 混合沙箱插件全生命周期开发
 
@@ -101,7 +108,7 @@ xcpc init ./my-contest --example --with-skills
 
 | 任务目标 | 推荐工具组合 |
 | :--- | :--- |
-| 端到端出题与验题 | `xcpc mcp` + `xcpc-problem-creator` Skill + [题目构建与导出](../problem-build/index.md) |
-| 赛后 VP 复盘与训练规划 | `xcpc mcp` + `xcpc-training-review` Skill + [数据视图与手动记录](../training/dashboard.md) |
-| 维护算法模板与赛前出册 | `xcpc mcp` + `xcpc-trd-curator` Skill + [算法模板与参考手册](../templates-trd/index.md) |
+| 赛后 VP 复盘与训练规划 | 内置 AI 助手 / `xcpc mcp` + `xcpc-training-review` Skill + [总览与多平台同步](../training/index.md) |
+| 维护算法模板与赛前出册 | 内置 AI 助手 / `xcpc mcp` + `xcpc-trd-curator` Skill + [算法模板与参考手册](../templates-trd/index.md) |
+| 端到端出题与验题 | 内置 AI 助手 / `xcpc mcp` + `xcpc-problem-creator` Skill + [题目构建与导出](../problem-build/index.md) |
 | 开发 OJ 数据源或交互工具插件 | `xcpc plugin` CLI + `xcpc-plugin-creator` Skill + [插件开发指南](../plugins/development.md) |

@@ -6,7 +6,7 @@ title: MCP 服务接入
 
 `xcpc mcp` 通过标准输入输出（`stdio`，换行分隔的 JSON-RPC 2.0）提供原生 [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) 服务，支持协议版本 `2025-11-25`、`2025-06-18`、`2025-03-26` 与 `2024-11-05`。
 
-接入后，支持 MCP 的 AI 客户端（如 Claude Desktop、Cursor、Codex 等）可直接以结构化方式检索题库、编排比赛、编译诊断 Typst 题面、查看页面渲染图、执行题目构建与严格验收、维护算法模板与团队参考手册（TRD）以及查询训练看板。
+接入后，支持 MCP 的外部 AI 客户端（如 Claude Desktop、Cursor、Codex 等）可直接以结构化方式查询训练看板与本地 VP 复盘、整理笔记与算法模板、编排团队参考手册（TRD），以及检索题库、编排比赛、编译诊断 Typst 题面、查看页面渲染图并执行题目构建与严格验收。如果你希望直接在桌面端右侧边看边问，也可零配置使用[内置 AI 助手](./builtin-ai.md)。
 
 ---
 

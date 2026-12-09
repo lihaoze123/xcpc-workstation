@@ -6,7 +6,7 @@ title: MCP Server Integration
 
 `xcpc mcp` provides a native [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server over standard input/output (`stdio`, newline-delimited JSON-RPC 2.0), supporting protocol versions `2025-11-25`, `2025-06-18`, `2025-03-26`, and `2024-11-05`.
 
-Once connected, MCP-compatible AI clients (such as Claude Desktop, Cursor, or Codex) can search your problem library, compose contests, compile and diagnose Typst statements, inspect rendered page images, run Problem Authoring & Export verification, maintain Algorithm Snippets and Team Reference Documents (TRDs), and query training analytics through structured tool calls.
+Once connected, external MCP-compatible AI clients (such as Claude Desktop, Cursor, or Codex) can query training analytics and local VP sessions, curate notes and Algorithm Snippets, compose Team Reference Documents (TRDs), and search your problem library, compose contests, compile and diagnose Typst statements, inspect rendered page images, and run Problem Authoring & Export verification through structured tool calls. If you prefer a side-by-side experience directly inside the desktop app with zero MCP setup, use the [Built-in AI Assistant](./builtin-ai.md).
 
 ---
 

@@ -10,9 +10,25 @@ XCPC Workstation 采用**开放目录**作为唯一的事实源（Single Source 
 
 ```text
 my-xcpc/
-├── workspace.toml            # 工作区配置（默认模板、模板参数、分组清单、模块开关等）
+├── workspace.toml            # 工作区配置（默认模板、模板参数、持久化分组等）
 ├── .gitignore                # 初始化时自动写入 .xcpc/ 与 build/
 ├── AGENTS.md                 # 工作区级 AI Agent 协作指南（初始化时写入，之后归用户维护）
+├── practice/                 # 本地做题目录（可在「设置 → 做题」指定外部目录）
+│   └── codeforces/1999/A/
+│       ├── meta.toml         # 题目标题、链接、时空限制、Checker 与计时
+│       ├── main.cpp          # 选手代码
+│       └── samples/          # 样例输入输出（01.in / 01.ans ...）
+├── notes/                    # Memos 式富文本笔记（每条笔记一个 Markdown 文件）
+│   ├── 20261209-103000.md    # 含 frontmatter 关联对象与正文 #tag
+│   └── assets/               # 笔记粘贴配图
+├── training/                 # 训练与成长数据（进 Git）
+│   ├── logs.jsonl            # 追加写入的手动训练日志
+│   ├── difficulty.toml       # 5 档自评难度
+│   ├── bindings.json         # 本地 VP 榜单与 OJ 比赛关联
+│   ├── progression.toml      # 技能树、题单与成就定制
+│   └── sheets/               # 自定义工作区题单
+├── snippets/                 # 算法模板库（参见「算法库与手册」）
+├── trds/                     # 团队参考手册（TRD）目录
 ├── templates/                # 工作区 Typst 模板（<name>.typ，全部可直接编辑并进 Git）
 │   ├── olymp-classic.typ
 │   └── preamble.typ          # 可选：跨模板共享的自定义宏与样式注入
@@ -35,17 +51,13 @@ my-xcpc/
 │       ├── template.typ      # 可选：仅对该场比赛生效的专属模板
 │       ├── assets/           # 可选：比赛专属配图或封面徽标
 │       └── snapshot/         # 仅定稿（冻结）后存在：源文件副本 + 模板 + 两本 PDF（进 Git）
-├── snippets/                 # 可选：算法模板库（参见「算法模板与参考手册」）
-├── trds/                     # 可选：团队参考手册（TRD）目录
-├── training/
-│   └── logs.jsonl            # 追加写入的本地训练状态日志（进 Git）
 ├── build/                    # 导出的 PDF、PNG、OJ ZIP 与生成的测试数据（不进 Git）
 └── .xcpc/                    # 纯本地派生目录（固定写入 .gitignore，绝不进 Git）
 ```
 
 ## `workspace.toml` 配置
 
-`workspace.toml` 可以为空文件，也可以按需声明工作区级默认设置：
+`workspace.toml` 可以为空文件，也可以按需声明工作区级默认设置（左侧导航栏的空间显示与排序属于个人偏好，在 **「设置 → 外观」** 中调整，不写入 `workspace.toml`）：
 
 ```toml
 # 工作区默认出版模板（对应 templates/<name>.typ）
@@ -53,12 +65,6 @@ template = "olymp-classic"
 
 # 声明的持久化题目分组（有序）
 groups = ["省赛候选", "日常训练", "基础练习"]
-
-# 可选：多人协同命题仓可设为 false 以隐藏左侧「训练」导航
-training = true
-
-# 可选：设为 false 可隐藏左侧「算法模板 / TRD」导航
-snippets = true
 
 # 工作区级模板默认参数（按模板名分命名空间隔离）
 [template-options.olymp-classic]
@@ -75,14 +81,14 @@ blank-pages = false
 
 | 数据类别 | 存放位置 | 是否进 Git | 说明 |
 | :--- | :--- | :---: | :--- |
-| 题目、比赛、模板、算法模板、TRD、训练日志 | 工作区目录内 | **是** | 单一事实源，支持外部编辑器直接修改，桌面端通过文件监听自动热刷新。 |
+| 题目、比赛、模板、算法模板、TRD、做题目录、笔记与训练配置 | 工作区目录内 | **是** | 单一事实源，支持外部编辑器直接修改，桌面端通过文件监听自动热刷新。 |
 | 比赛定稿快照（`contests/<id>/snapshot/`） | 工作区目录内 | **是** | 固化定稿时的全部源文件、生效模板与 PDF，保障历史归档可永久复现。 |
 | 构建产物（`build/`） | 工作区目录内 | **否** | 导出的临时 PDF、PNG、数据包 ZIP 及生成的测试数据。 |
 | 本地工作区派生目录（`.xcpc/`） | 工作区目录内 | **否** | `xcpc init` 时固定写入 `.gitignore`，绝不提交到仓库。 |
-| 全局外观、OJ 同步库、插件与编译缓存 | 用户全局数据/缓存目录（`<dataDir>` / `~/.cache/xcpc/`） | **否** | 包含 `<dataDir>/theme.toml`、`<dataDir>/oj_sync.db`、`<dataDir>/plugins/`、系统钥匙串凭据以及跨工作区共享的三级构建缓存。 |
+| 全局外观、做题与 AI 配置、OJ 同步库、插件与编译缓存 | 用户全局数据/缓存目录（`<dataDir>` / `~/.cache/xcpc/`） | **否** | 包含 `<dataDir>/theme.toml`、`<dataDir>/practice.toml`、`<dataDir>/ai/ai.toml`、`<dataDir>/oj_sync.db`、`<dataDir>/plugins/`、系统钥匙串凭据以及跨工作区共享的三级构建缓存。 |
 
-!!! note "训练状态不污染题库文件"
-    每道题的过题状态（`ac` / `upsolved` / `attempted` / `todo`）**绝不写入 `problem.toml`**，而是在运行时由 `training/logs.jsonl` 与全局 `<dataDir>/oj_sync.db` 实时合并派生。这样同一份题库在多人之间共享时，不会因为个人刷题记录产生无意义的 Git 冲突。
+!!! note "训练记录不污染题库文件"
+    个人过题与训练记录**绝不写入 `problem.toml`**，而是独立保存于 `training/` 与全局 `<dataDir>/oj_sync.db`。这样同一份题库在多人之间共享时，不会因为个人刷题记录产生无意义的 Git 冲突。
 
 ## 并发写入保护与外部编辑器联动
 

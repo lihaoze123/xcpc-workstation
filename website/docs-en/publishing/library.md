@@ -42,7 +42,7 @@ platform = "luogu"
 id = "CF1999A"
 ```
 
-> You rate difficulty yourself: top-level `difficulty` takes one of five levels (1–5), and the library's difficulty filters, grouping, and contest difficulty distribution all use it. When ingesting a problem from the Training space, its native platform difficulty only goes to `[[source]].difficulty` (a numeric string for `rating` platforms or a tier label such as `"入门"` for `tiers` platforms) as a reference; it is never written to `difficulty` or counted.
+> You rate difficulty yourself: top-level `difficulty` takes one of five levels (1–5), and the library's difficulty filters, grouping, and contest difficulty distribution all use it. `[[source]].difficulty` (a numeric string for rating platforms or a tier label such as `"入门"` for tiered platforms) is kept for reference only; it is never written to `difficulty` or counted.
 
 Both the desktop app and CLI support creating a problem directly from an external OJ URL (automatically deduplicating against existing `[[source]]` entries):
 
@@ -55,7 +55,7 @@ xcpc problem from-url "https://codeforces.com/problemset/problem/1999/A"
 Press ++ctrl+k++ (++cmd+k++ on macOS) anywhere in the desktop app to open the **Command Palette**:
 
 - **Type keywords directly**: Searches across problems (ID and title), contests, algorithm snippets, Team Reference Documents (TRD), and common actions with grouped quotas; press Enter to jump straight to the target.
-- **Prefix with `>`**: Switches to action-only search to run commands such as **New Problem**, **New Contest**, **Import Polygon ZIP**, **Appearance Settings**, **Editor Settings**, or **Open Performance & Diagnostics Window**.
+- **Prefix with `>`**: Switches to action-only search to run commands such as **New Problem**, **New Contest**, **Import Polygon ZIP**, **Appearance Settings**, or **Open Performance & Diagnostics Window**.
 
 ## CLI Library Operations
 

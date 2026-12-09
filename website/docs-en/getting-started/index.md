@@ -1,51 +1,33 @@
 # Getting Started
 
-**XCPC Workstation** is a local-first all-in-one personal XCPC workstation for daily competitive programming practice, contest preparation, template curation, and problem authoring. It brings together a multi-platform training dashboard &amp; progression system, an Info Hub (directory, feed reader, offline standings &amp; local VP, offline algorithm wiki), Algorithm Snippets &amp; Team Reference Documents (TRD), an open-directory problem library &amp; Typst PDF publisher, problem authoring &amp; export, and native CLI / MCP automation in one lightweight native desktop app.
+**XCPC Workstation** is a local-first all-in-one personal XCPC workstation built for daily competitive programming practice, virtual contest review, template curation, and problem authoring. It brings together a multi-platform training dashboard, a floating practice window, rich notes, offline standings and local virtual contests (VP), an offline algorithm wiki, Algorithm Snippets and Team Reference Documents (TRD), a built-in AI assistant, and Typst PDF publishing in one lightweight native desktop app.
 
-## Why This Architecture
+Your problems, notes, snippets, and training logs are stored as plain-text Markdown and TOML files inside your chosen workspace directory for clean Git backup and team collaboration. Personal caches, synced OJ history, and preferences stay isolated in your user data directory so they never pollute workspace content files.
 
-Everyday competitive programming workflows are often scattered across browser tabs, standalone scripts, and gigabyte-sized TeX installations. XCPC Workstation is built around three architectural decisions:
+## For Competitive Programmers
 
-| Design Choice | How It Works | Practical Benefit |
-| :--- | :--- | :--- |
-| **Open Directory &amp; Split Storage** | Problems, contests, snippets, and training logs live as plain Markdown + TOML files inside your workspace; cross-workspace OJ caches, feeds, wiki indexes, and UI themes live separately in your user data directory. | Naturally compatible with Git and team collaboration without proprietary database lock-in; personal practice state never pollutes problem files. |
-| **Lightweight Native &amp; Built-in Engines** | Non-Electron native desktop app bundling a Rust-native [Typst](https://typst.app/) engine, offline KaTeX math rendering, SQLite FTS5 full-text search, and a real-time local VP standings engine. | No TeX Live, Python, or Node runtime required; low memory footprint with millisecond preview, wiki search, and standings updates. |
-| **Unified Rust Core** | The desktop GUI, headless CLI (`xcpc`), and stdio MCP server (`xcpc mcp`) share a single Rust Core. | Identical sync, search, rendering, verification, and read-only safety guards across interactive use, scripts, and AI Agents. |
+Choose **Practice & Training** on first launch to start in a focused competitor layout (**Authoring** is hidden by default and can be toggled back anytime under **Settings → Appearance**):
 
-## Core Workflows
+1. **Training Dashboard & Progression**: Built-in incremental sync for Codeforces and AtCoder, plus in-place official OJ extensions (Luogu, NowCoder, QOJ) with built-in web sign-in. View your past-year heatmap, 5-level self-rated difficulty distribution, tag breakdown, per-OJ Rating curves, Algorithm Skill Tree, three-layer problem sheets, and milestone achievements. See [Training & Practice](../training/index.md).
+2. **Local Practice Loop & Floating Window**: Capture problems and sample tests in one click via the Competitive Companion browser extension, then compile and test automatically on save inside a pinned floating practice window with line-by-line diffs, one-click bundled code copy, and a single-row **compact capsule mode** that stays out of your editor's way. Paired with standalone `xcpc env`, `xcpc run`, `xcpc stress`, and `xcpc practice` commands. See [C++ & Editor Environment](./cpp-environment.md) and [Practice Queue & Floating Window](../training/practice-workbench.md).
+3. **Rich Notes & Postmortems**: Capture ideas, mistakes, and contest reviews in the Memos-style **Notes** space with KaTeX math, `/` slash commands, `#tag` filters, `@` links to problems, VPs, wiki pages, skills, and snippets, and one-click promotion to an algorithm snippet. See [Notes](../notes/index.md).
+4. **Contest Info Hub**: Check upcoming contests, curated resource directories, and distraction-free RSS / Atom / JSON Feeds; browse spoiler-free standings and launch 5-hour local virtual contests (VP) with live frozen re-ranking; and search an offline algorithm wiki powered by knowledge packs or local OI-wiki / CP-Algorithms checkouts. See [Info Hub](../info/index.md).
+5. **Algorithm Snippets & TRD**: Write `#include "snippets.h"` during daily practice and expand only the used snippets into a single submission file when copying. Verify snippets automatically against self-tests, workspace problems, and Library Checker, then typeset print-grade landscape 3-column (`trd-compact`) or book (`trd-book`) Team Reference Documents (TRD). See [Snippets & TRD](../templates-trd/index.md).
+6. **Built-in AI Assistant & CLI**: Open the right-hand AI companion panel anytime to ask directly about the problem, snippet, note, or VP currently on screen (or disable it completely in **Settings → AI** with zero UI trace). Drive workflows from the terminal via `xcpc` CLI or external MCP clients via `xcpc mcp`, and install extensions and offline utilities under **Settings → Extensions**. See [Built-in AI Assistant](../cli-mcp/builtin-ai.md) and [Extensions & Competitor Toolbox](../reference/extensions-and-tools.md).
 
-```mermaid
-flowchart LR
-    Sync["Multi-OJ Sync<br/>CF · AT · Luogu/NowCoder/QOJ"] --> Train["Training &amp; Progression<br/>Skill Tree · Sheets · Achievements"]
-    Sources["Directory · Feeds · Boards · Wiki<br/>RSS · RankLand/XCPCIO · OI-wiki"] --> Info["Info Hub<br/>Local VP · Offline Wiki"]
-    Snip["Algorithm Snippets<br/>snippets/ · 3-Source Verify"] --> Trd["Team Reference Document (TRD)<br/>Single-File Bundler · Line Hashes"]
-    Lib["Open-Directory Library<br/>problems/ · samples/"] --> Pub["Publishing Studio &amp; Contests<br/>Typst PDF · Frozen Snapshots"]
-    Lib --> Build["Problem Authoring &amp; Export<br/>testlib.h · XCPC / OJ ZIP"]
-    Core["Unified Rust Core"] -.-> Train
-    Core -.-> Info
-    Core -.-> Trd
-    Core -.-> Pub
-    Core -.-> Build
-```
+## For Problem Authors & Contest Teams
 
-1. **Training &amp; Progression**: Built-in incremental sync for Codeforces and AtCoder plus in-place official OJ extensions (Luogu, NowCoder, QOJ) with built-in web sign-in. Merges external submissions with local `training/logs.jsonl` into a past-year heatmap, self-rated difficulty distribution, Rating curves, Algorithm Skill Tree, three-layer problem sheets, and milestone achievements. See [Training Dashboard](../training/index.md).
-2. **Info Hub**: Unifies curated resource directories, a distraction-free feed reader (with built-in official announcements &amp; release notes), offline standings &amp; spoiler-free 5-hour local VP (RankLand / XCPCIO / CLICS), and an offline algorithm wiki supporting local OI-wiki / CP-Algorithms mounts and knowledge packs. See [Info Hub](../info/index.md).
-3. **Algorithm Snippets &amp; TRD**: Single-source management for C++ templates, math notes, and verification scripts under `snippets/` and `trds/`, with `#include` dependency DAG resolution, single-file bundler (`xcpc bundle`), three-source verification, and print-grade `trd-compact` / `trd-book` templates. See [Snippets &amp; TRD](../templates-trd/index.md).
-4. **Library &amp; Publishing**: Store statements, samples, images, and editorials under `problems/<slug>/`, assemble contests by live reference in `contests/<id>/`, compile statement and editorial PDFs in milliseconds with zero TeX setup, and freeze read-only snapshots. See [Workspace &amp; Open Directory](../publishing/workspace.md).
-5. **Problem Authoring &amp; Export**: Build and verify traditional, stdio/functional interactive, multi-run communication, and OI subtask problems locally with `g++` / `clang++` and bundled `testlib.h`, then exchange lossless XCPC packages (`.xcpc.zip`), Polygon ZIPs, or DOMjudge / Hydro packages. See [Problem Authoring &amp; Export](../problem-build/index.md).
-6. **Plugins &amp; AI Agent**: Manage extensions in **Settings → Extensions** or install in place via **Get More** dialogs; connect `xcpc` CLI and `xcpc mcp` (with built-in guide resources) to scripts and AI coding assistants. See [Plugins](../plugins/index.md) and [MCP Server](../cli-mcp/mcp.md).
+Create a dedicated workspace repository for a contest (optionally hiding **Training** and **Info** under **Settings → Appearance**) so authoring, verification, typesetting, and finalization flow through standard Git branches:
 
-## Typical Use Cases
-
-- **Daily Competitive Programming Workstation**: Track cross-platform practice and skill growth, simulate past regional contests offline via local VP, read offline algorithm references with personal notes, and maintain a verified template library.
-- **Git-Based Contest Authoring Teams**: Create a dedicated workspace repository for a contest (optionally hiding **Training** and **Info** in **Settings → Sidebar** to keep only **Authoring**) so authoring, verification, typesetting, and finalization flow through standard Git branches and pull requests.
-- **Headless CI &amp; AI Agent Environments**: Install only the `xcpc` CLI on servers or terminals to run `xcpc sync`, `xcpc info`, `xcpc check`, `xcpc build`, `xcpc package build --strict`, or `xcpc mcp`.
+- **Zero-TeX Live Publishing**: Powered by a native [Typst](https://typst.app/) engine — no multi-gigabyte TeX Live required. Ships with `olymp-classic`, `cnoi-classic`, and `minimal` declarative templates plus custom/plugin template support, lossless rich Block Editor ⇄ source switching, millisecond live preview, live-reference contest assembly, and frozen read-only snapshots. See [Workspace & Open Directory](../publishing/workspace.md).
+- **Problem Authoring, Verification & Packages**: Build and verify traditional, stdio/functional interactive, multi-run communication, and OI subtask problems locally with `g++` / `clang++` and bundled `testlib.h`, including stress testing, ASan/UBSan checks, and `--strict` gates. Exchange lossless **XCPC packages (`.xcpc.zip`)**, Polygon ZIP imports, and **DOMjudge** / **Hydro** exports. See [Problem Authoring & Packages](../problem-build/index.md).
 
 !!! note "Scope"
-    XCPC Workstation is strictly local-first: it does not ship cloud accounts or real-time online collaboration, and it does not export LaTeX source. Multi-author collaboration relies on plain-text open directories and Git.
+    XCPC Workstation is strictly local-first: it does not include cloud accounts or real-time online collaboration, and it does not export LaTeX source. Syncing across machines and multi-author collaboration rely on plain-text open directories and Git.
 
 ## Next Steps
 
 - [Installation](./installation.md): Download the desktop installer or standalone CLI for your OS.
-- [Quickstart](./quickstart.md): Follow either the Training &amp; Contest Prep track or the Authoring &amp; Publishing track in minutes.
-- [Fonts](./fonts.md): Learn about bundled fonts, CJK fallback chains, and FounderType setup for exact `olymp.sty` parity.
+- [C++ & Editor Environment](./cpp-environment.md): Run C++ toolchain diagnostics, generate VS Code / `clangd` and precompiled header configs, and set up Competitive Companion capture.
+- [Quickstart](./quickstart.md): Follow the Competitor, Authoring & Publishing, or CLI track in a few minutes.
+- [Font Configuration](../publishing/fonts.md): Learn about bundled fonts, CJK fallback chains, and FounderType setup when publishing Chinese statements.

@@ -4,7 +4,7 @@ title: CLI Reference
 
 # CLI Reference
 
-`xcpc` is the headless command-line interface for XCPC Workstation. It shares the same Rust Core as the desktop application and `xcpc mcp`. Every workflow — problem library management, Typst typesetting, Problem Authoring & Export, Algorithm Snippets verification, Team Reference Document (TRD) composition, plugin management, and training analytics — can be executed in a terminal or CI pipeline.
+`xcpc` is the headless command-line interface for XCPC Workstation. It shares the same Rust Core as the desktop application and `xcpc mcp`. Everyday local C++ environment setup, sample runs and stress testing, multi-platform training sync, note and Info Hub queries, Algorithm Snippets bundling and verification, as well as Typst typesetting, Problem Authoring & Export, and plugin management can all be executed from a terminal or CI pipeline.
 
 ---
 
@@ -26,7 +26,7 @@ The following flags may be placed before or after any subcommand:
 | Exit Code | Meaning | Typical Causes |
 | :---: | :--- | :--- |
 | `0` | Success | Command completed normally; all compilation, validation, and gate checks passed |
-| `1` | Document, check, or judge failure | Typst compile error, `xcpc-lint` error, `package build` / `snippet verify` verification failure, `xcpc run` compile error or non-AC verdict, `xcpc stress` counterexample captured, freeze gate blocked, etc. |
+| `1` | Document, check, or judge failure | `xcpc run` compile error or non-AC verdict, `xcpc stress` counterexample captured, `xcpc env doctor` missing checks, `snippet verify` / `package build` verification failure, Typst compile error, `xcpc-lint` error, freeze gate blocked, etc. |
 | `2` | Argument, workspace, I/O, or permission error | Invalid arguments, workspace not found, missing target file, `--read-only` write rejection, frozen contest/TRD, conflict, or unconfirmed destructive action |
 
 In `--json` mode, fatal errors that exit with code `2` emit a uniform JSON error object on `stdout`:
@@ -43,9 +43,61 @@ In `--json` mode, fatal errors that exit with code `2` emit a uniform JSON error
 
 ---
 
-## Subcommand Reference (by Domain)
+## Subcommand Reference (by Frequency & Domain)
 
-### 1. Workspace & Environment
+### 1. Local C++ Environment, Practice Runs & Stress Testing
+
+All commands below work globally without a workspace. When invoked inside a workspace, they automatically inherit `snippets/` as an include directory, `practice/` as the default practice root, and global compiler overrides:
+
+| Command | Purpose & Key Options |
+| :--- | :--- |
+| `xcpc env doctor` | Run structured local C++ environment diagnostics (compiler and standard support, `<bits/stdc++.h>`, precompiled header cache, ASan/UBSan, stack size, `gdb`, `clangd`, editor configs, and Competitive Companion local port); usable globally without a workspace, automatically inheriting workspace `snippets/` and global compiler overrides. Supports `--dir <PATH>` (defaults to workspace root or current directory), `--compiler <PATH>`, `--std <c++17\|c++20\|c++23>` (default `c++20`), and `--port <PORT>` (default `10043`); exits with code `1` when any check is missing |
+| `xcpc env pch <build\|status\|clean>` | Manage `bits/stdc++.h.gch` precompiled header cache entries (usable globally, isolated by compiler and flag fingerprint): `build` supports `--compiler <PATH>`, `--std <c++17\|c++20\|c++23>`, `--sanitize` (ASan + UBSan variant), and `--force` (force rebuild); `status` inspects readiness and cache usage; `clean` removes all entries (`--all`, default) or one entry by `--fingerprint <FP>`. `build` and `clean` respect `--read-only` |
+| `xcpc env setup` | Generate or losslessly merge external editor configurations (`.vscode/c_cpp_properties.json`, `tasks.json`, `launch.json`, `settings.json`, `extensions.json` for VS Code / Cursor, plus `.clangd` and `compile_flags.txt` for `clangd`), preserving unrelated fields and sections; usable globally, automatically adding workspace `snippets/` to include paths when inside a workspace. Supports `--editor <vscode\|clangd\|all>` (default `all`), `--dir <PATH>`, `--compiler <PATH>`, and `--std <c++17\|c++20\|c++23>`; respects `--read-only` |
+| `xcpc run [file.cpp]` | Compile and run local sample tests for a C++ source file. Inside a practice problem directory, zero-argument invocation automatically reads `main.cpp`, `samples/`, and `meta.toml`. Automatically hits the `bits/stdc++.h.gch` precompiled header cache (`--no-pch` to skip), defines `-DLOCAL`, separates `stderr` debug output from `stdout`, reports per-case verdict, time, and memory, and prints line-level diffs on WA. Supports `--samples <DIR>`, `--problem <SLUG>` (use workspace `problems/<slug>/samples/`), `--checker <NAME>` (`wcmp`/`ncmp`/`fcmp`/`lcmp`/`rcmp4`/`rcmp6`/`rcmp9`/`yesno`/`nyesno`), `--tl <MS>` (default `2000`), `--ml <MB>` (default `256`), `--std <c++17\|c++20\|c++23>` (default `c++20`), `--compiler <PATH>`, `--sanitize` (ASan + UBSan), `-I/--include-dir <DIR>` (repeatable), `--bundle` (expand local `#include "..."` directives into a single self-contained C++ file; a file starting with `#include "snippets.h"` expands only the snippets it uses, checked by compiling, else all of them), `--copy` (copy bundled source to clipboard; requires `--bundle`), and `--json`; exits with code `1` on compile error or any non-AC verdict |
+| `xcpc stress [sol.cpp] [brute.cpp] [gen.cpp]` | Run bounded randomized stress testing for a local C++ solution. Inside a practice problem directory, zero-argument invocation defaults to `main.cpp`, `stress/brute.cpp`, and `stress/gen.cpp`. Supports `--args <ARGS>` (arguments passed to the generator before the seed), `--checker <NAME>` (overrides `meta.toml` and default `wcmp`), `--max-iter <N>` (default `100`), `--timeout <S>` (default `30`), `--tl <MS>`, `--ml <MB>`, `--std <c++17\|c++20\|c++23>`, `--compiler <PATH>`, `--sanitize`, `--no-pch`, `-I/--include-dir <DIR>`, `--save-hack <PATH>` (write captured counterexample to a file or directory such as `samples/`), `--save-to-samples` (append counterexample as the next numbered sample in `<problem_dir>/samples/`), and `--json`; saving counterexamples respects `--read-only`, and exits with code `1` on compile error or when a counterexample is captured |
+| `xcpc practice open <url-or-key>` | Open or create a one-problem-per-directory workspace (`meta.toml`, `samples/`, and `main.cpp`; never overwrites an existing `main.cpp`) from an OJ URL or short key (e.g. `codeforces:1999A`, `vp:icpc/A`). Supports `--dir <ROOT>`, `--title <TITLE>`, and `--json`; respects `--read-only` |
+| `xcpc practice new <slug>` | Create a custom single-problem practice directory (`meta.toml`, `samples/`, and `main.cpp`). Supports `--title <TITLE>`, `--platform <NAME>` (default `custom`), `--dir <ROOT>`, and `--json`; respects `--read-only` |
+| `xcpc practice list` | List practice problem directories grouped by top-level folder. Supports `--dir <ROOT>`, `--group <PREFIX>` (filter by group or relative path prefix), and `--json` |
+| `xcpc practice listen` | Start a local Competitive Companion browser extension listener strictly bound to `127.0.0.1:<port>` (default `10043`; supports `--port 0` for an ephemeral port), writing `meta.toml` and samples per problem directory without overwriting an existing `main.cpp`. Supports `--port <PORT>`, `--dir <ROOT>`, `--once` (receive a single payload and exit cleanly), and `--json`; respects `--read-only` |
+
+### 2. Training Sync, Notes & Info Hub
+
+| Command | Purpose & Key Options |
+| :--- | :--- |
+| `xcpc sync` | Incrementally sync configured OJ platforms and contest schedules. Supports `--platform <ID>`, `--full` |
+| `xcpc sync handle <platform> [handle]` | View, set, or clear (`--clear`) the account handle for an OJ platform |
+| `xcpc training <status\|dashboard\|contests\|submissions\|log\|progression\|skill-set\|domain-set\|sheets\|difficulty>` | Training dashboard queries, self-rated difficulty (`difficulty`), algorithm skill tree (including per-node and per-domain overrides), problem sheets, achievements progression, and manual logging; see [Overview & Multi-Platform Sync](../training/index.md) and [Progression: Skill Tree, Sheets & Achievements](../training/progression.md) for full options |
+| `xcpc notes <list\|show>` | Read the workspace's notes (`notes/*.md`): `list` supports `--tag <tag>` and `--link <object>` (`<kind>:<target>`, `contest:<contest>` for a whole VP round, or a bare target); `show <id>` prints one note; see [Notes](../notes/index.md) |
+| `xcpc info sources <list\|add-feed\|add-nav\|add-board\|enable\|disable\|remove\|set-filter>` | Manage native and plugin info sources: `list` supports `--kind <TYPE>` and `--enabled-only`; `add-feed <url>` and `add-nav <url-or-path>` support `--name <NAME>` and `--ttl <SECONDS>`; `add-board <url>` adds a native remote board source (`--kind <xcpcio\|clics\|srk>`, auto-detected when omitted; `--name`, `--ttl` default 3600s); `set-filter <id>` configures keyword filters (`--exclude`, `--include`, `--clear`); `enable`/`disable`/`remove <id>` control source lifecycle |
+| `xcpc info sync [--source <id>] [--force]` | Sync one or all enabled and trusted info sources (native feeds, navigation manifests, board sources, declarative feeds, and `info_source` plugins); `--force` bypasses TTL cooldown and backoff windows |
+| `xcpc info feed <list\|read\|mark-read\|star>` | Browse and manage dynamic feed items: `list` supports `--source`, `--unread`, `--starred`, `--query` (full-text search), `--limit`; `read <item-id>` displays full metadata and sanitized Markdown; `mark-read <item-id> \| --all [--source <id>]`; `star <item-id> [--off]` |
+| `xcpc info nav <list\|add\|remove\|pin\|unpin>` | Browse and manage aggregated directory entries and personal entries: `list` supports `--category`, `--query`, `--pinned`; `add --title <T> [--url <U>] [--copy <V>] [--copy-label <L>] [--meta <M>] [--note <N>] [--detail <D>] [--category <C>] [--desc <D>] [--tag <TAG>]` (requires at least `--url` or `--copy`); `remove <custom-id>`; `pin`/`unpin <entry-id>` |
+| `xcpc info board <list\|show\|import-local\|clear-cache>` | Browse and manage offline contest scoreboards: `list` supports `--query`, `--year`, `--group <type>` (such as `ICPC`), `--source`, `--cached-only`, `--limit`; `show <contest-id>` computes standings on demand (`--at <MIN>`, `--team`, `--org`, `--group`, `--rule-set <original\|icpc\|ccpc2026>`, `--no-freeze`); `import-local <path>` imports local `.srk.json`, XCPCIO/CLICS directories, or `.zip` archives; `clear-cache` removes cached board payloads while preserving VP history |
+| `xcpc info vp <start\|submit\|finish\|list>` | Run local 5-hour Virtual Participation (VP) sessions: `start <contest-id>` starts a session (`--team <NAME>`, `--no-freeze`, `--rule-set <original\|icpc\|ccpc2026>`); `submit <session-id> <problem-label> <AC\|WA\|TLE\|MLE\|RE\|CE> [--at <MIN>]` records a manual run; `finish <session-id>` unfreezes, locks final rank/medal, and returns recommended upsolve order — with a writable workspace it also records problems accepted during the VP in its `training/logs.jsonl`; `list [--contest <ID>] [--limit <N>]` lists saved sessions |
+| `xcpc info opml <import\|export> <file>` | Import native feed sources from an OPML 2.0 XML file or export native `feed_url` sources; see [Info Hub](../info/index.md) |
+| `xcpc info wiki <mount\|import-pack\|list-packs\|remove\|sync\|search\|toc\|section\|pack-build\|link\|unlink>` | Offline algorithm wiki management & search: `mount <local-dir> [--name <NAME>]` mounts a local Git repo (e.g. OI-wiki / CP-Algorithms); `import-pack <file.kpack.tar.zst>` imports a declarative knowledge pack; `list-packs` / `remove <pack-id>` / `sync [<pack-id>]` manage indices; `search <query> [--pack <ID>] [--skill <NODE>] [--limit <N>]` runs three-layer hybrid search (one hit per page); mounting a folder with no Markdown pages fails with `wiki_no_markdown`, and `sync <pack-id>` on a moved or deleted folder fails with `wiki_root_missing`; `toc <doc-uid>` and `section <doc-uid> <section-id> [--lang <LANG>] [--no-intro] [--max-chars <N>]` inspect structure and sections; `pack-build <source-dir> --out <DIR>` builds `.kpack.tar.zst` archives with 64 MiB and CC BY-SA 4.0 TASL checks; `link <skill> <doc-uid> [--anchor <ID>] [--kind primary\|reference]` and `unlink <skill> <doc-uid>` manage user skill links |
+
+### 3. Algorithm Snippets & Team Reference Document (TRD)
+
+| Command | Purpose & Key Options |
+| :--- | :--- |
+| `xcpc bundle [file]` | Expand a local C++ file or `--snippet <slug>` into a single self-contained C++ file. Supports `-I/--include-dir <DIR>`, `--compact` (strip comments and blank lines), `-o/--output <PATH>`, `--copy` (copy to clipboard) |
+| `xcpc snippet list` | List Algorithm Snippets in `snippets/` with verification status. Supports `--tag <TAG>`, `--status <unverified\|passed\|failed\|stale>`, `--formula-only` |
+| `xcpc snippet show <slug>` | Show snippet details, dependencies, reverse references, cumulative short hash, and latest verification report |
+| `xcpc snippet new <slug>` | Create a new Algorithm Snippet. Supports `--title`, `--tag`, `--time`, `--space`, `--description`, `--formula-only` |
+| `xcpc snippet delete <slug>` | Delete a snippet directory (`--yes` skips confirmation) |
+| `xcpc snippet verify [slug]` | Verify a single snippet, downstream dependents (`--cascade`), or the entire library (`--all`). Supports `-j/--jobs <N>`, `--force` (ignore cache and re-run) |
+| `xcpc trd list` | List all Team Reference Documents under `trds/` |
+| `xcpc trd show <id>` | Inspect TRD chapter layout, finalized status, and preflight diagnostics |
+| `xcpc trd compose <id> [SLUG...]` | Compose TRD chapters (`--chapter "Chapter Name:slug1,slug2"`, repeatable) and metadata (`--name`, `--author`, `--date`, `--template <trd-compact\|trd-book\|...>`) |
+| `xcpc trd check <id>` | Run TRD dependency preflight and Typst compilation checks |
+| `xcpc trd build <id>` | Compile and export a TRD PDF; supports `-o/--output <PATH>`, `--emit-typst <FILE>` |
+| `xcpc trd render <id>` | Render TRD pages to PNG; supports `-o/--out <DIR>`, `--scale <F32>`, `--page <N>` |
+| `xcpc trd freeze <id>` | Validate, export PDF, and finalize a TRD snapshot; `--strict` requires all code snippets to have passing verification |
+| `xcpc trd unfreeze <id>` | Display snapshot diffs and reopen a finalized TRD (requires confirmation or `--yes`) |
+
+### 4. Workspace & Problem Library Management
 
 | Command | Purpose & Key Options |
 | :--- | :--- |
@@ -53,14 +105,6 @@ In `--json` mode, fatal errors that exit with code `2` emit a uniform JSON error
 | `xcpc list` | List all problems and contests in the current workspace (including archived markers) |
 | `xcpc show <problem\|contest> <id>` | Inspect single-problem metadata, content hash, and sample summary, or contest page ranges and difficulty/tag statistics |
 | `xcpc fonts` | List all font families and weight counts currently visible to the typesetting engine |
-| `xcpc env doctor` | Run structured local C++ environment diagnostics (compiler and standard support, `<bits/stdc++.h>`, precompiled header cache, ASan/UBSan, stack size, `gdb`, `clangd`, editor configs, and Competitive Companion local port); usable globally without a workspace, automatically inheriting workspace `snippets/` and global compiler overrides. Supports `--dir <PATH>` (defaults to workspace root or current directory), `--compiler <PATH>`, `--std <c++17\|c++20\|c++23>` (default `c++20`), and `--port <PORT>` (default `10043`); exits with code `1` when any check is missing |
-| `xcpc env pch <build\|status\|clean>` | Manage `bits/stdc++.h.gch` precompiled header cache entries (usable globally, isolated by compiler and flag fingerprint): `build` supports `--compiler <PATH>`, `--std <c++17\|c++20\|c++23>`, `--sanitize` (ASan + UBSan variant), and `--force` (force rebuild); `status` inspects readiness and cache usage; `clean` removes all entries (`--all`, default) or one entry by `--fingerprint <FP>`. `build` and `clean` respect `--read-only` |
-| `xcpc env setup` | Generate or losslessly merge external editor configurations (`.vscode/c_cpp_properties.json`, `tasks.json`, `launch.json`, `settings.json`, `extensions.json` for VS Code / Cursor, plus `.clangd` and `compile_flags.txt` for `clangd`), preserving unrelated fields and sections; usable globally, automatically adding workspace `snippets/` to include paths when inside a workspace. Supports `--editor <vscode\|clangd\|all>` (default `all`), `--dir <PATH>`, `--compiler <PATH>`, and `--std <c++17\|c++20\|c++23>`; respects `--read-only` |
-
-### 2. Library Search, Groups & Problem Management
-
-| Command | Purpose & Key Options |
-| :--- | :--- |
 | `xcpc search [QUERY...]` | Search the problem library. Supports `--tag <TAG>` (repeatable, AND semantics), `--difficulty-min <1-5>`, `--difficulty-max <1-5>`, `--platform <NAME>`, `--group <NAME>`, and `--ungrouped` |
 | `xcpc group list` | List persistent groups declared in `workspace.toml` and the ungrouped problem count |
 | `xcpc group create <name>` | Create a new group (1–64 characters) |
@@ -74,7 +118,7 @@ In `--json` mode, fatal errors that exit with code `2` emit a uniform JSON error
 | `xcpc problem delete <ID...>` | Batch-delete problems (automatically skips problems referenced by unfinalized contests); `--yes` skips confirmation |
 | `xcpc problem from-url <url>` | Create a problem from an external OJ URL (deduplicated by `[[source]]`); optional `--id <SLUG>`, `--title <TITLE>` |
 
-### 3. Publishing, Templates & Contest Composition
+### 5. Publishing, Templates & Contest Composition
 
 | Command | Purpose & Key Options |
 | :--- | :--- |
@@ -94,7 +138,7 @@ In `--json` mode, fatal errors that exit with code `2` emit a uniform JSON error
 | `xcpc contest audit <id>` | Run a read-only readiness audit across the entire contest (verification freshness, time-limit margin, data volume, solution coverage, and `xcpc-lint`); supports `--markdown <PATH>` to export a report |
 | `xcpc contest verify-external <id> <path>` | Trial-run an external tester submission directory without modifying the workspace (flat or `<dir>/<tester>/<prob>.cpp`). Supports `--auto-build`, `-j/--jobs <N>`, `--markdown <PATH>` |
 
-### 4. Problem Authoring, Import & Export
+### 6. Problem Authoring, Import & Export
 
 | Command | Purpose & Key Options |
 | :--- | :--- |
@@ -107,103 +151,21 @@ In `--json` mode, fatal errors that exit with code `2` emit a uniform JSON error
 | `xcpc import <target> <FILE...>` | Import external archives: `polygon` or `<plugin>:<importer>`. Polygon import supports `--id <SLUG>`, `--group <NAME>`, `--no-auto-group` |
 | `xcpc export <format> <problem\|contest\|problems> <ID...>` | Export judge packages: `domjudge` (alias `dj`), `hydro` (alias `hydrooj`), or `<plugin>:<exporter>`. Supports `-o/--output <PATH>`, `--force` (bypass strict verification gate while still requiring built test data), `--with-pdf` (attach Base64 PDF for plugin exporters) |
 
-### 5. Algorithm Snippets & Team Reference Document (TRD)
+### 7. Plugins, Offline Tools & MCP
 
 | Command | Purpose & Key Options |
 | :--- | :--- |
-| `xcpc snippet list` | List Algorithm Snippets in `snippets/` with verification status. Supports `--tag <TAG>`, `--status <unverified\|passed\|failed\|stale>`, `--formula-only` |
-| `xcpc snippet show <slug>` | Show snippet details, dependencies, reverse references, cumulative short hash, and latest verification report |
-| `xcpc snippet new <slug>` | Create a new Algorithm Snippet. Supports `--title`, `--tag`, `--time`, `--space`, `--description`, `--formula-only` |
-| `xcpc snippet delete <slug>` | Delete a snippet directory (`--yes` skips confirmation) |
-| `xcpc snippet verify [slug]` | Verify a single snippet, downstream dependents (`--cascade`), or the entire library (`--all`). Supports `-j/--jobs <N>`, `--force` (ignore cache and re-run) |
-| `xcpc bundle [file]` | Expand a local C++ file or `--snippet <slug>` into a single self-contained C++ file. Supports `-I/--include-dir <DIR>`, `--compact` (strip comments and blank lines), `-o/--output <PATH>`, `--copy` (copy to clipboard) |
-| `xcpc trd list` | List all Team Reference Documents under `trds/` |
-| `xcpc trd show <id>` | Inspect TRD chapter layout, finalized status, and preflight diagnostics |
-| `xcpc trd compose <id> [SLUG...]` | Compose TRD chapters (`--chapter "Chapter Name:slug1,slug2"`, repeatable) and metadata (`--name`, `--author`, `--date`, `--template <trd-compact\|trd-book\|...>`) |
-| `xcpc trd check <id>` | Run TRD dependency preflight and Typst compilation checks |
-| `xcpc trd build <id>` | Compile and export a TRD PDF; supports `-o/--output <PATH>`, `--emit-typst <FILE>` |
-| `xcpc trd render <id>` | Render TRD pages to PNG; supports `-o/--out <DIR>`, `--scale <F32>`, `--page <N>` |
-| `xcpc trd freeze <id>` | Validate, export PDF, and finalize a TRD snapshot; `--strict` requires all code snippets to have passing verification |
-| `xcpc trd unfreeze <id>` | Display snapshot diffs and reopen a finalized TRD (requires confirmation or `--yes`) |
-
-### 6. Training Sync, Info Hub, Plugins, Tools & MCP
-
-| Command | Purpose & Key Options |
-| :--- | :--- |
-| `xcpc sync` | Incrementally sync configured OJ platforms and contest schedules. Supports `--platform <ID>`, `--full` |
-| `xcpc sync handle <platform> [handle]` | View, set, or clear (`--clear`) the account handle for an OJ platform |
-| `xcpc training <status\|dashboard\|contests\|submissions\|log\|progression\|skill-set\|domain-set\|sheets\|difficulty>` | Training dashboard queries, self-rated difficulty (`difficulty`), algorithm skill tree (including per-node and per-domain overrides), problem sheets, achievements progression, and manual logging; see [Dashboard Views & Manual Logging](../training/dashboard.md) and [Progression: Skill Tree, Sheets & Achievements](../training/progression.md) for full options |
-| `xcpc notes <list\|show>` | Read the workspace's notes (`notes/*.md`): `list` supports `--tag <tag>` and `--link <object>` (`<kind>:<target>`, `contest:<contest>` for a whole VP round, or a bare target); `show <id>` prints one note; see [Notes](../notes/index.md) |
-| `xcpc info sources <list\|add-feed\|add-nav\|add-board\|enable\|disable\|remove\|set-filter>` | Manage native and plugin info sources: `list` supports `--kind <TYPE>` and `--enabled-only`; `add-feed <url>` and `add-nav <url-or-path>` support `--name <NAME>` and `--ttl <SECONDS>`; `add-board <url>` adds a native remote board source (`--kind <xcpcio\|clics\|srk>`, auto-detected when omitted; `--name`, `--ttl` default 3600s); `set-filter <id>` configures keyword filters (`--exclude`, `--include`, `--clear`); `enable`/`disable`/`remove <id>` control source lifecycle |
-| `xcpc info sync [--source <id>] [--force]` | Sync one or all enabled and trusted info sources (native feeds, navigation manifests, board sources, declarative feeds, and `info_source` plugins); `--force` bypasses TTL cooldown and backoff windows |
-| `xcpc info feed <list\|read\|mark-read\|star>` | Browse and manage dynamic feed items: `list` supports `--source`, `--unread`, `--starred`, `--query` (FTS5 search), `--limit`; `read <item-id>` displays full metadata and sanitized Markdown; `mark-read <item-id> \| --all [--source <id>]`; `star <item-id> [--off]` |
-| `xcpc info nav <list\|add\|remove\|pin\|unpin>` | Browse and manage aggregated directory entries and personal entries: `list` supports `--category`, `--query`, `--pinned`; `add --title <T> [--url <U>] [--copy <V>] [--copy-label <L>] [--meta <M>] [--note <N>] [--detail <D>] [--category <C>] [--desc <D>] [--tag <TAG>]` (requires at least `--url` or `--copy`); `remove <custom-id>`; `pin`/`unpin <entry-id>` |
-| `xcpc info board <list\|show\|import-local\|clear-cache>` | Browse and manage offline contest scoreboards: `list` supports `--query`, `--year`, `--group <type>` (such as `ICPC`), `--source`, `--cached-only`, `--limit`; `show <contest-id>` computes standings on demand (`--at <MIN>`, `--team`, `--org`, `--group`, `--rule-set <original\|icpc\|ccpc2026>`, `--no-freeze`); `import-local <path>` imports local `.srk.json`, XCPCIO/CLICS directories, or `.zip` archives; `clear-cache` removes cached board payloads while preserving VP history |
-| `xcpc info vp <start\|submit\|finish\|list>` | Run local 5-hour Virtual Participation (VP) sessions: `start <contest-id>` starts a session (`--team <NAME>`, `--no-freeze`, `--rule-set <original\|icpc\|ccpc2026>`); `submit <session-id> <problem-label> <AC\|WA\|TLE\|MLE\|RE\|CE> [--at <MIN>]` records a manual run; `finish <session-id>` unfreezes, locks final rank/medal, and returns recommended upsolve order — with a writable workspace it also records problems accepted during the VP in its `training/logs.jsonl`; `list [--contest <ID>] [--limit <N>]` lists saved sessions |
-| `xcpc info opml <import\|export> <file>` | Import native feed sources from an OPML 2.0 XML file or export native `feed_url` sources; see [Info Hub](../info/index.md) |
-| `xcpc info wiki <mount\|import-pack\|list-packs\|remove\|sync\|search\|toc\|section\|pack-build\|link\|unlink>` | Offline algorithm wiki management & search: `mount <local-dir> [--name <NAME>]` mounts a local Git repo (e.g. OI-wiki / CP-Algorithms); `import-pack <file.kpack.tar.zst>` imports a declarative knowledge pack; `list-packs` / `remove <pack-id>` / `sync [<pack-id>]` manage indices; `search <query> [--pack <ID>] [--skill <NODE>] [--limit <N>]` runs three-layer hybrid FTS5 search (one hit per page); mounting a folder with no Markdown pages fails with `wiki_no_markdown`, and `sync <pack-id>` on a moved or deleted folder fails with `wiki_root_missing`; `toc <doc-uid>` and `section <doc-uid> <section-id> [--lang <LANG>] [--no-intro] [--max-chars <N>]` inspect structure and sections; `pack-build <source-dir> --out <DIR>` builds `.kpack.tar.zst` archives with 64 MiB and CC BY-SA 4.0 TASL checks; `link <skill> <doc-uid> [--anchor <ID>] [--kind primary\|reference]` and `unlink <skill> <doc-uid>` manage user skill links |
 | `xcpc plugin <list\|install\|uninstall\|enable\|disable\|trust\|export>` | Full plugin lifecycle management; see [Plugin Ecosystem & Development](../plugins/index.md) |
 | `xcpc plugin <init\|link\|unlink\|check\|pack\|test>` | Plugin scaffolding, hot-reload linking, static/sandbox checks, and packaging (`init --kind` supports `tool`, `oj-source`, `template`, `training-pack`, `info-source`, `knowledge-pack`, etc.); see [Plugin Development Guide](../plugins/development.md) |
 | `xcpc plugin repo <list\|catalog\|add\|remove>` | Manage decentralized plugin repository (`index.json`) subscriptions and browse catalogs |
 | `xcpc tool list` / `xcpc tool run <plugin>:<tool>` | List or run offline tools provided by enabled plugins headlessly; supports `--input key=value` and `--input-json <JSON>` |
 | `xcpc mcp` | Start the MCP server over `stdin`/`stdout` (typically with `-w <DIR>` and optional `--read-only`); see [MCP Server Integration](./mcp.md) |
 
-### 7. Local Practice, Running & Stress Testing
-
-All commands below work globally without a workspace. When invoked inside a workspace, they automatically inherit `snippets/` as an include directory, `practice/` as the default practice root, and global compiler overrides:
-
-| Command | Purpose & Key Options |
-| :--- | :--- |
-| `xcpc run [file.cpp]` | Compile and run local sample tests for a C++ source file. Inside a practice problem directory, zero-argument invocation automatically reads `main.cpp`, `samples/`, and `meta.toml`. Automatically hits the `bits/stdc++.h.gch` precompiled header cache (`--no-pch` to skip), defines `-DLOCAL`, separates `stderr` debug output from `stdout`, reports per-case verdict, time, and memory, and prints line-level diffs on WA. Supports `--samples <DIR>`, `--problem <SLUG>` (use workspace `problems/<slug>/samples/`), `--checker <NAME>` (`wcmp`/`ncmp`/`fcmp`/`lcmp`/`rcmp4`/`rcmp6`/`rcmp9`/`yesno`/`nyesno`), `--tl <MS>` (default `2000`), `--ml <MB>` (default `256`), `--std <c++17\|c++20\|c++23>` (default `c++20`), `--compiler <PATH>`, `--sanitize` (ASan + UBSan), `-I/--include-dir <DIR>` (repeatable), `--bundle` (expand local `#include "..."` directives into a single self-contained C++ file; a file starting with `#include "snippets.h"` gets only the snippets it uses, checked by compiling, else all of them), `--copy` (copy bundled source to clipboard; requires `--bundle`), and `--json`; exits with code `1` on compile error or any non-AC verdict |
-| `xcpc stress [sol.cpp] [brute.cpp] [gen.cpp]` | Run bounded randomized stress testing for a local C++ solution. Inside a practice problem directory, zero-argument invocation defaults to `main.cpp`, `stress/brute.cpp`, and `stress/gen.cpp`. Supports `--args <ARGS>` (arguments passed to the generator before the seed), `--checker <NAME>` (overrides `meta.toml` and default `wcmp`), `--max-iter <N>` (default `100`), `--timeout <S>` (default `30`), `--tl <MS>`, `--ml <MB>`, `--std <c++17\|c++20\|c++23>`, `--compiler <PATH>`, `--sanitize`, `--no-pch`, `-I/--include-dir <DIR>`, `--save-hack <PATH>` (write captured counterexample to a file or directory such as `samples/`), `--save-to-samples` (append counterexample as the next numbered sample in `<problem_dir>/samples/`), and `--json`; saving counterexamples respects `--read-only`, and exits with code `1` on compile error or when a counterexample is captured |
-| `xcpc practice open <url-or-key>` | Open or create a one-problem-per-directory workspace (`meta.toml`, `samples/`, and `main.cpp`; never overwrites an existing `main.cpp`) from an OJ URL or short key (e.g. `codeforces:1999A`, `vp:icpc/A`). Supports `--dir <ROOT>`, `--title <TITLE>`, and `--json`; respects `--read-only` |
-| `xcpc practice new <slug>` | Create a custom single-problem practice directory (`meta.toml`, `samples/`, and `main.cpp`). Supports `--title <TITLE>`, `--platform <NAME>` (default `custom`), `--dir <ROOT>`, and `--json`; respects `--read-only` |
-| `xcpc practice list` | List practice problem directories grouped by top-level folder. Supports `--dir <ROOT>`, `--group <PREFIX>` (filter by group or relative path prefix), and `--json` |
-| `xcpc practice listen` | Start a local Competitive Companion browser extension listener strictly bound to `127.0.0.1:<port>` (default `10043`; supports `--port 0` for an ephemeral port), writing `meta.toml` and samples per problem directory without overwriting an existing `main.cpp`. Supports `--port <PORT>`, `--dir <ROOT>`, `--once` (receive a single payload and exit cleanly), and `--json`; respects `--read-only` |
-
 ---
 
 ## Common Pipeline Examples
 
-### 1. CI Pre-Contest Verification & Export Pipeline
-
-```bash
-# 1. Run strict verification and memory checks on all contest problems
-xcpc -w ./contest-ws package build prob-a prob-b prob-c --strict
-xcpc -w ./contest-ws package build prob-a prob-b prob-c --sanitize
-
-# 2. Verify statement and editorial typesetting with zero errors
-xcpc -w ./contest-ws check contest icpc-2026 --json
-xcpc -w ./contest-ws check contest icpc-2026 --editorial --json
-
-# 3. Export contest readiness audit report and DOMjudge package
-xcpc -w ./contest-ws contest audit icpc-2026 --markdown ./build/audit.md
-xcpc -w ./contest-ws export domjudge contest icpc-2026 -o ./build/domjudge
-```
-
-### 2. Algorithm Snippet Refactoring, Cascade Verification & TRD Finalization
-
-```bash
-# 1. After editing a base snippet, cascade-verify all downstream dependents
-xcpc snippet verify modint --cascade
-
-# 2. Bundle into a compact single-file C++ snippet and copy to clipboard
-xcpc bundle --snippet ntt --compact --copy
-
-# 3. Run strict pre-contest TRD finalization (all code snippets must be passed)
-xcpc trd check regional-2026
-xcpc trd freeze regional-2026 --strict
-```
-
-### 3. Daily Training Sync & Upsolving Triage
-
-```bash
-# Sync recent submissions and list unsolved Codeforces problems rated Medium to Very hard (3–5)
-xcpc sync --platform codeforces
-xcpc training submissions --by-problem --unsolved --platform codeforces --min-difficulty 3 --max-difficulty 5
-```
-
-### 4. Local C++ Environment Diagnostics, PCH Cache & Editor Setup
+### 1. Local C++ Environment Diagnostics, PCH Cache & Editor Setup
 
 ```bash
 # 1. Inspect local C++ toolchain, debugger, clangd, and port readiness (works without a workspace)
@@ -216,7 +178,7 @@ xcpc env pch build
 xcpc env setup --editor all --dir ./my-contest
 ```
 
-### 5. Local Practice, Sample Run & Stress Testing
+### 2. Local Practice, Sample Run, Single-File Bundle & Stress Testing
 
 ```bash
 # 1. Start the local Competitive Companion listener (exit after receiving one problem)
@@ -231,4 +193,42 @@ xcpc run --bundle --copy
 
 # 4. Run stress testing with default main.cpp + stress/brute.cpp + stress/gen.cpp and save hacks to samples
 xcpc stress --max-iter 200 --save-to-samples
+```
+
+### 3. Daily Training Sync & Upsolving Triage
+
+```bash
+# Sync recent submissions and list unsolved Codeforces problems rated Medium to Very hard (3–5)
+xcpc sync --platform codeforces
+xcpc training submissions --by-problem --unsolved --platform codeforces --min-difficulty 3 --max-difficulty 5
+```
+
+### 4. Algorithm Snippet Refactoring, Cascade Verification & TRD Finalization
+
+```bash
+# 1. After editing a base snippet, cascade-verify all downstream dependents
+xcpc snippet verify modint --cascade
+
+# 2. Bundle into a compact single-file C++ snippet and copy to clipboard
+xcpc bundle --snippet ntt --compact --copy
+
+# 3. Run strict pre-contest TRD finalization (all code snippets must be passed)
+xcpc trd check regional-2026
+xcpc trd freeze regional-2026 --strict
+```
+
+### 5. CI Pre-Contest Verification & Export Pipeline
+
+```bash
+# 1. Run strict verification and memory checks on all contest problems
+xcpc -w ./contest-ws package build prob-a prob-b prob-c --strict
+xcpc -w ./contest-ws package build prob-a prob-b prob-c --sanitize
+
+# 2. Verify statement and editorial typesetting with zero errors
+xcpc -w ./contest-ws check contest icpc-2026 --json
+xcpc -w ./contest-ws check contest icpc-2026 --editorial --json
+
+# 3. Export contest readiness audit report and DOMjudge package
+xcpc -w ./contest-ws contest audit icpc-2026 --markdown ./build/audit.md
+xcpc -w ./contest-ws export domjudge contest icpc-2026 -o ./build/domjudge
 ```

@@ -1,6 +1,6 @@
 [project]
 site_name = "XCPC Workstation"
-site_description = "A local-first all-in-one personal XCPC workstation: multi-platform training dashboard & progression, offline standings & local VP, offline algorithm wiki & feed reader, Algorithm Snippets & Team Reference Documents (TRD), open-directory problem library & Typst PDF publishing, problem authoring & export, sandboxed plugins, and native MCP."
+site_description = "A local-first all-in-one personal XCPC workstation: multi-platform training dashboard & progression, floating practice window & rich notes, offline standings & local VP, offline algorithm wiki, Algorithm Snippets & Team Reference Documents (TRD), built-in AI assistant & CLI, Typst PDF publishing, and problem authoring."
 site_url = "https://lihaoze123.github.io/xcpc-workstation/en/"
 repo_url = "https://github.com/lihaoze123/xcpc-workstation"
 repo_name = "lihaoze123/xcpc-workstation"
@@ -17,13 +17,12 @@ nav = [
   { "Getting Started" = [
     "getting-started/index.md",
     { "Installation" = "getting-started/installation.md" },
+    { "C++ & Editor Environment" = "getting-started/cpp-environment.md" },
     { "Quickstart" = "getting-started/quickstart.md" },
-    { "Fonts" = "getting-started/fonts.md" },
   ] },
-  { "Training Dashboard" = [
+  { "Training & Practice" = [
     "training/index.md",
-    { "Views & Manual Logs" = "training/dashboard.md" },
-    { "Practice Window & Problem Receiving" = "training/practice-workbench.md" },
+    { "Practice Queue & Floating Window" = "training/practice-workbench.md" },
     { "Progression: Skill Tree, Sheets & Achievements" = "training/progression.md" },
   ] },
   { "Notes" = "notes/index.md" },
@@ -39,39 +38,47 @@ nav = [
     { "Three-Source Verification" = "templates-trd/verification.md" },
     { "Team Reference Document (TRD)" = "templates-trd/trd.md" },
   ] },
-  { "Library & Publishing" = [
-    { "Workspace & Open Directory" = "publishing/workspace.md" },
-    { "Library & Search" = "publishing/library.md" },
-    { "Publishing Studio" = "publishing/studio.md" },
-    { "Templates & Themes" = "publishing/templates.md" },
-    { "Contests & Snapshots" = "publishing/contests.md" },
-  ] },
-  { "Problem Authoring & Export" = [
-    "problem-build/index.md",
-    { "Traditional & Strict Verification" = "problem-build/traditional.md" },
-    { "Interactive, Communication & OI Subtasks" = "problem-build/interactive-and-oi.md" },
-    { "Package Import & Export" = "problem-build/import-export.md" },
-  ] },
-  { "Plugins" = [
-    "plugins/index.md",
-    { "Development Workflow & CLI" = "plugins/development.md" },
-    { "Tool Plugins (Headless & WebView)" = "plugins/tool-plugins.md" },
-    { "Template Plugins" = "plugins/template-plugins.md" },
-    { "Training Pack Plugins" = "plugins/training-packs.md" },
-    { "OJ Sources & Extensions" = "plugins/oj-and-extensions.md" },
-    { "Security & Trust Gate" = "plugins/security.md" },
-  ] },
-  { "CLI & AI Agent" = [
+  { "AI & CLI" = [
     { "Built-in AI Assistant" = "cli-mcp/builtin-ai.md" },
     { "CLI Reference" = "cli-mcp/cli.md" },
     { "MCP Server" = "cli-mcp/mcp.md" },
     { "Official AI Skills" = "cli-mcp/skills.md" },
   ] },
-  { "Reference" = [
-    { "Configuration Files" = "reference/workspace-files.md" },
-    { "Keyboard Shortcuts" = "reference/shortcuts.md" },
-    { "Diagnostics & Accessibility" = "reference/diagnostics.md" },
-    { "FAQ & Troubleshooting" = "reference/faq.md" },
+  { "Authoring & Publishing" = [
+    { "Statements & Contests" = [
+      { "Workspace & Open Directory" = "publishing/workspace.md" },
+      { "Library & Search" = "publishing/library.md" },
+      { "Publishing Studio" = "publishing/studio.md" },
+      { "Templates & Themes" = "publishing/templates.md" },
+      { "Font Configuration" = "publishing/fonts.md" },
+      { "Contests & Snapshots" = "publishing/contests.md" },
+    ] },
+    { "Problem Authoring & Packages" = [
+      "problem-build/index.md",
+      { "Traditional & Strict Verification" = "problem-build/traditional.md" },
+      { "Interactive, Communication & OI Subtasks" = "problem-build/interactive-and-oi.md" },
+      { "Package Import & Export" = "problem-build/import-export.md" },
+    ] },
+  ] },
+  { "Development & Reference" = [
+    { "Extensions & Toolbox" = [
+      { "Extensions & Competitor Toolbox" = "reference/extensions-and-tools.md" },
+    ] },
+    { "Reference & Troubleshooting" = [
+      { "Configuration Files" = "reference/workspace-files.md" },
+      { "Keyboard Shortcuts" = "reference/shortcuts.md" },
+      { "Diagnostics & Accessibility" = "reference/diagnostics.md" },
+      { "FAQ & Troubleshooting" = "reference/faq.md" },
+    ] },
+    { "Plugin Development (SDK)" = [
+      "plugins/index.md",
+      { "Development Workflow & CLI" = "plugins/development.md" },
+      { "Tool Plugins (Headless & WebView)" = "plugins/tool-plugins.md" },
+      { "Template Plugins" = "plugins/template-plugins.md" },
+      { "Training Pack Plugins" = "plugins/training-packs.md" },
+      { "OJ Sources & Extensions" = "plugins/oj-and-extensions.md" },
+      { "Security & Trust Gate" = "plugins/security.md" },
+    ] },
   ] },
 ]
 

@@ -132,15 +132,13 @@ The desktop client checks for updates quietly in the background after launch (at
 
 ## Optional Environment Dependencies
 
-- **C++ Compiler (for problem authoring & snippet verification)**: If you plan to use [Problem Authoring & Export](../problem-build/index.md) or [Three-Source Automated Verification](../templates-trd/verification.md), ensure `g++` or `clang++` is installed locally (configurable via the `XCPC_CXX` environment variable or **Settings → Toolchain & Environment** in the desktop app). On macOS, installing GNU GCC via `brew install gcc` is recommended for full `<bits/stdc++.h>` support; the desktop app automatically discovers versioned `g++-*` binaries in `/opt/homebrew/bin` and prefers them over Apple Clang. Pure statement authoring and PDF publishing do not require a C++ compiler.
-- **CJK Fonts**: Release packages bundle Latin Modern and JetBrains Mono, and Chinese text automatically falls back to system fonts. To match the Founder font typography of the `olymp.sty` reference template, see [Font Configuration](./fonts.md).
+- **C++ Compiler (for local practice judging, snippet verification, and problem authoring)**: If you plan to use [Practice Queue & Floating Window](../training/practice-workbench.md), [Three-Source Verification](../templates-trd/verification.md), or [Problem Authoring & Packages](../problem-build/index.md), ensure `g++` or `clang++` is installed locally (configurable via the `XCPC_CXX` environment variable or **Settings → Toolchain & Environment** in the desktop app). On macOS, installing GNU GCC via `brew install gcc` is recommended for full `<bits/stdc++.h>` support; the desktop app automatically discovers versioned `g++-*` binaries in `/opt/homebrew/bin` and prefers them over Apple Clang. Pure statement authoring and PDF publishing do not require a C++ compiler.
+- **CJK Fonts**: Release packages bundle Latin Modern and JetBrains Mono, and Chinese text automatically falls back to system fonts. To match the Founder font typography of the `olymp.sty` reference template, see [Font Configuration](../publishing/fonts.md).
 
-## C++ Environment Diagnostics, Precompiled Header & Editor Setup
+## Next: C++ & Editor Environment Setup
 
-Both **Settings → Toolchain & Environment** in the desktop app and the `xcpc env` CLI subcommands provide local C++ environment diagnostics and configuration helpers (the CLI commands work globally without requiring an initialized workspace):
+After installing, continue to [C++ & Editor Environment](./cpp-environment.md) to finish local setup via **Settings → Toolchain & Environment** or the `xcpc env` CLI:
 
-- **Environment Diagnostics**: Inspects the local C++ compiler and standard support, `<bits/stdc++.h>`, `bits/stdc++.h.gch` precompiled header cache, ASan/UBSan, stack size, `gdb`, `clangd`, editor configuration status, and Competitive Companion local port, with platform-specific install commands and in-place quick fixes. CLI equivalent: `xcpc env doctor`.
-- **Precompiled Header (PCH) Cache**: Automatically builds and caches `bits/stdc++.h.gch` isolated by compiler and flag fingerprint. The desktop app displays readiness, cache size, entry count, and cache path with one-click build/rebuild and clean actions. CLI equivalent: `xcpc env pch build|status|clean`.
-- **Lossless External Editor Setup**: Generates or updates VS Code / Cursor (`.vscode/c_cpp_properties.json`, `tasks.json`, `launch.json`, `settings.json`, `extensions.json`) and `clangd` (`.clangd`, `compile_flags.txt`) configurations for the current workspace or any chosen directory, preserving unrelated fields and sections while automatically adding workspace `snippets/` to include paths. CLI equivalent: `xcpc env setup`.
-
-For full CLI options and `--json` output, see [CLI Reference](../cli-mcp/cli.md).
+- Run `xcpc env doctor` to inspect your C++ compiler, `<bits/stdc++.h>`, precompiled header cache, ASan/UBSan, `gdb`/`clangd`, and Competitive Companion port;
+- Run `xcpc env pch build` to cache `bits/stdc++.h.gch` for faster local compilation;
+- Run `xcpc env setup` to generate or losslessly update VS Code / Cursor and `clangd` configs (automatically adding `-I snippets` and `-DLOCAL`), and configure browser problem capture.

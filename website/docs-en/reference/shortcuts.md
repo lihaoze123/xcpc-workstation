@@ -17,9 +17,24 @@ Press `Ctrl+/` (`⌘+/` on macOS) anywhere in the desktop app to open the search
 | Command Palette | `Ctrl+K` | Global. Supports English, Chinese, and Pinyin search ranked by frecency, `>` action filtering, and `oi:` / `cp:` / `note:` / `skill:` offline wiki prefixes. |
 | Toggle Built-in AI Assistant | `Ctrl+J` | Main window global (only active when the built-in AI assistant is enabled). |
 | Keyboard Shortcuts | `Ctrl+/` | Global. |
-| Go to the Nth sidebar space | `Ctrl+1` … `Ctrl+6` | Main navigation. Keys follow the sidebar order, by default **Training**, **Info**, **Snippets**, **Authoring**, **Tools**, **Settings**; reordering or hiding spaces in **Settings → Sidebar** shifts them accordingly. |
+| Go to the Nth sidebar space | `Ctrl+1` … `Ctrl+7` | Main navigation. Keys follow the visible sidebar order (full order: **Training**, **Notes**, **Info**, **Snippets**, **Authoring**, **Tools**, **Settings**). Reordering or hiding spaces (for example, **Authoring** is hidden by default in practice-only workspaces) under **Settings → Appearance** shifts the keys automatically. |
 | Open Folder… | `Ctrl+O` | Global. Opens an existing workspace or initializes a new one based on folder state. |
 | Close overlay or go back | `Esc` | Global. |
+
+!!! note "Settings Convergence & Collapsible Authoring Groups"
+    **Sidebar Navigation** and **Editor Typography** are merged into **Settings → Appearance**. When the **Authoring** space is hidden, **Layout** is also hidden from Settings (9 items total; 10 when Authoring is visible), and authoring-specific shortcut groups collapse automatically in `Ctrl+/` and **Settings → Shortcuts** (searching still matches and expands them).
+
+---
+
+## Floating Practice Window
+
+All shortcuts below work in both the expanded view and the compact 96pt pill mode of the floating practice window:
+
+| Action | Shortcut | Notes |
+| :--- | :--- | :--- |
+| Compile & run all samples | `Ctrl+Enter` | Compiles and runs all local samples with the current limits and checker. |
+| Copy bundled submission code | `Ctrl+Shift+C` | Expands `#include "snippets.h"` dependencies and copies a single-file submission to the clipboard. |
+| Switch to next contest problem | `Ctrl+Tab` | Cycles across problems belonging to the same contest. |
 
 ---
 

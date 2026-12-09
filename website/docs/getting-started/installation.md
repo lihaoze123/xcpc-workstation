@@ -132,15 +132,13 @@
 
 ## 可选环境依赖
 
-- **C++ 编译器（用于题目构建与算法模板验证）**：如果需要使用 [题目构建与导出](../problem-build/index.md) 或 [三源自动验证](../templates-trd/verification.md)，请确保本机已安装 `g++` 或 `clang++`（可通过环境变量 `XCPC_CXX` 或桌面端 **「设置 → 工具链与环境」** 指定路径）。macOS 推荐通过 `brew install gcc` 安装 GNU GCC（完整支持 `<bits/stdc++.h>`，桌面端会自动扫描 `/opt/homebrew/bin` 下的 `g++-*` 并优先选用）。纯题面编写与 PDF 出版不需要 C++ 编译器。
-- **中文字体**：安装包已内置 Latin Modern 与 JetBrains Mono，中文默认自动回退到系统字体。若需要与 `olymp.sty` 基准一致的方正字体效果，请参阅 [字体配置](./fonts.md)。
+- **C++ 编译器（用于本地做题评测、算法模板验证与题目构建）**：如果需要使用 [做题队列与悬浮小窗](../training/practice-workbench.md)、[三源自动验证](../templates-trd/verification.md) 或 [题目构建与数据包](../problem-build/index.md)，请确保本机已安装 `g++` 或 `clang++`（可通过环境变量 `XCPC_CXX` 或桌面端 **「设置 → 工具链与环境」** 指定路径）。macOS 推荐通过 `brew install gcc` 安装 GNU GCC（完整支持 `<bits/stdc++.h>`，桌面端会自动扫描 `/opt/homebrew/bin` 下的 `g++-*` 并优先选用）。纯题面编写与 PDF 出版不需要 C++ 编译器。
+- **中文字体**：安装包已内置 Latin Modern 与 JetBrains Mono，中文默认自动回退到系统字体。若需要与 `olymp.sty` 基准一致的方正字体效果，请参阅 [字体配置](../publishing/fonts.md)。
 
-## C++ 工具链体检、预编译头与编辑器配置
+## 下一步：C++ 与编辑器环境配置
 
-桌面端 **「设置 → 工具链与环境」** 与命令行 `xcpc env` 子命令提供本地 C++ 开发环境的一站式体检与配置维护（CLI 无需进入工作区即可独立运行）：
+安装完成后，建议前往 [C++ 与编辑器环境配置](./cpp-environment.md) 完成一站式环境准备（通过桌面端 **「设置 → 工具链与环境」** 或 `xcpc env` 命令行）：
 
-- **环境体检**：检查本地 C++ 编译器与标准支持、`<bits/stdc++.h>`、`bits/stdc++.h.gch` 预编译头缓存、ASan/UBSan、栈大小、`gdb`、`clangd`、编辑器配置状态与 Competitive Companion 本地端口，并提供对应平台的安装命令与原位快捷修复。对应命令：`xcpc env doctor`。
-- **预编译头（PCH）缓存**：自动构建并按编译器与编译标志指纹隔离缓存 `bits/stdc++.h.gch`，在桌面端可查看就绪状态、缓存占用与路径并一键构建/重建或清理。对应命令：`xcpc env pch build|status|clean`。
-- **外部编辑器无损配置**：支持一键为当前工作区或任意自选目录生成/更新 VS Code / Cursor（`.vscode/c_cpp_properties.json`、`tasks.json`、`launch.json`、`settings.json`、`extensions.json`）与 `clangd`（`.clangd`、`compile_flags.txt`）配置，自动保留已有无关字段与配置段，并在工作区内自动引入 `snippets/` 头文件路径。对应命令：`xcpc env setup`。
-
-完整参数与 `--json` 机器可读输出格式请参阅 [命令行手册（CLI）](../cli-mcp/cli.md)。
+- 运行 `xcpc env doctor` 检查本地编译器、`<bits/stdc++.h>`、预编译头、ASan/UBSan、`gdb`/`clangd` 与 Competitive Companion 监听端口；
+- 运行 `xcpc env pch build` 构建 `bits/stdc++.h.gch` 预编译头，大幅加速本地编译；
+- 运行 `xcpc env setup` 一键无损生成 VS Code / Cursor 与 `clangd` 配置（自动注入 `-I snippets` 与 `-DLOCAL`），并配置浏览器接题插件。

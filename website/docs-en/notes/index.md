@@ -4,41 +4,69 @@ title: Notes
 
 # Notes
 
-**Notes** is a timeline of quick records: contest reviews, why a problem got stuck, topics to revisit. Each note is one Markdown file under the workspace's `notes/`, so it can be versioned with the workspace and edited in any editor; the app picks up outside changes automatically.
+**Notes** is a **Memos-style timeline** designed for fast, everyday competitive programming capture: contest postmortems, why a problem got stuck, key observations, edge cases, and topics to revisit. Every note is a plain Markdown file under `<workspace>/notes/`, versioned cleanly with Git and automatically synced if you edit it in VS Code, Obsidian, or any other external editor.
+
+![XCPC Workstation Notes timeline: collapsible single-line composer, KaTeX math, code blocks, #tags, and @ cross-space link chips](../assets/images/notes.png)
 
 ---
 
-## Writing a Note
+## Quick Capture: Collapsible Composer &amp; Fullscreen Rich Editor
 
-- The composer at the top takes Markdown and formulas (`$…$`, `$$…$$`), starts at 3 rows and grows with its text; press ++ctrl+enter++ (++cmd+enter++ on macOS) to publish. Type `/` to open the slash command menu for display math, code blocks, tables, and matrices.
-- Pasted images or files chosen via the bottom-left `+` button are saved to `notes/assets/` and referenced by relative path.
-- Formulas, lists, and code blocks render as you type; the fullscreen page switches to the Markdown source in one click, and the source editor's fonts are under **Settings → Editor**.
-- **Tags** are written inline: `#dp`, `#segment-tree`. A `#` inside code or math is not a tag.
-- **Links**: type `@` in the text: recent problems and VPs come first, and typing searches every kind; pick a problem (from Practice), a VP, a wiki page, a skill, or a snippet. Links appear as chips under the composer and are never written into the text; × removes one.
+- **Single-line collapsible composer**: The composer at the top stays compact as a single line until focused, then expands smoothly into a multi-line rich editor. Press ++ctrl+enter++ (++cmd+enter++ on macOS) to publish.
+- **Fullscreen rich editor**: Click **Fullscreen** on the composer or any note card to open a centered paper over the Notes space — ideal for full contest reviews or math derivations. Formatting renders live with atomic autosave and a `+` block inserter beside each paragraph; click **Source** at the top right to switch to single-column Markdown source (configure source editor fonts under **Settings → Appearance**).
+- **KaTeX math &amp; `/` slash commands**: Inline (`$…$`) and display (`$$…$$`) formulas typeset live as you type. Type **`/`** anywhere in the body to open the slash command menu for display math, code blocks, tables, matrices, and callouts.
+- **Images &amp; local attachments**: Paste a screenshot or click the bottom-left `+` button to attach local files — assets are saved under `notes/assets/` and referenced by relative path so notes stay portable and offline-ready.
 
-## Browsing, Fullscreen &amp; Recall
+### Inline `#tag` &amp; `@` Cross-Space Links
 
-- Notes are listed pinned-first, then newest-first; long notes fold, and **Show more** expands them. Use the card's `⋯` menu to **Pin / Unpin** (`pinned: true` in frontmatter); when pinned notes exist, the sidebar shows a **Pinned N** quick filter.
-- Click **Fullscreen** on the composer or any card to open a centered paper over the Notes space and edit it directly (`/` slash commands, `@` links, the `+` beside a block, and atomic autosave); **Source** at the top right switches to a single column of Markdown source.
-- Use **Save as Algorithm Snippet / Formula Card** in the card's `⋯` menu to extract code or prose into a new snippet and automatically link `snippets:<slug>` back to the note.
-- Link chips open their object: a VP opens its standings, a problem jumps back to **Training → Practice** when still in your queue (or opens the external problem URL otherwise), and wiki pages, skills, and snippets open in the Wiki, the Skill Tree, and Snippets.
-- Double-click a card, or hover and press **Edit**, to edit it in place; it saves as you type, and ++ctrl+enter++ or ++esc++ ends editing. The card's `⋯` menu deletes a note (after confirmation; its images stay).
-- The collapsible sidebar holds full-text search (supporting space-separated multi-term AND queries and link-kind filtering) and the tag list. The global command palette (++ctrl+k++ / ++cmd+k++) also searches notes by summary, `#tag`, and linked object names and opens them directly.
+- **Inline `#tag`**: Write `#dp`, `#segment-tree`, or `#postmortem` directly in your prose; `#` inside code blocks or math formulas is never treated as a tag.
+- **`@` links across five object types**: Type **`@`** to open the link picker. Recent practice problems and VPs appear first, and typing filters across every kind:
+  - **Practice problems** (`problems`)
+  - **Local VP rounds** (`vps`)
+  - **Offline wiki articles** (`wikis`)
+  - **Skill Tree nodes** (`skills`)
+  - **Algorithm Snippets** (`snippets`)
+- Linked objects appear as clean chips beneath the composer and note cards without cluttering the prose. Click `×` on a composer chip to unlink; click any chip on a card to jump straight back — VPs open their standings, problems jump back to **Training → Practice** (falling back to the external problem URL if not in your queue), and wiki pages, skills, and snippets open in their respective spaces.
 
-## Entering from Other Spaces
+---
 
-These entries open **Notes** narrowed to one object, shown as a chip at the top (× returns to all notes); a note published while narrowed links that object automatically:
+## One-Click Save to Algorithm Snippets
 
-| Entry | Notes shown |
+When a review note contains a reusable implementation or a clean mathematical formula worth keeping for contests:
+
+- Open the note card's `⋯` menu and select **Save as Algorithm Snippet / Formula Card**;
+- The app extracts the code block or formula prose to prefill the new snippet dialog and saves it under `snippets/`;
+- The newly created snippet is automatically linked back to the note so you can jump between your derivation and verified template anytime.
+
+---
+
+## Browsing, Pinning, In-Place Editing &amp; Instant Recall
+
+- **Pinning &amp; folding**: Notes are ordered pinned-first, then newest-first; long notes fold with **Show more** to expand. Use the card's `⋯` menu to **Pin / Unpin** (`pinned: true` in frontmatter); whenever pinned notes exist, the sidebar surfaces a **Pinned N** quick filter.
+- **In-place editing**: Double-click any card (or hover and click **Edit**) to edit inline with automatic saving; press ++ctrl+enter++ or ++esc++ when done. Deletion lives in the `⋯` menu with confirmation (attached images remain on disk to prevent accidental loss).
+- **Sidebar search &amp; Command Palette**: The collapsible sidebar offers full-text search (space-separated multi-term AND matching), link-kind filtering, and a `#tag` index. From anywhere in the app, press ++ctrl+k++ (++cmd+k++ on macOS) to search notes by excerpt, `#tag`, or linked object name and open them directly in fullscreen.
+
+---
+
+## Context-Filtered Jump-In from Other Spaces
+
+You can jump straight into **Notes** scoped to whatever you are working on. A filter chip appears at the top (click `×` to return to all notes), and **any note published while filtered links that object automatically**:
+
+| Entry Point | Filtered &amp; Auto-Linked Scope |
 | :--- | :--- |
-| **Contest Review Notes** on a problem's right-click menu in **Training → Practice**, and on the VP review header | Notes linking any VP of that round or any of its problems |
-| The note count on a Practice row, or **Notes** on hover | Notes linking that problem |
-| **Add a note / Notes N** at the end of a wiki page | Notes linking that page |
-| **Add a note / Notes N** in the Skill Tree inspector | Notes linking that skill |
+| **Notes** button in the [floating practice window](../training/practice-workbench.md) bottom bar | Notes for the current problem, prefilling elapsed solve time in the composer |
+| Note count badge or hover **Notes** on a **Training → Practice** row | Notes linked to that problem |
+| Right-click **Contest Review Notes** in **Practice**, or **Review notes** in the [VP review header](../info/boards-and-vp.md) | Notes linked to any VP of that round or any problem in it |
+| **Add a note / Notes N** at the end of an [Offline Wiki](../info/wiki.md) page | Notes linked to that wiki article |
+| **Add a note / Notes N** in a [Skill Tree](../training/progression.md) node inspector | Notes linked to that skill node |
 
-Hiding **Notes** in **Settings → Sidebar** hides these entries too.
+If you prefer not to use Notes, toggle **Notes** off under **Settings → Appearance** (Sidebar Navigation section) or right-click its sidebar icon to hide it; the cross-space entry points hide along with it without deleting any `notes/*.md` files.
 
-## File Format
+---
+
+## File Format, CLI &amp; MCP
+
+Each note is named after its creation timestamp (`notes/YYYYMMDD-HHmmss.md`) with standard YAML frontmatter and Markdown content:
 
 ```markdown
 ---
@@ -53,15 +81,12 @@ links:
 Stuck on F at the merge boundary. #dp #segment-tree Compress coordinates first.
 ```
 
-- Files are named after their creation time, `YYYYMMDD-HHmmss.md`; any `notes/*.md` written by another tool is a note too, its file stem being its ID.
-- The app maintains only `created`, `updated`, and `links` in the frontmatter and keeps every other field (such as Obsidian's `title` or `tags`) as it is; frontmatter `tags` are shown together with inline tags.
-- Every `links` list is optional: `problems` (`board:<contest>/<label>` or `<platform>:<key>`), `vps`, `wikis`, `skills`, `snippets`.
-
-## CLI & MCP
+- Any `notes/*.md` file created by external tools is recognized automatically (its filename stem becomes its ID). The app maintains only `created`, `updated`, `pinned`, and `links`, preserving external fields like Obsidian's `title` or `tags` (frontmatter `tags` merge with inline `#tag`s).
+- Terminal search and inspection:
 
 ```bash
 xcpc notes list [--tag <tag>] [--link <object>] --json
 xcpc notes show <id> --json
 ```
 
-`--link` takes `<kind>:<target>` (such as `problems:board:<contest>/F`), `contest:<contest>` for a whole VP round, or a bare target. MCP provides `list_notes`, `read_note`, and `write_note` (create, or overwrite by ID; unavailable under `--read-only`) and no delete tool; see [MCP Server Integration](../cli-mcp/mcp.md).
+`--link` accepts `<kind>:<target>` (such as `problems:board:<contest>/F`), `contest:<contest>` for a full VP round, or a bare target. MCP exposes `list_notes`, `read_note`, and `write_note` (create or update by ID; disabled under `--read-only`, no delete tool) — see [MCP Server](../cli-mcp/mcp.md).

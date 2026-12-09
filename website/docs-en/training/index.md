@@ -1,122 +1,158 @@
 ---
-title: Training Data Sync & Storage Isolation
+title: Overview & Multi-Platform Sync
 ---
 
-# Training Data Sync & Storage Isolation
+# Overview &amp; Multi-Platform Sync
 
-The training module in XCPC Workstation is designed for long-term personal practice and contest preparation. It follows a **shared cross-workspace external OJ cache + workspace-local log derivation** model: submissions and rating history from platforms such as Codeforces and AtCoder are aggregated automatically, while personal training status is never written into problem content files (such as `problem.toml`), keeping your problem library clean for version control and collaboration.
+The **Training** space is built for long-term personal practice and contest review, with four flat top-level tabs — **Overview**, **Practice**, **Skill Tree**, and **Achievements** — alongside **Sync**. It aggregates submissions and rating history across Codeforces, AtCoder, and installable OJ plugins while supporting manual entries for campus OJs and offline rounds. Every metric and logging action is also exposed through the `xcpc training` CLI and MCP tools.
+
+![XCPC Workstation Training Overview: cross-platform KPIs, past-year heatmap, self-rated difficulty distribution, tag breakdown, and multi-platform rating curves](../assets/images/training.png)
 
 ---
 
-## Multi-Platform Incremental Sync
+## Overview Dashboard
 
-Training data synchronization is powered by built-in and third-party `oj_source` capability plugins. Two official OJ data source plugins are built in:
+The Overview is arranged top to bottom from cross-platform totals to per-platform curves, and from recent activity to long-term progress, separated by whitespace alone:
 
-- **`codeforces`**: Syncs account profile, contest rating history, submissions, contest schedule, and login-free statement/sample import (gracefully degrading to metadata-only if rate-limited or challenged).
-- **`atcoder`**: Syncs account profile, contest rating history, submissions, contest schedule, and login-free statement/sample import (preferring English statements with Japanese fallback).
+- **Next contest**: when an upcoming contest is scheduled, a single line at the top shows "Next  contest name  in N h" and jumps to **Info → Schedule** on click. Hidden when nothing is scheduled.
+- **Header KPIs**: three centered columns — **Solved** (all-time total with "+N in 30 days"), **Streak** (current active streak with longest streak), and **Today** (today's solves and submission count). These numbers are fixed and unaffected by the time-window toggle below.
+- **Progress band**:
+  - **Skills**: progress bar for lit skills; clicking opens the [Skill Tree](./progression.md) focused on the next node to unlock;
+  - **Next**: highlights the next problem from your Practice queue (jumping to **Practice** on click) or a recommended sheet problem (opening the OJ page);
+  - **Achievements**: unlock progress with your latest milestone; clicking opens [Achievements](./progression.md).
+- **Past-Year Heatmap**: a rolling 52–53 week grid ending today (weeks start on Monday), shaded adaptively by your own daily solve quantiles over the past year. The readout row shows today by default and switches to any hovered or clicked day with its solve count and hardest problem (picked by your self-rated difficulty).
+- **Difficulty &amp; Tags**: the time window on the right (**90 Days `90d`** / **Past Year `year`** / **All Time `all`**, default All) applies only to this section.
+  - **5-Tier Self-Rated Difficulty**: counts solved problems across the five levels you rate yourself (Very easy / Easy / Medium / Hard / Very hard) plus **Unrated**, rendered as single-color bars; platform-native difficulty is never mixed in.
+  - **Cross-Platform Tags**: aggregates solved counts per algorithm tag across all platforms, matched in height to the difficulty chart with internal scrolling.
+  - Clicking any difficulty bar or tag row inspects the matching problem records.
+- **Multi-Platform Rating Curves**: one tab per platform with rating history (tier dot, platform name, current rating, and peak rating, sorted by current rating). Below it, the rating curve plots real calendar time against vertical ticks aligned to each platform's rating tier cutoffs; hover or click any point for contest name, rank, and rating delta. Hidden when no platform has rating data.
 
-To connect additional platforms (such as Luogu, NowCoder, or QOJ), click **Add OJ…** at the bottom of either the **Training** onboarding empty state or **Settings → Accounts** to open the Get More dialog listing only OJ plugins and install official/community `oj_source` plugins directly—it prompts for trust confirmation when needed, and the account row appears in the list once installed—or build your own (see [Plugin Ecosystem & Development](../plugins/index.md)).
+### Rating Difficulty
 
-### Web Sign-in & Manual Cookie Auth
+Difficulty is always rated by you on five levels — **Very easy / Easy / Medium / Hard / Very hard** (color-coded gray, green, blue, purple, red):
 
-Some external OJ platforms (such as Luogu, NowCoder, and QOJ) require a signed-in browser session (including `HttpOnly` or security-check cookies) to sync full submission histories. Desktop and CLI support two complementary flows:
+- Rate a problem directly from the status menu in the [practice window](./practice-workbench.md)'s bottom bar (clicking the active level clears it);
+- Set or batch-update ratings from the **Practice** detail pane, row context menu, or multi-select floating bar;
+- Ratings are saved in `<workspace>/training/difficulty.toml` (versioned with your practice repository) and drive the dashboard distribution, filters, and achievement thresholds. Platform-native difficulty (such as Codeforces ratings) is shown as reference only and never counted.
 
-- **Built-in Desktop Web Sign-in (Recommended)**: When an `oj_source` plugin declares `[oj.web_login]` in `manifest.toml`, signing out displays a muted hint below the handle input ("Not signed in — public data only") that disappears once signed in. If a sync cannot fetch submissions because the session is unauthenticated, the bottom-right toast reports the platform-specific sign-in requirement with a direct **Sign in** action. Clicking **Web Sign-in** opens a dedicated sign-in window; once signed in (including CAPTCHA or anti-bot checks), completion is detected automatically (or confirmed via **I'm signed in**), and the handle/UID is auto-filled when empty. Subsequent syncs transparently proxy same-origin requests through a hidden desktop WebView so `HttpOnly` and session cookies work out of the box without copying headers.
-- **Manual Cookie (CLI / Advanced Fallback)**: Tucked inside the `⋯` menu of that OJ row on desktop and stored in the OS keyring for both desktop and headless CLI usage. When both are present, an explicit manual Cookie takes precedence.
+---
 
-### Managing Account Handles
+## Multi-Platform OJ Account Sync
 
-Each platform maintains one primary account handle, stored in the global configuration file `<dataDir>/sync_config.json`. You can configure handles from the **Training** onboarding view (paired with a quick **Not using an OJ? Add problems by hand** link below it), under **Settings → Accounts**, or via the CLI. In the desktop app, once an account passes verification, the resolved identity (e.g. `handle (UID …)`) is shown beside the input and **the platform syncs automatically**, reporting progress and results via the bottom-right single-slot toast:
+Two official OJ source plugins are built in — **Codeforces** and **AtCoder** — syncing account profiles, contest rating history, submissions, and contest schedules. To connect more platforms (such as Luogu, NowCoder, or QOJ), click **Add OJ…** at the bottom of the Training empty state or **Settings → Accounts** to install official or community `oj_source` extensions (or build your own; see [Plugin Development](../plugins/index.md)).
+
+### Built-in Web Sign-in &amp; Manual Cookie Auth
+
+Platforms such as Luogu, NowCoder, and QOJ require a signed-in browser session to fetch complete submission histories. Desktop and CLI support two complementary authentication flows:
+
+- **Built-in Desktop Web Sign-in (Recommended)**: For platforms that support web sign-in, an unauthenticated account shows a muted hint ("Not signed in — public data only"). Click **Web Sign-in** to open a dedicated sign-in window, complete login (including any CAPTCHA or security check), and let the app detect completion automatically (or confirm via **I'm signed in**); if the handle field is empty, your handle/UID is filled in automatically. Subsequent syncs transparently proxy same-origin requests through a hidden desktop WebView so `HttpOnly` and session cookies work without manual header copying. If a sync fails because a session expired, the bottom-right toast includes a direct **Sign in** action.
+- **Manual Cookie (CLI / Advanced Fallback)**: Available in the `⋯` menu of that OJ row on desktop and stored in the OS keyring for both desktop and headless CLI usage. When both exist, an explicit manual Cookie takes precedence.
+
+### Account Handles &amp; Incremental Sync
+
+Each platform keeps one primary handle. Entering and verifying a handle in the Training onboarding view or **Settings → Accounts** displays the resolved identity and **triggers an immediate sync**. By default, the app runs incremental background sync on startup with per-platform error isolation so a timeout or rate limit on one platform never blocks others. Enabled OJ plugins also fetch upcoming contest schedules even before a handle is configured.
+
+You can also manage handles and sync from the terminal:
 
 ```bash
-# View the currently configured handle
+# View, set, or clear a platform handle
 xcpc sync handle codeforces
-
-# Set Codeforces and AtCoder handles
 xcpc sync handle codeforces tourist
 xcpc sync handle atcoder tourist
-
-# Clear the handle for a platform
 xcpc sync handle codeforces --clear
-```
 
-!!! info "Automatic Cleanup When Switching or Clearing Handles"
-    When you change or clear a platform handle in the desktop app, the sync engine immediately clears that platform's personal cached records in `<dataDir>/oj_sync.db` (account profile, rating history, submissions, and summary cache) and resets its incremental cursor `sync_cursor`, while preserving public contest schedules (`oj_contests`) and problem metadata (`oj_problem_meta`) so records from different accounts never mix. If you switch to a new handle via CLI (`xcpc sync handle`) or by editing `sync_config.json` directly, the next `xcpc sync` run detects the account change and performs the same cleanup automatically.
-
-### Incremental Sync & Full Re-sync
-
-Once handles are configured, run incremental sync:
-
-```bash
-# Incrementally sync all enabled OJ platforms with configured handles (and fetch schedules)
+# Incrementally sync all configured platforms (and refresh schedules)
 xcpc sync
 
-# Sync a specific platform only
+# Sync a single platform or force a full re-sync
 xcpc sync --platform codeforces
-
-# Ignore the incremental cursor and force a full re-sync
 xcpc sync --full
 xcpc sync --platform atcoder --full
 ```
 
-- **Cursor-based incremental fetch**: After each sync, the plugin persists its incremental cursor (`sync_cursor`) in plugin-scoped KV storage so subsequent runs fetch only new submissions, minimizing network overhead.
-- **Account-free contest schedules**: Even if no handle is configured for a platform, `xcpc sync` still makes a best-effort attempt to fetch upcoming contests for every enabled `oj_source` plugin.
-- **Startup auto-sync & per-platform isolation**: `"auto_sync_on_startup": true` is enabled by default in `sync_config.json`. Errors are isolated per platform during multi-platform sync, so a timeout or rate limit on one platform does not interrupt others.
+!!! info "Automatic Cleanup When Switching or Clearing Handles"
+    Switching or clearing a platform handle automatically clears that platform's cached personal profile, rating history, and submissions and resets its incremental progress so records from different accounts never mix, while keeping public contest schedules and problem metadata intact.
 
 ---
 
-## Storage Architecture & Status Derivation
+## Manual Logging for Offline &amp; Unsynced OJs
 
-The training subsystem strictly separates **cross-workspace personal cache**, **workspace-local logs**, and **problem library content files**:
+For campus OJs, offline mock contests, or paper derivations not covered by automatic sync:
 
-| Storage Location | Scope | Format | Contents & Role | Tracked in Library Git |
-| :--- | :--- | :--- | :--- | :---: |
-| `<dataDir>/sync_config.json` | Global (shared across workspaces) | JSON | Per-platform handles, `auto_sync_on_startup`, `last_synced_at` timestamp | No |
-| `<dataDir>/oj_sync.db` | Global (shared across workspaces) | SQLite (WAL mode) | Rebuildable external OJ cache: accounts, rating history, submissions, problem metadata, contest schedules | No |
-| `<workspace>/training/logs.jsonl` | Current workspace | JSON Lines (append-only) | Manual status updates, standalone offline/external practice entries, and notes; VP problems are identified as `board:<contest-id>/<label>` | Optional |
-| `<workspace>/training/bindings.json` | Current workspace | JSON | VP contests bound to OJ contests; once OJ sync pulls an AC for a bound problem, it is marked solved | Optional |
-| `<workspace>/training/difficulty.toml` | Current workspace | TOML | Self-rated difficulty for training problems (1 very easy … 5 very hard), driving dashboard difficulty distribution, filters, and achievement thresholds | Optional |
-| `<workspace>/problems/<id>/problem.toml` | Current workspace | TOML | Problem metadata and external identities (`[[source]]`); **never stores training status** | Yes |
-
-### Global Data Directory (`<dataDir>`) Resolution
-
-Both the desktop app and the `xcpc` CLI share the same `<dataDir>` (application ID `dev.xcpc.workstation`) so sync results are immediately available across both interfaces. Resolution order:
-
-1. If the environment variable `XCPC_DATA_DIR` is set and non-empty, use that path.
-2. Otherwise, use the operating system's standard application data directory:
-   - **Linux / other Unix**: `$XDG_DATA_HOME/dev.xcpc.workstation` (falls back to `$HOME/.local/share/dev.xcpc.workstation` if unset)
-   - **Windows**: `%APPDATA%\dev.xcpc.workstation`
-   - **macOS**: `$HOME/Library/Application Support/dev.xcpc.workstation`
-
-!!! note "Why is `oj_sync.db` stored globally instead of inside a workspace?"
-    A competitor typically maintains multiple workspaces (such as personal libraries for different seasons, team authoring workspaces, or shared problem lists). Placing `oj_sync.db` in the user-level `<dataDir>` allows any workspace to immediately display your solve status whenever a problem's `[[source]]` matches an external submission, without placing large binary cache files inside workspace directories.
-
-### Runtime Status Derivation Rules
-
-A problem's effective training status (`none` / `todo` / `attempted` / `ac`; legacy `upsolved` logs normalize to `ac`) is **not persisted in `problem.toml`**. Instead, it is derived dynamically at runtime by merging two sources:
-
-1. **External OJ sync status**: Matches the problem's `[[source]]` (`platform` and `id`, case-insensitive) against submissions in `oj_sync.db` to determine whether an external `AC` or `attempted` record exists.
-2. **Workspace-local log**: Scans `training/logs.jsonl` chronologically for the latest manual entry matching the current `problem_id` or `[[source]]` (`clear` removes any prior manual override).
-
-The merge precedence is **`ac` > `attempted` > `todo` > `none`**:
-
-| External OJ Sync Status | Latest Local Manual Entry | Effective Derived Status |
-| :--- | :--- | :--- |
-| External `AC` exists | Any value or none | `ac` |
-| External `attempted` only (no AC) | `ac` | `ac` |
-| External `attempted` only (no AC) | `none` / `todo` / `attempted` | `attempted` |
-| No external record | Any value | Manual value (`none` if absent) |
+- **Add in Practice (Recommended)**: Click **+** in the **Training → Practice** toolbar, paste a problem URL (platform and ID are recognized automatically) or type a title to create its practice folder and open the floating window, then mark it **Solved** from the context menu or detail pane (see [Practice Queue &amp; Floating Window](./practice-workbench.md)).
+- **Onboarding Dialog or CLI**: Before any training data exists, the Overview onboarding screen offers a manual log dialog (by URL or freeform title, self-rated difficulty, tags, date, and note). You can also append entries anytime with `xcpc training log`.
 
 ---
 
-## Hiding the Training Space
+## `xcpc training` CLI Reference
 
-If you do not need training tracking, turn **Training** off in **Settings → Sidebar**, or right-click its sidebar icon and choose **Hide from Sidebar**. The setting belongs to you rather than to a workspace and never deletes anything in `training/logs.jsonl` or `<dataDir>/oj_sync.db`.
+All `xcpc training` subcommands support `--json` for structured output. Below are the dashboard, submission search, manual logging, and difficulty commands; progression commands live in [Progression: Skill Tree, Sheets &amp; Achievements](./progression.md).
+
+### Dashboard Metrics &amp; Schedules
+
+```bash
+# All-time dashboard overview (KPIs, heatmap, rating curves, self-rated difficulty & tags)
+xcpc training dashboard
+
+# Last 90 days, counting only problems rated Hard (4) or above in tag stats
+xcpc training dashboard --window 90d --min-difficulty 4 --json
+
+# Specify the calendar year for heatmap aggregation
+xcpc training dashboard --year 2026
+
+# Query upcoming and running contest schedules (desktop: Info → Schedule)
+xcpc training contests
+xcpc training contests --platform atcoder --all
+```
+
+### Searching Submissions &amp; Manual Logging
+
+```bash
+# Deduplicate by problem and list unsolved Codeforces problems rated Medium to Very hard
+xcpc training submissions \
+  --by-problem \
+  --unsolved \
+  --platform codeforces \
+  --min-difficulty 3 \
+  --max-difficulty 5
+
+# Filter submissions by tag, verdict, and keyword
+xcpc training submissions --tag dp --verdict AC --search "tree" --limit 50 --json
+
+# Record an offline or external practice entry
+xcpc training log \
+  --title "P3805 manacher" \
+  --platform luogu \
+  --difficulty 4 \
+  --tags string,manacher \
+  --status ac \
+  --note "Watch sentinel boundary characters"
+
+# Record by external URL (metadata auto-filled when recognized by an enabled plugin)
+xcpc training log \
+  --url "https://codeforces.com/problemset/problem/1999/A" \
+  --status ac
+
+# Set or clear self-rated difficulty (1 very easy … 5 very hard)
+xcpc training difficulty 4 codeforces:1999D atcoder:abc350_g
+xcpc training difficulty --clear codeforces:1999D
+
+# Update a workspace problem's manual status (todo / attempted / ac / clear)
+xcpc training status cf-1999a ac
+```
+
+---
+
+## Storage Layout &amp; Hiding the Space
+
+- **Shared Cross-Workspace OJ Cache**: Account handles and external OJ sync caches live in the user-global application data directory (`<dataDir>`, shared by desktop and CLI), so your solve progress appears immediately across workspaces without committing binary caches into Git.
+- **Workspace-Versioned Personal Logs**: Manual logs (`training/logs.jsonl`), self-rated difficulties (`training/difficulty.toml`), and VP-to-OJ contest bindings (`training/bindings.json`) live inside your workspace and can be tracked in Git. See [Configuration Files](../reference/workspace-files.md) for full paths and schemas.
+- **Hiding Training**: Turn **Training** off under **Settings → Appearance** (Sidebar Navigation section), or right-click its sidebar icon and choose **Hide from Sidebar**. This preference follows your user profile and never deletes any logs or cached data.
 
 ---
 
 ## Next Steps
 
-- Explore the Overview dashboard, Submissions search, and manual logging: [Dashboard Views & Manual Logging](./dashboard.md)
-- Explore the Algorithm Skill Tree, three-layer Problem Sheets, and Milestone Achievements: [Progression: Skill Tree, Sheets & Achievements](./progression.md)
-- Reference all `xcpc sync` and `xcpc training` commands: [CLI Reference](../cli-mcp/cli.md)
+- Manage your daily solving queue, browser receiving, and floating practice window: [Practice Queue &amp; Floating Window](./practice-workbench.md)
+- Explore the Algorithm Skill Tree, Problem Sheets, and Milestone Achievements: [Progression: Skill Tree, Sheets &amp; Achievements](./progression.md)
+- Reference all `xcpc sync` and `xcpc training` flags: [CLI Reference](../cli-mcp/cli.md)

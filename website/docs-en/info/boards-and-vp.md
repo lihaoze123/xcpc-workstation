@@ -6,35 +6,37 @@ title: Offline Standings & Local VP
 
 ![XCPC Workstation Info Hub Standings Browser: layered by contest type and season with VP history and cross-type search](../assets/images/info-board.png)
 
-The **Standings** view has three levels: **browse → contest page → final standings or a VP**. The contest page shows nothing that gives results away, and final standings load only when you ask for them. Every standings source is normalized into a unified model before caching, and rankings are recomputed in memory by the Rust engine for any cutoff time, freeze window, or scoring ruleset.
-
-## Browsing Contests
-
-- **By Type and Season**: A segmented control on the left of the toolbar switches contest types (ICPC, CCPC, Provincial, Campus, UCup, etc.) on the same row as the search box; below, contests are grouped by season (newest first), province, or school in a fixed-column grid showing short name (such as "Xi'an"), date, and VP status. The grouping comes entirely from the standings sources; contests without one are filed under **Other** by year. Same-named types from several sources are shown together.
-- **Cross-Type Search**: The search field on the right searches every type and groups results as "type › season".
-- **Folded Warmups**: A contest's warmup round is folded under it; switch between **Contest** and **Warmup** on the contest page.
-- **Spoiler-Free Contest Page**: The contest page shows the full title, date, duration, problem count, **Start VP / Options / View standings**, your past VPs (when present), and a spoiler-free two-column problem list (letters and titles only, without solve counts or first solves; clicking adds the problem to Practice and selects it, while hovering reveals an external OJ link). While a VP is running, return to the live standings from the **Continue VP** row at the top of Boards or from the contest page, or choose **Continue VP** from the **Go to** group in the command palette (`Ctrl+K`).
-- **State Preservation**: The contest page, final standings, and a VP each return one level with **←** at the top left. Switching to another section and back to **Standings** returns to the same page and scroll position, and a running VP keeps its clock.
+The **Standings** view follows a clean three-level hierarchy: **browse → spoiler-free contest page → final standings or local VP**. The contest page reveals nothing about final results, and final standings load only when you explicitly open them. All standings sources are normalized locally so rankings can be recomputed offline for any cutoff time, freeze window, or scoring ruleset.
 
 ---
 
-## Final Standings &amp; Three Open Protocols
+## Browsing Contests &amp; Spoiler-Free Contest Page
 
-- **One High-Density Virtualized Scoreboard**: Final standings, a running VP, and its review share the same virtualized scrolling table with zero pagination lag. A single `#` column shows the official rank, with `*` for unofficial teams; **Official only** is on by default and hides them. Cells use text color alone: green for accepted, red for rejected, and gray for pending after the freeze. Gold, silver, and bronze appear as a bar at the row start and a cutoff line under the last medalist of each tier. Problem headers show the label and solve count, and first solves are highlighted. In a narrow window the problem columns scroll sideways while rank and team stay pinned on the left. Filter instantly by team or organization, and press a team row to see its submission timeline in a side panel. Final standings use the original contest rules.
-- **Three Native Open Protocols**:
-  - **RankLand (`.srk.json`)**: Import local `.srk.json` files directly, subscribe to remote HTTPS `.srk.json` endpoints, or fetch on demand via official directory index plugins.
-  - **XCPCIO Static Protocol**: Subscribe to XCPCIO-compatible HTTPS mirrors (`contest_list.json` + `config.json`/`team.json`/`run.json`) or import local XCPCIO directories and `.zip` archives.
-  - **CLICS Contest API**: Connect to read-only HTTPS REST endpoints (such as DOMjudge `/api/v4`) or import local CLICS Contest Package directories and `.zip` archives.
-- **In-Place Sources &amp; Local Import**: Install standings source plugins via **Get More** in the empty state or **Manage Sources**, or choose **Import from file** (or run `xcpc info board import-local <path>`) to auto-detect `.srk.json`, XCPCIO directories/ZIPs, and CLICS directories/ZIPs; the imported contest opens on its contest page. Remote fetches enforce `https://` (loopback exempt), and both remote payloads and local ZIP extraction enforce strict size caps and Zip Slip protection.
-- **Compressed Cache &amp; Cleanup**: Full team and run payloads are stored as compressed files under `<dataDir>/board_cache/` to keep `info.db` compact. Clear cached board payloads at any time from **Manage Sources** or via `xcpc info board clear-cache` without affecting saved VP history.
+- **By Type and Season**: A segmented control on the left switches contest types (ICPC, CCPC, Provincial, Campus, UCup, etc.) alongside a cross-type search box. Contests are grouped by season (newest first), province, or school, displaying short names, dates, and past VP badges. Warmup rounds fold cleanly beneath their main contest and toggle on the contest page.
+- **Spoiler-Free Contest Page**: Displays the full title, date, duration, problem count, **Start VP / Options / View standings**, past VP records, and a **spoiler-free two-column problem list** showing only problem letters and titles — never solve counts or first solves. Clicking a problem adds it to **Training → Practice** and selects it; hovering reveals an external OJ link.
+- **Preserved State &amp; Instant Return**: Navigate back one level with **←** at the top left. Switching to Practice or Wiki and returning to **Standings** restores your exact page and scroll position while a running VP keeps its clock; jump back anytime via **Continue VP** or the Command Palette (`Ctrl+K`).
 
 ---
 
 ## Local VP: Anti-Spoiler 5-Hour Simulation
 
-- **One-Click Start**: **Start VP** begins immediately with the original contest rules and a simulated last-hour freeze, reusing your last team name. Use the **Options** menu next to it to switch the scoring ruleset (original, ICPC, or CCPC 2026) or turn the freeze off.
-- **Clock &amp; Live Standings**: The header shows elapsed / total time over a thin progress line whose freeze window is tinted. Pause and resume are in the header; playback speed (`1× / 2× / 5× / 10×`) and ±5-minute corrections are in the `⋯` menu. Standings include only runs up to the current elapsed time, with your team pinned on top along with its gap to the next medal cutoff. Press your team name to rename it.
-- **Zero-Dependency Manual Scoring**: Press a problem cell in your pinned row to open a popover that records `+AC` / `+WA` at the current elapsed time and lists that problem's earlier runs for editing or deletion. Keyboard: a problem letter opens its popover, `Enter` records AC, `W` records WA.
-- **Post-VP Review &amp; Training Sync**:
-  - The VP ends by itself when time is up; press **End** and confirm to finish early. The scoreboard then unfreezes, one summary line shows your final rank, medal, solved count, and penalty. **Review notes N** on the header opens the round's notes in [Notes](../notes/index.md). What to upsolve lives in **Training → Practice**, where the round's open problems come first, most solved on site first.
-  - When the session finishes, problems accepted during the VP are recorded in the active workspace's training log (`training/logs.jsonl`) and count toward the Training overview and Progression; nothing is written when no workspace is open or in `--read-only` mode. When finishing from the CLI, pass the workspace: `xcpc -w <workspace> info vp finish <session-id>`.
+![XCPC Workstation 5-hour local VP: frozen countdown progress bar, pinned team row scoring, and real-time recalculated high-density standings](../assets/images/info-vp.png)
+
+- **One-Click Start &amp; 5-Hour Frozen Recalculation**: Click **Start VP** to launch immediately under the original contest rules with a simulated final-hour freeze, reusing your last team name. Use the adjacent **Options** menu to switch scoring rulesets (original, ICPC, or CCPC 2026) or turn off the freeze. Standings recompute dynamically using only submissions up to your current elapsed time so future runs and post-freeze verdicts are never spoiled.
+- **Clock Controls &amp; Pinned Team Row**: The header displays elapsed / total time over a slim progress bar with a tinted freeze window; pause/resume sit in the header while playback speed (`1× / 2× / 5× / 10×`) and ±5-minute adjustments live in the `⋯` menu. **Your team row stays pinned at the top** (distinct neutral tint with a brand accent bar on the left), showing your live rank, penalty, and exact gap to the next medal cutoff; click your team name to rename it.
+- **Zero-Dependency Manual Scoring**: Click any problem cell in your pinned row to record `+AC` / `+WA` at the current elapsed time, or edit/delete earlier runs for that problem. Keyboard flow works just as fast: press a problem letter to open its popover, `Enter` for AC, and `W` for WA.
+- **Post-Contest Review &amp; Training Sync**:
+  - The VP concludes automatically when time expires, or early via **End** with confirmation. The scoreboard then unfreezes with a top summary of final rank, medal, solved count, and penalty; click **Review notes N** in the header to jump straight to that round's [Notes](../notes/index.md).
+  - Problems solved during the VP are automatically recorded in the active workspace's training log (counting toward Overview, the heatmap, and Progression; skipped if no workspace is open or under `--read-only`). Unsolved problems appear in [Training → Practice](../training/practice-workbench.md) sorted by on-site solves so you know what to upsolve first — and once you link the round to an OJ contest there, subsequent ACs reconcile automatically.
+  - When finishing from the terminal, pass your workspace to sync records: `xcpc -w <workspace> info vp finish <session-id>`.
+
+---
+
+## Final Standings &amp; Three Open Protocols
+
+- **High-Density Virtualized Scoreboard**: Final standings, live VPs, and post-VP reviews share one virtualized scrolling table with zero pagination lag. A single `#` column shows official ranks (`*` for unofficial teams; **Official only** is enabled by default). Cells distinguish accepted (green), rejected (red), and frozen pending (gray) verdicts cleanly; gold, silver, and bronze tiers show row-start accent bars and cutoff lines, with first solves highlighted. In narrow windows, problem columns scroll horizontally while rank and team stay pinned on the left. Filter instantly by team or organization and click any row to inspect its submission timeline.
+- **Three Native Open Protocols**:
+  - **RankLand (`.srk.json`)**: Import local `.srk.json` files, subscribe to remote HTTPS endpoints, or fetch on demand via standings extensions.
+  - **XCPCIO Static Protocol**: Subscribe to compatible HTTPS mirrors or import local XCPCIO directories and `.zip` archives.
+  - **CLICS Contest API**: Connect to read-only HTTPS REST endpoints (such as DOMjudge `/api/v4`) or import local CLICS Contest Package directories and `.zip` archives.
+- **In-Place Sources &amp; Local Import**: Install standings extensions via **Get More**, or choose **Import from file** (CLI: `xcpc info board import-local <path>`) to auto-detect any of the three formats and open the contest page directly. Clear cached standings payloads anytime from **Manage Sources** or via `xcpc info board clear-cache` without affecting saved VP history.

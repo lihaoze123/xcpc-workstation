@@ -4,11 +4,95 @@ title: FAQ & Troubleshooting
 
 # FAQ & Troubleshooting
 
-This page covers common issues and fixes across installation, CJK typesetting fonts, Problem Authoring & Export, Algorithm Snippet verification, finalization protection, and plugin execution. Before filing an issue, copy your environment summary from **Settings → About → Copy Diagnostics**.
+This page starts with the five most common competitor troubleshooting topics (domestic OJ login, Competitive Companion reception, marketplace mirrors, VS Code `snippets.h` & `PATH`, and built-in AI proxy), followed by installation, fonts, Problem Authoring, and plugin sandbox fixes. Before filing an issue, copy your environment summary from **Settings → About → Copy Diagnostics**.
 
 ---
 
-## 1. Linux Launch Error: Missing GTK4 or WebKitGTK Libraries
+## 1. Domestic OJ Built-in Web Login Failed or Session Expired
+
+### Symptom
+
+Syncing Luogu, NowCoder, or QOJ under **Settings → Accounts** fails with an unauthenticated error, expired cookie, or empty submission history.
+
+### Cause & Fix
+
+1. **Install the OJ extension first**: Codeforces and AtCoder are built in; Luogu (`luogu`), NowCoder (`nowcoder`), and QOJ (`qoj`) must be installed and trusted under **Settings → Extensions** (or via the one-click Recommended Pack).
+2. **Use Built-in Web Login**: Click **Web Login** next to the platform in **Settings → Accounts**, complete sign-in in the embedded login window, and close it. Session credentials are extracted automatically and stored in your OS keychain—no manual cookie copying needed.
+3. **Re-authenticate on expiry**: If the platform invalidates your session, click **Web Login** again to refresh it. Previously synced submissions in `<dataDir>/oj_sync.db` are preserved.
+
+---
+
+## 2. Competitive Companion (CPH) Fails to Send Problems
+
+### Symptom
+
+Clicking the Competitive Companion browser extension icon does nothing in the desktop app and creates no practice directory.
+
+### Cause & Fix
+
+1. **Enable the receiver**: The desktop Competitive Companion receiver is off by default. Turn on **Competitive Companion Receiver** under **Settings → Practice** and verify the listening port (default `10043`, bound strictly to `127.0.0.1`).
+2. **Check for port conflicts**: Running VS Code's Competitive Programming Helper (CPH) or another listener at the same time may occupy port `10043` (or `27121` / `10045`). Add a free port (e.g. `10044`) in **Settings → Practice** and add the same port under `Custom ports` in the browser extension settings.
+3. **Check workspace or root directory**: If no workspace is open and `root_dir` is unset in `<dataDir>/practice.toml`, open a workspace or configure an external practice root under **Settings → Practice**.
+
+---
+
+## 3. Extension Marketplace Fails to Load or Downloads Very Slowly
+
+### Symptom
+
+Opening **Settings → Extensions** or installing the Recommended Pack hangs, times out, or fails to download archives.
+
+### Fix
+
+The official catalog and `.zip` archives are hosted on GitHub Releases. On networks with slow GitHub access:
+
+1. Open **Settings → Extensions** and enable **Prefer Mirror** under **Official Plugin Repository Mirror** (built-in default: `https://ghfast.top/`, with automatic fallback to GitHub on error).
+2. If the default proxy is unreliable on your network, enter any working GitHub proxy prefix and save; click **Reset** anytime to restore the default.
+3. For CLI usage, set `XCPC_OFFICIAL_PLUGIN_REPO_MIRROR`. See [Extensions & Competitor Toolbox](./extensions-and-tools.md).
+
+---
+
+## 4. VS Code Cannot Resolve `snippets.h`, or Terminal Cannot Find `xcpc`
+
+### Symptom
+
+- `#include "snippets.h"` shows red squiggles or no IntelliSense completions in VS Code;
+- Running `xcpc env`, `xcpc run`, or `xcpc bundle` in a terminal reports `command not found` / not recognized.
+
+### Fix
+
+1. **Generate editor configuration**: Run the following in your workspace root (or trigger it from **Settings → Toolchain & Environment**):
+   ```bash
+   xcpc env setup
+   ```
+   This detects your C++ compiler and writes `compile_flags.txt` (for `clangd`) plus `.vscode/c_cpp_properties.json` with `-I <workspace>/snippets` and `-DLOCAL` (to precompile `<bits/stdc++.h>`, also run `xcpc env pch build`). Reload VS Code (**Reload Window**) or restart `clangd` afterward. See [C++ & Editor Environment](../getting-started/cpp-environment.md).
+2. **Add `xcpc` to `PATH`**:
+   - **Windows installer**: The installer adds the directory to your user `PATH`; restart your terminal / VS Code after installation. For the portable `.zip`, add the extracted folder containing `xcpc.exe` to your `Path` environment variable.
+   - **Linux `.deb` / `.pkg.tar.zst`**: Installs `/usr/bin/xcpc` automatically. For the `.tar.gz` archive, add the extracted folder to `PATH` in `~/.bashrc` or `~/.zshrc`.
+
+---
+
+## 5. Built-in AI Connection Failure, Timeout, or Proxy Setup
+
+### Symptom
+
+Sending a message in the right-side AI companion panel fails with a connection error, timeout, HTTP 401, or model-not-found error.
+
+### Fix
+
+1. **Verify provider settings**: Check the Base URL (usually ends with `/v1`, e.g. `https://api.openai.com/v1`), API Key, and Model ID in **Settings → AI**, then test connectivity.
+2. **Configure a network proxy**:
+   - By default, the built-in AI respects `HTTPS_PROXY`, `HTTP_PROXY`, and `ALL_PROXY`.
+   - To set an explicit HTTP, HTTPS, or SOCKS5 proxy, add a top-level `proxy` field in `<dataDir>/ai/ai.toml`:
+     ```toml
+     proxy = "http://127.0.0.1:7890"
+     ```
+3. **Environment-variable API keys**: On headless Linux systems without a keyring daemon, set `api_key_env = "OPENAI_API_KEY"` on the provider in `ai.toml` and supply the key via environment variable.
+4. **Disable AI completely**: Toggle off the master switch in **Settings → AI** to hide all AI entry points with zero UI trace.
+
+---
+
+## 6. Linux Launch Error: Missing GTK4 or WebKitGTK Libraries
 
 ### Symptom
 
@@ -35,7 +119,7 @@ Official `.deb` and Arch `.pkg.tar.zst` packages declare these dependencies auto
 
 ---
 
-## 2. Chinese Statement Fonts Not Applied or Showing Missing-Glyph Boxes
+## 7. Chinese Statement Fonts Not Applied or Showing Missing-Glyph Boxes
 
 ### Symptom
 
@@ -54,11 +138,11 @@ Compiling or previewing Chinese statements shows missing glyphs (tofu boxes) or 
    - At runtime, the engine loads directories from `XCPC_FONT_DIRS` first. When `XCPC_FONT_DIRS` is unset, it automatically scans a `fonts/` directory next to the executable and falls back to installed system fonts (on Windows, core CJK fonts are loaded on demand by default to keep memory low, automatically expanding to a full system font scan if a template references another installed font).
 3. **Install or supply CJK fonts**:
    - Install Noto Serif/Sans CJK on your system (e.g. `fonts-noto-cjk` on Ubuntu/Debian or `noto-fonts-cjk` on Arch), or place `.ttf`/`.otf` CJK fonts into a `fonts/` directory next to the executable;
-   - To specify custom font directories explicitly, set `XCPC_FONT_DIRS=/path/to/fonts1:/path/to/fonts2` (use `;` as the separator on Windows).
+   - To specify custom font directories explicitly, set `XCPC_FONT_DIRS=/path/to/fonts1:/path/to/fonts2` (use `;` as the separator on Windows). See [Font Configuration](../publishing/fonts.md) for full details.
 
 ---
 
-## 3. C++ Compiler Not Found During Problem Authoring or Snippet Verification
+## 8. C++ Compiler Not Found During Problem Authoring or Snippet Verification
 
 ### Symptom
 
@@ -85,7 +169,7 @@ Platform installation recommendations:
 
 ---
 
-## 4. Library Checker Verification Timeout or Offline Usage
+## 9. Library Checker Verification Timeout or Offline Usage
 
 ### Symptom
 
@@ -102,7 +186,7 @@ Previously fetched problem data is cached locally and does not require network a
 
 ---
 
-## 5. How Do I Reopen a Finalized Contest or Team Reference Document (TRD)?
+## 10. How Do I Reopen a Finalized Contest or Team Reference Document (TRD)?
 
 ### Security Policy
 
@@ -132,7 +216,7 @@ By design, **finalized (`frozen = true`) contests and Team Reference Document (T
 
 ---
 
-## 6. Plugin Errors: `PLUGIN_UNTRUSTED` / `TIMEOUT` / `SYMLINK_ESCAPE`
+## 11. Plugin Errors: `PLUGIN_UNTRUSTED` / `TIMEOUT` / `SYMLINK_ESCAPE`
 
 ### `PLUGIN_UNTRUSTED`
 

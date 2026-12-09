@@ -4,18 +4,38 @@ title: Algorithm Snippets & TRD Overview
 
 # Algorithm Snippets & Team Reference Document (TRD)
 
-XCPC Workstation brings your algorithm snippet library and Team Reference Document (TRD) into the same open-directory workspace: algorithm source files are real C++ headers that can be directly `#include`-compiled and automatically verified, while also serving as the single source of truth for TRD typesetting—eliminating manual copy-paste and code/handbook drift before contests.
+XCPC Workstation keeps your daily algorithm snippet library and print-ready Team Reference Document (TRD) in the same open-directory workspace: snippet sources are real C++ headers that can be precompiled via `#include`, verified automatically, and expanded on demand for OJ submission—while also serving as the single source of truth for TRD typesetting, eliminating code/handbook drift before contests.
 
-![XCPC Workstation TRD Studio (TrdStudio): chapter and snippet outline on the left, live A4 typesetting and checksum preview in the center, and Info/Layout properties drawer on the right](../assets/images/trd.png)
+![XCPC Workstation TRD workbench: chapter and snippet outline on the left, live A4 typesetting and cumulative checksum preview in the center, and Info/Layout properties drawer on the right](../assets/images/trd.png)
 
-## Open-Directory Layout
+## Daily Competitor Workflow
 
-Algorithm snippets and Team Reference Documents live under `snippets/` and `trds/` at the workspace root. Everything is plain text for straightforward Git / jj version control and team collaboration:
+From everyday practice to pre-contest printing, one source tree drives the entire pipeline:
+
+1. **One-line include while coding (`#include "snippets.h"`)**: The workspace automatically maintains an aggregate header `snippets/snippets.h` (including `<bits/stdc++.h>` and every code snippet). Place it as your first `#include` to use any snippet directly; with GCC, local sample runs precompile the standard library and all snippets once so editing your solution never reparses the library.
+2. **On-demand single-file expansion before submitting**: Clicking **Copy code** in the floating practice window (or running `xcpc run --bundle --copy`) expands only the snippets actually referenced by your solution plus their transitive dependencies, verifies the expanded file with a local compile check, and copies it to the clipboard. For arbitrary files or explicit full expansion, use `xcpc bundle`.
+3. **Three-source automatic verification & cascading regression**: Attach self-contained unit tests (`self`), local workspace problems (`problem`), or [Library Checker](https://judge.yosupo.jp/) tests (`library_checker`). Editing an upstream snippet (such as `modint`) automatically marks downstream dependents (such as `ntt`) as stale so you can cascade-verify them in topological order.
+4. **Live-reference TRD composition & printing**: Under **Snippets → TRD**, organize snippets and formula cards into chapters with live references, switch between `trd-compact` (landscape multi-column) and `trd-book` (portrait study handbook), and preview A4 layout with KACTL++ cumulative line checksums in real time. Before printing, run pre-checks and finalize to lock the exact sources and PDF into a read-only snapshot.
+
+## Desktop Snippets Space
+
+The main navigation provides a dedicated **Snippets** space with two tabs—**Snippets** and **TRD**:
+
+- **Snippet library & editor**: The detail view features **Copy Single File** as its primary action alongside full code, dependencies, reverse references, and **Verify**. Opening the snippet workbench lets you edit `code.hpp` and `notes.md`, inspect per-source verification details, and preview the single-snippet Typst layout with cumulative checksums.
+- **TRD composition & finalization**: In the TRD workbench, arrange `[[chapter]]` sections and snippet order via live references, tune column count, font size, hash interval, and comment stripping in the right-hand properties drawer, run pre-print checks (missing dependencies, cycles, stale or failed items), and finalize to lock the snapshot under `snapshot/`.
+
+!!! tip "Try the Built-in Example"
+    Initializing a workspace with `xcpc init --example` creates a ready-to-use snippet library containing `modint`, `ntt` (depending on `modint`), `dsu`, and the formula-only card `number-theory-facts`, together with an example Team Reference Document `icpc-regional`.
+
+## Workspace Directory Layout
+
+Algorithm snippets and Team Reference Documents live under `snippets/` and `trds/` at the workspace root. Everything is plain text for clean Git / jj version control and team collaboration:
 
 ```text
 <workspace>/
 ├── workspace.toml
 ├── snippets/                       # Algorithm snippet library (one directory per snippet)
+│   ├── snippets.h                  # Auto-maintained aggregate header (<bits/stdc++.h> + all code snippets)
 │   ├── modint/
 │   │   ├── snippet.toml            # Title, tags, complexity, [[verify]] declarations
 │   │   ├── code.hpp                # C++ template header (omit for formula-only cards)
@@ -35,30 +55,13 @@ Algorithm snippets and Team Reference Documents live under `snippets/` and `trds
 │       └── snapshot/               # Read-only snapshot and archived PDF created on finalize
 └── .xcpc/
     └── snippet-verify/             # Runtime verification cache (never pollutes snippet source files)
-        ├── modint.json
-        └── ntt.json
 ```
 
 !!! info "Separation of Status and Content"
-    Like problem training status, snippet verification results (`passed` / `stale` / `failed` / `unverified`) are **never** written into `snippet.toml`. They are stored in `.xcpc/snippet-verify/<slug>.json` and derived on the fly from the content hash of the snippet and all of its upstream dependencies.
-
-## Desktop Snippets Space Workflow
-
-The desktop app provides a dedicated **Snippets** space in the main navigation (containing **Snippets** and **TRD** tabs, where **TRD** refers to Team Reference Documents; the snippet detail view features **Copy Single File** as its primary action alongside full code, checksums, dependencies, reverse references, and **Verify**), splitting daily maintenance and pre-contest composition into two focused studios:
-
-- **Snippet Studio (`SnippetStudio`)**:
-  - Edit `code.hpp` and `notes.md` side by side, inspect verification results in the **Verify** tab, and manage metadata and `[[verify]]` declarations in the right-hand properties drawer.
-  - Built-in millisecond Typst single-snippet preview displays the exact printed layout alongside KACTL++ cumulative line checksums.
-  - Trigger single-snippet verification (**Verify**), cascading regression (**Verify & Downstream**), or single-file C++ bundling (**Copy Single File** / **Bundle C++**) in one click.
-- **TRD Studio (`TrdStudio`)**:
-  - Compose `[[chapter]]` structure and snippet ordering using live references, switch between `trd-compact` (landscape multi-column) and `trd-book` (portrait study handbook), and tune column count, font size, hash interval, and comment stripping in the **Layout** tab.
-  - Run pre-print checks (missing dependencies, dependency cycles, unverified or stale snippets) and click **Finalize** to lock the exact sources and PDF into `snapshot/`.
-
-!!! tip "Try the Built-in Example"
-    Initializing a workspace with `xcpc init --example` creates a ready-to-use snippet library containing `modint`, `ntt` (depending on `modint`), `dsu`, and the formula-only card `number-theory-facts`, together with an example Team Reference Document `icpc-regional`.
+    Snippet verification statuses (`passed` / `stale` / `failed` / `unverified`) are **never** written into `snippet.toml`. They are stored in `.xcpc/snippet-verify/<slug>.json` and derived on the fly from the content hash of the snippet and all of its upstream dependencies.
 
 ## Further Reading
 
-- [Algorithm Snippets & Single-File Bundler](./snippets.md): `snippet.toml` schema, formula cards, dependency DAG, `xcpc bundle` single-file expander, and KACTL++ cumulative checksums.
+- [Algorithm Snippets & Single-File Bundler](./snippets.md): `snippets.h` precompilation and on-demand expansion, `xcpc bundle`, dependency DAG, `snippet.toml` schema, and KACTL++ cumulative checksums.
 - [Three-Source Automatic Verification](./verification.md): `self` unit tests, workspace `problem` verification, `library_checker` online/offline verification, cascading regressions, and status transitions.
 - [Team Reference Document (TRD)](./trd.md): `trd.toml` chapter composition, `trd-compact` and `trd-book` templates, pre-print checks, and reversible finalization.

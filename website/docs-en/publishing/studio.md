@@ -45,13 +45,13 @@ Images must reside inside the current problem directory (storing them under `ass
 
 Images without a `{width=...}` attribute are typeset inline.
 
-## Rich Text Editing & Source
+## Rich Text Editing & Lossless Source Round-Trip
 
 ### WYSIWYG Statement Paper
 
-Statements and editorials open on a rich text paper by default: headings, lists, tables, and code blocks show as typeset, inline `$...$` and display `$$...$$` math render instantly, and clicking a formula edits its TeX. Hover the `+` to the left of a block to add a block below it with the `/` menu open; selecting text brings up a format bar (bold, italic, inline code, inline math, link).
+Statements and editorials open on a streamlined block-based rich text paper by default: headings, lists, tables, and code blocks show as typeset, inline `$...$` and display `$$...$$` math render instantly via native KaTeX, and clicking a formula edits its TeX in place. Hover the `+` to the left of a block to add a block below it with the `/` menu open; selecting text brings up a format bar (bold, italic, inline code, inline math, link).
 
-The file on disk stays the same `.md`: opening it or switching modes never rewrites it. Only a real edit saves, written as canonical Markdown.
+The file on disk stays the same `.md`: switching between the block editor and source mode is a lossless round-trip—opening or switching modes never rewrites the file, and only real edits are saved atomically as canonical Markdown.
 
 ### Slash Command Menu (`/`)
 
@@ -59,7 +59,7 @@ Type `/` at the start of a line or after whitespace to open the block menu, filt
 
 ### One-Click Source
 
-**Source** at the top right of the editor switches to the Markdown source editor and **Rich text** switches back. The choice is shared by Notes, snippet notes, and the Publishing Studio, and it is remembered. The source editor has line numbers and `Ctrl+F` find and replace; prose and headings are in ink, markers such as `#`, `*`, and `$` are dimmed, and code blocks are syntax-colored. Font, size, line height, and ligatures are under **Settings → Editor**.
+**Source** at the top right of the editor switches to the Markdown source editor and **Rich text** switches back. The choice is shared by Notes, snippet notes, and the Publishing Studio, and it is remembered. The source editor has line numbers and `Ctrl+F` find and replace; prose and headings are in ink, markers such as `#`, `*`, and `$` are dimmed, and code blocks are syntax-colored. Font, size, line height, and ligatures are under **Settings → Appearance** (Editor Typography section).
 
 ## Samples & Assets
 
@@ -75,9 +75,10 @@ Samples are stored **only in the problem's `samples/` directory** (`01.in` / `01
 
 Open **Assets** from the image item of the `/` menu or the Properties panel to manage images under `problems/<slug>/assets/`: import local images, inspect thumbnails or full-size lightbox previews with pixel dimensions and file sizes, open the statement or editorial that references an image, safely rename files (automatically updating Markdown references), batch-clean unused files, insert Markdown references at the caret, or apply width presets (`50%` / `75%` / `100%`) to referenced images.
 
-## Focus Mode & Bilingual Writing
+## Focus Mode, Split Export & Bilingual Writing
 
 - **Focus Mode**: Collapse both the left outline and right preview with one click to leave a centered editing paper. Outside **Focus Mode**, you can also toggle the right preview pane independently.
+- **Split Export Button**: The studio top bar provides a split export button—click the primary action to export the current view as PDF (`Ctrl+E`), or open the dropdown arrow to export statement PDF, editorial PDF, per-page PNGs, or inspect the generated Typst source.
 - **Bilingual Writing**: A single problem directory can hold both `statement.zh.md` and `statement.en.md` (or a single `statement.md`) while sharing one set of `samples/`, limits, and `assets/`. Switch contest language in **Properties → Info** (or the `language` field in `contest.toml`), or pass `--language` when building a single problem via CLI; the engine selects the corresponding statement file and adapts template headings and limit labels automatically.
 
 ## Live Diagnostics & Preflight Checks
