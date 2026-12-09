@@ -7,10 +7,8 @@ import {
   extractCodeBlockFromMarkdown,
   fillMissingDepsInChapters,
   filterSnippets,
-  parseBundlerPrefs,
   partitionTrds,
   resolveSnippetPreviewTemplate,
-  serializeBundlerPrefs,
   snippetStatusStyle,
   suggestSnippetSlug,
 } from "./snippets/snippetLogic";
@@ -186,23 +184,5 @@ describe("Phase 5 Snippet & TRD pure logic", () => {
     expect(snippetStatusStyle("stale", true, true).fg).toBe("#FBBF24");
     expect(snippetStatusStyle("unverified", false, true).fg).toBe("#D4D4D8");
     expect(snippetStatusStyle("unverified", false, false).labelKey).toBe("snippets.status.formula");
-  });
-
-  test("parses and serializes BundlerModal persisted prefs safely", () => {
-    expect(parseBundlerPrefs(null)).toEqual({ filePath: "", includeDirs: [], compact: false });
-    expect(parseBundlerPrefs("not-json{")).toEqual({ filePath: "", includeDirs: [], compact: false });
-    expect(parseBundlerPrefs(JSON.stringify({ filePath: " /tmp/a.cpp ", includeDirs: ["/lib", " /lib ", "", 42, "/inc"], compact: true }))).toEqual({
-      filePath: "/tmp/a.cpp",
-      includeDirs: ["/lib", "/inc"],
-      compact: true,
-    });
-    const roundTrip = parseBundlerPrefs(
-      serializeBundlerPrefs({ filePath: " /work/main.cpp ", includeDirs: ["/a", "/a", "  ", "/b"], compact: true }),
-    );
-    expect(roundTrip).toEqual({
-      filePath: "/work/main.cpp",
-      includeDirs: ["/a", "/b"],
-      compact: true,
-    });
   });
 });

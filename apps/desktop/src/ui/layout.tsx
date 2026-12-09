@@ -607,9 +607,6 @@ export function DetailHeader(props: {
   );
 }
 
-/** The detail head's default two-line height. */
-export const HEADER = (TOOLBAR - CONTROL.md) / 2 + CONTROL.md + SPACE[8] + 22 + SPACE[12];
-
 /** Where an empty state's icon top sits, as a share of the whole inset panel's height (Phase 9D G-2). */
 export const EMPTY_ANCHOR = 0.38;
 

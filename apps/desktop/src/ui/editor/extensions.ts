@@ -21,7 +21,7 @@ import {
 } from "nsh/base";
 import { createImageNodeView } from "./ImageNodeView";
 import { BlockMathNodeView, InlineMathNodeView } from "./MathNodeViews";
-import { createInlineTagNodeView, InlineTagNodeView } from "./TagNodeView";
+import { createInlineTagNodeView } from "./TagNodeView";
 
 export const SLASH_SUGGESTION_KEY = "slash";
 
@@ -61,23 +61,6 @@ export const BlockMathExtension: RichExtension = defineExtension({
     renderText: "$$\n{latex}\n$$",
   },
   addNodeView: () => BlockMathNodeView,
-});
-
-/** Inline `#tag` badge atom node with `attrs: { tag: string }`. */
-export const InlineTagExtension: RichExtension = defineExtension({
-  name: "inlineTag",
-  priority: 50,
-  node: {
-    group: "inline",
-    inline: true,
-    atom: true,
-    selectable: true,
-    attrs: {
-      tag: { default: "" },
-    },
-    renderText: "#{tag}",
-  },
-  addNodeView: () => InlineTagNodeView,
 });
 
 /** Builds the complete extension stack for `<RichMarkdownEditor>`. */

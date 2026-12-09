@@ -221,13 +221,6 @@ export function formatSubmissionTitle(
   return { key, title: title || rawKey };
 }
 
-/** `MM-DD HH:mm` within the current year, `YYYY-MM-DD HH:mm` otherwise (P-1). */
-export function formatSubmissionTime(unixSec: number, now: Date = new Date()): string {
-  const full = formatUnixDateTime(unixSec);
-  if (!full) return "";
-  return new Date(unixSec * 1000).getFullYear() === now.getFullYear() ? full.slice(5) : full;
-}
-
 /** Builds a submissions filter when drilling down from a tag bar on Overview. */
 export function drilldownFromTag(tag: string): SubmissionsFilter {
   return {
@@ -427,13 +420,6 @@ export function verdictDisplayLabel(verdict: string, isEn = false): string {
   if (v === "ATTEMPTED") return isEn ? "Attempted" : "尝试中";
   if (v === "TODO") return isEn ? "Todo" : "待做";
   return verdict;
-}
-
-export function formatIsoDateShort(iso: string | null | undefined): string {
-  if (!iso) return "";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
-  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 }
 
 // ── Algorithm tag localization (zh-CN concise labels) ────────────────────────

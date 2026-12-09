@@ -55,11 +55,6 @@ export function fitZoomFor(list: readonly { width: number }[], paneWidth: number
   return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, (paneWidth - 2 * GAP) / list[0].width));
 }
 
-export function contentHeightFor(list: readonly { height: number }[], z: number): number {
-  if (list.length === 0 || z <= 0) return 0;
-  return list.reduce((h, p) => h + (p.height + GAP) * z, GAP * z);
-}
-
 /** Where page `index` starts in the scroll view. */
 export function pageTopFor(list: readonly { height: number }[], z: number, index: number): number {
   return list.slice(0, index).reduce((y, p) => y + (p.height + GAP) * z, 0);
@@ -376,11 +371,6 @@ export function abbreviateHome(path: string): string {
     .replace(/^\/home\/[^/]+/, "~")
     .replace(/^\/Users\/[^/]+/, "~")
     .replace(/^[A-Za-z]:\\Users\\[^\\]+/, "~");
-}
-
-/** A problem's limits as one line (`1 秒  256 MB`). */
-export function limitsLine(limits: { time?: string | null; memory?: string | null }): string {
-  return [limits.time, limits.memory].filter(Boolean).join("  ");
 }
 
 // ── Split ratio ──────────────────────────────────────────────────────────────

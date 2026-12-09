@@ -243,26 +243,6 @@ export interface SelectedCellKey {
   solution: string;
 }
 
-export function parsePackageInspection(json: string | null | undefined): PackageInspectionData | undefined {
-  if (!json) return undefined;
-  try {
-    const parsed = JSON.parse(json) as PackageInspectionData;
-    return parsed && typeof parsed === "object" ? parsed : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-export function parseBuildReport(json: string | null | undefined): BuildReportData | undefined {
-  if (!json) return undefined;
-  try {
-    const parsed = JSON.parse(json) as BuildReportData;
-    return parsed && typeof parsed === "object" ? parsed : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 /** Returns true when functional grader mode (`grader/grader.*`) is enabled on this package. */
 export function hasGraderEnabled(inspection: PackageInspectionData | undefined): boolean {
   return Boolean(inspection?.files?.grader || inspection?.grader);
@@ -454,20 +434,6 @@ export function verdictBadgeStyle(verdict: string, dark: boolean): { bg: string;
       return dark
         ? { bg: "rgba(161, 161, 170, 0.18)", fg: "#D4D4D8" }
         : { bg: "rgba(82, 82, 91, 0.11)", fg: "#52525B" };
-  }
-}
-
-export function gateBadgeStyle(status: GateStatusKind, dark: boolean): { bg: string; fg: string } {
-  switch (status) {
-    case "pass":
-      return verdictBadgeStyle("AC", dark);
-    case "fail":
-      return verdictBadgeStyle("WA", dark);
-    case "warn":
-      return verdictBadgeStyle("TLE", dark);
-    case "skip":
-    default:
-      return verdictBadgeStyle("CE", dark);
   }
 }
 

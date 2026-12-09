@@ -63,9 +63,6 @@ export const BASE_DARK_THEME: Record<string, string> = {
   destructive: "#F87171",
 };
 
-/** Theme-aware link & text accent class (`#0B6989` light / `#249AC2` dark, ≥4.5:1 across all surfaces). */
-export const TEXT_ACCENT = "text-ring";
-
 /** Cross-platform CJK system UI font fallback chain (Phase 6E §1). */
 const CJK = `"Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei UI", "Microsoft YaHei"`;
 
@@ -547,11 +544,6 @@ export const monoFont = computed(() => (fontsReady() ? MONO : "monospace"));
 /** Inline code on paper (editor and reader): a muted fill, a hairline rim and a warm ink, a quiet
  *  layer off the prose. */
 export const INLINE_CODE_CLASS = "bg-muted border border-border/60 rounded-md text-[#7A4E33] dark:text-[#D9B48F]";
-
-/** Solid danger button fill (split from `destructive` text for ≥4.5:1 white-on-red contrast in dark mode). */
-export function dangerSolid(): string {
-  return colorScheme() === "dark" ? "#DC2626" : "#B91C1C";
-}
 
 /** A bottom fade into the dialog surface (`card`), so a scrolled list never shows half a row.
  *  The clear end is `card` at zero alpha, so the fade blends rather than passing through grey. */

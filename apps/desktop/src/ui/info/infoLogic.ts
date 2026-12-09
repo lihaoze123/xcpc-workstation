@@ -275,15 +275,6 @@ export function navGridGeometry(
   return { cols, tileWidth: Math.max(0, tileWidth) };
 }
 
-/** Number of distinct sources contributing directory entries (custom links count as one). */
-export function distinctNavSourceCount(groups: readonly NavCategoryGroup[]): number {
-  const ids = new Set<string>();
-  for (const g of groups) {
-    for (const e of g.entries) ids.add(e.is_custom ? "__custom__" : (e.source_id ?? ""));
-  }
-  return ids.size;
-}
-
 /** One category row of the directory sidebar. */
 export interface NavSidebarCategory {
   id: string;

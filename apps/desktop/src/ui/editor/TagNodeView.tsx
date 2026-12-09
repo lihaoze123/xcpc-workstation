@@ -65,7 +65,3 @@ export function createInlineTagNodeView(mode: RichEditorMode = "block") {
     return renderInlineTag(props, mode);
   };
 }
-
-export function InlineTagNodeView(props: RichNodeViewProps) {
-  return renderInlineTag(props, "block");
-}

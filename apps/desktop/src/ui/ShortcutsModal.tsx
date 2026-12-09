@@ -1,8 +1,8 @@
 // Read-only keyboard shortcut reference (§9.6, §9.1).
-// Exports reusable data (`SHORTCUT_GROUPS`, `filterShortcutGroups`), the embeddable
+// Exports reusable data (`getShortcutGroups`, `filterShortcutGroups`), the embeddable
 // `ShortcutsList` (for Settings → 快捷键), and `ShortcutsModal` (global Ctrl+/ overlay).
 
-import { computed, platform, Scroll, signal, Text, View } from "nsh";
+import { computed, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { t, type MessageKey } from "./i18n";
 import { Icon } from "./Icon";
@@ -20,8 +20,6 @@ export interface ShortcutItem {
   readonly context?: string;
   /** Standard NSH keystroke string (formatted via `keymap.label`). */
   readonly keys?: string;
-  /** Non-keystroke gesture label (e.g. Ctrl+点击 / Cmd+Click) when `keys` is not applicable. */
-  readonly gesture?: { readonly mac: string; readonly other: string };
   readonly keywords?: readonly string[];
 }
 
@@ -37,8 +35,6 @@ interface ShortcutItemDef {
   readonly contextKey?: MessageKey;
   readonly contextLiteral?: string;
   readonly keys?: string;
-  readonly gestureKeys?: { readonly mac: MessageKey; readonly other: MessageKey };
-  readonly gestureLiteral?: { readonly mac: string; readonly other: string };
   readonly keywords?: readonly string[];
 }
 
@@ -161,9 +157,6 @@ export function getShortcutGroups(): ShortcutGroup[] {
           label: t(it.labelKey),
           context: it.contextKey ? t(it.contextKey) : it.contextLiteral,
           keys: resolvedKeys,
-          gesture: it.gestureKeys
-            ? { mac: t(it.gestureKeys.mac), other: t(it.gestureKeys.other) }
-            : it.gestureLiteral,
           keywords: it.keywords,
         },
       ];
@@ -174,14 +167,8 @@ export function getShortcutGroups(): ShortcutGroup[] {
 /** Reactive open state for the global `Ctrl+/` shortcuts overlay. */
 export const shortcutsOpen = signal(false);
 
-function formatGesture(gesture: { readonly mac: string; readonly other: string }): string {
-  return platform.os === "macos" ? gesture.mac : gesture.other;
-}
-
 function itemKeyText(item: ShortcutItem): string {
-  if (item.keys) return keyLabel(item.keys);
-  if (item.gesture) return formatGesture(item.gesture);
-  return "";
+  return item.keys ? keyLabel(item.keys) : "";
 }
 
 /** Filters shortcut groups by label, group title, formatted shortcut, or keywords. */
@@ -204,19 +191,6 @@ export function filterShortcutGroups(query: string): ShortcutGroup[] {
     if (items.length > 0) out.push({ ...group, items });
   }
   return out;
-}
-
-function GestureKbd(props: { label: string }) {
-  return (
-    <View
-      style={{ height: 20, paddingLeft: SPACE[6], paddingRight: SPACE[6], borderRadius: RADIUS.xs, borderWidth: 1, justifyContent: "center" }} // token-exempt: compact inline keycap height
-      class="border-border bg-muted"
-    >
-      <Text style={{ fontSize: FONT_SIZE.micro, fontVariant: ["tabular-nums"] }} class="text-muted-foreground">
-        {props.label}
-      </Text>
-    </View>
-  );
 }
 
 /**
@@ -361,11 +335,7 @@ export function ShortcutsList(props: {
                             )}
                           </View>
                           <View style={{ flexShrink: 0 }}>
-                            {item().keys ? (
-                              <Kbd keys={item().keys!} />
-                            ) : item().gesture ? (
-                              <GestureKbd label={formatGesture(item().gesture!)} />
-                            ) : null}
+                            {item().keys ? <Kbd keys={item().keys!} /> : null}
                           </View>
                         </View>
                       )}

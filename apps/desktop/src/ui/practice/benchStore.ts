@@ -555,11 +555,6 @@ export function openBenchNotes() {
 
 // ── Formatting ───────────────────────────────────────────────────────────────
 
-export function formatMemory(kib: number): string {
-  if (kib >= 1024) return `${(kib / 1024).toFixed(1)}MB`;
-  return `${kib}KB`;
-}
-
 export function verdictTone(v: CaseVerdict): "ok" | "bad" | "warn" | "muted" {
   if (v === "AC" || v === "OK") return "ok";
   if (v === "TLE" || v === "MLE") return "warn";

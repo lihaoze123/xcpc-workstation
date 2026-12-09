@@ -23,8 +23,6 @@ export type LibraryRow = ProblemSummaryJs & {
 export type LibrarySortKey = "title" | "difficulty" | "recent";
 export const DEFAULT_LIBRARY_SORT: LibrarySortKey = "title";
 
-export const ROW_LINE = 20;
-
 /** Formats up to `maxVisible` tags as compact secondary text with `+N` overflow (§8.1, D-10: no `·` separator). */
 export function formatRowTags(tags: readonly string[], maxVisible = 2): string {
   if (tags.length === 0) return "";
