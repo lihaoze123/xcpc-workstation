@@ -15,7 +15,10 @@ import {
   formatAbsoluteDateTime,
   formatRelativeTime,
   formatTtlMinutes,
+  hasEnabledBoardSources,
   hasEnabledFeedSources,
+  hasEnabledNavSources,
+  hasInfoTabContent,
   hasNavDetailContent,
   hasRefreshableNavSources,
   isFeedSourceKind,
@@ -124,10 +127,26 @@ describe("Phase 9A Info Hub source classification & helpers", () => {
 
     expect(hasEnabledFeedSources([disabledFeed, pluginNav])).toBe(false);
     expect(hasEnabledFeedSources([disabledFeed, nativeFeed])).toBe(true);
+    expect(hasEnabledNavSources([nativeFeed])).toBe(false);
+    expect(hasEnabledNavSources([pluginNav])).toBe(true);
     expect(hasRefreshableNavSources([nativeFeed])).toBe(false);
     // Plugin packs are static; only manifests a refresh can change count.
     expect(hasRefreshableNavSources([pluginNav])).toBe(false);
-    expect(hasRefreshableNavSources([makeSource({ id: "nav:1", kind: "nav_url", name: "List" })])).toBe(true);
+    const navUrl = makeSource({ id: "nav:1", kind: "nav_url", name: "List" });
+    const localBoard = makeSource({ id: "board:local", kind: "local_board", name: "Local" });
+    expect(hasRefreshableNavSources([navUrl])).toBe(true);
+    expect(hasEnabledBoardSources([localBoard])).toBe(true);
+    expect(hasRefreshableBoardSources([localBoard])).toBe(false);
+
+    // Top-bar actions show on 导航 whenever custom entries exist or any nav source (incl. plugin) is enabled.
+    expect(hasInfoTabContent("nav", [], false)).toBe(false);
+    expect(hasInfoTabContent("nav", [], true)).toBe(true);
+    expect(hasInfoTabContent("nav", [pluginNav], false)).toBe(true);
+    expect(hasInfoTabContent("nav", [navUrl], false)).toBe(true);
+    expect(hasInfoTabContent("nav", [{ ...pluginNav, enabled: false }], false)).toBe(false);
+    expect(hasInfoTabContent("board", [localBoard], false)).toBe(true);
+    expect(hasInfoTabContent("feed", [nativeFeed], false)).toBe(true);
+    expect(hasInfoTabContent("feed", [disabledFeed], false)).toBe(false);
   });
 
   test("validates external URLs strictly to http/https", () => {

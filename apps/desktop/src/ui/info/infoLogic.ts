@@ -58,6 +58,14 @@ export function hasEnabledFeedSources(sources: readonly InfoSource[]): boolean {
   return sources.some((s) => s.enabled && isFeedSourceKind(s.kind));
 }
 
+export function hasEnabledNavSources(sources: readonly InfoSource[]): boolean {
+  return sources.some((s) => s.enabled && isNavSourceKind(s.kind));
+}
+
+export function hasEnabledBoardSources(sources: readonly InfoSource[]): boolean {
+  return sources.some((s) => s.enabled && isBoardSourceKind(s.kind));
+}
+
 /** Directory sources a refresh can change: remote / local manifests (plugin packs are static). */
 export function hasRefreshableNavSources(sources: readonly InfoSource[]): boolean {
   return sources.some((s) => s.enabled && s.kind === "nav_url");
@@ -70,6 +78,21 @@ export { formatRelativeTime, isSafeExternalUrl };
 
 export function hasRefreshableBoardSources(sources: readonly InfoSource[]): boolean {
   return sources.some((s) => s.enabled && isRefreshableBoardSourceKind(s.kind));
+}
+
+/**
+ * Whether the active Info Hub tab has content/sources and should show its top-bar actions
+ * instead of deferring to the empty-state CTAs.
+ */
+export function hasInfoTabContent(
+  tab: "schedule" | "board" | "wiki" | "feed" | "nav",
+  sources: readonly InfoSource[],
+  navHasEntries: boolean,
+): boolean {
+  if (tab === "feed") return hasEnabledFeedSources(sources);
+  if (tab === "board") return hasEnabledBoardSources(sources);
+  if (tab === "nav") return navHasEntries || hasEnabledNavSources(sources);
+  return true;
 }
 
 export function extractUrlHost(raw: string): string {

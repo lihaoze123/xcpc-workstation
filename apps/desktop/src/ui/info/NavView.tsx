@@ -1017,6 +1017,7 @@ export function NavView(props: {
   onCloseAddLink: () => void;
   onOpenAddLink: () => void;
   onBrowsePacks: () => void;
+  onHasEntriesChange?: (has: boolean) => void;
 }) {
   const query = signal("");
   /** The sidebar row the user picked; `null` until then (falls back to `defaultNavSelection`). */
@@ -1103,6 +1104,9 @@ export function NavView(props: {
   });
 
   const hasAnyEntries = computed(() => allNav().pinned.length > 0 || allNav().categories.some((c) => c.entries.length > 0));
+  effect(() => {
+    props.onHasEntriesChange?.(hasAnyEntries());
+  });
   const geometry = computed(() => navGridGeometry(contentWidth(), GRID_GAP, MIN_TILE_WIDTH));
   const hasVisibleResults = computed(
     () => visibleNav().pinned.length > 0 || visibleNav().categories.some((c) => c.entries.length > 0),

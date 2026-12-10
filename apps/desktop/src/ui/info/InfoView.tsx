@@ -31,7 +31,13 @@ import {
 import { showToast } from "../Toast";
 import { BoardView } from "./BoardView";
 import { FeedView } from "./FeedView";
-import { hasEnabledFeedSources, hasRefreshableBoardSources, hasRefreshableNavSources, parseInfoReport } from "./infoLogic";
+import {
+  hasEnabledFeedSources,
+  hasInfoTabContent,
+  hasRefreshableBoardSources,
+  hasRefreshableNavSources,
+  parseInfoReport,
+} from "./infoLogic";
 import { NavView } from "./NavView";
 import { ScheduleView } from "./ScheduleView";
 import { SourceManagerModal, type AddMode } from "./SourceManagerModal";
@@ -42,6 +48,7 @@ export function InfoView(props: { active: boolean }) {
   const sources = signal<InfoSource[]>([]);
   const syncing = signal(false);
   const addLinkOpen = signal(false);
+  const navHasEntries = signal(false);
   /** The source manager opens on the current segment (百科 has no sources: 导航). */
   const managerMode = computed<AddMode>(() => {
     const tab = infoSubTab();
@@ -167,14 +174,8 @@ export function InfoView(props: { active: boolean }) {
       hasRefreshableBoardSources(sources()),
   );
 
-  // S13: hide top-bar actions when the active tab has no sources (empty state has its own CTAs).
-  const hasTabSources = computed(() => {
-    const tab = infoSubTab();
-    if (tab === "feed") return hasEnabledFeedSources(sources());
-    if (tab === "board") return hasRefreshableBoardSources(sources());
-    if (tab === "nav") return hasRefreshableNavSources(sources());
-    return true;
-  });
+  // S13: hide top-bar actions when the active tab has no content/sources (empty state has its own CTAs).
+  const hasTabSources = computed(() => hasInfoTabContent(infoSubTab(), sources(), navHasEntries()));
 
   return (
     <View style={{ flex: 1, flexDirection: "column", minHeight: 0 }} class="bg-card" testID="info-view">
@@ -271,6 +272,7 @@ export function InfoView(props: { active: boolean }) {
             onCloseAddLink={() => addLinkOpen.set(false)}
             onOpenAddLink={() => addLinkOpen.set(true)}
             onBrowsePacks={() => openGetMore("info", "nav")}
+            onHasEntriesChange={(has) => navHasEntries.set(has)}
           />
         </If>
         <If when={infoSubTab() === "schedule"}>
