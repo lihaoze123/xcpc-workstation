@@ -13,7 +13,7 @@ import {
   prevOnboardingStep,
   resetCompetitorOnboardingForTest,
   shouldShowCompetitorOnboarding,
-} from "./competitorOnboarding";
+} from "./competitorOnboardingState";
 import type { PracticeView } from "./types";
 
 function emptyPracticeView(): PracticeView {

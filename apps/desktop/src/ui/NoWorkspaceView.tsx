@@ -46,7 +46,7 @@ import {
   workspaceVersion,
 } from "./store";
 import { showToast } from "./Toast";
-import { armCompetitorOnboarding } from "./training/competitorOnboarding";
+import { armCompetitorOnboarding } from "./training/competitorOnboardingState";
 
 import { colorTransition, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, ROW, SPACE } from "./tokens";
 

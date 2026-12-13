@@ -22,7 +22,7 @@ import {
   competitorOnboardingDone,
   hasAnyPracticeItems,
   shouldShowCompetitorOnboarding,
-} from "./competitorOnboarding";
+} from "./competitorOnboardingState";
 import type { NewProblemResult } from "./NewProblemModal";
 import { OnboardingEmptyState, type OnboardingOjSource } from "./OnboardingEmptyState";
 import { openProblemInPractice, type OpenInPracticeTarget } from "./openInPractice";

@@ -49,7 +49,7 @@ import {
   nextOnboardingStep,
   prevOnboardingStep,
   type OnboardingStep,
-} from "./competitorOnboarding";
+} from "./competitorOnboardingState";
 import type { NewProblemResult } from "./NewProblemModal";
 import type { OnboardingOjSource } from "./OnboardingEmptyState";
 

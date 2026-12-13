@@ -63,7 +63,7 @@ import {
   setWorkspaceProfileEnabledWithBridge,
   type WorkspaceProfileStatus,
 } from "./workspaceProfile";
-import { disarmCompetitorOnboarding } from "./training/competitorOnboarding";
+import { disarmCompetitorOnboarding } from "./training/competitorOnboardingState";
 
 const UNTRACED_IPC_METHODS = new Set([
   "o11yEnvEnabled",

@@ -15,7 +15,7 @@ import { showToast } from "./Toast";
 import { MONO } from "./theme";
 import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE } from "./tokens";
 import { zhEn } from "./training/locale";
-import { armCompetitorOnboarding, disarmCompetitorOnboarding } from "./training/competitorOnboarding";
+import { armCompetitorOnboarding, disarmCompetitorOnboarding } from "./training/competitorOnboardingState";
 
 type WorkspaceIntent = "training" | "authoring";
 type DefaultTemplate = "olymp-classic" | "cnoi-classic" | "minimal";
