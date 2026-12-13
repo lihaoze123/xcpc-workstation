@@ -21,13 +21,14 @@ title: Practice Queue & Floating Window
   - **Ungrouped by default**, ordered by latest activity; choose **Filter → Group by** to section by **Group / Source / Contest / Difficulty**.
   - **Multi-select batch actions**: Hover a row to reveal its checkbox or use `Ctrl` / `Shift` + click; the bottom floating bar batch-updates **Status**, **Move to group** (including creating or removing from a group), **Set difficulty**, or **Remove from Practice** (without deleting local code folders). Press `Esc` to clear selection.
   - **Active VP banner**: When you switch away from a running local VP in [Info → Standings](../info/boards-and-vp.md), its monotonic clock keeps ticking in the background with a top banner showing remaining time and **Continue VP**.
-- **Right pane (Property detail)**: Single-click any row to view its full title, status and self-rated difficulty controls, quick actions (**Start**, **Open in editor**, **Open problem page**), linked notes preview, and the OJ submission timeline for that problem. Double-click a row or press `Enter` to open the floating practice window.
+- **Right pane (Property detail)**: Single-click any row to view its full title, status and self-rated difficulty controls, quick actions (**Start**, **Open in editor**, **Open problem page**), the OJ submission timeline, an **inline read-only local code preview**, and linked notes preview. Double-click a row or press `Enter` to open the floating practice window.
+  - **Local Code Preview &amp; Promote to Algorithm Snippet**: When the problem has a non-empty local source file (such as `main.cpp`), the detail pane displays a collapsible read-only code block between the submission timeline and linked notes (showing the first 18 lines by default, with controls to expand all, copy, or open in your editor). Click the **Promote to Algorithm Snippet** action in the code header or the detail pane's top `⋯` menu to strip default skeleton header comments and `#include "snippets.h"` and prefill a new [Algorithm Snippet](../templates-trd/snippets.md) linked back to the source problem.
 
 ### VP-Linked OJ Contest Auto-Reconciliation
 
 After finishing a local VP, you do not need to check off upsolved problems by hand:
 
-1. Right-click any VP problem from that round in **Practice** and choose **Link OJ contest…**;
+1. Right-click any VP problem from that round in **Practice** and choose **Link OJ contest…** — or link it directly from the [Info → Standings](../info/boards-and-vp.md) contest detail page or the active VP header `⋯` menu;
 2. Paste the corresponding Codeforces Gym, AtCoder, or QOJ contest URL once; enabled OJ plugins match problems offline by platform rules, report the match count, and backfill titles (use right-click **Change link** to adjust any individual mismatch);
 3. Bindings are saved in `<workspace>/training/bindings.json`. Whenever OJ sync pulls an accepted submission for a linked problem, it is automatically reconciled as **Solved** and deduplicated in overview counts and the heatmap.
 
@@ -91,6 +92,7 @@ Each problem gets its own directory under `<workspace>/practice/` by default, or
 
 ```text
 practice/
+├── template.cpp        # optional: workspace C++ skeleton (overrides global template, Git-tracked)
 ├── cf/1999/A/          # Codeforces 1999 A
 │   ├── meta.toml       # title, link, limits, checker, elapsed time
 │   ├── main.cpp        # generated from template; existing files are never overwritten
@@ -102,5 +104,5 @@ practice/
 ```
 
 - **Layout presets &amp; custom templates**: In **Settings → Practice → Each problem goes to**, pick from built-in presets (By platform &amp; contest, By date, By year / month, Compact contest) or click **Customize** to set separate path templates for contest problems, single problems, and VPs, along with default source filenames and platform short names (`codeforces → cf`, `atcoder → atc`, `luogu → luogu`, `nowcoder → nc`). When a template uses date placeholders, reopening the same problem on another day reuses its existing directory so your code and timer are preserved.
-- **`main.cpp` template &amp; single-file bundling**: The built-in template starts with `#include "snippets.h"`, pulling in the standard library and every workspace snippet precompiled as a whole (see [Algorithm Snippets &amp; Bundler](../templates-trd/snippets.md)). Click **Edit** in **Settings → Practice** to customize the template with `{{title}}`, `{{url}}`, `{{platform}}`, `{{id}}`, and `{{date}}` placeholders.
-- **Terminal workflow &amp; stress testing**: All practice actions and automated stress testing are available from the CLI via `xcpc practice open|new|list|listen`, `xcpc run`, and `xcpc stress` (see [CLI Reference](../cli-mcp/cli.md)).
+- **Workspace `practice/template.cpp` &amp; single-file bundling**: Skeleton resolution follows a three-level priority shared by the desktop app and CLI: `<effective_practice_root>/template.cpp` (default `<workspace>/practice/template.cpp`) → global `<dataDir>/practice/template.cpp` → built-in default. The built-in template starts with `#include "snippets.h"`, pulling in the standard library and every workspace snippet precompiled as a whole (see [Algorithm Snippets &amp; Bundler](../templates-trd/snippets.md)). When a writable workspace is open, clicking **Edit** in **Settings → Practice** creates and opens `practice/template.cpp` inside the workspace (supporting `{{title}}`, `{{url}}`, `{{platform}}`, `{{id}}`, and `{{date}}` placeholders) so it syncs cleanly via Git.
+- **Terminal workflow &amp; syncing workspace extensions**: All practice actions and automated stress testing are available from the CLI via `xcpc practice open|new|list|listen`, `xcpc run`, and `xcpc stress`. After cloning a workspace on a new machine, run `xcpc plugin sync-workspace` (pass `--trust` for extensions declaring executable permissions) to install missing extensions declared in `.xcpc/profile.toml` (see [CLI Reference](../cli-mcp/cli.md) and [Configuration File Reference](../reference/workspace-files.md)).

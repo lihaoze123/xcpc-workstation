@@ -158,12 +158,22 @@ erDiagram
 
 ```text
 xcpc-workspace/
-├── .xcpc/                    # 纯本地派生目录，固定写入 .gitignore，绝不进 Git
+├── .gitignore                # 新建默认仅忽略 build/ 与 .xcpc/cache/
+├── .xcpc/                    # 工作区级可同步个人配置（可选进 Git；个人刷题仓默认激活，多人命题仓默认不创建）
+│   ├── profile.toml          # 做题布局偏好、外观/侧栏、公开 OJ handle、扩展清单（不含凭据与本机绝对路径）
+│   ├── info.toml             # 用户自定义信息源与自定义导航条目（不含抓取缓存）
+│   ├── theme.toml            # 可选：自定义配色/字号覆写（仅用户自定义时生成，叠加在全局 theme.toml 之上）
+│   └── cache/                # 纯本地派生缓存（固定写入 .gitignore，绝不进 Git）
+│       ├── thumbs/           # 素材缩略图缓存
+│       └── vp-migrated.json  # 从 info.db 迁移存量 VP 记录的幂等标记
 ├── workspace.toml            # 工作区配置：默认 template、`[template-options.<template>]`、标签词典（不含个人 OJ 账号）
 ├── AGENTS.md                 # 工作区级 Agent 指南（`xcpc init` 时写入的静态文本，之后归用户）
 ├── templates/                # 工作区 Typst 模板（`<name>.typ`，初始化时按所选预设落盘，进 Git，全部可自由编辑）
 │   └── preamble.typ          # 可选：工作区级 Typst 宏与样式注入（保留名，进 Git，不列为可选比赛模板）
 ├── assets/                   # 工作区级共享静态资源（如通用校徽/Logo）
+├── practice/                 # 本地做题目录（默认路径，可配置为外部目录）
+│   ├── template.cpp          # 可选：工作区个人 C++ 代码骨架（覆盖全局 <dataDir>/practice/template.cpp）
+│   └── ...                   # 一题一目录（meta.toml、main.cpp、samples/、stress/）
 ├── problems/
 │   └── cf-1999a/
 │       ├── problem.toml      # 元数据、限制、`[[source]]`、单题级 `[template-options.<template>]`；不含训练状态
@@ -181,18 +191,25 @@ xcpc-workspace/
 │       ├── template.typ      # 可选：单场比赛专属模板（存在即优先于 `contest.toml` 的 `template`）
 │       ├── assets/           # 比赛专属配图/封面徽标
 │       └── snapshot/         # 仅在冻结后存在：每题源文件副本 + 生效 `template.typ`/preamble/合并参数 + 当时的两本 PDF（进 Git）
+├── snippets/                 # 算法库（snippets/<slug>/{snippet.toml, code.hpp, notes.md}）
+├── trds/                     # 模板册（trds/<id>/{trd.toml, snapshot/}）
 ├── notes/                    # 笔记（Phase 10 §4）：一条一个 `<YYYYMMDD-HHmmss>.md`（frontmatter 仅 created / updated / links，正文行内 #tag；未知字段原样保留），配图在 `notes/assets/`
 └── training/
     ├── logs.jsonl            # 追加写入的极简状态事件（进 Git，仅记状态变更；VP 题以 `board:<contest>/<题号>` 标识）
     ├── bindings.json         # VP 比赛 → OJ 比赛绑定（原子写入），供 OJ 同步自动核销补题
-    └── difficulty.toml       # 自评难度（Phase 11E）：训练键 → 1..5（原子写入，保留注释）
+    ├── difficulty.toml       # 自评难度（Phase 11E）：训练键 → 1..5（原子写入，保留注释）
+    ├── skill-states.toml     # 技能树手动熟练度覆写（原子写入）
+    ├── practice-groups.json  # 做题自定义分组
+    ├── sheets/*.toml         # 工作区自定义题单
+    └── vp/                   # VP 场次与逐题提交记录（每场一文件，进 Git）
+        └── <session_id>.json
 ```
 
 - 工作区的根目录以 `workspace.toml` 为标志（Phase 1 可以是空文件）。`xcpc` 依次用 `--workspace`、`XCPC_WORKSPACE`、当前目录向上查找来确定工作区，桌面端用后两者。
-- **个人数据与项目数据解耦**：外观主题（用户全局 `<dataDir>/theme.toml`，不设工作区级 `.xcpc/theme.toml`）、编辑器与界面偏好、OJ 账号、全局同步缓存（`<dataDir>/oj_sync.db`）及系统钥匙串凭据均属于用户个人配置，不写入任何工作区；工作区内的 `.xcpc/` 始终是纯本地派生目录，由 `init_workspace` 固定写入 `.gitignore`，绝不提交到 Git；影响编译结果的公共宏放在 `templates/preamble.typ` 随工作区纳入 Git。
+- **分层存储与跨机迁移边界（Phase 13）**：全局 `<dataDir>` 始终作为默认底座，工作区存在对应文件时优先覆盖（`practice/template.cpp`、`.xcpc/profile.toml`、`.xcpc/info.toml`、`.xcpc/theme.toml`）。工作区只存放**可跨机迁移、无敏感凭据、无机器绝对路径**的数据；凭据（系统钥匙串、`ai/credentials.json`）、本机绝对路径与窗口几何（`<dataDir>/prefs.json`）以及可重建重缓存（`<dataDir>/{oj_sync.db, info.db, wiki_index.db, board_cache/, plugins/}`）严格留在本机。多人命题仓默认不自动创建 `.xcpc/` 个人配置；纯本地派生缓存收口于 `.xcpc/cache/` 并由 `init_workspace` 固定写入 `.gitignore`（新建工作区默认仅忽略 `build/` 与 `.xcpc/cache/`）。影响编译结果的公共宏放在 `templates/preamble.typ` 随工作区纳入 Git。
 - 导出的 PDF 默认写到工作区的 `build/`（派生物，建议加入 `.gitignore`）：Phase 1–2 默认为 `build/<id>.pdf` / `build/<id>-editorial.pdf`；**Phase 2.5 起**在 Core（`crates/xcpc-convert/src/publish.rs`）统一改为按标题命名（如 `build/春季训练赛-试题册.pdf` / `build/春季训练赛-题解.pdf`，自动替换路径非法字符），GUI、CLI 与 MCP 保持一致；CLI 的 `-o` / `--output` 与 MCP 的 `output` 参数仍可覆盖输出路径。
 - **内置示例工作区（Phase 2.5）**：示例工作区静态资源打包进二进制，由 Core 提供「释放到指定目录」接口，供 CLI `xcpc init --example` 与 GUI「打开示例」共用。
-- **Phase 1** 直接扫描目录。**Phase 2** 起 Core 维护内存索引（元数据 + 题面/题解的规范化纯文本）：桌面端启动时扫描一遍，之后由 `notify` 增量更新（同时监听 `workspace.toml`、`templates/*.typ`（含 `templates/preamble.typ`）与 `contests/*/template.typ`，外部编辑器保存后立即热刷新预览与模板 schema）；CLI 和 MCP 每次启动现扫。不引入 SQLite / FTS5，也不做 JSON Schema。
+- **Phase 1** 直接扫描目录。**Phase 2** 起 Core 维护内存索引（元数据 + 题面/题解的规范化纯文本）：桌面端启动时扫描一遍，之后由 `notify` 增量更新（同时监听 `workspace.toml`、`templates/*.typ`（含 `templates/preamble.typ`）、`contests/*/template.typ`、`training/vp/` 与 `.xcpc/`，外部编辑器或 `git pull` 修改后立即热刷新）；CLI 和 MCP 每次启动现扫。不引入 SQLite / FTS5，也不做 JSON Schema。
 - **TOML 写回**：一律用 `toml_edit` 做局部修改，保留注释、顺序和未知字段；读取仍用 `serde`。GUI 和 CLI 通过 Core 的语义操作写入（增删题、移动、设置/删除覆写、比赛元数据、冻结）。
 - **并发写入**：Core 记录每个打开文件上次读写时的内容哈希，保存前比对，磁盘已变则返回 `conflict`，不静默覆盖；自己写入引起的 `notify` 事件靠哈希过滤。
 

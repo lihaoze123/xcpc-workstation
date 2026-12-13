@@ -6,13 +6,72 @@ title: Configuration File Reference
 
 XCPC Workstation uses an **open directory as the single source of truth**. Practice metadata, notes, training configurations, Algorithm Snippets, Team Reference Document (TRD) handbooks, and authoring files are all stored as human-readable TOML, JSON, or Markdown files suited for Git version control and manual review. This page places **competitor & general configurations first**, followed by authoring and publishing files.
 
-> **Preserving unknown fields and comments**: Core writes to `workspace.toml`, `problem.toml`, `contest.toml`, `snippet.toml`, `trd.toml`, `ai.toml`, `theme.toml`, and `practice/**/meta.toml` use atomic persistence (temporary file + rename) while preserving hand-written comments and unknown fields.
+> **Preserving unknown fields and comments**: Core writes to `workspace.toml`, `problem.toml`, `contest.toml`, `snippet.toml`, `trd.toml`, `ai.toml`, `theme.toml`, `.xcpc/profile.toml`, `.xcpc/info.toml`, and `practice/**/meta.toml` use atomic persistence (temporary file + rename) while preserving hand-written comments and unknown fields.
 
 ---
 
-## 1. `<dataDir>/practice.toml` (Local Practice & Companion Receiver)
+## Workspace Directory Layout &amp; Multi-Machine Git Sync
 
-Located in the user's global data directory at `<dataDir>/practice.toml` (optional, stored outside the workspace and never committed to Git). Managed via **Settings → Practice** in the desktop app and shared with the `xcpc practice`, `xcpc run`, and `xcpc stress` CLI commands.
+XCPC Workstation uses a **global baseline + workspace override** storage model: your machine-local `<dataDir>` always serves as the default baseline, and matching files inside an open workspace take precedence. Only portable, credential-free, path-independent data is written into a workspace; secrets (OS keychain), machine-specific absolute paths, and rebuildable caches stay strictly local.
+
+```text
+<workspace>/
+├── workspace.toml                  # Workspace root marker & shared typesetting config
+├── .gitignore                      # New workspaces ignore only build/ and .xcpc/cache/
+├── .xcpc/                          # Portable workspace personal config (Git-trackable)
+│   ├── profile.toml                # Practice layout, appearance/sidebar, public OJ handles, extensions
+│   ├── info.toml                   # Custom feeds/sources & custom directory entries
+│   ├── theme.toml                  # Optional: custom color/typography overrides layered over global theme.toml
+│   └── cache/                      # Machine-local derived cache (always ignored by .gitignore)
+│       ├── thumbs/                 # Asset thumbnail cache
+│       └── vp-migrated.json        # Idempotent marker for legacy VP migration from info.db
+├── practice/
+│   ├── template.cpp                # Optional: workspace C++ skeleton (overrides global template)
+│   └── ...                         # Per-problem practice folders (meta.toml, main.cpp, samples/, stress/)
+├── training/
+│   ├── logs.jsonl                  # Append-only manual training log
+│   ├── bindings.json               # Local VP to OJ contest bindings
+│   ├── difficulty.toml             # 5-tier self-rated difficulty
+│   ├── progression.toml            # Skill tree, sheets & achievement customization
+│   ├── skill-states.toml           # Manual skill node overrides
+│   ├── practice-groups.json        # Custom practice groups
+│   ├── sheets/*.toml               # Custom workspace problem sheets
+│   └── vp/                         # Portable local VP sessions & run timelines (one JSON per session)
+│       └── <session_id>.json
+├── notes/                          # Timeline Rich Notes (<id>.md & notes/assets/)
+├── snippets/                       # Algorithm Snippets (snippets/<slug>/)
+├── trds/                           # Team Reference Documents (trds/<id>/)
+├── templates/                      # Workspace Typst templates & preamble.typ
+├── problems/                       # Problem library (problems/<slug>/)
+└── contests/                       # Contests & frozen snapshots (contests/<id>/)
+```
+
+### Multi-Machine Git Sync Guide
+
+1. **Automatic Activation &amp; Clean Authoring Repos**:
+   - Personal workspaces created via **Quick Start** or **New Workspace → Practice &amp; Training** automatically create and activate `.xcpc/profile.toml`. Multi-author contest repositories created via **Authoring &amp; Publishing** or `xcpc init` do not create `.xcpc/` personal config by default.
+   - Toggle workspace config persistence anytime in **Settings → Workspace** (**Save personal settings in this workspace (`.xcpc/`)**). If an older `.gitignore` ignores all of `.xcpc/`, change that line to `.xcpc/cache/` to track personal settings in Git.
+2. **Cloning on a New Machine**:
+   - Open your cloned workspace to restore VP history (`training/vp/*.json`), your C++ skeleton (`practice/template.cpp`), practice path templates, appearance/sidebar preferences, public OJ handles, and custom feeds automatically.
+   - When `.xcpc/profile.toml` lists extensions not yet installed on this machine, XCPC Workstation **never installs executable plugins silently** — it prompts to install missing extensions in one batch after a single trust confirmation. In headless or terminal environments, run `xcpc plugin sync-workspace` (pass `--trust` for extensions declaring executable permissions).
+3. **Strictly Local (Never Written to the Workspace)**:
+   - OJ login cookies, AI provider API keys (OS keychain / `<dataDir>/ai/credentials.json`), external `root_dir`, custom `editor_command`, compiler overrides, window geometry, and rebuildable cache databases (`<dataDir>/{oj_sync.db, info.db, wiki_index.db, board_cache/, plugins/}`) remain strictly machine-local.
+
+### `.xcpc/profile.toml`, `.xcpc/info.toml`, and `training/vp/<session_id>.json`
+
+- **`.xcpc/profile.toml`**: Stores portable personal preferences by section; every field is optional and falls back to your global `<dataDir>` baseline when omitted:
+  - `[practice]`: `path_template_contest`, `path_template_single`, `path_template_vp`, `source_file_template`, `companion_enabled`, `companion_ports`, `companion_action`, `editor_preset`, and `[practice.platform_aliases]`;
+  - `[appearance]`: `theme_preset`, `language`, `nav_order`, `nav_hidden`, `practice_group_by`, `library_group_by`, `ai_enabled`, `ai_mode`;
+  - `[accounts]`: Public OJ handles only (never cookies);
+  - `[extensions]`: `[[extensions.repos]]` (custom repositories) and `[[extensions.plugins]]` (extension IDs and enabled state).
+- **`.xcpc/info.toml`**: Stores manually configured remote feeds/sources (`[[sources]]`, excluding local-path `local_board` entries and fetch caches) and custom directory entries (`[[custom_nav]]`), synced idempotently by stable `id` into the local search index when the workspace opens.
+- **`training/vp/<session_id>.json`**: One pretty-printed JSON file per local VP session storing `id`, `contest_id`, `contest_title`, `team_name`, `started_at`, `ended_at`, `elapsed_seconds`, `apply_freeze`, `rule_set`, final summary fields, and `runs` sorted deterministically by `(timestamp_seconds, id)` for clean Git diffs.
+
+---
+
+## 1. `<dataDir>/practice.toml` (Global Practice &amp; Receiver Baseline)
+
+Located in the user's global data directory at `<dataDir>/practice.toml` (optional, stored outside the workspace and never committed to Git). Serves as the machine-local baseline; when a workspace activates `.xcpc/profile.toml` or provides `practice/template.cpp`, portable fields and the code skeleton override this baseline (machine-specific paths `root_dir` and `editor_command` remain strictly local). Managed via **Settings → Practice** in the desktop app and shared with the `xcpc practice`, `xcpc run`, and `xcpc stress` CLI commands.
 
 ### Fields
 
@@ -302,9 +361,9 @@ api_key_env = "OPENAI_API_KEY"
 
 ---
 
-## 11. `<dataDir>/theme.toml` (Global Appearance Theme Configuration)
+## 11. `<dataDir>/theme.toml` &amp; `.xcpc/theme.toml` (Appearance Theme Configuration)
 
-Located in the user's global data directory at `<dataDir>/theme.toml` (optional, stored outside the workspace and never committed to Git). Stores desktop UI color presets, manual semantic token overrides, editor typography, and corner radius. Switching presets in **Settings → Appearance** atomically updates `preset` while preserving comments and manual overrides.
+Located in the user's global data directory at `<dataDir>/theme.toml` (optional, never committed to Git) as the baseline. When an optional `<workspace>/.xcpc/theme.toml` is present, its `[colors.*]`, `[editor]`, and `[radius]` fields layer on top of the global baseline (with `appearance.theme_preset` in `.xcpc/profile.toml` taking precedence for the active preset). Switching presets in **Settings → Appearance** atomically updates the preset while preserving comments and manual overrides.
 
 ### Fields
 

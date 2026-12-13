@@ -2,7 +2,7 @@
 
 ## 1. 定位
 
-XCPC Workstation 是本地优先的 **个人 XCPC 工作站**。应用本身**不设账号体系与在线协同服务**；工作区是开放的项目目录（而非个人单例），既可以作为长期的个人题库与训练工作区，也可以为多人基于 Git 协同出题的赛事单独建仓并各自打开（详见 [specs/multi-author-workspace.md](./archive/specs/multi-author-workspace.md)）。
+XCPC Workstation 是本地优先的 **个人 XCPC 工作站**。应用本身**不设账号体系与在线协同服务**；工作区是开放的项目目录（而非个人单例），既可以作为长期的个人题库与训练工作区（个人刷题仓支持将 VP 历史 `training/vp/`、代码模板 `practice/template.cpp` 与非敏感个人配置 `.xcpc/` 随工作区跨机同步），也可以为多人基于 Git 协同出题的赛事单独建仓并各自打开（多人命题仓默认不写入 `.xcpc/` 个人配置，详见 [specs/multi-author-workspace.md](./archive/specs/multi-author-workspace.md)）。
 
 - **题库是底座**：题目独立持久化，不依附于任何一场比赛，包含题面、样例、标签/难度、题解、代码。
 - **比赛是题目的组合**：比赛通过「活引用 + 元数据覆写」组织题目，一键生成与参考模板版式一致的 PDF 题册和 A4 题解册；归档时可以冻结快照。
@@ -99,7 +99,8 @@ expect = ["tle", "ac"]       # 整题结论之一：ac / wa / tle / mle / re / a
 
 训练状态**不写进任何内容文件**，在运行时由两部分合并得出：
 
-- `training/logs.jsonl`：追加写入的本地训练日志，支持两类记录：工作区题目状态打卡（`problem_id` / `source` + `todo` / `attempted` / `ac` / `upsolved` / `clear`），以及不依赖题库目录的独立手工练题记录（`title` 及可选 `url` / `platform` / `difficulty` / `tags` / `note`）；两者均会与外部同步记录合并去重后计入训练看板。思路与总结直接写入题目的 `editorial.md`。
+- `training/logs.jsonl`：追加写入的本地训练日志，支持两类记录：工作区题目状态打卡（`problem_id` / `source` + `todo` / `attempted` / `ac` / `upsolved` / `clear`），以及不依赖题库目录的独立手工练题记录（`title` 及可选 `url` / `platform` / `difficulty` / `tags` / `note`）；两者均会与外部同步记录合并去重后计入训练看板。思路与总结直接写入题目的 `editorial.md` 或 `notes/`。
+- `training/vp/<session_id>.json`（Phase 13）：本地 5 小时 VP 场次与逐题提交时间线（每场一文件，进 Git，与 `training/bindings.json` 同源），跨机克隆工作区即可保留完整 VP 历史。
 - `<dataDir>/oj_sync.db`：用户全局的外部 OJ 同步记录（多工作区共享），用 `[[source]]` 中的 `platform` + `id` 匹配到题目。
 
 合并规则是取最高状态：`ac` / `upsolved` > `attempted` > `todo`。任意一个 source 有 AC，这道题就算 AC。
@@ -162,7 +163,8 @@ prob-type = "交互型"          # 单题级模板参数覆写（按模板名隔
 ### 4.2 同步记录与精选题库分层
 
 - 海量的提交记录、Rating、近期比赛与题目元信息存放在用户全局目录 `<dataDir>/oj_sync.db`（多工作区共享，可随时删除重建），不进入 `problems/`。
-- **完全应用内收题**（不做 Competitive Companion 端口监听）：只有主动从同步记录一键「收入题库」、按 URL 快速新建、写题解或加入比赛时，题目才会写入 `problems/<slug>/`，同时生成对应的 `[[source]]`。
+- 只有主动从同步记录一键「收入题库」、按 URL 快速新建、写题解或加入比赛时，题目才会写入 `problems/<slug>/`，同时生成对应的 `[[source]]`。
+- **选手工作台闭环（Phase 11–13）**：支持默认关闭、仅绑定 `127.0.0.1` 的 Competitive Companion 本地接题与悬浮做题小窗；空白个人空间首访提供可跳过的 3 步一体化新手清单（扩展与账号 → 外部编辑器与接题 → 编译器检测与首题）；做题详情支持折叠只读预览本地 `main.cpp` 与一键「沉淀为算法模板」；个人代码模板（`practice/template.cpp`）、VP 历史（`training/vp/*.json`）及非敏感个人配置（`.xcpc/{profile,info,theme}.toml`）均可随工作区纳入 Git 跨机迁移。
 
 ### 4.3 看板、赛程与提交检索（数据看板驱动）
 

@@ -6,13 +6,72 @@ title: 配置文件速查
 
 XCPC Workstation 采用**开放目录作为单一事实源**，所有做题元数据、笔记、训练配置、算法模板、团队参考手册（TRD）与命题文件均以人类可读的纯文本 TOML / JSON / Markdown 存储，天然适合 Git 版本管理与人工审阅。本页将**选手日常与通用配置前置**，命题与出版配置置于后半部分。
 
-> **未知字段与注释保留策略**：Core 对 `workspace.toml`、`problem.toml`、`contest.toml`、`snippet.toml`、`trd.toml`、`ai.toml`、`theme.toml` 与 `practice/**/meta.toml` 的写操作均采用原子落盘（临时文件 + rename）并保留注释与未知字段。
+> **未知字段与注释保留策略**：Core 对 `workspace.toml`、`problem.toml`、`contest.toml`、`snippet.toml`、`trd.toml`、`ai.toml`、`theme.toml`、`.xcpc/profile.toml`、`.xcpc/info.toml` 与 `practice/**/meta.toml` 的写操作均采用原子落盘（临时文件 + rename）并保留注释与未知字段。
 
 ---
 
-## 1. `<dataDir>/practice.toml`（做题环境与接题配置）
+## 工作区目录结构与多机 Git 同步
 
-位于用户全局数据目录 `<dataDir>/practice.toml`（可选，不写入工作区，不进 Git）。由桌面端 **「设置 → 做题」** 读写，也供 `xcpc practice` / `xcpc run` / `xcpc stress` CLI 共享。
+采用**全局底座 + 工作区覆盖**的分层存储模型：本机 `<dataDir>` 始终作为默认底座，工作区中存在对应文件时优先覆盖。工作区仅保存可跨机迁移、不含凭据与本机绝对路径的数据；敏感凭据（系统钥匙串）、本机绝对路径及可重建缓存严格留在本机。
+
+```text
+<workspace>/
+├── workspace.toml                  # 工作区根标识与共享排版配置
+├── .gitignore                      # 新建默认仅忽略 build/ 与 .xcpc/cache/
+├── .xcpc/                          # 工作区级可同步个人配置（可选进 Git）
+│   ├── profile.toml                # 做题布局偏好、外观/侧栏、公开 OJ Handle、扩展清单
+│   ├── info.toml                   # 自定义信息源（RSS/导航/远程榜单）与自定义导航条目
+│   ├── theme.toml                  # 可选：自定义配色/字号覆写（叠加在全局 theme.toml 之上）
+│   └── cache/                      # 纯本地派生缓存（固定写入 .gitignore，绝不进 Git）
+│       ├── thumbs/                 # 素材缩略图缓存
+│       └── vp-migrated.json        # 从本机旧库迁移存量 VP 记录的幂等标记
+├── practice/
+│   ├── template.cpp                # 可选：工作区个人 C++ 代码骨架（覆盖全局模板）
+│   └── ...                         # 做题目录（meta.toml、main.cpp、samples/、stress/）
+├── training/
+│   ├── logs.jsonl                  # 手动训练状态流水
+│   ├── bindings.json               # 本地 VP → OJ 比赛绑定
+│   ├── difficulty.toml             # 5 档自评难度
+│   ├── progression.toml            # 技能树、题单与成就定制
+│   ├── skill-states.toml           # 技能节点手动状态覆写
+│   ├── practice-groups.json        # 做题自定义分组
+│   ├── sheets/*.toml               # 自定义题单
+│   └── vp/                         # 本地 VP 场次与提交时间线（每场一文件，进 Git）
+│       └── <session_id>.json
+├── notes/                          # 时间流富文本笔记（<id>.md 与 notes/assets/）
+├── snippets/                       # 算法模板库（snippets/<slug>/）
+├── trds/                           # 团队参考手册（trds/<id>/）
+├── templates/                      # 工作区 Typst 排版模板与 preamble.typ
+├── problems/                       # 题库（problems/<slug>/）
+└── contests/                       # 比赛组卷与定稿快照（contests/<id>/）
+```
+
+### 多机 Git 同步指南
+
+1. **自动激活与多人出题仓隔离**：
+   - 通过「快速开始」或「新建工作区 → 刷题训练」创建的个人空间会自动生成并激活 `.xcpc/profile.toml`；通过「出题与排版」或 `xcpc init` 新建的多人命题仓默认不创建 `.xcpc/` 个人配置，避免污染协作仓库。
+   - 可随时在 **「设置 → 工作区」** 开启或关闭「在当前工作区保存个人配置（`.xcpc/`）」。若既有 `.gitignore` 忽略了整个 `.xcpc/`，可将其改为 `.xcpc/cache/` 以随 Git 同步个人配置。
+2. **换机 `git clone` 即刻恢复**：
+   - 在新机器克隆仓库并打开工作区后，VP 历史（`training/vp/*.json`）、代码骨架（`practice/template.cpp`）、做题布局、外观/侧栏偏好、公开 OJ Handle 与自定义信息源自动生效。
+   - 若 `.xcpc/profile.toml` 声明了本机尚未安装的外部扩展或插件仓库，应用**绝不静默下载执行**，而是提示「补装扩展」并在单次权限信任确认后批量安装；终端环境可运行 `xcpc plugin sync-workspace`（涉及可执行权限的扩展附 `--trust`）完成同步。
+3. **严格排除在本机的项目**：
+   - OJ 登录 Cookie、AI 服务商 API Key（系统钥匙串 / `<dataDir>/ai/credentials.json`）、外部做题根目录 `root_dir`、自定义编辑器命令 `editor_command`、编译器路径覆写、窗口几何以及可重建重缓存数据库（`<dataDir>/{oj_sync.db, info.db, wiki_index.db, board_cache/, plugins/}`）绝不写入工作区。
+
+### `.xcpc/profile.toml`、`.xcpc/info.toml` 与 `training/vp/<session_id>.json`
+
+- **`.xcpc/profile.toml`**：按节保存可迁移个人偏好，所有字段均可选（缺省自动回退本机 `<dataDir>` 底座）：
+  - `[practice]`：`path_template_contest`、`path_template_single`、`path_template_vp`、`source_file_template`、`companion_enabled`、`companion_ports`、`companion_action`、`editor_preset` 与 `[practice.platform_aliases]`；
+  - `[appearance]`：`theme_preset`、`language`、`nav_order`、`nav_hidden`、`practice_group_by`、`library_group_by`、`ai_enabled`、`ai_mode`；
+  - `[accounts]`：各 OJ 公开 Handle（不含 Cookie）；
+  - `[extensions]`：`[[extensions.repos]]`（自定义插件源）与 `[[extensions.plugins]]`（已装扩展 ID 与启用状态）。
+- **`.xcpc/info.toml`**：保存用户手工添加的远程信息源（`[[sources]]`，不含本机绝对路径的 `local_board` 与抓取缓存）与自定义导航条目（`[[custom_nav]]`），打开工作区时按稳定 `id` 同步至本地检索索引。
+- **`training/vp/<session_id>.json`**：每场本地 VP 独立存为一个 JSON 文件，记录 `id`、`contest_id`、`contest_title`、`team_name`、`started_at`、`ended_at`、`elapsed_seconds`、`apply_freeze`、`rule_set`、终榜汇总及按 `(timestamp_seconds, id)` 升序排列的 `runs` 数组，避免多机合并冲突。
+
+---
+
+## 1. `<dataDir>/practice.toml`（本机做题环境与接题底座）
+
+位于用户全局数据目录 `<dataDir>/practice.toml`（可选，不写入工作区，不进 Git），作为本机默认底座；当工作区激活 `.xcpc/profile.toml` 或存在 `practice/template.cpp` 时，可迁移字段与代码骨架优先取工作区配置（本机路径项 `root_dir` 与 `editor_command` 始终仅存本机）。由桌面端 **「设置 → 做题」** 读写，也供 `xcpc practice` / `xcpc run` / `xcpc stress` CLI 共享。
 
 ### 字段说明
 
@@ -302,9 +361,9 @@ api_key_env = "OPENAI_API_KEY"
 
 ---
 
-## 11. `<dataDir>/theme.toml`（全局外观主题配置）
+## 11. `<dataDir>/theme.toml` 与 `.xcpc/theme.toml`（外观主题配置）
 
-位于用户全局数据目录 `<dataDir>/theme.toml`（可选，不写入工作区，不进 Git）。保存配色预设、手工语义色覆写、编辑器排版与圆角设置。在桌面端 **「设置 → 外观」** 中切换预设时会自动原子更新 `preset` 字段，并完整保留注释与手动微调项。
+用户全局数据目录 `<dataDir>/theme.toml`（可选，不进 Git）作为外观底座；当工作区存在可选的 `<workspace>/.xcpc/theme.toml` 时，其 `[colors.*]`、`[editor]` 与 `[radius]` 字段会叠加在全局配置之上（配色预设 ID 优先取 `.xcpc/profile.toml` 的 `appearance.theme_preset`）。在桌面端 **「设置 → 外观」** 中切换预设时会自动原子更新配置，并完整保留注释与手动微调项。
 
 ### 字段说明
 
