@@ -12,23 +12,22 @@
 
 import { computed, effect, keymap, List, Scroll, signal, Text, untracked, View, type JSX, type ListRef, type ViewRef } from "nsh";
 import { Menu as DesktopMenu } from "nsh/desktop";
-import { Input } from "nsh/base";
 import { Icon as NshIcon } from "nsh-icon";
 import { RadioReceiver } from "nsh-icon-lucide";
 import { Preview } from "xcpc-workstation/native";
 import { resolveLocalized, t } from "../i18n";
 import { Icon } from "../Icon";
-import { Btn, Chevron, DifficultyDot, FieldLabel, FOCUS_RING, IconBtn, SearchInput, Segmented, tip, TruncText } from "../kit";
+import { Btn, Chevron, DifficultyDot, FOCUS_RING, IconBtn, SearchInput, Segmented, tip, TruncText } from "../kit";
 import { EmptyState, FilterEmpty, SectionEmpty, Toolbar, WithSidebar } from "../layout";
 import { TriCheckbox } from "../library/cells";
 import { headerCheckboxState, sectionDifficulty, type CheckboxTriState } from "../logic";
 import { AppMenu, type MenuEntry } from "../Menu";
-import { DialogHeader, Modal } from "../Modal";
 import { noteCount } from "../notes/notesBridge";
 import { companionStatus, loadPracticeSettings, practiceSettings, savePracticeConfig } from "../practice/companionStore";
 import { goSettings, notesEnabled, openNotes, preview } from "../store";
 import { showToast } from "../Toast";
 import { chevronTransition, colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, ICON_SIZE, iconStrokeWidth, RADIUS, ROW, SIDEBAR, SPACE, TOOLBAR, TYPE } from "../tokens";
+import { BindUrlModal, type BindResult, type BindTarget } from "./BindUrlModal";
 import { isEn } from "./locale";
 import {
   filterEntries,
@@ -42,7 +41,7 @@ import {
 } from "./practiceGroups";
 import { problemIdentity } from "./problemIdentity";
 import type { ProblemSheetState } from "./progressionLogic";
-import { isPracticeDone, platformDisplayName, practiceMatches, type BindContestReport, type PracticeStatus, type PracticeView } from "./types";
+import { isPracticeDone, platformDisplayName, practiceMatches, type PracticeStatus, type PracticeView } from "./types";
 import { GroupNameModal, PracticeBatchBar } from "./PracticeGroupsUi";
 import { PracticeDetailPane, type VpGroupDetailContext } from "./PracticeDetailPane";
 import { difficultyDesktopItems } from "../difficultyMenu";
@@ -51,7 +50,6 @@ import { runningVpRemaining, runningVpSession } from "./vpSessionStore";
 export type { PracticeFilter } from "./practiceGroups";
 
 type SetStatus = (key: string, status: PracticeStatus | "clear") => void;
-type BindResult = { ok: boolean; error?: string | null; reportJson?: string | null };
 
 const STATUS_ORDER: readonly Exclude<PracticeStatus, "none">[] = ["todo", "attempted", "ac"];
 const PRACTICE_LIST_MIN_W = 300;
@@ -327,89 +325,6 @@ function SectionHeader(props: {
         </Text>
       </View>
     </View>
-  );
-}
-
-type BindTarget = { kind: "contest" | "problem"; contestId: string; label: string; current: string };
-
-/** The URL prompt for 「关联 OJ 比赛」 and 「改链接」 on a VP problem. */
-function BindUrlModal(props: {
-  target: BindTarget | null;
-  onClose: () => void;
-  onSubmit: (url: string) => BindResult;
-}) {
-  const value = signal("");
-  const error = signal("");
-  effect(() => {
-    const target = props.target;
-    if (target) {
-      value.set(target.current);
-      error.set("");
-    }
-  });
-  const submit = () => {
-    const res = props.onSubmit(value().trim());
-    if (!res.ok) {
-      error.set(res.error || t("training.practice.bindFailed"));
-      return;
-    }
-    props.onClose();
-  };
-  return (
-    <Modal open={Boolean(props.target)} onClose={props.onClose} width={480} testID="practice-bind-modal">
-      <View style={{ padding: SPACE[20], gap: SPACE[16] }}>
-        <DialogHeader
-          icon="link"
-          title={props.target?.kind === "contest" ? t("training.practice.bindContest") : t("training.practice.editLinkOf", { label: props.target?.label ?? "" })}
-          description={props.target?.kind === "contest" ? t("training.practice.bindContestDesc") : t("training.practice.editLinkDesc")}
-        />
-        <View style={{ gap: SPACE[6] }}>
-          <FieldLabel label={t("training.practice.urlLabel")} />
-          <View
-            class="bg-background border border-border focus-within:border-input"
-            style={{ height: CONTROL.lg, borderRadius: RADIUS.sm, paddingLeft: SPACE[12], paddingRight: SPACE[12], justifyContent: "center" }}
-          >
-            <Input
-              testID="practice-bind-input"
-              class="bg-transparent text-foreground placeholder:text-muted-foreground"
-              style={{ height: CONTROL.sm, fontSize: FONT_SIZE.caption }}
-              value={value()}
-              placeholder="https://…"
-              autoFocus
-              autoCapitalize="none"
-              autoCorrect={false}
-              onChange={(e) => {
-                value.set(e.value);
-                error.set("");
-              }}
-              onSubmit={submit}
-            />
-          </View>
-          <If when={error()}>
-            <Text testID="practice-bind-error" style={{ fontSize: FONT_SIZE.caption }} class="text-destructive">
-              {error()}
-            </Text>
-          </If>
-        </View>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8], paddingTop: SPACE[4] }}>
-          <If when={props.target?.current}>
-            <Btn
-              testID="practice-bind-clear"
-              variant="ghost"
-              size="lg"
-              label={t("training.practice.unbind")}
-              onPress={() => {
-                value.set("");
-                submit();
-              }}
-            />
-          </If>
-          <View style={{ flex: 1 }} />
-          <Btn testID="practice-bind-cancel" variant="ghost" size="lg" label={t("common.cancel")} onPress={props.onClose} />
-          <Btn testID="practice-bind-save" variant="primary" size="lg" label={t("training.manualLog.save")} disabled={!value().trim()} onPress={submit} />
-        </View>
-      </View>
-    </Modal>
   );
 }
 
@@ -1163,34 +1078,6 @@ export function PracticeTab(props: {
     }
   });
 
-  const bind = (url: string): BindResult => {
-    const target = bindTarget();
-    if (!target) return { ok: true };
-    const res =
-      target.kind === "contest"
-        ? (props.bindContest ?? ((c, u) => preview.trainingBindContest(c, u)))(target.contestId, url)
-        : (props.bindProblem ?? ((c, l, u) => preview.trainingBindProblem(c, l, u)))(target.contestId, target.label, url);
-    if (!res.ok) return res;
-    if (target.kind === "contest" && url.trim() && res.reportJson) {
-      try {
-        const report = JSON.parse(res.reportJson) as BindContestReport;
-        if (report.total > 0) {
-          showToast({
-            tone: report.matched >= report.total ? "success" : "info",
-            text:
-              report.matched >= report.total
-                ? t("training.practice.bindContestMatchedAll", { matched: report.matched, total: report.total })
-                : t("training.practice.bindContestMatchedPartial", { matched: report.matched, total: report.total }),
-          });
-        }
-      } catch {
-        // A malformed report only loses the toast.
-      }
-    }
-    props.onChanged();
-    return res;
-  };
-
   const Row = (q: { e: PracticeEntry; s: PracticeSection }) => (
     <PracticeRow
       entry={q.e}
@@ -1857,7 +1744,13 @@ export function PracticeTab(props: {
         </WithSidebar>
       </If>
 
-      <BindUrlModal target={bindTarget()} onClose={() => bindTarget.set(null)} onSubmit={bind} />
+      <BindUrlModal
+        target={bindTarget()}
+        onClose={() => bindTarget.set(null)}
+        bindContest={props.bindContest}
+        bindProblem={props.bindProblem}
+        onSuccess={() => props.onChanged()}
+      />
       <GroupNameModal
         target={nameTarget()}
         onClose={() => {

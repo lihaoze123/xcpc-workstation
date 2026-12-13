@@ -9,7 +9,7 @@ description: 在 XCPC Workstation 中开展赛后 VP 复盘、训练短板诊断
 
 ## 1. 核心边界与纪律（不可违反）
 
-1. **仅限赛后复盘与训练规划**：本 Skill **不用于**正式赛、VP 进行中或日常刷题时的代码编写、思路剧透或 Bug 调试。MCP 有意不暴露本地跑样例与对拍工具；编码、编译评测与对拍始终由选手通过桌面做题伴侣或 `xcpc run` / `xcpc stress` 独立完成。
+1. **聚焦赛后复盘与训练规划**：本 Skill 的工作流聚焦赛后 VP 复盘、训练短板诊断、周计划制定与知识沉淀，不主动介入正式赛、VP 进行中或日常刷题的代码代写、思路剧透或 Bug 调试。若用户在日常练习中明确要求跑样例或对拍，底层共享工具核已提供 `run_practice` / `stress_practice` 供按需调用，用户也可通过桌面做题窗口或 `xcpc run` / `xcpc stress` 独立完成。
 2. **数据分层与不污染题目正文**：训练状态、5 档自评难度、技能树覆盖、自定义题单与复盘笔记分别写入 `training/logs.jsonl`、`training/difficulty.toml`、`training/skill-states.toml`、`training/sheets/*.toml` 与 `notes/*.md`，绝不写入 `problems/<slug>/problem.toml`。
 3. **增量追加题单，避免误覆盖**：向已有 `training/sheets/*.toml` 追加题目时优先使用 `add_problem_sheet_item`，不要用 `upsert_problem_sheet` 覆盖已有题单内容。
 4. **5 档自评难度口径**：全工作站统一使用用户 5 档自评难度（`1` 很简单、`2` 简单、`3` 中等、`4` 难、`5` 很难，`null` 清除）。仅在用户明确要求时调用 `set_training_difficulty`，不得根据平台原生 Rating 擅自换算或代填。

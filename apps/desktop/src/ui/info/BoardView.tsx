@@ -23,6 +23,8 @@ import {
   boardFocusContestId,
   boardOpenContestId,
   focusPracticeContest,
+  hasWorkspace,
+  info as workspaceInfo,
   infoRevision,
   openVp as openVpSession,
   preview,
@@ -30,6 +32,12 @@ import {
 } from "../store";
 import { showToast } from "../Toast";
 import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, GUTTER, LINE_HEIGHT, RADIUS, SPACE, TOOLBAR, TYPE } from "../tokens";
+import {
+  BindUrlModal,
+  type BindTarget,
+  type ContestBindingPayload,
+  type ParsedBindContestReport,
+} from "../training/BindUrlModal";
 import { openProblemInPractice } from "../training/openInPractice";
 import type { PracticeBoardProblem, PracticeView } from "../training/types";
 import { runningVpRemaining, runningVpSession } from "../training/vpSessionStore";
@@ -71,6 +79,34 @@ const LAYER = { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, flex
 export function boardColumnCount(width: number): number {
   const inner = width - GUTTER * 2;
   return Math.max(1, Math.min(MAX_COLUMNS, Math.floor((inner + COLUMN_GAP) / (COLUMN_MIN_W + COLUMN_GAP))));
+}
+
+export type BoardPlayedFilter = "all" | "unplayed";
+
+/** Filters board list entries by played status (`entrySessions(e).length === 0`, including paired warmups). */
+export function filterBoardEntriesByPlayed(
+  entries: readonly BoardListEntry[],
+  sessions: readonly Pick<VpSession, "contest_id">[],
+  filter: BoardPlayedFilter,
+): BoardListEntry[] {
+  if (filter !== "unplayed" || sessions.length === 0) return [...entries];
+  const played = new Set(sessions.map((s) => s.contest_id));
+  return entries.filter((e) => !played.has(e.contest.id) && !(e.warmup && played.has(e.warmup.id)));
+}
+
+/** Filters board sections by played status while preserving section order and dropping empty sections. */
+export function filterBoardSectionsByPlayed(
+  sections: readonly BoardSection[],
+  sessions: readonly Pick<VpSession, "contest_id">[],
+  filter: BoardPlayedFilter,
+): BoardSection[] {
+  if (filter !== "unplayed" || sessions.length === 0) return [...sections];
+  const out: BoardSection[] = [];
+  for (const sec of sections) {
+    const kept = filterBoardEntriesByPlayed(sec.entries, sessions, filter);
+    if (kept.length > 0) out.push({ ...sec, entries: kept });
+  }
+  return out;
 }
 
 /** Fixed pixel width of one column in the browse grid (B17: keeps odd last rows aligned). */
@@ -115,11 +151,16 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
 
   const query = signal("");
   const typeTab = signal<string | null>(null);
+  const playedFilter = signal<BoardPlayedFilter>("all");
   const columns = signal(1);
   const gridWidth = signal(0);
   const showWarmup = signal(false);
   const boundProblems = signal<Record<string, PracticeBoardProblem>>({});
+  const boundContestUrl = signal<string | null>(null);
+  const bindTarget = signal<BindTarget | null>(null);
+  const sessionBindings = new Map<string, ContestBindingPayload>();
   const hoveredProblem = signal<string | null>(null);
+  const canBindContest = computed(() => hasWorkspace() && !workspaceInfo().readOnly);
 
   const applyFreeze = signal(true);
   const ruleSet = signal<BoardRuleSet>("original");
@@ -158,11 +199,21 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
     return tree().find((tab) => tab.key === want)?.key ?? tree()[0]?.key ?? null;
   });
   const searching = computed(() => query().trim().length > 0);
+  const effectivePlayedFilter = computed<BoardPlayedFilter>(() => (sessions().length === 0 ? "all" : playedFilter()));
   const sections = computed<BoardSection[]>(() => {
     const q = query().trim();
-    if (!q) return tree().find((tab) => tab.key === currentType())?.sections ?? [];
+    const filter = effectivePlayedFilter();
+    const sess = sessions();
+    if (!q) {
+      const tabSections = tree().find((tab) => tab.key === currentType())?.sections ?? [];
+      return filterBoardSectionsByPlayed(tabSections, sess, filter);
+    }
     const hits = new Set(filterBoardContests(contests(), { query: q }).map((c) => c.id));
-    const matched = entries().filter((e) => hits.has(e.contest.id) || (e.warmup && hits.has(e.warmup.id)));
+    const matched = filterBoardEntriesByPlayed(
+      entries().filter((e) => hits.has(e.contest.id) || (e.warmup && hits.has(e.warmup.id))),
+      sess,
+      filter,
+    );
     return buildBoardTree(matched, otherLabel(), undatedLabel()).flatMap((tab) => tab.sections);
   });
   const sectionLabel = (sec: BoardSection): string | null => {
@@ -255,36 +306,66 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
     }
   });
 
+  function loadBoundContestData(cid: string | undefined, immediateReport?: ParsedBindContestReport | null) {
+    if (!cid) {
+      boundProblems.set({});
+      boundContestUrl.set(null);
+      return;
+    }
+    const applyBindingPayload = (payload: ContestBindingPayload | null | undefined) => {
+      if (!payload) {
+        boundProblems.set({});
+        boundContestUrl.set(null);
+        return;
+      }
+      const map: Record<string, PracticeBoardProblem> = {};
+      let idx = 0;
+      for (const [label, entry] of Object.entries(payload.problems ?? {})) {
+        map[label] = {
+          key: `board:${cid}/${label}`,
+          label,
+          index: idx++,
+          status: "none",
+          url: entry.url,
+          platform: entry.platform ?? null,
+          problem_key: entry.id ?? null,
+          manual_binding: Boolean(entry.manual),
+          vp_status: "none",
+        };
+      }
+      boundProblems.set(map);
+      boundContestUrl.set(payload.url?.trim() || null);
+    };
+    try {
+      const res = preview.trainingPractice();
+      if (res.ok && res.reportJson) {
+        const view = JSON.parse(res.reportJson) as PracticeView;
+        const group = view.vp_groups.find((g) => g.contest_id === cid);
+        if (group) {
+          const map: Record<string, PracticeBoardProblem> = {};
+          for (const p of [...group.problems, ...(group.in_contest_ac ?? []), ...group.removed]) {
+            if (p.label) map[p.label] = p;
+          }
+          boundProblems.set(map);
+          boundContestUrl.set(group.binding_url?.trim() || null);
+          return;
+        }
+      }
+    } catch {
+      // Headless tests or no workspace open: fall through to local binding cache.
+    }
+    if (immediateReport !== undefined) {
+      applyBindingPayload(immediateReport?.binding);
+      return;
+    }
+    applyBindingPayload(sessionBindings.get(cid));
+  }
+
   // Load any bound OJ titles/URLs for the open contest's spoiler-free problem list (S12).
   effect(() => {
     const cid = openContest()?.id;
     void infoRevision();
-    untracked(() => {
-      if (!cid) {
-        boundProblems.set({});
-        return;
-      }
-      try {
-        const res = preview.trainingPractice();
-        if (!res.ok || !res.reportJson) {
-          boundProblems.set({});
-          return;
-        }
-        const view = JSON.parse(res.reportJson) as PracticeView;
-        const group = view.vp_groups.find((g) => g.contest_id === cid);
-        if (!group) {
-          boundProblems.set({});
-          return;
-        }
-        const map: Record<string, PracticeBoardProblem> = {};
-        for (const p of [...group.problems, ...(group.in_contest_ac ?? []), ...group.removed]) {
-          if (p.label) map[p.label] = p;
-        }
-        boundProblems.set(map);
-      } catch {
-        boundProblems.set({});
-      }
-    });
+    untracked(() => loadBoundContestData(cid));
   });
 
   function defaultTeamName(): string {
@@ -511,6 +592,18 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
           />
         </If>
         <View style={{ flex: 1 }} />
+        <If when={sessions().length > 0}>
+          <Segmented
+            size="sm"
+            autoWidth
+            items={[
+              { value: "all" as const, label: t("info.board.filter.all"), testID: "board-filter-all" },
+              { value: "unplayed" as const, label: t("info.board.filter.unplayed"), testID: "board-filter-unplayed" },
+            ]}
+            value={playedFilter()}
+            onChange={(v) => playedFilter.set(v)}
+          />
+        </If>
         <SearchInput
           testID="board-search-input"
           value={query()}
@@ -552,7 +645,17 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
         when={sections().length > 0}
         else={
           <View style={{ flex: 1, padding: SPACE[24] }}>
-            <FilterEmpty message={t("info.board.emptyFilter")} onClear={() => query.set("")} />
+            <FilterEmpty
+              message={
+                !searching() && effectivePlayedFilter() === "unplayed"
+                  ? t("info.board.emptyUnplayed")
+                  : t("info.board.emptyFilter")
+              }
+              onClear={() => {
+                query.set("");
+                playedFilter.set("all");
+              }}
+            />
           </View>
         }
       >
@@ -754,9 +857,27 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
 
           <If when={openContestProblems().length > 0}>
             <View style={{ gap: SPACE[6] }} testID="board-contest-problems">
-              <Text style={TYPE.heading} class="text-foreground">
-                {t("info.board.problemsSection")}
-              </Text>
+              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: SPACE[8] }}>
+                <Text style={TYPE.heading} class="text-foreground">
+                  {t("info.board.problemsSection")}
+                </Text>
+                <If when={canBindContest()}>
+                  <Btn
+                    testID="board-bind-contest-btn"
+                    size="sm"
+                    variant="ghost"
+                    icon="link"
+                    label={boundContestUrl() ? t("training.practice.editContestLink") : t("training.practice.bindContest")}
+                    tooltip={boundContestUrl() ? tip(boundContestUrl()!) : undefined}
+                    textStyle={{ numberOfLines: 1, textOverflow: "ellipsis" }}
+                    onPress={() => {
+                      const c = openContest();
+                      if (!c) return;
+                      bindTarget.set({ kind: "contest", contestId: c.id, current: boundContestUrl() ?? "" });
+                    }}
+                  />
+                </If>
+              </View>
               {Array.from({ length: Math.ceil(openContestProblems().length / 2) }, (_, rowIdx) => {
                 const list = openContestProblems();
                 const left = list[rowIdx * 2];
@@ -994,6 +1115,15 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
           </View>
         </If>
       </If>
+      <BindUrlModal
+        target={bindTarget()}
+        onClose={() => bindTarget.set(null)}
+        onSuccess={({ target, url, report }) => {
+          if (report?.binding) sessionBindings.set(target.contestId, report.binding);
+          else if (!url) sessionBindings.delete(target.contestId);
+          loadBoundContestData(openContest()?.id, report);
+        }}
+      />
     </View>
   );
 }

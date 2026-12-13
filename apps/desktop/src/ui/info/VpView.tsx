@@ -17,10 +17,11 @@ import { DetailHeader } from "../layout";
 import { AppMenu, MoreTrigger, type MenuEntry } from "../Menu";
 import { DialogHeader, Modal } from "../Modal";
 import { oklchToHex } from "../oklch";
-import { bumpInfoRevision, notesEnabled, openNotes, preview, refresh } from "../store";
+import { bumpInfoRevision, hasWorkspace, info as workspaceInfo, notesEnabled, openNotes, preview, refresh } from "../store";
 import { noteCount } from "../notes/notesBridge";
 import { showToast } from "../Toast";
 import { CONTROL, FONT_SIZE, FONT_WEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
+import { BindUrlModal, type BindTarget, type ParsedBindContestReport } from "../training/BindUrlModal";
 import type { PracticeView } from "../training/types";
 import {
   adjustVpElapsed,
@@ -63,6 +64,9 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
 
   const localElapsed = signal(0);
   const problemUrls = signal<Record<string, string>>({});
+  const boundContestUrl = signal("");
+  const bindTarget = signal<BindTarget | null>(null);
+  const canBindContest = computed(() => hasWorkspace() && !workspaceInfo().readOnly);
 
   const openProblemIdx = signal<number | null>(null);
   const editingRunId = signal<string | null>(null);
@@ -95,28 +99,47 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
 
   let standingsRequestSeq = 0;
 
-  function loadBoundProblemUrls(contestId: string | undefined) {
+  function loadBoundProblemUrls(contestId: string | undefined, immediateReport?: ParsedBindContestReport | null) {
     if (!contestId) {
       problemUrls.set({});
+      boundContestUrl.set("");
       return;
     }
     try {
       const res = preview.trainingPractice();
-      if (!res.ok || !res.reportJson) return;
-      const view = JSON.parse(res.reportJson) as PracticeView;
-      const group = view.vp_groups.find((g) => g.contest_id === contestId);
-      if (!group) {
+      if (res.ok && res.reportJson) {
+        const view = JSON.parse(res.reportJson) as PracticeView;
+        const group = view.vp_groups.find((g) => g.contest_id === contestId);
+        if (group) {
+          const map: Record<string, string> = {};
+          for (const p of [...group.problems, ...(group.in_contest_ac ?? []), ...group.removed]) {
+            if (p.label && p.url) map[p.label] = p.url;
+          }
+          problemUrls.set(map);
+          boundContestUrl.set(group.binding_url?.trim() ?? "");
+          return;
+        }
+      }
+    } catch {
+      // Headless tests or no workspace open: fall through.
+    }
+    if (immediateReport !== undefined) {
+      const binding = immediateReport?.binding;
+      if (!binding) {
         problemUrls.set({});
+        boundContestUrl.set("");
         return;
       }
       const map: Record<string, string> = {};
-      for (const p of [...group.problems, ...(group.in_contest_ac ?? []), ...group.removed]) {
-        if (p.label && p.url) map[p.label] = p.url;
+      for (const [label, entry] of Object.entries(binding.problems ?? {})) {
+        if (entry.url) map[label] = entry.url;
       }
       problemUrls.set(map);
-    } catch {
-      // Headless tests or no workspace open: ignore.
+      boundContestUrl.set(binding.url?.trim() ?? "");
+      return;
     }
+    problemUrls.set({});
+    boundContestUrl.set("");
   }
 
   /** `syncClock` only on first load: later reloads must not pull the running clock back to its last saved value. */
@@ -309,7 +332,7 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
     }
   });
 
-  const canScoreKeys = () => props.active && !finished() && !finishConfirmOpen();
+  const canScoreKeys = () => props.active && !finished() && !finishConfirmOpen() && !bindTarget();
   const letterBindings: Record<string, () => void> = {};
   for (let i = 0; i < 26; i++) {
     const letter = String.fromCharCode(97 + i);
@@ -333,12 +356,21 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
     { when: "notEditing" },
   );
 
-  const moreEntries = computed<MenuEntry[]>(() => [
-    ...SPEEDS.map((s): MenuEntry => ({ id: `speed:${s}`, label: t("info.vp.speedOption", { speed: s }), checked: speed() === s })),
-    { separator: true, id: "sep" },
-    { id: "minus5", label: t("info.vp.minusFiveMin") },
-    { id: "plus5", label: t("info.vp.plusFiveMin") },
-  ]);
+  const moreEntries = computed<MenuEntry[]>(() => {
+    const items: MenuEntry[] = [
+      ...SPEEDS.map((s): MenuEntry => ({ id: `speed:${s}`, label: t("info.vp.speedOption", { speed: s }), checked: speed() === s })),
+      { separator: true, id: "sep" },
+      { id: "minus5", label: t("info.vp.minusFiveMin") },
+      { id: "plus5", label: t("info.vp.plusFiveMin") },
+    ];
+    if (canBindContest() && session()?.contest_id) {
+      items.push(
+        { separator: true, id: "sep-bind" },
+        { id: "bind-contest", label: t("info.vp.bindContest"), icon: "link" },
+      );
+    }
+    return items;
+  });
 
   const safeStandings = computed(() => {
     const st = standings();
@@ -498,6 +530,10 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
                   if (id.startsWith("speed:")) setVpSpeed(Number.parseInt(id.slice(6), 10) || 1);
                   else if (id === "minus5") persistElapsed(elapsed() - 300, true);
                   else if (id === "plus5") persistElapsed(elapsed() + 300, true);
+                  else if (id === "bind-contest") {
+                    const cid = session()?.contest_id;
+                    if (cid) bindTarget.set({ kind: "contest", contestId: cid, current: boundContestUrl() });
+                  }
                 }}
                 trigger={<MoreTrigger testID="vp-more-menu" />}
               />
@@ -610,6 +646,13 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
           </View>
         </View>
       </Modal>
+      <BindUrlModal
+        target={bindTarget()}
+        onClose={() => bindTarget.set(null)}
+        onSuccess={({ report }) => {
+          loadBoundProblemUrls(session()?.contest_id, report);
+        }}
+      />
     </View>
   );
 }
