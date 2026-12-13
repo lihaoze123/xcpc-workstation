@@ -622,7 +622,7 @@
 
 ## Phase 13：选手完整链路收敛与跨机零重配（已完成）
 
-2026-12-13 `/grill-me` 评估与逐项对齐定稿并完成全部 4 批落地，详细规格见 [specs/competitor-workflow-convergence.md](./specs/competitor-workflow-convergence.md)。以现役高校 XCPC 选手主力为基准，在保持做题小窗极简、OJ 手动同步与个人工作站最小心智的前提下，按 4 批补齐 5 处高杠杆接缝：
+2026-12-13 `/grill-me` 评估与逐项对齐定稿并完成全部 4 批落地，详细规格归档见 [archive/specs/competitor-workflow-convergence.md](./archive/specs/competitor-workflow-convergence.md)。以现役高校 XCPC 选手主力为基准，在保持做题小窗极简、OJ 手动同步与个人工作站最小心智的前提下，按 4 批补齐 5 处高杠杆接缝：
 
 1. **P0 工作区个人资产可迁移化（跨机零重配）**：VP 场次与提交记录迁入工作区 `training/vp/<session_id>.json`（含从 `info.db` 一次性非破坏幂等迁移）；个人代码模板支持 `practice/template.cpp` 覆盖全局；路径模板、外观/侧栏偏好、公开 OJ handle、自定义信息源/导航与已装扩展清单收口至工作区 `.xcpc/`（全局 `<dataDir>` 作默认底座，原 `.xcpc/thumbs/` 迁入 `.xcpc/cache/thumbs/`，默认 `.gitignore` 仅忽略 `build/` 与 `.xcpc/cache/`，凭据与重缓存留本机）；新机打开工作区检测缺失扩展并经人工信任门一键补装（CLI 对称提供 `xcpc plugin sync-workspace [--trust]`）。
 2. **P1 「快速开始」3 步可跳过一体化新手清单**：空白个人空间首访提供可跳过 3 步清单（1. 推荐扩展包与 OJ 账号 → 2. 外部编辑器与浏览器接题 → 3. 编译器检测与打开第一题）。

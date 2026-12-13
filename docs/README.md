@@ -19,10 +19,10 @@ XCPC Workstation 是本地优先的 **个人 XCPC 全流程工作站**（支持 
 
 | 目录 | 定位与内容 |
 | :--- | :--- |
-| [specs/](./specs) | **活跃待实施规格**：[选手完整链路收敛与跨机零重配](./specs/competitor-workflow-convergence.md)（延后草案见 `specs/backlog/`） |
+| [specs/](./specs) | **活跃待实施规格**：当前无活跃规格（延后草案见 `specs/backlog/`，已落地归档见 `archive/specs/`） |
 | [specs/backlog/](./specs/backlog) | **延后 / 概念草案**：[Polygon API 导出推送](./specs/backlog/polygon-api-export.md) · [极简领域化 Git 与盲验流转](./specs/backlog/workspace-vcs-and-handoff.md) · [本地比赛求解器概念](./specs/backlog/local-contest-solver-concept.md) |
 | [research/](./research) | **外部生态调研报告**：[信息模块生态调研](./research/info-hub-ecosystem-research.md) · [离线算法百科生态调研](./research/info-wiki-ecosystem-research.md) |
-| [archive/specs/](./archive/specs) | **已落地历史规格归档**：Phase 3–12 已实施的功能规格、信息模块三期（`archive/specs/info/`）、UI 精修与缺陷修复记录（只读参考） |
+| [archive/specs/](./archive/specs) | **已落地历史规格归档**：Phase 3–13 已实施的功能规格、信息模块三期（`archive/specs/info/`）、UI 精修与缺陷修复记录（只读参考） |
 | [reference/](./reference) | **v1 遗留参考材料**：只读，不迁移（详见下文） |
 | [images/](./images) | 根 [`README.md`](../README.md) 使用的产品界面截图 |
 

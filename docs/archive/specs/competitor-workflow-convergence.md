@@ -1,8 +1,8 @@
 # Spec：选手完整链路收敛与跨机零重配
 
-> **状态**：待实施（2026-12-13 `/grill-me` 深度评估与逐项拍板定稿）
+> **状态**：已归档（2026-12-13 `/grill-me` 深度评估与逐项拍板定稿，已完成全部 4 批落地与验收）
 > **基线版本**：`v0.12.0`
-> **关联文档**：[product.md](../product.md)、[architecture.md](../architecture.md)、[design-system.md](../design-system.md)、[roadmap.md](../roadmap.md)、[phase-10.5-competitor-loop-polish.md](../archive/specs/phase-10.5-competitor-loop-polish.md)、[phase-11-practice-companion-and-ai-coach.md](../archive/specs/phase-11-practice-companion-and-ai-coach.md)、[v0.12-convergence.md](../archive/specs/v0.12-convergence.md)
+> **关联文档**：[product.md](../../product.md)、[architecture.md](../../architecture.md)、[design-system.md](../../design-system.md)、[roadmap.md](../../roadmap.md)、[phase-10.5-competitor-loop-polish.md](./phase-10.5-competitor-loop-polish.md)、[phase-11-practice-companion-and-ai-coach.md](./phase-11-practice-companion-and-ai-coach.md)、[v0.12-convergence.md](./v0.12-convergence.md)
 
 ---
 
@@ -405,7 +405,7 @@ tags = ["oj", "regional"]
   - 同步补充 `xcpc plugin sync-workspace`（或 `xcpc workspace sync-extensions`）CLI 子命令，便于无头环境按 `.xcpc/profile.toml` 补装工作区声明的扩展（需要信任的扩展仍要求显式 `--trust`）。
 - **文档同步**：
   - 本规格全部落地验收后，归档至 `docs/archive/specs/competitor-workflow-convergence.md`；
-  - 同步更新 [docs/architecture.md](../architecture.md) §5 本地存储树与 `.xcpc/` 说明、[docs/product.md](../product.md)、以及双语文档站 `website/docs/` 与 `website/docs-en/`（`getting-started/quickstart.md`、`training/practice-workbench.md`、`info/boards-and-vp.md`、`reference/workspace-files.md`），对外文案严格遵循正式技术手册风。
+  - 同步更新 [docs/architecture.md](../../architecture.md) §5 本地存储树与 `.xcpc/` 说明、[docs/product.md](../../product.md)、以及双语文档站 `website/docs/` 与 `website/docs-en/`（`getting-started/quickstart.md`、`training/practice-workbench.md`、`info/boards-and-vp.md`、`reference/workspace-files.md`），对外文案严格遵循正式技术手册风。
 
 ---
 
