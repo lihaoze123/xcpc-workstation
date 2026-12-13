@@ -54,6 +54,12 @@ import { showToast } from "./Toast";
 import { formatPluginError } from "./tools/pluginErrors";
 import { parseJsonReport, type PluginToolGroup } from "./tools/types";
 import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE, TYPE } from "./tokens";
+import {
+  formatMissingExtensionsSummary,
+  hasMissingExtensions,
+  openMissingExtensionsModal,
+  workspaceMissingExtensions,
+} from "./workspaceProfile";
 
 const DEFAULT_OFFICIAL_REPO_URL =
   "https://github.com/lihaoze123/xcpc-plugins/releases/download/official-latest/index.json";
@@ -401,6 +407,36 @@ export function ExtensionsPane() {
             trigger={<MoreTrigger testID="ext-install-local-menu" />}
           />
         </View>
+
+        <If when={hasMissingExtensions(workspaceMissingExtensions())}>
+          <View
+            testID="workspace-missing-extensions-banner"
+            class="bg-muted/50"
+            style={{
+              borderRadius: RADIUS.sm,
+              padding: SPACE[12],
+              flexDirection: "row",
+              alignItems: "center",
+              gap: SPACE[12],
+            }}
+          >
+            <Icon name="package" size="sm" tone="secondary-foreground" />
+            <Text
+              testID="workspace-missing-extensions-text"
+              style={{ flex: 1, fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption, fontVariant: ["tabular-nums"] }}
+              class="text-foreground"
+            >
+              {formatMissingExtensionsSummary(workspaceMissingExtensions())}
+            </Text>
+            <Btn
+              testID="workspace-missing-extensions-install"
+              variant="primary"
+              size="sm"
+              label={t("ext.missing.installAction")}
+              onPress={() => openMissingExtensionsModal()}
+            />
+          </View>
+        </If>
 
         <If when={!loadingCatalog() && repoErrors().length > 0 && rows().length > 0}>
           <View

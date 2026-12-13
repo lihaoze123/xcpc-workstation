@@ -10,7 +10,7 @@ import { Btn, Chevron, FOCUS_RING, TruncText, tip } from "../kit";
 import { Section, SectionRow } from "../layout";
 import { abbreviateHome } from "../logic";
 import { AppMenu, type MenuEntry } from "../Menu";
-import { preview } from "../store";
+import { info, preview } from "../store";
 import { MONO } from "../theme";
 import { showToast } from "../Toast";
 import {
@@ -42,6 +42,31 @@ export interface LayoutPreset {
   contest: string;
   single: string;
   vp: string;
+}
+
+/** Formats the active `template.cpp` scope & path for the Settings → Practice row subtitle. */
+export function formatPracticeTemplateSubtitle(
+  settings: PracticeSettings | undefined,
+  workspaceRoot?: string,
+): string {
+  const scope = settings?.template_scope;
+  const rawPath = settings?.template_path?.trim();
+  if (scope === "workspace" && rawPath) {
+    const normRoot = (workspaceRoot ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
+    const normPath = rawPath.replace(/\\/g, "/");
+    const displayPath =
+      normRoot && normPath.startsWith(`${normRoot}/`)
+        ? normPath.slice(normRoot.length + 1)
+        : abbreviateHome(rawPath);
+    return t("settings.practice.templateScopeWorkspace", { path: displayPath });
+  }
+  if (scope === "global" && rawPath) {
+    return t("settings.practice.templateScopeGlobal", { path: abbreviateHome(rawPath) });
+  }
+  if (scope === "builtin") {
+    return t("settings.practice.templateScopeBuiltin");
+  }
+  return t("settings.practice.templateHint");
 }
 
 export const LAYOUT_PRESETS: readonly LayoutPreset[] = [
@@ -344,6 +369,7 @@ export function PracticePane(props: {
   const resetTemplate = () => {
     const res = parseRes<PracticeSettings>(preview.practiceTemplateReset());
     if (res.ok) practiceSettings.set(res.data);
+    else showToast({ tone: "issues", text: res.error || t("bench.failed") });
   };
 
   return (
@@ -745,7 +771,10 @@ export function PracticePane(props: {
             </View>
           }
         >
-          <Label text={t("settings.practice.templateLabel")} hint={t("settings.practice.templateHint")} />
+          <Label
+            text={t("settings.practice.templateLabel")}
+            hint={formatPracticeTemplateSubtitle(practiceSettings(), info().root)}
+          />
         </SectionRow>
 
         <SectionRow

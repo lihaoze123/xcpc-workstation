@@ -55,6 +55,14 @@ import {
   type ThemeOverridesInput,
   type ThemePresetId,
 } from "./theme";
+import {
+  isWorkspaceProfileWatchPath,
+  refreshWorkspaceMissingExtensions,
+  refreshWorkspaceProfileStatus,
+  resetMissingExtensionsNoticeKey,
+  setWorkspaceProfileEnabledWithBridge,
+  type WorkspaceProfileStatus,
+} from "./workspaceProfile";
 
 const UNTRACED_IPC_METHODS = new Set([
   "o11yEnvEnabled",
@@ -684,10 +692,87 @@ export function notifyPluginsChanged(changedPluginIds?: readonly string[] | null
     // Ignore in headless tests without a native plugin manager.
   }
   refreshOjPlatformsMetadata();
+  try {
+    refreshWorkspaceMissingExtensions(preview, { notify: false, workspaceRoot: info().root });
+  } catch {
+    // Ignore in headless tests without workspace profile support.
+  }
   batch(() => {
     pluginsRevision.set(pluginsRevision() + 1);
     bumpPluginRevisions(changedPluginIds);
   });
+}
+
+const workspaceProfileReloadListeners = new Set<() => void>();
+
+/** Registers a callback invoked whenever workspace-scoped profile settings reload (e.g. practice settings). */
+export function onWorkspaceProfileReload(fn: () => void): () => void {
+  workspaceProfileReloadListeners.add(fn);
+  return () => workspaceProfileReloadListeners.delete(fn);
+}
+
+/** Refreshes `.xcpc/` workspace profile status for the active workspace. */
+export function refreshWorkspaceProfile(): WorkspaceProfileStatus {
+  return refreshWorkspaceProfileStatus(preview);
+}
+
+/** Toggles saving portable personal settings into `<workspace>/.xcpc/` and refreshes missing extensions. */
+export function toggleWorkspaceProfile(enabled: boolean): { ok: boolean; status: WorkspaceProfileStatus; error?: string } {
+  const res = setWorkspaceProfileEnabledWithBridge(preview, enabled);
+  if (res.ok) {
+    refreshWorkspaceMissingExtensions(preview, { notify: false, workspaceRoot: info().root });
+  }
+  return res;
+}
+
+/** Refreshes missing workspace extensions state, optionally showing a single-slot Toast with action. */
+export function refreshMissingExtensions(opts?: { notify?: boolean }) {
+  return refreshWorkspaceMissingExtensions(preview, { notify: opts?.notify, workspaceRoot: info().root });
+}
+
+/** Hot-reloads all workspace-portable preferences, theme overrides, OJ accounts, info sources, practice settings, and missing extensions. */
+export function reloadWorkspaceProfileState(opts?: { notifyMissingExtensions?: boolean; workspaceRoot?: string }) {
+  if (prefsTimer !== undefined) {
+    clearTimeout(prefsTimer);
+    prefsTimer = undefined;
+  }
+  prefsDirty = false;
+  try {
+    const nextPrefs = preview.loadPrefs();
+    prefs = nextPrefs;
+    batch(() => {
+      languagePref.set(normalizeLanguagePref(nextPrefs.language));
+      navOrder.set(nextPrefs.navOrder ?? []);
+      navHidden.set(nextPrefs.navHidden ?? []);
+      libraryGroupBy.set(isLibraryGroupBy(nextPrefs.libraryGroupBy) ? nextPrefs.libraryGroupBy : "none");
+      practiceGroupBy.set(isPracticeGroupBy(nextPrefs.practiceGroupBy) ? nextPrefs.practiceGroupBy : "none");
+      aiEnabled.set(nextPrefs.aiEnabled !== false);
+      aiMode.set(nextPrefs.aiMode === "ask" ? "ask" : "agent");
+      if (!spaceEnabled(space())) space.set(firstVisibleSpace());
+    });
+  } catch {
+    // Ignore in headless tests without a native prefs store.
+  }
+  reloadThemeOverrides();
+  notifyPluginsChanged();
+  bumpInfoRevision();
+  const root = opts?.workspaceRoot ?? info().root;
+  try {
+    refreshWorkspaceProfileStatus(preview);
+    refreshWorkspaceMissingExtensions(preview, {
+      notify: Boolean(opts?.notifyMissingExtensions),
+      workspaceRoot: root,
+    });
+  } catch {
+    // Ignore in headless tests without workspace profile support.
+  }
+  for (const fn of workspaceProfileReloadListeners) {
+    try {
+      fn();
+    } catch {
+      // Best-effort reload.
+    }
+  }
 }
 
 setTimeout(() => {
@@ -697,6 +782,10 @@ setTimeout(() => {
     }
     if (ojPlatformsMetadata().length === 0) {
       refreshOjPlatformsMetadata();
+    }
+    if (hasWorkspace()) {
+      refreshWorkspaceProfileStatus(preview);
+      refreshWorkspaceMissingExtensions(preview, { notify: true, workspaceRoot: info().root });
     }
   } catch {
     // Ignore in headless tests.
@@ -1138,6 +1227,7 @@ function adopt(next: WorkspaceInfo, failContext: string) {
     revision.set(revision() + 1);
   });
   if (switched) {
+    reloadWorkspaceProfileState({ notifyMissingExtensions: true, workspaceRoot: next.root });
     startWatch();
   }
   return true;
@@ -1290,6 +1380,8 @@ export function closeWorkspace() {
     workspaceVersion.set(workspaceVersion() + 1);
     revision.set(revision() + 1);
   });
+  resetMissingExtensionsNoticeKey();
+  reloadWorkspaceProfileState({ notifyMissingExtensions: false, workspaceRoot: "" });
 }
 
 /** Picks a folder, initializes the built-in example workspace there, and opens its studio target. */
@@ -1413,6 +1505,9 @@ export function startWatch() {
       if (generation !== watchGeneration) return;
       if (ev.kind === "closed") return;
       refresh();
+      if (ev.kind === "rescan" || ev.paths.some(isWorkspaceProfileWatchPath)) {
+        reloadWorkspaceProfileState({ notifyMissingExtensions: true, workspaceRoot: info().root });
+      }
       for (const fn of listeners) fn(ev.paths, ev.kind === "rescan");
     }
   })();

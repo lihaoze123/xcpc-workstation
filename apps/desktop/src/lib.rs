@@ -530,6 +530,21 @@ impl Preview {
         self.app.mcp_config_snippet()
     }
 
+    /// Status of workspace portable personal config (`.xcpc/`) for the active workspace.
+    pub fn workspace_profile_status(&self) -> JsonReportResultJs {
+        self.app.workspace_profile_status().into()
+    }
+
+    /// Enables or disables saving portable personal config in the active workspace's `.xcpc/`.
+    pub fn set_workspace_profile_enabled(&self, enabled: bool) -> JsonReportResultJs {
+        self.app.set_workspace_profile_enabled(enabled).into()
+    }
+
+    /// Compares `.xcpc/profile.toml`'s `[extensions]` against locally installed extensions.
+    pub fn workspace_missing_extensions(&self) -> JsonReportResultJs {
+        self.app.workspace_missing_extensions().into()
+    }
+
     // ---- File read / save & live watcher -----------------------------------------------
 
     /// Reads a file of the workspace for the editor together with its SHA-256 content hash
@@ -3589,6 +3604,11 @@ impl Preview {
     /// The workbench's detail for one directory.
     pub fn practice_detail(&self, dir: String) -> JsonReportResultJs {
         self.app.practice_detail(dir).into()
+    }
+
+    /// Read-only source preview (capped at 128 KiB) for a practice problem directory.
+    pub fn practice_read_source(&self, dir: String) -> JsonReportResultJs {
+        self.app.practice_read_source(dir).into()
     }
 
     /// 「添加题目」: a problem link or a title → `{ dir, log_key }` (folder made, recorded as 待做).

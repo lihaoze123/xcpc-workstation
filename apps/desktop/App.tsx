@@ -19,6 +19,7 @@ import { NewWorkspaceModal } from "./src/ui/NewWorkspaceModal";
 import { NoWorkspaceView } from "./src/ui/NoWorkspaceView";
 import { OjWebFetchProxyHost } from "./src/ui/ojWebSession";
 import { GetMoreModal } from "./src/ui/GetMoreModal";
+import { WorkspaceMissingExtensionsModal } from "./src/ui/WorkspaceMissingExtensionsModal";
 import { formatAppVersion, readAboutInfo, SettingsView } from "./src/ui/SettingsView";
 import { ShortcutsModal, shortcutsOpen } from "./src/ui/ShortcutsModal";
 import { NewSnippetModal, NewTrdModal } from "./src/ui/snippets/NewSnippetModal";
@@ -634,6 +635,7 @@ function App() {
       </If>
       <ShortcutsModal />
       <GetMoreModal />
+      <WorkspaceMissingExtensionsModal />
       <NewWorkspaceModal open={newWorkspaceModalOpen()} onClose={() => newWorkspaceModalOpen.set(false)} />
       <OjWebFetchProxyHost />
       <ToastHost />

@@ -3,7 +3,7 @@
 
 import { signal, untracked } from "nsh";
 import { t } from "../i18n";
-import { preview } from "../store";
+import { onWorkspaceProfileReload, preview } from "../store";
 import { showToast } from "../Toast";
 import { openInEditor, parseRes } from "./benchStore";
 import { openProblem } from "./miniWindow";
@@ -32,6 +32,8 @@ export interface PracticeSettings {
   config: PracticeConfig;
   root?: string | null;
   custom_template: boolean;
+  template_path?: string | null;
+  template_scope?: "workspace" | "global" | "builtin" | string;
 }
 
 export interface CompanionStatus {
@@ -164,3 +166,10 @@ export function startCompanion() {
   loadPracticeSettings();
   if (untracked(practiceSettings)?.config.companion_enabled) refreshCompanionStatus();
 }
+
+onWorkspaceProfileReload(() => {
+  const next = loadPracticeSettings();
+  if (next) {
+    refreshCompanionStatus();
+  }
+});

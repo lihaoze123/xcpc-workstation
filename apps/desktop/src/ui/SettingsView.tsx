@@ -66,6 +66,7 @@ import {
   refresh,
   refreshPluginsOverview,
   refreshToolchain,
+  refreshWorkspaceProfile,
   removeRecentWorkspace,
   resetEditorTypography,
   selectThemePreset,
@@ -73,6 +74,7 @@ import {
   settingsSection,
   spaceHidden,
   syncPrefsCache,
+  toggleWorkspaceProfile,
   toolchainAdvancedOpen,
   toolchainState,
   updateAppearanceMode,
@@ -122,6 +124,7 @@ import {
 } from "./studio/buildLogic";
 
 import { NavLayoutPane } from "./NavLayoutPane";
+import { workspaceProfileStatus } from "./workspaceProfile";
 import { CONTROL, FONT_SIZE, FONT_WEIGHT, ICON_SIZE, LINE_HEIGHT, RADIUS, ROW, SPACE, TYPE } from "./tokens";
 interface SettingsNavItem {
   readonly id: SettingsSection;
@@ -323,8 +326,24 @@ function WorkspacePane(props: { active: boolean }) {
 
   effect(() => {
     void workspaceVersion();
+    void rev();
     revealError.set(undefined);
+    if (props.active) {
+      refreshWorkspaceProfile();
+    }
   });
+
+  const handleToggleWorkspaceProfile = (enabled: boolean) => {
+    const res = toggleWorkspaceProfile(enabled);
+    if (!res.ok) {
+      showToast({ tone: "issues", text: res.error || t("settings.workspace.profileLabel") });
+      return;
+    }
+    showToast({
+      tone: "info",
+      text: enabled ? t("settings.workspace.profileEnabledToast") : t("settings.workspace.profileDisabledToast"),
+    });
+  };
 
   const copy = () => {
     void Clipboard.writeText(snippet()).then(() => {
@@ -383,6 +402,48 @@ function WorkspacePane(props: { active: boolean }) {
           >
             <Folder path={info().root} note={info().readOnly ? t("common.readOnly") : undefined} />
           </SectionRow>
+        </If>
+        <SectionRow
+          trailing={
+            <Switch
+              testID="settings-workspace-profile-switch"
+              checked={Boolean(root()) && workspaceProfileStatus().active}
+              disabled={!root() || info().readOnly || workspaceProfileStatus().read_only}
+              onChange={(e) => handleToggleWorkspaceProfile(e.checked)}
+              trackClass="w-8 h-[18px] rounded-full bg-input checked:bg-primary transition-colors duration-[120ms]"
+              thumbClass="size-[14px] m-[2px] rounded-full bg-white shadow-sm checked:translate-x-[14px] transition-transform duration-[120ms]"
+            />
+          }
+        >
+          <View style={{ gap: SPACE[2] }}>
+            <Text style={{ fontSize: FONT_SIZE.body, lineHeight: LINE_HEIGHT.body, fontWeight: FONT_WEIGHT.semibold }} class="text-foreground">
+              {t("settings.workspace.profileLabel")}
+            </Text>
+            <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-secondary-foreground">
+              {t("settings.workspace.profileDesc")}
+            </Text>
+          </View>
+        </SectionRow>
+        <If when={Boolean(root()) && workspaceProfileStatus().active && workspaceProfileStatus().gitignore_ignores_xcpc}>
+          <View
+            testID="settings-workspace-profile-gitignore-hint"
+            class="bg-muted/50"
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: SPACE[8],
+              paddingLeft: SPACE[12],
+              paddingRight: SPACE[12],
+              paddingTop: SPACE[8],
+              paddingBottom: SPACE[8],
+              borderRadius: RADIUS.sm,
+            }}
+          >
+            <Icon name="info" size="sm" tone="secondary-foreground" />
+            <Text style={{ flex: 1, fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-secondary-foreground">
+              {t("settings.workspace.profileGitignoreHint")}
+            </Text>
+          </View>
         </If>
         <If when={recent().length > 0}>
           <View style={{ gap: SPACE[6] }}>
