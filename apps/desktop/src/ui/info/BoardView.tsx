@@ -927,7 +927,7 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
                     </Text>
                     <Text
                       style={{ ...TYPE.caption, fontWeight: FONT_WEIGHT.semibold, numberOfLines: 1 }}
-                      class={entry.status === "AC" ? "text-primary" : entry.status === "PENDING" ? "text-secondary-foreground" : "text-destructive"}
+                      class={entry.status === "AC" ? "text-ring" : entry.status === "PENDING" ? "text-secondary-foreground" : "text-destructive"}
                     >
                       {entry.status}
                     </Text>

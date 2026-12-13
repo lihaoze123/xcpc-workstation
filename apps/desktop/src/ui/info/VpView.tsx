@@ -388,7 +388,7 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
               <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8], height: CONTROL.md, paddingLeft: SPACE[4] }}>
                 <Text
                   style={{ ...TYPE.caption, fontWeight: FONT_WEIGHT.semibold, width: 32, numberOfLines: 1 }}
-                  class={r.status === "AC" ? "text-primary" : "text-destructive"}
+                  class={r.status === "AC" ? "text-ring" : "text-destructive"}
                 >
                   {r.status}
                 </Text>

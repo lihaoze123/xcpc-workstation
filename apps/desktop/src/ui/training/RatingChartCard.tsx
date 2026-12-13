@@ -272,7 +272,7 @@ export function RatingChartCard(props: {
                 const plotR = w - PAD_R;
                 const muted = token("muted-foreground");
                 const border = token("border");
-                const primary = token("primary");
+                const primary = token("ring");
                 const card = token("card");
 
                 cx.clearRect(0, 0, w, size.height);

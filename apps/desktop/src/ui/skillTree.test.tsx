@@ -33,7 +33,7 @@ function makeNode(overrides: Partial<SkillNodeState> = {}): SkillNodeState {
 
 describe("SkillTreePane v0.12 P3: grayscale nodes, left-rail recommendations & inspector anchoring", () => {
   test("P3 ③: node cards and bars are grayscale by tier, with brand color strictly on selected and recommended_next borders", () => {
-    const brand = token("primary");
+    const brand = token("ring");
     const fg = token("foreground");
     const secondary = token("secondary-foreground");
     const mutedFg = token("muted-foreground");

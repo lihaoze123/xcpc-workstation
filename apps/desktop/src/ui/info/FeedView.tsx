@@ -7,7 +7,7 @@
 //   tables and footnotes are its own; images stay placeholder cards (zero remote fetches).
 // - Keyboard shortcuts: j/k/Up/Down, m, s, o, r.
 
-import { batch, colorScheme, computed, effect, keymap, List, openUrl, Scroll, signal, Text, View, type ScrollRef } from "nsh";
+import { batch, computed, effect, keymap, List, openUrl, Scroll, signal, Text, View, type ScrollRef } from "nsh";
 import { TextView } from "nsh/base";
 import { locale, resolveLocalized, t } from "../i18n";
 import { Icon } from "../Icon";
@@ -25,7 +25,6 @@ import {
 import { EmptyState, FilterEmpty } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
 import { bumpInfoRevision, infoRevision, infoSourceManagerOpen, preview } from "../store";
-import { token } from "../theme";
 import { showToast } from "../Toast";
 import {
   colorTransition,
@@ -53,9 +52,8 @@ import {
   siteOriginKey,
 } from "./infoLogic";
 import type { FeedRenderDoc, FeedStatusFilter, InfoItem, InfoItemSummary, InfoSource } from "./types";
-import { READER_TEXT_CLASSES, READER_TEXT_STYLES, stripEmptyInlineCode } from "../markdown";
+import { READER_TEXT_CLASSES, READER_TEXT_STYLES, stripEmptyInlineCode, useActiveTextViewScheme } from "../markdown";
 import { MissingImage } from "./WikiReader";
-import { inkWikiFormulas } from "./wikiLogic";
 
 function openExternalSafe(url: string) {
   if (!isSafeExternalUrl(url)) return;
@@ -63,15 +61,11 @@ function openExternalSafe(url: string) {
 }
 
 /** The article's body: one `TextView`, never refetched images (Core `feed_render`). */
-export function FeedReaderBody(props: { render: FeedRenderDoc; fallbackUrl: string }) {
-  /** Formula ink for the appearance shown (see `inkWikiFormulas`). */
-  const ink = computed(() => {
-    void colorScheme();
-    return token("foreground");
-  });
-  const blocks = computed(() => inkWikiFormulas(stripEmptyInlineCode(props.render.blocks), ink()));
+export function FeedReaderBody(props: { render: FeedRenderDoc; fallbackUrl: string; active?: boolean }) {
+  const { hasActivated, scheme: activeScheme } = useActiveTextViewScheme(() => props.active ?? true);
+  const blocks = computed(() => stripEmptyInlineCode(props.render.blocks));
   const footnotes = computed(() =>
-    (props.render.footnotes ?? []).map((f) => ({ ...f, children: inkWikiFormulas(stripEmptyInlineCode(f.children), ink()) })),
+    (props.render.footnotes ?? []).map((f) => ({ ...f, children: stripEmptyInlineCode(f.children) })),
   );
   return (
     <If
@@ -93,27 +87,33 @@ export function FeedReaderBody(props: { render: FeedRenderDoc; fallbackUrl: stri
         </View>
       }
     >
-      <View testID="info-reader-body">
-        <TextView
-          document={{ blocks: blocks(), footnotes: footnotes() }}
-          selectable
-          classes={READER_TEXT_CLASSES}
-          styles={READER_TEXT_STYLES}
-          onLinkPress={(e) => {
-            // Articles have no in-page anchors worth a jump; web links open in the browser.
-            if (!e.url.startsWith("#")) openExternalSafe(e.url);
-          }}
-          codeBlockActions={[{ id: "copy", label: t("info.feed.copyCode") }]}
-          renderCodeBlockAction={() => <Icon name="copy" size="sm" tone="secondary-foreground" />}
-          renderCustom={(node) =>
-            node.name === "blockedImage" ? (
-              <MissingImage label={node.attributes?.label ?? ""} url={node.attributes?.url ?? null} />
-            ) : (
-              <View />
-            )
-          }
-        />
-      </View>
+      <If when={hasActivated()}>
+        <View testID="info-reader-body">
+          <Each of={[activeScheme()]} key={(k) => k}>
+            {() => (
+              <TextView
+                document={{ blocks: blocks(), footnotes: footnotes() }}
+                selectable
+                classes={READER_TEXT_CLASSES}
+                styles={READER_TEXT_STYLES}
+                onLinkPress={(e) => {
+                  // Articles have no in-page anchors worth a jump; web links open in the browser.
+                  if (!e.url.startsWith("#")) openExternalSafe(e.url);
+                }}
+                codeBlockActions={[{ id: "copy", label: t("info.feed.copyCode") }]}
+                renderCodeBlockAction={() => <Icon name="copy" size="sm" tone="secondary-foreground" />}
+                renderCustom={(node) =>
+                  node.name === "blockedImage" ? (
+                    <MissingImage label={node.attributes?.label ?? ""} url={node.attributes?.url ?? null} />
+                  ) : (
+                    <View />
+                  )
+                }
+              />
+            )}
+          </Each>
+        </View>
+      </If>
     </If>
   );
 }
@@ -687,7 +687,7 @@ export function FeedView(props: {
                           paddingVertical: SPACE[24],
                         }}
                       >
-                        <FeedReaderBody render={selectedRender()} fallbackUrl={item().url} />
+                        <FeedReaderBody render={selectedRender()} fallbackUrl={item().url} active={props.active} />
                       </View>
                     </Scroll>
                   </View>

@@ -2,10 +2,36 @@
 // Owned at the UI foundation layer so Wiki, Feed, Notes, Snippets, and AI panels all consume
 // one source of truth without cross-importing feature modules.
 
-import { openUrl } from "nsh";
+import { colorScheme, effect, openUrl, signal, untracked } from "nsh";
 import type { TextViewBlock, TextViewClasses, TextViewInline, TextViewStyles } from "nsh/base";
 import { INLINE_CODE_CLASS, MONO } from "./theme";
 import { FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE } from "./tokens";
+
+/**
+ * Visibility-gated appearance state for `<TextView>` hosts that render KaTeX formulas (B38).
+ * In NSH 0.8.1 on GTK4:
+ * - Mounting `<TextView>` inside a `display: "none"` ancestor (`SpaceStage`) leaves inline-attachment
+ *   math `<Canvas>` frames stuck at `0×0` even after the stage becomes `display: "flex"`.
+ * - `mark_view_painted` stops at `Kind::Text`, so light/dark switches need a `<TextView>` remount.
+ * Deferring initial mount until first active and only syncing `scheme` while active fixes both.
+ */
+export function useActiveTextViewScheme(active: () => boolean): {
+  hasActivated: () => boolean;
+  scheme: () => "light" | "dark";
+} {
+  const hasActivated = signal(untracked(active));
+  const activeScheme = signal<"light" | "dark">(untracked(colorScheme));
+  effect(() => {
+    if (!active()) return;
+    if (!untracked(hasActivated)) hasActivated.set(true);
+    const next = colorScheme();
+    if (untracked(activeScheme) !== next) activeScheme.set(next);
+  });
+  return {
+    hasActivated: () => hasActivated(),
+    scheme: () => activeScheme(),
+  };
+}
 
 export function isSafeExternalUrl(raw: string | null | undefined): boolean {
   if (!raw) return false;
@@ -21,7 +47,8 @@ export function openSafeExternalUrl(raw: string | null | undefined): void {
 /** Standard long-form Markdown preset for readers (Wiki, Feed, Notes, Snippets). */
 export const READER_TEXT_CLASSES: TextViewClasses = {
   root: "text-foreground",
-  link: "text-primary",
+  link: "text-ring",
+  footnoteReference: "text-ring",
   code: `${INLINE_CODE_CLASS} px-1`,
 };
 

@@ -1157,6 +1157,7 @@ export function WikiView(props: { active: boolean }) {
 
             {/* The reader stays mounted; a tab without a page shows the recently read. */}
             <WikiReader
+              active={props.active}
               doc={currentDoc()}
               empty={<RecentReads onOpen={(uid) => loadDocument(uid)} />}
               pack={docPack()}

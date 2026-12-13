@@ -97,10 +97,10 @@ const FALLBACK_LIGHT_VARS: Record<string, string> = {
 const FALLBACK_DARK_VARS: Record<string, string> = {
   "--xcpc-bg": "#09090B",
   "--xcpc-fg": "#FAFAFA",
-  "--xcpc-card": "#111113",
+  "--xcpc-card": "#141416",
   "--xcpc-card-fg": "#FAFAFA",
   "--xcpc-muted": "#18181B",
-  "--xcpc-muted-fg": "#71717A",
+  "--xcpc-muted-fg": "#8B8B94",
   "--xcpc-secondary-fg": "#A1A1AA",
   "--xcpc-border": "#27272A",
   "--xcpc-input": "#3F3F46",

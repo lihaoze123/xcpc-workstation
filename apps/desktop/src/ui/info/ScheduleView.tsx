@@ -409,7 +409,7 @@ export function ScheduleView(props: {
                                       <NshIcon
                                         icon={isArmed() ? BellRing : Bell}
                                         size={ICON_SIZE.sm}
-                                        class={isArmed() ? "text-primary" : "text-muted-foreground"}
+                                        class={isArmed() ? "text-ring" : "text-muted-foreground"}
                                         strokeWidth={iconStrokeWidth("sm")}
                                       />
                                     </View>

@@ -6,6 +6,7 @@
 import {
   cleanup,
   Clipboard,
+  colorScheme,
   computed,
   effect,
   Image,
@@ -724,60 +725,64 @@ function AssistantMarkdownBlock(props: { text: () => string; streaming: () => bo
 
   return (
     <View style={{ width: "100%", maxWidth: "100%", minWidth: 0 }}>
-      <TextView
-        markdown={props.text()}
-        options={{ streaming: props.streaming(), math: true }}
-        classes={COMPACT_TEXT_CLASSES}
-        styles={AI_MARKDOWN_STYLES}
-        tableScrollbar={true}
-        selectable
-        onLinkPress={(e) => openSafeExternalUrl(e.url)}
-        codeBlockActions={[
-          {
-            id: "copy",
-            label: copiedKey() ? t("ai.panel.copied") : t("ai.panel.copy"),
-          },
-        ]}
-        renderCodeBlockAction={(action) => {
-          const isCopied = copiedKey() !== undefined;
-          return (
-            <View
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                gap: SPACE[4],
-                minWidth: 56,
-                justifyContent: "center",
-              }}
-            >
-              <Icon
-                name={isCopied ? "check" : "copy"}
-                size="sm"
-                tone={isCopied ? "chart-2" : "muted-foreground"}
-              />
-              <Text
-                style={{
-                  fontSize: FONT_SIZE.micro,
-                  lineHeight: LINE_HEIGHT.micro,
-                  numberOfLines: 1,
-                  textOverflow: "ellipsis",
-                }}
-                class="text-muted-foreground"
-              >
-                {action.label}
-              </Text>
-            </View>
-          );
-        }}
-        onCodeBlockAction={(e) => {
-          if (e.id === "copy") {
-            void Clipboard.writeText(e.code.code);
-            copiedKey.set(e.code.code.slice(0, 64));
-            if (copyTimer !== undefined) clearTimeout(copyTimer);
-            copyTimer = setTimeout(() => copiedKey.set(undefined), 1400);
-          }
-        }}
-      />
+      <Each of={[colorScheme()]} key={(k) => k}>
+        {() => (
+          <TextView
+            markdown={props.text()}
+            options={{ streaming: props.streaming(), math: true }}
+            classes={COMPACT_TEXT_CLASSES}
+            styles={AI_MARKDOWN_STYLES}
+            tableScrollbar={true}
+            selectable
+            onLinkPress={(e) => openSafeExternalUrl(e.url)}
+            codeBlockActions={[
+              {
+                id: "copy",
+                label: copiedKey() ? t("ai.panel.copied") : t("ai.panel.copy"),
+              },
+            ]}
+            renderCodeBlockAction={(action) => {
+              const isCopied = copiedKey() !== undefined;
+              return (
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: SPACE[4],
+                    minWidth: 56,
+                    justifyContent: "center",
+                  }}
+                >
+                  <Icon
+                    name={isCopied ? "check" : "copy"}
+                    size="sm"
+                    tone={isCopied ? "chart-2" : "muted-foreground"}
+                  />
+                  <Text
+                    style={{
+                      fontSize: FONT_SIZE.micro,
+                      lineHeight: LINE_HEIGHT.micro,
+                      numberOfLines: 1,
+                      textOverflow: "ellipsis",
+                    }}
+                    class="text-muted-foreground"
+                  >
+                    {action.label}
+                  </Text>
+                </View>
+              );
+            }}
+            onCodeBlockAction={(e) => {
+              if (e.id === "copy") {
+                void Clipboard.writeText(e.code.code);
+                copiedKey.set(e.code.code.slice(0, 64));
+                if (copyTimer !== undefined) clearTimeout(copyTimer);
+                copyTimer = setTimeout(() => copiedKey.set(undefined), 1400);
+              }
+            }}
+          />
+        )}
+      </Each>
     </View>
   );
 }

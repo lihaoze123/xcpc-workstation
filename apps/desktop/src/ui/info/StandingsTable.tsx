@@ -576,7 +576,7 @@ export function StandingsTable(props: {
                     <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[4] }}>
                       <Text
                         style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.micro, fontWeight: FONT_WEIGHT.semibold, numberOfLines: 1 }}
-                        class={canOpen ? "text-primary" : "text-foreground"}
+                        class={canOpen ? "text-ring" : "text-foreground"}
                       >
                         {stat.label}
                       </Text>

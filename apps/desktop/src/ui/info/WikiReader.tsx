@@ -8,7 +8,6 @@
 // - in-page find floats over the top-right corner (no layout shift)
 
 import {
-  colorScheme,
   computed,
   effect,
   Image,
@@ -48,6 +47,7 @@ import {
   openSafeExternalUrl,
   READER_TEXT_CLASSES,
   READER_TEXT_STYLES,
+  useActiveTextViewScheme,
 } from "../markdown";
 import { MONO, popoverShadow, token } from "../theme";
 import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
@@ -58,7 +58,6 @@ import { NotesEntry } from "../notes/NotesEntry";
 import {
   assetPayloadToDataUri,
   highlightWikiSections,
-  inkWikiFormulas,
   parseAssetUri,
   parseWikiUri,
   sectionOfMatch,
@@ -166,7 +165,7 @@ export function MissingImage(props: { label: string; url?: string | null }) {
         <Text
           onPress={() => openExternalSafe(props.url)}
           style={{ ...TYPE.caption, numberOfLines: 1 }}
-          class={`text-primary hover:underline ${FOCUS_RING}`}
+          class={`text-ring hover:underline ${FOCUS_RING}`}
         >
           {t("info.action.openInBrowser")}
         </Text>
@@ -505,7 +504,7 @@ function WikiFooter(props: { doc: WikiDoc; pack: WikiPack | undefined }) {
           )}
         </Each>
         <If when={Boolean(upstreamUrl() && isSafeExternalUrl(upstreamUrl()))}>
-          <Text onPress={() => openExternalSafe(upstreamUrl())} style={TYPE.caption} class={`text-primary hover:underline ${FOCUS_RING}`}>
+          <Text onPress={() => openExternalSafe(upstreamUrl())} style={TYPE.caption} class={`text-ring hover:underline ${FOCUS_RING}`}>
             {attr()?.sata_notice ? t("info.wiki.footer.starUpstream") : t("info.wiki.footer.openUpstream")}
           </Text>
         </If>
@@ -557,6 +556,8 @@ function sectionGap(index: number, level: number): number {
 }
 
 export interface WikiReaderProps {
+  /** Whether the reader is currently visible (gates `<TextView>` KaTeX mount & theme remounts, B38). */
+  active?: boolean;
   /** The page shown; `null` for a tab without one (the reader stays mounted: see below). */
   doc: WikiDoc | null;
   /** Shown in place of a page when `doc` is null. */
@@ -603,20 +604,10 @@ export function WikiReader(props: WikiReaderProps) {
     return { match: withAlpha(amber, 0.25), current: withAlpha(amber, 0.6) };
   });
 
-  /** Formula ink for the appearance shown (see `inkWikiFormulas`). */
-  const formulaInk = computed(() => {
-    void colorScheme();
-    return token("foreground");
-  });
-  const sections = computed(() => {
-    const ink = formulaInk();
-    return (props.doc?.render?.sections ?? []).map((s) => (ink ? { ...s, blocks: inkWikiFormulas(s.blocks, ink) } : s));
-  });
+  const { hasActivated, scheme: activeScheme } = useActiveTextViewScheme(() => props.active ?? true);
+  const sections = computed(() => props.doc?.render?.sections ?? []);
   const found = computed(() => highlightWikiSections(sections(), findQuery(), findIndex(), findColors()));
-  const footnotes = computed(() => {
-    const ink = formulaInk();
-    return (props.doc?.render?.footnotes ?? []).map((f) => (ink ? { ...f, children: inkWikiFormulas(f.children, ink) } : f));
-  });
+  const footnotes = computed(() => props.doc?.render?.footnotes ?? []);
 
   // Sections settle over a few frames (formulas, code, images measure late), so a jump keeps
   // its target for a moment and lands again whenever a section's layout changes.
@@ -953,7 +944,7 @@ export function WikiReader(props: WikiReaderProps) {
         renderImage={renderWikiImage}
         renderCustom={(node) => {
           if (node.name === "tabs") return <WikiTabs node={node} renderBody={renderBlocks} />;
-          if (node.name === "kindLabel") return <Text>{kindLabel(node.attributes?.kind ?? "note")}</Text>;
+          if (node.name === "kindLabel") return <Text class="text-foreground">{kindLabel(node.attributes?.kind ?? "note")}</Text>;
           if (node.name === "blockedImage") {
             return <MissingImage label={node.attributes?.label ?? ""} url={node.attributes?.url ?? null} />;
           }
@@ -1051,42 +1042,48 @@ export function WikiReader(props: WikiReaderProps) {
             </If>
           </View>
 
-          {/* Body: one TextView per section */}
-          <View testID="wiki-reader-body">
-            <Each of={found().sections} key={(_s, i) => `${props.doc!.doc_uid}:${sections()[i]?.anchor ?? i}`}>
-              {(sec, i) => (
+          {/* Body: one TextView per section (visibility-gated + scheme-keyed for GTK4 KaTeX, B38) */}
+          <If when={hasActivated()}>
+            <View testID="wiki-reader-body">
+              <Each of={found().sections} key={(_s, i) => `${activeScheme()}:${props.doc!.doc_uid}:${sections()[i]?.anchor ?? i}`}>
+                {(sec, i) => (
+                  <View
+                    ref={(r) => {
+                      const anchor = sections()[i()]?.anchor;
+                      if (anchor) sectionRefs.set(anchor, r);
+                    }}
+                    testID={`wiki-section-${sections()[i()]?.anchor ?? i()}`}
+                    onLayout={onSectionLayout}
+                    style={{ marginTop: sectionGap(i(), sections()[i()]?.level ?? 1) }}
+                  >
+                    {renderBlocks(sec().blocks)}
+                  </View>
+                )}
+              </Each>
+              <If when={footnotes().length > 0}>
                 <View
                   ref={(r) => {
-                    const anchor = sections()[i()]?.anchor;
-                    if (anchor) sectionRefs.set(anchor, r);
+                    footnotesRef = r;
                   }}
-                  testID={`wiki-section-${sections()[i()]?.anchor ?? i()}`}
-                  onLayout={onSectionLayout}
-                  style={{ marginTop: sectionGap(i(), sections()[i()]?.level ?? 1) }}
+                  testID="wiki-footnotes"
+                  class="border-border"
+                  style={{ marginTop: SPACE[24], paddingTop: SPACE[12], borderTopWidth: 1 }}
                 >
-                  {renderBlocks(sec().blocks)}
+                  <Each of={[activeScheme()]} key={(k) => k}>
+                    {() => (
+                      <TextView
+                        document={{ blocks: [], footnotes: footnotes() }}
+                        selectable
+                        classes={textClasses}
+                        styles={textStyles}
+                        onLinkPress={handleLink}
+                      />
+                    )}
+                  </Each>
                 </View>
-              )}
-            </Each>
-            <If when={footnotes().length > 0}>
-              <View
-                ref={(r) => {
-                  footnotesRef = r;
-                }}
-                testID="wiki-footnotes"
-                class="border-border"
-                style={{ marginTop: SPACE[24], paddingTop: SPACE[12], borderTopWidth: 1 }}
-              >
-                <TextView
-                  document={{ blocks: [], footnotes: footnotes() }}
-                  selectable
-                  classes={textClasses}
-                  styles={textStyles}
-                  onLinkPress={handleLink}
-                />
-              </View>
-            </If>
-          </View>
+              </If>
+            </View>
+          </If>
 
           <WikiFooter doc={props.doc!} pack={props.pack} />
 

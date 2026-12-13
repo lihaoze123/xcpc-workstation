@@ -175,7 +175,7 @@ function AchievementCard(props: {
                     width: `${continuousPct()}%`,
                     height: "100%",
                     borderRadius: RADIUS.full,
-                    backgroundColor: token("primary"),
+                    backgroundColor: token("ring"),
                   }}
                 />
               </If>

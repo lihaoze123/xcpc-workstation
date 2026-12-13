@@ -85,7 +85,7 @@ function useChartColors(): () => ChartColors {
     const fg = token("foreground");
     const muted = token("muted-foreground");
     const card = token("card");
-    const primary = token("primary");
+    const primary = token("ring");
     const destructive = token("destructive");
     return {
       background: card,
@@ -120,7 +120,7 @@ function MetricsTab() {
   const frameSeriesOpts = computed<SeriesOptions[]>(() => {
     void colorScheme();
     return [
-      { label: t("o11y.series.frameMs"), color: token("primary"), width: 1.5, fill: 0.08 },
+      { label: t("o11y.series.frameMs"), color: token("ring"), width: 1.5, fill: 0.08 },
       {
         label: t("o11y.series.missedFrames"),
         color: token("destructive"),

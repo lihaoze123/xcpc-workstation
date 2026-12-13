@@ -163,7 +163,7 @@ export function proficiencyBarColor(node: SkillNodeState): string {
  */
 export function nodeCardSurfaceStyle(node: SkillNodeState, selected: boolean): ViewStyle {
   const pal = skillTreePalette();
-  const brand = token("primary");
+  const brand = token("ring");
 
   let borderWidth = 1;
   let borderColor = token("border");
@@ -1002,7 +1002,8 @@ export function SkillTreePane(props: {
                       value={wikiLinkQuery()}
                       onChange={(e) => wikiLinkQuery.set(e.value)}
                       placeholder={t("training.progression.linkWikiPlaceholder")}
-                      style={{ height: CONTROL.sm }}
+                      class="bg-card border border-border text-foreground placeholder:text-muted-foreground focus:ring-1 focus:ring-inset focus:ring-ring"
+                      style={{ height: CONTROL.sm, borderRadius: RADIUS.sm, paddingHorizontal: SPACE[8], fontSize: TYPE.caption.fontSize }}
                     />
                     <If when={wikiLinkQuery().trim().length > 0}>
                       <If

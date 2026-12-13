@@ -117,7 +117,7 @@ const RICH_CLASSES: RichEditorClasses = {
     code: `${INLINE_CODE_CLASS} px-1.5`,
     highlight: "bg-primary/25 rounded",
     strike: "line-through text-muted-foreground",
-    link: "text-primary underline",
+    link: "text-ring underline",
   },
 };
 
@@ -161,7 +161,7 @@ const STREAM_CLASSES: RichEditorClasses = {
     code: `${INLINE_CODE_CLASS} px-1`,
     highlight: "bg-primary/25 rounded",
     strike: "line-through text-muted-foreground",
-    link: "text-primary underline",
+    link: "text-ring underline",
   },
 };
 

@@ -169,7 +169,7 @@ export function CopyPill(props: {
             lineHeight: props.compact ? LINE_HEIGHT.micro : LINE_HEIGHT.caption,
             fontWeight: FONT_WEIGHT.semibold,
           }}
-          class="text-primary"
+          class="text-ring"
         >
           {t("info.nav.copied")}
         </Text>
@@ -667,7 +667,7 @@ export function NavTile(props: {
         >
           {props.entry.title}
         </Text>
-        <Text style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis" }} class={tileCopied.active() ? "text-primary" : "text-muted-foreground"}>
+        <Text style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis" }} class={tileCopied.active() ? "text-ring" : "text-muted-foreground"}>
           {tileCopied.active() ? t("info.nav.copied") : subtitle()}
         </Text>
       </View>

@@ -21,10 +21,10 @@ import {
 } from "../layout";
 import { StatusMark } from "../studio/StatusSlot";
 import { isSafeExternalUrl } from "../info/infoLogic";
-import { READER_TEXT_CLASSES, READER_TEXT_STYLES } from "../markdown";
+import { READER_TEXT_CLASSES, READER_TEXT_STYLES, useActiveTextViewScheme } from "../markdown";
 import { MissingImage } from "../info/WikiReader";
 import { wikiResolveSkill } from "../info/wikiBridge";
-import { extractWikiRefsFromText, inkWikiFormulas, parseWikiUri } from "../info/wikiLogic";
+import { extractWikiRefsFromText, parseWikiUri } from "../info/wikiLogic";
 import { AppMenu, MoreTrigger, type MenuEntry } from "../Menu";
 import { Modal } from "../Modal";
 import { PreviewCanvas, type CanvasController } from "../studio/PreviewCanvas";
@@ -698,19 +698,12 @@ function SnippetDetailPane(props: {
     text: "",
   }));
 
-  const ink = computed(() => {
-    void colorScheme();
-    return token("foreground") || null;
-  });
+  const { hasActivated: notesActivated, scheme: notesScheme } = useActiveTextViewScheme(
+    () => props.active && detailTab() === "notes",
+  );
   const notesRender = computed(() => payload()?.notes_render ?? null);
-  const noteBlocks = computed(() => {
-    const doc = notesRender();
-    return doc ? inkWikiFormulas(doc.blocks, ink()) : [];
-  });
-  const noteFootnotes = computed(() => {
-    const doc = notesRender();
-    return (doc?.footnotes ?? []).map((f) => ({ ...f, children: inkWikiFormulas(f.children, ink()) }));
-  });
+  const noteBlocks = computed(() => notesRender()?.blocks ?? []);
+  const noteFootnotes = computed(() => notesRender()?.footnotes ?? []);
 
   const moreEntries = computed<MenuEntry[]>(() => [
     { id: "reveal", label: t("common.revealInFolder"), icon: "folderOpen" },
@@ -995,31 +988,37 @@ function SnippetDetailPane(props: {
                   style={{ flex: 1 }}
                   contentStyle={{ paddingHorizontal: GUTTER, paddingTop: SPACE[16], paddingBottom: SPACE[24] }}
                 >
-                  <View testID="snippet-notes-rendered" style={{ maxWidth: 720, width: "100%" }}>
-                    <TextView
-                      document={{ blocks: noteBlocks(), footnotes: noteFootnotes() }}
-                      selectable
-                      classes={READER_TEXT_CLASSES}
-                      styles={READER_TEXT_STYLES}
-                      onLinkPress={(e) => {
-                        const wiki = parseWikiUri(e.url);
-                        if (wiki && spaceEnabled("info")) {
-                          goInfoWiki({ packId: wiki.packId, relPath: wiki.relPath, anchor: wiki.anchor });
-                          return;
-                        }
-                        if (isSafeExternalUrl(e.url)) void openUrl(e.url).catch(() => {});
-                      }}
-                      codeBlockActions={[{ id: "copy", label: t("info.feed.copyCode") }]}
-                      renderCodeBlockAction={() => <Icon name="copy" size="sm" tone="secondary-foreground" />}
-                      renderCustom={(node) =>
-                        node.name === "blockedImage" ? (
-                          <MissingImage label={node.attributes?.label ?? ""} url={node.attributes?.url ?? null} />
-                        ) : (
-                          <View />
-                        )
-                      }
-                    />
-                  </View>
+                  <If when={notesActivated()}>
+                    <View testID="snippet-notes-rendered" style={{ maxWidth: 720, width: "100%" }}>
+                      <Each of={[notesScheme()]} key={(k) => k}>
+                        {() => (
+                          <TextView
+                            document={{ blocks: noteBlocks(), footnotes: noteFootnotes() }}
+                            selectable
+                            classes={READER_TEXT_CLASSES}
+                            styles={READER_TEXT_STYLES}
+                            onLinkPress={(e) => {
+                              const wiki = parseWikiUri(e.url);
+                              if (wiki && spaceEnabled("info")) {
+                                goInfoWiki({ packId: wiki.packId, relPath: wiki.relPath, anchor: wiki.anchor });
+                                return;
+                              }
+                              if (isSafeExternalUrl(e.url)) void openUrl(e.url).catch(() => {});
+                            }}
+                            codeBlockActions={[{ id: "copy", label: t("info.feed.copyCode") }]}
+                            renderCodeBlockAction={() => <Icon name="copy" size="sm" tone="secondary-foreground" />}
+                            renderCustom={(node) =>
+                              node.name === "blockedImage" ? (
+                                <MissingImage label={node.attributes?.label ?? ""} url={node.attributes?.url ?? null} />
+                              ) : (
+                                <View />
+                              )
+                            }
+                          />
+                        )}
+                      </Each>
+                    </View>
+                  </If>
                 </Scroll>
               </If>
             }

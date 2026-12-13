@@ -221,7 +221,7 @@ const TONE_CLASS: Record<IconTone, string> = {
   foreground: "text-foreground",
   "secondary-foreground": "text-secondary-foreground",
   "muted-foreground": "text-muted-foreground",
-  primary: "text-primary",
+  primary: "text-ring",
   "primary-foreground": "text-primary-foreground",
   destructive: "text-destructive",
   "chart-2": "text-chart-2",
