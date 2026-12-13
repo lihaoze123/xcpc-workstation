@@ -63,6 +63,7 @@ import {
   setWorkspaceProfileEnabledWithBridge,
   type WorkspaceProfileStatus,
 } from "./workspaceProfile";
+import { disarmCompetitorOnboarding } from "./training/competitorOnboarding";
 
 const UNTRACED_IPC_METHODS = new Set([
   "o11yEnvEnabled",
@@ -1201,6 +1202,7 @@ function adopt(next: WorkspaceInfo, failContext: string) {
   }
   const switched = next.root !== info().root;
   if (switched) {
+    disarmCompetitorOnboarding();
     prefs = { ...prefs, recentWorkspaces: preview.recentWorkspaces() };
   }
   batch(() => {
@@ -1381,6 +1383,7 @@ export function closeWorkspace() {
     revision.set(revision() + 1);
   });
   resetMissingExtensionsNoticeKey();
+  disarmCompetitorOnboarding();
   reloadWorkspaceProfileState({ notifyMissingExtensions: false, workspaceRoot: "" });
 }
 

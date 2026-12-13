@@ -46,6 +46,7 @@ import {
   workspaceVersion,
 } from "./store";
 import { showToast } from "./Toast";
+import { armCompetitorOnboarding } from "./training/competitorOnboarding";
 
 import { colorTransition, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, ROW, SPACE } from "./tokens";
 
@@ -179,8 +180,13 @@ export function NoWorkspaceView(props: NoWorkspaceViewProps) {
     }
     snapToFinal();
     const res = quickStartPersonalWorkspace();
-    if (res.ok && res.hidAuthoring) {
-      showToast({ tone: "info", text: t("newWorkspace.authoringHiddenHint") });
+    if (res.ok) {
+      if (info().problems.length === 0 && info().contests.length === 0) {
+        armCompetitorOnboarding();
+      }
+      if (res.hidAuthoring) {
+        showToast({ tone: "info", text: t("newWorkspace.authoringHiddenHint") });
+      }
     }
   };
 

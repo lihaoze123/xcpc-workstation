@@ -16,6 +16,14 @@ import { DifficultyCard } from "./DifficultyCard";
 import { TagDistributionCard } from "./DistributionsRow";
 import { HeatmapCard } from "./HeatmapCard";
 import { isEn, zhEn } from "./locale";
+import { CompetitorOnboarding } from "./CompetitorOnboarding";
+import {
+  competitorOnboardingArmed,
+  competitorOnboardingDone,
+  hasAnyPracticeItems,
+  shouldShowCompetitorOnboarding,
+} from "./competitorOnboarding";
+import type { NewProblemResult } from "./NewProblemModal";
 import { OnboardingEmptyState, type OnboardingOjSource } from "./OnboardingEmptyState";
 import { openProblemInPractice, type OpenInPracticeTarget } from "./openInPractice";
 import { SECTION_GAP, SECTION_HEAD_GAP, SectionTitle } from "./OverviewSection";
@@ -406,6 +414,7 @@ export function OverviewTab(props: {
   onOpenVp?: (sessionId: string) => void;
   onOpenPractice?: (contestId?: string, problemKey?: string) => void;
   onAccountConfigured?: () => void;
+  onFirstProblemOpened?: (made: NewProblemResult) => void;
   onOpenManualLog?: () => void;
   /** The next upcoming OJ contest; pressing the line opens 信息 → 赛程. */
   nextContest?: ContestCalendarItem;
@@ -424,6 +433,16 @@ export function OverviewTab(props: {
     );
   };
 
+  const showCompetitorOnboarding = computed(() =>
+    shouldShowCompetitorOnboarding({
+      armed: competitorOnboardingArmed(),
+      done: competitorOnboardingDone(),
+      hasTrainingData: hasAnyData(),
+      hasConfiguredAccounts: Boolean(props.hasConfiguredAccounts),
+      hasPracticeItems: hasAnyPracticeItems(props.practice),
+    }),
+  );
+
   const windowItems = computed(() => [
     { value: "90d" as const, label: t("training.window.90d"), testID: "training-window-90d" },
     { value: "year" as const, label: t("training.window.year"), testID: "training-window-year" },
@@ -434,8 +453,8 @@ export function OverviewTab(props: {
     <If
       when={hasAnyData()}
       else={
-        // First-run guide (Phase 9D G-3): the form starts at the panel anchor, like an empty
-        // state, and only the part below it scrolls when the window is short.
+        // First-run guide (Phase 9D G-3 / Phase 13 §3): the form starts at the panel anchor,
+        // like an empty state, and only the part below it scrolls when the window is short.
         <View testID="training-overview-onboarding" style={{ flex: 1, minHeight: 0 }}>
           <PanelAnchorSpacer inset={TOOLBAR} />
           <Scroll
@@ -443,11 +462,22 @@ export function OverviewTab(props: {
             style={{ flex: 1, minHeight: 0 }}
             contentStyle={{ alignItems: "center", paddingLeft: SPACE[20], paddingRight: SPACE[20], paddingBottom: SPACE[48] }}
           >
-            <OnboardingEmptyState
-              sources={props.ojSources ?? []}
-              onAccountConfigured={props.onAccountConfigured ?? (() => {})}
-              onOpenManualLog={props.onOpenManualLog}
-            />
+            <If
+              when={showCompetitorOnboarding()}
+              else={
+                <OnboardingEmptyState
+                  sources={props.ojSources ?? []}
+                  onAccountConfigured={props.onAccountConfigured ?? (() => {})}
+                  onOpenManualLog={props.onOpenManualLog}
+                />
+              }
+            >
+              <CompetitorOnboarding
+                sources={props.ojSources ?? []}
+                onAccountConfigured={props.onAccountConfigured ?? (() => {})}
+                onFirstProblemOpened={props.onFirstProblemOpened}
+              />
+            </If>
           </Scroll>
         </View>
       }

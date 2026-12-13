@@ -15,6 +15,7 @@ import { showToast } from "./Toast";
 import { MONO } from "./theme";
 import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE } from "./tokens";
 import { zhEn } from "./training/locale";
+import { armCompetitorOnboarding, disarmCompetitorOnboarding } from "./training/competitorOnboarding";
 
 type WorkspaceIntent = "training" | "authoring";
 type DefaultTemplate = "olymp-classic" | "cnoi-classic" | "minimal";
@@ -115,8 +116,10 @@ export function NewWorkspaceModal(props: { open: boolean; onClose: () => void })
           setSpaceHidden("authoring", true);
           showToast({ tone: "info", text: t("newWorkspace.authoringHiddenHint") });
         }
+        armCompetitorOnboarding();
         goSpace("training");
       } else {
+        disarmCompetitorOnboarding();
         if (spaceHidden("authoring")) {
           setSpaceHidden("authoring", false);
         }

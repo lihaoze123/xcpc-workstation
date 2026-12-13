@@ -1102,6 +1102,10 @@ export function TrainingView(props: TrainingViewProps) {
               reloadTick.set(reloadTick() + 1);
               void runSync();
             }}
+            onFirstProblemOpened={() => {
+              practiceLocalRevision.set(practiceLocalRevision() + 1);
+              reloadTick.set(reloadTick() + 1);
+            }}
           />
         </If>
 

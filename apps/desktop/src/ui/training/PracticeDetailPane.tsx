@@ -4,22 +4,26 @@
 // + 属性表（状态 ▾ / 难度 ▾ / 标签 / 样例 N 组，固定行高，无值显示「—」，切题不跳动）
 // + 下方提交记录、笔记时间线与来源。
 
-import { computed, effect, Scroll, signal, Text, View, type JSX } from "nsh";
+import { Clipboard, computed, effect, Scroll, signal, Text, View, type JSX } from "nsh";
 import { Preview } from "xcpc-workstation/native";
 import { t } from "../i18n";
 import { Icon } from "../Icon";
-import { Btn, Chevron, DifficultyDot, FOCUS_RING, IconBtn, tip, TruncText } from "../kit";
+import { Btn, Chevron, createTransientFlag, DifficultyDot, FOCUS_RING, IconBtn, tip, TruncText } from "../kit";
 import { SectionEmpty } from "../layout";
 import { asDifficulty, DIFFICULTY_LEVELS, difficultyLabel } from "../logic";
 import { AppMenu, type MenuEntry } from "../Menu";
 import { notesListAsync } from "../notes/notesBridge";
 import type { NoteView } from "../notes/types";
 import { formatClockHms } from "../info/infoLogic";
-import { notesEnabled, openNotes, preview, revision } from "../store";
-import { colorTransition, CONTROL, FONT_WEIGHT, RADIUS, ROW, SPACE, TYPE } from "../tokens";
+import { practiceLocalRevision } from "../practice/companionStore";
+import { notesEnabled, openNewSnippetModal, openNotes, preview, revision, spaceEnabled } from "../store";
+import { MONO } from "../theme";
+import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, ROW, SPACE, TYPE } from "../tokens";
+import type { PracticeSourcePreview } from "../workspaceProfile";
 import { isEn } from "./locale";
 import type { PracticeEntry } from "./practiceGroups";
 import { problemIdentity } from "./problemIdentity";
+import { buildPracticeSnippetSeed } from "./promotePracticeSnippet";
 import {
   formatTagLabel,
   isPracticeDone,
@@ -31,6 +35,8 @@ import {
 
 const STATUS_ORDER: readonly Exclude<PracticeStatus, "none">[] = ["todo", "attempted", "ac"];
 const PROP_LABEL_W = 56;
+const CODE_PREVIEW_COLLAPSED_LINES = 18;
+const CODE_PREVIEW_MAX_COLLAPSED_HEIGHT = 280;
 
 function openExternal(url: string | null | undefined) {
   if (!url) return;
@@ -78,6 +84,8 @@ export interface PracticeDetailPaneProps {
   onFinishVp?: (sessionId: string) => void;
   onOpenLibrary?: (problemId: string) => void;
   fetchSubmissions?: (platform: string, problemKey: string) => SubmissionViewRow[];
+  /** Test seam for reading local source preview (`practiceReadSource`). */
+  readLocalSource?: (dir: string) => PracticeSourcePreview | null;
 }
 
 interface LocalPracticeSummary {
@@ -144,6 +152,7 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
 
   const localByKey = computed<Map<string, LocalPracticeSummary>>(() => {
     revision();
+    practiceLocalRevision();
     const map = new Map<string, LocalPracticeSummary>();
     try {
       const res = preview.practiceLocalList?.();
@@ -163,6 +172,86 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
     if (!e) return undefined;
     return localByKey().get(e.key.trim().toLowerCase());
   });
+
+  const codeExpanded = signal(false);
+  const codeCopied = createTransientFlag(1200);
+
+  effect(() => {
+    void entry()?.key;
+    codeExpanded.set(false);
+  });
+
+  const localSource = computed<PracticeSourcePreview | null>(() => {
+    revision();
+    practiceLocalRevision();
+    const dir = localEntry()?.dir;
+    if (!dir) return null;
+    try {
+      if (props.readLocalSource) {
+        const custom = props.readLocalSource(dir);
+        return custom && custom.exists && custom.code.trim().length > 0 ? custom : null;
+      }
+      const res = preview.practiceReadSource?.(dir);
+      if (!res || !res.ok || !res.reportJson) return null;
+      const parsed = JSON.parse(res.reportJson) as Partial<PracticeSourcePreview>;
+      if (!parsed.exists || typeof parsed.code !== "string" || parsed.code.trim().length === 0) {
+        return null;
+      }
+      const lines = parsed.code.replace(/\r\n/g, "\n").split("\n");
+      return {
+        exists: true,
+        file_name: parsed.file_name || "main.cpp",
+        code: parsed.code,
+        total_lines: typeof parsed.total_lines === "number" && parsed.total_lines > 0 ? parsed.total_lines : lines.length,
+        truncated: Boolean(parsed.truncated),
+      };
+    } catch {
+      return null;
+    }
+  });
+
+  const canPromoteSnippet = computed(() =>
+    Boolean(localSource()) && spaceEnabled("snippets") && !props.readOnly,
+  );
+
+  const resolveDetailTitle = (e: PracticeEntry): string => {
+    const id = identity();
+    const rawCode = (e.vp ? e.code : id?.code) || "";
+    let base = (id?.title || e.title || "").trim();
+    const c = rawCode.trim();
+    if (base && c && base.toLowerCase().startsWith(c.toLowerCase())) {
+      const rest = base.slice(c.length).replace(/^[\s.:：\-—]+/, "").trim();
+      if (rest) base = rest;
+    }
+    if (e.vp && base) {
+      const lbl = e.vp.label.trim();
+      if (lbl && base.toLowerCase().startsWith(lbl.toLowerCase())) {
+        const rest = base.slice(lbl.length).replace(/^[\s.:：\-—]+/, "").trim();
+        if (rest) base = rest;
+      }
+    }
+    return base || c || e.code || e.key;
+  };
+
+  const promoteCurrentSource = () => {
+    const e = entry();
+    const src = localSource();
+    if (!e || !src || !canPromoteSnippet()) return;
+    openNewSnippetModal(
+      buildPracticeSnippetSeed({
+        code: src.code,
+        title: resolveDetailTitle(e),
+        sourceProblem: e.key,
+      }),
+    );
+  };
+
+  const copyCurrentSource = () => {
+    const src = localSource();
+    if (!src) return;
+    void Clipboard.writeText(src.code);
+    codeCopied.trigger();
+  };
 
   const limitsLabel = computed(() => {
     const meta = localEntry()?.meta;
@@ -263,6 +352,9 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
     const items: MenuEntry[] = [];
     if (localEntry()?.dir) {
       items.push({ id: "reveal", label: t("bench.revealDir"), icon: "folderOpen" });
+    }
+    if (canPromoteSnippet()) {
+      items.push({ id: "promote-snippet", label: t("snippets.action.promoteToSnippet"), icon: "codeXml" });
     }
     if (e.vp && props.onBindContest && !props.readOnly) {
       items.push({ id: "bind-contest", label: t("training.practice.bindContest"), icon: "link" });
@@ -452,6 +544,8 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
                         if (id === "reveal") {
                           const dir = localEntry()?.dir;
                           if (dir) void preview.revealInFolder?.(dir);
+                        } else if (id === "promote-snippet") {
+                          promoteCurrentSource();
                         } else if (id === "bind-contest" && e().vp) {
                           props.onBindContest?.(e().vp!.contestId, e().vp!.bindingUrl ?? "");
                         } else if (id === "library" && e().libraryProblemId) {
@@ -700,6 +794,175 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
                     </View>
                   </If>
                 </View>
+
+                {/* 3.5. Local source code preview (Spec §4.2 & §4.3) */}
+                <If when={localSource()}>
+                  {(src) => {
+                    const allLines = () => src().code.replace(/\r\n/g, "\n").split("\n");
+                    const isLong = () => allLines().length > CODE_PREVIEW_COLLAPSED_LINES || src().truncated;
+                    const visibleLines = () =>
+                      codeExpanded() ? allLines() : allLines().slice(0, CODE_PREVIEW_COLLAPSED_LINES);
+                    const lineNumbersText = () =>
+                      visibleLines()
+                        .map((_, idx) => String(idx + 1))
+                        .join("\n");
+                    const codeTextBlock = () => visibleLines().join("\n");
+                    const gutterWidth = () => Math.max(24, String(visibleLines().length).length * 8 + 8);
+                    return (
+                      <View
+                        testID="practice-detail-local-code"
+                        style={{ paddingHorizontal: SPACE[20], paddingTop: SPACE[20], paddingBottom: SPACE[8], gap: SPACE[8] }}
+                      >
+                        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: SPACE[8] }}>
+                          <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8], flex: 1, minWidth: 0 }}>
+                            <Text
+                              style={{ ...TYPE.caption, fontWeight: FONT_WEIGHT.semibold, numberOfLines: 1, flexShrink: 0 }}
+                              class="text-secondary-foreground"
+                            >
+                              {t("training.practice.detail.localCode")}
+                            </Text>
+                            <Text
+                              testID="practice-detail-code-filename"
+                              style={{
+                                ...TYPE.caption,
+                                fontFamily: MONO,
+                                numberOfLines: 1,
+                                textOverflow: "ellipsis",
+                                flexShrink: 1,
+                                minWidth: 0,
+                              }}
+                              class="text-muted-foreground"
+                            >
+                              {src().file_name}
+                            </Text>
+                          </View>
+                          <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[4], flexShrink: 0 }}>
+                            <IconBtn
+                              testID="practice-detail-code-copy"
+                              icon={codeCopied.active() ? "check" : "copy"}
+                              size="sm"
+                              tone={codeCopied.active() ? "chart-2" : "muted-foreground"}
+                              tooltip={tip(
+                                codeCopied.active()
+                                  ? t("common.copied")
+                                  : t("training.practice.detail.copyCode"),
+                              )}
+                              onPress={copyCurrentSource}
+                            />
+                            <If when={canPromoteSnippet()}>
+                              <IconBtn
+                                testID="practice-detail-code-promote"
+                                icon="codeXml"
+                                size="sm"
+                                tone="muted-foreground"
+                                tooltip={tip(t("snippets.action.promoteToSnippet"))}
+                                onPress={promoteCurrentSource}
+                              />
+                            </If>
+                          </View>
+                        </View>
+
+                        <View
+                          testID="practice-detail-code-body"
+                          class="bg-muted"
+                          style={{
+                            borderRadius: RADIUS.sm,
+                            paddingVertical: SPACE[8],
+                            paddingHorizontal: SPACE[12],
+                            maxHeight: codeExpanded() ? undefined : CODE_PREVIEW_MAX_COLLAPSED_HEIGHT,
+                            overflow: "hidden",
+                          }}
+                        >
+                          <Scroll horizontal>
+                            <View style={{ flexDirection: "row", alignItems: "flex-start", gap: SPACE[12] }}>
+                              <Text
+                                style={{
+                                  fontFamily: MONO,
+                                  fontSize: FONT_SIZE.caption,
+                                  lineHeight: LINE_HEIGHT.caption,
+                                  textAlign: "right",
+                                  width: gutterWidth(),
+                                  flexShrink: 0,
+                                }}
+                                class="text-muted-foreground"
+                              >
+                                {lineNumbersText()}
+                              </Text>
+                              <Text
+                                testID="practice-detail-code-content"
+                                style={{
+                                  fontFamily: MONO,
+                                  fontSize: FONT_SIZE.caption,
+                                  lineHeight: LINE_HEIGHT.caption,
+                                }}
+                                class="text-foreground"
+                              >
+                                {codeTextBlock()}
+                              </Text>
+                            </View>
+                          </Scroll>
+                        </View>
+
+                        <If when={isLong()}>
+                          <View
+                            testID="practice-detail-code-footer"
+                            style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: SPACE[8] }}
+                          >
+                            <View
+                              testID="practice-detail-code-toggle"
+                              onPress={() => codeExpanded.set(!codeExpanded())}
+                              class={`hover:bg-muted active:bg-accent ${FOCUS_RING}`}
+                              style={{
+                                height: CONTROL.sm,
+                                paddingHorizontal: SPACE[6],
+                                marginLeft: -SPACE[6],
+                                borderRadius: RADIUS.sm,
+                                justifyContent: "center",
+                                ...colorTransition(),
+                              }}
+                            >
+                              <Text
+                                style={{
+                                  ...TYPE.caption,
+                                  fontVariant: ["tabular-nums"],
+                                  numberOfLines: 1,
+                                  textOverflow: "ellipsis",
+                                }}
+                                class="text-secondary-foreground"
+                              >
+                                {codeExpanded()
+                                  ? t("training.practice.detail.collapseCode")
+                                  : t("training.practice.detail.expandCode", { count: src().total_lines })}
+                              </Text>
+                            </View>
+                            <If when={props.onOpenInEditor}>
+                              <View
+                                testID="practice-detail-code-open-editor"
+                                onPress={() => props.onOpenInEditor?.(e())}
+                                class={`hover:bg-muted active:bg-accent ${FOCUS_RING}`}
+                                style={{
+                                  height: CONTROL.sm,
+                                  paddingHorizontal: SPACE[6],
+                                  marginRight: -SPACE[6],
+                                  borderRadius: RADIUS.sm,
+                                  justifyContent: "center",
+                                  ...colorTransition(),
+                                }}
+                              >
+                                <Text
+                                  style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis" }}
+                                  class="text-secondary-foreground"
+                                >
+                                  {t("bench.openEditor")}
+                                </Text>
+                              </View>
+                            </If>
+                          </View>
+                        </If>
+                      </View>
+                    );
+                  }}
+                </If>
 
                 {/* 4. Linked Notes (R7: caption semibold secondary-foreground, no section dividers) */}
                 <If when={notesEnabled()}>
