@@ -1042,3 +1042,87 @@ fn v9_vp_sessions_drop_dead_columns_on_upgrade() {
         .unwrap();
     assert!(!columns.iter().any(|c| c == "notes_md"));
 }
+
+#[test]
+fn compute_vp_standings_from_session_works_without_db_vp_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let svc = InfoService::open(dir.path().join("info.db")).unwrap();
+    let srk_path = dir.path().join("demo.srk.json");
+    let srk_json = r#"{
+        "type": "general",
+        "version": "0.3.14",
+        "contest": {
+            "title": { "text": "Demo Regional" },
+            "startAt": "2025-11-01T09:00:00+08:00",
+            "duration": [5, "h"],
+            "frozenDuration": [1, "h"]
+        },
+        "problems": [{ "alias": "A" }, { "alias": "B" }],
+        "rows": [
+            {
+                "user": { "id": "t1", "name": { "text": "RealTeam" }, "official": true },
+                "score": { "value": 1, "time": [20, "min"] },
+                "statuses": [
+                    { "result": "AC", "tries": 1, "time": [20, "min"] },
+                    { "result": null, "tries": 0 }
+                ]
+            }
+        ]
+    }"#;
+    std::fs::write(&srk_path, srk_json).unwrap();
+    let summary = svc.import_local_board(&srk_path).unwrap();
+
+    // Construct in-memory VpSession + VpRuns without inserting into `info.db` vp tables.
+    let session = crate::VpSession {
+        id: "vp-mem-only-01".to_owned(),
+        contest_id: summary.id.clone(),
+        contest_title: summary.title.clone(),
+        team_name: "MemoryTeam".to_owned(),
+        started_at: 1_700_000_000,
+        ended_at: None,
+        elapsed_seconds: 3_600,
+        apply_freeze: false,
+        rule_set: BoardRuleSet::Original,
+        final_rank: None,
+        final_medal: None,
+        solved_count: 0,
+        penalty_minutes: 0,
+    };
+    let runs = vec![
+        VpRun {
+            id: "run-1".to_owned(),
+            session_id: session.id.clone(),
+            problem_index: 0,
+            timestamp_seconds: 600,
+            status: BoardRunStatus::Ac,
+            source: "manual".to_owned(),
+            external_run_id: None,
+        },
+        VpRun {
+            id: "run-2".to_owned(),
+            session_id: session.id.clone(),
+            problem_index: 1,
+            timestamp_seconds: 1200,
+            status: BoardRunStatus::Ac,
+            source: "manual".to_owned(),
+            external_run_id: None,
+        },
+    ];
+
+    assert!(svc.get_vp_session(&session.id).unwrap().is_none());
+    let standings = svc
+        .compute_vp_standings_from_session(&session, &runs, None, None, None)
+        .unwrap();
+    let vr = standings.virtual_row.expect("virtual row present");
+    assert_eq!(vr.team_name, "MemoryTeam");
+    assert_eq!(vr.solved, 2);
+    assert_eq!(vr.penalty_minutes, 30);
+
+    let finished = svc
+        .compute_vp_finish_from_session(&session, &runs, Some(18_000))
+        .unwrap();
+    assert!(finished.session.ended_at.is_some());
+    assert_eq!(finished.session.solved_count, 2);
+    assert_eq!(finished.session.penalty_minutes, 30);
+    assert!(svc.get_vp_session(&session.id).unwrap().is_none());
+}

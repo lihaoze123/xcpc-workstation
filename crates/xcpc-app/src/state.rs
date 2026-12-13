@@ -101,6 +101,8 @@ pub(crate) struct CoreState {
     pub(crate) watch_session: Option<WatchSession>,
     watch_seq: u64,
     pub(crate) prefs: StoredPrefs,
+    /// Whether portable `.xcpc/` workspace config is active for the currently open workspace.
+    pub(crate) workspace_profile_active: bool,
     /// In-session PDF export fingerprints keyed by `(Target, Kind)`.
     pub(crate) exports: HashMap<(Target, Kind), ExportRecord>,
 }
@@ -346,6 +348,7 @@ impl State {
                 watch_session: None,
                 watch_seq: 0,
                 prefs,
+                workspace_profile_active: false,
                 exports: HashMap::new(),
             }),
             snapshot: Mutex::new(None),
@@ -520,6 +523,7 @@ impl State {
             core.prefs.persist(self.data_dir.as_deref());
             core.index = WorkspaceIndex::default();
             core.workspace = None;
+            core.workspace_profile_active = false;
             core.last_workspace_missing = false;
             core.watch_session = None;
             core.exports.clear();
@@ -568,12 +572,16 @@ impl State {
             core.prefs.remember_workspace(&root);
             core.prefs.persist(self.data_dir.as_deref());
             core.index = new_index;
+            let installed_ws = tracked_ws.clone();
             core.workspace = Some(tracked_ws);
             core.last_workspace_missing = false;
             core.watch_session = new_session;
             core.exports.clear();
-            std::mem::replace(&mut core.watcher, new_watcher)
+            let prev = std::mem::replace(&mut core.watcher, new_watcher);
+            (prev, installed_ws)
         };
+        let (old_watcher, installed_ws) = old_watcher;
+        self.sync_workspace_on_open(&installed_ws);
         self.invalidate_cache();
         old_watcher
     }
@@ -2828,13 +2836,22 @@ impl State {
     }
 
     pub fn load_prefs(&self) -> AppPrefsJs {
-        self.core.lock().unwrap().prefs.app.clone()
+        let base = self.core.lock().unwrap().prefs.app.clone();
+        if let Some(profile) = self.active_workspace_profile() {
+            crate::workspace_config::merge_app_prefs_with_profile(&base, &profile)
+        } else {
+            base
+        }
     }
 
     pub fn save_prefs(&self, prefs: AppPrefsJs) {
-        let mut core = self.core.lock().unwrap();
-        core.prefs.apply_app_prefs(prefs);
-        core.prefs.persist(self.data_dir.as_deref());
+        let saved = {
+            let mut core = self.core.lock().unwrap();
+            core.prefs.apply_app_prefs(prefs);
+            core.prefs.persist(self.data_dir.as_deref());
+            core.prefs.app.clone()
+        };
+        self.write_back_workspace_appearance(&saved, None);
     }
 
     // ---- Native image asset import -----------------------------------------------------

@@ -41,7 +41,9 @@ mod example_snippets;
 pub mod index;
 pub mod notes;
 pub mod practice;
+pub mod profile;
 pub mod snippets;
+pub mod vp;
 pub mod watcher;
 
 pub use assets::{
@@ -73,17 +75,33 @@ pub use practice::{
     DEFAULT_PRACTICE_CHECKER, DEFAULT_PRACTICE_MEMORY_LIMIT_MB, DEFAULT_PRACTICE_SKELETON,
     DEFAULT_PRACTICE_SOURCE_FILE, DEFAULT_PRACTICE_TIME_LIMIT_MS, PRACTICE_META_FILE,
     ParsedPracticeTarget, PracticeConfig, PracticeMeta, PracticeProblemEntry, PracticeProblemSpec,
-    PracticeTargetKind, default_platform_aliases, detect_practice_dir, expand_tilde,
-    find_existing_practice_problem, ingest_companion_task, is_safe_source_filename,
+    PracticeTargetKind, PracticeTemplateSource, ResolvedPracticeTemplate, default_platform_aliases,
+    detect_practice_dir, expand_tilde, find_existing_practice_problem,
+    global_practice_template_path, ingest_companion_task, is_safe_source_filename,
     listen_companion_once, listen_companion_with_callback, open_or_create_practice_problem,
     parse_practice_target, read_practice_meta, render_practice_rel_path,
     render_practice_rel_path_titled, render_practice_rel_path_with, render_practice_source_file,
-    render_practice_source_file_now, save_hack_to_samples, scan_practice_problems,
-    validate_practice_path_template, write_practice_meta,
+    render_practice_source_file_now, resolve_practice_template, save_hack_to_samples,
+    scan_practice_problems, validate_practice_path_template, workspace_practice_template_path,
+    write_practice_meta,
+};
+pub use profile::{
+    STARTER_WORKSPACE_INFO_TOML, STARTER_WORKSPACE_PROFILE_TOML, WORKSPACE_CACHE_DIR,
+    WORKSPACE_CONFIG_SCHEMA_VERSION, WORKSPACE_INFO_REL_PATH, WORKSPACE_PROFILE_REL_PATH,
+    WORKSPACE_THEME_REL_PATH, WORKSPACE_VP_MIGRATED_REL_PATH, WorkspaceAppearanceProfile,
+    WorkspaceCustomNavEntry, WorkspaceExtensionPlugin, WorkspaceExtensionRepo,
+    WorkspaceExtensionsProfile, WorkspaceInfoConfig, WorkspaceInfoSource,
+    WorkspaceInfoSourceFilter, WorkspacePracticeProfile, WorkspaceProfile,
+    gitignore_ignores_whole_xcpc, gitignore_text_ignores_whole_xcpc, parse_workspace_info_config,
+    parse_workspace_profile, write_workspace_info_toml, write_workspace_profile_toml,
 };
 pub use snippets::{
     DEFAULT_HASH_INTERVAL, SNIPPETS_HEADER_REL_PATH, snippets_header_text,
     snippets_header_text_with_skipped,
+};
+pub use vp::{
+    TRAINING_VP_DIR, VP_SCHEMA_VERSION, WorkspaceVpRun, WorkspaceVpSessionFile,
+    check_vp_session_id, sanitize_vp_session_id,
 };
 pub use watcher::{SelfWriteTracker, WatchEvent, WorkspaceWatcher};
 
@@ -132,8 +150,22 @@ contests/<id>/
   snapshot/              # Created when frozen (read-only archive, committed to Git)
 templates/               # Workspace Typst templates (committed to Git)
   preamble.typ           # Optional workspace-level Typst preamble injected after template show rule
+training/
+  logs.jsonl             # Append-only training status log
+  bindings.json          # VP contest -> OJ contest bindings
+  difficulty.toml        # Self-rated problem difficulty
+  skill-states.toml      # Manual algorithm skill-tree states
+  practice-groups.json   # Custom practice groups
+  sheets/*.toml          # Custom problem sheets
+  vp/<session_id>.json   # Virtual participation sessions & runs (committed to Git)
+practice/
+  template.cpp           # Optional workspace C++ skeleton template (overrides global template)
+notes/                   # Markdown notes & image assets
+snippets/                # Verified algorithm snippet library
+trds/                    # Team Reference Document (TRD) definitions
 build/                   # Generated PDFs & package build reports (gitignored)
-.xcpc/                   # Strictly local caches & derived data (gitignored, never committed)
+.xcpc/                   # Optional portable personal workspace config (profile.toml, info.toml, theme.toml)
+  cache/                 # Strictly local derived caches (thumbs/, vp-migrated.json; gitignored)
 .agents/skills/          # Optional workspace skills (installed via `xcpc init --with-skills`)
 ```
 
@@ -159,9 +191,9 @@ Follow the built-in **`xcpc-problem-creator`** skill (install into `.agents/skil
 
 ## Post-Contest Review & Training Planning
 
-Follow the built-in **`xcpc-training-review`** skill (installed into `.agents/skills/xcpc-training-review/` with `xcpc init --with-skills`, paired with MCP resource `xcpc://guides/training-and-vp`) for post-contest VP review, weakness diagnosis & weekly planning (`training/sheets/*.toml`, `training/difficulty.toml`, `training/skill-states.toml`), and crystallizing solved notes into `notes/` & `snippets/`.
+Follow the built-in **`xcpc-training-review`** skill (installed into `.agents/skills/xcpc-training-review/` with `xcpc init --with-skills`, paired with MCP resource `xcpc://guides/training-and-vp`) for post-contest VP review, weakness diagnosis & weekly planning (`training/sheets/*.toml`, `training/difficulty.toml`, `training/skill-states.toml`, `training/vp/*.json`), and crystallizing solved notes into `notes/` & `snippets/`.
 
-**Boundary**: post-contest review and training planning only — never use MCP for live-contest/practice debugging or local sample/stress execution (run `xcpc run` / `xcpc stress` or the desktop practice companion locally instead).
+**Discipline**: `xcpc-training-review` focuses on post-contest review, weakness diagnosis, planning, and knowledge crystallization without proactively writing solutions or spoiling problems; when the user explicitly requests local sample testing or stress testing during daily practice, the shared tool core exposes `run_practice` and `stress_practice` (blocked under `--read-only`).
 
 ## CLI & MCP
 
@@ -178,7 +210,7 @@ Follow the built-in **`xcpc-training-review`** skill (installed into `.agents/sk
 - MCP Server (`xcpc mcp [--read-only]`):
   - Package tools: `inspect_package`, `inspect_test_case` (read-only); `init_package` (write); `build_package`, `stress_package` (exec, blocked under `--read-only`).
   - Publishing tools: `compile_and_diagnose`, `render_page_png`, `export_pdf`, `search_problems`, `get_problem`, `get_contest`, `write_problem`, `duplicate_problem`, `compose_contest`, `set_override`, `freeze_contest`.
-  - Training & VP review tools (see `xcpc://guides/training-and-vp`): `info_list_vp_sessions`, `info_get_vp_detail`, `get_practice_view`, `get_training_dashboard`, `get_training_progression`, `list_training_submissions`, `list_upcoming_contests`, `list_notes`, `read_note` (read-only); `bind_practice`, `add_problem_sheet_item`, `set_domain_skill_status`, `set_training_difficulty`, `write_note` (write, blocked under `--read-only`).
+  - Training, Practice & VP tools (see `xcpc://guides/training-and-vp`): `info_list_vp_sessions`, `info_get_vp_detail`, `get_practice_view`, `get_training_dashboard`, `get_training_progression`, `list_training_submissions`, `list_upcoming_contests`, `list_notes`, `read_note` (read-only); `bind_practice`, `add_problem_sheet_item`, `set_domain_skill_status`, `set_training_difficulty`, `write_note` (write, blocked under `--read-only`); `run_practice`, `stress_practice` (exec, blocked under `--read-only`).
 "#;
 
 /// Built-in `xcpc-problem-creator` skill files embedded into the binary for `xcpc init --with-skills`.
@@ -579,33 +611,22 @@ pub fn init_workspace_with_options(
     }
 
     let gitignore = dir.join(".gitignore");
-    match fs::read_to_string(&gitignore) {
-        Ok(existing) => {
-            let mut lines: Vec<&str> = existing.lines().map(str::trim).collect();
-            let mut appended = String::new();
-            for entry in ["build/", ".xcpc/"] {
-                let bare = entry.trim_end_matches('/');
-                if !lines.iter().any(|l| *l == entry || *l == bare) {
-                    appended.push_str(entry);
-                    appended.push('\n');
-                    lines.push(entry);
-                }
+    if fs::symlink_metadata(&gitignore).is_err() {
+        write_atomic(&gitignore, b"build/\n.xcpc/cache/\n")
+            .map_err(|e| io(gitignore.display(), e))?;
+    }
+
+    // Personal/training workspaces activate portable `.xcpc/profile.toml` by default;
+    // authoring workspaces stay clean without personal config files.
+    if options.lazy_authoring_dirs {
+        let profile_path = dir.join(WORKSPACE_PROFILE_REL_PATH);
+        if fs::symlink_metadata(&profile_path).is_err() {
+            if let Some(parent) = profile_path.parent() {
+                fs::create_dir_all(parent).map_err(|e| io(parent.display(), e))?;
             }
-            if !appended.is_empty() {
-                let mut updated = existing;
-                if !updated.is_empty() && !updated.ends_with('\n') {
-                    updated.push('\n');
-                }
-                updated.push_str(&appended);
-                write_atomic(&gitignore, updated.as_bytes())
-                    .map_err(|e| io(gitignore.display(), e))?;
-            }
+            write_atomic(&profile_path, STARTER_WORKSPACE_PROFILE_TOML.as_bytes())
+                .map_err(|e| io(profile_path.display(), e))?;
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            write_atomic(&gitignore, b"build/\n.xcpc/\n")
-                .map_err(|e| io(gitignore.display(), e))?;
-        }
-        Err(e) => return Err(io(gitignore.display(), e)),
     }
 
     let agents = dir.join("AGENTS.md");

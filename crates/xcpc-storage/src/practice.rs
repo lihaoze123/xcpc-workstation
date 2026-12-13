@@ -77,6 +77,71 @@ int main() {
 }
 "#;
 
+/// Which tier supplied the resolved C++ practice skeleton template.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PracticeTemplateSource {
+    /// `<effective_practice_root>/template.cpp` (default `<workspace>/practice/template.cpp`).
+    Workspace(PathBuf),
+    /// `<dataDir>/practice/template.cpp`.
+    Global(PathBuf),
+    /// Built-in [`DEFAULT_PRACTICE_SKELETON`].
+    Builtin,
+}
+
+/// Result of 3-tier practice skeleton template resolution.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedPracticeTemplate {
+    pub content: String,
+    pub source: PracticeTemplateSource,
+}
+
+/// Path to the workspace/practice-root template file (`<effective_practice_root>/template.cpp`).
+pub fn workspace_practice_template_path(practice_root: &Path) -> PathBuf {
+    practice_root.join("template.cpp")
+}
+
+/// Path to the global fallback template file (`<dataDir>/practice/template.cpp`).
+pub fn global_practice_template_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("practice").join("template.cpp")
+}
+
+/// Resolves the active C++ practice skeleton template in 3 tiers (spec §2.3):
+///
+/// 1. `<effective_practice_root>/template.cpp` (when `practice_root` is provided and file is non-empty);
+/// 2. `<dataDir>/practice/template.cpp` (when `data_dir` is provided and file is non-empty);
+/// 3. Built-in [`DEFAULT_PRACTICE_SKELETON`].
+pub fn resolve_practice_template(
+    practice_root: Option<&Path>,
+    data_dir: Option<&Path>,
+) -> ResolvedPracticeTemplate {
+    if let Some(root) = practice_root {
+        let path = workspace_practice_template_path(root);
+        if let Ok(text) = fs::read_to_string(&path)
+            && !text.trim().is_empty()
+        {
+            return ResolvedPracticeTemplate {
+                content: text,
+                source: PracticeTemplateSource::Workspace(path),
+            };
+        }
+    }
+    if let Some(dir) = data_dir {
+        let path = global_practice_template_path(dir);
+        if let Ok(text) = fs::read_to_string(&path)
+            && !text.trim().is_empty()
+        {
+            return ResolvedPracticeTemplate {
+                content: text,
+                source: PracticeTemplateSource::Global(path),
+            };
+        }
+    }
+    ResolvedPracticeTemplate {
+        content: DEFAULT_PRACTICE_SKELETON.to_owned(),
+        source: PracticeTemplateSource::Builtin,
+    }
+}
+
 fn default_path_template_contest() -> String {
     "{platform}/{contest}/{index}".to_owned()
 }

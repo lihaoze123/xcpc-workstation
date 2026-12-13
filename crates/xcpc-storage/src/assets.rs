@@ -49,7 +49,7 @@ pub struct AssetEntry {
     pub rel_path: String,
     /// Absolute path on disk.
     pub abs_path: PathBuf,
-    /// Absolute path to a cached 336px PNG thumbnail under `.xcpc/thumbs/`, if available.
+    /// Absolute path to a cached 336px PNG thumbnail under `.xcpc/cache/thumbs/`, if available.
     pub thumb_path: Option<PathBuf>,
     pub bytes: u64,
     pub width: Option<u32>,
@@ -322,7 +322,7 @@ fn metadata_mtime(meta: &fs::Metadata) -> (u64, u32) {
 }
 
 impl Workspace {
-    /// Returns a cached 336px PNG thumbnail under `<workspace>/.xcpc/thumbs/<sha256_prefix>.png`
+    /// Returns a cached 336px PNG thumbnail under `<workspace>/.xcpc/cache/thumbs/<sha256_prefix>.png`
     /// for PNG/JPEG/WEBP/SVG assets. Generates the thumbnail lazily on cache miss unless the
     /// workspace is read-only. Returns `None` on unsupported formats or decode/render failure.
     fn ensure_asset_thumbnail(
@@ -344,7 +344,7 @@ impl Workspace {
             meta.len()
         );
         let hash = content_hash(key_input.as_bytes());
-        let thumbs_dir = self.root.join(".xcpc").join("thumbs");
+        let thumbs_dir = self.root.join(".xcpc").join("cache").join("thumbs");
         let thumb_abs = thumbs_dir.join(format!("{}.png", &hash[..24]));
         if thumb_abs.is_file() {
             return Some(thumb_abs);

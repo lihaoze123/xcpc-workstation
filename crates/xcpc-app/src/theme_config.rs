@@ -105,74 +105,112 @@ pub fn is_valid_theme_preset(raw: &str) -> bool {
 
 /// Loads user-global `<dataDir>/theme.toml` if present.
 pub fn load_theme_overrides(data_dir: Option<&Path>) -> ThemeOverridesJs {
-    let mut preset: Option<String> = None;
-    let mut light: HashMap<String, String> = HashMap::new();
-    let mut dark: HashMap<String, String> = HashMap::new();
-    let mut radius: Option<f64> = None;
-    let mut editor_font_family: Option<String> = None;
-    let mut editor_font_size: Option<f64> = None;
-    let mut editor_line_height: Option<f64> = None;
-    let mut active_path: Option<PathBuf> = None;
+    load_theme_overrides_layered(data_dir, None, None)
+}
 
-    if let Some(path) = data_dir.map(|d| d.join("theme.toml"))
-        && let Ok(raw) = std::fs::read_to_string(&path)
-    {
-        active_path = Some(path);
-        if let Ok(table) = toml::from_str::<toml::Table>(&raw) {
-            if let Some(p) = table
-                .get("preset")
-                .and_then(toml::Value::as_str)
-                .and_then(normalize_theme_preset)
-            {
-                preset = Some(p.to_owned());
+#[derive(Default)]
+struct ThemeAccumulator {
+    preset: Option<String>,
+    light: HashMap<String, String>,
+    dark: HashMap<String, String>,
+    radius: Option<f64>,
+    editor_font_family: Option<String>,
+    editor_font_size: Option<f64>,
+    editor_line_height: Option<f64>,
+    active_path: Option<PathBuf>,
+}
+
+impl ThemeAccumulator {
+    fn apply_file(&mut self, path: PathBuf) {
+        let Ok(raw) = std::fs::read_to_string(&path) else {
+            return;
+        };
+        self.active_path = Some(path);
+        let Ok(table) = toml::from_str::<toml::Table>(&raw) else {
+            return;
+        };
+        if let Some(p) = table
+            .get("preset")
+            .and_then(toml::Value::as_str)
+            .and_then(normalize_theme_preset)
+        {
+            self.preset = Some(p.to_owned());
+        }
+        if let Some(colors) = table.get("colors").and_then(toml::Value::as_table) {
+            if let Some(tbl) = colors.get("light").and_then(toml::Value::as_table) {
+                merge_colors(&mut self.light, tbl);
             }
-            if let Some(colors) = table.get("colors").and_then(toml::Value::as_table) {
-                if let Some(tbl) = colors.get("light").and_then(toml::Value::as_table) {
-                    merge_colors(&mut light, tbl);
-                }
-                if let Some(tbl) = colors.get("dark").and_then(toml::Value::as_table) {
-                    merge_colors(&mut dark, tbl);
-                }
-            }
-            if let Some(rad) = table.get("radius").and_then(toml::Value::as_table) {
-                let v = rad.get("base").or_else(|| rad.get("md")).and_then(as_f64);
-                if let Some(r) = v
-                    && r.is_finite()
-                    && (0.0..=20.0).contains(&r)
-                {
-                    radius = Some(r);
-                }
-            }
-            if let Some(ed) = table.get("editor").and_then(toml::Value::as_table) {
-                if let Some(fam) = ed
-                    .get("font_family")
-                    .or_else(|| ed.get("font-family"))
-                    .and_then(toml::Value::as_str)
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                {
-                    editor_font_family = Some(fam.to_owned());
-                }
-                if let Some(sz) = ed
-                    .get("font_size")
-                    .or_else(|| ed.get("font-size"))
-                    .and_then(as_f64)
-                    && sz.is_finite()
-                    && (11.0..=22.0).contains(&sz)
-                {
-                    editor_font_size = Some(sz);
-                }
-                if let Some(lh) = ed
-                    .get("line_height")
-                    .or_else(|| ed.get("line-height"))
-                    .and_then(as_f64)
-                    && lh.is_finite()
-                    && (16.0..=36.0).contains(&lh)
-                {
-                    editor_line_height = Some(lh);
-                }
+            if let Some(tbl) = colors.get("dark").and_then(toml::Value::as_table) {
+                merge_colors(&mut self.dark, tbl);
             }
         }
+        if let Some(rad) = table.get("radius").and_then(toml::Value::as_table) {
+            let v = rad.get("base").or_else(|| rad.get("md")).and_then(as_f64);
+            if let Some(r) = v
+                && r.is_finite()
+                && (0.0..=20.0).contains(&r)
+            {
+                self.radius = Some(r);
+            }
+        }
+        if let Some(ed) = table.get("editor").and_then(toml::Value::as_table) {
+            if let Some(fam) = ed
+                .get("font_family")
+                .or_else(|| ed.get("font-family"))
+                .and_then(toml::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                self.editor_font_family = Some(fam.to_owned());
+            }
+            if let Some(sz) = ed
+                .get("font_size")
+                .or_else(|| ed.get("font-size"))
+                .and_then(as_f64)
+                && sz.is_finite()
+                && (11.0..=22.0).contains(&sz)
+            {
+                self.editor_font_size = Some(sz);
+            }
+            if let Some(lh) = ed
+                .get("line_height")
+                .or_else(|| ed.get("line-height"))
+                .and_then(as_f64)
+                && lh.is_finite()
+                && (16.0..=36.0).contains(&lh)
+            {
+                self.editor_line_height = Some(lh);
+            }
+        }
+    }
+}
+
+/// Loads layered theme overrides in precedence order (spec §2.4):
+///
+/// 1. Built-in default
+/// 2. `theme_preset`: `profile_theme_preset` (from `.xcpc/profile.toml`) overrides `<dataDir>/theme.toml`
+/// 3. `<dataDir>/theme.toml` (`[colors.*]`, `[editor]`, `[radius]`)
+/// 4. `<workspace>/.xcpc/theme.toml` (when present, overrides preset, colors, editor, radius)
+pub fn load_theme_overrides_layered(
+    data_dir: Option<&Path>,
+    workspace_root: Option<&Path>,
+    profile_theme_preset: Option<&str>,
+) -> ThemeOverridesJs {
+    let mut acc = ThemeAccumulator::default();
+
+    // Layer 1: global <dataDir>/theme.toml
+    if let Some(path) = data_dir.map(|d| d.join("theme.toml")) {
+        acc.apply_file(path);
+    }
+
+    // Layer 2: .xcpc/profile.toml `appearance.theme_preset` overrides global theme.toml preset
+    if let Some(p) = profile_theme_preset.and_then(normalize_theme_preset) {
+        acc.preset = Some(p.to_owned());
+    }
+
+    // Layer 3: <workspace>/.xcpc/theme.toml overrides everything above when present
+    if let Some(path) = workspace_root.map(|ws| ws.join(xcpc_storage::WORKSPACE_THEME_REL_PATH)) {
+        acc.apply_file(path);
     }
 
     let to_sorted = |map: HashMap<String, String>| {
@@ -185,14 +223,14 @@ pub fn load_theme_overrides(data_dir: Option<&Path>) -> ThemeOverridesJs {
     };
 
     ThemeOverridesJs {
-        preset,
-        light_colors: to_sorted(light),
-        dark_colors: to_sorted(dark),
-        radius,
-        editor_font_family,
-        editor_font_size,
-        editor_line_height,
-        active_path: active_path.map(|p| p.display().to_string()),
+        preset: acc.preset,
+        light_colors: to_sorted(acc.light),
+        dark_colors: to_sorted(acc.dark),
+        radius: acc.radius,
+        editor_font_family: acc.editor_font_family,
+        editor_font_size: acc.editor_font_size,
+        editor_line_height: acc.editor_line_height,
+        active_path: acc.active_path.map(|p| p.display().to_string()),
     }
 }
 

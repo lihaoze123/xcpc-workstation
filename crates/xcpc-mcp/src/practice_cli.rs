@@ -184,9 +184,23 @@ fn record_todo(ws: Option<&Workspace>, entry: &PracticeProblemEntry) {
     }
 }
 
-fn load_practice_config_global() -> PracticeConfig {
+fn load_practice_config_for_workspace(ws: Option<&Workspace>) -> PracticeConfig {
     let data_dir = xcpc_sync::default_data_dir();
-    xcpc_app::prefs::load_practice_config(data_dir.as_deref())
+    let base = xcpc_app::prefs::load_practice_config(data_dir.as_deref());
+    let Some(ws) = ws else {
+        return base;
+    };
+    if let Ok(Some(profile)) = ws.read_workspace_profile() {
+        xcpc_app::workspace_config::merge_practice_config_with_profile(&base, &profile)
+    } else {
+        base
+    }
+}
+
+fn apply_3tier_template(config: &mut PracticeConfig, root: &Path) {
+    let data_dir = xcpc_sync::default_data_dir();
+    let resolved = xcpc_storage::resolve_practice_template(Some(root), data_dir.as_deref());
+    config.skeleton_default = resolved.content;
 }
 
 fn resolve_practice_root(
@@ -963,7 +977,7 @@ fn print_practice_entry_human(verb: &str, entry: &PracticeProblemEntry) {
 pub(crate) fn run_practice(cli: &Cli, action: &PracticeCommand) -> Result<ExitCode, Fatal> {
     let ws = open_workspace_optional(cli)?;
     let ws_root = ws.as_ref().map(|w| w.root().to_path_buf());
-    let config = load_practice_config_global();
+    let mut config = load_practice_config_for_workspace(ws.as_ref());
 
     match action {
         PracticeCommand::Open { target, dir, title } => {
@@ -971,6 +985,7 @@ pub(crate) fn run_practice(cli: &Cli, action: &PracticeCommand) -> Result<ExitCo
                 return Err(xcpc_storage::Error::ReadOnly.into());
             }
             let root = resolve_practice_root(dir.as_deref(), &config, ws_root.as_deref());
+            apply_3tier_template(&mut config, &root);
             let spec = PracticeProblemSpec {
                 target: target.clone(),
                 title: title.clone(),
@@ -1007,6 +1022,7 @@ pub(crate) fn run_practice(cli: &Cli, action: &PracticeCommand) -> Result<ExitCo
                 return Err(xcpc_storage::Error::ReadOnly.into());
             }
             let root = resolve_practice_root(dir.as_deref(), &config, ws_root.as_deref());
+            apply_3tier_template(&mut config, &root);
             let target = match platform.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
                 Some(p) if !slug.contains(':') => format!("{p}:{}", slug.trim()),
                 _ => slug.trim().to_owned(),
@@ -1089,6 +1105,7 @@ pub(crate) fn run_practice(cli: &Cli, action: &PracticeCommand) -> Result<ExitCo
                 return Err(xcpc_storage::Error::ReadOnly.into());
             }
             let root = resolve_practice_root(dir.as_deref(), &config, ws_root.as_deref());
+            apply_3tier_template(&mut config, &root);
             let listener = CompanionListener::bind(*port)?;
             let actual_port = listener.local_port();
             eprintln!("Listening on http://127.0.0.1:{actual_port}");

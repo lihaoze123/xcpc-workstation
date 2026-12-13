@@ -86,7 +86,9 @@ fn prune_expired(map: &mut HashMap<String, (String, Instant)>, now: Instant) {
 }
 
 /// Returns `true` for workspace-relative paths that should never trigger refresh events:
-/// `build/`, `.xcpc/`, `.git/`, `.jj/`, and atomic temp files containing `.tmp-`.
+/// `build/`, `.xcpc/cache/`, `.git/`, `.jj/`, and atomic temp files containing `.tmp-`.
+/// Portable workspace configs under `.xcpc/` (such as `.xcpc/profile.toml`, `.xcpc/info.toml`,
+/// `.xcpc/theme.toml`) and `training/vp/*.json` are watched.
 pub fn should_ignore(rel: &str) -> bool {
     let norm = normalize_rel(rel);
     if norm.is_empty() {
@@ -96,8 +98,11 @@ pub fn should_ignore(rel: &str) -> bool {
     let Some(first) = parts.next() else {
         return true;
     };
-    if matches!(first, "build" | ".xcpc" | ".git" | ".jj") {
+    if matches!(first, "build" | ".git" | ".jj") {
         return true;
+    }
+    if first == ".xcpc" {
+        return matches!(parts.next(), Some("cache") | Some("thumbs"));
     }
     norm.split('/')
         .any(|part| matches!(part, ".git" | ".jj") || part.contains(".tmp-"))

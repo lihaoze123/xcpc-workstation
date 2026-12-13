@@ -678,6 +678,12 @@ enum PluginCommand {
         #[command(subcommand)]
         action: PluginRepoCommand,
     },
+    /// Install missing plugin repositories and extensions declared in `<workspace>/.xcpc/profile.toml`.
+    SyncWorkspace {
+        /// Explicitly trust installed plugins that declare executable permissions.
+        #[arg(long)]
+        trust: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -4991,6 +4997,108 @@ fn run_plugin(cli: &Cli, action: &PluginCommand) -> Result<ExitCode, Fatal> {
                     }
                     Ok(ExitCode::SUCCESS)
                 }
+            }
+        }
+        PluginCommand::SyncWorkspace { trust } => {
+            let ws = open_workspace(cli)?;
+            let data_dir = resolve_data_dir()?;
+            let diff = xcpc_app::workspace_config::compute_missing_extensions(&ws, &data_dir)
+                .map_err(|msg| Fatal {
+                    code: "invalid_profile",
+                    message: msg,
+                    human: None,
+                    exit_code: 2,
+                })?;
+
+            let pm = xcpc_plugin::PluginManager::new(data_dir);
+            let mut added_repos = Vec::new();
+            for repo in &diff.missing_repos {
+                let name = (!repo.name.trim().is_empty()).then(|| repo.name.clone());
+                pm.add_repo(&repo.url, name)?;
+                added_repos.push(repo.url.clone());
+            }
+
+            let http = xcpc_plugin::UreqHttpClient::new();
+            let mut installed = Vec::new();
+            let mut trusted = Vec::new();
+            let mut pending_trust = Vec::new();
+            let mut failed: Vec<serde_json::Value> = Vec::new();
+
+            for plugin in &diff.missing_plugins {
+                match pm.install_from_repos(&plugin.id, &http) {
+                    Ok(item) => {
+                        let pid = item.manifest.id.clone();
+                        if item.pending_trust {
+                            if *trust {
+                                pm.trust_plugin(&pid)?;
+                                trusted.push(pid.clone());
+                                if !plugin.enabled {
+                                    let _ = pm.set_enabled(&pid, false);
+                                }
+                            } else {
+                                pending_trust.push(pid.clone());
+                            }
+                        } else if !plugin.enabled {
+                            let _ = pm.set_enabled(&pid, false);
+                        }
+                        installed.push(pid);
+                    }
+                    Err(e) => {
+                        failed.push(json!({
+                            "id": plugin.id,
+                            "code": e.code(),
+                            "message": e.to_string(),
+                        }));
+                    }
+                }
+            }
+
+            if cli.json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&json!({
+                        "ok": failed.is_empty(),
+                        "active": diff.active,
+                        "added_repos": added_repos,
+                        "installed": installed,
+                        "trusted": trusted,
+                        "pending_trust": pending_trust,
+                        "failed": failed,
+                    }))
+                    .expect("serializable")
+                );
+            } else if !diff.active {
+                println!("Workspace does not have .xcpc/profile.toml.");
+            } else if added_repos.is_empty() && diff.missing_plugins.is_empty() {
+                println!("All workspace-declared extensions are already installed.");
+            } else {
+                for url in &added_repos {
+                    println!("added repo: {url}");
+                }
+                for id in &installed {
+                    println!("installed plugin: {id}");
+                }
+                for id in &trusted {
+                    println!("trusted plugin: {id}");
+                }
+                if !pending_trust.is_empty() {
+                    println!(
+                        "pending trust (re-run with --trust or run `xcpc plugin trust <id>`): {}",
+                        pending_trust.join(", ")
+                    );
+                }
+                for f in &failed {
+                    eprintln!(
+                        "failed to install {}: {}",
+                        f["id"].as_str().unwrap_or(""),
+                        f["message"].as_str().unwrap_or("")
+                    );
+                }
+            }
+            if failed.is_empty() {
+                Ok(ExitCode::SUCCESS)
+            } else {
+                Ok(ExitCode::from(1))
             }
         }
     }

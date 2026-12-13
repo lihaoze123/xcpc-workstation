@@ -1504,6 +1504,150 @@ impl InfoDb {
         })
     }
 
+    pub fn list_custom_nav(&self) -> Result<Vec<CustomNavEntry>> {
+        let mut stmt = self.conn.prepare(
+            r#"
+            SELECT id, category, title, url, description, tags_json,
+                   copy_value, copy_label, meta, note, detail, created_at, updated_at
+            FROM info_custom_nav
+            ORDER BY created_at ASC, id ASC
+            "#,
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let tags_json: String = row.get(5)?;
+            let tags: Vec<String> = serde_json::from_str(&tags_json).unwrap_or_default();
+            Ok(CustomNavEntry {
+                id: row.get(0)?,
+                category: row.get(1)?,
+                title: row.get(2)?,
+                url: row.get(3)?,
+                description: row.get(4)?,
+                tags,
+                copy_value: row.get(6)?,
+                copy_label: row.get(7)?,
+                meta: row.get(8)?,
+                note: row.get(9)?,
+                detail: row.get(10)?,
+                created_at: row.get(11)?,
+                updated_at: row.get(12)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub fn upsert_custom_nav_with_id(
+        &self,
+        id: &str,
+        input: &CustomNavInput,
+    ) -> Result<CustomNavEntry> {
+        let trimmed_id = id.trim();
+        if trimmed_id.is_empty() {
+            return self.add_custom_nav(input);
+        }
+        let title = input.title.trim();
+        if title.is_empty() {
+            return Err(InfoError::Validation(
+                "custom nav title must not be empty".to_string(),
+            ));
+        }
+        let valid_url = match input
+            .url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(u) => Some(validate_external_url(u)?.to_string()),
+            None => None,
+        };
+        let copy_value = normalize_opt_str(input.copy_value.clone());
+        if valid_url.is_none() && copy_value.is_none() {
+            return Err(InfoError::Validation(
+                "custom nav entry must specify at least one of 'url' or 'copy_value'".to_string(),
+            ));
+        }
+        let copy_label = normalize_opt_str(input.copy_label.clone());
+        let meta = normalize_opt_str(input.meta.clone());
+        let note = normalize_opt_str(input.note.clone());
+        let detail = normalize_opt_str(input.detail.clone());
+        let category = input
+            .category
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("custom")
+            .to_string();
+        let description = input
+            .description
+            .as_deref()
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let tags_vec: Vec<String> = input
+            .tags
+            .iter()
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty())
+            .collect();
+        let tags_json = serde_json::to_string(&tags_vec)?;
+        let now = now_unix_secs();
+
+        self.conn.execute(
+            r#"
+            INSERT INTO info_custom_nav (
+                id, category, title, url, description, tags_json,
+                copy_value, copy_label, meta, note, detail, created_at, updated_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+            ON CONFLICT(id) DO UPDATE SET
+                category    = excluded.category,
+                title       = excluded.title,
+                url         = excluded.url,
+                description = excluded.description,
+                tags_json   = excluded.tags_json,
+                copy_value  = excluded.copy_value,
+                copy_label  = excluded.copy_label,
+                meta        = excluded.meta,
+                note        = excluded.note,
+                detail      = excluded.detail,
+                updated_at  = excluded.updated_at
+            "#,
+            params![
+                trimmed_id,
+                category,
+                title,
+                valid_url,
+                description,
+                tags_json,
+                copy_value,
+                copy_label,
+                meta,
+                note,
+                detail,
+                now,
+                now
+            ],
+        )?;
+
+        Ok(CustomNavEntry {
+            id: trimmed_id.to_owned(),
+            category,
+            title: title.to_owned(),
+            url: valid_url,
+            description,
+            tags: tags_vec,
+            copy_value,
+            copy_label,
+            meta,
+            note,
+            detail,
+            created_at: now,
+            updated_at: now,
+        })
+    }
+
     pub fn update_custom_nav(&self, id: &str, patch: &CustomNavPatch) -> Result<CustomNavEntry> {
         let existing: Option<CustomNavEntry> = self
             .conn

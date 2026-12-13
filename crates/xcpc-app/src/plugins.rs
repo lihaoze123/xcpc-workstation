@@ -523,6 +523,7 @@ impl State {
             Ok(()) => {
                 self.sync_engine_plugin_mounts();
                 self.handle_info_plugin_enabled(id, enabled);
+                self.write_back_workspace_extensions();
                 ActionResult::ok()
             }
             Err(e) => ActionResult::err(e.code(), e.to_string()),
@@ -649,6 +650,7 @@ impl State {
                 self.refresh_plugin_watcher();
                 self.sync_engine_plugin_mounts();
                 self.sync_plugin_info_sources();
+                self.write_back_workspace_extensions();
                 InstallPluginResultJs {
                     ok: true,
                     cancelled: false,
@@ -674,7 +676,10 @@ impl State {
         };
         let pm = PluginManager::new(dir);
         match pm.add_repo(url, None) {
-            Ok(()) => ActionResult::ok(),
+            Ok(()) => {
+                self.write_back_workspace_extensions();
+                ActionResult::ok()
+            }
             Err(e) => ActionResult::err(e.code(), e.to_string()),
         }
     }
@@ -686,7 +691,10 @@ impl State {
         };
         let pm = PluginManager::new(dir);
         match pm.remove_repo(url) {
-            Ok(_) => ActionResult::ok(),
+            Ok(_) => {
+                self.write_back_workspace_extensions();
+                ActionResult::ok()
+            }
             Err(e) => ActionResult::err(e.code(), e.to_string()),
         }
     }
@@ -698,7 +706,10 @@ impl State {
         };
         let pm = PluginManager::new(dir);
         match pm.restore_official_repo() {
-            Ok(_) => ActionResult::ok(),
+            Ok(_) => {
+                self.write_back_workspace_extensions();
+                ActionResult::ok()
+            }
             Err(e) => ActionResult::err(e.code(), e.to_string()),
         }
     }
@@ -853,6 +864,7 @@ impl State {
                 self.refresh_plugin_watcher();
                 self.sync_engine_plugin_mounts();
                 self.sync_plugin_info_sources();
+                self.write_back_workspace_extensions();
                 InstallPluginResultJs {
                     ok: true,
                     cancelled: false,
@@ -879,6 +891,7 @@ impl State {
         match engine.set_handle(platform, handle) {
             Ok(()) => {
                 self.revision.fetch_add(1, Ordering::AcqRel);
+                self.write_back_workspace_accounts();
                 ActionResult::ok()
             }
             Err(e) => ActionResult::err("sync_error", e.to_string()),
@@ -3298,6 +3311,7 @@ impl State {
                 self.refresh_plugin_watcher();
                 self.sync_engine_plugin_mounts();
                 self.handle_info_plugin_uninstalled(id.trim());
+                self.write_back_workspace_extensions();
                 InstallPluginResultJs {
                     ok: true,
                     cancelled: false,

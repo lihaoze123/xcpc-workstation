@@ -357,7 +357,9 @@ fn init_workspace_creates_structure_and_never_overwrites_agents_md() {
     assert!(ws.root().join("contests").is_dir());
     let gi = fs::read_to_string(ws.root().join(".gitignore")).unwrap();
     assert!(gi.contains("build/"));
-    assert!(gi.contains(".xcpc/"));
+    assert!(gi.contains(".xcpc/cache/"));
+    assert!(!gitignore_ignores_whole_xcpc(ws.root()));
+    assert!(!ws.root().join(".xcpc/profile.toml").exists());
     let agents = fs::read_to_string(ws.root().join("AGENTS.md")).unwrap();
     assert!(agents.contains("XCPC Workstation"));
 
@@ -366,8 +368,7 @@ fn init_workspace_creates_structure_and_never_overwrites_agents_md() {
     fs::write(ws.root().join("workspace.toml"), "# user config\n").unwrap();
     fs::write(ws.root().join(".gitignore"), "*.log\nbuild/\n").unwrap();
 
-    // Re-running init_workspace must NOT overwrite AGENTS.md or workspace.toml,
-    // and appends only the missing `.xcpc/` to `.gitignore`.
+    // Re-running init_workspace must NOT overwrite AGENTS.md, workspace.toml, or existing .gitignore.
     let _ws2 = init_workspace(&target).unwrap();
     assert_eq!(
         fs::read_to_string(target.join("AGENTS.md")).unwrap(),
@@ -378,10 +379,7 @@ fn init_workspace_creates_structure_and_never_overwrites_agents_md() {
         "# user config\n"
     );
     let gi2 = fs::read_to_string(target.join(".gitignore")).unwrap();
-    assert!(gi2.contains("*.log"));
-    assert!(gi2.contains("build/"));
-    assert!(gi2.contains(".xcpc/"));
-    assert_eq!(gi2.matches("build/").count(), 1);
+    assert_eq!(gi2, "*.log\nbuild/\n");
 }
 
 #[test]
@@ -1105,7 +1103,9 @@ fn watcher_ignores_internal_paths_and_filters_self_writes() {
     for ignored in [
         "",
         "build/out.pdf",
-        ".xcpc/oj_sync.db",
+        ".xcpc/cache/thumbs/abc.png",
+        ".xcpc/cache/vp-migrated.json",
+        ".xcpc/thumbs/legacy.png",
         ".git/HEAD",
         ".jj/working_copy/checkout",
         "problems/two-sum/.statement.md.tmp-123-0",
@@ -1118,6 +1118,10 @@ fn watcher_ignores_internal_paths_and_filters_self_writes() {
         "workspace.toml",
         "problems/two-sum/statement.md",
         "contests/live/contest.toml",
+        "training/vp/vp-20261205-abc.json",
+        ".xcpc/profile.toml",
+        ".xcpc/info.toml",
+        ".xcpc/theme.toml",
     ] {
         assert!(!should_ignore(kept), "should not ignore {kept:?}");
     }
@@ -1152,8 +1156,8 @@ fn watcher_ignores_internal_paths_and_filters_self_writes() {
     // 2. Ignored paths written directly must NOT emit any WatchEvent.
     fs::create_dir_all(ws.root().join("build")).unwrap();
     fs::write(ws.root().join("build/out.pdf"), b"%PDF").unwrap();
-    fs::create_dir_all(ws.root().join(".xcpc")).unwrap();
-    fs::write(ws.root().join(".xcpc/cache.db"), b"x").unwrap();
+    fs::create_dir_all(ws.root().join(".xcpc/cache")).unwrap();
+    fs::write(ws.root().join(".xcpc/cache/cache.db"), b"x").unwrap();
     fs::write(
         ws.root().join("problems/two-sum/.statement.md.tmp-99-0"),
         b"tmp",
@@ -1383,7 +1387,7 @@ fn list_assets_generates_cached_thumbnails_for_png_and_svg_and_falls_back_safely
     assert_eq!((big.width, big.height), (Some(600), Some(400)));
     let big_thumb = big.thumb_path.as_ref().expect("expected PNG thumbnail");
     assert!(big_thumb.is_file());
-    assert!(big_thumb.starts_with(ws.root().join(".xcpc/thumbs")));
+    assert!(big_thumb.starts_with(ws.root().join(".xcpc/cache/thumbs")));
     let (tw, th) = read_image_dimensions(big_thumb).unwrap();
     assert!(tw <= 336 && th <= 336, "thumb too big: {tw}x{th}");
 
@@ -1893,9 +1897,9 @@ fn preamble_lives_in_templates_and_is_reserved() {
         .unwrap_err();
     assert_eq!(err_install.code(), "invalid_file");
 
-    // Watcher ignores `.xcpc/*` completely (including legacy paths) and watches `templates/preamble.typ`.
-    assert!(watcher::should_ignore(".xcpc/preamble.typ"));
-    assert!(watcher::should_ignore(".xcpc/theme.toml"));
+    // Watcher ignores `.xcpc/cache/*` and watches portable `.xcpc/*.toml` and `templates/preamble.typ`.
+    assert!(watcher::should_ignore(".xcpc/cache/thumbs/abc.png"));
+    assert!(!watcher::should_ignore(".xcpc/theme.toml"));
     assert!(!watcher::should_ignore("templates/preamble.typ"));
 }
 
@@ -2997,4 +3001,280 @@ fn training_difficulty_round_trips_preserving_comments() {
             .code(),
         "read_only"
     );
+}
+
+#[test]
+fn vp_session_crud_id_validation_sorting_and_unknown_fields() {
+    let (dir, ws) = workspace();
+
+    for bad in [
+        "",
+        "../escape",
+        "a/b",
+        "a\\b",
+        "vp:colon",
+        "-leading",
+        ".hidden",
+    ] {
+        assert!(
+            check_vp_session_id(bad).is_err(),
+            "should reject invalid VP session id {bad:?}"
+        );
+    }
+    assert!(check_vp_session_id("vp-20261205-143012-a1b2c3").is_ok());
+    assert_eq!(sanitize_vp_session_id("vp:a1b2c3"), "vp-a1b2c3");
+
+    let mut extra = BTreeMap::new();
+    extra.insert("future_note".to_owned(), serde_json::json!("kept"));
+    let session = WorkspaceVpSessionFile {
+        schema_version: 1,
+        id: "vp-20261205-143012-a1b2c3".to_owned(),
+        contest_id: "srk:icpc-2025-shanghai".to_owned(),
+        contest_title: "ICPC Shanghai 2025".to_owned(),
+        team_name: "MyTeam".to_owned(),
+        started_at: 1_764_916_212,
+        ended_at: Some(1_764_934_212),
+        elapsed_seconds: 18_000,
+        apply_freeze: true,
+        rule_set: "original".to_owned(),
+        final_rank: Some(42),
+        final_medal: Some("gold".to_owned()),
+        solved_count: 2,
+        penalty_minutes: 120,
+        runs: vec![
+            WorkspaceVpRun {
+                id: "run-02".to_owned(),
+                problem_index: 1,
+                timestamp_seconds: 900,
+                status: "AC".to_owned(),
+                source: "manual".to_owned(),
+                external_run_id: None,
+                extra: BTreeMap::new(),
+            },
+            WorkspaceVpRun {
+                id: "run-01".to_owned(),
+                problem_index: 0,
+                timestamp_seconds: 420,
+                status: "WA".to_owned(),
+                source: "manual".to_owned(),
+                external_run_id: None,
+                extra: BTreeMap::from([("x_custom".to_owned(), serde_json::json!(7))]),
+            },
+            WorkspaceVpRun {
+                id: "run-00".to_owned(),
+                problem_index: 0,
+                timestamp_seconds: 420,
+                status: "AC".to_owned(),
+                source: "manual".to_owned(),
+                external_run_id: None,
+                extra: BTreeMap::new(),
+            },
+        ],
+        extra,
+    };
+
+    ws.write_vp_session(&session).unwrap();
+    let loaded = ws
+        .read_vp_session("vp-20261205-143012-a1b2c3")
+        .unwrap()
+        .expect("session should exist");
+    assert_eq!(
+        loaded.extra.get("future_note"),
+        Some(&serde_json::json!("kept"))
+    );
+    let run_ids: Vec<&str> = loaded.runs.iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(run_ids, vec!["run-00", "run-01", "run-02"]);
+    assert_eq!(
+        loaded.runs[1].extra.get("x_custom"),
+        Some(&serde_json::json!(7))
+    );
+
+    let all = ws.list_vp_sessions().unwrap();
+    assert_eq!(all.len(), 1);
+    assert!(ws.has_vp_session_files());
+
+    let ro = Workspace::open(dir.path(), true).unwrap();
+    assert_eq!(
+        ro.write_vp_session(&session).unwrap_err().code(),
+        "read_only"
+    );
+    assert_eq!(
+        ro.delete_vp_session(&session.id).unwrap_err().code(),
+        "read_only"
+    );
+
+    assert!(ws.delete_vp_session(&session.id).unwrap());
+    assert!(!ws.delete_vp_session(&session.id).unwrap());
+    assert!(ws.list_vp_sessions().unwrap().is_empty());
+}
+
+#[test]
+fn workspace_profile_and_info_toml_preserve_comments_and_exclude_machine_local() {
+    let dir = tempfile::tempdir().unwrap();
+    let training_ws = init_training_workspace(dir.path().join("training"), None).unwrap();
+    assert!(training_ws.root().join(".xcpc/profile.toml").is_file());
+    assert!(!training_ws.gitignore_ignores_whole_xcpc());
+
+    let authoring_ws = init_workspace(dir.path().join("authoring")).unwrap();
+    assert!(!authoring_ws.root().join(".xcpc/profile.toml").exists());
+
+    // `.gitignore` detector handles whole `.xcpc/` vs `.xcpc/cache/` and negation.
+    assert!(gitignore_text_ignores_whole_xcpc("build/\n.xcpc/\n"));
+    assert!(gitignore_text_ignores_whole_xcpc("/.xcpc\n"));
+    assert!(!gitignore_text_ignores_whole_xcpc("build/\n.xcpc/cache/\n"));
+    assert!(!gitignore_text_ignores_whole_xcpc(".xcpc/\n!.xcpc/\n"));
+
+    // Preserve comments & unknown fields on `profile.toml` write-back, and strip machine-local keys.
+    let initial = "\
+# user top comment
+schema_version = 1
+custom_flag = \"keep-me\"
+
+[practice]
+# practice comment
+root_dir = \"/secret/local/path\"
+editor_command = \"/usr/bin/my-editor {file}\"
+";
+    let profile = WorkspaceProfile {
+        schema_version: Some(1),
+        practice: Some(WorkspacePracticeProfile {
+            path_template_contest: Some("{platform}/{contest}/{index}".to_owned()),
+            editor_preset: Some("nvim".to_owned()),
+            ..Default::default()
+        }),
+        appearance: Some(WorkspaceAppearanceProfile {
+            theme_preset: Some("indigo-dusk".to_owned()),
+            language: Some("zh-CN".to_owned()),
+            ..Default::default()
+        }),
+        accounts: BTreeMap::from([("codeforces".to_owned(), "tourist".to_owned())]),
+        extensions: Some(WorkspaceExtensionsProfile {
+            repos: vec![WorkspaceExtensionRepo {
+                name: "Official".to_owned(),
+                url: "https://example.com/index.json".to_owned(),
+            }],
+            plugins: vec![WorkspaceExtensionPlugin {
+                id: "luogu".to_owned(),
+                enabled: true,
+            }],
+        }),
+    };
+    let rendered = write_workspace_profile_toml(Some(initial), &profile).unwrap();
+    assert!(rendered.contains("# user top comment"), "{rendered}");
+    assert!(rendered.contains("custom_flag = \"keep-me\""), "{rendered}");
+    assert!(!rendered.contains("root_dir"), "{rendered}");
+    assert!(!rendered.contains("editor_command"), "{rendered}");
+    let reparsed = parse_workspace_profile(&rendered).unwrap();
+    assert_eq!(
+        reparsed.accounts.get("codeforces").map(String::as_str),
+        Some("tourist")
+    );
+    assert_eq!(
+        reparsed
+            .appearance
+            .as_ref()
+            .and_then(|a| a.theme_preset.as_deref()),
+        Some("indigo-dusk")
+    );
+
+    // `info.toml` skips `local_board` and preserves comments + unknown keys.
+    let info_cfg = WorkspaceInfoConfig {
+        schema_version: Some(1),
+        sources: vec![
+            WorkspaceInfoSource {
+                id: "local:1".to_owned(),
+                kind: "local_board".to_owned(),
+                name: "Local".to_owned(),
+                url: "/tmp/a.srk.json".to_owned(),
+                enabled: true,
+                ttl_seconds: None,
+                filter: None,
+                config_json: None,
+            },
+            WorkspaceInfoSource {
+                id: "feed:blog".to_owned(),
+                kind: "feed_url".to_owned(),
+                name: "Blog".to_owned(),
+                url: "https://example.com/rss.xml".to_owned(),
+                enabled: true,
+                ttl_seconds: Some(1800),
+                filter: Some(WorkspaceInfoSourceFilter {
+                    exclude_keywords: vec!["ad".to_owned()],
+                    include_keywords: Vec::new(),
+                }),
+                config_json: None,
+            },
+        ],
+        custom_nav: vec![WorkspaceCustomNavEntry {
+            id: "nav-1".to_owned(),
+            category: "Tools".to_owned(),
+            title: "QOJ".to_owned(),
+            url: "https://qoj.ac".to_owned(),
+            description: "Archive".to_owned(),
+            tags: vec!["oj".to_owned()],
+        }],
+    };
+    let rendered_info =
+        write_workspace_info_toml(Some("# info comment\nkeep = 42\n"), &info_cfg).unwrap();
+    assert!(rendered_info.contains("# info comment"), "{rendered_info}");
+    assert!(rendered_info.contains("keep = 42"), "{rendered_info}");
+    assert!(!rendered_info.contains("local_board"), "{rendered_info}");
+    let parsed_info = parse_workspace_info_config(&rendered_info).unwrap();
+    assert_eq!(parsed_info.sources.len(), 1);
+    assert_eq!(parsed_info.sources[0].id, "feed:blog");
+    assert_eq!(parsed_info.custom_nav.len(), 1);
+    assert_eq!(parsed_info.custom_nav[0].title, "QOJ");
+}
+
+#[test]
+fn resolve_practice_template_three_tier_priority() {
+    let tmp = tempfile::tempdir().unwrap();
+    let practice_root = tmp.path().join("ws/practice");
+    let data_dir = tmp.path().join("data");
+    fs::create_dir_all(&practice_root).unwrap();
+    fs::create_dir_all(data_dir.join("practice")).unwrap();
+
+    // Tier 3: builtin
+    let r3 = resolve_practice_template(Some(&practice_root), Some(&data_dir));
+    assert_eq!(r3.source, PracticeTemplateSource::Builtin);
+    assert_eq!(r3.content, DEFAULT_PRACTICE_SKELETON);
+
+    // Tier 2: global
+    let global_path = global_practice_template_path(&data_dir);
+    fs::write(&global_path, "// global template\n").unwrap();
+    let r2 = resolve_practice_template(Some(&practice_root), Some(&data_dir));
+    assert_eq!(
+        r2.source,
+        PracticeTemplateSource::Global(global_path.clone())
+    );
+    assert_eq!(r2.content, "// global template\n");
+
+    // Tier 1: workspace overrides global
+    let ws_path = workspace_practice_template_path(&practice_root);
+    fs::write(&ws_path, "// workspace template\n").unwrap();
+    let r1 = resolve_practice_template(Some(&practice_root), Some(&data_dir));
+    assert_eq!(
+        r1.source,
+        PracticeTemplateSource::Workspace(ws_path.clone())
+    );
+    assert_eq!(r1.content, "// workspace template\n");
+
+    // Empty workspace template falls back to global
+    fs::write(&ws_path, "   \n").unwrap();
+    let r_fallback = resolve_practice_template(Some(&practice_root), Some(&data_dir));
+    assert_eq!(
+        r_fallback.source,
+        PracticeTemplateSource::Global(global_path)
+    );
+}
+
+#[test]
+fn workspace_agents_md_reflects_shared_tool_core_and_portable_layout() {
+    assert!(WORKSPACE_AGENTS_MD.contains("run_practice"));
+    assert!(WORKSPACE_AGENTS_MD.contains("stress_practice"));
+    assert!(WORKSPACE_AGENTS_MD.contains("training/vp/"));
+    assert!(WORKSPACE_AGENTS_MD.contains("practice/"));
+    assert!(WORKSPACE_AGENTS_MD.contains("template.cpp"));
+    assert!(WORKSPACE_AGENTS_MD.contains(".xcpc/"));
+    assert!(WORKSPACE_AGENTS_MD.contains("cache/"));
 }

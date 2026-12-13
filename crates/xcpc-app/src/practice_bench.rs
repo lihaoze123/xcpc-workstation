@@ -32,8 +32,26 @@ pub struct PracticeSettingsView {
     pub config: PracticeConfig,
     /// The effective root (`root_dir`, else `<workspace>/practice`); `None` when neither exists.
     pub root: Option<PathBuf>,
-    /// The user's `main.cpp` template file is in use (else the built-in one).
+    /// A custom `template.cpp` (workspace or global) is in use (else the built-in skeleton).
     pub custom_template: bool,
+    /// Path of the active custom `template.cpp`, if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub template_path: Option<PathBuf>,
+    /// Active template scope: `"workspace"`, `"global"`, or `"builtin"`.
+    pub template_scope: String,
+}
+
+/// Maximum UTF-8 bytes returned by [`State::practice_read_source`] (128 KiB, spec §4.1).
+pub const MAX_PRACTICE_READ_SOURCE_BYTES: usize = 128 * 1024;
+
+/// Read-only inline source preview returned by [`State::practice_read_source`] (spec §4.1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PracticeSourcePreview {
+    pub exists: bool,
+    pub file_name: String,
+    pub code: String,
+    pub total_lines: usize,
+    pub truncated: bool,
 }
 
 /// One local problem plus its 做题 status key.
@@ -397,10 +415,30 @@ pub fn split_command_template(raw: &str) -> Vec<String> {
 }
 
 impl State {
-    /// The saved practice settings (`prefs.json` → `practice`).
+    /// The effective practice settings (`prefs.json` → `practice`, overlaid with active
+    /// `.xcpc/profile.toml` `[practice]` and 3-tier `template.cpp` resolution).
     pub fn practice_config(&self) -> PracticeConfig {
-        let mut config = self.core.lock().unwrap().prefs.practice.clone();
-        apply_template_file(&mut config, self.data_dir.as_deref());
+        let base = self.core.lock().unwrap().prefs.practice.clone();
+        let mut config = if let Some(profile) = self.active_workspace_profile() {
+            crate::workspace_config::merge_practice_config_with_profile(&base, &profile)
+        } else {
+            base
+        };
+        let ws = self.practice_ws();
+        let has_custom = config
+            .root_dir
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty());
+        let effective_root = if has_custom || ws.is_some() {
+            Some(config.resolve_root_dir(ws.as_ref().map(Workspace::root)))
+        } else {
+            None
+        };
+        let resolved = xcpc_storage::resolve_practice_template(
+            effective_root.as_deref(),
+            self.data_dir.as_deref(),
+        );
+        config.skeleton_default = resolved.content;
         config
     }
 
@@ -413,11 +451,20 @@ impl State {
         let _ = xcpc_judge::setup_editor_configs(&opts);
     }
 
-    /// 设置 → 做题 → 「main.cpp 模板」「编辑」: creates the template file from the current
-    /// template when missing, then opens it in the configured editor.
+    /// 设置 → 做题 → 「main.cpp 模板」「编辑」: prefers `<effective_practice_root>/template.cpp`
+    /// when a writable workspace is open (falling back to `<dataDir>/practice/template.cpp`),
+    /// initializes it from the currently active template when missing, and opens it in the editor.
     pub fn practice_template_edit(&self) -> JsonReportResultJs {
-        let Some(path) = practice_template_path(self.data_dir.as_deref()) else {
-            return err_json("data_dir", "数据目录不可用。");
+        let ws = self.practice_ws();
+        let path = if ws.as_ref().is_some_and(|w| !w.is_read_only())
+            && let Some(root) = self.practice_root()
+        {
+            xcpc_storage::workspace_practice_template_path(&root)
+        } else {
+            let Some(global) = practice_template_path(self.data_dir.as_deref()) else {
+                return err_json("data_dir", "数据目录不可用。");
+            };
+            global
         };
         if !path.is_file() {
             let text = self.practice_config().skeleton_default;
@@ -446,9 +493,24 @@ impl State {
         spawn_editor(&program, &args, &parent)
     }
 
-    /// Deletes the template file so new problems use the built-in template again.
+    /// Deletes the workspace `template.cpp` if present (when writable), else deletes the global
+    /// `<dataDir>/practice/template.cpp` so new problems fall back to the next tier.
     pub fn practice_template_reset(&self) -> JsonReportResultJs {
-        if let Some(path) = practice_template_path(self.data_dir.as_deref()) {
+        let ws = self.practice_ws();
+        let removed_ws = if ws.as_ref().is_some_and(|w| !w.is_read_only())
+            && let Some(root) = self.practice_root()
+        {
+            let ws_tpl = xcpc_storage::workspace_practice_template_path(&root);
+            if ws_tpl.is_file() {
+                let _ = std::fs::remove_file(&ws_tpl);
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        if !removed_ws && let Some(path) = practice_template_path(self.data_dir.as_deref()) {
             let _ = std::fs::remove_file(path);
         }
         self.practice_settings()
@@ -508,11 +570,22 @@ impl State {
 
     /// 设置 → 做题: the settings and the effective root.
     pub fn practice_settings(&self) -> JsonReportResultJs {
+        let root = self.practice_root();
+        let resolved =
+            xcpc_storage::resolve_practice_template(root.as_deref(), self.data_dir.as_deref());
+        let (custom_template, template_path, template_scope) = match resolved.source {
+            xcpc_storage::PracticeTemplateSource::Workspace(p) => {
+                (true, Some(p), "workspace".to_owned())
+            }
+            xcpc_storage::PracticeTemplateSource::Global(p) => (true, Some(p), "global".to_owned()),
+            xcpc_storage::PracticeTemplateSource::Builtin => (false, None, "builtin".to_owned()),
+        };
         ok_json(&PracticeSettingsView {
             config: self.practice_config(),
-            root: self.practice_root(),
-            custom_template: practice_template_path(self.data_dir.as_deref())
-                .is_some_and(|p| p.is_file()),
+            root,
+            custom_template,
+            template_path,
+            template_scope,
         })
     }
 
@@ -688,10 +761,56 @@ impl State {
             .collect();
         {
             let mut core = self.core.lock().unwrap();
-            core.prefs.set_practice_config(config);
+            core.prefs.set_practice_config(config.clone());
             core.prefs.persist(self.data_dir.as_deref());
         }
+        self.write_back_workspace_practice(&config);
         self.practice_settings()
+    }
+
+    /// Lightweight read-only source preview for `PracticeDetailPane` (spec §4.1).
+    ///
+    /// Sandboxed via [`Self::practice_dir`]: `dir` must lie inside the active practice root
+    /// and contain `meta.toml`. Reads `meta.effective_source_file()` (default `main.cpp`),
+    /// capping returned content at 128 KiB on a UTF-8 char boundary.
+    pub fn practice_read_source(&self, dir: &str) -> JsonReportResultJs {
+        let (_, dir_path) = match self.practice_dir(dir) {
+            Ok(pair) => pair,
+            Err(e) => return e,
+        };
+        let file_name = effective_source_file_in(&dir_path);
+        let source_path = dir_path.join(&file_name);
+        if !source_path.is_file() {
+            return ok_json(&PracticeSourcePreview {
+                exists: false,
+                file_name,
+                code: String::new(),
+                total_lines: 0,
+                truncated: false,
+            });
+        }
+        let raw = match std::fs::read(&source_path) {
+            Ok(b) => b,
+            Err(e) => return err_json("io", format!("无法读取源码文件：{e}")),
+        };
+        let text = String::from_utf8_lossy(&raw);
+        let total_lines = text.lines().count();
+        let (code, truncated) = if text.len() > MAX_PRACTICE_READ_SOURCE_BYTES {
+            let mut end = MAX_PRACTICE_READ_SOURCE_BYTES;
+            while end > 0 && !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            (text[..end].to_owned(), true)
+        } else {
+            (text.into_owned(), false)
+        };
+        ok_json(&PracticeSourcePreview {
+            exists: true,
+            file_name,
+            code,
+            total_lines,
+            truncated,
+        })
     }
 
     /// 训练 → 做题 → 本地: every problem directory under the root.

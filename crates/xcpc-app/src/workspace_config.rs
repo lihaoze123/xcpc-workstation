@@ -1,0 +1,751 @@
+//! Workspace portable personal configuration (`.xcpc/profile.toml`, `.xcpc/info.toml`,
+//! `.xcpc/theme.toml`): activation, layered merge with `<dataDir>`, `toml_edit` write-back,
+//! `.gitignore` check, and missing-extensions diff (spec §2.4).
+
+use std::collections::{BTreeMap, HashSet};
+use std::path::Path;
+use std::str::FromStr;
+
+use serde::Serialize;
+use xcpc_info::{
+    CustomNavInput, DB_FILENAME, DEFAULT_TTL_SECONDS, InfoService, InfoSource,
+    LocalizedText as InfoLocalizedText, SourceFilter, SourceKind,
+};
+use xcpc_plugin::{PluginManager, official_repo_url};
+use xcpc_storage::{
+    PracticeConfig, WORKSPACE_CONFIG_SCHEMA_VERSION, WORKSPACE_INFO_REL_PATH,
+    WORKSPACE_PROFILE_REL_PATH, WORKSPACE_THEME_REL_PATH, Workspace, WorkspaceAppearanceProfile,
+    WorkspaceCustomNavEntry, WorkspaceExtensionPlugin, WorkspaceExtensionRepo,
+    WorkspaceExtensionsProfile, WorkspaceInfoConfig, WorkspaceInfoSource,
+    WorkspaceInfoSourceFilter, WorkspacePracticeProfile, WorkspaceProfile,
+    gitignore_ignores_whole_xcpc,
+};
+use xcpc_sync::SyncConfig;
+
+use crate::info::{err_json, ok_json};
+use crate::state::State;
+use crate::theme_config;
+use crate::types::{AppPrefsJs, JsonReportResultJs};
+
+/// Built-in plugin IDs that are always bundled and excluded from `.xcpc/profile.toml`
+/// `[extensions].plugins` and missing-extension checks.
+pub const BUILTIN_PLUGIN_IDS: &[&str] = &["codeforces", "atcoder", "xcpc-official"];
+
+/// Returns `true` if `plugin_id` is a built-in plugin bundled with XCPC Workstation.
+pub fn is_builtin_plugin_id(plugin_id: &str) -> bool {
+    let lower = plugin_id.trim().to_ascii_lowercase();
+    BUILTIN_PLUGIN_IDS.iter().any(|&b| b == lower)
+}
+
+/// Workspace portable-config status returned to the desktop UI and CLI.
+#[derive(Debug, Clone, Serialize)]
+pub struct WorkspaceProfileStatus {
+    pub active: bool,
+    pub has_profile_file: bool,
+    pub has_info_file: bool,
+    pub has_theme_file: bool,
+    pub gitignore_ignores_xcpc: bool,
+    pub read_only: bool,
+}
+
+/// Diff between `.xcpc/profile.toml` `[extensions]` and the local machine's installed plugins/repos.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct WorkspaceMissingExtensions {
+    pub active: bool,
+    pub missing_repos: Vec<WorkspaceExtensionRepo>,
+    pub missing_plugins: Vec<WorkspaceExtensionPlugin>,
+}
+
+/// Overlays portable `[appearance]` fields from `.xcpc/profile.toml` onto global `AppPrefsJs`.
+/// Never touches machine-local paths or transient session/window state.
+pub fn merge_app_prefs_with_profile(base: &AppPrefsJs, profile: &WorkspaceProfile) -> AppPrefsJs {
+    let mut out = base.clone();
+    let Some(ref app) = profile.appearance else {
+        return out;
+    };
+    if let Some(ref lang) = app.language {
+        out.language = Some(lang.clone());
+    }
+    if let Some(ref order) = app.nav_order {
+        out.nav_order = order.clone();
+    }
+    if let Some(ref hidden) = app.nav_hidden {
+        out.nav_hidden = hidden.clone();
+    }
+    if let Some(ref pg) = app.practice_group_by {
+        out.practice_group_by = Some(pg.clone());
+    }
+    if let Some(ref lg) = app.library_group_by {
+        out.library_group_by = Some(lg.clone());
+    }
+    if let Some(enabled) = app.ai_enabled {
+        out.ai_enabled = enabled;
+    }
+    if let Some(ref mode) = app.ai_mode {
+        out.ai_mode = Some(mode.clone());
+    }
+    out
+}
+
+/// Overlays portable `[practice]` fields from `.xcpc/profile.toml` onto global `PracticeConfig`.
+/// Strictly preserves machine-local `root_dir` and `editor_command` from `base`.
+pub fn merge_practice_config_with_profile(
+    base: &PracticeConfig,
+    profile: &WorkspaceProfile,
+) -> PracticeConfig {
+    let mut out = base.clone();
+    let Some(ref p) = profile.practice else {
+        return out;
+    };
+    if let Some(ref v) = p.path_template_contest
+        && !v.trim().is_empty()
+    {
+        out.path_template_contest = v.clone();
+    }
+    if let Some(ref v) = p.path_template_single
+        && !v.trim().is_empty()
+    {
+        out.path_template_single = v.clone();
+    }
+    if let Some(ref v) = p.path_template_vp
+        && !v.trim().is_empty()
+    {
+        out.path_template_vp = v.clone();
+    }
+    if let Some(ref v) = p.source_file_template
+        && !v.trim().is_empty()
+    {
+        out.source_file_template = v.clone();
+    }
+    if let Some(v) = p.companion_enabled {
+        out.companion_enabled = v;
+    }
+    if let Some(ref ports) = p.companion_ports
+        && !ports.is_empty()
+    {
+        out.companion_ports = ports.clone();
+    }
+    if let Some(ref action) = p.companion_action
+        && !action.trim().is_empty()
+    {
+        out.companion_action = action.clone();
+    }
+    if let Some(ref preset) = p.editor_preset
+        && !preset.trim().is_empty()
+    {
+        out.editor_preset = preset.clone();
+    }
+    if let Some(ref aliases) = p.platform_aliases
+        && !aliases.is_empty()
+    {
+        out.platform_aliases = aliases.clone();
+    }
+    out
+}
+
+/// Builds the portable `[practice]` section from a `PracticeConfig`, excluding `root_dir`
+/// and `editor_command`.
+pub fn practice_config_to_profile(config: &PracticeConfig) -> WorkspacePracticeProfile {
+    WorkspacePracticeProfile {
+        path_template_contest: Some(config.path_template_contest.clone()),
+        path_template_single: Some(config.path_template_single.clone()),
+        path_template_vp: Some(config.path_template_vp.clone()),
+        source_file_template: Some(config.source_file_template.clone()),
+        companion_enabled: Some(config.companion_enabled),
+        companion_ports: Some(config.companion_ports.clone()),
+        companion_action: Some(config.companion_action.clone()),
+        editor_preset: Some(config.editor_preset.clone()),
+        platform_aliases: Some(config.platform_aliases.clone()),
+    }
+}
+
+/// Builds the portable `[appearance]` section from `AppPrefsJs` and optional `theme_preset`.
+pub fn app_prefs_to_appearance_profile(
+    prefs: &AppPrefsJs,
+    theme_preset: Option<String>,
+) -> WorkspaceAppearanceProfile {
+    WorkspaceAppearanceProfile {
+        theme_preset,
+        language: prefs.language.clone(),
+        nav_order: Some(prefs.nav_order.clone()),
+        nav_hidden: Some(prefs.nav_hidden.clone()),
+        practice_group_by: prefs.practice_group_by.clone(),
+        library_group_by: prefs.library_group_by.clone(),
+        ai_enabled: Some(prefs.ai_enabled),
+        ai_mode: prefs.ai_mode.clone(),
+    }
+}
+
+/// Applies public OJ handles from `.xcpc/profile.toml` `[accounts]` into `<dataDir>/sync_config.json`.
+/// Never touches credentials or cookies.
+pub fn apply_workspace_profile_accounts_to_sync(profile: &WorkspaceProfile, data_dir: &Path) {
+    if profile.accounts.is_empty() {
+        return;
+    }
+    let Ok(mut cfg) = SyncConfig::load(data_dir) else {
+        return;
+    };
+    let mut changed = false;
+    for (platform, handle) in &profile.accounts {
+        let p = platform.trim().to_ascii_lowercase();
+        let h = handle.trim();
+        if p.is_empty() || h.is_empty() {
+            continue;
+        }
+        if cfg.handle_for(&p) != Some(h) {
+            cfg.set_handle(&p, h);
+            changed = true;
+        }
+    }
+    if changed {
+        let _ = cfg.save(data_dir);
+    }
+}
+
+fn is_portable_info_source(src: &InfoSource) -> bool {
+    if src.plugin_id.is_some() {
+        return false;
+    }
+    matches!(
+        src.kind,
+        SourceKind::FeedUrl
+            | SourceKind::NavUrl
+            | SourceKind::DeclarativeFeed
+            | SourceKind::XcpcioBoard
+            | SourceKind::ClicsBoard
+            | SourceKind::SrkBoard
+    )
+}
+
+/// Idempotently imports `.xcpc/info.toml` custom sources and custom nav entries into `info.db`.
+pub fn sync_workspace_info_into_db(ws: &Workspace, svc: &InfoService) -> Result<(), String> {
+    let Some(cfg) = ws.read_workspace_info_config().map_err(|e| e.to_string())? else {
+        return Ok(());
+    };
+
+    let existing_sources: BTreeMap<String, InfoSource> = svc
+        .list_sources(None, false)
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .map(|s| (s.id.clone(), s))
+        .collect();
+
+    for src in &cfg.sources {
+        let Ok(kind) = SourceKind::from_str(src.kind.trim()) else {
+            continue;
+        };
+        if matches!(
+            kind,
+            SourceKind::LocalBoard
+                | SourceKind::PluginFeed
+                | SourceKind::PluginNav
+                | SourceKind::PluginBoard
+        ) {
+            continue;
+        }
+        if src.id.trim().is_empty() || src.url.trim().is_empty() {
+            continue;
+        }
+        let existing = existing_sources.get(&src.id);
+        let filter = src
+            .filter
+            .as_ref()
+            .map(|f| SourceFilter {
+                exclude_keywords: f.exclude_keywords.clone(),
+                include_keywords: f.include_keywords.clone(),
+            })
+            .unwrap_or_default();
+        let info_source = InfoSource {
+            id: src.id.clone(),
+            kind,
+            name: InfoLocalizedText::Plain(src.name.clone()),
+            url: Some(src.url.clone()),
+            plugin_id: None,
+            enabled: src.enabled,
+            ttl_seconds: src.ttl_seconds.unwrap_or(DEFAULT_TTL_SECONDS).max(60),
+            etag: existing.and_then(|e| e.etag.clone()),
+            last_modified: existing.and_then(|e| e.last_modified.clone()),
+            body_hash: existing.and_then(|e| e.body_hash.clone()),
+            last_synced_at: existing.and_then(|e| e.last_synced_at),
+            last_error: existing.and_then(|e| e.last_error.clone()),
+            consecutive_failures: existing.map(|e| e.consecutive_failures).unwrap_or(0),
+            next_retry_at: existing.and_then(|e| e.next_retry_at),
+            config_json: src.config_json.clone(),
+            filter,
+            created_at: existing.map(|e| e.created_at).unwrap_or(0),
+        };
+        let _ = svc.upsert_portable_source(&info_source);
+    }
+
+    for nav in &cfg.custom_nav {
+        if nav.id.trim().is_empty() || nav.title.trim().is_empty() || nav.url.trim().is_empty() {
+            continue;
+        }
+        let input = CustomNavInput {
+            category: Some(nav.category.clone()),
+            title: nav.title.clone(),
+            url: Some(nav.url.clone()),
+            description: Some(nav.description.clone()),
+            tags: nav.tags.clone(),
+            copy_value: None,
+            copy_label: None,
+            meta: None,
+            note: None,
+            detail: None,
+        };
+        let _ = svc.upsert_custom_nav_with_id(&nav.id, &input);
+    }
+
+    Ok(())
+}
+
+/// Exports user-defined portable sources (excluding plugin sources and `local_board`) and
+/// custom nav entries from `info.db` into `<workspace>/.xcpc/info.toml`.
+pub fn export_info_db_to_workspace(ws: &Workspace, svc: &InfoService) -> Result<(), String> {
+    if ws.is_read_only() {
+        return Ok(());
+    }
+    let sources: Vec<WorkspaceInfoSource> = svc
+        .list_sources(None, false)
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .filter(is_portable_info_source)
+        .filter_map(|s| {
+            let url = s.url?;
+            let filter =
+                if s.filter.exclude_keywords.is_empty() && s.filter.include_keywords.is_empty() {
+                    None
+                } else {
+                    Some(WorkspaceInfoSourceFilter {
+                        exclude_keywords: s.filter.exclude_keywords,
+                        include_keywords: s.filter.include_keywords,
+                    })
+                };
+            Some(WorkspaceInfoSource {
+                id: s.id,
+                kind: s.kind.as_str().to_owned(),
+                name: s.name.resolve("zh").to_owned(),
+                url,
+                enabled: s.enabled,
+                ttl_seconds: Some(s.ttl_seconds),
+                filter,
+                config_json: s.config_json,
+            })
+        })
+        .collect();
+
+    let custom_nav: Vec<WorkspaceCustomNavEntry> = svc
+        .list_custom_nav()
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .filter_map(|n| {
+            let url = n.url?;
+            Some(WorkspaceCustomNavEntry {
+                id: n.id,
+                category: n.category,
+                title: n.title,
+                url,
+                description: n.description,
+                tags: n.tags,
+            })
+        })
+        .collect();
+
+    let cfg = WorkspaceInfoConfig {
+        schema_version: Some(WORKSPACE_CONFIG_SCHEMA_VERSION),
+        sources,
+        custom_nav,
+    };
+    ws.write_workspace_info_config(&cfg)
+        .map_err(|e| e.to_string())
+}
+
+/// Computes missing repos and external plugins declared in `<workspace>/.xcpc/profile.toml`
+/// relative to the local machine's `PluginManager`, ignoring built-ins (`codeforces`,
+/// `atcoder`, `xcpc-official`).
+pub fn compute_missing_extensions(
+    ws: &Workspace,
+    data_dir: &Path,
+) -> Result<WorkspaceMissingExtensions, String> {
+    let Some(profile) = ws.read_workspace_profile().map_err(|e| e.to_string())? else {
+        return Ok(WorkspaceMissingExtensions {
+            active: false,
+            missing_repos: Vec::new(),
+            missing_plugins: Vec::new(),
+        });
+    };
+    let Some(ext) = profile.extensions else {
+        return Ok(WorkspaceMissingExtensions {
+            active: true,
+            missing_repos: Vec::new(),
+            missing_plugins: Vec::new(),
+        });
+    };
+
+    let pm = PluginManager::new(data_dir.to_path_buf());
+    let installed_ids: HashSet<String> = pm
+        .list_plugins()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|p| p.manifest.id.to_ascii_lowercase())
+        .collect();
+    let configured_repo_urls: HashSet<String> = pm
+        .list_repos()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|r| r.url.trim().to_owned())
+        .collect();
+    let official_url = official_repo_url();
+
+    let mut seen_repos = HashSet::new();
+    let missing_repos: Vec<WorkspaceExtensionRepo> = ext
+        .repos
+        .into_iter()
+        .filter(|r| {
+            let url = r.url.trim();
+            !url.is_empty()
+                && url != official_url
+                && !configured_repo_urls.contains(url)
+                && seen_repos.insert(url.to_owned())
+        })
+        .collect();
+
+    let mut seen_plugins = HashSet::new();
+    let missing_plugins: Vec<WorkspaceExtensionPlugin> = ext
+        .plugins
+        .into_iter()
+        .filter(|p| {
+            let id = p.id.trim().to_ascii_lowercase();
+            !id.is_empty()
+                && !is_builtin_plugin_id(&id)
+                && !installed_ids.contains(&id)
+                && seen_plugins.insert(id)
+        })
+        .collect();
+
+    Ok(WorkspaceMissingExtensions {
+        active: true,
+        missing_repos,
+        missing_plugins,
+    })
+}
+
+/// Snapshots the local machine's installed external plugins and configured repos into
+/// [`WorkspaceExtensionsProfile`] (excluding built-in plugins).
+pub fn snapshot_extensions_profile(data_dir: &Path) -> WorkspaceExtensionsProfile {
+    let pm = PluginManager::new(data_dir.to_path_buf());
+    let repos = pm
+        .list_repos()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|r| WorkspaceExtensionRepo {
+            name: r.name.unwrap_or_default(),
+            url: r.url,
+        })
+        .collect();
+    let mut plugins: Vec<WorkspaceExtensionPlugin> = pm
+        .list_plugins()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|p| {
+            !matches!(p.origin, xcpc_plugin::PluginOrigin::Builtin)
+                && !is_builtin_plugin_id(&p.manifest.id)
+        })
+        .map(|p| WorkspaceExtensionPlugin {
+            id: p.manifest.id,
+            enabled: p.enabled,
+        })
+        .collect();
+    plugins.sort_by(|a, b| a.id.cmp(&b.id));
+    WorkspaceExtensionsProfile { repos, plugins }
+}
+
+impl State {
+    /// Returns whether portable `.xcpc/` workspace config is currently active for the open workspace.
+    pub fn workspace_profile_active(&self) -> bool {
+        self.core.lock().unwrap().workspace_profile_active
+    }
+
+    /// Reads the active workspace's `.xcpc/profile.toml` if workspace profile sync is active.
+    pub(crate) fn active_workspace_profile(&self) -> Option<WorkspaceProfile> {
+        let (active, ws) = {
+            let core = self.core.lock().unwrap();
+            (core.workspace_profile_active, core.workspace.clone())
+        };
+        if !active {
+            return None;
+        }
+        ws?.read_workspace_profile().ok().flatten()
+    }
+
+    /// Called by `install_workspace`: activates workspace profile if `.xcpc/profile.toml` or
+    /// `.xcpc/info.toml` exists, merges accounts and custom info into `<dataDir>`, and runs
+    /// one-time idempotent legacy VP migration.
+    pub(crate) fn sync_workspace_on_open(&self, ws: &Workspace) {
+        let active = ws.has_workspace_profile_files();
+        let nav_hidden = {
+            let mut core = self.core.lock().unwrap();
+            core.workspace_profile_active = active;
+            core.prefs.app.nav_hidden.clone()
+        };
+
+        let Some(ref data_dir) = self.data_dir else {
+            return;
+        };
+
+        if active {
+            if let Ok(Some(profile)) = ws.read_workspace_profile() {
+                apply_workspace_profile_accounts_to_sync(&profile, data_dir);
+            }
+            let db_path = data_dir.join(DB_FILENAME);
+            if let Ok(svc) = InfoService::open(&db_path) {
+                let _ = sync_workspace_info_into_db(ws, &svc);
+            }
+        }
+
+        if !ws.is_read_only() {
+            let db_path = data_dir.join(DB_FILENAME);
+            let _ = crate::vp_store::migrate_legacy_vp_sessions(ws, &db_path, &nav_hidden);
+        }
+    }
+
+    /// Status of workspace portable config (`.xcpc/`) for the currently open workspace.
+    pub fn workspace_profile_status(&self) -> JsonReportResultJs {
+        let (active, ws) = {
+            let core = self.core.lock().unwrap();
+            (core.workspace_profile_active, core.workspace.clone())
+        };
+        let Some(ws) = ws else {
+            return ok_json(&WorkspaceProfileStatus {
+                active: false,
+                has_profile_file: false,
+                has_info_file: false,
+                has_theme_file: false,
+                gitignore_ignores_xcpc: false,
+                read_only: false,
+            });
+        };
+        ok_json(&WorkspaceProfileStatus {
+            active,
+            has_profile_file: ws.root().join(WORKSPACE_PROFILE_REL_PATH).is_file(),
+            has_info_file: ws.root().join(WORKSPACE_INFO_REL_PATH).is_file(),
+            has_theme_file: ws.root().join(WORKSPACE_THEME_REL_PATH).is_file(),
+            gitignore_ignores_xcpc: gitignore_ignores_whole_xcpc(ws.root()),
+            read_only: ws.is_read_only(),
+        })
+    }
+
+    /// Enables or disables saving personal config into the active workspace's `.xcpc/` directory.
+    ///
+    /// - Enabling snapshots current non-sensitive global config into `.xcpc/profile.toml` (and
+    ///   `.xcpc/info.toml` if any custom sources/nav exist) and activates write-back.
+    /// - Disabling stops write-back without deleting existing `.xcpc/*` files.
+    pub fn set_workspace_profile_enabled(&self, enabled: bool) -> JsonReportResultJs {
+        let ws = {
+            let core = self.core.lock().unwrap();
+            core.workspace.clone()
+        };
+        let Some(ws) = ws else {
+            return err_json("no_workspace", "请先打开工作区。");
+        };
+        if !enabled {
+            self.core.lock().unwrap().workspace_profile_active = false;
+            return self.workspace_profile_status();
+        }
+        if ws.is_read_only() {
+            return err_json("read_only", "工作区以只读方式打开，无法写入 .xcpc/ 配置。");
+        }
+
+        let (prefs, practice) = {
+            let core = self.core.lock().unwrap();
+            (core.prefs.app.clone(), core.prefs.practice.clone())
+        };
+        let theme_preset = theme_config::load_theme_overrides(self.data_dir.as_deref()).preset;
+        let accounts = self
+            .data_dir
+            .as_deref()
+            .and_then(|d| SyncConfig::load(d).ok())
+            .map(|c| c.handles)
+            .unwrap_or_default();
+        let extensions = self.data_dir.as_deref().map(snapshot_extensions_profile);
+
+        let profile = WorkspaceProfile {
+            schema_version: Some(WORKSPACE_CONFIG_SCHEMA_VERSION),
+            practice: Some(practice_config_to_profile(&practice)),
+            appearance: Some(app_prefs_to_appearance_profile(&prefs, theme_preset)),
+            accounts,
+            extensions,
+        };
+        if let Err(e) = ws.write_workspace_profile(&profile) {
+            return err_json(e.code(), e.to_string());
+        }
+
+        if let Some(ref data_dir) = self.data_dir
+            && let Ok(svc) = InfoService::open(data_dir.join(DB_FILENAME))
+        {
+            let _ = export_info_db_to_workspace(&ws, &svc);
+        }
+
+        self.core.lock().unwrap().workspace_profile_active = true;
+        self.workspace_profile_status()
+    }
+
+    /// Returns missing repos and external plugins declared in `.xcpc/profile.toml` compared
+    /// to the local machine's installed extensions (ignoring built-ins).
+    pub fn workspace_missing_extensions(&self) -> JsonReportResultJs {
+        let (active, ws) = {
+            let core = self.core.lock().unwrap();
+            (core.workspace_profile_active, core.workspace.clone())
+        };
+        let (Some(ws), Some(data_dir)) = (ws, self.data_dir.as_deref()) else {
+            return ok_json(&WorkspaceMissingExtensions::default());
+        };
+        if !active {
+            return ok_json(&WorkspaceMissingExtensions::default());
+        }
+        match compute_missing_extensions(&ws, data_dir) {
+            Ok(diff) => ok_json(&diff),
+            Err(e) => err_json("invalid_profile", e),
+        }
+    }
+
+    /// Writes portable `[appearance]` changes back to `.xcpc/profile.toml` when active & writable.
+    pub(crate) fn write_back_workspace_appearance(
+        &self,
+        prefs: &AppPrefsJs,
+        theme_preset: Option<String>,
+    ) {
+        let (active, ws) = {
+            let core = self.core.lock().unwrap();
+            (core.workspace_profile_active, core.workspace.clone())
+        };
+        if !active {
+            return;
+        }
+        let Some(ws) = ws.filter(|w| !w.is_read_only()) else {
+            return;
+        };
+        let mut profile = ws
+            .read_workspace_profile()
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        let existing_preset = profile
+            .appearance
+            .as_ref()
+            .and_then(|a| a.theme_preset.clone());
+        profile.appearance = Some(app_prefs_to_appearance_profile(
+            prefs,
+            theme_preset.or(existing_preset),
+        ));
+        let _ = ws.write_workspace_profile(&profile);
+    }
+
+    /// Writes `appearance.theme_preset` back to `.xcpc/profile.toml` when active & writable.
+    pub(crate) fn write_back_workspace_theme_preset(&self, preset: &str) {
+        let (active, ws) = {
+            let core = self.core.lock().unwrap();
+            (core.workspace_profile_active, core.workspace.clone())
+        };
+        if !active {
+            return;
+        }
+        let Some(ws) = ws.filter(|w| !w.is_read_only()) else {
+            return;
+        };
+        let mut profile = ws
+            .read_workspace_profile()
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        let mut app = profile.appearance.unwrap_or_default();
+        app.theme_preset = Some(preset.to_owned());
+        profile.appearance = Some(app);
+        let _ = ws.write_workspace_profile(&profile);
+    }
+
+    /// Writes portable `[practice]` changes back to `.xcpc/profile.toml` when active & writable.
+    pub(crate) fn write_back_workspace_practice(&self, config: &PracticeConfig) {
+        let (active, ws) = {
+            let core = self.core.lock().unwrap();
+            (core.workspace_profile_active, core.workspace.clone())
+        };
+        if !active {
+            return;
+        }
+        let Some(ws) = ws.filter(|w| !w.is_read_only()) else {
+            return;
+        };
+        let mut profile = ws
+            .read_workspace_profile()
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        profile.practice = Some(practice_config_to_profile(config));
+        let _ = ws.write_workspace_profile(&profile);
+    }
+
+    /// Writes public OJ handles back to `.xcpc/profile.toml` `[accounts]` when active & writable.
+    pub(crate) fn write_back_workspace_accounts(&self) {
+        let (active, ws) = {
+            let core = self.core.lock().unwrap();
+            (core.workspace_profile_active, core.workspace.clone())
+        };
+        if !active {
+            return;
+        }
+        let (Some(ws), Some(data_dir)) =
+            (ws.filter(|w| !w.is_read_only()), self.data_dir.as_deref())
+        else {
+            return;
+        };
+        let Ok(cfg) = SyncConfig::load(data_dir) else {
+            return;
+        };
+        let mut profile = ws
+            .read_workspace_profile()
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        profile.accounts = cfg.handles;
+        let _ = ws.write_workspace_profile(&profile);
+    }
+
+    /// Writes installed external plugins & repos back to `.xcpc/profile.toml` `[extensions]`.
+    pub(crate) fn write_back_workspace_extensions(&self) {
+        let (active, ws) = {
+            let core = self.core.lock().unwrap();
+            (core.workspace_profile_active, core.workspace.clone())
+        };
+        if !active {
+            return;
+        }
+        let (Some(ws), Some(data_dir)) =
+            (ws.filter(|w| !w.is_read_only()), self.data_dir.as_deref())
+        else {
+            return;
+        };
+        let mut profile = ws
+            .read_workspace_profile()
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        profile.extensions = Some(snapshot_extensions_profile(data_dir));
+        let _ = ws.write_workspace_profile(&profile);
+    }
+
+    /// Writes custom info sources & custom nav back to `.xcpc/info.toml` when active & writable.
+    pub(crate) fn write_back_workspace_info(&self, svc: &InfoService) {
+        let (active, ws) = {
+            let core = self.core.lock().unwrap();
+            (core.workspace_profile_active, core.workspace.clone())
+        };
+        if !active {
+            return;
+        }
+        let Some(ws) = ws.filter(|w| !w.is_read_only()) else {
+            return;
+        };
+        let _ = export_info_db_to_workspace(&ws, svc);
+    }
+}

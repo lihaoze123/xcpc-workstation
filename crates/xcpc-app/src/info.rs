@@ -1263,7 +1263,10 @@ impl State {
             Err((code, msg)) => return err_json(code, msg),
         };
         match svc.add_feed_source(url, name, ttl_seconds) {
-            Ok(source) => ok_json(&source),
+            Ok(source) => {
+                self.write_back_workspace_info(&svc);
+                ok_json(&source)
+            }
             Err(e) => err_json(info_err_code(&e), e.to_string()),
         }
     }
@@ -1279,7 +1282,10 @@ impl State {
             Err((code, msg)) => return err_json(code, msg),
         };
         match svc.add_nav_source(url_or_path, name, ttl_seconds) {
-            Ok(source) => ok_json(&source),
+            Ok(source) => {
+                self.write_back_workspace_info(&svc);
+                ok_json(&source)
+            }
             Err(e) => err_json(info_err_code(&e), e.to_string()),
         }
     }
@@ -1298,7 +1304,10 @@ impl State {
             Err((code, msg)) => return err_json(code, msg),
         };
         match svc.add_declarative_feed(&spec, None) {
-            Ok(source) => ok_json(&source),
+            Ok(source) => {
+                self.write_back_workspace_info(&svc);
+                ok_json(&source)
+            }
             Err(e) => err_json(info_err_code(&e), e.to_string()),
         }
     }
@@ -1315,7 +1324,10 @@ impl State {
             Err((code, msg)) => return err_json(code, msg),
         };
         match svc.update_source(id, name, ttl_seconds, enabled) {
-            Ok(source) => ok_json(&source),
+            Ok(source) => {
+                self.write_back_workspace_info(&svc);
+                ok_json(&source)
+            }
             Err(e) => err_json(info_err_code(&e), e.to_string()),
         }
     }
@@ -1335,7 +1347,10 @@ impl State {
             include_keywords,
         };
         match svc.set_source_filter(id, &filter) {
-            Ok(source) => ok_json(&source),
+            Ok(source) => {
+                self.write_back_workspace_info(&svc);
+                ok_json(&source)
+            }
             Err(e) => err_json(info_err_code(&e), e.to_string()),
         }
     }
@@ -1346,7 +1361,10 @@ impl State {
             Err((code, msg)) => return ActionResult::err(code, msg),
         };
         match svc.remove_source(id) {
-            Ok(true) => ActionResult::ok(),
+            Ok(true) => {
+                self.write_back_workspace_info(&svc);
+                ActionResult::ok()
+            }
             Ok(false) => ActionResult::err("not_found", format!("source not found: {id}")),
             Err(e) => ActionResult::err(info_err_code(&e), e.to_string()),
         }
@@ -1545,7 +1563,10 @@ impl State {
             Err((code, msg)) => return err_json(code, msg),
         };
         match svc.add_custom_nav(input) {
-            Ok(entry) => ok_json(&entry),
+            Ok(entry) => {
+                self.write_back_workspace_info(&svc);
+                ok_json(&entry)
+            }
             Err(e) => err_json(info_err_code(&e), e.to_string()),
         }
     }
@@ -1568,7 +1589,10 @@ impl State {
             Err((code, msg)) => return err_json(code, msg),
         };
         match svc.update_custom_nav(id, patch) {
-            Ok(entry) => ok_json(&entry),
+            Ok(entry) => {
+                self.write_back_workspace_info(&svc);
+                ok_json(&entry)
+            }
             Err(e) => err_json(info_err_code(&e), e.to_string()),
         }
     }
@@ -1579,7 +1603,10 @@ impl State {
             Err((code, msg)) => return ActionResult::err(code, msg),
         };
         match svc.remove_custom_nav(id) {
-            Ok(true) => ActionResult::ok(),
+            Ok(true) => {
+                self.write_back_workspace_info(&svc);
+                ActionResult::ok()
+            }
             Ok(false) => ActionResult::err("not_found", format!("custom nav not found: {id}")),
             Err(e) => ActionResult::err(info_err_code(&e), e.to_string()),
         }
@@ -1656,7 +1683,10 @@ impl State {
             Err((code, msg)) => return err_json(code, msg),
         };
         match svc.add_board_source(resolved_kind, url, name, ttl_seconds) {
-            Ok(source) => ok_json(&source),
+            Ok(source) => {
+                self.write_back_workspace_info(&svc);
+                ok_json(&source)
+            }
             Err(e) => err_json(info_err_code(&e), e.to_string()),
         }
     }
@@ -1875,14 +1905,17 @@ impl State {
             Ok(pair) => pair,
             Err((code, msg)) => return err_json(code, msg),
         };
-        match svc.start_vp(
+        let ws = self.core.lock().unwrap().workspace.clone();
+        match crate::vp_store::start_vp(
+            ws.as_ref(),
+            &svc,
             &input.contest_id,
             &input.team_name,
             input.apply_freeze,
             rule_set,
         ) {
             Ok(session) => ok_json(&session),
-            Err(e) => err_json(info_err_code(&e), e.to_string()),
+            Err((code, msg)) => err_json(code, msg),
         }
     }
 
@@ -1891,10 +1924,11 @@ impl State {
             Ok(pair) => pair,
             Err((code, msg)) => return err_json(code, msg),
         };
-        match svc.get_vp_session(session_id) {
+        let ws = self.core.lock().unwrap().workspace.clone();
+        match crate::vp_store::get_vp_session(ws.as_ref(), &svc, session_id) {
             Ok(Some(session)) => ok_json(&session),
             Ok(None) => err_json("not_found", format!("VP session not found: {session_id}")),
-            Err(e) => err_json(info_err_code(&e), e.to_string()),
+            Err((code, msg)) => err_json(code, msg),
         }
     }
 
@@ -1907,10 +1941,11 @@ impl State {
             Ok(pair) => pair,
             Err((code, msg)) => return err_json(code, msg),
         };
+        let ws = self.core.lock().unwrap().workspace.clone();
         let cid = contest_id.map(str::trim).filter(|s| !s.is_empty());
-        match svc.list_vp_sessions(cid, limit.map(|v| v as usize)) {
+        match crate::vp_store::list_vp_sessions(ws.as_ref(), &svc, cid, limit.map(|v| v as usize)) {
             Ok(sessions) => ok_json(&sessions),
-            Err(e) => err_json(info_err_code(&e), e.to_string()),
+            Err((code, msg)) => err_json(code, msg),
         }
     }
 
@@ -1919,9 +1954,10 @@ impl State {
             Ok(pair) => pair,
             Err((code, msg)) => return err_json(code, msg),
         };
-        match svc.list_vp_runs(session_id) {
+        let ws = self.core.lock().unwrap().workspace.clone();
+        match crate::vp_store::list_vp_runs(ws.as_ref(), &svc, session_id) {
             Ok(runs) => ok_json(&runs),
-            Err(e) => err_json(info_err_code(&e), e.to_string()),
+            Err((code, msg)) => err_json(code, msg),
         }
     }
 
@@ -1934,9 +1970,10 @@ impl State {
             Ok(pair) => pair,
             Err((code, msg)) => return err_json(code, msg),
         };
-        match svc.update_vp_elapsed(session_id, elapsed_seconds) {
+        let ws = self.core.lock().unwrap().workspace.clone();
+        match crate::vp_store::update_vp_elapsed(ws.as_ref(), &svc, session_id, elapsed_seconds) {
             Ok(session) => ok_json(&session),
-            Err(e) => err_json(info_err_code(&e), e.to_string()),
+            Err((code, msg)) => err_json(code, msg),
         }
     }
 
@@ -1978,14 +2015,17 @@ impl State {
             Ok(pair) => pair,
             Err((code, msg)) => return err_json(code, msg),
         };
-        match svc.update_vp_settings(
+        let ws = self.core.lock().unwrap().workspace.clone();
+        match crate::vp_store::update_vp_settings(
+            ws.as_ref(),
+            &svc,
             session_id,
             patch.apply_freeze,
             rule_set,
             patch.team_name.as_deref(),
         ) {
             Ok(session) => ok_json(&session),
-            Err(e) => err_json(info_err_code(&e), e.to_string()),
+            Err((code, msg)) => err_json(code, msg),
         }
     }
 
@@ -2015,6 +2055,7 @@ impl State {
             Ok(pair) => pair,
             Err((code, msg)) => return err_json(code, msg),
         };
+        let ws = self.core.lock().unwrap().workspace.clone();
         let problem_index = match input.problem_index {
             Some(idx) => idx,
             None => {
@@ -2029,7 +2070,7 @@ impl State {
                         "either 'problem_index' or 'problem_label' is required",
                     );
                 };
-                let session = match svc.get_vp_session(session_id) {
+                let session = match crate::vp_store::get_vp_session(ws.as_ref(), &svc, session_id) {
                     Ok(Some(s)) => s,
                     Ok(None) => {
                         return err_json(
@@ -2037,7 +2078,7 @@ impl State {
                             format!("VP session not found: {session_id}"),
                         );
                     }
-                    Err(e) => return err_json(info_err_code(&e), e.to_string()),
+                    Err((code, msg)) => return err_json(code, msg),
                 };
                 let summary = match svc.get_board_contest_meta(&session.contest_id) {
                     Ok(Some(m)) => m,
@@ -2060,7 +2101,9 @@ impl State {
                 }
             }
         };
-        match svc.add_vp_run(
+        match crate::vp_store::add_vp_run(
+            ws.as_ref(),
+            &svc,
             session_id,
             problem_index,
             input.timestamp_seconds,
@@ -2069,7 +2112,7 @@ impl State {
             input.external_run_id.as_deref(),
         ) {
             Ok(run) => ok_json(&run),
-            Err(e) => err_json(info_err_code(&e), e.to_string()),
+            Err((code, msg)) => err_json(code, msg),
         }
     }
 
@@ -2107,9 +2150,17 @@ impl State {
             Ok(pair) => pair,
             Err((code, msg)) => return err_json(code, msg),
         };
-        match svc.update_vp_run(run_id, patch.problem_index, patch.timestamp_seconds, status) {
+        let ws = self.core.lock().unwrap().workspace.clone();
+        match crate::vp_store::update_vp_run(
+            ws.as_ref(),
+            &svc,
+            run_id,
+            patch.problem_index,
+            patch.timestamp_seconds,
+            status,
+        ) {
             Ok(run) => ok_json(&run),
-            Err(e) => err_json(info_err_code(&e), e.to_string()),
+            Err((code, msg)) => err_json(code, msg),
         }
     }
 
@@ -2118,22 +2169,11 @@ impl State {
             Ok(pair) => pair,
             Err((code, msg)) => return ActionResult::err(code, msg),
         };
-        if !session_id.trim().is_empty() {
-            match svc.list_vp_runs(session_id) {
-                Ok(runs) if !runs.iter().any(|r| r.id == run_id) => {
-                    return ActionResult::err(
-                        "not_found",
-                        format!("VP run '{run_id}' not found in session '{session_id}'"),
-                    );
-                }
-                Ok(_) => {}
-                Err(e) => return ActionResult::err(info_err_code(&e), e.to_string()),
-            }
-        }
-        match svc.delete_vp_run(run_id) {
+        let ws = self.core.lock().unwrap().workspace.clone();
+        match crate::vp_store::delete_vp_run(ws.as_ref(), &svc, session_id, run_id) {
             Ok(true) => ActionResult::ok(),
             Ok(false) => ActionResult::err("not_found", format!("VP run not found: {run_id}")),
-            Err(e) => ActionResult::err(info_err_code(&e), e.to_string()),
+            Err((code, msg)) => ActionResult::err(code, msg),
         }
     }
 
@@ -2167,12 +2207,13 @@ impl State {
             Ok(pair) => pair,
             Err((code, msg)) => return err_json(code, msg),
         };
-        let session = match svc.get_vp_session(session_id) {
+        let ws = self.core.lock().unwrap().workspace.clone();
+        let session = match crate::vp_store::get_vp_session(ws.as_ref(), &svc, session_id) {
             Ok(Some(s)) => s,
             Ok(None) => {
                 return err_json("not_found", format!("VP session not found: {session_id}"));
             }
-            Err(e) => return err_json(info_err_code(&e), e.to_string()),
+            Err((code, msg)) => return err_json(code, msg),
         };
         let pm = PluginManager::new(dir);
         if let Err(e) = ensure_board_contest_data_loaded_with_host(
@@ -2185,14 +2226,16 @@ impl State {
         ) {
             return err_json(info_err_code(&e), e.to_string());
         }
-        match svc.compute_vp_standings(
+        match crate::vp_store::compute_vp_standings(
+            ws.as_ref(),
+            &svc,
             session_id,
             group_filter.map(str::trim).filter(|s| !s.is_empty()),
             team_query.map(str::trim).filter(|s| !s.is_empty()),
             org_query.map(str::trim).filter(|s| !s.is_empty()),
         ) {
             Ok(standings) => ok_json(&standings),
-            Err(e) => err_json(info_err_code(&e), e.to_string()),
+            Err((code, msg)) => err_json(code, msg),
         }
     }
 
@@ -2220,12 +2263,13 @@ impl State {
             Ok(pair) => pair,
             Err((code, msg)) => return err_json(code, msg),
         };
-        let session = match svc.get_vp_session(session_id) {
+        let ws = self.core.lock().unwrap().workspace.clone();
+        let session = match crate::vp_store::get_vp_session(ws.as_ref(), &svc, session_id) {
             Ok(Some(s)) => s,
             Ok(None) => {
                 return err_json("not_found", format!("VP session not found: {session_id}"));
             }
-            Err(e) => return err_json(info_err_code(&e), e.to_string()),
+            Err((code, msg)) => return err_json(code, msg),
         };
         let pm = PluginManager::new(dir);
         if let Err(e) = ensure_board_contest_data_loaded_with_host(
@@ -2238,12 +2282,12 @@ impl State {
         ) {
             return err_json(info_err_code(&e), e.to_string());
         }
-        match svc.finish_vp(session_id, elapsed_seconds) {
+        match crate::vp_store::finish_vp(ws.as_ref(), &svc, session_id, elapsed_seconds) {
             Ok(summary) => {
                 self.record_vp_acs_silently(&svc, session_id);
                 ok_json(&summary)
             }
-            Err(e) => err_json(info_err_code(&e), e.to_string()),
+            Err((code, msg)) => err_json(code, msg),
         }
     }
 
@@ -2252,12 +2296,13 @@ impl State {
             Ok(pair) => pair,
             Err((code, msg)) => return ActionResult::err(code, msg),
         };
-        match svc.delete_vp_session(session_id) {
+        let ws = self.core.lock().unwrap().workspace.clone();
+        match crate::vp_store::delete_vp_session(ws.as_ref(), &svc, session_id) {
             Ok(true) => ActionResult::ok(),
             Ok(false) => {
                 ActionResult::err("not_found", format!("VP session not found: {session_id}"))
             }
-            Err(e) => ActionResult::err(info_err_code(&e), e.to_string()),
+            Err((code, msg)) => ActionResult::err(code, msg),
         }
     }
 
@@ -3584,14 +3629,38 @@ module.exports = { parseProblemUrl };
         std::fs::write(&srk_file, SAMPLE_SRK_JSON).unwrap();
         let svc = open_info_service_in_dir(&data_dir).unwrap();
         let contest_id = svc.import_local_board(&srk_file).unwrap().id;
-        let session = svc
-            .start_vp(&contest_id, "me", false, BoardRuleSet::default())
-            .unwrap();
-        svc.add_vp_run(&session.id, 0, 600, BoardRunStatus::Ac, None, None)
-            .unwrap();
-        svc.add_vp_run(&session.id, 1, 900, BoardRunStatus::Wa, None, None)
-            .unwrap();
-        svc.finish_vp(&session.id, None).unwrap();
+        let session = crate::vp_store::start_vp(
+            Some(&ws),
+            &svc,
+            &contest_id,
+            "me",
+            false,
+            BoardRuleSet::default(),
+        )
+        .unwrap();
+        crate::vp_store::add_vp_run(
+            Some(&ws),
+            &svc,
+            &session.id,
+            0,
+            600,
+            BoardRunStatus::Ac,
+            None,
+            None,
+        )
+        .unwrap();
+        crate::vp_store::add_vp_run(
+            Some(&ws),
+            &svc,
+            &session.id,
+            1,
+            900,
+            BoardRunStatus::Wa,
+            None,
+            None,
+        )
+        .unwrap();
+        crate::vp_store::finish_vp(Some(&ws), &svc, &session.id, None).unwrap();
 
         // Only A is written, once.
         assert_eq!(

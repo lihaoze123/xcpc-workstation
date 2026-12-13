@@ -267,18 +267,14 @@ pub fn record_vp_acs(
     ws: &Workspace,
     session_id: &str,
 ) -> Result<usize, (String, String)> {
-    let info = |e: xcpc_info::InfoError| (info_err_code(&e).to_owned(), e.to_string());
     let storage = |e: xcpc_storage::Error| (e.code().to_owned(), e.to_string());
-    let session = svc
-        .get_vp_session(session_id)
-        .map_err(info)?
+    let (session, runs) = crate::vp_store::get_vp_session_with_runs(Some(ws), svc, session_id)?
         .ok_or_else(|| {
             (
                 "not_found".to_owned(),
                 format!("VP session not found: {session_id}"),
             )
         })?;
-    let runs = svc.list_vp_runs(session_id).map_err(info)?;
     let mut first_ac: BTreeMap<usize, u64> = BTreeMap::new();
     for run in runs.iter().filter(|r| r.status.is_accepted()) {
         let at = first_ac.entry(run.problem_index).or_insert(u64::MAX);
@@ -345,7 +341,6 @@ pub fn practice_view_with_resolver(
     db: &SyncDb,
     resolver: &DifficultyResolver,
 ) -> Result<PracticeView, (String, String)> {
-    let info = |e: xcpc_info::InfoError| (info_err_code(&e).to_owned(), e.to_string());
     let storage = |e: xcpc_storage::Error| (e.code().to_owned(), e.to_string());
     let sync = |e: xcpc_sync::SyncError| ("sync".to_owned(), e.to_string());
 
@@ -356,7 +351,7 @@ pub fn practice_view_with_resolver(
     // Sessions come newest first; group them by contest keeping that order.
     let mut order: Vec<String> = Vec::new();
     let mut by_contest: HashMap<String, Vec<VpSession>> = HashMap::new();
-    for session in svc.list_vp_sessions(None, None).map_err(info)? {
+    for session in crate::vp_store::list_vp_sessions(Some(ws), svc, None, None)? {
         if !by_contest.contains_key(&session.contest_id) {
             order.push(session.contest_id.clone());
         }
@@ -370,9 +365,8 @@ pub fn practice_view_with_resolver(
     for contest_id in order {
         let sessions = by_contest.remove(&contest_id).unwrap_or_default();
         let group = vp_group(
-            svc, db, resolver, &book, &logs, &bindings, contest_id, sessions,
-        )
-        .map_err(info)?;
+            ws, svc, db, resolver, &book, &logs, &bindings, contest_id, sessions,
+        )?;
         vp_groups.push(group);
     }
     vp_groups.sort_by_key(|g| !g.active);
@@ -609,6 +603,7 @@ pub fn practice_view_with_resolver(
 
 #[allow(clippy::too_many_arguments)]
 fn vp_group(
+    ws: &Workspace,
     svc: &InfoService,
     db: &SyncDb,
     resolver: &DifficultyResolver,
@@ -617,11 +612,12 @@ fn vp_group(
     bindings: &TrainingBindings,
     contest_id: String,
     sessions: Vec<VpSession>,
-) -> Result<PracticeVpGroup, xcpc_info::InfoError> {
-    let summary = svc.get_board_contest_meta(&contest_id)?;
+) -> Result<PracticeVpGroup, (String, String)> {
+    let info = |e: xcpc_info::InfoError| (info_err_code(&e).to_owned(), e.to_string());
+    let summary = svc.get_board_contest_meta(&contest_id).map_err(info)?;
     let mut ac = BTreeMap::<usize, bool>::new();
     for session in &sessions {
-        for run in svc.list_vp_runs(&session.id)? {
+        for run in crate::vp_store::list_vp_runs(Some(ws), svc, &session.id)? {
             let solved = ac.entry(run.problem_index).or_default();
             *solved |= run.status.is_accepted();
         }
@@ -677,7 +673,9 @@ fn vp_group(
     let solved_counts: Option<Vec<usize>> = summary
         .as_ref()
         .filter(|s| s.is_cached)
-        .and_then(|_| svc.compute_vp_standings(&header.id, None, None, None).ok())
+        .and_then(|_| {
+            crate::vp_store::compute_vp_standings(Some(ws), svc, &header.id, None, None, None).ok()
+        })
         .map(|st| st.problem_stats.iter().map(|p| p.solved_count).collect());
 
     let binding = bindings.contests.get(&contest_id);
@@ -1394,13 +1392,22 @@ mod tests {
         let srk_file = data_dir.path().join("abc350.srk.json");
         std::fs::write(&srk_file, TEST_SRK_JSON).unwrap();
         let cid = svc.import_local_board(&srk_file).unwrap().id;
-        let session = svc
-            .start_vp(&cid, "Me", false, BoardRuleSet::default())
-            .unwrap();
+        let session =
+            crate::vp_store::start_vp(Some(&ws), &svc, &cid, "Me", false, BoardRuleSet::default())
+                .unwrap();
         // Solve A in-contest; leave B and C unsolved.
-        svc.add_vp_run(&session.id, 0, 300, BoardRunStatus::Ac, None, None)
-            .unwrap();
-        svc.finish_vp(&session.id, None).unwrap();
+        crate::vp_store::add_vp_run(
+            Some(&ws),
+            &svc,
+            &session.id,
+            0,
+            300,
+            BoardRunStatus::Ac,
+            None,
+            None,
+        )
+        .unwrap();
+        crate::vp_store::finish_vp(Some(&ws), &svc, &session.id, None).unwrap();
 
         // Bind to AtCoder contest URL -> uses atcoder plugin's buildContestProblemUrl!
         let (_, report) = bind_contest_with_report(

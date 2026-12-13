@@ -5072,3 +5072,268 @@ fn practice_template_file_drives_new_main_cpp_and_resets() {
     assert_eq!(reset["custom_template"], false);
     assert!(!tpl.exists());
 }
+
+#[test]
+fn workspace_vp_lifecycle_read_only_and_legacy_migration() {
+    let ws_dir = TempDir::new("ws_vp_life");
+    let data = TempDir::new("data_vp_life");
+    xcpc_storage::init_training_workspace(&ws_dir.0, None).unwrap();
+
+    let srk_json = r#"{
+        "type": "general",
+        "version": "0.3.14",
+        "contest": {
+            "title": { "text": "Demo Regional" },
+            "startAt": "2025-11-01T09:00:00+08:00",
+            "duration": [5, "h"],
+            "frozenDuration": [1, "h"]
+        },
+        "problems": [{ "alias": "A" }, { "alias": "B" }],
+        "rows": [
+            {
+                "user": { "id": "t1", "name": { "text": "RealTeam" }, "official": true },
+                "score": { "value": 1, "time": [20, "min"] },
+                "statuses": [
+                    { "result": "AC", "tries": 1, "time": [20, "min"] },
+                    { "result": null, "tries": 0 }
+                ]
+            }
+        ]
+    }"#;
+    let srk_path = data.0.join("demo.srk.json");
+    std::fs::write(&srk_path, srk_json).unwrap();
+
+    // Seed a legacy VP session directly in info.db before opening the workspace.
+    let info_db_path = data.0.join(xcpc_info::DB_FILENAME);
+    let legacy_id = {
+        let svc = xcpc_info::InfoService::open(&info_db_path).unwrap();
+        let contest = svc.import_local_board(&srk_path).unwrap();
+        let sess = svc
+            .start_vp(
+                &contest.id,
+                "LegacyTeam",
+                true,
+                xcpc_info::BoardRuleSet::Original,
+            )
+            .unwrap();
+        svc.add_vp_run(&sess.id, 0, 600, xcpc_info::BoardRunStatus::Ac, None, None)
+            .unwrap();
+        sess.id
+    };
+
+    // Opening the writable workspace triggers one-time non-destructive idempotent migration.
+    let app = crate::AppController::new(Some(data.0.display().to_string()));
+    assert!(
+        app.open_workspace(ws_dir.0.display().to_string(), false)
+            .error
+            .is_none()
+    );
+    let migrated_list = report(&app.info_list_vp_sessions(None, None));
+    let arr = migrated_list.as_array().unwrap();
+    assert_eq!(arr.len(), 1);
+    assert_eq!(arr[0]["id"], legacy_id);
+    assert!(
+        ws_dir
+            .0
+            .join(format!("training/vp/{legacy_id}.json"))
+            .is_file()
+    );
+    assert!(ws_dir.0.join(".xcpc/cache/vp-migrated.json").is_file());
+    // info.db still retains the legacy row (non-destructive).
+    {
+        let svc = xcpc_info::InfoService::open(&info_db_path).unwrap();
+        assert!(svc.get_vp_session(&legacy_id).unwrap().is_some());
+    }
+
+    // Start a brand-new VP session -> written into training/vp/<id>.json.
+    let contest_id = arr[0]["contest_id"].as_str().unwrap().to_owned();
+    let started = report(
+        &app.info_start_vp(
+            serde_json::json!({
+                "contest_id": contest_id,
+                "team_name": "FreshTeam",
+                "apply_freeze": false,
+            })
+            .to_string(),
+        ),
+    );
+    let new_id = started["id"].as_str().unwrap().to_owned();
+    assert!(
+        ws_dir
+            .0
+            .join(format!("training/vp/{new_id}.json"))
+            .is_file()
+    );
+
+    let run = report(
+        &app.info_add_vp_run(
+            new_id.clone(),
+            serde_json::json!({ "problem_index": 0, "timestamp_seconds": 300, "status": "AC" })
+                .to_string(),
+        ),
+    );
+    let run_id = run["id"].as_str().unwrap().to_owned();
+    let elapsed_updated = report(&app.info_update_vp_elapsed(new_id.clone(), 600));
+    assert_eq!(elapsed_updated["elapsed_seconds"], 600);
+    let standings = report(&app.info_compute_vp_standings(new_id.clone(), None, None, None));
+    assert_eq!(standings["virtual_row"]["solved"], 1);
+
+    let finished = report(&app.info_finish_vp(new_id.clone(), Some(18_000)));
+    assert_eq!(finished["session"]["solved_count"], 1);
+    assert!(app.info_delete_vp_run(new_id.clone(), run_id).ok);
+    assert!(app.info_delete_vp_session(new_id.clone()).ok);
+    assert!(!ws_dir.0.join(format!("training/vp/{new_id}.json")).exists());
+
+    // Read-only workspace rejects VP writes with `read_only`.
+    let ro_app = crate::AppController::new(Some(data.0.display().to_string()));
+    assert!(
+        ro_app
+            .open_workspace(ws_dir.0.display().to_string(), true)
+            .error
+            .is_none()
+    );
+    let ro_res = ro_app.info_start_vp(
+        serde_json::json!({
+            "contest_id": contest_id,
+            "team_name": "Blocked",
+            "apply_freeze": true,
+        })
+        .to_string(),
+    );
+    assert!(!ro_res.ok);
+    assert_eq!(ro_res.code.as_deref(), Some("read_only"));
+}
+
+#[test]
+fn workspace_profile_theme_template_and_missing_extensions() {
+    let ws_dir = TempDir::new("ws_prof");
+    let data = TempDir::new("data_prof");
+    xcpc_storage::init_workspace(&ws_dir.0).unwrap();
+
+    // Authoring workspace starts with profile inactive.
+    let app = crate::AppController::new(Some(data.0.display().to_string()));
+    assert!(
+        app.open_workspace(ws_dir.0.display().to_string(), false)
+            .error
+            .is_none()
+    );
+    let st0 = report(&app.workspace_profile_status());
+    assert_eq!(st0["active"], false);
+
+    // Enabling workspace profile writes `.xcpc/profile.toml` and activates write-back.
+    let st1 = report(&app.set_workspace_profile_enabled(true));
+    assert_eq!(st1["active"], true);
+    assert_eq!(st1["has_profile_file"], true);
+    assert!(ws_dir.0.join(".xcpc/profile.toml").is_file());
+
+    // Layered theme: global -> profile.toml theme_preset -> workspace .xcpc/theme.toml.
+    crate::set_theme_preset(Some(&data.0), "sage-green").unwrap();
+    app.set_theme_preset("indigo-dusk").unwrap();
+    let t1 = app.load_theme_overrides();
+    assert_eq!(t1.preset.as_deref(), Some("indigo-dusk"));
+
+    std::fs::write(
+        ws_dir.0.join(".xcpc/theme.toml"),
+        "preset = \"amber-glow\"\n[radius]\nbase = 12\n",
+    )
+    .unwrap();
+    let t2 = app.load_theme_overrides();
+    assert_eq!(t2.preset.as_deref(), Some("amber-glow"));
+    assert_eq!(t2.radius, Some(12.0));
+
+    // Missing extensions diff ignores built-ins and reports missing external plugins/repos.
+    std::fs::write(
+        ws_dir.0.join(".xcpc/profile.toml"),
+        r#"schema_version = 1
+
+[extensions]
+[[extensions.repos]]
+name = "Custom Repo"
+url = "https://example.com/custom-index.json"
+
+[[extensions.plugins]]
+id = "codeforces"
+enabled = true
+
+[[extensions.plugins]]
+id = "atcoder"
+enabled = true
+
+[[extensions.plugins]]
+id = "xcpc-official"
+enabled = true
+
+[[extensions.plugins]]
+id = "luogu"
+enabled = true
+"#,
+    )
+    .unwrap();
+    let diff = report(&app.workspace_missing_extensions());
+    assert_eq!(diff["active"], true);
+    assert_eq!(diff["missing_repos"].as_array().unwrap().len(), 1);
+    let missing_plugins = diff["missing_plugins"].as_array().unwrap();
+    assert_eq!(missing_plugins.len(), 1);
+    assert_eq!(missing_plugins[0]["id"], "luogu");
+
+    // 3-tier practice/template.cpp resolution in practice_settings & reset.
+    let ws_tpl = ws_dir.0.join("practice/template.cpp");
+    std::fs::create_dir_all(ws_tpl.parent().unwrap()).unwrap();
+    std::fs::write(&ws_tpl, "// ws cpp template\n").unwrap();
+    let ps = report(&app.practice_settings());
+    assert_eq!(ps["custom_template"], true);
+    assert_eq!(ps["template_scope"], "workspace");
+    assert_eq!(ps["config"]["skeleton_default"], "// ws cpp template\n");
+    let after_reset = report(&app.practice_template_reset());
+    assert_eq!(after_reset["template_scope"], "builtin");
+    assert!(!ws_tpl.exists());
+
+    // Disabling stops write-back without deleting `.xcpc/profile.toml`.
+    let st2 = report(&app.set_workspace_profile_enabled(false));
+    assert_eq!(st2["active"], false);
+    assert!(ws_dir.0.join(".xcpc/profile.toml").is_file());
+}
+
+#[test]
+fn practice_read_source_sandbox_and_128kib_cap() {
+    let ws_dir = TempDir::new("ws_read_src");
+    let data = TempDir::new("data_read_src");
+    xcpc_storage::init_training_workspace(&ws_dir.0, None).unwrap();
+    let app = crate::AppController::new(Some(data.0.display().to_string()));
+    assert!(
+        app.open_workspace(ws_dir.0.display().to_string(), false)
+            .error
+            .is_none()
+    );
+
+    let created = report(&app.practice_new("demo".into()));
+    let prob_dir = created["dir"].as_str().unwrap().to_owned();
+
+    // Normal small source file
+    let res = report(&app.practice_read_source(prob_dir.clone()));
+    assert_eq!(res["exists"], true);
+    assert_eq!(res["file_name"], "main.cpp");
+    assert_eq!(res["truncated"], false);
+    assert!(res["total_lines"].as_u64().unwrap() > 0);
+
+    // Oversized > 128 KiB UTF-8 file with multi-byte characters is safely truncated on char boundary.
+    let big_line = "// 中文测试行 0123456789abcdef\n";
+    let repeated = big_line.repeat(6000);
+    assert!(repeated.len() > 128 * 1024);
+    std::fs::write(std::path::Path::new(&prob_dir).join("main.cpp"), &repeated).unwrap();
+    let capped = report(&app.practice_read_source(prob_dir.clone()));
+    assert_eq!(capped["exists"], true);
+    assert_eq!(capped["truncated"], true);
+    assert_eq!(capped["total_lines"], 6000);
+    assert!(capped["code"].as_str().unwrap().len() <= 128 * 1024);
+
+    // Missing source file returns exists = false cleanly.
+    std::fs::remove_file(std::path::Path::new(&prob_dir).join("main.cpp")).unwrap();
+    let missing = report(&app.practice_read_source(prob_dir));
+    assert_eq!(missing["exists"], false);
+    assert_eq!(missing["total_lines"], 0);
+
+    // Outside practice root is rejected.
+    let outside = app.practice_read_source(ws_dir.0.display().to_string());
+    assert!(!outside.ok);
+}

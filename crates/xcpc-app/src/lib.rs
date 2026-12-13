@@ -18,7 +18,9 @@ mod snippets;
 pub mod state;
 pub mod theme_config;
 pub mod types;
+pub mod vp_store;
 pub mod web_session;
+pub mod workspace_config;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -31,7 +33,7 @@ pub use crate::plugins::atomic_write_file;
 pub use crate::state::{State, WatchSession};
 pub use crate::theme_config::{
     ALLOWED_THEME_PRESETS, STARTER_THEME_TOML, ThemeColorEntryJs, ThemeOverridesJs,
-    ensure_theme_file, load_theme_overrides, set_theme_preset,
+    ensure_theme_file, load_theme_overrides, load_theme_overrides_layered, set_theme_preset,
 };
 pub use crate::types::*;
 pub use crate::web_session::{DesktopWebSessionBridge, WebFetchRequestJs};
@@ -425,15 +427,45 @@ impl AppController {
         self.state.export_status(&request)
     }
 
-    /// Loads user-global theme overrides from `<dataDir>/theme.toml`.
+    /// Loads layered theme overrides (`default` -> `.xcpc/profile.toml` preset -> `<dataDir>/theme.toml`
+    /// -> `<workspace>/.xcpc/theme.toml`).
     pub fn load_theme_overrides(&self) -> ThemeOverridesJs {
-        theme_config::load_theme_overrides(self.state.data_dir.as_deref())
+        let ws_root = self.state.workspace_root();
+        let profile_preset = self
+            .state
+            .active_workspace_profile()
+            .and_then(|p| p.appearance)
+            .and_then(|a| a.theme_preset);
+        theme_config::load_theme_overrides_layered(
+            self.state.data_dir.as_deref(),
+            ws_root.as_deref(),
+            profile_preset.as_deref(),
+        )
     }
 
-    /// Atomically updates the top-level `preset` in `<dataDir>/theme.toml` while preserving
-    /// existing comments, formatting, and other sections.
+    /// Atomically updates the top-level `preset` in `<dataDir>/theme.toml` (and writes back to
+    /// `.xcpc/profile.toml` when workspace profile sync is active), returning the layered result.
     pub fn set_theme_preset(&self, preset: &str) -> Result<ThemeOverridesJs, String> {
-        theme_config::set_theme_preset(self.state.data_dir.as_deref(), preset)
+        let updated = theme_config::set_theme_preset(self.state.data_dir.as_deref(), preset)?;
+        if let Some(ref norm) = updated.preset {
+            self.state.write_back_workspace_theme_preset(norm);
+        }
+        Ok(self.load_theme_overrides())
+    }
+
+    /// Reports portable workspace config (`.xcpc/`) status for the active workspace.
+    pub fn workspace_profile_status(&self) -> JsonReportResultJs {
+        self.state.workspace_profile_status()
+    }
+
+    /// Enables or disables saving personal config into the active workspace's `.xcpc/` directory.
+    pub fn set_workspace_profile_enabled(&self, enabled: bool) -> JsonReportResultJs {
+        self.state.set_workspace_profile_enabled(enabled)
+    }
+
+    /// Reports missing plugin repos and external plugins declared in `.xcpc/profile.toml`.
+    pub fn workspace_missing_extensions(&self) -> JsonReportResultJs {
+        self.state.workspace_missing_extensions()
     }
 
     /// Detects the operating system UI locale and normalizes it to `"zh-CN"` or `"en"`.
@@ -1693,6 +1725,11 @@ impl AppController {
     /// Goes back to the built-in `main.cpp` template.
     pub fn practice_template_reset(&self) -> JsonReportResultJs {
         self.state.practice_template_reset()
+    }
+
+    /// Reads the practice problem's source file for read-only inline preview (128 KiB cap, spec §4.1).
+    pub fn practice_read_source(&self, dir: String) -> JsonReportResultJs {
+        self.state.practice_read_source(&dir)
     }
 
     pub fn training_recent_official_contests(&self, limit: Option<u32>) -> JsonReportResultJs {

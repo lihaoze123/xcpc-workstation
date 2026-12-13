@@ -884,6 +884,22 @@ impl InfoService {
         self.db.add_custom_nav(input)
     }
 
+    pub fn list_custom_nav(&self) -> Result<Vec<CustomNavEntry>> {
+        self.db.list_custom_nav()
+    }
+
+    pub fn upsert_custom_nav_with_id(
+        &self,
+        id: &str,
+        input: &CustomNavInput,
+    ) -> Result<CustomNavEntry> {
+        self.db.upsert_custom_nav_with_id(id, input)
+    }
+
+    pub fn upsert_portable_source(&self, source: &InfoSource) -> Result<()> {
+        self.db.upsert_source(source)
+    }
+
     pub fn update_custom_nav(&self, id: &str, patch: &CustomNavPatch) -> Result<CustomNavEntry> {
         self.db.update_custom_nav(id, patch)
     }
@@ -1299,7 +1315,7 @@ impl InfoService {
         let now = now_unix_secs();
         let seq = VP_ID_COUNTER.fetch_add(1, Ordering::Relaxed);
         let id = format!(
-            "vp:{}",
+            "vp-{}",
             short_hash(&format!("{contest_id}:{trimmed_team}:{now}:{seq}"))
         );
 
@@ -1402,19 +1418,17 @@ impl InfoService {
         self.db.delete_vp_run(run_id)
     }
 
-    /// Recompute live (or finished) standings for a VP session with the virtual team injected.
-    pub fn compute_vp_standings(
+    /// Recompute live (or finished) standings for an in-memory VP session + runs, decoupled
+    /// from `info.db`'s `vp_sessions` / `vp_runs` tables. Contest board data is still loaded
+    /// from `info.db` + `board_cache/`.
+    pub fn compute_vp_standings_from_session(
         &self,
-        session_id: &str,
+        session: &VpSession,
+        runs: &[VpRun],
         group_filter: Option<&str>,
         team_query: Option<&str>,
         org_query: Option<&str>,
     ) -> Result<BoardStandings> {
-        let session = self
-            .db
-            .get_vp_session(session_id)?
-            .ok_or_else(|| InfoError::NotFound(format!("VP session not found: {session_id}")))?;
-        let runs = self.db.list_vp_runs(session_id)?;
         let data = self.load_board_contest_data(&session.contest_id, false)?;
 
         let is_finished = session.ended_at.is_some();
@@ -1429,9 +1443,70 @@ impl InfoService {
             group_filter,
             team_query,
             org_query,
-            virtual_team: Some((session.team_name.as_str(), runs.as_slice())),
+            virtual_team: Some((session.team_name.as_str(), runs)),
         };
         Ok(compute_standings(&data, &opts))
+    }
+
+    /// Compute final unfrozen standings and updated finished [`VpSession`] from an in-memory
+    /// session + runs without mutating `info.db`.
+    pub fn compute_vp_finish_from_session(
+        &self,
+        session: &VpSession,
+        runs: &[VpRun],
+        elapsed_seconds: Option<u64>,
+    ) -> Result<VpFinishSummary> {
+        let data = self.load_board_contest_data(&session.contest_id, false)?;
+
+        let final_elapsed =
+            elapsed_seconds.unwrap_or(session.elapsed_seconds.max(data.meta.duration_seconds));
+        let opts = StandingsOptions {
+            cutoff_seconds: None,
+            apply_freeze: false,
+            rule_set: session.rule_set,
+            group_filter: None,
+            team_query: None,
+            org_query: None,
+            virtual_team: Some((session.team_name.as_str(), runs)),
+        };
+        let standings = compute_standings(&data, &opts);
+
+        let (final_rank, final_medal, solved_count, penalty_minutes) = standings
+            .virtual_row
+            .as_ref()
+            .map(|vr| (vr.rank, vr.medal, vr.solved, vr.penalty_minutes))
+            .unwrap_or((None, None, 0, 0));
+
+        let mut updated = session.clone();
+        updated.ended_at = Some(now_unix_secs());
+        updated.elapsed_seconds = final_elapsed;
+        updated.final_rank = final_rank;
+        updated.final_medal = final_medal;
+        updated.solved_count = solved_count;
+        updated.penalty_minutes = penalty_minutes;
+
+        let upsolve_recommendations = standings.upsolve_recommendations.clone();
+        Ok(VpFinishSummary {
+            session: updated,
+            standings,
+            upsolve_recommendations,
+        })
+    }
+
+    /// Recompute live (or finished) standings for a VP session stored in `info.db`.
+    pub fn compute_vp_standings(
+        &self,
+        session_id: &str,
+        group_filter: Option<&str>,
+        team_query: Option<&str>,
+        org_query: Option<&str>,
+    ) -> Result<BoardStandings> {
+        let session = self
+            .db
+            .get_vp_session(session_id)?
+            .ok_or_else(|| InfoError::NotFound(format!("VP session not found: {session_id}")))?;
+        let runs = self.db.list_vp_runs(session_id)?;
+        self.compute_vp_standings_from_session(&session, &runs, group_filter, team_query, org_query)
     }
 
     /// Finish a VP session: unfreeze standings, lock final rank/medal/solved/penalty,

@@ -12,7 +12,7 @@ use serde_json::{Map, Value, json};
 use xcpc_info::{
     BoardContestQuery, BoardMedalLine, BoardProblemStat, BoardRuleSet, DB_FILENAME,
     DEFAULT_BOARD_PENALTY_MINUTES, FeedQuery, InfoError, InfoService, NavListResult, NavQuery,
-    SourceKind, StandingsOptions, VpRun, WikiSearchQuery, compute_standings, default_problem_label,
+    SourceKind, StandingsOptions, WikiSearchQuery, compute_standings, default_problem_label,
 };
 
 use super::core::{ToolErr, fail, opt_bool, opt_str, reject_unknown_keys, req_str, structured};
@@ -394,13 +394,18 @@ impl ToolDispatcher {
             .clamp(1, 100);
 
         let db_path = resolve_info_db_path()?;
-        if !db_path.exists() {
-            return Ok(structured(json!({ "sessions": [] })));
+        if db_path.exists() && !self.ws.is_read_only() {
+            let _ = xcpc_app::vp_store::migrate_legacy_vp_sessions(&self.ws, &db_path, &[]);
         }
-        let svc = InfoService::open(&db_path).map_err(|e| fail("db", e.to_string()))?;
-        let sessions = svc
-            .list_vp_sessions(contest_id.as_deref(), Some(limit))
-            .map_err(|e| fail("db", e.to_string()))?;
+        let mut sessions = self
+            .ws
+            .list_vp_sessions()
+            .map_err(|e| fail(e.code(), e.to_string()))?
+            .into_iter()
+            .map(|f| xcpc_app::vp_store::workspace_file_to_vp(&f).0)
+            .filter(|s| contest_id.as_deref().is_none_or(|cid| s.contest_id == cid))
+            .collect::<Vec<_>>();
+        sessions.truncate(limit);
         Ok(structured(json!({ "sessions": sessions })))
     }
 
@@ -423,32 +428,40 @@ impl ToolDispatcher {
             .filter(|s| !s.is_empty());
 
         let db_path = resolve_info_db_path()?;
-        if !db_path.exists() {
-            return Err(fail(
-                "not_found",
-                format!("VP session not found: {session_id}"),
-            ));
+        if db_path.exists() && !self.ws.is_read_only() {
+            let _ = xcpc_app::vp_store::migrate_legacy_vp_sessions(&self.ws, &db_path, &[]);
         }
-        let svc = InfoService::open(&db_path).map_err(|e| fail("db", e.to_string()))?;
-        let session = svc
-            .get_vp_session(&session_id)
-            .map_err(|e| fail("db", e.to_string()))?
-            .ok_or_else(|| fail("not_found", format!("VP session not found: {session_id}")))?;
-        let mut runs: Vec<VpRun> = svc
-            .list_vp_runs(&session_id)
-            .map_err(|e| fail("db", e.to_string()))?;
+        let file = if xcpc_storage::check_vp_session_id(&session_id).is_ok() {
+            self.ws
+                .read_vp_session(&session_id)
+                .map_err(|e| fail(e.code(), e.to_string()))?
+        } else {
+            None
+        }
+        .ok_or_else(|| fail("not_found", format!("VP session not found: {session_id}")))?;
+        let (session, mut runs) = xcpc_app::vp_store::workspace_file_to_vp(&file);
         runs.sort_by(|a, b| {
             a.timestamp_seconds
                 .cmp(&b.timestamp_seconds)
                 .then_with(|| a.id.cmp(&b.id))
         });
 
-        let standings =
-            match svc.compute_vp_standings(&session_id, group_filter.as_deref(), None, None) {
+        let standings = if db_path.exists() {
+            let svc = InfoService::open(&db_path).map_err(|e| fail("db", e.to_string()))?;
+            match svc.compute_vp_standings_from_session(
+                &session,
+                &runs,
+                group_filter.as_deref(),
+                None,
+                None,
+            ) {
                 Ok(s) => Some(s),
                 Err(InfoError::NotFound(_)) => None,
                 Err(e) => return Err(fail("db", e.to_string())),
-            };
+            }
+        } else {
+            None
+        };
 
         let stats_by_idx: HashMap<usize, &BoardProblemStat> = standings
             .as_ref()
