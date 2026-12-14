@@ -313,7 +313,7 @@ async function installCli() {
   installingCli.set(true);
   try {
     const result = await preview.installCliAsync();
-    if (!result.ok) throw new Error(result.error);
+    if (!result.ok) throw new Error(result.error ?? undefined);
     showToast({ tone: "success", text: t("settings.mcp.installed") });
   } catch {
     showToast({
