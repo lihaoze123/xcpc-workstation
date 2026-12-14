@@ -653,6 +653,7 @@ export function AssetsGalleryModal(props: {
                   else={<PageLoading active={true} style={{ minHeight: 320 }} />}
                 >
                   <EmptyState
+                    placement="local"
                     icon="image"
                     title={t("assets.empty")}
                     action={

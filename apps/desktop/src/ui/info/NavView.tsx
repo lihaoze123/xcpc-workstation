@@ -35,7 +35,6 @@ import {
   RADIUS,
   ROW,
   SPACE,
-  TOOLBAR,
   TYPE,
 } from "../tokens";
 import {
@@ -1180,7 +1179,7 @@ export function NavView(props: {
         else={
           <EmptyState
             testID="info-nav-empty"
-            inset={TOOLBAR}
+            placement="tab"
             icon="compass"
             title={t("info.nav.empty.title")}
             hint={t("info.nav.empty.desc")}

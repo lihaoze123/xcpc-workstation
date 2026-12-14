@@ -26,7 +26,7 @@ import { noteCount } from "../notes/notesBridge";
 import { companionStatus, loadPracticeSettings, practiceSettings, savePracticeConfig } from "../practice/companionStore";
 import { goSettings, notesEnabled, openNotes, preview } from "../store";
 import { showToast } from "../Toast";
-import { chevronTransition, colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, ICON_SIZE, iconStrokeWidth, RADIUS, ROW, SIDEBAR, SPACE, TOOLBAR, TYPE } from "../tokens";
+import { chevronTransition, colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, ICON_SIZE, iconStrokeWidth, RADIUS, ROW, SIDEBAR, SPACE, TYPE } from "../tokens";
 import { BindUrlModal, type BindResult, type BindTarget } from "./BindUrlModal";
 import { isEn } from "./locale";
 import {
@@ -1368,6 +1368,20 @@ export function PracticeTab(props: {
     </View>
   ) : undefined;
 
+  // Browser settings are global. Only manual entry requires a writable workspace.
+  const addManually = (variant: "primary" | "outline") => (
+    <Btn testID="practice-empty-add" variant={variant} icon="plus" label={t("training.practice.emptyAddManual")} onPress={props.onAdd} />
+  );
+  const installExtension = (variant: "primary" | "outline") => (
+    <Btn
+      testID="practice-empty-ext-link"
+      variant={variant}
+      icon="externalLink"
+      label={t("training.practice.installExtension")}
+      onPress={() => openExternal(COMPANION_EXT_URL)}
+    />
+  );
+
   return (
     <View
       testID="training-practice"
@@ -1382,57 +1396,22 @@ export function PracticeTab(props: {
         else={
           <EmptyState
             testID="practice-empty"
-            inset={TOOLBAR}
+            placement="tab"
             icon="flag"
             title={t("training.practice.emptyTitle")}
-            hint={t("training.practice.emptyHint")}
+            hint={props.readOnly ? t("common.readOnlyWorkspaceHint") : t("training.practice.emptyHint")}
             action={
-              <If
-                when={!companionEnabled()}
-                else={
-                  <View style={{ alignItems: "center", gap: SPACE[12] }}>
-                    <Btn
-                      testID="practice-empty-add"
-                      variant="primary"
-                      icon="plus"
-                      label={t("training.practice.emptyAddManual")}
-                      disabled={props.readOnly}
-                      onPress={props.onAdd}
-                    />
-                    <View
-                      testID="practice-empty-ext-link"
-                      onPress={() => openExternal(COMPANION_EXT_URL)}
-                      class={`hover:bg-muted ${FOCUS_RING}`}
-                      style={{ height: CONTROL.sm, paddingHorizontal: SPACE[8], borderRadius: RADIUS.sm, flexDirection: "row", alignItems: "center", gap: SPACE[4], ...colorTransition() }}
-                    >
-                      <Text style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-muted-foreground">
-                        {t("training.practice.installExtension")}
-                      </Text>
-                      <Icon name="externalLink" size="sm" tone="muted-foreground" />
-                    </View>
-                  </View>
-                }
-              >
+              !companionEnabled() ? (
                 <Btn
                   testID="practice-empty-companion"
                   variant="primary"
+                  icon="globe"
                   label={t("training.practice.enableCompanion")}
                   onPress={() => toggleCompanionSilent(true)}
                 />
-              </If>
+              ) : props.readOnly ? installExtension("primary") : addManually("primary")
             }
-            secondary={
-              !companionEnabled() ? (
-                <Btn
-                  testID="practice-empty-add"
-                  variant="outline"
-                  icon="plus"
-                  label={t("training.practice.emptyAddManual")}
-                  disabled={props.readOnly}
-                  onPress={props.onAdd}
-                />
-              ) : undefined
-            }
+            secondary={props.readOnly ? undefined : companionEnabled() ? installExtension("outline") : addManually("outline")}
           />
         }
       >

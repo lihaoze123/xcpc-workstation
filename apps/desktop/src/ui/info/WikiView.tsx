@@ -58,7 +58,6 @@ import {
   ROW,
   SIDEBAR,
   SPACE,
-  TOOLBAR,
   TYPE,
 } from "../tokens";
 import { fetchTrainingProgression } from "../training/progressionBridge";
@@ -342,7 +341,7 @@ function NoPacksState(props: { onBrowseExtensions: () => void; onMount: () => vo
   return (
     <EmptyState
       testID="wiki-empty"
-      inset={TOOLBAR}
+      placement="tab"
       icon="bookOpen"
       title={t("info.wiki.empty.title")}
       hint={t("info.wiki.empty.desc")}

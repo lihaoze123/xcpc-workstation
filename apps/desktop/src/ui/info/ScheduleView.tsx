@@ -26,7 +26,6 @@ import {
   LINE_HEIGHT,
   RADIUS,
   SPACE,
-  TOOLBAR,
   TYPE,
 } from "../tokens";
 import {
@@ -166,15 +165,15 @@ export function ScheduleView(props: {
       else={
         <EmptyState
           testID="training-contests-empty"
-          inset={TOOLBAR}
+          placement="tab"
           icon="trophy"
           title={t("training.contests.emptyTitle")}
           hint={t("training.contests.emptyDesc")}
-          secondary={
+          action={
             includeFinished() ? undefined : (
               <Btn
                 testID="training-contests-empty-show-finished"
-                variant="outline"
+                variant="primary"
                 icon="list"
                 label={t("training.contests.includeFinished")}
                 onPress={() => includeFinished.set(true)}

@@ -123,6 +123,7 @@ export function Samples(props: { problemId: string; readOnly: boolean; onSaved: 
         else={
           <View style={{ flex: 1 }}>
             <EmptyState
+              placement="local"
               icon="fileText"
               title={t("samples.emptyTitle")}
               hint={props.readOnly ? t("samples.emptyReadOnlyHint") : t("samples.emptyHint")}

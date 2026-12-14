@@ -10,7 +10,7 @@ import { Icon } from "../Icon";
 import { FOCUS_RING, IconBtn, Segmented, tip, TruncText } from "../kit";
 import { showToast } from "../Toast";
 import { PanelAnchorSpacer } from "../layout";
-import { colorTransition, CONTROL, LINE_HEIGHT, RADIUS, SPACE, TOOLBAR, TYPE } from "../tokens";
+import { colorTransition, CONTROL, LINE_HEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
 import type { VpSession } from "../info/types";
 import { DifficultyCard } from "./DifficultyCard";
 import { TagDistributionCard } from "./DistributionsRow";
@@ -456,7 +456,7 @@ export function OverviewTab(props: {
         // First-run guide (Phase 9D G-3 / Phase 13 §3): the form starts at the panel anchor,
         // like an empty state, and only the part below it scrolls when the window is short.
         <View testID="training-overview-onboarding" style={{ flex: 1, minHeight: 0 }}>
-          <PanelAnchorSpacer inset={TOOLBAR} />
+          <PanelAnchorSpacer placement="tab" />
           <Scroll
             testID="training-overview-scroll"
             style={{ flex: 1, minHeight: 0 }}

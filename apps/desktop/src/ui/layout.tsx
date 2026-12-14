@@ -610,33 +610,24 @@ export function DetailHeader(props: {
 /** Where an empty state's icon top sits, as a share of the whole inset panel's height (Phase 9D G-2). */
 export const EMPTY_ANCHOR = 0.38;
 
-/**
- * The space above a panel-anchored block (Phase 9D G-2 / G-3), first child of a column that
- * fills the rest of the panel below `inset` points of chrome: the next sibling's top lands at
- * `EMPTY_ANCHOR` of the whole panel. With panel height P = h + inset that is
- * EMPTY_ANCHOR·h − (1 − EMPTY_ANCHOR)·inset from the column's top: a percentage spacer pulled
- * up by a fixed lift, floored so a short column keeps a little air above.
- */
-export function PanelAnchorSpacer(props: { inset?: number }) {
-  const lift = () => (props.inset ?? 0) * (1 - EMPTY_ANCHOR);
+// SpaceTabs occupies TOOLBAR above the tab body. Subtract the part not
+// already accounted for by the percentage spacer to anchor against the
+// whole panel. Standalone panels and local actions use their own height.
+type EmptyPlacement = "tab" | "panel" | "local";
+
+export function PanelAnchorSpacer(props: { placement: EmptyPlacement }) {
+  const lift = () => props.placement === "tab" ? TOOLBAR * (1 - EMPTY_ANCHOR) : 0;
   return <View style={{ height: `${EMPTY_ANCHOR * 100}%`, minHeight: SPACE[24] + lift(), marginBottom: -lift(), flexShrink: 0 }} />;
 }
 
-/**
- * An empty state anchored to the inset panel (Phase 9D G-2): the icon's top sits at
- * `EMPTY_ANCHOR` of the panel's height whatever chrome sits above it, so switching between
- * spaces or sub-pages never moves the icon or the title; extra lines only grow downward.
- * `inset` is the height of the chrome between the panel's top and this view (a 52pt
- * `Toolbar` / `SpaceTabs` → `TOOLBAR`). One sentence of hint (one line, ≤ ~400pt), one solid
- * primary action and at most one outline `secondary`, both the same size and with icons.
- */
+/** Use FilterEmpty for search results and SectionEmpty for passive placeholders. */
 export function EmptyState(props: {
+  placement: EmptyPlacement;
   icon: IconName;
   title: string;
   hint?: string;
   action?: JSX.Element;
   secondary?: JSX.Element;
-  inset?: number;
   testID?: string;
   style?: StyleProp<ViewStyle>;
 }) {
@@ -645,17 +636,24 @@ export function EmptyState(props: {
       testID={props.testID}
       style={[{ flex: 1, alignSelf: "stretch", minHeight: 0, alignItems: "center", paddingHorizontal: GUTTER, overflow: "hidden" }, props.style]}
     >
-      <PanelAnchorSpacer inset={props.inset} />
-      <View style={{ alignItems: "center", flexShrink: 0 }}>
+      <PanelAnchorSpacer placement={props.placement} />
+      <View style={{ alignItems: "center", width: "100%", flexShrink: 0 }}>
         <View testID={props.testID ? `${props.testID}-icon` : undefined} style={{ marginBottom: SPACE[16] }}>
           <Icon name={props.icon} size="lg" tone="muted-foreground" />
         </View>
-        <View style={{ alignItems: "center", gap: SPACE[8], maxWidth: 400 }}>
-          <Text style={{ ...TYPE.strong, textAlign: "center" }} class="text-foreground">
+        <View style={{ alignItems: "center", gap: SPACE[8], maxWidth: 400, width: "100%" }}>
+          <Text testID={props.testID ? `${props.testID}-title` : undefined} style={{ ...TYPE.strong, textAlign: "center" }} class="text-foreground">
             {props.title}
           </Text>
           {props.hint && (
-            <Text style={{ ...TYPE.caption, textAlign: "center" }} class="text-secondary-foreground">
+            <Text
+              style={[
+                TYPE.caption,
+                { textAlign: "center", maxWidth: "100%" },
+                props.placement === "local" ? {} : { numberOfLines: 1, textOverflow: "ellipsis" },
+              ]}
+              class="text-secondary-foreground"
+            >
               {props.hint}
             </Text>
           )}
