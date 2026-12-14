@@ -112,7 +112,7 @@ Download the latest release from [GitHub Releases](https://github.com/lihaoze123
 
 1. Launch **XCPC Workstation** and pick your starting path:
    - **Practice &amp; Training**: Initialize a personal workspace in one click and enter **Training**, install the Competitor Recommended Pack, link OJ accounts, capture problems via Competitive Companion into the floating practice window, and use **Info**, **Notes**, and **Snippets** for local VP, offline wiki, reviews, and templates (**Authoring** is hidden by default and can be re-enabled anytime under **Settings → Appearance**).
-   - **Authoring &amp; Publishing**: Choose a default statement layout and click **Create from Example** to unpack the bundled workspace and try live PDF preview, TRD publishing, and strict problem verification.
+   - **Problem Authoring** — Open the dropdown next to **Open Folder…** and select **New Workspace… → Problem Authoring**. Choose a layout, enable **Include example problems and contests**, and create the workspace in a new or empty folder to preview a contest in Publishing Studio.
 2. Press `Ctrl+K` (`⌘+K` on macOS) for the command palette and `Ctrl+/` for all keyboard shortcuts.
 
 ### Command Line (CLI)

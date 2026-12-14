@@ -33,6 +33,7 @@ import { PracticePane } from "./practice/PracticeSettings";
 import { Collapsible, GUTTER, Section, SectionRow } from "./layout";
 import { abbreviateHome, pathBase } from "./logic";
 import { AppMenu, MoreTrigger, type MenuEntry } from "./Menu";
+import { OpenFolderButton } from "./OpenFolderButton";
 import { DialogHeader, Modal } from "./Modal";
 import { checkForUpdatesInteractive, isDevShell, previewUpdates, setPreviewUpdates } from "./updater";
 import {
@@ -58,7 +59,6 @@ import {
   info,
   notifyPluginsChanged,
   openError,
-  openFolder,
   openGetMore,
   openRecent,
   pendingInitFolder,
@@ -543,13 +543,7 @@ function WorkspacePane(props: { active: boolean }) {
           <ErrorDisplay error={sectionError()} onDismiss={clearErrors} />
         </If>
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: SPACE[8] }}>
-          <Btn
-            testID="settings-workspace-open-folder"
-            label={t("brand.openFolder")}
-            icon="folderOpen"
-            tooltip={tip(t("brand.openFolder"), "mod+o")}
-            onPress={() => void openFolder()}
-          />
+          <OpenFolderButton testID="settings-workspace-open-folder" />
         </View>
       </Section>
 

@@ -21,6 +21,7 @@ import {
   type CompositeAnimation,
 } from "nsh";
 import { BrandIcon, type BrandIconController } from "./BrandIcon";
+import { OpenFolderButton } from "./OpenFolderButton";
 import { ErrorDisplay } from "./ErrorDisplay";
 import { t } from "./i18n";
 import { Icon } from "./Icon";
@@ -284,14 +285,12 @@ export function NoWorkspaceView(props: NoWorkspaceViewProps) {
               transform: [{ translateY: offsets[2] }],
             }}
           >
-            <Btn
+            <OpenFolderButton
               testID="open-workspace"
-              variant="ghost"
-              size="sm"
-              label={t("brand.openFolder")}
-              onPress={handleOpen}
-              tooltip={props.replayOnly ? undefined : tip(t("brand.openFolder"), "mod+o")}
-              textStyle={{ fontSize: FONT_SIZE.caption, fontWeight: FONT_WEIGHT.regular }}
+              frame={btnStyle}
+              disabled={props.replayOnly}
+              onOpen={handleOpen}
+              onNew={props.onNew}
             />
           </View>
         </View>

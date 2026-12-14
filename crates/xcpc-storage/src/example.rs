@@ -1,7 +1,7 @@
 //! Built-in example workspace embedded in the binary for `xcpc init --example` and
-//! `Preview.initExampleWorkspace` / `Preview.pickAndInitExampleWorkspace`.
+//! `Preview.initExampleWorkspace`.
 //!
-//! Contains three curated problems:
+//! The Chinese examples include:
 //! - `crc-check`: CRC polynomial division problem with algorithmic Typst figures
 //!   (`figures.typ`), `@preview/mannot`, and `@preview/pinit` field annotations.
 //! - `tree-beacon`: Graph/tree DP problem with a publication-grade `@preview/cetz`

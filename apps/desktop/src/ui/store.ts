@@ -26,7 +26,6 @@ import type { ExtCategory, ExtFilter } from "./extensionCategories";
 export { ojPlatformsMetadata, ojPlatformsMetadataMap };
 import {
   languagePref,
-  locale,
   normalizeLanguagePref,
   normalizeLocale,
   systemLocale,
@@ -1387,33 +1386,24 @@ export function closeWorkspace() {
   reloadWorkspaceProfileState({ notifyMissingExtensions: false, workspaceRoot: "" });
 }
 
-/** Picks a folder, initializes the built-in example workspace there, and opens its studio target. */
-export async function openExampleWorkspace(template?: string) {
-  const before = info().root;
-  const next = await preview.pickAndInitExampleWorkspace(
-    template ?? null,
-    {
-      title: t("dialog.pickExample.title"),
-      buttonLabel: t("dialog.pickExample.button"),
-    },
-    locale(),
-  );
-  if (next.root === before && !next.error) return;
-  if (next.root === "" && !next.error) return; // cancelled with none open
-  if (next.root === before && next.error) {
-    openError.set({ error: next.error, context: t("ctx.openExampleWorkspace") });
-    return;
-  }
-  if (adopt(next, t("ctx.openExampleWorkspace"))) {
-    brandReplayOpen.set(false);
-    goAuthoring("contests");
-    const preferredId = template === "cnoi-classic" ? "oi-mock" : "welcome-round";
-    const welcome = next.contests.find((c) => c.id === preferredId) ?? next.contests[0];
-    if (welcome) {
-      openStudio({ target: "contest", id: welcome.id, label: welcome.items[0]?.label });
-    } else if (next.problems[0]) {
-      openStudio({ target: "problem", id: next.problems[0].id });
-    }
+/** The native initializer has already switched workspaces. Adopt its snapshot once. */
+export function adoptNewWorkspace(next: WorkspaceInfo) {
+  return adopt(next, t("ctx.newWorkspace"));
+}
+
+/** Open the example contest matching the selected layout, falling back to the welcome round. */
+export function openExampleContest(template: string) {
+  const next = info();
+  brandReplayOpen.set(false);
+  goAuthoring("contests");
+  const preferred = template === "cnoi-classic" ? "oi-mock" : template === "minimal" ? "minimal-round" : "welcome-round";
+  const contest = next.contests.find((c) => c.id === preferred)
+    ?? next.contests.find((c) => c.id === "welcome-round")
+    ?? next.contests[0];
+  if (contest) {
+    openStudio({ target: "contest", id: contest.id, label: contest.items[0]?.label });
+  } else if (next.problems[0]) {
+    openStudio({ target: "problem", id: next.problems[0].id });
   }
 }
 
