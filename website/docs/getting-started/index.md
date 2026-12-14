@@ -13,7 +13,7 @@
 3. **富文本笔记与复盘**：在 **笔记** 空间以时间流随手记录思路、错题与赛后复盘，支持 KaTeX 数学公式、`/` 斜杠命令、`#tag` 分类与 `@` 关联题目、VP 赛场、百科词条、技能节点和算法模板，并可将常用代码段一键沉淀为算法模板。详见 [笔记](../notes/index.md)。
 4. **备赛信息中心**：在同一空间内查看近期赛程、精选资源导航、零打扰 RSS / Atom / JSON Feed 动态，使用防剧透比赛页发起 5 小时本地模拟赛（VP）实时封榜重算，以及离线查阅 OI-wiki / CP-Algorithms 算法百科。详见 [信息中心](../info/index.md)。
 5. **算法模板与团队参考手册（TRD）**：日常刷题直接 `#include "snippets.h"`，提交时一键按需展开为单文件；支持本地自测、工作区题库与 Library Checker 三源自动验证，赛前直接排版导出横向三栏（`trd-compact`）或书册（`trd-book`）印刷级 PDF。详见 [算法库与手册](../templates-trd/index.md)。
-6. **内置 AI 助手与命令行**：右侧全局 AI 伴随面板自动感知当前打开的题目、模板、笔记或 VP，支持随时追问与赛后复盘（在「设置 → AI」关闭总开关后零痕迹）；配套完整 `xcpc` CLI 与 `xcpc mcp` 服务，也可在 **「设置 → 扩展」** 按需安装官方扩展与离线小工具。详见 [内置 AI 助手](../cli-mcp/builtin-ai.md) 与 [扩展安装与选手工具箱](../reference/extensions-and-tools.md)。
+6. **内置 AI 助手与命令行**：右侧全局 AI 伴随面板自动感知当前打开的题目、模板、笔记或 VP，支持随时追问与赛后复盘（在「设置 → AI」关闭总开关后零痕迹）；[单独安装 CLI](./installation.md) 后可使用 `xcpc` 命令与 `xcpc mcp` 服务，也可在 **「设置 → 扩展」** 按需安装官方扩展与离线小工具。详见 [内置 AI 助手](../cli-mcp/builtin-ai.md) 与 [扩展安装与选手工具箱](../reference/extensions-and-tools.md)。
 
 ## 面向命题人与办赛团队
 

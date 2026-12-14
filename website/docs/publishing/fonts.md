@@ -52,7 +52,7 @@ XCPC Workstation 内置了西文与等宽字体，安装后即可在无 TeX 环�
 
     将字体文件复制到可执行文件同级目录下的 `fonts/` 文件夹中，重启应用即可自动识别：
 
-    - **Windows 安装版 / 便携版**：`<安装目录>\fonts\`（与 `XCPC Workstation.exe` / `xcpc.exe` 同级）
+    - **Windows 安装版 / 便携版**：`<安装目录>\fonts\`（与 `XCPC Workstation.exe` 同级）
     - **Linux `.deb` / `.pkg.tar.zst`**：`/opt/xcpc-workstation/fonts/`
     - **Linux `.tar.gz` 解压版**：`<解压目录>/fonts/`
 

@@ -66,9 +66,8 @@ The official catalog and `.zip` archives are hosted on GitHub Releases. On netwo
    xcpc env setup
    ```
    This detects your C++ compiler and writes `compile_flags.txt` (for `clangd`) plus `.vscode/c_cpp_properties.json` with `-I <workspace>/snippets` and `-DLOCAL` (to precompile `<bits/stdc++.h>`, also run `xcpc env pch build`). Reload VS Code (**Reload Window**) or restart `clangd` afterward. See [C++ & Editor Environment](../getting-started/cpp-environment.md).
-2. **Add `xcpc` to `PATH`**:
-   - **Windows installer**: The installer adds the directory to your user `PATH`; restart your terminal / VS Code after installation. For the portable `.zip`, add the extracted folder containing `xcpc.exe` to your `Path` environment variable.
-   - **Linux `.deb` / `.pkg.tar.zst`**: Installs `/usr/bin/xcpc` automatically. For the `.tar.gz` archive, add the extracted folder to `PATH` in `~/.bashrc` or `~/.zshrc`.
+2. Install `xcpc` under **Settings → Workspace → Command Line and MCP** or [download the standalone CLI](../getting-started/installation.md). To run `xcpc` by name in a terminal, add its directory to `PATH`.
+   Select **Copy path** to get the absolute executable path. The app leaves `PATH` unchanged. To run `xcpc` by name, add its directory to your Windows user `Path` or put `export PATH="/path/to/cli:$PATH"` in your Linux or macOS shell profile, using the actual directory. Restart the terminal and run `xcpc --version`.
 
 ---
 

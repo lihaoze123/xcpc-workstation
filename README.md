@@ -90,13 +90,13 @@
 
 ## 下载与安装
 
-前往 [GitHub Releases](https://github.com/lihaoze123/xcpc-workstation/releases) 下载最新版本（所有桌面安装包均附带 `xcpc` 命令行工具）：
+前往 [GitHub Releases](https://github.com/lihaoze123/xcpc-workstation/releases) 下载对应平台的安装包。桌面端与 `xcpc` 命令行工具分开发布。内置 AI 助手无需安装 CLI。
 
 | 平台 | 推荐安装包 | 说明 |
 | :--- | :--- | :--- |
-| **Windows (x86_64)** | `xcpc-workstation-*-windows-x86_64-setup.exe` | 每用户安装器（免管理员权限，可选将 `xcpc` 加入 PATH，支持应用内自动更新） |
-| **Windows (x86_64)** | `xcpc-workstation-*-windows-x86_64.zip` | 绿色便携包（含桌面端与 `xcpc.exe`） |
-| **macOS (Apple Silicon)** | `xcpc-workstation-*-macos-aarch64.dmg` / `.tar.gz` | 拖拽安装镜像（`.app` 内置 `xcpc` CLI）；`.tar.gz` 支持应用内自动更新 |
+| **Windows (x86_64)** | `xcpc-workstation-*-windows-x86_64-setup.exe` | 每用户安装，无需管理员权限，支持应用内自动更新。 |
+| **Windows (x86_64)** | `xcpc-workstation-*-windows-x86_64.zip` | 便携包，解压到可写目录即可启动桌面端。 |
+| **macOS (Apple Silicon)** | `xcpc-workstation-*-macos-aarch64.dmg` / `.tar.gz` | 拖入 `/Applications`，支持应用内自动更新。 |
 | **Debian / Ubuntu** | `xcpc-workstation_*_amd64.deb` | `sudo apt install ./xcpc-workstation_*_amd64.deb` |
 | **Arch Linux** | `xcpc-workstation-*-x86_64.pkg.tar.zst` | `sudo pacman -U xcpc-workstation-*-x86_64.pkg.tar.zst` |
 | **Linux 通用** | `xcpc-workstation-*-linux-x86_64.AppImage` / `.tar.gz` | AppImage 赋权即可运行；`.tar.gz` 支持应用内自动更新 |
@@ -116,6 +116,8 @@
 2. 按 `Ctrl+K`（macOS 为 `⌘+K`）打开命令面板快速跳转与执行动作，按 `Ctrl+/` 查看全部快捷键。
 
 ### 命令行（CLI）
+
+在 **设置 → 工作区 → 命令行与 MCP** 中安装 `xcpc`，或下载[独立 CLI 包](website/docs/getting-started/installation.md)。在终端中直接输入 `xcpc` 前，请将可执行文件所在目录加入 `PATH`。
 
 ```bash
 # C++ 环境体检、预编译头构建与 VS Code / clangd 一键配置（无需工作区）

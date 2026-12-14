@@ -15,6 +15,7 @@ import { Input, Switch } from "nsh/base";
 import {
   Preview,
   type AboutInfoJs,
+  type CliStatusJs,
   type JsonReportResultJs,
   type PluginsOverviewJs,
   type ToolchainStatusJs,
@@ -25,7 +26,7 @@ import { ErrorDisplay } from "./ErrorDisplay";
 import { ExtensionsPane } from "./ExtensionsPane";
 import { languagePref, locale, resolveLocalized, t, type LanguagePref, type MessageKey } from "./i18n";
 import { Icon, type IconName } from "./Icon";
-import { Btn, createTransientFlag, FOCUS_RING, IconBtn, Segmented, tip, TruncText } from "./kit";
+import { Btn, createTransientFlag, DelayedSpinner, FOCUS_RING, IconBtn, Segmented, tip, TruncText } from "./kit";
 import { practiceSettings } from "./practice/companionStore";
 import { PracticePane } from "./practice/PracticeSettings";
 import { Collapsible, GUTTER, Section, SectionRow } from "./layout";
@@ -304,25 +305,63 @@ function Stepper(props: {
   );
 }
 
+// Keep a download in flight when the user switches settings panes.
+const installingCli = signal(false);
+
+async function installCli() {
+  if (installingCli()) return;
+  installingCli.set(true);
+  try {
+    const result = await preview.installCliAsync();
+    if (!result.ok) throw new Error(result.error);
+    showToast({ tone: "success", text: t("settings.mcp.installed") });
+  } catch {
+    showToast({
+      tone: "issues",
+      text: t("settings.mcp.installFailed"),
+      action: {
+        label: t("settings.mcp.manual"),
+        run: () => Preview.openExternalUrl("https://github.com/lihaoze123/xcpc-workstation/releases"),
+      },
+    });
+  } finally {
+    installingCli.set(false);
+  }
+}
+
 function WorkspacePane(props: { active: boolean }) {
-  const copied = signal(false);
+  const copied = createTransientFlag();
+  const pathCopied = createTransientFlag();
+  const cli = signal<CliStatusJs | undefined>(undefined);
   const showJson = signal(false);
   const revealError = signal<UiError | undefined>(undefined);
   const rev = activeRevision(() => props.active);
   const root = computed(() => info().root);
 
-  const snippet = computed(() => {
-    void rev();
-    return root() ? preview.mcpConfigSnippet() : "";
+  const readOnly = computed(() => info().readOnly);
+  const snippet = () => cli()?.snippet ?? "";
+  effect(() => {
+    void root();
+    void readOnly();
+    if (!props.active) return;
+    const installing = installingCli();
+    let cancelled = false;
+    cleanup(() => { cancelled = true; });
+    if (installing) return;
+    cli.set(undefined);
+    copied.clear();
+    pathCopied.clear();
+    void preview.cliStatusAsync().then((status) => {
+      if (!cancelled) cli.set(status);
+    }).catch(() => {
+      if (!cancelled) cli.set({ path: "", snippet: "", needsUpdate: false });
+    });
   });
   const recent = computed(() => {
     void workspaceVersion();
     const cur = root();
     return preview.recentWorkspaces().filter((p) => p !== cur).slice(0, 5);
   });
-
-  let copyTimer: number | undefined;
-  cleanup(() => clearTimeout(copyTimer));
 
   effect(() => {
     void workspaceVersion();
@@ -345,11 +384,10 @@ function WorkspacePane(props: { active: boolean }) {
     });
   };
 
-  const copy = () => {
-    void Clipboard.writeText(snippet()).then(() => {
-      copied.set(true);
-      clearTimeout(copyTimer);
-      copyTimer = setTimeout(() => copied.set(false), 1500);
+  const copy = (value: string, flag: typeof copied) => {
+    if (!value) return;
+    void Clipboard.writeText(value).then(() => flag.trigger()).catch(() => {
+      showToast({ tone: "issues", text: t("settings.mcp.copyFailed") });
     });
   };
   const reveal = async () => {
@@ -545,72 +583,103 @@ function WorkspacePane(props: { active: boolean }) {
 
       <Section
         title={t("settings.mcp.title")}
-        description={
-          info().readOnly
-            ? t("settings.mcp.descReadOnly")
-            : t("settings.mcp.desc")
-        }
+        description={t("settings.mcp.desc")}
       >
         <SectionRow
           first
+          wrap
           trailing={
-            <Btn
-              label={copied() ? t("common.copied") : t("settings.mcp.copyConfig")}
-              icon={copied() ? "check" : "copy"}
-              variant="outline"
-              onPress={copy}
-              style={{ minWidth: 104 }}
-            />
+            <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
+              <DelayedSpinner active={!cli() || installingCli()} />
+              <If when={!!cli()?.path}>
+                <Btn
+                  testID="cli-copy-path"
+                  label={pathCopied.active() ? t("common.copied") : t("settings.mcp.copyPath")}
+                  icon={pathCopied.active() ? "check" : "copy"}
+                  variant="outline"
+                  style={{ minWidth: 104 }}
+                  onPress={() => copy(cli()?.path ?? "", pathCopied)}
+                />
+              </If>
+              <If when={!!cli() && (!cli()?.path || cli()?.needsUpdate)}>
+                <Btn
+                  testID="cli-install"
+                  label={cli()?.needsUpdate ? t("settings.mcp.update") : t("settings.mcp.install")}
+                  icon="download"
+                  variant="primary"
+                  disabled={installingCli()}
+                  onPress={() => void installCli()}
+                />
+              </If>
+            </View>
           }
         >
-          <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
-            <Icon name="bot" size="lg" />
-            <Text style={{ fontSize: FONT_SIZE.body, lineHeight: LINE_HEIGHT.body }} class="text-foreground">
-              {t("settings.mcp.hint")}
-            </Text>
-          </View>
+          <TruncText style={{ fontSize: FONT_SIZE.body, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-foreground">
+            {cli()?.path || (cli() ? t("settings.mcp.missing") : "xcpc")}
+          </TruncText>
         </SectionRow>
-        <View style={{ gap: SPACE[8] }}>
-          <View
-            onPress={() => showJson.set(!showJson())}
-            class={`hover:bg-muted active:bg-accent ${FOCUS_RING}`}
-            style={{
-              height: ROW.menu,
-              alignSelf: "flex-start",
-              paddingLeft: SPACE[6],
-              paddingRight: SPACE[8],
-              borderRadius: RADIUS.sm,
-              flexDirection: "row",
-              alignItems: "center",
-              gap: SPACE[6],
-              ...colorTransition(),
-            }}
+        <If when={!installingCli() && !!cli()?.path && !!root() && !!snippet()}>
+          <SectionRow
+            first
+            trailing={
+              <Btn
+                label={copied.active() ? t("common.copied") : t("settings.mcp.copyConfig")}
+                icon={copied.active() ? "check" : "copy"}
+                variant="outline"
+                onPress={() => copy(snippet(), copied)}
+                style={{ minWidth: 104 }}
+              />
+            }
           >
-            <Icon
-              name="chevronDown"
-              size="sm"
-              tone="muted-foreground"
-              style={{
-                transform: showJson() ? "rotate(0deg)" : "rotate(-90deg)",
-                ...chevronTransition(),
-              }}
-            />
-            <Text style={{ fontSize: FONT_SIZE.caption }} class="text-secondary-foreground">
-              {showJson() ? t("settings.mcp.hideConfig") : t("settings.mcp.showConfig")}
-            </Text>
-          </View>
-          <Collapsible open={showJson()}>
-            <View style={{ borderRadius: RADIUS.md }} class="bg-muted/50">
-              <Scroll horizontal style={{ maxWidth: "100%" }}>
-                <View style={{ padding: SPACE[12] }}>
-                  <Text style={{ fontSize: FONT_SIZE.caption, fontFamily: MONO, lineHeight: LINE_HEIGHT.body }} class="text-secondary-foreground">
-                    {snippet()}
-                  </Text>
-                </View>
-              </Scroll>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
+              <Icon name="bot" size="lg" />
+              <Text style={{ flex: 1, minWidth: 0, fontSize: FONT_SIZE.body, lineHeight: LINE_HEIGHT.body }} class="text-foreground">
+                {info().readOnly ? t("settings.mcp.descReadOnly") : t("settings.mcp.hint")}
+              </Text>
             </View>
-          </Collapsible>
-        </View>
+          </SectionRow>
+          <View style={{ gap: SPACE[8] }}>
+            <View
+              onPress={() => showJson.set(!showJson())}
+              class={`hover:bg-muted active:bg-accent ${FOCUS_RING}`}
+              style={{
+                height: ROW.menu,
+                alignSelf: "flex-start",
+                paddingLeft: SPACE[6],
+                paddingRight: SPACE[8],
+                borderRadius: RADIUS.sm,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: SPACE[6],
+                ...colorTransition(),
+              }}
+            >
+              <Icon
+                name="chevronDown"
+                size="sm"
+                tone="muted-foreground"
+                style={{
+                  transform: showJson() ? "rotate(0deg)" : "rotate(-90deg)",
+                  ...chevronTransition(),
+                }}
+              />
+              <Text style={{ fontSize: FONT_SIZE.caption, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-secondary-foreground">
+                {showJson() ? t("settings.mcp.hideConfig") : t("settings.mcp.showConfig")}
+              </Text>
+            </View>
+            <Collapsible open={showJson()}>
+              <View style={{ borderRadius: RADIUS.md }} class="bg-muted/50">
+                <Scroll horizontal style={{ maxWidth: "100%" }}>
+                  <View style={{ padding: SPACE[12] }}>
+                    <Text style={{ fontSize: FONT_SIZE.caption, fontFamily: MONO, lineHeight: LINE_HEIGHT.body }} class="text-secondary-foreground">
+                      {snippet()}
+                    </Text>
+                  </View>
+                </Scroll>
+              </View>
+            </Collapsible>
+          </View>
+        </If>
       </Section>
     </View>
   );

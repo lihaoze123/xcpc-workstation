@@ -20,6 +20,8 @@
 
 **同一个 Rust Core** 同时驱动 NSH 桌面 GUI、无头的 `xcpc mcp` 和 `xcpc` CLI，三者之间不重复实现任何逻辑。
 
+桌面端与 CLI 分开发布。设置中的「命令行与 MCP」优先使用 `<dataDir>/cli/` 下的托管程序，再查找 `PATH` 中的绝对目录，检测时不执行候选文件。用户主动安装或更新时，`xcpc-app` 从同版本官方 Release 获取平台归档，对照 `SHA256SUMS.txt` 校验后仅提取预期的可执行文件，原子替换托管副本。应用不修改系统 `PATH`，也不更新外部副本。仅在工作区已打开且 CLI 可用时生成 MCP 配置，命令使用绝对路径，只读工作区追加 `--read-only`。
+
 ```mermaid
 flowchart TD
     subgraph Agents["外部 AI Agents"]

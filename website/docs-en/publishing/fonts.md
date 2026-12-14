@@ -52,7 +52,7 @@ Then configure them using either method below:
 
     Copy the font files into a `fonts/` folder alongside the executable and restart the app for automatic detection:
 
-    - **Windows Installer / Portable**: `<install-dir>\fonts\` (next to `XCPC Workstation.exe` / `xcpc.exe`)
+    - **Windows Installer / Portable**: `<install-dir>\fonts\` (next to `XCPC Workstation.exe`)
     - **Linux `.deb` / `.pkg.tar.zst`**: `/opt/xcpc-workstation/fonts/`
     - **Linux `.tar.gz` Extracted**: `<extract-dir>/fonts/`
 

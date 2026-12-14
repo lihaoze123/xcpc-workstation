@@ -25,8 +25,8 @@ pub use crate::types::{
     AboutInfoJs, ActionResult, AddedTestResultJs, AdoptSolutionResultJs, AggregatedRepoPluginJs,
     AppPrefsJs, AssetReferenceJs, BatchDeleteItemJs, BatchDeleteResultJs, BatchExportRequestJs,
     BatchItemResultJs, BatchMutationResultJs, BatchStartResultJs, BatchTaskEventJs,
-    BatchTaskItemJs, BatchTaskSnapshotJs, CleanUnusedAssetsResultJs, ColdStartSnapshotJs,
-    ContestDetailJs, ContestItemDetailJs, ContestMetaPatchJs, ContestStatsJs,
+    BatchTaskItemJs, BatchTaskSnapshotJs, CleanUnusedAssetsResultJs, CliStatusJs,
+    ColdStartSnapshotJs, ContestDetailJs, ContestItemDetailJs, ContestMetaPatchJs, ContestStatsJs,
     CreateProblemFromUrlResultJs, DetectedCompilerJs, DialogLabelsJs, ExportBookStatusJs,
     ExportOjResultJs, ExportPluginResultJs, FreezeResultJs, FuzzyHitJs, GroupSummaryJs,
     IngestProblemRequestJs, IngestProblemResultJs, InstallPluginResultJs, JsonReportResultJs,
@@ -524,10 +524,37 @@ impl Preview {
         self.app.close_workspace().into()
     }
 
-    /// Generates the ready-to-paste JSON snippet for configuring `xcpc mcp` against the
-    /// currently open workspace.
-    pub fn mcp_config_snippet(&self) -> String {
-        self.app.mcp_config_snippet()
+    /// PATH can include network drives. Keep filesystem probes off the UI thread.
+    pub async fn cli_status_async(this: Instance<Self>) -> CliStatusJs {
+        if this.is_disposed() {
+            return CliStatusJs::default();
+        }
+        let state = this.with(|p| p.app.state.clone());
+        blocking(move || {
+            let status = state.cli_status();
+            CliStatusJs {
+                path: status.path,
+                needs_update: status.needs_update,
+                snippet: status.snippet,
+            }
+        })
+        .await
+        .unwrap_or_default()
+    }
+
+    pub async fn install_cli_async(this: Instance<Self>) -> ActionResult {
+        if this.is_disposed() {
+            return ActionResult::err("disposed", "preview disposed");
+        }
+        let data = this.with(|p| p.app.state.data_dir.clone());
+        blocking(
+            move || match xcpc_app::cli_install::install(data.as_deref()) {
+                Ok(()) => ActionResult::ok(),
+                Err(e) => ActionResult::err("cli_install", e.to_string()),
+            },
+        )
+        .await
+        .unwrap_or_else(|_| ActionResult::err("io", "CLI installation interrupted"))
     }
 
     /// Status of workspace portable personal config (`.xcpc/`) for the active workspace.

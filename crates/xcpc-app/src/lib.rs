@@ -5,6 +5,7 @@
 //! overrides, and pure-Rust DTOs. Zero dependency on `nsh-core`, `nsh-base`, GTK, or QuickJS.
 
 pub mod cache;
+pub mod cli_install;
 pub mod clipboard;
 pub mod companion;
 pub mod info;

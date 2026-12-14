@@ -48,6 +48,8 @@
 
 ## 路线三：命令行（CLI）快速走通
 
+在 **设置 → 工作区 → 命令行与 MCP** 中安装 `xcpc`，或下载[独立 CLI 包](./installation.md)。在终端中直接输入 `xcpc` 前，请将可执行文件所在目录加入 `PATH`。
+
 以下命令从选手日常写题到命题出版依次演示 `xcpc` CLI 的高频用法（其中 `env`、`practice`、`run`、`stress` 无需工作区即可全局运行）：
 
 ```bash

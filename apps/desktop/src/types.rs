@@ -244,6 +244,13 @@ pub struct WatchEventJs {
     pub paths: Vec<String>,
 }
 
+#[derive(Debug, Clone, Default, JsObject)]
+pub struct CliStatusJs {
+    pub path: String,
+    pub needs_update: bool,
+    pub snippet: String,
+}
+
 /// Result of a workspace mutation.
 #[derive(Debug, Clone, Default, PartialEq, Eq, JsObject)]
 pub struct ActionResult {

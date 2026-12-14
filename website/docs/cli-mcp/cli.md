@@ -6,6 +6,8 @@ title: 命令行手册（CLI）
 
 `xcpc` 是 XCPC Workstation 的无头命令行入口，与桌面端和 `xcpc mcp` 共用同一套 Rust Core。日常本地 C++ 环境配置、做题跑样与对拍、多平台训练同步、笔记与信息中心检索、算法模板展开与验证，以及命题排版、题目构建与导出、插件管理均可在终端或 CI 流水线中完整执行。
 
+在 **设置 → 工作区 → 命令行与 MCP** 中安装 `xcpc`，或下载[独立 CLI 包](../getting-started/installation.md)。在终端中直接输入 `xcpc` 前，请将可执行文件所在目录加入 `PATH`。
+
 ---
 
 ## 全局选项与退出码

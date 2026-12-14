@@ -879,9 +879,19 @@ impl State {
         }
     }
 
+    pub fn cli_status(&self) -> crate::cli_install::CliStatus {
+        let mut status = crate::cli_install::detect(self.data_dir.as_deref());
+        let core = self.core.lock().unwrap();
+        if let Some(ws) = &core.workspace
+            && !status.path.is_empty()
+        {
+            status.snippet = mcp_config_snippet(Some(ws.root()), &status.path, ws.is_read_only());
+        }
+        status
+    }
+
     pub fn mcp_config_snippet(&self) -> String {
-        let root = self.workspace_root();
-        mcp_config_snippet(root.as_deref())
+        self.cli_status().snippet
     }
 
     // ---- Preview compilation, rasterization, export & bidirectional lookup -------------

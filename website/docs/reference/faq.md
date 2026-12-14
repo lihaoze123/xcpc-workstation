@@ -66,9 +66,8 @@ title: 常见问题与排障
    xcpc env setup
    ```
    该命令会自动探测编译器并生成带 `-I <workspace>/snippets` 与 `-DLOCAL` 的 `compile_flags.txt`（供 `clangd` 使用）及 `.vscode/c_cpp_properties.json`（如需预编译 `<bits/stdc++.h>` 可再运行 `xcpc env pch build`）。生成后在 VS Code 中执行 **Reload Window** 或重启 `clangd` 语言服务器即可生效。详见 [C++ 与编辑器环境配置](../getting-started/cpp-environment.md)。
-2. **将 `xcpc` 加入系统 `PATH`**：
-   - **Windows 安装版**：安装程序通常会自动配置用户 `PATH`；若刚安装完终端未生效，请**重新打开终端 / VS Code**。便携版需手动将解压目录（包含 `xcpc.exe`）加入系统环境变量 `Path`。
-   - **Linux `.deb` / `.pkg.tar.zst`**：已自动安装到 `/usr/bin/xcpc`；`.tar.gz` 解压版请将解压目录加入 `~/.bashrc` 或 `~/.zshrc` 的 `PATH` 中。
+2. 在 **设置 → 工作区 → 命令行与 MCP** 中安装 `xcpc`，或下载[独立 CLI 包](../getting-started/installation.md)。在终端中直接输入 `xcpc` 前，请将可执行文件所在目录加入 `PATH`。
+   选择 **复制路径** 可获得可执行文件的绝对路径。应用不会修改 `PATH`。如需在终端直接运行 `xcpc`，请将文件所在目录加入 Windows 用户环境变量 `Path`，或在 Linux / macOS 的 shell 配置中添加 `export PATH="/path/to/cli:$PATH"`（替换为实际目录）。重启终端并运行 `xcpc --version` 验证。
 
 ---
 
