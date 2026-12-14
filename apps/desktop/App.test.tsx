@@ -234,8 +234,14 @@ test("exposes Phase 2 search, detail, stats, fuzzy jump and MCP snippet", async 
   expect(ovRes.code).toBe("read_only");
 
   // MCP config snippet & preferences.
-  const snippet = JSON.parse(preview.mcpConfigSnippet());
-  expect(snippet.mcpServers.xcpc.command).toBe("xcpc");
+  const cli = await preview.cliStatusAsync();
+  if (cli.path) {
+    const server = JSON.parse(cli.snippet).mcpServers.xcpc;
+    expect(server.command).toBe(cli.path);
+    expect(server.args).toContain("--read-only");
+  } else {
+    expect(cli.snippet).toBe("");
+  }
   const prefs = preview.loadPrefs();
   expect(prefs.splitRatio).toBe(0.5);
   preview.savePrefs({ ...prefs, splitRatio: 0.45, propsOpen: false });

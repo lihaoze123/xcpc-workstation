@@ -608,10 +608,10 @@ pub fn save_practice_config(data_dir: Option<&Path>, config: xcpc_storage::Pract
 }
 
 /// Generates a ready-to-paste MCP client JSON configuration snippet pointing at `root`.
-pub fn mcp_config_snippet(root: Option<&Path>) -> String {
+pub fn mcp_config_snippet(root: Option<&Path>, command: &str, read_only: bool) -> String {
     let mut server = empty_json_object();
-    server["command"] = JsonValue::from("xcpc");
-    let args = match root {
+    server["command"] = JsonValue::from(command);
+    let mut args = match root {
         Some(dir) => vec![
             JsonValue::from("-w"),
             JsonValue::from(dir.display().to_string()),
@@ -619,6 +619,9 @@ pub fn mcp_config_snippet(root: Option<&Path>) -> String {
         ],
         None => vec![JsonValue::from("mcp")],
     };
+    if read_only {
+        args.push(JsonValue::from("--read-only"));
+    }
     server["args"] = JsonValue::Array(args);
 
     let mut servers = empty_json_object();

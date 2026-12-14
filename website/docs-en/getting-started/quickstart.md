@@ -48,6 +48,8 @@ After completing [C++ & Editor Environment](./cpp-environment.md), run through y
 
 ## Track 3: Command Line (CLI)
 
+Install `xcpc` under **Settings → Workspace → Command Line and MCP** or [download the standalone CLI](./installation.md). To run `xcpc` by name in a terminal, add its directory to `PATH`.
+
 The commands below walk through daily competitor workflows first, followed by authoring and publishing (`env`, `practice`, `run`, and `stress` work globally without a workspace):
 
 ```bash

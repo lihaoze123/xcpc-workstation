@@ -12,7 +12,7 @@ title: MCP 服务接入
 
 ## 客户端接入配置
 
-接入前请先确认 `xcpc` 可执行文件已在 `PATH` 中（或在配置中填写其绝对路径），并将 `/path/to/your/workspace` 替换为实际的工作区路径。
+在 **设置 → 工作区 → 命令行与 MCP** 中安装 CLI，打开工作区后选择 **复制配置**。生成的 JSON 使用可执行文件的绝对路径，只读工作区会自动附加 `--read-only`。使用下方示例时，请将 `xcpc` 替换为实际路径（或将其所在目录加入 `PATH`），并替换工作区路径。详见[下载与安装](../getting-started/installation.md)。
 
 === "Claude Desktop"
 

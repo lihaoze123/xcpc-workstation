@@ -1,17 +1,17 @@
 # Download & Installation
 
-Download the latest release for your platform from [GitHub Releases](https://github.com/lihaoze123/xcpc-workstation/releases). All desktop packages include the `xcpc` CLI binary; if you only need the tool on a server or in a headless Agent environment, download the standalone CLI package.
+Download your platform package from [GitHub Releases](https://github.com/lihaoze123/xcpc-workstation/releases). The desktop app and the `xcpc` CLI are distributed separately. The built-in assistant works without the CLI.
 
 ## Platforms & Packages
 
 | Platform | Recommended Artifact | Notes |
 | :--- | :--- | :--- |
-| **macOS (Apple Silicon / aarch64)** | `xcpc-workstation-*-macos-aarch64.dmg` | Drag-to-Applications disk image; bundles the `xcpc` CLI inside the `.app` and supports in-app auto-updates. |
+| **macOS (Apple Silicon / aarch64)** | `xcpc-workstation-*-macos-aarch64.dmg` | Drag to `/Applications`. Supports in-app updates. |
 | **macOS (Apple Silicon / aarch64)** | `xcpc-workstation-*-macos-aarch64.tar.gz` | Portable `.app` archive used for in-app auto-updates or manual extraction. |
-| **Windows (x86_64)** | `xcpc-workstation-*-windows-x86_64-setup.exe` | Per-user Inno Setup installer; requires no administrator privileges, adds `xcpc` to user `PATH` by default (optional), and supports in-app auto-updates. |
-| **Windows (x86_64)** | `xcpc-workstation-*-windows-x86_64.zip` | Portable archive; extract to any user-writable directory. Includes `XCPC Workstation.exe` and `xcpc.exe`, with in-app auto-update support. |
-| **Debian / Ubuntu (amd64)** | `xcpc-workstation_*_amd64.deb` | System package; declares GTK4 and WebKitGTK 6.0 dependencies automatically and installs the desktop app plus `/usr/bin/xcpc`. |
-| **Arch Linux (x86_64)** | `xcpc-workstation-*-x86_64.pkg.tar.zst` | Local `pacman` package; declares `gtk4` and `webkitgtk-6.0` dependencies automatically and installs the desktop app plus `/usr/bin/xcpc`. |
+| **Windows (x86_64)** | `xcpc-workstation-*-windows-x86_64-setup.exe` | Per-user installer with in-app updates. No administrator privileges required. |
+| **Windows (x86_64)** | `xcpc-workstation-*-windows-x86_64.zip` | Portable desktop app. Extract to a writable directory. |
+| **Debian / Ubuntu (amd64)** | `xcpc-workstation_*_amd64.deb` | Installs the desktop app with GTK4 and WebKitGTK 6.0 dependencies. |
+| **Arch Linux (x86_64)** | `xcpc-workstation-*-x86_64.pkg.tar.zst` | Installs the desktop app and runtime dependencies via `pacman`. |
 | **Linux Generic (x86_64)** | `xcpc-workstation-*-linux-x86_64.AppImage` / `.tar.gz` | Make the AppImage executable and run directly; `.tar.gz` runs after extraction and supports in-app auto-updates. |
 | **CLI / MCP Only** | `xcpc-cli-*-{macos-aarch64,linux-x86_64,windows-x86_64}.{tar.gz,zip}` | Contains only the headless `xcpc` binary with no GUI library dependencies; ideal for servers, CI, and MCP clients. |
 
@@ -25,12 +25,6 @@ Download the latest release for your platform from [GitHub Releases](https://git
 
     1. Download and open `xcpc-workstation-<version>-macos-aarch64.dmg`.
     2. Drag `XCPC Workstation.app` into the `Applications` folder.
-    3. To expose the bundled `xcpc` CLI on your `PATH`, create a symlink:
-
-    ```bash
-    ln -sf "/Applications/XCPC Workstation.app/Contents/MacOS/xcpc" /opt/homebrew/bin/xcpc
-    xcpc --version
-    ```
 
     **Option 2: Portable `.tar.gz` Archive**
 
@@ -51,17 +45,11 @@ Download the latest release for your platform from [GitHub Releases](https://git
 
     1. Download and run `xcpc-workstation-<version>-windows-x86_64-setup.exe`.
     2. The installer defaults to a per-user installation (no UAC elevation required) so in-app auto-updates work smoothly.
-    3. Adding `xcpc` to the user `PATH` environment variable is enabled by default (you may uncheck it during setup).
-    4. Open a new terminal after installation to verify:
-
-    ```powershell
-    xcpc --version
-    ```
 
     **Option 2: Portable ZIP Archive**
 
     1. Download `xcpc-workstation-<version>-windows-x86_64.zip` and extract it to any writable directory.
-    2. Launch the desktop app via `XCPC Workstation.exe`, or invoke `xcpc.exe` from the same directory in a terminal.
+    2. Launch `XCPC Workstation.exe`.
 
 === "Debian / Ubuntu"
 
@@ -74,7 +62,7 @@ Download the latest release for your platform from [GitHub Releases](https://git
     After installation:
 
     - Application files are located in `/opt/xcpc-workstation/`
-    - CLI entry points are `/usr/bin/xcpc` and `/usr/bin/xcpc-workstation`
+    - Launch the desktop app with `/usr/bin/xcpc-workstation`
     - A desktop entry is registered in the application menu
 
 === "Arch Linux"
@@ -85,7 +73,7 @@ Download the latest release for your platform from [GitHub Releases](https://git
     sudo pacman -U ./xcpc-workstation-*-x86_64.pkg.tar.zst
     ```
 
-    The package declares `gtk4`, `webkitgtk-6.0`, and `glibc` dependencies. Once installed, launch the desktop app from your application menu or run `xcpc` directly in a terminal.
+    Launch the desktop app from the application menu.
 
 === "Linux AppImage / .tar.gz"
 
@@ -111,9 +99,13 @@ Download the latest release for your platform from [GitHub Releases](https://git
         - **Arch Linux**: `sudo pacman -S gtk4 webkitgtk-6.0`
         - **Fedora**: `sudo dnf install gtk4 webkitgtk6.0`
 
-=== "CLI / MCP Only"
+=== "CLI / MCP"
 
-    If you only need the command-line tool or MCP server (for remote servers, CI pipelines, or terminal-only Agent environments), download the `xcpc-cli-*` archive and place `xcpc` (or `xcpc.exe`) on your `PATH`:
+    Open **Settings → Workspace → Command Line and MCP** and select **Install xcpc**. The app downloads the matching release, verifies its SHA-256 checksum and installs it in `cli/` under the user data directory. After a desktop upgrade, select **Update xcpc** in the same section. If there is no app-managed copy, the app checks `PATH` for a manual installation. You manage updates for that copy.
+
+    Select **Copy path** to get the absolute executable path. The app leaves `PATH` unchanged. To run `xcpc` by name, add its directory to your Windows user `Path` or put `export PATH="/path/to/cli:$PATH"` in your Linux or macOS shell profile, using the actual directory. Restart the terminal and run `xcpc --version`.
+
+    For servers and CI, download the `xcpc-cli-*` archive directly. Use ZIP on Windows and tar.gz on Linux and macOS. The Linux example assumes `$HOME/.local/bin` is on `PATH`.
 
     ```bash
     tar -xzf xcpc-cli-*-linux-x86_64.tar.gz

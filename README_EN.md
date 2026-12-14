@@ -90,13 +90,13 @@
 
 ## Download &amp; Installation
 
-Download the latest release from [GitHub Releases](https://github.com/lihaoze123/xcpc-workstation/releases) (every desktop package bundles the `xcpc` CLI):
+Download the latest release from [GitHub Releases](https://github.com/lihaoze123/xcpc-workstation/releases). The desktop app and the `xcpc` CLI are distributed separately. The built-in assistant works without the CLI.
 
 | Platform | Recommended Package | Notes |
 | :--- | :--- | :--- |
-| **Windows (x86_64)** | `xcpc-workstation-*-windows-x86_64-setup.exe` | Per-user installer (no admin required, optional PATH setup, in-app auto-update) |
-| **Windows (x86_64)** | `xcpc-workstation-*-windows-x86_64.zip` | Portable archive (desktop app + `xcpc.exe`) |
-| **macOS (Apple Silicon)** | `xcpc-workstation-*-macos-aarch64.dmg` / `.tar.gz` | Drag-to-install disk image (`.app` bundles `xcpc` CLI); `.tar.gz` supports in-app auto-update |
+| **Windows (x86_64)** | `xcpc-workstation-*-windows-x86_64-setup.exe` | Per-user installer with in-app updates. No administrator privileges required. |
+| **Windows (x86_64)** | `xcpc-workstation-*-windows-x86_64.zip` | Portable desktop app. Extract to a writable directory. |
+| **macOS (Apple Silicon)** | `xcpc-workstation-*-macos-aarch64.dmg` / `.tar.gz` | Drag to `/Applications`. Supports in-app updates. |
 | **Debian / Ubuntu** | `xcpc-workstation_*_amd64.deb` | `sudo apt install ./xcpc-workstation_*_amd64.deb` |
 | **Arch Linux** | `xcpc-workstation-*-x86_64.pkg.tar.zst` | `sudo pacman -U xcpc-workstation-*-x86_64.pkg.tar.zst` |
 | **Linux Generic** | `xcpc-workstation-*-linux-x86_64.AppImage` / `.tar.gz` | Make AppImage executable and run; `.tar.gz` supports in-app auto-update |
@@ -116,6 +116,8 @@ Download the latest release from [GitHub Releases](https://github.com/lihaoze123
 2. Press `Ctrl+K` (`⌘+K` on macOS) for the command palette and `Ctrl+/` for all keyboard shortcuts.
 
 ### Command Line (CLI)
+
+Install `xcpc` under **Settings → Workspace → Command Line and MCP** or [download the standalone CLI](website/docs-en/getting-started/installation.md). To run `xcpc` by name in a terminal, add its directory to `PATH`.
 
 ```bash
 # C++ diagnostics, precompiled header cache, and VS Code / clangd setup (no workspace required)

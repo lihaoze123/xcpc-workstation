@@ -6379,12 +6379,18 @@ dependencies = [
 name = "xcpc-app"
 version = "0.12.0"
 dependencies = [
+ "anyhow",
  "base64 0.22.1",
+ "flate2",
  "notify",
  "png",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
+ "tar",
+ "tempfile",
  "toml 1.2.1+spec-1.1.0",
+ "ureq",
  "windows-sys 0.59.0",
  "xcpc-convert",
  "xcpc-domain",
@@ -6397,6 +6403,7 @@ dependencies = [
  "xcpc-storage",
  "xcpc-sync",
  "xcpc-trace",
+ "zip",
 ]
 
 [[package]]

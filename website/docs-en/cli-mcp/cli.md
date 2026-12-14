@@ -6,6 +6,8 @@ title: CLI Reference
 
 `xcpc` is the headless command-line interface for XCPC Workstation. It shares the same Rust Core as the desktop application and `xcpc mcp`. Everyday local C++ environment setup, sample runs and stress testing, multi-platform training sync, note and Info Hub queries, Algorithm Snippets bundling and verification, as well as Typst typesetting, Problem Authoring & Export, and plugin management can all be executed from a terminal or CI pipeline.
 
+Install `xcpc` under **Settings → Workspace → Command Line and MCP** or [download the standalone CLI](../getting-started/installation.md). To run `xcpc` by name in a terminal, add its directory to `PATH`.
+
 ---
 
 ## Global Options & Exit Codes

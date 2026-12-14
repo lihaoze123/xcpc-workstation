@@ -647,14 +647,30 @@ fn workspace_init_recent_workspaces_and_mcp_snippet() {
     assert_eq!(recent[1], info1.root);
 
     // Verify MCP config snippet is valid JSON with the active workspace path.
+    let dir = data.0.join("cli");
+    std::fs::create_dir(&dir).unwrap();
+    let binary = dir.join(if cfg!(windows) { "xcpc.exe" } else { "xcpc" });
+    std::fs::write(&binary, b"test executable").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
     let snippet = preview.mcp_config_snippet();
     let parsed: JsonValue = snippet.parse().expect("valid JSON snippet");
-    assert_eq!(parsed["mcpServers"]["xcpc"]["command"], "xcpc");
+    assert_eq!(
+        parsed["mcpServers"]["xcpc"]["command"],
+        binary.display().to_string()
+    );
     let args = parsed["mcpServers"]["xcpc"]["args"].as_array().unwrap();
     assert_eq!(args.len(), 3);
     assert_eq!(args[0], "-w");
     assert_eq!(args[1], info2.root);
     assert_eq!(args[2], "mcp");
+    let readonly = preview.open_workspace(info1.root, true);
+    assert!(readonly.read_only);
+    let parsed: JsonValue = preview.mcp_config_snippet().parse().unwrap();
+    assert_eq!(parsed["mcpServers"]["xcpc"]["args"][3], "--read-only");
 }
 
 #[test]

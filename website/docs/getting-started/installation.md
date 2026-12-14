@@ -1,17 +1,17 @@
 # 下载与安装
 
-前往 [GitHub Releases](https://github.com/lihaoze123/xcpc-workstation/releases) 下载对应平台的最新版本。所有桌面端安装包均同时附带 `xcpc` 命令行工具；如果仅在服务器或无头 Agent 环境中使用，可直接下载纯 CLI 包。
+前往 [GitHub Releases](https://github.com/lihaoze123/xcpc-workstation/releases) 下载对应平台的安装包。桌面端与 `xcpc` 命令行工具分开发布。内置 AI 助手无需安装 CLI。
 
 ## 平台与安装包总览
 
 | 平台 | 推荐产物 | 说明 |
 | :--- | :--- | :--- |
-| **macOS (Apple Silicon / aarch64)** | `xcpc-workstation-*-macos-aarch64.dmg` | 拖拽安装镜像（拖入 `/Applications`），应用包内附带 `xcpc` CLI，支持应用内自动更新。 |
+| **macOS (Apple Silicon / aarch64)** | `xcpc-workstation-*-macos-aarch64.dmg` | 拖入 `/Applications`，支持应用内自动更新。 |
 | **macOS (Apple Silicon / aarch64)** | `xcpc-workstation-*-macos-aarch64.tar.gz` | 便携 `.app` 压缩包，供应用内自动更新与自定义目录解压使用。 |
-| **Windows (x86_64)** | `xcpc-workstation-*-windows-x86_64-setup.exe` | Inno Setup 每用户安装器，免管理员权限，默认将 `xcpc` 加入用户 `PATH`（可选取消），支持应用内自动更新。 |
-| **Windows (x86_64)** | `xcpc-workstation-*-windows-x86_64.zip` | 绿色便携包，解压至用户可写目录即用，内置 `XCPC Workstation.exe` 与 `xcpc.exe`，支持应用内自动更新。 |
-| **Debian / Ubuntu (amd64)** | `xcpc-workstation_*_amd64.deb` | 系统级安装包，自动声明 GTK4 与 WebKitGTK 6.0 依赖，安装桌面端与 `/usr/bin/xcpc`。 |
-| **Arch Linux (x86_64)** | `xcpc-workstation-*-x86_64.pkg.tar.zst` | `pacman` 本地包，自动声明 `gtk4` 与 `webkitgtk-6.0` 依赖，安装桌面端与 `/usr/bin/xcpc`。 |
+| **Windows (x86_64)** | `xcpc-workstation-*-windows-x86_64-setup.exe` | 每用户安装，无需管理员权限，支持应用内自动更新。 |
+| **Windows (x86_64)** | `xcpc-workstation-*-windows-x86_64.zip` | 便携包，解压到可写目录即可启动桌面端。 |
+| **Debian / Ubuntu (amd64)** | `xcpc-workstation_*_amd64.deb` | 安装桌面端并声明 GTK4 和 WebKitGTK 6.0 依赖。 |
+| **Arch Linux (x86_64)** | `xcpc-workstation-*-x86_64.pkg.tar.zst` | 通过 `pacman` 安装桌面端和运行时依赖。 |
 | **Linux 通用 (x86_64)** | `xcpc-workstation-*-linux-x86_64.AppImage` / `.tar.gz` | AppImage 赋予执行权限即可运行；`.tar.gz` 解压后运行，支持应用内自动更新。 |
 | **纯 CLI / MCP** | `xcpc-cli-*-{macos-aarch64,linux-x86_64,windows-x86_64}.{tar.gz,zip}` | 仅包含无头 `xcpc` 二进制，无需图形库依赖，适合服务器、CI 与 MCP 客户端。 |
 
@@ -25,12 +25,6 @@
 
     1. 下载 `xcpc-workstation-<version>-macos-aarch64.dmg` 并双击挂载。
     2. 将 `XCPC Workstation.app` 拖入 `Applications` 文件夹。
-    3. 如需在终端直接使用 `xcpc` 命令行工具，可将其软链至 `PATH`：
-
-    ```bash
-    ln -sf "/Applications/XCPC Workstation.app/Contents/MacOS/xcpc" /opt/homebrew/bin/xcpc
-    xcpc --version
-    ```
 
     **方式二：`.tar.gz` 便携包**
 
@@ -51,17 +45,11 @@
 
     1. 下载 `xcpc-workstation-<version>-windows-x86_64-setup.exe` 并运行。
     2. 安装器默认采用每用户安装（无需 UAC 管理员提权），以便后续使用应用内自动更新。
-    3. 安装向导默认勾选将 `xcpc` 加入用户 `PATH` 环境变量（也可按需取消勾选）。
-    4. 安装完成后打开新终端验证：
-
-    ```powershell
-    xcpc --version
-    ```
 
     **方式二：绿色便携包**
 
     1. 下载 `xcpc-workstation-<version>-windows-x86_64.zip` 并解压到任意可写目录。
-    2. 双击目录中的 `XCPC Workstation.exe` 启动桌面端，或在终端调用同目录下的 `xcpc.exe`。
+    2. 双击 `XCPC Workstation.exe` 启动桌面端。
 
 === "Debian / Ubuntu"
 
@@ -74,7 +62,7 @@
     安装完成后：
 
     - 程序文件位于 `/opt/xcpc-workstation/`
-    - 命令行入口为 `/usr/bin/xcpc` 与 `/usr/bin/xcpc-workstation`
+    - 桌面端启动命令为 `/usr/bin/xcpc-workstation`
     - 桌面快捷方式已自动注册到应用菜单
 
 === "Arch Linux"
@@ -85,7 +73,7 @@
     sudo pacman -U ./xcpc-workstation-*-x86_64.pkg.tar.zst
     ```
 
-    包内已声明 `gtk4`、`webkitgtk-6.0` 与 `glibc` 依赖，安装后即可在应用菜单启动桌面端，或在终端直接使用 `xcpc`。
+    安装后可从应用菜单启动桌面端。
 
 === "Linux AppImage / .tar.gz"
 
@@ -111,9 +99,13 @@
         - **Arch Linux**：`sudo pacman -S gtk4 webkitgtk-6.0`
         - **Fedora**：`sudo dnf install gtk4 webkitgtk6.0`
 
-=== "纯 CLI / MCP"
+=== "CLI / MCP"
 
-    如果你只需要命令行工具或 MCP 服务（例如在远程服务器、CI 流水线或仅使用终端的 Agent 环境中），下载 `xcpc-cli-*` 压缩包并把 `xcpc`（或 `xcpc.exe`）放入 `PATH` 目录即可：
+    打开 **设置 → 工作区 → 命令行与 MCP**，选择 **安装 xcpc**。应用会下载与桌面端同版本的官方 CLI，校验 SHA-256 后安装到用户数据目录下的 `cli/`。桌面端升级后，可在同一位置选择 **更新 xcpc**。如果没有应用管理的副本，但在 `PATH` 中找到了手动安装的 CLI，应用直接使用该文件，更新由你自行管理。
+
+    选择 **复制路径** 可获得可执行文件的绝对路径。应用不会修改 `PATH`。如需在终端直接运行 `xcpc`，请将文件所在目录加入 Windows 用户环境变量 `Path`，或在 Linux / macOS 的 shell 配置中添加 `export PATH="/path/to/cli:$PATH"`（替换为实际目录）。重启终端并运行 `xcpc --version` 验证。
+
+    在服务器或 CI 中，直接下载 `xcpc-cli-*` 独立压缩包。Windows 使用 ZIP，Linux 和 macOS 使用 tar.gz。以 Linux 为例，确保 `$HOME/.local/bin` 已在 `PATH` 中。
 
     ```bash
     tar -xzf xcpc-cli-*-linux-x86_64.tar.gz

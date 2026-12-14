@@ -6,6 +6,13 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+anyhow.workspace = true
+flate2.workspace = true
+sha2.workspace = true
+tar.workspace = true
+tempfile.workspace = true
+ureq.workspace = true
+zip.workspace = true
 xcpc-engine.workspace = true
 xcpc-storage.workspace = true
 xcpc-convert.workspace = true
@@ -27,6 +34,7 @@ notify.workspace = true
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
+    "Win32_Storage_FileSystem",
     "Win32_Graphics_Gdi",
     "Win32_System_DataExchange",
     "Win32_System_Memory",
