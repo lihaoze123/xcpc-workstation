@@ -99,7 +99,7 @@ xcpc package init guess-dual --grader --interactive --sample-grader
    - 若头文件接口变更后遗漏同步样例交互库，门禁将报错并阻断签发 `verified`。
 4. **题面静态检查与外部 OJ 导出**：
    - `xcpc-lint` 在存在评测交互库时会发出两条非阻断提示：题面缺少实现细节/交互说明章节（若同时存在 `interactor.cpp` 则合并为一条），或 `grader/` 下缺少 `.h`/`.hpp` 头文件。
-   - 导出 **Hydro** 数据包时，引擎自动将评测交互库与头文件写入 `testdata/`（并在 `testdata/config.yaml` 中生成 `user_extra_files`），同时将头文件与可选样例交互库放入 `additional_file/` 供选手下载，并附带 `hydro_functional_grader_compile_hint` 提示；导出 **DOMjudge** 数据包时不阻断打包，附带 `domjudge_functional_grader_unsupported` 结构化警告。
+   - 导出 **Hydro** 数据包时，引擎自动将评测交互库与头文件写入 `testdata/`（并在 `testdata/config.yaml` 中生成 `user_extra_files`；评测侧头文件自动附带受保护的 `#include "grader.cpp"` 以兼容 Hydro 默认单文件编译），同时将未修改的头文件与可选样例交互库放入 `additional_file/` 供选手下载，并附带 `hydro_functional_grader_compile_hint` 提示；导出 **DOMjudge** 数据包时不阻断打包，附带 `domjudge_functional_grader_unsupported` 结构化警告。
 
 ## 多轮通信题（`runs = N`）
 

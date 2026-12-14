@@ -99,7 +99,7 @@ Both functional modes combine freely with `[[subtask]]` and `quitp` partial scor
    - If a header signature changes without updating the sample grader, `sample_grader_compile` fails and blocks `verified`.
 4. **Statement lint and external OJ export**:
    - `xcpc-lint` emits non-blocking warnings when a judge grader is present but `statement.md` lacks an implementation/interaction section (merged into a single warning if `interactor.cpp` is also present) or when `grader/` contains no `.h`/`.hpp` headers.
-   - **Hydro** export copies the judge grader and headers into `testdata/` (writing `user_extra_files` in `testdata/config.yaml`), places headers and the optional sample grader into `additional_file/` for contestant download, and emits `hydro_functional_grader_compile_hint`. **DOMjudge** export does not block packaging and emits `domjudge_functional_grader_unsupported`.
+   - **Hydro** export copies the judge grader and headers into `testdata/` (writing `user_extra_files` in `testdata/config.yaml` and wrapping `testdata/` headers with a guarded `#include "grader.cpp"` so standard Hydro single-file compilation links out of the box), places unmodified headers and the optional sample grader into `additional_file/` for contestant download, and emits `hydro_functional_grader_compile_hint`. **DOMjudge** export does not block packaging and emits `domjudge_functional_grader_unsupported`.
 
 ## Multi-Run Communication Problems (`runs = N`)
 

@@ -641,7 +641,7 @@ fn prepare_export_item(
                 warnings.push(PackageWarning::with_path(
                     "hydro_functional_grader_compile_hint",
                     format!(
-                        "Hydro deployments vary in how they link multi-file C++ functional graders for `{slug}`; `grader.cpp` and headers were packaged into `testdata/` (`user_extra_files`) and headers/sample grader into `additional_file/` — verify C++ link flags on the target Hydro instance"
+                        "Hydro OJ's `user_extra_files` does not pass extra `.cpp` files to the compiler, so `testdata/` headers for `{slug}` automatically `#include \"grader.cpp\"` (while `additional_file/` keeps unmodified headers and `sample_grader.cpp` for local testing); keep internal helpers in `grader.cpp` inside a private namespace to avoid single-TU symbol collisions"
                     ),
                     problem.dir.clone(),
                 ));
@@ -1050,16 +1050,22 @@ fn write_hydro_zip(
 
     // 3b. Optional functional grader files (`testdata/grader.cpp`, `testdata/*.{h,hpp}`,
     // `user_extra_files` in `config.yaml`, and contestant downloads in `additional_file/`).
+    //
+    // Standard HydroOJ copies `user_extra_files` into the compile directory without passing
+    // extra `.cpp` files to `g++`. Wrapping each `testdata/` header to auto-include
+    // `"grader.cpp"` once makes single-file `g++ foo.cc` compilation work out of the box,
+    // while `additional_file/` preserves the original unmodified header for local debugging.
     if let Some(ref grader_path) = prep.grader_path {
         let grader_bytes = fs::read(grader_path)
             .map_err(|e| io_err(format!("read grader {}", grader_path.display()), e))?;
         zip.add_file("testdata/grader.cpp", &grader_bytes)?;
 
         cfg.push_str("user_extra_files:\n  - grader.cpp\n");
-        for (hdr_path, hdr_name) in &prep.grader_headers {
+        for (hdr_idx, (hdr_path, hdr_name)) in prep.grader_headers.iter().enumerate() {
             let hdr_bytes = fs::read(hdr_path)
                 .map_err(|e| io_err(format!("read grader header {}", hdr_path.display()), e))?;
-            zip.add_file(&format!("testdata/{hdr_name}"), &hdr_bytes)?;
+            let judge_hdr_bytes = wrap_hydro_grader_header(&hdr_bytes, hdr_idx);
+            zip.add_file(&format!("testdata/{hdr_name}"), &judge_hdr_bytes)?;
             zip.add_file(&format!("additional_file/{hdr_name}"), &hdr_bytes)?;
             cfg.push_str(&format!("  - {}\n", yaml_scalar(hdr_name)));
         }
@@ -1123,6 +1129,25 @@ fn write_hydro_zip(
     }
 
     zip.finish()
+}
+
+/// Wraps a `testdata/` header for HydroOJ so that compiling only the contestant's submission
+/// (`g++ foo.cc -o foo`) automatically pulls in `grader.cpp` exactly once.
+fn wrap_hydro_grader_header(hdr_bytes: &[u8], hdr_idx: usize) -> Vec<u8> {
+    let body = hdr_bytes
+        .strip_prefix(&[0xEF, 0xBB, 0xBF])
+        .unwrap_or(hdr_bytes);
+    let mut out = Vec::with_capacity(body.len() + 256);
+    let guard = format!("__XCPC_HYDRO_HDR_{hdr_idx}__");
+    out.extend_from_slice(format!("#ifndef {guard}\n#define {guard}\n").as_bytes());
+    out.extend_from_slice(body);
+    if !body.is_empty() && !body.ends_with(b"\n") {
+        out.push(b'\n');
+    }
+    out.extend_from_slice(
+        b"#endif\n\n#ifndef __XCPC_HYDRO_GRADER_INCLUDED__\n#define __XCPC_HYDRO_GRADER_INCLUDED__\n#include \"grader.cpp\"\n#endif\n",
+    );
+    out
 }
 
 /// Formats a YAML scalar safely (double-quoted with proper escaping if it contains special chars).

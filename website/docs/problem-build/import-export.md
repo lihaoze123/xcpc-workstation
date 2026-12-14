@@ -150,5 +150,5 @@ xcpc export domjudge problem a-plus-b --force
     ```
 
     - **OI 子任务完整保留**：若题目声明了 `[[subtask]]`，导出器会在 `testdata/config.yaml` 中完整生成 `subtasks` 列表，包含分值（`score`）、计分类型（`min`/`sum`）、前置依赖索引（`if`）与对应测试点映射（`cases`）。
-    - **函数式交互库打包**：若存在 `grader/grader.cpp`，导出器将评测交互库与头文件写入 `testdata/` 并在 `config.yaml` 生成 `user_extra_files`，同时将头文件与可选样例交互库放入 `additional_file/` 供选手下载，并附带 `hydro_functional_grader_compile_hint` 提示（双进程模式仍保留 `type: interactive`）。
+    - **函数式交互库打包**：若存在 `grader/grader.cpp`，导出器将评测交互库与头文件写入 `testdata/` 并在 `config.yaml` 生成 `user_extra_files`（评测侧头文件自动附带受保护的 `#include "grader.cpp"` 以直接兼容标准 Hydro 的单文件编译），同时将未修改的头文件与可选样例交互库放入 `additional_file/` 供选手下载，并附带 `hydro_functional_grader_compile_hint` 提示（双进程模式仍保留 `type: interactive`）。
     - **内置 Checker 映射**：`wcmp`/`ncmp`/`lcmp` 映射为 `checker_type: default`；其余内置 Checker（`fcmp`/`rcmp*`/`yesno`/`nyesno`）与自定义 `checker.cpp` 均打包为 `checker_type: testlib` 并附带对应源码。

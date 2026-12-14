@@ -1714,6 +1714,47 @@ fn export_hydro_and_domjudge_functional_grader_single_and_dual_process() {
     assert!(hydro_entries.contains_key("testdata/func_single.h"));
     assert!(hydro_entries.contains_key("additional_file/func_single.h"));
     assert!(hydro_entries.contains_key("additional_file/sample_grader.cpp"));
+    let judge_hdr = String::from_utf8(hydro_entries["testdata/func_single.h"].0.clone()).unwrap();
+    let contestant_hdr =
+        String::from_utf8(hydro_entries["additional_file/func_single.h"].0.clone()).unwrap();
+    assert!(
+        judge_hdr.contains("#include \"grader.cpp\""),
+        "testdata header should auto-include grader.cpp for HydroOJ: {judge_hdr}"
+    );
+    assert!(
+        !contestant_hdr.contains("grader.cpp"),
+        "additional_file header must remain clean for local debugging: {contestant_hdr}"
+    );
+    // Simulate HydroOJ's default single-file compilation (`g++ foo.cc -o foo`) in a dir
+    // populated only with `user_extra_files` (`grader.cpp`, `func_single.h`).
+    let tc = xcpc_judge::detect_toolchain(None).active.unwrap();
+    let hydro_compile_dir = tmp.path().join("hydro-compile-single");
+    std::fs::create_dir_all(&hydro_compile_dir).unwrap();
+    std::fs::write(
+        hydro_compile_dir.join("grader.cpp"),
+        &hydro_entries["testdata/grader.cpp"].0,
+    )
+    .unwrap();
+    std::fs::write(
+        hydro_compile_dir.join("func_single.h"),
+        &hydro_entries["testdata/func_single.h"].0,
+    )
+    .unwrap();
+    std::fs::copy(
+        ws.root().join(format!("problems/{slug}/solutions/std.cpp")),
+        hydro_compile_dir.join("foo.cc"),
+    )
+    .unwrap();
+    let compile_status = std::process::Command::new(&tc.path)
+        .current_dir(&hydro_compile_dir)
+        .args(["-O2", "-std=c++17", "foo.cc", "-o", "foo"])
+        .output()
+        .unwrap();
+    assert!(
+        compile_status.status.success(),
+        "Hydro single-file compile failed: {}",
+        String::from_utf8_lossy(&compile_status.stderr)
+    );
     let cfg = String::from_utf8(hydro_entries["testdata/config.yaml"].0.clone()).unwrap();
     assert!(cfg.contains("type: default\n"), "{cfg}");
     assert!(
@@ -1804,6 +1845,39 @@ fn export_hydro_and_domjudge_functional_grader_single_and_dual_process() {
     assert!(dual_entries.contains_key("testdata/func_dual.h"));
     assert!(dual_entries.contains_key("additional_file/func_dual.h"));
     assert!(dual_entries.contains_key("additional_file/sample_grader.cpp"));
+    let dual_judge_hdr = String::from_utf8(dual_entries["testdata/func_dual.h"].0.clone()).unwrap();
+    let dual_contestant_hdr =
+        String::from_utf8(dual_entries["additional_file/func_dual.h"].0.clone()).unwrap();
+    assert!(dual_judge_hdr.contains("#include \"grader.cpp\""));
+    assert!(!dual_contestant_hdr.contains("grader.cpp"));
+    let hydro_dual_dir = tmp.path().join("hydro-compile-dual");
+    std::fs::create_dir_all(&hydro_dual_dir).unwrap();
+    std::fs::write(
+        hydro_dual_dir.join("grader.cpp"),
+        &dual_entries["testdata/grader.cpp"].0,
+    )
+    .unwrap();
+    std::fs::write(
+        hydro_dual_dir.join("func_dual.h"),
+        &dual_entries["testdata/func_dual.h"].0,
+    )
+    .unwrap();
+    std::fs::copy(
+        ws.root()
+            .join(format!("problems/{dual_slug}/solutions/std.cpp")),
+        hydro_dual_dir.join("foo.cc"),
+    )
+    .unwrap();
+    let dual_compile = std::process::Command::new(&tc.path)
+        .current_dir(&hydro_dual_dir)
+        .args(["-O2", "-std=c++17", "foo.cc", "-o", "foo"])
+        .output()
+        .unwrap();
+    assert!(
+        dual_compile.status.success(),
+        "Hydro dual single-file compile failed: {}",
+        String::from_utf8_lossy(&dual_compile.stderr)
+    );
     let dual_cfg = String::from_utf8(dual_entries["testdata/config.yaml"].0.clone()).unwrap();
     assert!(dual_cfg.contains("type: interactive\n"), "{dual_cfg}");
     assert!(
