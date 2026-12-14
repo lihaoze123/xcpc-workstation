@@ -307,7 +307,7 @@ impl AppController {
         self.init_training_workspace(dir, None)
     }
 
-    /// Initializes the built-in example workspace at `dir` (3 curated problems + 2 contests)
+    /// Initializes the built-in example workspace in a new or empty directory
     /// in the requested language (`"en"` / `"english"` or `"zh"` / `"chinese"`, default Chinese)
     /// and switches to it.
     pub fn init_example_workspace(
@@ -317,6 +317,27 @@ impl AppController {
         language: Option<String>,
     ) -> WorkspaceInfo {
         let lang = parse_example_language(language.as_deref());
+        // A failed check must leave the current workspace and target untouched.
+        let error = match std::fs::read_dir(&dir) {
+            Ok(mut entries) => match entries.next() {
+                None => None,
+                Some(Ok(_)) => Some(match lang {
+                    xcpc_domain::Language::English => {
+                        "Choose an empty folder or enter a new workspace name.".to_owned()
+                    }
+                    _ => "请选择空文件夹，或填写新的工作区名称。".to_owned(),
+                }),
+                Some(Err(e)) => Some(e.to_string()),
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => Some(e.to_string()),
+        };
+        if error.is_some() {
+            return WorkspaceInfo {
+                error,
+                ..self.workspace()
+            };
+        }
         match xcpc_storage::init_example_workspace_with_options(&dir, template.as_deref(), lang) {
             Ok(ws) => self.switch(ws),
             Err(e) => WorkspaceInfo {
@@ -2525,37 +2546,11 @@ impl AppController {
     }
 }
 
-/// If `dir` is non-empty, returns a fresh `xcpc-example` subdirectory inside it
-/// (`xcpc-example`, `xcpc-example-2`, ...) so existing files are never mixed with
-/// example content.
-pub fn parse_example_language(raw: Option<&str>) -> xcpc_domain::Language {
+fn parse_example_language(raw: Option<&str>) -> xcpc_domain::Language {
     match raw.map(str::trim) {
         Some(s) if s.to_ascii_lowercase().starts_with("en") => xcpc_domain::Language::English,
         _ => xcpc_domain::Language::Chinese,
     }
-}
-
-pub fn resolve_example_target_dir(dir: &Path) -> PathBuf {
-    let is_non_empty = |p: &Path| {
-        std::fs::read_dir(p)
-            .ok()
-            .and_then(|mut it| it.next())
-            .is_some()
-    };
-    if !is_non_empty(dir) {
-        return dir.to_path_buf();
-    }
-    let first = dir.join("xcpc-example");
-    if !first.exists() || !is_non_empty(&first) {
-        return first;
-    }
-    for n in 2u32..=1000 {
-        let candidate = dir.join(format!("xcpc-example-{n}"));
-        if !candidate.exists() || !is_non_empty(&candidate) {
-            return candidate;
-        }
-    }
-    first
 }
 
 const UI_FONT_STEMS: &[&str] = &[

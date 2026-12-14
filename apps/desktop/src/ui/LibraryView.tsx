@@ -16,7 +16,7 @@ import { Btn, Chevron, Chip, FOCUS_RING, IconBtn, SearchInput, Segmented, tip, T
 import { difficultyDesktopItems } from "./difficultyMenu";
 import { locale, t } from "./i18n";
 import { Icon } from "./Icon";
-import { AppMenu, MoreTrigger, PrimarySplitBtn, type MenuEntry } from "./Menu";
+import { AppMenu, MoreTrigger, SplitBtn, type MenuEntry } from "./Menu";
 import { DetailHeader, EmptyState, FilterEmpty, SidebarToggle, Toolbar } from "./layout";
 import {
   applyRowSelection,
@@ -804,7 +804,7 @@ export function LibraryView(props: { active: boolean }) {
         hint={readOnly() ? t("common.readOnlyWorkspaceHint") : t("library.emptyHint")}
         action={
           readOnly() ? undefined : (
-            <PrimarySplitBtn
+            <SplitBtn
               testID="library-empty-new-problem"
               menuTestID="library-empty-new-more"
               label={t("library.newProblem")}

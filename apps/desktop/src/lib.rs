@@ -315,7 +315,7 @@ impl Preview {
         self.app.quick_start_personal_workspace().into()
     }
 
-    /// Initializes the built-in example workspace at `dir` (3 curated problems + 2 contests)
+    /// Initializes the built-in example workspace at `dir`
     /// in the requested language (`"en"` / `"english"` or `"zh"` / `"chinese"`, default Chinese)
     /// and switches to it.
     pub fn init_example_workspace(
@@ -327,65 +327,6 @@ impl Preview {
         self.app
             .init_example_workspace(dir, template, language)
             .into()
-    }
-
-    /// Opens the system folder picker, releases the built-in example workspace into the
-    /// chosen folder, switches to it, and returns the new workspace info (or leaves the
-    /// current workspace unchanged when cancelled).
-    pub async fn pick_and_init_example_workspace(
-        this: Instance<Self>,
-        template: Option<String>,
-        labels: Option<DialogLabelsJs>,
-        language: Option<String>,
-    ) -> WorkspaceInfo {
-        if this.is_disposed() {
-            return WorkspaceInfo::default();
-        }
-        let start = this.with(|p| p.app.state.workspace_root());
-        let title = label_or(
-            labels.as_ref().and_then(|l| l.title.as_deref()),
-            "选择示例工作区存放目录",
-        );
-        let button = label_or(
-            labels.as_ref().and_then(|l| l.button_label.as_deref()),
-            "创建示例",
-        );
-        let mut dialog = OpenDialog::folders().title(title).button_label(button);
-        if let Some(dir) = start.as_ref().and_then(|r| r.parent()) {
-            dialog = dialog.directory(dir);
-        }
-        let picked = pick_paths(dialog).await;
-        if this.is_disposed() {
-            return WorkspaceInfo::default();
-        }
-        let lang = xcpc_app::parse_example_language(language.as_deref());
-        this.with(|p| {
-            let dir = match picked {
-                Ok(Some(paths)) => paths.into_iter().next(),
-                Ok(None) => None,
-                Err(e) => {
-                    return WorkspaceInfo {
-                        error: Some(e),
-                        ..p.workspace()
-                    };
-                }
-            };
-            let Some(dir) = dir else {
-                return p.workspace();
-            };
-            let target_dir = xcpc_app::resolve_example_target_dir(&dir);
-            match xcpc_storage::init_example_workspace_with_options(
-                &target_dir,
-                template.as_deref(),
-                lang,
-            ) {
-                Ok(ws) => p.app.switch(ws).into(),
-                Err(e) => WorkspaceInfo {
-                    error: Some(e.human_message()),
-                    ..p.workspace()
-                },
-            }
-        })
     }
 
     /// Opens the system folder picker and reports whether the selected directory belongs to

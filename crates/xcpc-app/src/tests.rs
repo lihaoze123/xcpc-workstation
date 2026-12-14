@@ -2132,23 +2132,36 @@ fn cold_start_snapshot_roundtrips_and_invalidates_on_content_and_asset_change() 
 }
 
 #[test]
-fn resolve_example_target_dir_uses_subdir_when_non_empty() {
-    let dir = TempDir::new("ex-pick");
-    assert_eq!(crate::resolve_example_target_dir(&dir.0), dir.0);
-
-    std::fs::write(dir.0.join("existing.txt"), b"hi").unwrap();
-    assert_eq!(
-        crate::resolve_example_target_dir(&dir.0),
-        dir.0.join("xcpc-example")
+fn example_workspace_respects_language_template_and_target_directory() {
+    let parent = TempDir::new("example-parent");
+    let preview = Preview::new(None);
+    let target = parent.0.join("demo");
+    let info = preview.init_example_workspace(
+        target.display().to_string(),
+        Some("minimal".into()),
+        Some("en".into()),
     );
+    assert!(info.error.is_none(), "{:?}", info.error);
+    assert_eq!(info.problems.len(), 12);
+    assert_eq!(info.contests.len(), 2);
+    assert!(target.join("contests/minimal-round/contest.toml").is_file());
+    let config = std::fs::read_to_string(target.join("workspace.toml")).unwrap();
+    assert!(config.contains("template = \"minimal\""));
 
-    let sub = dir.0.join("xcpc-example");
-    std::fs::create_dir_all(&sub).unwrap();
-    std::fs::write(sub.join("other.txt"), b"hi").unwrap();
+    let occupied = parent.0.join("occupied");
+    std::fs::create_dir(&occupied).unwrap();
+    std::fs::write(occupied.join("keep.txt"), "existing").unwrap();
+    for dir in [&occupied, &target] {
+        let failed = preview.init_example_workspace(dir.display().to_string(), None, None);
+        assert!(failed.error.is_some());
+        assert_eq!(preview.workspace().root, info.root);
+    }
+    assert_eq!(std::fs::read_dir(&occupied).unwrap().count(), 1);
     assert_eq!(
-        crate::resolve_example_target_dir(&dir.0),
-        dir.0.join("xcpc-example-2")
+        std::fs::read_to_string(occupied.join("keep.txt")).unwrap(),
+        "existing"
     );
+    assert!(!target.join("contests/oi-mock").exists());
 }
 
 #[test]

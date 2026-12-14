@@ -10,7 +10,7 @@ import type { PreviewRequest, WorkspaceContest } from "xcpc-workstation/native";
 import { Btn, DelayedSpinner, DifficultyText, FOCUS_RING, tip, TruncText } from "./kit";
 import { t } from "./i18n";
 import { Icon } from "./Icon";
-import { AppMenu, MoreTrigger, PrimarySplitBtn } from "./Menu";
+import { AppMenu, MoreTrigger, SplitBtn } from "./Menu";
 import { ErrorDisplay } from "./ErrorDisplay";
 import { ContestStats, createFreeze, freezeBlockedCopy } from "./Contest";
 import { Collapsible, createListMotion, DetailHeader, EmptyState, GUTTER, SidebarAction, SidebarToggle, WithSidebar } from "./layout";
@@ -280,7 +280,7 @@ export function ContestsView(props: { active: boolean }) {
             hint={readOnly() ? t("common.readOnlyWorkspaceHint") : t("contests.emptyHint")}
             action={
               readOnly() ? undefined : (
-                <PrimarySplitBtn
+                <SplitBtn
                   testID="contests-empty-new-contest"
                   menuTestID="contests-empty-new-more"
                   label={t("contests.newContest")}

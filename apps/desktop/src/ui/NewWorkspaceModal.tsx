@@ -4,13 +4,13 @@
 //   (`olymp-classic` / `cnoi-classic` / `minimal`) when authoring is selected.
 // - Bottom: Cancel (outline) + Create Workspace (primary).
 
-import { colorScheme, computed, effect, signal, Text, View } from "nsh";
-import { Input } from "nsh/base";
-import { t } from "./i18n";
+import { colorScheme, computed, effect, Scroll, signal, Text, View } from "nsh";
+import { Input, Switch } from "nsh/base";
+import { locale, t } from "./i18n";
 import { Btn, FieldLabel, FOCUS_RING, IconBtn, Segmented, tip, TruncText } from "./kit";
 import { abbreviateHome } from "./logic";
 import { Modal } from "./Modal";
-import { canHideSpace, goAuthoring, goSpace, info, openRecent, preview, refresh, setSpaceHidden, spaceHidden } from "./store";
+import { adoptNewWorkspace, canHideSpace, goAuthoring, goSpace, openExampleContest, preview, setSpaceHidden, spaceHidden } from "./store";
 import { showToast } from "./Toast";
 import { WorkspaceSkillsRow } from "./WorkspaceSkillsRow";
 import { MONO } from "./theme";
@@ -33,6 +33,7 @@ export function NewWorkspaceModal(props: { open: boolean; onClose: () => void })
   const parentDir = signal("");
   const workspaceName = signal("");
   const selectedTemplate = signal<DefaultTemplate>("olymp-classic");
+  const includeExample = signal(false);
   const creating = signal(false);
   const err = signal<string | undefined>(undefined);
 
@@ -42,6 +43,7 @@ export function NewWorkspaceModal(props: { open: boolean; onClose: () => void })
       parentDir.set("");
       workspaceName.set("");
       selectedTemplate.set("olymp-classic");
+      includeExample.set(false);
       creating.set(false);
       err.set(undefined);
     }
@@ -96,21 +98,19 @@ export function NewWorkspaceModal(props: { open: boolean; onClose: () => void })
     const targetPath = rawName ? `${trimmedBase}${sep}${rawName}` : base;
     const template = intent() === "authoring" ? selectedTemplate() : null;
 
+    const example = template !== null && includeExample();
     creating.set(true);
     err.set(undefined);
     try {
-      const res =
-        intent() === "training" && typeof preview.initTrainingWorkspace === "function"
+      const res = example
+        ? preview.initExampleWorkspace(targetPath, template, locale())
+        : intent() === "training"
           ? preview.initTrainingWorkspace(targetPath, null)
           : preview.initWorkspace(targetPath, template);
-      if (!res.root) {
+      // Initialization failures can carry the previous workspace's non-empty root.
+      if (res.error || !res.root || !adoptNewWorkspace(res)) {
         err.set(res.error || t("ctx.newWorkspace"));
         return;
-      }
-      if (res.root !== info().root) {
-        openRecent(res.root);
-      } else {
-        refresh();
       }
       if (intent() === "training") {
         if (!spaceHidden("authoring") && canHideSpace("authoring")) {
@@ -124,7 +124,8 @@ export function NewWorkspaceModal(props: { open: boolean; onClose: () => void })
         if (spaceHidden("authoring")) {
           setSpaceHidden("authoring", false);
         }
-        goAuthoring("problems");
+        if (example) openExampleContest(selectedTemplate());
+        else goAuthoring("problems");
       }
       props.onClose();
     } catch (e) {
@@ -141,7 +142,7 @@ export function NewWorkspaceModal(props: { open: boolean; onClose: () => void })
       width={460}
       backdropColor={dark() ? "rgba(0,0,0,0.68)" : "rgba(9,9,11,0.36)"}
     >
-      <View testID="new-workspace-modal" style={{ padding: SPACE[20], gap: SPACE[16] }}>
+      <View testID="new-workspace-modal" style={{ minHeight: 0, flexShrink: 1, padding: SPACE[20], gap: SPACE[16] }}>
         {/* Header */}
         <View style={{ height: CONTROL.md, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: SPACE[8] }}>
           <Text style={{ fontSize: FONT_SIZE.strong, lineHeight: LINE_HEIGHT.strong, fontWeight: FONT_WEIGHT.semibold }} class="text-foreground">
@@ -155,7 +156,12 @@ export function NewWorkspaceModal(props: { open: boolean; onClose: () => void })
           <Segmented
             items={intentItems()}
             value={intent()}
-            onChange={(next) => intent.set(next)}
+            onChange={(next) => {
+              if (intent() === next) return;
+              intent.set(next);
+              includeExample.set(false);
+              err.set(undefined);
+            }}
             fullWidth
             size="md"
           />
@@ -169,7 +175,7 @@ export function NewWorkspaceModal(props: { open: boolean; onClose: () => void })
         </View>
 
         {/* Middle: Location + Name + conditional Statement Layout */}
-        <View style={{ gap: SPACE[12] }}>
+        <Scroll style={{ minHeight: 0, flexShrink: 1 }} contentStyle={{ gap: SPACE[12] }}>
           <View style={{ gap: SPACE[6] }}>
             <FieldLabel label={zhEn("工作区位置", "Location")} />
             <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
@@ -242,6 +248,21 @@ export function NewWorkspaceModal(props: { open: boolean; onClose: () => void })
                 fullWidth
                 size="md"
               />
+              <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8], minHeight: CONTROL.md }}>
+                <Text style={{ flex: 1, fontSize: FONT_SIZE.body, lineHeight: LINE_HEIGHT.body }} class="text-foreground">
+                  {t("newWorkspace.includeExample")}
+                </Text>
+                <Switch
+                  testID="new-workspace-example"
+                  checked={includeExample()}
+                  onChange={(e) => {
+                    includeExample.set(e.checked);
+                    err.set(undefined);
+                  }}
+                  trackClass="w-8 h-[18px] rounded-full bg-input checked:bg-primary transition-colors duration-[120ms]"
+                  thumbClass="size-[14px] m-[2px] rounded-full bg-white shadow-sm checked:translate-x-[14px] transition-transform duration-[120ms]"
+                />
+              </View>
             </View>
           </If>
 
@@ -256,7 +277,7 @@ export function NewWorkspaceModal(props: { open: boolean; onClose: () => void })
               {err()}
             </Text>
           </If>
-        </View>
+        </Scroll>
 
         {/* Bottom: Cancel + Create Workspace */}
         <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: SPACE[8], paddingTop: SPACE[4] }}>

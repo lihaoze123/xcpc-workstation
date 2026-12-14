@@ -56,8 +56,6 @@ export const en: Record<MessageKey, string> = {
   "dialog.pickWorkspace.button": "Open",
   "dialog.pickFolder.title": "Choose Workspace Folder",
   "dialog.pickFolder.button": "Choose",
-  "dialog.pickExample.title": "Choose Folder for Example Workspace",
-  "dialog.pickExample.button": "Choose",
   "dialog.pickImage.title": "Choose Image",
   "dialog.pickImage.button": "Import",
   "dialog.pickImage.filter": "Image Files",
@@ -91,13 +89,13 @@ export const en: Record<MessageKey, string> = {
   "newWorkspace.intentTrainingHint": "Use one long-lived workspace for personal practice. Practice logs, notes, and algorithm templates live in the workspace; OJ accounts and sync data are shared globally.",
   "newWorkspace.intentAuthoringHint": "Use a separate repository for team or contest authoring to write statements and editorials, compose contests, and export PDFs or packages.",
   "newWorkspace.authoringHiddenHint": "Authoring hidden from sidebar. Re-enable anytime in Settings → Appearance.",
+  "newWorkspace.includeExample": "Include example problems and contests",
   "newWorkspace.defaultTemplate": "Statement Layout",
   "newWorkspace.tpl.olympClassic": "XCPC Classic",
 
   // ── Workspace Operation Error Contexts ─────────────────────────────────────
   "ctx.openWorkspace": "Open workspace",
   "ctx.newWorkspace": "New workspace",
-  "ctx.openExampleWorkspace": "Open example workspace",
   "ctx.save": "Save",
   "ctx.saveSamples": "Save samples",
   "ctx.exportStatements": "Export Statements",

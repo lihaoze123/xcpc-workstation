@@ -166,8 +166,10 @@ export function MoreTrigger(props: { testID?: string }) {
   );
 }
 
-/** A primary split button: main CTA on the left, chevron dropdown menu on the right. */
-export function PrimarySplitBtn(props: {
+/** A split button: main CTA on the left, chevron dropdown menu on the right. */
+export function SplitBtn(props: {
+  variant?: "primary" | "outline";
+  frame?: { width: number; height: number; borderRadius: number };
   label: string;
   icon?: IconName;
   onPress: () => void;
@@ -179,21 +181,27 @@ export function PrimarySplitBtn(props: {
   menuTestID?: string;
   disabled?: boolean;
 }) {
+  const outline = props.variant === "outline";
+  const height = props.frame?.height ?? CONTROL.md;
+  const tone = outline ? "foreground" : "primary-foreground";
   const disabled = () => Boolean(props.disabled);
   const segClass = () =>
-    disabled()
-      ? "bg-primary"
-      : `bg-primary hover:bg-sidebar-primary active:opacity-90 ${FOCUS_RING}`;
+    outline
+      ? disabled() ? "bg-card" : `bg-card hover:bg-muted active:bg-accent ${FOCUS_RING}`
+      : disabled()
+        ? "bg-primary"
+        : `bg-primary hover:bg-sidebar-primary active:opacity-90 ${FOCUS_RING}`;
   return (
     <View
       style={{
         flexDirection: "row",
-        height: CONTROL.md,
-        borderRadius: RADIUS.sm,
+        width: props.frame?.width,
+        height,
+        borderRadius: props.frame?.borderRadius ?? RADIUS.sm,
         overflow: "hidden",
         opacity: disabled() ? 0.6 : 1,
       }}
-      class="bg-primary"
+      class={outline ? "border border-border bg-card" : "bg-primary"}
     >
       <View
         testID={props.testID}
@@ -204,6 +212,8 @@ export function PrimarySplitBtn(props: {
         }}
         class={segClass()}
         style={{
+          flex: props.frame ? 1 : undefined,
+          minWidth: 0,
           paddingLeft: SPACE[12],
           paddingRight: SPACE[12],
           flexDirection: "row",
@@ -213,19 +223,20 @@ export function PrimarySplitBtn(props: {
           ...colorTransition(),
         }}
       >
-        {props.icon && <Icon name={props.icon} size="md" tone="primary-foreground" />}
+        {props.icon && <Icon name={props.icon} size="md" tone={tone} />}
         <Text
           style={{
             fontSize: FONT_SIZE.body,
+            flexShrink: 1,
             numberOfLines: 1,
             textOverflow: "ellipsis",
           }}
-          class="text-primary-foreground"
+          class={outline ? "text-foreground" : "text-primary-foreground"}
         >
           {props.label}
         </Text>
       </View>
-      <View style={{ width: 1, alignSelf: "stretch" }} class="bg-primary-foreground/20" />
+      <View style={{ width: 1, alignSelf: "stretch" }} class={outline ? "bg-border" : "bg-primary-foreground/20"} />
       <AppMenu
         entries={props.menuEntries}
         onSelect={props.onMenuSelect}
@@ -238,13 +249,13 @@ export function PrimarySplitBtn(props: {
             class={segClass()}
             style={{
               width: 26,
-              height: CONTROL.md,
+              height: outline ? height - 2 : height,
               alignItems: "center",
               justifyContent: "center",
               ...colorTransition(),
             }}
           >
-            <Icon name="chevronDown" size="sm" tone="primary-foreground" />
+            <Icon name="chevronDown" size="sm" tone={tone} />
           </View>
         }
       />
