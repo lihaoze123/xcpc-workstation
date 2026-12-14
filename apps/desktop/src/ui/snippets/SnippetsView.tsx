@@ -68,7 +68,7 @@ import type {
 } from "./types";
 import { runSnippetVerifyJob } from "./verifyJob";
 
-import { anchorOrigin, colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, overlayTransform, overlayTransition, popupEndingStyle, popupStartingStyle, RADIUS, ROW, SPACE, TOOLBAR, TYPE, type AnchorPlacement } from "../tokens";
+import { anchorOrigin, colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, overlayTransform, overlayTransition, popupEndingStyle, popupStartingStyle, RADIUS, ROW, SPACE, TYPE, type AnchorPlacement } from "../tokens";
 // Per review S-4: formula cards are a type (Σ icon), not a verification status.
 const STATUS_FILTERS: { id: SnippetStatusFilter; labelKey: MessageKey }[] = [
   { id: "all", labelKey: "snippets.filter.all" },
@@ -214,18 +214,19 @@ export function SnippetsView(props: { active: boolean }) {
           when={snippetList().length > 0}
           else={
             <EmptyState
-              inset={TOOLBAR}
+              placement="tab"
               icon="codeXml"
               title={t("snippets.emptyTitle")}
-              hint={t("snippets.emptyDesc")}
+              hint={info().readOnly ? t("common.readOnlyWorkspaceHint") : t("snippets.emptyDesc")}
               action={
-                <Btn
-                  variant="primary"
-                  icon="plus"
-                  label={t("snippets.newSnippet")}
-                  disabled={info().readOnly}
-                  onPress={() => openNewSnippetModal()}
-                />
+                info().readOnly ? undefined : (
+                  <Btn
+                    variant="primary"
+                    icon="plus"
+                    label={t("snippets.newSnippet")}
+                    onPress={() => openNewSnippetModal()}
+                  />
+                )
               }
             />
           }
@@ -504,18 +505,19 @@ export function SnippetsView(props: { active: boolean }) {
           when={trdList().length > 0}
           else={
             <EmptyState
-              inset={TOOLBAR}
+              placement="tab"
               icon="bookOpen"
               title={t("snippets.trd.emptyTitle")}
-              hint={t("snippets.trd.emptyDesc")}
+              hint={info().readOnly ? t("common.readOnlyWorkspaceHint") : t("snippets.trd.emptyDesc")}
               action={
-                <Btn
-                  variant="primary"
-                  icon="plus"
-                  label={t("snippets.newTrd")}
-                  disabled={info().readOnly}
-                  onPress={() => newTrdModalOpen.set(true)}
-                />
+                info().readOnly ? undefined : (
+                  <Btn
+                    variant="primary"
+                    icon="plus"
+                    label={t("snippets.newTrd")}
+                    onPress={() => newTrdModalOpen.set(true)}
+                  />
+                )
               }
             />
           }

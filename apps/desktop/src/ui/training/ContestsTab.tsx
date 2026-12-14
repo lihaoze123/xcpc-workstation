@@ -11,7 +11,7 @@ import { Icon } from "../Icon";
 import { Btn, Chip, FOCUS_RING, tip, TruncText } from "../kit";
 import { EmptyState, FilterEmpty } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
-import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, RADIUS, SPACE, TOOLBAR, TYPE } from "../tokens";
+import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
 import { showToast } from "../Toast";
 import { isEn, zhEn } from "./locale";
 import {
@@ -150,15 +150,15 @@ export function ContestsTab(props: {
       else={
         <EmptyState
           testID="training-contests-empty"
-          inset={TOOLBAR}
+          placement="tab"
           icon="trophy"
           title={t("training.contests.emptyTitle")}
           hint={t("training.contests.emptyDesc")}
-          secondary={
+          action={
             props.includeFinished ? undefined : (
               <Btn
                 testID="training-contests-empty-show-finished"
-                variant="outline"
+                variant="primary"
                 icon="list"
                 label={t("training.contests.includeFinished")}
                 onPress={() => props.onIncludeFinishedChange(true)}

@@ -22,7 +22,7 @@ import {
   tip,
   TruncText,
 } from "../kit";
-import { EmptyState, FilterEmpty } from "../layout";
+import { EmptyState, FilterEmpty, SectionEmpty } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
 import { bumpInfoRevision, infoRevision, infoSourceManagerOpen, preview } from "../store";
 import { showToast } from "../Toast";
@@ -37,7 +37,6 @@ import {
   RADIUS,
   SIDEBAR,
   SPACE,
-  TOOLBAR,
   TYPE,
 } from "../tokens";
 import { requestSiteIcons, SiteIcon } from "./SiteIcon";
@@ -344,7 +343,7 @@ export function FeedView(props: {
         else={
           <EmptyState
             testID="info-feed-empty"
-            inset={TOOLBAR}
+            placement="tab"
             icon="rss"
             title={t("info.feed.emptyNoSources.title")}
             hint={t("info.feed.emptyNoSources.desc")}
@@ -466,18 +465,16 @@ export function FeedView(props: {
             <If
               when={items().length > 0}
               else={
-                <FilterEmpty
-                  message={t("info.feed.emptyFiltered")}
-                  onClear={
-                    hasFilterActive()
-                      ? () => {
-                          query.set("");
-                          sourceFilter.set("__all__");
-                          statusFilter.set("all");
-                        }
-                      : undefined
-                  }
-                />
+                <If when={hasFilterActive()} else={<SectionEmpty message={t("info.feed.emptyItems")} style={{ flex: 1 }} />}>
+                  <FilterEmpty
+                    message={t("info.feed.emptyFiltered")}
+                    onClear={() => {
+                      query.set("");
+                      sourceFilter.set("__all__");
+                      statusFilter.set("all");
+                    }}
+                  />
+                </If>
               }
             >
               <List

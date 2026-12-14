@@ -1671,6 +1671,7 @@ export function StudioView(props: { active: boolean }) {
                     </Each>
                     <If when={!file() && target()?.target === "contest"}>
                       <EmptyState
+                        placement="local"
                         icon="listPlus"
                         title={t("contests.emptyProblemsTitle")}
                         hint={t("studio.emptyContestHint")}

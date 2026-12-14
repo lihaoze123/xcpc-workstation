@@ -5,7 +5,7 @@
 import "./theme";
 import { mount, View, type JSX } from "nsh";
 import { Btn } from "./kit";
-import { EmptyState, Toolbar, TOOLBAR } from "./layout";
+import { EmptyState, Toolbar } from "./layout";
 
 function Panel(props: { children: JSX.Element }) {
   return <View style={{ width: 320, height: 600, flexDirection: "column" }}>{props.children}</View>;
@@ -15,13 +15,13 @@ function App() {
   return (
     <View style={{ flexDirection: "row" }}>
       <Panel>
-        <EmptyState testID="bare" icon="trophy" title="还没有比赛" hint="新建一场比赛" />
+        <EmptyState placement="panel" testID="bare" icon="trophy" title="还没有比赛" hint="新建一场比赛" />
       </Panel>
       <Panel>
         <Toolbar />
         <EmptyState
           testID="tooled"
-          inset={TOOLBAR}
+          placement="tab"
           icon="rss"
           title="还没有订阅"
           hint="订阅选手博客或社区动态"
@@ -31,7 +31,7 @@ function App() {
       </Panel>
       <Panel>
         <View style={{ flexDirection: "row", flex: 1 }}>
-          <EmptyState testID="row" icon="trophy" title="还没有比赛" />
+          <EmptyState placement="panel" testID="row" icon="trophy" title="还没有比赛" />
         </View>
       </Panel>
     </View>

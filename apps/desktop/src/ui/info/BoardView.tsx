@@ -1079,7 +1079,7 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
         else={
           <EmptyState
             testID="board-empty"
-            inset={TOOLBAR}
+            placement="tab"
             icon="trophy"
             title={t("info.board.emptyTitle")}
             hint={t("info.board.emptyDesc")}

@@ -371,6 +371,7 @@ export function PickProblemsBody(props: { contestId: string }) {
         else={
           <View style={{ height: 240 }}>
             <EmptyState
+              placement="local"
               icon="libraryBig"
               title={t("pickProblems.emptyLibraryTitle")}
               hint={t("pickProblems.emptyLibraryHint")}

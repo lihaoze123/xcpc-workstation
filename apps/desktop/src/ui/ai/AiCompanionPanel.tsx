@@ -1914,6 +1914,7 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
             <If when={availableModels().length === 0}>
               <View testID="ai-panel-no-model" style={{ flex: 1 }}>
                 <EmptyState
+                  placement="local"
                   icon="bot"
                   title={t("ai.panel.noModelTitle")}
                   hint={t("ai.panel.noModelDesc")}

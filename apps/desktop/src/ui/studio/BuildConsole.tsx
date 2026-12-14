@@ -1364,6 +1364,7 @@ export function BuildConsole(props: {
         else={
           <View style={{ flex: 1, minHeight: 0, paddingRight: props.inspectorInset ?? 0 }}>
             <EmptyState
+              placement="local"
               icon="database"
               title={t("build.empty.title")}
               hint={t("build.empty.desc")}
@@ -2899,11 +2900,7 @@ export function BuildConsole(props: {
                     <If
                       when={selfTestFiles().length > 0 && !!activeRel()}
                       else={
-                        <EmptyState
-                          icon="shieldCheck"
-                          title={t("build.tests.selfTestsEmpty")}
-                          hint={t("build.programs.validatorHint")}
-                        />
+                        <SectionEmpty message={t("build.tests.selfTestsEmpty")} style={{ flex: 1 }} />
                       }
                     >
                       <InlineFileEditor
@@ -2976,11 +2973,7 @@ export function BuildConsole(props: {
                 <If
                   when={inspection()?.files?.validator}
                   else={
-                    <EmptyState
-                      icon="shieldCheck"
-                      title={t("build.tree.missing")}
-                      hint={t("build.programs.validatorHint")}
-                    />
+                    <SectionEmpty message={t("build.programs.validatorHint")} style={{ flex: 1 }} />
                   }
                 >
                   {(rel) => (
@@ -3076,6 +3069,7 @@ export function BuildConsole(props: {
                             <If when={!props.readOnly}>{runsDropdown()}</If>
                           </View>
                           <EmptyState
+                            placement="local"
                             icon="bot"
                             title={t("build.interactor.emptyTitle")}
                             hint={t("build.interactor.emptyHint")}
@@ -3345,6 +3339,7 @@ export function BuildConsole(props: {
                   when={subtasks().length > 0}
                   else={
                     <EmptyState
+                      placement="local"
                       icon="listOrdered"
                       title={t("build.subtasks.emptyTitle")}
                       hint={t("build.subtasks.emptyHint")}

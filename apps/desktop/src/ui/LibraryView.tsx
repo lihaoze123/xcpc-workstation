@@ -730,7 +730,8 @@ export function LibraryView(props: { active: boolean }) {
   const sortSectionTitle = () => (locale() === "en" ? "Sort" : "排序");
   const sortRecentLabel = () => (locale() === "en" ? "Recently Modified" : "最近修改");
 
-  const workspaceEmpty = () => allWorkspaceProblems().length === 0;
+  // The workspace snapshot is independent of any retained search or group selection.
+  const workspaceEmpty = () => info().problems.length === 0;
 
   const emptyImportMenuEntries = computed<MenuEntry[]>(() => {
     const ro = readOnly();
@@ -765,6 +766,7 @@ export function LibraryView(props: { active: boolean }) {
       hasSearchOrFacetFilter: hasSearchOrFacetFilter(),
     }) ? (
       <EmptyState
+        placement="local"
         testID="library-group-empty"
         icon="folder"
         title={t("library.emptyGroupTitle", { name: activeGroupName()! })}
@@ -791,10 +793,12 @@ export function LibraryView(props: { active: boolean }) {
           />
         }
       />
-    ) : filtered() ? (
+    ) : !workspaceEmpty() ? (
       <FilterEmpty message={t("library.emptyFilteredTitle")} onClear={clearFilters} />
     ) : (
       <EmptyState
+        placement="tab"
+        testID="library-empty"
         icon="libraryBig"
         title={t("library.emptyTitle")}
         hint={readOnly() ? t("common.readOnlyWorkspaceHint") : t("library.emptyHint")}

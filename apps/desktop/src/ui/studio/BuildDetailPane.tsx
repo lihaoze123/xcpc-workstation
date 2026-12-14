@@ -271,6 +271,7 @@ export function InlineFileEditor(props: {
         when={!tooLarge()}
         else={
           <EmptyState
+            placement="local"
             icon="fileText"
             title={`${t("build.quickEdit.tooLarge")} (${formatBytesCompact(sizeBytes())})`}
             action={

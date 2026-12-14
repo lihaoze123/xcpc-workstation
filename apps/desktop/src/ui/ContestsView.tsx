@@ -273,8 +273,9 @@ export function ContestsView(props: { active: boolean }) {
         when={contests().length > 0}
         else={
           <EmptyState
+            testID="contests-empty"
             icon="trophy"
-            inset={TOOLBAR}
+            placement="tab"
             title={t("contests.emptyTitle")}
             hint={readOnly() ? t("common.readOnlyWorkspaceHint") : t("contests.emptyHint")}
             action={
@@ -411,6 +412,7 @@ export function ContestsView(props: { active: boolean }) {
           when={selectedContest() && contests().some((c) => c.id === selectedContest())}
           else={
             <EmptyState
+              placement="local"
               icon="trophy"
               title={t("contests.noActiveTitle")}
               hint={t("contests.noActiveHint")}
@@ -692,6 +694,7 @@ function ContestPanel(props: { id: string; active: boolean }) {
         when={detail().items.length > 0}
         else={
           <EmptyState
+            placement="local"
             icon="listPlus"
             title={t("contests.emptyProblemsTitle")}
             hint={

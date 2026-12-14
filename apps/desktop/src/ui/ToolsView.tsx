@@ -111,6 +111,7 @@ export function ToolsView(props: { active?: boolean }) {
         when={toolGroups().length > 0}
         else={
           <EmptyState
+            placement="panel"
             testID="tools-empty"
             icon="wrench"
             title={t("tools.emptyTitle")}
