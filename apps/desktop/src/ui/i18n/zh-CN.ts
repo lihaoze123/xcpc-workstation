@@ -82,6 +82,10 @@ export const zhCN = {
 
   // ── New Workspace Modal ────────────────────────────────────────────────────
   "newWorkspace.title": "新建工作区",
+  "workspaceSkills.title": "外部 AI 助手 Skills",
+  "workspaceSkills.hint": "在工作区根目录运行命令，选择要使用的助手",
+  "workspaceSkills.copy": "复制安装命令",
+  "workspaceSkills.copyFailed": "无法复制安装命令，请检查剪贴板权限",
   "newWorkspace.intentTrainingHint": "个人刷题建议长期使用单一工作区。做题记录、笔记与算法模板随工作区保存，OJ 账号与同步记录全局共享。",
   "newWorkspace.intentAuthoringHint": "多人协作或单场赛事出题建议单独建仓，方便撰写题面与题解、组卷排版并导出 PDF 或数据包。",
   "newWorkspace.authoringHiddenHint": "已隐藏出题入口，可在设置 → 侧栏随时开启",

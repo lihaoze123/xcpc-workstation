@@ -21,6 +21,7 @@ import {
   type ToolchainStatusJs,
 } from "xcpc-workstation/native";
 import { BrandIcon } from "./BrandIcon";
+import { WorkspaceSkillsRow } from "./WorkspaceSkillsRow";
 import { AiSettingsPane } from "./ai/AiSettingsPane";
 import { ErrorDisplay } from "./ErrorDisplay";
 import { ExtensionsPane } from "./ExtensionsPane";
@@ -482,6 +483,9 @@ function WorkspacePane(props: { active: boolean }) {
               {t("settings.workspace.profileGitignoreHint")}
             </Text>
           </View>
+        </If>
+        <If when={Boolean(root()) && !info().readOnly}>
+          <WorkspaceSkillsRow />
         </If>
         <If when={recent().length > 0}>
           <View style={{ gap: SPACE[6] }}>

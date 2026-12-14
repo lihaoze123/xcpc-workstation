@@ -1904,7 +1904,7 @@ fn preamble_lives_in_templates_and_is_reserved() {
 }
 
 #[test]
-fn install_workspace_skills_and_upgraded_agents_md() {
+fn workspace_guide_explains_optional_skills_without_installing_them() {
     let dir = tempfile::tempdir().unwrap();
     let ws = init_workspace(dir.path()).unwrap();
 
@@ -1922,24 +1922,22 @@ fn install_workspace_skills_and_upgraded_agents_md() {
     assert!(agents.contains("Never relax `[limits]`"));
     assert!(agents.contains("xcpc package build"));
 
-    // install_workspace_skills writes all 6 embedded files atomically (problem-creator + training-review).
-    let written = install_workspace_skills(ws.root()).unwrap();
-    assert_eq!(written.len(), 6);
-    for rel in [
-        ".agents/skills/xcpc-problem-creator/SKILL.md",
-        ".agents/skills/xcpc-problem-creator/mistake-taxonomy.md",
-        ".agents/skills/xcpc-problem-creator/judge-validator/SKILL.md",
-        ".agents/skills/xcpc-problem-creator/solutions-tutorial/SKILL.md",
-        ".agents/skills/xcpc-problem-creator/wrong-gen/SKILL.md",
-        ".agents/skills/xcpc-training-review/SKILL.md",
-    ] {
-        assert!(
-            written.iter().any(|p| p == rel),
-            "missing {rel} in {written:?}"
-        );
-        let content = fs::read_to_string(dir.path().join(rel)).unwrap();
-        assert!(!content.trim().is_empty(), "empty skill file {rel}");
-    }
+    assert!(agents.contains("npx skills add lihaoze123/xcpc-workstation"));
+    let skills = ws.root().join(".agents/skills");
+    assert!(!skills.exists());
+    let custom = skills.join("xcpc-training-review");
+    fs::create_dir_all(&custom).unwrap();
+    fs::write(custom.join("SKILL.md"), "local edits").unwrap();
+    fs::write(ws.root().join("skills-lock.json"), "{}").unwrap();
+    init_workspace(dir.path()).unwrap();
+    assert_eq!(
+        fs::read_to_string(custom.join("SKILL.md")).unwrap(),
+        "local edits"
+    );
+    assert_eq!(
+        fs::read_to_string(ws.root().join("skills-lock.json")).unwrap(),
+        "{}"
+    );
 }
 
 #[test]

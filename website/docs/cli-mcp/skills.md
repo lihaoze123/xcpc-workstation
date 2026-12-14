@@ -17,43 +17,23 @@ title: 官方 AI Skill 指南
 - 在主窗口右侧展开 AI 伴随面板后，输入 `/` 即可直接选择并调用任意官方 Skill；
 - 如需微调指令或追加个人习惯，可在工作区 `skills/<name>/SKILL.md` 或用户全局 `<dataDir>/skills/<name>/SKILL.md` 中放置同名文件覆盖默认版本。
 
-### 2. 外部 AI 客户端：`xcpc init --with-skills`
+### 2. 外部 AI 助手
 
-若使用外部 MCP 客户端（如 Claude Desktop、Cursor、Codex 等），在初始化工作区时附加 `--with-skills`，`xcpc` 会将内嵌在二进制中的 **`xcpc-problem-creator`** 与 **`xcpc-training-review`** 两套工作区 Skill 原子化写入 `.agents/skills/` 目录：
+在「新建工作区」或已打开的可写工作区的「设置 → 工作区」中，选择 **外部 AI 助手 Skills → 复制安装命令**。桌面端只复制命令。工作区创建完成后，在包含 `workspace.toml` 的目录打开终端，确认已安装 Node.js、npm（含 `npx`）和 Git，然后运行以下命令。
 
 ```bash
-# 初始化空白工作区并安装内置工作区 Skill
-xcpc init ./my-contest --with-skills
-
-# 或同时填充示例题目与比赛
-xcpc init ./my-contest --example --with-skills
+npx skills add lihaoze123/xcpc-workstation --skill "*"
 ```
 
-该命令会写入以下 6 个文件：
+根据提示选择助手和项目范围。此命令选择仓库中的全部官方 Skills，包括出题、训练复盘、TRD 维护和插件开发。出题目录包含三个子技能和参考资料。只需一套时，将 `"*"` 替换为对应名称，例如 `xcpc-training-review`。
 
-```text
-.agents/skills/
-├── xcpc-problem-creator/
-│   ├── SKILL.md                    # 端到端出题编排主流程与反偷懒红线
-│   ├── mistake-taxonomy.md         # XCPC / OI 常见错解与对抗造数分类学
-│   ├── judge-validator/SKILL.md    # Validator、Checker、Interactor 与自测规范
-│   ├── solutions-tutorial/SKILL.md # 标程、暴力/部分分解、对拍与题解规范
-│   └── wrong-gen/SKILL.md          # testlib.h 生成器、子任务与错解矩阵规范
-└── xcpc-training-review/
-    └── SKILL.md                    # 赛后 VP 复盘、短板诊断、周计划与知识沉淀规范
-```
+安装 Skills 无需 `xcpc`。需要通过助手调用工作区工具时，另行[配置 MCP](./mcp.md)。
 
-!!! note "安全重复运行"
-    `xcpc init --with-skills` 不会覆盖工作区中已手动编辑过的 `AGENTS.md`，可用于在已有工作区中补装或更新内置官方 Skill 文件。
+### 3. 已有工作区与更新
 
-### 3. 在外部客户端中安装其余两套 Skill（`xcpc-trd-curator` 与 `xcpc-plugin-creator`）
+已有工作区可直接运行相同命令，无需重新初始化。旧版 `xcpc init --with-skills` 已移除。已有文件和手动编辑的 `AGENTS.md` 会保留，其中的旧安装指令可手动替换。
 
-仓库的 `skills/` 目录同时维护了其余两套官方 Skill：
-
-- `skills/xcpc-trd-curator/SKILL.md`
-- `skills/xcpc-plugin-creator/SKILL.md`
-
-如需在外部 AI 客户端中使用它们，可直接将对应目录复制到工作区的 `.agents/skills/` 下（或复制到所用 AI 工具的全局 Skills 目录）。搭配 `xcpc mcp` 接入后，Agent 在识别到对应任务意图时会自动加载相关规范。
+在工作区运行 `npx skills check` 检查更新。安装或更新前先备份自行修改的同名目录，尤其是旧版 CLI 写入、没有锁文件记录的副本。确认后可按名称更新，例如 `npx skills update xcpc-training-review -p`。详见 [Skills CLI 命令参考](https://github.com/vercel-labs/skills/blob/main/docs/commands.md)。
 
 ---
 

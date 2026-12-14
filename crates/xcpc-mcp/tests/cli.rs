@@ -953,15 +953,11 @@ fn seed_verified_report(ws_root: &std::path::Path, slug: &str) {
 }
 
 #[test]
-fn init_with_skills_installs_problem_creator_and_upgraded_agents_md() {
+fn init_documents_external_skills_without_managing_them() {
     let parent = tempfile::tempdir().unwrap();
     let target = parent.path().join("skills-ws");
 
-    let out = run_xcpc(
-        None,
-        &["--json", "init", "--with-skills", target.to_str().unwrap()],
-        None,
-    );
+    let out = run_xcpc(None, &["--json", "init", target.to_str().unwrap()], None);
     assert_eq!(
         out.status.code(),
         Some(0),
@@ -970,26 +966,13 @@ fn init_with_skills_installs_problem_creator_and_upgraded_agents_md() {
     );
     let j = parse_json_stdout(&out);
     assert_eq!(j["ok"], true);
-    assert_eq!(j["with_skills"], true);
-    assert_eq!(j["skills"].as_array().unwrap().len(), 6);
-
-    for rel in [
-        ".agents/skills/xcpc-problem-creator/SKILL.md",
-        ".agents/skills/xcpc-problem-creator/mistake-taxonomy.md",
-        ".agents/skills/xcpc-problem-creator/judge-validator/SKILL.md",
-        ".agents/skills/xcpc-problem-creator/solutions-tutorial/SKILL.md",
-        ".agents/skills/xcpc-problem-creator/wrong-gen/SKILL.md",
-        ".agents/skills/xcpc-training-review/SKILL.md",
-    ] {
-        assert!(target.join(rel).is_file(), "missing {rel}");
-    }
-
-    let review_skill =
-        fs::read_to_string(target.join(".agents/skills/xcpc-training-review/SKILL.md")).unwrap();
-    assert!(review_skill.contains("info_get_vp_detail"));
-    assert!(review_skill.contains("set_training_difficulty"));
+    assert!(j.get("with_skills").is_none());
+    assert!(j.get("skills").is_none());
+    assert!(!target.join(".agents").exists());
+    assert!(!target.join("skills-lock.json").exists());
 
     let agents = fs::read_to_string(target.join("AGENTS.md")).unwrap();
+    assert!(agents.contains("npx skills add lihaoze123/xcpc-workstation"));
     assert!(agents.contains("xcpc-problem-creator"));
     assert!(agents.contains("xcpc-training-review"));
     assert!(agents.contains("xcpc://guides/training-and-vp"));

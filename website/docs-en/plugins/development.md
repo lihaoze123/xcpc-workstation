@@ -4,6 +4,8 @@ title: Plugin Development Guide
 
 # Plugin Development Guide
 
+For help with plugin development, [install the official Skill](../cli-mcp/skills.md) with `npx skills add lihaoze123/xcpc-workstation --skill xcpc-plugin-creator` in your project directory.
+
 This page is the **workflow and CLI hub** for developing XCPC Workstation plugins with `@xcpc-workstation/plugin-sdk` and `xcpc plugin`. Jump directly to the per-type guide for complete examples and API reference tables:
 
 | Topic Guide | Scope |

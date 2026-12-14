@@ -103,7 +103,7 @@ title: 命令行手册（CLI）
 
 | 命令 | 用途与主要参数 |
 | :--- | :--- |
-| `xcpc init [dir]` | 初始化新工作区（生成 `workspace.toml`、`problems/`、`contests/`、`.gitignore`、`AGENTS.md`，不覆盖已有 `AGENTS.md`）。支持 `--example`（填充示例题库与比赛，需为空目录）、`--lang <chinese\|zh\|english\|en>`（默认 `chinese`）、`--with-skills`（安装内置官方 Skill `xcpc-problem-creator` 与 `xcpc-training-review` 至 `.agents/skills/`） |
+| `xcpc init [dir]` | 初始化工作区，生成 `workspace.toml`、`problems/`、`contests/`、`.gitignore`、`AGENTS.md`，保留已有 `AGENTS.md`。使用 `--example` 在空目录填充示例题目与比赛，使用 `--lang <chinese\|zh\|english\|en>` 指定示例语言（默认 `chinese`）。[外部 Skills 单独安装](./skills.md)。 |
 | `xcpc list` | 列出当前工作区的全部题目与比赛（含已归档标记） |
 | `xcpc show <problem\|contest> <id>` | 查看单题元数据、内容哈希与样例概况，或查看比赛页码分布与难度/标签统计 |
 | `xcpc fonts` | 列出排版引擎当前可见的全部字体族与字重数量 |

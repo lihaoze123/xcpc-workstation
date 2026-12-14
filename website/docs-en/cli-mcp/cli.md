@@ -103,7 +103,7 @@ All commands below work globally without a workspace. When invoked inside a work
 
 | Command | Purpose & Key Options |
 | :--- | :--- |
-| `xcpc init [dir]` | Initialize a new workspace (creates `workspace.toml`, `problems/`, `contests/`, `.gitignore`, and `AGENTS.md` without overwriting an existing `AGENTS.md`). Supports `--example` (populates example problems and contests; requires an empty directory), `--lang <chinese\|zh\|english\|en>` (default `chinese`), and `--with-skills` (installs the built-in official Skills `xcpc-problem-creator` and `xcpc-training-review` into `.agents/skills/`) |
+| `xcpc init [dir]` | Initialize a workspace with `workspace.toml`, `problems/`, `contests/`, `.gitignore` and `AGENTS.md`. Preserves existing `AGENTS.md`. Use `--example` in an empty directory and `--lang <chinese\|zh\|english\|en>` to set the example language (default `chinese`). [Install external Skills separately](./skills.md). |
 | `xcpc list` | List all problems and contests in the current workspace (including archived markers) |
 | `xcpc show <problem\|contest> <id>` | Inspect single-problem metadata, content hash, and sample summary, or contest page ranges and difficulty/tag statistics |
 | `xcpc fonts` | List all font families and weight counts currently visible to the typesetting engine |
