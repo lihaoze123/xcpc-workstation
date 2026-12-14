@@ -12,6 +12,7 @@ import { abbreviateHome } from "./logic";
 import { Modal } from "./Modal";
 import { canHideSpace, goAuthoring, goSpace, info, openRecent, preview, refresh, setSpaceHidden, spaceHidden } from "./store";
 import { showToast } from "./Toast";
+import { WorkspaceSkillsRow } from "./WorkspaceSkillsRow";
 import { MONO } from "./theme";
 import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE } from "./tokens";
 import { zhEn } from "./training/locale";
@@ -243,6 +244,8 @@ export function NewWorkspaceModal(props: { open: boolean; onClose: () => void })
               />
             </View>
           </If>
+
+          <WorkspaceSkillsRow />
 
           <If when={Boolean(err())}>
             <Text

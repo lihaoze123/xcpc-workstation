@@ -84,6 +84,10 @@ export const en: Record<MessageKey, string> = {
 
   // ── New Workspace Modal ────────────────────────────────────────────────────
   "newWorkspace.title": "New Workspace",
+  "workspaceSkills.title": "Skills for external AI assistants",
+  "workspaceSkills.hint": "Run the command in the workspace root and choose your assistants.",
+  "workspaceSkills.copy": "Copy install command",
+  "workspaceSkills.copyFailed": "Could not copy the install command. Check clipboard permissions.",
   "newWorkspace.intentTrainingHint": "Use one long-lived workspace for personal practice. Practice logs, notes, and algorithm templates live in the workspace; OJ accounts and sync data are shared globally.",
   "newWorkspace.intentAuthoringHint": "Use a separate repository for team or contest authoring to write statements and editorials, compose contests, and export PDFs or packages.",
   "newWorkspace.authoringHiddenHint": "Authoring hidden from sidebar. Re-enable anytime in Settings → Appearance.",

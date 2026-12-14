@@ -2,6 +2,8 @@
 
 本文档是 **XCPC Workstation 插件开发者的唯一事实源**（对应当前版本 `v0.9.0` 周期与 `@xcpc-workstation/plugin-sdk` `v0.5.0`）。
 
+外部 AI 助手可在项目根目录通过 `npx skills add lihaoze123/xcpc-workstation --skill xcpc-plugin-creator` 安装插件开发 Skill。安装指令与 `xcpc plugin` 工具链相互独立。
+
 > **防漂移约定**：本文档只阐述架构模型、安全边界、开发工作流与最小可运行示例，**不复制**详尽的字段表与方法签名。所有权威 API 契约与清单字段以仓内类型定义和 Schema 为准：
 > - QuickJS 宿主 API 与插件导出契约：[packages/plugin-sdk/host.d.ts](../packages/plugin-sdk/host.d.ts)
 > - WebView `window.xcpc` 能力桥接：[packages/plugin-sdk/ui.d.ts](../packages/plugin-sdk/ui.d.ts)

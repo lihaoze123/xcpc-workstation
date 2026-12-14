@@ -17,43 +17,23 @@ All **4 official Skills** (`xcpc-training-review`, `xcpc-trd-curator`, `xcpc-pro
 - Open the right-side AI companion panel and type `/` to invoke any official Skill on demand.
 - To customize or override a built-in Skill, place a matching directory under `<workspace>/skills/<name>/SKILL.md` or `<dataDir>/skills/<name>/SKILL.md`.
 
-### 2. External AI Clients via `xcpc init --with-skills`
+### 2. External AI assistants
 
-When working with external MCP clients (Claude Desktop, Cursor, Codex, etc.), passing `--with-skills` during workspace initialization atomically writes the two embedded workspace Skills — **`xcpc-problem-creator`** and **`xcpc-training-review`** — into `.agents/skills/`:
+In **New Workspace** or **Settings → Workspace** for a writable workspace, select **Copy install command** under **Skills for external AI assistants**. The desktop app only copies the command. After creating the workspace, open a terminal in the directory containing `workspace.toml`. With Node.js, npm (including `npx`) and Git installed, run the following command.
 
 ```bash
-# Initialize an empty workspace and install the built-in workspace Skills
-xcpc init ./my-contest --with-skills
-
-# Or include example problems and contests as well
-xcpc init ./my-contest --example --with-skills
+npx skills add lihaoze123/xcpc-workstation --skill "*"
 ```
 
-This command writes the following 6 files:
+Select your assistants and project scope when prompted. The command selects all official Skills for problem authoring, training review, TRD maintenance and plugin development. Problem authoring includes three subskills and reference material. To install one Skill, replace `"*"` with its name, such as `xcpc-training-review`.
 
-```text
-.agents/skills/
-├── xcpc-problem-creator/
-│   ├── SKILL.md                    # End-to-end authoring workflow and strict quality guardrails
-│   ├── mistake-taxonomy.md         # Taxonomy of common XCPC / OI wrong solutions and adversarial tests
-│   ├── judge-validator/SKILL.md    # Validator, Checker, Interactor, and self-test guidelines
-│   ├── solutions-tutorial/SKILL.md # Reference solutions, brute/partial solutions, stress testing, and editorials
-│   └── wrong-gen/SKILL.md          # testlib.h generators, subtasks, and wrong-solution matrix rules
-└── xcpc-training-review/
-    └── SKILL.md                    # Post-contest VP review, weakness diagnosis, weekly planning & knowledge capture
-```
+Installing Skills requires no `xcpc` executable. [Configure MCP](./mcp.md) separately to let the assistant call workspace tools.
 
-!!! note "Safe to Re-run"
-    `xcpc init --with-skills` never overwrites an existing manually edited `AGENTS.md`, so it can safely be re-run in an existing workspace to install or refresh the built-in official Skill files.
+### 3. Existing workspaces and updates
 
-### 3. Installing the Remaining Two Skills for External Clients (`xcpc-trd-curator` & `xcpc-plugin-creator`)
+Run the same command in an existing workspace without reinitializing it. The former `xcpc init --with-skills` option has been removed. Existing workspace files remain in place. You can manually replace obsolete installation instructions in your `AGENTS.md`.
 
-The repository's `skills/` directory also maintains the other two official Skills:
-
-- `skills/xcpc-trd-curator/SKILL.md`
-- `skills/xcpc-plugin-creator/SKILL.md`
-
-To use them in external AI clients, copy the corresponding directories into your workspace's `.agents/skills/` folder (or your AI client's global Skills directory). When paired with `xcpc mcp`, the agent automatically loads the relevant Skill upon recognizing a matching task.
+Run `npx skills check` in the workspace to check for updates. Back up customized directories before installing or updating a Skill with the same name, especially for copies installed by older CLI versions without a lock entry. To update a specific project Skill, run a command such as `npx skills update xcpc-training-review -p`. See the [Skills CLI command reference](https://github.com/vercel-labs/skills/blob/main/docs/commands.md).
 
 ---
 

@@ -4,6 +4,8 @@ title: 插件开发指南
 
 # 插件开发指南
 
+如需外部 AI 助手协助开发插件，在项目目录运行 `npx skills add lihaoze123/xcpc-workstation --skill xcpc-plugin-creator`。详见[官方 Skill 指南](../cli-mcp/skills.md)。
+
 本页是 XCPC Workstation 插件开发的**总览与 CLI 工作流中心**，覆盖 `@xcpc-workstation/plugin-sdk` 安装、`xcpc plugin` 脚手架初始化、本地热重载联调、单测校验、打包与上架流程。按插件类型查看端到端示例与 API 速查表：
 
 | 专题指南 | 覆盖范围 |

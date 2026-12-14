@@ -69,9 +69,6 @@ enum Command {
         /// Language for `--example` (`chinese`/`zh` or `english`/`en`; defaults to `chinese`).
         #[arg(long, alias = "language")]
         lang: Option<Lang>,
-        /// Copy built-in workspace skills (`xcpc-problem-creator`, `xcpc-training-review`) into `.agents/skills/`.
-        #[arg(long)]
-        with_skills: bool,
         /// Target directory (defaults to current directory `.`).
         dir: Option<PathBuf>,
     },
@@ -1419,12 +1416,7 @@ fn dir_has_entries(dir: &std::path::Path) -> Result<bool, Fatal> {
 
 fn run(cli: &Cli) -> Result<ExitCode, Fatal> {
     match &cli.command {
-        Command::Init {
-            example,
-            lang,
-            with_skills,
-            dir,
-        } => {
+        Command::Init { example, lang, dir } => {
             if cli.read_only {
                 return Err(xcpc_storage::Error::ReadOnly.into());
             }
@@ -1449,11 +1441,6 @@ fn run(cli: &Cli) -> Result<ExitCode, Fatal> {
             } else {
                 xcpc_storage::init_workspace(&target_dir)?
             };
-            let installed_skills = if *with_skills {
-                xcpc_storage::install_workspace_skills(ws.root())?
-            } else {
-                Vec::new()
-            };
             let root = ws.root().display().to_string();
             if cli.json {
                 println!(
@@ -1462,27 +1449,13 @@ fn run(cli: &Cli) -> Result<ExitCode, Fatal> {
                         "ok": true,
                         "root": root,
                         "example": example,
-                        "with_skills": with_skills,
-                        "skills": installed_skills,
                     }))
                     .expect("serializable")
                 );
             } else if *example {
                 println!("initialized example workspace at {root}");
-                if !installed_skills.is_empty() {
-                    println!(
-                        "installed {} skill file(s) into .agents/skills/ (xcpc-problem-creator, xcpc-training-review)",
-                        installed_skills.len()
-                    );
-                }
             } else {
                 println!("initialized workspace at {root}");
-                if !installed_skills.is_empty() {
-                    println!(
-                        "installed {} skill file(s) into .agents/skills/ (xcpc-problem-creator, xcpc-training-review)",
-                        installed_skills.len()
-                    );
-                }
             }
             Ok(ExitCode::SUCCESS)
         }

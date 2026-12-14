@@ -2,6 +2,8 @@
 
 TypeScript SDK (QuickJS host contracts + pure-Web `<WebView>` bridge) and zero-config Vite single-file HTML build plugin for [XCPC Workstation](https://github.com/lihaoze123/xcpc-workstation) plugins.
 
+For optional AI assistance, run `npx skills add lihaoze123/xcpc-workstation --skill xcpc-plugin-creator` from your project root. Install the SDK separately as described below.
+
 ## Installation
 
 ```bash

@@ -166,8 +166,12 @@ trds/                    # Team Reference Document (TRD) definitions
 build/                   # Generated PDFs & package build reports (gitignored)
 .xcpc/                   # Optional portable personal workspace config (profile.toml, info.toml, theme.toml)
   cache/                 # Strictly local derived caches (thumbs/, vp-migrated.json; gitignored)
-.agents/skills/          # Optional workspace skills (installed via `xcpc init --with-skills`)
+.agents/skills/          # Optional project skills for external assistants
 ```
+
+## Optional Skills for External Assistants
+
+From the workspace root, run `npx skills add lihaoze123/xcpc-workstation --skill "*"` and choose the target agents and project scope. Review local changes before reinstalling. The desktop assistant already includes the official skills.
 
 ## Authoring Rules
 
@@ -179,7 +183,7 @@ build/                   # Generated PDFs & package build reports (gitignored)
 
 ## Local Polygon Workflow & Anti-Cheating Discipline
 
-Follow the built-in **`xcpc-problem-creator`** skill (install into `.agents/skills/xcpc-problem-creator/` with `xcpc init --with-skills`) for end-to-end problem authoring: statement & samples → `validator.cpp` + self-tests → `std.cpp` + independent `brute.cpp` + `stress_package` → adversarial generators & wrong solutions → `build_package(mode: "verify")` → editorial & PDF visual self-check.
+Use the **`xcpc-problem-creator`** skill when available for end-to-end problem authoring: statement & samples → `validator.cpp` + self-tests → `std.cpp` + independent `brute.cpp` + `stress_package` → adversarial generators & wrong solutions → `build_package(mode: "verify")` → editorial & PDF visual self-check.
 
 **Non-negotiable discipline** (when verification fails, fix the root cause — never bypass the gate):
 1. **Never relax `[limits]`** (`time` / `memory`) without explicit user approval just to make `std` pass the `<= 50%` time-limit margin or avoid TLE/MLE.
@@ -191,14 +195,14 @@ Follow the built-in **`xcpc-problem-creator`** skill (install into `.agents/skil
 
 ## Post-Contest Review & Training Planning
 
-Follow the built-in **`xcpc-training-review`** skill (installed into `.agents/skills/xcpc-training-review/` with `xcpc init --with-skills`, paired with MCP resource `xcpc://guides/training-and-vp`) for post-contest VP review, weakness diagnosis & weekly planning (`training/sheets/*.toml`, `training/difficulty.toml`, `training/skill-states.toml`, `training/vp/*.json`), and crystallizing solved notes into `notes/` & `snippets/`.
+Use the **`xcpc-training-review`** skill when available (paired with MCP resource `xcpc://guides/training-and-vp`) for post-contest VP review, weakness diagnosis & weekly planning (`training/sheets/*.toml`, `training/difficulty.toml`, `training/skill-states.toml`, `training/vp/*.json`), and crystallizing solved notes into `notes/` & `snippets/`.
 
 **Discipline**: `xcpc-training-review` focuses on post-contest review, weakness diagnosis, planning, and knowledge crystallization without proactively writing solutions or spoiling problems; when the user explicitly requests local sample testing or stress testing during daily practice, the shared tool core exposes `run_practice` and `stress_practice` (blocked under `--read-only`).
 
 ## CLI & MCP
 
 - Publishing & Contests:
-  - `xcpc init [dir] [--example] [--with-skills]`
+  - `xcpc init [dir] [--example]`
   - `xcpc check <problem|contest> <id> [--editorial] [--json]`
   - `xcpc build <problem|contest> <id> [--editorial]`
   - `xcpc render <problem|contest> <id> [--page N]`
@@ -212,58 +216,6 @@ Follow the built-in **`xcpc-training-review`** skill (installed into `.agents/sk
   - Publishing tools: `compile_and_diagnose`, `render_page_png`, `export_pdf`, `search_problems`, `get_problem`, `get_contest`, `write_problem`, `duplicate_problem`, `compose_contest`, `set_override`, `freeze_contest`.
   - Training, Practice & VP tools (see `xcpc://guides/training-and-vp`): `info_list_vp_sessions`, `info_get_vp_detail`, `get_practice_view`, `get_training_dashboard`, `get_training_progression`, `list_training_submissions`, `list_upcoming_contests`, `list_notes`, `read_note` (read-only); `bind_practice`, `add_problem_sheet_item`, `set_domain_skill_status`, `set_training_difficulty`, `write_note` (write, blocked under `--read-only`); `run_practice`, `stress_practice` (exec, blocked under `--read-only`).
 "#;
-
-/// Built-in `xcpc-problem-creator` skill files embedded into the binary for `xcpc init --with-skills`.
-pub const BUILTIN_PROBLEM_CREATOR_SKILLS: &[(&str, &str)] = &[
-    (
-        ".agents/skills/xcpc-problem-creator/SKILL.md",
-        include_str!("../../../skills/xcpc-problem-creator/SKILL.md"),
-    ),
-    (
-        ".agents/skills/xcpc-problem-creator/mistake-taxonomy.md",
-        include_str!("../../../skills/xcpc-problem-creator/mistake-taxonomy.md"),
-    ),
-    (
-        ".agents/skills/xcpc-problem-creator/judge-validator/SKILL.md",
-        include_str!("../../../skills/xcpc-problem-creator/judge-validator/SKILL.md"),
-    ),
-    (
-        ".agents/skills/xcpc-problem-creator/solutions-tutorial/SKILL.md",
-        include_str!("../../../skills/xcpc-problem-creator/solutions-tutorial/SKILL.md"),
-    ),
-    (
-        ".agents/skills/xcpc-problem-creator/wrong-gen/SKILL.md",
-        include_str!("../../../skills/xcpc-problem-creator/wrong-gen/SKILL.md"),
-    ),
-];
-
-/// Built-in `xcpc-training-review` skill files embedded into the binary for `xcpc init --with-skills`.
-pub const BUILTIN_TRAINING_REVIEW_SKILLS: &[(&str, &str)] = &[(
-    ".agents/skills/xcpc-training-review/SKILL.md",
-    include_str!("../../../skills/xcpc-training-review/SKILL.md"),
-)];
-
-/// Copies the built-in workspace skills (`xcpc-problem-creator` and `xcpc-training-review`)
-/// into `<root>/.agents/skills/`, creating parent directories and writing atomically.
-/// Returns the workspace-relative paths written.
-pub fn install_workspace_skills(root: impl AsRef<Path>) -> Result<Vec<String>> {
-    let root = root.as_ref();
-    let files = BUILTIN_PROBLEM_CREATOR_SKILLS
-        .iter()
-        .chain(BUILTIN_TRAINING_REVIEW_SKILLS.iter());
-    let mut written = Vec::with_capacity(
-        BUILTIN_PROBLEM_CREATOR_SKILLS.len() + BUILTIN_TRAINING_REVIEW_SKILLS.len(),
-    );
-    for (rel, content) in files {
-        let dest = root.join(rel);
-        if let Some(parent) = dest.parent() {
-            fs::create_dir_all(parent).map_err(|e| io(parent.display(), e))?;
-        }
-        write_atomic(&dest, content.as_bytes()).map_err(|e| io(dest.display(), e))?;
-        written.push((*rel).to_owned());
-    }
-    Ok(written)
-}
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
