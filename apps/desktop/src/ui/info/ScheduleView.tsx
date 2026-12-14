@@ -169,11 +169,11 @@ export function ScheduleView(props: {
           icon="trophy"
           title={t("training.contests.emptyTitle")}
           hint={t("training.contests.emptyDesc")}
-          secondary={
+          action={
             includeFinished() ? undefined : (
               <Btn
                 testID="training-contests-empty-show-finished"
-                variant="outline"
+                variant="primary"
                 icon="list"
                 label={t("training.contests.includeFinished")}
                 onPress={() => includeFinished.set(true)}
