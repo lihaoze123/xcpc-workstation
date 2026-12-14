@@ -542,6 +542,7 @@ impl Preview {
         .unwrap_or_default()
     }
 
+    /// Installs or updates the optional CLI in the application data directory.
     pub async fn install_cli_async(this: Instance<Self>) -> ActionResult {
         if this.is_disposed() {
             return ActionResult::err("disposed", "preview disposed");
