@@ -195,6 +195,7 @@
             shellHook = ''
               # Cache compiled Rust artifacts across workspaces (root + apps/desktop/.nsh/rust).
               export RUSTC_WRAPPER="''${RUSTC_WRAPPER:-${pkgs.sccache}/bin/sccache}"
+              export SCCACHE_CACHE_SIZE="''${SCCACHE_CACHE_SIZE:-40G}"
             ''
             + pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
               export XDG_DATA_DIRS="${pkgs.gtk4}/share:${pkgs.gsettings-desktop-schemas}/share/gsettings-schemas/${pkgs.gsettings-desktop-schemas.name}''${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}"
