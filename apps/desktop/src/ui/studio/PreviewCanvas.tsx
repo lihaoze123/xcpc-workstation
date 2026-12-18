@@ -323,6 +323,23 @@ export function PreviewCanvas(props: {
   const gpuRevision = signal(0);
   const gpuActive = computed(() => gpuAllowed && gpuReady());
 
+  const inset = () => props.inset ?? 0;
+  const availableWidth = computed(() => pane().width - inset());
+  /** Unobscured horizontal width available to the paper column when the Inspector drawer is open. */
+  const effectiveWidth = computed(() => (pane().width > 0 ? Math.max(120, pane().width - inset()) : 0));
+
+  const scale = computed(() => scaleFor(zoom(), pixelRatio()));
+  const left = computed(() => pageLeftFor(pages()[0]?.width ?? 0, zoom(), effectiveWidth(), panX(), isReader()));
+  /** True while the zoomed page is wider than the pane and can pan horizontally (unlocks free 2D touchpad roaming). */
+  const canPanX = computed(() => {
+    if (isReader()) return false;
+    const p0 = pages()[0];
+    const z = zoom();
+    const w = effectiveWidth();
+    return Boolean(p0 && z > 0 && w - p0.width * z < 2 * GAP - 0.5);
+  });
+  const topPad = computed(() => topPadFor(pages(), zoom(), pane().height, hasHud(), isReader()));
+  const bottomPad = computed(() => bottomPadFor(hasHud(), isReader()));
   const gpuCamera = computed<LiveGpuCamera>(() => {
     const lg = liveGpu();
     if (lg) return lg;
@@ -347,24 +364,6 @@ export function PreviewCanvas(props: {
       scrollY: scrollY() - p.dy,
     };
   });
-
-  const inset = () => props.inset ?? 0;
-  const availableWidth = computed(() => pane().width - inset());
-  /** Unobscured horizontal width available to the paper column when the Inspector drawer is open. */
-  const effectiveWidth = computed(() => (pane().width > 0 ? Math.max(120, pane().width - inset()) : 0));
-
-  const scale = computed(() => scaleFor(zoom(), pixelRatio()));
-  const left = computed(() => pageLeftFor(pages()[0]?.width ?? 0, zoom(), effectiveWidth(), panX(), isReader()));
-  /** True while the zoomed page is wider than the pane and can pan horizontally (unlocks free 2D touchpad roaming). */
-  const canPanX = computed(() => {
-    if (isReader()) return false;
-    const p0 = pages()[0];
-    const z = zoom();
-    const w = effectiveWidth();
-    return Boolean(p0 && z > 0 && w - p0.width * z < 2 * GAP - 0.5);
-  });
-  const topPad = computed(() => topPadFor(pages(), zoom(), pane().height, hasHud(), isReader()));
-  const bottomPad = computed(() => bottomPadFor(hasHud(), isReader()));
   const view = computed<PreviewView[]>(() =>
     viewFor(pages(), zoom(), scrollY(), panX(), { width: effectiveWidth(), height: pane().height }, topPad(), isReader()),
   );
@@ -1894,7 +1893,7 @@ export function PreviewHud(props: {
           tooltip={tip(t("preview.zoomOut"), "mod+minus")}
         />
         <Text
-          style={{ minWidth: 42, textAlign: "center", fontSize: FONT_SIZE.caption, fontVariant: ["tabular-nums"] }}
+          style={{ minWidth: 48, textAlign: "center", fontSize: FONT_SIZE.caption, fontVariant: ["tabular-nums"], numberOfLines: 1 }}
           class="text-secondary-foreground"
         >
           {props.zoomPercent !== undefined ? `${props.zoomPercent}%` : "–"}

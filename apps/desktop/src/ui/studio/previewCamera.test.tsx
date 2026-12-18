@@ -37,7 +37,7 @@ function expectClose(actual: number, expected: number, eps = 1e-3) {
 }
 
 describe("previewCamera", () => {
-  test("preserves exact page-2 cursor anchor from 150% to 800% across clamped pageGap", () => {
+  test("preserves exact page-2 cursor anchor from 150% to 2400% across clamped pageGap", () => {
     const start = cameraAt(1.5, -60, 1400);
     const cursor = { x: 420, y: 360 };
     const page2TopBefore = pageYFor(THREE_PAGES, start.zoom, 1, start.topPad, false);
@@ -45,11 +45,11 @@ describe("previewCamera", () => {
     const pagePtXBefore = (cursor.x - start.panX) / start.zoom;
 
     let cam = start;
-    // Simulate 25 incremental pinch frames up to 800% (well past the 32px gap clamp)
-    for (let i = 0; i < 25; i++) {
+    // Simulate 42 incremental pinch frames up to 2400% (well past the 32px gap clamp)
+    for (let i = 0; i < 42; i++) {
       cam = zoomCameraAroundPoint(THREE_PAGES, cam, cam.zoom * 1.075, cursor, OPTS);
     }
-    expectClose(cam.zoom, 8.0, 1e-5);
+    expectClose(cam.zoom, 24.0, 1e-5);
     expect(cam.gap).toBe(32);
 
     const page2TopAfter = pageYFor(THREE_PAGES, cam.zoom, 1, cam.topPad, false);

@@ -38,7 +38,7 @@ export function resolveNewProblemGroupSelection(choice: string, current: string 
 
 export const GAP = 16; // points between pages, at zoom 1
 export const MIN_ZOOM = 0.1;
-export const MAX_ZOOM = 8;
+export const MAX_ZOOM = 24;
 export const TILE = 512; // pixels, as the native side tiles
 export const BASE_SCALE = 1.5; // above this the native side tiles the part in view
 
