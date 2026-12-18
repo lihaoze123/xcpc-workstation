@@ -41,7 +41,6 @@ import {
   DEFAULT_PAGE,
   diagnosticCounts,
   GAP,
-  leftFor,
   MAX_ZOOM,
   MIN_ZOOM,
   neighborPagesToPrewarm,
@@ -49,6 +48,22 @@ import {
   TILE,
   type PageSize,
 } from "../logic";
+import {
+  bottomPadFor,
+  clampPanDrag,
+  fitZoom,
+  heightFor,
+  maxScrollFor,
+  pageGap,
+  pageIndexAt,
+  pageLeftFor,
+  pageYFor,
+  topFor,
+  topPadFor,
+  zoomCameraAroundPoint,
+  type CameraLayoutOpts,
+  type LiveGpuCamera,
+} from "./previewCamera";
 import { info, preview } from "../store";
 import { anchorOrigin, colorTransition, overlayTransform, overlayTransition, panelTransition, popupEndingStyle, popupStartingStyle, scrollAnimated, spatialEnabled, type AnchorPlacement } from "../tokens";
 import { popoverShadow } from "../theme";
@@ -80,118 +95,10 @@ type ViewportMemory = { zoom: number; scrollY: number; panX: number; autoFit: bo
 // Kept across studio sessions: going back to a contest finds it where it was left.
 const viewports = new Map<string, ViewportMemory>();
 
-const TOP_PAD = 28; // breathing room above page 1 when content overflows vertically
-const BOTTOM_HUD_PAD = 76; // clears the floating HUD capsule (bottom 16 + height 32 + 28 breathing room; >= 64px)
-const BOTTOM_NO_HUD_PAD = 28;
 const HUD_FADE_DELAY_MS = 1500; // fade HUD out 1.5s after pointer leaves preview area (Phase 8E-Craft D-9)
-const FIT_SIDE_PAD = 36; // comfortable horizontal margin for fit-to-width
-const MAX_FIT_ZOOM = 1.25; // crisp and generous without blowing up on ultrawide monitors
-const READER_SIDE_PAD = SPACE[16]; // §8.1 reader mode: 16pt left/right margin
-const READER_PAGE_GAP = SPACE[12]; // §8.1 reader mode: 12pt vertical gap between pages
-const READER_VERT_PAD = SPACE[16]; // §8.1 reader mode: 16pt top/bottom breathing room
 
 function requestKey(req: { target: string; id: string; book: string }): string {
   return `${req.target}:${req.id}:${req.book}`;
-}
-
-/** Clamped visual gap between pages so extreme zoom levels never stretch or collapse spacing. */
-function pageGap(z: number, reader = false): number {
-  if (reader) return READER_PAGE_GAP;
-  if (z <= 0) return GAP;
-  return Math.max(10, Math.min(32, GAP * z));
-}
-
-/** Generous fit-to-width zoom with comfortable side margins and a sensible upper bound. */
-function fitZoom(list: readonly { width: number }[], paneWidth: number, reader = false): number {
-  if (list.length === 0 || paneWidth <= 0) return 0;
-  if (reader) {
-    // Same 125% cap as the studio: wider panes center the page instead of enlarging it.
-    const raw = (paneWidth - 2 * READER_SIDE_PAD) / list[0].width;
-    return Math.min(MAX_FIT_ZOOM, Math.max(MIN_ZOOM, raw));
-  }
-  const pad = Math.min(FIT_SIDE_PAD, Math.max(GAP, paneWidth * 0.06));
-  const raw = (paneWidth - 2 * pad) / list[0].width;
-  return Math.min(MAX_FIT_ZOOM, Math.max(MIN_ZOOM, raw));
-}
-
-function pageLeftFor(pageWidth: number, z: number, paneWidth: number, curPanX: number, reader = false): number {
-  if (reader) {
-    return Math.max(0, (paneWidth - pageWidth * z) / 2);
-  }
-  return leftFor(pageWidth, z, paneWidth, curPanX);
-}
-
-function bottomPadFor(hasHud: boolean, reader = false): number {
-  if (hasHud) return BOTTOM_HUD_PAD;
-  return reader ? READER_VERT_PAD : BOTTOM_NO_HUD_PAD;
-}
-
-/** Pure height of the page stack (all pages plus gaps between them, excluding top/bottom padding). */
-function stackHeight(list: readonly { height: number }[], z: number, reader = false): number {
-  if (list.length === 0 || z <= 0) return 0;
-  const g = pageGap(z, reader);
-  let h = 0;
-  for (let i = 0; i < list.length; i++) {
-    h += list[i].height * z;
-    if (i > 0) h += g;
-  }
-  return h;
-}
-
-/**
- * Top padding of the page column: vertically centers the stack when shorter than the viewport
- * (while still clearing the bottom HUD without introducing a spurious scrollbar), otherwise
- * keeps a comfortable `TOP_PAD` breathing margin.
- */
-function topPadFor(list: readonly { height: number }[], z: number, paneHeight: number, hasHud: boolean, reader = false): number {
-  if (reader) return READER_VERT_PAD;
-  if (list.length === 0 || z <= 0 || paneHeight <= 0) return TOP_PAD;
-  const sh = stackHeight(list, z, false);
-  const minBottom = bottomPadFor(hasHud, false);
-  const room = paneHeight - sh;
-  if (room <= TOP_PAD + minBottom) return TOP_PAD;
-  const centered = Math.floor(room / 2);
-  return Math.max(TOP_PAD, Math.min(centered, room - minBottom));
-}
-
-function heightFor(list: readonly { height: number }[], z: number, paneHeight: number, hasHud: boolean, reader = false): number {
-  if (list.length === 0 || z <= 0) return 0;
-  return topPadFor(list, z, paneHeight, hasHud, reader) + stackHeight(list, z, reader) + bottomPadFor(hasHud, reader);
-}
-
-/** Y offset of page `index`'s top edge in scroll-content coordinates. */
-function pageYFor(list: readonly { height: number }[], z: number, index: number, topPad: number, reader = false): number {
-  const g = pageGap(z, reader);
-  let y = topPad;
-  for (let i = 0; i < index && i < list.length; i++) {
-    y += list[i].height * z + g;
-  }
-  return y;
-}
-
-/** Target `scrollY` to jump to page `index`. */
-function topFor(list: readonly { height: number }[], z: number, index: number, topPad: number, reader = false): number {
-  if (index <= 0) return 0;
-  return Math.max(0, pageYFor(list, z, index, topPad, reader) - pageGap(z, reader));
-}
-
-function pageIndexAt(
-  list: readonly { height: number }[],
-  z: number,
-  scrollY: number,
-  paneHeight: number,
-  topPad: number,
-  reader = false,
-): number {
-  if (list.length === 0 || z <= 0) return 0;
-  const g = pageGap(z, reader);
-  const mid = scrollY + paneHeight / 3;
-  let y = topPad;
-  for (let i = 0; i < list.length; i++) {
-    y += list[i].height * z + g;
-    if (mid < y) return i;
-  }
-  return list.length - 1;
 }
 
 function viewFor(
@@ -287,7 +194,8 @@ export function PreviewCanvas(props: {
   // The content's laid-out height, so a scroll target beyond the previous maximum
   // settles once layout grows, and stays interruptible by the user.
   let contentHeightLaidOut = 0;
-  let pendingScroll: { y: number; minContentHeight: number; raf?: number } | undefined;
+  let lastNativeScrollY = 0;
+  let pendingScroll: { y: number; fromY: number; minContentHeight: number; timer?: ReturnType<typeof setTimeout> } | undefined;
 
   const isReader = () => props.readerMode === true;
   const hasHud = () => props.hud ?? !isReader();
@@ -302,7 +210,7 @@ export function PreviewCanvas(props: {
   });
 
   function cancelPendingScroll() {
-    if (pendingScroll?.raf !== undefined) cancelAnimationFrame(pendingScroll.raf);
+    if (pendingScroll?.timer !== undefined) clearTimeout(pendingScroll.timer);
     pendingScroll = undefined;
   }
 
@@ -324,17 +232,22 @@ export function PreviewCanvas(props: {
   function commitScroll(targetY: number, oldMaxScroll: number, newMaxScroll: number) {
     const clampedY = Math.min(newMaxScroll, Math.max(0, targetY));
     cancelPendingScroll();
-    scrollTo(clampedY);
-    if (clampedY > oldMaxScroll + 0.5) {
-      const entry: { y: number; minContentHeight: number; raf?: number } = { y: clampedY, minContentHeight: clampedY + pane().height };
-      pendingScroll = entry;
-      entry.raf = requestAnimationFrame(() => {
-        if (pendingScroll !== entry) return;
-        pendingScroll = undefined;
-        scrollY.set(clampedY);
-        scrollTo(clampedY);
-      });
+    const needsLayoutGrowth = clampedY > oldMaxScroll + 0.5;
+    if (!needsLayoutGrowth && Math.abs(clampedY - lastNativeScrollY) <= 1.0) {
+      return;
     }
+    const entry: { y: number; fromY: number; minContentHeight: number; timer?: ReturnType<typeof setTimeout> } = {
+      y: clampedY,
+      fromY: lastNativeScrollY,
+      minContentHeight: needsLayoutGrowth ? clampedY + pane().height : 0,
+    };
+    pendingScroll = entry;
+    scrollTo(clampedY);
+    entry.timer = setTimeout(() => {
+      if (pendingScroll !== entry) return;
+      pendingScroll = undefined;
+      scrollTo(clampedY);
+    }, 200);
   }
 
   function saveViewport() {
@@ -351,19 +264,23 @@ export function PreviewCanvas(props: {
     });
   }
 
-  // The live compositor transform of a pinch/Ctrl+wheel zoom, splitter/drawer resize, or left-drag pan.
+  // The live compositor transform (CPU fallback) and exact live GPU camera (Vello path).
   const live = signal({ k: 1, tx: 0, ty: 0 });
+  const liveGpu = signal<LiveGpuCamera | null>(null);
   const resizeTransform = signal({ k: 1, tx: 0, ty: 0 });
   const panOffset = signal({ dx: 0, dy: 0 });
   const dragging = signal(false);
-  let dragStart: { x: number; y: number } | undefined;
+  let dragStart: { x: number; y: number; startLeft: number; startScrollY: number } | undefined;
 
   let baseScrollY = 0;
-  let zoomTargetK = 1;
+  let zoomTarget = 0; // absolute target zoom for damped wheel/button zoom (0 when idle)
   let zoomAnchor = { x: 0, y: 0 };
   let zoomRaf: number | undefined;
   let zoomLastTime = 0;
-  let pinchCommitTimer: number | undefined;
+  let wheelCommitTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const isLiveZooming = () => liveGpu() !== null || live().k !== 1;
+  const isLiveZoomingUntracked = () => untracked(liveGpu) !== null || untracked(live).k !== 1;
 
   const liveTransform = computed(() => {
     const l = live();
@@ -384,20 +301,28 @@ export function PreviewCanvas(props: {
   const gpuRevision = signal(0);
   const gpuActive = computed(() => gpuAllowed && gpuReady());
 
-  const gpuCamera = computed(() => {
-    const l = live();
+  const gpuCamera = computed<LiveGpuCamera>(() => {
+    const lg = liveGpu();
+    if (lg) return lg;
     const r = resizeTransform();
     const p = panOffset();
-    const k = l.k * r.k;
-    const tx = l.tx + r.tx + p.dx;
-    const ty = l.ty + r.ty + p.dy;
     const z = zoom();
+    if (r.k !== 1 || r.tx !== 0 || r.ty !== 0) {
+      const nextZ = z * r.k;
+      return {
+        zoom: nextZ,
+        panX: r.tx + left() * r.k + p.dx,
+        topPad: r.ty + topPad() * r.k,
+        gap: pageGap(nextZ, isReader()),
+        scrollY: scrollY() - p.dy,
+      };
+    }
     return {
-      zoom: z * k,
-      panX: tx + left() * k,
-      topPad: ty + topPad() * k,
-      gap: pageGap(z, isReader()) * k,
-      scrollY: scrollY(),
+      zoom: z,
+      panX: left() + p.dx,
+      topPad: topPad(),
+      gap: pageGap(z, isReader()),
+      scrollY: scrollY() - p.dy,
     };
   });
 
@@ -413,7 +338,10 @@ export function PreviewCanvas(props: {
   const view = computed<PreviewView[]>(() =>
     viewFor(pages(), zoom(), scrollY(), panX(), { width: effectiveWidth(), height: pane().height }, topPad(), isReader()),
   );
-  const currentPage = computed(() => pageIndexAt(pages(), zoom(), scrollY(), pane().height, topPad(), isReader()));
+  const currentPage = computed(() => {
+    const cam = gpuActive() ? gpuCamera() : { zoom: zoom(), scrollY: scrollY(), topPad: topPad() };
+    return pageIndexAt(pages(), cam.zoom, cam.scrollY, pane().height, cam.topPad, isReader());
+  });
 
   function tiles(v: PreviewView, s: number, margin: number) {
     const t = (pt: number, m: number) => Math.max(0, Math.floor((pt * s + m) / TILE));
@@ -422,19 +350,18 @@ export function PreviewCanvas(props: {
 
   let asked = { key: "", scale: 0, pages: "", tiles: new Map<number, number[]>() };
   function due() {
-    // Read every dependency before deciding, so the effect tracks them all.
     const active = isActive();
     const curKey = key();
     const usingGpu = gpuActive();
-    const s = scale();
-    const list = view();
     const isResizing = resizing();
     const isDragging = dragging();
-    const liveK = live().k;
-    if (!active || !curKey || curKey !== shownKey || isResizing || isDragging || liveK !== 1) return false;
+    const zooming = isLiveZooming();
+    if (!active || !curKey || curKey !== shownKey || isResizing || isDragging || zooming) return false;
     // In single-viewport GPU mode, zoom/pan/scroll redraw vector scenes directly on the GPU
-    // without re-entering Typst compilation or CPU tile rasterization.
+    // without evaluating `view()` or re-entering Typst compilation / CPU tile rasterization.
     if (usingGpu) return curKey !== asked.key;
+    const s = scale();
+    const list = view();
     if (curKey !== asked.key || s !== asked.scale || list.map((v) => v.page).join() !== asked.pages) return true;
     if (s <= BASE_SCALE) return false;
     return list.some((v) => {
@@ -468,7 +395,7 @@ export function PreviewCanvas(props: {
     prewarmTimer = setTimeout(() => {
       prewarmTimer = undefined;
       if (seq !== compileSeq || reqKey !== untracked(key) || !untracked(isActive)) return;
-      if (untracked(dragging) || untracked(resizing) || untracked(live).k !== 1) return;
+      if (untracked(dragging) || untracked(resizing) || isLiveZoomingUntracked()) return;
       void preview.prewarmNeighbors(s, neighbors);
     }, 40);
   }
@@ -522,7 +449,7 @@ export function PreviewCanvas(props: {
 
   function saveColdStartSnapshotNow() {
     if (!hasHud() || showingSnapshot || inFlight > 0) return;
-    if (untracked(live).k !== 1 || untracked(dragging) || untracked(resizing)) return;
+    if (isLiveZoomingUntracked() || untracked(dragging) || untracked(resizing)) return;
     const req = untracked(props.request);
     if (!req || requestKey(req) !== shownKey) return;
     const list = untracked(pages);
@@ -770,7 +697,7 @@ export function PreviewCanvas(props: {
     const pLen = pages().length;
     const z = zoom();
     void scrollY();
-    const settled = live().k === 1 && !dragging() && !resizing();
+    const settled = !isLiveZooming() && !dragging() && !resizing();
     if (hasHud() && pLen > 0 && z > 0 && settled && !showingSnapshot) {
       untracked(scheduleColdStartSnapshot);
     }
@@ -843,12 +770,38 @@ export function PreviewCanvas(props: {
 
   cleanup(() => {
     clearTimeout(resizeTimer);
-    clearTimeout(pinchCommitTimer);
+    clearTimeout(wheelCommitTimer);
     clearTimeout(snapshotTimer);
     cancelPrewarm();
     if (zoomRaf !== undefined) cancelAnimationFrame(zoomRaf);
     cancelPendingScroll();
   });
+
+  function cameraOpts(): CameraLayoutOpts {
+    return {
+      effectiveWidth: effectiveWidth(),
+      paneHeight: pane().height,
+      hasHud: hasHud(),
+      reader: isReader(),
+    };
+  }
+
+  function committedCamera(): LiveGpuCamera {
+    const z = zoom();
+    return {
+      zoom: z,
+      panX: left(),
+      scrollY: scrollY(),
+      topPad: topPad(),
+      gap: pageGap(z, isReader()),
+    };
+  }
+
+  function currentLiveZoom(): number {
+    const lg = liveGpu();
+    if (lg) return lg.zoom;
+    return zoom() * live().k;
+  }
 
   function cancelPan() {
     dragStart = undefined;
@@ -862,6 +815,7 @@ export function PreviewCanvas(props: {
 
   function commitPan() {
     const p = panOffset();
+    const start = dragStart;
     dragStart = undefined;
     if (!dragging() && p.dx === 0 && p.dy === 0) return;
     const z = zoom();
@@ -870,18 +824,19 @@ export function PreviewCanvas(props: {
       cancelPan();
       return;
     }
-    const curPaneH = pane().height;
+    const opts = cameraOpts();
     const oldMaxScroll = currentMaxScroll();
-    const newMaxScroll = Math.max(0, heightFor(list, z, curPaneH, hasHud()) - curPaneH);
-    const nextPanX = left() + p.dx;
-    const nextScrollY = Math.min(newMaxScroll, Math.max(0, scrollY() - p.dy));
+    const newMaxScroll = maxScrollFor(list, z, opts.paneHeight, opts.hasHud, opts.reader);
+    const startLeft = start ? start.startLeft : left();
+    const startScrollY = start ? start.startScrollY : scrollY();
+    const clamped = clampPanDrag(list, z, startLeft, startScrollY, p.dx, p.dy, opts);
     batch(() => {
       dragging.set(false);
       panOffset.set({ dx: 0, dy: 0 });
-      panX.set(nextPanX);
-      scrollY.set(nextScrollY);
+      panX.set(clamped.panX);
+      scrollY.set(clamped.scrollY);
     });
-    commitScroll(nextScrollY, oldMaxScroll, newMaxScroll);
+    commitScroll(clamped.scrollY, oldMaxScroll, newMaxScroll);
     scheduleColdStartSnapshot();
   }
 
@@ -890,22 +845,31 @@ export function PreviewCanvas(props: {
       cancelAnimationFrame(zoomRaf);
       zoomRaf = undefined;
     }
-    clearTimeout(pinchCommitTimer);
-    pinchCommitTimer = undefined;
-    zoomTargetK = 1;
-    live.set({ k: 1, tx: 0, ty: 0 });
+    clearTimeout(wheelCommitTimer);
+    wheelCommitTimer = undefined;
+    zoomTarget = 0;
+    batch(() => {
+      liveGpu.set(null);
+      live.set({ k: 1, tx: 0, ty: 0 });
+    });
   }
 
   function viewportAt(pagePosition: { x: number; y: number }) {
     return { x: pagePosition.x - paneOrigin.x, y: pagePosition.y - paneOrigin.y };
   }
 
-  function applyLiveScale(nextK: number, at: { x: number; y: number }) {
+  function applyLiveZoom(nextZoom: number, at: { x: number; y: number }) {
     const z = zoom();
     if (z === 0) return;
+    const clampedZ = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, nextZoom));
+    if (untracked(gpuActive)) {
+      const baseCam = untracked(liveGpu) ?? committedCamera();
+      liveGpu.set(zoomCameraAroundPoint(pages(), baseCam, clampedZ, at, cameraOpts()));
+      return;
+    }
     const cur = live();
     if (cur.k === 1 && cur.tx === 0 && cur.ty === 0) baseScrollY = scrollY();
-    const clampedK = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z * nextK)) / z;
+    const clampedK = clampedZ / z;
     const r = clampedK / cur.k;
     const tx = at.x - r * (at.x - cur.tx);
     const ty = at.y + baseScrollY - r * (at.y + baseScrollY - cur.ty);
@@ -917,12 +881,31 @@ export function PreviewCanvas(props: {
       cancelAnimationFrame(zoomRaf);
       zoomRaf = undefined;
     }
-    clearTimeout(pinchCommitTimer);
-    pinchCommitTimer = undefined;
-    const cur = live();
+    clearTimeout(wheelCommitTimer);
+    wheelCommitTimer = undefined;
+    zoomTarget = 0;
+
     const z = zoom();
+    const lg = untracked(liveGpu);
+    if (lg) {
+      autoFit = false;
+      const list = pages();
+      const opts = cameraOpts();
+      const oldMaxScroll = currentMaxScroll();
+      const newMaxScroll = maxScrollFor(list, lg.zoom, opts.paneHeight, opts.hasHud, opts.reader);
+      batch(() => {
+        liveGpu.set(null);
+        zoom.set(lg.zoom);
+        panX.set(lg.panX);
+        scrollY.set(lg.scrollY);
+      });
+      commitScroll(lg.scrollY, oldMaxScroll, newMaxScroll);
+      scheduleColdStartSnapshot();
+      return;
+    }
+
+    const cur = live();
     if (z === 0 || (cur.k === 1 && cur.tx === 0 && cur.ty === 0)) {
-      zoomTargetK = 1;
       return;
     }
     autoFit = false;
@@ -937,7 +920,6 @@ export function PreviewCanvas(props: {
     // Keep the page point under the cursor fixed across any topPad change (e.g. centered -> overflowing).
     const rawScrollY = baseScrollY - cur.ty + (newTopPad - cur.k * oldTopPad);
     const nextScrollY = Math.min(newMaxScroll, Math.max(0, rawScrollY));
-    zoomTargetK = 1;
     batch(() => {
       live.set({ k: 1, tx: 0, ty: 0 });
       zoom.set(nextZoom);
@@ -952,15 +934,20 @@ export function PreviewCanvas(props: {
     zoomRaf = undefined;
     const dt = zoomLastTime === 0 ? 16 : Math.min(48, Math.max(1, now - zoomLastTime));
     zoomLastTime = now;
-    const cur = live();
-    const diff = zoomTargetK - cur.k;
-    if (Math.abs(diff) / cur.k < 0.0015 || !spatialEnabled()) {
-      applyLiveScale(zoomTargetK, zoomAnchor);
+    const curZ = currentLiveZoom();
+    if (curZ <= 0 || zoomTarget <= 0) {
       commitZoom();
       return;
     }
-    const alpha = 1 - Math.exp(-dt / 32);
-    applyLiveScale(cur.k + diff * alpha, zoomAnchor);
+    if (Math.abs(zoomTarget - curZ) / curZ < 0.0012 || !spatialEnabled()) {
+      applyLiveZoom(zoomTarget, zoomAnchor);
+      commitZoom();
+      return;
+    }
+    // Log-space exponential damping keeps zoom-in and zoom-out feel perceptually symmetric.
+    const alpha = 1 - Math.exp(-dt / 40);
+    const nextZ = Math.exp(Math.log(curZ) + (Math.log(zoomTarget) - Math.log(curZ)) * alpha);
+    applyLiveZoom(nextZ, zoomAnchor);
     zoomRaf = requestAnimationFrame(stepWheelZoom);
   }
 
@@ -1014,7 +1001,7 @@ export function PreviewCanvas(props: {
     const reader = isReader();
     const oldMaxScroll = currentMaxScroll();
     const effW = Math.max(120, targetPane.width - curInset);
-    const shouldRefit = (autoFit || reader) && !untracked(dragging) && untracked(live).k === 1;
+    const shouldRefit = (autoFit || reader) && !untracked(dragging) && !isLiveZoomingUntracked();
     const nextZoom = shouldRefit ? fitZoom(list, effW, reader) : curZoom;
     const zoomChanged = shouldRefit && nextZoom > 0 && Math.abs(nextZoom - curZoom) > 0.001;
     const finalZoom = zoomChanged ? nextZoom : curZoom;
@@ -1047,38 +1034,26 @@ export function PreviewCanvas(props: {
     autoFit = false;
     commitPan();
     cancelPendingScroll();
-    clearTimeout(pinchCommitTimer);
-    pinchCommitTimer = undefined;
-    const cur = live();
-    if (cur.k === 1 && cur.tx === 0 && cur.ty === 0 && zoomRaf === undefined) {
-      baseScrollY = scrollY();
-      zoomTargetK = 1;
-    }
+    clearTimeout(wheelCommitTimer);
+    wheelCommitTimer = undefined;
+    const curZ = currentLiveZoom();
+    // Always re-anchor `zoomTarget` to the current live zoom when starting a fresh damped wheel sequence
+    // so switching between direct pinch and damped wheel can never carry a stale target multiplier.
+    const baseTarget = zoomRaf !== undefined && zoomTarget > 0 ? zoomTarget : curZ;
     zoomAnchor = at;
-    zoomTargetK = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z * zoomTargetK * factor)) / z;
+    zoomTarget = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, baseTarget * factor));
     if (zoomRaf === undefined) {
       zoomLastTime = 0;
       zoomRaf = requestAnimationFrame(stepWheelZoom);
     }
   }
 
-  function zoomPinch(delta: number, phase: "start" | "move" | "end", at: { x: number; y: number }) {
-    if (zoom() === 0) return;
-    // On Linux GTK4, Ctrl+wheel is delivered via `onPinch` as discrete steps (|delta| >= 0.04)
-    // followed by a delayed `phase === "end"`. Route discrete steps through exponential damping
-    // so wheel zooming glides smoothly instead of jumping notch-by-notch or committing mid-gesture.
-    if (phase === "end") {
-      if (zoomRaf !== undefined) return; // let the active wheel damping tail settle and commit cleanly
-      commitZoom();
-      return;
-    }
-    if (Math.abs(delta) >= 0.04) {
-      zoomWheel(1 + delta, at);
-      return;
-    }
+  function zoomDirect(factor: number, at: { x: number; y: number }, commitDelayMs?: number) {
     if (pendingPane || untracked(resizeTransform).k !== 1 || untracked(resizeTransform).tx !== 0) {
       commitResize();
     }
+    const z = zoom();
+    if (z === 0) return;
     autoFit = false;
     commitPan();
     cancelPendingScroll();
@@ -1086,12 +1061,27 @@ export function PreviewCanvas(props: {
       cancelAnimationFrame(zoomRaf);
       zoomRaf = undefined;
     }
-    clearTimeout(pinchCommitTimer);
-    pinchCommitTimer = undefined;
-    const cur = live();
-    if (phase === "start" && cur.k === 1 && cur.tx === 0 && cur.ty === 0) baseScrollY = scrollY();
-    if (delta !== 0) applyLiveScale(cur.k * (1 + delta), at);
-    pinchCommitTimer = setTimeout(commitZoom, 240);
+    zoomTarget = 0;
+    clearTimeout(wheelCommitTimer);
+    wheelCommitTimer = undefined;
+    if (factor !== 1) {
+      applyLiveZoom(currentLiveZoom() * factor, at);
+    }
+    if (commitDelayMs !== undefined) {
+      wheelCommitTimer = setTimeout(commitZoom, commitDelayMs);
+    }
+  }
+
+  function zoomPinch(delta: number, phase: "start" | "move" | "end", at: { x: number; y: number }) {
+    if (zoom() === 0) return;
+    // Native touchpad pinch is strictly 1:1 direct manipulation (zero artificial damping lag,
+    // zero mid-gesture commit timer) and commits cleanly on `phase === "end"`.
+    if (phase === "end") {
+      commitZoom();
+      return;
+    }
+    const clampedDelta = Math.max(-0.5, Math.min(0.8, delta));
+    zoomDirect(1 + clampedDelta, at);
   }
 
   function fit() {
@@ -1170,7 +1160,7 @@ export function PreviewCanvas(props: {
         lastCommittedInset = nextInset;
         return;
       }
-      if (!dragging() && live().k === 1) {
+      if (!dragging() && !isLiveZooming()) {
         pendingPane = curPane;
         if (!resizing()) resizing.set(true);
         applyResizePreview(curPane.width, curPane.height, nextInset);
@@ -1327,7 +1317,7 @@ export function PreviewCanvas(props: {
         // Continuous split/window resize: drive the page stack purely via GPU compositor
         // `resizeTransform` with zero per-frame layout reflow, `scrollTo`, `measure`, or
         // rasterization, then commit layout + crisp tiles once 120ms after release.
-        if (moved && !needsFit && list.length > 0 && curZoom > 0 && !untracked(dragging) && untracked(live).k === 1) {
+        if (moved && !needsFit && list.length > 0 && curZoom > 0 && !untracked(dragging) && !isLiveZoomingUntracked()) {
           pendingPane = { width: w, height: h };
           if (!untracked(resizing)) resizing.set(true);
           applyResizePreview(w, h, untracked(inset));
@@ -1391,18 +1381,25 @@ export function PreviewCanvas(props: {
         onScrollDragStart={() => cancelPendingScroll()}
         onScroll={(e) => {
           wakeHud();
+          lastNativeScrollY = e.offset.y;
           if (e.contentSize.height > 0) contentHeightLaidOut = e.contentSize.height;
-          if (live().k !== 1) {
-            commitZoom();
+          if (isLiveZoomingUntracked()) {
+            // Ignore passive scroll-clamping notifications while a zoom gesture is active.
             return;
           }
           if (pendingScroll) {
-            if (Math.abs(e.offset.y - pendingScroll.y) <= 1) {
+            if (Math.abs(e.offset.y - pendingScroll.y) <= 1.5) {
               cancelPendingScroll();
               scrollY.set(e.offset.y);
               return;
             }
-            if (e.contentSize.height < pendingScroll.minContentHeight - 1) return;
+            if (
+              e.contentSize.height < pendingScroll.minContentHeight - 1 ||
+              Math.abs(e.offset.y - pendingScroll.fromY) <= 1.5
+            ) {
+              // Ignore stale or pre-relayout clamped offsets until `scrollTo` lands.
+              return;
+            }
             cancelPendingScroll();
           }
           scrollY.set(e.offset.y);
@@ -1414,10 +1411,7 @@ export function PreviewCanvas(props: {
             const h = e.bounds.size.height;
             if (h > 0) contentHeightLaidOut = h;
             if (pendingScroll && h >= pendingScroll.minContentHeight - 1) {
-              const targetY = pendingScroll.y;
-              cancelPendingScroll();
-              scrollY.set(targetY);
-              scrollTo(targetY);
+              scrollTo(pendingScroll.y);
             }
           }}
           onWheel={(e) => {
@@ -1425,10 +1419,15 @@ export function PreviewCanvas(props: {
             wakeHud();
             if (isReader() && !hasHud()) return;
             if (e.modifiers.control) {
-              const steps = e.deltaMode === "lines" ? e.delta.y : e.delta.y / 40;
-              zoomWheel(Math.pow(1.12, -steps), viewportAt(e.pagePosition));
+              if (e.deltaMode === "lines") {
+                zoomWheel(Math.pow(1.15, -e.delta.y), viewportAt(e.pagePosition));
+              } else {
+                // Smooth pixel wheel / touchpad Ctrl+scroll: 1:1 direct scaling with calm sensitivity.
+                const factor = Math.exp(-e.delta.y / 180);
+                zoomDirect(factor, viewportAt(e.pagePosition), 150);
+              }
             } else {
-              if (live().k !== 1) commitZoom();
+              if (isLiveZoomingUntracked()) commitZoom();
               const k = e.deltaMode === "lines" ? 40 : 1;
               if (e.delta.x !== 0) panX.set(left() - e.delta.x * k);
             }
@@ -1445,17 +1444,23 @@ export function PreviewCanvas(props: {
               return;
             }
             cancelPendingScroll();
-            if (live().k !== 1) commitZoom();
+            if (isLiveZoomingUntracked()) commitZoom();
             if (!dragStart) {
-              dragStart = e.pagePosition;
+              dragStart = {
+                x: e.pagePosition.x,
+                y: e.pagePosition.y,
+                startLeft: left(),
+                startScrollY: scrollY(),
+              };
               return;
             }
-            const dx = e.pagePosition.x - dragStart.x;
-            const dy = e.pagePosition.y - dragStart.y;
-            if (!dragging() && Math.hypot(dx, dy) < 3) return;
+            const rawDx = e.pagePosition.x - dragStart.x;
+            const rawDy = e.pagePosition.y - dragStart.y;
+            if (!dragging() && Math.hypot(rawDx, rawDy) < 3) return;
+            const clamped = clampPanDrag(pages(), zoom(), dragStart.startLeft, dragStart.startScrollY, rawDx, rawDy, cameraOpts());
             batch(() => {
               dragging.set(true);
-              panOffset.set({ dx, dy });
+              panOffset.set({ dx: clamped.dx, dy: clamped.dy });
             });
           }}
           onMouseUp={() => {
@@ -1471,7 +1476,7 @@ export function PreviewCanvas(props: {
             paddingBottom: bottomPad(),
             gap: pageGap(zoom(), isReader()),
             opacity: zoom() === 0 ? 0 : 1,
-            transform: liveTransform(),
+            transform: gpuActive() ? "none" : liveTransform(),
             transformOrigin: "0 0",
             cursor: isReader() ? "default" : dragging() ? "grabbing" : zoom() > 0 ? "grab" : "default",
           }}
@@ -1560,9 +1565,12 @@ export function PreviewCanvas(props: {
         <PreviewHud
           visible={hudShown()}
           inset={inset()}
-          zoomPercent={zoom() > 0 ? Math.round(zoom() * live().k * resizeTransform().k * 100) : undefined}
-          canZoomOut={zoom() > MIN_ZOOM + 0.001}
-          canZoomIn={zoom() > 0 && zoom() < MAX_ZOOM - 0.001}
+          zoomPercent={(() => {
+            const z = liveGpu()?.zoom ?? zoom() * live().k * resizeTransform().k;
+            return z > 0 ? Math.round(z * 100) : undefined;
+          })()}
+          canZoomOut={(liveGpu()?.zoom ?? zoom()) > MIN_ZOOM + 0.001}
+          canZoomIn={(liveGpu()?.zoom ?? zoom()) > 0 && (liveGpu()?.zoom ?? zoom()) < MAX_ZOOM - 0.001}
           canFitWidth={zoom() > 0}
           pageIndex={currentPage()}
           pageCount={pages().length}

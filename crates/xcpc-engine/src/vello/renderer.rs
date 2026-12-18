@@ -182,51 +182,64 @@ impl VelloViewportRenderer {
         scale: f64,
         dpi: f64,
         dark: bool,
+        viewport_w_px: f64,
+        viewport_h_px: f64,
     ) {
         let w_px = width_pt * scale;
         let h_px = height_pt * scale;
         let paper_rect = Rect::new(x_px, y_px, x_px + w_px, y_px + h_px);
+        let covers_viewport = x_px <= 0.0
+            && y_px <= 0.0
+            && x_px + w_px >= viewport_w_px
+            && y_px + h_px >= viewport_h_px;
 
-        // Soft paper elevation shadow matching PreviewCanvas light/dark tokens.
-        let (shadow_color, shadow_dy, shadow_blur, border_color) = if dark {
-            (
-                AlphaColor::<Srgb>::new([0.0, 0.0, 0.0, 0.48]),
-                4.0 * dpi,
-                10.0 * dpi,
-                AlphaColor::<Srgb>::new([0.0, 0.0, 0.0, 0.45]),
-            )
+        let border_color = if dark {
+            AlphaColor::<Srgb>::new([0.0, 0.0, 0.0, 0.45])
         } else {
-            (
-                AlphaColor::<Srgb>::new([0.0, 0.0, 0.0, 0.085]),
-                2.0 * dpi,
-                5.0 * dpi,
-                AlphaColor::<Srgb>::new([0.0, 0.0, 0.0, 0.07]),
-            )
+            AlphaColor::<Srgb>::new([0.0, 0.0, 0.0, 0.07])
         };
-        let shadow_rect = Rect::new(x_px, y_px + shadow_dy, x_px + w_px, y_px + h_px + shadow_dy);
-        self.frame_scene.draw_blurred_rounded_rect(
-            Affine::IDENTITY,
-            shadow_rect,
-            shadow_color,
-            0.0,
-            shadow_blur,
-        );
 
-        // White paper base (prevents any subpixel transparency halo at edges).
-        self.frame_scene.fill(
-            Fill::NonZero,
-            Affine::IDENTITY,
-            AlphaColor::<Srgb>::WHITE,
-            None,
-            &paper_rect,
-        );
+        // Only pay for paper elevation shadow when at least one paper edge is visible.
+        if !covers_viewport {
+            let (shadow_color, shadow_dy, shadow_blur) = if dark {
+                (
+                    AlphaColor::<Srgb>::new([0.0, 0.0, 0.0, 0.48]),
+                    4.0 * dpi,
+                    10.0 * dpi,
+                )
+            } else {
+                (
+                    AlphaColor::<Srgb>::new([0.0, 0.0, 0.0, 0.085]),
+                    2.0 * dpi,
+                    5.0 * dpi,
+                )
+            };
+            let shadow_rect =
+                Rect::new(x_px, y_px + shadow_dy, x_px + w_px, y_px + h_px + shadow_dy);
+            self.frame_scene.draw_blurred_rounded_rect(
+                Affine::IDENTITY,
+                shadow_rect,
+                shadow_color,
+                0.0,
+                shadow_blur,
+            );
+        }
 
         match page {
             CachedVelloPage::Vector(scene) => {
+                // `build_vello_scene` already paints `page.background` across `page_rect`.
                 let tf = Affine::translate((x_px, y_px)) * Affine::scale(scale);
                 self.frame_scene.append(scene, Some(tf));
             }
             CachedVelloPage::Raster(img) => {
+                // White paper base behind raster fallback in case of transparent pixels.
+                self.frame_scene.fill(
+                    Fill::NonZero,
+                    Affine::IDENTITY,
+                    AlphaColor::<Srgb>::WHITE,
+                    None,
+                    &paper_rect,
+                );
                 let brush = ImageBrush {
                     image: img.to_peniko_image_data(),
                     sampler: ImageSampler {
@@ -245,15 +258,17 @@ impl VelloViewportRenderer {
             }
         }
 
-        // Crisp 1px physical border around the paper sheet.
-        let border_stroke = Stroke::new(dpi.max(1.0));
-        self.frame_scene.stroke(
-            &border_stroke,
-            Affine::IDENTITY,
-            border_color,
-            None,
-            &RoundedRect::from_rect(paper_rect, 0.0),
-        );
+        // Crisp 1px physical border around the paper sheet when any edge is visible.
+        if !covers_viewport {
+            let border_stroke = Stroke::new(dpi.max(1.0));
+            self.frame_scene.stroke(
+                &border_stroke,
+                Affine::IDENTITY,
+                border_color,
+                None,
+                &RoundedRect::from_rect(paper_rect, 0.0),
+            );
+        }
     }
 
     /// Appends a raw vector page scene at `transform` (used by benchmarks and direct tests).

@@ -193,6 +193,8 @@ impl GpuRenderer for PreviewGpuRenderer {
                             self.zoom * dpi,
                             dpi,
                             self.dark,
+                            f64::from(width),
+                            f64::from(height),
                         );
                         drawn_pages += 1;
                     }
