@@ -247,3 +247,49 @@ export function clampPanDrag(
     scrollY: nextScrollY,
   };
 }
+
+/**
+ * Resolves a non-Ctrl wheel event into content displacement `(moveX, moveY)` in points:
+ * positive `moveX` moves content right (panX increases), positive `moveY` scrolls down (scrollY increases).
+ * Supports Shift+vertical mouse wheel for horizontal scrolling.
+ */
+export function resolvePanWheelDelta(
+  delta: { x: number; y: number },
+  deltaMode: "lines" | "points",
+  shift: boolean,
+): { moveX: number; moveY: number; discrete: boolean } {
+  const discrete = deltaMode === "lines";
+  const scale = discrete ? 64 : 1;
+  if (shift && delta.x === 0 && delta.y !== 0) {
+    return { moveX: -delta.y * scale, moveY: 0, discrete };
+  }
+  return {
+    moveX: -delta.x * scale,
+    moveY: delta.y * scale,
+    discrete,
+  };
+}
+
+/**
+ * Exponential deceleration step matching NSH's UIKit-style scroll physics (`rate` kept per ms).
+ * Returns `(dx, dy, nextVx, nextVy)` for a frame of `dtMs`.
+ */
+export function glideStep2d(
+  vx: number,
+  vy: number,
+  dtMs: number,
+  rate = 0.9965,
+): { dx: number; dy: number; vx: number; vy: number } {
+  const dt = Math.max(0, Math.min(48, dtMs));
+  if (dt === 0) return { dx: 0, dy: 0, vx, vy };
+  const lnRate = Math.log(rate);
+  const k = Math.pow(rate, dt);
+  const factor = (k - 1) / lnRate;
+  return {
+    dx: vx * factor,
+    dy: vy * factor,
+    vx: vx * k,
+    vy: vy * k,
+  };
+}
+

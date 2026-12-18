@@ -2,10 +2,12 @@ import { describe, expect, test } from "nsh/test";
 import { DEFAULT_PAGE } from "../logic";
 import {
   clampPanDrag,
+  glideStep2d,
   maxScrollFor,
   pageGap,
   pageLeftFor,
   pageYFor,
+  resolvePanWheelDelta,
   topPadFor,
   zoomCameraAroundPoint,
   type CameraLayoutOpts,
@@ -95,5 +97,23 @@ describe("previewCamera", () => {
       maxScrollFor(THREE_PAGES, 3.0, OPTS.paneHeight, OPTS.hasHud, OPTS.reader),
       1e-5,
     );
+  });
+
+  test("maps Shift+wheel to horizontal pan and decays 2D glide velocity smoothly", () => {
+    const shifted = resolvePanWheelDelta({ x: 0, y: 1 }, "lines", true);
+    expect(shifted.discrete).toBe(true);
+    expect(shifted.moveX).toBe(-64);
+    expect(shifted.moveY).toBe(0);
+
+    const diagonal = resolvePanWheelDelta({ x: 12, y: -8 }, "points", false);
+    expect(diagonal.discrete).toBe(false);
+    expect(diagonal.moveX).toBe(-12);
+    expect(diagonal.moveY).toBe(-8);
+
+    const step = glideStep2d(1.0, -0.5, 16, 0.9965);
+    expect(step.dx > 15 && step.dx < 16).toBe(true);
+    expect(step.dy < -7.5 && step.dy > -8).toBe(true);
+    expect(step.vx > 0.9 && step.vx < 1.0).toBe(true);
+    expect(step.vy < -0.45 && step.vy > -0.5).toBe(true);
   });
 });

@@ -52,12 +52,14 @@ import {
   bottomPadFor,
   clampPanDrag,
   fitZoom,
+  glideStep2d,
   heightFor,
   maxScrollFor,
   pageGap,
   pageIndexAt,
   pageLeftFor,
   pageYFor,
+  resolvePanWheelDelta,
   topFor,
   topPadFor,
   zoomCameraAroundPoint,
@@ -270,7 +272,19 @@ export function PreviewCanvas(props: {
   const resizeTransform = signal({ k: 1, tx: 0, ty: 0 });
   const panOffset = signal({ dx: 0, dy: 0 });
   const dragging = signal(false);
-  let dragStart: { x: number; y: number; startLeft: number; startScrollY: number } | undefined;
+  let dragStart:
+    | {
+        x: number;
+        y: number;
+        startLeft: number;
+        startScrollY: number;
+        lastX: number;
+        lastY: number;
+        lastTime: number;
+        vx: number;
+        vy: number;
+      }
+    | undefined;
 
   let baseScrollY = 0;
   let zoomTarget = 0; // absolute target zoom for damped wheel/button zoom (0 when idle)
@@ -278,6 +292,14 @@ export function PreviewCanvas(props: {
   let zoomRaf: number | undefined;
   let zoomLastTime = 0;
   let wheelCommitTimer: ReturnType<typeof setTimeout> | undefined;
+
+  // Smooth 2D pan glide (discrete Shift/horizontal wheel) and momentum inertia (touchpad 2D / flick drag).
+  let panGlideRaf: number | undefined;
+  let panGlideLastTime = 0;
+  let panGlideTarget: { x: number; y: number } | null = null;
+  let panVel = { vx: 0, vy: 0 }; // px/ms in (panX, scrollY) space
+  let panWheelLastTime = 0;
+  let panWheelIdleTimer: ReturnType<typeof setTimeout> | undefined;
 
   const isLiveZooming = () => liveGpu() !== null || live().k !== 1;
   const isLiveZoomingUntracked = () => untracked(liveGpu) !== null || untracked(live).k !== 1;
@@ -333,6 +355,14 @@ export function PreviewCanvas(props: {
 
   const scale = computed(() => scaleFor(zoom(), pixelRatio()));
   const left = computed(() => pageLeftFor(pages()[0]?.width ?? 0, zoom(), effectiveWidth(), panX(), isReader()));
+  /** True while the zoomed page is wider than the pane and can pan horizontally (unlocks free 2D touchpad roaming). */
+  const canPanX = computed(() => {
+    if (isReader()) return false;
+    const p0 = pages()[0];
+    const z = zoom();
+    const w = effectiveWidth();
+    return Boolean(p0 && z > 0 && w - p0.width * z < 2 * GAP - 0.5);
+  });
   const topPad = computed(() => topPadFor(pages(), zoom(), pane().height, hasHud(), isReader()));
   const bottomPad = computed(() => bottomPadFor(hasHud(), isReader()));
   const view = computed<PreviewView[]>(() =>
@@ -771,11 +801,126 @@ export function PreviewCanvas(props: {
   cleanup(() => {
     clearTimeout(resizeTimer);
     clearTimeout(wheelCommitTimer);
+    clearTimeout(panWheelIdleTimer);
     clearTimeout(snapshotTimer);
     cancelPrewarm();
     if (zoomRaf !== undefined) cancelAnimationFrame(zoomRaf);
+    if (panGlideRaf !== undefined) cancelAnimationFrame(panGlideRaf);
     cancelPendingScroll();
   });
+
+  function cancelPanMotion() {
+    if (panGlideRaf !== undefined) {
+      cancelAnimationFrame(panGlideRaf);
+      panGlideRaf = undefined;
+    }
+    clearTimeout(panWheelIdleTimer);
+    panWheelIdleTimer = undefined;
+    panGlideTarget = null;
+    panVel = { vx: 0, vy: 0 };
+    panWheelLastTime = 0;
+  }
+
+  function applyPanDelta(moveX: number, moveY: number): { movedX: number; movedY: number } {
+    const z = zoom();
+    const list = pages();
+    if (z <= 0 || list.length === 0) return { movedX: 0, movedY: 0 };
+    const opts = cameraOpts();
+    const curLeft = left();
+    const curScroll = scrollY();
+    const nextPanX = pageLeftFor(list[0].width, z, opts.effectiveWidth, curLeft + moveX, opts.reader);
+    const maxS = maxScrollFor(list, z, opts.paneHeight, opts.hasHud, opts.reader);
+    const nextScrollY = Math.min(maxS, Math.max(0, curScroll + moveY));
+    const movedX = nextPanX - curLeft;
+    const movedY = nextScrollY - curScroll;
+    if (movedX === 0 && movedY === 0) return { movedX: 0, movedY: 0 };
+    batch(() => {
+      if (movedX !== 0) panX.set(nextPanX);
+      if (movedY !== 0) scrollY.set(nextScrollY);
+    });
+    if (movedY !== 0) {
+      commitScroll(nextScrollY, maxS, maxS);
+    }
+    return { movedX, movedY };
+  }
+
+  function stepPanGlide(now: number) {
+    panGlideRaf = undefined;
+    const dt = panGlideLastTime === 0 ? 16 : Math.min(48, Math.max(1, now - panGlideLastTime));
+    panGlideLastTime = now;
+
+    if (panGlideTarget) {
+      const curX = left();
+      const curY = scrollY();
+      const remX = panGlideTarget.x - curX;
+      const remY = panGlideTarget.y - curY;
+      if ((Math.abs(remX) < 0.35 && Math.abs(remY) < 0.35) || !spatialEnabled()) {
+        applyPanDelta(remX, remY);
+        panGlideTarget = null;
+        scheduleColdStartSnapshot();
+        return;
+      }
+      const alpha = 1 - Math.exp(-dt / 45);
+      const { movedX, movedY } = applyPanDelta(remX * alpha, remY * alpha);
+      if (Math.abs(movedX) < 0.05 && Math.abs(movedY) < 0.05) {
+        panGlideTarget = null;
+        scheduleColdStartSnapshot();
+        return;
+      }
+      panGlideRaf = requestAnimationFrame(stepPanGlide);
+      return;
+    }
+
+    if (Math.hypot(panVel.vx, panVel.vy) < 0.025 || !spatialEnabled()) {
+      panVel = { vx: 0, vy: 0 };
+      scheduleColdStartSnapshot();
+      return;
+    }
+    const step = glideStep2d(panVel.vx, panVel.vy, dt, 0.9965);
+    const { movedX, movedY } = applyPanDelta(step.dx, step.dy);
+    panVel.vx = Math.abs(step.dx) > 0.1 && Math.abs(movedX) < 0.01 ? 0 : step.vx;
+    panVel.vy = Math.abs(step.dy) > 0.1 && Math.abs(movedY) < 0.01 ? 0 : step.vy;
+    if (Math.hypot(panVel.vx, panVel.vy) < 0.025) {
+      panVel = { vx: 0, vy: 0 };
+      scheduleColdStartSnapshot();
+      return;
+    }
+    panGlideRaf = requestAnimationFrame(stepPanGlide);
+  }
+
+  function startPanInertia(vx: number, vy: number) {
+    if (!spatialEnabled() || Math.hypot(vx, vy) < 0.08) return;
+    panGlideTarget = null;
+    panVel = { vx, vy };
+    if (panGlideRaf === undefined) {
+      panGlideLastTime = 0;
+      panGlideRaf = requestAnimationFrame(stepPanGlide);
+    }
+  }
+
+  function glidePanBy(moveX: number, moveY: number) {
+    const z = zoom();
+    const list = pages();
+    if (z <= 0 || list.length === 0) return;
+    if (!spatialEnabled()) {
+      applyPanDelta(moveX, moveY);
+      scheduleColdStartSnapshot();
+      return;
+    }
+    const opts = cameraOpts();
+    const maxS = maxScrollFor(list, z, opts.paneHeight, opts.hasHud, opts.reader);
+    const baseX = panGlideTarget ? panGlideTarget.x : left();
+    const baseY = panGlideTarget ? panGlideTarget.y : scrollY();
+    panVel = { vx: 0, vy: 0 };
+    panGlideTarget = {
+      x: pageLeftFor(list[0].width, z, opts.effectiveWidth, baseX + moveX, opts.reader),
+      y: Math.min(maxS, Math.max(0, baseY + moveY)),
+    };
+    if (panGlideRaf === undefined) {
+      panGlideLastTime = 0;
+      panGlideRaf = requestAnimationFrame(stepPanGlide);
+    }
+  }
 
   function cameraOpts(): CameraLayoutOpts {
     return {
@@ -804,6 +949,7 @@ export function PreviewCanvas(props: {
   }
 
   function cancelPan() {
+    cancelPanMotion();
     dragStart = undefined;
     if (dragging() || panOffset().dx !== 0 || panOffset().dy !== 0) {
       batch(() => {
@@ -813,7 +959,7 @@ export function PreviewCanvas(props: {
     }
   }
 
-  function commitPan() {
+  function commitPan(allowInertia = false) {
     const p = panOffset();
     const start = dragStart;
     dragStart = undefined;
@@ -837,7 +983,17 @@ export function PreviewCanvas(props: {
       scrollY.set(clamped.scrollY);
     });
     commitScroll(clamped.scrollY, oldMaxScroll, newMaxScroll);
-    scheduleColdStartSnapshot();
+    if (
+      allowInertia &&
+      start &&
+      Date.now() - start.lastTime < 65 &&
+      Math.hypot(start.vx, start.vy) > 0.18
+    ) {
+      // Gentle flick momentum in (panX, scrollY) coordinates: drag right increases panX, drag up increases scrollY.
+      startPanInertia(start.vx, -start.vy);
+    } else {
+      scheduleColdStartSnapshot();
+    }
   }
 
   function cancelLiveZoom() {
@@ -1032,6 +1188,7 @@ export function PreviewCanvas(props: {
     const z = zoom();
     if (z === 0) return;
     autoFit = false;
+    cancelPanMotion();
     commitPan();
     cancelPendingScroll();
     clearTimeout(wheelCommitTimer);
@@ -1055,6 +1212,7 @@ export function PreviewCanvas(props: {
     const z = zoom();
     if (z === 0) return;
     autoFit = false;
+    cancelPanMotion();
     commitPan();
     cancelPendingScroll();
     if (zoomRaf !== undefined) {
@@ -1378,7 +1536,11 @@ export function PreviewCanvas(props: {
       <Scroll
         ref={(r) => (scroll = r)}
         style={{ flex: 1 }}
-        onScrollDragStart={() => cancelPendingScroll()}
+        smoothWheel={spatialEnabled()}
+        onScrollDragStart={() => {
+          cancelPanMotion();
+          cancelPendingScroll();
+        }}
         onScroll={(e) => {
           wakeHud();
           lastNativeScrollY = e.offset.y;
@@ -1406,7 +1568,7 @@ export function PreviewCanvas(props: {
         }}
       >
         <View
-          panActivation={{ activeOffsetX: 10 }}
+          panActivation={canPanX() ? undefined : { activeOffsetX: 10 }}
           onLayout={(e) => {
             const h = e.bounds.size.height;
             if (h > 0) contentHeightLaidOut = h;
@@ -1419,6 +1581,7 @@ export function PreviewCanvas(props: {
             wakeHud();
             if (isReader() && !hasHud()) return;
             if (e.modifiers.control) {
+              cancelPanMotion();
               if (e.deltaMode === "lines") {
                 zoomWheel(Math.pow(1.15, -e.delta.y), viewportAt(e.pagePosition));
               } else {
@@ -1428,35 +1591,95 @@ export function PreviewCanvas(props: {
               }
             } else {
               if (isLiveZoomingUntracked()) commitZoom();
-              const k = e.deltaMode === "lines" ? 40 : 1;
-              if (e.delta.x !== 0) panX.set(left() - e.delta.x * k);
+              const { moveX, moveY, discrete } = resolvePanWheelDelta(e.delta, e.deltaMode, e.modifiers.shift);
+              if (moveX === 0 && moveY === 0) return;
+              if (discrete) {
+                clearTimeout(panWheelIdleTimer);
+                panWheelIdleTimer = undefined;
+                glidePanBy(moveX, moveY);
+              } else {
+                // Touchpad precision 2D pan: 1:1 live response + native-feel exponential release momentum.
+                if (panGlideRaf !== undefined) {
+                  cancelAnimationFrame(panGlideRaf);
+                  panGlideRaf = undefined;
+                }
+                panGlideTarget = null;
+                const { movedX, movedY } = applyPanDelta(moveX, moveY);
+                const now = Date.now();
+                const dt = panWheelLastTime > 0 ? now - panWheelLastTime : 0;
+                panWheelLastTime = now;
+                if (dt > 0 && dt < 80) {
+                  const clampedDt = Math.max(4, dt);
+                  panVel = {
+                    vx: panVel.vx * 0.45 + (movedX / clampedDt) * 0.55,
+                    vy: panVel.vy * 0.45 + (movedY / clampedDt) * 0.55,
+                  };
+                } else {
+                  panVel = { vx: movedX / 16, vy: movedY / 16 };
+                }
+                clearTimeout(panWheelIdleTimer);
+                panWheelIdleTimer = setTimeout(() => {
+                  panWheelIdleTimer = undefined;
+                  const vx = panVel.vx;
+                  const vy = panVel.vy;
+                  panWheelLastTime = 0;
+                  if (Math.hypot(vx, vy) > 0.08) {
+                    startPanInertia(vx, vy);
+                  } else {
+                    panVel = { vx: 0, vy: 0 };
+                    scheduleColdStartSnapshot();
+                  }
+                }, 55);
+              }
             }
           }}
           onPinch={(e) => {
             if (isReader() && !hasHud()) return;
+            cancelPanMotion();
             wakeHud();
             zoomPinch(e.delta, e.phase, viewportAt(e.pagePosition));
           }}
           onMouseMove={(e) => {
             if (isReader()) return;
             if (e.pressedButton !== "left" || e.modifiers.control) {
-              if (dragStart || dragging()) commitPan();
+              if (dragStart || dragging()) commitPan(false);
               return;
             }
+            cancelPanMotion();
             cancelPendingScroll();
             if (isLiveZoomingUntracked()) commitZoom();
+            const now = Date.now();
             if (!dragStart) {
               dragStart = {
                 x: e.pagePosition.x,
                 y: e.pagePosition.y,
                 startLeft: left(),
                 startScrollY: scrollY(),
+                lastX: e.pagePosition.x,
+                lastY: e.pagePosition.y,
+                lastTime: now,
+                vx: 0,
+                vy: 0,
               };
               return;
             }
             const rawDx = e.pagePosition.x - dragStart.x;
             const rawDy = e.pagePosition.y - dragStart.y;
-            if (!dragging() && Math.hypot(rawDx, rawDy) < 3) return;
+            if (!dragging() && Math.hypot(rawDx, rawDy) < 2) return;
+            const dt = now - dragStart.lastTime;
+            if (dt > 0 && dt < 80) {
+              const stepDt = Math.max(4, dt);
+              const instVx = (e.pagePosition.x - dragStart.lastX) / stepDt;
+              const instVy = (e.pagePosition.y - dragStart.lastY) / stepDt;
+              dragStart.vx = dragStart.vx * 0.45 + instVx * 0.55;
+              dragStart.vy = dragStart.vy * 0.45 + instVy * 0.55;
+            } else if (dt >= 80) {
+              dragStart.vx = 0;
+              dragStart.vy = 0;
+            }
+            dragStart.lastX = e.pagePosition.x;
+            dragStart.lastY = e.pagePosition.y;
+            dragStart.lastTime = now;
             const clamped = clampPanDrag(pages(), zoom(), dragStart.startLeft, dragStart.startScrollY, rawDx, rawDy, cameraOpts());
             batch(() => {
               dragging.set(true);
@@ -1465,11 +1688,11 @@ export function PreviewCanvas(props: {
           }}
           onMouseUp={() => {
             if (isReader()) return;
-            commitPan();
+            commitPan(true);
           }}
           onMouseLeave={() => {
             if (isReader()) return;
-            commitPan();
+            commitPan(false);
           }}
           style={{
             paddingTop: topPad(),
@@ -1490,7 +1713,7 @@ export function PreviewCanvas(props: {
                   style={{
                     width: page().width * zoom(),
                     height: page().height * zoom(),
-                    transform: `translateX(${left()}px)`,
+                    transform: onGpu() ? "none" : `translateX(${left()}px)`,
                     backgroundColor: onGpu() ? "transparent" : "#ffffff",
                     borderWidth: onGpu() ? 0 : 1,
                     borderColor: dark() ? "rgba(0,0,0,0.45)" : "rgba(0,0,0,0.06)",
