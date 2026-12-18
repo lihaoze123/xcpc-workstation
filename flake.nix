@@ -65,26 +65,26 @@
                 gsettings-desktop-schemas
                 stdenvNoCC
                 ;
-              version = "0.10.0";
+              version = "0.10.1";
               releases = {
                 x86_64-linux = {
                   archive = "nsh-linux-x86_64.tar.gz";
-                  hash = "sha256-488CYpuj78eB92pgopt6hdicX7pwDcho80YTb5h+fwE=";
+                  hash = "sha256-LbOdv5lkWfR30016uV5zDsSvGQKWX9C2y56jS8GhjtY=";
                 };
                 aarch64-linux = {
                   archive = "nsh-linux-arm64.tar.gz";
-                  hash = "sha256-BkOlJ7N69zt258pr0VuYyQu+vAEL5iIebWcx7xxVYCU=";
+                  hash = "sha256-WTCqd6StHYCfBtq/Ta/WX0dOasDnUdUZI8FOaKTjrL8=";
                 };
                 aarch64-darwin = {
                   archive = "nsh-macos-arm64.tar.gz";
-                  hash = "sha256-Aj97LVxvosyNS/5+ZYEEJCNL3Qs+tPL30PTf7JYCYwE=";
+                  hash = "sha256-zF1HorkUUXzPh9EHdWLa+MTxhJrivVqIUpBkLxqlBng=";
                 };
               };
               release = releases.${stdenv.hostPlatform.system};
               releaseUrl = "https://github.com/longbridge/nsh/releases/download/v${version}";
               webRuntime = fetchurl {
                 url = "${releaseUrl}/nsh-web.tar.gz";
-                hash = "sha256-UDnv5SPIGv5M7Z5AfeezQE6NwTnC7JEU1XIXQ9I79gM=";
+                hash = "sha256-4RbxI4EQsozJQY+9CaRnmYIigZrB7SWZJbdVuci5x58=";
               };
             in
             stdenvNoCC.mkDerivation {

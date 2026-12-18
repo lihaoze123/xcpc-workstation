@@ -16,7 +16,7 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  NSH_VERSION: "0.10.0"
+  NSH_VERSION: "0.10.1"
 
 jobs:
   prepare:
@@ -130,7 +130,7 @@ jobs:
           GZIP=-9 tar -C stage/linux-cli -czf "dist/xcpc-cli-${VERSION}-linux-x86_64.tar.gz" xcpc
 
           # Seed .nsh/rust/Cargo.lock from root Cargo.lock so nsh-icon-lucide's
-          # unbounded `nsh-core = ">=0.7"` stays pinned to nsh-core 0.10.0.
+          # unbounded `nsh-core = ">=0.7"` stays pinned to nsh-core 0.10.1.
           mkdir -p apps/desktop/.nsh/rust
           test -f apps/desktop/.nsh/rust/Cargo.lock || cp Cargo.lock apps/desktop/.nsh/rust/Cargo.lock
 
