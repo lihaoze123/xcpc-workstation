@@ -484,8 +484,11 @@ export function StandingsTable(props: {
   const scrollX = createAnimatedValue(0);
   const stick: StickLeft = { x: scrollX, backing: scrollX.interpolate({ inputRange: [0, 1], outputRange: [0, 1] }) };
   const listItems = computed(() => {
-    const filtered = filterStandingsRows(props.standings.rows, props.officialOnly).filter((r) => !(props.pinned && r.is_virtual));
-    const cutoffs = medalCutoffIndices(filtered);
+    const filtered = filterStandingsRows(props.standings.rows, props.officialOnly, props.teamQuery).filter(
+      (r) => !(props.pinned && r.is_virtual),
+    );
+    const hasQuery = props.teamQuery.trim().length > 0;
+    const cutoffs = hasQuery ? new Map<number, BoardMedal>() : medalCutoffIndices(filtered);
     return filtered.map((row, index) => ({ row, cutoffTier: cutoffs.get(index) ?? null }));
   });
   const minTableWidth = () =>

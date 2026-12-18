@@ -419,8 +419,7 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
     loadingStandings.set(true);
     standingsError.set(null);
     try {
-      const q = teamQuery().trim() || null;
-      const res = await preview.infoGetBoardStandingsAsync(contestId, null, false, "original", null, q, q);
+      const res = await preview.infoGetBoardStandingsAsync(contestId, null, false, "original", null, null, null);
       if (seq !== standingsSeq) return;
       if (!res.ok) {
         standingsError.set(res.error ?? t("info.board.standingsError"));
@@ -443,15 +442,11 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
     timelineEntries.set([]);
   }
 
-  let filterTimer: ReturnType<typeof setTimeout> | undefined;
   effect(() => {
     if (!props.active || !standingsOpen()) return;
     const cid = openContest()?.id;
-    void teamQuery();
     if (!cid) return;
-    if (filterTimer) clearTimeout(filterTimer);
-    const delay = untracked(standings) ? 80 : 0;
-    filterTimer = setTimeout(() => void loadStandings(cid), delay);
+    untracked(() => void loadStandings(cid));
   });
 
   async function toggleTimeline(row: BoardRow) {

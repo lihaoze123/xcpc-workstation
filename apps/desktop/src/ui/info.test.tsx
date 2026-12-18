@@ -806,6 +806,22 @@ describe("Phase 9B Boards & Local VP logic", () => {
     expect(filterStandingsRows(mockRows, false).map((r) => r.team_id)).toEqual(["o1", "u1", "vp"]);
     expect(filterStandingsRows(mockRows, true).map((r) => r.team_id)).toEqual(["o1", "vp"]);
 
+    // Issue #11: team/school search matches team name OR organization (never AND)
+    const searchRows: BoardRow[] = [
+      { ...mockRows[0], team_id: "t1", team_name: "PERFECT GIRL", organization: "清华大学", is_unofficial: false },
+      { ...mockRows[0], team_id: "t2", team_name: "至亮之焰+", organization: "浙江大学", is_unofficial: false },
+      { ...mockRows[0], team_id: "t3", team_name: "未名湖畔", organization: "北京大学", is_unofficial: false },
+      { ...mockRows[0], team_id: "t4", team_name: "镇北皇", organization: "北京邮电大学", is_unofficial: false },
+      { ...mockRows[1], team_id: "t5", team_name: "北大打星队", organization: "北京大学", is_unofficial: true },
+    ];
+    expect(filterStandingsRows(searchRows, true, "P").map((r) => r.team_id)).toEqual(["t1"]);
+    expect(filterStandingsRows(searchRows, true, "之").map((r) => r.team_id)).toEqual(["t2"]);
+    expect(filterStandingsRows(searchRows, true, "北京").map((r) => r.team_id)).toEqual(["t3", "t4"]);
+    expect(filterStandingsRows(searchRows, false, "北京").map((r) => r.team_id)).toEqual(["t3", "t4", "t5"]);
+    expect(filterStandingsRows(searchRows, true, "北").map((r) => r.team_id)).toEqual(["t3", "t4"]);
+    expect(filterStandingsRows(searchRows, true, "清华 perfect").map((r) => r.team_id)).toEqual(["t1"]);
+    expect(filterStandingsRows(searchRows, true, "不存在的队").map((r) => r.team_id)).toEqual([]);
+
     // One rank column: overall rank, or official rank while 「仅正式队」 is on
     // One rank column: star teams `*`, everyone else (the VP row too) the official rank
     expect(displayRank(mockRows[0])).toBe("1");

@@ -165,8 +165,7 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
     loadingStandings.set(true);
     standingsError.set(null);
     try {
-      const q = teamQuery().trim() || null;
-      const res = await preview.infoComputeVpStandingsAsync(props.sessionId, null, q, q);
+      const res = await preview.infoComputeVpStandingsAsync(props.sessionId, null, null, null);
       if (seq !== standingsRequestSeq) return;
       if (!res.ok) {
         contestGone.set(res.code === "not_found");
@@ -297,18 +296,6 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
     });
   });
 
-  let filterTimer: ReturnType<typeof setTimeout> | undefined;
-  let filterInitialized = false;
-  effect(() => {
-    void teamQuery();
-    if (!filterInitialized) {
-      filterInitialized = true;
-      return;
-    }
-    if (filterTimer) clearTimeout(filterTimer);
-    filterTimer = setTimeout(() => void recomputeStandings(), 120);
-  });
-
   // Refresh standings whenever the background clock persists a periodic tick.
   effect(() => {
     if (finished() || !session()) return;
@@ -325,7 +312,6 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
   });
 
   cleanup(() => {
-    if (filterTimer) clearTimeout(filterTimer);
     // Keep the background clock ticking when navigating away; only flush current elapsed.
     if (!finished() && attachedToBg()) {
       persistVpElapsed();

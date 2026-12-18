@@ -519,10 +519,26 @@ export function formatBoardCellCompact(cell: BoardProblemCell): string {
   return "";
 }
 
-/** Filters standings rows when "Official Teams Only" is toggled, always keeping the virtual team row. */
-export function filterStandingsRows(rows: readonly BoardRow[], officialOnly: boolean): BoardRow[] {
-  if (!officialOnly) return rows as BoardRow[];
-  return rows.filter((r) => !r.is_unofficial || r.is_virtual);
+/**
+ * Filters standings rows by "Official Teams Only" (always keeping virtual teams) and an optional
+ * search query matching team name, organization/school, or team ID (case-insensitive; space-separated
+ * terms must each match at least one of those fields).
+ */
+export function filterStandingsRows(
+  rows: readonly BoardRow[],
+  officialOnly: boolean,
+  teamQuery = "",
+): BoardRow[] {
+  const terms = teamQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!officialOnly && terms.length === 0) return rows as BoardRow[];
+  return rows.filter((r) => {
+    if (officialOnly && r.is_unofficial && !r.is_virtual) return false;
+    if (terms.length === 0) return true;
+    const name = r.team_name.toLowerCase();
+    const org = (r.organization ?? "").toLowerCase();
+    const id = r.team_id.toLowerCase();
+    return terms.every((term) => name.includes(term) || org.includes(term) || id.includes(term));
+  });
 }
 
 const FORMAL_SUFFIX = /\s*[-–—]?\s*正式赛\s*$/;

@@ -11,12 +11,14 @@ import {
   RichImage,
   RichLink,
   setNodeSelection,
+  setTextSelection,
   StarterKit,
   suggestion,
   TableKit,
   type RichEditorSession,
   type RichExtension,
   type RichExtensionClass,
+  type RichNodeJSON,
   type RichPluginSpec,
 } from "nsh/base";
 import { createImageNodeView } from "./ImageNodeView";
@@ -213,6 +215,99 @@ function isEscaped(text: string, index: number): boolean {
   return backslashes % 2 === 1;
 }
 
+interface PlainTextRun {
+  resolved: ResolvedPosShape;
+  startPos: number;
+  endPos: number;
+  text: string;
+  offset: number;
+}
+
+/**
+ * Finds the contiguous non-`code` plain text run containing `pos` inside its parent textblock,
+ * deriving exact ProseMirror document positions from the parent node's children rather than
+ * `textBetween` (which expands custom atom nodes via `renderText` and shifts offsets).
+ */
+function readPlainTextRunAt(session: RichEditorSession, pos: number): PlainTextRun | null {
+  const resolved = resolvePos(session, pos);
+  if (!resolved || resolved.depth < 1 || resolved.start < 1 || resolved.parent === "codeBlock") {
+    return null;
+  }
+  const parent = session.nodeAt(resolved.start - 1);
+  if (!parent) return null;
+  const children: RichNodeJSON[] = Array.isArray(parent.content) ? parent.content : [];
+  if (children.length === 0) {
+    return pos === resolved.start
+      ? { resolved, startPos: resolved.start, endPos: resolved.end, text: "", offset: 0 }
+      : null;
+  }
+
+  const runs: Array<{ startPos: number; endPos: number; text: string }> = [];
+  let cursor = resolved.start;
+  let runStart = -1;
+  let runText = "";
+
+  const finishRun = () => {
+    if (runStart >= 0) {
+      runs.push({ startPos: runStart, endPos: cursor, text: runText });
+      runStart = -1;
+      runText = "";
+    }
+  };
+
+  for (const child of children) {
+    if (child.type === "text") {
+      const text = typeof child.text === "string" ? child.text : "";
+      const hasCodeMark = Array.isArray(child.marks) && child.marks.some((m) => m.type === "code");
+      if (hasCodeMark) {
+        finishRun();
+      } else {
+        if (runStart < 0) runStart = cursor;
+        runText += text;
+      }
+      cursor += text.length;
+    } else {
+      // Non-leaf inline container would have size != 1; bail out conservatively.
+      if (Array.isArray(child.content)) return null;
+      finishRun();
+      cursor += 1;
+    }
+  }
+  finishRun();
+
+  if (cursor !== resolved.end) return null;
+
+  for (const run of runs) {
+    if (pos >= run.startPos && pos <= run.endPos) {
+      return {
+        resolved,
+        startPos: run.startPos,
+        endPos: run.endPos,
+        text: run.text,
+        offset: pos - run.startPos,
+      };
+    }
+  }
+  return null;
+}
+
+function readPlainTextSlice(
+  session: RichEditorSession,
+  from: number,
+  to: number,
+): { resolved: ResolvedPosShape; text: string; textAfter: string } | null {
+  if (from > to) return null;
+  const run = readPlainTextRunAt(session, from);
+  if (!run || from < run.startPos || to > run.endPos) return null;
+  const relFrom = from - run.startPos;
+  const relTo = to - run.startPos;
+  return {
+    resolved: run.resolved,
+    text: run.text.slice(relFrom, relTo),
+    textAfter: run.text.slice(relTo, relTo + 1),
+  };
+}
+
 /**
  * Matches a completed `$...$` inline math token at the end of `textBefore`, following
  * Pandoc / `pulldown-cmark` `ENABLE_MATH` boundary rules plus currency guards so typing
@@ -332,18 +427,24 @@ export function applyMathInputRules(session: RichEditorSession): boolean {
   }
 
   // 3. Inline math via `$...$` (Pandoc / pulldown-cmark rules + currency guards).
-  const textAfter = pos < resolved.end ? session.textBetween(pos, Math.min(resolved.end, pos + 1), "") : "";
-  const latex = matchInlineMathRule(textBefore, textAfter);
-  if (latex !== null) {
-    const tokenLen = latex.length + 2; // `$` + latex + `$`
-    const from = pos - tokenLen;
-    if (from >= resolved.start) {
-      return session.run(
-        insertContentAt(
-          { from, to: pos },
-          { type: "inlineMath", attrs: { latex } },
-        ),
-      );
+  // Read from the exact plain-text run so earlier inline atom nodes (`inlineMath`, `inlineTag`)
+  // never pollute `textBefore` via their `renderText` or skew document offsets.
+  const run = readPlainTextRunAt(session, pos);
+  if (run) {
+    const runTextBefore = run.text.slice(0, run.offset);
+    const runTextAfter = run.text.slice(run.offset, run.offset + 1);
+    const latex = matchInlineMathRule(runTextBefore, runTextAfter);
+    if (latex !== null) {
+      const tokenLen = latex.length + 2; // `$` + latex + `$`
+      const from = pos - tokenLen;
+      if (from >= run.startPos) {
+        return session.run(
+          insertContentAt(
+            { from, to: pos },
+            { type: "inlineMath", attrs: { latex } },
+          ),
+        );
+      }
     }
   }
 
@@ -430,13 +531,152 @@ export function applyTagInputRules(session: RichEditorSession): boolean {
   return false;
 }
 
+export interface PendingInlineMath {
+  kind: "inline" | "block";
+  openPos: number;
+  closePos: number;
+}
+
+/**
+ * Detects when the caret is editing non-empty content inside a pre-paired `$...$` inline math
+ * pair (e.g. typing `$$`, arrowing left to `$|$`, and typing inside) or a standalone `$$...$$`
+ * block math pair (e.g. typing `$$$$` and editing inside `$$|$$`).
+ */
+export function detectPendingInlineMath(session: RichEditorSession): PendingInlineMath | null {
+  if (!session.isEditable || session.composing) return null;
+  const sel = session.selection;
+  if (sel.type !== "text" || typeof sel.anchor !== "number" || sel.anchor !== sel.head) {
+    return null;
+  }
+  if (session.isActive("code")) return null;
+
+  const pos = sel.anchor;
+  const run = readPlainTextRunAt(session, pos);
+  if (!run) return null;
+
+  // 1. Standalone paragraph `$$...$$` with caret inside `$$|...$$` -> block math on exit.
+  if (
+    run.resolved.parent === "paragraph" &&
+    run.startPos === run.resolved.start &&
+    run.endPos === run.resolved.end &&
+    run.text.length >= 5 &&
+    run.text.startsWith("$$") &&
+    !run.text.startsWith("$$$") &&
+    run.text.endsWith("$$") &&
+    !run.text.endsWith("$$$") &&
+    run.offset >= 2 &&
+    run.offset <= run.text.length - 2
+  ) {
+    const inner = run.text.slice(2, -2);
+    if (inner.trim().length > 0 && !inner.includes("$$")) {
+      return {
+        kind: "block",
+        openPos: run.startPos,
+        closePos: run.endPos,
+      };
+    }
+  }
+
+  // 2. Inline `$...$` with caret anywhere between the opening and closing single `$`.
+  const textBefore = run.text.slice(0, run.offset);
+  let openIdx = -1;
+  for (let i = textBefore.length - 1; i >= 0; i -= 1) {
+    const ch = textBefore[i];
+    if (ch === "\n") break;
+    if (ch === "$" && !isEscaped(textBefore, i)) {
+      if (i > 0 && textBefore[i - 1] === "$") return null;
+      openIdx = i;
+      break;
+    }
+  }
+  if (openIdx < 0) return null;
+
+  const textAfter = run.text.slice(run.offset);
+  let relCloseIdx = -1;
+  for (let i = 0; i < textAfter.length; i += 1) {
+    const ch = textAfter[i];
+    if (ch === "\n") break;
+    if (ch === "$" && !isEscaped(run.text, run.offset + i)) {
+      if (i + 1 < textAfter.length && textAfter[i + 1] === "$") return null;
+      relCloseIdx = i;
+      break;
+    }
+  }
+  if (relCloseIdx < 0) return null;
+
+  const closeIdx = run.offset + relCloseIdx;
+  if (closeIdx <= openIdx + 1) return null;
+
+  return {
+    kind: "inline",
+    openPos: run.startPos + openIdx,
+    closePos: run.startPos + closeIdx + 1,
+  };
+}
+
+/**
+ * Converts a previously tracked pre-paired `$...$` or `$$...$$` range into an `inlineMath` or
+ * `blockMath` atom node when the caret exits the pair, blurs, submits, or overtypes the closing `$`.
+ */
+export function applyPendingInlineMath(
+  session: RichEditorSession,
+  pending: PendingInlineMath,
+  opts?: { consumeExtraClosingDollar?: boolean; caretPlacement?: "after" | "before" | "preserve" },
+): boolean {
+  if (!session.isEditable || session.composing) return false;
+  const placement = opts?.caretPlacement ?? "preserve";
+
+  if (pending.kind === "block") {
+    const slice = readPlainTextSlice(session, pending.openPos, pending.closePos);
+    if (!slice || slice.resolved.parent !== "paragraph") return false;
+    if (pending.openPos !== slice.resolved.start || pending.closePos !== slice.resolved.end) return false;
+    if (!slice.text.startsWith("$$") || !slice.text.endsWith("$$")) return false;
+    const latex = slice.text.slice(2, -2).trim();
+    if (!latex || latex.includes("$$")) return false;
+    const blockFrom = Math.max(0, slice.resolved.start - 1);
+    const blockTo = slice.resolved.end + 1;
+    return session.run(
+      insertContentAt(
+        { from: blockFrom, to: blockTo },
+        { type: "blockMath", attrs: { latex } },
+        placement === "preserve" ? { updateSelection: false } : undefined,
+      ),
+    );
+  }
+
+  const extra = opts?.consumeExtraClosingDollar ? 1 : 0;
+  const endPos = pending.closePos + extra;
+  const slice = readPlainTextSlice(session, pending.openPos, endPos);
+  if (!slice) return false;
+  const expectedTail = extra ? "$$" : "$";
+  if (!slice.text.startsWith("$") || !slice.text.endsWith(expectedTail)) return false;
+
+  const candidate = extra ? slice.text.slice(0, -1) : slice.text;
+  const latex = matchInlineMathRule(candidate, slice.textAfter);
+  if (latex === null) return false;
+
+  const node = { type: "inlineMath", attrs: { latex } };
+  if (placement === "after") {
+    return session.run(insertContentAt({ from: pending.openPos, to: endPos }, node));
+  }
+  if (placement === "before") {
+    return session.run(
+      chain([
+        insertContentAt({ from: pending.openPos, to: endPos }, node, { updateSelection: false }),
+        setTextSelection(pending.openPos),
+      ]),
+    );
+  }
+  return session.run(insertContentAt({ from: pending.openPos, to: endPos }, node, { updateSelection: false }));
+}
+
 export interface PendingInlineCode {
   openPos: number;
   closePos: number;
 }
 
 /**
- * Detects when the caret is typing non-empty text inside a single-backtick pair `` `...|` ``
+ * Detects when the caret is typing non-empty text inside a single-backtick pair `` `...` ``
  * (the common workflow of typing `` `` `` first, arrowing left, and typing inside).
  */
 export function detectPendingInlineCode(session: RichEditorSession): PendingInlineCode | null {
@@ -445,16 +685,13 @@ export function detectPendingInlineCode(session: RichEditorSession): PendingInli
   if (sel.type !== "text" || typeof sel.anchor !== "number" || sel.anchor !== sel.head) {
     return null;
   }
-  const pos = sel.anchor;
-  const resolved = resolvePos(session, pos);
-  if (!resolved || resolved.parent === "codeBlock") return null;
   if (session.isActive("code")) return null;
 
-  const textAfter = session.textBetween(pos, resolved.end, "");
-  // Must have a single unescaped closing backtick right after the caret (not `` or ```).
-  if (!textAfter.startsWith("`") || textAfter.startsWith("``")) return null;
+  const pos = sel.anchor;
+  const run = readPlainTextRunAt(session, pos);
+  if (!run) return null;
 
-  const textBefore = session.textBetween(resolved.start, pos, "");
+  const textBefore = run.text.slice(0, run.offset);
   let openIdx = -1;
   for (let i = textBefore.length - 1; i >= 0; i -= 1) {
     const ch = textBefore[i];
@@ -466,12 +703,26 @@ export function detectPendingInlineCode(session: RichEditorSession): PendingInli
     }
   }
   if (openIdx < 0) return null;
-  const content = textBefore.slice(openIdx + 1);
-  if (content.length === 0) return null;
+
+  const textAfter = run.text.slice(run.offset);
+  let relCloseIdx = -1;
+  for (let i = 0; i < textAfter.length; i += 1) {
+    const ch = textAfter[i];
+    if (ch === "\n") break;
+    if (ch === "`" && !isEscaped(run.text, run.offset + i)) {
+      if (i + 1 < textAfter.length && textAfter[i + 1] === "`") return null;
+      relCloseIdx = i;
+      break;
+    }
+  }
+  if (relCloseIdx < 0) return null;
+
+  const closeIdx = run.offset + relCloseIdx;
+  if (closeIdx <= openIdx + 1) return null;
 
   return {
-    openPos: resolved.start + openIdx,
-    closePos: pos + 1,
+    openPos: run.startPos + openIdx,
+    closePos: run.startPos + closeIdx + 1,
   };
 }
 
@@ -487,11 +738,10 @@ export function applyPendingInlineCode(
 ): boolean {
   if (!session.isEditable || session.composing) return false;
   const endPos = opts?.consumeExtraClosingBacktick ? pending.closePos + 1 : pending.closePos;
-  const resolved = resolvePos(session, pending.openPos);
-  if (!resolved || resolved.parent === "codeBlock") return false;
-  if (pending.openPos < resolved.start || endPos > resolved.end) return false;
+  const slice = readPlainTextSlice(session, pending.openPos, endPos);
+  if (!slice) return false;
 
-  const raw = session.textBetween(pending.openPos, endPos, "");
+  const raw = slice.text;
   const expectedTail = opts?.consumeExtraClosingBacktick ? "``" : "`";
   if (!raw.startsWith("`") || !raw.endsWith(expectedTail)) return false;
   const code = raw.slice(1, raw.length - expectedTail.length);

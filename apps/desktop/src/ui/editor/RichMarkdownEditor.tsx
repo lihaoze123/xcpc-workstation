@@ -43,14 +43,17 @@ import { TableMenu } from "./TableMenu";
 import {
   applyMathInputRules,
   applyPendingInlineCode,
+  applyPendingInlineMath,
   applyTagInputRules,
   buildEditorExtensions,
   buildEditorPlugins,
   detectPendingInlineCode,
+  detectPendingInlineMath,
   MENTION_SUGGESTION_KEY,
   SLASH_SUGGESTION_KEY,
   TRIGGER_PREFIXES,
   type PendingInlineCode,
+  type PendingInlineMath,
 } from "./extensions";
 import { markdownToRichDoc, richDocToMarkdown } from "./markdownCodec";
 import {
@@ -281,6 +284,7 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
   // Keyboard plugins for `Mod+Enter` submit and `Escape` cancel (only active when handlers exist).
   const submitPlugin = new RichEditorPlugin("xcpc-submit");
   submitPlugin.captureKeys(["Mod-Enter"], () => {
+    flushPendingInline(true);
     props.onSubmit?.();
   });
   submitPlugin.capturing = Boolean(props.onSubmit);
@@ -349,6 +353,8 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
 
   /** Puts `md` into the rich session as the new loaded text (no change is emitted). */
   function loadRich(md: string) {
+    pendingInlineMath = null;
+    pendingInlineCode = null;
     suppressEmit = true;
     session.setContent(markdownToRichDoc(md, parseOpts()), "json");
     suppressEmit = false;
@@ -478,23 +484,72 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
     syncMathEnterCapture();
   }
 
+  let pendingInlineMath: PendingInlineMath | null = null;
   let pendingInlineCode: PendingInlineCode | null = null;
+
+  /** Flushes any in-progress pre-paired `$...$` / `$$...$$` or `` `...` `` before blur, submit, or mode switch. */
+  function flushPendingInline(syncEmit = false): boolean {
+    if (disposed || convertingMath || suppressEmit) return false;
+    let applied = false;
+    convertingMath = true;
+    if (pendingInlineMath) {
+      const pending = pendingInlineMath;
+      pendingInlineMath = null;
+      applied = applyPendingInlineMath(session, pending, { caretPlacement: "preserve" }) || applied;
+    }
+    if (pendingInlineCode) {
+      const pending = pendingInlineCode;
+      pendingInlineCode = null;
+      applied = applyPendingInlineCode(session, pending, { keepCaretAfter: false }) || applied;
+    }
+    convertingMath = false;
+    if (applied && syncEmit) {
+      const md = currentMarkdown();
+      if (md !== lastMarkdown) {
+        lastMarkdown = md;
+        props.onChange?.(md);
+      }
+    }
+    return applied;
+  }
 
   const offUpdate = session.on("update", () => {
     if (disposed) return;
-    if (!convertingMath && !suppressEmit) {
+    if (!convertingMath && !suppressEmit && !session.composing) {
       convertingMath = true;
-      let converted = applyMathInputRules(session) || (props.enableTags ? applyTagInputRules(session) : false);
+      let converted = false;
+      const prevMath = pendingInlineMath;
+      const sel = session.selection;
+
+      // Check overtyping the closing `$` inside `$foo|$` -> `$foo$|$` BEFORE `applyMathInputRules`,
+      // so the pre-paired trailing `$` is consumed rather than left behind.
+      if (
+        prevMath &&
+        prevMath.kind === "inline" &&
+        sel.type === "text" &&
+        sel.anchor === sel.head &&
+        sel.anchor === prevMath.closePos
+      ) {
+        converted = applyPendingInlineMath(session, prevMath, {
+          consumeExtraClosingDollar: true,
+          caretPlacement: "after",
+        });
+      }
+
       if (!converted) {
-        const prevPending = pendingInlineCode;
-        const nextPending = detectPendingInlineCode(session);
-        if (nextPending) {
-          pendingInlineCode = nextPending;
-        } else if (prevPending) {
+        converted = applyMathInputRules(session) || (props.enableTags ? applyTagInputRules(session) : false);
+      }
+
+      if (!converted) {
+        pendingInlineMath = detectPendingInlineMath(session);
+        const prevCode = pendingInlineCode;
+        const nextCode = detectPendingInlineCode(session);
+        if (nextCode) {
+          pendingInlineCode = nextCode;
+        } else if (prevCode) {
           // Handle overtyping the closing backtick inside `` `foo|` `` -> `` `foo`|` ``.
-          const sel = session.selection;
-          if (sel.type === "text" && sel.anchor === sel.head && sel.anchor === prevPending.closePos) {
-            converted = applyPendingInlineCode(session, prevPending, {
+          if (sel.type === "text" && sel.anchor === sel.head && sel.anchor === prevCode.closePos) {
+            converted = applyPendingInlineCode(session, prevCode, {
               consumeExtraClosingBacktick: true,
               keepCaretAfter: true,
             });
@@ -502,6 +557,7 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
           pendingInlineCode = null;
         }
       } else {
+        pendingInlineMath = null;
         pendingInlineCode = null;
       }
       convertingMath = false;
@@ -522,6 +578,36 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
 
   const offSelection = session.on("selectionUpdate", () => {
     if (disposed) return;
+    if (pendingInlineMath && !convertingMath && !suppressEmit) {
+      const sel = session.selection;
+      const inside =
+        sel.type === "text" &&
+        typeof sel.anchor === "number" &&
+        sel.anchor === sel.head &&
+        (pendingInlineMath.kind === "block"
+          ? sel.anchor >= pendingInlineMath.openPos + 2 && sel.anchor <= pendingInlineMath.closePos - 2
+          : sel.anchor > pendingInlineMath.openPos && sel.anchor < pendingInlineMath.closePos);
+      if (!inside) {
+        const pending = pendingInlineMath;
+        pendingInlineMath = null;
+        const caretPos =
+          sel.type === "text" && typeof sel.anchor === "number" && sel.anchor === sel.head
+            ? sel.anchor
+            : null;
+        const caretPlacement =
+          caretPos !== null &&
+          (pending.kind === "block"
+            ? caretPos > pending.closePos - 2 && caretPos <= pending.closePos
+            : caretPos === pending.closePos)
+            ? "after"
+            : caretPos !== null && caretPos === pending.openPos
+              ? "before"
+              : "preserve";
+        convertingMath = true;
+        applyPendingInlineMath(session, pending, { caretPlacement });
+        convertingMath = false;
+      }
+    }
     if (pendingInlineCode && !convertingMath && !suppressEmit) {
       const sel = session.selection;
       const inside =
@@ -542,6 +628,10 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
     }
     rev.set(untracked(rev) + 1);
     syncSuggestions();
+  });
+
+  const offBlur = session.on("blur", () => {
+    flushPendingInline();
   });
 
   const offTransaction = session.on("transaction", () => {
@@ -574,7 +664,8 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
     if (nextSource === prevSourceMode) return;
     prevSourceMode = nextSource;
     if (nextSource) {
-      // Rich -> Source: snapshot latest rich markdown.
+      // Rich -> Source: flush any pending pre-paired math/code before snapshotting markdown.
+      flushPendingInline();
       closeSlash();
       hoveredBlock.set(null);
       tableMenu.set(null);
@@ -692,6 +783,7 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
     disposed = true;
     offUpdate();
     offSelection();
+    offBlur();
     offTransaction();
     submitPlugin.dispose();
     cancelPlugin.dispose();
