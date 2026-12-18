@@ -6,10 +6,9 @@
 // pulldown-cmark spans (`Preview.markdownSpans`), so what reads as math here typesets as math.
 // Line numbers, soft wrap, no folding, no current-line fill; `Mod+F` opens find and replace.
 
-import { cleanup, effect, keymap, signal, Text, untracked, View, type InputRef } from "nsh";
+import { cleanup, effect, keymap, signal, untracked, View, type InputRef } from "nsh";
 import {
   Editor,
-  Input,
   type EditorDecoration,
   type EditorRef,
   type EditorSearch,
@@ -17,10 +16,8 @@ import {
   type EditorToken,
 } from "nsh/base";
 import { Preview, type MarkdownSpanJs } from "xcpc-workstation/native";
-import { t } from "../i18n";
-import { Btn, IconBtn, tip } from "../kit";
 import { editorFontSize, editorLigatures, editorLineHeight, editorMono } from "../theme";
-import { CONTROL, FONT_SIZE, SPACE } from "../tokens";
+import { FindReplaceBar } from "./FindReplaceBar";
 
 /** Imperative handle of a `<SourceEditor>`. */
 export interface SourceEditorRef {
@@ -88,6 +85,7 @@ const RESTYLE_AFTER = 120;
 export function SourceEditor(props: SourceEditorProps) {
   let editor: EditorRef | undefined;
   let findInput: InputRef | undefined;
+  let replaceInput: InputRef | undefined;
   let text = props.defaultValue;
   let restyleTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -107,12 +105,13 @@ export function SourceEditor(props: SourceEditorProps) {
   const search = (): EditorSearch | null =>
     findOpen() && findQuery() ? { query: findQuery(), caseSensitive: false } : null;
 
-  function openFind() {
+  function openFind(withReplace = false) {
     void editor?.selectedText().then((sel) => {
       if (sel && !sel.includes("\n") && sel.length <= 120) findQuery.set(sel);
     });
     findOpen.set(true);
-    queueMicrotask(() => findInput?.focus());
+    if (withReplace && !props.readOnly) replaceOpen.set(true);
+    queueMicrotask(() => (withReplace && !props.readOnly && untracked(findQuery) ? replaceInput : findInput)?.focus());
   }
 
   function closeFind(): boolean {
@@ -125,7 +124,9 @@ export function SourceEditor(props: SourceEditorProps) {
 
   effect(() => {
     if (props.compact || !(props.active?.() ?? true)) return;
-    const unbind = keymap.bind({ "mod+f": () => openFind() }, { when: "always" });
+    const bindings: Record<string, () => void> = { "mod+f": () => openFind(false) };
+    if (!props.readOnly) bindings["mod+h"] = () => openFind(true);
+    const unbind = keymap.bind(bindings, { when: "always" });
     cleanup(unbind);
   });
 
@@ -153,101 +154,26 @@ export function SourceEditor(props: SourceEditorProps) {
     closeFind,
   });
 
-  const matchLabel = () => {
-    if (!findQuery()) return "";
-    const r = searchResult();
-    if (r.count === 0) return t("editor.find.noMatch");
-    return r.current != null ? `${r.current + 1} / ${r.count}` : t("editor.find.matchCount", { count: r.count });
-  };
-
-  const inputClass =
-    "flex-1 h-7 px-2 rounded-md border border-border bg-card text-foreground placeholder:text-muted-foreground focus:border-primary focus:ring-1 focus:ring-inset focus:ring-ring transition-colors";
-
   return (
     <View style={props.compact ? undefined : { flex: 1, minHeight: 0 }}>
       <If when={findOpen()}>
-        <View
-          testID="find-bar"
-          class="border-b border-border"
-          style={{ paddingHorizontal: SPACE[12], paddingVertical: SPACE[6], gap: SPACE[6] }}
-        >
-          <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6] }}>
-            <If when={!props.readOnly}>
-              <IconBtn
-                icon={replaceOpen() ? "chevronDown" : "chevronRight"}
-                size="sm"
-                tooltip={tip(replaceOpen() ? t("editor.find.collapseReplace") : t("editor.find.expandReplace"))}
-                onPress={() => replaceOpen.set(!replaceOpen())}
-              />
-            </If>
-            <Input
-              ref={(r) => (findInput = r)}
-              value={findQuery()}
-              placeholder={t("editor.find.placeholder")}
-              autoCapitalize="none"
-              autoCorrect={false}
-              submitBehavior="submit"
-              onChange={(e) => findQuery.set(e.value)}
-              onSubmit={() => editor?.run("findNext")}
-              onKeyPress={(e) => {
-                if (e.key === "Escape") closeFind();
-              }}
-              class={inputClass}
-              style={{ fontSize: FONT_SIZE.caption }}
-            />
-            <Text
-              style={{ minWidth: 46, textAlign: "right", fontSize: FONT_SIZE.caption, fontVariant: ["tabular-nums"], numberOfLines: 1 }}
-              class={findQuery() && searchResult().count === 0 ? "text-destructive" : "text-muted-foreground"}
-            >
-              {matchLabel()}
-            </Text>
-            <IconBtn
-              icon="chevronLeft"
-              size="sm"
-              disabled={searchResult().count === 0}
-              tooltip={tip(t("editor.find.prevMatch"))}
-              onPress={() => editor?.run("findPrevious")}
-            />
-            <IconBtn
-              icon="chevronRight"
-              size="sm"
-              disabled={searchResult().count === 0}
-              tooltip={tip(t("editor.find.nextMatch"))}
-              onPress={() => editor?.run("findNext")}
-            />
-            <IconBtn icon="x" size="sm" tooltip={tip(t("common.close"), "escape")} onPress={closeFind} />
-          </View>
-          <If when={replaceOpen() && !props.readOnly}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6], paddingLeft: CONTROL.sm + SPACE[6] }}>
-              <Input
-                value={replaceQuery()}
-                placeholder={t("editor.find.replacePlaceholder")}
-                autoCapitalize="none"
-                autoCorrect={false}
-                submitBehavior="submit"
-                onChange={(e) => replaceQuery.set(e.value)}
-                onSubmit={() => editor?.replace(replaceQuery())}
-                onKeyPress={(e) => {
-                  if (e.key === "Escape") closeFind();
-                }}
-                class={inputClass}
-                style={{ fontSize: FONT_SIZE.caption }}
-              />
-              <Btn
-                label={t("editor.find.replace")}
-                size="sm"
-                disabled={searchResult().count === 0}
-                onPress={() => editor?.replace(replaceQuery())}
-              />
-              <Btn
-                label={t("editor.find.replaceAll")}
-                size="sm"
-                disabled={searchResult().count === 0}
-                onPress={() => void editor?.replaceAll(replaceQuery())}
-              />
-            </View>
-          </If>
-        </View>
+        <FindReplaceBar
+          query={findQuery}
+          replaceText={replaceQuery}
+          replaceOpen={replaceOpen}
+          result={searchResult}
+          readOnly={props.readOnly}
+          onQueryChange={(v) => findQuery.set(v)}
+          onReplaceTextChange={(v) => replaceQuery.set(v)}
+          onToggleReplace={() => replaceOpen.set(!replaceOpen())}
+          onFindPrev={() => editor?.run("findPrevious")}
+          onFindNext={() => editor?.run("findNext")}
+          onReplace={() => editor?.replace(replaceQuery())}
+          onReplaceAll={() => void editor?.replaceAll(replaceQuery())}
+          onClose={closeFind}
+          onFindInputRef={(r) => (findInput = r)}
+          onReplaceInputRef={(r) => (replaceInput = r)}
+        />
       </If>
       <Editor
         ref={(r) => {

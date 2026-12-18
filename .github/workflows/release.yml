@@ -16,7 +16,7 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  NSH_VERSION: "0.8.1"
+  NSH_VERSION: "0.10.0"
 
 jobs:
   prepare:
@@ -130,7 +130,7 @@ jobs:
           GZIP=-9 tar -C stage/linux-cli -czf "dist/xcpc-cli-${VERSION}-linux-x86_64.tar.gz" xcpc
 
           # Seed .nsh/rust/Cargo.lock from root Cargo.lock so nsh-icon-lucide's
-          # unbounded `nsh-core = ">=0.7"` stays pinned to nsh-core 0.8.1.
+          # unbounded `nsh-core = ">=0.7"` stays pinned to nsh-core 0.10.0.
           mkdir -p apps/desktop/.nsh/rust
           test -f apps/desktop/.nsh/rust/Cargo.lock || cp Cargo.lock apps/desktop/.nsh/rust/Cargo.lock
 
@@ -409,7 +409,7 @@ jobs:
           chmod +x stage/macos-cli/xcpc
           COPYFILE_DISABLE=1 GZIP=-9 tar -C stage/macos-cli -czf "dist/xcpc-cli-${VERSION}-macos-aarch64.tar.gz" xcpc
 
-          SIGN_ARGS=()
+          SIGN_ARGS=(--sign -)
           if [[ "$SIGNING_ENABLED" == "true" ]]; then
             SIGN_ARGS=(--sign "$APPLE_SIGNING_IDENTITY")
           fi

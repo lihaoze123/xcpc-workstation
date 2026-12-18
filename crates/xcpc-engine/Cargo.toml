@@ -7,6 +7,14 @@ publish.workspace = true
 
 [features]
 bundled-fonts = []
+vello-preview = [
+    "dep:vello",
+    "dep:wgpu",
+    "dep:peniko",
+    "dep:kurbo",
+    "dep:image",
+    "dep:resvg",
+]
 
 [dependencies]
 xcpc-domain.workspace = true
@@ -26,6 +34,12 @@ tar.workspace = true
 comemo.workspace = true
 thiserror.workspace = true
 ureq.workspace = true
+vello = { workspace = true, optional = true }
+wgpu = { workspace = true, optional = true }
+peniko = { workspace = true, optional = true }
+kurbo = { workspace = true, optional = true }
+image = { workspace = true, optional = true }
+resvg = { workspace = true, optional = true }
 
 [dev-dependencies]
 tempfile.workspace = true

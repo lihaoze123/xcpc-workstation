@@ -1,8 +1,8 @@
 {
   "name": "XCPC Workstation",
   "id": "dev.xcpc.workstation",
-  "version": "0.12.2",
-  "build": 52,
+  "version": "0.13.0-rc.0",
+  "build": 53,
   "rust": ".",
   "capabilities": {
     "webview": {
@@ -45,8 +45,8 @@
     "restoreBounds": true
   },
   "dependencies": {
-    "nsh-icon": "^0.2.4",
-    "nsh-icon-lucide": "^0.2.4",
-    "nsh-o11y": "^0.2.0"
+    "nsh-icon": "^0.2.5",
+    "nsh-icon-lucide": "^0.2.5",
+    "nsh-o11y": "^0.4.1"
   }
 }

@@ -180,7 +180,7 @@ export function NoteFullscreenView(props: {
     }
   }
 
-  const moreMenuEntries = computed<MenuEntry[]>(() => {
+  const moreMenuEntries = computed((): MenuEntry[] => {
     const cur = currentNote();
     if (!cur) return [];
     return [

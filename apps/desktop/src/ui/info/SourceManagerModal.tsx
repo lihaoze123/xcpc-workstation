@@ -94,7 +94,7 @@ function SourceRow(props: {
     if (s.last_synced_at) return { text: t("info.sources.lastSynced", { time: formatRelativeTime(s.last_synced_at, locale()) }), error: false };
     return { text: t("info.sources.neverSynced"), error: false };
   };
-  const menu = computed<MenuEntry[]>(() => [
+  const menu = computed((): MenuEntry[] => [
     { id: "rename", label: t("info.sources.rename"), icon: "pencil" },
     { id: "remove", label: t("common.delete"), icon: "trash", destructive: true },
   ]);
@@ -376,7 +376,7 @@ export function SourceManagerModal(props: {
     props.onClose();
   }
 
-  const importBoardEntries = computed<MenuEntry[]>(() => [
+  const importBoardEntries = computed((): MenuEntry[] => [
     { id: "file", label: t("info.board.importFile"), icon: "fileText" },
     { id: "folder", label: t("info.board.importFolder"), icon: "folderOpen" },
   ]);
@@ -472,7 +472,7 @@ export function SourceManagerModal(props: {
     showToast({ tone: "success", text: t("info.sources.opmlExported") });
   }
 
-  const moreEntries = computed<MenuEntry[]>(() => [
+  const moreEntries = computed((): MenuEntry[] => [
     { id: "import", label: t("info.sources.importOpml"), icon: "upload" },
     { id: "export", label: t("info.sources.exportOpml"), icon: "download" },
     { id: "clearBoardCache", label: t("info.sources.clearBoardCache"), icon: "trash" },

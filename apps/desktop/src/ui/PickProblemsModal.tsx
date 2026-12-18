@@ -266,7 +266,7 @@ export function PickProblemsBody(props: { contestId: string }) {
   const tagItems = computed<MenuEntry[]>(() =>
     facets().tags.map((t) => ({ id: t, label: t, checked: tags().includes(t) })),
   );
-  const levelItems = computed<MenuEntry[]>(() => [
+  const levelItems = computed((): MenuEntry[] => [
     { id: "", label: t("library.filter.allRatings"), checked: level() === undefined },
     { separator: true, id: "sep" },
     ...DIFFICULTY_LEVELS.map((d) => ({ id: String(d), label: difficultyLabel(d), level: d, checked: level() === d })),

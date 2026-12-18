@@ -10,20 +10,28 @@
 import {
   cleanup,
   effect,
+  keymap,
   signal,
   untracked,
   View,
+  type InputRef,
   type MouseEvent,
 } from "nsh";
 import {
   chain,
   createRichEditor,
   exitSuggestion,
+  findNext,
+  findPrev,
   insertContent,
   insertContentAt,
+  replaceAll,
+  replaceNext,
   replaceSuggestion,
   RichEditor,
   RichEditorPlugin,
+  search,
+  setSearchState,
   setSuggestionOpen,
   setTextSelection,
   type RichEditorClasses,
@@ -37,6 +45,7 @@ import { FOCUS_RING, tip } from "../kit";
 import { INLINE_CODE_CLASS, MONO, SANS } from "../theme";
 import { CONTROL, hoverHighlightTransition, FONT_SIZE, LINE_HEIGHT, RADIUS, READING, SPACE, TYPE } from "../tokens";
 import { BubbleMenuBar } from "./BubbleMenuBar";
+import { FindReplaceBar, type FindMatchSummary } from "./FindReplaceBar";
 import { mathEditRequest } from "./MathNodeViews";
 import { SourceEditor, type SourceEditorRef } from "./SourceEditor";
 import { TableMenu } from "./TableMenu";
@@ -88,7 +97,8 @@ const RICH_CLASSES: RichEditorClasses = {
   placeholder: "text-muted-foreground/55",
   selectedNode: "rounded-md ring-2 ring-ring/50",
   dropCursor: "bg-primary rounded-full",
-  listMarker: "text-muted-foreground",
+  bulletMarker: "text-muted-foreground",
+  orderedMarker: "text-muted-foreground",
   taskCheckbox:
     "size-4 mr-2 mt-1 rounded border border-border cursor-pointer transition duration-150 ease-out hover:border-foreground/40 hover:bg-foreground/5 checked:bg-primary checked:border-primary checked:hover:bg-primary/80",
   taskCheckmark: "text-primary-foreground",
@@ -132,7 +142,8 @@ const STREAM_CLASSES: RichEditorClasses = {
   placeholder: "text-muted-foreground/55",
   selectedNode: "rounded-md ring-2 ring-ring/50",
   dropCursor: "bg-primary rounded-full",
-  listMarker: "text-muted-foreground",
+  bulletMarker: "text-muted-foreground",
+  orderedMarker: "text-muted-foreground",
   taskCheckbox:
     "size-4 mr-2 mt-1 rounded border border-border cursor-pointer transition duration-150 ease-out hover:border-foreground/40 hover:bg-foreground/5 checked:bg-primary checked:border-primary checked:hover:bg-primary/80",
   taskCheckmark: "text-primary-foreground",
@@ -258,6 +269,8 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
   let prevSourceMode = Boolean(props.sourceMode);
   let richRef: RichEditorRef | undefined;
   let sourceEditorRef: SourceEditorRef | undefined;
+  let findInput: InputRef | undefined;
+  let replaceInput: InputRef | undefined;
   let lastSlashKeyCount = 0;
   let mentionWasActive = false;
   let convertingMath = false;
@@ -278,6 +291,11 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
   const rangeSelected = signal(false);
   const hoveredBlock = signal<HoveredBlock | null>(null);
   const tableMenu = signal<RichEditorTableMenu | null>(null);
+  const findOpen = signal(false);
+  const replaceOpen = signal(false);
+  const findQuery = signal("");
+  const replaceQuery = signal("");
+  const searchSummary = signal<FindMatchSummary>({ count: 0 });
   // Where the pointer was at its last move over the editor: a menu row under a resting pointer is not hovered.
   let lastPointer = { x: -1, y: -1 };
 
@@ -301,11 +319,15 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
       session.run(exitSuggestion(MENTION_SUGGESTION_KEY));
       return;
     }
+    if (untracked(findOpen)) {
+      closeRichFind();
+      return;
+    }
     props.onCancel?.();
   });
   const syncCancelCapture = () => {
     cancelPlugin.capturing =
-      Boolean(props.onCancel) || untracked(slashOpen) || mentionWasActive;
+      Boolean(props.onCancel) || untracked(slashOpen) || mentionWasActive || untracked(findOpen);
   };
   syncCancelCapture();
 
@@ -344,7 +366,15 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
       enableMention: props.enableMention,
     }),
     plugins: buildEditorPlugins({
-      extraPlugins: [submitPlugin, cancelPlugin, mathEnterPlugin],
+      extraPlugins: [
+        search({
+          matchClass: "bg-amber-400/30",
+          activeMatchClass: "bg-amber-400/65",
+        }),
+        submitPlugin,
+        cancelPlugin,
+        mathEnterPlugin,
+      ],
     }),
     doc: initialDoc,
     editable: !props.readOnly,
@@ -476,12 +506,85 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
     props.onMentionState?.(state);
   }
 
+  function syncSearchSummary() {
+    if (disposed || !untracked(findOpen)) {
+      const cur = untracked(searchSummary);
+      if (cur.count !== 0 || cur.current !== undefined) searchSummary.set({ count: 0 });
+      return;
+    }
+    const q = untracked(findQuery);
+    if (!q) {
+      searchSummary.set({ count: 0 });
+      return;
+    }
+    const matches = session.getMatchHighlights();
+    if (matches.length === 0) {
+      searchSummary.set({ count: 0 });
+      return;
+    }
+    const sel = session.selection;
+    const from = Math.min(sel.anchor ?? 0, sel.head ?? 0);
+    const to = Math.max(sel.anchor ?? 0, sel.head ?? 0);
+    const idx = matches.findIndex((m) => m.from === from && m.to === to);
+    searchSummary.set(idx >= 0 ? { count: matches.length, current: idx } : { count: matches.length });
+  }
+
+  function applyRichSearch(query: string, replace: string) {
+    if (disposed) return;
+    session.run(
+      setSearchState({
+        search: query,
+        replace,
+        caseSensitive: false,
+      }),
+    );
+    syncSearchSummary();
+  }
+
+  function openRichFind(withReplace = false) {
+    if (disposed) return;
+    const sel = session.selection;
+    if (sel.type === "text" && typeof sel.anchor === "number" && typeof sel.head === "number" && sel.anchor !== sel.head) {
+      const from = Math.min(sel.anchor, sel.head);
+      const to = Math.max(sel.anchor, sel.head);
+      const picked = session.textBetween(from, to, "\n");
+      if (picked && !picked.includes("\n") && picked.length <= 120) {
+        findQuery.set(picked);
+      }
+    }
+    findOpen.set(true);
+    if (withReplace && !props.readOnly) replaceOpen.set(true);
+    applyRichSearch(untracked(findQuery), untracked(replaceQuery));
+    syncCancelCapture();
+    queueMicrotask(() => (withReplace && !props.readOnly && untracked(findQuery) ? replaceInput : findInput)?.focus());
+  }
+
+  function closeRichFind(): boolean {
+    if (!untracked(findOpen)) return false;
+    findOpen.set(false);
+    replaceOpen.set(false);
+    applyRichSearch("", "");
+    syncCancelCapture();
+    richRef?.focus();
+    session.focus();
+    return true;
+  }
+
+  effect(() => {
+    if (props.mode === "stream" || props.sourceMode || !(props.active?.() ?? true)) return;
+    const bindings: Record<string, () => void> = { "mod+f": () => openRichFind(false) };
+    if (!props.readOnly) bindings["mod+h"] = () => openRichFind(true);
+    const unbind = keymap.bind(bindings, { when: "always" });
+    cleanup(unbind);
+  });
+
   function syncSuggestions() {
     syncSlashSuggestion();
     syncMentionSuggestion();
     syncRangeSelected();
     syncCancelCapture();
     syncMathEnterCapture();
+    if (untracked(findOpen)) syncSearchSummary();
   }
 
   let pendingInlineMath: PendingInlineMath | null = null;
@@ -665,6 +768,12 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
     prevSourceMode = nextSource;
     if (nextSource) {
       // Rich -> Source: flush any pending pre-paired math/code before snapshotting markdown.
+      if (untracked(findOpen)) {
+        findOpen.set(false);
+        replaceOpen.set(false);
+        applyRichSearch("", "");
+        syncCancelCapture();
+      }
       flushPendingInline();
       closeSlash();
       hoveredBlock.set(null);
@@ -772,7 +881,8 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
       return disposed || props.sourceMode ? null : session;
     },
     closeFind() {
-      return Boolean(props.sourceMode) && (sourceEditorRef?.closeFind() ?? false);
+      if (props.sourceMode) return sourceEditorRef?.closeFind() ?? false;
+      return closeRichFind();
     },
   };
 
@@ -894,7 +1004,8 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
     return {
       root: bodyTypo,
       placeholder: bodyTypo,
-      listMarker: bodyTypo,
+      bulletMarker: bodyTypo,
+      orderedMarker: bodyTypo,
       content: isBlock
         ? {
             // Upstream `pl-16 pr-10 py-8`, on our scale and even on both sides: the left margin
@@ -976,7 +1087,45 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
           />
         }
       >
-        <RichEditor
+        <View style={{ flex: 1, minHeight: 0, width: "100%" }}>
+          <If when={findOpen()}>
+            <FindReplaceBar
+              query={findQuery}
+              replaceText={replaceQuery}
+              replaceOpen={replaceOpen}
+              result={searchSummary}
+              readOnly={props.readOnly}
+              onQueryChange={(v) => {
+                findQuery.set(v);
+                applyRichSearch(v, untracked(replaceQuery));
+              }}
+              onReplaceTextChange={(v) => {
+                replaceQuery.set(v);
+                applyRichSearch(untracked(findQuery), v);
+              }}
+              onToggleReplace={() => replaceOpen.set(!replaceOpen())}
+              onFindPrev={() => {
+                session.run(findPrev());
+                syncSearchSummary();
+              }}
+              onFindNext={() => {
+                session.run(findNext());
+                syncSearchSummary();
+              }}
+              onReplace={() => {
+                session.run(replaceNext());
+                syncSearchSummary();
+              }}
+              onReplaceAll={() => {
+                session.run(replaceAll());
+                syncSearchSummary();
+              }}
+              onClose={closeRichFind}
+              onFindInputRef={(r) => (findInput = r)}
+              onReplaceInputRef={(r) => (replaceInput = r)}
+            />
+          </If>
+          <RichEditor
           ref={(r) => {
             richRef = r;
           }}
@@ -1046,7 +1195,8 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
               </View>
             ) : undefined
           }
-        />
+          />
+        </View>
 
       </If>
       <If when={tableMenu() !== null}>

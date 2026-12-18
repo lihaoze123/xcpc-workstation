@@ -216,9 +216,9 @@ function App() {
   const inSnippetStudio = computed(() => activeSnippetStudio() !== undefined);
   const inTrdStudio = computed(() => activeTrdStudio() !== undefined);
   const inAnyStudio = computed(() => inStudio() || inSnippetStudio() || inTrdStudio());
-  const studioMounted = computed<boolean>((prev) => Boolean(prev) || inStudio());
-  const snippetStudioMounted = computed<boolean>((prev) => Boolean(prev) || inSnippetStudio());
-  const trdStudioMounted = computed<boolean>((prev) => Boolean(prev) || inTrdStudio());
+  const studioMounted = computed((prev: boolean | undefined): boolean => Boolean(prev) || inStudio());
+  const snippetStudioMounted = computed((prev: boolean | undefined): boolean => Boolean(prev) || inSnippetStudio());
+  const trdStudioMounted = computed((prev: boolean | undefined): boolean => Boolean(prev) || inTrdStudio());
 
   // After browsing settles outside Studio (6s idle), drop heavy Typst AST/comemo/WASM
   // caches while keeping already-rasterized thumbnail pixels warm so visuals never flash.
@@ -287,7 +287,7 @@ function App() {
   startPluginWatch();
 
   const workspaceRoot = computed(() => info().root);
-  const workspaceEntries = computed<MenuEntry[]>(() => {
+  const workspaceEntries = computed((): MenuEntry[] => {
     void workspaceVersion();
     const cur = workspaceRoot();
     const recents = preview.recentWorkspaces().filter((p) => p !== cur).slice(0, 5);

@@ -46,7 +46,7 @@ import type {
 import { CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, ROW, SIDEBAR, SPACE } from "../tokens";
 export function TrdStudio(props: { active: boolean }) {
   // Retain last active TRD id while SpaceStage slides out symmetrically.
-  const trdId = computed<string>((prev) => activeTrdStudio() ?? prev ?? "");
+  const trdId = computed((prev: string | undefined): string => activeTrdStudio() ?? prev ?? "");
   const payload = signal<TrdDetailPayload | undefined>(undefined);
   const allSnippets = signal<SnippetListPayload["snippets"]>([]);
   const catalog = signal<TrdTemplatesCatalog>({ default: "trd-compact", templates: [], presets: [], fonts: [] });
@@ -327,7 +327,7 @@ export function TrdStudio(props: { active: boolean }) {
     return map[effectiveTemplateId()] ?? {};
   });
 
-  const exportMenuEntries = computed<MenuEntry[]>(() => {
+  const exportMenuEntries = computed((): MenuEntry[] => {
     const st = trdId() ? preview.trdExportStatus(trdId()) : undefined;
     return [
       { id: "export", label: t("snippets.trd.exportPdf"), icon: "fileDown" },
@@ -491,13 +491,13 @@ export function TrdStudio(props: { active: boolean }) {
           <Scroll style={{ flex: 1 }} contentStyle={{ padding: SPACE[12], gap: SPACE[8] }}>
             <Each of={chapters()} key={(c) => c.title}>
               {(ch, chIdx) => {
-                const availableToAdd = computed<MenuEntry[]>(() => {
+                const availableToAdd = computed((): MenuEntry[] => {
                   const used = allIncludedSlugs();
                   return allSnippets()
                     .filter((s) => !used.has(s.slug))
                     .map((s) => ({ id: s.slug, label: s.title, icon: s.has_code ? "code" : "sigma" }));
                 });
-                const chapterMenuEntries = computed<MenuEntry[]>(() => [
+                const chapterMenuEntries = computed((): MenuEntry[] => [
                   {
                     id: "up",
                     label: t("snippets.moveUp"),
@@ -569,7 +569,7 @@ export function TrdStudio(props: { active: boolean }) {
                         {(itemSlug, itemIdx) => {
                           const meta = () => allSnippets().find((s) => s.slug === itemSlug());
                           const isMissing = () => !meta();
-                          const itemMenuEntries = computed<MenuEntry[]>(() => [
+                          const itemMenuEntries = computed((): MenuEntry[] => [
                             {
                               id: "up",
                               label: t("snippets.moveUp"),

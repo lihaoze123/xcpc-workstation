@@ -136,7 +136,7 @@ const TAB_DEFS: readonly { value: Tab; labelKey: MessageKey; keys: string }[] = 
 
 export function StudioView(props: { active: boolean }) {
   // The studio keeps what it showed while hidden, so coming back is instant.
-  const target = computed<StudioTarget | undefined>((prev) => studio() ?? prev);
+  const target = computed<StudioTarget | undefined>((prev: StudioTarget | undefined) => studio() ?? prev);
   const studioMode = signal<StudioMode>("statement");
   const coverActive = signal(false);
   // 出题 is a problem's own panel; in a contest it is the selected problem's (§4), not the cover's.

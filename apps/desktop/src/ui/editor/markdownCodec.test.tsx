@@ -1,4 +1,14 @@
-import { createRichEditor, insertContent, setTextSelection } from "nsh/base";
+import {
+  createRichEditor,
+  findNext,
+  findPrev,
+  insertContent,
+  replaceAll,
+  replaceNext,
+  search,
+  setSearchState,
+  setTextSelection,
+} from "nsh/base";
 import { describe, expect, test } from "nsh/test";
 import {
   applyMathInputRules,
@@ -224,6 +234,44 @@ describe("pre-paired $$ math cursor workflow", () => {
       expect(pending).not.toBe(null);
       expect(applyPendingInlineCode(session, pending!, { keepCaretAfter: true })).toBe(true);
       expect(richDocToMarkdown(session.getJSON())).toBe("设 $k$ 为 `long long`");
+    } finally {
+      session.dispose();
+    }
+  });
+});
+
+describe("RichEditor native find and replace (NSH 0.10)", () => {
+  test("highlights matches, navigates next/prev, and replaces single and all occurrences", () => {
+    const session = createRichEditor({
+      extensions: buildEditorExtensions({ mode: "block" }),
+      plugins: [search({ matchClass: "bg-amber-400/30", activeMatchClass: "bg-amber-400/65" })],
+      doc: markdownToRichDoc("线段树维护区间和，线段树支持懒标记，线段树复杂度对数级。"),
+      editable: true,
+    });
+    try {
+      session.run(setSearchState({ search: "线段树", replace: "树状数组", caseSensitive: false }));
+      const matches = session.getMatchHighlights();
+      expect(matches.length).toBe(3);
+
+      expect(session.run(findNext())).toBe(true);
+      expect(session.selection).toMatchObject({ anchor: matches[0].from, head: matches[0].to });
+
+      expect(session.run(findNext())).toBe(true);
+      expect(session.selection).toMatchObject({ anchor: matches[1].from, head: matches[1].to });
+
+      expect(session.run(findPrev())).toBe(true);
+      expect(session.selection).toMatchObject({ anchor: matches[0].from, head: matches[0].to });
+
+      expect(session.run(replaceNext())).toBe(true);
+      expect(session.getMatchHighlights().length).toBe(2);
+      expect(richDocToMarkdown(session.getJSON())).toBe("树状数组维护区间和，线段树支持懒标记，线段树复杂度对数级。");
+
+      expect(session.run(replaceAll())).toBe(true);
+      expect(session.getMatchHighlights().length).toBe(0);
+      expect(richDocToMarkdown(session.getJSON())).toBe("树状数组维护区间和，树状数组支持懒标记，树状数组复杂度对数级。");
+
+      session.run(setSearchState({ search: "", replace: "", caseSensitive: false }));
+      expect(session.getMatchHighlights().length).toBe(0);
     } finally {
       session.dispose();
     }

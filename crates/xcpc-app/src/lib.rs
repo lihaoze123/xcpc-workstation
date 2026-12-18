@@ -8,6 +8,8 @@ pub mod cache;
 pub mod cli_install;
 pub mod clipboard;
 pub mod companion;
+#[cfg(feature = "vello-preview")]
+pub mod gpu_docs;
 pub mod info;
 pub mod notes;
 mod plugins;

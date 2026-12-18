@@ -458,6 +458,17 @@ pub(crate) fn load_cold_start_snapshot(
         return None;
     }
 
+    #[cfg(feature = "vello-preview")]
+    {
+        let doc_key = format!("{target}:{id}:{book}");
+        let sizes: Vec<(f64, f64)> = pages.iter().map(|p| (p.width, p.height)).collect();
+        let gpu_pages: Vec<(usize, u32, u32, Vec<u8>)> = decoded
+            .iter()
+            .map(|(idx, _, src, _)| (*idx, src.width, src.height, src.data.to_vec()))
+            .collect();
+        crate::gpu_docs::publish_cold_snapshot(&doc_key, &sizes, &gpu_pages);
+    }
+
     {
         let mut pixels = PIXELS.lock().unwrap();
         for (page_idx, key, src, byte_len) in decoded {

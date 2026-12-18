@@ -722,6 +722,9 @@ function AssistantMarkdownBlock(props: { text: () => string; streaming: () => bo
   cleanup(() => {
     if (copyTimer !== undefined) clearTimeout(copyTimer);
   });
+  // Keep options stable across streamed tokens so NSH v0.10 TextView's incremental
+  // MarkdownStream keeps its parsed block boundary intact instead of re-parsing from scratch.
+  const textViewOptions = computed(() => ({ streaming: props.streaming(), math: true }));
 
   return (
     <View style={{ width: "100%", maxWidth: "100%", minWidth: 0 }}>
@@ -729,7 +732,15 @@ function AssistantMarkdownBlock(props: { text: () => string; streaming: () => bo
         {() => (
           <TextView
             markdown={props.text()}
-            options={{ streaming: props.streaming(), math: true }}
+            options={textViewOptions()}
+            streamingCaret={
+              props.streaming() ? (
+                <View
+                  class="bg-foreground/65 rounded-full"
+                  style={{ width: 2, height: 13, marginLeft: SPACE[2] }}
+                />
+              ) : undefined
+            }
             classes={COMPACT_TEXT_CLASSES}
             styles={AI_MARKDOWN_STYLES}
             tableScrollbar={true}

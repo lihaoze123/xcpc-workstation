@@ -60,7 +60,7 @@ export function Inspector(props: {
 }) {
   // Defer mounting the form fields until the drawer is opened at least once so opening
   // Studio with the drawer closed skips mounting 10+ Input controls on frame 0.
-  const everOpened = computed<boolean>((prev) => Boolean(prev) || props.open);
+  const everOpened = computed((prev: boolean | undefined): boolean => Boolean(prev) || props.open);
   const activeTab = signal<InspectorTab>("info");
   const error = signal<UiError | undefined>(undefined);
   const assetCount = signal(0);

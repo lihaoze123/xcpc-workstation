@@ -469,7 +469,7 @@ function NoteCard(props: {
   const created = () => unixOf(props.note.created);
   const chips = computed(() => linkPairs(props.note.links));
 
-  const menuEntries = computed<MenuEntry[]>(() => [
+  const menuEntries = computed((): MenuEntry[] => [
     {
       id: "pin",
       label: props.note.pinned ? t("notes.card.unpin") : t("notes.card.pin"),
@@ -833,7 +833,7 @@ export function NotesView(props: { active: boolean }) {
     }
   }
 
-  const linkKindMenuEntries = computed<MenuEntry[]>(() => [
+  const linkKindMenuEntries = computed((): MenuEntry[] => [
     { id: "all", label: t("notes.filter.allLinks"), checked: !linkKind() },
     { separator: true, id: "sep" },
     ...NOTE_LINK_KINDS.map((k) => ({

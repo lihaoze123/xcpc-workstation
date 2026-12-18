@@ -5,6 +5,7 @@
 //! dispatch, native file dialogs, JS DTO mappings, `PageImage`, and Linux chrome). All
 //! pure-Rust business logic, state machines, and unit tests live in `crates/xcpc-app`.
 
+mod gpu_preview;
 mod linux_chrome;
 mod page_image;
 mod types;
@@ -17,6 +18,7 @@ use nsh_base as _;
 use nsh_core::element::JsError;
 use nsh_core::file_dialog::{FileFilter, OpenDialog, SaveDialog};
 use nsh_core::prelude::*;
+use nsh_gpu::GpuRegistry;
 use xcpc_app::CancelToken;
 use xcpc_storage::Workspace;
 
@@ -53,6 +55,7 @@ pub use crate::types::{
 fn native(registry: &mut Registry) {
     registry.class::<Preview>();
     registry.register::<PageImage>();
+    registry.gpu_renderer("xcpc/preview", gpu_preview::PreviewGpuRenderer::new);
 }
 
 /// Thin NSH desktop wrapper around [`xcpc_app::AppController`].
@@ -627,6 +630,16 @@ impl Preview {
             error: Some(format!("preview task failed: {e}")),
             ..Default::default()
         })
+    }
+
+    /// Returns the configured preview renderer override (`"auto" | "gpu" | "cpu"`).
+    pub fn gpu_preview_mode(&self) -> String {
+        xcpc_app::gpu_docs::renderer_mode_str().to_owned()
+    }
+
+    /// Returns `true` once any GPU preview view has successfully initialized a `wgpu::Device`.
+    pub fn gpu_preview_available(&self) -> bool {
+        xcpc_app::gpu_docs::is_gpu_available()
     }
 
     /// Speculatively pre-warms adjacent pages at base scale into the pixel cache.

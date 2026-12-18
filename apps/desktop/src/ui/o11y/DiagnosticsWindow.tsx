@@ -117,7 +117,7 @@ function MetricsTab() {
   const winMs = () => diagnosticsWindowMs();
   const anns = () => diagnosticsAnnotations();
 
-  const frameSeriesOpts = computed<SeriesOptions[]>(() => {
+  const frameSeriesOpts = computed((): SeriesOptions[] => {
     void colorScheme();
     return [
       { label: t("o11y.series.frameMs"), color: token("ring"), width: 1.5, fill: 0.08 },
@@ -163,7 +163,7 @@ function MetricsTab() {
     ];
   });
 
-  const cacheSeriesOpts = computed<SeriesOptions[]>(() => {
+  const cacheSeriesOpts = computed((): SeriesOptions[] => {
     void colorScheme();
     return [
       { label: t("o11y.series.cacheMb"), color: token("ring"), width: 1.5, fill: 0.1 },

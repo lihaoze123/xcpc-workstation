@@ -405,7 +405,7 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
     loadDirectory();
   }
 
-  const vpOptionEntries = computed<MenuEntry[]>(() => [
+  const vpOptionEntries = computed((): MenuEntry[] => [
     { id: "freeze", label: t("info.board.freezeOption"), checked: applyFreeze() },
     { separator: true, id: "sep" },
     { id: "rule:original", label: t("info.board.rule.original"), checked: ruleSet() === "original" },

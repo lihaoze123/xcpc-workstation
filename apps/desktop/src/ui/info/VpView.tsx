@@ -450,7 +450,7 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
     );
   }
 
-  const pinned = computed<PinnedRowConfig | null>(() => {
+  const pinned = computed((): PinnedRowConfig | null => {
     const row = virtualRow();
     if (!row) return null;
     return {

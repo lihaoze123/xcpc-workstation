@@ -11,6 +11,7 @@ import {
   colorScheme,
   computed,
   effect,
+  gpuView,
   pixelRatio,
   Scroll,
   signal,
@@ -54,6 +55,26 @@ import { popoverShadow } from "../theme";
 import { traceInteraction } from "../trace";
 
 import { CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE } from "../tokens";
+
+interface GpuPreviewSurfaceProps {
+  docKey: string;
+  zoom: number;
+  scrollY: number;
+  panX: number;
+  topPad: number;
+  gap: number;
+  dark: boolean;
+  revision: number;
+}
+
+const GpuPreviewSurface = gpuView<GpuPreviewSurfaceProps, { ready: { backend: string; mode: string } }>(
+  "xcpc/preview",
+  {
+    props: ["docKey", "zoom", "scrollY", "panX", "topPad", "gap", "dark", "revision"],
+    events: ["ready"],
+  },
+);
+
 type ViewportMemory = { zoom: number; scrollY: number; panX: number; autoFit: boolean; pageSizes: PageSize[] };
 
 // Kept across studio sessions: going back to a contest finds it where it was left.
@@ -354,6 +375,32 @@ export function PreviewCanvas(props: {
     return k === 1 && tx === 0 && ty === 0 ? "none" : `translate(${tx}px, ${ty}px) scale(${k})`;
   });
 
+  // Single-viewport Vello GPU preview state (`XCPC_PREVIEW_RENDERER=auto|gpu|cpu`).
+  // Stays inactive in CPU-forced mode or headless/no-GPU environments until the first GPU frame emits `ready`.
+  const gpuAllowed = (typeof preview.gpuPreviewMode === "function" ? preview.gpuPreviewMode() : "cpu") !== "cpu";
+  const gpuReady = signal(
+    gpuAllowed && (typeof preview.gpuPreviewAvailable === "function" ? preview.gpuPreviewAvailable() : false),
+  );
+  const gpuRevision = signal(0);
+  const gpuActive = computed(() => gpuAllowed && gpuReady());
+
+  const gpuCamera = computed(() => {
+    const l = live();
+    const r = resizeTransform();
+    const p = panOffset();
+    const k = l.k * r.k;
+    const tx = l.tx + r.tx + p.dx;
+    const ty = l.ty + r.ty + p.dy;
+    const z = zoom();
+    return {
+      zoom: z * k,
+      panX: tx + left() * k,
+      topPad: ty + topPad() * k,
+      gap: pageGap(z, isReader()) * k,
+      scrollY: scrollY(),
+    };
+  });
+
   const inset = () => props.inset ?? 0;
   const availableWidth = computed(() => pane().width - inset());
   /** Unobscured horizontal width available to the paper column when the Inspector drawer is open. */
@@ -378,12 +425,16 @@ export function PreviewCanvas(props: {
     // Read every dependency before deciding, so the effect tracks them all.
     const active = isActive();
     const curKey = key();
+    const usingGpu = gpuActive();
     const s = scale();
     const list = view();
     const isResizing = resizing();
     const isDragging = dragging();
     const liveK = live().k;
     if (!active || !curKey || curKey !== shownKey || isResizing || isDragging || liveK !== 1) return false;
+    // In single-viewport GPU mode, zoom/pan/scroll redraw vector scenes directly on the GPU
+    // without re-entering Typst compilation or CPU tile rasterization.
+    if (usingGpu) return curKey !== asked.key;
     if (curKey !== asked.key || s !== asked.scale || list.map((v) => v.page).join() !== asked.pages) return true;
     if (s <= BASE_SCALE) return false;
     return list.some((v) => {
@@ -635,7 +686,13 @@ export function PreviewCanvas(props: {
     const dpr = pixelRatio();
     let s: number;
     let list: PreviewView[];
-    if (isSwitch) {
+    const usingGpu = untracked(gpuActive);
+    if (usingGpu) {
+      // Scale <= 0 signals the Rust core to compile and publish vector scenes to `GPU_DOCS`
+      // while skipping CPU `tiny-skia` rasterization and PIXELS cache writes.
+      s = 0;
+      list = [];
+    } else if (isSwitch) {
       const saved = hasHud() ? viewports.get(reqKey) : undefined;
       if (saved && !saved.autoFit) {
         s = scaleFor(saved.zoom, dpr);
@@ -686,7 +743,9 @@ export function PreviewCanvas(props: {
       if (!stale) {
         lastCompileDurationMs = (result.compileMs ?? 0) + (result.renderMs ?? 0);
         applyResult(reqKey, result);
-        if (result.pages.length > 1) {
+        if (usingGpu) {
+          gpuRevision.set(untracked(gpuRevision) + 1);
+        } else if (result.pages.length > 1) {
           schedulePrewarm(
             reqKey,
             s,
@@ -1300,6 +1359,32 @@ export function PreviewCanvas(props: {
         }
       }}
     >
+      {/* Single-viewport Vello GPU surface: mounted only while active so inactive tabs release GPU buffers. */}
+      <If when={gpuAllowed && isActive()}>
+        <GpuPreviewSurface
+          docKey={key() ?? ""}
+          zoom={gpuCamera().zoom}
+          scrollY={gpuCamera().scrollY}
+          panX={gpuCamera().panX}
+          topPad={gpuCamera().topPad}
+          gap={gpuCamera().gap}
+          dark={colorScheme() === "dark"}
+          revision={gpuRevision()}
+          onReady={() => {
+            if (!untracked(gpuReady)) {
+              gpuReady.set(true);
+            }
+          }}
+          style={{
+            position: "absolute",
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            pointerEvents: "none",
+          }}
+        />
+      </If>
       <Scroll
         ref={(r) => (scroll = r)}
         style={{ flex: 1 }}
@@ -1394,22 +1479,27 @@ export function PreviewCanvas(props: {
           <Each of={pages()} key="index">
             {(page) => {
               const dark = () => colorScheme() === "dark";
+              const onGpu = () => gpuActive();
               return (
                 <View
                   style={{
                     width: page().width * zoom(),
                     height: page().height * zoom(),
                     transform: `translateX(${left()}px)`,
-                    backgroundColor: "#ffffff",
-                    borderWidth: 1,
+                    backgroundColor: onGpu() ? "transparent" : "#ffffff",
+                    borderWidth: onGpu() ? 0 : 1,
                     borderColor: dark() ? "rgba(0,0,0,0.45)" : "rgba(0,0,0,0.06)",
-                    boxShadow: dark()
-                      ? "0 4px 18px rgba(0,0,0,0.55)"
-                      : "0 2px 8px rgba(0,0,0,0.08)",
+                    boxShadow: onGpu()
+                      ? "none"
+                      : dark()
+                        ? "0 4px 18px rgba(0,0,0,0.55)"
+                        : "0 2px 8px rgba(0,0,0,0.08)",
                     overflow: "hidden",
                   }}
                 >
-                  <PageImage layers={page().layers} style={{ width: "100%", height: "100%" }} />
+                  <If when={!onGpu()}>
+                    <PageImage layers={page().layers} style={{ width: "100%", height: "100%" }} />
+                  </If>
                 </View>
               );
             }}

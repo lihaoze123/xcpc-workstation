@@ -942,7 +942,7 @@ export function WikiView(props: { active: boolean }) {
   );
 
 
-  const packMenuEntries = computed<MenuEntry[]>(() =>
+  const packMenuEntries = computed((): MenuEntry[] =>
     packs().map((p) => ({
       id: p.pack_id,
       label: p.name,

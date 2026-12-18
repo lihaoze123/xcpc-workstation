@@ -48,7 +48,7 @@ type VerifyKindOption = "self" | "library_checker" | "problem";
 
 export function SnippetStudio(props: { active: boolean }) {
   // Retain last active slug while SpaceStage slides out symmetrically.
-  const slug = computed<string>((prev) => activeSnippetStudio() ?? prev ?? "");
+  const slug = computed((prev: string | undefined): string => activeSnippetStudio() ?? prev ?? "");
   const payload = signal<SnippetDetailPayload | undefined>(undefined);
   const previewTemplate = signal<string>("trd-compact");
   const tab = signal<SnippetTab>("code");

@@ -80,7 +80,7 @@ All shortcuts below work in both the expanded view and the compact 96pt pill mod
 | Focus Mode | `Ctrl+Shift+F` | Publishing Studio. |
 | Save current file | `Ctrl+S` | Editor (in addition to 500 ms atomic auto-save). |
 | Export PDF | `Ctrl+E` | Publishing Studio / Team Reference Document (TRD) Studio (**Inline Code** inside the rich text editor). |
-| Find & Replace | `Ctrl+F` | Source Editor. |
+| Find & Replace | `Ctrl+F` / `Ctrl+H` | Rich text and Source editors. |
 | Heading 1–3 | `Ctrl+Alt+1` / `Ctrl+Alt+2` / `Ctrl+Alt+3` | Rich Text Editor. |
 | Bold | `Ctrl+B` | Rich Text Editor. |
 | Italic | `Ctrl+I` | Rich Text Editor. |

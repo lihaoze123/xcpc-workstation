@@ -25,6 +25,8 @@ pub mod fragment;
 mod overflow;
 mod packages;
 mod schema;
+#[cfg(feature = "vello-preview")]
+pub mod vello;
 
 pub use fragment::{
     FRAGMENT_TIMEOUT_MS, FragmentFormat, FragmentRenderOptions, FragmentTheme,
@@ -658,6 +660,12 @@ impl Compiled {
     ) -> Option<Vec<u128>> {
         let page = self.document.pages().get(page)?;
         Some(fingerprint::regions(page, pixel_per_pt, regions))
+    }
+
+    /// Returns the laid-out Typst page (0-based) for vector scene conversion.
+    #[cfg(feature = "vello-preview")]
+    pub fn page(&self, page: usize) -> Option<&typst_layout::Page> {
+        self.document.pages().get(page)
     }
 
     /// One page's size in points (0-based).

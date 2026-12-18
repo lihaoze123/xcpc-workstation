@@ -214,7 +214,7 @@ export const revision = signal(0);
  * this instead of `revision()` directly so background spaces do zero work during Studio edits.
  */
 export function activeRevision(active: () => boolean): () => number {
-  return computed<number>((prev) => {
+  return computed((prev: number | undefined): number => {
     if (!active()) return prev ?? untracked(revision);
     return revision();
   });

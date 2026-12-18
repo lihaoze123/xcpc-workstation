@@ -285,7 +285,7 @@ package_macos() {
   mkdir -p "$desk_stage"
   mkdir -p "$repo_root/apps/desktop/.nsh/rust"
   [[ -f "$repo_root/apps/desktop/.nsh/rust/Cargo.lock" ]] || cp "$repo_root/Cargo.lock" "$repo_root/apps/desktop/.nsh/rust/Cargo.lock"
-  (cd "$repo_root/apps/desktop" && nsh package --target macos --arch arm64 --app-version "$app_version" --icon "$app_icon" -o "$desk_stage")
+  (cd "$repo_root/apps/desktop" && nsh package --target macos --arch arm64 --app-version "$app_version" --icon "$app_icon" --sign - -o "$desk_stage")
 
   local app_bundle
   app_bundle=$(find "$desk_stage" -mindepth 1 -maxdepth 1 -type d -name '*.app' | head -n 1)

@@ -630,7 +630,7 @@ function PaletteBody(props: { anchored: boolean; width: number }) {
     });
   }
 
-  const wikiHits = computed<WikiPaletteHit[]>(() => {
+  const wikiHits = computed((): WikiPaletteHit[] => {
     if (!paletteOpen() || !spaceEnabled("info") || actionMode()) return [];
     const pref = wikiPrefix();
     const multiPack = wikiListPacks().length > 1;

@@ -59,7 +59,7 @@ Type `/` at the start of a line or after whitespace to open the block menu, filt
 
 ### One-Click Source
 
-**Source** at the top right of the editor switches to the Markdown source editor and **Rich text** switches back. The choice is shared by Notes, snippet notes, and the Publishing Studio, and it is remembered. The source editor has line numbers and `Ctrl+F` find and replace; prose and headings are in ink, markers such as `#`, `*`, and `$` are dimmed, and code blocks are syntax-colored. Font, size, line height, and ligatures are under **Settings → Appearance** (Editor Typography section).
+**Source** at the top right of the editor switches to the Markdown source editor and **Rich text** switches back. The choice is shared by Notes, snippet notes, and the Publishing Studio, and it is remembered; both modes support `Ctrl+F` find and `Ctrl+H` replace. The source editor has line numbers; prose and headings are in ink, markers such as `#`, `*`, and `$` are dimmed, and code blocks are syntax-colored. Font, size, line height, and ligatures are under **Settings → Appearance** (Editor Typography section).
 
 ## Samples & Assets
 

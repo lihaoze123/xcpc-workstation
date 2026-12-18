@@ -754,13 +754,13 @@ function CapsuleRow(props: { onCopy: () => void; copied: boolean }) {
 function BottomBar(props: { onCopy: () => void; copied: boolean }) {
   const running = () => benchBusy() !== undefined;
   // Phase 11E: rate the difficulty from the same menu; picking the checked level clears it.
-  const statusEntries = computed<MenuEntry[]>(() => [
+  const statusEntries = computed((): MenuEntry[] => [
     ...STATUSES.map((s) => ({ id: s, label: t(`training.practice.status.${s}`), checked: benchStatus() === s })),
     { separator: true, id: "sep-difficulty" },
     { header: true, id: "difficulty-header", label: t("difficulty.title") },
     ...DIFFICULTY_LEVELS.map((d) => ({ id: `difficulty:${d}`, label: difficultyLabel(d), level: d, checked: benchDifficulty() === d })),
   ]);
-  const moreEntries = computed<MenuEntry[]>(() => [
+  const moreEntries = computed((): MenuEntry[] => [
     { id: "page", label: t("bench.openPage"), icon: "externalLink", disabled: !benchDetail()?.meta.url },
     { id: "reveal", label: t("bench.revealDir"), icon: "folderOpen", disabled: !benchDetail()?.dir },
     { separator: true, id: "s1" },

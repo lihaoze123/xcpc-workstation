@@ -707,7 +707,7 @@ function SnippetDetailPane(props: {
   const noteBlocks = computed(() => notesRender()?.blocks ?? []);
   const noteFootnotes = computed(() => notesRender()?.footnotes ?? []);
 
-  const moreEntries = computed<MenuEntry[]>(() => [
+  const moreEntries = computed((): MenuEntry[] => [
     { id: "reveal", label: t("common.revealInFolder"), icon: "folderOpen" },
     { separator: true, id: "sep-del" },
     {
@@ -1150,7 +1150,7 @@ function TrdDetailPane(props: {
     bumpSnippetsRevision();
   }
 
-  const moreEntries = computed<MenuEntry[]>(() => [
+  const moreEntries = computed((): MenuEntry[] => [
     {
       id: "archive",
       label: archived() ? t("snippets.trd.unarchive") : t("snippets.trd.archive"),

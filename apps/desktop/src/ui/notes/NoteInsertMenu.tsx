@@ -11,7 +11,7 @@ export function NoteInsertMenu(props: {
   testID: string;
   onAction: (action: NoteInsertAction) => void;
 }) {
-  const entries = computed<MenuEntry[]>(() => [
+  const entries = computed((): MenuEntry[] => [
     { id: "image", label: t("notes.composer.insertImage"), icon: "image" },
     { id: "attachment", label: t("notes.composer.insertAttachment"), icon: "paperclip" },
     { id: "mention", label: t("notes.composer.insertMention"), icon: "atSign" },

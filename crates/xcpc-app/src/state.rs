@@ -438,6 +438,8 @@ impl State {
             }
         }
         if clear_pixels {
+            #[cfg(feature = "vello-preview")]
+            crate::gpu_docs::reclaim_all();
             if let Ok(mut snap) = self.snapshot.try_lock() {
                 *snap = None;
             }
@@ -1062,6 +1064,42 @@ impl State {
         }
         let CompilerState { cached, active, .. } = &mut *compiler;
         let cached = cached.as_mut().expect("cached above");
+
+        #[cfg(feature = "vello-preview")]
+        {
+            let doc_key = format!(
+                "{}:{}:{}",
+                cached.request.target, cached.request.id, cached.request.book
+            );
+            crate::gpu_docs::publish_compiled(&doc_key, &cached.compiled);
+
+            // When the desktop shell has confirmed GPU rendering (scale <= 0.0),
+            // skip CPU `tiny-skia` rasterization and 48 MiB PIXELS writes entirely.
+            if scale <= 0.0 {
+                let page_count = cached.compiled.page_count();
+                let mut pages = Vec::with_capacity(page_count);
+                for idx in 0..page_count {
+                    let (width, height) =
+                        cached.compiled.page_size(idx).unwrap_or((595.28, 841.89));
+                    pages.push(crate::PreviewPage {
+                        width,
+                        height,
+                        layers: Vec::new(),
+                    });
+                }
+                let (error, diagnostics, starts) = preview_report(&cached.report);
+                return PreviewResult {
+                    pages,
+                    error,
+                    diagnostics,
+                    starts,
+                    compile_ms,
+                    render_ms: 0.0,
+                    rendered: 0,
+                };
+            }
+        }
+
         let (mut result, cancelled) =
             rasterize_cached(self.id, active, cached, scale, view, cancel);
         result.compile_ms = compile_ms;
