@@ -5,7 +5,8 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use kurbo::{
-    Affine, BezPath, Cap, Dashes, Join, Point as KPoint, Rect as KRect, Shape as _, Stroke,
+    Affine, BezPath, Cap, Circle, Dashes, Join, PathEl, Point as KPoint, Rect as KRect, Shape as _,
+    Stroke,
 };
 use peniko::color::{AlphaColor, DynamicColor, Srgb};
 use peniko::{
@@ -345,12 +346,7 @@ fn convert_shape(
                 let item_size = bbox.size();
                 let brush =
                     convert_paint_brush(paint, transform, ctx, item_size, Some(bbox.min), false)?;
-                ops.push(PageOp::StrokePath {
-                    transform,
-                    stroke,
-                    brush,
-                    path,
-                });
+                emit_stroke_path(transform, stroke, brush, path, ops);
             }
         }
     }
@@ -545,6 +541,289 @@ fn to_alpha_color(color: &Color) -> AlphaColor<Srgb> {
     AlphaColor::new([r, g, b, a])
 }
 
+const ZERO_SEG_EPS: f64 = 1e-5;
+
+/// Emits stroke operations for `path`, expanding zero-length dashed dashes and zero-length
+/// subpaths with round/square caps into explicit filled geometry.
+///
+/// `vello 0.12.1`'s `PathEncoder` drops zero-length line segments (such as those produced by
+/// `kurbo::dash` for CJK emphasis dots: `dash: (array: (0em, 1em), phase: 0.5em), cap: "round"`),
+/// causing dotted underlines and zero-length capped dots to disappear on the GPU path.
+fn emit_stroke_path(
+    transform: Affine,
+    mut stroke: Stroke,
+    brush: PageBrush,
+    path: BezPath,
+    ops: &mut Vec<PageOp>,
+) {
+    let has_cap_geometry = stroke.start_cap != Cap::Butt || stroke.end_cap != Cap::Butt;
+    let has_zero_dash = !stroke.dash_pattern.is_empty()
+        && stroke
+            .dash_pattern
+            .iter()
+            .step_by(2)
+            .any(|&d| d <= ZERO_SEG_EPS);
+    let needs_split = has_cap_geometry
+        && (has_zero_dash
+            || (stroke.dash_pattern.is_empty() && path_has_zero_length_subpath(&path)));
+
+    if !needs_split {
+        ops.push(PageOp::StrokePath {
+            transform,
+            stroke,
+            brush,
+            path,
+        });
+        return;
+    }
+
+    let (normal_path, caps_fill_path) = if stroke.dash_pattern.is_empty() {
+        split_degenerate_subpaths(path.elements().iter().copied(), &stroke)
+    } else {
+        let dashed = kurbo::dash(
+            path.elements().iter().copied(),
+            stroke.dash_offset,
+            &stroke.dash_pattern,
+        );
+        let split = split_degenerate_subpaths(dashed, &stroke);
+        stroke.dash_pattern.clear();
+        stroke.dash_offset = 0.0;
+        split
+    };
+
+    if !normal_path.is_empty() && !caps_fill_path.is_empty() {
+        ops.push(PageOp::StrokePath {
+            transform,
+            stroke,
+            brush: brush.clone(),
+            path: normal_path,
+        });
+        ops.push(PageOp::FillPath {
+            transform,
+            fill_rule: Fill::NonZero,
+            brush,
+            path: caps_fill_path,
+        });
+    } else if !normal_path.is_empty() {
+        ops.push(PageOp::StrokePath {
+            transform,
+            stroke,
+            brush,
+            path: normal_path,
+        });
+    } else if !caps_fill_path.is_empty() {
+        ops.push(PageOp::FillPath {
+            transform,
+            fill_rule: Fill::NonZero,
+            brush,
+            path: caps_fill_path,
+        });
+    }
+}
+
+fn seg_is_nonzero(p0: KPoint, pts: &[KPoint]) -> bool {
+    pts.iter()
+        .any(|p| (p.x - p0.x).abs() > ZERO_SEG_EPS || (p.y - p0.y).abs() > ZERO_SEG_EPS)
+}
+
+fn path_has_zero_length_subpath(path: &BezPath) -> bool {
+    let mut start: Option<KPoint> = None;
+    let mut cur = KPoint::ORIGIN;
+    let mut has_draw = false;
+    let mut has_nonzero = false;
+
+    for &el in path.elements() {
+        match el {
+            PathEl::MoveTo(p) => {
+                if has_draw && !has_nonzero {
+                    return true;
+                }
+                start = Some(p);
+                cur = p;
+                has_draw = false;
+                has_nonzero = false;
+            }
+            PathEl::LineTo(p1) => {
+                has_draw = true;
+                if seg_is_nonzero(cur, &[p1]) {
+                    has_nonzero = true;
+                }
+                cur = p1;
+            }
+            PathEl::QuadTo(p1, p2) => {
+                has_draw = true;
+                if seg_is_nonzero(cur, &[p1, p2]) {
+                    has_nonzero = true;
+                }
+                cur = p2;
+            }
+            PathEl::CurveTo(p1, p2, p3) => {
+                has_draw = true;
+                if seg_is_nonzero(cur, &[p1, p2, p3]) {
+                    has_nonzero = true;
+                }
+                cur = p3;
+            }
+            PathEl::ClosePath => {
+                if let Some(s) = start {
+                    has_draw = true;
+                    if seg_is_nonzero(cur, &[s]) {
+                        has_nonzero = true;
+                    }
+                    if has_draw && !has_nonzero {
+                        return true;
+                    }
+                    cur = s;
+                }
+                has_draw = false;
+                has_nonzero = false;
+            }
+        }
+    }
+    has_draw && !has_nonzero
+}
+
+fn append_degenerate_cap(caps_fill_path: &mut BezPath, center: KPoint, stroke: &Stroke) {
+    let radius = stroke.width * 0.5;
+    if radius <= 0.0 || !radius.is_finite() {
+        return;
+    }
+    // Typst `FixedStroke` uses a single `cap` for both ends; handle asymmetric caps defensively.
+    let cap = if stroke.start_cap != Cap::Butt {
+        stroke.start_cap
+    } else {
+        stroke.end_cap
+    };
+    match cap {
+        Cap::Round => {
+            for el in Circle::new(center, radius).path_elements(0.001) {
+                caps_fill_path.push(el);
+            }
+        }
+        Cap::Square => {
+            let rect = KRect::from_center_size(center, (stroke.width, stroke.width));
+            for el in rect.path_elements(0.01) {
+                caps_fill_path.push(el);
+            }
+        }
+        Cap::Butt => {}
+    }
+}
+
+fn split_degenerate_subpaths(
+    elements: impl IntoIterator<Item = PathEl>,
+    stroke: &Stroke,
+) -> (BezPath, BezPath) {
+    let mut normal_path = BezPath::new();
+    let mut caps_fill_path = BezPath::new();
+    let mut subpath: Vec<PathEl> = Vec::new();
+    let mut start: Option<KPoint> = None;
+    let mut cur = KPoint::ORIGIN;
+    let mut has_draw = false;
+    let mut has_nonzero = false;
+
+    let flush = |subpath: &mut Vec<PathEl>,
+                 start: Option<KPoint>,
+                 has_draw: &mut bool,
+                 has_nonzero: &mut bool,
+                 normal_path: &mut BezPath,
+                 caps_fill_path: &mut BezPath| {
+        if *has_nonzero {
+            for &el in subpath.iter() {
+                normal_path.push(el);
+            }
+        } else if *has_draw && let Some(center) = start {
+            append_degenerate_cap(caps_fill_path, center, stroke);
+        }
+        subpath.clear();
+        *has_draw = false;
+        *has_nonzero = false;
+    };
+
+    for el in elements {
+        match el {
+            PathEl::MoveTo(p) => {
+                flush(
+                    &mut subpath,
+                    start,
+                    &mut has_draw,
+                    &mut has_nonzero,
+                    &mut normal_path,
+                    &mut caps_fill_path,
+                );
+                start = Some(p);
+                cur = p;
+                subpath.push(el);
+            }
+            PathEl::LineTo(p1) => {
+                if start.is_none() {
+                    start = Some(cur);
+                    subpath.push(PathEl::MoveTo(cur));
+                }
+                has_draw = true;
+                if seg_is_nonzero(cur, &[p1]) {
+                    has_nonzero = true;
+                }
+                cur = p1;
+                subpath.push(el);
+            }
+            PathEl::QuadTo(p1, p2) => {
+                if start.is_none() {
+                    start = Some(cur);
+                    subpath.push(PathEl::MoveTo(cur));
+                }
+                has_draw = true;
+                if seg_is_nonzero(cur, &[p1, p2]) {
+                    has_nonzero = true;
+                }
+                cur = p2;
+                subpath.push(el);
+            }
+            PathEl::CurveTo(p1, p2, p3) => {
+                if start.is_none() {
+                    start = Some(cur);
+                    subpath.push(PathEl::MoveTo(cur));
+                }
+                has_draw = true;
+                if seg_is_nonzero(cur, &[p1, p2, p3]) {
+                    has_nonzero = true;
+                }
+                cur = p3;
+                subpath.push(el);
+            }
+            PathEl::ClosePath => {
+                if let Some(s) = start {
+                    has_draw = true;
+                    if seg_is_nonzero(cur, &[s]) {
+                        has_nonzero = true;
+                    }
+                    subpath.push(el);
+                    flush(
+                        &mut subpath,
+                        Some(s),
+                        &mut has_draw,
+                        &mut has_nonzero,
+                        &mut normal_path,
+                        &mut caps_fill_path,
+                    );
+                    cur = s;
+                }
+            }
+        }
+    }
+
+    flush(
+        &mut subpath,
+        start,
+        &mut has_draw,
+        &mut has_nonzero,
+        &mut normal_path,
+        &mut caps_fill_path,
+    );
+
+    (normal_path, caps_fill_path)
+}
+
 fn to_kurbo_stroke(st: &FixedStroke) -> Stroke {
     let cap = match st.cap {
         LineCap::Butt => Cap::Butt,
@@ -568,8 +847,17 @@ fn to_kurbo_stroke(st: &FixedStroke) -> Stroke {
         } else {
             array.len()
         };
-        let pattern: Dashes = array.iter().map(|d| d.to_pt()).cycle().take(len).collect();
-        stroke = stroke.with_dashes(phase.to_pt(), pattern);
+        let pattern: Dashes = array
+            .iter()
+            .map(|d| d.to_pt().max(0.0))
+            .cycle()
+            .take(len)
+            .collect();
+        let period: f64 = pattern.iter().sum();
+        let phase_pt = phase.to_pt();
+        if period > 0.0 && period.is_finite() && phase_pt.is_finite() {
+            stroke = stroke.with_dashes(phase_pt, pattern);
+        }
     }
     stroke
 }
@@ -589,5 +877,181 @@ fn premultiply_rgba_in_place(bytes: &mut [u8]) {
             px[1] = ((u16::from(px[1]) * a + 127) / 255) as u8;
             px[2] = ((u16::from(px[2]) * a + 127) / 255) as u8;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Engine, FontOptions};
+
+    #[test]
+    fn zero_length_dotted_dash_emits_filled_circles_for_each_dot() {
+        // Mirrors `cnoi-classic.typ`'s CJK emphasis underline:
+        // 4 Chinese chars (4 * 12pt = 48pt), dash = (0pt, 12pt), phase = 6pt, round cap.
+        let mut line = BezPath::new();
+        line.move_to(KPoint::new(0.0, 0.0));
+        line.line_to(KPoint::new(48.0, 0.0));
+
+        let stroke = Stroke::new(1.2)
+            .with_caps(Cap::Round)
+            .with_dashes(6.0, [0.0, 12.0]);
+        let brush = PageBrush::Solid(AlphaColor::BLACK);
+        let mut ops = Vec::new();
+        emit_stroke_path(Affine::IDENTITY, stroke, brush, line, &mut ops);
+
+        assert_eq!(ops.len(), 1, "expected single batched FillPath for dots");
+        let PageOp::FillPath { path, .. } = &ops[0] else {
+            panic!("expected FillPath, got {:?}", ops[0]);
+        };
+
+        let mut centers = Vec::new();
+        let mut subpaths = 0usize;
+        for el in path.elements() {
+            if matches!(el, PathEl::MoveTo(_)) {
+                subpaths += 1;
+            }
+        }
+        assert_eq!(subpaths, 4, "expected 4 circular dot subpaths");
+
+        // Compute bbox of each circle subpath by splitting on MoveTo.
+        let mut cur = BezPath::new();
+        for &el in path.elements() {
+            if matches!(el, PathEl::MoveTo(_)) && !cur.is_empty() {
+                centers.push(cur.bounding_box().center());
+                cur = BezPath::new();
+            }
+            cur.push(el);
+        }
+        if !cur.is_empty() {
+            centers.push(cur.bounding_box().center());
+        }
+
+        let expected_x = [6.0, 18.0, 30.0, 42.0];
+        assert_eq!(centers.len(), expected_x.len());
+        for (c, &ex) in centers.iter().zip(&expected_x) {
+            assert!((c.x - ex).abs() < 1e-3, "dot x {} != {}", c.x, ex);
+            assert!(c.y.abs() < 1e-3, "dot y {} != 0", c.y);
+        }
+
+        // Verify Vello actually encodes path segments for these dots (unlike raw `scene.stroke`,
+        // which drops zero-length dash segments to 0 encoded segments).
+        let dot_scene = PageScene {
+            fingerprint: 0,
+            width_pt: 60.0,
+            height_pt: 20.0,
+            background: AlphaColor::WHITE,
+            ops,
+        };
+        let vello_scene = crate::vello::build_vello_scene(&dot_scene);
+        // Background fill + clip rect = 2 paths; dots add the 3rd path with 4*4 cubic segments.
+        assert!(
+            vello_scene.encoding().n_paths >= 3,
+            "expected dots encoded as a Vello path, got n_paths={}",
+            vello_scene.encoding().n_paths
+        );
+        assert!(
+            vello_scene.encoding().n_path_segments >= 16,
+            "expected >= 16 cubic segments for 4 circular dots, got {}",
+            vello_scene.encoding().n_path_segments
+        );
+    }
+
+    #[test]
+    fn mixed_dash_and_dot_splits_stroke_and_dot_fill() {
+        // Dash-dot pattern: 8pt dash, 4pt gap, 0pt dot, 4pt gap (period = 16pt).
+        let mut line = BezPath::new();
+        line.move_to(KPoint::new(0.0, 0.0));
+        line.line_to(KPoint::new(32.0, 0.0));
+
+        let stroke = Stroke::new(1.0)
+            .with_caps(Cap::Round)
+            .with_dashes(0.0, [8.0, 4.0, 0.0, 4.0]);
+        let brush = PageBrush::Solid(AlphaColor::BLACK);
+        let mut ops = Vec::new();
+        emit_stroke_path(Affine::IDENTITY, stroke, brush, line, &mut ops);
+
+        assert_eq!(ops.len(), 2, "expected normal StrokePath + dot FillPath");
+        assert!(matches!(
+            &ops[0],
+            PageOp::StrokePath { stroke, .. } if stroke.dash_pattern.is_empty()
+        ));
+        assert!(matches!(&ops[1], PageOp::FillPath { .. }));
+    }
+
+    #[test]
+    fn cnoi_classic_dotted_emphasis_converts_dots_to_vello_fill_ops() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let mut engine = Engine::new(&FontOptions::from_env(), Some(root));
+        engine.set_main(
+            r##"#import "/xcpc/defaults.typ": section, samples, subsection, runin
+#import "/templates/cnoi-classic.typ" as __xcpc_tpl
+#import "/templates/cnoi-classic.typ": *
+#__xcpc_tpl.render((
+  name: "NOI 模拟赛",
+  language: "chinese",
+  book: "statements",
+  single: true,
+  options: (
+    "cover": "off",
+    "dotted-emphasis": true,
+  ),
+  problems: ((
+    id: "a",
+    label: "A",
+    title: "测试题",
+    body: [其子树内的*不同颜色的个数*位于区间 $[l_i, r_i]$ 内。],
+  ),),
+))
+"##,
+        );
+        let compiled = engine.compile().expect("cnoi-classic compile failed");
+        let page = compiled.document.pages().first().expect("expected 1 page");
+        let mut cache = ConvertCache::default();
+        let scene = convert_page(1, page, &mut cache).expect("page must convert to Vello vector");
+
+        // "不同颜色的个数" = 7 CJK characters -> 7 filled circular emphasis dots.
+        let dot_fill_subpaths: usize = scene
+            .ops
+            .iter()
+            .filter_map(|op| match op {
+                PageOp::FillPath { path, .. } => {
+                    let count = path
+                        .elements()
+                        .iter()
+                        .filter(|el| matches!(el, PathEl::MoveTo(_)))
+                        .count();
+                    (count == 7).then_some(count)
+                }
+                _ => None,
+            })
+            .sum();
+        assert_eq!(
+            dot_fill_subpaths, 7,
+            "expected 7 emphasis dots converted to FillPath, ops: {:?}",
+            scene.ops
+        );
+    }
+
+    #[test]
+    fn zero_length_undashed_subpath_with_square_cap_emits_square_fill() {
+        let mut path = BezPath::new();
+        path.move_to(KPoint::new(10.0, 20.0));
+        path.line_to(KPoint::new(10.0, 20.0));
+
+        let stroke = Stroke::new(2.0).with_caps(Cap::Square);
+        let brush = PageBrush::Solid(AlphaColor::BLACK);
+        let mut ops = Vec::new();
+        emit_stroke_path(Affine::IDENTITY, stroke, brush, path, &mut ops);
+
+        assert_eq!(ops.len(), 1);
+        let PageOp::FillPath { path, .. } = &ops[0] else {
+            panic!("expected FillPath, got {:?}", ops[0]);
+        };
+        let bbox = path.bounding_box();
+        assert!((bbox.x0 - 9.0).abs() < 1e-6);
+        assert!((bbox.y0 - 19.0).abs() < 1e-6);
+        assert!((bbox.x1 - 11.0).abs() < 1e-6);
+        assert!((bbox.y1 - 21.0).abs() < 1e-6);
     }
 }
