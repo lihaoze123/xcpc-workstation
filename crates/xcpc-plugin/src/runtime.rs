@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use rquickjs::allocator::{Allocator, RustAllocator};
 use rquickjs::context::EvalOptions;
 use rquickjs::{CatchResultExt, CaughtError, Context, Ctx, Exception, Function, Runtime};
 use scraper::{Html, Selector};
@@ -263,6 +264,151 @@ const HOST_BOOTSTRAP_JS: &str = r#"
 })();
 "#;
 
+/// Enforces `SandboxLimits::memory_limit_bytes` deterministically across platforms
+/// and records `oom_hit` whenever an allocation is rejected.
+///
+/// QuickJS's `JS_ThrowOutOfMemory` tries to allocate an `InternalError("out of memory")`
+/// object, and falls back to throwing `JS_NULL` (`CaughtError::Value(Null)`) when the heap
+/// sits right at the limit. Tracking OOM directly at the allocator guarantees every
+/// memory-limit breach classifies as `PluginError::MemoryLimit` without false-positiving
+/// on an explicit `throw null;`.
+struct SandboxAllocator {
+    inner: RustAllocator,
+    limit_bytes: usize,
+    used_bytes: usize,
+    oom_hit: Arc<AtomicBool>,
+}
+
+impl SandboxAllocator {
+    fn new(limit_bytes: usize, oom_hit: Arc<AtomicBool>) -> Self {
+        Self {
+            inner: RustAllocator,
+            limit_bytes,
+            used_bytes: 0,
+            oom_hit,
+        }
+    }
+}
+
+unsafe impl Allocator for SandboxAllocator {
+    fn alloc(&mut self, size: usize) -> *mut u8 {
+        if size == 0 {
+            return std::ptr::null_mut();
+        }
+        if self.limit_bytes > 0 && self.used_bytes.saturating_add(size) > self.limit_bytes {
+            self.oom_hit.store(true, Ordering::SeqCst);
+            return std::ptr::null_mut();
+        }
+        let ptr = self.inner.alloc(size);
+        if ptr.is_null() {
+            self.oom_hit.store(true, Ordering::SeqCst);
+        } else {
+            // SAFETY: `ptr` was just returned by `RustAllocator::alloc`.
+            let actual = unsafe { RustAllocator::usable_size(ptr) };
+            self.used_bytes = self.used_bytes.saturating_add(actual);
+        }
+        ptr
+    }
+
+    fn calloc(&mut self, count: usize, size: usize) -> *mut u8 {
+        let Some(total) = count.checked_mul(size) else {
+            self.oom_hit.store(true, Ordering::SeqCst);
+            return std::ptr::null_mut();
+        };
+        if total == 0 {
+            return std::ptr::null_mut();
+        }
+        if self.limit_bytes > 0 && self.used_bytes.saturating_add(total) > self.limit_bytes {
+            self.oom_hit.store(true, Ordering::SeqCst);
+            return std::ptr::null_mut();
+        }
+        let ptr = self.inner.calloc(count, size);
+        if ptr.is_null() {
+            self.oom_hit.store(true, Ordering::SeqCst);
+        } else {
+            // SAFETY: `ptr` was just returned by `RustAllocator::calloc`.
+            let actual = unsafe { RustAllocator::usable_size(ptr) };
+            self.used_bytes = self.used_bytes.saturating_add(actual);
+        }
+        ptr
+    }
+
+    unsafe fn dealloc(&mut self, ptr: *mut u8) {
+        if ptr.is_null() {
+            return;
+        }
+        // SAFETY: Caller guarantees `ptr` came from this allocator (`RustAllocator`).
+        let actual = unsafe { RustAllocator::usable_size(ptr) };
+        self.used_bytes = self.used_bytes.saturating_sub(actual);
+        unsafe { self.inner.dealloc(ptr) };
+    }
+
+    unsafe fn realloc(&mut self, ptr: *mut u8, new_size: usize) -> *mut u8 {
+        if ptr.is_null() {
+            return self.alloc(new_size);
+        }
+        if new_size == 0 {
+            unsafe { self.dealloc(ptr) };
+            return std::ptr::null_mut();
+        }
+        // SAFETY: Caller guarantees `ptr` came from this allocator (`RustAllocator`).
+        let old_actual = unsafe { RustAllocator::usable_size(ptr) };
+        let projected = self
+            .used_bytes
+            .saturating_sub(old_actual)
+            .saturating_add(new_size);
+        if self.limit_bytes > 0 && projected > self.limit_bytes {
+            self.oom_hit.store(true, Ordering::SeqCst);
+            return std::ptr::null_mut();
+        }
+        let new_ptr = unsafe { self.inner.realloc(ptr, new_size) };
+        if new_ptr.is_null() {
+            self.oom_hit.store(true, Ordering::SeqCst);
+        } else {
+            let new_actual = unsafe { RustAllocator::usable_size(new_ptr) };
+            self.used_bytes = self
+                .used_bytes
+                .saturating_sub(old_actual)
+                .saturating_add(new_actual);
+        }
+        new_ptr
+    }
+
+    unsafe fn usable_size(ptr: *mut u8) -> usize
+    where
+        Self: Sized,
+    {
+        // SAFETY: Forwarded directly to `RustAllocator::usable_size`.
+        unsafe { RustAllocator::usable_size(ptr) }
+    }
+}
+
+fn create_sandbox_runtime(
+    limits: SandboxLimits,
+) -> Result<(Runtime, Arc<AtomicBool>, Arc<AtomicBool>)> {
+    let oom_hit = Arc::new(AtomicBool::new(false));
+    let rt = Runtime::new_with_alloc(SandboxAllocator::new(
+        limits.memory_limit_bytes,
+        Arc::clone(&oom_hit),
+    ))
+    .map_err(|e| PluginError::JsError(e.to_string()))?;
+    // Cap stack size to 1MB to guard against infinite recursion.
+    rt.set_max_stack_size(1024 * 1024);
+
+    let deadline = Instant::now() + limits.timeout;
+    let timed_out = Arc::new(AtomicBool::new(false));
+    let timed_out_flag = Arc::clone(&timed_out);
+    rt.set_interrupt_handler(Some(Box::new(move || {
+        if Instant::now() >= deadline {
+            timed_out_flag.store(true, Ordering::SeqCst);
+            true
+        } else {
+            false
+        }
+    })));
+    Ok((rt, timed_out, oom_hit))
+}
+
 pub struct PluginRuntime;
 
 impl PluginRuntime {
@@ -276,22 +422,7 @@ impl PluginRuntime {
         let plugin_id = host_ctx.manifest.id.clone();
         let limits = host_ctx.limits;
 
-        let rt = Runtime::new().map_err(|e| PluginError::JsError(e.to_string()))?;
-        rt.set_memory_limit(limits.memory_limit_bytes);
-        // Cap stack size to 1MB to guard against infinite recursion.
-        rt.set_max_stack_size(1024 * 1024);
-
-        let deadline = Instant::now() + limits.timeout;
-        let timed_out = Arc::new(AtomicBool::new(false));
-        let timed_out_flag = Arc::clone(&timed_out);
-        rt.set_interrupt_handler(Some(Box::new(move || {
-            if Instant::now() >= deadline {
-                timed_out_flag.store(true, Ordering::SeqCst);
-                true
-            } else {
-                false
-            }
-        })));
+        let (rt, timed_out, oom_hit) = create_sandbox_runtime(limits)?;
 
         let logs: Arc<Mutex<Vec<PluginLogEntry>>> = Arc::new(Mutex::new(Vec::new()));
         let last_host_error: Arc<Mutex<Option<PluginError>>> = Arc::new(Mutex::new(None));
@@ -366,6 +497,7 @@ impl PluginRuntime {
                                 &plugin_id,
                                 limits,
                                 &timed_out,
+                                &oom_hit,
                                 &last_host_error,
                                 e.to_string(),
                             ));
@@ -391,6 +523,7 @@ impl PluginRuntime {
                         &plugin_id,
                         limits,
                         &timed_out,
+                        &oom_hit,
                         &last_host_error,
                         e.to_string(),
                     )
@@ -401,6 +534,7 @@ impl PluginRuntime {
                     &plugin_id,
                     limits,
                     &timed_out,
+                    &oom_hit,
                     &last_host_error,
                     e.to_string(),
                 ));
@@ -423,20 +557,7 @@ impl PluginRuntime {
 
     /// Dry-run loads `source` inside the sandbox and returns the list of exported function names.
     pub fn list_exports(source: &str, host_ctx: &HostContext) -> Result<Vec<String>> {
-        let rt = Runtime::new().map_err(|e| PluginError::JsError(e.to_string()))?;
-        rt.set_memory_limit(host_ctx.limits.memory_limit_bytes);
-        rt.set_max_stack_size(1024 * 1024);
-        let deadline = Instant::now() + host_ctx.limits.timeout;
-        let timed_out = Arc::new(AtomicBool::new(false));
-        let timed_out_flag = Arc::clone(&timed_out);
-        rt.set_interrupt_handler(Some(Box::new(move || {
-            if Instant::now() >= deadline {
-                timed_out_flag.store(true, Ordering::SeqCst);
-                true
-            } else {
-                false
-            }
-        })));
+        let (rt, timed_out, oom_hit) = create_sandbox_runtime(host_ctx.limits)?;
         let ctx = Context::full(&rt).map_err(|e| PluginError::JsError(e.to_string()))?;
         let logs: Arc<Mutex<Vec<PluginLogEntry>>> = Arc::new(Mutex::new(Vec::new()));
         let last_err: Arc<Mutex<Option<PluginError>>> = Arc::new(Mutex::new(None));
@@ -469,6 +590,7 @@ impl PluginRuntime {
                     &host_ctx.manifest.id,
                     host_ctx.limits,
                     &timed_out,
+                    &oom_hit,
                     &last_err,
                     e.to_string(),
                 )
@@ -482,6 +604,7 @@ fn classify_js_error(
     plugin_id: &str,
     limits: SandboxLimits,
     timed_out: &AtomicBool,
+    oom_hit: &AtomicBool,
     last_host_error: &Mutex<Option<PluginError>>,
     msg: String,
 ) -> PluginError {
@@ -489,6 +612,12 @@ fn classify_js_error(
         return PluginError::Timeout {
             plugin_id: plugin_id.to_string(),
             timeout_ms: limits.timeout.as_millis() as u64,
+        };
+    }
+    if oom_hit.load(Ordering::SeqCst) {
+        return PluginError::MemoryLimit {
+            plugin_id: plugin_id.to_string(),
+            limit_bytes: limits.memory_limit_bytes,
         };
     }
     if let Some(host_err) = last_host_error.lock().unwrap().take() {

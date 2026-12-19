@@ -263,6 +263,40 @@ fn sandbox_enforces_memory_limit() {
         "expected MemoryLimit, got: {err:?}"
     );
     assert_eq!(err.code(), "MEMORY_LIMIT");
+
+    // Tight small-chunk growth (can leave too little headroom for QuickJS to allocate an Error
+    // object, causing it to throw JS_NULL) must still classify as MemoryLimit.
+    let tight_src = r#"
+        module.exports = {
+            blowUpTight() {
+                const chunks = [];
+                for (let i = 0; i < 10000; i++) {
+                    chunks.push("y".repeat(512));
+                }
+                return chunks.length;
+            }
+        };
+    "#;
+    let err = PluginRuntime::call_function(tight_src, "blowUpTight", &[], &host_ctx).unwrap_err();
+    assert!(
+        matches!(err, PluginError::MemoryLimit { .. }),
+        "expected MemoryLimit on tight OOM, got: {err:?}"
+    );
+
+    // Explicit `throw null;` must remain a JsError and never false-positive as MemoryLimit.
+    let throw_null_src = r#"
+        module.exports = {
+            throwNull() {
+                throw null;
+            }
+        };
+    "#;
+    let err =
+        PluginRuntime::call_function(throw_null_src, "throwNull", &[], &host_ctx).unwrap_err();
+    assert!(
+        matches!(err, PluginError::JsError(_)),
+        "expected JsError on explicit throw null, got: {err:?}"
+    );
 }
 
 #[test]
