@@ -1,8 +1,8 @@
 {
   "name": "XCPC Workstation",
   "id": "dev.xcpc.workstation",
-  "version": "0.13.0-rc.1",
-  "build": 54,
+  "version": "0.13.0-rc.2",
+  "build": 55,
   "rust": ".",
   "capabilities": {
     "webview": {

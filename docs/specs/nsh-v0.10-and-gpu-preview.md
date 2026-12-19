@@ -1,6 +1,6 @@
 # 规格：NSH v0.10 升级与单视口 Vello / `nsh-gpu` 预览渲染引擎
 
-> 状态：**阶段一与阶段二已落地（`v0.13.0-rc.0` → `v0.13.0-rc.1` 升级 NSH `0.10.1`、重构缩放/2D 漫游手感并放开 24× 上限），待正式版 `v0.13.0` 验收后归档至 `docs/archive/specs/`**（2026-12-18 `/grill-me` 深度对齐定稿）。本规格取代此前归档并延后的 [phase-6h-vello-preview.md](../archive/specs/phase-6h-vello-preview.md)：上游 `longbridge/nsh` `v0.10.0` 已补齐 Windows D3D12↔D3D11 零拷贝 `GpuView`、Linux/macOS `GpuView`、`GpuWaker` 并与 Vello 对齐至 `wgpu 30`，所有历史阻塞点均已解除。
+> 状态：**阶段一与阶段二已落地（`v0.13.0-rc.0` → `v0.13.0-rc.1` 升级 NSH `0.10.1`、重构缩放/2D 漫游手感并放开 24× 上限 → `v0.13.0-rc.2` 修复 GPU 预览零长度虚线/中文着重号渲染），待正式版 `v0.13.0` 验收后归档至 `docs/archive/specs/`**（2026-12-18 `/grill-me` 深度对齐定稿）。本规格取代此前归档并延后的 [phase-6h-vello-preview.md](../archive/specs/phase-6h-vello-preview.md)：上游 `longbridge/nsh` `v0.10.0` 已补齐 Windows D3D12↔D3D11 零拷贝 `GpuView`、Linux/macOS `GpuView`、`GpuWaker` 并与 Vello 对齐至 `wgpu 30`，所有历史阻塞点均已解除。
 
 ---
 
