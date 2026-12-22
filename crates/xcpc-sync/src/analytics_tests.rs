@@ -1963,3 +1963,125 @@ fn query_submissions_timeline_excludes_manual_logs_and_filters_by_problem_key() 
     assert_eq!(page.items[0].submission_id, "lg-p1000-old");
     assert_eq!(page.items[0].verdict, "WA");
 }
+
+#[test]
+fn rolling_heatmap_window_covers_372_days_across_year_boundary() {
+    let ws_dir = TempDir::new().unwrap();
+    init_workspace(ws_dir.path()).unwrap();
+    let ws = Workspace::open(ws_dir.path(), false).unwrap();
+
+    // 2026-01-04 is a Sunday: 371 days prior is 2024-12-29 (crossing 2026 -> 2025 -> 2024),
+    // and 372 days prior is 2024-12-28.
+    let now = ymd_to_unix_secs(2026, 1, 4) + 12 * 3600;
+    let day_secs = 86_400i64;
+    let today_start = ymd_to_unix_secs(2026, 1, 4);
+
+    let mut db = SyncDb::open_in_memory().unwrap();
+    let subs = vec![
+        // today_day - 372 (2024-12-28): outside rolling window
+        make_sub(
+            "codeforces",
+            "s-372",
+            "100A",
+            "Too Old",
+            None,
+            &[],
+            "AC",
+            today_start - 372 * day_secs + 3600,
+        ),
+        // today_day - 371 (2024-12-29): earliest included day
+        make_sub(
+            "codeforces",
+            "s-371",
+            "100B",
+            "Boundary Start",
+            None,
+            &[],
+            "AC",
+            today_start - 371 * day_secs + 3600,
+        ),
+        // today_day - 366 (2025-01-03): previously excluded when start was today_day - 365
+        make_sub(
+            "codeforces",
+            "s-366",
+            "100C",
+            "Leading Grid Day",
+            None,
+            &[],
+            "AC",
+            today_start - 366 * day_secs + 3600,
+        ),
+        // today_day (2026-01-04): latest included day
+        make_sub(
+            "codeforces",
+            "s-0",
+            "100D",
+            "Today",
+            None,
+            &[],
+            "AC",
+            today_start + 3600,
+        ),
+    ];
+    db.upsert_submissions("codeforces", &subs, "2026-01-04T12:00:00Z")
+        .unwrap();
+
+    // Manual training logs should share the exact same 372-day rolling window.
+    ws.append_training_log(&TrainingLogEntry::for_problem(
+        "2024-12-28T10:00:00Z",
+        Some("manual-372".into()),
+        None,
+        TrainingLogStatus::Ac,
+    ))
+    .unwrap();
+    ws.append_training_log(&TrainingLogEntry::for_problem(
+        "2024-12-30T10:00:00Z",
+        Some("manual-370".into()),
+        None,
+        TrainingLogStatus::Ac,
+    ))
+    .unwrap();
+
+    let cfg = SyncConfig::default();
+    let rolling = compute_training_dashboard(
+        &db,
+        &cfg,
+        Some(&ws),
+        &TrainingDashboardQuery {
+            window: TimeWindow::All,
+            heatmap_year: None,
+            tag_min_difficulty: None,
+            platform: None,
+            now_unix: Some(now),
+        },
+    )
+    .unwrap();
+
+    let dates: Vec<&str> = rolling.heatmap.iter().map(|c| c.date.as_str()).collect();
+    assert_eq!(
+        dates,
+        vec!["2024-12-29", "2024-12-30", "2025-01-03", "2026-01-04"]
+    );
+    assert!(!dates.contains(&"2024-12-28"));
+
+    // Explicit calendar-year filtering remains exact.
+    let explicit_2025 = compute_training_dashboard(
+        &db,
+        &cfg,
+        Some(&ws),
+        &TrainingDashboardQuery {
+            window: TimeWindow::All,
+            heatmap_year: Some(2025),
+            tag_min_difficulty: None,
+            platform: None,
+            now_unix: Some(now),
+        },
+    )
+    .unwrap();
+    let dates_2025: Vec<&str> = explicit_2025
+        .heatmap
+        .iter()
+        .map(|c| c.date.as_str())
+        .collect();
+    assert_eq!(dates_2025, vec!["2025-01-03"]);
+}

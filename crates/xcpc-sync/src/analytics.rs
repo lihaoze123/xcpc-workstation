@@ -345,7 +345,7 @@ pub fn compute_training_dashboard_with_resolver(
     let today_day = now_unix.div_euclid(SECS_PER_DAY);
     let (current_year, _, _) = days_to_ymd(today_day);
     let heatmap_year = query.heatmap_year.unwrap_or(current_year);
-    let rolling_heatmap_start = today_day - 365;
+    let rolling_heatmap_start = today_day - 371;
     let window_cutoff = query.window.cutoff_unix(now_unix);
     let week_cutoff = now_unix - 7 * SECS_PER_DAY;
     let month_cutoff = now_unix - 30 * SECS_PER_DAY;
