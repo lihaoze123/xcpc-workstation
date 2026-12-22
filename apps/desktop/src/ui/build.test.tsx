@@ -838,3 +838,38 @@ describe("Studio Inspector right-inset reservation", () => {
     expect(shouldReserveInspectorInset({ inspectorOpen: true, previewHidden: true, isAuthoring: true, containerWidth: 0 })).toBe(true);
   });
 });
+
+describe("Contestant attachments inspection data", () => {
+  test("parses attachment list and detects missing files cleanly", () => {
+    const raw = JSON.stringify({
+      problem_id: "guess",
+      has_package: true,
+      package_hash: "abc",
+      freshness: { status: "verified_fresh" },
+      checker: "wcmp",
+      files: {},
+      expanded_tests: [],
+      attachments: [
+        {
+          file: "attachments/local_interactor.cpp",
+          name: "interactor.cpp",
+          export_name: "interactor.cpp",
+          exists: true,
+          size_bytes: 2048,
+        },
+        {
+          file: "attachments/missing.py",
+          name: null,
+          export_name: "missing.py",
+          exists: false,
+          size_bytes: null,
+        },
+      ],
+    });
+    const parsed = JSON.parse(raw) as import("./studio/buildLogic").PackageInspectionData;
+    expect(parsed.attachments?.length).toBe(2);
+    expect(parsed.attachments?.[0]?.export_name).toBe("interactor.cpp");
+    expect(formatBytesCompact(parsed.attachments?.[0]?.size_bytes ?? 0)).toBe("2.0 KB");
+    expect(parsed.attachments?.some((a) => !a.exists)).toBe(true);
+  });
+});
