@@ -3,6 +3,7 @@
 import type { Bounds, JSX, StyleProp, ViewStyle } from "nsh";
 import type { RichEditorSession, RichNodeJSON, RichRange } from "nsh/base";
 import { locale } from "../i18n";
+import type { ResolvedImageAsset } from "../workspaceAsset";
 import type { PublishLanguage } from "./slashTint";
 
 export type RichEditorMode = "stream" | "block";
@@ -56,8 +57,8 @@ export interface RichMarkdownEditorProps {
   onMentionState?: (state: MentionTriggerState | null) => void;
   /** Renders the `@` picker inside `RichEditor`'s `bubbleMenu` so it follows scrolling natively. */
   renderMentionMenu?: (state: MentionTriggerState) => JSX.Element;
-  /** Resolves a Markdown image `src` (e.g. `./assets/a.png`) to a displayable URI/path. */
-  resolveImageSrc?: (src: string) => string | undefined;
+  /** Resolves a Markdown image `src` (e.g. `./assets/a.png`) to a displayable URI or resolved asset. */
+  resolveImageSrc?: (src: string) => string | ResolvedImageAsset | undefined;
   /** Invoked when the user triggers image insertion from `/` or `+` menu. */
   onInsertImage?: () => void | Promise<void>;
   /** Handles pasted image bytes; return the saved relative path to insert an `image` node. */

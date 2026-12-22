@@ -5366,3 +5366,88 @@ fn practice_read_source_sandbox_and_128kib_cap() {
     let outside = app.practice_read_source(ws_dir.0.display().to_string());
     assert!(!outside.ok);
 }
+
+#[test]
+fn read_workspace_asset_loads_images_with_dimensions_and_enforces_sandbox_and_size_cap() {
+    let data = TempDir::new("xcpc-app-ws-asset-data");
+    let ws_dir = TempDir::new("xcpc-app-ws-asset");
+    let outside_dir = TempDir::new("xcpc-app-ws-asset-outside");
+    let app = crate::AppController::new(Some(data.0.display().to_string()));
+
+    // Before opening a workspace, returns no_workspace error.
+    let no_ws = app.read_workspace_asset("problems/a/assets/example.png".into());
+    assert!(!no_ws.ok);
+    assert_eq!(no_ws.code.as_deref(), Some("no_workspace"));
+
+    // Create a minimal workspace with a PNG and an SVG under problems/a/assets/.
+    std::fs::write(ws_dir.0.join(xcpc_storage::WORKSPACE_FILE), "version = 1\n").unwrap();
+    let assets_dir = ws_dir.0.join("problems/a/assets");
+    std::fs::create_dir_all(&assets_dir).unwrap();
+
+    // Valid 1x1 PNG
+    let png_bytes: &[u8] = &[
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x02, 0x08, 0x06, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00,
+    ];
+    std::fs::write(assets_dir.join("example.png"), png_bytes).unwrap();
+
+    // Valid SVG with explicit width/height
+    let svg_bytes = br#"<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180" viewBox="0 0 320 180"><rect width="320" height="180" fill="red"/></svg>"#;
+    std::fs::write(assets_dir.join("diagram.svg"), svg_bytes).unwrap();
+
+    assert!(
+        app.open_workspace(ws_dir.0.display().to_string(), false)
+            .error
+            .is_none()
+    );
+
+    // PNG loads with accurate dimensions and base64 payload (also tolerates ./ and backslashes).
+    let png_res = report(&app.read_workspace_asset("./problems\\a\\assets\\example.png".into()));
+    assert_eq!(png_res["mime_type"], "image/png");
+    assert_eq!(png_res["width"], 3);
+    assert_eq!(png_res["height"], 2);
+    use base64::Engine as _;
+    let decoded = base64::engine::general_purpose::STANDARD
+        .decode(png_res["base64"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(decoded, png_bytes);
+
+    // SVG loads with accurate dimensions and image/svg+xml MIME type.
+    let svg_res = report(&app.read_workspace_asset("problems/a/assets/diagram.svg".into()));
+    assert_eq!(svg_res["mime_type"], "image/svg+xml");
+    assert_eq!(svg_res["width"], 320);
+    assert_eq!(svg_res["height"], 180);
+
+    // Missing file returns not_found.
+    let missing = app.read_workspace_asset("problems/a/assets/missing.png".into());
+    assert!(!missing.ok);
+    assert_eq!(missing.code.as_deref(), Some("not_found"));
+
+    // Path traversal & absolute paths are rejected.
+    let traversal = app.read_workspace_asset("problems/a/../../outside.png".into());
+    assert!(!traversal.ok);
+    let abs = app.read_workspace_asset("/etc/passwd".into());
+    assert!(!abs.ok);
+    let empty = app.read_workspace_asset("   ".into());
+    assert!(!empty.ok);
+
+    // Symlink escaping workspace is rejected.
+    #[cfg(unix)]
+    {
+        let secret = outside_dir.0.join("secret.png");
+        std::fs::write(&secret, png_bytes).unwrap();
+        let link = assets_dir.join("escape.png");
+        std::os::unix::fs::symlink(&secret, &link).unwrap();
+        let escaped = app.read_workspace_asset("problems/a/assets/escape.png".into());
+        assert!(!escaped.ok);
+    }
+
+    // Oversized (> 16 MiB) asset is rejected with too_large.
+    let huge = assets_dir.join("huge.png");
+    let huge_file = std::fs::File::create(&huge).unwrap();
+    huge_file.set_len(16 * 1024 * 1024 + 1).unwrap();
+    let too_big = app.read_workspace_asset("problems/a/assets/huge.png".into());
+    assert!(!too_big.ok);
+    assert_eq!(too_big.code.as_deref(), Some("too_large"));
+}

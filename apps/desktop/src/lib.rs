@@ -1557,6 +1557,12 @@ impl Preview {
             .into()
     }
 
+    /// Reads an image/asset inside the active workspace as `{ mime_type, base64, width?, height? }`
+    /// so `<Image>` renders local files safely as `data:` URIs under NSH's capability sandbox.
+    pub fn read_workspace_asset(&self, rel_path: String) -> JsonReportResultJs {
+        self.app.read_workspace_asset(rel_path).into()
+    }
+
     // ---- Contest composition, overrides, stats, freeze & unfreeze ----------------------
 
     /// Loads full contest metadata and per-item effective/original values with override flags.

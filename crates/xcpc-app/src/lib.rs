@@ -736,6 +736,11 @@ impl AppController {
         )
     }
 
+    /// Reads an image/asset inside the active workspace as `{ mime_type, base64, width?, height? }`.
+    pub fn read_workspace_asset(&self, rel_path: String) -> JsonReportResultJs {
+        self.state.read_workspace_asset(&rel_path)
+    }
+
     // ---- Contest composition, overrides, stats, freeze & unfreeze ----------------------
 
     /// Loads full contest metadata and per-item effective/original values with override flags.

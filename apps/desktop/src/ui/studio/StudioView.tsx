@@ -36,6 +36,11 @@ import {
   type RegisteredExporter,
 } from "../tools/types";
 import {
+  clearWorkspaceAssetCache,
+  resolveWorkspaceImageSrc,
+  type ResolvedImageAsset,
+} from "../workspaceAsset";
+import {
   activeRevision,
   aiPanelRightInset,
   book as storeBook,
@@ -940,13 +945,16 @@ export function StudioView(props: { active: boolean }) {
     });
   }
 
-  /** A Markdown image's file on disk: relative to the file's folder, never outside the workspace. */
-  function resolveAssetSrc(filePath: string, src: string): string | undefined {
-    const root = untracked(info).root;
-    const rel = src.trim().replace(/^\.\//, "");
-    if (!root || !rel || /^[a-z]+:/i.test(rel) || rel.startsWith("/") || rel.split("/").includes("..")) return undefined;
-    const dir = filePath.includes("/") ? filePath.slice(0, filePath.lastIndexOf("/") + 1) : "";
-    return `${root}/${dir}${rel}`;
+  effect(() => {
+    void info().root;
+    void assetsRefreshSeq();
+    clearWorkspaceAssetCache();
+  });
+
+  /** Loads a Markdown image inside the active workspace as a data URI + natural dimensions via Core. */
+  function resolveAssetSrc(filePath: string, src: string): ResolvedImageAsset | undefined {
+    const epoch = `${rev()}:${assetsRefreshSeq()}`;
+    return resolveWorkspaceImageSrc(filePath, src, epoch);
   }
 
   /** Opens the file of `loc` in the editor: its problem and its tab. */
