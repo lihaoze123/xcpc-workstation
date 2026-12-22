@@ -2009,3 +2009,191 @@ fn feed_render_preserves_cjk_soft_breaks_and_br_sanitization() {
         "中文第一行中文第二行"
     );
 }
+
+#[test]
+fn http_fetcher_reuses_keep_alive_connections_sequential_and_batched() {
+    use std::io::{BufRead, BufReader};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    struct KeepAliveServer {
+        base_url: String,
+        accepted: Arc<AtomicUsize>,
+        stop: Arc<AtomicBool>,
+        addr: std::net::SocketAddr,
+        accept_handle: Option<thread::JoinHandle<()>>,
+    }
+
+    impl KeepAliveServer {
+        fn start(per_request_delay: Duration) -> Self {
+            let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+            let addr = listener.local_addr().expect("local addr");
+            let accepted = Arc::new(AtomicUsize::new(0));
+            let stop = Arc::new(AtomicBool::new(false));
+            let accepted_clone = Arc::clone(&accepted);
+            let stop_clone = Arc::clone(&stop);
+
+            let accept_handle = thread::spawn(move || {
+                let mut workers = Vec::new();
+                while !stop_clone.load(Ordering::Relaxed) {
+                    let Ok((stream, _)) = listener.accept() else {
+                        break;
+                    };
+                    if stop_clone.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    accepted_clone.fetch_add(1, Ordering::SeqCst);
+                    let worker_stop = Arc::clone(&stop_clone);
+                    workers.push(thread::spawn(move || {
+                        let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
+                        let mut writer = match stream.try_clone() {
+                            Ok(s) => s,
+                            Err(_) => return,
+                        };
+                        let mut reader = BufReader::new(stream);
+                        loop {
+                            if worker_stop.load(Ordering::Relaxed) {
+                                break;
+                            }
+                            let mut request_line = String::new();
+                            match reader.read_line(&mut request_line) {
+                                Ok(0) => break,
+                                Ok(_) => {}
+                                Err(e)
+                                    if matches!(
+                                        e.kind(),
+                                        std::io::ErrorKind::WouldBlock
+                                            | std::io::ErrorKind::TimedOut
+                                    ) =>
+                                {
+                                    continue;
+                                }
+                                Err(_) => break,
+                            }
+                            let mut close_requested = false;
+                            loop {
+                                let mut header = String::new();
+                                match reader.read_line(&mut header) {
+                                    Ok(0) => {
+                                        close_requested = true;
+                                        break;
+                                    }
+                                    Ok(_) => {
+                                        if header == "\r\n" || header == "\n" {
+                                            break;
+                                        }
+                                        if header
+                                            .to_ascii_lowercase()
+                                            .starts_with("connection: close")
+                                        {
+                                            close_requested = true;
+                                        }
+                                    }
+                                    Err(_) => {
+                                        close_requested = true;
+                                        break;
+                                    }
+                                }
+                            }
+                            if !per_request_delay.is_zero() {
+                                thread::sleep(per_request_delay);
+                            }
+                            let body = b"ok";
+                            let conn_header = if close_requested {
+                                "close"
+                            } else {
+                                "keep-alive"
+                            };
+                            let resp = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: {conn_header}\r\n\r\n",
+                                body.len()
+                            );
+                            if writer.write_all(resp.as_bytes()).is_err()
+                                || writer.write_all(body).is_err()
+                                || writer.flush().is_err()
+                            {
+                                break;
+                            }
+                            if close_requested {
+                                break;
+                            }
+                        }
+                    }));
+                }
+                for worker in workers {
+                    let _ = worker.join();
+                }
+            });
+
+            Self {
+                base_url: format!("http://127.0.0.1:{}", addr.port()),
+                accepted,
+                stop,
+                addr,
+                accept_handle: Some(accept_handle),
+            }
+        }
+
+        fn accepted_count(&self) -> usize {
+            self.accepted.load(Ordering::SeqCst)
+        }
+    }
+
+    impl Drop for KeepAliveServer {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::SeqCst);
+            let _ = std::net::TcpStream::connect(self.addr);
+            if let Some(handle) = self.accept_handle.take() {
+                let _ = handle.join();
+            }
+        }
+    }
+
+    let opts = FetchOptions {
+        etag: None,
+        last_modified: None,
+        max_bytes: 1024,
+    };
+
+    // 1. Sequential calls across separate HttpFetcher::new() instances reuse a single TCP connection.
+    let seq_server = KeepAliveServer::start(Duration::ZERO);
+    let fetcher_a = HttpFetcher::new();
+    let fetcher_b = HttpFetcher::shared();
+    for idx in 0..4 {
+        let fetcher = if idx % 2 == 0 { &fetcher_a } else { &fetcher_b };
+        let outcome = fetcher
+            .fetch(&format!("{}/item-{idx}", seq_server.base_url), &opts)
+            .expect("sequential keep-alive fetch");
+        assert!(matches!(outcome, FetchOutcome::Ok { ref body, .. } if body == b"ok"));
+    }
+    assert_eq!(
+        seq_server.accepted_count(),
+        1,
+        "expected 4 sequential requests across shared HttpFetcher instances to reuse 1 TCP connection"
+    );
+
+    // 2. Concurrent same-host waves reuse pooled idle connections (>= 4 per host).
+    let batch_server = KeepAliveServer::start(Duration::from_millis(40));
+    let batch_fetcher = HttpFetcher::with_fresh_pool();
+    for wave in 0..2 {
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..3)
+                .map(|idx| {
+                    let url = format!("{}/wave-{wave}-{idx}", batch_server.base_url);
+                    let fetcher = &batch_fetcher;
+                    let opts = &opts;
+                    scope.spawn(move || fetcher.fetch(&url, opts))
+                })
+                .collect();
+            for handle in handles {
+                let outcome = handle.join().expect("worker join").expect("batched fetch");
+                assert!(matches!(outcome, FetchOutcome::Ok { ref body, .. } if body == b"ok"));
+            }
+        });
+    }
+    assert!(
+        batch_server.accepted_count() <= 3,
+        "expected 2 waves of 3 requests (6 total) to reuse at most 3 connections, got {}",
+        batch_server.accepted_count()
+    );
+}
