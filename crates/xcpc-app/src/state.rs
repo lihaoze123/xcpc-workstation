@@ -2282,6 +2282,26 @@ impl State {
         }
     }
 
+    pub fn remove_problem_from_contest(&self, contest_id: &str, problem_id: &str) -> ActionResult {
+        let ws = self.core.lock().unwrap().workspace.clone();
+        let Some(ws) = ws else {
+            return ActionResult::err("no_workspace", "no workspace open");
+        };
+        match ws.remove_problem_from_contest(contest_id, problem_id) {
+            Ok(_) => {
+                let _ = self
+                    .core
+                    .lock()
+                    .unwrap()
+                    .index
+                    .refresh_contest(&ws, contest_id);
+                self.invalidate_cache();
+                ActionResult::ok()
+            }
+            Err(e) => ActionResult::from_storage_err(e),
+        }
+    }
+
     pub fn update_contest_meta(&self, id: &str, patch: ContestMetaPatchJs) -> ActionResult {
         let ws = self.core.lock().unwrap().workspace.clone();
         let Some(ws) = ws else {

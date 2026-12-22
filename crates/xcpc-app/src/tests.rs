@@ -1063,6 +1063,97 @@ fn contest_compose_override_stats_freeze_and_unfreeze() {
 }
 
 #[test]
+fn remove_problem_from_contest_relabels_handles_missing_and_respects_frozen() {
+    let (dir, preview) = init_temp_preview("contest-remove-problem");
+
+    for (id, title) in [("pa", "Alpha"), ("pb", "Beta"), ("pc", "Gamma")] {
+        assert!(preview.create_problem(id.into(), title.into()).ok);
+        let stmt = format!(
+            "题目 {title} 正文。\n\n## 输入格式\n\n一个整数 $n$。\n\n## 输出格式\n\n输出答案。\n"
+        );
+        assert!(
+            preview
+                .save(format!("problems/{id}/statement.md"), stmt, None)
+                .ok
+        );
+    }
+
+    assert!(
+        preview
+            .create_contest("r1".into(), "Spring Round".into())
+            .ok
+    );
+    assert!(
+        preview
+            .compose_contest("r1".into(), vec!["pa".into(), "pb".into(), "pc".into()])
+            .ok
+    );
+    assert!(
+        preview
+            .set_override(
+                "r1".into(),
+                "C".into(),
+                OverridePatchJs {
+                    title: Patch::Set("Gamma Override".into()),
+                    ..Default::default()
+                },
+            )
+            .ok
+    );
+
+    // 1. Normal removal: removing pb relabels pa->A, pc->B while preserving pc's override,
+    //    and unblocks deleting pb from the library.
+    assert!(
+        preview
+            .remove_problem_from_contest("r1".into(), "pb".into())
+            .ok
+    );
+    let detail = preview.contest_detail("r1".into());
+    let labels_and_ids: Vec<(String, String)> = detail
+        .items
+        .iter()
+        .map(|i| (i.label.clone(), i.id.clone()))
+        .collect();
+    assert_eq!(
+        labels_and_ids,
+        vec![
+            ("A".to_owned(), "pa".to_owned()),
+            ("B".to_owned(), "pc".to_owned()),
+        ]
+    );
+    assert!(detail.items[1].overridden_title);
+    assert_eq!(detail.items[1].title, "Gamma Override");
+    assert!(preview.delete_problem("pb".into()).ok);
+
+    // 2. Missing problem removal: deleting problems/pc externally leaves a broken reference;
+    //    remove_problem_from_contest still removes it cleanly.
+    std::fs::remove_dir_all(dir.0.join("problems/pc")).unwrap();
+    assert!(
+        preview
+            .remove_problem_from_contest("r1".into(), "pc".into())
+            .ok
+    );
+    let after_missing = preview.contest_detail("r1".into());
+    assert_eq!(after_missing.items.len(), 1);
+    assert_eq!(after_missing.items[0].id, "pa");
+    assert_eq!(after_missing.items[0].label, "A");
+
+    // 3. Frozen contest rejection.
+    let frozen = preview.state.freeze_contest("r1");
+    assert!(frozen.ok, "freeze failed: {:?}", frozen.error);
+    let frozen_rm = preview.remove_problem_from_contest("r1".into(), "pa".into());
+    assert!(!frozen_rm.ok);
+    assert_eq!(frozen_rm.code.as_deref(), Some("contest_frozen"));
+
+    // 4. Archived contest rejection.
+    assert!(preview.unfreeze_contest("r1".into()).ok);
+    assert!(preview.set_contest_archived("r1".into(), true).ok);
+    let archived_rm = preview.remove_problem_from_contest("r1".into(), "pa".into());
+    assert!(!archived_rm.ok);
+    assert_eq!(archived_rm.code.as_deref(), Some("contest_archived"));
+}
+
+#[test]
 fn fuzzy_jump_frecency_and_prefs_persistence() {
     let data = TempDir::new("prefs-frecency");
     let ws = TempDir::new("ws-frecency");

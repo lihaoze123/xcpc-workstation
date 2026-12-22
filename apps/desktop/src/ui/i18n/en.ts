@@ -104,6 +104,7 @@ export const en: Record<MessageKey, string> = {
   "ctx.pasteImage": "Paste image",
   "ctx.importImage": "Import image",
   "ctx.reorderContest": "Reorder problems",
+  "ctx.removeContestProblem": "Remove problem from contest",
   "ctx.copyMarkdownWithSamples": "Copy Markdown with samples",
   "ctx.archiveContest": "Archive contest",
   "ctx.unarchiveContest": "Unarchive contest",
@@ -240,6 +241,8 @@ export const en: Record<MessageKey, string> = {
   "contests.pickProblems": "Pick from Library",
   "contests.newProblemAddEllipsis": "New Problem & Add…",
   "contests.newProblemAdd": "New Problem & Add",
+  "contests.removeProblem": "Remove from Contest",
+  "contests.removedProblemToast": "Removed \"{title}\" from contest (kept in library)",
   "contests.emptyTitle": "No contests yet",
   "contests.emptyHint": "Create a contest, then add problems from your library",
   "contests.noActiveTitle": "No active contests",
@@ -293,6 +296,9 @@ export const en: Record<MessageKey, string> = {
   "dialogs.deleteProblem.blockedDesc": "It is still used by these draft contests. Remove it first:",
   "dialogs.deleteProblem.confirmTitle": "Delete \"{title}\"?",
   "dialogs.deleteProblem.confirmDesc": "Statement, samples, editorial, and code will be permanently removed.",
+  "dialogs.removeContestProblem.title": "Remove \"{title}\" from contest?",
+  "dialogs.removeContestProblem.desc": "Contest-specific overrides for this problem (title, limits, or layout options) will be cleared. The problem itself stays in your library.",
+  "dialogs.removeContestProblem.confirm": "Remove",
 
   // ── Pick Problems Modal ────────────────────────────────────────────────────
   "pickProblems.title": "Pick from Library",

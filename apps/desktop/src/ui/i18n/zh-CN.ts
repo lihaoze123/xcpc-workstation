@@ -102,6 +102,7 @@ export const zhCN = {
   "ctx.pasteImage": "粘贴图片",
   "ctx.importImage": "导入图片",
   "ctx.reorderContest": "调整题序",
+  "ctx.removeContestProblem": "从比赛中移除题目",
   "ctx.copyMarkdownWithSamples": "复制带样例 Markdown",
   "ctx.archiveContest": "归档比赛",
   "ctx.unarchiveContest": "取消归档",
@@ -238,6 +239,8 @@ export const zhCN = {
   "contests.pickProblems": "从题库挑题",
   "contests.newProblemAddEllipsis": "新建题目加入…",
   "contests.newProblemAdd": "新建题目加入",
+  "contests.removeProblem": "从比赛中移除",
+  "contests.removedProblemToast": "已从比赛中移除「{title}」，题库中的原题已保留",
   "contests.emptyTitle": "还没有比赛",
   "contests.emptyHint": "新建一场比赛，再从题库里挑题加进来",
   "contests.noActiveTitle": "没有进行中的比赛",
@@ -291,6 +294,9 @@ export const zhCN = {
   "dialogs.deleteProblem.blockedDesc": "它仍在以下未定稿的比赛中，请先从中移除：",
   "dialogs.deleteProblem.confirmTitle": "删除「{title}」？",
   "dialogs.deleteProblem.confirmDesc": "题面、样例、题解和代码会一起删掉，无法恢复。",
+  "dialogs.removeContestProblem.title": "从比赛中移除「{title}」？",
+  "dialogs.removeContestProblem.desc": "该题在这场比赛里的自定义覆写（标题、限制或版式选项）将被清除，题库中的原题会保留。",
+  "dialogs.removeContestProblem.confirm": "移除",
 
   // ── Pick Problems Modal ────────────────────────────────────────────────────
   "pickProblems.title": "从题库挑题",
