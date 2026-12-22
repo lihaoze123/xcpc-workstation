@@ -267,9 +267,28 @@ pub fn ensure_config_file(data_dir: Option<&Path>) -> Result<PathBuf, String> {
 }
 
 #[cfg(feature = "client")]
+struct SharedKeyringBackend(std::sync::Arc<dyn crate::credentials::KeyringBackend>);
+
+#[cfg(feature = "client")]
+impl crate::credentials::KeyringBackend for SharedKeyringBackend {
+    fn get(&self, service: &str, user: &str) -> Result<Option<String>, String> {
+        self.0.get(service, user)
+    }
+
+    fn set(&self, service: &str, user: &str, secret: &str) -> Result<(), String> {
+        self.0.set(service, user, secret)
+    }
+
+    fn delete(&self, service: &str, user: &str) -> Result<(), String> {
+        self.0.delete(service, user)
+    }
+}
+
+#[cfg(feature = "client")]
 fn build_probe_client_config(
     data_dir: Option<&Path>,
     req: &AiProbeRequest,
+    keyring_backend: Option<std::sync::Arc<dyn crate::credentials::KeyringBackend>>,
 ) -> Result<crate::client::ClientConfig, String> {
     let protocol = match req.protocol.trim() {
         "responses" => crate::client::ClientProtocol::Responses,
@@ -286,7 +305,12 @@ fn build_probe_client_config(
     if let Some(key) = override_key {
         cfg.api_key = Some(key);
     } else if let Some(dir) = data_dir {
-        let store = AiCredentialStore::new(dir);
+        let store = match keyring_backend {
+            Some(backend) => {
+                AiCredentialStore::with_backend(dir, Box::new(SharedKeyringBackend(backend)))
+            }
+            None => AiCredentialStore::new(dir),
+        };
         if let Ok(resolved) =
             store.resolve_api_key(req.provider_id.trim(), req.api_key_env.as_deref())
         {
@@ -312,19 +336,24 @@ fn build_probe_client_config(
     Ok(cfg)
 }
 
-/// Probes connectivity to `{base_url}/models` asynchronously and returns latency + status.
 #[cfg(feature = "client")]
-pub async fn test_provider_connection(
+pub(crate) async fn test_provider_connection_with_keyring(
     data_dir: Option<PathBuf>,
     req_json: String,
+    keyring_backend: Option<std::sync::Arc<dyn crate::credentials::KeyringBackend>>,
 ) -> JsonReportResultJs {
     let req: AiProbeRequest = match serde_json::from_str(&req_json) {
         Ok(r) => r,
         Err(e) => return JsonReportResultJs::err("invalid_input", format!("无效的探测参数：{e}")),
     };
-    let cfg = match build_probe_client_config(data_dir.as_deref(), &req) {
-        Ok(c) => c,
-        Err(e) => return JsonReportResultJs::err("config", e),
+    let cfg = match tokio::task::spawn_blocking(move || {
+        build_probe_client_config(data_dir.as_deref(), &req, keyring_backend)
+    })
+    .await
+    {
+        Ok(Ok(c)) => c,
+        Ok(Err(e)) => return JsonReportResultJs::err("config", e),
+        Err(e) => return JsonReportResultJs::err("io", format!("准备探测配置失败：{e}")),
     };
     let res = crate::client::test_connection(&cfg, None).await;
     let payload = AiConnectionTestResponse {
@@ -341,19 +370,33 @@ pub async fn test_provider_connection(
     }
 }
 
-/// Fetches `{base_url}/models` asynchronously and enriches each model with vision heuristic.
+/// Probes connectivity to `{base_url}/models` asynchronously and returns latency + status.
 #[cfg(feature = "client")]
-pub async fn fetch_provider_models(
+pub async fn test_provider_connection(
     data_dir: Option<PathBuf>,
     req_json: String,
+) -> JsonReportResultJs {
+    test_provider_connection_with_keyring(data_dir, req_json, None).await
+}
+
+#[cfg(feature = "client")]
+pub(crate) async fn fetch_provider_models_with_keyring(
+    data_dir: Option<PathBuf>,
+    req_json: String,
+    keyring_backend: Option<std::sync::Arc<dyn crate::credentials::KeyringBackend>>,
 ) -> JsonReportResultJs {
     let req: AiProbeRequest = match serde_json::from_str(&req_json) {
         Ok(r) => r,
         Err(e) => return JsonReportResultJs::err("invalid_input", format!("无效的请求参数：{e}")),
     };
-    let cfg = match build_probe_client_config(data_dir.as_deref(), &req) {
-        Ok(c) => c,
-        Err(e) => return JsonReportResultJs::err("config", e),
+    let cfg = match tokio::task::spawn_blocking(move || {
+        build_probe_client_config(data_dir.as_deref(), &req, keyring_backend)
+    })
+    .await
+    {
+        Ok(Ok(c)) => c,
+        Ok(Err(e)) => return JsonReportResultJs::err("config", e),
+        Err(e) => return JsonReportResultJs::err("io", format!("准备探测配置失败：{e}")),
     };
     match crate::client::fetch_models(&cfg, None).await {
         Ok(list) => {
@@ -377,6 +420,24 @@ pub async fn fetch_provider_models(
         }
         Err(e) => JsonReportResultJs::err(e.error_code(), e.to_string()),
     }
+}
+
+/// Fetches `{base_url}/models` asynchronously and enriches each model with vision heuristic.
+#[cfg(feature = "client")]
+pub async fn fetch_provider_models(
+    data_dir: Option<PathBuf>,
+    req_json: String,
+) -> JsonReportResultJs {
+    fetch_provider_models_with_keyring(data_dir, req_json, None).await
+}
+
+#[cfg(all(test, feature = "client"))]
+pub(crate) fn build_probe_client_config_for_test(
+    data_dir: Option<&Path>,
+    req: &AiProbeRequest,
+    keyring_backend: Option<std::sync::Arc<dyn crate::credentials::KeyringBackend>>,
+) -> Result<crate::client::ClientConfig, String> {
+    build_probe_client_config(data_dir, req, keyring_backend)
 }
 
 #[cfg(test)]
