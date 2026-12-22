@@ -1587,6 +1587,19 @@ impl Preview {
         self.app.compose_contest(id, problem_ids).into()
     }
 
+    /// Removes `problem_id` (and its contest-level overrides) from `contest_id`, re-labelling
+    /// the remaining problems `A..Z`. Works even when a referenced problem directory is missing;
+    /// refuses frozen, archived, or read-only contests.
+    pub fn remove_problem_from_contest(
+        &self,
+        contest_id: String,
+        problem_id: String,
+    ) -> ActionResult {
+        self.app
+            .remove_problem_from_contest(contest_id, problem_id)
+            .into()
+    }
+
     /// Partially updates `contests/<id>/contest.toml` metadata via `toml_edit`.
     pub fn update_contest_meta(&self, id: String, patch: ContestMetaPatchJs) -> ActionResult {
         self.app.update_contest_meta(id, patch.into()).into()
