@@ -4670,6 +4670,101 @@ impl State {
         }
     }
 
+    pub fn add_package_attachment(
+        &self,
+        slug: &str,
+        file: &str,
+        name: Option<&str>,
+    ) -> ActionResult {
+        let Some(ws) = self.core.lock().unwrap().workspace.clone() else {
+            return ActionResult::err("no_workspace", "no workspace open");
+        };
+        if ws.is_read_only() {
+            return ActionResult::err("read_only", "workspace is read-only");
+        }
+        match xcpc_judge::add_package_attachment(&ws, slug, file, name) {
+            Ok(_) => {
+                {
+                    let mut core = self.core.lock().unwrap();
+                    let _ = core.index.refresh_problem(&ws, slug);
+                }
+                self.invalidate_cache();
+                ActionResult::ok()
+            }
+            Err(e) => ActionResult::err(e.code(), e.human_message()),
+        }
+    }
+
+    pub fn import_package_attachment(
+        &self,
+        slug: &str,
+        src_path: &str,
+        name: Option<&str>,
+    ) -> ActionResult {
+        let Some(ws) = self.core.lock().unwrap().workspace.clone() else {
+            return ActionResult::err("no_workspace", "no workspace open");
+        };
+        if ws.is_read_only() {
+            return ActionResult::err("read_only", "workspace is read-only");
+        }
+        match xcpc_judge::import_package_attachment(&ws, slug, Path::new(src_path), name) {
+            Ok(_) => {
+                {
+                    let mut core = self.core.lock().unwrap();
+                    let _ = core.index.refresh_problem(&ws, slug);
+                }
+                self.invalidate_cache();
+                ActionResult::ok()
+            }
+            Err(e) => ActionResult::err(e.code(), e.human_message()),
+        }
+    }
+
+    pub fn update_package_attachment_name(
+        &self,
+        slug: &str,
+        index: usize,
+        name: Option<&str>,
+    ) -> ActionResult {
+        let Some(ws) = self.core.lock().unwrap().workspace.clone() else {
+            return ActionResult::err("no_workspace", "no workspace open");
+        };
+        if ws.is_read_only() {
+            return ActionResult::err("read_only", "workspace is read-only");
+        }
+        match xcpc_judge::update_package_attachment_name(&ws, slug, index, name) {
+            Ok(_) => {
+                {
+                    let mut core = self.core.lock().unwrap();
+                    let _ = core.index.refresh_problem(&ws, slug);
+                }
+                self.invalidate_cache();
+                ActionResult::ok()
+            }
+            Err(e) => ActionResult::err(e.code(), e.human_message()),
+        }
+    }
+
+    pub fn remove_package_attachment(&self, slug: &str, index: usize) -> ActionResult {
+        let Some(ws) = self.core.lock().unwrap().workspace.clone() else {
+            return ActionResult::err("no_workspace", "no workspace open");
+        };
+        if ws.is_read_only() {
+            return ActionResult::err("read_only", "workspace is read-only");
+        }
+        match xcpc_judge::remove_package_attachment(&ws, slug, index) {
+            Ok(()) => {
+                {
+                    let mut core = self.core.lock().unwrap();
+                    let _ = core.index.refresh_problem(&ws, slug);
+                }
+                self.invalidate_cache();
+                ActionResult::ok()
+            }
+            Err(e) => ActionResult::err(e.code(), e.human_message()),
+        }
+    }
+
     pub fn rename_grader_header(
         &self,
         slug: &str,
