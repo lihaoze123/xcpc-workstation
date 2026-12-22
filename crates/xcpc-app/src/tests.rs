@@ -5542,3 +5542,58 @@ fn read_workspace_asset_loads_images_with_dimensions_and_enforces_sandbox_and_si
     assert!(!too_big.ok);
     assert_eq!(too_big.code.as_deref(), Some("too_large"));
 }
+
+#[test]
+fn package_attachments_app_crud_roundtrip() {
+    let dir = TempDir::new("app-attachments");
+    let ws = xcpc_storage::init_workspace(&dir.0).unwrap();
+    ws.create_problem("att", "Attachment Problem").unwrap();
+    ws.write("problems/att/attachments/inter.cpp", b"// inter\n")
+        .unwrap();
+
+    let app = Preview::new(None);
+    assert!(
+        app.open_workspace(dir.0.display().to_string(), false)
+            .error
+            .is_none()
+    );
+
+    // Add by relative path
+    let r1 = app.add_package_attachment(
+        "att".into(),
+        "attachments/inter.cpp".into(),
+        Some("local_inter.cpp".into()),
+    );
+    assert!(r1.ok, "{:?}", r1.error);
+
+    // Import from external path
+    let ext = dir.0.join("ext_tool.py");
+    std::fs::write(&ext, b"print(42)\n").unwrap();
+    let r2 = app.import_package_attachment("att".into(), ext.display().to_string(), None);
+    assert!(r2.ok, "{:?}", r2.error);
+
+    // Inspect exposes both attachments
+    let insp_res = app.inspect_package("att".into(), None);
+    assert!(insp_res.ok, "{:?}", insp_res.error);
+    let insp: serde_json::Value = serde_json::from_str(&insp_res.inspection_json).unwrap();
+    let list = insp["attachments"].as_array().unwrap();
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[0]["export_name"], "local_inter.cpp");
+    assert_eq!(list[0]["exists"], true);
+    assert_eq!(list[1]["export_name"], "ext_tool.py");
+    assert_eq!(list[1]["exists"], true);
+
+    // Rename & remove
+    assert!(
+        app.update_package_attachment_name("att".into(), 1, Some("tool.py".into()))
+            .ok
+    );
+    let insp2: serde_json::Value =
+        serde_json::from_str(&app.inspect_package("att".into(), None).inspection_json).unwrap();
+    assert_eq!(insp2["attachments"][1]["export_name"], "tool.py");
+
+    assert!(app.remove_package_attachment("att".into(), 0).ok);
+    let insp3: serde_json::Value =
+        serde_json::from_str(&app.inspect_package("att".into(), None).inspection_json).unwrap();
+    assert_eq!(insp3["attachments"].as_array().unwrap().len(), 1);
+}

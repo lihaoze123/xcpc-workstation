@@ -216,6 +216,14 @@ export interface ExpandedTestData {
     | { kind: "generated"; gen_name: string; args: string[]; args_raw: string };
 }
 
+export interface PackageAttachmentData {
+  file: string;
+  name?: string | null;
+  export_name: string;
+  exists: boolean;
+  size_bytes?: number | null;
+}
+
 export interface PackageInspectionData {
   problem_id: string;
   has_package: boolean;
@@ -230,6 +238,7 @@ export interface PackageInspectionData {
   subtasks?: SubtaskSummaryData[];
   total_score?: number | null;
   files: PackageFilesData;
+  attachments?: PackageAttachmentData[];
   solutions?: PackageSolutionSpecData[];
   expanded_tests: ExpandedTestData[];
   dirty_inputs?: DirtyInputIssueData[];

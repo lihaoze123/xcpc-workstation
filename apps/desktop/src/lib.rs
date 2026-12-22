@@ -2314,6 +2314,93 @@ impl Preview {
         self.app.set_package_runs(slug, runs).into()
     }
 
+    /// Appends a `[[attachment]]` entry to `problem.toml`.
+    pub fn add_package_attachment(
+        &self,
+        slug: String,
+        file: String,
+        name: Option<String>,
+    ) -> ActionResult {
+        self.app.add_package_attachment(slug, file, name).into()
+    }
+
+    /// Opens a native file picker, copies the selected file into `problems/<slug>/attachments/`,
+    /// and registers it as a `[[attachment]]` in `problem.toml`.
+    pub async fn pick_package_attachment_dialog(
+        this: Instance<Self>,
+        slug: String,
+        title: Option<String>,
+    ) -> ActionResult {
+        if this.is_disposed() {
+            return ActionResult {
+                ok: false,
+                code: Some("cancelled".into()),
+                error: None,
+                referencing_contests: Vec::new(),
+            };
+        }
+        let dialog = OpenDialog::files().title(title.as_deref().unwrap_or("选择选手附件"));
+        let picked = match pick_paths(dialog).await {
+            Ok(Some(paths)) => paths.into_iter().next(),
+            Ok(None) => None,
+            Err(err) => {
+                return ActionResult {
+                    ok: false,
+                    code: Some("dialog_error".into()),
+                    error: Some(err),
+                    referencing_contests: Vec::new(),
+                };
+            }
+        };
+        let Some(path) = picked else {
+            return ActionResult {
+                ok: false,
+                code: Some("cancelled".into()),
+                error: None,
+                referencing_contests: Vec::new(),
+            };
+        };
+        if this.is_disposed() {
+            return ActionResult {
+                ok: false,
+                code: Some("cancelled".into()),
+                error: None,
+                referencing_contests: Vec::new(),
+            };
+        }
+        let src_path = path.to_string_lossy().into_owned();
+        let state = this.with(|p| p.app.state.clone());
+        blocking(move || {
+            state
+                .import_package_attachment(&slug, &src_path, None)
+                .into()
+        })
+        .await
+        .unwrap_or_else(|e| ActionResult {
+            ok: false,
+            code: Some("internal".into()),
+            error: Some(e.to_string()),
+            referencing_contests: Vec::new(),
+        })
+    }
+
+    /// Updates or clears the optional export filename on the `index`-th `[[attachment]]`.
+    pub fn update_package_attachment_name(
+        &self,
+        slug: String,
+        index: u32,
+        name: Option<String>,
+    ) -> ActionResult {
+        self.app
+            .update_package_attachment_name(slug, index, name)
+            .into()
+    }
+
+    /// Removes the `index`-th `[[attachment]]` entry from `problem.toml`.
+    pub fn remove_package_attachment(&self, slug: String, index: u32) -> ActionResult {
+        self.app.remove_package_attachment(slug, index).into()
+    }
+
     /// Adds or updates a `[[subtask]]` entry in `problem.toml` (matched by `id`).
     pub fn upsert_subtask(
         &self,
