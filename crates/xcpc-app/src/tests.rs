@@ -2343,24 +2343,6 @@ base = 10
 }
 
 #[test]
-fn math_preview_renders_formula_and_reports_syntax_errors() {
-    let (_dir, preview) = init_temp_preview("math-preview");
-    let ok = preview
-        .state
-        .render_math_preview("\\frac{a}{b} + \\sum_{i=1}^n i", true, false, 2.0);
-    assert!(ok.error.is_none(), "unexpected error: {:?}", ok.error);
-    assert!(ok.key.contains(":math:"));
-    assert!(ok.width > 0.0 && ok.height > 0.0);
-    assert!(crate::cache::PIXELS.lock().unwrap().get(&ok.key).is_some());
-
-    let bad = preview
-        .state
-        .render_math_preview("\\frac{a", false, false, 2.0);
-    assert!(bad.error.is_some());
-    assert!(bad.key.is_empty());
-}
-
-#[test]
 fn template_presets_contest_local_and_image_bridge() {
     let (dir, preview) = init_temp_preview("tpl-bridge");
 

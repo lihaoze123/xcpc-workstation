@@ -31,16 +31,15 @@ use crate::types::{
     BatchTaskEventJs, BatchTaskItemJs, BatchTaskSnapshotJs, CleanUnusedAssetsResultJs,
     ColdStartSnapshotJs, ContestDetailJs, ContestItemDetailJs, ContestMetaPatchJs, ContestStatsJs,
     ExportBookStatusJs, ExportOjResultJs, FreezeResultJs, FuzzyHitJs, GroupSummaryJs,
-    JsonReportResultJs, MathPreviewJs, NormalizeDirtyResultJs, OverridePatchJs,
-    PackageBuildStatusJs, PackageCreateResultJs, PackageFileContentJs, PackageInitResultJs,
-    PackageInspectionResultJs, PdfFreshnessJs, PolygonImportResultJs, PreviewDiagnostic,
-    PreviewRequest, PreviewResult, PreviewStart, PreviewView, ProblemAssetJs, ProblemDetailJs,
-    ProblemMetaPatchJs, ProblemSearchQuery, ProblemSummaryJs, SamplePairJs,
-    SavePackageFileResultJs, SaveResult, TagCountJs, TestCasePreviewJs, ToolchainStatusJs,
-    UnfreezeDiffResultJs, UnfreezeProblemDiffJs, WatchEventJs, WorkspaceContest, WorkspaceFacets,
-    WorkspaceFile, WorkspaceInfo, WorkspaceItem, WorkspaceProblem, diff_kind_str,
-    difficulty_from_js, difficulty_to_js, extract_report, first_error, limits_to_js,
-    parse_namespaced_options_json, source_to_js,
+    JsonReportResultJs, NormalizeDirtyResultJs, OverridePatchJs, PackageBuildStatusJs,
+    PackageCreateResultJs, PackageFileContentJs, PackageInitResultJs, PackageInspectionResultJs,
+    PdfFreshnessJs, PolygonImportResultJs, PreviewDiagnostic, PreviewRequest, PreviewResult,
+    PreviewStart, PreviewView, ProblemAssetJs, ProblemDetailJs, ProblemMetaPatchJs,
+    ProblemSearchQuery, ProblemSummaryJs, SamplePairJs, SavePackageFileResultJs, SaveResult,
+    TagCountJs, TestCasePreviewJs, ToolchainStatusJs, UnfreezeDiffResultJs, UnfreezeProblemDiffJs,
+    WatchEventJs, WorkspaceContest, WorkspaceFacets, WorkspaceFile, WorkspaceInfo, WorkspaceItem,
+    WorkspaceProblem, diff_kind_str, difficulty_from_js, difficulty_to_js, extract_report,
+    first_error, limits_to_js, parse_namespaced_options_json, source_to_js,
 };
 
 /// Compacts the process heap and, when `trim_ws` is true (genuine idle after leaving Studio),
@@ -1544,90 +1543,6 @@ impl State {
             &problem.samples,
             lang,
         ))
-    }
-
-    /// Compiles and rasterizes a single LaTeX math expression into the shared `PIXELS`
-    /// cache for the editor's floating mini math preview. Runs off the UI thread via
-    /// `math_engine` so it never contends with full-document preview compilation.
-    pub fn render_math_preview(
-        &self,
-        latex: &str,
-        display: bool,
-        dark: bool,
-        scale: f32,
-    ) -> MathPreviewJs {
-        let trimmed = latex.trim();
-        if trimmed.is_empty() {
-            return MathPreviewJs::default();
-        }
-        let typst_math = match xcpc_convert::math_to_typst(trimmed) {
-            Ok(code) if !code.is_empty() => code,
-            Ok(_) => return MathPreviewJs::default(),
-            Err(err) => {
-                return MathPreviewJs {
-                    error: Some(err),
-                    ..Default::default()
-                };
-            }
-        };
-        let scale = scale.clamp(1.0, 3.5);
-        let fg = if dark { "#FAFAFA" } else { "#09090B" };
-        let fn_name = if display { "dm" } else { "m" };
-        let escaped = typst_math.replace('\\', "\\\\").replace('"', "\\\"");
-        let source = format!(
-            "#import \"/xcpc/markdown.typ\": m, dm\n\
-             #set page(width: auto, height: auto, margin: (x: 10pt, y: 7pt), fill: none)\n\
-             #set text(font: (\"Latin Modern Roman 12\", \"FZShuSong-Z01\", \"Source Han Serif SC\", \"Noto Serif CJK SC\"), size: 12pt, fill: rgb(\"{fg}\"))\n\
-             #show math.equation: set text(font: \"Latin Modern Math\")\n\
-             #{fn_name}(\"{escaped}\")\n"
-        );
-        let hash = content_hash(format!("{source}@{scale:.2}").as_bytes());
-        let key = format!("{}:math:{}", self.id, &hash[..16]);
-
-        let compiled = {
-            let mut engine = self.math_engine.lock().unwrap();
-            engine.set_main(&source);
-            match engine.compile() {
-                Ok(doc) => doc,
-                Err(err) => {
-                    let msg = err
-                        .errors
-                        .into_iter()
-                        .next()
-                        .map(|d| d.message)
-                        .unwrap_or_else(|| "公式渲染失败".into());
-                    return MathPreviewJs {
-                        error: Some(msg),
-                        ..Default::default()
-                    };
-                }
-            }
-        };
-        let Some((width, height)) = compiled.page_size(0) else {
-            return MathPreviewJs::default();
-        };
-        if !PIXELS.lock().unwrap().contains_and_touch(&key) {
-            let Some(pixmap) = compiled.render(0, scale) else {
-                return MathPreviewJs::default();
-            };
-            let (w, h) = (pixmap.width(), pixmap.height());
-            let bytes = (w as usize).saturating_mul(h as usize).saturating_mul(4);
-            let src = crate::cache::RgbaPixels::new(w, h, pixmap.take());
-            let mut pixels = PIXELS.lock().unwrap();
-            pixels.insert(
-                key.clone(),
-                src,
-                bytes,
-                crate::cache::LayerKind::Tile,
-                self.id,
-            );
-        }
-        MathPreviewJs {
-            key,
-            width,
-            height,
-            error: None,
-        }
     }
 
     pub fn suggest_problem_slug(&self, title: &str) -> String {
