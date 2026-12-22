@@ -250,7 +250,7 @@ fn contest_labels(svc: &InfoService, contest_id: &str) -> Option<(Vec<String>, V
         && summary.is_cached
         && let Ok(data) = svc.load_board_contest_data(contest_id, false)
     {
-        let mut cached_meta = data.meta;
+        let mut cached_meta = data.meta.clone();
         cached_meta.ensure_problem_labels();
         if !cached_meta.problem_labels.is_empty() {
             meta.problem_labels = cached_meta.problem_labels;
@@ -633,7 +633,7 @@ fn vp_group(
                 && s.is_cached
                 && let Ok(data) = svc.load_board_contest_data(&contest_id, false)
             {
-                let mut cached_meta = data.meta;
+                let mut cached_meta = data.meta.clone();
                 cached_meta.ensure_problem_labels();
                 meta.problem_labels = cached_meta.problem_labels;
             }

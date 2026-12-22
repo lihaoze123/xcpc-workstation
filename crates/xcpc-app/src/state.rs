@@ -278,6 +278,8 @@ pub struct State {
     pub(crate) companion: crate::companion::CompanionService,
     /// The practice window's running sample judge: its cancel flag and finished-case count.
     pub(crate) practice_run: Mutex<Option<(Arc<AtomicBool>, Arc<std::sync::atomic::AtomicUsize>)>>,
+    /// Shared bounded LRU in-memory cache of parsed `BoardContestData` payloads across `InfoService` opens.
+    pub(crate) board_mem_cache: Arc<xcpc_info::BoardMemoryCache>,
 }
 
 impl Drop for State {
@@ -372,6 +374,7 @@ impl State {
             plugin_watcher: Mutex::new(None),
             companion: crate::companion::CompanionService::default(),
             practice_run: Mutex::new(None),
+            board_mem_cache: Arc::new(xcpc_info::BoardMemoryCache::new()),
         };
 
         if let Some(ws) = workspace {
@@ -408,6 +411,11 @@ impl State {
 
     pub fn revision(&self) -> u64 {
         self.revision.load(Ordering::Acquire)
+    }
+
+    /// Number of `.json.gz` disk reads performed through this `State`'s shared board cache.
+    pub fn board_cache_disk_read_count(&self) -> u64 {
+        self.board_mem_cache.disk_read_count()
     }
 
     /// Reclaims transient preview pixels, cached Typst AST/frames, and cold OS working-set

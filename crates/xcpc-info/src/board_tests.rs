@@ -1126,3 +1126,223 @@ fn compute_vp_standings_from_session_works_without_db_vp_rows() {
     assert_eq!(finished.session.penalty_minutes, 30);
     assert!(svc.get_vp_session(&session.id).unwrap().is_none());
 }
+
+#[test]
+fn board_memory_cache_enforces_lru_entry_and_byte_bounds() {
+    use crate::board_cache::{
+        BoardBlobFingerprint, BoardMemoryCache, estimate_board_contest_bytes,
+    };
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    let make_contest = |id: &str, run_count: usize| -> Arc<BoardContestData> {
+        let mut runs = Vec::with_capacity(run_count);
+        for i in 0..run_count {
+            runs.push(BoardRun {
+                run_id: format!("r-{id}-{i}"),
+                team_id: "t1".to_string(),
+                problem_index: i % 5,
+                timestamp_seconds: (i as u64) * 10,
+                status: BoardRunStatus::Ac,
+            });
+        }
+        Arc::new(BoardContestData {
+            meta: BoardContestMeta {
+                id: id.to_string(),
+                source_id: "local:boards".to_string(),
+                title: format!("Contest {id}"),
+                year: Some(2025),
+                group: Vec::new(),
+                short_title: None,
+                index_order: None,
+                start_time: None,
+                duration_seconds: 18_000,
+                frozen_seconds: 3_600,
+                problem_count: 5,
+                problem_labels: vec![
+                    "A".to_string(),
+                    "B".to_string(),
+                    "C".to_string(),
+                    "D".to_string(),
+                    "E".to_string(),
+                ],
+                penalty_minutes: 20,
+                medals: None,
+                groups: std::collections::BTreeMap::new(),
+                data_url: None,
+                extra: std::collections::BTreeMap::new(),
+            },
+            teams: vec![BoardTeam {
+                team_id: "t1".to_string(),
+                name: "Alpha".to_string(),
+                organization: Some("Uni".to_string()),
+                members: Vec::new(),
+                groups: Vec::new(),
+            }],
+            runs,
+        })
+    };
+
+    let fp = |name: &str| BoardBlobFingerprint {
+        path: PathBuf::from(format!("/tmp/{name}.json.gz")),
+        len: 123,
+        mtime: None,
+    };
+
+    // 1. Entry-count LRU eviction (max_entries = 2)
+    let cache = BoardMemoryCache::with_limits(2, 10 * 1024 * 1024);
+    let c1 = make_contest("c1", 10);
+    let c2 = make_contest("c2", 10);
+    let c3 = make_contest("c3", 10);
+
+    cache.insert(
+        "c1".into(),
+        "/tmp/c1.json.gz".into(),
+        Arc::clone(&c1),
+        Some(fp("c1")),
+    );
+    cache.insert(
+        "c2".into(),
+        "/tmp/c2.json.gz".into(),
+        Arc::clone(&c2),
+        Some(fp("c2")),
+    );
+    assert_eq!(cache.len(), 2);
+
+    // Touch c1 so c2 becomes the least-recently-used entry.
+    let hit = cache.get_disk("c1", &fp("c1")).expect("c1 hit");
+    assert!(Arc::ptr_eq(&hit, &c1));
+
+    // Inserting c3 should evict c2 and keep c1 + c3.
+    cache.insert(
+        "c3".into(),
+        "/tmp/c3.json.gz".into(),
+        Arc::clone(&c3),
+        Some(fp("c3")),
+    );
+    assert_eq!(cache.len(), 2);
+    assert!(cache.get_disk("c1", &fp("c1")).is_some());
+    assert!(cache.get_disk("c3", &fp("c3")).is_some());
+    assert!(cache.get_disk("c2", &fp("c2")).is_none());
+
+    // 2. Byte-size LRU eviction and oversized disk entry guard
+    let entry_bytes = estimate_board_contest_bytes(&c1);
+    let byte_cache = BoardMemoryCache::with_limits(10, entry_bytes + entry_bytes / 2);
+    byte_cache.insert(
+        "c1".into(),
+        "/tmp/c1.json.gz".into(),
+        Arc::clone(&c1),
+        Some(fp("c1")),
+    );
+    assert_eq!(byte_cache.len(), 1);
+    assert!(byte_cache.total_bytes() <= entry_bytes + entry_bytes / 2);
+
+    // Inserting a second entry of the same size exceeds the 1.5x budget, evicting c1.
+    byte_cache.insert(
+        "c2".into(),
+        "/tmp/c2.json.gz".into(),
+        Arc::clone(&c2),
+        Some(fp("c2")),
+    );
+    assert_eq!(byte_cache.len(), 1);
+    assert!(byte_cache.get_disk("c1", &fp("c1")).is_none());
+    assert!(byte_cache.get_disk("c2", &fp("c2")).is_some());
+
+    // A single disk-backed entry larger than max_bytes is skipped rather than exceeding the cap.
+    let huge = make_contest("huge", 500);
+    assert!(estimate_board_contest_bytes(&huge) > entry_bytes + entry_bytes / 2);
+    byte_cache.insert(
+        "huge".into(),
+        "/tmp/huge.json.gz".into(),
+        huge,
+        Some(fp("huge")),
+    );
+    assert!(byte_cache.get_disk("huge", &fp("huge")).is_none());
+    assert!(byte_cache.total_bytes() <= entry_bytes + entry_bytes / 2);
+}
+
+#[test]
+fn shared_board_cache_reuses_disk_blobs_and_invalidates_on_edit_reimport_clear_and_prune() {
+    use crate::board_cache::{BoardCache, BoardMemoryCache};
+    use std::sync::Arc;
+
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("info.db");
+    let shared = Arc::new(BoardMemoryCache::new());
+
+    let srk_path = dir.path().join("contest.srk.json");
+    let srk_v1 = r#"{
+        "type": "general",
+        "version": "0.3.14",
+        "contest": {
+            "title": { "text": "Shared Cache Contest" },
+            "startAt": "2025-10-01T00:00:00Z",
+            "duration": [5, "h"],
+            "frozenDuration": [1, "h"]
+        },
+        "problems": [{ "alias": "A" }, { "alias": "B" }],
+        "rows": [
+            {
+                "user": { "id": "t1", "name": { "text": "Team V1" }, "organization": { "text": "Uni" } },
+                "score": { "value": 1, "time": [15, "min"] },
+                "statuses": [{ "result": "AC", "time": [15, "min"], "tries": 1 }, {}]
+            }
+        ]
+    }"#;
+    std::fs::write(&srk_path, srk_v1).unwrap();
+
+    let svc1 = InfoService::open(&db_path)
+        .unwrap()
+        .with_shared_board_cache(Arc::clone(&shared));
+    let summary = svc1.import_local_board(&srk_path).unwrap();
+    let cid = summary.id.clone();
+
+    // Clear in-memory cache to force a cold disk read on the first load from a new InfoService.
+    shared.clear();
+    assert_eq!(shared.disk_read_count(), 0);
+
+    let svc2 = InfoService::open(&db_path)
+        .unwrap()
+        .with_shared_board_cache(Arc::clone(&shared));
+    let loaded1 = svc2.load_board_contest_data(&cid, false).unwrap();
+    assert_eq!(loaded1.teams[0].name, "Team V1");
+    assert_eq!(shared.disk_read_count(), 1);
+
+    // Subsequent loads from fresh InfoService instances hit the shared Arc without reading disk.
+    let svc3 = InfoService::open(&db_path)
+        .unwrap()
+        .with_shared_board_cache(Arc::clone(&shared));
+    let loaded2 = svc3.load_board_contest_data(&cid, false).unwrap();
+    assert!(Arc::ptr_eq(&loaded1, &loaded2));
+    let _ = svc3
+        .compute_board_standings(&cid, &StandingsOptions::default())
+        .unwrap();
+    let _ = svc3.get_team_timeline(&cid, "t1", None, false).unwrap();
+    assert_eq!(shared.disk_read_count(), 1);
+
+    // External modification of the .json.gz blob invalidates the cached fingerprint automatically.
+    let mut modified = (*loaded1).clone();
+    modified.teams[0].name = "Team Externally Edited".to_string();
+    let disk_cache = BoardCache::new(dir.path().join(BOARD_CACHE_DIRNAME));
+    disk_cache.write(&cid, &modified).unwrap();
+
+    let svc4 = InfoService::open(&db_path)
+        .unwrap()
+        .with_shared_board_cache(Arc::clone(&shared));
+    let loaded3 = svc4.load_board_contest_data(&cid, false).unwrap();
+    assert_eq!(loaded3.teams[0].name, "Team Externally Edited");
+    assert_eq!(shared.disk_read_count(), 2);
+
+    // Re-importing via import_local_board updates the shared cache immediately.
+    let srk_v2 = srk_v1.replace("Team V1", "Team V2 Reimported");
+    std::fs::write(&srk_path, srk_v2).unwrap();
+    svc4.import_local_board(&srk_path).unwrap();
+    let loaded4 = svc4.load_board_contest_data(&cid, false).unwrap();
+    assert_eq!(loaded4.teams[0].name, "Team V2 Reimported");
+    assert_eq!(shared.disk_read_count(), 2);
+
+    // clear_board_cache clears both disk blobs and shared memory cache.
+    assert!(!shared.is_empty());
+    svc4.clear_board_cache().unwrap();
+    assert!(shared.is_empty());
+}
