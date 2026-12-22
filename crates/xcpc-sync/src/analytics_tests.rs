@@ -1963,3 +1963,483 @@ fn query_submissions_timeline_excludes_manual_logs_and_filters_by_problem_key() 
     assert_eq!(page.items[0].submission_id, "lg-p1000-old");
     assert_eq!(page.items[0].verdict, "WA");
 }
+
+#[test]
+fn query_submissions_sql_pushdown_filters_pagination_solved_and_tie_breaking() {
+    use crate::{DifficultyResolver, query_submissions_with_resolver};
+
+    let ws_dir = TempDir::new().unwrap();
+    init_workspace(ws_dir.path()).unwrap();
+    let ws = Workspace::open(ws_dir.path(), false).unwrap();
+
+    ws.create_problem_with_options(
+        "cf-1999a",
+        "Prefix Title",
+        &CreateProblemOptions {
+            sources: vec![ProblemSource {
+                platform: "codeforces".into(),
+                id: "1999A".into(),
+                url: None,
+                difficulty: None,
+            }],
+            tags: vec!["math".into()],
+            difficulty: Some(Difficulty::Easy),
+        },
+    )
+    .unwrap();
+    ws.set_training_difficulty(&["codeforces:1999B".into()], Some(Difficulty::Hard))
+        .unwrap();
+    ws.append_training_log(&TrainingLogEntry::for_problem(
+        "2026-12-09T00:00:00Z",
+        Some("cf-1999a".into()),
+        None,
+        TrainingLogStatus::Todo,
+    ))
+    .unwrap();
+
+    let mut db = SyncDb::open_in_memory().unwrap();
+    let base_ts = ymd_to_unix_secs(2026, 12, 1);
+
+    // Codeforces submissions:
+    // - 1999A has an older OK submission (t+100) and a newer WA submission (t+500).
+    // - 1999B has only a WA submission (t+400) -> genuinely unsolved.
+    // - Tie-breaking group all at t+300:
+    //   same timestamp, different platforms / problem_keys / submission_ids.
+    db.upsert_submissions(
+        "codeforces",
+        &[
+            make_sub(
+                "codeforces",
+                "cf-1999a-old-ok",
+                "1999A",
+                "1999A - Prefix Title",
+                Some(1200),
+                &["math"],
+                " ok ",
+                base_ts + 100,
+            ),
+            make_sub(
+                "codeforces",
+                "cf-1999a-new-wa",
+                "1999A",
+                "1999A - Prefix Title",
+                Some(1200),
+                &["math"],
+                "WA",
+                base_ts + 500,
+            ),
+            make_sub(
+                "codeforces",
+                "cf-1999b-wa",
+                "1999B",
+                "Hard Graph",
+                Some(2100),
+                &["graphs"],
+                "WA",
+                base_ts + 400,
+            ),
+            make_sub(
+                "codeforces",
+                "sub-1",
+                "2000B",
+                "Tie B1",
+                None,
+                &["dp"],
+                "TLE",
+                base_ts + 300,
+            ),
+            make_sub(
+                "codeforces",
+                "sub-2",
+                "2000B",
+                "Tie B2",
+                None,
+                &["dp"],
+                "AC",
+                base_ts + 300,
+            ),
+            make_sub(
+                "codeforces",
+                "sub-0",
+                "2000A",
+                "Tie A",
+                None,
+                &["dp"],
+                "AC",
+                base_ts + 300,
+            ),
+        ],
+        "2026-12-09T01:00:00Z",
+    )
+    .unwrap();
+    db.upsert_submissions(
+        "atcoder",
+        &[make_sub(
+            "atcoder",
+            "ac-1",
+            "abc300_a",
+            "N-choice",
+            Some(400),
+            &["impl"],
+            "AC",
+            base_ts + 300,
+        )],
+        "2026-12-09T01:00:00Z",
+    )
+    .unwrap();
+
+    let resolver = DifficultyResolver::from_builtin();
+
+    // 1. Single-problem lookup with limit=1 excludes the older OK submission from the page,
+    //    but `solved` must remain `true` and workspace enrichment must still attach library_problem_id.
+    let single = query_submissions_with_resolver(
+        &db,
+        Some(&ws),
+        &SubmissionsQuery {
+            by_problem: false,
+            platform: Some(" CodeForces ".into()),
+            problem_key: Some("1999a".into()),
+            limit: Some(1),
+            offset: Some(0),
+            ..Default::default()
+        },
+        &resolver,
+    )
+    .unwrap();
+    assert_eq!(single.total, 2);
+    assert_eq!(single.items.len(), 1);
+    assert_eq!(single.items[0].submission_id, "cf-1999a-new-wa");
+    assert_eq!(single.items[0].verdict, "WA");
+    assert!(single.items[0].solved);
+    assert_eq!(
+        single.items[0].library_problem_id.as_deref(),
+        Some("cf-1999a")
+    );
+    assert_eq!(single.items[0].difficulty, Some(Difficulty::Easy));
+    assert_eq!(
+        single.items[0].problem_title.as_deref(),
+        Some("Prefix Title")
+    );
+
+    // 2. Verdict filter `WA` in timeline mode excludes the AC/OK rows in SQL,
+    //    yet `1999A` must still have `solved == true` while `1999B` has `solved == false`.
+    let wa_only = query_submissions_with_resolver(
+        &db,
+        Some(&ws),
+        &SubmissionsQuery {
+            by_problem: false,
+            verdict: Some(" wa ".into()),
+            ..Default::default()
+        },
+        &resolver,
+    )
+    .unwrap();
+    assert_eq!(wa_only.total, 2);
+    assert_eq!(wa_only.items[0].submission_id, "cf-1999a-new-wa");
+    assert!(wa_only.items[0].solved);
+    assert_eq!(wa_only.items[1].submission_id, "cf-1999b-wa");
+    assert!(!wa_only.items[1].solved);
+
+    // 3. Verdict filter `AC` matches both `AC` and trimmed ` ok `.
+    let ac_only = query_submissions_with_resolver(
+        &db,
+        Some(&ws),
+        &SubmissionsQuery {
+            by_problem: false,
+            verdict: Some("ac".into()),
+            ..Default::default()
+        },
+        &resolver,
+    )
+    .unwrap();
+    assert_eq!(ac_only.total, 4);
+    assert!(
+        ac_only
+            .items
+            .iter()
+            .any(|r| r.submission_id == "cf-1999a-old-ok")
+    );
+
+    // 4. `unsolved_only` + `verdict: WA` excludes `1999A` because an older OK exists.
+    let unsolved_wa = query_submissions_with_resolver(
+        &db,
+        Some(&ws),
+        &SubmissionsQuery {
+            by_problem: false,
+            verdict: Some("WA".into()),
+            unsolved_only: true,
+            ..Default::default()
+        },
+        &resolver,
+    )
+    .unwrap();
+    assert_eq!(unsolved_wa.total, 1);
+    assert_eq!(unsolved_wa.items[0].submission_id, "cf-1999b-wa");
+
+    // 5. `by_problem` mode promotes 1999A to AC, so verdict="WA" must NOT return 1999A
+    //    and verdict="AC" MUST return 1999A.
+    let by_prob_wa = query_submissions_with_resolver(
+        &db,
+        Some(&ws),
+        &SubmissionsQuery {
+            by_problem: true,
+            platform: Some("codeforces".into()),
+            verdict: Some("WA".into()),
+            ..Default::default()
+        },
+        &resolver,
+    )
+    .unwrap();
+    assert_eq!(by_prob_wa.total, 1);
+    assert_eq!(by_prob_wa.items[0].problem_key, "1999B");
+
+    let by_prob_ac = query_submissions_with_resolver(
+        &db,
+        Some(&ws),
+        &SubmissionsQuery {
+            by_problem: true,
+            platform: Some("codeforces".into()),
+            verdict: Some("AC".into()),
+            ..Default::default()
+        },
+        &resolver,
+    )
+    .unwrap();
+    assert!(by_prob_ac.items.iter().any(|r| r.problem_key == "1999A"));
+
+    // 6. Tie-breaking order: submitted_at DESC, platform ASC, problem_key ASC, submission_id DESC.
+    let all_timeline = query_submissions_with_resolver(
+        &db,
+        None,
+        &SubmissionsQuery {
+            by_problem: false,
+            limit: Some(20),
+            offset: Some(0),
+            ..Default::default()
+        },
+        &resolver,
+    )
+    .unwrap();
+    let ids: Vec<&str> = all_timeline
+        .items
+        .iter()
+        .map(|r| r.submission_id.as_str())
+        .collect();
+    assert_eq!(
+        ids,
+        vec![
+            "cf-1999a-new-wa", // t+500
+            "cf-1999b-wa",     // t+400
+            "ac-1",            // t+300, platform="atcoder" < "codeforces"
+            "sub-0",           // t+300, platform="codeforces", problem_key="2000A"
+            "sub-2", // t+300, platform="codeforces", problem_key="2000B", id="sub-2" > "sub-1"
+            "sub-1", // t+300, platform="codeforces", problem_key="2000B", id="sub-1"
+            "cf-1999a-old-ok", // t+100
+        ]
+    );
+
+    // 7. Paginated slices match the full timeline order and boundary edge cases.
+    let page2 = query_submissions_with_resolver(
+        &db,
+        None,
+        &SubmissionsQuery {
+            by_problem: false,
+            limit: Some(2),
+            offset: Some(2),
+            ..Default::default()
+        },
+        &resolver,
+    )
+    .unwrap();
+    assert_eq!(page2.total, 7);
+    assert_eq!(
+        page2
+            .items
+            .iter()
+            .map(|r| r.submission_id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["ac-1", "sub-0"]
+    );
+
+    let zero_limit = query_submissions_with_resolver(
+        &db,
+        Some(&ws),
+        &SubmissionsQuery {
+            by_problem: false,
+            limit: Some(0),
+            offset: Some(0),
+            ..Default::default()
+        },
+        &resolver,
+    )
+    .unwrap();
+    assert_eq!(zero_limit.total, 7);
+    assert!(zero_limit.items.is_empty());
+
+    let past_end = query_submissions_with_resolver(
+        &db,
+        Some(&ws),
+        &SubmissionsQuery {
+            by_problem: false,
+            limit: Some(10),
+            offset: Some(50),
+            ..Default::default()
+        },
+        &resolver,
+    )
+    .unwrap();
+    assert_eq!(past_end.total, 7);
+    assert!(past_end.items.is_empty());
+
+    // 8. Search runs after `strip_problem_id_prefix`, and difficulty range uses DifficultyBook.
+    let search_page = query_submissions_with_resolver(
+        &db,
+        Some(&ws),
+        &SubmissionsQuery {
+            by_problem: false,
+            search: Some("prefix title".into()),
+            min_difficulty: Some(Difficulty::Easy),
+            max_difficulty: Some(Difficulty::Easy),
+            ..Default::default()
+        },
+        &resolver,
+    )
+    .unwrap();
+    assert_eq!(search_page.total, 2);
+    assert!(
+        search_page
+            .items
+            .iter()
+            .all(|r| r.problem_title.as_deref() == Some("Prefix Title"))
+    );
+}
+
+#[test]
+fn query_submissions_10k_benchmark_and_explain_query_plan() {
+    use crate::{DifficultyResolver, query_submissions_with_resolver};
+
+    let mut db = SyncDb::open_in_memory().unwrap();
+    let base_ts = ymd_to_unix_secs(2025, 1, 1);
+
+    let mut cf_subs = Vec::with_capacity(7_000);
+    for i in 0..7_000 {
+        let prob_num = 1000 + (i % 350);
+        let key = format!("{prob_num}A");
+        let verdict = if i % 3 == 0 { "AC" } else { "WA" };
+        cf_subs.push(make_sub(
+            "codeforces",
+            &format!("cf-{i:05}"),
+            &key,
+            &format!("{key} - Problem {prob_num}"),
+            Some(800 + ((i % 20) as i64) * 100),
+            &["dp", "math", "greedy", "graphs", "implementation"],
+            verdict,
+            base_ts + (i as i64) * 30,
+        ));
+    }
+    db.upsert_submissions("codeforces", &cf_subs, "2026-12-09T01:00:00Z")
+        .unwrap();
+
+    let mut ac_subs = Vec::with_capacity(3_000);
+    for i in 0..3_000 {
+        let prob_num = 200 + (i % 150);
+        let key = format!("abc{prob_num}_a");
+        let verdict = if i % 2 == 0 { "AC" } else { "WA" };
+        ac_subs.push(make_sub(
+            "atcoder",
+            &format!("ac-{i:05}"),
+            &key,
+            &format!("AtCoder {prob_num}"),
+            Some(400 + ((i % 15) as i64) * 100),
+            &["implementation", "math", "binary search"],
+            verdict,
+            base_ts + (i as i64) * 45,
+        ));
+    }
+    db.upsert_submissions("atcoder", &ac_subs, "2026-12-09T01:00:00Z")
+        .unwrap();
+
+    // Verify SQLite EXPLAIN QUERY PLAN uses the expected indexes.
+    let problem_plan = db
+        .explain_submissions_page_plan(Some("codeforces"), Some("1000A"), None, Some(50), Some(0))
+        .unwrap();
+    let problem_plan_joined = problem_plan.join(" | ");
+    assert!(
+        problem_plan_joined.contains("idx_oj_submissions_lower_pk"),
+        "expected single-problem query to use idx_oj_submissions_lower_pk, got: {problem_plan_joined}"
+    );
+
+    let platform_time_plan = db
+        .explain_submissions_page_plan(Some("codeforces"), None, None, Some(50), Some(0))
+        .unwrap();
+    let platform_time_plan_joined = platform_time_plan.join(" | ");
+    assert!(
+        platform_time_plan_joined.contains("idx_oj_submissions_platform_time"),
+        "expected paginated platform timeline query to use idx_oj_submissions_platform_time, got: {platform_time_plan_joined}"
+    );
+
+    // Measure baseline full-platform scan vs post-fix indexed queries.
+    let resolver = DifficultyResolver::from_builtin();
+    let iterations = 5u32;
+
+    let baseline_start = Instant::now();
+    for _ in 0..iterations {
+        let all = db.list_submissions(Some("codeforces")).unwrap();
+        assert_eq!(all.len(), 7_000);
+    }
+    let baseline_elapsed = baseline_start.elapsed() / iterations;
+
+    let single_start = Instant::now();
+    for _ in 0..iterations {
+        let page = query_submissions_with_resolver(
+            &db,
+            None,
+            &SubmissionsQuery {
+                by_problem: false,
+                platform: Some("codeforces".into()),
+                problem_key: Some("1000a".into()),
+                limit: Some(50),
+                offset: Some(0),
+                ..Default::default()
+            },
+            &resolver,
+        )
+        .unwrap();
+        assert_eq!(page.total, 20);
+        assert_eq!(page.items.len(), 20);
+        assert!(page.items.iter().all(|r| r.solved));
+    }
+    let single_elapsed = single_start.elapsed() / iterations;
+
+    let timeline_start = Instant::now();
+    for _ in 0..iterations {
+        let page = query_submissions_with_resolver(
+            &db,
+            None,
+            &SubmissionsQuery {
+                by_problem: false,
+                platform: Some("codeforces".into()),
+                limit: Some(50),
+                offset: Some(0),
+                ..Default::default()
+            },
+            &resolver,
+        )
+        .unwrap();
+        assert_eq!(page.total, 7_000);
+        assert_eq!(page.items.len(), 50);
+    }
+    let timeline_elapsed = timeline_start.elapsed() / iterations;
+
+    eprintln!(
+        "10k oj_submissions benchmark (avg of {iterations}): baseline list_submissions={baseline_elapsed:?}, single_problem={single_elapsed:?}, paginated_timeline={timeline_elapsed:?}"
+    );
+    assert!(
+        single_elapsed < baseline_elapsed,
+        "expected single-problem query ({single_elapsed:?}) to be faster than full scan ({baseline_elapsed:?})"
+    );
+    assert!(
+        timeline_elapsed < baseline_elapsed,
+        "expected paginated timeline query ({timeline_elapsed:?}) to be faster than full scan ({baseline_elapsed:?})"
+    );
+}

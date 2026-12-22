@@ -1057,144 +1057,65 @@ pub fn query_submissions_with_resolver(
         .filter(|s| !s.is_empty())
         .map(str::to_ascii_lowercase);
 
-    let submissions = db.list_submissions(platform_filter.as_deref())?;
-    let summaries = db.list_summaries()?;
+    let offset = query.offset.unwrap_or(0);
+    let limit = query.limit.unwrap_or(DEFAULT_SUBMISSIONS_LIMIT);
+    let needs_enrichment_before_filter =
+        query.min_difficulty.is_some() || query.max_difficulty.is_some() || search_filter.is_some();
 
-    let mut solved_set = build_summary_solved_set(&summaries);
-    let mut oj_known_keys: HashSet<(String, String)> = solved_set.clone();
-    let mut oj_url_to_key: HashMap<String, (String, String)> = HashMap::new();
-    for sub in &submissions {
-        let pk = (
-            sub.platform.trim().to_ascii_lowercase(),
-            sub.problem_key.trim().to_ascii_lowercase(),
-        );
-        oj_known_keys.insert(pk.clone());
-        if let Some(ref url) = sub.problem_url {
-            let norm = normalize_url(url);
-            if !norm.is_empty() {
-                oj_url_to_key.entry(norm).or_insert_with(|| pk.clone());
-            }
-        }
-        if is_ac_verdict(&sub.verdict) {
-            solved_set.insert(pk);
-        }
-    }
+    if !query.by_problem {
+        let push_pagination_to_sql =
+            !query.unsolved_only && !needs_enrichment_before_filter && tag_filter.is_none();
 
-    let (problems_by_id, source_map, manual_logs, book) = if let Some(ws) = workspace {
-        let (p_map, s_map) = load_workspace_problem_maps(ws)?;
-        let logs = ws.read_training_logs_arc()?;
-        let book = DifficultyBook::new(ws.read_training_difficulties()?)
-            .with_library(p_map.iter().map(|(id, m)| (id.as_str(), m)));
-        (p_map, s_map, logs, book)
-    } else {
-        (
-            HashMap::new(),
-            HashMap::new(),
-            std::sync::Arc::from([]),
-            DifficultyBook::default(),
-        )
-    };
+        let (submissions, sql_total) = db.query_submissions_page(
+            platform_filter.as_deref(),
+            problem_key_filter.as_deref(),
+            verdict_filter,
+            push_pagination_to_sql.then_some(limit),
+            push_pagination_to_sql.then_some(offset),
+        )?;
 
-    let mut rows: Vec<SubmissionViewRow> = if query.by_problem {
-        let mut out = aggregate_submissions_by_problem(&submissions, &solved_set);
-        if !manual_logs.is_empty() {
-            let resolved_manual = resolve_manual_log_problems(
-                &manual_logs,
-                &problems_by_id,
-                &source_map,
-                &oj_known_keys,
-                &oj_url_to_key,
-            );
-            let mut existing_idx: HashMap<(String, String), usize> = HashMap::new();
-            for (i, row) in out.iter().enumerate() {
-                existing_idx.insert(
-                    (
-                        row.platform.trim().to_ascii_lowercase(),
-                        row.problem_key.trim().to_ascii_lowercase(),
-                    ),
-                    i,
-                );
-            }
-            for rec in resolved_manual.into_values() {
-                // VP results live in 做题, not in the OJ submission stream.
-                if rec.latest_status == TrainingLogStatus::Clear
-                    || rec.canonical_key.0 == BOARD_PLATFORM
-                {
-                    continue;
-                }
-                let manual_solved = rec.latest_status == TrainingLogStatus::Ac;
-                if let Some(&idx) = existing_idx.get(&rec.canonical_key) {
-                    let row = &mut out[idx];
-                    if manual_solved && !row.solved {
-                        row.solved = true;
-                        row.verdict = "AC".to_string();
-                    }
-                    if row.library_problem_id.is_none() && rec.problem_id.is_some() {
-                        row.library_problem_id = rec.problem_id;
-                    }
-                    if row.problem_title.is_none() && rec.title.is_some() {
-                        row.problem_title = rec.title;
-                    }
-                    if row.problem_url.is_none() && rec.url.is_some() {
-                        row.problem_url = rec.url;
-                    }
-                    if row.difficulty.is_none() && rec.difficulty.is_some() {
-                        row.difficulty = rec.difficulty;
-                    }
-                    if row.tags.is_empty() && !rec.tags.is_empty() {
-                        row.tags = rec.tags;
-                    }
-                } else {
-                    if let Some(ref pf) = platform_filter
-                        && pf != "local"
-                        && !rec.display_platform.eq_ignore_ascii_case(pf)
-                    {
-                        continue;
-                    }
-                    let solved = manual_solved || solved_set.contains(&rec.canonical_key);
-                    let verdict = if solved {
-                        "AC".to_string()
-                    } else {
-                        manual_status_verdict(rec.latest_status).to_string()
-                    };
-                    let submission_id =
-                        format!("local:{}:{}", rec.canonical_key.0, rec.canonical_key.1);
-                    out.push(SubmissionViewRow {
-                        platform: rec.display_platform,
-                        submission_id,
-                        handle: "local".to_string(),
-                        contest_id: None,
-                        problem_index: None,
-                        problem_key: rec.display_key,
-                        display_key: String::new(),
-                        problem_title: rec.title,
-                        problem_url: rec.url,
-                        raw_rating: None,
-                        normalized_rating: None,
-                        difficulty: rec.difficulty,
-                        difficulty_label: None,
-                        difficulty_label_en: None,
-                        difficulty_color: None,
-                        tags: rec.tags,
-                        verdict,
-                        language: None,
-                        submitted_at: rec.latest_at,
-                        attempt_count: rec.attempt_count.max(1),
-                        solved,
-                        library_problem_id: rec.problem_id,
-                    });
-                }
-            }
-            out.sort_by(|a, b| {
-                b.submitted_at
-                    .cmp(&a.submitted_at)
-                    .then_with(|| a.platform.cmp(&b.platform))
-                    .then_with(|| a.problem_key.cmp(&b.problem_key))
+        if submissions.is_empty() {
+            return Ok(SubmissionsPage {
+                total: if push_pagination_to_sql { sql_total } else { 0 },
+                offset,
+                limit,
+                items: Vec::new(),
             });
         }
-        out
-    } else {
-        let mut out: Vec<SubmissionViewRow> = submissions
+
+        let summaries = db.list_summaries()?;
+        let mut solved_set = build_summary_solved_set(&summaries);
+        for sub in &submissions {
+            if is_ac_verdict(&sub.verdict) {
+                solved_set.insert((
+                    sub.platform.trim().to_ascii_lowercase(),
+                    sub.problem_key.trim().to_ascii_lowercase(),
+                ));
+            }
+        }
+
+        if push_pagination_to_sql || verdict_filter.is_some() {
+            let mut unchecked_keys: Vec<(String, String)> = Vec::new();
+            let mut seen_unchecked: HashSet<(String, String)> = HashSet::new();
+            for sub in &submissions {
+                let pk = (
+                    sub.platform.trim().to_ascii_lowercase(),
+                    sub.problem_key.trim().to_ascii_lowercase(),
+                );
+                if !solved_set.contains(&pk) && seen_unchecked.insert(pk.clone()) {
+                    unchecked_keys.push(pk);
+                }
+            }
+            if !unchecked_keys.is_empty() {
+                solved_set.extend(db.find_ac_problems(&unchecked_keys)?);
+            }
+        }
+
+        // Timeline mode (!by_problem) only returns real OJ submissions; manual training
+        // status transitions (TODO / ATTEMPTED / AC) are not submissions (Phase 11 v2 A2).
+        // Rows are already ordered by SQLite:
+        // `submitted_at DESC, platform ASC, problem_key ASC, submission_id DESC`.
+        let mut rows: Vec<SubmissionViewRow> = submissions
             .into_iter()
             .map(|sub| {
                 let solved = solved_set.contains(&(
@@ -1228,89 +1149,224 @@ pub fn query_submissions_with_resolver(
             })
             .collect();
 
-        // Timeline mode (!by_problem) only returns real OJ submissions; manual training
-        // status transitions (TODO / ATTEMPTED / AC) are not submissions (Phase 11 v2 A2).
-        out.sort_by(|a, b| {
+        if push_pagination_to_sql {
+            enrich_submission_rows(&mut rows, workspace, None, resolver)?;
+            return Ok(SubmissionsPage {
+                total: sql_total,
+                offset,
+                limit,
+                items: rows,
+            });
+        }
+
+        if needs_enrichment_before_filter {
+            enrich_submission_rows(&mut rows, workspace, None, resolver)?;
+        }
+
+        let filtered: Vec<SubmissionViewRow> = rows
+            .into_iter()
+            .filter(|row| {
+                submission_row_matches_filters(
+                    row,
+                    query,
+                    problem_key_filter.as_deref(),
+                    verdict_filter,
+                    tag_filter.as_deref(),
+                    search_filter.as_deref(),
+                )
+            })
+            .collect();
+
+        let total = filtered.len();
+        let mut page_items: Vec<SubmissionViewRow> =
+            filtered.into_iter().skip(offset).take(limit).collect();
+
+        if !needs_enrichment_before_filter {
+            enrich_submission_rows(&mut page_items, workspace, None, resolver)?;
+        }
+
+        return Ok(SubmissionsPage {
+            total,
+            offset,
+            limit,
+            items: page_items,
+        });
+    }
+
+    // Per-problem deduplicated mode (`query.by_problem == true`):
+    // Do not push `verdict`, `limit`, or `offset` into SQLite because per-problem aggregation
+    // sets `verdict` to `"AC"` whenever any submission for the problem is AC.
+    let (submissions, _) = db.query_submissions_page(
+        platform_filter.as_deref(),
+        problem_key_filter.as_deref(),
+        None,
+        None,
+        None,
+    )?;
+    let summaries = db.list_summaries()?;
+    let mut solved_set = build_summary_solved_set(&summaries);
+    for sub in &submissions {
+        if is_ac_verdict(&sub.verdict) {
+            solved_set.insert((
+                sub.platform.trim().to_ascii_lowercase(),
+                sub.problem_key.trim().to_ascii_lowercase(),
+            ));
+        }
+    }
+
+    let manual_logs = if let Some(ws) = workspace {
+        ws.read_training_logs_arc()?
+    } else {
+        std::sync::Arc::from([])
+    };
+
+    let mut rows = aggregate_submissions_by_problem(&submissions, &solved_set);
+    let mut loaded_maps = None;
+
+    if !manual_logs.is_empty() {
+        let mut oj_known_keys: HashSet<(String, String)> = solved_set.clone();
+        let mut oj_url_to_key: HashMap<String, (String, String)> = HashMap::new();
+        for sub in &submissions {
+            let pk = (
+                sub.platform.trim().to_ascii_lowercase(),
+                sub.problem_key.trim().to_ascii_lowercase(),
+            );
+            oj_known_keys.insert(pk.clone());
+            if let Some(ref url) = sub.problem_url {
+                let norm = normalize_url(url);
+                if !norm.is_empty() {
+                    oj_url_to_key.entry(norm).or_insert_with(|| pk.clone());
+                }
+            }
+        }
+
+        let (problems_by_id, source_map) = if let Some(ws) = workspace {
+            load_workspace_problem_maps(ws)?
+        } else {
+            (HashMap::new(), HashMap::new())
+        };
+        let resolved_manual = resolve_manual_log_problems(
+            &manual_logs,
+            &problems_by_id,
+            &source_map,
+            &oj_known_keys,
+            &oj_url_to_key,
+        );
+        loaded_maps = Some((problems_by_id, source_map));
+
+        let mut existing_idx: HashMap<(String, String), usize> = HashMap::new();
+        for (i, row) in rows.iter().enumerate() {
+            existing_idx.insert(
+                (
+                    row.platform.trim().to_ascii_lowercase(),
+                    row.problem_key.trim().to_ascii_lowercase(),
+                ),
+                i,
+            );
+        }
+        for rec in resolved_manual.into_values() {
+            // VP results live in 做题, not in the OJ submission stream.
+            if rec.latest_status == TrainingLogStatus::Clear
+                || rec.canonical_key.0 == BOARD_PLATFORM
+            {
+                continue;
+            }
+            let manual_solved = rec.latest_status == TrainingLogStatus::Ac;
+            if let Some(&idx) = existing_idx.get(&rec.canonical_key) {
+                let row = &mut rows[idx];
+                if manual_solved && !row.solved {
+                    row.solved = true;
+                    row.verdict = "AC".to_string();
+                }
+                if row.library_problem_id.is_none() && rec.problem_id.is_some() {
+                    row.library_problem_id = rec.problem_id;
+                }
+                if row.problem_title.is_none() && rec.title.is_some() {
+                    row.problem_title = rec.title;
+                }
+                if row.problem_url.is_none() && rec.url.is_some() {
+                    row.problem_url = rec.url;
+                }
+                if row.difficulty.is_none() && rec.difficulty.is_some() {
+                    row.difficulty = rec.difficulty;
+                }
+                if row.tags.is_empty() && !rec.tags.is_empty() {
+                    row.tags = rec.tags;
+                }
+            } else {
+                if let Some(ref pf) = platform_filter
+                    && pf != "local"
+                    && !rec.display_platform.eq_ignore_ascii_case(pf)
+                {
+                    continue;
+                }
+                let solved = manual_solved || solved_set.contains(&rec.canonical_key);
+                let verdict = if solved {
+                    "AC".to_string()
+                } else {
+                    manual_status_verdict(rec.latest_status).to_string()
+                };
+                let submission_id =
+                    format!("local:{}:{}", rec.canonical_key.0, rec.canonical_key.1);
+                rows.push(SubmissionViewRow {
+                    platform: rec.display_platform,
+                    submission_id,
+                    handle: "local".to_string(),
+                    contest_id: None,
+                    problem_index: None,
+                    problem_key: rec.display_key,
+                    display_key: String::new(),
+                    problem_title: rec.title,
+                    problem_url: rec.url,
+                    raw_rating: None,
+                    normalized_rating: None,
+                    difficulty: rec.difficulty,
+                    difficulty_label: None,
+                    difficulty_label_en: None,
+                    difficulty_color: None,
+                    tags: rec.tags,
+                    verdict,
+                    language: None,
+                    submitted_at: rec.latest_at,
+                    attempt_count: rec.attempt_count.max(1),
+                    solved,
+                    library_problem_id: rec.problem_id,
+                });
+            }
+        }
+        rows.sort_by(|a, b| {
             b.submitted_at
                 .cmp(&a.submitted_at)
                 .then_with(|| a.platform.cmp(&b.platform))
                 .then_with(|| a.problem_key.cmp(&b.problem_key))
-                .then_with(|| b.submission_id.cmp(&a.submission_id))
         });
-        out
-    };
+    }
 
-    for row in &mut rows {
-        if workspace.is_some() && row.library_problem_id.is_none() {
-            row.library_problem_id =
-                lookup_library_problem_id(&source_map, &row.platform, &row.problem_key);
-        }
-        enrich_submission_row_difficulty(row, resolver, &book);
+    if needs_enrichment_before_filter {
+        enrich_submission_rows(&mut rows, workspace, loaded_maps.take(), resolver)?;
     }
 
     let filtered: Vec<SubmissionViewRow> = rows
         .into_iter()
         .filter(|row| {
-            if let Some(ref pkf) = problem_key_filter
-                && row.problem_key.trim().to_ascii_lowercase() != *pkf
-            {
-                return false;
-            }
-            if query.unsolved_only && row.solved {
-                return false;
-            }
-            if let Some(vf) = verdict_filter {
-                if is_ac_verdict(vf) {
-                    if !is_ac_verdict(&row.verdict) {
-                        return false;
-                    }
-                } else if !row.verdict.trim().eq_ignore_ascii_case(vf) {
-                    return false;
-                }
-            }
-            if let Some(min) = query.min_difficulty
-                && row.difficulty.is_none_or(|d| d < min)
-            {
-                return false;
-            }
-            if let Some(max) = query.max_difficulty
-                && row.difficulty.is_none_or(|d| d > max)
-            {
-                return false;
-            }
-            if let Some(ref tf) = tag_filter
-                && !row.tags.iter().any(|t| t.trim().eq_ignore_ascii_case(tf))
-            {
-                return false;
-            }
-            if let Some(ref needle) = search_filter {
-                let key_match = row.problem_key.to_ascii_lowercase().contains(needle);
-                let title_match = row
-                    .problem_title
-                    .as_deref()
-                    .is_some_and(|t| t.to_ascii_lowercase().contains(needle));
-                let tag_match = row
-                    .tags
-                    .iter()
-                    .any(|t| t.to_ascii_lowercase().contains(needle));
-                let contest_match = row
-                    .contest_id
-                    .as_deref()
-                    .is_some_and(|c| c.to_ascii_lowercase().contains(needle));
-                if !(key_match || title_match || tag_match || contest_match) {
-                    return false;
-                }
-            }
-            true
+            submission_row_matches_filters(
+                row,
+                query,
+                problem_key_filter.as_deref(),
+                verdict_filter,
+                tag_filter.as_deref(),
+                search_filter.as_deref(),
+            )
         })
         .collect();
 
     let total = filtered.len();
-    let offset = query.offset.unwrap_or(0);
-    let limit = query.limit.unwrap_or(DEFAULT_SUBMISSIONS_LIMIT);
-
-    let page_items: Vec<SubmissionViewRow> =
+    let mut page_items: Vec<SubmissionViewRow> =
         filtered.into_iter().skip(offset).take(limit).collect();
+
+    if !needs_enrichment_before_filter {
+        enrich_submission_rows(&mut page_items, workspace, loaded_maps, resolver)?;
+    }
 
     Ok(SubmissionsPage {
         total,
@@ -1318,6 +1374,101 @@ pub fn query_submissions_with_resolver(
         limit,
         items: page_items,
     })
+}
+
+#[allow(clippy::type_complexity)]
+fn enrich_submission_rows(
+    rows: &mut [SubmissionViewRow],
+    workspace: Option<&Workspace>,
+    loaded_maps: Option<(
+        HashMap<String, ProblemMeta>,
+        HashMap<(String, String), String>,
+    )>,
+    resolver: &DifficultyResolver,
+) -> Result<()> {
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let (source_map, book) = if let Some(ws) = workspace {
+        let (p_map, s_map) = match loaded_maps {
+            Some(maps) => maps,
+            None => load_workspace_problem_maps(ws)?,
+        };
+        let book = DifficultyBook::new(ws.read_training_difficulties()?)
+            .with_library(p_map.iter().map(|(id, m)| (id.as_str(), m)));
+        (s_map, book)
+    } else {
+        (HashMap::new(), DifficultyBook::default())
+    };
+    for row in rows {
+        if workspace.is_some() && row.library_problem_id.is_none() {
+            row.library_problem_id =
+                lookup_library_problem_id(&source_map, &row.platform, &row.problem_key);
+        }
+        enrich_submission_row_difficulty(row, resolver, &book);
+    }
+    Ok(())
+}
+
+fn submission_row_matches_filters(
+    row: &SubmissionViewRow,
+    query: &SubmissionsQuery,
+    problem_key_filter: Option<&str>,
+    verdict_filter: Option<&str>,
+    tag_filter: Option<&str>,
+    search_filter: Option<&str>,
+) -> bool {
+    if let Some(pkf) = problem_key_filter
+        && row.problem_key.trim().to_ascii_lowercase() != pkf
+    {
+        return false;
+    }
+    if query.unsolved_only && row.solved {
+        return false;
+    }
+    if let Some(vf) = verdict_filter {
+        if is_ac_verdict(vf) {
+            if !is_ac_verdict(&row.verdict) {
+                return false;
+            }
+        } else if !row.verdict.trim().eq_ignore_ascii_case(vf) {
+            return false;
+        }
+    }
+    if let Some(min) = query.min_difficulty
+        && row.difficulty.is_none_or(|d| d < min)
+    {
+        return false;
+    }
+    if let Some(max) = query.max_difficulty
+        && row.difficulty.is_none_or(|d| d > max)
+    {
+        return false;
+    }
+    if let Some(tf) = tag_filter
+        && !row.tags.iter().any(|t| t.trim().eq_ignore_ascii_case(tf))
+    {
+        return false;
+    }
+    if let Some(needle) = search_filter {
+        let key_match = row.problem_key.to_ascii_lowercase().contains(needle);
+        let title_match = row
+            .problem_title
+            .as_deref()
+            .is_some_and(|t| t.to_ascii_lowercase().contains(needle));
+        let tag_match = row
+            .tags
+            .iter()
+            .any(|t| t.to_ascii_lowercase().contains(needle));
+        let contest_match = row
+            .contest_id
+            .as_deref()
+            .is_some_and(|c| c.to_ascii_lowercase().contains(needle));
+        if !(key_match || title_match || tag_match || contest_match) {
+            return false;
+        }
+    }
+    true
 }
 
 pub(crate) fn is_ac_verdict(verdict: &str) -> bool {
