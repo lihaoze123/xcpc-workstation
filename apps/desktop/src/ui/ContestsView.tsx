@@ -11,6 +11,7 @@ import { Btn, DelayedSpinner, DifficultyText, FOCUS_RING, tip, TruncText } from 
 import { t } from "./i18n";
 import { Icon } from "./Icon";
 import { AppMenu, MoreTrigger, SplitBtn } from "./Menu";
+import { ConfirmDeleteModal } from "./Modal";
 import { ErrorDisplay } from "./ErrorDisplay";
 import { ContestStats, createFreeze, freezeBlockedCopy } from "./Contest";
 import { Collapsible, createListMotion, DetailHeader, EmptyState, GUTTER, SidebarAction, SidebarToggle, WithSidebar } from "./layout";
@@ -442,6 +443,7 @@ function ContestPanel(props: { id: string; active: boolean }) {
   const actionError = signal<UiError | undefined>(undefined);
   const pendingOrder = signal<string[] | undefined>(undefined);
   const hoveredId = signal<string | undefined>(undefined);
+  const pendingRemove = signal<{ id: string; title: string } | undefined>(undefined);
   let canvas: CanvasController | undefined;
   const open = (label?: string) => openStudio({ target: "contest", id: props.id, label });
   const readOnly = () => info().readOnly;
@@ -473,6 +475,7 @@ function ContestPanel(props: { id: string; active: boolean }) {
     actionError.set(undefined);
     pendingOrder.set(undefined);
     hoveredId.set(undefined);
+    pendingRemove.set(undefined);
   });
 
   effect(() => {
@@ -500,7 +503,7 @@ function ContestPanel(props: { id: string; active: boolean }) {
     [detail().date?.trim() ?? "", detail().location?.trim() ?? "", detail().language === "english" ? "English" : ""].filter(Boolean),
   );
 
-  const reorder = createReorder((from, to) => {
+  const commitReorder = (from: number, to: number) => {
     const ids = moveItem(
       items().map((x) => x.item.id),
       from,
@@ -515,7 +518,22 @@ function ContestPanel(props: { id: string; active: boolean }) {
     }
     actionError.set(undefined);
     refresh();
-  });
+  };
+
+  const removeProblemFromContest = (problemId: string) => {
+    const ids = items()
+      .map((x) => x.item.id)
+      .filter((id) => id !== problemId);
+    const res = preview.composeContest(props.id, ids);
+    if (!res.ok) {
+      actionError.set(errorOf(res, t("ctx.reorderContest")));
+      return;
+    }
+    actionError.set(undefined);
+    refresh();
+  };
+
+  const reorder = createReorder(commitReorder);
 
   effect(() => {
     reorder.prune(items().length);
@@ -763,6 +781,45 @@ function ContestPanel(props: { id: string; active: boolean }) {
                           }}
                           onPressDown={(e) => canDrag() && reorder.pressDown(index(), e, items().length)}
                           onPress={() => reorder.clicked() && !x().item.missing && open(x().label)}
+                          onContextMenu={(e) => {
+                            const cur = x();
+                            const idx = index();
+                            const locked = viewOnly();
+                            const total = items().length;
+                            void DesktopMenu.popup(
+                              [
+                                {
+                                  label: locked ? t("common.view") : t("common.edit"),
+                                  disabled: cur.item.missing,
+                                  onSelect: () => open(cur.label),
+                                },
+                                {
+                                  label: t("common.revealInFolder"),
+                                  disabled: cur.item.missing,
+                                  onSelect: () => void preview.revealInFolder(`problems/${cur.item.id}`),
+                                },
+                                { type: "separator" },
+                                {
+                                  label: t("contests.problem.moveUp"),
+                                  disabled: locked || idx <= 0,
+                                  onSelect: () => commitReorder(idx, idx - 1),
+                                },
+                                {
+                                  label: t("contests.problem.moveDown"),
+                                  disabled: locked || idx >= total - 1,
+                                  onSelect: () => commitReorder(idx, idx + 1),
+                                },
+                                { type: "separator" },
+                                {
+                                  label: t("contests.problem.remove"),
+                                  disabled: locked,
+                                  destructive: true,
+                                  onSelect: () => pendingRemove.set({ id: cur.item.id, title: cur.item.title }),
+                                },
+                              ],
+                              e.pagePosition,
+                            );
+                          }}
                           tooltip={x().item.missing ? tip(t("contests.missingProblemTooltip")) : undefined}
                           class={
                             dragging()
@@ -891,6 +948,20 @@ function ContestPanel(props: { id: string; active: boolean }) {
           </ResizablePanel>
         </ResizablePanelGroup>
       </If>
+      <ConfirmDeleteModal
+        open={Boolean(pendingRemove())}
+        onClose={() => pendingRemove.set(undefined)}
+        testID="contest-problem-remove-modal"
+        confirmTestID="contest-problem-remove-confirm"
+        title={pendingRemove() ? t("contests.problem.removeTitle", { title: pendingRemove()!.title }) : ""}
+        description={t("contests.problem.removeDesc")}
+        confirmLabel={t("contests.problem.remove")}
+        onConfirm={() => {
+          const target = pendingRemove();
+          pendingRemove.set(undefined);
+          if (target) removeProblemFromContest(target.id);
+        }}
+      />
     </View>
   );
 }
