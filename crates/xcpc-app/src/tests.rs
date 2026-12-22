@@ -3722,44 +3722,6 @@ fn phase4b_training_dashboard_contests_submissions_and_ingest() {
     assert_eq!(subs["items"][0]["problem_key"], "2000D");
     assert!(subs["items"][0]["library_problem_id"].is_null());
 
-    // 4. Ingest problem from submission, verify dedup and workspace refresh.
-    let ingested = preview.training_ingest_problem(crate::IngestProblemRequestJs {
-        platform: Some("codeforces".into()),
-        problem_key: Some("2000D".into()),
-        title: Some("Hard Tree".into()),
-        difficulty: Some(4),
-        tags: Some(vec!["trees".into()]),
-        ..Default::default()
-    });
-    assert!(ingested.ok, "ingest error: {:?}", ingested.error);
-    assert!(ingested.created);
-    assert_eq!(ingested.problem_id, "cf-2000d");
-    assert_eq!(ingested.title, "Hard Tree");
-
-    // Workspace index & submissions query now reflect `library_problem_id`.
-    let ws_info = preview.workspace();
-    assert!(ws_info.problems.iter().any(|p| p.id == "cf-2000d"));
-    let subs_after = preview.training_submissions(crate::TrainingSubmissionsQueryJs {
-        by_problem: true,
-        unsolved_only: true,
-        ..Default::default()
-    });
-    let subs_after_json: JsonValue = subs_after.report_json.unwrap().parse().unwrap();
-    assert_eq!(
-        subs_after_json["items"][0]["library_problem_id"],
-        "cf-2000d"
-    );
-
-    // Second ingest deduplicates cleanly.
-    let ingested2 = preview.training_ingest_problem(crate::IngestProblemRequestJs {
-        platform: Some("codeforces".into()),
-        problem_key: Some("2000D".into()),
-        ..Default::default()
-    });
-    assert!(ingested2.ok);
-    assert!(!ingested2.created);
-    assert_eq!(ingested2.problem_id, "cf-2000d");
-
     // 5. External URL validation rejects non-http(s) schemes.
     let bad_url = Preview::open_external_url("javascript:alert(1)".into());
     assert!(!bad_url.ok);

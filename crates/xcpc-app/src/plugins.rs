@@ -10,7 +10,7 @@ use std::str::FromStr;
 use base64::Engine as _;
 use xcpc_domain::{
     LocalizedText, ProblemSheetDef, ProblemSheetItemDef, ProblemSheetSectionDef, ProblemSource,
-    SkillManualStatus, TrainingLogStatus,
+    SkillManualStatus,
 };
 use xcpc_plugin::{
     CommandContext, CreateProblemInput, DraftSample, ExportContext, HostContext, ImportFileInput,
@@ -24,12 +24,12 @@ use xcpc_storage::{CreateProblemOptions, Workspace};
 
 use crate::types::difficulty_from_js;
 use xcpc_sync::{
-    ContestsQuery, DifficultyResolver, IngestProblemRequest, ManualLogRequest, PluginProblemSheet,
+    ContestsQuery, DifficultyResolver, ManualLogRequest, PluginProblemSheet,
     PluginProgressionOverlay, PluginSkillTreePreset, ProgressionOptions, SubmissionsQuery,
     SyncConfig, SyncDb, SyncEngine, SyncOptions, TimeWindow, ToggleSheetItemAcRequest,
     TrainingDashboardQuery, add_workspace_sheet_item, compute_progression,
-    compute_training_dashboard_with_resolver, create_workspace_sheet, ingest_problem,
-    log_training_record, query_contests, query_submissions_with_resolver, read_progression_config,
+    compute_training_dashboard_with_resolver, create_workspace_sheet, log_training_record,
+    query_contests, query_submissions_with_resolver, read_progression_config,
     resolve_progression_definitions, save_workspace_sheet, set_domain_skill_status,
     set_skill_node_manual_status, toggle_sheet_item_ac, upsert_workspace_sheet_section,
 };
@@ -37,12 +37,12 @@ use xcpc_sync::{
 use crate::state::State;
 use crate::types::{
     ActionResult, AggregatedRepoPluginJs, CreateProblemFromUrlResultJs, ExportPluginResultJs,
-    IngestProblemRequestJs, IngestProblemResultJs, InstallPluginResultJs, JsonReportResultJs,
-    ManualLogResultJs, PlatformSyncReportJs, PluginCredentialFieldJs, PluginKvResultJs,
-    PluginRenderPngResultJs, PluginRepoCatalogJs, PluginRepoConfigJs, PluginSummaryJs,
-    PluginUiHtmlJs, PluginWatchEventJs, PluginWorkspaceResultJs, PluginsOverviewJs,
-    RepoCatalogResultJs, RepoFetchErrorJs, RepoPluginEntryJs, RepoPluginPermissionJs,
-    ResolvedProblemUrlJs, SyncReportJs, TrainingSubmissionsQueryJs, VerifyPluginResultJs,
+    InstallPluginResultJs, JsonReportResultJs, ManualLogResultJs, PlatformSyncReportJs,
+    PluginCredentialFieldJs, PluginKvResultJs, PluginRenderPngResultJs, PluginRepoCatalogJs,
+    PluginRepoConfigJs, PluginSummaryJs, PluginUiHtmlJs, PluginWatchEventJs,
+    PluginWorkspaceResultJs, PluginsOverviewJs, RepoCatalogResultJs, RepoFetchErrorJs,
+    RepoPluginEntryJs, RepoPluginPermissionJs, ResolvedProblemUrlJs, SyncReportJs,
+    TrainingSubmissionsQueryJs, VerifyPluginResultJs,
 };
 
 fn origin_str(origin: PluginOrigin) -> &'static str {
@@ -1791,100 +1791,6 @@ impl State {
                 ActionResult::ok()
             }
             Err(err) => ActionResult::err(err.code(), err.to_string()),
-        }
-    }
-
-    pub fn training_ingest_problem(&self, req: IngestProblemRequestJs) -> IngestProblemResultJs {
-        let dir = match self.effective_data_dir() {
-            Ok(d) => d,
-            Err(err) => {
-                return IngestProblemResultJs {
-                    ok: false,
-                    code: Some("data_dir".to_owned()),
-                    error: Some(err),
-                    ..Default::default()
-                };
-            }
-        };
-        let ws = {
-            let core = self.core.lock().unwrap();
-            core.workspace.clone()
-        };
-        let Some(ws) = ws else {
-            return IngestProblemResultJs {
-                ok: false,
-                code: Some("no_workspace".to_owned()),
-                error: Some("no workspace is open".to_owned()),
-                ..Default::default()
-            };
-        };
-        let initial_status = match req
-            .initial_status
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            Some(raw) => match TrainingLogStatus::parse(raw) {
-                Some(st) => Some(st),
-                None => {
-                    return IngestProblemResultJs {
-                        ok: false,
-                        code: Some("invalid".to_owned()),
-                        error: Some(format!(
-                            "invalid training status '{raw}' (expected todo|attempted|ac|clear)"
-                        )),
-                        ..Default::default()
-                    };
-                }
-            },
-            None => None,
-        };
-        let core_req = IngestProblemRequest {
-            url: req.url,
-            platform: req.platform,
-            problem_key: req.problem_key,
-            id: req.id,
-            title: req.title,
-            tags: req.tags,
-            difficulty: difficulty_from_js(req.difficulty),
-            initial_status,
-        };
-        let pm = PluginManager::new(&dir);
-        match ingest_problem(&ws, &dir, Some(&pm), &core_req) {
-            Ok(res) => {
-                if res.created {
-                    let _ = self
-                        .core
-                        .lock()
-                        .unwrap()
-                        .index
-                        .refresh_problem(&ws, &res.problem_id);
-                    self.invalidate_cache();
-                } else if initial_status.is_some() {
-                    self.revision.fetch_add(1, Ordering::AcqRel);
-                }
-                IngestProblemResultJs {
-                    ok: true,
-                    problem_id: res.problem_id,
-                    created: res.created,
-                    title: res.title,
-                    code: None,
-                    error: None,
-                }
-            }
-            Err(err) => {
-                let code = match &err {
-                    xcpc_sync::SyncError::Storage(se) => se.code().to_owned(),
-                    xcpc_sync::SyncError::InvalidInput(_) => "invalid".to_owned(),
-                    _ => "sync_error".to_owned(),
-                };
-                IngestProblemResultJs {
-                    ok: false,
-                    code: Some(code),
-                    error: Some(err.to_string()),
-                    ..Default::default()
-                }
-            }
         }
     }
 

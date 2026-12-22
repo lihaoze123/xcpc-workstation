@@ -1933,43 +1933,6 @@ pub struct TrainingSubmissionsQueryJs {
     pub offset: Option<u32>,
 }
 
-/// Request payload for `trainingIngestProblem(req)`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, JsObject)]
-pub struct IngestProblemRequestJs {
-    #[prop(skip_none)]
-    pub url: Option<String>,
-    #[prop(skip_none)]
-    pub platform: Option<String>,
-    #[prop(skip_none)]
-    pub problem_key: Option<String>,
-    #[prop(skip_none)]
-    pub id: Option<String>,
-    #[prop(skip_none)]
-    pub title: Option<String>,
-    #[prop(skip_none)]
-    pub tags: Option<Vec<String>>,
-    /// Difficulty `1..=5` for the new problem.
-    #[prop(skip_none)]
-    pub difficulty: Option<u32>,
-    #[prop(skip_none)]
-    pub initial_status: Option<String>,
-}
-
-/// Result of `trainingIngestProblem(req)`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, JsObject)]
-pub struct IngestProblemResultJs {
-    pub ok: bool,
-    #[prop(default)]
-    pub problem_id: String,
-    pub created: bool,
-    #[prop(default)]
-    pub title: String,
-    #[prop(skip_none)]
-    pub code: Option<String>,
-    #[prop(skip_none)]
-    pub error: Option<String>,
-}
-
 /// Result of `trainingLogRecord(reqJson)`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, JsObject)]
 pub struct ManualLogResultJs {
@@ -4701,62 +4664,6 @@ impl From<TrainingSubmissionsQueryJs> for xcpc_app::TrainingSubmissionsQueryJs {
             search: v.search,
             limit: v.limit,
             offset: v.offset,
-        }
-    }
-}
-
-impl From<xcpc_app::IngestProblemRequestJs> for IngestProblemRequestJs {
-    fn from(v: xcpc_app::IngestProblemRequestJs) -> Self {
-        Self {
-            url: v.url,
-            platform: v.platform,
-            problem_key: v.problem_key,
-            id: v.id,
-            title: v.title,
-            tags: v.tags,
-            difficulty: v.difficulty,
-            initial_status: v.initial_status,
-        }
-    }
-}
-
-impl From<IngestProblemRequestJs> for xcpc_app::IngestProblemRequestJs {
-    fn from(v: IngestProblemRequestJs) -> Self {
-        Self {
-            url: v.url,
-            platform: v.platform,
-            problem_key: v.problem_key,
-            id: v.id,
-            title: v.title,
-            tags: v.tags,
-            difficulty: v.difficulty,
-            initial_status: v.initial_status,
-        }
-    }
-}
-
-impl From<xcpc_app::IngestProblemResultJs> for IngestProblemResultJs {
-    fn from(v: xcpc_app::IngestProblemResultJs) -> Self {
-        Self {
-            ok: v.ok,
-            problem_id: v.problem_id,
-            created: v.created,
-            title: v.title,
-            code: v.code,
-            error: v.error,
-        }
-    }
-}
-
-impl From<IngestProblemResultJs> for xcpc_app::IngestProblemResultJs {
-    fn from(v: IngestProblemResultJs) -> Self {
-        Self {
-            ok: v.ok,
-            problem_id: v.problem_id,
-            created: v.created,
-            title: v.title,
-            code: v.code,
-            error: v.error,
         }
     }
 }
