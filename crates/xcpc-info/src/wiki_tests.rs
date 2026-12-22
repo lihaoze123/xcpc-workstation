@@ -1245,3 +1245,244 @@ docs_dir = "docs"
         .unwrap();
     assert_eq!(asset_after_upgrade.bytes, png_bytes);
 }
+
+#[test]
+fn batch_sync_200_plus_files_deletions_hash_skips_and_skill_links() {
+    use std::time::{Duration, SystemTime};
+
+    use crate::db::InfoDb;
+    use crate::wiki_model::WikiDocStatus;
+
+    let dir = TempDir::new().unwrap();
+    let wiki_dir = dir.path().join("large-pack");
+    fs::create_dir_all(wiki_dir.join("ds")).unwrap();
+    fs::create_dir_all(wiki_dir.join("topics")).unwrap();
+
+    // Seed two builtin-mapped files plus 218 additional markdown files (220 total > 128 batch size).
+    fs::write(
+        wiki_dir.join("ds/seg.md"),
+        "# Segment Tree\n\n## Lazy Tag\n\nRange update with `segtree_unique_token`.\n",
+    )
+    .unwrap();
+    fs::write(
+        wiki_dir.join("ds/bit.md"),
+        "# Fenwick Tree\n\nPoint update with `fenwick_unique_token`.\n",
+    )
+    .unwrap();
+    for i in 0..218 {
+        fs::write(
+            wiki_dir.join(format!("topics/doc_{i:03}.md")),
+            format!(
+                "# Topic {i:03}\n\n## Overview\n\nSynthetic content for topic_token_{i:03}.\n\n```cpp\nint solve_{i}() {{ return {i}; }}\n```\n"
+            ),
+        )
+        .unwrap();
+    }
+
+    fs::write(
+        wiki_dir.join("xcpc-skills.toml"),
+        r#"
+[[links]]
+skill = "segtree"
+path = "ds/seg.md"
+anchor = "lazy-tag"
+kind = "reference"
+
+[[links]]
+skill = "pack-custom-skill"
+path = "topics/doc_150.md"
+anchor = "overview"
+kind = "primary"
+"#,
+    )
+    .unwrap();
+
+    let db_path = dir.path().join("info.db");
+    let mut svc = InfoService::open(&db_path).unwrap();
+    let (pack, initial_report) = svc.wiki_mount_local(&wiki_dir, Some("Large Pack")).unwrap();
+    assert_eq!(initial_report.files_scanned, 220);
+    assert_eq!(initial_report.files_parsed, 220);
+    assert_eq!(initial_report.files_skipped_stat, 0);
+    assert_eq!(initial_report.files_skipped_hash, 0);
+    assert_eq!(initial_report.docs_removed_or_orphaned, 0);
+    assert!(initial_report.chunks_indexed >= 220);
+
+    // Verify FTS5 search finds docs from both early and late batches.
+    let early_hits = svc
+        .wiki_search(&WikiSearchQuery {
+            query: "topic_token_005".to_string(),
+            pack_id: Some(pack.pack_id.clone()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(early_hits.len(), 1);
+    assert_eq!(early_hits[0].rel_path, "topics/doc_005.md");
+
+    let late_hits = svc
+        .wiki_search(&WikiSearchQuery {
+            query: "topic_token_210".to_string(),
+            pack_id: Some(pack.pack_id.clone()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(late_hits.len(), 1);
+    assert_eq!(late_hits[0].rel_path, "topics/doc_210.md");
+
+    let seg_hits = svc
+        .wiki_search(&WikiSearchQuery {
+            query: "segtree_unique_token".to_string(),
+            pack_id: Some(pack.pack_id.clone()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(seg_hits.len(), 1);
+    let seg_uid = seg_hits[0].doc_uid.clone();
+
+    let doc150_hits = svc
+        .wiki_search(&WikiSearchQuery {
+            query: "topic_token_150".to_string(),
+            pack_id: Some(pack.pack_id.clone()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(doc150_hits.len(), 1);
+    let doc150_uid = doc150_hits[0].doc_uid.clone();
+
+    // Check skill link precedence: pack overrides builtin on `segtree`, pack link exists on `doc_150`.
+    let seg_links = svc.wiki_get_skill_links_for_doc(&seg_uid).unwrap();
+    let seg_link = seg_links
+        .iter()
+        .find(|l| l.skill_node_id == "segtree")
+        .unwrap();
+    assert_eq!(seg_link.origin, "pack");
+    assert_eq!(seg_link.anchor_hint.as_deref(), Some("lazy-tag"));
+    assert_eq!(seg_link.link_kind, "reference");
+
+    let doc150_links = svc.wiki_get_skill_links_for_doc(&doc150_uid).unwrap();
+    assert!(
+        doc150_links
+            .iter()
+            .any(|l| l.skill_node_id == "pack-custom-skill" && l.origin == "pack")
+    );
+
+    // Add a user override on `segtree` (must survive future syncs).
+    svc.wiki_link_skill("segtree", &seg_uid, Some("user-anchor"), Some("primary"))
+        .unwrap();
+
+    // Delete 10 files, touch mtime on 15 files (hash-matched), and modify 5 files.
+    let mut deleted_uids = Vec::new();
+    for i in 0..10 {
+        let hits = svc
+            .wiki_search(&WikiSearchQuery {
+                query: format!("topic_token_{i:03}"),
+                pack_id: Some(pack.pack_id.clone()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(hits.len(), 1);
+        deleted_uids.push(hits[0].doc_uid.clone());
+        fs::remove_file(wiki_dir.join(format!("topics/doc_{i:03}.md"))).unwrap();
+    }
+
+    let bumped_mtime = SystemTime::now() + Duration::from_secs(60);
+    for i in 10..25 {
+        let p = wiki_dir.join(format!("topics/doc_{i:03}.md"));
+        let f = File::options().write(true).open(&p).unwrap();
+        f.set_modified(bumped_mtime).unwrap();
+    }
+
+    for i in 25..30 {
+        let p = wiki_dir.join(format!("topics/doc_{i:03}.md"));
+        fs::write(
+            &p,
+            format!("# Topic {i:03} Updated\n\nUpdated body updated_token_{i:03}.\n"),
+        )
+        .unwrap();
+    }
+
+    let reports = svc.wiki_sync(Some(&pack.pack_id), false).unwrap();
+    assert_eq!(reports.len(), 1);
+    let inc = &reports[0];
+    assert_eq!(inc.files_scanned, 210);
+    assert_eq!(inc.files_parsed, 5);
+    assert_eq!(inc.files_skipped_hash, 15);
+    assert_eq!(inc.files_skipped_stat, 190);
+    assert_eq!(inc.docs_removed_or_orphaned, 10);
+
+    // A subsequent no-op sync must stat-skip all 210 files (proving hash-matched stats were persisted).
+    let noop = &svc.wiki_sync(Some(&pack.pack_id), false).unwrap()[0];
+    assert_eq!(noop.files_scanned, 210);
+    assert_eq!(noop.files_parsed, 0);
+    assert_eq!(noop.files_skipped_hash, 0);
+    assert_eq!(noop.files_skipped_stat, 210);
+    assert_eq!(noop.docs_removed_or_orphaned, 0);
+
+    // Deleted docs must no longer appear in FTS5 search, and must be marked `orphaned` in info.db.
+    for i in 0..10 {
+        let hits = svc
+            .wiki_search(&WikiSearchQuery {
+                query: format!("topic_token_{i:03}"),
+                pack_id: Some(pack.pack_id.clone()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(hits.is_empty(), "deleted doc {i} still present in FTS5");
+    }
+    let info_db = InfoDb::open(&db_path).unwrap();
+    for uid in &deleted_uids {
+        let reg = info_db.get_wiki_doc_registry(uid).unwrap().unwrap();
+        assert_eq!(reg.status, WikiDocStatus::Orphaned);
+    }
+
+    // Updated docs must be searchable with their new content.
+    let updated_hits = svc
+        .wiki_search(&WikiSearchQuery {
+            query: "updated_token_027".to_string(),
+            pack_id: Some(pack.pack_id.clone()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(updated_hits.len(), 1);
+    assert_eq!(updated_hits[0].rel_path, "topics/doc_027.md");
+
+    // User link precedence must remain intact after sync.
+    let seg_links_after = svc.wiki_get_skill_links_for_doc(&seg_uid).unwrap();
+    let seg_after = seg_links_after
+        .iter()
+        .find(|l| l.skill_node_id == "segtree")
+        .unwrap();
+    assert_eq!(seg_after.origin, "user");
+    assert_eq!(seg_after.anchor_hint.as_deref(), Some("user-anchor"));
+    assert_eq!(seg_after.link_kind, "primary");
+}
+
+#[test]
+fn sync_500_files_on_disk_performance_check() {
+    let dir = TempDir::new().unwrap();
+    let wiki_dir = dir.path().join("bench-500");
+    fs::create_dir_all(wiki_dir.join("docs")).unwrap();
+
+    for i in 0..500 {
+        fs::write(
+            wiki_dir.join(format!("docs/algo_{i:04}.md")),
+            format!(
+                "# Algorithm {i:04}\n\n## Idea\n\nComplexity $O(n \\log n)$ for bench_token_{i:04}.\n\n## Code\n\n```cpp\nint algo_{i}(int n) {{ return n + {i}; }}\n```\n"
+            ),
+        )
+        .unwrap();
+    }
+
+    let mut svc = InfoService::open(dir.path().join("info.db")).unwrap();
+    let (pack, initial) = svc.wiki_mount_local(&wiki_dir, Some("Bench 500")).unwrap();
+    assert_eq!(initial.files_scanned, 500);
+    assert_eq!(initial.files_parsed, 500);
+
+    let force_resync = &svc.wiki_sync(Some(&pack.pack_id), true).unwrap()[0];
+    assert_eq!(force_resync.files_scanned, 500);
+    assert_eq!(force_resync.files_parsed, 500);
+
+    eprintln!(
+        "500-file on-disk sync: initial_elapsed_ms={} force_resync_elapsed_ms={}",
+        initial.elapsed_ms, force_resync.elapsed_ms
+    );
+}
