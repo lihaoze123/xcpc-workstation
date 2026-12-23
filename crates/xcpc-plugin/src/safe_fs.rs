@@ -1,0 +1,117 @@
+use std::path::{Component, Path};
+
+use crate::error::{PluginError, Result};
+
+fn format_allowed_extensions(allowed_extensions: &[&str]) -> String {
+    match allowed_extensions {
+        [] => String::new(),
+        [single] => (*single).to_string(),
+        [first, second] => format!("{first} or {second}"),
+        [rest @ .., last] => format!("{}, or {last}", rest.join(", ")),
+    }
+}
+
+/// Reads a plugin-relative UTF-8 text file after rejecting path traversal and any symlinks
+/// along the path, verifying its canonical path stays inside `dir`, checking its file extension
+/// (case-insensitively) against `allowed_extensions`, and optionally enforcing `max_bytes`
+/// before and after reading.
+pub(crate) fn read_plugin_text_file_safe(
+    dir: &Path,
+    rel_path: &str,
+    field_name: &str,
+    allowed_extensions: &[&str],
+    max_bytes: Option<usize>,
+) -> Result<String> {
+    if rel_path.trim().is_empty() || rel_path.contains('\\') || rel_path.starts_with('/') {
+        return Err(PluginError::ZipSlip(rel_path.to_string()));
+    }
+
+    if !allowed_extensions.is_empty() {
+        let lower = rel_path.to_ascii_lowercase();
+        let allowed = allowed_extensions
+            .iter()
+            .any(|ext| lower.ends_with(&ext.to_ascii_lowercase()));
+        if !allowed {
+            return Err(PluginError::InvalidPackage(format!(
+                "{field_name} '{rel_path}' must be a {} file",
+                format_allowed_extensions(allowed_extensions)
+            )));
+        }
+    }
+
+    let rel = Path::new(rel_path);
+    if rel.is_absolute() {
+        return Err(PluginError::ZipSlip(rel_path.to_string()));
+    }
+
+    let canonical_dir = std::fs::canonicalize(dir).map_err(|e| {
+        PluginError::InvalidPackage(format!(
+            "failed to resolve plugin directory '{}': {e}",
+            dir.display()
+        ))
+    })?;
+
+    let mut current = canonical_dir.clone();
+    for comp in rel.components() {
+        match comp {
+            Component::CurDir => continue,
+            Component::Normal(part) => {
+                current.push(part);
+                let meta = std::fs::symlink_metadata(&current).map_err(|e| {
+                    PluginError::InvalidPackage(format!(
+                        "failed to read {field_name} '{rel_path}': {e}"
+                    ))
+                })?;
+                if meta.file_type().is_symlink() {
+                    return Err(PluginError::SymlinkEscape(format!(
+                        "{field_name} '{rel_path}' contains a symlink"
+                    )));
+                }
+            }
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err(PluginError::ZipSlip(rel_path.to_string()));
+            }
+        }
+    }
+
+    let canonical_file = std::fs::canonicalize(&current).map_err(|e| {
+        PluginError::InvalidPackage(format!("failed to read {field_name} '{rel_path}': {e}"))
+    })?;
+    if !canonical_file.starts_with(&canonical_dir) {
+        return Err(PluginError::SymlinkEscape(format!(
+            "{field_name} '{rel_path}' escapes plugin directory"
+        )));
+    }
+
+    let meta = std::fs::metadata(&canonical_file).map_err(|e| {
+        PluginError::InvalidPackage(format!("failed to stat {field_name} '{rel_path}': {e}"))
+    })?;
+    if !meta.is_file() {
+        return Err(PluginError::InvalidPackage(format!(
+            "{field_name} '{rel_path}' is not a regular file"
+        )));
+    }
+    if let Some(limit) = max_bytes
+        && meta.len() > limit as u64
+    {
+        return Err(PluginError::InvalidPackage(format!(
+            "{field_name} '{rel_path}' size ({} bytes) exceeds limit ({limit} bytes)",
+            meta.len()
+        )));
+    }
+
+    let raw = std::fs::read_to_string(&canonical_file).map_err(|e| {
+        PluginError::InvalidPackage(format!(
+            "failed to read UTF-8 {field_name} '{rel_path}': {e}"
+        ))
+    })?;
+    if let Some(limit) = max_bytes
+        && raw.len() > limit
+    {
+        return Err(PluginError::InvalidPackage(format!(
+            "{field_name} '{rel_path}' size ({} bytes) exceeds limit ({limit} bytes)",
+            raw.len()
+        )));
+    }
+    Ok(raw)
+}

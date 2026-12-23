@@ -2355,6 +2355,15 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     result
 }
 
+/// Creates any missing parent directories for `path`, then writes `bytes` atomically via
+/// [`write_atomic`].
+pub fn write_atomic_ensuring_parent(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)?;
+    }
+    write_atomic(path, bytes)
+}
+
 #[cfg(test)]
 mod snippet_tests;
 #[cfg(test)]

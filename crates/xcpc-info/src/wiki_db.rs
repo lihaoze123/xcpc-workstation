@@ -198,6 +198,25 @@ pub struct StoredWikiChunk {
     pub est_tokens: usize,
 }
 
+/// Owned payload for replacing a single document inside `replace_documents_batch`.
+#[derive(Debug, Clone)]
+pub struct WikiDocumentUpsert {
+    pub rel_path: String,
+    pub mtime_ns: i64,
+    pub byte_size: i64,
+    pub content_sha256: String,
+    pub doc_uid: String,
+    pub title: String,
+    pub tags: Vec<String>,
+    pub prerequisites: Vec<String>,
+    pub rendered_md: String,
+    pub code_blocks: Vec<WikiCodeBlock>,
+    pub math_formulas: Vec<WikiMathFormula>,
+    pub math_diagnostics: Vec<WikiMathDiagnostic>,
+    pub chunks: Vec<ParsedWikiChunk>,
+    pub snippet_deps: Vec<(String, String)>,
+}
+
 /// Rebuildable read-only index database (`<dataDir>/wiki_index.db`).
 pub struct WikiIndexDb {
     conn: Connection,
@@ -624,131 +643,76 @@ impl WikiIndexDb {
         chunks: &[ParsedWikiChunk],
         snippet_deps: &[(String, String)],
     ) -> Result<usize> {
-        let tags_json = serde_json::to_string(tags)?;
-        let prereq_json = serde_json::to_string(prerequisites)?;
-        let cb_json = serde_json::to_string(code_blocks)?;
-        let mf_json = serde_json::to_string(math_formulas)?;
-        let md_json = serde_json::to_string(math_diagnostics)?;
+        let prepared = PreparedDocReplace::new(
+            rel_path,
+            mtime_ns,
+            byte_size,
+            content_sha256,
+            doc_uid,
+            title,
+            tags,
+            prerequisites,
+            rendered_md,
+            code_blocks,
+            math_formulas,
+            math_diagnostics,
+            chunks,
+            snippet_deps,
+        )?;
 
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let inserted = {
+            let mut stmts = ReplaceDocStmts::prepare(&tx)?;
+            replace_document_in_tx(&tx, &mut stmts, pack_id, &prepared)?
+        };
+        tx.commit()?;
+        Ok(inserted)
+    }
 
-        // 1. Explicitly delete existing FTS5 rows for (pack_id, rel_path)
-        delete_fts_for_doc(&tx, pack_id, rel_path)?;
-        tx.execute(
-            "DELETE FROM wiki_chunks WHERE pack_id = ?1 AND rel_path = ?2",
-            params![pack_id, rel_path],
-        )?;
-
-        // 2. Upsert pack_files row
-        tx.execute(
-            r#"
-            INSERT INTO pack_files (
-                pack_id, rel_path, mtime_ns, byte_size, content_sha256,
-                doc_uid, title, tags_json, prerequisites_json, rendered_md,
-                code_blocks_json, math_formulas_json, math_diagnostics_json
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
-            ON CONFLICT(pack_id, rel_path) DO UPDATE SET
-                mtime_ns = excluded.mtime_ns,
-                byte_size = excluded.byte_size,
-                content_sha256 = excluded.content_sha256,
-                doc_uid = excluded.doc_uid,
-                title = excluded.title,
-                tags_json = excluded.tags_json,
-                prerequisites_json = excluded.prerequisites_json,
-                rendered_md = excluded.rendered_md,
-                code_blocks_json = excluded.code_blocks_json,
-                math_formulas_json = excluded.math_formulas_json,
-                math_diagnostics_json = excluded.math_diagnostics_json
-            "#,
-            params![
-                pack_id,
-                rel_path,
-                mtime_ns,
-                byte_size,
-                content_sha256,
-                doc_uid,
-                title,
-                tags_json,
-                prereq_json,
-                rendered_md,
-                cb_json,
-                mf_json,
-                md_json,
-            ],
-        )?;
-
-        // 3. Replace snippet_deps for this consumer doc
-        tx.execute(
-            "DELETE FROM snippet_deps WHERE pack_id = ?1 AND consumer_doc_path = ?2",
-            params![pack_id, rel_path],
-        )?;
-        {
-            let mut dep_stmt = tx.prepare(
-                "INSERT OR IGNORE INTO snippet_deps (pack_id, target_rel_path, consumer_doc_path, target_sha256) VALUES (?1, ?2, ?3, ?4)",
-            )?;
-            for (target, target_sha) in snippet_deps {
-                dep_stmt.execute(params![pack_id, target, rel_path, target_sha])?;
-            }
+    /// Atomically replace a batch of documents' file records, chunks, snippet_deps, and both FTS5
+    /// tables in a single `BEGIN IMMEDIATE` WAL transaction.
+    pub fn replace_documents_batch(
+        &mut self,
+        pack_id: &str,
+        docs: &[WikiDocumentUpsert],
+    ) -> Result<usize> {
+        if docs.is_empty() {
+            return Ok(0);
         }
 
-        // 4. Insert new chunks + explicit FTS5 trigram & short token inserts
-        let mut intro_chunk_id: Option<i64> = None;
+        // Pre-serialize JSON payloads outside the write transaction to minimize lock duration.
+        let mut prepared = Vec::with_capacity(docs.len());
+        for doc in docs {
+            prepared.push(PreparedDocReplace::new(
+                &doc.rel_path,
+                doc.mtime_ns,
+                doc.byte_size,
+                &doc.content_sha256,
+                &doc.doc_uid,
+                &doc.title,
+                &doc.tags,
+                &doc.prerequisites,
+                &doc.rendered_md,
+                &doc.code_blocks,
+                &doc.math_formulas,
+                &doc.math_diagnostics,
+                &doc.chunks,
+                &doc.snippet_deps,
+            )?);
+        }
+
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut inserted = 0usize;
         {
-            let mut chunk_stmt = tx.prepare(
-                r#"
-                INSERT INTO wiki_chunks (
-                    pack_id, doc_uid, rel_path, section_id, heading, level,
-                    heading_path, anchor, parent_intro_chunk_id, body, body_md,
-                    code, code_languages_json, est_tokens, short_tokens
-                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
-                "#,
-            )?;
-            let mut trigram_stmt = tx.prepare(
-                "INSERT INTO chunks_fts_trigram(rowid, heading, body, code) VALUES (?1, ?2, ?3, ?4)",
-            )?;
-            let mut short_stmt =
-                tx.prepare("INSERT INTO chunks_fts_short(rowid, tokens) VALUES (?1, ?2)")?;
-
-            for chunk in chunks {
-                let langs_json = serde_json::to_string(&chunk.code_languages)?;
-                let short_tokens = tokenize_for_short_fts(&chunk.heading_path, &chunk.plain_text);
-                let parent_id = if chunk.is_intro { None } else { intro_chunk_id };
-
-                chunk_stmt.execute(params![
-                    pack_id,
-                    doc_uid,
-                    rel_path,
-                    chunk.section_id,
-                    chunk.heading,
-                    i64::from(chunk.level),
-                    chunk.heading_path,
-                    chunk.anchor,
-                    parent_id,
-                    chunk.plain_text,
-                    chunk.body_md,
-                    chunk.code_text,
-                    langs_json,
-                    chunk.est_tokens as i64,
-                    short_tokens,
-                ])?;
-                let rowid = tx.last_insert_rowid();
-                if chunk.is_intro {
-                    intro_chunk_id = Some(rowid);
-                }
-                trigram_stmt.execute(params![
-                    rowid,
-                    chunk.heading,
-                    chunk.plain_text,
-                    chunk.code_text
-                ])?;
-                short_stmt.execute(params![rowid, short_tokens])?;
-                inserted += 1;
+            let mut stmts = ReplaceDocStmts::prepare(&tx)?;
+            for item in &prepared {
+                inserted += replace_document_in_tx(&tx, &mut stmts, pack_id, item)?;
             }
         }
-
         tx.commit()?;
         Ok(inserted)
     }
@@ -768,24 +732,59 @@ impl WikiIndexDb {
         Ok(())
     }
 
+    /// Batch-update `(mtime_ns, byte_size)` on `pack_files` for hash-matched files in a single
+    /// `BEGIN IMMEDIATE` WAL transaction.
+    pub fn touch_file_stats_batch(
+        &mut self,
+        pack_id: &str,
+        updates: &[(String, i64, i64)],
+    ) -> Result<()> {
+        if updates.is_empty() {
+            return Ok(());
+        }
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        {
+            let mut stmt = tx.prepare(
+                "UPDATE pack_files SET mtime_ns = ?1, byte_size = ?2 WHERE pack_id = ?3 AND rel_path = ?4",
+            )?;
+            for (rel_path, mtime_ns, byte_size) in updates {
+                stmt.execute(params![mtime_ns, byte_size, pack_id, rel_path])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Remove a deleted markdown file from `pack_files`, `wiki_chunks`, `snippet_deps`, and FTS5.
     pub fn remove_document_atomic(&mut self, pack_id: &str, rel_path: &str) -> Result<()> {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        delete_fts_for_doc(&tx, pack_id, rel_path)?;
-        tx.execute(
-            "DELETE FROM wiki_chunks WHERE pack_id = ?1 AND rel_path = ?2",
-            params![pack_id, rel_path],
-        )?;
-        tx.execute(
-            "DELETE FROM snippet_deps WHERE pack_id = ?1 AND consumer_doc_path = ?2",
-            params![pack_id, rel_path],
-        )?;
-        tx.execute(
-            "DELETE FROM pack_files WHERE pack_id = ?1 AND rel_path = ?2",
-            params![pack_id, rel_path],
-        )?;
+        {
+            let mut stmts = RemoveDocStmts::prepare(&tx)?;
+            remove_document_in_tx(&mut stmts, pack_id, rel_path)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Remove a batch of deleted markdown files from `pack_files`, `wiki_chunks`, `snippet_deps`,
+    /// and FTS5 in a single `BEGIN IMMEDIATE` WAL transaction.
+    pub fn remove_documents_batch(&mut self, pack_id: &str, rel_paths: &[String]) -> Result<()> {
+        if rel_paths.is_empty() {
+            return Ok(());
+        }
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        {
+            let mut stmts = RemoveDocStmts::prepare(&tx)?;
+            for rel_path in rel_paths {
+                remove_document_in_tx(&mut stmts, pack_id, rel_path)?;
+            }
+        }
         tx.commit()?;
         Ok(())
     }
@@ -1366,34 +1365,269 @@ fn build_search_excerpt(body: &str, queries: &[String], max_chars: usize) -> Str
 }
 
 // ============================================================================
-// Explicit FTS5 Delete Helpers (NO SQL Triggers)
+// Explicit FTS5 Delete & Shared Document Transaction Helpers (NO SQL Triggers)
 // ============================================================================
 
-fn delete_fts_for_doc(tx: &rusqlite::Transaction<'_>, pack_id: &str, rel_path: &str) -> Result<()> {
-    let mut stmt = tx.prepare(
-        "SELECT id, heading, body, code, short_tokens FROM wiki_chunks WHERE pack_id = ?1 AND rel_path = ?2",
-    )?;
-    let existing: Vec<(i64, String, String, String, String)> = stmt
-        .query_map(params![pack_id, rel_path], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
-        })?
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-    drop(stmt);
+struct PreparedDocReplace<'a> {
+    rel_path: &'a str,
+    mtime_ns: i64,
+    byte_size: i64,
+    content_sha256: &'a str,
+    doc_uid: &'a str,
+    title: &'a str,
+    tags_json: String,
+    prereq_json: String,
+    rendered_md: &'a str,
+    cb_json: String,
+    mf_json: String,
+    md_json: String,
+    chunks: &'a [ParsedWikiChunk],
+    snippet_deps: &'a [(String, String)],
+}
 
-    if existing.is_empty() {
-        return Ok(());
+impl<'a> PreparedDocReplace<'a> {
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        rel_path: &'a str,
+        mtime_ns: i64,
+        byte_size: i64,
+        content_sha256: &'a str,
+        doc_uid: &'a str,
+        title: &'a str,
+        tags: &[String],
+        prerequisites: &[String],
+        rendered_md: &'a str,
+        code_blocks: &[WikiCodeBlock],
+        math_formulas: &[WikiMathFormula],
+        math_diagnostics: &[WikiMathDiagnostic],
+        chunks: &'a [ParsedWikiChunk],
+        snippet_deps: &'a [(String, String)],
+    ) -> Result<Self> {
+        Ok(Self {
+            rel_path,
+            mtime_ns,
+            byte_size,
+            content_sha256,
+            doc_uid,
+            title,
+            tags_json: serde_json::to_string(tags)?,
+            prereq_json: serde_json::to_string(prerequisites)?,
+            rendered_md,
+            cb_json: serde_json::to_string(code_blocks)?,
+            mf_json: serde_json::to_string(math_formulas)?,
+            md_json: serde_json::to_string(math_diagnostics)?,
+            chunks,
+            snippet_deps,
+        })
+    }
+}
+
+struct FtsDocDeleteStmts<'tx> {
+    select_chunks: rusqlite::Statement<'tx>,
+    del_tri: rusqlite::Statement<'tx>,
+    del_short: rusqlite::Statement<'tx>,
+}
+
+impl<'tx> FtsDocDeleteStmts<'tx> {
+    fn prepare(tx: &'tx rusqlite::Transaction<'_>) -> Result<Self> {
+        Ok(Self {
+            select_chunks: tx.prepare(
+                "SELECT id, heading, body, code, short_tokens FROM wiki_chunks WHERE pack_id = ?1 AND rel_path = ?2",
+            )?,
+            del_tri: tx.prepare(
+                "INSERT INTO chunks_fts_trigram(chunks_fts_trigram, rowid, heading, body, code) VALUES ('delete', ?1, ?2, ?3, ?4)",
+            )?,
+            del_short: tx.prepare(
+                "INSERT INTO chunks_fts_short(chunks_fts_short, rowid, tokens) VALUES ('delete', ?1, ?2)",
+            )?,
+        })
     }
 
-    let mut del_tri = tx.prepare(
-        "INSERT INTO chunks_fts_trigram(chunks_fts_trigram, rowid, heading, body, code) VALUES ('delete', ?1, ?2, ?3, ?4)",
-    )?;
-    let mut del_short = tx.prepare(
-        "INSERT INTO chunks_fts_short(chunks_fts_short, rowid, tokens) VALUES ('delete', ?1, ?2)",
-    )?;
-    for (id, heading, body, code, short_tokens) in existing {
-        del_tri.execute(params![id, heading, body, code])?;
-        del_short.execute(params![id, short_tokens])?;
+    fn delete_for_doc(&mut self, pack_id: &str, rel_path: &str) -> Result<()> {
+        let existing: Vec<(i64, String, String, String, String)> = self
+            .select_chunks
+            .query_map(params![pack_id, rel_path], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+
+        for (id, heading, body, code, short_tokens) in existing {
+            self.del_tri.execute(params![id, heading, body, code])?;
+            self.del_short.execute(params![id, short_tokens])?;
+        }
+        Ok(())
     }
+}
+
+struct ReplaceDocStmts<'tx> {
+    fts_del: FtsDocDeleteStmts<'tx>,
+    del_chunks: rusqlite::Statement<'tx>,
+    upsert_file: rusqlite::Statement<'tx>,
+    del_deps: rusqlite::Statement<'tx>,
+    ins_dep: rusqlite::Statement<'tx>,
+    ins_chunk: rusqlite::Statement<'tx>,
+    ins_trigram: rusqlite::Statement<'tx>,
+    ins_short: rusqlite::Statement<'tx>,
+}
+
+impl<'tx> ReplaceDocStmts<'tx> {
+    fn prepare(tx: &'tx rusqlite::Transaction<'_>) -> Result<Self> {
+        Ok(Self {
+            fts_del: FtsDocDeleteStmts::prepare(tx)?,
+            del_chunks: tx.prepare(
+                "DELETE FROM wiki_chunks WHERE pack_id = ?1 AND rel_path = ?2",
+            )?,
+            upsert_file: tx.prepare(
+                r#"
+                INSERT INTO pack_files (
+                    pack_id, rel_path, mtime_ns, byte_size, content_sha256,
+                    doc_uid, title, tags_json, prerequisites_json, rendered_md,
+                    code_blocks_json, math_formulas_json, math_diagnostics_json
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+                ON CONFLICT(pack_id, rel_path) DO UPDATE SET
+                    mtime_ns = excluded.mtime_ns,
+                    byte_size = excluded.byte_size,
+                    content_sha256 = excluded.content_sha256,
+                    doc_uid = excluded.doc_uid,
+                    title = excluded.title,
+                    tags_json = excluded.tags_json,
+                    prerequisites_json = excluded.prerequisites_json,
+                    rendered_md = excluded.rendered_md,
+                    code_blocks_json = excluded.code_blocks_json,
+                    math_formulas_json = excluded.math_formulas_json,
+                    math_diagnostics_json = excluded.math_diagnostics_json
+                "#,
+            )?,
+            del_deps: tx.prepare(
+                "DELETE FROM snippet_deps WHERE pack_id = ?1 AND consumer_doc_path = ?2",
+            )?,
+            ins_dep: tx.prepare(
+                "INSERT OR IGNORE INTO snippet_deps (pack_id, target_rel_path, consumer_doc_path, target_sha256) VALUES (?1, ?2, ?3, ?4)",
+            )?,
+            ins_chunk: tx.prepare(
+                r#"
+                INSERT INTO wiki_chunks (
+                    pack_id, doc_uid, rel_path, section_id, heading, level,
+                    heading_path, anchor, parent_intro_chunk_id, body, body_md,
+                    code, code_languages_json, est_tokens, short_tokens
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+                "#,
+            )?,
+            ins_trigram: tx.prepare(
+                "INSERT INTO chunks_fts_trigram(rowid, heading, body, code) VALUES (?1, ?2, ?3, ?4)",
+            )?,
+            ins_short: tx.prepare("INSERT INTO chunks_fts_short(rowid, tokens) VALUES (?1, ?2)")?,
+        })
+    }
+}
+
+fn replace_document_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    stmts: &mut ReplaceDocStmts<'_>,
+    pack_id: &str,
+    doc: &PreparedDocReplace<'_>,
+) -> Result<usize> {
+    // 1. Explicitly delete existing FTS5 rows for (pack_id, rel_path)
+    stmts.fts_del.delete_for_doc(pack_id, doc.rel_path)?;
+    stmts.del_chunks.execute(params![pack_id, doc.rel_path])?;
+
+    // 2. Upsert pack_files row
+    stmts.upsert_file.execute(params![
+        pack_id,
+        doc.rel_path,
+        doc.mtime_ns,
+        doc.byte_size,
+        doc.content_sha256,
+        doc.doc_uid,
+        doc.title,
+        doc.tags_json,
+        doc.prereq_json,
+        doc.rendered_md,
+        doc.cb_json,
+        doc.mf_json,
+        doc.md_json,
+    ])?;
+
+    // 3. Replace snippet_deps for this consumer doc
+    stmts.del_deps.execute(params![pack_id, doc.rel_path])?;
+    for (target, target_sha) in doc.snippet_deps {
+        stmts
+            .ins_dep
+            .execute(params![pack_id, target, doc.rel_path, target_sha])?;
+    }
+
+    // 4. Insert new chunks + explicit FTS5 trigram & short token inserts
+    let mut intro_chunk_id: Option<i64> = None;
+    let mut inserted = 0usize;
+    for chunk in doc.chunks {
+        let langs_json = serde_json::to_string(&chunk.code_languages)?;
+        let short_tokens = tokenize_for_short_fts(&chunk.heading_path, &chunk.plain_text);
+        let parent_id = if chunk.is_intro { None } else { intro_chunk_id };
+
+        stmts.ins_chunk.execute(params![
+            pack_id,
+            doc.doc_uid,
+            doc.rel_path,
+            chunk.section_id,
+            chunk.heading,
+            i64::from(chunk.level),
+            chunk.heading_path,
+            chunk.anchor,
+            parent_id,
+            chunk.plain_text,
+            chunk.body_md,
+            chunk.code_text,
+            langs_json,
+            chunk.est_tokens as i64,
+            short_tokens,
+        ])?;
+        let rowid = tx.last_insert_rowid();
+        if chunk.is_intro {
+            intro_chunk_id = Some(rowid);
+        }
+        stmts.ins_trigram.execute(params![
+            rowid,
+            chunk.heading,
+            chunk.plain_text,
+            chunk.code_text
+        ])?;
+        stmts.ins_short.execute(params![rowid, short_tokens])?;
+        inserted += 1;
+    }
+
+    Ok(inserted)
+}
+
+struct RemoveDocStmts<'tx> {
+    fts_del: FtsDocDeleteStmts<'tx>,
+    del_chunks: rusqlite::Statement<'tx>,
+    del_deps: rusqlite::Statement<'tx>,
+    del_file: rusqlite::Statement<'tx>,
+}
+
+impl<'tx> RemoveDocStmts<'tx> {
+    fn prepare(tx: &'tx rusqlite::Transaction<'_>) -> Result<Self> {
+        Ok(Self {
+            fts_del: FtsDocDeleteStmts::prepare(tx)?,
+            del_chunks: tx
+                .prepare("DELETE FROM wiki_chunks WHERE pack_id = ?1 AND rel_path = ?2")?,
+            del_deps: tx.prepare(
+                "DELETE FROM snippet_deps WHERE pack_id = ?1 AND consumer_doc_path = ?2",
+            )?,
+            del_file: tx.prepare("DELETE FROM pack_files WHERE pack_id = ?1 AND rel_path = ?2")?,
+        })
+    }
+}
+
+fn remove_document_in_tx(
+    stmts: &mut RemoveDocStmts<'_>,
+    pack_id: &str,
+    rel_path: &str,
+) -> Result<()> {
+    stmts.fts_del.delete_for_doc(pack_id, rel_path)?;
+    stmts.del_chunks.execute(params![pack_id, rel_path])?;
+    stmts.del_deps.execute(params![pack_id, rel_path])?;
+    stmts.del_file.execute(params![pack_id, rel_path])?;
     Ok(())
 }
 

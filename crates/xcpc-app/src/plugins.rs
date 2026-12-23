@@ -24,14 +24,15 @@ use xcpc_storage::{CreateProblemOptions, Workspace};
 
 use crate::types::difficulty_from_js;
 use xcpc_sync::{
-    ContestsQuery, DifficultyResolver, IngestProblemRequest, ManualLogRequest, PluginProblemSheet,
-    PluginProgressionOverlay, PluginSkillTreePreset, ProgressionOptions, SubmissionsQuery,
-    SyncConfig, SyncDb, SyncEngine, SyncOptions, TimeWindow, ToggleSheetItemAcRequest,
-    TrainingDashboardQuery, add_workspace_sheet_item, compute_progression,
-    compute_training_dashboard_with_resolver, create_workspace_sheet, ingest_problem,
-    log_training_record, query_contests, query_submissions_with_resolver, read_progression_config,
-    resolve_progression_definitions, save_workspace_sheet, set_domain_skill_status,
-    set_skill_node_manual_status, toggle_sheet_item_ac, upsert_workspace_sheet_section,
+    ContestsQuery, DifficultyResolver, IngestProblemRequest, ManualLogRequest, ProgressionOptions,
+    SubmissionsQuery, SyncConfig, SyncDb, SyncEngine, SyncOptions, TimeWindow,
+    ToggleSheetItemAcRequest, TrainingDashboardQuery, add_workspace_sheet_item,
+    compute_progression, compute_training_dashboard_with_resolver, create_workspace_sheet,
+    current_unix_secs, ingest_problem, load_plugin_progression_packs, local_tz_offset_secs,
+    log_training_record, progression_workspace_key, query_contests,
+    query_submissions_with_resolver, read_progression_config, resolve_progression_definitions,
+    save_workspace_sheet, set_domain_skill_status, set_skill_node_manual_status,
+    toggle_sheet_item_ac, upsert_workspace_sheet_section,
 };
 
 use crate::state::State;
@@ -94,109 +95,6 @@ fn repo_entry_js(p: RepoPluginEntry) -> RepoPluginEntryJs {
         has_ui: p.has_ui,
         official: p.official,
     }
-}
-
-fn current_unix_secs() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
-}
-
-fn local_tz_offset_secs() -> i32 {
-    #[cfg(unix)]
-    {
-        #[repr(C)]
-        struct Tm {
-            tm_sec: i32,
-            tm_min: i32,
-            tm_hour: i32,
-            tm_mday: i32,
-            tm_mon: i32,
-            tm_year: i32,
-            tm_wday: i32,
-            tm_yday: i32,
-            tm_isdst: i32,
-            _pad: [u64; 4],
-        }
-        unsafe extern "C" {
-            fn localtime_r(timep: *const std::ffi::c_long, result: *mut Tm) -> *mut Tm;
-            fn gmtime_r(timep: *const std::ffi::c_long, result: *mut Tm) -> *mut Tm;
-        }
-        let now = current_unix_secs() as std::ffi::c_long;
-        let mut local = std::mem::MaybeUninit::<Tm>::zeroed();
-        let mut utc = std::mem::MaybeUninit::<Tm>::zeroed();
-        // SAFETY: `localtime_r` and `gmtime_r` are thread-safe POSIX functions; `Tm` matches the
-        // C89 prefix and reserves trailing padding for `tm_gmtoff`/`tm_zone`.
-        unsafe {
-            if localtime_r(&now, local.as_mut_ptr()).is_null()
-                || gmtime_r(&now, utc.as_mut_ptr()).is_null()
-            {
-                return 0;
-            }
-            let l = local.assume_init();
-            let u = utc.assume_init();
-            let mut day_diff = l.tm_yday - u.tm_yday;
-            if l.tm_year != u.tm_year {
-                day_diff = if l.tm_year > u.tm_year { 1 } else { -1 };
-            }
-            day_diff * 86_400
-                + (l.tm_hour - u.tm_hour) * 3_600
-                + (l.tm_min - u.tm_min) * 60
-                + (l.tm_sec - u.tm_sec)
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        0
-    }
-}
-
-fn progression_workspace_key(ws: Option<&Workspace>) -> String {
-    match ws {
-        Some(ws) => std::fs::canonicalize(ws.root())
-            .unwrap_or_else(|_| ws.root().to_path_buf())
-            .to_string_lossy()
-            .into_owned(),
-        None => "default".to_owned(),
-    }
-}
-
-fn load_plugin_progression_packs(
-    data_dir: &Path,
-) -> (
-    Vec<PluginSkillTreePreset>,
-    Vec<PluginProgressionOverlay>,
-    Vec<PluginProblemSheet>,
-) {
-    let loaded = PluginManager::new(data_dir).load_training_packs();
-    let presets = loaded
-        .presets
-        .into_iter()
-        .map(|p| PluginSkillTreePreset {
-            id: p.id,
-            name: p.name,
-            tree: p.tree,
-        })
-        .collect();
-    let overlays = loaded
-        .overlays
-        .into_iter()
-        .map(|o| PluginProgressionOverlay {
-            plugin_id: o.plugin_id,
-            tree_overlay: o.tree_overlay,
-            achievements: o.achievements,
-        })
-        .collect();
-    let sheets = loaded
-        .sheets
-        .into_iter()
-        .map(|s| PluginProblemSheet {
-            plugin_id: s.plugin_id,
-            sheet: s.sheet,
-        })
-        .collect();
-    (presets, overlays, sheets)
 }
 
 #[derive(serde::Deserialize)]
@@ -1245,6 +1143,30 @@ impl State {
         };
         compute_progression(&db, ws.as_ref(), &opts)
             .map_err(|err| JsonReportResultJs::from_sync_error(&err))
+    }
+
+    pub(crate) fn resolve_skill_node_names(
+        &self,
+        ws: Option<&Workspace>,
+    ) -> Result<Vec<(String, LocalizedText)>, JsonReportResultJs> {
+        let dir = self
+            .effective_data_dir()
+            .map_err(|err| JsonReportResultJs::err("data_dir", err))?;
+        let (plugin_presets, plugin_overlays, _) = load_plugin_progression_packs(&dir);
+        let ws_config = match ws {
+            Some(ws) => read_progression_config(ws)
+                .map_err(|err| JsonReportResultJs::from_sync_error(&err))?,
+            None => xcpc_domain::ProgressionConfig::default(),
+        };
+        let resolved =
+            resolve_progression_definitions(None, &plugin_presets, &plugin_overlays, &ws_config)
+                .map_err(|err| JsonReportResultJs::from_sync_error(&err))?;
+        Ok(resolved
+            .tree
+            .nodes
+            .into_iter()
+            .map(|n| (n.id, n.name))
+            .collect())
     }
 
     pub fn training_progression(&self, preset: Option<String>) -> JsonReportResultJs {
@@ -2892,27 +2814,6 @@ fn build_export_context(ws: &Workspace, kind: &str, id: &str) -> Result<ExportCo
     } else {
         build_problem_export_context(ws, id)
     }
-}
-
-/// Atomically writes `bytes` to `path` via a sibling temporary file + rename.
-pub fn atomic_write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    static TMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    std::fs::create_dir_all(parent)?;
-    let file_name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "output".to_owned());
-    let nonce = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let tmp_name = format!(".{file_name}.tmp.{}.{nonce}", std::process::id());
-    let tmp_path = parent.join(tmp_name);
-    std::fs::write(&tmp_path, bytes)?;
-    if let Err(err) = std::fs::rename(&tmp_path, path) {
-        let _ = std::fs::remove_file(&tmp_path);
-        return Err(err);
-    }
-    Ok(())
 }
 
 // ---- Phase 4D: Synchronous Plugin KV Bridge & `notify` Hot Reload Watcher --------------

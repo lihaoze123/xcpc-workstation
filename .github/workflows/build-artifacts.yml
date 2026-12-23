@@ -1,0 +1,530 @@
+name: Build Cross-Platform Artifacts
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: "Application version string passed to packaging (e.g. 0.13.0-rc.3 or 0.13.0-nightly.20261223.a1b2c3d)"
+        required: true
+        type: string
+      ref:
+        description: "Optional git ref or commit SHA to check out (defaults to caller workflow ref)"
+        required: false
+        default: ""
+        type: string
+      prerelease:
+        description: "Whether this build is a pre-release (enables faster thin LTO and 16 codegen units)"
+        required: false
+        default: false
+        type: boolean
+    secrets:
+      APPLE_CERTIFICATE_BASE64:
+        required: false
+      APPLE_CERTIFICATE_PASSWORD:
+        required: false
+      APPLE_SIGNING_IDENTITY:
+        required: false
+      APPLE_ID:
+        required: false
+      APPLE_ID_PASSWORD:
+        required: false
+      APPLE_TEAM_ID:
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  NSH_VERSION: "0.10.1"
+  APPIMAGETOOL_VERSION: "1.9.1"
+  APPIMAGETOOL_SHA256: "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
+
+jobs:
+  build-linux:
+    name: Build Linux x86_64 (.tar.gz, .deb, .AppImage)
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      RUSTFLAGS: "-C force-unwind-tables=no"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install system build & packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgtk-4-dev \
+            libwebkitgtk-6.0-dev \
+            libssl-dev \
+            pkg-config \
+            dpkg-dev \
+            libfuse2
+
+      - name: Cache NSH CLI
+        id: cache-nsh
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/nsh
+          key: nsh-linux-x86_64-${{ env.NSH_VERSION }}
+
+      - name: Install NSH CLI
+        if: steps.cache-nsh.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/.local/nsh
+          curl -fsSL "https://github.com/longbridge/nsh/releases/download/v${NSH_VERSION}/nsh-linux-x86_64.tar.gz" \
+            | tar -xz -C ~/.local/nsh
+
+      - name: Add NSH to PATH
+        run: |
+          NSH_BIN=$(dirname "$(find "$HOME/.local/nsh" -name nsh -type f | head -n 1)")
+          test -n "$NSH_BIN"
+          echo "$NSH_BIN" >> "$GITHUB_PATH"
+          "$NSH_BIN/nsh" --version
+
+      - name: Cache NSH packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nsh/nshms
+          key: nshms-${{ runner.os }}-${{ hashFiles('apps/desktop/nsh.lock') }}
+          restore-keys: |
+            nshms-${{ runner.os }}-
+
+      - name: Cache bundled fonts
+        id: cache-fonts
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/xcpc-bundled-fonts
+          key: xcpc-bundled-fonts-${{ runner.os }}-v3
+
+      - name: Fetch bundled OTF fonts
+        run: |
+          python3 scripts/fetch-bundled-fonts.py "$HOME/.cache/xcpc-bundled-fonts"
+          echo "XCPC_FONT_DIRS=$HOME/.cache/xcpc-bundled-fonts" >> "$GITHUB_ENV"
+
+      - name: Seed NSH Rust Cargo.lock
+        run: |
+          # Seed .nsh/rust/Cargo.lock from root Cargo.lock before rust-cache so
+          # nsh-icon-lucide's unbounded `nsh-core = ">=0.7"` stays pinned to
+          # nsh-core 0.10.1 and rust-cache hashes the lockfile when computing keys.
+          mkdir -p apps/desktop/.nsh/rust
+          test -f apps/desktop/.nsh/rust/Cargo.lock || cp Cargo.lock apps/desktop/.nsh/rust/Cargo.lock
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-${{ runner.os }}
+          workspaces: . -> target
+
+      - name: Configure Cargo release profile
+        if: inputs.prerelease
+        run: |
+          {
+            echo "CARGO_PROFILE_RELEASE_LTO=thin"
+            echo "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16"
+            echo "CARGO_PROFILE_RUNNER_LTO=thin"
+            echo "CARGO_PROFILE_RUNNER_CODEGEN_UNITS=16"
+          } >> "$GITHUB_ENV"
+
+      - name: Build xcpc CLI (release)
+        run: cargo build --release -p xcpc-mcp
+
+      - name: Package Linux desktop & CLI archives
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          mkdir -p dist stage/linux-desktop stage/linux-cli
+          cp target/release/xcpc stage/linux-cli/xcpc
+          chmod +x stage/linux-cli/xcpc
+          GZIP=-9 tar -C stage/linux-cli -czf "dist/xcpc-cli-${VERSION}-linux-x86_64.tar.gz" xcpc
+
+          # Omit --icon on Linux so NSH's hidden GTK titlebar stays clean; Linux
+          # launcher/taskbar icons come from .desktop + hicolor in .deb/.pkg.tar.zst/AppImage.
+          (cd apps/desktop && nsh package --target linux --app-version "$VERSION" -o ../../stage/linux-desktop)
+          APP_DIR=$(find stage/linux-desktop -mindepth 1 -maxdepth 1 -type d | head -n 1)
+          APP_NAME=$(basename "$APP_DIR")
+          python3 scripts/copy-bundled-fonts.py "$APP_DIR/fonts"
+          GZIP=-9 tar -C stage/linux-desktop -czf "dist/xcpc-workstation-${VERSION}-linux-x86_64.tar.gz" "$APP_NAME"
+
+          mv "$APP_DIR" stage/linux-app-dir
+
+      - name: Build .deb package
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          packaging/linux/build-deb.sh stage/linux-app-dir "$VERSION" dist
+
+      - name: Cache appimagetool
+        id: cache-appimagetool
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/appimagetool
+          key: appimagetool-linux-x86_64-${{ env.APPIMAGETOOL_VERSION }}
+
+      - name: Install appimagetool
+        if: steps.cache-appimagetool.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/.local/appimagetool
+          TMP_APPIMAGETOOL=$(mktemp)
+          trap 'rm -f "$TMP_APPIMAGETOOL"' EXIT
+          curl -fsSL -o "$TMP_APPIMAGETOOL" \
+            "https://github.com/AppImage/appimagetool/releases/download/${APPIMAGETOOL_VERSION}/appimagetool-x86_64.AppImage"
+          echo "${APPIMAGETOOL_SHA256}  ${TMP_APPIMAGETOOL}" | sha256sum -c -
+          chmod +x "$TMP_APPIMAGETOOL"
+          mv "$TMP_APPIMAGETOOL" "$HOME/.local/appimagetool/appimagetool-x86_64.AppImage"
+
+      - name: Build AppImage
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          echo "${APPIMAGETOOL_SHA256}  $HOME/.local/appimagetool/appimagetool-x86_64.AppImage" | sha256sum -c -
+          chmod +x "$HOME/.local/appimagetool/appimagetool-x86_64.AppImage"
+          APPIMAGETOOL="$HOME/.local/appimagetool/appimagetool-x86_64.AppImage" \
+            packaging/linux/build-appimage.sh stage/linux-app-dir "$VERSION" dist
+
+      - name: Upload Linux release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Upload staged payload for Arch package
+        run: tar -C stage -cf stage/arch-payload.tar linux-app-dir
+
+      - name: Upload Arch payload tarball
+        uses: actions/upload-artifact@v4
+        with:
+          name: arch-payload
+          path: stage/arch-payload.tar
+          if-no-files-found: error
+
+  package-arch:
+    name: Package Arch Linux (.pkg.tar.zst)
+    needs: [build-linux]
+    runs-on: ubuntu-24.04
+    container:
+      image: archlinux:base-devel
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Download Linux payload
+        uses: actions/download-artifact@v4
+        with:
+          name: arch-payload
+          path: stage
+
+      - name: Build .pkg.tar.zst via makepkg
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          tar -xf stage/arch-payload.tar -C stage
+          useradd -m builder
+          mkdir -p /tmp/arch-build dist
+          PKGVER="${VERSION//-/}"
+          sed "s/@PKGVER@/${PKGVER}/g" packaging/linux/arch/PKGBUILD.in > /tmp/arch-build/PKGBUILD
+          chmod -R a+rX stage
+          chown -R builder:builder /tmp/arch-build
+          su - builder -c "cd /tmp/arch-build && \
+            XCPC_PAYLOAD_DIR='$PWD/stage/linux-app-dir' \
+            XCPC_REPO_ROOT='$PWD' \
+            makepkg -f --nodeps --noconfirm"
+          cp /tmp/arch-build/*.pkg.tar.zst dist/
+
+      - name: Upload Arch release asset
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-arch
+          path: dist/*.pkg.tar.zst
+          if-no-files-found: error
+
+  build-windows:
+    name: Build Windows x86_64 (Inno Setup .exe, .zip)
+    runs-on: windows-latest
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}\target
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache NSH CLI
+        id: cache-nsh
+        uses: actions/cache@v4
+        with:
+          path: C:\nsh
+          key: nsh-windows-x86_64-${{ env.NSH_VERSION }}
+
+      - name: Install NSH CLI
+        if: steps.cache-nsh.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path C:\nsh | Out-Null
+          $zip = "$env:TEMP\nsh-windows-x86_64.zip"
+          Invoke-WebRequest -Uri "https://github.com/longbridge/nsh/releases/download/v$($env:NSH_VERSION)/nsh-windows-x86_64.zip" -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath C:\nsh -Force
+          Remove-Item $zip -Force
+
+      - name: Add NSH to PATH
+        shell: pwsh
+        run: |
+          $nshBin = (Get-ChildItem -Path C:\nsh -Recurse -Filter nsh.exe | Select-Object -First 1).DirectoryName
+          Add-Content -Path $env:GITHUB_PATH -Value $nshBin
+
+      - name: Cache NSH packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nsh/nshms
+          key: nshms-${{ runner.os }}-${{ hashFiles('apps/desktop/nsh.lock') }}
+          restore-keys: |
+            nshms-${{ runner.os }}-
+
+      - name: Cache bundled fonts
+        id: cache-fonts
+        uses: actions/cache@v4
+        with:
+          path: C:\xcpc-bundled-fonts
+          key: xcpc-bundled-fonts-${{ runner.os }}-v3
+
+      - name: Fetch bundled OTF fonts
+        shell: pwsh
+        run: |
+          python scripts/fetch-bundled-fonts.py C:\xcpc-bundled-fonts
+          Add-Content -Path $env:GITHUB_ENV -Value "XCPC_FONT_DIRS=C:\xcpc-bundled-fonts"
+
+      - name: Seed NSH Rust Cargo.lock
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path apps\desktop\.nsh\rust | Out-Null
+          if (-not (Test-Path apps\desktop\.nsh\rust\Cargo.lock)) {
+            Copy-Item Cargo.lock apps\desktop\.nsh\rust\Cargo.lock
+          }
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-${{ runner.os }}
+          workspaces: . -> target
+
+      - name: Configure Cargo release profile
+        if: inputs.prerelease
+        shell: pwsh
+        run: |
+          Add-Content -Path $env:GITHUB_ENV -Value "CARGO_PROFILE_RELEASE_LTO=thin"
+          Add-Content -Path $env:GITHUB_ENV -Value "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16"
+          Add-Content -Path $env:GITHUB_ENV -Value "CARGO_PROFILE_RUNNER_LTO=thin"
+          Add-Content -Path $env:GITHUB_ENV -Value "CARGO_PROFILE_RUNNER_CODEGEN_UNITS=16"
+
+      - name: Build xcpc.exe (release)
+        shell: pwsh
+        run: cargo build --release -p xcpc-mcp
+
+      - name: Package Windows desktop, portable .zip & Inno Setup installer
+        shell: pwsh
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          New-Item -ItemType Directory -Force -Path dist, stage\windows-desktop, stage\windows-cli | Out-Null
+          Copy-Item target\release\xcpc.exe stage\windows-cli\xcpc.exe
+          Compress-Archive -Path stage\windows-cli\xcpc.exe -DestinationPath "dist\xcpc-cli-$($env:VERSION)-windows-x86_64.zip" -CompressionLevel Optimal -Force
+
+          Push-Location apps\desktop
+          nsh package --target windows --app-version $env:VERSION --icon ..\..\assets\brand\icon-512.png -o ..\..\stage\windows-desktop
+          Pop-Location
+
+          $appDir = (Get-ChildItem -Path stage\windows-desktop -Directory | Select-Object -First 1).FullName
+          python scripts\copy-bundled-fonts.py (Join-Path $appDir "fonts")
+
+          Compress-Archive -Path $appDir -DestinationPath "dist\xcpc-workstation-$($env:VERSION)-windows-x86_64.zip" -CompressionLevel Optimal -Force
+
+          iscc "/DMyAppVersion=$($env:VERSION)" "/DSourceDir=$appDir" "/DOutDir=$PWD\dist" packaging\windows\installer.iss
+
+      - name: Upload Windows release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: dist/*
+          if-no-files-found: error
+
+  build-macos:
+    name: Build macOS arm64 (.dmg, .tar.gz, CLI)
+    runs-on: macos-15
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache NSH CLI
+        id: cache-nsh
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/nsh
+          key: nsh-macos-arm64-${{ env.NSH_VERSION }}
+
+      - name: Install NSH CLI
+        if: steps.cache-nsh.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/.local/nsh
+          curl -fsSL "https://github.com/longbridge/nsh/releases/download/v${NSH_VERSION}/nsh-macos-arm64.tar.gz" \
+            | tar -xz -C ~/.local/nsh
+
+      - name: Add NSH to PATH
+        run: |
+          NSH_BIN=$(dirname "$(find "$HOME/.local/nsh" -name nsh -type f | head -n 1)")
+          test -n "$NSH_BIN"
+          echo "$NSH_BIN" >> "$GITHUB_PATH"
+          "$NSH_BIN/nsh" --version
+
+      - name: Cache NSH packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nsh/nshms
+          key: nshms-${{ runner.os }}-${{ hashFiles('apps/desktop/nsh.lock') }}
+          restore-keys: |
+            nshms-${{ runner.os }}-
+
+      - name: Cache bundled fonts
+        id: cache-fonts
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/xcpc-bundled-fonts
+          key: xcpc-bundled-fonts-${{ runner.os }}-v3
+
+      - name: Fetch bundled OTF fonts
+        run: |
+          python3 scripts/fetch-bundled-fonts.py "$HOME/.cache/xcpc-bundled-fonts"
+          echo "XCPC_FONT_DIRS=$HOME/.cache/xcpc-bundled-fonts" >> "$GITHUB_ENV"
+
+      - name: Seed NSH Rust Cargo.lock
+        run: |
+          mkdir -p apps/desktop/.nsh/rust
+          test -f apps/desktop/.nsh/rust/Cargo.lock || cp Cargo.lock apps/desktop/.nsh/rust/Cargo.lock
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-${{ runner.os }}
+          workspaces: . -> target
+
+      - name: Configure Cargo release profile
+        if: inputs.prerelease
+        run: |
+          {
+            echo "CARGO_PROFILE_RELEASE_LTO=thin"
+            echo "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16"
+            echo "CARGO_PROFILE_RUNNER_LTO=thin"
+            echo "CARGO_PROFILE_RUNNER_CODEGEN_UNITS=16"
+          } >> "$GITHUB_ENV"
+
+      - name: Import Apple Developer ID certificate (optional)
+        id: signing
+        env:
+          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          if [[ -z "${APPLE_CERTIFICATE_BASE64}" || -z "${APPLE_CERTIFICATE_PASSWORD}" || -z "${APPLE_SIGNING_IDENTITY}" ]]; then
+            echo "::notice::Apple Developer ID secrets not configured; falling back to ad-hoc signing."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          KEYCHAIN_PATH="$RUNNER_TEMP/xcpc-signing.keychain-db"
+          KEYCHAIN_PASS=$(openssl rand -base64 24)
+          CERT_PATH="$RUNNER_TEMP/developer-id.p12"
+          echo "$APPLE_CERTIFICATE_BASE64" | base64 --decode > "$CERT_PATH"
+          security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" -P "$APPLE_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security list-keychain -d user -s "$KEYCHAIN_PATH" login.keychain-db
+          rm -f "$CERT_PATH"
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+
+      - name: Build xcpc CLI (release)
+        run: cargo build --release -p xcpc-mcp
+
+      - name: Package macOS desktop (.app, .tar.gz, .dmg) & CLI
+        env:
+          VERSION: ${{ inputs.version }}
+          SIGNING_ENABLED: ${{ steps.signing.outputs.enabled }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_ID_PASSWORD: ${{ secrets.APPLE_ID_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          mkdir -p dist stage/macos-desktop stage/macos-cli
+          cp target/release/xcpc stage/macos-cli/xcpc
+          chmod +x stage/macos-cli/xcpc
+          COPYFILE_DISABLE=1 GZIP=-9 tar -C stage/macos-cli -czf "dist/xcpc-cli-${VERSION}-macos-aarch64.tar.gz" xcpc
+
+          SIGN_ARGS=(--sign -)
+          if [[ "$SIGNING_ENABLED" == "true" ]]; then
+            SIGN_ARGS=(--sign "$APPLE_SIGNING_IDENTITY")
+          fi
+
+          (cd apps/desktop && nsh package --target macos --arch arm64 --app-version "$VERSION" --icon ../../assets/brand/icon-512.png "${SIGN_ARGS[@]}" -o ../../stage/macos-desktop)
+
+          APP_BUNDLE=$(find stage/macos-desktop -mindepth 1 -maxdepth 1 -type d -name '*.app' | head -n 1)
+          test -n "$APP_BUNDLE"
+          APP_NAME=$(basename "$APP_BUNDLE")
+
+          # Ship statement fonts externally inside .app/Contents/Resources/fonts/.
+          python3 scripts/copy-bundled-fonts.py "$APP_BUNDLE/Contents/Resources/fonts"
+
+          if [[ "$SIGNING_ENABLED" == "true" ]]; then
+            codesign --force --deep --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$APP_BUNDLE"
+          else
+            codesign --force --deep --sign - "$APP_BUNDLE"
+          fi
+
+          NOTARY_READY=false
+          if [[ "$SIGNING_ENABLED" == "true" && -n "${APPLE_ID}" && -n "${APPLE_ID_PASSWORD}" && -n "${APPLE_TEAM_ID}" ]]; then
+            NOTARY_READY=true
+            NOTARY_ZIP="$RUNNER_TEMP/notarize-app.zip"
+            ditto -c -k --keepParent "$APP_BUNDLE" "$NOTARY_ZIP"
+            xcrun notarytool submit "$NOTARY_ZIP" \
+              --apple-id "$APPLE_ID" \
+              --password "$APPLE_ID_PASSWORD" \
+              --team-id "$APPLE_TEAM_ID" \
+              --wait
+            rm -f "$NOTARY_ZIP"
+            xcrun stapler staple "$APP_BUNDLE"
+          fi
+
+          COPYFILE_DISABLE=1 GZIP=-9 tar -C stage/macos-desktop -czf "dist/xcpc-workstation-${VERSION}-macos-aarch64.tar.gz" "$APP_NAME"
+
+          packaging/macos/build-dmg.sh "$APP_BUNDLE" "$VERSION" dist aarch64
+          DMG_PATH="dist/xcpc-workstation-${VERSION}-macos-aarch64.dmg"
+
+          if [[ "$SIGNING_ENABLED" == "true" ]]; then
+            codesign --force --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$DMG_PATH"
+          fi
+          if [[ "$NOTARY_READY" == "true" ]]; then
+            xcrun notarytool submit "$DMG_PATH" \
+              --apple-id "$APPLE_ID" \
+              --password "$APPLE_ID_PASSWORD" \
+              --team-id "$APPLE_TEAM_ID" \
+              --wait
+            xcrun stapler staple "$DMG_PATH"
+          fi
+
+      - name: Clean up signing keychain
+        if: always() && steps.signing.outputs.enabled == 'true'
+        run: security delete-keychain "$RUNNER_TEMP/xcpc-signing.keychain-db" || true
+
+      - name: Upload macOS release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: dist/*
+          if-no-files-found: error

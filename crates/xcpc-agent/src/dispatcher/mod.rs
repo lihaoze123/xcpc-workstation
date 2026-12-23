@@ -4,7 +4,6 @@
 //! Agent's in-process `xcpc` gateway execute the exact same Core tool suite with identical
 //! semantics, security boundaries, and cancellation support.
 
-use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -352,68 +351,6 @@ pub fn tool_schemas_for_group(group: &str) -> Vec<Value> {
                 .cloned()
         })
         .collect()
-}
-
-/// Current UTC Unix timestamp in seconds.
-pub fn current_unix_secs() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
-}
-
-/// Local timezone offset from UTC in seconds.
-pub fn local_tz_offset_secs() -> i32 {
-    chrono::Local::now().offset().local_minus_utc()
-}
-
-/// Canonical workspace key for training progression state.
-pub fn progression_workspace_key(ws: Option<&Workspace>) -> String {
-    match ws {
-        Some(ws) => std::fs::canonicalize(ws.root())
-            .unwrap_or_else(|_| ws.root().to_path_buf())
-            .to_string_lossy()
-            .into_owned(),
-        None => "default".to_owned(),
-    }
-}
-
-/// Load plugin-contributed skill tree presets, progression overlays, and problem sheets.
-pub fn load_plugin_progression_packs(
-    data_dir: &Path,
-) -> (
-    Vec<xcpc_sync::PluginSkillTreePreset>,
-    Vec<xcpc_sync::PluginProgressionOverlay>,
-    Vec<xcpc_sync::PluginProblemSheet>,
-) {
-    let loaded = xcpc_plugin::PluginManager::new(data_dir).load_training_packs();
-    let presets = loaded
-        .presets
-        .into_iter()
-        .map(|p| xcpc_sync::PluginSkillTreePreset {
-            id: p.id,
-            name: p.name,
-            tree: p.tree,
-        })
-        .collect();
-    let overlays = loaded
-        .overlays
-        .into_iter()
-        .map(|o| xcpc_sync::PluginProgressionOverlay {
-            plugin_id: o.plugin_id,
-            tree_overlay: o.tree_overlay,
-            achievements: o.achievements,
-        })
-        .collect();
-    let sheets = loaded
-        .sheets
-        .into_iter()
-        .map(|s| xcpc_sync::PluginProblemSheet {
-            plugin_id: s.plugin_id,
-            sheet: s.sheet,
-        })
-        .collect();
-    (presets, overlays, sheets)
 }
 
 #[cfg(test)]

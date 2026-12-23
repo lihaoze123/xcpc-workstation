@@ -358,7 +358,11 @@ pub fn compute_package_hash(ws: &Workspace, slug: &str) -> Result<String> {
     let mut hasher = Sha256::new();
     hasher.update(b"xcpc-package-hash-v2\0");
     for (rel, abs) in entries {
-        let (len, digest) = file_sha256_cached(&abs)?;
+        let (len, digest) = if rel == "problem.toml" {
+            problem_toml_sha256_ignoring_attachments(&abs)?
+        } else {
+            file_sha256_cached(&abs)?
+        };
         hasher.update(rel.as_bytes());
         hasher.update(b"\0");
         hasher.update(len.to_le_bytes());
@@ -367,6 +371,25 @@ pub fn compute_package_hash(ws: &Workspace, slug: &str) -> Result<String> {
     }
 
     Ok(format!("{:x}", hasher.finalize()))
+}
+
+/// Computes `(len, sha256)` of `problem.toml` with any `[[attachment]]` array stripped so
+/// editing contestant-facing attachments never invalidates strict judge verification.
+fn problem_toml_sha256_ignoring_attachments(abs: &Path) -> Result<(u64, [u8; 32])> {
+    let raw = fs::read(abs).map_err(|e| io_err(format!("read {}", abs.display()), e))?;
+    let effective_bytes = match std::str::from_utf8(&raw)
+        .ok()
+        .and_then(|s| s.parse::<toml_edit::DocumentMut>().ok())
+    {
+        Some(mut doc) => {
+            doc.remove("attachment");
+            doc.to_string().trim_end().as_bytes().to_vec()
+        }
+        None => raw,
+    };
+    let len = effective_bytes.len() as u64;
+    let digest: [u8; 32] = Sha256::digest(&effective_bytes).into();
+    Ok((len, digest))
 }
 
 /// Performs a pure static freshness check for `slug` without compiling or executing anything.

@@ -32,12 +32,12 @@ pub use crate::types::{
     CreateProblemFromUrlResultJs, DetectedCompilerJs, DialogLabelsJs, ExportBookStatusJs,
     ExportOjResultJs, ExportPluginResultJs, FreezeResultJs, FuzzyHitJs, GroupSummaryJs,
     IngestProblemRequestJs, IngestProblemResultJs, InstallPluginResultJs, JsonReportResultJs,
-    LimitsJs, ManualLogResultJs, MarkdownSpanJs, MathPreviewJs, NormalizeDirtyResultJs,
-    OverridePatchJs, PackageBuildStatusJs, PackageCreateResultJs, PackageFileContentJs,
-    PackageInitResultJs, PackageInspectionResultJs, PackageWarningJs, PdfFreshnessJs, PickedFolder,
-    PickedPathsJs, PlatformSyncReportJs, PluginCredentialFieldJs, PluginKvResultJs,
-    PluginPickFileResultJs, PluginPickFilesResultJs, PluginPickedFileJs, PluginRenderPngResultJs,
-    PluginRepoCatalogJs, PluginRepoConfigJs, PluginSummaryJs, PluginUiHtmlJs, PluginWatchEventJs,
+    LimitsJs, ManualLogResultJs, MarkdownSpanJs, NormalizeDirtyResultJs, OverridePatchJs,
+    PackageBuildStatusJs, PackageCreateResultJs, PackageFileContentJs, PackageInitResultJs,
+    PackageInspectionResultJs, PackageWarningJs, PdfFreshnessJs, PickedFolder, PickedPathsJs,
+    PlatformSyncReportJs, PluginCredentialFieldJs, PluginKvResultJs, PluginPickFileResultJs,
+    PluginPickFilesResultJs, PluginPickedFileJs, PluginRenderPngResultJs, PluginRepoCatalogJs,
+    PluginRepoConfigJs, PluginSummaryJs, PluginUiHtmlJs, PluginWatchEventJs,
     PluginWorkspaceResultJs, PluginsOverviewJs, PolygonImportResultJs, PreviewDiagnostic,
     PreviewLayer, PreviewPage, PreviewRequest, PreviewResult, PreviewStart, PreviewView,
     ProblemAssetJs, ProblemDetailJs, ProblemMetaPatchJs, ProblemSearchQuery, ProblemSourceJs,
@@ -660,28 +660,6 @@ impl Preview {
         })
         .await
         .unwrap_or(0)
-    }
-
-    /// Compiles and rasterizes a single LaTeX math expression off the UI thread for the
-    /// editor's floating mini math preview (`PageImage` reads its pixels by `key`).
-    pub async fn render_math_preview(
-        this: Instance<Self>,
-        latex: String,
-        display: bool,
-        dark: bool,
-        scale: f64,
-    ) -> MathPreviewJs {
-        if this.is_disposed() {
-            return MathPreviewJs::default();
-        }
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || {
-            state
-                .render_math_preview(&latex, display, dark, scale as f32)
-                .into()
-        })
-        .await
-        .unwrap_or_default()
     }
 
     /// Where `text`'s Markdown structure lies (headings, emphasis, math, code, markup), as
@@ -1557,6 +1535,12 @@ impl Preview {
             .into()
     }
 
+    /// Reads an image/asset inside the active workspace as `{ mime_type, base64, width?, height? }`
+    /// so `<Image>` renders local files safely as `data:` URIs under NSH's capability sandbox.
+    pub fn read_workspace_asset(&self, rel_path: String) -> JsonReportResultJs {
+        self.app.read_workspace_asset(rel_path).into()
+    }
+
     // ---- Contest composition, overrides, stats, freeze & unfreeze ----------------------
 
     /// Loads full contest metadata and per-item effective/original values with override flags.
@@ -1579,6 +1563,19 @@ impl Preview {
     /// existing overrides on kept problems, and removing overrides for dropped problems.
     pub fn compose_contest(&self, id: String, problem_ids: Vec<String>) -> ActionResult {
         self.app.compose_contest(id, problem_ids).into()
+    }
+
+    /// Removes `problem_id` (and its contest-level overrides) from `contest_id`, re-labelling
+    /// the remaining problems `A..Z`. Works even when a referenced problem directory is missing;
+    /// refuses frozen, archived, or read-only contests.
+    pub fn remove_problem_from_contest(
+        &self,
+        contest_id: String,
+        problem_id: String,
+    ) -> ActionResult {
+        self.app
+            .remove_problem_from_contest(contest_id, problem_id)
+            .into()
     }
 
     /// Partially updates `contests/<id>/contest.toml` metadata via `toml_edit`.
@@ -2293,6 +2290,93 @@ impl Preview {
     /// Updates `[package].runs` in `problem.toml` (`null` or `1` returns to single-run default).
     pub fn set_package_runs(&self, slug: String, runs: Option<u32>) -> ActionResult {
         self.app.set_package_runs(slug, runs).into()
+    }
+
+    /// Appends a `[[attachment]]` entry to `problem.toml`.
+    pub fn add_package_attachment(
+        &self,
+        slug: String,
+        file: String,
+        name: Option<String>,
+    ) -> ActionResult {
+        self.app.add_package_attachment(slug, file, name).into()
+    }
+
+    /// Opens a native file picker, copies the selected file into `problems/<slug>/attachments/`,
+    /// and registers it as a `[[attachment]]` in `problem.toml`.
+    pub async fn pick_package_attachment_dialog(
+        this: Instance<Self>,
+        slug: String,
+        title: Option<String>,
+    ) -> ActionResult {
+        if this.is_disposed() {
+            return ActionResult {
+                ok: false,
+                code: Some("cancelled".into()),
+                error: None,
+                referencing_contests: Vec::new(),
+            };
+        }
+        let dialog = OpenDialog::files().title(title.as_deref().unwrap_or("选择选手附件"));
+        let picked = match pick_paths(dialog).await {
+            Ok(Some(paths)) => paths.into_iter().next(),
+            Ok(None) => None,
+            Err(err) => {
+                return ActionResult {
+                    ok: false,
+                    code: Some("dialog_error".into()),
+                    error: Some(err),
+                    referencing_contests: Vec::new(),
+                };
+            }
+        };
+        let Some(path) = picked else {
+            return ActionResult {
+                ok: false,
+                code: Some("cancelled".into()),
+                error: None,
+                referencing_contests: Vec::new(),
+            };
+        };
+        if this.is_disposed() {
+            return ActionResult {
+                ok: false,
+                code: Some("cancelled".into()),
+                error: None,
+                referencing_contests: Vec::new(),
+            };
+        }
+        let src_path = path.to_string_lossy().into_owned();
+        let state = this.with(|p| p.app.state.clone());
+        blocking(move || {
+            state
+                .import_package_attachment(&slug, &src_path, None)
+                .into()
+        })
+        .await
+        .unwrap_or_else(|e| ActionResult {
+            ok: false,
+            code: Some("internal".into()),
+            error: Some(e.to_string()),
+            referencing_contests: Vec::new(),
+        })
+    }
+
+    /// Updates or clears the optional export filename on the `index`-th `[[attachment]]`.
+    pub fn update_package_attachment_name(
+        &self,
+        slug: String,
+        index: u32,
+        name: Option<String>,
+    ) -> ActionResult {
+        self.app
+            .update_package_attachment_name(slug, index, name)
+            .into()
+    }
+
+    /// Removes the `index`-th `[[attachment]]` entry from `problem.toml`.
+    pub fn remove_package_attachment(&self, slug: String, index: u32) -> ActionResult {
+        self.app.remove_package_attachment(slug, index).into()
     }
 
     /// Adds or updates a `[[subtask]]` entry in `problem.toml` (matched by `id`).
@@ -3398,6 +3482,28 @@ impl Preview {
         self.app.notes_link_candidates(query).into()
     }
 
+    /// 笔记: async variant of `notes_link_candidates` so `@` mention lookup never blocks the UI thread.
+    pub async fn notes_link_candidates_async(
+        this: Instance<Self>,
+        query: String,
+    ) -> JsonReportResultJs {
+        if this.is_disposed() {
+            return JsonReportResultJs {
+                ok: false,
+                error: Some("Preview disposed".to_owned()),
+                ..Default::default()
+            };
+        }
+        let state = this.with(|p| p.app.state.clone());
+        blocking(move || state.notes_link_candidates(&query).into())
+            .await
+            .unwrap_or_else(|e| JsonReportResultJs {
+                ok: false,
+                error: Some(format!("notes_link_candidates_async task failed: {e}")),
+                ..Default::default()
+            })
+    }
+
     /// 笔记: saves a pasted image under `notes/assets/`, returning `assets/<name>`.
     pub fn notes_import_image(&self, ext: String, bytes: Vec<u8>) -> Result<String, JsError> {
         self.app
@@ -3663,7 +3769,7 @@ impl Preview {
         self.app.practice_open_editor(dir, file).into()
     }
 
-    /// Records the problem as `ac` / `upsolved` in 做题.
+    /// Records the problem status (`todo` / `attempted` / `ac`) in 做题.
     pub fn practice_mark(&self, dir: String, status: String) -> JsonReportResultJs {
         self.app.practice_mark(dir, status).into()
     }
@@ -3941,7 +4047,7 @@ impl Preview {
             }
         };
         let path_str = picked.display().to_string();
-        match blocking(move || xcpc_app::atomic_write_file(&picked, &bytes)).await {
+        match blocking(move || xcpc_storage::write_atomic_ensuring_parent(&picked, &bytes)).await {
             Ok(Ok(())) => SaveReportResultJs {
                 ok: true,
                 cancelled: false,
@@ -4020,7 +4126,7 @@ impl Preview {
             }
         };
         let path_str = picked.display().to_string();
-        match blocking(move || xcpc_app::atomic_write_file(&picked, &bytes)).await {
+        match blocking(move || xcpc_storage::write_atomic_ensuring_parent(&picked, &bytes)).await {
             Ok(Ok(())) => SaveReportResultJs {
                 ok: true,
                 cancelled: false,
@@ -4105,7 +4211,7 @@ impl Preview {
         };
         let path_str = picked.display().to_string();
         let bytes = text.into_bytes();
-        match blocking(move || xcpc_app::atomic_write_file(&picked, &bytes)).await {
+        match blocking(move || xcpc_storage::write_atomic_ensuring_parent(&picked, &bytes)).await {
             Ok(Ok(())) => SaveReportResultJs {
                 ok: true,
                 cancelled: false,

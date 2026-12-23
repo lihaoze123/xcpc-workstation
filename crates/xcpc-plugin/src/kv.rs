@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -67,19 +66,6 @@ impl KvStore {
             return Ok(());
         };
         let bytes = serde_json::to_vec_pretty(map)?;
-        write_atomic(path, &bytes)
+        xcpc_storage::write_atomic_ensuring_parent(path, &bytes).map_err(Into::into)
     }
-}
-
-pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-        let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
-        tmp.write_all(bytes)?;
-        tmp.flush()?;
-        tmp.persist(path).map_err(|e| e.error)?;
-    } else {
-        std::fs::write(path, bytes)?;
-    }
-    Ok(())
 }
