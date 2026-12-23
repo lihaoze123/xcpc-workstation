@@ -89,6 +89,7 @@ jobs:
     with:
       version: ${{ needs.prepare.outputs.version }}
       ref: ${{ needs.prepare.outputs.sha }}
+      prerelease: true
     secrets: inherit
 
   publish:

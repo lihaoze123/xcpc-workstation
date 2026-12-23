@@ -1,7 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::str::FromStr;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use xcpc_domain::{
@@ -341,7 +340,7 @@ pub fn compute_training_dashboard_with_resolver(
     query: &TrainingDashboardQuery,
     resolver: &DifficultyResolver,
 ) -> Result<TrainingDashboard> {
-    let now_unix = query.now_unix.unwrap_or_else(current_unix_secs);
+    let now_unix = query.now_unix.unwrap_or_else(crate::current_unix_secs);
     let today_day = now_unix.div_euclid(SECS_PER_DAY);
     let (current_year, _, _) = days_to_ymd(today_day);
     let heatmap_year = query.heatmap_year.unwrap_or(current_year);
@@ -965,7 +964,7 @@ pub fn compute_training_dashboard_with_resolver(
 /// Aggregates synced contests across all platforms, computing `end_time` and `status`
 /// (`"running" | "upcoming" | "finished"`), ordered by `start_time` ascending.
 pub fn query_contests(db: &SyncDb, query: &ContestsQuery) -> Result<Vec<ContestCalendarItem>> {
-    let now_unix = query.now_unix.unwrap_or_else(current_unix_secs);
+    let now_unix = query.now_unix.unwrap_or_else(crate::current_unix_secs);
     let platform_filter = query
         .platform
         .as_deref()
@@ -1518,6 +1517,7 @@ pub fn set_practice_status(
             &r.source_map,
             &r.oj_known_keys,
             &r.oj_url_to_key,
+            ManualTagMergeMode::Override,
         )
         .is_some_and(|ctx| {
             format!("{}:{}", ctx.canonical_key.0, ctx.canonical_key.1).eq_ignore_ascii_case(key)
@@ -1765,13 +1765,6 @@ pub fn list_recent_official_contests(
     Ok(out)
 }
 
-fn current_unix_secs() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
-}
-
 fn build_summary_solved_set(summaries: &[crate::db::CachedSummary]) -> HashSet<(String, String)> {
     let mut set = HashSet::new();
     for s in summaries {
@@ -1918,20 +1911,26 @@ fn manual_status_verdict(status: TrainingLogStatus) -> &'static str {
     }
 }
 
-fn normalize_url(url: &str) -> String {
+pub(crate) fn normalize_url(url: &str) -> String {
     url.trim().trim_end_matches('/').to_ascii_lowercase()
 }
 
-struct ManualEntryContext {
-    canonical_key: (String, String),
-    problem_id: Option<String>,
-    display_platform: String,
-    display_key: String,
-    title: Option<String>,
-    url: Option<String>,
-    difficulty: Option<Difficulty>,
-    tags: Vec<String>,
-    contest_group: Option<(String, String, String)>,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ManualTagMergeMode {
+    Override,
+    Union,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ManualEntryContext {
+    pub(crate) canonical_key: (String, String),
+    pub(crate) problem_id: Option<String>,
+    pub(crate) display_platform: String,
+    pub(crate) display_key: String,
+    pub(crate) title: Option<String>,
+    pub(crate) url: Option<String>,
+    pub(crate) difficulty: Option<Difficulty>,
+    pub(crate) tags: Vec<String>,
 }
 
 struct ResolvedManualProblem {
@@ -1952,12 +1951,13 @@ struct ResolvedManualProblem {
     attempt_count: u64,
 }
 
-fn resolve_manual_entry_context(
+pub(crate) fn resolve_manual_entry_context(
     entry: &TrainingLogEntry,
     problems_by_id: &HashMap<String, ProblemMeta>,
     source_map: &HashMap<(String, String), String>,
     oj_known_keys: &HashSet<(String, String)>,
     oj_url_to_key: &HashMap<String, (String, String)>,
+    tag_mode: ManualTagMergeMode,
 ) -> Option<ManualEntryContext> {
     let entry_pid = entry
         .problem_id
@@ -2047,12 +2047,24 @@ fn resolve_manual_entry_context(
         .difficulty
         .or_else(|| ws_prob.and_then(|(_, m)| m.difficulty));
 
-    let tags = if !entry.tags.is_empty() {
-        entry.tags.clone()
-    } else if let Some((_, meta)) = ws_prob {
-        meta.tags.clone()
-    } else {
-        Vec::new()
+    let tags = match tag_mode {
+        ManualTagMergeMode::Override => {
+            if !entry.tags.is_empty() {
+                entry.tags.clone()
+            } else if let Some((_, meta)) = ws_prob {
+                meta.tags.clone()
+            } else {
+                Vec::new()
+            }
+        }
+        ManualTagMergeMode::Union => {
+            let mut tags = Vec::new();
+            if let Some((_, meta)) = ws_prob {
+                tags.extend(meta.tags.iter().cloned());
+            }
+            tags.extend(entry.tags.iter().cloned());
+            tags
+        }
     };
 
     let canonical_key = if let Some((ref p, ref k, _)) = external_pair {
@@ -2099,7 +2111,6 @@ fn resolve_manual_entry_context(
         url,
         difficulty,
         tags,
-        contest_group: entry.note.as_deref().and_then(parse_contest_group_note),
     })
 }
 
@@ -2119,11 +2130,13 @@ fn resolve_manual_log_problems(
             source_map,
             oj_known_keys,
             oj_url_to_key,
+            ManualTagMergeMode::Override,
         ) else {
             continue;
         };
         let ts = parse_rfc3339_to_unix_secs(&entry.at).unwrap_or(0);
         let is_ac = entry.status == TrainingLogStatus::Ac;
+        let contest_group = entry.note.as_deref().and_then(parse_contest_group_note);
 
         let rec = map
             .entry(ctx.canonical_key.clone())
@@ -2136,7 +2149,7 @@ fn resolve_manual_log_problems(
                 url: ctx.url.clone(),
                 difficulty: ctx.difficulty,
                 tags: ctx.tags.clone(),
-                contest_group: ctx.contest_group.clone(),
+                contest_group: contest_group.clone(),
                 latest_status: entry.status,
                 latest_at: ts,
                 added_at: None,
@@ -2159,8 +2172,8 @@ fn resolve_manual_log_problems(
         if !ctx.tags.is_empty() {
             rec.tags = ctx.tags;
         }
-        if ctx.contest_group.is_some() {
-            rec.contest_group = ctx.contest_group;
+        if contest_group.is_some() {
+            rec.contest_group = contest_group;
         }
         if rec.display_platform == "local" && ctx.display_platform != "local" {
             rec.display_platform = ctx.display_platform;

@@ -32,12 +32,12 @@ pub use crate::types::{
     CreateProblemFromUrlResultJs, DetectedCompilerJs, DialogLabelsJs, ExportBookStatusJs,
     ExportOjResultJs, ExportPluginResultJs, FreezeResultJs, FuzzyHitJs, GroupSummaryJs,
     IngestProblemRequestJs, IngestProblemResultJs, InstallPluginResultJs, JsonReportResultJs,
-    LimitsJs, ManualLogResultJs, MarkdownSpanJs, MathPreviewJs, NormalizeDirtyResultJs,
-    OverridePatchJs, PackageBuildStatusJs, PackageCreateResultJs, PackageFileContentJs,
-    PackageInitResultJs, PackageInspectionResultJs, PackageWarningJs, PdfFreshnessJs, PickedFolder,
-    PickedPathsJs, PlatformSyncReportJs, PluginCredentialFieldJs, PluginKvResultJs,
-    PluginPickFileResultJs, PluginPickFilesResultJs, PluginPickedFileJs, PluginRenderPngResultJs,
-    PluginRepoCatalogJs, PluginRepoConfigJs, PluginSummaryJs, PluginUiHtmlJs, PluginWatchEventJs,
+    LimitsJs, ManualLogResultJs, MarkdownSpanJs, NormalizeDirtyResultJs, OverridePatchJs,
+    PackageBuildStatusJs, PackageCreateResultJs, PackageFileContentJs, PackageInitResultJs,
+    PackageInspectionResultJs, PackageWarningJs, PdfFreshnessJs, PickedFolder, PickedPathsJs,
+    PlatformSyncReportJs, PluginCredentialFieldJs, PluginKvResultJs, PluginPickFileResultJs,
+    PluginPickFilesResultJs, PluginPickedFileJs, PluginRenderPngResultJs, PluginRepoCatalogJs,
+    PluginRepoConfigJs, PluginSummaryJs, PluginUiHtmlJs, PluginWatchEventJs,
     PluginWorkspaceResultJs, PluginsOverviewJs, PolygonImportResultJs, PreviewDiagnostic,
     PreviewLayer, PreviewPage, PreviewRequest, PreviewResult, PreviewStart, PreviewView,
     ProblemAssetJs, ProblemDetailJs, ProblemMetaPatchJs, ProblemSearchQuery, ProblemSourceJs,
@@ -660,28 +660,6 @@ impl Preview {
         })
         .await
         .unwrap_or(0)
-    }
-
-    /// Compiles and rasterizes a single LaTeX math expression off the UI thread for the
-    /// editor's floating mini math preview (`PageImage` reads its pixels by `key`).
-    pub async fn render_math_preview(
-        this: Instance<Self>,
-        latex: String,
-        display: bool,
-        dark: bool,
-        scale: f64,
-    ) -> MathPreviewJs {
-        if this.is_disposed() {
-            return MathPreviewJs::default();
-        }
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || {
-            state
-                .render_math_preview(&latex, display, dark, scale as f32)
-                .into()
-        })
-        .await
-        .unwrap_or_default()
     }
 
     /// Where `text`'s Markdown structure lies (headings, emphasis, math, code, markup), as

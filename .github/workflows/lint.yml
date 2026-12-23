@@ -6,9 +6,55 @@ on:
   pull_request:
     branches: [main, dev]
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  changes:
+    name: Detect changed paths
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      rustfmt: ${{ steps.filter.outputs.rustfmt }}
+      scripts: ${{ steps.filter.outputs.scripts }}
+    steps:
+      - name: Checkout repository (push)
+        if: github.event_name == 'push'
+        uses: actions/checkout@v4
+
+      - name: Filter changed paths
+        id: filter
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            rustfmt:
+              - '**/*.rs'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - '.cargo/**'
+              - 'crates/**'
+              - 'tests/**'
+              - 'apps/desktop/Cargo.toml'
+              - '.github/workflows/lint.yml'
+            scripts:
+              - 'scripts/**'
+              - 'packaging/**'
+              - 'docs/plugin-development.md'
+              - 'packages/plugin-sdk/**'
+              - 'website/docs/**'
+              - 'website/docs-en/**'
+              - 'README.md'
+              - 'README_EN.md'
+              - 'crates/xcpc-mcp/src/main.rs'
+              - '.github/workflows/lint.yml'
+
   rustfmt:
     name: Rustfmt
+    needs: changes
+    if: needs.changes.outputs.rustfmt == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -19,6 +65,8 @@ jobs:
 
   scripts:
     name: Shell & Python scripts
+    needs: changes
+    if: needs.changes.outputs.scripts == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

@@ -53,6 +53,7 @@ jobs:
     uses: ./.github/workflows/build-artifacts.yml
     with:
       version: ${{ needs.prepare.outputs.version }}
+      prerelease: ${{ needs.prepare.outputs.prerelease == 'true' }}
     secrets: inherit
 
   release:
@@ -83,19 +84,30 @@ jobs:
             echo "::notice::No changelog section found for ${VERSION}; falling back to generated release notes."
           fi
 
+      - name: Cache NSH CLI
+        id: cache-nsh
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/nsh
+          key: nsh-linux-x86_64-${{ env.NSH_VERSION }}
+
       - name: Generate signed latest.json for nsh/updater
         env:
           NSH_UPDATER_SECRET_KEY: ${{ secrets.NSH_UPDATER_SECRET_KEY }}
           TAG: ${{ needs.prepare.outputs.tag }}
+          NSH_CACHE_HIT: ${{ steps.cache-nsh.outputs.cache-hit }}
         run: |
           if [[ -z "${NSH_UPDATER_SECRET_KEY}" ]]; then
             echo "::notice::NSH_UPDATER_SECRET_KEY is not set; skipping latest.json generation."
             exit 0
           fi
-          mkdir -p ~/.local/nsh
-          curl -fsSL "https://github.com/longbridge/nsh/releases/download/v${NSH_VERSION}/nsh-linux-x86_64.tar.gz" \
-            | tar -xz -C ~/.local/nsh
+          if [[ "${NSH_CACHE_HIT}" != "true" ]]; then
+            mkdir -p ~/.local/nsh
+            curl -fsSL "https://github.com/longbridge/nsh/releases/download/v${NSH_VERSION}/nsh-linux-x86_64.tar.gz" \
+              | tar -xz -C ~/.local/nsh
+          fi
           NSH_BIN=$(dirname "$(find "$HOME/.local/nsh" -name nsh -type f | head -n 1)")
+          test -n "$NSH_BIN"
           export PATH="$NSH_BIN:$PATH"
           KEY_FILE=$(mktemp)
           trap 'rm -f "$KEY_FILE"' EXIT
