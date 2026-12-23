@@ -3398,6 +3398,28 @@ impl Preview {
         self.app.notes_link_candidates(query).into()
     }
 
+    /// 笔记: async variant of `notes_link_candidates` so `@` mention lookup never blocks the UI thread.
+    pub async fn notes_link_candidates_async(
+        this: Instance<Self>,
+        query: String,
+    ) -> JsonReportResultJs {
+        if this.is_disposed() {
+            return JsonReportResultJs {
+                ok: false,
+                error: Some("Preview disposed".to_owned()),
+                ..Default::default()
+            };
+        }
+        let state = this.with(|p| p.app.state.clone());
+        blocking(move || state.notes_link_candidates(&query).into())
+            .await
+            .unwrap_or_else(|e| JsonReportResultJs {
+                ok: false,
+                error: Some(format!("notes_link_candidates_async task failed: {e}")),
+                ..Default::default()
+            })
+    }
+
     /// 笔记: saves a pasted image under `notes/assets/`, returning `assets/<name>`.
     pub fn notes_import_image(&self, ext: String, bytes: Vec<u8>) -> Result<String, JsError> {
         self.app
