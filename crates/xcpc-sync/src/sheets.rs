@@ -341,6 +341,8 @@ pub fn create_workspace_sheet(
     description: Option<LocalizedText>,
 ) -> Result<ProblemSheetDef> {
     let id = id.trim();
+    let _ = workspace_sheet_rel_path(id)?;
+    let _lock = workspace.lock_scope(&format!("sheet-{id}"))?;
     if read_workspace_sheet(workspace, id)?.is_some() {
         return Err(SyncError::InvalidInput(format!(
             "workspace problem sheet {id:?} already exists"
@@ -363,6 +365,7 @@ pub fn upsert_workspace_sheet_section(
     sheet_id: &str,
     section: ProblemSheetSectionDef,
 ) -> Result<ProblemSheetDef> {
+    let _lock = workspace.lock_scope(&format!("sheet-{}", sheet_id.trim()))?;
     let mut sheet = read_workspace_sheet(workspace, sheet_id)?.ok_or_else(|| {
         SyncError::InvalidInput(format!("workspace problem sheet {sheet_id:?} not found"))
     })?;
@@ -382,6 +385,7 @@ pub fn add_workspace_sheet_item(
     section_id: &str,
     item: ProblemSheetItemDef,
 ) -> Result<ProblemSheetDef> {
+    let _lock = workspace.lock_scope(&format!("sheet-{}", sheet_id.trim()))?;
     let mut sheet = read_workspace_sheet(workspace, sheet_id)?.ok_or_else(|| {
         SyncError::InvalidInput(format!("workspace problem sheet {sheet_id:?} not found"))
     })?;

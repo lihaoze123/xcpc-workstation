@@ -1774,3 +1774,73 @@ fn resolve_with_statement_fetches_even_when_cached_and_persists_files() {
     assert_eq!(s_in.trim(), "ABC349");
     assert_eq!(s_ans.trim(), "Yes");
 }
+
+#[test]
+fn concurrent_workspace_sheet_mutations_retain_all_entries() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = xcpc_storage::init_workspace(dir.path()).unwrap();
+
+    crate::create_workspace_sheet(
+        &ws,
+        "race-sheet",
+        xcpc_domain::LocalizedText::bilingual("Race Sheet", "Race Sheet"),
+        None,
+    )
+    .unwrap();
+    crate::upsert_workspace_sheet_section(
+        &ws,
+        "race-sheet",
+        xcpc_domain::ProblemSheetSectionDef {
+            id: "sec-main".to_owned(),
+            name: xcpc_domain::LocalizedText::bilingual("Main", "Main"),
+            description: None,
+            skill_nodes: Vec::new(),
+            items: Vec::new(),
+        },
+    )
+    .unwrap();
+
+    let threads = 4usize;
+    let items_per_thread = 10usize;
+    let barrier = std::sync::Barrier::new(threads);
+
+    std::thread::scope(|s| {
+        for t in 0..threads {
+            let b = &barrier;
+            let root = dir.path();
+            s.spawn(move || {
+                let ws_t = xcpc_storage::Workspace::open(root, false).unwrap();
+                b.wait();
+                for i in 0..items_per_thread {
+                    let item = xcpc_domain::ProblemSheetItemDef {
+                        platform: Some("codeforces".to_owned()),
+                        problem_key: Some(format!("{}A", 1000 + t * 100 + i)),
+                        problem_id: None,
+                        title: Some(format!("Problem {t}-{i}")),
+                        url: None,
+                        rating: None,
+                        required: true,
+                        note: None,
+                    };
+                    crate::add_workspace_sheet_item(&ws_t, "race-sheet", "sec-main", item).unwrap();
+                }
+            });
+        }
+    });
+
+    let sheet = crate::read_workspace_sheet(&ws, "race-sheet")
+        .unwrap()
+        .unwrap();
+    assert_eq!(sheet.sections.len(), 1);
+    assert_eq!(sheet.sections[0].items.len(), threads * items_per_thread);
+    let keys: std::collections::HashSet<String> = sheet.sections[0]
+        .items
+        .iter()
+        .filter_map(|it| it.problem_key.clone())
+        .collect();
+    for t in 0..threads {
+        for i in 0..items_per_thread {
+            assert!(keys.contains(&format!("{}A", 1000 + t * 100 + i)));
+        }
+    }
+}

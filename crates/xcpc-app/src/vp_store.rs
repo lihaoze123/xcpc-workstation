@@ -684,6 +684,21 @@ struct VpMigrationMarker {
     schema_version: u32,
     completed_dbs: Vec<String>,
     migrated_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    personal_workspace_eligible_dbs: BTreeMap<String, bool>,
+}
+
+fn persist_vp_migration_marker(
+    marker_abs: &Path,
+    marker: &VpMigrationMarker,
+) -> Result<(), String> {
+    if let Some(parent) = marker_abs.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("create marker dir: {e}"))?;
+    }
+    let mut bytes =
+        serde_json::to_vec_pretty(marker).map_err(|e| format!("serialize VP marker: {e}"))?;
+    bytes.push(b'\n');
+    write_atomic(marker_abs, &bytes).map_err(|e| format!("write VP marker: {e}"))
 }
 
 /// One-time non-destructive idempotent migration of legacy `info.db` `vp_sessions` into
@@ -694,9 +709,23 @@ pub fn migrate_legacy_vp_sessions(
     info_db_path: &Path,
     nav_hidden: &[String],
 ) -> Result<usize, String> {
+    migrate_legacy_vp_sessions_with_hook(ws, info_db_path, nav_hidden, |_| Ok(()))
+}
+
+fn migrate_legacy_vp_sessions_with_hook<F>(
+    ws: &Workspace,
+    info_db_path: &Path,
+    nav_hidden: &[String],
+    mut after_session: F,
+) -> Result<usize, String>
+where
+    F: FnMut(&str) -> Result<(), String>,
+{
     if ws.is_read_only() || !info_db_path.is_file() {
         return Ok(0);
     }
+
+    let _lock = ws.lock_scope("vp-migration").map_err(|e| e.to_string())?;
 
     let db_key = std::fs::canonicalize(info_db_path)
         .unwrap_or_else(|_| info_db_path.to_path_buf())
@@ -742,7 +771,21 @@ pub fn migrate_legacy_vp_sessions(
     let is_personal_workspace = ws.root().join("training").is_dir()
         || ws.has_workspace_profile_files()
         || !nav_hidden.iter().any(|s| s == "training");
-    let vp_dir_empty = !ws.has_vp_session_files();
+
+    // Record initial personal-workspace eligibility before writing the first session so a crash
+    // mid-migration does not lose eligibility on retry when `training/vp/` is no longer empty.
+    let personal_eligible =
+        if let Some(&saved) = marker.personal_workspace_eligible_dbs.get(&db_key) {
+            saved
+        } else {
+            let eligible = is_personal_workspace && !ws.has_vp_session_files();
+            marker.schema_version = 1;
+            marker
+                .personal_workspace_eligible_dbs
+                .insert(db_key.clone(), eligible);
+            persist_vp_migration_marker(&marker_abs, &marker)?;
+            eligible
+        };
 
     let mut migrated_set: HashSet<String> = marker.migrated_ids.iter().cloned().collect();
     let mut migrated_count = 0usize;
@@ -752,8 +795,7 @@ pub fn migrate_legacy_vp_sessions(
         if migrated_set.contains(&orig_id) {
             continue;
         }
-        let belongs =
-            known_contests.contains(&session.contest_id) || (is_personal_workspace && vp_dir_empty);
+        let belongs = known_contests.contains(&session.contest_id) || personal_eligible;
         if !belongs {
             continue;
         }
@@ -778,18 +820,107 @@ pub fn migrate_legacy_vp_sessions(
         }
 
         migrated_set.insert(orig_id.clone());
-        marker.migrated_ids.push(orig_id);
+        marker.schema_version = 1;
+        marker.migrated_ids.push(orig_id.clone());
+        persist_vp_migration_marker(&marker_abs, &marker)?;
+
+        after_session(&orig_id)?;
     }
 
     marker.schema_version = 1;
-    marker.completed_dbs.push(db_key);
-    if let Some(parent) = marker_abs.parent() {
-        let _ = fs::create_dir_all(parent);
+    if !marker.completed_dbs.iter().any(|p| p == &db_key) {
+        marker.completed_dbs.push(db_key);
     }
-    if let Ok(mut bytes) = serde_json::to_vec_pretty(&marker) {
-        bytes.push(b'\n');
-        let _ = write_atomic(&marker_abs, &bytes);
-    }
+    persist_vp_migration_marker(&marker_abs, &marker)?;
 
     Ok(migrated_count)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use xcpc_info::db::InfoDb;
+    use xcpc_storage::init_workspace;
+
+    fn sample_legacy_session(id: &str, contest_id: &str, team_name: &str) -> VpSession {
+        VpSession {
+            id: id.to_owned(),
+            contest_id: contest_id.to_owned(),
+            contest_title: format!("Contest {contest_id}"),
+            team_name: team_name.to_owned(),
+            started_at: 1_700_000_000,
+            ended_at: None,
+            elapsed_seconds: 120,
+            apply_freeze: true,
+            rule_set: BoardRuleSet::Icpc,
+            final_rank: None,
+            final_medal: None,
+            solved_count: 0,
+            penalty_minutes: 0,
+        }
+    }
+
+    #[test]
+    fn migrate_legacy_vp_sessions_resumes_after_simulated_mid_migration_crash() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws_dir = dir.path().join("ws");
+        let ws = init_workspace(&ws_dir).unwrap();
+        let db_path = dir.path().join("info.db");
+
+        {
+            let db = InfoDb::open(&db_path).unwrap();
+            db.insert_vp_session(&sample_legacy_session("vp-s1", "c-alpha", "Team A"))
+                .unwrap();
+            db.insert_vp_session(&sample_legacy_session("vp-s2", "c-beta", "Team B"))
+                .unwrap();
+        }
+
+        // First run: simulate a crash immediately after migrating and checkpointing the 1st session.
+        let mut seen_first = false;
+        let err = migrate_legacy_vp_sessions_with_hook(&ws, &db_path, &[], |_id| {
+            if !seen_first {
+                seen_first = true;
+                return Err("simulated crash".to_owned());
+            }
+            Ok(())
+        })
+        .unwrap_err();
+        assert_eq!(err, "simulated crash");
+
+        let marker_abs = ws.root().join(WORKSPACE_VP_MIGRATED_REL_PATH);
+        let partial_marker: VpMigrationMarker =
+            serde_json::from_str(&fs::read_to_string(&marker_abs).unwrap()).unwrap();
+        assert!(
+            partial_marker.completed_dbs.is_empty(),
+            "completed_dbs must remain empty after mid-migration crash"
+        );
+        assert_eq!(partial_marker.migrated_ids.len(), 1);
+        assert!(ws.has_vp_session_files());
+
+        // Capture the first migrated file's bytes to verify retry never overwrites existing files.
+        let first_id = partial_marker.migrated_ids[0].clone();
+        let first_file_path = ws.root().join(format!("training/vp/{first_id}.json"));
+        let first_file_before = fs::read(&first_file_path).unwrap();
+
+        // Retry with normal migration: even though `training/vp/` is no longer empty, the
+        // remaining session must be migrated and `completed_dbs` recorded only now.
+        let migrated_on_retry = migrate_legacy_vp_sessions(&ws, &db_path, &[]).unwrap();
+        assert_eq!(migrated_on_retry, 1);
+
+        assert!(ws.read_vp_session("vp-s1").unwrap().is_some());
+        assert!(ws.read_vp_session("vp-s2").unwrap().is_some());
+        assert_eq!(fs::read(&first_file_path).unwrap(), first_file_before);
+
+        let final_marker: VpMigrationMarker =
+            serde_json::from_str(&fs::read_to_string(&marker_abs).unwrap()).unwrap();
+        assert_eq!(final_marker.completed_dbs.len(), 1);
+        assert_eq!(final_marker.migrated_ids.len(), 2);
+
+        // Legacy `info.db` rows must remain untouched.
+        let svc = InfoService::open(&db_path).unwrap();
+        assert_eq!(svc.list_vp_sessions(None, None).unwrap().len(), 2);
+
+        // Subsequent call is a no-op because `completed_dbs` is populated.
+        assert_eq!(migrate_legacy_vp_sessions(&ws, &db_path, &[]).unwrap(), 0);
+    }
 }
