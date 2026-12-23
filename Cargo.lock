@@ -7392,6 +7392,7 @@ dependencies = [
 name = "xcpc-sync"
 version = "0.13.0-rc.2"
 dependencies = [
+ "chrono",
  "rusqlite",
  "serde",
  "serde_json",

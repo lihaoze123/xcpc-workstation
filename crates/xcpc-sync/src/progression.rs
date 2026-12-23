@@ -5,7 +5,8 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::path::Path;
+use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
 use xcpc_domain::{
@@ -359,7 +360,7 @@ pub fn read_skill_states(workspace: &Workspace) -> Result<SkillStatesFile> {
             .and_then(|m| m.modified().ok())
             .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
             .map(|d| d.as_secs() as i64)
-            .unwrap_or_else(current_unix_secs);
+            .unwrap_or_else(crate::current_unix_secs);
         let fallback_str = crate::unix_secs_to_rfc3339_utc(fallback_ts);
         let keys: Vec<String> = file.states.keys().cloned().collect();
         for k in keys {
@@ -658,7 +659,7 @@ pub fn compute_progression(
     workspace: Option<&Workspace>,
     opts: &ProgressionOptions,
 ) -> Result<TrainingProgression> {
-    let now_unix = opts.now_unix.unwrap_or_else(current_unix_secs);
+    let now_unix = opts.now_unix.unwrap_or_else(crate::current_unix_secs);
     let tz_offset = i64::from(opts.tz_offset_secs.unwrap_or(0));
 
     // 1. Load workspace progression config, manual states, problems, editorials, logs, snippets.
@@ -3801,11 +3802,53 @@ fn scan_verified_snippets(workspace: &Workspace) -> Vec<VerifiedSnippetRecord> {
     out
 }
 
-fn current_unix_secs() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
+/// Canonical workspace key for training progression state.
+pub fn progression_workspace_key(ws: Option<&Workspace>) -> String {
+    match ws {
+        Some(ws) => fs::canonicalize(ws.root())
+            .unwrap_or_else(|_| ws.root().to_path_buf())
+            .to_string_lossy()
+            .into_owned(),
+        None => "default".to_owned(),
+    }
+}
+
+/// Loads plugin-contributed skill tree presets, progression overlays, and problem sheets.
+pub fn load_plugin_progression_packs(
+    data_dir: &Path,
+) -> (
+    Vec<PluginSkillTreePreset>,
+    Vec<PluginProgressionOverlay>,
+    Vec<PluginProblemSheet>,
+) {
+    let loaded = xcpc_plugin::PluginManager::new(data_dir).load_training_packs();
+    let presets = loaded
+        .presets
+        .into_iter()
+        .map(|p| PluginSkillTreePreset {
+            id: p.id,
+            name: p.name,
+            tree: p.tree,
+        })
+        .collect();
+    let overlays = loaded
+        .overlays
+        .into_iter()
+        .map(|o| PluginProgressionOverlay {
+            plugin_id: o.plugin_id,
+            tree_overlay: o.tree_overlay,
+            achievements: o.achievements,
+        })
+        .collect();
+    let sheets = loaded
+        .sheets
+        .into_iter()
+        .map(|s| PluginProblemSheet {
+            plugin_id: s.plugin_id,
+            sheet: s.sheet,
+        })
+        .collect();
+    (presets, overlays, sheets)
 }
 
 /// Sort key that orders known timestamps (`> 0`) chronologically first, and places unknown
