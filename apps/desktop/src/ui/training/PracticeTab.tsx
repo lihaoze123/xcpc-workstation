@@ -26,7 +26,7 @@ import { AppMenu, type MenuEntry } from "../Menu";
 import { noteCount } from "../notes/notesBridge";
 import { companionStatus, loadPracticeSettings, practiceSettings, savePracticeConfig } from "../practice/companionStore";
 import { goSettings, notesEnabled, openNotes, preview } from "../store";
-import { showToast } from "../Toast";
+import { showErrorToast, showToast } from "../Toast";
 import { chevronTransition, colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, ICON_SIZE, iconStrokeWidth, RADIUS, ROW, SIDEBAR, SPACE, TYPE } from "../tokens";
 import { BindUrlModal, type BindResult, type BindTarget } from "./BindUrlModal";
 import { isEn } from "./locale";
@@ -73,7 +73,7 @@ export function practiceStatusLabel(status: PracticeStatus): string {
 function openExternal(url: string | null | undefined) {
   if (!url) return;
   const res = Preview.openExternalUrl(url);
-  if (!res.ok && res.error) showToast({ tone: "issues", text: res.error });
+  if (!res.ok && res.error) showErrorToast(res);
 }
 
 /** The quiet status mark at a row's leading edge (R5): 尝试中 circle-dashed, 已过 check (0.7); 待做 nothing. */
@@ -916,7 +916,7 @@ export function PracticeTab(props: {
       return;
     }
     const err = editGroups({ op: "move", keys, name: target });
-    if (err) showToast({ tone: "issues", text: err });
+    if (err) showErrorToast(err);
     else {
       showToast({ tone: "success", text: target ? t("training.practice.movedToGroup", { name: target, count: keys.length }) : t("training.practice.leftGroup", { count: keys.length }) });
       clearSelection();
@@ -997,7 +997,7 @@ export function PracticeTab(props: {
     if (keys.length === 0 || props.readOnly) return;
     const res = (props.setDifficulty ?? ((k: string[], lv: number | null) => preview.setTrainingDifficulty(k, lv)))([...keys], d);
     if (!res.ok) {
-      showToast({ tone: "issues", text: res.error || t("training.practice.saveFailed") });
+      showErrorToast(res, { fallbackKey: "training.practice.saveFailed" });
       return;
     }
     props.onChanged();
@@ -1013,7 +1013,7 @@ export function PracticeTab(props: {
           label: t("training.practice.deleteGroup"),
           onSelect: () => {
             const err = editGroups({ op: "delete", name });
-            if (err) showToast({ tone: "issues", text: err });
+            if (err) showErrorToast(err);
           },
         },
       ],
@@ -1277,7 +1277,7 @@ export function PracticeTab(props: {
                             destructive: true,
                             onSelect: () => {
                               const err = editGroups({ op: "delete", name: g().name });
-                              if (err) showToast({ tone: "issues", text: err });
+                              if (err) showErrorToast(err);
                               else if (isSel()) sidebarScope.set({ kind: "all" });
                             },
                           },
@@ -1805,7 +1805,7 @@ export function addToPractice(req: PracticeAddRequest, submit?: (reqJson: string
   if (req.title) payload.title = req.title;
   const res = (submit ?? ((json: string) => preview.trainingLogRecord(json)))(JSON.stringify(payload));
   if (!res.ok) {
-    showToast({ tone: "issues", text: res.error || t("training.practice.saveFailed") });
+    showErrorToast(res, { fallbackKey: "training.practice.saveFailed" });
     return false;
   }
   showToast({ tone: "success", text: t("training.practice.addedToast") });

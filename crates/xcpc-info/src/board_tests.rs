@@ -1958,3 +1958,478 @@ fn remote_board_fetches_preserve_deterministic_error_order_and_optional_degradat
     assert_eq!(data.runs.len(), 1);
     assert_eq!(data.runs[0].status, BoardRunStatus::Pending);
 }
+
+#[test]
+fn virtual_official_rank_and_medals_exclude_unofficial_teams() {
+    let meta = BoardContestMeta {
+        id: "test::vp-unofficial".into(),
+        source_id: "test".into(),
+        title: "VP Unofficial Ranking Test".into(),
+        year: Some(2026),
+        group: Vec::new(),
+        short_title: None,
+        index_order: None,
+        start_time: Some(1_700_000_000),
+        duration_seconds: 18_000,
+        frozen_seconds: 3_600,
+        problem_count: 4,
+        problem_labels: vec!["A".into(), "B".into(), "C".into(), "D".into()],
+        penalty_minutes: 20,
+        medals: Some(BoardMedalConfig::Count {
+            gold: 1,
+            silver: 1,
+            bronze: 1,
+        }),
+        groups: Default::default(),
+        data_url: None,
+        extra: Default::default(),
+    };
+
+    // Unofficial teams u1 (4 solved) and u2 (3 solved) are ahead of the virtual team (2 solved),
+    // while official teams are o1 (3 solved, Gold line), o2 (1 solved, Silver line), o3 (1 solved, Bronze line).
+    let teams = vec![
+        BoardTeam {
+            team_id: "u1".into(),
+            name: "Star One".into(),
+            organization: Some("StarU".into()),
+            members: Vec::new(),
+            groups: vec!["unofficial".into()],
+        },
+        BoardTeam {
+            team_id: "u2".into(),
+            name: "Star Two".into(),
+            organization: Some("StarU".into()),
+            members: Vec::new(),
+            groups: vec!["打星队伍".into()],
+        },
+        BoardTeam {
+            team_id: "o1".into(),
+            name: "Official One".into(),
+            organization: Some("UnivA".into()),
+            members: Vec::new(),
+            groups: vec!["official".into()],
+        },
+        BoardTeam {
+            team_id: "o2".into(),
+            name: "Official Two".into(),
+            organization: Some("UnivB".into()),
+            members: Vec::new(),
+            groups: vec!["official".into()],
+        },
+        BoardTeam {
+            team_id: "o3".into(),
+            name: "Official Three".into(),
+            organization: Some("UnivC".into()),
+            members: Vec::new(),
+            groups: vec!["official".into()],
+        },
+    ];
+
+    let runs = vec![
+        // u1: 4 solved
+        BoardRun {
+            run_id: "u1-a".into(),
+            team_id: "u1".into(),
+            problem_index: 0,
+            timestamp_seconds: 600,
+            status: BoardRunStatus::Ac,
+        },
+        BoardRun {
+            run_id: "u1-b".into(),
+            team_id: "u1".into(),
+            problem_index: 1,
+            timestamp_seconds: 1_200,
+            status: BoardRunStatus::Ac,
+        },
+        BoardRun {
+            run_id: "u1-c".into(),
+            team_id: "u1".into(),
+            problem_index: 2,
+            timestamp_seconds: 1_800,
+            status: BoardRunStatus::Ac,
+        },
+        BoardRun {
+            run_id: "u1-d".into(),
+            team_id: "u1".into(),
+            problem_index: 3,
+            timestamp_seconds: 2_400,
+            status: BoardRunStatus::Ac,
+        },
+        // u2: 3 solved
+        BoardRun {
+            run_id: "u2-a".into(),
+            team_id: "u2".into(),
+            problem_index: 0,
+            timestamp_seconds: 600,
+            status: BoardRunStatus::Ac,
+        },
+        BoardRun {
+            run_id: "u2-b".into(),
+            team_id: "u2".into(),
+            problem_index: 1,
+            timestamp_seconds: 1_200,
+            status: BoardRunStatus::Ac,
+        },
+        BoardRun {
+            run_id: "u2-c".into(),
+            team_id: "u2".into(),
+            problem_index: 2,
+            timestamp_seconds: 1_800,
+            status: BoardRunStatus::Ac,
+        },
+        // o1: 3 solved, penalty = 10 + 20 + 30 = 60m (official #1, Gold)
+        BoardRun {
+            run_id: "o1-a".into(),
+            team_id: "o1".into(),
+            problem_index: 0,
+            timestamp_seconds: 600,
+            status: BoardRunStatus::Ac,
+        },
+        BoardRun {
+            run_id: "o1-b".into(),
+            team_id: "o1".into(),
+            problem_index: 1,
+            timestamp_seconds: 1_200,
+            status: BoardRunStatus::Ac,
+        },
+        BoardRun {
+            run_id: "o1-c".into(),
+            team_id: "o1".into(),
+            problem_index: 2,
+            timestamp_seconds: 1_800,
+            status: BoardRunStatus::Ac,
+        },
+        // o2: 1 solved (official #2, Silver)
+        BoardRun {
+            run_id: "o2-a".into(),
+            team_id: "o2".into(),
+            problem_index: 0,
+            timestamp_seconds: 900,
+            status: BoardRunStatus::Ac,
+        },
+        // o3: 1 solved (official #3, Bronze)
+        BoardRun {
+            run_id: "o3-a".into(),
+            team_id: "o3".into(),
+            problem_index: 0,
+            timestamp_seconds: 1_500,
+            status: BoardRunStatus::Ac,
+        },
+    ];
+
+    let data = BoardContestData {
+        meta: meta.clone(),
+        teams,
+        runs,
+    };
+
+    // Virtual team solves 2 problems (penalty = 15 + 35 = 50m):
+    // Overall ahead: u1, u2, o1 -> rank 4
+    // Official ahead: o1 only -> official_rank 2 -> Silver (not Honorable!)
+    let vruns = vec![
+        VpRun {
+            id: "v1".into(),
+            session_id: "s1".into(),
+            problem_index: 0,
+            timestamp_seconds: 900,
+            status: BoardRunStatus::Ac,
+            source: "manual".into(),
+            external_run_id: None,
+        },
+        VpRun {
+            id: "v2".into(),
+            session_id: "s1".into(),
+            problem_index: 1,
+            timestamp_seconds: 2_100,
+            status: BoardRunStatus::Ac,
+            source: "manual".into(),
+            external_run_id: None,
+        },
+    ];
+
+    let standings = compute_standings(
+        &data,
+        &StandingsOptions {
+            cutoff_seconds: None,
+            apply_freeze: false,
+            rule_set: BoardRuleSet::Icpc,
+            virtual_team: Some(("MyVP", &vruns)),
+            ..Default::default()
+        },
+    );
+    let vr = standings.virtual_row.as_ref().expect("virtual row");
+    assert_eq!(vr.rank, Some(4));
+    assert_eq!(vr.official_rank, Some(2));
+    assert_eq!(vr.medal, Some(BoardMedal::Silver));
+    let next = standings
+        .virtual_next_medal
+        .as_ref()
+        .expect("next medal delta to Gold");
+    assert_eq!(next.target_medal, BoardMedal::Gold);
+    assert_eq!(next.solved_gap, 1);
+    assert_eq!(next.penalty_gap_minutes, -10);
+
+    // Zero official teams fallback: all active teams are unofficial -> official_rank falls back to rank.
+    let all_unofficial = BoardContestData {
+        meta,
+        teams: data.teams[0..2].to_vec(),
+        runs: data.runs[0..7].to_vec(),
+    };
+    let fallback = compute_standings(
+        &all_unofficial,
+        &StandingsOptions {
+            cutoff_seconds: None,
+            apply_freeze: false,
+            rule_set: BoardRuleSet::Icpc,
+            virtual_team: Some(("MyVP", &vruns)),
+            ..Default::default()
+        },
+    );
+    let fallback_vr = fallback.virtual_row.as_ref().expect("virtual row");
+    assert_eq!(fallback.official_teams, 0);
+    assert_eq!(fallback_vr.rank, Some(3));
+    assert_eq!(fallback_vr.official_rank, Some(3));
+    assert_eq!(fallback_vr.medal, Some(BoardMedal::Bronze));
+}
+
+#[test]
+fn team_timeline_and_standings_honor_freeze_at_duration() {
+    let meta = BoardContestMeta {
+        id: "test::freeze-at-duration".into(),
+        source_id: "test".into(),
+        title: "Freeze At Duration".into(),
+        year: Some(2026),
+        group: Vec::new(),
+        short_title: None,
+        index_order: None,
+        start_time: Some(1_700_000_000),
+        duration_seconds: 18_000,
+        frozen_seconds: 3_600,
+        problem_count: 2,
+        problem_labels: vec!["A".into(), "B".into()],
+        penalty_minutes: 20,
+        medals: None,
+        groups: Default::default(),
+        data_url: None,
+        extra: Default::default(),
+    };
+
+    let teams = vec![BoardTeam {
+        team_id: "t1".into(),
+        name: "Team One".into(),
+        organization: Some("UnivA".into()),
+        members: Vec::new(),
+        groups: vec!["official".into()],
+    }];
+
+    let runs = vec![
+        // Pre-freeze first blood on A
+        BoardRun {
+            run_id: "r1".into(),
+            team_id: "t1".into(),
+            problem_index: 0,
+            timestamp_seconds: 1_200,
+            status: BoardRunStatus::Ac,
+        },
+        // Frozen-hour first blood on B (freeze_start = 14_400)
+        BoardRun {
+            run_id: "r2".into(),
+            team_id: "t1".into(),
+            problem_index: 1,
+            timestamp_seconds: 15_600,
+            status: BoardRunStatus::Ac,
+        },
+    ];
+
+    let data = BoardContestData { meta, teams, runs };
+
+    // At cutoff == duration (both explicit Some(18_000) and None) with apply_freeze == true,
+    // frozen-hour verdicts are masked as Pending and first-blood flags are hidden.
+    for cutoff in [Some(18_000), None] {
+        let tl = team_timeline(&data, "t1", cutoff, true);
+        assert_eq!(tl.len(), 2);
+        assert_eq!(tl[0].status, BoardRunStatus::Ac);
+        assert!(tl[0].is_first_blood);
+        assert_eq!(tl[1].status, BoardRunStatus::Pending);
+        assert!(!tl[1].is_first_blood);
+
+        let st = compute_standings(
+            &data,
+            &StandingsOptions {
+                cutoff_seconds: cutoff,
+                apply_freeze: true,
+                ..Default::default()
+            },
+        );
+        assert!(st.is_frozen);
+        assert_eq!(st.rows[0].solved, 1);
+        assert_eq!(st.rows[0].cells[1].status, BoardProblemCellStatus::Frozen);
+        assert!(!st.rows[0].cells[1].is_first_blood);
+    }
+
+    // With apply_freeze == false (final unfrozen board viewer), frozen-hour verdict & FB show.
+    let unfrozen_tl = team_timeline(&data, "t1", None, false);
+    assert_eq!(unfrozen_tl.len(), 2);
+    assert_eq!(unfrozen_tl[1].status, BoardRunStatus::Ac);
+    assert!(unfrozen_tl[1].is_first_blood);
+}
+
+#[test]
+fn vp_finish_from_session_clears_freeze_and_matches_sqlite_finish() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut svc = InfoService::open(dir.path().join("info.db")).unwrap();
+
+    let psrc = svc
+        .upsert_plugin_source(
+            "vp-finish-parity",
+            "vp-finish-parity",
+            SourceKind::PluginBoard,
+            "VP Finish Parity",
+            Some(3600),
+            true,
+        )
+        .unwrap();
+
+    let data = BoardContestData {
+        meta: BoardContestMeta {
+            id: format!("{}::c1", psrc.id),
+            source_id: psrc.id.clone(),
+            title: "Finish Parity Contest".into(),
+            year: Some(2026),
+            group: Vec::new(),
+            short_title: None,
+            index_order: None,
+            start_time: Some(1_700_000_000),
+            duration_seconds: 18_000,
+            frozen_seconds: 3_600,
+            problem_count: 3,
+            problem_labels: vec!["A".into(), "B".into(), "C".into()],
+            penalty_minutes: 20,
+            medals: Some(BoardMedalConfig::Count {
+                gold: 1,
+                silver: 1,
+                bronze: 1,
+            }),
+            groups: Default::default(),
+            data_url: None,
+            extra: Default::default(),
+        },
+        teams: vec![
+            BoardTeam {
+                team_id: "u1".into(),
+                name: "Unofficial Leader".into(),
+                organization: Some("StarU".into()),
+                members: Vec::new(),
+                groups: vec!["unofficial".into()],
+            },
+            BoardTeam {
+                team_id: "o1".into(),
+                name: "Official One".into(),
+                organization: Some("UnivA".into()),
+                members: Vec::new(),
+                groups: vec!["official".into()],
+            },
+            BoardTeam {
+                team_id: "o2".into(),
+                name: "Official Two".into(),
+                organization: Some("UnivB".into()),
+                members: Vec::new(),
+                groups: vec!["official".into()],
+            },
+        ],
+        runs: vec![
+            // u1: 3 solved (ahead of VP, unofficial)
+            BoardRun {
+                run_id: "u1-a".into(),
+                team_id: "u1".into(),
+                problem_index: 0,
+                timestamp_seconds: 600,
+                status: BoardRunStatus::Ac,
+            },
+            BoardRun {
+                run_id: "u1-b".into(),
+                team_id: "u1".into(),
+                problem_index: 1,
+                timestamp_seconds: 1_200,
+                status: BoardRunStatus::Ac,
+            },
+            BoardRun {
+                run_id: "u1-c".into(),
+                team_id: "u1".into(),
+                problem_index: 2,
+                timestamp_seconds: 15_000,
+                status: BoardRunStatus::Ac,
+            },
+            // o1: 1 solved (behind VP)
+            BoardRun {
+                run_id: "o1-a".into(),
+                team_id: "o1".into(),
+                problem_index: 0,
+                timestamp_seconds: 1_800,
+                status: BoardRunStatus::Ac,
+            },
+            // o2: 1 solved (behind VP)
+            BoardRun {
+                run_id: "o2-a".into(),
+                team_id: "o2".into(),
+                problem_index: 0,
+                timestamp_seconds: 2_400,
+                status: BoardRunStatus::Ac,
+            },
+        ],
+    };
+
+    svc.ingest_plugin_board_index(&psrc.id, std::slice::from_ref(&data.meta))
+        .unwrap();
+    let cached = svc.ingest_plugin_board_data(&data).unwrap();
+
+    // SQLite-backed session with apply_freeze = true
+    let db_session = svc
+        .start_vp(&cached.id, "ParityVP", true, BoardRuleSet::Icpc)
+        .unwrap();
+    svc.add_vp_run(&db_session.id, 0, 900, BoardRunStatus::Ac, None, None)
+        .unwrap();
+    svc.add_vp_run(&db_session.id, 1, 1_800, BoardRunStatus::Ac, None, None)
+        .unwrap();
+    let db_runs = svc.list_vp_runs(&db_session.id).unwrap();
+
+    // Identical in-memory (workspace-style) session with apply_freeze = true
+    let mut mem_session = db_session.clone();
+    mem_session.id = "vp-mem-parity".into();
+    assert!(mem_session.apply_freeze);
+
+    let mem_finished = svc
+        .compute_vp_finish_from_session(&mem_session, &db_runs, Some(18_000))
+        .unwrap();
+    let db_finished = svc.finish_vp(&db_session.id, Some(18_000)).unwrap();
+
+    // Both flows clear apply_freeze and persist official rank (#1, Gold) rather than overall rank (#2).
+    assert!(mem_finished.session.ended_at.is_some());
+    assert!(!mem_finished.session.apply_freeze);
+    assert!(!mem_finished.standings.is_frozen);
+    assert_eq!(mem_finished.session.final_rank, Some(1));
+    assert_eq!(mem_finished.session.final_medal, Some(BoardMedal::Gold));
+    assert_eq!(mem_finished.session.solved_count, 2);
+    assert_eq!(mem_finished.session.penalty_minutes, 45);
+
+    assert_eq!(
+        db_finished.session.apply_freeze,
+        mem_finished.session.apply_freeze
+    );
+    assert_eq!(
+        db_finished.session.final_rank,
+        mem_finished.session.final_rank
+    );
+    assert_eq!(
+        db_finished.session.final_medal,
+        mem_finished.session.final_medal
+    );
+    assert_eq!(
+        db_finished.session.solved_count,
+        mem_finished.session.solved_count
+    );
+    assert_eq!(
+        db_finished.session.penalty_minutes,
+        mem_finished.session.penalty_minutes
+    );
+}

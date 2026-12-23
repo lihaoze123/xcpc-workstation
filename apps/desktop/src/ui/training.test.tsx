@@ -1779,7 +1779,8 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
 
     // Rejecting background refresh keeps visible data and surfaces a toast error
     await app.press("id:harness-dash-reject");
-    await app.waitUntil(() => app.texts().includes("sync db timeout"));
+    await app.waitUntil(() => app.texts().some((s) => s.includes("sync db timeout")));
+    expect(app.texts().some((s) => s.includes("总览"))).toBe(true);
     expect(app.shows("id:training-overview-band")).toBe(true);
     expect(app.shows("id:training-overview-error")).toBe(false);
   });
@@ -1864,7 +1865,8 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
 
     // Background ok: false failure preserves visible view and shows toast
     await app.press("id:harness-prac-fail-ok");
-    await app.waitUntil(() => app.texts().includes("sync conflict"));
+    await app.waitUntil(() => app.texts().some((s) => s.includes("sync conflict")));
+    expect(app.texts().some((s) => s.includes("做题"))).toBe(true);
     expect(app.shows("id:practice-toolbar")).toBe(true);
     expect(app.shows("id:training-practice-error")).toBe(false);
   });

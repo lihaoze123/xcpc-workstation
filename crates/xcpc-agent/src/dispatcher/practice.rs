@@ -28,24 +28,9 @@ const MAX_STRESS_ITERATIONS_CAP: u32 = 10_000;
 const MAX_STRESS_TIMEOUT_SECS_CAP: u64 = 300;
 const SUMMARY_SNIPPET_BYTES: usize = 2048;
 
-fn allowed_roots(ws: &Workspace) -> Vec<PathBuf> {
-    let mut roots = Vec::with_capacity(2);
-    let ws_canon = std::fs::canonicalize(ws.root()).unwrap_or_else(|_| ws.root().to_path_buf());
-    roots.push(ws_canon);
-
-    let data_dir = xcpc_sync::default_data_dir();
-    let cfg = xcpc_app::prefs::load_practice_config(data_dir.as_deref());
-    let practice_root = cfg.resolve_root_dir(Some(ws.root()));
-    let pr_canon = std::fs::canonicalize(&practice_root).unwrap_or(practice_root);
-    if !roots.contains(&pr_canon) {
-        roots.push(pr_canon);
-    }
-    roots
-}
-
-fn canonicalize_clean(path: &Path) -> Result<PathBuf, String> {
+fn normalize_sandbox_path(path: &Path) -> Result<PathBuf, String> {
     if path.exists() {
-        return std::fs::canonicalize(path)
+        return xcpc_storage::canonicalize_clean(path)
             .map_err(|e| format!("failed to resolve {}: {e}", path.display()));
     }
     let mut tail = Vec::new();
@@ -62,7 +47,7 @@ fn canonicalize_clean(path: &Path) -> Result<PathBuf, String> {
         if parent.as_os_str().is_empty() {
             let cwd =
                 std::env::current_dir().map_err(|e| format!("failed to get current dir: {e}"))?;
-            let mut out = std::fs::canonicalize(cwd)
+            let mut out = xcpc_storage::canonicalize_clean(&cwd)
                 .map_err(|e| format!("failed to canonicalize current dir: {e}"))?;
             for seg in tail.into_iter().rev() {
                 out.push(seg);
@@ -70,7 +55,7 @@ fn canonicalize_clean(path: &Path) -> Result<PathBuf, String> {
             return Ok(out);
         }
         if parent.exists() {
-            let mut out = std::fs::canonicalize(parent)
+            let mut out = xcpc_storage::canonicalize_clean(parent)
                 .map_err(|e| format!("failed to resolve {}: {e}", parent.display()))?;
             for seg in tail.into_iter().rev() {
                 out.push(seg);
@@ -81,6 +66,27 @@ fn canonicalize_clean(path: &Path) -> Result<PathBuf, String> {
     }
 }
 
+fn allowed_roots_for(ws_root: &Path, practice_root: &Path) -> Vec<PathBuf> {
+    let mut roots = Vec::with_capacity(2);
+    let ws_canon = normalize_sandbox_path(ws_root)
+        .unwrap_or_else(|_| xcpc_storage::strip_verbatim_prefix(ws_root));
+    roots.push(ws_canon);
+
+    let pr_canon = normalize_sandbox_path(practice_root)
+        .unwrap_or_else(|_| xcpc_storage::strip_verbatim_prefix(practice_root));
+    if !roots.contains(&pr_canon) {
+        roots.push(pr_canon);
+    }
+    roots
+}
+
+fn allowed_roots(ws: &Workspace) -> Vec<PathBuf> {
+    let data_dir = xcpc_sync::default_data_dir();
+    let cfg = xcpc_app::prefs::load_practice_config(data_dir.as_deref());
+    let practice_root = cfg.resolve_root_dir(Some(ws.root()));
+    allowed_roots_for(ws.root(), &practice_root)
+}
+
 fn has_parent_dir_escape(path: &Path) -> bool {
     path.components().any(|c| matches!(c, Component::ParentDir))
 }
@@ -88,12 +94,21 @@ fn has_parent_dir_escape(path: &Path) -> bool {
 /// Resolve a user-supplied path against workspace root or configured practice root,
 /// enforcing strict containment within one of the allowed roots.
 fn resolve_sandboxed_path(ws: &Workspace, raw: &str, must_exist: bool) -> Result<PathBuf, ToolErr> {
+    let roots = allowed_roots(ws);
+    resolve_sandboxed_path_with_roots(ws.root(), &roots, raw, must_exist)
+}
+
+fn resolve_sandboxed_path_with_roots(
+    ws_root: &Path,
+    roots: &[PathBuf],
+    raw: &str,
+    must_exist: bool,
+) -> Result<PathBuf, ToolErr> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err(fail("invalid_arguments", "path must not be empty"));
     }
     let expanded = expand_tilde(trimmed);
-    let roots = allowed_roots(ws);
 
     let candidate = if expanded.is_absolute() {
         expanded
@@ -104,7 +119,7 @@ fn resolve_sandboxed_path(ws: &Workspace, raw: &str, must_exist: bool) -> Result
                 format!("path {raw:?} escapes allowed workspace/practice roots"),
             ));
         }
-        let ws_cand = ws.root().join(&expanded);
+        let ws_cand = ws_root.join(&expanded);
         if ws_cand.exists() {
             ws_cand
         } else if let Some(pr_root) = roots.get(1) {
@@ -122,7 +137,7 @@ fn resolve_sandboxed_path(ws: &Workspace, raw: &str, must_exist: bool) -> Result
         ));
     }
 
-    let resolved = canonicalize_clean(&candidate).map_err(|m| fail("invalid_path", m))?;
+    let resolved = normalize_sandbox_path(&candidate).map_err(|m| fail("invalid_path", m))?;
     if !roots.iter().any(|r| resolved.starts_with(r)) {
         return Err(fail(
             "sandbox_violation",
@@ -145,7 +160,8 @@ fn check_write_target_safe(ws: &Workspace, target: &Path) -> Result<(), ToolErr>
             "refusing to write inside `.git` directory",
         ));
     }
-    let ws_canon = std::fs::canonicalize(ws.root()).unwrap_or_else(|_| ws.root().to_path_buf());
+    let ws_canon = normalize_sandbox_path(ws.root())
+        .unwrap_or_else(|_| xcpc_storage::strip_verbatim_prefix(ws.root()));
     if let Ok(rel) = target.strip_prefix(&ws_canon) {
         let rel_str = rel.to_string_lossy().replace('\\', "/");
         ws.check_writable(&rel_str)
@@ -793,4 +809,74 @@ pub(crate) fn practice_tools() -> Value {
             "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false },
         },
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn allowed_roots_and_sandbox_accept_nonexistent_practice_root() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let ws_root = tmp.path().join("ws");
+        std::fs::create_dir_all(&ws_root).expect("create ws");
+        let real_base = tmp.path().join("real_base");
+        std::fs::create_dir_all(&real_base).expect("create real_base");
+
+        // On Unix, exercise a symlinked parent so uncanonicalized practice_root differs from
+        // canonicalized parent, mirroring Windows verbatim-prefix / 8.3 path mismatches.
+        #[cfg(unix)]
+        let practice_parent = {
+            let link = tmp.path().join("link_base");
+            std::os::unix::fs::symlink(&real_base, &link).expect("symlink");
+            link
+        };
+        #[cfg(not(unix))]
+        let practice_parent = real_base.clone();
+
+        let custom_practice_root = practice_parent.join("new_practice_root");
+        assert!(!custom_practice_root.exists());
+
+        let roots = allowed_roots_for(&ws_root, &custom_practice_root);
+        assert_eq!(roots.len(), 2);
+        let expected_pr = xcpc_storage::canonicalize_clean(&real_base)
+            .expect("canonicalize real_base")
+            .join("new_practice_root");
+        assert_eq!(roots[1], expected_pr);
+
+        let target_in_new_root = custom_practice_root.join("cf1000A").join("main.cpp");
+        let resolved = resolve_sandboxed_path_with_roots(
+            &ws_root,
+            &roots,
+            &target_in_new_root.to_string_lossy(),
+            false,
+        )
+        .expect("path inside non-existent custom practice root should be allowed");
+        assert_eq!(resolved, expected_pr.join("cf1000A").join("main.cpp"));
+
+        let outside = tmp.path().join("outside").join("secret.cpp");
+        let err =
+            resolve_sandboxed_path_with_roots(&ws_root, &roots, &outside.to_string_lossy(), false)
+                .expect_err("path outside allowed roots must be rejected");
+        assert_eq!(
+            err.as_ref().map(|(c, _)| c.as_str()),
+            Some("sandbox_violation")
+        );
+    }
+
+    #[test]
+    fn verbatim_prefix_stripping_handles_drive_unc_and_plain_paths() {
+        assert_eq!(
+            xcpc_storage::strip_verbatim_prefix(Path::new(r"\\?\C:\Users\alice\practice")),
+            PathBuf::from(r"C:\Users\alice\practice")
+        );
+        assert_eq!(
+            xcpc_storage::strip_verbatim_prefix(Path::new(r"\\?\UNC\server\share\main.cpp")),
+            PathBuf::from(r"\\server\share\main.cpp")
+        );
+        assert_eq!(
+            xcpc_storage::strip_verbatim_prefix(Path::new(r"C:\Users\alice\a&b.cpp")),
+            PathBuf::from(r"C:\Users\alice\a&b.cpp")
+        );
+    }
 }

@@ -9,7 +9,7 @@ import { ErrorDisplay } from "../ErrorDisplay";
 import { resolveLocalized, t } from "../i18n";
 import { Icon } from "../Icon";
 import { Btn, FOCUS_RING, IconBtn, Segmented, tip, TruncText } from "../kit";
-import { showToast } from "../Toast";
+import { showErrorToast } from "../Toast";
 import { PageLoading, PanelAnchorSpacer } from "../layout";
 import { colorTransition, CONTROL, LINE_HEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
 import type { VpSession } from "../info/types";
@@ -306,7 +306,7 @@ function ProgressBand(props: {
     const url = next()?.target.url;
     if (!url) return;
     const res = Preview.openExternalUrl(url);
-    if (!res.ok && res.error) showToast({ tone: "issues", text: res.error });
+    if (!res.ok && res.error) showErrorToast(res);
   };
 
   return (

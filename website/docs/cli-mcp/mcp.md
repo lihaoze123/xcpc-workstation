@@ -61,7 +61,7 @@ title: MCP 服务接入
     "args": ["-w", "/path/to/your/workspace", "--read-only", "mcp"]
     ```
 
-    在 `--read-only` 模式下，所有写入型与构建执行型工具（如 `write_problem`、`export_pdf`、`build_package`、`write_snippet`、`set_training_status` 等）均会被 Core 层拦截并返回 `read_only` 错误码；`manage_groups` 仅放行 `action: "list"`，`run_external_solution` 仅放行 `auto_build: false`。
+    在 `--read-only` 模式下，所有写入型与构建执行型工具（如 `write_problem`、`export_pdf`、`build_package`、`write_snippet`、`set_training_status` 等）均会被 Core 层拦截并返回 `read_only` 错误码；`manage_groups` 仅放行 `action: "list"`，`run_external_solution` 仅放行 `auto_build: false`，`stress_practice` 仅在省略 `save_hack` 且 `save_to_samples` 不为 `true` 时放行。
 
 ---
 
@@ -97,9 +97,9 @@ title: MCP 服务接入
 
 ---
 
-## 完整 MCP 工具清单（共 70 个）
+## 完整 MCP 工具清单（共 72 个）
 
-下表列出 `xcpc mcp` 当前暴露的全部 70 个工具，按功能模块分组；「只读」列对应工具的 `readOnlyHint` 声明与 `--read-only` 放行策略。
+下表列出 `xcpc mcp` 当前暴露的全部 72 个工具，按功能模块分组；「只读」列对应工具的 `readOnlyHint` 声明与 `--read-only` 放行策略。
 
 ### 1. 排版、预览与模板（6 个）
 
@@ -151,7 +151,7 @@ title: MCP 服务接入
 | `export_xcpc_package` | 否 | 导出纯源码无损 XCPC 原生标准题包 `.xcpc.zip`（`target: "problem" \| "contest" \| "problems"`, `id`/`ids`, 可选工作区内 `output`） |
 | `import_xcpc_package` | 否 | 导入 XCPC 原生标准题包 `.xcpc.zip`（`zip_path`, 可选 `id`、`group`、`no_auto_group`） |
 
-### 5. 训练看板、做题复盘与个人记录（17 个）
+### 5. 训练看板、做题复盘与个人记录（19 个）
 
 | 工具名 | 只读 | 说明与核心参数 |
 | :--- | :---: | :--- |
@@ -172,6 +172,8 @@ title: MCP 服务接入
 | `bind_practice` | 否 | 绑定或解绑 VP 场次与 OJ 比赛/题目链接（必填 `contest_id`，至少提供 `contest_url` 或 `problems: [{ label, url }]` 之一；空字符串 `""` 表示解绑），原子写入 `training/bindings.json`，受 `--read-only` 拦截 |
 | `list_training_submissions` | 是 | 检索同步的 OJ 提交与本地记录（可选 `by_problem` 默认 `false`、`unsolved_only` 默认 `false`、`platform`、`verdict`、`min_difficulty` 1–5、`max_difficulty` 1–5、`tag`、`search`、`limit` 默认 `50` 上限 `200`、`offset` 默认 `0`） |
 | `list_upcoming_contests` | 是 | 列出近期与进行中的多平台赛程日历（可选 `platform`、`include_finished` 默认 `false`） |
+| `run_practice` | 是 | 编译并在本地样例或内联用例上运行做题源码，返回逐样例判定与耗时（`source_file`，可选 `practice_dir`、`samples_dir`、`problem`、`inline_cases`、`checker`、`time_limit_ms`、`memory_limit_mb`、`std`、`sanitize`、`use_pch`、`define_local`、`compiler`） |
+| `stress_practice` | 视操作 | 在本地做题目录内执行有界随机对拍，对比 `solution` 与 `brute`（`practice_dir`、`solution`、`brute`、`generator`，可选 `gen_args`、`checker`、`max_iterations`、`timeout_secs`、`time_limit_ms`、`memory_limit_mb`、`std`、`sanitize`、`use_pch`、`define_local`、`save_hack`、`save_to_samples`、`compiler`）；声明 `readOnlyHint: false`，`--read-only` 下仅在省略 `save_hack` 且 `save_to_samples` 不为 `true` 时放行 |
 
 ### 6. 算法模板与团队参考手册（TRD）（8 个）
 

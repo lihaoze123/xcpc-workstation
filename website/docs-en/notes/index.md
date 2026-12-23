@@ -10,14 +10,14 @@ title: Notes
 
 ---
 
-## Quick Capture: Collapsible Composer &amp; Fullscreen Rich Editor
+## Quick Capture: Collapsible Composer & Fullscreen Rich Editor
 
 - **Single-line collapsible composer**: The composer at the top stays compact as a single line until focused, then expands smoothly into a multi-line rich editor. Press ++ctrl+enter++ (++cmd+enter++ on macOS) to publish.
 - **Fullscreen rich editor**: Click **Fullscreen** on the composer or any note card to open a centered paper over the Notes space — ideal for full contest reviews or math derivations. Formatting renders live with atomic autosave and a `+` block inserter beside each paragraph; click **Source** at the top right to switch to single-column Markdown source (configure source editor fonts under **Settings → Appearance**).
-- **KaTeX math &amp; `/` slash commands**: Inline (`$…$`) and display (`$$…$$`) formulas typeset live as you type. Type **`/`** anywhere in the body to open the slash command menu for display math, code blocks, tables, matrices, and callouts.
-- **Images &amp; local attachments**: Paste a screenshot or click the bottom-left `+` button to attach local files — assets are saved under `notes/assets/` and referenced by relative path so notes stay portable and offline-ready.
+- **KaTeX math & `/` slash commands**: Inline (`$…$`) and display (`$$…$$`) formulas typeset live as you type. Type **`/`** anywhere in the body to open the slash command menu for display math, code blocks, tables, matrices, and callouts.
+- **Images & local attachments**: Paste a screenshot or click the bottom-left `+` button to attach local files — assets are saved under `notes/assets/` and referenced by relative path so notes stay portable and offline-ready.
 
-### Inline `#tag` &amp; `@` Cross-Space Links
+### Inline `#tag` & `@` Cross-Space Links
 
 - **Inline `#tag`**: Write `#dp`, `#segment-tree`, or `#postmortem` directly in your prose; `#` inside code blocks or math formulas is never treated as a tag.
 - **`@` links across five object types**: Type **`@`** to open the link picker. Recent practice problems and VPs appear first, and typing filters across every kind:
@@ -40,11 +40,11 @@ When a review note contains a reusable implementation or a clean mathematical fo
 
 ---
 
-## Browsing, Pinning, In-Place Editing &amp; Instant Recall
+## Browsing, Pinning, In-Place Editing & Instant Recall
 
-- **Pinning &amp; folding**: Notes are ordered pinned-first, then newest-first; long notes fold with **Show more** to expand. Use the card's `⋯` menu to **Pin / Unpin** (`pinned: true` in frontmatter); whenever pinned notes exist, the sidebar surfaces a **Pinned N** quick filter.
+- **Pinning & folding**: Notes are ordered pinned-first, then newest-first; long notes fold with **Show more** to expand. Use the card's `⋯` menu to **Pin / Unpin** (`pinned: true` in frontmatter); whenever pinned notes exist, the sidebar surfaces a **Pinned N** quick filter.
 - **In-place editing**: Double-click any card (or hover and click **Edit**) to edit inline with automatic saving; press ++ctrl+enter++ or ++esc++ when done. Deletion lives in the `⋯` menu with confirmation (attached images remain on disk to prevent accidental loss).
-- **Sidebar search &amp; Command Palette**: The collapsible sidebar offers full-text search (space-separated multi-term AND matching), link-kind filtering, and a `#tag` index. From anywhere in the app, press ++ctrl+k++ (++cmd+k++ on macOS) to search notes by excerpt, `#tag`, or linked object name and open them directly in fullscreen.
+- **Sidebar search & Command Palette**: The collapsible sidebar offers full-text search (space-separated multi-term AND matching), link-kind filtering, and a `#tag` index. From anywhere in the app, press ++ctrl+k++ (++cmd+k++ on macOS) to search notes by excerpt, `#tag`, or linked object name and open them directly in fullscreen.
 
 ---
 
@@ -52,7 +52,7 @@ When a review note contains a reusable implementation or a clean mathematical fo
 
 You can jump straight into **Notes** scoped to whatever you are working on. A filter chip appears at the top (click `×` to return to all notes), and **any note published while filtered links that object automatically**:
 
-| Entry Point | Filtered &amp; Auto-Linked Scope |
+| Entry Point | Filtered & Auto-Linked Scope |
 | :--- | :--- |
 | **Notes** button in the [floating practice window](../training/practice-workbench.md) bottom bar | Notes for the current problem, prefilling elapsed solve time in the composer |
 | Note count badge or hover **Notes** on a **Training → Practice** row | Notes linked to that problem |
@@ -64,7 +64,7 @@ If you prefer not to use Notes, toggle **Notes** off under **Settings → Appear
 
 ---
 
-## File Format, CLI &amp; MCP
+## File Format, CLI & MCP
 
 Each note is named after its creation timestamp (`notes/YYYYMMDD-HHmmss.md`) with standard YAML frontmatter and Markdown content:
 

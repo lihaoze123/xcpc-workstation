@@ -12,7 +12,7 @@ hide:
 # XCPC Workstation
 
 <p class="xcpc-hero-lead">
-A local-first all-in-one personal XCPC workstation for daily competitive programming practice, virtual contest review, template curation, and problem authoring — unifying a multi-platform training dashboard &amp; progression system, floating practice window &amp; rich notes, offline standings &amp; local VP, offline algorithm wiki, Algorithm Snippets &amp; Team Reference Documents (TRD), built-in AI assistant &amp; CLI / MCP, and Typst PDF publishing.
+Practice tracking, local sample judging, virtual contest review, algorithm snippets, and Typst statement publishing in one local-first native desktop app.
 </p>
 
 <div class="xcpc-hero-actions" markdown>
@@ -30,7 +30,9 @@ A local-first all-in-one personal XCPC workstation for daily competitive program
 
 ## Core Workflows at a Glance
 
-### Practice Queue, Floating Practice Window &amp; Rich Notes
+The four sections below walk through the main desktop workspaces, from daily problem solving and local virtual contests to snippet management and problem authoring.
+
+### Practice Queue, Floating Practice Window & Rich Notes
 
 Built-in Competitive Companion capture pulls problems and sample cases straight into your local practice queue. The pinned floating practice window compiles and runs tests automatically on save, renders line-by-line diffs, copies bundled single-file code in one click, and folds into a single-row **compact capsule mode** that stays out of your editor's way. Capture thoughts and postmortems in the timeline-based **Notes** space with KaTeX math, `/` slash commands, `#tag` filters, and `@` links to problems, VPs, wiki pages, and snippets.
 
@@ -38,7 +40,7 @@ Built-in Competitive Companion capture pulls problems and sample cases straight 
 
 ![Notes space: rich-text review timeline with bidirectional links](assets/images/notes.png)
 
-### Offline Standings, 5-Hour Local VP &amp; Offline Algorithm Wiki
+### Offline Standings, 5-Hour Local VP & Offline Algorithm Wiki
 
 Parse RankLand, XCPCIO, and CLICS standings natively with spoiler-free contest pages, and start a 5-hour local virtual contest with live frozen standings, pinned team-row scoring, and post-contest review. Alongside an offline algorithm wiki (install knowledge packs or mount local OI-wiki / CP-Algorithms directories with pure-Rust KaTeX rendering and millisecond full-text search), upcoming contest schedule, curated directory, and a distraction-free feed reader.
 
@@ -46,15 +48,15 @@ Parse RankLand, XCPCIO, and CLICS standings natively with spoiler-free contest p
 
 ![Info Hub: offline algorithm wiki full-text search and KaTeX rendering](assets/images/info-wiki.png)
 
-### Algorithm Snippets, TRD &amp; Built-in AI Assistant
+### Algorithm Snippets, TRD & Built-in AI Assistant
 
-Use `#include "snippets.h"` in daily practice and expand only the used snippets into a single submission file on demand. Verify snippets automatically against self-tests, workspace problems, and Library Checker, and typeset print-grade 3-column Team Reference Documents (TRD) with cumulative line hashes. Open the right-hand AI companion panel anytime to ask directly about the problem, snippet, note, or VP currently on screen — or disable it completely with zero UI trace.
+Use `#include "snippets.h"` in daily practice and expand only the used snippets into a single submission file on demand. Verify snippets automatically against self-tests, workspace problems, and Library Checker, and typeset print-grade 3-column Team Reference Documents (TRD) with cumulative line hashes. Open the right-hand AI companion panel anytime to ask directly about the problem, snippet, note, or VP currently on screen, or turn off the master switch in **Settings → AI** to hide all AI entry points.
 
 ![Team Reference Document (TRD): chapter outline, 3-column landscape live preview, and cumulative line hashes](assets/images/trd.png)
 
 ![Built-in AI Companion Panel: side-by-side problem assistance and contest postmortem](assets/images/ai-companion.png)
 
-### Problem Authoring, Typst Publishing &amp; Packages
+### Problem Authoring, Typst Publishing & Packages
 
 For contest setters and teams, plain-text open directories, live-reference contest assembly, and frozen snapshots integrate cleanly with Git. Powered by a native Typst engine (`olymp-classic`, `cnoi-classic`, `minimal`, and plugin templates with lossless Block Editor ⇄ source switching), paired with native `g++` / `clang++` + `testlib.h` strict verification and `.xcpc.zip` / Polygon / DOMjudge / Hydro package exchange.
 
@@ -101,9 +103,9 @@ For contest setters and teams, plain-text open directories, live-reference conte
 
 ---
 
-## Community &amp; Support
+## Community & Support
 
-- **GitHub Repository**: [lihaoze123/xcpc-workstation](https://github.com/lihaoze123/xcpc-workstation)
-- **Official Extension Repository**: [lihaoze123/xcpc-plugins](https://github.com/lihaoze123/xcpc-plugins)
-- **QQ User Group**: `1134941278`
-- **Bug Reports &amp; Suggestions**: Open a [GitHub Issue](https://github.com/lihaoze123/xcpc-workstation/issues) (use **Settings → About → Copy Diagnostic Info** to attach environment details).
+- GitHub Repository: [lihaoze123/xcpc-workstation](https://github.com/lihaoze123/xcpc-workstation)
+- Official Extension Repository: [lihaoze123/xcpc-plugins](https://github.com/lihaoze123/xcpc-plugins)
+- QQ User Group: `1134941278`
+- Bug Reports & Suggestions: Open a [GitHub Issue](https://github.com/lihaoze123/xcpc-workstation/issues), and use **Settings → About → Copy Diagnostics** to attach environment details.

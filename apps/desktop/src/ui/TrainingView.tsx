@@ -10,7 +10,6 @@ import { resolveLocalized, t } from "./i18n";
 import { Icon } from "./Icon";
 import { Btn, Chevron, FOCUS_RING, IconBtn, tip, TruncText } from "./kit";
 import { SpaceTabs } from "./layout";
-import { errorCopy } from "./logic";
 import { AppMenu, type MenuEntry } from "./Menu";
 import { parseInfoReport } from "./info/infoLogic";
 import type { VpFinishSummary } from "./info/types";
@@ -39,7 +38,7 @@ import {
   vpInTraining,
   workspaceVersion,
 } from "./store";
-import { showToast } from "./Toast";
+import { showErrorToast, showToast } from "./Toast";
 import { AchievementsPane } from "./training/AchievementsPane";
 import { isEn } from "./training/locale";
 import { loadContestCalendar } from "./info/ScheduleView";
@@ -225,10 +224,6 @@ function toTrainingUiError(err: unknown, context: string): UiError {
   };
 }
 
-function toastErrorText(err: UiError): string {
-  return err.error || errorCopy(err.code, err.error).message;
-}
-
 export function TrainingView(props: TrainingViewProps) {
   const tab = signal<TrainingTab>("overview");
   const windowVal = signal<TimeWindow>("all");
@@ -305,7 +300,7 @@ export function TrainingView(props: TrainingViewProps) {
     const existing = untracked(dashboard).data ?? fallbackStale;
     if (existing !== undefined) {
       dashboard.set({ status: "error", error: uiErr, data: existing });
-      showToast({ tone: "issues", text: toastErrorText(uiErr) });
+      showErrorToast(uiErr);
     } else {
       dashboard.set({ status: "error", error: uiErr });
     }
@@ -489,7 +484,7 @@ export function TrainingView(props: TrainingViewProps) {
         applyProgressionData(res.data);
       } else if (!res.ok) {
         if (prev) progression.set(prev);
-        if (res.error) showToast({ tone: "issues", text: res.error });
+        if (res.error) showErrorToast(res);
       }
     });
   };
@@ -507,7 +502,7 @@ export function TrainingView(props: TrainingViewProps) {
         applyProgressionData(res.data);
       } else if (!res.ok) {
         if (prev) progression.set(prev);
-        if (res.error) showToast({ tone: "issues", text: res.error });
+        if (res.error) showErrorToast(res);
       }
     });
   };
@@ -556,7 +551,7 @@ export function TrainingView(props: TrainingViewProps) {
           });
         }
       } else if (!res.ok && res.error) {
-        showToast({ tone: "issues", text: res.error });
+        showErrorToast(res);
       }
     });
   };
@@ -585,7 +580,7 @@ export function TrainingView(props: TrainingViewProps) {
       applyProgressionData(res.data);
       return true;
     }
-    if (res.error) showToast({ tone: "issues", text: res.error });
+    if (res.error) showErrorToast(res);
     return false;
   };
 
@@ -600,7 +595,7 @@ export function TrainingView(props: TrainingViewProps) {
       applyProgressionData(res.data);
       return true;
     }
-    if (res.error) showToast({ tone: "issues", text: res.error });
+    if (res.error) showErrorToast(res);
     return false;
   };
 
@@ -616,7 +611,7 @@ export function TrainingView(props: TrainingViewProps) {
       applyProgressionData(res.data);
       return true;
     }
-    if (res.error) showToast({ tone: "issues", text: res.error });
+    if (res.error) showErrorToast(res);
     return false;
   };
 
@@ -629,7 +624,7 @@ export function TrainingView(props: TrainingViewProps) {
       const elapsedSec = runningVpSession()?.id === sessionId ? runningVpElapsed() : 0;
       const res = await preview.infoFinishVpAsync(sessionId, elapsedSec);
       if (!res.ok) {
-        showToast({ tone: "issues", text: res.error ?? t("training.practice.vp.finish") });
+        showErrorToast(res, { context: t("training.practice.vp.finish") });
         return;
       }
       const summary = parseInfoReport<VpFinishSummary | null>(res, null);
@@ -678,7 +673,7 @@ export function TrainingView(props: TrainingViewProps) {
     const existing = untracked(practice).data ?? fallbackStale;
     if (existing !== undefined) {
       practice.set({ status: "error", error: uiErr, data: existing });
-      showToast({ tone: "issues", text: toastErrorText(uiErr) });
+      showErrorToast(uiErr);
     } else {
       practice.set({ status: "error", error: uiErr });
     }
@@ -782,7 +777,7 @@ export function TrainingView(props: TrainingViewProps) {
   const ensureFolder = (req: BenchOpenRequest): string | undefined => {
     const res = parseRes<BenchDetail>(preview.practiceOpen(JSON.stringify({ target: req.target, title: req.title, url: req.url })));
     if (!res.ok) {
-      showToast({ tone: "issues", text: res.error });
+      showErrorToast(res);
       return undefined;
     }
     practiceLocalRevision.set(practiceLocalRevision() + 1);
@@ -819,7 +814,7 @@ export function TrainingView(props: TrainingViewProps) {
       ? props.setPracticeStatus(key, status)
       : preview.trainingPracticeSetStatus(key, status);
     if (!res.ok) {
-      showToast({ tone: "issues", text: res.error || t("training.practice.saveFailed") });
+      showErrorToast(res, { fallbackKey: "training.practice.saveFailed" });
       return;
     }
     reloadTick.set(reloadTick() + 1);
@@ -831,7 +826,7 @@ export function TrainingView(props: TrainingViewProps) {
         ? props.setPracticeStatus(c.key, c.status)
         : preview.trainingPracticeSetStatus(c.key, c.status);
       if (!res.ok) {
-        showToast({ tone: "issues", text: res.error || t("training.practice.saveFailed") });
+        showErrorToast(res, { fallbackKey: "training.practice.saveFailed" });
         break;
       }
     }
@@ -943,7 +938,7 @@ export function TrainingView(props: TrainingViewProps) {
     try {
       const report = await preview.syncOj(null, false);
       if (report.error) {
-        showToast({ tone: "issues", text: report.error });
+        showErrorToast(report, { plugin: true });
         return;
       }
       const platforms = report.platforms ?? [];
@@ -972,10 +967,7 @@ export function TrainingView(props: TrainingViewProps) {
       loadOjSources();
       reloadTick.set(reloadTick() + 1);
     } catch (err) {
-      showToast({
-        tone: "issues",
-        text: err instanceof Error ? err.message : String(err),
-      });
+      showErrorToast(err, { plugin: true });
     } finally {
       syncing.set(false);
     }

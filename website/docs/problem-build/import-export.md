@@ -8,11 +8,9 @@ XCPC Workstation 原生支持无损打包与导入自有 **XCPC 标准题包**�
 
 ## XCPC 原生标准题包（`.xcpc.zip`）
 
-XCPC 原生标准题包是面向跨工作区分享、交接与归档的**纯源码无损 ZIP 包**，根目录包含清单 `xcpc-package.toml`：
+XCPC 原生标准题包是面向跨工作区分享、交接与归档的**纯源码无损 ZIP 包**，根目录包含清单 `xcpc-package.toml`。单题包完整打包 `problems/<slug>/` 下的所有工作区源文件（`problem.toml`、多语言题面与题解、样例、配图、生成器、标程、校验器、检查器、交互器、Grader 与测试文件），不依赖预生成测试数据，也不要求先通过 `--strict` 验收。整场包将 `contest.toml`、比赛专属 `template.typ` / `assets/`、已冻结比赛的 `snapshot/` 以及引用的全部题目目录打包为单个自包含 `.xcpc.zip`。
 
-- **单题包**：完整打包 `problems/<slug>/` 下的所有工作区源文件（`problem.toml`、多语言题面与题解、样例、配图、生成器、标程、校验器、检查器、交互器、Grader 与测试文件），不依赖预生成测试数据，也不要求先通过 `--strict` 验收。
-- **整场包**：将 `contest.toml`、比赛专属 `template.typ` / `assets/`、已冻结比赛的 `snapshot/` 以及引用的全部题目目录打包为单个自包含 `.xcpc.zip`。
-- **安全与冲突保护**：自动排除 `.DS_Store` 等垃圾文件并拒绝符号链接；导入时内置 Zip Slip 与解压体积上限保护，若目标题目 slug 或比赛 ID 已存在则直接拒绝且不留半成品。桌面端「导入题包」入口会自动识别 XCPC 原生包与 Polygon 压缩包。
+打包会自动排除 `.DS_Store` 等垃圾文件并拒绝符号链接；导入时内置 Zip Slip 与解压体积上限保护，若目标题目 slug 或比赛 ID 已存在则直接拒绝且不留半成品。桌面端「导入题包」入口会自动识别 XCPC 原生包与 Polygon 压缩包。
 
 ```bash
 # 打包单题（默认输出至 build/<slug>.xcpc.zip）
@@ -31,6 +29,8 @@ xcpc import xcpc ./dist/icpc-2026.xcpc.zip --no-auto-group
 ```
 
 ## 导入 Polygon 数据包
+
+Polygon 导入器可将标准单题包或整场比赛 ZIP 直接转换为本地工作区结构。
 
 ### 单题与整场导入
 
@@ -59,14 +59,13 @@ xcpc import polygon ./regional-contest.zip --no-auto-group
 
 ### 自动还原的内容
 
-导入器会尽可能完整地将 Polygon 资产映射到工作区结构：
+导入器会尽可能完整地将 Polygon 资产映射到工作区结构。题面转换会自动解析 `statement-sections/<lang>/` 或 `statements/<lang>/problem.tex`（优先还原中英文），将 LaTeX 章节、数学公式、列表与表格转换为工作区 Markdown（`statement.zh.md` / `statement.en.md`），并保留原样例到 `samples/`。
 
-- **题面转换**：自动解析 `statement-sections/<lang>/` 或 `statements/<lang>/problem.tex`（优先还原中英文），将 LaTeX 章节、数学公式、列表与表格转换为工作区 Markdown（`statement.zh.md` / `statement.en.md`），并保留原样例到 `samples/`。
-- **元数据与限制**：还原标题、时间/内存限制、标准 Checker 名称或自定义 `checker.cpp`、`validator.cpp`、所有生成器与解法源码及其预期判定（将 Polygon 标签映射为 `main = true` 与 `AC`、`WA`、`TLE`、`MLE`、`PE` 等）。
-- **交互、通信与子任务**：自动识别并还原 `interactor.cpp`、`[package].runs` 多轮通信配置，以及 Polygon 的测试点分组（`<groups>`）与依赖关系到 `[[subtask]]`。
-- **冲突保护**：若目标题目 slug 或比赛 ID 在工作区中已存在，导入器会直接拒绝并报错，不会覆盖已有数据。
+元数据和测试资产方面，导入器还原标题、时间/内存限制、标准 Checker 名称或自定义 `checker.cpp`、`validator.cpp`、所有生成器与解法源码及其预期判定（将 Polygon 标签映射为 `main = true` 与 `AC`、`WA`、`TLE`、`MLE`、`PE` 等），并自动识别 `interactor.cpp`、`[package].runs` 多轮通信配置以及 `<groups>` 子任务与依赖关系到 `[[subtask]]`。若目标题目 slug 或比赛 ID 在工作区中已存在，导入器会直接拒绝并报错，不会覆盖已有数据。
 
 ## 导出 OJ 数据包（DOMjudge / Hydro）
+
+验收通过后，可将单题、多题或整场比赛直接打包为 DOMjudge 或 Hydro OJ 可上传的 ZIP 数据包。
 
 ### 「动静分离」与验收哈希门控
 
@@ -127,8 +126,9 @@ xcpc export domjudge problem a-plus-b --force
         │   └── run                   # 0755 可执行运行封装（将 testlib 退出码映射为 42/43）
     ```
 
-    - **内置 Checker 映射**：`wcmp`/`ncmp`/`lcmp` → `default`（`case_sensitive`）；`fcmp` → `space_change_sensitive case_sensitive`；`rcmp4`/`rcmp6`/`rcmp9` → `float_tolerance 1e-4/1e-6/1e-9`；`yesno`/`nyesno` → `default`（大小写不敏感）。
-    - **平台差异警告**：DOMjudge 为 ICPC 赛制，导出包含 `[[subtask]]` 的题目时会将所有隐藏测试点扁平化放入 `data/secret/` 并产出警告；交互题仅打包 `interactor.cpp`（不附带独立 Checker）；包含函数式交互库 `grader/` 时不阻断打包，并产出 `domjudge_functional_grader_unsupported` 结构化警告。
+    内置 Checker 映射规则为：`wcmp`/`ncmp`/`lcmp` → `default`（`case_sensitive`）；`fcmp` → `space_change_sensitive case_sensitive`；`rcmp4`/`rcmp6`/`rcmp9` → `float_tolerance 1e-4/1e-6/1e-9`；`yesno`/`nyesno` → `default`（大小写不敏感）。
+
+    DOMjudge 采用 ICPC 赛制：导出包含 `[[subtask]]` 的题目时会将所有隐藏测试点扁平化放入 `data/secret/` 并产出警告；交互题仅打包 `interactor.cpp`（不附带独立 Checker）；包含函数式交互库 `grader/` 时不阻断打包，并产出 `domjudge_functional_grader_unsupported` 结构化警告。
 
 === "Hydro OJ"
 
@@ -150,14 +150,14 @@ xcpc export domjudge problem a-plus-b --force
         └── 01.out
     ```
 
-    - **选手附件打包**：可在 `problem.toml` 中通过 `[[attachment]]` 声明本地交互器、示例程序、辅助工具等选手附件（或在桌面端「构建 → 选手附件」中直接添加、重命名与移除），导出时自动打包至 `additional_file/`。支持通过可选字段 `name` 指定扁平导出文件名（缺省沿用源文件 basename）；路径严格限制在题目目录内，禁止符号链接与目录，并与 `problem.pdf`、函数式交互库自动生成文件及其他附件进行重名冲突校验；修改 `[[attachment]]` 不会导致已通过严格检查的题目包失效。
+    可在 `problem.toml` 中通过 `[[attachment]]` 声明本地交互器、示例程序、辅助工具等选手附件（或在桌面端**「数据 → 选手附件」**中直接添加、重命名与移除），导出时自动打包至 `additional_file/`。可选字段 `name` 用于指定扁平导出文件名（缺省沿用源文件 basename）；路径严格限制在题目目录内，禁止符号链接与目录，并与 `problem.pdf`、函数式交互库自动生成文件及其他附件进行重名冲突校验；修改 `[[attachment]]` 不会导致已通过严格检查的题目包失效。
 
-        ```toml
-        [[attachment]]
-        file = "attachments/local_interactor.cpp"
-        name = "interactor.cpp"
-        ```
+    ```toml
+    [[attachment]]
+    file = "attachments/local_interactor.cpp"
+    name = "interactor.cpp"
+    ```
 
-    - **OI 子任务完整保留**：若题目声明了 `[[subtask]]`，导出器会在 `testdata/config.yaml` 中完整生成 `subtasks` 列表，包含分值（`score`）、计分类型（`min`/`sum`）、前置依赖索引（`if`）与对应测试点映射（`cases`）。
-    - **函数式交互库打包**：若存在 `grader/grader.cpp`，导出器将评测交互库与头文件写入 `testdata/` 并在 `config.yaml` 生成 `user_extra_files`（评测侧头文件自动附带受保护的 `#include "grader.cpp"` 以直接兼容标准 Hydro 的单文件编译），同时将未修改的头文件与可选样例交互库放入 `additional_file/` 供选手下载，并附带 `hydro_functional_grader_compile_hint` 提示（双进程模式仍保留 `type: interactive`）。
-    - **内置 Checker 映射**：`wcmp`/`ncmp`/`lcmp` 映射为 `checker_type: default`；其余内置 Checker（`fcmp`/`rcmp*`/`yesno`/`nyesno`）与自定义 `checker.cpp` 均打包为 `checker_type: testlib` 并附带对应源码。
+    若题目声明了 `[[subtask]]`，导出器会在 `testdata/config.yaml` 中完整生成 `subtasks` 列表，包含分值（`score`）、计分类型（`min`/`sum`）、前置依赖索引（`if`）与对应测试点映射（`cases`）。若存在 `grader/grader.cpp`，导出器将评测交互库与头文件写入 `testdata/` 并在 `config.yaml` 生成 `user_extra_files`（评测侧头文件自动附带受保护的 `#include "grader.cpp"` 以兼容标准 Hydro 的单文件编译），同时将未修改的头文件与可选样例交互库放入 `additional_file/` 供选手下载，并附带 `hydro_functional_grader_compile_hint` 提示（双进程模式仍保留 `type: interactive`）。
+
+    内置 Checker 方面，`wcmp`/`ncmp`/`lcmp` 映射为 `checker_type: default`；其余内置 Checker（`fcmp`/`rcmp*`/`yesno`/`nyesno`）与自定义 `checker.cpp` 均打包为 `checker_type: testlib` 并附带对应源码。

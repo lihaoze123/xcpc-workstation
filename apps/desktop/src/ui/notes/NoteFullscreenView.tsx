@@ -16,7 +16,7 @@ import { Toolbar } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
 import { refresh } from "../store";
 import { editorSourceMode } from "../theme";
-import { showToast } from "../Toast";
+import { showErrorToast, showToast } from "../Toast";
 import { CONTROL, GUTTER, SPACE, TYPE } from "../tokens";
 import { LinkChip } from "./LinkChip";
 import { labelText, openNoteLink } from "./linkUi";
@@ -86,7 +86,7 @@ export function NoteFullscreenView(props: {
       pinned: cur.pinned,
     });
     if (!res.ok) {
-      showToast({ tone: "issues", text: res.error ?? t("notes.saveFailed") });
+      showErrorToast(res, { fallbackKey: "notes.saveFailed" });
       return undefined;
     }
     if (res.note) {
@@ -123,7 +123,7 @@ export function NoteFullscreenView(props: {
     if (!draftText.trim()) return;
     const res = notesWrite({ body: draftText, links: linksFromDraft(untracked(links)) });
     if (!res.ok || !res.note) {
-      showToast({ tone: "issues", text: res.error ?? t("notes.saveFailed") });
+      showErrorToast(res, { fallbackKey: "notes.saveFailed" });
       return;
     }
     dirty = false;
@@ -151,7 +151,7 @@ export function NoteFullscreenView(props: {
     });
     if (res.cancelled) return;
     if (!res.ok || (!res.markdown && !res.rel_path)) {
-      showToast({ tone: "issues", text: res.error ?? t("notes.asset.importFailed") });
+      showErrorToast(res, { fallbackKey: "notes.asset.importFailed" });
       return;
     }
     if (richRef) {
@@ -303,7 +303,7 @@ export function NoteFullscreenView(props: {
             }}
             onPasteImage={(ext, bytes) => {
               const res = notesImportImage(ext, bytes);
-              if (res.error) showToast({ tone: "issues", text: res.error });
+              if (res.error) showErrorToast(res, { fallbackKey: "notes.asset.importFailed" });
               return res.rel ?? null;
             }}
             onInsertImage={handlePickAsset}

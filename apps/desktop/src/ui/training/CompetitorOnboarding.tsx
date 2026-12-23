@@ -39,7 +39,7 @@ import {
 import { openProblem } from "../practice/miniWindow";
 import { info, preview, toolchainState } from "../store";
 import { MONO } from "../theme";
-import { showToast } from "../Toast";
+import { showErrorToast, showToast } from "../Toast";
 import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
 import {
   COMPANION_EXTENSION_URL,
@@ -145,7 +145,7 @@ export function CompetitorOnboarding(props: CompetitorOnboardingProps) {
     const cur = cfg();
     if (!cur) return;
     const err = savePracticeConfig({ ...cur, ...patch });
-    if (err) showToast({ tone: "issues", text: err });
+    if (err) showErrorToast(err);
   };
   const editorCommandDraft = signal(cfg()?.editor_command ?? "");
   effect(() => {
@@ -258,11 +258,11 @@ export function CompetitorOnboarding(props: CompetitorOnboardingProps) {
       if (res.ok) {
         envSetupDone.trigger();
       } else {
-        showToast({ tone: "issues", text: res.error || t("onboarding.step3.envSetupFailed") });
+        showErrorToast(res, { fallbackKey: "onboarding.step3.envSetupFailed" });
       }
     } catch (err) {
       if (alive) {
-        showToast({ tone: "issues", text: err instanceof Error ? err.message : String(err) });
+        showErrorToast(err, { fallbackKey: "onboarding.step3.envSetupFailed" });
       }
     } finally {
       if (alive) envSetupBusy.set(false);

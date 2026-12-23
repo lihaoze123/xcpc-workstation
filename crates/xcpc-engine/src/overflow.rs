@@ -142,3 +142,123 @@ fn transformed(r: [f64; 4], ts: Transform) -> [f64; 4] {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Engine, FontOptions};
+
+    fn compile_doc(source: &str) -> PagedDocument {
+        let mut engine = Engine::new(&FontOptions::default(), None);
+        engine.set_main(source);
+        engine
+            .compile()
+            .expect("valid typst test document")
+            .document
+    }
+
+    #[test]
+    fn no_text_area_metadata_returns_no_overflows() {
+        let doc = compile_doc(
+            "#set page(width: 100pt, height: 100pt, margin: 10pt)\n#rect(width: 200pt, height: 10pt)",
+        );
+        assert!(check(&doc).is_empty());
+    }
+
+    #[test]
+    fn in_bounds_content_reports_no_overflow() {
+        let doc = compile_doc(
+            r#"
+#set page(width: 200pt, height: 200pt, margin: 20pt)
+#metadata((left: 20pt, top: 20pt, width: 160pt, height: 160pt)) <xcpc-text-area>
+#rect(width: 120pt, height: 40pt)
+"#,
+        );
+        assert!(check(&doc).is_empty());
+    }
+
+    #[test]
+    fn detects_right_left_and_bottom_overflows() {
+        let right = compile_doc(
+            r#"
+#set page(width: 200pt, height: 200pt, margin: 20pt)
+#metadata((left: 20pt, top: 20pt, width: 160pt, height: 160pt)) <xcpc-text-area>
+#rect(width: 180pt, height: 10pt)
+"#,
+        );
+        let right_over = check(&right);
+        assert_eq!(right_over.len(), 1);
+        assert_eq!(right_over[0].page, 1);
+        assert!(right_over[0].message.contains("right"));
+
+        let left = compile_doc(
+            r#"
+#set page(width: 200pt, height: 200pt, margin: 20pt)
+#metadata((left: 20pt, top: 20pt, width: 160pt, height: 160pt)) <xcpc-text-area>
+#move(dx: -15pt, rect(width: 40pt, height: 10pt))
+"#,
+        );
+        let left_over = check(&left);
+        assert_eq!(left_over.len(), 1);
+        assert_eq!(left_over[0].page, 1);
+        assert!(left_over[0].message.contains("left"));
+
+        let bottom = compile_doc(
+            r#"
+#set page(width: 200pt, height: 200pt, margin: 20pt)
+#metadata((left: 20pt, top: 20pt, width: 160pt, height: 100pt)) <xcpc-text-area>
+#place(top + left, dy: 90pt, rect(width: 40pt, height: 30pt))
+"#,
+        );
+        let bottom_over = check(&bottom);
+        assert_eq!(bottom_over.len(), 1);
+        assert_eq!(bottom_over[0].page, 1);
+        assert!(bottom_over[0].message.contains("bottom"));
+    }
+
+    #[test]
+    fn ignores_footer_starting_below_text_area_bottom() {
+        let doc = compile_doc(
+            r#"
+#set page(
+  width: 200pt,
+  height: 200pt,
+  margin: (x: 20pt, top: 20pt, bottom: 40pt),
+  footer: rect(width: 80pt, height: 6pt),
+)
+#metadata((left: 20pt, top: 20pt, width: 160pt, height: 140pt)) <xcpc-text-area>
+#rect(width: 80pt, height: 20pt)
+"#,
+        );
+        assert!(check(&doc).is_empty());
+    }
+
+    #[test]
+    fn reports_overflow_on_second_page() {
+        let doc = compile_doc(
+            r#"
+#set page(width: 200pt, height: 200pt, margin: 20pt)
+#metadata((left: 20pt, top: 20pt, width: 160pt, height: 160pt)) <xcpc-text-area>
+#rect(width: 100pt, height: 20pt)
+#pagebreak()
+#rect(width: 185pt, height: 20pt)
+"#,
+        );
+        let overs = check(&doc);
+        assert_eq!(overs.len(), 1);
+        assert_eq!(overs[0].page, 2);
+        assert!(overs[0].message.contains("page 2"));
+    }
+
+    #[test]
+    fn transformed_applies_translation_to_bounds() {
+        let bounds = transformed(
+            [1.0, 2.0, 11.0, 22.0],
+            Transform::translate(Abs::pt(5.0), Abs::pt(-3.0)),
+        );
+        assert!((bounds[0] - 6.0).abs() < 1e-6);
+        assert!((bounds[1] - (-1.0)).abs() < 1e-6);
+        assert!((bounds[2] - 16.0).abs() < 1e-6);
+        assert!((bounds[3] - 19.0).abs() < 1e-6);
+    }
+}

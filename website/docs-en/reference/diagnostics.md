@@ -30,9 +30,9 @@ The diagnostics subsystem operates in two tiers so everyday editing and previewi
 Provides four time-series charts synchronized via `createChartSync()` (supporting `1m` / `5m` / `15m` time windows, drag-to-zoom, scroll-to-zoom, and double-click or **Reset Zoom** to reset all panels together):
 
 1. **Frame Time & Jank**: Frame interval (`ms`, filtering idle gaps `> 120 ms`, clamping active spikes at `50 ms` while displaying the true peak in the top-right) and missed frame counts, with `120Hz (8.33 ms)` and `60Hz (16.67 ms)` reference lines.
-2. **Typesetting & Preview Pipeline**: Discrete impulses for `build_document` (compilation) and `rasterize_cached` (rasterization) durations, showing the latest value and `P95` in the top-right with a `50 ms` slow-threshold line.
+2. **Typesetting & Preview Pipeline**: Discrete impulses for `build_document` (compilation) and CPU-fallback `rasterize_cached` (rasterization) durations, showing the latest value and `P95` in the top-right with a `50 ms` slow-threshold line. When hardware support is available, the desktop app uses the Vello GPU vector preview by default; set `XCPC_PREVIEW_RENDERER=auto|gpu|cpu` to override (`auto` is the default, `cpu` forces the tiled CPU rasterizer fallback).
 3. **IPC & Interaction Latency**: Discrete impulses for frontend↔Rust `IPC` calls and interaction latency `ux.inp.*` durations with `P95`.
-4. **Cache & Memory**: Pixel cache footprint (`MB`, with a `48 MB` budget reference line) and cache hit rate (`%`). The desktop app automatically reclaims idle pixel caches, incremental typesetting caches, and idle plugin `<WebView>` instances when switching preview targets, leaving Studio, or closing the Diagnostics window to keep resident memory low.
+4. **Cache & Memory**: Pixel cache footprint on the CPU fallback path (`MB`, with a `48 MB` budget reference line) and cache hit rate (`%`). The desktop app automatically reclaims idle pixel caches, incremental typesetting caches, and idle plugin `<WebView>` instances when switching preview targets, leaving Studio, or closing the Diagnostics window to keep resident memory low.
 
 #### Traces
 

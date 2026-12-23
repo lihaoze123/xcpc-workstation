@@ -47,7 +47,7 @@ import {
   wikiRecent,
   spaceEnabled,
 } from "../store";
-import { dismissToast, showToast } from "../Toast";
+import { dismissToast, showErrorToast, showToast } from "../Toast";
 import {
   colorTransition,
   CONTROL,
@@ -660,10 +660,14 @@ export function WikiView(props: { active: boolean }) {
 
   // ── Pack actions (with indexing progress in the toast) ──
 
-  function packErrorText(res: WikiPackDialogResult): string {
-    if (res.code === "wiki_no_markdown") return t("info.wiki.error.noMarkdown");
-    if (res.code === "wiki_root_missing") return t("info.wiki.manager.missing");
-    return res.error || t("info.wiki.error.generic");
+  function showPackErrorToast(res: WikiPackDialogResult) {
+    const fallbackKey =
+      res.code === "wiki_no_markdown"
+        ? "info.wiki.error.noMarkdown"
+        : res.code === "wiki_root_missing"
+          ? "info.wiki.manager.missing"
+          : "info.wiki.error.generic";
+    showErrorToast(res, { fallbackKey });
   }
 
   /** Runs a pack action, showing "indexing N / M" in the toast while Core reports progress. */
@@ -695,7 +699,7 @@ export function WikiView(props: { active: boolean }) {
   async function handleMountLocal() {
     const res = await withProgress(() => wikiMountLocalDialog());
     if (!res.ok) {
-      if (!res.cancelled) showToast({ tone: "issues", text: packErrorText(res) });
+      if (!res.cancelled) showPackErrorToast(res);
       return;
     }
     afterPackChange(res.pack);
@@ -705,7 +709,7 @@ export function WikiView(props: { active: boolean }) {
   async function handleImportKpack() {
     const res = await withProgress(() => wikiImportKpackDialog());
     if (!res.ok) {
-      if (!res.cancelled) showToast({ tone: "issues", text: packErrorText(res) });
+      if (!res.cancelled) showPackErrorToast(res);
       return;
     }
     afterPackChange(res.pack);
@@ -717,7 +721,7 @@ export function WikiView(props: { active: boolean }) {
     try {
       const res = await withProgress(() => wikiRelocatePackDialog(pack.pack_id));
       if (!res.ok) {
-        if (!res.cancelled) showToast({ tone: "issues", text: packErrorText(res) });
+        if (!res.cancelled) showPackErrorToast(res);
         return;
       }
       afterPackChange(res.pack ?? pack);
@@ -753,7 +757,7 @@ export function WikiView(props: { active: boolean }) {
         return out;
       });
       if (!res.ok) {
-        showToast({ tone: "issues", text: packErrorText(res) });
+        showPackErrorToast(res);
         return;
       }
       loadPacks();
@@ -767,7 +771,7 @@ export function WikiView(props: { active: boolean }) {
   function handleRemove(pack: WikiPack) {
     const res = wikiRemovePack(pack.pack_id);
     if (!res.ok) {
-      if (res.error) showToast({ tone: "issues", text: res.error });
+      if (res.error) showErrorToast(res, { fallbackKey: "info.wiki.error.generic" });
       return;
     }
     if (currentDoc()?.pack_id === pack.pack_id) showNoPage();
@@ -786,7 +790,7 @@ export function WikiView(props: { active: boolean }) {
       docSkillLinks.set(wikiGetSkillLinksForDoc(doc.doc_uid));
       bumpInfoRevision();
     } else {
-      showToast({ tone: "issues", text: res.error ?? t("info.wiki.error.generic") });
+      showErrorToast(res, { fallbackKey: "info.wiki.error.generic" });
     }
   }
 
@@ -798,7 +802,7 @@ export function WikiView(props: { active: boolean }) {
       docSkillLinks.set(wikiGetSkillLinksForDoc(doc.doc_uid));
       bumpInfoRevision();
     } else {
-      showToast({ tone: "issues", text: res.error ?? t("info.wiki.error.generic") });
+      showErrorToast(res, { fallbackKey: "info.wiki.error.generic" });
     }
   }
 

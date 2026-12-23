@@ -4,7 +4,7 @@
 
 import { t } from "../i18n";
 import { bumpPracticeRevision, focusPracticeProblem, preview } from "../store";
-import { showToast } from "../Toast";
+import { showErrorToast } from "../Toast";
 
 export interface OpenInPracticeTarget {
   slug?: string;
@@ -81,7 +81,7 @@ export async function openProblemInPractice(
       const record = deps?.recordLog ?? ((json: string) => preview.trainingLogRecord(json));
       const res = record(JSON.stringify(payload));
       if (!res.ok && res.error) {
-        showToast({ tone: "issues", text: res.error || t("training.practice.saveFailed") });
+        showErrorToast(res, { fallbackKey: "training.practice.saveFailed" });
       }
     } catch {
       // Ignore in headless environments without a native workspace.

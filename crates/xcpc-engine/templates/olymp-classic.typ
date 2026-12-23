@@ -177,12 +177,16 @@
 // Latin Modern ships optical sizes; fontspec picks 10 below 11pt, 12 up to 15pt, 17 above.
 #let optical(family, base10, size) = if size < tex(11) { base10 } else if size < tex(15) { family + " 12" } else { family + " 17" }
 #let with-cjk(latin, cjk) = ((name: latin, covers: "latin-in-cjk"), cjk)
+#let cjk-song-state = state("xcpc-olymp-song", cjk-song)
+#let cjk-hei-state = state("xcpc-olymp-hei", cjk-hei)
+#let text-width-state = state("xcpc-olymp-text-width", text-width)
+#let text-height-state = state("xcpc-olymp-text-height", text-height)
 
-#let serif(size: sizes.normal, cjk: cjk-song, body) = text(font: with-cjk(optical("Latin Modern Roman", lm-roman-10, size), cjk), size: size, body)
+#let serif(size: sizes.normal, cjk: auto, body) = context text(font: with-cjk(optical("Latin Modern Roman", lm-roman-10, size), if cjk == auto { cjk-song-state.get() } else { cjk }), size: size, body)
 #let kai(size: sizes.normal, body) = serif(size: size, cjk: cjk-kai, body)
-#let sans(size: sizes.normal, body) = text(font: with-cjk(optical("Latin Modern Sans", lm-sans-10, size), cjk-hei), size: size, body)
+#let sans(size: sizes.normal, body) = context text(font: with-cjk(optical("Latin Modern Sans", lm-sans-10, size), cjk-hei-state.get()), size: size, body)
 // Bold sans exists only at the 10pt design size; CJK bold is FZ Hei.
-#let bold-sans(size, body) = text(font: with-cjk(lm-sans-10, cjk-hei), weight: "bold", size: size, body)
+#let bold-sans(size, body) = context text(font: with-cjk(lm-sans-10, cjk-hei-state.get()), weight: "bold", size: size, body)
 #let mono-font = with-cjk("Latin Modern Mono 12", cjk-fangsong)
 #let code-font = with-cjk("JetBrains Mono", cjk-fangsong)
 #let mono(body) = text(font: mono-font, body)
@@ -210,8 +214,6 @@
 #let lang-state = state("xcpc-language", "chinese")
 #let blank-state = state("xcpc-blank-pages", false)
 #let sample-layout-state = state("xcpc-sample-layout", "two-column")
-#let cjk-song-state = state("xcpc-olymp-song", cjk-song)
-#let cjk-hei-state = state("xcpc-olymp-hei", cjk-hei)
 #let word(key) = context words.at(lang-state.get()).at(key)
 
 // \problemend with `intentionallyblankpages`: every problem starts on an odd page; an
@@ -245,8 +247,10 @@
   section(if pairs.len() == 1 { "example" } else { "examples" })
   context {
     let layout = sample-layout-state.get()
+    let eff-width = text-width-state.get()
+    let eff-height = text-height-state.get()
     let body = if layout == "wide" {
-      let col = text-width - parindent
+      let col = eff-width - parindent
       pad(left: parindent, table(
         columns: (col,),
         stroke: rule,
@@ -259,7 +263,7 @@
         )).flatten(),
       ))
     } else {
-      let column = 0.43 * text-width + 2 * tabcolsep
+      let column = 0.43 * eff-width + 2 * tabcolsep
       pad(left: parindent, table(
         columns: (column, column),
         stroke: rule,
@@ -268,7 +272,7 @@
         ..pairs.map(((input, output)) => (cell(input), cell(output))).flatten(),
       ))
     }
-    block(breakable: measure(body, width: text-width).height > text-height, below: smallskip, body)
+    block(breakable: measure(body, width: eff-width).height > eff-height, below: smallskip, body)
   }
 }
 
@@ -320,7 +324,7 @@
     v(1.57 * sizes.normal + 2em + tex(9) + 4cm)
   }
   align(center, {
-    text(font: with-cjk(optical("Latin Modern Roman", lm-roman-10, sizes.LARGE), cjk-hei), size: sizes.LARGE, ..strut(sizes.LARGE))[#name \ 试题册]
+    context text(font: with-cjk(optical("Latin Modern Roman", lm-roman-10, sizes.LARGE), cjk-hei-state.get()), size: sizes.LARGE, ..strut(sizes.LARGE))[#name \ 试题册]
     v(1.5em)
     text(..strut(sizes.large), kai(size: sizes.large, if author == none { "出题人" } else { author }))
     v(1em)
@@ -371,7 +375,7 @@
     v(1.57 * sizes.normal + 2em + tex(9) + 4cm)
   }
   align(center, {
-    text(font: with-cjk(optical("Latin Modern Roman", lm-roman-10, sizes.LARGE), cjk-hei), size: sizes.LARGE, ..strut(sizes.LARGE))[#name \ #word("editorial")]
+    context text(font: with-cjk(optical("Latin Modern Roman", lm-roman-10, sizes.LARGE), cjk-hei-state.get()), size: sizes.LARGE, ..strut(sizes.LARGE))[#name \ #word("editorial")]
     v(1.5em)
     text(..strut(sizes.large), kai(size: sizes.large, if author == none { "出题人" } else { author }))
     v(1em)
@@ -490,6 +494,8 @@
   blank-state.update(blank-pages)
   cjk-song-state.update(eff-song)
   cjk-hei-state.update(eff-hei)
+  text-width-state.update(eff-text-width)
+  text-height-state.update(eff-text-height)
   let doc-title = if pdf-title != none and pdf-title != "" { pdf-title } else { name }
   let doc-author = if pdf-author != none and pdf-author != "" { pdf-author } else if author != none and author != "" { author } else { () }
   set document(title: doc-title, author: doc-author)
@@ -530,8 +536,8 @@
   // Clean academic three-line table defaults for body Markdown tables (samples/cover pass explicit stroke & inset).
   set table(
     stroke: (_, y) => (
-      top: if y == 0 { 0.9pt + black } else if y == 1 { 0.45pt + black } else { none },
-      bottom: none,
+      top: if y == 0 { 0.9pt + black } else if y == 1 { 0.45pt + black } else { 0pt },
+      bottom: 0.9pt + black,
     ),
     inset: (x: 10pt, y: 4.5pt),
   )

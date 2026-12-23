@@ -698,6 +698,9 @@ function AsyncStatesHarness() {
         <Text testID="harness-toast-text" style={{ fontSize: FONT_SIZE.micro }} class="text-foreground">
           {currentToast()?.text ?? ""}
         </Text>
+        <Text testID="harness-toast-details" style={{ fontSize: FONT_SIZE.micro }} class="text-foreground">
+          {currentToast()?.details ?? ""}
+        </Text>
         <View testID="harness-dash-resolve-populated" onPress={() => latestDash()?.resolve({ ok: true, reportJson: JSON.stringify(makeSampleDashboard()) })}><Text style={{ fontSize: FONT_SIZE.micro }}>dp</Text></View>
         <View testID="harness-dash-resolve-777" onPress={() => {
           const d = makeSampleDashboard();

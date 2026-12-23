@@ -2,7 +2,7 @@
 title: Overview & Multi-Platform Sync
 ---
 
-# Overview &amp; Multi-Platform Sync
+# Overview & Multi-Platform Sync
 
 The **Training** space is built for long-term personal practice and contest review, with four flat top-level tabs — **Overview**, **Practice**, **Skill Tree**, and **Achievements** — alongside **Sync**. It aggregates submissions and rating history across Codeforces, AtCoder, and installable OJ plugins while supporting manual entries for campus OJs and offline rounds. Every metric and logging action is also exposed through the `xcpc training` CLI and MCP tools.
 
@@ -12,28 +12,28 @@ The **Training** space is built for long-term personal practice and contest revi
 
 ## Overview Dashboard
 
-The Overview is arranged top to bottom from cross-platform totals to per-platform curves, and from recent activity to long-term progress, separated by whitespace alone:
+The Overview is arranged top to bottom from cross-platform totals to per-platform curves, and from recent activity to long-term progress, separated by whitespace alone. When an upcoming contest is scheduled, a single line at the top shows "Next  contest name  in N h" and jumps to **Info → Schedule** on click; it stays hidden when nothing is scheduled.
 
-- **Next contest**: when an upcoming contest is scheduled, a single line at the top shows "Next  contest name  in N h" and jumps to **Info → Schedule** on click. Hidden when nothing is scheduled.
-- **Header KPIs**: three centered columns — **Solved** (all-time total with "+N in 30 days"), **Streak** (current active streak with longest streak), and **Today** (today's solves and submission count). These numbers are fixed and unaffected by the time-window toggle below.
-- **Progress band**:
-  - **Skills**: progress bar for lit skills; clicking opens the [Skill Tree](./progression.md) focused on the next node to unlock;
-  - **Next**: highlights the next problem from your Practice queue (jumping to **Practice** on click) or a recommended sheet problem (opening the OJ page);
-  - **Achievements**: unlock progress with your latest milestone; clicking opens [Achievements](./progression.md).
-- **Past-Year Heatmap**: a rolling 52–53 week grid ending today (weeks start on Monday), shaded adaptively by your own daily solve quantiles over the past year. The readout row shows today by default and switches to any hovered or clicked day with its solve count and hardest problem (picked by your self-rated difficulty).
-- **Difficulty &amp; Tags**: the time window on the right (**90 Days `90d`** / **Past Year `year`** / **All Time `all`**, default All) applies only to this section.
-  - **5-Tier Self-Rated Difficulty**: counts solved problems across the five levels you rate yourself (Very easy / Easy / Medium / Hard / Very hard) plus **Unrated**, rendered as single-color bars; platform-native difficulty is never mixed in.
-  - **Cross-Platform Tags**: aggregates solved counts per algorithm tag across all platforms, matched in height to the difficulty chart with internal scrolling.
-  - Clicking any difficulty bar or tag row inspects the matching problem records.
-- **Multi-Platform Rating Curves**: one tab per platform with rating history (tier dot, platform name, current rating, and peak rating, sorted by current rating). Below it, the rating curve plots real calendar time against vertical ticks aligned to each platform's rating tier cutoffs; hover or click any point for contest name, rank, and rating delta. Hidden when no platform has rating data.
+The centered **Header KPIs** display three fixed columns — **Solved** (all-time total with "+N in 30 days"), **Streak** (current active streak with longest streak), and **Today** (today's solves and submission count) — unaffected by the time-window toggle below. Directly underneath, a compact progress band links three shortcuts:
+
+- Skills: progress bar for lit skills; clicking opens the [Skill Tree](./progression.md) focused on the next node to unlock;
+- Next: highlights the next problem from your Practice queue (jumping to **Training → Practice**) or a recommended sheet problem (opening the OJ page);
+- Achievements: unlock progress with your latest milestone; clicking opens [Achievements](./progression.md).
+
+The **Past-Year Heatmap** renders a rolling 52–53 week grid ending today (weeks start on Monday), shaded adaptively by your own daily solve quantiles over the past year. The readout row shows today by default and switches to any hovered or clicked day with its solve count and hardest problem (picked by your self-rated difficulty).
+
+**Difficulty & Tags** is controlled by the time window on the right (**90 Days `90d`**, **Past Year `year`**, or **All Time `all`**, default All). On the left, 5-tier self-rated difficulty counts solved problems across Very easy / Easy / Medium / Hard / Very hard plus **Unrated** without mixing in platform-native ratings; on the right, cross-platform tags aggregate solved counts per algorithm tag with internal scrolling. Clicking any difficulty bar or tag row inspects the matching problem records.
+
+**Multi-Platform Rating Curves** creates one tab per platform with rating history, sorted by current rating and showing tier dot, current rating, and peak rating. Below it, the curve plots real calendar time against vertical ticks aligned to each platform's rating tier cutoffs; hover or click any point for contest name, rank, and rating delta. Platforms without rating data stay hidden.
 
 ### Rating Difficulty
 
-Difficulty is always rated by you on five levels — **Very easy / Easy / Medium / Hard / Very hard** (color-coded gray, green, blue, purple, red):
+Difficulty is always rated by you on five levels — **Very easy / Easy / Medium / Hard / Very hard** (color-coded gray, green, blue, purple, red).
 
 - Rate a problem directly from the status menu in the [practice window](./practice-workbench.md)'s bottom bar (clicking the active level clears it);
-- Set or batch-update ratings from the **Practice** detail pane, row context menu, or multi-select floating bar;
-- Ratings are saved in `<workspace>/training/difficulty.toml` (versioned with your practice repository) and drive the dashboard distribution, filters, and achievement thresholds. Platform-native difficulty (such as Codeforces ratings) is shown as reference only and never counted.
+- Set or batch-update ratings from the **Training → Practice** detail pane, row context menu, or multi-select floating bar.
+
+Ratings are saved in `<workspace>/training/difficulty.toml` (versioned with your practice repository) and power the dashboard distribution, filters, and achievement thresholds. Platform-native difficulty (such as Codeforces ratings) is shown as reference only and never counted.
 
 ---
 
@@ -41,14 +41,15 @@ Difficulty is always rated by you on five levels — **Very easy / Easy / Medium
 
 Two official OJ source plugins are built in — **Codeforces** and **AtCoder** — syncing account profiles, contest rating history, submissions, and contest schedules. To connect more platforms (such as Luogu, NowCoder, or QOJ), click **Add OJ…** at the bottom of the Training empty state or **Settings → Accounts** to install official or community `oj_source` extensions (or build your own; see [Plugin Development](../plugins/index.md)).
 
-### Built-in Web Sign-in &amp; Manual Cookie Auth
+### Built-in Web Sign-in & Manual Cookie Auth
 
-Platforms such as Luogu, NowCoder, and QOJ require a signed-in browser session to fetch complete submission histories. Desktop and CLI support two complementary authentication flows:
+Platforms such as Luogu, NowCoder, and QOJ require a signed-in browser session to fetch complete submission histories. Desktop and CLI support two complementary authentication flows.
 
-- **Built-in Desktop Web Sign-in (Recommended)**: For platforms that support web sign-in, an unauthenticated account shows a muted hint ("Not signed in — public data only"). Click **Web Sign-in** to open a dedicated sign-in window, complete login (including any CAPTCHA or security check), and let the app detect completion automatically (or confirm via **I'm signed in**); if the handle field is empty, your handle/UID is filled in automatically. Subsequent syncs transparently proxy same-origin requests through a hidden desktop WebView so `HttpOnly` and session cookies work without manual header copying. If a sync fails because a session expired, the bottom-right toast includes a direct **Sign in** action.
-- **Manual Cookie (CLI / Advanced Fallback)**: Available in the `⋯` menu of that OJ row on desktop and stored in the OS keyring for both desktop and headless CLI usage. When both exist, an explicit manual Cookie takes precedence.
+**Built-in Desktop Web Sign-in** is recommended on desktop. An unauthenticated account shows a muted hint ("Not signed in — public data only"). Click **Web Sign-in** to open a dedicated sign-in window, complete login (including any CAPTCHA or security check), and let the app detect completion automatically (or confirm via **I'm signed in**); if the handle field is empty, your handle or UID is filled in automatically. Subsequent syncs transparently proxy same-origin requests through a hidden desktop WebView so `HttpOnly` and session cookies work without manual header copying, and expired sessions surface a direct **Sign in** action in the bottom-right toast.
 
-### Account Handles &amp; Incremental Sync
+**Manual Cookie** serves as the CLI and advanced fallback. It is available in the `⋯` menu of that OJ row on desktop and stored in the OS keyring for both desktop and headless CLI usage. When both exist, an explicit manual Cookie takes precedence.
+
+### Account Handles & Incremental Sync
 
 Each platform keeps one primary handle. Entering and verifying a handle in the Training onboarding view or **Settings → Accounts** displays the resolved identity and **triggers an immediate sync**. By default, the app runs incremental background sync on startup with per-platform error isolation so a timeout or rate limit on one platform never blocks others. Enabled OJ plugins also fetch upcoming contest schedules even before a handle is configured.
 
@@ -75,20 +76,21 @@ xcpc sync --platform atcoder --full
 
 ---
 
-## Manual Logging for Offline &amp; Unsynced OJs
+## Manual Logging for Offline & Unsynced OJs
 
-For campus OJs, offline mock contests, or paper derivations not covered by automatic sync:
+For campus OJs, offline mock contests, or paper derivations not covered by automatic sync, the recommended flow is adding from **Training → Practice**: click **+** in the toolbar, paste a problem URL (platform and ID are recognized automatically) or type a title to create its practice folder and open the floating window, then mark it **Solved** from the context menu or detail pane (see [Practice Queue & Floating Window](./practice-workbench.md)).
 
-- **Add in Practice (Recommended)**: Click **+** in the **Training → Practice** toolbar, paste a problem URL (platform and ID are recognized automatically) or type a title to create its practice folder and open the floating window, then mark it **Solved** from the context menu or detail pane (see [Practice Queue &amp; Floating Window](./practice-workbench.md)).
-- **Onboarding Dialog or CLI**: Before any training data exists, the Overview onboarding screen offers a manual log dialog (by URL or freeform title, self-rated difficulty, tags, date, and note). You can also append entries anytime with `xcpc training log`.
+Before any training data exists, the Overview onboarding screen also offers a manual log dialog supporting URLs or freeform titles, self-rated difficulty, tags, dates, and notes. You can append entries from the terminal anytime with `xcpc training log`.
 
 ---
 
 ## `xcpc training` CLI Reference
 
-All `xcpc training` subcommands support `--json` for structured output. Below are the dashboard, submission search, manual logging, and difficulty commands; progression commands live in [Progression: Skill Tree, Sheets &amp; Achievements](./progression.md).
+All `xcpc training` subcommands support `--json` for structured output. Below are the dashboard, submission search, manual logging, and difficulty commands; progression commands live in [Progression: Skill Tree, Sheets & Achievements](./progression.md).
 
-### Dashboard Metrics &amp; Schedules
+### Dashboard Metrics & Schedules
+
+Query overview metrics and upcoming contest schedules from the terminal:
 
 ```bash
 # All-time dashboard overview (KPIs, heatmap, rating curves, self-rated difficulty & tags)
@@ -105,7 +107,9 @@ xcpc training contests
 xcpc training contests --platform atcoder --all
 ```
 
-### Searching Submissions &amp; Manual Logging
+### Searching Submissions & Manual Logging
+
+Filter submissions, record offline solves, and update self-rated difficulty or status from the CLI:
 
 ```bash
 # Deduplicate by problem and list unsolved Codeforces problems rated Medium to Very hard
@@ -143,16 +147,18 @@ xcpc training status cf-1999a ac
 
 ---
 
-## Storage Layout &amp; Hiding the Space
+## Storage Layout & Hiding the Space
 
-- **Shared Cross-Workspace OJ Cache**: Account handles and external OJ sync caches live in the user-global application data directory (`<dataDir>`, shared by desktop and CLI), so your solve progress appears immediately across workspaces without committing binary caches into Git.
-- **Workspace-Versioned Personal Logs**: Manual logs (`training/logs.jsonl`), self-rated difficulties (`training/difficulty.toml`), and VP-to-OJ contest bindings (`training/bindings.json`) live inside your workspace and can be tracked in Git. See [Configuration Files](../reference/workspace-files.md) for full paths and schemas.
-- **Hiding Training**: Turn **Training** off under **Settings → Appearance** (Sidebar Navigation section), or right-click its sidebar icon and choose **Hide from Sidebar**. This preference follows your user profile and never deletes any logs or cached data.
+Account handles and external OJ sync caches live in the user-global application data directory (`<dataDir>`, shared by desktop and CLI), so your solve progress appears immediately across workspaces without committing binary caches into Git.
+
+Manual logs (`training/logs.jsonl`), self-rated difficulties (`training/difficulty.toml`), and VP-to-OJ contest bindings (`training/bindings.json`) live inside your workspace and can be tracked in Git. See [Configuration Files](../reference/workspace-files.md) for full paths and schemas.
+
+To hide **Training**, turn it off under **Settings → Navigation**, or right-click its sidebar icon and choose **Hide from Sidebar**. This preference follows your user profile and never deletes any logs or cached data.
 
 ---
 
 ## Next Steps
 
-- Manage your daily solving queue, browser receiving, and floating practice window: [Practice Queue &amp; Floating Window](./practice-workbench.md)
-- Explore the Algorithm Skill Tree, Problem Sheets, and Milestone Achievements: [Progression: Skill Tree, Sheets &amp; Achievements](./progression.md)
+- Manage your daily solving queue, browser receiving, and floating practice window: [Practice Queue & Floating Window](./practice-workbench.md)
+- Explore the Algorithm Skill Tree, Problem Sheets, and Milestone Achievements: [Progression: Skill Tree, Sheets & Achievements](./progression.md)
 - Reference all `xcpc sync` and `xcpc training` flags: [CLI Reference](../cli-mcp/cli.md)
