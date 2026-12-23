@@ -38,14 +38,16 @@ import { MentionPopover } from "./MentionPopover";
 import { NoteFullscreenView } from "./NoteFullscreenView";
 import { NoteMarkdownView, resolveNoteImageSrc } from "./noteImages";
 import { NoteInsertMenu, type NoteInsertAction } from "./NoteInsertMenu";
+import type { FeedRenderDoc } from "../info/types";
 import {
   notesDelete,
   notesImportImage,
-  notesList,
+  notesListAsync,
   notesSetPinned,
   notesWrite,
   notesWriteSnippetFile,
   pickAndImportNoteAsset,
+  type NotesListRequest,
 } from "./notesBridge";
 import { clearNoteOpenRequest, noteOpenRequest } from "./notesNav";
 import { extractSnippetSeedFromNote } from "./promoteSnippet";
@@ -73,6 +75,23 @@ const FOLD_H = 360;
 const PAGE = 30;
 const SAVE_DELAY_MS = 800;
 const SEARCH_DEBOUNCE_MS = 150;
+const EMPTY_DOC: FeedRenderDoc = { blocks: [] };
+const EMPTY_KIND_COUNTS: Record<NoteLinkKind, number> = {
+  problems: 0,
+  vps: 0,
+  wikis: 0,
+  skills: 0,
+  snippets: 0,
+};
+const EMPTY_DATA: NotesListResult = {
+  notes: [],
+  total: 0,
+  all: 0,
+  pinned: 0,
+  tags: [],
+  labels: {},
+  kind_counts: EMPTY_KIND_COUNTS,
+};
 
 function unixOf(iso: string): number {
   const ms = Date.parse(iso);
@@ -501,7 +520,7 @@ function NoteCard(props: {
       <View style={{ position: "relative" }}>
         <View style={folds() && !expanded() ? { maxHeight: FOLD_H, overflow: "hidden" } : undefined}>
           <View onLayout={(e) => fullHeight.set(e.bounds.size.height)}>
-            <NoteMarkdownView doc={() => props.note.render} maxWidth={COLUMN_W} renderKey={props.renderKey} />
+            <NoteMarkdownView doc={() => props.note.render ?? EMPTY_DOC} maxWidth={COLUMN_W} renderKey={props.renderKey} />
           </View>
         </View>
         <If when={folds() && !expanded()}>
@@ -621,7 +640,7 @@ export function NotesView(props: { active: boolean }) {
   const tag = signal<string | undefined>(undefined);
   const pinnedOnly = signal(false);
   const linkKind = signal<NoteLinkKind | undefined>(undefined);
-  const limit = signal(PAGE);
+  const data = signal<NotesListResult>(EMPTY_DATA);
   const editingId = signal<string | undefined>(undefined);
   const deleting = signal<NoteView | undefined>(undefined);
   const fullscreen = signal<FullscreenState | undefined>(undefined);
@@ -630,6 +649,9 @@ export function NotesView(props: { active: boolean }) {
   const context = () => notesContext()?.link;
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
   let lastHandledOpenSeq = 0;
+  let fetchSeq = 0;
+  let openNoteSeq = 0;
+  let loadingMore = false;
   let columnRef: ViewRef | undefined;
   let expandTopComposer: (() => void) | undefined;
 
@@ -662,6 +684,8 @@ export function NotesView(props: { active: boolean }) {
 
   cleanup(() => {
     if (searchTimer !== undefined) clearTimeout(searchTimer);
+    fetchSeq += 1;
+    openNoteSeq += 1;
   });
 
   // A new context starts from the top of its notes.
@@ -669,38 +693,87 @@ export function NotesView(props: { active: boolean }) {
     void notesContext();
     untracked(() =>
       batch(() => {
-        limit.set(PAGE);
         editingId.set(undefined);
         fullscreen.set(undefined);
       }),
     );
   });
 
-  const data = computed<NotesListResult>(() => {
+  // Primary async load: 1 request per revision / filter change with batched `kind_counts`.
+  effect(() => {
     if (!hasActivated()) {
-      return { notes: [], total: 0, all: 0, pinned: 0, tags: [], labels: {} };
+      fetchSeq += 1;
+      loadingMore = false;
+      return;
     }
     void rev();
-    return notesList({
+    const req: NotesListRequest = {
       query: debouncedQuery() || undefined,
       tag: tag(),
       link: context(),
       link_kind: linkKind(),
       pinned: pinnedOnly() ? true : undefined,
-      limit: limit(),
+      offset: 0,
+      limit: PAGE,
+      include_kind_counts: true,
+    };
+    const seq = ++fetchSeq;
+    loadingMore = false;
+    void notesListAsync(req).then((res) => {
+      if (seq !== fetchSeq) return;
+      data.set(res);
     });
   });
+
+  function loadMore() {
+    if (loadingMore) return;
+    const cur = untracked(data);
+    if (cur.notes.length >= cur.total) return;
+    const seq = fetchSeq;
+    loadingMore = true;
+    const req: NotesListRequest = {
+      query: untracked(debouncedQuery) || undefined,
+      tag: untracked(tag),
+      link: untracked(context),
+      link_kind: untracked(linkKind),
+      pinned: untracked(pinnedOnly) ? true : undefined,
+      offset: cur.notes.length,
+      limit: PAGE,
+      include_tags: false,
+      include_kind_counts: false,
+    };
+    void notesListAsync(req)
+      .then((res) => {
+        if (seq !== fetchSeq) return;
+        const prev = untracked(data);
+        const seen = new Set(prev.notes.map((n) => n.id));
+        const appended = res.notes.filter((n) => !seen.has(n.id));
+        data.set({
+          ...prev,
+          notes: appended.length > 0 ? [...prev.notes, ...appended] : prev.notes,
+          total: res.total,
+          all: res.all,
+          pinned: res.pinned ?? prev.pinned,
+          labels: { ...prev.labels, ...res.labels },
+        });
+      })
+      .finally(() => {
+        if (seq === fetchSeq) loadingMore = false;
+      });
+  }
 
   const pinnedCount = () => data().pinned ?? 0;
 
   // Per-category counts across the workspace (B12: shown on every category, muted when 0).
   const kindCounts = computed<Record<NoteLinkKind, number>>(() => {
-    void rev();
-    const out = {} as Record<NoteLinkKind, number>;
-    for (const k of NOTE_LINK_KINDS) {
-      out[k] = notesList({ link_kind: k, limit: 0 }).total;
-    }
-    return out;
+    const kc = data().kind_counts;
+    return {
+      problems: kc?.problems ?? 0,
+      vps: kc?.vps ?? 0,
+      wikis: kc?.wikis ?? 0,
+      skills: kc?.skills ?? 0,
+      snippets: kc?.snippets ?? 0,
+    };
   });
 
   // If the last pinned note is unpinned while viewing the pinned filter, return to all notes.
@@ -717,26 +790,43 @@ export function NotesView(props: { active: boolean }) {
     lastHandledOpenSeq = req.seq;
     untracked(() => {
       clearNoteOpenRequest();
+      const applyOpen = (target: NoteView) => {
+        if (req.fullscreen) {
+          editingId.set(undefined);
+          fullscreen.set({ note: target });
+        } else {
+          batch(() => {
+            queryInput.set("");
+            debouncedQuery.set("");
+            tag.set(undefined);
+            pinnedOnly.set(false);
+            linkKind.set(undefined);
+            fullscreen.set(undefined);
+          });
+        }
+      };
       const currentList = data().notes;
-      let target = currentList.find((n) => n.id === req.id);
-      if (!target) {
-        const broad = notesList({ limit: 200 });
-        target = broad.notes.find((n) => n.id === req.id);
+      const existing = currentList.find((n) => n.id === req.id);
+      if (existing) {
+        applyOpen(existing);
+        return;
       }
-      if (!target) return;
-      if (req.fullscreen) {
-        editingId.set(undefined);
-        fullscreen.set({ note: target });
-      } else {
-        batch(() => {
-          queryInput.set("");
-          debouncedQuery.set("");
-          tag.set(undefined);
-          pinnedOnly.set(false);
-          linkKind.set(undefined);
-          fullscreen.set(undefined);
-        });
-      }
+      const openSeq = ++openNoteSeq;
+      void notesListAsync({
+        id: req.id,
+        limit: 1,
+        include_tags: false,
+        include_kind_counts: false,
+      }).then((res) => {
+        if (openSeq !== openNoteSeq) return;
+        const target = res.notes.find((n) => n.id === req.id);
+        if (!target) return;
+        if (Object.keys(res.labels).length > 0) {
+          const prev = untracked(data);
+          data.set({ ...prev, labels: { ...prev.labels, ...res.labels } });
+        }
+        applyOpen(target);
+      });
     });
   });
 
@@ -755,23 +845,36 @@ export function NotesView(props: { active: boolean }) {
         if (pending.notesContent) {
           notesWriteSnippetFile(slug, "notes.md", pending.notesContent);
         }
-        const curNote =
-          data().notes.find((n) => n.id === pending.noteId) ??
-          notesList({ limit: 200 }).notes.find((n) => n.id === pending.noteId);
-        if (curNote) {
-          const existing = curNote.links.snippets ?? [];
-          if (!existing.includes(slug)) {
-            const nextLinks = { ...curNote.links, snippets: [...existing, slug] };
-            notesWrite({
-              id: curNote.id,
-              body: curNote.body,
-              links: nextLinks,
-              pinned: curNote.pinned,
-            });
-            refresh();
+        const linkSnippetToNote = (curNote: NoteView | undefined) => {
+          if (curNote) {
+            const existing = curNote.links.snippets ?? [];
+            if (!existing.includes(slug)) {
+              const nextLinks = { ...curNote.links, snippets: [...existing, slug] };
+              notesWrite({
+                id: curNote.id,
+                body: curNote.body,
+                links: nextLinks,
+                pinned: curNote.pinned,
+              });
+              refresh();
+            }
           }
+          showToast({ tone: "success", text: t("notes.promote.linked", { slug }) });
+        };
+        const curNote = data().notes.find((n) => n.id === pending.noteId);
+        if (curNote) {
+          linkSnippetToNote(curNote);
+        } else {
+          void notesListAsync({
+            id: pending.noteId,
+            limit: 1,
+            include_render: false,
+            include_tags: false,
+            include_kind_counts: false,
+          }).then((res) => {
+            linkSnippetToNote(res.notes.find((n) => n.id === pending.noteId));
+          });
         }
-        showToast({ tone: "success", text: t("notes.promote.linked", { slug }) });
       } else if (modalSeed === undefined) {
         // Modal was closed without creating a snippet.
         pendingPromote.set(undefined);
@@ -949,7 +1052,7 @@ export function NotesView(props: { active: boolean }) {
                 scrollEventThrottle={100}
                 onScroll={(e) => {
                   const nearEnd = e.offset.y + e.size.height >= e.contentSize.height - 600;
-                  if (nearEnd && untracked(data).notes.length < untracked(data).total) limit.set(untracked(limit) + PAGE);
+                  if (nearEnd) loadMore();
                 }}
                 contentStyle={{ paddingHorizontal: GUTTER, paddingTop: SPACE[24], paddingBottom: SPACE[48], alignItems: "center" }}
               >

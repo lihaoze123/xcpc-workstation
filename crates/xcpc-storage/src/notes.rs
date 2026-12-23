@@ -12,6 +12,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use chrono::{DateTime, Local, NaiveDateTime, SecondsFormat, TimeZone};
@@ -380,7 +381,7 @@ struct NoteFileStamp {
 #[derive(Debug, Default)]
 pub(crate) struct NotesCache {
     entries: HashMap<String, (NoteFileStamp, Note)>,
-    last_index: Option<NotesIndex>,
+    last_index: Option<Arc<NotesIndex>>,
     parse_count: u64,
 }
 
@@ -455,18 +456,20 @@ impl Workspace {
     }
 
     /// Every note, pinned first then newest first, with reverse links. Uses an in-memory
-    /// mtime/size cache so unchanged `.md` files are not re-read or re-parsed. Unreadable
-    /// files are skipped.
-    pub fn notes_index(&self) -> Result<NotesIndex> {
+    /// mtime/size cache so unchanged `.md` files are not re-read or re-parsed, and returns
+    /// a shared `Arc<NotesIndex>` so warm calls avoid deep-cloning note bodies and backlinks.
+    /// Unreadable files are skipped.
+    pub fn notes_index_shared(&self) -> Result<Arc<NotesIndex>> {
         let dir = self.resolve(NOTES_DIR)?;
         let entries = match fs::read_dir(&dir) {
             Ok(e) => e,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let empty = Arc::new(NotesIndex::default());
                 if let Ok(mut cache) = self.notes_cache.lock() {
                     cache.entries.clear();
-                    cache.last_index = Some(NotesIndex::default());
+                    cache.last_index = Some(Arc::clone(&empty));
                 }
-                return Ok(NotesIndex::default());
+                return Ok(empty);
             }
             Err(e) => return Err(io(NOTES_DIR, e)),
         };
@@ -503,7 +506,7 @@ impl Workspace {
                 .iter()
                 .all(|(id, stamp)| cache.entries.get(id).is_some_and(|(s, _)| s == stamp));
         if unchanged && let Some(idx) = cache.last_index.as_ref() {
-            return Ok(idx.clone());
+            return Ok(Arc::clone(idx));
         }
 
         let current_ids: HashSet<&str> = current_stamps.keys().map(String::as_str).collect();
@@ -540,9 +543,16 @@ impl Workspace {
             }
         }
         let notes: Vec<Note> = cache.entries.values().map(|(_, n)| n.clone()).collect();
-        let idx = NotesIndex::new(notes);
-        cache.last_index = Some(idx.clone());
+        let idx = Arc::new(NotesIndex::new(notes));
+        cache.last_index = Some(Arc::clone(&idx));
         Ok(idx)
+    }
+
+    /// Every note, pinned first then newest first, with reverse links. Uses an in-memory
+    /// mtime/size cache so unchanged `.md` files are not re-read or re-parsed. Unreadable
+    /// files are skipped.
+    pub fn notes_index(&self) -> Result<NotesIndex> {
+        self.notes_index_shared().map(|idx| (*idx).clone())
     }
 
     /// Creates a note (`id = None`) or rewrites the body of `id`; `links = Some` replaces its
@@ -1274,6 +1284,29 @@ mod tests {
         ws.set_note_pinned("20250101-100000", true).unwrap();
         let idx5 = ws.notes_index().unwrap();
         assert!(idx5.get("20250101-100000").unwrap().pinned);
+    }
+
+    #[test]
+    fn notes_index_shared_reuses_arc_on_warm_hit_without_cloning() {
+        let (dir, ws) = ws();
+        fs::create_dir_all(dir.path().join("notes")).unwrap();
+        let a = dir.path().join("notes/20250101-100000.md");
+        fs::write(&a, "---\ncreated: 2025-01-01T10:00:00Z\n---\nalpha\n").unwrap();
+
+        let idx1 = ws.notes_index_shared().unwrap();
+        let idx2 = ws.notes_index_shared().unwrap();
+        assert!(Arc::ptr_eq(&idx1, &idx2));
+        assert_eq!(ws.notes_cache.lock().unwrap().parse_count(), 1);
+
+        // External edit builds a fresh Arc<NotesIndex>.
+        fs::write(
+            &a,
+            "---\ncreated: 2025-01-01T10:00:00Z\n---\nalpha edited\n",
+        )
+        .unwrap();
+        let idx3 = ws.notes_index_shared().unwrap();
+        assert!(!Arc::ptr_eq(&idx2, &idx3));
+        assert_eq!(idx3.get("20250101-100000").unwrap().body, "alpha edited");
     }
 
     #[test]

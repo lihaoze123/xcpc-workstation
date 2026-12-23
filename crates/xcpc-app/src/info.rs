@@ -1113,10 +1113,17 @@ pub fn open_info_service_in_dir(data_dir: &Path) -> Result<InfoService, InfoErro
     InfoService::open(data_dir.join(DB_FILENAME))
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static INFO_SERVICE_OPEN_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl State {
     pub(crate) fn open_info_service(
         &self,
     ) -> Result<(std::path::PathBuf, InfoService), (String, String)> {
+        #[cfg(test)]
+        INFO_SERVICE_OPEN_COUNT.with(|c| c.set(c.get() + 1));
         let dir = self
             .effective_data_dir()
             .map_err(|e| ("data_dir".to_owned(), e))?;

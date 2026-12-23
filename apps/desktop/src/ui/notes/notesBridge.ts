@@ -47,7 +47,12 @@ export interface NotesListRequest {
   link?: string;
   link_kind?: NoteLinkKind;
   pinned?: boolean;
+  id?: string;
+  offset?: number;
   limit?: number;
+  include_render?: boolean;
+  include_tags?: boolean;
+  include_kind_counts?: boolean;
 }
 
 export function notesList(req: NotesListRequest): NotesListResult {
