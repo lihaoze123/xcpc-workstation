@@ -1685,6 +1685,7 @@ fn check_stages_draft_ready_release_and_freeze_gating() {
         dirty_inputs: Vec::new(),
         self_tests: Vec::new(),
         tests: Vec::new(),
+        test_outputs: Vec::new(),
         solutions: Vec::new(),
         matrix: Vec::new(),
         gates: Vec::new(),
@@ -1749,10 +1750,19 @@ fn check_stages_draft_ready_release_and_freeze_gating() {
     //    and missing validator self-test.
     let hash_ready = xcpc_judge::compute_package_hash(&ws, "stage-p").unwrap();
     let verified_path = xcpc_judge::verified_report_path_for(&ws, "stage-p");
+    let tests_dir = verified_path.parent().unwrap().join("tests");
+    std::fs::create_dir_all(&tests_dir).unwrap();
+    let sample_in = b"1 2\n";
+    std::fs::write(tests_dir.join("001.in"), sample_in).unwrap();
     let mut verified_report = debug_report.clone();
     verified_report.package_hash = hash_ready.clone();
     verified_report.mode = xcpc_judge::BuildMode::Verify;
     verified_report.verified = true;
+    verified_report.test_outputs = vec![xcpc_judge::TestOutputEntry {
+        relative_name: "001.in".to_owned(),
+        size_bytes: sample_in.len() as u64,
+        sha256: xcpc_storage::content_hash(sample_in),
+    }];
     verified_report.safety_margin = xcpc_judge::SafetyMargin {
         time_limit_ms: 1000,
         std_max_time_ms: 200,

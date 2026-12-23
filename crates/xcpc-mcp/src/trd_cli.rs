@@ -366,6 +366,9 @@ pub(crate) fn run_snippet(cli: &Cli, action: &SnippetCommand) -> Result<ExitCode
             jobs,
             force,
         } => {
+            if ws.is_read_only() {
+                return Err(xcpc_storage::Error::ReadOnly.into());
+            }
             let opts = SnippetVerifyOptions {
                 jobs: *jobs,
                 force: *force,
@@ -714,7 +717,7 @@ pub(crate) fn run_trd(cli: &Cli, action: &TrdCommand) -> Result<ExitCode, Fatal>
             let (pdf_bytes, doc, report) = publish::compile_trd_pdf_bytes(&ws, &mut engine, id)?;
             let mut outputs = Vec::new();
             if let Some(typst_path) = emit_typst {
-                let written = write_explicit_file(typst_path, doc.source.as_bytes())?;
+                let written = write_explicit_file(&ws, typst_path, doc.source.as_bytes())?;
                 outputs.push(written);
             }
             if let Some(bytes) = pdf_bytes {
@@ -778,7 +781,7 @@ pub(crate) fn run_trd(cli: &Cli, action: &TrdCommand) -> Result<ExitCode, Fatal>
                     if let Some(png) = compiled.render_png(p - 1, *scale) {
                         let written = match out {
                             Some(dir) => {
-                                write_explicit_file(&dir.join(format!("page-{p}.png")), &png)?
+                                write_explicit_file(&ws, &dir.join(format!("page-{p}.png")), &png)?
                             }
                             None => {
                                 let rel = format!("build/{id}/page-{p}.png");

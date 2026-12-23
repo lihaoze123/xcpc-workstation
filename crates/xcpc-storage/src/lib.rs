@@ -611,7 +611,7 @@ pub fn init_workspace_with_options(
 
     let gitignore = dir.join(".gitignore");
     if fs::symlink_metadata(&gitignore).is_err() {
-        write_atomic(&gitignore, b"build/\n.xcpc/cache/\n")
+        write_atomic(&gitignore, b"build/\n.xcpc/cache/\n.xcpc/snippet-verify/\n")
             .map_err(|e| io(gitignore.display(), e))?;
     }
 

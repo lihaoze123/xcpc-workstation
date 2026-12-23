@@ -2543,6 +2543,226 @@ fn package_init_inspect_and_build_functional_grader_cli() {
 }
 
 #[test]
+fn read_only_cli_guards_and_out_containment_isolation() {
+    let ws_dir = setup_workspace();
+    // Create a snippet so `snippet verify` would otherwise run.
+    let ws_rw = xcpc_storage::Workspace::open(ws_dir.path(), false).unwrap();
+    ws_rw
+        .create_snippet(
+            "add",
+            &xcpc_domain::SnippetMeta {
+                title: "Add".into(),
+                ..Default::default()
+            },
+            Some("#pragma once\nint add(int a, int b) { return a + b; }\n"),
+            None,
+        )
+        .unwrap();
+
+    let data_root = tempfile::tempdir().unwrap();
+    let clean_data = data_root.path().join("clean-data");
+    let outside = tempfile::tempdir().unwrap();
+
+    let run_ro = |args: &[&str], cwd: Option<&Path>| -> Output {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_xcpc"));
+        cmd.env("XCPC_DATA_DIR", &clean_data);
+        if let Some(c) = cwd {
+            cmd.current_dir(c);
+        }
+        cmd.arg("-w")
+            .arg(ws_dir.path())
+            .arg("--read-only")
+            .arg("--json")
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        cmd.output().expect("run xcpc --read-only")
+    };
+
+    // 1. `snippet verify` blocked under `--read-only`.
+    let out = run_ro(&["snippet", "verify", "add"], None);
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(parse_json_stdout(&out)["error"]["code"], "read_only");
+    assert!(!ws_dir.path().join(".xcpc/snippet-verify").exists());
+
+    // 2. Mutating `info` subcommands blocked under `--read-only`.
+    for args in [
+        &["info", "sources", "add-feed", "https://example.com/rss"][..],
+        &["info", "sync"][..],
+        &["info", "feed", "mark-read", "--all"][..],
+        &[
+            "info",
+            "nav",
+            "add",
+            "--title",
+            "X",
+            "--url",
+            "https://example.com",
+        ][..],
+        &["info", "board", "clear-cache"][..],
+        &["info", "vp", "start", "local:boards::test"][..],
+        &["info", "wiki", "sync"][..],
+    ] {
+        let res = run_ro(args, None);
+        assert_eq!(
+            res.status.code(),
+            Some(2),
+            "expected read_only for {args:?}, stdout={} stderr={}",
+            String::from_utf8_lossy(&res.stdout),
+            String::from_utf8_lossy(&res.stderr)
+        );
+        assert_eq!(
+            parse_json_stdout(&res)["error"]["code"],
+            "read_only",
+            "expected read_only error code for {args:?}"
+        );
+    }
+
+    // 3. Read-only `info` subcommands succeed on a clean data dir without creating `info.db`.
+    for args in [
+        &["info", "sources", "list"][..],
+        &["info", "feed", "list"][..],
+        &["info", "nav", "list"][..],
+        &["info", "board", "list"][..],
+        &["info", "vp", "list"][..],
+        &["info", "wiki", "list-packs"][..],
+    ] {
+        let res = run_ro(args, None);
+        assert_eq!(
+            res.status.code(),
+            Some(0),
+            "expected success for read-only {args:?}, stdout={} stderr={}",
+            String::from_utf8_lossy(&res.stdout),
+            String::from_utf8_lossy(&res.stderr)
+        );
+    }
+    assert!(!clean_data.join("info.db").exists());
+    assert!(!clean_data.join("wiki_index.db").exists());
+
+    // 4. `sync` and mutating `sync handle` blocked under `--read-only`.
+    for args in [
+        &["sync"][..],
+        &["sync", "handle", "codeforces", "tourist"][..],
+        &["sync", "handle", "codeforces", "--clear"][..],
+    ] {
+        let res = run_ro(args, None);
+        assert_eq!(res.status.code(), Some(2), "args={args:?}");
+        assert_eq!(parse_json_stdout(&res)["error"]["code"], "read_only");
+    }
+    assert!(!clean_data.join("oj_sync.db").exists());
+    assert!(!clean_data.join("sync_config.toml").exists());
+
+    // 5. Mutating `plugin` subcommands blocked under `--read-only`.
+    let scaffold_target = outside.path().join("should-not-exist-plugin");
+    let scaffold_str = scaffold_target.to_string_lossy().into_owned();
+    for args in [
+        vec!["plugin", "enable", "codeforces"],
+        vec!["plugin", "disable", "codeforces"],
+        vec!["plugin", "trust", "codeforces"],
+        vec!["plugin", "repo", "add", "https://example.com/index.json"],
+        vec!["plugin", "init", &scaffold_str],
+        vec!["plugin", "sync-workspace"],
+    ] {
+        let res = run_ro(&args, None);
+        assert_eq!(res.status.code(), Some(2), "args={args:?}");
+        assert_eq!(parse_json_stdout(&res)["error"]["code"], "read_only");
+    }
+    assert!(!scaffold_target.exists());
+
+    // 6. Explicit `--out` containment checks in `export` and `build` (`write_output`).
+    let inside_xcpc = ws_dir.path().join("build/inside.xcpc");
+    let inside_xcpc_str = inside_xcpc.to_string_lossy().into_owned();
+    let res = run_ro(
+        &["export", "xcpc", "problem", "p1", "--out", &inside_xcpc_str],
+        None,
+    );
+    assert_eq!(res.status.code(), Some(2));
+    assert_eq!(parse_json_stdout(&res)["error"]["code"], "read_only");
+    assert!(!inside_xcpc.exists());
+
+    // Relative `..` traversal into workspace from sibling directory.
+    let ws_name = ws_dir.path().file_name().unwrap().to_string_lossy();
+    let ws_parent = ws_dir.path().parent().unwrap();
+    let sibling = tempfile::tempdir_in(ws_parent).unwrap();
+    let rel_traversal = format!("../{ws_name}/build/rel.xcpc");
+    let res = run_ro(
+        &["export", "xcpc", "problem", "p1", "--out", &rel_traversal],
+        Some(sibling.path()),
+    );
+    assert_eq!(res.status.code(), Some(2));
+    assert_eq!(parse_json_stdout(&res)["error"]["code"], "read_only");
+    assert!(!ws_dir.path().join("build/rel.xcpc").exists());
+
+    // Symlink outside workspace pointing inside workspace.
+    #[cfg(unix)]
+    {
+        let sym_dir = outside.path().join("link-to-ws");
+        std::os::unix::fs::symlink(ws_dir.path(), &sym_dir).unwrap();
+        let sym_xcpc = sym_dir.join("build/sym.xcpc");
+        let sym_xcpc_str = sym_xcpc.to_string_lossy().into_owned();
+        let res = run_ro(
+            &["export", "xcpc", "problem", "p1", "--out", &sym_xcpc_str],
+            None,
+        );
+        assert_eq!(res.status.code(), Some(2));
+        assert_eq!(parse_json_stdout(&res)["error"]["code"], "read_only");
+        assert!(!ws_dir.path().join("build/sym.xcpc").exists());
+
+        let sym_pdf = sym_dir.join("build/sym.pdf");
+        let sym_pdf_str = sym_pdf.to_string_lossy().into_owned();
+        let res = run_ro(&["build", "problem", "p1", "--out", &sym_pdf_str], None);
+        assert_eq!(res.status.code(), Some(2));
+        assert_eq!(parse_json_stdout(&res)["error"]["code"], "read_only");
+        assert!(!ws_dir.path().join("build/sym.pdf").exists());
+    }
+
+    // Explicit `--out` inside workspace for `build` (`write_output`) is rejected.
+    let inside_pdf = ws_dir.path().join("build/inside.pdf");
+    let inside_pdf_str = inside_pdf.to_string_lossy().into_owned();
+    let res = run_ro(&["build", "problem", "p1", "--out", &inside_pdf_str], None);
+    assert_eq!(res.status.code(), Some(2));
+    assert_eq!(parse_json_stdout(&res)["error"]["code"], "read_only");
+    assert!(!inside_pdf.exists());
+
+    // Explicit `--out` OUTSIDE workspace succeeds under `--read-only`.
+    let outside_xcpc = outside.path().join("exported-p1.xcpc");
+    let outside_xcpc_str = outside_xcpc.to_string_lossy().into_owned();
+    let res = run_ro(
+        &[
+            "export",
+            "xcpc",
+            "problem",
+            "p1",
+            "--out",
+            &outside_xcpc_str,
+        ],
+        None,
+    );
+    assert_eq!(
+        res.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&res.stdout),
+        String::from_utf8_lossy(&res.stderr)
+    );
+    assert!(outside_xcpc.is_file());
+
+    let outside_render_dir = outside.path().join("rendered-p1");
+    let outside_render_str = outside_render_dir.to_string_lossy().into_owned();
+    let res = run_ro(
+        &["render", "problem", "p1", "--out", &outside_render_str],
+        None,
+    );
+    assert!(
+        outside_render_dir.join("page-1.png").is_file(),
+        "expected write_output to write outside workspace under --read-only; stdout={} stderr={}",
+        String::from_utf8_lossy(&res.stdout),
+        String::from_utf8_lossy(&res.stderr)
+    );
+}
+
+#[test]
 fn cli_check_build_and_freeze_stage_profiles() {
     let dir = tempfile::tempdir().unwrap();
     let ws = xcpc_storage::init_workspace(dir.path()).unwrap();
@@ -2604,6 +2824,7 @@ fn cli_check_build_and_freeze_stage_profiles() {
         dirty_inputs: Vec::new(),
         self_tests: Vec::new(),
         tests: Vec::new(),
+        test_outputs: Vec::new(),
         solutions: Vec::new(),
         matrix: Vec::new(),
         gates: Vec::new(),
@@ -2766,12 +2987,31 @@ fn cli_check_build_and_freeze_stage_profiles() {
 
     // 4. Release stage & `contest freeze --strict`:
     //    Seed sanitizer failure + tight AC/TLE margin + large test file + missing independent AC.
+    let build_tests_dir = xcpc_judge::build_dir_for(&ws, "stage-cli").join("tests");
+    fs::create_dir_all(&build_tests_dir).unwrap();
+    let big_file = build_tests_dir.join("01.in");
+    let big_len = 21 * 1024 * 1024u64;
+    let f = fs::File::create(&big_file).unwrap();
+    f.set_len(big_len).unwrap();
+    let big_bytes = fs::read(&big_file).unwrap();
+    let sample_entry = xcpc_judge::TestOutputEntry {
+        relative_name: "001.in".to_owned(),
+        size_bytes: 4,
+        sha256: xcpc_storage::content_hash(b"1 2\n"),
+    };
+    let big_entry = xcpc_judge::TestOutputEntry {
+        relative_name: "01.in".to_owned(),
+        size_bytes: big_len,
+        sha256: xcpc_storage::content_hash(&big_bytes),
+    };
+
     let hash_now = xcpc_judge::compute_package_hash(&ws, "stage-cli").unwrap();
     let verified_path = xcpc_judge::verified_report_path_for(&ws, "stage-cli");
     let mut bad_verified = debug_report.clone();
     bad_verified.package_hash = hash_now.clone();
     bad_verified.mode = xcpc_judge::BuildMode::Verify;
     bad_verified.verified = true;
+    bad_verified.test_outputs = vec![sample_entry.clone(), big_entry];
     bad_verified.safety_margin = xcpc_judge::SafetyMargin {
         time_limit_ms: 1000,
         std_max_time_ms: 200,
@@ -2812,13 +3052,6 @@ fn cli_check_build_and_freeze_stage_profiles() {
         next_steps: Vec::new(),
     };
     fs::write(&san_path, serde_json::to_vec_pretty(&san_fail).unwrap()).unwrap();
-
-    // Create a large test file (>20 MiB) in build/problems/stage-cli/tests/01.in
-    let build_tests_dir = xcpc_judge::build_dir_for(&ws, "stage-cli").join("tests");
-    fs::create_dir_all(&build_tests_dir).unwrap();
-    let big_file = build_tests_dir.join("01.in");
-    let f = fs::File::create(&big_file).unwrap();
-    f.set_len(21 * 1024 * 1024).unwrap();
 
     // `xcpc --read-only check contest stage-round --stage release --json` exits 1 with all failing codes.
     let rel_check = run_xcpc(
@@ -2889,6 +3122,7 @@ fn cli_check_build_and_freeze_stage_profiles() {
     let clean_hash = xcpc_judge::compute_package_hash(&ws, "stage-cli").unwrap();
     let mut clean_verified = bad_verified;
     clean_verified.package_hash = clean_hash.clone();
+    clean_verified.test_outputs = vec![sample_entry];
     clean_verified.safety_margin = xcpc_judge::SafetyMargin {
         time_limit_ms: 1000,
         std_max_time_ms: 100,

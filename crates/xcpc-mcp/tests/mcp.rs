@@ -2636,6 +2636,44 @@ int main(int argc, char** argv) {
 }
 
 #[test]
+fn read_only_mcp_tools_succeed_without_creating_oj_sync_or_info_db() {
+    let ws_dir = setup_workspace();
+    let data_root = tempfile::tempdir().unwrap();
+    let clean_data_dir = data_root.path().join("clean-data");
+    assert!(!clean_data_dir.exists());
+
+    let mut ro = McpClient::spawn_with_data_dir(ws_dir.path(), &clean_data_dir, true);
+
+    for (tool, args) in [
+        ("get_training_dashboard", json!({})),
+        ("get_training_progression", json!({})),
+        ("list_problem_sheets", json!({})),
+        ("list_training_submissions", json!({})),
+        ("list_upcoming_contests", json!({})),
+        ("get_practice_view", json!({})),
+    ] {
+        let res = ro.call_tool(tool, args);
+        assert_ne!(
+            res["isError"], true,
+            "read-only MCP tool `{tool}` should succeed on clean data dir: {res}"
+        );
+    }
+
+    assert!(
+        !clean_data_dir.join("oj_sync.db").exists(),
+        "read-only MCP tools must not create oj_sync.db"
+    );
+    assert!(
+        !clean_data_dir.join("info.db").exists(),
+        "read-only MCP tools must not create info.db"
+    );
+    assert!(
+        !clean_data_dir.join("wiki_index.db").exists(),
+        "read-only MCP tools must not create wiki_index.db"
+    );
+}
+
+#[test]
 fn mcp_contest_audit_policy_flags_and_validation() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("workspace.toml"), "name = \"mcp-audit\"\n").unwrap();

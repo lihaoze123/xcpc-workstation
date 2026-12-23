@@ -16,8 +16,7 @@ pub const KEYRING_SERVICE: &str = "xcpc-workstation";
 /// Fallback persistent credential file name under `<dataDir>/ai/`.
 pub const FALLBACK_CREDENTIALS_FILE: &str = "credentials.json";
 
-/// Replacement token used when redacting secrets.
-pub const REDACTED_PLACEHOLDER: &str = "[REDACTED]";
+pub use xcpc_domain::{REDACTED_PLACEHOLDER, redact_secrets};
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -366,62 +365,6 @@ fn write_atomic_secret(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         let _ = fs::remove_file(&tmp_path);
     }
     write_res
-}
-
-/// Redacts all supplied secret strings as well as embedded URL/proxy credentials
-/// (`scheme://user:pass@host` or `scheme://token@host`) from `input`.
-pub fn redact_secrets(input: &str, secrets: &[&str]) -> String {
-    let mut out = redact_url_credentials(input);
-
-    // Sort longest-first so shorter substrings cannot leave fragments of longer secrets.
-    let mut ordered: Vec<&str> = secrets.iter().copied().filter(|s| !s.is_empty()).collect();
-    ordered.sort_by_key(|b| std::cmp::Reverse(b.len()));
-    ordered.dedup();
-
-    for secret in ordered {
-        if out.contains(secret) {
-            out = out.replace(secret, REDACTED_PLACEHOLDER);
-        }
-    }
-    out
-}
-
-/// Scrubs `userinfo@` segments from URLs like `http://user:pass@127.0.0.1:7890`
-/// or `socks5://token@proxy.local:1080`.
-fn redact_url_credentials(input: &str) -> String {
-    let mut result = String::with_capacity(input.len());
-    let mut cursor = 0;
-
-    while let Some(rel_idx) = input[cursor..].find("://") {
-        let scheme_end = cursor + rel_idx + 3; // byte index right after "://"
-        result.push_str(&input[cursor..scheme_end]);
-
-        let rest = &input[scheme_end..];
-        // Find end of the authority section (before '/', '?', '#', whitespace, or delimiters).
-        let authority_end = rest
-            .find(|c: char| {
-                c.is_whitespace()
-                    || matches!(c, '/' | '?' | '#' | '"' | '\'' | '<' | '>' | ')' | ']')
-            })
-            .unwrap_or(rest.len());
-        let authority = &rest[..authority_end];
-
-        if let Some(at_pos) = authority.rfind('@') {
-            if at_pos > 0 {
-                result.push_str(REDACTED_PLACEHOLDER);
-                result.push_str(&authority[at_pos..]);
-            } else {
-                result.push_str(authority);
-            }
-        } else {
-            result.push_str(authority);
-        }
-
-        cursor = scheme_end + authority_end;
-    }
-
-    result.push_str(&input[cursor..]);
-    result
 }
 
 #[cfg(test)]

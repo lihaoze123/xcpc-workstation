@@ -1698,7 +1698,7 @@ impl ToolDispatcher {
             opt_difficulty(args, "tag_min_difficulty").map_err(|m| fail("invalid_arguments", m))?;
 
         let data_dir = mcp_data_dir()?;
-        let db = xcpc_sync::SyncDb::open(&data_dir).map_err(sync_err)?;
+        let db = xcpc_sync::SyncDb::open_read_only_or_empty(&data_dir).map_err(sync_err)?;
         let config = xcpc_sync::SyncConfig::load(&data_dir).map_err(sync_err)?;
         let query = xcpc_sync::TrainingDashboardQuery {
             window,
@@ -1733,7 +1733,7 @@ impl ToolDispatcher {
             .filter(|s| !s.is_empty());
 
         let data_dir = mcp_data_dir()?;
-        let db = xcpc_sync::SyncDb::open(&data_dir).map_err(sync_err)?;
+        let db = xcpc_sync::SyncDb::open_read_only_or_empty(&data_dir).map_err(sync_err)?;
         let (plugin_presets, plugin_overlays, plugin_sheets) =
             xcpc_sync::load_plugin_progression_packs(&data_dir);
         let difficulty_resolver = Some(xcpc_sync::DifficultyResolver::from_data_dir(&data_dir));
@@ -1817,7 +1817,7 @@ impl ToolDispatcher {
         xcpc_sync::set_skill_node_manual_status(&self.ws, &node_id, parsed_status)
             .map_err(sync_err)?;
 
-        let db = xcpc_sync::SyncDb::open(&data_dir).map_err(sync_err)?;
+        let db = xcpc_sync::SyncDb::open_read_only_or_empty(&data_dir).map_err(sync_err)?;
         let opts = xcpc_sync::ProgressionOptions {
             preset_override: None,
             workspace_key: Some(xcpc_sync::progression_workspace_key(Some(&self.ws))),
@@ -1850,7 +1850,7 @@ impl ToolDispatcher {
         reject_unknown_keys(args, &[], "list_problem_sheets")
             .map_err(|m| fail("invalid_arguments", m))?;
         let data_dir = mcp_data_dir()?;
-        let db = xcpc_sync::SyncDb::open(&data_dir).map_err(sync_err)?;
+        let db = xcpc_sync::SyncDb::open_read_only_or_empty(&data_dir).map_err(sync_err)?;
         let (plugin_presets, plugin_overlays, plugin_sheets) =
             xcpc_sync::load_plugin_progression_packs(&data_dir);
         let opts = xcpc_sync::ProgressionOptions {
@@ -1888,7 +1888,7 @@ impl ToolDispatcher {
             return Err(fail("invalid_arguments", "sheet_id cannot be empty"));
         }
         let data_dir = mcp_data_dir()?;
-        let db = xcpc_sync::SyncDb::open(&data_dir).map_err(sync_err)?;
+        let db = xcpc_sync::SyncDb::open_read_only_or_empty(&data_dir).map_err(sync_err)?;
         let (plugin_presets, plugin_overlays, plugin_sheets) =
             xcpc_sync::load_plugin_progression_packs(&data_dir);
         let opts = xcpc_sync::ProgressionOptions {
@@ -1936,7 +1936,7 @@ impl ToolDispatcher {
         xcpc_sync::save_workspace_sheet(&self.ws, &sheet).map_err(sync_err)?;
 
         let data_dir = mcp_data_dir()?;
-        let db = xcpc_sync::SyncDb::open(&data_dir).map_err(sync_err)?;
+        let db = xcpc_sync::SyncDb::open_read_only_or_empty(&data_dir).map_err(sync_err)?;
         let (plugin_presets, plugin_overlays, plugin_sheets) =
             xcpc_sync::load_plugin_progression_packs(&data_dir);
         let opts = xcpc_sync::ProgressionOptions {
@@ -2060,12 +2060,12 @@ impl ToolDispatcher {
             .map_err(|e| fail(e.code(), e.to_string()))?;
 
         let synced = match mcp_data_dir() {
-            Ok(data_dir) if xcpc_sync::SyncDb::db_path(&data_dir).is_file() => {
-                xcpc_sync::SyncDb::open(&data_dir)
-                    .map_err(sync_err)?
+            Ok(data_dir) => match xcpc_sync::SyncDb::open_read_only(&data_dir).map_err(sync_err)? {
+                Some(db) => db
                     .get_problem_sync_status(&problem.meta.sources)
-                    .map_err(sync_err)?
-            }
+                    .map_err(sync_err)?,
+                None => SyncedProblemStatus::default(),
+            },
             _ => SyncedProblemStatus::default(),
         };
         let derived = self
@@ -2279,9 +2279,9 @@ impl ToolDispatcher {
         if info_db_path.exists() && !self.ws.is_read_only() {
             let _ = xcpc_app::vp_store::migrate_legacy_vp_sessions(&self.ws, &info_db_path, &[]);
         }
-        let svc =
-            xcpc_info::InfoService::open(&info_db_path).map_err(|e| fail("db", e.to_string()))?;
-        let db = xcpc_sync::SyncDb::open(&data_dir).map_err(sync_err)?;
+        let svc = xcpc_info::InfoService::open_read_only_or_empty(&info_db_path)
+            .map_err(|e| fail("db", e.to_string()))?;
+        let db = xcpc_sync::SyncDb::open_read_only_or_empty(&data_dir).map_err(sync_err)?;
         let resolver = xcpc_sync::DifficultyResolver::from_data_dir(&data_dir);
         let view = xcpc_app::practice::practice_view_with_resolver(&svc, &self.ws, &db, &resolver)
             .map_err(|(code, msg)| fail(&code, msg))?;
@@ -2455,7 +2455,7 @@ impl ToolDispatcher {
             super::info_mcp::opt_usize(args, "offset").map_err(|m| fail("invalid_arguments", m))?;
 
         let data_dir = mcp_data_dir()?;
-        let db = xcpc_sync::SyncDb::open(&data_dir).map_err(sync_err)?;
+        let db = xcpc_sync::SyncDb::open_read_only_or_empty(&data_dir).map_err(sync_err)?;
         let resolver = xcpc_sync::DifficultyResolver::from_data_dir(&data_dir);
         let query = xcpc_sync::SubmissionsQuery {
             by_problem,
@@ -2497,7 +2497,7 @@ impl ToolDispatcher {
             .unwrap_or(false);
 
         let data_dir = mcp_data_dir()?;
-        let db = xcpc_sync::SyncDb::open(&data_dir).map_err(sync_err)?;
+        let db = xcpc_sync::SyncDb::open_read_only_or_empty(&data_dir).map_err(sync_err)?;
         let query = xcpc_sync::ContestsQuery {
             platform,
             include_finished,
@@ -2630,7 +2630,7 @@ impl ToolDispatcher {
         xcpc_sync::save_workspace_sheet(&self.ws, &sheet).map_err(sync_err)?;
 
         let data_dir = mcp_data_dir()?;
-        let db = xcpc_sync::SyncDb::open(&data_dir).map_err(sync_err)?;
+        let db = xcpc_sync::SyncDb::open_read_only_or_empty(&data_dir).map_err(sync_err)?;
         let (plugin_presets, plugin_overlays, plugin_sheets) =
             xcpc_sync::load_plugin_progression_packs(&data_dir);
         let opts = xcpc_sync::ProgressionOptions {
@@ -2700,7 +2700,7 @@ impl ToolDispatcher {
             ));
         }
 
-        let db = xcpc_sync::SyncDb::open(&data_dir).map_err(sync_err)?;
+        let db = xcpc_sync::SyncDb::open_read_only_or_empty(&data_dir).map_err(sync_err)?;
         let opts = xcpc_sync::ProgressionOptions {
             preset_override: None,
             workspace_key: Some(xcpc_sync::progression_workspace_key(Some(&self.ws))),

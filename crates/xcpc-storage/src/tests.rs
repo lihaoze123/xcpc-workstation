@@ -390,6 +390,7 @@ fn init_workspace_creates_structure_and_never_overwrites_agents_md() {
     let gi = fs::read_to_string(ws.root().join(".gitignore")).unwrap();
     assert!(gi.contains("build/"));
     assert!(gi.contains(".xcpc/cache/"));
+    assert!(gi.contains(".xcpc/snippet-verify/"));
     assert!(!gitignore_ignores_whole_xcpc(ws.root()));
     assert!(!ws.root().join(".xcpc/profile.toml").exists());
     let agents = fs::read_to_string(ws.root().join("AGENTS.md")).unwrap();

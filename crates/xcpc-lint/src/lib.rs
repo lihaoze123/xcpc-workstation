@@ -1710,6 +1710,7 @@ mod tests {
             dirty_inputs: Vec::new(),
             self_tests: Vec::new(),
             tests: Vec::new(),
+            test_outputs: Vec::new(),
             solutions: Vec::new(),
             matrix: Vec::new(),
             gates: Vec::new(),

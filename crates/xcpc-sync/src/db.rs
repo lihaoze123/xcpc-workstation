@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, OptionalExtension, params, params_from_iter, types::Value};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params, params_from_iter, types::Value};
 use serde::{Deserialize, Serialize};
 use xcpc_domain::{ProblemSource, SyncedProblemStatus};
 use xcpc_plugin::{OjAccountSync, OjContest, OjSubmission, OjSummarySync};
@@ -214,6 +214,7 @@ pub struct SeenAchievementRow {
 /// Rebuildable SQLite cache at `<dataDir>/oj_sync.db`.
 pub struct SyncDb {
     conn: Connection,
+    read_only: bool,
     query_count: std::sync::atomic::AtomicU64,
 }
 
@@ -347,10 +348,46 @@ impl SyncDb {
         let conn = Connection::open(path)?;
         let db = Self {
             conn,
+            read_only: false,
             query_count: std::sync::atomic::AtomicU64::new(0),
         };
         db.init()?;
         Ok(db)
+    }
+
+    /// Opens `<data_dir>/oj_sync.db` in read-only mode if it already exists on disk.
+    /// Returns `Ok(None)` without creating any directories or files when absent.
+    pub fn open_read_only(data_dir: &Path) -> Result<Option<Self>> {
+        Self::open_read_only_at(&Self::db_path(data_dir))
+    }
+
+    /// Opens an explicit SQLite cache file in read-only mode if it already exists on disk.
+    /// Returns `Ok(None)` without creating any directories or files when absent.
+    pub fn open_read_only_at(path: &Path) -> Result<Option<Self>> {
+        if !path.is_file() {
+            return Ok(None);
+        }
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let conn = Connection::open_with_flags(path, flags)?;
+        conn.execute_batch("PRAGMA busy_timeout = 5000;")?;
+        Ok(Some(Self {
+            conn,
+            read_only: true,
+            query_count: std::sync::atomic::AtomicU64::new(0),
+        }))
+    }
+
+    /// Opens `<data_dir>/oj_sync.db` in read-only mode if it exists, or returns an empty
+    /// in-memory `SyncDb` without creating any directories or files on disk.
+    pub fn open_read_only_or_empty(data_dir: &Path) -> Result<Self> {
+        match Self::open_read_only(data_dir)? {
+            Some(db) => Ok(db),
+            None => {
+                let mut db = Self::open_in_memory()?;
+                db.read_only = true;
+                Ok(db)
+            }
+        }
     }
 
     /// Opens an in-memory SQLite cache (useful for tests).
@@ -358,6 +395,7 @@ impl SyncDb {
         let conn = Connection::open_in_memory()?;
         let db = Self {
             conn,
+            read_only: false,
             query_count: std::sync::atomic::AtomicU64::new(0),
         };
         db.init()?;
@@ -1281,6 +1319,9 @@ impl SyncDb {
         now_unix: i64,
     ) -> Result<Vec<(String, u8)>> {
         if !self.has_achievement_seen_records(workspace_key)? {
+            if self.read_only {
+                return Ok(Vec::new());
+            }
             self.mark_achievements_seen(workspace_key, current_tiers, now_unix)?;
             return Ok(Vec::new());
         }
@@ -1436,4 +1477,36 @@ fn build_submissions_select_sql(
     }
 
     (sql, params)
+}
+
+#[cfg(test)]
+mod read_only_tests {
+    use super::*;
+
+    #[test]
+    fn open_read_only_does_not_create_missing_db_and_reads_existing_db() {
+        let dir = tempfile::tempdir().unwrap();
+        let clean_data = dir.path().join("clean_data");
+        assert!(!clean_data.exists());
+
+        // Missing DB returns Ok(None) and creates neither directory nor oj_sync.db.
+        assert!(SyncDb::open_read_only(&clean_data).unwrap().is_none());
+        assert!(!clean_data.exists());
+        assert!(!SyncDb::db_path(&clean_data).exists());
+
+        // open_read_only_or_empty returns a usable empty DB without touching disk.
+        let empty = SyncDb::open_read_only_or_empty(&clean_data).unwrap();
+        assert!(empty.list_accounts().unwrap().is_empty());
+        assert!(!clean_data.exists());
+        assert!(!SyncDb::db_path(&clean_data).exists());
+
+        // Once created via writable open, open_read_only opens it in read-only mode.
+        let writable = SyncDb::open(&clean_data).unwrap();
+        drop(writable);
+        assert!(SyncDb::db_path(&clean_data).is_file());
+        let ro = SyncDb::open_read_only(&clean_data)
+            .unwrap()
+            .expect("existing db should open read-only");
+        assert!(ro.list_accounts().unwrap().is_empty());
+    }
 }

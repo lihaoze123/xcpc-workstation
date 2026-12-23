@@ -12,10 +12,12 @@ pub mod platform;
 pub mod presets;
 pub mod progression;
 mod progression_builtin;
+pub mod redact;
 pub mod snippet;
 pub use platform::*;
 pub use presets::*;
 pub use progression::*;
+pub use redact::*;
 pub use snippet::*;
 
 /// The languages a statement is set in: they pick the template's keywords.
