@@ -1838,41 +1838,9 @@ impl AppController {
                 "only http:// and https:// URLs are supported",
             );
         }
-        let spawned = {
-            #[cfg(target_os = "macos")]
-            {
-                std::process::Command::new("open")
-                    .arg(trimmed)
-                    .stdin(std::process::Stdio::null())
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .spawn()
-            }
-            #[cfg(target_os = "windows")]
-            {
-                use std::os::windows::process::CommandExt;
-                const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-                std::process::Command::new("cmd")
-                    .args(["/C", "start", "", trimmed])
-                    .creation_flags(CREATE_NO_WINDOW)
-                    .stdin(std::process::Stdio::null())
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .spawn()
-            }
-            #[cfg(all(unix, not(target_os = "macos")))]
-            {
-                std::process::Command::new("xdg-open")
-                    .arg(trimmed)
-                    .stdin(std::process::Stdio::null())
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .spawn()
-            }
-        };
-        match spawned {
-            Ok(_) => ActionResult::ok(),
-            Err(err) => ActionResult::err("io", err.to_string()),
+        match open_shell_target(std::ffi::OsStr::new(trimmed)) {
+            Ok(()) => ActionResult::ok(),
+            Err(err) => ActionResult::err("io", err),
         }
     }
 
@@ -2814,6 +2782,73 @@ pub fn classify_workspace_folder(dir: &Path) -> &'static str {
         }
         Err(_) => "non_empty",
     }
+}
+
+/// Opens a URL or local file path with the platform's native desktop shell without invoking
+/// `cmd.exe` on Windows (preventing shell metacharacter injection on `&`, `|`, `^`, etc.).
+pub fn open_shell_target(target: &std::ffi::OsStr) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(target)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map(|_| ())
+            .map_err(|err| err.to_string())
+    }
+    #[cfg(target_os = "windows")]
+    {
+        shell_execute_open(target)
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(target)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map(|_| ())
+            .map_err(|err| err.to_string())
+    }
+}
+
+/// Opens a local file path in the user's default desktop application after stripping any
+/// Windows `\\?\` verbatim prefix.
+pub fn open_path_in_default_app(path: &Path) -> Result<(), String> {
+    let clean = xcpc_storage::strip_verbatim_prefix(path);
+    open_shell_target(clean.as_os_str())
+}
+
+#[cfg(target_os = "windows")]
+fn shell_execute_open(target: &std::ffi::OsStr) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+
+    const SW_SHOWNORMAL: i32 = 1;
+    let mut wide: Vec<u16> = target.encode_wide().collect();
+    if wide.contains(&0) {
+        return Err("target contains interior NUL byte".to_owned());
+    }
+    wide.push(0);
+    let verb: [u16; 5] = [b'o' as u16, b'p' as u16, b'e' as u16, b'n' as u16, 0];
+    let ret = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            wide.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    let code = ret as isize;
+    if code <= 32 {
+        return Err(format!("ShellExecuteW failed with code {code}"));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
