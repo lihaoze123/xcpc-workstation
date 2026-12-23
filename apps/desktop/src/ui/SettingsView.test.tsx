@@ -1,5 +1,6 @@
 import { describe, expect, open, test } from "nsh/test";
-import { orderedSettingsNavItems } from "./SettingsView";
+import { en, zhCN } from "./i18n";
+import { groupedSettingsNavItems, orderedSettingsNavItems, searchSettingsEntries } from "./SettingsView";
 import {
   goSettings,
   navHidden,
@@ -100,7 +101,7 @@ describe("SettingsView AppearancePane theme presets (Phase 8G-3)", () => {
     expect(app.accessibility("id:theme-preset-rose-blush")?.checked).toBe("false");
   });
 
-  test("renders merged sidebar and editor typography sections in order inside AppearancePane", async () => {
+  test("keeps AppearancePane focused on theme, language, presets, and editor typography without NavLayoutPane", async () => {
     const app = await open("./settingsTestHarness.tsx", {
       width: 760,
       height: 1200,
@@ -108,16 +109,14 @@ describe("SettingsView AppearancePane theme presets (Phase 8G-3)", () => {
     });
 
     await app.waitFor("id:settings-appearance-theme");
-    expect(app.shows("id:settings-nav-layout")).toBe(true);
+    expect(app.shows("id:settings-nav-layout")).toBe(false);
     expect(app.shows("id:settings-editor-typography")).toBe(true);
 
     const texts = app.texts();
     const themeIdx = texts.indexOf("主题模式");
-    const sidebarIdx = texts.indexOf("侧栏");
     const editorIdx = texts.indexOf("编辑器");
     expect(themeIdx).toBeGreaterThanOrEqual(0);
-    expect(sidebarIdx).toBeGreaterThan(themeIdx);
-    expect(editorIdx).toBeGreaterThan(sidebarIdx);
+    expect(editorIdx).toBeGreaterThan(themeIdx);
 
     // Editor typography stepper works inline and shows reset button when modified.
     expect(app.shows("id:editor-reset-typography")).toBe(false);
@@ -128,15 +127,23 @@ describe("SettingsView AppearancePane theme presets (Phase 8G-3)", () => {
   });
 });
 
-describe("SettingsView navigation convergence (v0.12 §2.1)", () => {
-  test("shows 10 items when authoring is visible, without standalone sidebar or editor entries", () => {
+describe("SettingsView workflow grouping & quick search", () => {
+  test("groups 11 items under 4 workflow domain headers when authoring is visible", () => {
+    const groups = groupedSettingsNavItems(false);
+    expect(groups.map((g) => g.id)).toEqual([
+      "workspace",
+      "practiceCode",
+      "accountsTools",
+      "preferences",
+    ]);
     const ids = orderedSettingsNavItems(false).map((it) => it.id);
     expect(ids).toEqual([
       "workspace",
-      "accounts",
+      "navigation",
+      "layout",
       "practice",
       "toolchain",
-      "layout",
+      "accounts",
       "extensions",
       "ai",
       "appearance",
@@ -145,13 +152,14 @@ describe("SettingsView navigation convergence (v0.12 §2.1)", () => {
     ]);
   });
 
-  test("hides layout completely (9 items) when authoring space is hidden", () => {
+  test("hides layout completely (10 items) when authoring space is hidden", () => {
     const ids = orderedSettingsNavItems(true).map((it) => it.id);
     expect(ids).toEqual([
       "workspace",
-      "accounts",
+      "navigation",
       "practice",
       "toolchain",
+      "accounts",
       "extensions",
       "ai",
       "appearance",
@@ -161,8 +169,8 @@ describe("SettingsView navigation convergence (v0.12 §2.1)", () => {
     expect(ids).not.toContain("layout");
   });
 
-  test("maps sidebar/editor jumps to appearance and falls back from layout when authoring is hidden", () => {
-    expect(resolveSettingsSection("sidebar", false)).toBe("appearance");
+  test("maps legacy sidebar -> navigation, editor -> appearance, and falls back from layout when authoring is hidden", () => {
+    expect(resolveSettingsSection("sidebar", false)).toBe("navigation");
     expect(resolveSettingsSection("editor", false)).toBe("appearance");
     expect(resolveSettingsSection("layout", false)).toBe("layout");
     expect(resolveSettingsSection("layout", true)).toBe("workspace");
@@ -175,7 +183,7 @@ describe("SettingsView navigation convergence (v0.12 §2.1)", () => {
       expect(settingsSection()).toBe("appearance");
 
       goSettings("sidebar");
-      expect(settingsSection()).toBe("appearance");
+      expect(settingsSection()).toBe("navigation");
 
       settingsSection.set("layout");
       setSpaceHidden("authoring", true);
@@ -184,6 +192,74 @@ describe("SettingsView navigation convergence (v0.12 §2.1)", () => {
       navHidden.set(prevHidden);
       settingsSection.set(prevSection);
     }
+  });
+
+  test("Quick Start authoringHiddenHint matches the live Navigation section name in zh-CN and en", () => {
+    expect(zhCN["newWorkspace.authoringHiddenHint"]).toContain(`设置 → ${zhCN["settings.nav.navigation"]}`);
+    expect(en["newWorkspace.authoringHiddenHint"]).toContain(`Settings → ${en["settings.nav.navigation"]}`);
+  });
+
+  test("searchSettingsEntries finds matching sections for English and Chinese workflow queries", () => {
+    expect(searchSettingsEntries("Authoring", false).map((e) => e.section)).toContain("navigation");
+    expect(searchSettingsEntries("出题", false).map((e) => e.section)).toContain("navigation");
+    expect(searchSettingsEntries("VS Code", false).map((e) => e.section)).toContain("practice");
+    expect(searchSettingsEntries("Library Checker", false).map((e) => e.section)).toContain("extensions");
+    expect(searchSettingsEntries("MCP", false).map((e) => e.section)).toContain("toolchain");
+    expect(searchSettingsEntries("Reminder", false).map((e) => e.section)).toContain("accounts");
+    expect(searchSettingsEntries("赛程开赛提醒", false).map((e) => e.section)).toContain("accounts");
+    expect(searchSettingsEntries("Statement Layout", true)).toEqual([]);
+  });
+
+  test("SettingsView renders grouped rail, filters via search input, and navigates to matching panes", async () => {
+    const app = await open("./settingsSearchHarness.tsx", {
+      width: 960,
+      height: 760,
+      platform: "linux",
+    });
+
+    await app.waitFor("id:settings-search-input");
+    expect(app.shows("id:settings-nav-group-workspace")).toBe(true);
+    expect(app.shows("id:settings-nav-group-practiceCode")).toBe(true);
+    expect(app.shows("id:settings-nav-group-accountsTools")).toBe(true);
+    expect(app.shows("id:settings-nav-group-preferences")).toBe(true);
+    expect(app.shows("id:settings-nav-navigation")).toBe(true);
+
+    // Search for Authoring -> navigates to Navigation pane with NavLayoutPane visible.
+    await app.type("id:settings-search-input", "Authoring");
+    await app.waitFor("id:settings-navigation-pane");
+    expect(app.shows("id:settings-nav-layout")).toBe(true);
+    expect(app.texts()).toContain("section:navigation");
+
+    // Clear search and search for VS Code -> navigates to Practice pane with editor selector & regenerate button.
+    await app.press("id:settings-search-clear");
+    await app.type("id:settings-search-input", "VS Code");
+    await app.waitFor("id:settings-practice-pane");
+    expect(app.shows("id:settings-practice-editor")).toBe(true);
+    expect(app.shows("id:env-editor-regen-btn")).toBe(true);
+    expect(app.shows("id:settings-practice-template-edit")).toBe(true);
+    expect(app.texts()).toContain("section:practice");
+
+    // Search for Reminder -> navigates to Accounts pane with contest reminder selector.
+    await app.press("id:settings-search-clear");
+    await app.type("id:settings-search-input", "Reminder");
+    await app.waitFor("id:settings-accounts-pane");
+    expect(app.shows("id:settings-practice-schedule-reminder")).toBe(true);
+    expect(app.texts()).toContain("section:accounts");
+  });
+
+  test("PracticePane regenerates .vscode and clangd configs into the practice root", async () => {
+    const app = await open("./settingsSearchHarness.tsx", {
+      width: 960,
+      height: 760,
+      platform: "linux",
+    });
+
+    await app.waitFor("id:harness-mode-practice");
+    await app.press("id:harness-mode-practice");
+    await app.waitFor("id:env-editor-regen-btn");
+    await app.press("id:env-editor-regen-btn");
+    await app.waitUntil(() => app.texts().includes("editor_setup:all:/tmp/my-xcpc-ws"));
+    await app.waitUntil(() => app.texts().some((line) => line.includes("Editor config ready")));
   });
 });
 
@@ -205,7 +281,7 @@ describe("SettingsView ToolchainPane environment assistant (Phase 11A, folded in
     // Healthy checks are folded away; problems carry their in-place actions.
     expect(app.shows("id:env-doctor-item-companion_port")).toBe(false);
     expect(app.shows("id:env-pch-build-btn")).toBe(true);
-    expect(app.shows("id:env-editor-regen-btn")).toBe(true);
+    expect(app.shows("id:env-editor-open-practice-btn")).toBe(true);
     // The separate PCH and editor sections are gone.
     expect(app.shows("id:env-pch-section")).toBe(false);
     expect(app.shows("id:env-editor-section")).toBe(false);
@@ -235,18 +311,5 @@ describe("SettingsView ToolchainPane environment assistant (Phase 11A, folded in
     await app.press("id:env-pch-clean-btn");
     await app.waitUntil(() => app.texts().includes("pch_clean"));
     await app.waitUntil(() => app.texts().some((line) => line.includes("已清理 1 个 PCH 缓存")));
-  });
-
-  test("editor configs regenerate from their doctor row into the practice root", async () => {
-    const app = await open("./toolchainTestHarness.tsx", {
-      width: 820,
-      height: 900,
-      platform: "linux",
-    });
-
-    await app.waitFor("id:env-editor-regen-btn");
-    await app.press("id:env-editor-regen-btn");
-    await app.waitUntil(() => app.texts().includes("editor_setup:all:/tmp/my-xcpc-ws"));
-    await app.waitUntil(() => app.texts().some((line) => line.includes("编辑器配置已生成")));
   });
 });

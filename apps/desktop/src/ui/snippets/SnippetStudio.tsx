@@ -613,7 +613,7 @@ export function SnippetStudio(props: { active: boolean }) {
                                       label={t("snippets.verify.goSettings")}
                                       onPress={() => {
                                         handleBack();
-                                        goSettings("toolchain", { expandAdvanced: true });
+                                        goSettings("extensions");
                                       }}
                                     />
                                   </View>

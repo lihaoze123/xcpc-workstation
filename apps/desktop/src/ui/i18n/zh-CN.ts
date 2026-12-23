@@ -86,7 +86,7 @@ export const zhCN = {
   "workspaceSkills.copyFailed": "无法复制安装命令，请检查剪贴板权限",
   "newWorkspace.intentTrainingHint": "个人刷题建议长期使用单一工作区。做题记录、笔记与算法模板随工作区保存，OJ 账号与同步记录全局共享。",
   "newWorkspace.intentAuthoringHint": "多人协作或单场赛事出题建议单独建仓，方便撰写题面与题解、组卷排版并导出 PDF 或数据包。",
-  "newWorkspace.authoringHiddenHint": "已隐藏出题入口，可在设置 → 侧栏随时开启",
+  "newWorkspace.authoringHiddenHint": "已隐藏出题入口，可在设置 → 导航随时开启",
   "newWorkspace.includeExample": "包含示例题目和比赛",
   "newWorkspace.defaultTemplate": "题面版式",
   "newWorkspace.tpl.olympClassic": "XCPC 经典",
@@ -344,7 +344,15 @@ export const zhCN = {
   "palette.action.resumeVp": "继续 VP：{name}",
 
   // ── Settings View ──────────────────────────────────────────────────────────
+  "settings.group.workspace": "工作区",
+  "settings.group.practiceCode": "做题与代码",
+  "settings.group.accountsTools": "账号与工具",
+  "settings.group.preferences": "偏好设置",
+  "settings.search.placeholder": "搜索设置…",
+  "settings.search.empty": "未找到匹配的设置项",
+  "settings.search.clear": "清除搜索",
   "settings.nav.workspace": "工作区",
+  "settings.nav.navigation": "导航",
   "settings.nav.layout": "题面版式",
   "settings.nav.accounts": "账号",
   "settings.nav.extensions": "扩展",
@@ -355,6 +363,8 @@ export const zhCN = {
   "settings.nav.editor": "编辑器",
   "settings.nav.shortcuts": "快捷键",
   "settings.nav.about": "关于",
+  "settings.accounts.scheduleTitle": "赛程提醒",
+  "settings.ai.skillsTitle": "工作区 Agent 技能",
 
   "settings.workspace.title": "当前工作区",
   "settings.workspace.desc": "做题记录、笔记、算法模板、题目与比赛随工作区保存；账号与扩展全局共享。",
@@ -1459,6 +1469,12 @@ export const zhCN = {
   "settings.practice.scheduleReminderOption": "提前 {minutes} 分钟",
   "settings.env.showAll": "查看全部 {count} 项",
   "settings.env.showProblemsOnly": "只看有问题的",
+  "settings.practice.workspaceSectionTitle": "做题工作区",
+  "settings.practice.editorSectionTitle": "外部编辑器与配置",
+  "settings.practice.editorConfigLabel": "编辑器配置",
+  "settings.practice.editorConfigHint": "在做题目录生成 .vscode 与 clangd 配置文件",
+  "settings.practice.editorConfigRegenerate": "重新生成配置",
+  "settings.env.openPracticeSettings": "前往做题设置",
   "settings.env.editorRegenerate": "重新生成",
 
   // ── Phase 11C: practice workbench & companion ─────────────────────────────
