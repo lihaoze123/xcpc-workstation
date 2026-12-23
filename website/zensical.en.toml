@@ -1,6 +1,6 @@
 [project]
 site_name = "XCPC Workstation"
-site_description = "A local-first all-in-one personal XCPC workstation: multi-platform training dashboard & progression, floating practice window & rich notes, offline standings & local VP, offline algorithm wiki, Algorithm Snippets & Team Reference Documents (TRD), built-in AI assistant & CLI, Typst PDF publishing, and problem authoring."
+site_description = "Local-first personal XCPC workstation for daily practice, local virtual contests, algorithm snippets, and Typst PDF publishing."
 site_url = "https://lihaoze123.github.io/xcpc-workstation/en/"
 repo_url = "https://github.com/lihaoze123/xcpc-workstation"
 repo_name = "lihaoze123/xcpc-workstation"
