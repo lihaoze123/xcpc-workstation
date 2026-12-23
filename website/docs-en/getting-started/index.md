@@ -4,7 +4,7 @@ Once installed, pick the track that matches how you plan to use the workstation.
 
 ## For Competitive Programmers
 
-On first launch, click **Quick Start** on the welcome screen to open your default personal workspace. To pick a custom folder, click **Open Folder…**, or use the dropdown arrow beside it to choose **New Workspace… → Practice & Training**. Training workspaces hide **Authoring** by default; you can re-enable it anytime under **Settings → Appearance**.
+On first launch, click **Quick Start** on the welcome screen to open your default personal workspace. To pick a custom folder, click **Open Folder…**, or use the dropdown arrow beside it to choose **New Workspace… → Practice & Training**. Training workspaces hide **Authoring** by default; you can re-enable it anytime under **Settings → Navigation**.
 
 Jump straight to the guide you need:
 
@@ -17,7 +17,7 @@ Jump straight to the guide you need:
 
 ## For Problem Authors & Contest Teams
 
-To set up a dedicated repository for a contest or team problem bank, open the dropdown next to **Open Folder…** and choose **New Workspace… → Problem Authoring**. You can hide **Training** and **Info** under **Settings → Appearance** when working in an authoring-only repository.
+To set up a dedicated repository for a contest or team problem bank, open the dropdown next to **Open Folder…** and choose **New Workspace… → Problem Authoring**. You can hide **Training** and **Info** under **Settings → Navigation** when working in an authoring-only repository.
 
 - [Workspace & Open Directory](../publishing/workspace.md): Edit statements with the built-in Typst engine (`olymp-classic`, `cnoi-classic`, and `minimal` templates), preview changes live, assemble live-reference contests, and freeze finalized snapshots.
 - [Problem Authoring & Packages](../problem-build/index.md): Build and verify traditional, interactive, communication, and OI subtask problems with local `g++` / `clang++` and `testlib.h`, and exchange `.xcpc.zip`, Polygon, DOMjudge, and Hydro packages.

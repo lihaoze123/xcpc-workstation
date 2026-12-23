@@ -8,7 +8,7 @@ Follow the three steps below to initialize a personal workspace, configure local
 
 ### 1. Create a Personal Workspace & Complete the 3-Step Checklist
 
-1. Click **Quick Start** on the welcome page to open your default personal workspace. To choose a directory, click **Open Folder…** (`Ctrl+O`). Existing workspaces open directly. Empty folders initialize automatically. Other non-empty folders require confirmation. To choose a workspace type, use the dropdown next to **Open Folder…** and select **New Workspace… → Practice & Training**. This enables portable settings (`.xcpc/profile.toml`) for Git sync and hides **Authoring**. You can restore it under **Settings → Appearance**. Without a workspace, you can still browse schedules, standings, the directory, and installed offline wikis in **Info**.
+1. Click **Quick Start** on the welcome page to open your default personal workspace. To choose a directory, click **Open Folder…** (`Ctrl+O`). Existing workspaces open directly. Empty folders initialize automatically. Other non-empty folders require confirmation. To choose a workspace type, use the dropdown next to **Open Folder…** and select **New Workspace… → Practice & Training**. This enables portable settings (`.xcpc/profile.toml`) for Git sync and hides **Authoring**. You can restore it under **Settings → Navigation**. Without a workspace, you can still browse schedules, standings, the directory, and installed offline wikis in **Info**.
 2. In a newly created blank personal workspace, **Training → Overview** displays a 3-step skippable onboarding checklist (click **Skip** at the top right anytime to go straight to the overview):
    - Step 1 (Extensions & OJ Accounts): Install the **Competitor Recommended Pack** in one click with a single combined permission confirmation (popular OJ sync plugins, open standings sources, the OI-wiki offline pack, and Graph Editor), then enter your Codeforces / AtCoder handles or add Luogu, NowCoder, and QOJ in place.
    - Step 2 (External Editor & Browser Capture): Choose your external editor preset (VS Code, Cursor, Neovim, CLion, or a custom command) and optionally turn on the localhost-only Browser Capture toggle (off by default, listening on `127.0.0.1:10043`).
@@ -44,13 +44,13 @@ After completing [C++ & Editor Environment](./cpp-environment.md), run through y
 
 !!! tip "Command Palette, Appearance & Extensions"
     - Press ++ctrl+k++ (++cmd+k++ on macOS) to jump to problems, contests, notes, snippets, wiki articles (`oi:` / `cp:` / `skill:`), or type `>` for actions; press ++ctrl+slash++ for all shortcuts.
-    - Open **Settings → Appearance** to hot-switch English / Simplified Chinese, **9 built-in light/dark color presets**, sidebar visibility/order, and editor typography; open **Settings → Extensions** to manage all plugins and official mirror settings.
+    - Open **Settings → Appearance** to hot-switch English / Simplified Chinese and **9 built-in light/dark color presets**, **Settings → Navigation** for sidebar visibility and order, **Settings → Editor** for editor typography, and **Settings → Extensions** to manage all plugins and official mirror settings.
 
 ---
 
 ## Track 3: Command Line (CLI)
 
-Install `xcpc` under **Settings → Workspace → Command Line and MCP** or [download the standalone CLI](./installation.md). To run `xcpc` by name in a terminal, add its directory to `PATH`.
+Install `xcpc` under **Settings → Toolchain & Environment → Command Line and MCP** or [download the standalone CLI](./installation.md). To run `xcpc` by name in a terminal, add its directory to `PATH`.
 
 The commands below walk through daily competitor workflows first, followed by authoring and publishing (`env`, `practice`, `run`, and `stress` work globally without a workspace):
 

@@ -19,7 +19,7 @@ import {
   TruncText,
 } from "../kit";
 import { Collapsible, EmptyState, FilterEmpty, SectionEmpty, SidebarRow, WithSidebar } from "../layout";
-import { DialogHeader, Modal } from "../Modal";
+import { ConfirmDeleteModal, DialogHeader, Modal } from "../Modal";
 import { bumpInfoRevision, infoRevision, preview } from "../store";
 import { showToast } from "../Toast";
 import {
@@ -1146,6 +1146,8 @@ export function NavView(props: {
     }
   }
 
+  const pendingDelete = signal<NavEntry | undefined>(undefined);
+
   function handleDeleteCustom(entry: NavEntry) {
     const res = preview.infoRemoveCustomNav(entry.id);
     if (!res.ok) {
@@ -1153,6 +1155,10 @@ export function NavView(props: {
       return;
     }
     bumpInfoRevision();
+  }
+
+  function requestDeleteCustom(entry: NavEntry) {
+    pendingDelete.set(entry);
   }
 
   const modalOpen = () => props.addLinkOpen || editingEntry() !== undefined;
@@ -1289,7 +1295,7 @@ export function NavView(props: {
                         sourceName={sourceNameOf}
                         onTogglePin={handleTogglePin}
                         onEdit={(entry) => editingEntry.set(entry)}
-                        onDelete={handleDeleteCustom}
+                        onDelete={requestDeleteCustom}
                       />
                     </View>
                   </If>
@@ -1310,7 +1316,7 @@ export function NavView(props: {
                               sourceName={sourceNameOf}
                               onTogglePin={handleTogglePin}
                               onEdit={(entry) => editingEntry.set(entry)}
-                              onDelete={handleDeleteCustom}
+                              onDelete={requestDeleteCustom}
                             />
                           }
                         >
@@ -1319,7 +1325,7 @@ export function NavView(props: {
                             width={contentWidth()}
                             onTogglePin={handleTogglePin}
                             onEdit={(entry) => editingEntry.set(entry)}
-                            onDelete={handleDeleteCustom}
+                            onDelete={requestDeleteCustom}
                           />
                         </If>
                       </View>
@@ -1334,6 +1340,19 @@ export function NavView(props: {
       </If>
 
       <CustomLinkModal open={modalOpen()} editing={editingEntry()} onClose={closeModal} onSaved={() => bumpInfoRevision()} />
+      <ConfirmDeleteModal
+        open={Boolean(pendingDelete())}
+        onClose={() => pendingDelete.set(undefined)}
+        testID="info-nav-delete-modal"
+        confirmTestID="info-nav-delete-confirm"
+        title={pendingDelete() ? t("info.nav.deleteTitle", { name: pendingDelete()!.title }) : ""}
+        description={t("info.nav.deleteDesc")}
+        onConfirm={() => {
+          const target = pendingDelete();
+          pendingDelete.set(undefined);
+          if (target) handleDeleteCustom(target);
+        }}
+      />
     </View>
   );
 }

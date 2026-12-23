@@ -56,6 +56,42 @@ describe("i18n dictionaries (zh-CN & en)", () => {
       }
     }
   });
+
+  test("main-workspace copy contains no banned §7 terms, raw config filenames, or internal jargon", () => {
+    // Developer / diagnostics namespaces allowed to use technical telemetry terms (`docs/design-system.md` §7.2).
+    const ALLOWLIST_PREFIXES: readonly string[] = ["o11y."];
+    // ICPC scoreboard freeze ("封榜") is an explicit competitive programming domain term, not contest finalization.
+    const ALLOWLIST_KEYS = new Set<string>(["info.vp.clockFrozen"]);
+
+    const BANNED_PATTERNS: readonly { label: string; re: RegExp }[] = [
+      { label: "frozen", re: /\bfrozen\b/i },
+      { label: "冻结", re: /冻结/ },
+      { label: "problem.toml", re: /problem\.toml/i },
+      { label: ".xcpc/profile.toml", re: /\.xcpc\/profile\.toml/i },
+      { label: "solutions/", re: /solutions\//i },
+      { label: "ai.toml", re: /\bai\.toml\b/i },
+      { label: "slug", re: /\bslug\b/i },
+      { label: "symlink", re: /\bsymlink\b/i },
+      { label: "Typst", re: /\bTypst\b/i },
+    ];
+
+    const violations: string[] = [];
+    for (const key of Object.keys(zhCN) as MessageKey[]) {
+      if (ALLOWLIST_KEYS.has(key) || ALLOWLIST_PREFIXES.some((p) => key.startsWith(p))) {
+        continue;
+      }
+      for (const [lang, dict] of [["zh-CN", zhCN], ["en", en]] as const) {
+        // Strip `{param}` interpolation placeholders so parameter names like `{slug}` are not treated as visible copy.
+        const visibleText = dict[key].replace(/\{\w+\}/g, "");
+        for (const { label, re } of BANNED_PATTERNS) {
+          if (re.test(visibleText)) {
+            violations.push(`${lang} ${key}: banned term "${label}" in "${dict[key]}"`);
+          }
+        }
+      }
+    }
+    expect(violations).toEqual([]);
+  });
 });
 
 describe("locale normalization & reactive hot-switching", () => {

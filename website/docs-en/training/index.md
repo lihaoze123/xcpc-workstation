@@ -153,7 +153,7 @@ Account handles and external OJ sync caches live in the user-global application 
 
 Manual logs (`training/logs.jsonl`), self-rated difficulties (`training/difficulty.toml`), and VP-to-OJ contest bindings (`training/bindings.json`) live inside your workspace and can be tracked in Git. See [Configuration Files](../reference/workspace-files.md) for full paths and schemas.
 
-To hide **Training**, turn it off under **Settings → Appearance** (Sidebar Navigation section), or right-click its sidebar icon and choose **Hide from Sidebar**. This preference follows your user profile and never deletes any logs or cached data.
+To hide **Training**, turn it off under **Settings → Navigation**, or right-click its sidebar icon and choose **Hide from Sidebar**. This preference follows your user profile and never deletes any logs or cached data.
 
 ---
 

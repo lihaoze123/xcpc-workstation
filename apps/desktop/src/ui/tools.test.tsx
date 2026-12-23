@@ -280,7 +280,7 @@ describe("Phase 4C/4D Pure Tools space & WebView Plugin Bridge", () => {
     languagePref.set("zh-CN");
     try {
       expect(formatPluginError("CHECKSUM_MISMATCH: expected sha256 '000'")).toContain("校验失败");
-      expect(formatPluginError("SYMLINK_ESCAPE: /etc/passwd")).toContain("符号链接");
+      expect(formatPluginError("SYMLINK_ESCAPE: /etc/passwd")).toContain("不安全的文件链接");
       expect(formatPluginError("ZIP_SLIP: ../evil")).toContain("非法文件路径");
       expect(formatPluginError("PLUGIN_UNTRUSTED: demo")).toContain("确认信任");
       expect(formatPluginError("HTTP_NOT_ALLOWED: http://example.com")).toContain("HTTPS");

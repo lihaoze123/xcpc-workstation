@@ -29,7 +29,7 @@ Hover any row to open the contest page in your browser or subscribe to a pre-con
 
 The app stays lean by default with no hardcoded third-party site lists (only built-in Official Announcements and Release Notes). Use **Get More** or **Manage Sources** in any tab to install community extensions, import OPML subscriptions, or mount local folders and standings archives. All sources and caches are shared across workspaces without cluttering your problem or practice Git repositories.
 
-If you prefer not to use **Info**, turn it off under **Settings → Appearance** (Sidebar Navigation section) or right-click its sidebar icon and choose **Hide from Sidebar**. Later space shortcuts shift up automatically, and all saved subscriptions and VP history remain intact.
+If you prefer not to use **Info**, turn it off under **Settings → Navigation** or right-click its sidebar icon and choose **Hide from Sidebar**. Later space shortcuts shift up automatically, and all saved subscriptions and VP history remain intact.
 
 ---
 

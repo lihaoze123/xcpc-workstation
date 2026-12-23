@@ -429,3 +429,45 @@ test("shortcuts disambiguate the two Ctrl+F entries by context", () => {
   expect(Boolean(items[0].context && items[1].context)).toBe(true);
   expect(items[0].context !== items[1].context).toBe(true);
 });
+
+test("shortcuts reference has no uncontextualized editor collisions and syncs studio, notes, and feed keys", () => {
+  const groups = filterShortcutGroups("");
+  const byId = new Map(groups.map((g) => [g.id, g]));
+
+  const editor = byId.get("editor");
+  expect(editor !== undefined).toBe(true);
+  const editorItems = editor!.items;
+
+  // Every duplicate key in the editor group must be disambiguated by distinct context badges.
+  const byKey = new Map<string, typeof editorItems>();
+  for (const item of editorItems) {
+    if (!item.keys) continue;
+    const list = byKey.get(item.keys) ?? [];
+    byKey.set(item.keys, [...list, item]);
+  }
+  for (const [, list] of byKey) {
+    if (list.length > 1) {
+      expect(list.every((it) => Boolean(it.context))).toBe(true);
+      expect(new Set(list.map((it) => it.context)).size).toBe(list.length);
+    }
+  }
+
+  const editorKeys = new Map(editorItems.map((it) => [it.id, it.keys]));
+  expect(editorKeys.get("inspector")).toBe("mod+shift+i");
+  expect(editorKeys.get("export-pdf")).toBe("mod+shift+e");
+  expect(editorKeys.get("tab-build")).toBe("alt+4");
+  expect(editorKeys.get("toggle-preview")).toBe("mod+\\");
+  expect(editorKeys.get("italic")).toBe("mod+i");
+  expect(editorKeys.get("inline-code")).toBe("mod+e");
+
+  const notes = byId.get("notes");
+  expect(notes !== undefined).toBe(true);
+  expect(notes!.items.some((it) => it.keys === "n")).toBe(true);
+
+  const feed = byId.get("feed");
+  expect(feed !== undefined).toBe(true);
+  const feedKeys = new Set(feed!.items.map((it) => it.keys));
+  for (const k of ["j", "k", "m", "s", "o", "r"]) {
+    expect(feedKeys.has(k)).toBe(true);
+  }
+});

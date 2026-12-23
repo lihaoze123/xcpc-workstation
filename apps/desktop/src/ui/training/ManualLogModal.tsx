@@ -6,7 +6,7 @@ import { Input } from "nsh/base";
 import type { ProblemSummaryJs, ResolvedProblemUrlJs } from "xcpc-workstation/native";
 import { t } from "../i18n";
 import { Icon } from "../Icon";
-import { Btn, Chevron, Chip, DelayedSpinner, DifficultyText, FieldLabel, FOCUS_RING, IconBtn, Segmented, TruncText } from "../kit";
+import { Btn, Chevron, Chip, DelayedSpinner, DifficultyText, FieldLabel, FOCUS_RING, IconBtn, Segmented, tip, TruncText } from "../kit";
 import { AppMenu } from "../Menu";
 import { difficultyMenuEntries, parseDifficultyMenuId } from "../difficultyMenu";
 import { asDifficulty, difficultyLabel, type DifficultyLevel } from "../logic";
@@ -302,6 +302,7 @@ export function ManualLogModal(props: ManualLogModalProps) {
                     icon="x"
                     size="sm"
                     tone="muted-foreground"
+                    tooltip={tip(t("notes.link.remove"))}
                     onPress={clearLinkedProblem}
                   />
                 </View>
@@ -354,6 +355,7 @@ export function ManualLogModal(props: ManualLogModalProps) {
                   icon="x"
                   size="sm"
                   tone="muted-foreground"
+                  tooltip={tip(t("common.clear"))}
                   onPress={() => {
                     setProblemQuery("", true);
                     linkedProblemId.set(undefined);

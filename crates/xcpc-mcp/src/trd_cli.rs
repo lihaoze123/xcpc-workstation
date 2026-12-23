@@ -921,6 +921,20 @@ fn confirm_or_fail(id: &str, kind: &str) -> Result<(), Fatal> {
 }
 
 pub(crate) fn copy_to_clipboard(text: &str) -> Result<(), Fatal> {
+    if cfg!(windows) {
+        return xcpc_app::clipboard::write_clipboard_text(text)
+            .map(|_| ())
+            .map_err(|e| Fatal {
+                code: "clipboard_unavailable",
+                message: format!(
+                    "failed to write to Windows clipboard: {e}; use `-o <file>` or redirect stdout instead"
+                ),
+                human: Some(format!(
+                    "写入 Windows 剪贴板失败（{e}），请改用 `-o <文件>` 或重定向标准输出。"
+                )),
+                exit_code: 2,
+            });
+    }
     let candidates: &[(&str, &[&str])] = &[
         ("wl-copy", &[]),
         ("xclip", &["-selection", "clipboard"]),

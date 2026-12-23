@@ -121,13 +121,13 @@ Start from the desktop welcome screen or run local practice and build workflows 
 ### Desktop App
 
 1. Launch **XCPC Workstation** and choose an entry on the welcome screen:
-   - Click **Quick Start** to open or initialize your default personal workspace in **Training**, install the Competitor Recommended Pack, link OJ accounts, and capture problems via Competitive Companion. Training workspaces hide **Authoring** by default; re-enable it anytime under **Settings → Appearance**.
+   - Click **Quick Start** to open or initialize your default personal workspace in **Training**, install the Competitor Recommended Pack, link OJ accounts, and capture problems via Competitive Companion. Training workspaces hide **Authoring** by default; re-enable it anytime under **Settings → Navigation**.
    - Click **Open Folder…** to open an existing workspace or initialize a chosen folder, or use the dropdown arrow beside it to choose **New Workspace…** and pick **Practice & Training** or **Problem Authoring** (enable **Include example problems and contests** to preview a sample contest in Publishing Studio).
 2. Press `Ctrl+K` (`⌘+K` on macOS) for the command palette and `Ctrl+/` for all keyboard shortcuts.
 
 ### Command Line (CLI)
 
-Install `xcpc` under **Settings → Workspace → Command Line and MCP** or [download the standalone CLI](https://lihaoze123.github.io/xcpc-workstation/en/getting-started/installation/). To run `xcpc` by name in a terminal, add its directory to `PATH`.
+Install `xcpc` under **Settings → Toolchain & Environment → Command Line and MCP** or [download the standalone CLI](https://lihaoze123.github.io/xcpc-workstation/en/getting-started/installation/). To run `xcpc` by name in a terminal, add its directory to `PATH`.
 
 ```bash
 # C++ diagnostics, precompiled header cache, and VS Code / clangd setup (no workspace required)

@@ -15,7 +15,6 @@ import { showToast } from "./Toast";
 import { WorkspaceSkillsRow } from "./WorkspaceSkillsRow";
 import { MONO } from "./theme";
 import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE } from "./tokens";
-import { zhEn } from "./training/locale";
 import { armCompetitorOnboarding, disarmCompetitorOnboarding } from "./training/competitorOnboardingState";
 
 type WorkspaceIntent = "training" | "authoring";
@@ -52,12 +51,12 @@ export function NewWorkspaceModal(props: { open: boolean; onClose: () => void })
   const intentItems = computed(() => [
     {
       value: "training" as const,
-      label: zhEn("刷题训练", "Practice & Training"),
+      label: t("newWorkspace.intent.training"),
       testID: "new-workspace-intent-training",
     },
     {
       value: "authoring" as const,
-      label: zhEn("出题与排版", "Problem Authoring"),
+      label: t("newWorkspace.intent.authoring"),
       testID: "new-workspace-intent-authoring",
     },
   ]);
@@ -90,7 +89,7 @@ export function NewWorkspaceModal(props: { open: boolean; onClose: () => void })
     const base = parentDir().trim();
     const rawName = workspaceName().trim();
     if (rawName && (rawName.includes("/") || rawName.includes("\\") || rawName === "." || rawName === "..")) {
-      err.set(zhEn("工作区名称不能包含路径分隔符", "Workspace name cannot contain path separators"));
+      err.set(t("newWorkspace.error.nameSeparators"));
       return;
     }
     const sep = base.includes("\\") && !base.includes("/") ? "\\" : "/";
@@ -177,7 +176,7 @@ export function NewWorkspaceModal(props: { open: boolean; onClose: () => void })
         {/* Middle: Location + Name + conditional Statement Layout */}
         <Scroll style={{ minHeight: 0, flexShrink: 1 }} contentStyle={{ gap: SPACE[12] }}>
           <View style={{ gap: SPACE[6] }}>
-            <FieldLabel label={zhEn("工作区位置", "Location")} />
+            <FieldLabel label={t("newWorkspace.field.location")} />
             <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
               <View
                 testID="new-workspace-location"
@@ -207,7 +206,7 @@ export function NewWorkspaceModal(props: { open: boolean; onClose: () => void })
                 >
                   {parentDir()
                     ? abbreviateHome(parentDir())
-                    : zhEn("选择文件夹…", "Choose folder…")}
+                    : t("newWorkspace.field.chooseFolder")}
                 </TruncText>
               </View>
               <Btn
@@ -215,18 +214,18 @@ export function NewWorkspaceModal(props: { open: boolean; onClose: () => void })
                 variant="outline"
                 size="lg"
                 icon="folderOpen"
-                label={zhEn("选择…", "Browse…")}
+                label={t("newWorkspace.field.browse")}
                 onPress={() => void pickLocation()}
               />
             </View>
           </View>
 
           <View style={{ gap: SPACE[6] }}>
-            <FieldLabel label={zhEn("工作区名称", "Workspace Name")} />
+            <FieldLabel label={t("newWorkspace.field.name")} />
             <Input
               testID="new-workspace-name"
               value={workspaceName()}
-              placeholder={zhEn("例如 icpc-2026（留空则直接使用所选目录）", "e.g. icpc-2026 (optional)")}
+              placeholder={t("newWorkspace.field.namePlaceholder")}
               autoCapitalize="none"
               autoCorrect={false}
               onChange={(e) => {
@@ -292,7 +291,7 @@ export function NewWorkspaceModal(props: { open: boolean; onClose: () => void })
             testID="new-workspace-submit"
             variant="primary"
             size="lg"
-            label={zhEn("创建工作区", "Create Workspace")}
+            label={t("newWorkspace.action.create")}
             disabled={!canSubmit()}
             onPress={submit}
           />

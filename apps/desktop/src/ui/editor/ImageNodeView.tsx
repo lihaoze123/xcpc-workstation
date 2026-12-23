@@ -4,12 +4,12 @@
 
 import { effect, Image, signal, Text, View } from "nsh";
 import type { RichNodeViewProps } from "nsh/base";
+import { t } from "../i18n";
 import { MissingImage, naturalSize } from "../info/WikiReader";
 import { FOCUS_RING } from "../kit";
 import { popoverShadow } from "../theme";
 import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE } from "../tokens";
 import type { ResolvedImageAsset } from "../workspaceAsset";
-import { edText } from "./types";
 
 export const DEFAULT_MAX_WIDTH = 640;
 export const STREAM_MAX_HEIGHT = 240;
@@ -18,15 +18,13 @@ const MIN_CONTENT_WIDTH = 120;
 
 interface WidthPreset {
   readonly value: string | null;
-  readonly labelZh: string;
-  readonly labelEn: string;
 }
 
 const WIDTH_PRESETS: readonly WidthPreset[] = [
-  { value: "50%", labelZh: "50%", labelEn: "50%" },
-  { value: "75%", labelZh: "75%", labelEn: "75%" },
-  { value: "100%", labelZh: "100%", labelEn: "100%" },
-  { value: null, labelZh: "默认", labelEn: "Default" },
+  { value: "50%" },
+  { value: "75%" },
+  { value: "100%" },
+  { value: null },
 ];
 
 export type ImageSrcResolver = (src: string) => string | ResolvedImageAsset | undefined;
@@ -220,7 +218,7 @@ export function createImageNodeView(
                       }}
                       class={isActive() ? "text-primary-foreground" : "text-foreground"}
                     >
-                      {edText(preset().labelZh, preset().labelEn)}
+                      {preset().value ?? t("editor.image.widthDefault")}
                     </Text>
                   </View>
                 );

@@ -47,7 +47,7 @@ If `#include "snippets.h"` shows red squiggles or no IntelliSense completions in
    xcpc env setup
    ```
    This detects your C++ compiler and writes `compile_flags.txt` (for `clangd`) plus `.vscode/c_cpp_properties.json` with `-I <workspace>/snippets` and `-DLOCAL` (to precompile `<bits/stdc++.h>`, also run `xcpc env pch build`). Reload VS Code (**Reload Window**) or restart `clangd` afterward. See [C++ & Editor Environment](../getting-started/cpp-environment.md).
-2. **Install `xcpc` and add it to `PATH`**: Install `xcpc` under **Settings → Workspace → Command Line and MCP** or [download the standalone CLI](../getting-started/installation.md). Select **Copy path** to get the absolute executable path; the app leaves `PATH` unchanged, so add its directory to your Windows user `Path` or put `export PATH="/path/to/cli:$PATH"` in your Linux or macOS shell profile (using the actual directory). Restart the terminal and run `xcpc --version`.
+2. **Install `xcpc` and add it to `PATH`**: Install `xcpc` under **Settings → Toolchain & Environment → Command Line and MCP** or [download the standalone CLI](../getting-started/installation.md). Select **Copy path** to get the absolute executable path; the app leaves `PATH` unchanged, so add its directory to your Windows user `Path` or put `export PATH="/path/to/cli:$PATH"` in your Linux or macOS shell profile (using the actual directory). Restart the terminal and run `xcpc --version`.
 
 ---
 
