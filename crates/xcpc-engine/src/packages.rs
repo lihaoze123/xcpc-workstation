@@ -166,10 +166,11 @@ struct ConfigurableDownloader {
 
 impl ConfigurableDownloader {
     fn new() -> Self {
-        let agent = ureq::AgentBuilder::new()
+        let config = ureq::Agent::config_builder()
             .user_agent(concat!("xcpc-workstation/", env!("CARGO_PKG_VERSION")))
-            .timeout(std::time::Duration::from_secs(30))
+            .timeout_global(Some(std::time::Duration::from_secs(30)))
             .build();
+        let agent = ureq::Agent::new_with_config(config);
         Self { agent }
     }
 
@@ -194,9 +195,11 @@ impl Downloader for ConfigurableDownloader {
             .call()
             .map_err(|err| io::Error::other(err.to_string()))?;
         let len = resp
-            .header("Content-Length")
+            .headers()
+            .get("content-length")
+            .and_then(|v| v.to_str().ok())
             .and_then(|v| v.parse::<usize>().ok());
-        Ok((len, resp.into_reader()))
+        Ok((len, Box::new(resp.into_body().into_reader())))
     }
 
     fn download(&self, key: &dyn Any, url: &str) -> io::Result<Vec<u8>> {

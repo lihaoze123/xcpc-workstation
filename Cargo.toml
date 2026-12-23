@@ -64,7 +64,7 @@ png = "0.18"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 resvg = { version = "0.47", default-features = false }
 rquickjs = { package = "quickjs-jit", version = "=0.15.1" }
-ureq = "2"
+ureq = "3"
 scraper = "0.29"
 keyring = { version = "3", features = ["apple-native", "windows-native", "linux-native"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
