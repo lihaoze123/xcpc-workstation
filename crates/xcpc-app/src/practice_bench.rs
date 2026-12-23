@@ -288,19 +288,20 @@ fn judge_err(e: xcpc_judge::JudgeError) -> JsonReportResultJs {
 }
 
 /// Builds the external editor command for `preset` (`{file}` / `{dir}` substituted).
-/// VS Code and Cursor open `folder` (the practice root, so its `.vscode/` applies to every
-/// problem) with `file` focused. Returns `None` when the preset is unknown or the custom
-/// template is empty.
+/// When `folder` is `Some`, VS Code and Cursor open `folder` (the practice root, so its
+/// `.vscode/` applies to every problem) with `file` focused; when `None`, they open `file`
+/// alone while keeping Windows `.cmd` shim wrapping. Returns `None` when the preset is
+/// unknown or the custom template is empty.
 pub fn editor_command(
     preset: &str,
     custom: &str,
     file: &Path,
     dir: &Path,
-    folder: &Path,
+    folder: Option<&Path>,
 ) -> Option<(String, Vec<String>)> {
     let f = file.to_string_lossy().into_owned();
     let d = dir.to_string_lossy().into_owned();
-    let root = folder.to_string_lossy().into_owned();
+    let root = folder.map(|p| p.to_string_lossy().into_owned());
     let gui = |bin: &str, args: Vec<String>| -> (String, Vec<String>) {
         if cfg!(windows) {
             // `code` / `cursor` are `.cmd` shims on Windows.
@@ -311,9 +312,13 @@ pub fn editor_command(
             (bin.to_owned(), args)
         }
     };
+    let workspace_or_file = |f: String| match root {
+        Some(r) => vec![r, f],
+        None => vec![f],
+    };
     match preset.trim() {
-        "vscode" | "" => Some(gui("code", vec![root, f])),
-        "cursor" => Some(gui("cursor", vec![root, f])),
+        "vscode" | "" => Some(gui("code", workspace_or_file(f))),
+        "cursor" => Some(gui("cursor", workspace_or_file(f))),
         "clion" => Some(gui("clion", vec![f])),
         "nvim" => Some(terminal_command(&["nvim".to_owned(), f])),
         "custom" => {
@@ -326,6 +331,10 @@ pub fn editor_command(
         }
         _ => None,
     }
+}
+
+fn preset_needs_console(preset: &str) -> bool {
+    preset.trim() == "nvim"
 }
 
 /// Wraps a terminal program (Neovim) in the platform's terminal emulator.
@@ -476,21 +485,25 @@ impl State {
             }
         }
         let config = self.practice_config();
+        let path = xcpc_storage::strip_verbatim_prefix(&path);
         let parent = path.parent().map(Path::to_path_buf).unwrap_or_default();
-        let preset = match config.editor_preset.as_str() {
-            // Opening the data folder as a VS Code workspace is noise; open the file alone.
-            "vscode" | "cursor" | "" => "custom",
-            other => other,
-        };
-        let custom = match config.editor_preset.as_str() {
-            "cursor" => "cursor {file}".to_owned(),
-            "vscode" | "" => "code {file}".to_owned(),
-            _ => config.editor_command.clone(),
-        };
-        let Some((program, args)) = editor_command(preset, &custom, &path, &parent, &parent) else {
+        // Opening the data folder as a VS Code/Cursor workspace is noise; pass `None` for
+        // `folder` so presets open the template file alone while preserving Windows `.cmd` shims.
+        let Some((program, args)) = editor_command(
+            &config.editor_preset,
+            &config.editor_command,
+            &path,
+            &parent,
+            None,
+        ) else {
             return err_json("no_editor", "请先在设置里填写编辑器命令。");
         };
-        spawn_editor(&program, &args, &parent)
+        spawn_editor(
+            &program,
+            &args,
+            &parent,
+            preset_needs_console(&config.editor_preset),
+        )
     }
 
     /// Deletes the workspace `template.cpp` if present (when writable), else deletes the global
@@ -557,8 +570,9 @@ impl State {
     fn practice_dir(&self, raw: &str) -> Result<(PathBuf, PathBuf), JsonReportResultJs> {
         let root = self.practice_root_or_err()?;
         let not_found = || err_json("not_found", "做题目录不存在或已被移走。");
-        let dir = std::fs::canonicalize(raw.trim()).map_err(|_| not_found())?;
-        let root_c = std::fs::canonicalize(&root).map_err(|_| not_found())?;
+        let dir =
+            xcpc_storage::canonicalize_clean(Path::new(raw.trim())).map_err(|_| not_found())?;
+        let root_c = xcpc_storage::canonicalize_clean(&root).map_err(|_| not_found())?;
         if !dir.starts_with(&root_c) {
             return Err(err_json("outside_root", "该目录不在做题目录内。"));
         }
@@ -1258,12 +1272,12 @@ impl State {
             .filter(|s| !s.is_empty())
             .unwrap_or(&default_source);
         let target = dir.join(rel);
-        let inside = std::fs::canonicalize(&target).is_ok_and(|t| t.starts_with(&dir));
+        let inside = xcpc_storage::canonicalize_clean(&target).is_ok_and(|t| t.starts_with(&dir));
         if !inside {
             return err_json("not_found", format!("{rel} 不存在。"));
         }
         let config = self.practice_config();
-        let folder = std::fs::canonicalize(&root).unwrap_or(root);
+        let folder = xcpc_storage::canonicalize_clean(&root).unwrap_or(root);
         if matches!(config.editor_preset.as_str(), "vscode" | "cursor" | "")
             && ["tasks.json", "extensions.json"]
                 .iter()
@@ -1276,11 +1290,16 @@ impl State {
             &config.editor_command,
             &target,
             &dir,
-            &folder,
+            Some(&folder),
         ) else {
             return err_json("no_editor", "请先在设置里填写编辑器命令。");
         };
-        spawn_editor(&program, &args, &dir)
+        spawn_editor(
+            &program,
+            &args,
+            &dir,
+            preset_needs_console(&config.editor_preset),
+        )
     }
 
     /// Records the directory's problem status (`todo` / `attempted` / `ac`) in 做题.
@@ -1404,14 +1423,27 @@ pub fn apply_template_file(config: &mut PracticeConfig, data_dir: Option<&Path>)
     }
 }
 
-fn spawn_editor(program: &str, args: &[String], cwd: &Path) -> JsonReportResultJs {
-    let spawned = Command::new(program)
-        .args(args)
+fn spawn_editor(
+    program: &str,
+    args: &[String],
+    cwd: &Path,
+    needs_console: bool,
+) -> JsonReportResultJs {
+    let mut cmd = Command::new(program);
+    cmd.args(args)
         .current_dir(cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn();
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    if !needs_console {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    let _ = needs_console;
+    let spawned = cmd.spawn();
     match spawned {
         Ok(mut child) => {
             // Reap it in the background so it never lingers as a zombie.
@@ -1503,13 +1535,20 @@ mod tests {
             "zed --add \"{dir}\" '{file}'",
             Path::new("/p/a b/main.cpp"),
             Path::new("/p/a b"),
-            Path::new("/p"),
+            Some(Path::new("/p")),
         )
         .unwrap();
         assert_eq!(prog, "zed");
         assert_eq!(args, ["--add", "/p/a b", "/p/a b/main.cpp"]);
         let none = |preset: &str, cmd: &str| {
-            editor_command(preset, cmd, Path::new("f"), Path::new("d"), Path::new("r")).is_none()
+            editor_command(
+                preset,
+                cmd,
+                Path::new("f"),
+                Path::new("d"),
+                Some(Path::new("r")),
+            )
+            .is_none()
         };
         assert!(none("custom", "  "));
         assert!(none("emacs", ""));
@@ -1518,10 +1557,37 @@ mod tests {
             "",
             Path::new("/r/a/main.cpp"),
             Path::new("/r/a"),
-            Path::new("/r"),
+            Some(Path::new("/r")),
         )
         .unwrap();
         assert!(args.contains(&"/r".to_owned()), "{args:?}");
+    }
+
+    #[test]
+    fn single_file_preset_mode_omits_folder_and_preserves_preset_shim() {
+        for (preset, expected_bin) in [("vscode", "code"), ("", "code"), ("cursor", "cursor")] {
+            let (prog, args) = editor_command(
+                preset,
+                "",
+                Path::new("/data/practice/template.cpp"),
+                Path::new("/data/practice"),
+                None,
+            )
+            .unwrap();
+            if cfg!(windows) {
+                assert_eq!(prog, "cmd");
+                assert_eq!(args, ["/C", expected_bin, "/data/practice/template.cpp"]);
+            } else {
+                assert_eq!(prog, expected_bin);
+                assert_eq!(args, ["/data/practice/template.cpp"]);
+            }
+            assert!(!args.contains(&"/data/practice".to_owned()), "{args:?}");
+        }
+        assert!(preset_needs_console("nvim"));
+        assert!(!preset_needs_console("vscode"));
+        assert!(!preset_needs_console("cursor"));
+        assert!(!preset_needs_console("clion"));
+        assert!(!preset_needs_console("custom"));
     }
 
     #[test]

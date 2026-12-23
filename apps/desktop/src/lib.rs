@@ -5930,43 +5930,11 @@ impl Preview {
 }
 
 async fn open_in_external_editor(path: PathBuf) -> Result<(), String> {
-    let spawned = {
-        #[cfg(target_os = "macos")]
-        {
-            std::process::Command::new("open")
-                .arg(&path)
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn()
-        }
-        #[cfg(target_os = "windows")]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            std::process::Command::new("cmd")
-                .args(["/C", "start", ""])
-                .arg(&path)
-                .creation_flags(CREATE_NO_WINDOW)
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn()
-        }
-        #[cfg(all(unix, not(target_os = "macos")))]
-        {
-            std::process::Command::new("xdg-open")
-                .arg(&path)
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn()
-        }
-    };
-    if spawned.is_ok() {
+    let clean = xcpc_storage::strip_verbatim_prefix(&path);
+    if xcpc_app::open_path_in_default_app(&clean).is_ok() {
         return Ok(());
     }
-    reveal_path(path).await
+    reveal_path(clean).await
 }
 
 fn label_or<'a>(opt: Option<&'a str>, fallback: &'a str) -> &'a str {
