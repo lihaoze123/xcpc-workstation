@@ -1719,4 +1719,175 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
     expect(zhLines[1]!.length).toBeGreaterThanOrEqual(8);
     expect(enLines.length).toBe(2);
   });
+
+  test("AsyncData Overview: pending shows PageLoading without onboarding flash, ok:false shows ErrorDisplay, retry reloads and renders data", async () => {
+    const app = await open("./training/testHarness.tsx", {
+      width: 960,
+      height: 820,
+      storage: { mode: "async-states" },
+    });
+    await app.waitFor("id:training-overview-loading");
+    expect(app.shows("id:training-overview-onboarding")).toBe(false);
+    expect(app.shows("id:training-overview-error")).toBe(false);
+    expect(app.texts()).toContain("dash:1");
+
+    // Simulate ok: false response on initial load
+    await app.press("id:harness-dash-fail-ok");
+    await app.waitFor("id:training-overview-error");
+    expect(app.shows("id:training-overview-loading")).toBe(false);
+    expect(app.shows("id:training-overview-onboarding")).toBe(false);
+    expect(app.shows("id:training-overview-retry")).toBe(true);
+
+    // Clicking retry transitions back to loading and bypasses stamp dedup
+    await app.press("id:training-overview-retry");
+    await app.waitFor("id:training-overview-loading");
+    expect(app.shows("id:training-overview-error")).toBe(false);
+    expect(app.texts()).toContain("dash:2");
+
+    // Resolving retry renders populated dashboard
+    await app.press("id:harness-dash-resolve-populated");
+    await app.waitFor("id:training-overview-band");
+    expect(app.shows("id:training-overview-loading")).toBe(false);
+    expect(app.shows("id:training-overview-error")).toBe(false);
+    expect(app.shows("id:training-overview-onboarding")).toBe(false);
+  });
+
+  test("AsyncData Overview: missing reportJson shows ErrorDisplay, stale-while-revalidate preserves view on window switch and background error toasts", async () => {
+    const app = await open("./training/testHarness.tsx", {
+      width: 960,
+      height: 820,
+      storage: { mode: "async-states" },
+    });
+    await app.waitFor("id:training-overview-loading");
+
+    // Missing reportJson triggers initial error state
+    await app.press("id:harness-dash-missing-json");
+    await app.waitFor("id:training-overview-error");
+    expect(app.shows("id:training-overview-retry")).toBe(true);
+
+    // Retry and resolve populated data
+    await app.press("id:training-overview-retry");
+    await app.waitFor("id:training-overview-loading");
+    await app.press("id:harness-dash-resolve-populated");
+    await app.waitFor("id:training-overview-band");
+
+    // Switching time window keeps existing view visible without flashing PageLoading
+    await app.press("id:training-window-90d");
+    await app.waitUntil(() => app.texts().includes("dash:3"));
+    expect(app.shows("id:training-overview-band")).toBe(true);
+    expect(app.shows("id:training-overview-loading")).toBe(false);
+
+    // Rejecting background refresh keeps visible data and surfaces a toast error
+    await app.press("id:harness-dash-reject");
+    await app.waitUntil(() => app.texts().includes("sync db timeout"));
+    expect(app.shows("id:training-overview-band")).toBe(true);
+    expect(app.shows("id:training-overview-error")).toBe(false);
+  });
+
+  test("AsyncData Overview: empty-ready renders onboarding only after query resolves", async () => {
+    const app = await open("./training/testHarness.tsx", {
+      width: 960,
+      height: 820,
+      storage: { mode: "async-states" },
+    });
+    await app.waitFor("id:training-overview-loading");
+    expect(app.shows("id:training-overview-onboarding")).toBe(false);
+
+    await app.press("id:harness-dash-resolve-empty");
+    await app.waitFor("id:training-overview-onboarding");
+    expect(app.shows("id:training-overview-loading")).toBe(false);
+    expect(app.shows("id:training-overview-error")).toBe(false);
+  });
+
+  test("AsyncData Overview: stale request sequence guard ignores older response/rejection", async () => {
+    const app = await open("./training/testHarness.tsx", {
+      width: 960,
+      height: 820,
+      storage: { mode: "async-states" },
+    });
+    await app.waitFor("id:training-overview-loading");
+    await app.press("id:harness-dash-resolve-populated");
+    await app.waitFor("id:training-overview-band");
+
+    // Fire request 2 (90d), then immediately fire request 3 (year) before 2 settles
+    await app.press("id:training-window-90d");
+    await app.waitUntil(() => app.texts().includes("dash:2"));
+    await app.press("id:training-window-year");
+    await app.waitUntil(() => app.texts().includes("dash:3"));
+
+    // Resolve newer request 3 with total_ac: 777
+    await app.press("id:harness-dash-resolve-777");
+    await app.waitUntil(() => app.texts().includes("777"));
+
+    // Now settle older request 2 with total_ac: 111 -> must be ignored
+    await app.press("id:harness-dash-resolve-first-111");
+    await new Promise((r) => setTimeout(r, 30));
+    expect(app.texts()).toContain("777");
+    expect(app.texts()).not.toContain("111");
+  });
+
+  test("AsyncData Practice: pending shows PageLoading, rejection shows ErrorDisplay with retry, SWR preserves view and toasts on background failure", async () => {
+    const app = await open("./training/testHarness.tsx", {
+      width: 960,
+      height: 820,
+      storage: { mode: "async-states" },
+    });
+    await app.press("id:training-tab-practice");
+    await app.waitFor("id:training-practice-loading");
+    expect(app.shows("id:practice-empty")).toBe(false);
+    expect(app.shows("id:training-practice-error")).toBe(false);
+    expect(app.texts()).toContain("prac:1");
+
+    // Reject initial practice query -> ErrorDisplay + retry button
+    await app.press("id:harness-prac-reject");
+    await app.waitFor("id:training-practice-error");
+    expect(app.shows("id:practice-empty")).toBe(false);
+    expect(app.shows("id:training-practice-loading")).toBe(false);
+    expect(app.shows("id:training-practice-retry")).toBe(true);
+
+    // Retry transitions back to loading and invokes loader again
+    await app.press("id:training-practice-retry");
+    await app.waitFor("id:training-practice-loading");
+    expect(app.texts()).toContain("prac:2");
+
+    // Resolve retry with populated practice items
+    await app.press("id:harness-prac-resolve-populated");
+    await app.waitFor("id:practice-toolbar");
+    expect(app.shows("id:training-practice-loading")).toBe(false);
+    expect(app.shows("id:training-practice-error")).toBe(false);
+
+    // Background reload keeps existing view rendered without PageLoading flash
+    await app.press("id:harness-prac-reload");
+    await app.waitUntil(() => app.texts().includes("prac:3"));
+    expect(app.shows("id:practice-toolbar")).toBe(true);
+    expect(app.shows("id:training-practice-loading")).toBe(false);
+
+    // Background ok: false failure preserves visible view and shows toast
+    await app.press("id:harness-prac-fail-ok");
+    await app.waitUntil(() => app.texts().includes("sync conflict"));
+    expect(app.shows("id:practice-toolbar")).toBe(true);
+    expect(app.shows("id:training-practice-error")).toBe(false);
+  });
+
+  test("AsyncData Practice: missing reportJson shows ErrorDisplay, retry resolving empty shows practice-empty", async () => {
+    const app = await open("./training/testHarness.tsx", {
+      width: 960,
+      height: 820,
+      storage: { mode: "async-states" },
+    });
+    await app.press("id:training-tab-practice");
+    await app.waitFor("id:training-practice-loading");
+    expect(app.shows("id:practice-empty")).toBe(false);
+
+    await app.press("id:harness-prac-missing-json");
+    await app.waitFor("id:training-practice-error");
+    expect(app.shows("id:practice-empty")).toBe(false);
+
+    await app.press("id:training-practice-retry");
+    await app.waitFor("id:training-practice-loading");
+    await app.press("id:harness-prac-resolve-empty");
+    await app.waitFor("id:practice-empty");
+    expect(app.shows("id:training-practice-loading")).toBe(false);
+    expect(app.shows("id:training-practice-error")).toBe(false);
+  });
 });

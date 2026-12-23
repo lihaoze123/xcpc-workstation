@@ -10,6 +10,7 @@ import { resolveLocalized, t } from "./i18n";
 import { Icon } from "./Icon";
 import { Btn, Chevron, FOCUS_RING, IconBtn, tip, TruncText } from "./kit";
 import { SpaceTabs } from "./layout";
+import { errorCopy } from "./logic";
 import { AppMenu, type MenuEntry } from "./Menu";
 import { parseInfoReport } from "./info/infoLogic";
 import type { VpFinishSummary } from "./info/types";
@@ -34,6 +35,7 @@ import {
   setPracticeGroupBy,
   snippetsRevision,
   trainingRouteRequest,
+  type UiError,
   vpInTraining,
   workspaceVersion,
 } from "./store";
@@ -91,6 +93,7 @@ import {
   drilldownFromTag,
   formatSyncTimestamp,
   formatTagLabel,
+  type AsyncData,
   type ContestCalendarItem,
   type HeatmapCell,
   type PracticeStatus,
@@ -135,7 +138,7 @@ export interface TrainingViewProps {
     window: TimeWindow,
     year: number | null,
     tagMinDifficulty: number | null,
-  ) => TrainingDashboardData | undefined;
+  ) => TrainingDashboardData | Promise<TrainingDashboardData | undefined> | undefined;
   fetchProgression?: (preset?: string | null) => TrainingProgression | Promise<TrainingProgression | undefined> | undefined;
   setSkillStatus?: (
     nodeId: string,
@@ -177,7 +180,7 @@ export interface TrainingViewProps {
   fetchSubmissions?: (filter: SubmissionsFilter, offset: number) => SubmissionsPage;
   /** The contest calendar, for the overview's 「下一场」 line. */
   fetchContests?: (platform: string | null, includeFinished: boolean) => ContestCalendarItem[];
-  fetchPractice?: () => PracticeView | undefined;
+  fetchPractice?: () => PracticeView | Promise<PracticeView | undefined> | undefined;
   setPracticeStatus?: (key: string, status: PracticeStatus | "clear") => { ok: boolean; error?: string | null };
   /** Test seam for the custom 做题 groups (`trainingPracticeGroupsEdit`). */
   editPracticeGroups?: (reqJson: string) => { ok: boolean; reportJson?: string | null; error?: string | null; code?: string | null };
@@ -201,6 +204,26 @@ function mergeHeatmapCells(prev: readonly HeatmapCell[], current: readonly Heatm
   return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
 }
 
+function toTrainingUiError(err: unknown, context: string): UiError {
+  if (err && typeof err === "object" && ("code" in err || "error" in err)) {
+    const e = err as { code?: string | null; error?: string | null };
+    return {
+      code: e.code ?? undefined,
+      error: e.error ?? undefined,
+      context,
+    };
+  }
+  const message = err instanceof Error ? err.message : typeof err === "string" ? err : String(err ?? "");
+  return {
+    error: message || undefined,
+    context,
+  };
+}
+
+function toastErrorText(err: UiError): string {
+  return err.error || errorCopy(err.code, err.error).message;
+}
+
 export function TrainingView(props: TrainingViewProps) {
   const tab = signal<TrainingTab>("overview");
   const windowVal = signal<TimeWindow>("all");
@@ -210,7 +233,7 @@ export function TrainingView(props: TrainingViewProps) {
   const subOffset = signal<number>(0);
 
 
-  const dashboard = signal<TrainingDashboardData | undefined>(undefined);
+  const dashboard = signal<AsyncData<TrainingDashboardData>>({ status: "loading" });
   const progression = signal<TrainingProgression | undefined>(undefined);
   const progressionError = signal<ProgressionLoadError | null>(null);
   const dismissedWarningKey = signal("");
@@ -223,7 +246,7 @@ export function TrainingView(props: TrainingViewProps) {
   const manualLogOpen = signal(false);
   /** 「添加题目」: a link or a title, straight into the practice window. */
   const newProblemOpen = signal(false);
-  const practice = signal<PracticeView | undefined>(undefined);
+  const practice = signal<AsyncData<PracticeView>>({ status: "loading" });
   const practiceQuery = signal("");
   const practiceFilter = signal<PracticeFilter>("todo");
   const practiceFocus = signal<{ contestId?: string; problemKey?: string; sheetId?: string; sectionId?: string; seq: number } | undefined>(undefined);
@@ -272,84 +295,131 @@ export function TrainingView(props: TrainingViewProps) {
   const dashboardCache = new Map<string, TrainingDashboardData>();
   let dashboardReqSeq = 0;
 
+  const failDashboard = (err: unknown, fallbackStale?: TrainingDashboardData) => {
+    const uiErr = toTrainingUiError(err, t("training.tab.overview"));
+    const existing = untracked(dashboard).data ?? fallbackStale;
+    if (existing !== undefined) {
+      dashboard.set({ status: "error", error: uiErr, data: existing });
+      showToast({ tone: "issues", text: toastErrorText(uiErr) });
+    } else {
+      dashboard.set({ status: "error", error: uiErr });
+    }
+  };
+
   const loadDashboard = () => {
     const win = windowVal();
     const tagMinDifficulty = null;
     const cacheKey = win;
+    const cached = dashboardCache.get(cacheKey);
+    const prevData = untracked(dashboard).data;
+    const stale = cached ?? prevData;
+    const seq = ++dashboardReqSeq;
+
+    const applySuccess = (next: TrainingDashboardData) => {
+      dashboardCache.set(cacheKey, next);
+      dashboard.set({ status: "ready", data: next });
+      setGlobalLastSyncedAt(next.last_synced_at);
+    };
+
     try {
       if (props.fetchDashboard) {
-        const next = props.fetchDashboard(win, null, tagMinDifficulty);
-        dashboard.set(next);
-        if (next) {
-          dashboardCache.set(cacheKey, next);
-          setGlobalLastSyncedAt(next.last_synced_at);
+        const res = props.fetchDashboard(win, null, tagMinDifficulty);
+        if (res && typeof (res as PromiseLike<unknown>).then === "function") {
+          dashboard.set(stale !== undefined ? { status: "loading", data: stale } : { status: "loading" });
+          void Promise.resolve(res)
+            .then((next) => {
+              if (seq !== dashboardReqSeq) return;
+              if (next) {
+                applySuccess(next);
+              } else {
+                failDashboard({ error: "empty response" }, stale);
+              }
+            })
+            .catch((err) => {
+              if (seq !== dashboardReqSeq) return;
+              failDashboard(err, stale);
+            });
+          return;
+        }
+        const syncNext = res as TrainingDashboardData | undefined;
+        if (syncNext) {
+          applySuccess(syncNext);
+        } else {
+          dashboard.set(stale !== undefined ? { status: "loading", data: stale } : { status: "loading" });
         }
         return;
       }
-      // Show cached snapshot immediately (stale-while-revalidate) so space switch never blocks.
+
+      // Show cached or prior snapshot immediately (stale-while-revalidate) so space switch
+      // and window changes never block or flash PageLoading.
       // Read `dashboard` untracked so the outer reload `effect` never subscribes to `dashboard`
       // and enters a self-triggering async refetch loop.
-      const cached = dashboardCache.get(cacheKey);
-      if (cached && untracked(dashboard) !== cached) {
-        dashboard.set(cached);
-      }
+      dashboard.set(stale !== undefined ? { status: "loading", data: stale } : { status: "loading" });
+
       if (typeof preview.trainingDashboardAsync === "function") {
-        const seq = ++dashboardReqSeq;
         void preview
           .trainingDashboardAsync(win, null, tagMinDifficulty)
           .then((res) => {
             if (seq !== dashboardReqSeq) return;
-            if (res.ok && res.reportJson) {
-              const next = JSON.parse(res.reportJson) as TrainingDashboardData;
-              dashboardCache.set(cacheKey, next);
-              dashboard.set(next);
-              setGlobalLastSyncedAt(next.last_synced_at);
-              // Merge previous year's heatmap cells so the rolling 12-month window spans year boundaries.
-              const prevYear = next.heatmap_year - 1;
-              if (next.available_years.includes(prevYear)) {
-                void preview
-                  .trainingDashboardAsync(win, prevYear, tagMinDifficulty)
-                  .then((prevRes) => {
-                    if (seq !== dashboardReqSeq) return;
-                    if (prevRes.ok && prevRes.reportJson) {
-                      const prevData = JSON.parse(prevRes.reportJson) as TrainingDashboardData;
-                      const merged: TrainingDashboardData = {
-                        ...next,
-                        heatmap: mergeHeatmapCells(prevData.heatmap, next.heatmap),
-                      };
-                      dashboardCache.set(cacheKey, merged);
-                      dashboard.set(merged);
-                    }
-                  })
-                  .catch(() => {});
-              }
+            if (!res.ok || !res.reportJson) {
+              failDashboard({ code: res.code, error: res.error || "empty response" }, stale);
+              return;
+            }
+            let next: TrainingDashboardData;
+            try {
+              next = JSON.parse(res.reportJson) as TrainingDashboardData;
+            } catch (parseErr) {
+              failDashboard(parseErr, stale);
+              return;
+            }
+            applySuccess(next);
+            // Merge previous year's heatmap cells so the rolling 12-month window spans year boundaries.
+            const prevYear = next.heatmap_year - 1;
+            if (next.available_years.includes(prevYear)) {
+              void preview
+                .trainingDashboardAsync(win, prevYear, tagMinDifficulty)
+                .then((prevRes) => {
+                  if (seq !== dashboardReqSeq) return;
+                  if (prevRes.ok && prevRes.reportJson) {
+                    const prevData = JSON.parse(prevRes.reportJson) as TrainingDashboardData;
+                    const merged: TrainingDashboardData = {
+                      ...next,
+                      heatmap: mergeHeatmapCells(prevData.heatmap, next.heatmap),
+                    };
+                    dashboardCache.set(cacheKey, merged);
+                    dashboard.set({ status: "ready", data: merged });
+                  }
+                })
+                .catch(() => {});
             }
           })
-          .catch(() => {
-            // Ignore in headless tests without a native sync DB.
+          .catch((err) => {
+            if (seq !== dashboardReqSeq) return;
+            failDashboard(err, stale);
           });
         return;
       }
       const res = preview.trainingDashboard(win, null, tagMinDifficulty);
-      if (res.ok && res.reportJson) {
-        let next = JSON.parse(res.reportJson) as TrainingDashboardData;
-        const prevYear = next.heatmap_year - 1;
-        if (next.available_years.includes(prevYear)) {
-          const prevRes = preview.trainingDashboard(win, prevYear, tagMinDifficulty);
-          if (prevRes.ok && prevRes.reportJson) {
-            const prevData = JSON.parse(prevRes.reportJson) as TrainingDashboardData;
-            next = {
-              ...next,
-              heatmap: mergeHeatmapCells(prevData.heatmap, next.heatmap),
-            };
-          }
-        }
-        dashboardCache.set(cacheKey, next);
-        dashboard.set(next);
-        setGlobalLastSyncedAt(next.last_synced_at);
+      if (!res.ok || !res.reportJson) {
+        failDashboard({ code: res.code, error: res.error || "empty response" }, stale);
+        return;
       }
-    } catch {
-      // Ignore in headless tests without a native sync DB.
+      let next = JSON.parse(res.reportJson) as TrainingDashboardData;
+      const prevYear = next.heatmap_year - 1;
+      if (next.available_years.includes(prevYear)) {
+        const prevRes = preview.trainingDashboard(win, prevYear, tagMinDifficulty);
+        if (prevRes.ok && prevRes.reportJson) {
+          const prevData = JSON.parse(prevRes.reportJson) as TrainingDashboardData;
+          next = {
+            ...next,
+            heatmap: mergeHeatmapCells(prevData.heatmap, next.heatmap),
+          };
+        }
+      }
+      applySuccess(next);
+    } catch (err) {
+      if (seq !== dashboardReqSeq) return;
+      failDashboard(err, stale);
     }
   };
 
@@ -619,55 +689,102 @@ export function TrainingView(props: TrainingViewProps) {
 
   let practiceReqSeq = 0;
 
-  const applyPracticeData = (next: PracticeView | undefined) => {
-    practice.set(next);
-    const activeVp = next?.vp_groups.find((g) => g.active);
+  const applyPracticeData = (next: PracticeView) => {
+    practice.set({ status: "ready", data: next });
+    const activeVp = next.vp_groups.find((g) => g.active);
     if (activeVp) {
       attachVpSession(activeVp.session, activeVp.duration_seconds);
     }
   };
 
+  const failPractice = (err: unknown, fallbackStale?: PracticeView) => {
+    const uiErr = toTrainingUiError(err, t("training.tab.practice"));
+    const existing = untracked(practice).data ?? fallbackStale;
+    if (existing !== undefined) {
+      practice.set({ status: "error", error: uiErr, data: existing });
+      showToast({ tone: "issues", text: toastErrorText(uiErr) });
+    } else {
+      practice.set({ status: "error", error: uiErr });
+    }
+  };
+
   const loadPractice = () => {
+    const prevData = untracked(practice).data;
+    const seq = ++practiceReqSeq;
     try {
       if (props.fetchPractice) {
-        applyPracticeData(props.fetchPractice());
+        const res = props.fetchPractice();
+        if (res && typeof (res as PromiseLike<unknown>).then === "function") {
+          practice.set(prevData !== undefined ? { status: "loading", data: prevData } : { status: "loading" });
+          void Promise.resolve(res)
+            .then((next) => {
+              if (seq !== practiceReqSeq) return;
+              if (next) {
+                applyPracticeData(next);
+              } else {
+                failPractice({ error: "empty response" }, prevData);
+              }
+            })
+            .catch((err) => {
+              if (seq !== practiceReqSeq) return;
+              failPractice(err, prevData);
+            });
+          return;
+        }
+        const syncNext = res as PracticeView | undefined;
+        if (syncNext) {
+          applyPracticeData(syncNext);
+        } else {
+          practice.set(prevData !== undefined ? { status: "loading", data: prevData } : { status: "loading" });
+        }
         return;
       }
+
+      practice.set(prevData !== undefined ? { status: "loading", data: prevData } : { status: "loading" });
+
       if (typeof preview.trainingPracticeAsync === "function") {
-        const seq = ++practiceReqSeq;
         void preview
           .trainingPracticeAsync()
           .then((res) => {
             if (seq !== practiceReqSeq) return;
-            if (res.ok && res.reportJson) {
-              applyPracticeData(JSON.parse(res.reportJson) as PracticeView);
-            } else if (res.error) {
-              showToast({ tone: "issues", text: res.error });
+            if (!res.ok || !res.reportJson) {
+              failPractice({ code: res.code, error: res.error || "empty response" }, prevData);
+              return;
             }
+            let next: PracticeView;
+            try {
+              next = JSON.parse(res.reportJson) as PracticeView;
+            } catch (parseErr) {
+              failPractice(parseErr, prevData);
+              return;
+            }
+            applyPracticeData(next);
           })
-          .catch(() => {
-            // Ignore in headless tests without a native workspace.
+          .catch((err) => {
+            if (seq !== practiceReqSeq) return;
+            failPractice(err, prevData);
           });
         return;
       }
       const res = preview.trainingPractice();
-      if (res.ok && res.reportJson) {
-        applyPracticeData(JSON.parse(res.reportJson) as PracticeView);
-      } else if (res.error) {
-        showToast({ tone: "issues", text: res.error });
+      if (!res.ok || !res.reportJson) {
+        failPractice({ code: res.code, error: res.error || "empty response" }, prevData);
+        return;
       }
-    } catch {
-      // Ignore in headless tests without a native workspace.
+      applyPracticeData(JSON.parse(res.reportJson) as PracticeView);
+    } catch (err) {
+      if (seq !== practiceReqSeq) return;
+      failPractice(err, prevData);
     }
   };
 
-  const inPracticeKeys = computed(() => collectInPracticeKeys(practice()));
+  const inPracticeKeys = computed(() => collectInPracticeKeys(practice().data));
 
   // ── Phase 11C: the practice window ─────────────────────────────────────────
   /** 做题 status by lowercase key, shared with the practice window's status menu. */
   const practiceStatusByKey = computed(() => {
     const m = new Map<string, PracticeStatus>();
-    const d = practice();
+    const d = practice().data;
     if (!d) return m;
     for (const it of [...d.loose, ...d.done, ...(d.contest_groups ?? []).flatMap((c) => c.problems)]) m.set(it.key.toLowerCase(), it.status);
     for (const g of d.vp_groups) for (const p of [...g.problems, ...(g.in_contest_ac ?? [])]) m.set(p.key.toLowerCase(), p.status);
@@ -676,7 +793,7 @@ export function TrainingView(props: TrainingViewProps) {
   effect(() => benchStatuses.set(practiceStatusByKey()));
   const practiceDifficultyByKey = computed(() => {
     const m = new Map<string, number>();
-    const d = practice();
+    const d = practice().data;
     if (!d) return m;
     for (const it of [...d.loose, ...d.done, ...(d.contest_groups ?? []).flatMap((c) => c.problems)]) {
       if (it.difficulty != null) m.set(it.key.toLowerCase(), it.difficulty);
@@ -708,6 +825,10 @@ export function TrainingView(props: TrainingViewProps) {
 
 
   let lastPracticeStamp = "";
+  const retryPractice = () => {
+    lastPracticeStamp = "";
+    loadPractice();
+  };
   effect(() => {
     const stamp = `${revision()}|${workspaceVersion()}|${pluginsRevision()}|${reloadTick()}|${practiceRevision()}|${practiceLocalRevision()}`;
     const curTab = tab();
@@ -761,6 +882,11 @@ export function TrainingView(props: TrainingViewProps) {
 
   // Reload only the dataset required by the active sub-tab when workspace/filter inputs changed.
   let lastDashboardStamp = "";
+  const retryDashboard = () => {
+    lastDashboardStamp = "";
+    loadOjSources();
+    loadDashboard();
+  };
   effect(() => {
     const stamp = `${revision()}|${workspaceVersion()}|${pluginsRevision()}|${reloadTick()}|${windowVal()}`;
     if (!props.active || tab() !== "overview") return;
@@ -794,12 +920,12 @@ export function TrainingView(props: TrainingViewProps) {
   });
 
   const hasConfiguredAccounts = computed(() => {
-    if ((dashboard()?.accounts.length ?? 0) > 0) return true;
+    if ((dashboard().data?.accounts.length ?? 0) > 0) return true;
     return ojSources().some((s) => s.handle.length > 0);
   });
 
   const hasAnyOverviewData = computed(() => {
-    const cur = dashboard();
+    const cur = dashboard().data;
     if (!cur) return false;
     return (
       cur.accounts.length > 0 ||
@@ -817,13 +943,13 @@ export function TrainingView(props: TrainingViewProps) {
     for (const s of ojSources()) {
       if (s.id) set.add(s.id);
     }
-    for (const a of dashboard()?.accounts ?? []) {
+    for (const a of dashboard().data?.accounts ?? []) {
       if (a.platform) set.add(a.platform);
     }
     for (const r of submissions().items) {
       if (r.platform) set.add(r.platform);
     }
-    if (dashboard()?.has_local_records || submissions().items.some((r) => r.platform === "local")) {
+    if (dashboard().data?.has_local_records || submissions().items.some((r) => r.platform === "local")) {
       set.add("local");
     }
     if (subFilter().platform) set.add(subFilter().platform);
@@ -977,7 +1103,7 @@ export function TrainingView(props: TrainingViewProps) {
   const syncTooltipLabel = () =>
     `${t("training.sync")}　${t("settings.plugins.lastSyncedAt", {
       time: formatSyncTimestamp(
-        globalLastSyncedAt() ?? dashboard()?.last_synced_at,
+        globalLastSyncedAt() ?? dashboard().data?.last_synced_at,
         t("settings.plugins.neverSynced"),
       ),
     })}`;
@@ -1072,12 +1198,13 @@ export function TrainingView(props: TrainingViewProps) {
           <OverviewTab
             data={dashboard()}
             progression={progression()}
-            practice={practice()}
+            practice={practice().data}
             runningVp={hasRunningVp() ? runningVpSession() : null}
             ojSources={ojSources()}
             hasConfiguredAccounts={hasConfiguredAccounts()}
             window={windowVal()}
             onWindowChange={(w) => windowVal.set(w)}
+            onRetry={retryDashboard}
             onDrilldownLevel={handleDrilldownLevel}
             onDrilldownTag={handleDrilldownTag}
             tagName={tagDisplayName}
@@ -1112,6 +1239,7 @@ export function TrainingView(props: TrainingViewProps) {
         <If when={tab() === "practice"}>
           <PracticeTab
             data={practice()}
+            onRetry={retryPractice}
             sheets={progression()?.sheets ?? []}
             query={practiceQuery()}
             onQueryChange={(q) => practiceQuery.set(q)}
