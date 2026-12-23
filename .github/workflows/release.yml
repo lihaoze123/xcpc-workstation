@@ -17,6 +17,8 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   NSH_VERSION: "0.10.1"
+  APPIMAGETOOL_VERSION: "1.9.1"
+  APPIMAGETOOL_SHA256: "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
 
 jobs:
   prepare:
@@ -51,6 +53,9 @@ jobs:
     name: Build Linux x86_64 (.tar.gz, .deb, .AppImage)
     needs: prepare
     runs-on: ubuntu-24.04
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      RUSTFLAGS: "-C force-unwind-tables=no"
     steps:
       - uses: actions/checkout@v4
 
@@ -108,31 +113,40 @@ jobs:
           python3 scripts/fetch-bundled-fonts.py "$HOME/.cache/xcpc-bundled-fonts"
           echo "XCPC_FONT_DIRS=$HOME/.cache/xcpc-bundled-fonts" >> "$GITHUB_ENV"
 
+      - name: Seed NSH Rust Cargo.lock
+        run: |
+          # Seed .nsh/rust/Cargo.lock from root Cargo.lock before rust-cache so
+          # nsh-icon-lucide's unbounded `nsh-core = ">=0.7"` stays pinned to
+          # nsh-core 0.10.1 and rust-cache hashes the lockfile when computing keys.
+          mkdir -p apps/desktop/.nsh/rust
+          test -f apps/desktop/.nsh/rust/Cargo.lock || cp Cargo.lock apps/desktop/.nsh/rust/Cargo.lock
+
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: |
-            . -> target
-            apps/desktop/.nsh/rust -> apps/desktop/.nsh/rust/target
+          shared-key: release-${{ runner.os }}
+          workspaces: . -> target
+
+      - name: Configure Cargo release profile
+        if: needs.prepare.outputs.prerelease == 'true'
+        run: |
+          {
+            echo "CARGO_PROFILE_RELEASE_LTO=thin"
+            echo "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16"
+            echo "CARGO_PROFILE_RUNNER_LTO=thin"
+            echo "CARGO_PROFILE_RUNNER_CODEGEN_UNITS=16"
+          } >> "$GITHUB_ENV"
 
       - name: Build xcpc CLI (release)
-        env:
-          RUSTFLAGS: "-C force-unwind-tables=no"
         run: cargo build --release -p xcpc-mcp
 
       - name: Package Linux desktop & CLI archives
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
-          RUSTFLAGS: "-C force-unwind-tables=no"
         run: |
           mkdir -p dist stage/linux-desktop stage/linux-cli
           cp target/release/xcpc stage/linux-cli/xcpc
           chmod +x stage/linux-cli/xcpc
           GZIP=-9 tar -C stage/linux-cli -czf "dist/xcpc-cli-${VERSION}-linux-x86_64.tar.gz" xcpc
-
-          # Seed .nsh/rust/Cargo.lock from root Cargo.lock so nsh-icon-lucide's
-          # unbounded `nsh-core = ">=0.7"` stays pinned to nsh-core 0.10.1.
-          mkdir -p apps/desktop/.nsh/rust
-          test -f apps/desktop/.nsh/rust/Cargo.lock || cp Cargo.lock apps/desktop/.nsh/rust/Cargo.lock
 
           # Omit --icon on Linux so NSH's hidden GTK titlebar stays clean; Linux
           # launcher/taskbar icons come from .desktop + hicolor in .deb/.pkg.tar.zst/AppImage.
@@ -150,15 +164,33 @@ jobs:
         run: |
           packaging/linux/build-deb.sh stage/linux-app-dir "$VERSION" dist
 
+      - name: Cache appimagetool
+        id: cache-appimagetool
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/appimagetool
+          key: appimagetool-linux-x86_64-${{ env.APPIMAGETOOL_VERSION }}
+
+      - name: Install appimagetool
+        if: steps.cache-appimagetool.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/.local/appimagetool
+          TMP_APPIMAGETOOL=$(mktemp)
+          trap 'rm -f "$TMP_APPIMAGETOOL"' EXIT
+          curl -fsSL -o "$TMP_APPIMAGETOOL" \
+            "https://github.com/AppImage/appimagetool/releases/download/${APPIMAGETOOL_VERSION}/appimagetool-x86_64.AppImage"
+          echo "${APPIMAGETOOL_SHA256}  ${TMP_APPIMAGETOOL}" | sha256sum -c -
+          chmod +x "$TMP_APPIMAGETOOL"
+          mv "$TMP_APPIMAGETOOL" "$HOME/.local/appimagetool/appimagetool-x86_64.AppImage"
+
       - name: Build AppImage
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          curl -fsSL -o /tmp/appimagetool \
-            "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
-          chmod +x /tmp/appimagetool
-          APPIMAGETOOL=/tmp/appimagetool packaging/linux/build-appimage.sh \
-            stage/linux-app-dir "$VERSION" dist
+          echo "${APPIMAGETOOL_SHA256}  $HOME/.local/appimagetool/appimagetool-x86_64.AppImage" | sha256sum -c -
+          chmod +x "$HOME/.local/appimagetool/appimagetool-x86_64.AppImage"
+          APPIMAGETOOL="$HOME/.local/appimagetool/appimagetool-x86_64.AppImage" \
+            packaging/linux/build-appimage.sh stage/linux-app-dir "$VERSION" dist
 
       - name: Upload Linux release assets
         uses: actions/upload-artifact@v4
@@ -220,6 +252,8 @@ jobs:
     name: Build Windows x86_64 (Inno Setup .exe, .zip)
     needs: prepare
     runs-on: windows-latest
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}\target
     steps:
       - uses: actions/checkout@v4
 
@@ -269,11 +303,27 @@ jobs:
           python scripts/fetch-bundled-fonts.py C:\xcpc-bundled-fonts
           Add-Content -Path $env:GITHUB_ENV -Value "XCPC_FONT_DIRS=C:\xcpc-bundled-fonts"
 
+      - name: Seed NSH Rust Cargo.lock
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path apps\desktop\.nsh\rust | Out-Null
+          if (-not (Test-Path apps\desktop\.nsh\rust\Cargo.lock)) {
+            Copy-Item Cargo.lock apps\desktop\.nsh\rust\Cargo.lock
+          }
+
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: |
-            . -> target
-            apps/desktop/.nsh/rust -> apps/desktop/.nsh/rust/target
+          shared-key: release-${{ runner.os }}
+          workspaces: . -> target
+
+      - name: Configure Cargo release profile
+        if: needs.prepare.outputs.prerelease == 'true'
+        shell: pwsh
+        run: |
+          Add-Content -Path $env:GITHUB_ENV -Value "CARGO_PROFILE_RELEASE_LTO=thin"
+          Add-Content -Path $env:GITHUB_ENV -Value "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16"
+          Add-Content -Path $env:GITHUB_ENV -Value "CARGO_PROFILE_RUNNER_LTO=thin"
+          Add-Content -Path $env:GITHUB_ENV -Value "CARGO_PROFILE_RUNNER_CODEGEN_UNITS=16"
 
       - name: Build xcpc.exe (release)
         shell: pwsh
@@ -287,11 +337,6 @@ jobs:
           New-Item -ItemType Directory -Force -Path dist, stage\windows-desktop, stage\windows-cli | Out-Null
           Copy-Item target\release\xcpc.exe stage\windows-cli\xcpc.exe
           Compress-Archive -Path stage\windows-cli\xcpc.exe -DestinationPath "dist\xcpc-cli-$($env:VERSION)-windows-x86_64.zip" -CompressionLevel Optimal -Force
-
-          New-Item -ItemType Directory -Force -Path apps\desktop\.nsh\rust | Out-Null
-          if (-not (Test-Path apps\desktop\.nsh\rust\Cargo.lock)) {
-            Copy-Item Cargo.lock apps\desktop\.nsh\rust\Cargo.lock
-          }
 
           Push-Location apps\desktop
           nsh package --target windows --app-version $env:VERSION --icon ..\..\assets\brand\icon-512.png -o ..\..\stage\windows-desktop
@@ -315,6 +360,8 @@ jobs:
     name: Build macOS arm64 (.dmg, .tar.gz, CLI)
     needs: prepare
     runs-on: macos-15
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
     steps:
       - uses: actions/checkout@v4
 
@@ -361,11 +408,25 @@ jobs:
           python3 scripts/fetch-bundled-fonts.py "$HOME/.cache/xcpc-bundled-fonts"
           echo "XCPC_FONT_DIRS=$HOME/.cache/xcpc-bundled-fonts" >> "$GITHUB_ENV"
 
+      - name: Seed NSH Rust Cargo.lock
+        run: |
+          mkdir -p apps/desktop/.nsh/rust
+          test -f apps/desktop/.nsh/rust/Cargo.lock || cp Cargo.lock apps/desktop/.nsh/rust/Cargo.lock
+
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: |
-            . -> target
-            apps/desktop/.nsh/rust -> apps/desktop/.nsh/rust/target
+          shared-key: release-${{ runner.os }}
+          workspaces: . -> target
+
+      - name: Configure Cargo release profile
+        if: needs.prepare.outputs.prerelease == 'true'
+        run: |
+          {
+            echo "CARGO_PROFILE_RELEASE_LTO=thin"
+            echo "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16"
+            echo "CARGO_PROFILE_RUNNER_LTO=thin"
+            echo "CARGO_PROFILE_RUNNER_CODEGEN_UNITS=16"
+          } >> "$GITHUB_ENV"
 
       - name: Import Apple Developer ID certificate (optional)
         id: signing
@@ -413,9 +474,6 @@ jobs:
           if [[ "$SIGNING_ENABLED" == "true" ]]; then
             SIGN_ARGS=(--sign "$APPLE_SIGNING_IDENTITY")
           fi
-
-          mkdir -p apps/desktop/.nsh/rust
-          test -f apps/desktop/.nsh/rust/Cargo.lock || cp Cargo.lock apps/desktop/.nsh/rust/Cargo.lock
 
           (cd apps/desktop && nsh package --target macos --arch arm64 --app-version "$VERSION" --icon ../../assets/brand/icon-512.png "${SIGN_ARGS[@]}" -o ../../stage/macos-desktop)
 
@@ -502,19 +560,30 @@ jobs:
             echo "::notice::No changelog section found for ${VERSION}; falling back to generated release notes."
           fi
 
+      - name: Cache NSH CLI
+        id: cache-nsh
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/nsh
+          key: nsh-linux-x86_64-${{ env.NSH_VERSION }}
+
       - name: Generate signed latest.json for nsh/updater
         env:
           NSH_UPDATER_SECRET_KEY: ${{ secrets.NSH_UPDATER_SECRET_KEY }}
           TAG: ${{ needs.prepare.outputs.tag }}
+          NSH_CACHE_HIT: ${{ steps.cache-nsh.outputs.cache-hit }}
         run: |
           if [[ -z "${NSH_UPDATER_SECRET_KEY}" ]]; then
             echo "::notice::NSH_UPDATER_SECRET_KEY is not set; skipping latest.json generation."
             exit 0
           fi
-          mkdir -p ~/.local/nsh
-          curl -fsSL "https://github.com/longbridge/nsh/releases/download/v${NSH_VERSION}/nsh-linux-x86_64.tar.gz" \
-            | tar -xz -C ~/.local/nsh
+          if [[ "${NSH_CACHE_HIT}" != "true" ]]; then
+            mkdir -p ~/.local/nsh
+            curl -fsSL "https://github.com/longbridge/nsh/releases/download/v${NSH_VERSION}/nsh-linux-x86_64.tar.gz" \
+              | tar -xz -C ~/.local/nsh
+          fi
           NSH_BIN=$(dirname "$(find "$HOME/.local/nsh" -name nsh -type f | head -n 1)")
+          test -n "$NSH_BIN"
           export PATH="$NSH_BIN:$PATH"
           KEY_FILE=$(mktemp)
           trap 'rm -f "$KEY_FILE"' EXIT
