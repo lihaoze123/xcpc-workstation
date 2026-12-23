@@ -1,6 +1,6 @@
 //! Phase 5 CLI subcommands: `xcpc snippet`, `xcpc bundle`, and `xcpc trd`.
 
-use std::io::{IsTerminal, Write as _};
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command as ProcessCommand, ExitCode, Stdio};
 
@@ -13,7 +13,8 @@ use xcpc_domain::{
 use xcpc_judge::SnippetVerifyOptions;
 
 use crate::{
-    Cli, Fatal, engine_with_plugins, fonts, open_workspace, write_explicit_file, write_output,
+    Cli, ConfirmExpect, Fatal, confirm_or_fail, engine_with_plugins, fonts, open_workspace,
+    write_explicit_file, write_output,
 };
 
 #[derive(Subcommand)]
@@ -340,7 +341,7 @@ pub(crate) fn run_snippet(cli: &Cli, action: &SnippetCommand) -> Result<ExitCode
         }
         SnippetCommand::Delete { slug, yes } => {
             if !*yes {
-                confirm_or_fail(slug, "snippet")?;
+                confirm_or_fail(cli, "snippet", slug, ConfirmExpect::Exact(slug))?;
             }
             ws.delete_snippet(slug)?;
             let _ = xcpc_judge::sync_snippets_header_checked(&ws, None, None);
@@ -659,7 +660,7 @@ pub(crate) fn run_trd(cli: &Cli, action: &TrdCommand) -> Result<ExitCode, Fatal>
                         eprintln!("  - {}: {:?}", d.slug, d.kinds);
                     }
                 }
-                confirm_or_fail(id, "trd")?;
+                confirm_or_fail(cli, "trd", id, ConfirmExpect::Exact(id))?;
             }
             let detail = ws.unfreeze_trd(id)?;
             if cli.json {
@@ -887,37 +888,6 @@ fn parse_cli_chapters(
         }]);
     }
     Ok(Vec::new())
-}
-
-fn confirm_or_fail(id: &str, kind: &str) -> Result<(), Fatal> {
-    if !std::io::stdin().is_terminal() {
-        return Err(Fatal {
-            code: "unconfirmed",
-            message: format!("pass `--yes` to confirm {kind} `{id}` in non-interactive mode"),
-            human: Some(format!(
-                "非交互模式下请使用 `--yes` 确认操作 {kind}「{id}」。"
-            )),
-            exit_code: 2,
-        });
-    }
-    eprint!("Type `{id}` to confirm: ");
-    let _ = std::io::stderr().flush();
-    let mut line = String::new();
-    std::io::stdin().read_line(&mut line).map_err(|e| Fatal {
-        code: "io",
-        message: e.to_string(),
-        human: None,
-        exit_code: 2,
-    })?;
-    if line.trim() != id {
-        return Err(Fatal {
-            code: "unconfirmed",
-            message: "confirmation did not match".into(),
-            human: Some("输入与目标 ID 不匹配，已取消操作。".into()),
-            exit_code: 2,
-        });
-    }
-    Ok(())
 }
 
 pub(crate) fn copy_to_clipboard(text: &str) -> Result<(), Fatal> {

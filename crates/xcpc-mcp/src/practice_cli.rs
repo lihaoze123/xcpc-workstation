@@ -681,9 +681,9 @@ pub(crate) fn run_cpp(cli: &Cli, args: &RunArgs) -> Result<ExitCode, Fatal> {
         bundled = Some(res);
     }
 
+    let ok = report.ok;
     if cli.json {
         let mut body = json!({
-            "ok": true,
             "report": report,
         });
         if let Some(ref b) = bundled
@@ -701,28 +701,21 @@ pub(crate) fn run_cpp(cli: &Cli, args: &RunArgs) -> Result<ExitCode, Fatal> {
                 }),
             );
         }
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&body).unwrap_or_else(|_| body.to_string())
-        );
-    } else {
-        print_run_report_human(
-            &report,
-            bundled_copied,
-            bundled.as_ref().map(|b| b.inlined_files.len()),
-        );
-        if let Some(ref b) = bundled
-            && !bundled_copied
-        {
-            println!("\n{}", b.code);
-        }
+        return Ok(crate::emit_json_outcome(ok, body));
     }
 
-    Ok(if report.ok {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::from(1)
-    })
+    print_run_report_human(
+        &report,
+        bundled_copied,
+        bundled.as_ref().map(|b| b.inlined_files.len()),
+    );
+    if let Some(ref b) = bundled
+        && !bundled_copied
+    {
+        println!("\n{}", b.code);
+    }
+
+    Ok(crate::exit_code_for_ok(ok))
 }
 
 fn is_samples_dir_target(path: &Path) -> bool {
@@ -900,25 +893,12 @@ pub(crate) fn run_stress(cli: &Cli, args: &StressArgs) -> Result<ExitCode, Fatal
         ce.saved_answer_path = Some(ans_path);
     }
 
+    let ok = report.compile_error.is_none() && !report.found_counterexample;
     if cli.json {
-        let body = json!({
-            "ok": true,
-            "report": report,
-        });
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&body).unwrap_or_else(|_| body.to_string())
-        );
-    } else {
-        print_stress_report_human(&report);
+        return Ok(crate::emit_json_outcome(ok, json!({ "report": report })));
     }
-
-    let failed = report.compile_error.is_some() || report.found_counterexample;
-    Ok(if failed {
-        ExitCode::from(1)
-    } else {
-        ExitCode::SUCCESS
-    })
+    print_stress_report_human(&report);
+    Ok(crate::exit_code_for_ok(ok))
 }
 
 fn print_stress_report_human(report: &PracticeStressReport) {
