@@ -471,7 +471,7 @@ export function OverviewTab(props: {
             <Btn
               testID="training-overview-retry"
               label={t("training.progression.retry")}
-              variant="primary"
+              variant="outline"
               onPress={() => props.onRetry?.()}
             />
           </If>
