@@ -2282,6 +2282,26 @@ impl State {
         }
     }
 
+    pub fn remove_problem_from_contest(&self, contest_id: &str, problem_id: &str) -> ActionResult {
+        let ws = self.core.lock().unwrap().workspace.clone();
+        let Some(ws) = ws else {
+            return ActionResult::err("no_workspace", "no workspace open");
+        };
+        match ws.remove_problem_from_contest(contest_id, problem_id) {
+            Ok(_) => {
+                let _ = self
+                    .core
+                    .lock()
+                    .unwrap()
+                    .index
+                    .refresh_contest(&ws, contest_id);
+                self.invalidate_cache();
+                ActionResult::ok()
+            }
+            Err(e) => ActionResult::from_storage_err(e),
+        }
+    }
+
     pub fn update_contest_meta(&self, id: &str, patch: ContestMetaPatchJs) -> ActionResult {
         let ws = self.core.lock().unwrap().workspace.clone();
         let Some(ws) = ws else {
@@ -3083,6 +3103,92 @@ impl State {
                 }
             })
             .collect()
+    }
+
+    /// Reads an image/asset inside the active workspace as base64 with MIME type and
+    /// optional pixel `(width, height)`. Strictly confines `rel_path` to the workspace
+    /// root (rejecting `..`, absolute paths, and escaping symlinks) and enforces a 16 MiB cap.
+    pub fn read_workspace_asset(&self, rel_path: &str) -> JsonReportResultJs {
+        const MAX_WORKSPACE_ASSET_BYTES: u64 = 16 * 1024 * 1024;
+        let ws = {
+            let core = self.core.lock().unwrap();
+            match core.workspace.clone() {
+                Some(ws) => ws,
+                None => return crate::info::err_json("no_workspace", "no workspace open"),
+            }
+        };
+        let normalized = rel_path.trim().replace('\\', "/");
+        let rel = normalized.trim_start_matches("./");
+        if rel.is_empty() || rel.starts_with('/') {
+            return crate::info::err_json(
+                "invalid",
+                format!("invalid workspace asset path: {rel_path}"),
+            );
+        }
+        let abs = match ws.resolve(rel) {
+            Ok(p) => p,
+            Err(e) => return crate::info::err_json(e.code(), e.to_string()),
+        };
+        let meta = match std::fs::metadata(&abs) {
+            Ok(m) => m,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return crate::info::err_json("not_found", format!("asset not found: {rel}"));
+            }
+            Err(e) => return crate::info::err_json("io", e.to_string()),
+        };
+        if !meta.is_file() {
+            return crate::info::err_json("invalid", format!("asset is not a file: {rel}"));
+        }
+        if meta.len() > MAX_WORKSPACE_ASSET_BYTES {
+            return crate::info::err_json(
+                "too_large",
+                format!(
+                    "asset exceeds {} MiB limit",
+                    MAX_WORKSPACE_ASSET_BYTES / (1024 * 1024)
+                ),
+            );
+        }
+        let bytes = match std::fs::read(&abs) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return crate::info::err_json("not_found", format!("asset not found: {rel}"));
+            }
+            Err(e) => return crate::info::err_json("io", e.to_string()),
+        };
+        if bytes.len() as u64 > MAX_WORKSPACE_ASSET_BYTES {
+            return crate::info::err_json(
+                "too_large",
+                format!(
+                    "asset exceeds {} MiB limit",
+                    MAX_WORKSPACE_ASSET_BYTES / (1024 * 1024)
+                ),
+            );
+        }
+        let mime_type = match abs
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+        {
+            Some("png") => "image/png",
+            Some("jpg" | "jpeg") => "image/jpeg",
+            Some("webp") => "image/webp",
+            Some("gif") => "image/gif",
+            Some("svg") => "image/svg+xml",
+            Some("bmp") => "image/bmp",
+            Some("ico") => "image/x-icon",
+            Some("avif") => "image/avif",
+            _ => "application/octet-stream",
+        };
+        let dims = xcpc_storage::read_image_dimensions(&abs);
+        use base64::Engine as _;
+        let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        crate::info::ok_json(&serde_json::json!({
+            "mime_type": mime_type,
+            "base64": encoded,
+            "width": dims.map(|(w, _)| w),
+            "height": dims.map(|(_, h)| h),
+        }))
     }
 
     /// Atomically renames `assets/<old_name>` to `assets/<new_name>` inside the target
@@ -4553,6 +4659,101 @@ impl State {
         }
         match xcpc_judge::delete_package_source(&ws, slug, rel_path) {
             Ok(_) => {
+                {
+                    let mut core = self.core.lock().unwrap();
+                    let _ = core.index.refresh_problem(&ws, slug);
+                }
+                self.invalidate_cache();
+                ActionResult::ok()
+            }
+            Err(e) => ActionResult::err(e.code(), e.human_message()),
+        }
+    }
+
+    pub fn add_package_attachment(
+        &self,
+        slug: &str,
+        file: &str,
+        name: Option<&str>,
+    ) -> ActionResult {
+        let Some(ws) = self.core.lock().unwrap().workspace.clone() else {
+            return ActionResult::err("no_workspace", "no workspace open");
+        };
+        if ws.is_read_only() {
+            return ActionResult::err("read_only", "workspace is read-only");
+        }
+        match xcpc_judge::add_package_attachment(&ws, slug, file, name) {
+            Ok(_) => {
+                {
+                    let mut core = self.core.lock().unwrap();
+                    let _ = core.index.refresh_problem(&ws, slug);
+                }
+                self.invalidate_cache();
+                ActionResult::ok()
+            }
+            Err(e) => ActionResult::err(e.code(), e.human_message()),
+        }
+    }
+
+    pub fn import_package_attachment(
+        &self,
+        slug: &str,
+        src_path: &str,
+        name: Option<&str>,
+    ) -> ActionResult {
+        let Some(ws) = self.core.lock().unwrap().workspace.clone() else {
+            return ActionResult::err("no_workspace", "no workspace open");
+        };
+        if ws.is_read_only() {
+            return ActionResult::err("read_only", "workspace is read-only");
+        }
+        match xcpc_judge::import_package_attachment(&ws, slug, Path::new(src_path), name) {
+            Ok(_) => {
+                {
+                    let mut core = self.core.lock().unwrap();
+                    let _ = core.index.refresh_problem(&ws, slug);
+                }
+                self.invalidate_cache();
+                ActionResult::ok()
+            }
+            Err(e) => ActionResult::err(e.code(), e.human_message()),
+        }
+    }
+
+    pub fn update_package_attachment_name(
+        &self,
+        slug: &str,
+        index: usize,
+        name: Option<&str>,
+    ) -> ActionResult {
+        let Some(ws) = self.core.lock().unwrap().workspace.clone() else {
+            return ActionResult::err("no_workspace", "no workspace open");
+        };
+        if ws.is_read_only() {
+            return ActionResult::err("read_only", "workspace is read-only");
+        }
+        match xcpc_judge::update_package_attachment_name(&ws, slug, index, name) {
+            Ok(_) => {
+                {
+                    let mut core = self.core.lock().unwrap();
+                    let _ = core.index.refresh_problem(&ws, slug);
+                }
+                self.invalidate_cache();
+                ActionResult::ok()
+            }
+            Err(e) => ActionResult::err(e.code(), e.human_message()),
+        }
+    }
+
+    pub fn remove_package_attachment(&self, slug: &str, index: usize) -> ActionResult {
+        let Some(ws) = self.core.lock().unwrap().workspace.clone() else {
+            return ActionResult::err("no_workspace", "no workspace open");
+        };
+        if ws.is_read_only() {
+            return ActionResult::err("read_only", "workspace is read-only");
+        }
+        match xcpc_judge::remove_package_attachment(&ws, slug, index) {
+            Ok(()) => {
                 {
                     let mut core = self.core.lock().unwrap();
                     let _ = core.index.refresh_problem(&ws, slug);

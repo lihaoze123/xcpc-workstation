@@ -13,6 +13,7 @@ pub mod manifest;
 pub mod oj;
 pub mod render;
 pub mod runtime;
+mod safe_fs;
 pub mod tool;
 pub mod workspace;
 

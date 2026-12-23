@@ -1686,3 +1686,71 @@ fn unknown_timestamp_submissions_never_produce_1970_unlocks_or_fake_time_metrics
         "untimed ACs must not inflate max daily AC"
     );
 }
+
+#[test]
+fn manual_logs_union_workspace_tags_and_match_normalized_oj_urls() {
+    use xcpc_storage::CreateProblemOptions;
+
+    let ws_dir = TempDir::new().unwrap();
+    init_workspace(ws_dir.path()).unwrap();
+    let ws = Workspace::open(ws_dir.path(), false).unwrap();
+
+    // Workspace problem with tag "dp" and no external OJ sources.
+    ws.create_problem_with_options(
+        "p-union",
+        "Workspace Union Problem",
+        &CreateProblemOptions {
+            sources: vec![],
+            tags: vec!["dp".into()],
+            difficulty: Some(Difficulty::Medium),
+        },
+    )
+    .unwrap();
+
+    // Manual AC entry adds "greedy" (and repeats "dp") -> Union keeps both "dp" and "greedy".
+    let manual_local = TrainingLogEntry {
+        tags: vec!["greedy".into(), "dp".into()],
+        ..TrainingLogEntry::for_problem(
+            "2026-06-05T10:00:00Z",
+            Some("p-union".into()),
+            None,
+            TrainingLogStatus::Ac,
+        )
+    };
+    ws.append_training_log(&manual_local).unwrap();
+
+    // Seed an OJ submission with mixed-case URL and trailing slash.
+    let mut db = SyncDb::open_in_memory().unwrap();
+    let mut sub = make_sub(
+        "codeforces",
+        "cf-1900a",
+        "1900A",
+        "AC",
+        Some(1200),
+        &["greedy"],
+        Some("GNU C++20"),
+        1_780_000_000,
+        None,
+    );
+    sub.problem_url = Some("  HTTPS://Codeforces.COM/problemset/problem/1900/A/ ".into());
+    db.upsert_submissions("codeforces", &[sub], "2026-06-05T12:00:00Z")
+        .unwrap();
+
+    // Manual AC entry referencing only the normalized URL (plus title) with extra trailing slashes and a new tag.
+    let manual_url = TrainingLogEntry {
+        title: Some("CF 1900A".into()),
+        url: Some("https://codeforces.com/problemset/problem/1900/a///".into()),
+        tags: vec!["tree-dp".into()],
+        ..TrainingLogEntry::for_problem("2026-06-05T11:00:00Z", None, None, TrainingLogStatus::Ac)
+    };
+    ws.append_training_log(&manual_url).unwrap();
+
+    let prog = compute_progression(&db, Some(&ws), &ProgressionOptions::default()).unwrap();
+
+    // Union tag mode preserves workspace "dp" alongside manual "greedy" on p-union.
+    assert_eq!(find_node(&prog, "dp-linear").solves, 1);
+    assert_eq!(find_node(&prog, "greedy").solves, 2);
+    // Normalized URL matched the existing OJ submission and merged "tree-dp" into it without duplicating AC count.
+    assert_eq!(find_node(&prog, "dp-tree").solves, 1);
+    assert_eq!(find_ach(&prog, "ac-volume").current_value, 2);
+}

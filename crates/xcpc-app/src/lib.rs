@@ -736,6 +736,11 @@ impl AppController {
         )
     }
 
+    /// Reads an image/asset inside the active workspace as `{ mime_type, base64, width?, height? }`.
+    pub fn read_workspace_asset(&self, rel_path: String) -> JsonReportResultJs {
+        self.state.read_workspace_asset(&rel_path)
+    }
+
     // ---- Contest composition, overrides, stats, freeze & unfreeze ----------------------
 
     /// Loads full contest metadata and per-item effective/original values with override flags.
@@ -758,6 +763,18 @@ impl AppController {
     /// existing overrides on kept problems, and removing overrides for dropped problems.
     pub fn compose_contest(&self, id: String, problem_ids: Vec<String>) -> ActionResult {
         self.state.compose_contest(&id, &problem_ids)
+    }
+
+    /// Removes `problem_id` (and its contest-level overrides) from `contest_id`, re-labelling
+    /// the remaining problems `A..Z`. Works even when the removed or another referenced problem
+    /// directory is missing on disk; refuses frozen, archived, or read-only contests.
+    pub fn remove_problem_from_contest(
+        &self,
+        contest_id: String,
+        problem_id: String,
+    ) -> ActionResult {
+        self.state
+            .remove_problem_from_contest(&contest_id, &problem_id)
     }
 
     /// Partially updates `contests/<id>/contest.toml` metadata via `toml_edit`.
@@ -1203,6 +1220,44 @@ impl AppController {
     /// Updates `[package].runs` in `problem.toml` (`null` or `1` returns to single-run default).
     pub fn set_package_runs(&self, slug: String, runs: Option<u32>) -> ActionResult {
         self.state.set_package_runs(&slug, runs)
+    }
+
+    /// Appends a `[[attachment]]` entry to `problem.toml`.
+    pub fn add_package_attachment(
+        &self,
+        slug: String,
+        file: String,
+        name: Option<String>,
+    ) -> ActionResult {
+        self.state
+            .add_package_attachment(&slug, &file, name.as_deref())
+    }
+
+    /// Copies a local file into `problems/<slug>/attachments/` and registers it in `problem.toml`.
+    pub fn import_package_attachment(
+        &self,
+        slug: String,
+        src_path: String,
+        name: Option<String>,
+    ) -> ActionResult {
+        self.state
+            .import_package_attachment(&slug, &src_path, name.as_deref())
+    }
+
+    /// Updates or clears the optional export filename on the `index`-th `[[attachment]]`.
+    pub fn update_package_attachment_name(
+        &self,
+        slug: String,
+        index: u32,
+        name: Option<String>,
+    ) -> ActionResult {
+        self.state
+            .update_package_attachment_name(&slug, index as usize, name.as_deref())
+    }
+
+    /// Removes the `index`-th `[[attachment]]` entry from `problem.toml`.
+    pub fn remove_package_attachment(&self, slug: String, index: u32) -> ActionResult {
+        self.state.remove_package_attachment(&slug, index as usize)
     }
 
     /// Adds or updates a `[[subtask]]` entry in `problem.toml` (matched by `id`).
