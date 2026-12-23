@@ -16,9 +16,11 @@ import { SWITCH_THUMB, SWITCH_TRACK } from "../practice/companionStore";
 import {
   aiEnabled as globalAiEnabled,
   bumpAiConfigRevision,
+  info,
   preview,
   setAiEnabled as setGlobalAiEnabled,
 } from "../store";
+import { WorkspaceSkillsRow } from "../WorkspaceSkillsRow";
 import { MONO } from "../theme";
 import { showToast } from "../Toast";
 import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
@@ -1213,6 +1215,14 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
             </Each>
           </Section>
         </View>
+      </If>
+
+      <If when={Boolean(info().root) && !info().readOnly}>
+        <Section title={t("settings.ai.skillsTitle")}>
+          <SectionRow first>
+            <WorkspaceSkillsRow />
+          </SectionRow>
+        </Section>
       </If>
 
       {/* 获取模型列表勾选导入弹窗（B6：SPACE[20] 内边距、右上角 ×、description 放服务商名、方形勾选框、已添加行无勾选框） */}

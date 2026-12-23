@@ -91,7 +91,7 @@ export const en: Record<MessageKey, string> = {
   "workspaceSkills.copyFailed": "Could not copy the install command. Check clipboard permissions.",
   "newWorkspace.intentTrainingHint": "Use one long-lived workspace for personal practice. Practice logs, notes, and algorithm templates live in the workspace; OJ accounts and sync data are shared globally.",
   "newWorkspace.intentAuthoringHint": "Use a separate repository for team or contest authoring to write statements and editorials, compose contests, and export PDFs or packages.",
-  "newWorkspace.authoringHiddenHint": "Authoring hidden from sidebar. Re-enable anytime in Settings → Appearance.",
+  "newWorkspace.authoringHiddenHint": "Authoring hidden from sidebar. Re-enable anytime in Settings → Navigation.",
   "newWorkspace.includeExample": "Include example problems and contests",
   "newWorkspace.defaultTemplate": "Statement Layout",
   "newWorkspace.tpl.olympClassic": "XCPC Classic",
@@ -357,7 +357,15 @@ export const en: Record<MessageKey, string> = {
   "palette.action.resumeVp": "Resume VP: {name}",
 
   // ── Settings View ──────────────────────────────────────────────────────────
+  "settings.group.workspace": "Workspace",
+  "settings.group.practiceCode": "Practice & Code",
+  "settings.group.accountsTools": "Accounts & Tools",
+  "settings.group.preferences": "Preferences",
+  "settings.search.placeholder": "Search settings…",
+  "settings.search.empty": "No matching settings",
+  "settings.search.clear": "Clear search",
   "settings.nav.workspace": "Workspace",
+  "settings.nav.navigation": "Navigation",
   "settings.nav.layout": "Statement Layout",
   "settings.nav.accounts": "Accounts",
   "settings.nav.extensions": "Extensions",
@@ -368,6 +376,8 @@ export const en: Record<MessageKey, string> = {
   "settings.nav.editor": "Editor",
   "settings.nav.shortcuts": "Shortcuts",
   "settings.nav.about": "About",
+  "settings.accounts.scheduleTitle": "Contest Schedule",
+  "settings.ai.skillsTitle": "Workspace Agent Skills",
 
   "settings.workspace.title": "Current Workspace",
   "settings.workspace.desc": "Practice logs, notes, templates, problems, and contests live in the workspace; accounts and extensions are shared globally.",
@@ -1502,6 +1512,12 @@ export const en: Record<MessageKey, string> = {
   "settings.practice.scheduleReminderOption": "{minutes} min before",
   "settings.env.showAll": "Show all {count}",
   "settings.env.showProblemsOnly": "Problems only",
+  "settings.practice.workspaceSectionTitle": "Practice Workspace",
+  "settings.practice.editorSectionTitle": "External Editor & Config",
+  "settings.practice.editorConfigLabel": "Editor configuration",
+  "settings.practice.editorConfigHint": "Generate .vscode and clangd files in the practice root",
+  "settings.practice.editorConfigRegenerate": "Regenerate Config",
+  "settings.env.openPracticeSettings": "Open Practice Settings",
   "settings.env.editorRegenerate": "Regenerate",
 
   // ── Phase 11C: practice workbench & companion ─────────────────────────────

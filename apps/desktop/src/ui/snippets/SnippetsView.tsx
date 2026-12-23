@@ -951,7 +951,7 @@ function SnippetDetailPane(props: {
                       <Btn
                         variant="outline"
                         label={t("snippets.verify.goSettings")}
-                        onPress={() => goSettings("toolchain", { expandAdvanced: true })}
+                        onPress={() => goSettings("extensions")}
                       />
                     </If>
                   </View>
