@@ -2816,27 +2816,6 @@ fn build_export_context(ws: &Workspace, kind: &str, id: &str) -> Result<ExportCo
     }
 }
 
-/// Atomically writes `bytes` to `path` via a sibling temporary file + rename.
-pub fn atomic_write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    static TMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    std::fs::create_dir_all(parent)?;
-    let file_name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "output".to_owned());
-    let nonce = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let tmp_name = format!(".{file_name}.tmp.{}.{nonce}", std::process::id());
-    let tmp_path = parent.join(tmp_name);
-    std::fs::write(&tmp_path, bytes)?;
-    if let Err(err) = std::fs::rename(&tmp_path, path) {
-        let _ = std::fs::remove_file(&tmp_path);
-        return Err(err);
-    }
-    Ok(())
-}
-
 // ---- Phase 4D: Synchronous Plugin KV Bridge & `notify` Hot Reload Watcher --------------
 
 impl State {
