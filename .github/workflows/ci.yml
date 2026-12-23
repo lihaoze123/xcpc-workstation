@@ -5,6 +5,11 @@ on:
     branches: [main, dev]
   pull_request:
     branches: [main, dev]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -13,9 +18,53 @@ env:
   NSH_VERSION: "0.10.1"
 
 jobs:
+  changes:
+    name: Detect changed paths
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      rust: ${{ steps.filter.outputs.rust }}
+      desktop: ${{ steps.filter.outputs.desktop }}
+    steps:
+      - name: Checkout repository (push)
+        if: github.event_name == 'push'
+        uses: actions/checkout@v4
+
+      - name: Filter changed paths
+        id: filter
+        if: github.event_name != 'workflow_dispatch'
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            rust:
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - '.cargo/**'
+              - 'crates/**'
+              - 'tests/**'
+              - 'scripts/fetch-bundled-fonts.py'
+              - '.github/workflows/ci.yml'
+            desktop:
+              - 'apps/desktop/**'
+              - '!apps/desktop/README.md'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - '.cargo/**'
+              - 'crates/**'
+              - 'tests/**'
+              - 'scripts/fetch-bundled-fonts.py'
+              - '.github/workflows/ci.yml'
+
   rust-core:
     name: Rust Core (clippy & test)
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
+    env:
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: clang
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
     steps:
       - uses: actions/checkout@v4
 
@@ -23,10 +72,11 @@ jobs:
         with:
           components: clippy
 
-      - name: Install CJK & Latin Modern fonts
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends fonts-noto-cjk lmodern libssl-dev pkg-config
+      - name: Install mold linker
+        uses: taiki-e/install-action@mold
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@nextest
 
       - name: Cache bundled fonts
         uses: actions/cache@v4
@@ -34,42 +84,57 @@ jobs:
           path: ~/.cache/xcpc-bundled-fonts
           key: xcpc-bundled-fonts-${{ runner.os }}-v3
 
+      - name: Cache SC CJK fonts
+        id: cache-cjk-fonts
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/xcpc-ci-cjk-fonts
+          key: xcpc-ci-cjk-fonts-${{ runner.os }}-v1
+
+      - name: Fetch SC CJK fonts
+        if: steps.cache-cjk-fonts.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$HOME/.cache/xcpc-ci-cjk-fonts"
+          curl -fsSL "https://github.com/notofonts/noto-cjk/raw/main/Serif/OTF/SimplifiedChinese/NotoSerifCJKsc-Regular.otf" \
+            -o "$HOME/.cache/xcpc-ci-cjk-fonts/NotoSerifCJKsc-Regular.otf"
+          curl -fsSL "https://github.com/notofonts/noto-cjk/raw/main/Serif/OTF/SimplifiedChinese/NotoSerifCJKsc-Bold.otf" \
+            -o "$HOME/.cache/xcpc-ci-cjk-fonts/NotoSerifCJKsc-Bold.otf"
+          curl -fsSL "https://github.com/notofonts/noto-cjk/raw/main/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf" \
+            -o "$HOME/.cache/xcpc-ci-cjk-fonts/NotoSansCJKsc-Regular.otf"
+          curl -fsSL "https://github.com/notofonts/noto-cjk/raw/main/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Bold.otf" \
+            -o "$HOME/.cache/xcpc-ci-cjk-fonts/NotoSansCJKsc-Bold.otf"
+
       - name: Fetch bundled fonts
         run: |
           python3 scripts/fetch-bundled-fonts.py "$HOME/.cache/xcpc-bundled-fonts"
-          echo "XCPC_FONT_DIRS=/usr/share/texmf/fonts/opentype/public/lm:$HOME/.cache/xcpc-bundled-fonts:/usr/share/fonts/opentype/noto" >> "$GITHUB_ENV"
+          echo "XCPC_FONT_DIRS=$HOME/.cache/xcpc-bundled-fonts:$HOME/.cache/xcpc-ci-cjk-fonts" >> "$GITHUB_ENV"
 
       - uses: Swatinem/rust-cache@v2
 
       - name: Clippy
-        run: cargo clippy --workspace --exclude xcpc-desktop --all-targets -- -D warnings
+        run: cargo clippy --config 'profile.dev.package."*".opt-level=1' --workspace --exclude xcpc-desktop --all-targets -- -D warnings
 
       - name: Unit & integration tests
-        run: cargo test --workspace --exclude xcpc-desktop
+        run: |
+          cargo nextest run --config 'profile.dev.package."*".opt-level=1' --workspace --exclude xcpc-desktop
+          cargo test --doc --config 'profile.dev.package."*".opt-level=1' --workspace --exclude xcpc-desktop
 
   desktop:
     name: Desktop (nsh check & test)
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.desktop == 'true'
     runs-on: ubuntu-24.04
     steps:
-      - name: Free disk space on runner
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h
-
       - uses: actions/checkout@v4
 
       - uses: dtolnay/rust-toolchain@stable
 
-      - name: Install GTK4 / WebKitGTK 6.0 & font dependencies
+      - name: Install GTK4 / WebKitGTK 6.0 dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libgtk-4-dev \
-            libwebkitgtk-6.0-dev \
-            libssl-dev \
-            pkg-config \
-            fonts-noto-cjk \
-            lmodern
+            libwebkitgtk-6.0-dev
 
       - name: Cache bundled fonts
         uses: actions/cache@v4
@@ -77,10 +142,30 @@ jobs:
           path: ~/.cache/xcpc-bundled-fonts
           key: xcpc-bundled-fonts-${{ runner.os }}-v3
 
+      - name: Cache SC CJK fonts
+        id: cache-cjk-fonts
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/xcpc-ci-cjk-fonts
+          key: xcpc-ci-cjk-fonts-${{ runner.os }}-v1
+
+      - name: Fetch SC CJK fonts
+        if: steps.cache-cjk-fonts.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$HOME/.cache/xcpc-ci-cjk-fonts"
+          curl -fsSL "https://github.com/notofonts/noto-cjk/raw/main/Serif/OTF/SimplifiedChinese/NotoSerifCJKsc-Regular.otf" \
+            -o "$HOME/.cache/xcpc-ci-cjk-fonts/NotoSerifCJKsc-Regular.otf"
+          curl -fsSL "https://github.com/notofonts/noto-cjk/raw/main/Serif/OTF/SimplifiedChinese/NotoSerifCJKsc-Bold.otf" \
+            -o "$HOME/.cache/xcpc-ci-cjk-fonts/NotoSerifCJKsc-Bold.otf"
+          curl -fsSL "https://github.com/notofonts/noto-cjk/raw/main/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf" \
+            -o "$HOME/.cache/xcpc-ci-cjk-fonts/NotoSansCJKsc-Regular.otf"
+          curl -fsSL "https://github.com/notofonts/noto-cjk/raw/main/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Bold.otf" \
+            -o "$HOME/.cache/xcpc-ci-cjk-fonts/NotoSansCJKsc-Bold.otf"
+
       - name: Fetch bundled fonts
         run: |
           python3 scripts/fetch-bundled-fonts.py "$HOME/.cache/xcpc-bundled-fonts"
-          echo "XCPC_FONT_DIRS=/usr/share/texmf/fonts/opentype/public/lm:$HOME/.cache/xcpc-bundled-fonts:/usr/share/fonts/opentype/noto" >> "$GITHUB_ENV"
+          echo "XCPC_FONT_DIRS=$HOME/.cache/xcpc-bundled-fonts:$HOME/.cache/xcpc-ci-cjk-fonts" >> "$GITHUB_ENV"
 
       - name: Cache NSH CLI
         id: cache-nsh
@@ -111,22 +196,27 @@ jobs:
           restore-keys: |
             nshms-${{ runner.os }}-
 
+      - name: Seed NSH Rust workspace
+        run: |
+          mkdir -p apps/desktop/.nsh/rust
+          test -f apps/desktop/.nsh/rust/Cargo.lock || cp Cargo.lock apps/desktop/.nsh/rust/Cargo.lock
+
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
             . -> target
-            apps/desktop/.nsh/rust -> apps/desktop/.nsh/rust/target
+            apps/desktop/.nsh/rust -> target
 
       - name: Type check & headless tests
         working-directory: apps/desktop
         run: |
-          mkdir -p .nsh/rust
-          test -f .nsh/rust/Cargo.lock || cp ../../Cargo.lock .nsh/rust/Cargo.lock
           nsh check
           nsh test
 
   macos:
     name: macOS arm64 (Rust & Desktop)
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || ((github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'run-macos')) && (needs.changes.outputs.rust == 'true' || needs.changes.outputs.desktop == 'true'))
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -175,22 +265,27 @@ jobs:
           restore-keys: |
             nshms-${{ runner.os }}-
 
+      - name: Seed NSH Rust workspace
+        run: |
+          mkdir -p apps/desktop/.nsh/rust
+          test -f apps/desktop/.nsh/rust/Cargo.lock || cp Cargo.lock apps/desktop/.nsh/rust/Cargo.lock
+
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
             . -> target
-            apps/desktop/.nsh/rust -> apps/desktop/.nsh/rust/target
+            apps/desktop/.nsh/rust -> target
 
       - name: Clippy
+        if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.rust == 'true'
         run: cargo clippy --workspace --exclude xcpc-desktop --all-targets -- -D warnings
 
       - name: Unit & integration tests
+        if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.rust == 'true'
         run: cargo test --workspace --exclude xcpc-desktop
 
       - name: Desktop type check & headless tests
         working-directory: apps/desktop
         run: |
-          mkdir -p .nsh/rust
-          test -f .nsh/rust/Cargo.lock || cp ../../Cargo.lock .nsh/rust/Cargo.lock
           nsh check
           nsh test
