@@ -1479,12 +1479,20 @@ impl InfoService {
         let (final_rank, final_medal, solved_count, penalty_minutes) = standings
             .virtual_row
             .as_ref()
-            .map(|vr| (vr.rank, vr.medal, vr.solved, vr.penalty_minutes))
+            .map(|vr| {
+                (
+                    vr.official_rank.or(vr.rank),
+                    vr.medal,
+                    vr.solved,
+                    vr.penalty_minutes,
+                )
+            })
             .unwrap_or((None, None, 0, 0));
 
         let mut updated = session.clone();
         updated.ended_at = Some(now_unix_secs());
         updated.elapsed_seconds = final_elapsed;
+        updated.apply_freeze = false;
         updated.final_rank = final_rank;
         updated.final_medal = final_medal;
         updated.solved_count = solved_count;
@@ -1526,43 +1534,18 @@ impl InfoService {
             .get_vp_session(session_id)?
             .ok_or_else(|| InfoError::NotFound(format!("VP session not found: {session_id}")))?;
         let runs = self.db.list_vp_runs(session_id)?;
-        let data = self.load_board_contest_data(&session.contest_id, false)?;
-
-        let final_elapsed =
-            elapsed_seconds.unwrap_or(session.elapsed_seconds.max(data.meta.duration_seconds));
-        let opts = StandingsOptions {
-            cutoff_seconds: None,
-            apply_freeze: false,
-            rule_set: session.rule_set,
-            group_filter: None,
-            team_query: None,
-            org_query: None,
-            virtual_team: Some((session.team_name.as_str(), runs.as_slice())),
-        };
-        let standings = compute_standings(&data, &opts);
-
-        let (final_rank, final_medal, solved_count, penalty_minutes) = standings
-            .virtual_row
-            .as_ref()
-            .map(|vr| (vr.rank, vr.medal, vr.solved, vr.penalty_minutes))
-            .unwrap_or((None, None, 0, 0));
-
-        let updated = self.db.finish_vp_session(
+        let mut summary = self.compute_vp_finish_from_session(&session, &runs, elapsed_seconds)?;
+        let ended_at = summary.session.ended_at.unwrap_or_else(now_unix_secs);
+        summary.session = self.db.finish_vp_session(
             session_id,
-            now_unix_secs(),
-            final_elapsed,
-            final_rank,
-            final_medal,
-            solved_count,
-            penalty_minutes,
+            ended_at,
+            summary.session.elapsed_seconds,
+            summary.session.final_rank,
+            summary.session.final_medal,
+            summary.session.solved_count,
+            summary.session.penalty_minutes,
         )?;
-
-        let upsolve_recommendations = standings.upsolve_recommendations.clone();
-        Ok(VpFinishSummary {
-            session: updated,
-            standings,
-            upsolve_recommendations,
-        })
+        Ok(summary)
     }
 
     pub fn delete_vp_session(&self, session_id: &str) -> Result<bool> {
