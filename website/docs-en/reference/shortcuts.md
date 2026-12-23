@@ -6,7 +6,7 @@ title: Keyboard Shortcuts
 
 Press `Ctrl+/` (`⌘+/` on macOS) anywhere in the desktop app to open the searchable **Keyboard Shortcuts** overlay, or browse the complete list under **Settings → Shortcuts**.
 
-> **Cross-platform modifier keys**: The tables below use Linux/Windows `Ctrl` notation. On macOS, shortcuts marked with `Ctrl` automatically map to `⌘` (Command), except for the diagnostics window shortcut `Ctrl+Shift+D`.
+> **Cross-platform modifier keys**: The tables below use Linux/Windows `Ctrl` notation. On macOS, shortcuts marked with `Ctrl` automatically map to `⌘` (Command), except for the diagnostics window shortcut `Ctrl+Shift+D` and the practice window contest switchers `Ctrl+Tab` / `Ctrl+Shift+Tab`.
 
 ---
 
@@ -22,7 +22,7 @@ Press `Ctrl+/` (`⌘+/` on macOS) anywhere in the desktop app to open the search
 | Close overlay or go back | `Esc` | Global. |
 
 !!! note "Settings Convergence & Collapsible Authoring Groups"
-    **Sidebar Navigation** and **Editor Typography** are merged into **Settings → Appearance**. When the **Authoring** space is hidden, **Layout** is also hidden from Settings (9 items total; 10 when Authoring is visible), and authoring-specific shortcut groups collapse automatically in `Ctrl+/` and **Settings → Shortcuts** (searching still matches and expands them).
+    **Sidebar Navigation** and **Editor Typography** are merged into **Settings → Appearance**. When the **Authoring** space is hidden, **Statement Layout** is also hidden from Settings (9 items total; 10 when Authoring is visible), and authoring-specific shortcut groups collapse automatically in `Ctrl+/` and **Settings → Shortcuts** (searching still matches and expands them).
 
 ---
 
@@ -34,7 +34,20 @@ All shortcuts below work in both the expanded view and the compact 96pt pill mod
 | :--- | :--- | :--- |
 | Compile & run all samples | `Ctrl+Enter` | Compiles and runs all local samples with the current limits and checker. |
 | Copy bundled submission code | `Ctrl+Shift+C` | Expands `#include "snippets.h"` dependencies and copies a single-file submission to the clipboard. |
-| Switch to next contest problem | `Ctrl+Tab` | Cycles across problems belonging to the same contest. |
+| Switch to next / previous contest problem | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Cycles forward or backward across problems belonging to the same contest. |
+
+---
+
+## Practice List, Notes & Local VP
+
+| Action | Shortcut | Scope & Notes |
+| :--- | :--- | :--- |
+| Open selected problem | `Enter` | Training → Practice (opens the selected problem in the floating practice window). |
+| Clear multi-selection | `Esc` | Training → Practice (when multiple items are selected). |
+| Expand top note composer | `n` | Notes (when not editing). |
+| Publish new note / finish inline editing | `Ctrl+Enter` | Notes composer and inline card editor. |
+| Toggle problem status popover | `A`–`Z` | Local VP timer view (opens or closes the popover for that problem letter). |
+| Record AC / WA | `Enter` / `W` | Local VP timer view (while a problem popover is open). |
 
 ---
 
@@ -45,6 +58,7 @@ All shortcuts below work in both the expanded view and the compact 96pt pill mod
 | New Problem | `Ctrl+N` | Problem list (writable workspace). |
 | New Contest | `Ctrl+Shift+N` | Contest list (writable workspace). |
 | Focus Search | `Ctrl+F` | Problem list. |
+| Select all visible problems | `Ctrl+A` | Problem list (when not editing). |
 | Next item | `j` | Problems, Contests, Snippets, and Info Feed lists (when no input is focused). |
 | Previous item | `k` | Problems, Contests, Snippets, and Info Feed lists (when no input is focused). |
 

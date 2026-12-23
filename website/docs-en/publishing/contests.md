@@ -40,6 +40,7 @@ sample-layout = "wide"            # Per-problem template option override
 
 - **Automatic Sync**: Fixing a typo or updating a sample in the problem library immediately updates every **unfinalized** contest that references that problem.
 - **Automatic Label Reordering**: Reordering problems by dragging in the desktop app or via the CLI automatically reassigns labels `A`, `B`, `C`, … up to a maximum of 26 problems (`A`–`Z`).
+- **Removing a Problem from a Draft Contest**: Right-click any problem in the contest view or Publishing Studio outline and select **Remove from Contest** (available only for draft, unlocked contests). If the problem has contest-level overrides, a confirmation prompt appears before clearing them; remaining problems are automatically re-lettered `A`–`Z`, while the problem itself remains intact in the library.
 - **Allowed Overrides**:
   - Metadata: `title`, `limits` (`time` / `memory` / `input` / `output`)
   - Per-problem template options: `[problem.options.<template>]` (e.g., `show-metadata`, `sample-layout`, `prob-type`)

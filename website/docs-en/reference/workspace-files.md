@@ -10,7 +10,7 @@ XCPC Workstation uses an **open directory as the single source of truth**. Pract
 
 ---
 
-## Workspace Directory Layout &amp; Multi-Machine Git Sync
+## Workspace Directory Layout & Multi-Machine Git Sync
 
 XCPC Workstation uses a **global baseline + workspace override** storage model: your machine-local `<dataDir>` always serves as the default baseline, and matching files inside an open workspace take precedence. Only portable, credential-free, path-independent data is written into a workspace; secrets (OS keychain), machine-specific absolute paths, and rebuildable caches stay strictly local.
 
@@ -48,8 +48,8 @@ XCPC Workstation uses a **global baseline + workspace override** storage model: 
 
 ### Multi-Machine Git Sync Guide
 
-1. **Automatic Activation &amp; Clean Authoring Repos**:
-   - Personal workspaces created via **Quick Start** or **New Workspace → Practice &amp; Training** automatically create and activate `.xcpc/profile.toml`. Multi-author contest repositories created via **Authoring &amp; Publishing** or `xcpc init` do not create `.xcpc/` personal config by default.
+1. **Automatic Activation & Clean Authoring Repos**:
+   - Personal workspaces created via **Quick Start** or **New Workspace → Practice & Training** automatically create and activate `.xcpc/profile.toml`. Multi-author contest repositories created via **Authoring & Publishing** or `xcpc init` do not create `.xcpc/` personal config by default.
    - Toggle workspace config persistence anytime in **Settings → Workspace** (**Save personal settings in this workspace (`.xcpc/`)**). If an older `.gitignore` ignores all of `.xcpc/`, change that line to `.xcpc/cache/` to track personal settings in Git.
 2. **Cloning on a New Machine**:
    - Open your cloned workspace to restore VP history (`training/vp/*.json`), your C++ skeleton (`practice/template.cpp`), practice path templates, appearance/sidebar preferences, public OJ handles, and custom feeds automatically.
@@ -69,7 +69,7 @@ XCPC Workstation uses a **global baseline + workspace override** storage model: 
 
 ---
 
-## 1. `<dataDir>/practice.toml` (Global Practice &amp; Receiver Baseline)
+## 1. `<dataDir>/practice.toml` (Global Practice & Receiver Baseline)
 
 Located in the user's global data directory at `<dataDir>/practice.toml` (optional, stored outside the workspace and never committed to Git). Serves as the machine-local baseline; when a workspace activates `.xcpc/profile.toml` or provides `practice/template.cpp`, portable fields and the code skeleton override this baseline (machine-specific paths `root_dir` and `editor_command` remain strictly local). Managed via **Settings → Practice** in the desktop app and shared with the `xcpc practice`, `xcpc run`, and `xcpc stress` CLI commands.
 
@@ -106,7 +106,7 @@ editor_preset = "vscode"
 
 ## 2. `practice/**/meta.toml` (Per-Problem Practice Metadata)
 
-Located inside each local practice directory (e.g. `practice/codeforces/1999/A/meta.toml`). Created and updated automatically by Competitive Companion ingestion, `xcpc practice init`, or the floating practice window; unknown fields are preserved on round-trips.
+Located inside each local practice directory (e.g. `practice/codeforces/1999/A/meta.toml`). Created and updated automatically by Competitive Companion ingestion, `xcpc practice new` / `xcpc practice open`, or the floating practice window; unknown fields are preserved on round-trips.
 
 ### Fields
 
@@ -361,7 +361,7 @@ api_key_env = "OPENAI_API_KEY"
 
 ---
 
-## 11. `<dataDir>/theme.toml` &amp; `.xcpc/theme.toml` (Appearance Theme Configuration)
+## 11. `<dataDir>/theme.toml` & `.xcpc/theme.toml` (Appearance Theme Configuration)
 
 Located in the user's global data directory at `<dataDir>/theme.toml` (optional, never committed to Git) as the baseline. When an optional `<workspace>/.xcpc/theme.toml` is present, its `[colors.*]`, `[editor]`, and `[radius]` fields layer on top of the global baseline (with `appearance.theme_preset` in `.xcpc/profile.toml` taking precedence for the active preset). Switching presets in **Settings → Appearance** atomically updates the preset while preserving comments and manual overrides.
 
@@ -521,6 +521,7 @@ Located at `problems/<slug>/problem.toml`. The directory name `<slug>` is the pe
 | `[[subtask]]` | `table[]` | OI subtasks: `id` (required), `score` (non-negative integer, required), `depends` (list of dependency subtask IDs), `scoring` (`"min"` for all-or-nothing or `"sum"` for proportional scoring; defaults to `"min"`). |
 | `[[test]]` | `table[]` | Test declarations: hand-written `file` (e.g. `"tests/hand-01.in"`) or generator `gen` (mapping to `generators/<gen>.cpp`) + `args` (supports `{i}` expansion over `1..=repeat`), `repeat`, `tag`, `name`, `sample` (writes back to `samples/` when `true`), `subtask`. |
 | `[solutions.<name>]` | `table` | Solution declaration (mapping to `solutions/<name>.cpp`): `main` (whether this is the main reference solution), `expect` (expected verdict, e.g. `"AC"` or `["WA", "TLE"]`), `tags` (run only on tests matching these tags), `score` (expected total score, integer or `[min, max]`), `subtasks` (map of subtask ID to expected verdict). |
+| `[[attachment]]` | `table[]` | Problem attachments: `file` (required, path relative to the problem directory) and `name` (optional custom filename placed under `additional_file/` on Hydro export; defaults to the source filename). |
 
 > **Functional interactive `grader/` directory convention**: Placing `grader.cpp` (the judging grader linked against contestant solutions) and header files (`*.h` / `*.hpp`) under `problems/<slug>/grader/` automatically enables functional interactive judging (combinable with `interactor.cpp` for dual-process mode). You may optionally include `grader/sample_grader.cpp` as the local debugging grader distributed to contestants.
 

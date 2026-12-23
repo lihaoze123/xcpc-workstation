@@ -1,6 +1,6 @@
 # Publishing Studio
 
-The Publishing Studio is the core writing and typesetting environment of XCPC Workstation: the left sidebar shows the problem outline and contest overview, the center pane hosts the statement and editorial editor (WYSIWYG by default, one click away from the Markdown source), and the right pane renders a tiled, incremental live preview powered by the native Typst engine. Both single-problem editing and full-contest editing share this same studio interface.
+The Publishing Studio is the core writing and typesetting environment of XCPC Workstation: the left sidebar shows the problem outline and contest overview, the center pane hosts the statement and editorial editor (WYSIWYG by default, one click away from the Markdown source), and the right pane renders a native Typst live preview (using the Vello GPU vector preview by default when available with automatic CPU tiled fallback, supporting `0.1`–`24`x zoom and smooth 2D panning). Both single-problem editing and full-contest editing share this same studio interface.
 
 ![XCPC Workstation Publishing Studio: outline sidebar, editor, and live preview](../assets/images/studio.png)
 
@@ -49,7 +49,7 @@ Images without a `{width=...}` attribute are typeset inline.
 
 ### WYSIWYG Statement Paper
 
-Statements and editorials open on a streamlined block-based rich text paper by default: headings, lists, tables, and code blocks show as typeset, inline `$...$` and display `$$...$$` math render instantly via native KaTeX, and clicking a formula edits its TeX in place. Hover the `+` to the left of a block to add a block below it with the `/` menu open; selecting text brings up a format bar (bold, italic, inline code, inline math, link).
+Statements and editorials open on a block-based rich text paper by default: headings, lists, tables, and code blocks show as typeset, inline `$...$` and display `$$...$$` math render instantly via native KaTeX, and clicking a formula edits its TeX in place. Hover the `+` to the left of a block to add a block below it with the `/` menu open; selecting text brings up a format bar (bold, italic, inline code, inline math, link).
 
 The file on disk stays the same `.md`: switching between the block editor and source mode is a lossless round-trip—opening or switching modes never rewrites the file, and only real edits are saved atomically as canonical Markdown.
 
@@ -77,7 +77,7 @@ Open **Assets** from the image item of the `/` menu or the Properties panel to m
 
 ## Focus Mode, Split Export & Bilingual Writing
 
-- **Focus Mode**: Collapse both the left outline and right preview with one click to leave a centered editing paper. Outside **Focus Mode**, you can also toggle the right preview pane independently.
+- **Focus Mode & Contest Outline**: Collapse both the left outline and right preview with one click to leave a centered editing paper. Outside **Focus Mode**, you can also toggle the right preview pane independently. In a draft (unlocked) contest outline, right-click any problem and choose **Remove from Contest** to drop it from the contest (prompting first if contest overrides exist, clearing overrides, re-lettering remaining problems `A`–`Z`, and keeping the problem in the library).
 - **Split Export Button**: The studio top bar provides a split export button—click the primary action to export the current view as PDF (`Ctrl+E`), or open the dropdown arrow to export statement PDF, editorial PDF, per-page PNGs, or inspect the generated Typst source.
 - **Bilingual Writing**: A single problem directory can hold both `statement.zh.md` and `statement.en.md` (or a single `statement.md`) while sharing one set of `samples/`, limits, and `assets/`. Switch contest language in **Properties → Info** (or the `language` field in `contest.toml`), or pass `--language` when building a single problem via CLI; the engine selects the corresponding statement file and adapts template headings and limit labels automatically.
 

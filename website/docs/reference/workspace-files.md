@@ -106,7 +106,7 @@ editor_preset = "vscode"
 
 ## 2. `practice/**/meta.toml`（单题做题元数据）
 
-位于每个本地做题目录内（如 `practice/codeforces/1999/A/meta.toml`），由 Competitive Companion 接题、`xcpc practice init` 或桌面端做题小窗自动生成并维护，未知字段在读写往返时原样保留。
+位于每个本地做题目录内（如 `practice/codeforces/1999/A/meta.toml`），由 Competitive Companion 接题、`xcpc practice new` / `xcpc practice open` 或桌面端做题小窗自动生成并维护，未知字段在读写往返时原样保留。
 
 ### 字段说明
 
@@ -521,6 +521,7 @@ body-size = "11pt"
 | `[[subtask]]` | `table[]` | OI 子任务：`id`（必填）、`score`（非负整数，必填）、`depends`（依赖子任务 ID 列表）、`scoring`（`"min"` 捆绑计分或 `"sum"` 均分，默认 `"min"`）。 |
 | `[[test]]` | `table[]` | 测试点声明：手工文件 `file`（如 `"tests/hand-01.in"`）或生成器 `gen`（对应 `generators/<gen>.cpp`）+ `args`（支持 `{i}` 展开为 `1..=repeat`）、`repeat`、`tag`、`name`、`sample`（`true` 时写回 `samples/`）、`subtask`。 |
 | `[solutions.<name>]` | `table` | 解法声明（对应 `solutions/<name>.cpp`）：`main`（是否为主标程）、`expect`（期望结论，如 `"AC"` 或 `["WA", "TLE"]`）、`tags`（仅在匹配标签的测试点上运行）、`score`（期望总分，整数或 `[min, max]`）、`subtasks`（按子任务 ID 映射期望结论）。 |
+| `[[attachment]]` | `table[]` | 题目附件声明：`file`（必填，相对于题目目录的文件路径）、`name`（可选，导出 Hydro 数据包时写入 `additional_file/` 的自定义文件名，省略时使用原文件名）。 |
 
 > **函数式交互题 `grader/` 目录约定**：在 `problems/<slug>/grader/` 下放置 `grader.cpp`（评测链接用交互库）与头文件 `*.h` / `*.hpp` 即自动启用函数式交互评测（可与 `interactor.cpp` 组合为双进程模式）；可选提供 `grader/sample_grader.cpp` 作为下发给选手的本地调试交互库。
 
@@ -563,7 +564,7 @@ expect = ["TLE", "WA"]
 
 ## 16. `contest.toml`（比赛组卷与覆写）
 
-位于 `contests/<id>/contest.toml`。比赛采用**活引用**机制引用题库中的题目；`[[problem]]` 覆写仅允许修改元数据与单题模板选项，不覆写题面正文、样例或配图。
+位于 `contests/<id>/contest.toml`。比赛通过**活引用**关联题库中的题目；`[[problem]]` 覆写仅允许修改元数据与单题模板选项，不覆写题面正文、样例或配图。
 
 ### 字段说明
 
