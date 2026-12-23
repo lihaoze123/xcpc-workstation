@@ -4,18 +4,20 @@ Pick the track that matches what you want to do first — you can get up and run
 
 ## Track 1: Competitive Programming Practice & Review (Recommended)
 
+Follow the three steps below to initialize a personal workspace, configure local sample judging, and set up review workflows.
+
 ### 1. Create a Personal Workspace & Complete the 3-Step Checklist
 
 1. Click **Quick Start** on the welcome page to open your default personal workspace. To choose a directory, click **Open Folder…** (`Ctrl+O`). Existing workspaces open directly. Empty folders initialize automatically. Other non-empty folders require confirmation. To choose a workspace type, use the dropdown next to **Open Folder…** and select **New Workspace… → Practice & Training**. This enables portable settings (`.xcpc/profile.toml`) for Git sync and hides **Authoring**. You can restore it under **Settings → Appearance**. Without a workspace, you can still browse schedules, standings, the directory, and installed offline wikis in **Info**.
-2. In a newly created blank personal workspace, **Training → Overview** displays a **3-step skippable onboarding checklist** (click **Skip** at the top right anytime to go straight to the overview):
-   - **Step 1 — Extensions & OJ Accounts**: Install the **Competitor Recommended Pack** in one click with a single combined permission confirmation (popular OJ sync plugins, open standings sources, the OI-wiki offline pack, and Graph Editor), then enter your Codeforces / AtCoder handles or add Luogu, NowCoder, and QOJ in place.
-   - **Step 2 — External Editor & Browser Capture**: Choose your external editor preset (VS Code, Cursor, Neovim, CLion, or a custom command) and optionally turn on the localhost-only Browser Capture toggle (off by default, listening on `127.0.0.1:10043`).
-   - **Step 3 — Compiler Check & First Problem**: Automatically checks your local `g++` / `clang++` toolchain (offering one-click editor config generation when ready, or concise OS-specific install commands when missing), then paste any problem URL or enter a title to open your first problem in the floating practice window.
-3. Once verified, incremental sync starts automatically. Open **Training → Overview** for your past-year heatmap, 5-level self-rated difficulty distribution, tag breakdown, and per-OJ Rating curves, and explore **Skill Tree**, **Problem Sheets**, and **Achievements** in the same space. You can adjust any setting later under **Settings → Accounts / Extensions / Practice**.
+2. In a newly created blank personal workspace, **Training → Overview** displays a 3-step skippable onboarding checklist (click **Skip** at the top right anytime to go straight to the overview):
+   - Step 1 (Extensions & OJ Accounts): Install the **Competitor Recommended Pack** in one click with a single combined permission confirmation (popular OJ sync plugins, open standings sources, the OI-wiki offline pack, and Graph Editor), then enter your Codeforces / AtCoder handles or add Luogu, NowCoder, and QOJ in place.
+   - Step 2 (External Editor & Browser Capture): Choose your external editor preset (VS Code, Cursor, Neovim, CLion, or a custom command) and optionally turn on the localhost-only Browser Capture toggle (off by default, listening on `127.0.0.1:10043`).
+   - Step 3 (Compiler Check & First Problem): Automatically checks your local `g++` / `clang++` toolchain (offering one-click editor config generation when ready, or concise OS-specific install commands when missing), then paste any problem URL or enter a title to open your first problem in the floating practice window.
+3. Once verified, incremental sync starts automatically. Open **Training → Overview** for your past-year heatmap, 5-level self-rated difficulty distribution, tag breakdown, and per-OJ rating curves, and track progress across **Training → Skill Tree**, **Training → Achievements**, and Problem Sheets in the **Training → Practice** sidebar. Adjust any setting later under **Settings → Accounts**, **Settings → Extensions**, and **Settings → Practice**.
 
 ### 2. Browser Capture & Floating Practice Window
 
-After completing [C++ & Editor Environment](./cpp-environment.md), run through your daily solving loop:
+After completing [C++ & Editor Environment](./cpp-environment.md), run through your daily solving workflow:
 
 1. Open any supported problem page (Codeforces, AtCoder, Luogu, NowCoder, QOJ, etc.) and click the **Competitive Companion** browser icon. The problem and its sample cases are captured into **Training → Practice** and a local practice directory is created automatically.
 2. Open the pinned **floating practice window** alongside VS Code / Cursor editing `main.cpp`:
@@ -26,11 +28,11 @@ After completing [C++ & Editor Environment](./cpp-environment.md), run through y
 ### 3. Local VP, Offline Wiki & Rich Notes Review
 
 1. Switch to **Info**:
-   - **Schedule / Directory / Feeds**: Check upcoming contests, maintain favorite links and group IDs, and read official announcements plus custom RSS / Atom / JSON Feeds with `j` / `k` keyboard navigation.
-   - **Boards & Local VP**: Install a standings source via **Get More** or import local `.srk.json` / XCPCIO / CLICS files. Open any spoiler-free contest page and click **Start VP** for a 5-hour live frozen simulation with pinned team-row keyboard scoring, post-contest unfreeze, and suggested upsolve order.
-   - **Offline Wiki**: Install an offline knowledge pack or mount a local `git clone` of OI-wiki / CP-Algorithms for millisecond full-text search and offline KaTeX rendering.
+   - Schedule, Directory, and Feeds: Check upcoming contests, maintain favorite links and group IDs, and read official announcements plus custom RSS / Atom / JSON Feeds with `j` / `k` keyboard navigation.
+   - Boards & Local VP: Install a standings source via **Get More** or import local `.srk.json` / XCPCIO / CLICS files. Open any spoiler-free contest page and click **Start VP** for a 5-hour live frozen simulation with pinned team-row keyboard scoring, post-contest unfreeze, and suggested upsolve order.
+   - Offline Wiki: Install an offline knowledge pack or mount a local `git clone` of OI-wiki / CP-Algorithms for millisecond full-text search and offline KaTeX rendering.
 2. Switch to **Notes**: Write ideas, mistake logs, and VP postmortems in a timeline stream with KaTeX math, `/` slash commands, `#tag` filters, and `@` links to problems, VPs, wiki pages, skill nodes, and snippets. Promote reusable code blocks into **Snippets** in one click, and typeset a print-grade **Team Reference Document (TRD)** before contests.
-3. Toggle the **Built-in AI Companion Panel** on the right anytime to ask directly about the problem, snippet, note, or VP currently open (e.g., "check edge cases in this solution", "review this VP") — or turn off the master switch in **Settings → AI** for zero UI trace.
+3. Toggle the **Built-in AI Companion Panel** on the right anytime to ask directly about the problem, snippet, note, or VP currently open (e.g., "check edge cases in this solution", "review this VP"), or turn off the master switch in **Settings → AI** to hide all AI entry points.
 
 ---
 
@@ -38,7 +40,7 @@ After completing [C++ & Editor Environment](./cpp-environment.md), run through y
 
 1. On the welcome page or under **Settings → Workspace**, open the dropdown next to **Open Folder…** and select **New Workspace… → Problem Authoring**. Choose an empty folder or enter a new workspace name under the selected folder. Choose a default layout, enable **Include example problems and contests** (off by default), and click **Create Workspace**. Examples use the interface language.
 2. Publishing Studio opens an example contest. Edit a statement, preview the layout, and export statement and editorial booklets as PDFs. Browse other example problems under **Authoring → Library**.
-3. Switch to the Studio **Build** view to run test matrices, stress tests, interactive & OI subtask strict verification, or export lossless **XCPC packages (`.xcpc.zip`)**, **Hydro**, or **DOMjudge** packages.
+3. Switch to the Studio **Data** view to run test matrices, stress tests, interactive & OI subtask strict verification, or export lossless **XCPC packages (`.xcpc.zip`)**, **Hydro**, or **DOMjudge** packages.
 
 !!! tip "Command Palette, Appearance & Extensions"
     - Press ++ctrl+k++ (++cmd+k++ on macOS) to jump to problems, contests, notes, snippets, wiki articles (`oi:` / `cp:` / `skill:`), or type `>` for actions; press ++ctrl+slash++ for all shortcuts.
@@ -91,5 +93,5 @@ xcpc -w ./my-xcpc export xcpc contest welcome-round
 - Rich-text notes timeline and bidirectional links: [Notes](../notes/index.md)
 - Schedule, directory, feeds, offline standings & local VP, and offline wiki: [Info Hub](../info/index.md)
 - `snippets.h` single-file bundler, three-source verification, and TRD publishing: [Snippets & TRD](../templates-trd/index.md)
-- Built-in AI companion panel and external MCP clients: [Built-in AI Assistant](../cli-mcp/builtin-ai.md) · [MCP Server](../cli-mcp/mcp.md)
+- Built-in AI companion panel and external MCP clients: [Built-in AI Assistant](../cli-mcp/builtin-ai.md) and [MCP Server](../cli-mcp/mcp.md)
 - Open directory layout and Git collaboration: [Workspace & Open Directory](../publishing/workspace.md)

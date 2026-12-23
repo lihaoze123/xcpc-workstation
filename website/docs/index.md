@@ -12,7 +12,7 @@ hide:
 # XCPC Workstation
 
 <p class="xcpc-hero-lead">
-本地优先的个人 XCPC 全流程工作站。面向算法竞赛选手的日常刷题、模拟赛复盘、模板沉淀与命题出版：集多平台训练看板与成长体系、悬浮做题小窗与富文本笔记、离线看榜与本地 VP、离线算法百科、算法模板与团队参考手册（TRD）、内置 AI 助手与命令行 / MCP、Typst 题面出版与题目构建于一体。
+把刷题记录、本地评测、模拟赛复盘、算法模板与题面排版整合在一个本地优先的原生桌面工作站中。
 </p>
 
 <div class="xcpc-hero-actions" markdown>
@@ -30,9 +30,11 @@ hide:
 
 ## 核心场景一览
 
+下面按日常使用顺序展示四个主要工作台，从日常接题写代码到模拟赛复盘、模板整理与命题出版。
+
 ### 做题队列、悬浮做题小窗与富文本笔记
 
-内建 Competitive Companion 本地接题，一键拉取题目与样例进入做题队列；独立悬浮做题小窗支持保存即自动评测、逐行差异对照、单文件展开复制与不挡编辑器的**胶囊态**。复盘与灵感随手记在时间流「笔记」空间中，支持 KaTeX 公式、`/` 斜杠命令、`#tag` 与 `@` 关联题目 / VP / 百科 / 模板。
+内建 Competitive Companion 本地接题，一键拉取题目与样例进入做题队列；独立悬浮做题小窗支持保存即自动评测、逐行差异对照、单文件展开复制与不挡编辑器的**胶囊态**。复盘与灵感随手记在时间流「笔记」空间中，支持 KaTeX 公式、`/` 斜杠命令、`#tag` 与 `@` 关联题目、VP、百科和模板。
 
 ![做题队列与悬浮做题小窗评测实景](assets/images/practice.png)
 
@@ -40,7 +42,7 @@ hide:
 
 ### 离线看榜、5 小时本地 VP 与离线算法百科
 
-原生解析 RankLand、XCPCIO 与 CLICS 榜单，比赛页严格防剧透，随时发起 5 小时本地模拟赛（实时封榜重算、置顶本队行记分与赛后复盘）。同空间整合离线算法百科（一键安装知识包或直挂本地 OI-wiki / CP-Algorithms 目录，纯 Rust 离线渲染公式与代码，毫秒级全文检索），以及近期赛程、精选导航与零打扰动态阅读器。
+原生解析 RankLand、XCPCIO 与 CLICS 榜单，比赛页严格防剧透，随时发起 5 小时本地模拟赛（实时封榜重算、置顶本队行记分与赛后复盘）。同空间整合离线算法百科（一键安装知识包或直挂本地 OI-wiki / CP-Algorithms 目录，纯 Rust 离线渲染公式与代码，毫秒级全文检索），以及近期赛程、精选导航与无未读角标的动态阅读器。
 
 ![信息中心：5 小时本地 VP 实时封榜榜单与置顶本队行记分](assets/images/info-vp.png)
 
@@ -48,7 +50,7 @@ hide:
 
 ### 算法模板、团队参考手册（TRD）与内置 AI 助手
 
-日常写题直接 `#include "snippets.h"`，提交时一键按需展开为单文件；支持本地自测、工作区题库与 Library Checker 三源自动验证，以及横向三栏印刷级 TRD 实时排版与校验短哈希。右侧全局 AI 伴随面板自动感知当前打开的题目、模板、笔记或 VP，随时看题辅助与赛后复盘，关闭总开关后零痕迹。
+日常写题直接 `#include "snippets.h"`，提交时一键按需展开为单文件；支持本地自测、工作区题库与 Library Checker 三源自动验证，以及横向三栏印刷级 TRD 实时排版与校验短哈希。右侧全局 AI 伴随面板自动感知当前打开的题目、模板、笔记或 VP，随时看题辅助与赛后复盘；在 **「设置 → AI」** 关闭总开关后，界面会隐藏全部 AI 入口。
 
 ![团队参考手册（TRD）：章节大纲、横向三栏实时预览与校验短哈希](assets/images/trd.png)
 
@@ -79,7 +81,7 @@ hide:
   </a>
   <a class="xcpc-card" href="info/">
     <div class="xcpc-card-title">信息中心</div>
-    <p class="xcpc-card-desc">近期赛程、精选资源导航、零打扰 RSS / Atom / JSON Feed 阅读器、离线看榜与 5 小时防剧透本地 VP，以及离线算法百科。</p>
+    <p class="xcpc-card-desc">近期赛程、精选资源导航、无未读角标的 RSS / Atom / JSON Feed 阅读器、离线看榜与 5 小时防剧透本地 VP，以及离线算法百科。</p>
   </a>
   <a class="xcpc-card" href="templates-trd/">
     <div class="xcpc-card-title">算法库与手册</div>
@@ -103,7 +105,7 @@ hide:
 
 ## 社区与支持
 
-- **GitHub 仓库**：[lihaoze123/xcpc-workstation](https://github.com/lihaoze123/xcpc-workstation)
-- **官方扩展仓库**：[lihaoze123/xcpc-plugins](https://github.com/lihaoze123/xcpc-plugins)
-- **QQ 用户交流群**：`1134941278`（欢迎交流日常刷题、本地 VP、离线百科、排版与出题体验）
-- **问题反馈**：提交 [GitHub Issue](https://github.com/lihaoze123/xcpc-workstation/issues)，可在桌面端 **「设置 → 关于 → 复制诊断信息」** 一键附带环境信息。
+- GitHub 仓库：[lihaoze123/xcpc-workstation](https://github.com/lihaoze123/xcpc-workstation)
+- 官方扩展仓库：[lihaoze123/xcpc-plugins](https://github.com/lihaoze123/xcpc-plugins)
+- QQ 用户交流群：`1134941278`（交流日常刷题、本地 VP、离线百科、排版与出题体验）
+- 问题反馈：提交 [GitHub Issue](https://github.com/lihaoze123/xcpc-workstation/issues)，可在桌面端 **「设置 → 关于 → 复制诊断信息」** 一键附带环境信息。

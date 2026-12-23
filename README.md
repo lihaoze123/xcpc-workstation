@@ -5,7 +5,7 @@
 <h1 align="center">XCPC Workstation</h1>
 
 <p align="center">
-  本地优先的个人 XCPC 全流程工作站 —— 面向算法竞赛选手的日常训练、本地做题、模拟赛复盘与命题出版：集多平台训练看板与成长体系、悬浮做题小窗与富文本笔记、离线看榜与本地 VP、离线算法百科、算法模板与团队参考手册（TRD）、内置 AI 助手与命令行 / MCP、Typst 题面出版与题目构建于一体。
+  本地优先的个人 XCPC 桌面工作站与命令行工具，用开放目录和 Git 组织日常刷题、本地模拟赛、算法模板与 Typst 题面出版。
 </p>
 
 <p align="center">
@@ -28,19 +28,23 @@
 
 ## 核心场景
 
+桌面端与命令行共用同一套 Rust 核心，按训练、做题、备赛信息、算法模板、AI 辅助与命题出版六个工作流组织。
+
 ### 1. 多平台训练看板与成长体系
 
-- **跨平台提交同步与总览**：内置 Codeforces、AtCoder 增量同步，支持就地安装洛谷、牛客竞赛、QOJ 等官方 OJ 扩展与内置网页登录；运行时合并外部提交与本地 `training/logs.jsonl`，提供跨平台核心指标、年度活跃热力图、5 档自评难度分布、标签统计与各 OJ 独立 Rating 曲线。
-- **算法技能树、题单与成就**：内置面向算法竞赛的知识图谱画布，基于历史提交与已验证算法模板自动推导熟练度并支持手动调整；融合内置综合题单、扩展题单与工作区自定义题单，并提供按历史时间戳回溯解锁日期的里程碑成就体系。
+内置 Codeforces 与 AtCoder 增量同步，并支持就地安装洛谷、牛客竞赛、QOJ 等官方 OJ 扩展与内置网页登录。运行时将外部提交与本地 `training/logs.jsonl` 合并，呈现跨平台核心指标、年度活跃热力图、5 档自评难度分布、标签统计与各 OJ 独立 Rating 曲线。
+
+算法技能树画布根据历史提交与已验证算法模板自动推导熟练度，同时允许手动覆写。题单融合内置综合题单、扩展题单与工作区自定义题单，里程碑成就按历史时间戳回溯解锁日期。
 
 <p align="center">
   <img src="./docs/images/progression.png" width="100%" alt="XCPC Workstation 成长视图：算法技能树画布、领域进度栏与推荐卡片" />
 </p>
 
-### 2. 本地做题闭环与富文本笔记复盘
+### 2. 本地做题与富文本笔记复盘
 
-- **浏览器一键接题、悬浮做题小窗与本地评测**：内建 Competitive Companion 本地监听（默认端口 `10043`），在浏览器一键把题目与样例接入本地做题队列；贴边置顶的独立做题小窗支持保存即自动评测、逐行差异对照、单文件展开复制，以及仅占单行高度的**胶囊态**（单屏写代码不遮挡编辑器）。配套无工作区依赖的 `xcpc env`、`xcpc run`、`xcpc stress` 与 `xcpc practice` 命令行，开箱完成编译器体检、VS Code / `clangd` 配置与 `bits/stdc++.h.gch` 预编译头缓存。
-- **时间流富文本笔记与双向关联**：在「笔记」空间随手记录思路、错题与赛后复盘，支持流式与全屏富文本编辑、KaTeX 公式、`/` 斜杠命令、`#tag` 分类、`@` 关联题目 / VP / 百科词条 / 技能节点 / 算法模板，以及一键沉淀为个人算法模板。
+内建 Competitive Companion 本地监听（默认端口 `10043`），可将浏览器中的题目与样例一键拉入本地做题队列。贴边置顶的悬浮做题小窗支持保存即自动评测、逐行差异对照与单文件展开复制，单屏写代码时可收起为单行高度的**胶囊态**。配套的 `xcpc env`、`xcpc run`、`xcpc stress` 与 `xcpc practice` 命令无需工作区即可运行，完成编译器体检、VS Code / `clangd` 配置与 `bits/stdc++.h.gch` 预编译头缓存。
+
+在「笔记」空间中可以时间流记录思路、错题与赛后复盘，支持流式与全屏富文本编辑、KaTeX 公式、`/` 斜杠命令和 `#tag` 分类。输入 `@` 可关联题目、VP、百科词条、技能节点与算法模板，常用代码段也可一键沉淀为个人算法模板。
 
 <p align="center">
   <img src="./docs/images/practice.png" width="100%" alt="XCPC Workstation 做题队列与贴边置顶做题小窗评测实景" />
@@ -52,8 +56,9 @@
 
 ### 3. 备赛信息中心
 
-- **离线看榜与 5 小时防剧透本地 VP**：原生解析 RankLand（`.srk.json`）、XCPCIO 与 CLICS Contest API，按赛事类型与赛季分层浏览，比赛页严格防剧透；支持一键发起 5 小时本地模拟赛（实时封榜重算、置顶本队行快捷键记分、倍速与时间校正）、赛后自动揭榜、建议补题顺序与复盘联动。
-- **离线算法百科、精选导航与零打扰动态**：支持一键安装离线知识包或零拷贝直挂本地 OI-wiki / CP-Algorithms 目录，纯 Rust 离线渲染 KaTeX 公式与代码块，提供毫秒级全文检索与技能树跳转；同空间整合近期赛程、精选资源导航与 RSS / Atom / JSON Feed 原生阅读器（`j`/`k` 全键盘浏览，侧栏零红点打扰）。
+榜单视图原生解析 RankLand（`.srk.json`）、XCPCIO 与 CLICS Contest API，按赛事类型与赛季浏览且比赛页严格防剧透。一键发起 5 小时本地模拟赛后，榜单实时模拟封榜重算并置顶本队行支持快捷键记分，赛后自动揭榜、给出建议补题顺序并联动复盘。
+
+离线算法百科支持一键安装知识包或只读直挂本地 OI-wiki / CP-Algorithms 目录，纯 Rust 离线渲染 KaTeX 公式与代码块，提供毫秒级全文检索与技能树跳转。同一空间还整合了近期赛程、精选资源导航与 RSS / Atom / JSON Feed 原生阅读器，支持 `j`/`k` 键盘浏览且不在侧栏显示未读角标。
 
 <p align="center">
   <img src="./docs/images/info-vp.png" width="100%" alt="XCPC Workstation 信息中心：5 小时本地 VP 实时封榜榜单与置顶本队行记分" />
@@ -61,8 +66,9 @@
 
 ### 4. 算法模板与团队参考手册（TRD）
 
-- **日常写题联动与三源验证**：在开放目录 `snippets/` 中统一维护 C++ 代码、说明与测试；日常刷题直接 `#include "snippets.h"`（自动聚合与预编译），提交时通过做题小窗一键复制或 `xcpc bundle` 按需展开为单文件；支持本地自测、工作区题库与 Library Checker 三源自动验证。
-- **印刷级参考手册排版**：内置横向三栏紧凑风（`trd-compact`）与书册风（`trd-book`）模板，支持逐行累计校验短哈希、实时预览与可逆定稿快照。
+在开放目录 `snippets/` 中统一维护 C++ 代码、说明与测试。日常刷题直接 `#include "snippets.h"` 即可自动聚合与预编译，提交时通过做题小窗一键复制或 `xcpc bundle` 按需展开为单文件，并支持本地自测、工作区题库与 Library Checker 三源自动验证。
+
+团队参考手册内置横向三栏紧凑风（`trd-compact`）与书册风（`trd-book`）模板，支持逐行累计校验短哈希、实时预览与可逆定稿快照。
 
 <p align="center">
   <img src="./docs/images/trd.png" width="100%" alt="XCPC Workstation 团队参考手册（TRD）：章节大纲、横向三栏实时预览与逐行累计校验短哈希" />
@@ -70,8 +76,9 @@
 
 ### 5. 内置 AI 助手、命令行与 MCP
 
-- **全局右侧 AI 伴随面板**：无需切换窗口即可在主界面右侧展开 AI 伴随面板，自动感知当前打开的题目、模板、笔记或 VP 赛场（直接提问「检查这道题 / 复盘这场 VP」即可），支持清爽可折叠的过程披露、多模态看图与内置官方工作流 Skill；在「设置 → AI」关闭总开关后界面保持零痕迹。
-- **统一 Rust Core 与沙箱扩展生态**：桌面端（非 Electron 原生架构，内置 9 套浅/深配色预设与中英双语切换）、`xcpc` CLI 与 `xcpc mcp`（stdio，支持 `--read-only`）共用同一套 Rust Core；全部扩展在「设置 → 扩展」或各空间「获取更多」统一管理，「工具」空间专注运行离线小工具（图论画板、CodeSnap、数论与字符串调试等）。
+主界面右侧可随时展开内置 AI 伴随面板，自动感知当前打开的题目、模板、笔记或 VP 赛场，支持可折叠的过程展示、多模态看图与内置官方工作流 Skill。在 **「设置 → AI」** 关闭总开关后，界面会隐藏全部 AI 入口。
+
+桌面端（非 Electron 原生架构，内置 9 套浅/深配色预设与中英双语切换）、`xcpc` CLI 与 `xcpc mcp`（stdio，支持 `--read-only`）共用同一套 Rust Core。全部扩展在 **「设置 → 扩展」** 或各空间「获取更多」统一管理，「工具」空间专注运行离线小工具（图论画板、CodeSnap、数论与字符串调试等）。
 
 <p align="center">
   <img src="./docs/images/ai-companion.png" width="100%" alt="XCPC Workstation 内置 AI 伴随面板：并排看题辅助与赛后复盘" />
@@ -79,8 +86,9 @@
 
 ### 6. 命题、题面出版与数据包流转
 
-- **零 TeX 毫秒级排版与活引用组卷**：纯文本开放目录天然适配多人 Git 协作；内置原生 [Typst](https://typst.app/) 引擎与 `olymp-classic`、`cnoi-classic`、`minimal` 三套声明式模板（支持自定义与插件模板、富文本块编辑 ⇄ 源码无损往返、实时预览与定稿快照）。安装包内置 Latin Modern 与 JetBrains Mono，中文自动回退系统字体，方正出版字体配置见 [字体配置指南](https://lihaoze123.github.io/xcpc-workstation/publishing/fonts/)。
-- **严格题目构建与多生态互通**：调用本机 `g++`/`clang++` 与内置 `testlib.h`，覆盖传统题、stdio / 函数式交互题、多轮通信题与 OI 子任务，支持对拍、ASan/UBSan 体检、外部验题人试跑与 `--strict` 门禁；原生支持无损 `.xcpc.zip` 标准包、Polygon 导入与 DOMjudge / Hydro 导出。
+纯文本开放目录适配多人 Git 协作。内置原生 [Typst](https://typst.app/) 引擎与 `olymp-classic`、`cnoi-classic`、`minimal` 三套声明式模板，支持自定义与插件模板、富文本块编辑与源码无损切换、实时预览与定稿快照。安装包内置 Latin Modern 与 JetBrains Mono，中文自动回退系统字体，方正出版字体配置见 [字体配置指南](https://lihaoze123.github.io/xcpc-workstation/publishing/fonts/)。
+
+题目构建调用本机 `g++`/`clang++` 与内置 `testlib.h`，覆盖传统题、stdio / 函数式交互题、多轮通信题与 OI 子任务，支持对拍、ASan/UBSan 体检、外部验题人试跑与 `--strict` 门禁。数据包原生支持无损 `.xcpc.zip` 标准包、Polygon 导入与 DOMjudge / Hydro 导出。
 
 <p align="center">
   <img src="./docs/images/studio.png" width="100%" alt="XCPC Workstation 出版工作室：左侧大纲、中间富文本编辑与右侧毫秒级 Typst 题面预览" />
@@ -108,16 +116,18 @@
 
 ## 快速开始
 
+安装后可从桌面端欢迎页进入个人工作区，或直接通过 `xcpc` 命令行执行本地刷题与构建命令。
+
 ### 桌面端
 
-1. 启动 **XCPC Workstation**，按你的主要用途选择入口：
-   - **「刷题训练」**：一键初始化个人工作区并进入 **训练** 空间，可装配「选手常用推荐包」、绑定 OJ 账号、用 Competitive Companion 接题并在悬浮做题小窗跑样，或在 **信息** / **笔记** / **算法库** 中完成本地 VP、百科检索、复盘与模板维护（默认隐藏「出题」，可随时在「设置 → 外观」重新开启）。
-   - **「出题与排版」** 可从「打开文件夹…」右侧的下拉菜单进入「新建工作区…」。选择「出题与排版」和默认版式，开启「包含示例题目和比赛」，在新目录或空目录中创建工作区后即可在出版工作室预览示例比赛。
+1. 启动 **XCPC Workstation**，在欢迎页选择入口：
+   - 点击 **「快速开始」**：直接打开或初始化默认个人工作区并进入 **训练** 空间，可装配「选手常用推荐包」、绑定 OJ 账号、用 Competitive Companion 接题并在悬浮小窗跑样。训练工作区默认隐藏「出题」，随时可在 **「设置 → 外观」** 重新开启。
+   - 点击 **「打开文件夹…」**：打开已有工作区或初始化自选目录；点击按钮右侧的下拉箭头可进入 **「新建工作区…」**，选择 **「刷题训练」** 或 **「出题与排版」**（勾选「包含示例题目和比赛」后可在出版工作室直接预览示例比赛）。
 2. 按 `Ctrl+K`（macOS 为 `⌘+K`）打开命令面板快速跳转与执行动作，按 `Ctrl+/` 查看全部快捷键。
 
 ### 命令行（CLI）
 
-在 **设置 → 工作区 → 命令行与 MCP** 中安装 `xcpc`，或下载[独立 CLI 包](website/docs/getting-started/installation.md)。在终端中直接输入 `xcpc` 前，请将可执行文件所在目录加入 `PATH`。
+在 **「设置 → 工作区 → 命令行与 MCP」** 中安装 `xcpc`，或下载[独立 CLI 包](https://lihaoze123.github.io/xcpc-workstation/getting-started/installation/)。在终端中直接输入 `xcpc` 前，请将可执行文件所在目录加入 `PATH`。
 
 ```bash
 # C++ 环境体检、预编译头构建与 VS Code / clangd 一键配置（无需工作区）
@@ -145,11 +155,11 @@ xcpc -w ./my-xcpc package build interval-sum --strict
 
 ## 在线文档与社区反馈
 
-- **在线用户与开发者文档**：[https://lihaoze123.github.io/xcpc-workstation/](https://lihaoze123.github.io/xcpc-workstation/)
-  - [C++ 与编辑器环境配置](https://lihaoze123.github.io/xcpc-workstation/getting-started/cpp-environment/) · [内置 AI 助手与 MCP 接入](https://lihaoze123.github.io/xcpc-workstation/cli-mcp/builtin-ai/) · [扩展安装与插件开发（SDK）](https://lihaoze123.github.io/xcpc-workstation/plugins/) · [字体配置指南](https://lihaoze123.github.io/xcpc-workstation/publishing/fonts/)
-- **版本更新记录**：[`CHANGELOG.md`](./CHANGELOG.md) · **内部设计文档**：[`docs/`](./docs/README.md)
-- **QQ 用户交流群**：`1134941278`（欢迎交流日常刷题、本地 VP、离线百科、排版与出题体验）
-- **问题与建议**：提交 [GitHub Issue](https://github.com/lihaoze123/xcpc-workstation/issues)，可在桌面端 **「设置 → 关于 → 复制诊断信息」** 一键附带环境信息。
+- 在线用户与开发者文档：[https://lihaoze123.github.io/xcpc-workstation/](https://lihaoze123.github.io/xcpc-workstation/)
+  - 常用入口：[C++ 与编辑器环境配置](https://lihaoze123.github.io/xcpc-workstation/getting-started/cpp-environment/)、[内置 AI 助手与 MCP 接入](https://lihaoze123.github.io/xcpc-workstation/cli-mcp/builtin-ai/)、[扩展安装与插件开发（SDK）](https://lihaoze123.github.io/xcpc-workstation/plugins/)、[字体配置指南](https://lihaoze123.github.io/xcpc-workstation/publishing/fonts/)
+- 版本更新记录：[`CHANGELOG.md`](./CHANGELOG.md)；内部设计文档：[`docs/`](./docs/README.md)
+- QQ 用户交流群：`1134941278`（交流日常刷题、本地 VP、离线百科、排版与出题体验）
+- 问题与建议：提交 [GitHub Issue](https://github.com/lihaoze123/xcpc-workstation/issues)，可在桌面端 **「设置 → 关于 → 复制诊断信息」** 一键附带环境信息。
 
 <details>
 <summary><strong>从源码构建与开发测试（Nix Flake）</strong></summary>

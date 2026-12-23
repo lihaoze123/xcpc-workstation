@@ -1,6 +1,6 @@
 [project]
 site_name = "XCPC Workstation"
-site_description = "本地优先的个人 XCPC 全流程工作站：多平台训练看板与成长体系、做题小窗与富文本笔记、离线看榜与本地 VP、离线算法百科、算法模板与团队参考手册（TRD）、内置 AI 助手与命令行、题面排版出版与题目构建。"
+site_description = "本地优先的个人 XCPC 工作站：覆盖日常刷题、本地 VP、算法模板与 Typst 题面出版。"
 site_url = "https://lihaoze123.github.io/xcpc-workstation/"
 repo_url = "https://github.com/lihaoze123/xcpc-workstation"
 repo_name = "lihaoze123/xcpc-workstation"

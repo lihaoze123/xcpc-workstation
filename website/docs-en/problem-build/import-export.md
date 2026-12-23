@@ -8,11 +8,9 @@ XCPC Workstation natively exports and imports lossless **XCPC Standard Packages*
 
 ## XCPC Standard Packages (`.xcpc.zip`)
 
-An XCPC Standard Package is a **lossless, source-only ZIP archive** with a root `xcpc-package.toml` manifest designed for cross-workspace sharing, handoff, and archiving:
+An XCPC Standard Package is a **lossless, source-only ZIP archive** with a root `xcpc-package.toml` manifest designed for cross-workspace sharing, handoff, and archiving. A single-problem package bundles all workspace source files under `problems/<slug>/` (`problem.toml`, statements, editorial, samples, assets, generators, solutions, validator, checker, interactor, grader, and test files), without requiring prior `--strict` verification or including `build/` artifacts. A full-contest package bundles `contest.toml`, contest-specific `template.typ` / `assets/`, frozen `snapshot/` (when present), and all referenced problem directories into a single self-contained `.xcpc.zip`.
 
-- **Single-problem package**: Bundles all workspace source files under `problems/<slug>/` (`problem.toml`, statements, editorial, samples, assets, generators, solutions, validator, checker, interactor, grader, and test files). Does not require prior `--strict` verification and excludes `build/` artifacts.
-- **Full-contest package**: Bundles `contest.toml`, contest-specific `template.typ` / `assets/`, frozen `snapshot/` (when present), and all referenced problem directories into a single self-contained `.xcpc.zip`.
-- **Safety and conflict protection**: Rejects symlinks and filters OS junk files; import enforces Zip Slip and decompression size limits and rejects any existing problem slug or contest ID without partial writes. The desktop **Import Package** action automatically detects XCPC and Polygon archives.
+Packaging rejects symlinks and filters OS junk files. Import enforces Zip Slip and decompression size limits and rejects any existing problem slug or contest ID without partial writes. The desktop **Import Package** action automatically detects XCPC and Polygon archives.
 
 ```bash
 # Export a single problem (default output: build/<slug>.xcpc.zip)
@@ -31,6 +29,8 @@ xcpc import xcpc ./dist/icpc-2026.xcpc.zip --no-auto-group
 ```
 
 ## Importing Polygon Packages
+
+The Polygon importer converts standard single-problem or full-contest ZIP archives directly into workspace directories.
 
 ### Single-Problem and Full-Contest Import
 
@@ -59,14 +59,13 @@ xcpc import polygon ./regional-contest.zip --no-auto-group
 
 ### Restored Assets
 
-The importer maps Polygon package assets into the workspace structure as faithfully as possible:
+The importer maps Polygon package assets into the workspace structure as faithfully as possible. It parses `statement-sections/<lang>/` or `statements/<lang>/problem.tex` (preferring Chinese and English), converts LaTeX sections, math, lists, and tables into workspace Markdown (`statement.zh.md` / `statement.en.md`), and preserves original samples under `samples/`.
 
-- **Statement conversion**: Parses `statement-sections/<lang>/` or `statements/<lang>/problem.tex` (preferring Chinese and English), converts LaTeX sections, math, lists, and tables into workspace Markdown (`statement.zh.md` / `statement.en.md`), and preserves original samples under `samples/`.
-- **Metadata and limits**: Restores title, time/memory limits, built-in checker name or custom `checker.cpp`, `validator.cpp`, all generators, and solutions with their expected verdicts (mapping Polygon tags to `main = true` and `AC`, `WA`, `TLE`, `MLE`, `PE`, etc.).
-- **Interactive, multi-run, and subtasks**: Automatically detects and restores `interactor.cpp`, `[package].runs` multi-run configuration, and Polygon test groups (`<groups>`) with dependencies into `[[subtask]]`.
-- **Conflict protection**: If the target problem slug or contest ID already exists in the workspace, the importer rejects the operation without overwriting existing data.
+For metadata and judging assets, it restores the title, time and memory limits, built-in checker name or custom `checker.cpp`, `validator.cpp`, all generators, and solutions with their expected verdicts (mapping Polygon tags to `main = true` and `AC`, `WA`, `TLE`, `MLE`, `PE`, etc.). It also restores `interactor.cpp`, `[package].runs` multi-run configuration, and Polygon test groups (`<groups>`) with dependencies into `[[subtask]]`. If the target problem slug or contest ID already exists in the workspace, the importer rejects the operation without overwriting existing data.
 
 ## Exporting OJ Packages (DOMjudge / Hydro)
+
+Once verified, single problems, batches, or full contests can be packaged as ready-to-upload ZIP archives for DOMjudge or Hydro OJ.
 
 ### Static/Dynamic Separation and Verification Hash Gating
 
@@ -127,8 +126,9 @@ xcpc export domjudge problem a-plus-b --force
         │   └── run                   # 0755 executable run wrapper (maps testlib exit codes to 42/43)
     ```
 
-    - **Built-in checker mapping**: `wcmp`/`ncmp`/`lcmp` → `default` (`case_sensitive`); `fcmp` → `space_change_sensitive case_sensitive`; `rcmp4`/`rcmp6`/`rcmp9` → `float_tolerance 1e-4/1e-6/1e-9`; `yesno`/`nyesno` → `default` (case-insensitive).
-    - **Platform differences**: Because DOMjudge uses ICPC scoring, exporting a problem with `[[subtask]]` flattens all secret tests into `data/secret/` and emits a warning. Interactive problems package only `interactor.cpp` (without a separate checker). Exporting a problem with a functional `grader/` does not block packaging and emits the structured warning `domjudge_functional_grader_unsupported`.
+    Built-in checkers map as follows: `wcmp`/`ncmp`/`lcmp` → `default` (`case_sensitive`); `fcmp` → `space_change_sensitive case_sensitive`; `rcmp4`/`rcmp6`/`rcmp9` → `float_tolerance 1e-4/1e-6/1e-9`; `yesno`/`nyesno` → `default` (case-insensitive).
+
+    Because DOMjudge uses ICPC scoring, exporting a problem with `[[subtask]]` flattens all secret tests into `data/secret/` and emits a warning. Interactive problems package only `interactor.cpp` (without a separate checker), and exporting a problem with a functional `grader/` does not block packaging while emitting `domjudge_functional_grader_unsupported`.
 
 === "Hydro OJ"
 
@@ -150,14 +150,14 @@ xcpc export domjudge problem a-plus-b --force
         └── 01.out
     ```
 
-    - **Contestant attachments**: Declare local interactors, sample programs, or helper tools via `[[attachment]]` in `problem.toml` (or manage them under **Build → Attachments** in the desktop app) to bundle them automatically into `additional_file/`. Set the optional `name` field to specify a custom flat filename inside `additional_file/` (defaults to the basename of `file`). Source paths are strictly confined to the problem directory (rejecting symlinks and directories), collisions with `problem.pdf`, functional grader files, or other attachments are rejected, and editing `[[attachment]]` never invalidates a strictly verified package.
+    Declare local interactors, sample programs, or helper tools via `[[attachment]]` in `problem.toml` (or manage them under **Data → Attachments** in the desktop app) to bundle them automatically into `additional_file/`. Set the optional `name` field to specify a custom flat filename inside `additional_file/` (defaults to the basename of `file`). Source paths are strictly confined to the problem directory (rejecting symlinks and directories), collisions with `problem.pdf`, functional grader files, or other attachments are rejected, and editing `[[attachment]]` never invalidates a strictly verified package.
 
-        ```toml
-        [[attachment]]
-        file = "attachments/local_interactor.cpp"
-        name = "interactor.cpp"
-        ```
+    ```toml
+    [[attachment]]
+    file = "attachments/local_interactor.cpp"
+    name = "interactor.cpp"
+    ```
 
-    - **Full OI subtask preservation**: When `[[subtask]]` is declared, the exporter writes the complete `subtasks` list into `testdata/config.yaml`, including `score`, scoring type (`min`/`sum`), prerequisite indices (`if`), and test case mappings (`cases`).
-    - **Functional grader packaging**: When `grader/grader.cpp` exists, the exporter copies the judge grader and headers into `testdata/` (writing `user_extra_files` in `config.yaml` and wrapping `testdata/` headers with a guarded `#include "grader.cpp"` so standard Hydro single-file compilation works out of the box), places unmodified headers and the optional sample grader into `additional_file/` for contestant download, and emits `hydro_functional_grader_compile_hint` (preserving `type: interactive` when `interactor.cpp` also exists).
-    - **Built-in checker mapping**: `wcmp`/`ncmp`/`lcmp` map to `checker_type: default`; all other built-in checkers (`fcmp`/`rcmp*`/`yesno`/`nyesno`) and custom `checker.cpp` are packaged as `checker_type: testlib` with their corresponding source file.
+    When `[[subtask]]` is declared, the exporter writes the complete `subtasks` list into `testdata/config.yaml`, including `score`, scoring type (`min`/`sum`), prerequisite indices (`if`), and test case mappings (`cases`). When `grader/grader.cpp` exists, the exporter copies the judge grader and headers into `testdata/` (writing `user_extra_files` in `config.yaml` and wrapping `testdata/` headers with a guarded `#include "grader.cpp"` so standard Hydro single-file compilation works out of the box), places unmodified headers and the optional sample grader into `additional_file/` for contestant download, and emits `hydro_functional_grader_compile_hint` (preserving `type: interactive` when `interactor.cpp` also exists).
+
+    For built-in checkers, `wcmp`/`ncmp`/`lcmp` map to `checker_type: default`, while all other built-in checkers (`fcmp`/`rcmp*`/`yesno`/`nyesno`) and custom `checker.cpp` are packaged as `checker_type: testlib` with their corresponding source file.
