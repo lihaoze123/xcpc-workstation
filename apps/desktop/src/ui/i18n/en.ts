@@ -2598,15 +2598,10 @@ export const en: Record<MessageKey, string> = {
   "plugin.trust.confirmAll": "Trust & Enable All",
   "plugin.trust.confirmSingle": "Trust & Enable",
 
-  // Training onboarding, contests, sync, and relative time
+  // Training onboarding, sync, and relative time
   "training.onboarding.title": "Connect OJ Accounts",
   "training.onboarding.desc": "Enter your handle and press Enter to verify and sync submissions automatically.",
   "training.onboarding.manualLink": "Not using an OJ? Add problems by hand",
-  "training.contests.group.running": "Running",
-  "training.contests.group.today": "Today",
-  "training.contests.group.thisWeek": "This Week",
-  "training.contests.group.later": "Later",
-  "training.contests.group.finished": "Finished",
   "training.sync.inProgress": "Syncing…",
   "training.sync.configureFirst": "Configure an account first",
   "training.sync.addedSubmissions": "Synced, {count} new submissions",

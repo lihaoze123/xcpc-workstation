@@ -2596,15 +2596,10 @@ export const zhCN = {
   "plugin.trust.confirmAll": "全部信任并启用",
   "plugin.trust.confirmSingle": "信任并启用",
 
-  // Training onboarding, contests, sync, and relative time
+  // Training onboarding, sync, and relative time
   "training.onboarding.title": "绑定 OJ 账号",
   "training.onboarding.desc": "输入账号后回车即可验证并自动同步提交记录。",
   "training.onboarding.manualLink": "不用 OJ？手动添加题目",
-  "training.contests.group.running": "进行中",
-  "training.contests.group.today": "今天",
-  "training.contests.group.thisWeek": "本周",
-  "training.contests.group.later": "以后",
-  "training.contests.group.finished": "已结束",
   "training.sync.inProgress": "正在同步…",
   "training.sync.configureFirst": "先填写账号",
   "training.sync.addedSubmissions": "已同步，新增 {count} 条提交",

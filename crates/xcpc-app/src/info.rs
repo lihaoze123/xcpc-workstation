@@ -18,12 +18,11 @@ use xcpc_info::{
     DB_FILENAME, DEFAULT_BOARD_DURATION_SECONDS, DEFAULT_BOARD_FROZEN_SECONDS,
     DEFAULT_BOARD_PENALTY_MINUTES, DEFAULT_TTL_SECONDS, DeclarativeExtractSpec,
     DeclarativeFeedSpec, DeclarativeMode, FeedItemInput, FeedQuery, FetchOptions, FetchOutcome,
-    Fetcher, HttpFetcher, InfoError, InfoService, InfoSource, LocalizedText as InfoLocalizedText,
-    MAX_BOARD_BYTES, MAX_SYNC_CONCURRENCY, NavCategoryInput,
-    NavColumnLabels as InfoNavColumnLabels, NavEntryInput, NavLayout, NavPayloadInput, NavQuery,
-    SourceKind, StandingsOptions, SyncResult, SyncStatus, WikiPackKind, WikiSearchQuery,
-    compute_standings, fetch_clics_contest_remote, fetch_xcpcio_contest_remote,
-    parse_declarative_descriptor, parse_srk_bytes, team_timeline,
+    InfoError, InfoService, InfoSource, LocalizedText as InfoLocalizedText, MAX_BOARD_BYTES,
+    MAX_SYNC_CONCURRENCY, NavCategoryInput, NavColumnLabels as InfoNavColumnLabels, NavEntryInput,
+    NavLayout, NavPayloadInput, NavQuery, SourceKind, StandingsOptions, SyncResult, SyncStatus,
+    WikiPackKind, WikiSearchQuery, compute_standings, fetch_clics_contest_remote,
+    fetch_xcpcio_contest_remote, parse_declarative_descriptor, parse_srk_bytes, team_timeline,
 };
 use xcpc_plugin::{
     CredentialStore, DeclarativeFeedMode as PluginDeclarativeMode, HttpClient,
@@ -2757,7 +2756,7 @@ pub fn ensure_board_contest_data_loaded_with_host(
             .map(|s| s.trim().to_ascii_lowercase())
         && matches!(proto.as_str(), "srk" | "xcpcio" | "clics")
     {
-        let fetcher = HttpFetcher::new();
+        let fetcher = svc.fetcher();
         let mut data = match proto.as_str() {
             "srk" => {
                 let opts = FetchOptions {
@@ -2775,8 +2774,8 @@ pub fn ensure_board_contest_data_loaded_with_host(
                 };
                 parse_srk_bytes(&body, &source.id, Some(contest_key))?
             }
-            "xcpcio" => fetch_xcpcio_contest_remote(&fetcher, data_url, &source.id, contest_key)?,
-            "clics" => fetch_clics_contest_remote(&fetcher, data_url, &source.id)?,
+            "xcpcio" => fetch_xcpcio_contest_remote(fetcher, data_url, &source.id, contest_key)?,
+            "clics" => fetch_clics_contest_remote(fetcher, data_url, &source.id)?,
             _ => unreachable!(),
         };
         data.meta.id = summary.id.clone();

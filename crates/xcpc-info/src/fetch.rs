@@ -1,4 +1,5 @@
 use std::io::Read;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use url::Url;
@@ -8,6 +9,23 @@ use crate::security::{MAX_REDIRECT_HOPS, sha256_hex, validate_source_url};
 
 pub const CONNECT_TIMEOUT_SECS: u64 = 10;
 pub const READ_TIMEOUT_SECS: u64 = 30;
+pub const MAX_IDLE_CONNECTIONS_PER_HOST: usize = 8;
+
+static SHARED_AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+
+fn build_agent() -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(CONNECT_TIMEOUT_SECS))
+        .timeout_read(Duration::from_secs(READ_TIMEOUT_SECS))
+        .redirects(0)
+        .user_agent("XCPC-Workstation/0.8")
+        .max_idle_connections_per_host(MAX_IDLE_CONNECTIONS_PER_HOST)
+        .build()
+}
+
+fn shared_agent() -> &'static ureq::Agent {
+    SHARED_AGENT.get_or_init(build_agent)
+}
 
 /// Options for conditional HTTP GET with size cap.
 #[derive(Debug, Clone)]
@@ -39,18 +57,42 @@ pub trait Fetcher: Send + Sync {
     fn fetch(&self, url: &str, opts: &FetchOptions) -> Result<FetchOutcome>;
 }
 
-/// Production HTTP fetcher using `ureq` with strict §7 security guardrails:
+/// Production HTTP fetcher using a pooled `ureq::Agent` with strict §7 security guardrails:
 /// - HTTPS-only (loopback `127.0.0.1`, `localhost`, `::1` exempt)
 /// - Manual hop-by-hop redirect validation (max 5 hops)
-/// - 10s connect / 20s read timeout
-/// - Hard body size cap (4 MiB feed / 2 MiB nav & declarative)
+/// - 10s connect / 30s read timeout
+/// - Hard body size cap (4 MiB feed / 2 MiB nav & declarative / 16 MiB board)
 /// - Conditional GET (`If-None-Match` / `If-Modified-Since`), never sends `Referer`.
-#[derive(Debug, Clone, Default)]
-pub struct HttpFetcher;
+#[derive(Debug, Clone)]
+pub struct HttpFetcher {
+    agent: ureq::Agent,
+}
+
+impl Default for HttpFetcher {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl HttpFetcher {
+    /// Returns an `HttpFetcher` backed by the shared process-wide pooled `ureq::Agent`.
     pub fn new() -> Self {
-        Self
+        Self {
+            agent: shared_agent().clone(),
+        }
+    }
+
+    /// Returns an `HttpFetcher` backed by the shared process-wide pooled `ureq::Agent`.
+    pub fn shared() -> Self {
+        Self::new()
+    }
+
+    /// Constructs an `HttpFetcher` with an isolated connection pool for deterministic tests.
+    #[cfg(test)]
+    pub(crate) fn with_fresh_pool() -> Self {
+        Self {
+            agent: build_agent(),
+        }
     }
 }
 
@@ -58,15 +100,8 @@ impl Fetcher for HttpFetcher {
     fn fetch(&self, url: &str, opts: &FetchOptions) -> Result<FetchOutcome> {
         let mut current = validate_source_url(url)?;
 
-        let agent = ureq::AgentBuilder::new()
-            .timeout_connect(Duration::from_secs(CONNECT_TIMEOUT_SECS))
-            .timeout_read(Duration::from_secs(READ_TIMEOUT_SECS))
-            .redirects(0)
-            .user_agent("XCPC-Workstation/0.8")
-            .build();
-
         for hop in 0..=MAX_REDIRECT_HOPS {
-            let mut req = agent.get(current.as_str());
+            let mut req = self.agent.get(current.as_str());
             if let Some(ref etag) = opts.etag {
                 req = req.set("If-None-Match", etag);
             }
