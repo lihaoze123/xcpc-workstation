@@ -1315,6 +1315,57 @@ fn collect_release_row_diagnostics(
     }
 }
 
+/// Archives `TemplateFieldType::Image` book options from `opts` into a map of
+/// `filename -> bytes` and rewrites each option value to `{snapshot_assets_prefix}/{filename}`.
+fn archive_book_image_assets(
+    ws: &Workspace,
+    engine: &mut Engine,
+    tpl_import_path: &str,
+    opts: &mut BTreeMap<String, TemplateOptionValue>,
+    snapshot_assets_prefix: &str,
+    name_prefix: &str,
+    reserved: &BTreeMap<String, Vec<u8>>,
+) -> BTreeMap<String, Vec<u8>> {
+    let mut assets: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    let schema = engine.inspect_template_schema(tpl_import_path);
+    for field in &schema.fields {
+        if field.scope == TemplateFieldScope::Book
+            && field.field_type == TemplateFieldType::Image
+            && let Some(TemplateOptionValue::String(rel_path)) = opts.get(&field.key)
+        {
+            let trimmed = rel_path.trim().trim_start_matches('/');
+            if trimmed.is_empty() {
+                continue;
+            }
+            if let Ok(img_bytes) = ws.read_bytes(trimmed) {
+                let raw_name = Path::new(trimmed)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("asset.bin");
+                let mut filename = format!("{name_prefix}{raw_name}");
+                let mut idx = 2u32;
+                while assets.contains_key(&filename) || reserved.contains_key(&filename) {
+                    let p = Path::new(raw_name);
+                    let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("asset");
+                    let ext = p
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .map(|e| format!(".{e}"))
+                        .unwrap_or_default();
+                    filename = format!("{name_prefix}{stem}-{idx}{ext}");
+                    idx += 1;
+                }
+                assets.insert(filename.clone(), img_bytes);
+                opts.insert(
+                    field.key.clone(),
+                    TemplateOptionValue::String(format!("{snapshot_assets_prefix}/{filename}")),
+                );
+            }
+        }
+    }
+    assets
+}
+
 /// Intermediate result of [`prepare_freeze_contest`] containing compiled Typst
 /// documents and resolved template archives so callers can release any engine lock
 /// before PDF serialization and disk writes in [`commit_freeze_contest`].
@@ -1463,45 +1514,16 @@ pub fn prepare_freeze_contest_with_stage(
     fold_legacy_contest_options(&contest.meta, &mut merged_opts);
 
     // Archive any `image`-typed book options into `snapshot/assets/` and rewrite paths.
-    let mut snapshot_assets: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-    let schema = engine.inspect_template_schema(&tpl_import_path);
-    for field in &schema.fields {
-        if field.scope == TemplateFieldScope::Book
-            && field.field_type == TemplateFieldType::Image
-            && let Some(TemplateOptionValue::String(rel_path)) = merged_opts.get(&field.key)
-        {
-            let trimmed = rel_path.trim().trim_start_matches('/');
-            if trimmed.is_empty() {
-                continue;
-            }
-            if let Ok(img_bytes) = ws.read_bytes(trimmed) {
-                let raw_name = Path::new(trimmed)
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("asset.bin");
-                let mut filename = raw_name.to_owned();
-                let mut idx = 2u32;
-                while snapshot_assets.contains_key(&filename) {
-                    let p = Path::new(raw_name);
-                    let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("asset");
-                    let ext = p
-                        .extension()
-                        .and_then(|e| e.to_str())
-                        .map(|e| format!(".{e}"))
-                        .unwrap_or_default();
-                    filename = format!("{stem}-{idx}{ext}");
-                    idx += 1;
-                }
-                snapshot_assets.insert(filename.clone(), img_bytes);
-                merged_opts.insert(
-                    field.key.clone(),
-                    TemplateOptionValue::String(format!(
-                        "contests/{contest_id}/snapshot/assets/{filename}"
-                    )),
-                );
-            }
-        }
-    }
+    let empty_reserved = BTreeMap::new();
+    let snapshot_assets = archive_book_image_assets(
+        ws,
+        engine,
+        &tpl_import_path,
+        &mut merged_opts,
+        &format!("contests/{contest_id}/snapshot/assets"),
+        "",
+        &empty_reserved,
+    );
 
     let preamble_bytes = ws.load_preamble().map(String::into_bytes);
     let (plugin_id, plugin_version, entry, font_dirs) = match plugin_archive_meta {
@@ -1572,47 +1594,15 @@ pub fn prepare_freeze_contest_with_stage(
             };
         fold_legacy_contest_options(&contest.meta, &mut ed_opts);
 
-        let mut ed_assets: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-        let ed_schema = engine.inspect_template_schema(&ed_import_path);
-        for field in &ed_schema.fields {
-            if field.scope == TemplateFieldScope::Book
-                && field.field_type == TemplateFieldType::Image
-                && let Some(TemplateOptionValue::String(rel_path)) = ed_opts.get(&field.key)
-            {
-                let trimmed = rel_path.trim().trim_start_matches('/');
-                if trimmed.is_empty() {
-                    continue;
-                }
-                if let Ok(img_bytes) = ws.read_bytes(trimmed) {
-                    let raw_name = Path::new(trimmed)
-                        .file_name()
-                        .and_then(|n| n.to_str())
-                        .unwrap_or("asset.bin");
-                    let mut filename = format!("ed-{raw_name}");
-                    let mut idx = 2u32;
-                    while ed_assets.contains_key(&filename)
-                        || archive.assets.contains_key(&filename)
-                    {
-                        let p = Path::new(raw_name);
-                        let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("asset");
-                        let ext = p
-                            .extension()
-                            .and_then(|e| e.to_str())
-                            .map(|e| format!(".{e}"))
-                            .unwrap_or_default();
-                        filename = format!("ed-{stem}-{idx}{ext}");
-                        idx += 1;
-                    }
-                    ed_assets.insert(filename.clone(), img_bytes);
-                    ed_opts.insert(
-                        field.key.clone(),
-                        TemplateOptionValue::String(format!(
-                            "contests/{contest_id}/snapshot/assets/{filename}"
-                        )),
-                    );
-                }
-            }
-        }
+        let ed_assets = archive_book_image_assets(
+            ws,
+            engine,
+            &ed_import_path,
+            &mut ed_opts,
+            &format!("contests/{contest_id}/snapshot/assets"),
+            "ed-",
+            &archive.assets,
+        );
         let (ed_pid, ed_pver, ed_entry, ed_fdirs) = match ed_plugin_meta {
             Some((pid, ver, ent, fdirs)) => (Some(pid), Some(ver), Some(ent), fdirs),
             None => (None, None, None, Vec::new()),
@@ -2735,12 +2725,7 @@ pub fn check_trd(
     trd_id: &str,
     verify_statuses: &BTreeMap<String, SnippetVerifyStatus>,
 ) -> Result<(Option<Compiled>, Option<Document>, Report), Error> {
-    let trd = ws.load_trd(trd_id)?;
-    let preflight = if trd.meta.frozen {
-        Vec::new()
-    } else {
-        ws.preflight_trd(trd_id, verify_statuses)?
-    };
+    let preflight = ws.preflight_trd(trd_id, verify_statuses)?;
     let preflight_diags: Vec<Diagnostic> = preflight
         .iter()
         .map(|i| Diagnostic {
@@ -2943,58 +2928,73 @@ pub fn prepare_freeze_trd(
     // Build template archive so frozen snapshots reproduce even if workspace/plugin templates change.
     let mut plugin_archive_meta: Option<(String, String, String, Vec<String>)> = None;
     let mut plugin_bundle_files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-    let (eff_template, template_bytes, merged_opts) = if ws.has_trd_template(trd_id) {
-        let rel = format!("trds/{trd_id}/template.typ");
-        let bytes = ws.read_bytes(&rel)?;
-        let opts = trd
-            .meta
-            .template_options
-            .get("local")
-            .cloned()
-            .unwrap_or_default();
-        ("local".to_owned(), Some(bytes), opts)
-    } else {
-        let eff = trd
-            .meta
-            .template
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or("trd-compact")
-            .to_owned();
-        let mut opts = ws
-            .workspace_template_options()
-            .remove(&eff)
-            .unwrap_or_default();
-        if let Some(trd_opts) = trd.meta.template_options.get(&eff) {
-            for (k, v) in trd_opts {
-                opts.insert(k.clone(), v.clone());
-            }
-        }
-        if let Some((pid, tid)) = parse_plugin_template_ref(&eff) {
-            let Some((mount, tpl_entry)) = engine.find_plugin_template(pid, tid) else {
-                return Err(Error::NotFound(format!("plugin template {eff:?}")));
-            };
-            plugin_bundle_files = collect_plugin_bundle_files(mount)?;
-            let rel_font_dirs = relative_font_dirs(mount);
-            plugin_archive_meta = Some((
-                mount.plugin_id.clone(),
-                mount.version.clone(),
-                tpl_entry.entry.clone(),
-                rel_font_dirs,
-            ));
-            (eff, None, opts)
+    let (eff_template, tpl_import_path, template_bytes, mut merged_opts) =
+        if ws.has_trd_template(trd_id) {
+            let rel = format!("trds/{trd_id}/template.typ");
+            let bytes = ws.read_bytes(&rel)?;
+            let opts = trd
+                .meta
+                .template_options
+                .get("local")
+                .cloned()
+                .unwrap_or_default();
+            ("local".to_owned(), format!("/{rel}"), Some(bytes), opts)
         } else {
-            let bytes = if ws.has_custom_template(&eff) {
-                ws.read_bytes(&format!("templates/{eff}.typ"))?
-            } else if let Some(src) = xcpc_engine::preset_source(&eff) {
-                src.as_bytes().to_vec()
+            let eff = trd
+                .meta
+                .template
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("trd-compact")
+                .to_owned();
+            let mut opts = ws
+                .workspace_template_options()
+                .remove(&eff)
+                .unwrap_or_default();
+            if let Some(trd_opts) = trd.meta.template_options.get(&eff) {
+                for (k, v) in trd_opts {
+                    opts.insert(k.clone(), v.clone());
+                }
+            }
+            if let Some((pid, tid)) = parse_plugin_template_ref(&eff) {
+                let Some((mount, tpl_entry)) = engine.find_plugin_template(pid, tid) else {
+                    return Err(Error::NotFound(format!("plugin template {eff:?}")));
+                };
+                plugin_bundle_files = collect_plugin_bundle_files(mount)?;
+                let rel_font_dirs = relative_font_dirs(mount);
+                let import_path = format!("/plugins/{}/{}", mount.plugin_id, tpl_entry.entry);
+                plugin_archive_meta = Some((
+                    mount.plugin_id.clone(),
+                    mount.version.clone(),
+                    tpl_entry.entry.clone(),
+                    rel_font_dirs,
+                ));
+                (eff, import_path, None, opts)
             } else {
-                return Err(Error::NotFound(format!("template {eff:?}")));
-            };
-            (eff, Some(bytes), opts)
-        }
-    };
+                let rel = format!("templates/{eff}.typ");
+                let bytes = if ws.has_custom_template(&eff) {
+                    ws.read_bytes(&rel)?
+                } else if let Some(src) = xcpc_engine::preset_source(&eff) {
+                    src.as_bytes().to_vec()
+                } else {
+                    return Err(Error::NotFound(format!("template {eff:?}")));
+                };
+                (eff, format!("/{rel}"), Some(bytes), opts)
+            }
+        };
+
+    // Archive any `image`-typed book options into `trds/<id>/snapshot/assets/` and rewrite paths.
+    let empty_reserved = BTreeMap::new();
+    let snapshot_assets = archive_book_image_assets(
+        ws,
+        engine,
+        &tpl_import_path,
+        &mut merged_opts,
+        &format!("trds/{trd_id}/snapshot/assets"),
+        "",
+        &empty_reserved,
+    );
 
     let preamble_bytes = ws.load_preamble().map(String::into_bytes);
     let (plugin_id, plugin_version, entry, font_dirs) = match plugin_archive_meta {
@@ -3014,7 +3014,7 @@ pub fn prepare_freeze_trd(
         },
         custom_template_bytes: template_bytes,
         preamble_bytes,
-        assets: BTreeMap::new(),
+        assets: snapshot_assets,
         plugin_bundle_files,
     };
 

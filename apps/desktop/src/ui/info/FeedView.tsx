@@ -26,7 +26,7 @@ import {
 import { EmptyState, FilterEmpty, SectionEmpty } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
 import { bumpInfoRevision, infoRevision, infoSourceManagerOpen, preview } from "../store";
-import { showToast } from "../Toast";
+import { showErrorToast, showToast } from "../Toast";
 import {
   colorTransition,
   CONTROL,
@@ -218,7 +218,7 @@ export function FeedView(props: {
     const next = !item.is_read;
     const res = preview.infoMarkItemRead(item.id, next);
     if (!res.ok) {
-      showToast({ tone: "issues", text: res.error ?? t("info.feed.markRead") });
+      showErrorToast(res, { context: t("info.feed.markRead") });
       return;
     }
     items.set(items().map((it) => (it.id === item.id ? { ...it, is_read: next } : it)));
@@ -235,7 +235,7 @@ export function FeedView(props: {
     const next = !item.is_starred;
     const res = preview.infoSetItemStar(item.id, next);
     if (!res.ok) {
-      showToast({ tone: "issues", text: res.error ?? t("info.feed.star") });
+      showErrorToast(res, { context: t("info.feed.star") });
       return;
     }
     items.set(items().map((it) => (it.id === item.id ? { ...it, is_starred: next } : it)));
@@ -252,7 +252,7 @@ export function FeedView(props: {
     const srcId = sourceFilter() === "__all__" ? null : sourceFilter();
     const res = preview.infoMarkAllRead(srcId);
     if (!res.ok) {
-      showToast({ tone: "issues", text: res.error ?? t("info.feed.markAllRead") });
+      showErrorToast(res, { context: t("info.feed.markAllRead") });
       return;
     }
     markAllFeedback.trigger();

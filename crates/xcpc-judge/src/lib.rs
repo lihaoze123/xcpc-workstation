@@ -21,8 +21,9 @@ pub mod toolchain;
 
 pub use assets::{STANDARD_CHECKERS, TESTLIB_H, is_standard_checker, standard_checker_source};
 pub use audit::{
-    AuditLintFinding, AuditOptions, AuditRiskFlag, AuditRiskLevel, ContestAuditReport,
-    ContestAuditSummary, DEFAULT_MAX_CUMULATIVE_STD_MS, DEFAULT_MAX_SINGLE_FILE_BYTES,
+    AuditLintFinding, AuditOptions, AuditPolicy, AuditPolicyResult, AuditRiskFlag, AuditRiskLevel,
+    ContestAuditReport, ContestAuditSummary, DEFAULT_MAX_CUMULATIVE_STD_MS,
+    DEFAULT_MAX_SINGLE_FILE_BYTES, DEFAULT_MAX_STD_TIME_RATIO, DEFAULT_MIN_AC_TLE_MARGIN_RATIO,
     ProblemAuditRow, ProblemLintSummary, SanitizerAuditStatus, SelfTestAuditStatus,
     VerificationStatus, audit_contest, audit_problem, render_contest_audit_markdown,
 };
@@ -63,13 +64,16 @@ pub use ops::{
     validate_package_source_rel_path, write_package_source,
 };
 pub use package::{
-    CheckerSpec, DiscoveredSolution, ExpandedTest, PackageFreshness, TestSource, build_dir_for,
-    check_dirty_inputs, check_package_freshness, check_package_freshness_in, compute_package_hash,
+    CheckerSpec, DiscoveredSolution, ExpandedTest, PackageFreshness, ResolvedPackageScope,
+    TestSource, build_dir_for, build_dir_for_in, check_dirty_inputs, check_package_freshness,
+    check_package_freshness_in, compute_package_hash, compute_package_hash_at,
     compute_package_hash_in, contest_limits_key, discover_solutions, effective_run_limits,
     expand_tests, find_grader_headers, find_grader_source, find_interactor_source,
-    find_sample_grader_source, has_explicit_checker, load_latest_report, load_verified_report,
-    load_verified_report_in, report_path_for, resolve_checker_spec, sanitizer_report_path_for,
-    verified_report_path_for, verified_report_path_in,
+    find_sample_grader_source, has_explicit_checker, is_legacy_frozen_snapshot, load_latest_report,
+    load_latest_report_for_contest, load_latest_report_in_dir, load_verified_report,
+    load_verified_report_for_contest, load_verified_report_in, load_verified_report_in_dir,
+    report_path_for, resolve_checker_spec, resolve_package_scope, sanitizer_report_path_for,
+    verified_report_path_for, verified_report_path_in, verified_report_path_in_dir,
 };
 pub use practice::{
     DEFAULT_PRACTICE_CHECKER, DEFAULT_PRACTICE_MEMORY_LIMIT_MB, DEFAULT_PRACTICE_TIME_LIMIT_MS,

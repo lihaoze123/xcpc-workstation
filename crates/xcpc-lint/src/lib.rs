@@ -18,14 +18,14 @@
 //!   - [`code::MISSING_EDITORIAL`]: when [`LintOptions::check_editorial`] is `true`, a
 //!     problem has no `editorial.md`.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use serde::{Deserialize, Serialize};
 use xcpc_domain::{AttachmentSpec, CheckStage, Language, SectionKind, recognize_section};
-use xcpc_judge::PackageFreshness;
-use xcpc_storage::{Error, Workspace};
+use xcpc_judge::{AuditLintFinding, PackageFreshness, ProblemLintSummary};
+use xcpc_storage::{Contest, Error, Workspace};
 
 /// Stable machine-readable lint rule codes.
 pub mod code {
@@ -173,6 +173,50 @@ pub fn lint_problem(
         &mut findings,
     )?;
     Ok(findings)
+}
+
+/// Collects per-problem lint summaries for all problems in a contest, configured for
+/// contest readiness auditing (`check_editorial: true`, `language: Some(contest.meta.language)`,
+/// `stage: CheckStage::Draft`, and `package_*` findings filtered out because
+/// `xcpc_judge::audit_contest` audits package freshness directly with richer context).
+pub fn collect_contest_audit_lint(
+    ws: &Workspace,
+    contest: &Contest,
+) -> BTreeMap<String, ProblemLintSummary> {
+    let lint_opts = LintOptions {
+        language: Some(contest.meta.language),
+        check_editorial: true,
+        unsaved: None,
+        stage: CheckStage::Draft,
+    };
+
+    let mut lint_by_problem: BTreeMap<String, ProblemLintSummary> = BTreeMap::new();
+    for item in &contest.meta.problems {
+        if lint_by_problem.contains_key(&item.id) {
+            continue;
+        }
+        if let Ok(findings) = lint_problem(ws, &item.id, &lint_opts) {
+            let mut summary = ProblemLintSummary::default();
+            for f in findings {
+                // Package freshness/status is audited directly by `audit_contest` with richer context.
+                if f.code.starts_with("package_") {
+                    continue;
+                }
+                match f.severity {
+                    Severity::Error => summary.error_count += 1,
+                    Severity::Warning => summary.warning_count += 1,
+                }
+                summary.findings.push(AuditLintFinding {
+                    severity: f.severity.as_str().to_owned(),
+                    code: f.code,
+                    message: f.message,
+                    file: f.file,
+                });
+            }
+            lint_by_problem.insert(item.id.clone(), summary);
+        }
+    }
+    lint_by_problem
 }
 
 /// Runs all contest-level and per-problem lint rules on `contests/<id>`.

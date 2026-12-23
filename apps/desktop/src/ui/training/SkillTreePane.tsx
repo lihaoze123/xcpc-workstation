@@ -27,7 +27,7 @@ import { Btn, Chip, FOCUS_RING, IconBtn, RatingBadge, tip, TruncText } from "../
 import { PageLoading } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
 import { cardShadow, popoverShadow, skillTreePalette, token } from "../theme";
-import { showToast } from "../Toast";
+import { showErrorToast, showToast } from "../Toast";
 import {
   colorTransition,
   CONTROL,
@@ -504,7 +504,7 @@ export function SkillTreePane(props: {
     if (!sel) return;
     const res = wikiLinkSkill(sel.id, docUid);
     if (!res.ok) {
-      if (res.error) showToast({ tone: "issues", text: res.error });
+      if (res.error) showErrorToast(res);
       return;
     }
     wikiLinkPickerOpen.set(false);
@@ -517,7 +517,7 @@ export function SkillTreePane(props: {
     if (!sel) return;
     const res = wikiUnlinkSkill(sel.id, docUid);
     if (!res.ok) {
-      if (res.error) showToast({ tone: "issues", text: res.error });
+      if (res.error) showErrorToast(res);
       return;
     }
     wikiLinkRev.set(wikiLinkRev() + 1);
@@ -661,7 +661,7 @@ export function SkillTreePane(props: {
   const openExternal = (url: string | null | undefined) => {
     if (!url) return;
     const res = Preview.openExternalUrl(url);
-    if (!res.ok && res.error) showToast({ tone: "issues", text: res.error });
+    if (!res.ok && res.error) showErrorToast(res);
   };
 
   const toggleItemAc = (item: {

@@ -56,7 +56,7 @@ import {
   workspaceVersion,
   spaceEnabled,
 } from "./store";
-import { showToast } from "./Toast";
+import { showErrorToast, showToast } from "./Toast";
 import {
   parseJsonReport,
   type ImportAppliedReport,
@@ -557,7 +557,7 @@ export function LibraryView(props: { active: boolean }) {
     if (ids.length === 0 || readOnly()) return;
     const res = preview.batchSetDifficulty(ids, d);
     if (res.ok || res.succeeded > 0) refresh();
-    else if (res.error) showToast({ tone: "issues", text: res.error });
+    else if (res.error) showErrorToast(res);
   };
 
   const moveIdsToGroup = (ids: string[], group: string | null) => {
@@ -673,7 +673,7 @@ export function LibraryView(props: { active: boolean }) {
       .then((res) => {
         if (!res.ok) {
           if (res.code !== "cancelled") {
-            showToast({ tone: "issues", text: res.error ?? t("tools.importFailed") });
+            showErrorToast(res, { fallbackKey: "tools.importFailed" });
           }
           return;
         }

@@ -30,7 +30,7 @@ import {
   preview,
   vpInTraining,
 } from "../store";
-import { showToast } from "../Toast";
+import { showErrorToast, showToast } from "../Toast";
 import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, GUTTER, LINE_HEIGHT, RADIUS, SPACE, TOOLBAR, TYPE } from "../tokens";
 import {
   BindUrlModal,
@@ -386,7 +386,7 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
       const res = preview.infoStartVp(JSON.stringify(payload));
       const session = res.ok ? parseInfoReport<VpSession | null>(res, null) : null;
       if (!session) {
-        showToast({ tone: "issues", text: res.error ?? t("info.board.standingsError") });
+        showErrorToast(res, { fallbackKey: "info.board.standingsError" });
         return;
       }
       loadDirectory();
@@ -399,7 +399,7 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
   function handleDeleteSession(id: string) {
     const res = preview.infoDeleteVpSession(id);
     if (!res.ok) {
-      showToast({ tone: "issues", text: res.error ?? t("info.vp.deleteSession") });
+      showErrorToast(res, { context: t("info.vp.deleteSession") });
       return;
     }
     loadDirectory();
@@ -942,7 +942,7 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
                         tooltip={tip(t("info.vp.openProblemTooltip", { label: item.label }))}
                         onPress={() => {
                           const res = Preview.openExternalUrl(item.url!);
-                          if (!res.ok && res.error) showToast({ tone: "issues", text: res.error });
+                          if (!res.ok && res.error) showErrorToast(res);
                         }}
                       />
                     ) : null}

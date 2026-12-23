@@ -459,12 +459,12 @@ impl State {
             Ok(d) => d,
             Err(e) => return err_json_storage(e),
         };
-        let preflight = if detail.meta.frozen {
-            Vec::new()
+        let statuses = if detail.meta.frozen {
+            std::collections::BTreeMap::new()
         } else {
-            let statuses = all_snippet_verify_statuses(&ws).unwrap_or_default();
-            ws.preflight_trd(id, &statuses).unwrap_or_default()
+            all_snippet_verify_statuses(&ws).unwrap_or_default()
         };
+        let preflight = ws.preflight_trd(id, &statuses).unwrap_or_default();
         let local_template = if detail.has_local_template {
             let rel = format!("trds/{id}/template.typ");
             self.inspect_local_template_cached(&ws, &rel, |engine| {

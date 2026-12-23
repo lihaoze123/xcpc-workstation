@@ -13,7 +13,7 @@ import { abbreviateHome } from "../logic";
 import { AppMenu, type MenuEntry } from "../Menu";
 import { info, preview } from "../store";
 import { MONO } from "../theme";
-import { showToast } from "../Toast";
+import { showErrorToast, showToast } from "../Toast";
 import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
 import { parseRes } from "./benchStore";
 import {
@@ -187,7 +187,7 @@ export function PracticePane(props: PracticePaneProps = {}) {
     const cur = cfg();
     if (!cur) return false;
     const err = savePracticeConfig({ ...cur, ...patch });
-    if (err) showToast({ tone: "issues", text: err });
+    if (err) showErrorToast(err);
     return !err;
   };
 
@@ -247,19 +247,11 @@ export function PracticePane(props: PracticePaneProps = {}) {
           }),
         });
       } else {
-        showToast({
-          tone: "issues",
-          text: t("settings.env.editorFailed", { error: parsed.error }),
-        });
+        showErrorToast(parsed, { context: t("settings.env.editorSetupContext") });
       }
     } catch (err) {
       if (!alive) return;
-      showToast({
-        tone: "issues",
-        text: t("settings.env.editorFailed", {
-          error: err instanceof Error ? err.message : String(err),
-        }),
-      });
+      showErrorToast(err, { context: t("settings.env.editorSetupContext") });
     } finally {
       if (alive) editorBusy.set(false);
     }
@@ -416,13 +408,13 @@ export function PracticePane(props: PracticePaneProps = {}) {
   };
   const editTemplate = () => {
     const res = preview.practiceTemplateEdit();
-    if (!res.ok) showToast({ tone: "issues", text: res.error || t("bench.failed") });
+    if (!res.ok) showErrorToast(res, { fallbackKey: "bench.failed" });
     else loadPracticeSettings();
   };
   const resetTemplate = () => {
     const res = parseRes<PracticeSettings>(preview.practiceTemplateReset());
     if (res.ok) practiceSettings.set(res.data);
-    else showToast({ tone: "issues", text: res.error || t("bench.failed") });
+    else showErrorToast(res, { fallbackKey: "bench.failed" });
   };
 
   return (

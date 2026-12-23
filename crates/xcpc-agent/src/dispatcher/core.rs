@@ -1137,13 +1137,34 @@ impl ToolDispatcher {
         &mut self,
         args: &Map<String, Value>,
     ) -> Result<ToolCallOutcome, ToolErr> {
-        reject_unknown_keys(args, &["id"], "audit_contest")
+        reject_unknown_keys(args, &["id", "fail_on", "strict"], "audit_contest")
             .map_err(|m| fail("invalid_arguments", m))?;
         let id = req_str(args, "id").map_err(|m| fail("invalid_arguments", m))?;
-        let report = views::audit_contest_with_lint(&self.ws, &id)
+        let fail_on = match opt_str(args, "fail_on").map_err(|m| fail("invalid_arguments", m))? {
+            Some(s) => Some(
+                s.parse::<xcpc_domain::AuditFailOn>()
+                    .map_err(|m| fail("invalid_arguments", m))?,
+            ),
+            None => None,
+        };
+        let strict = opt_bool(args, "strict")
+            .map_err(|m| fail("invalid_arguments", m))?
+            .unwrap_or(false);
+        if strict && fail_on.is_some() {
+            return Err(fail(
+                "invalid_arguments",
+                "`strict` cannot be combined with `fail_on`",
+            ));
+        }
+        let fail_on_override = if strict {
+            Some(xcpc_domain::AuditFailOn::Warning)
+        } else {
+            fail_on
+        };
+        let report = views::audit_contest_with_lint(&self.ws, &id, fail_on_override)
             .map_err(|e| fail(e.code(), e.to_string()))?;
         let mut value = serde_json::to_value(&report).expect("serializable");
-        value["ok"] = json!(true);
+        value["ok"] = json!(report.policy_result.passed);
         Ok(structured(value))
     }
 
@@ -3935,6 +3956,15 @@ fn package_tools() -> Value {
                 "type": "object",
                 "properties": {
                     "id": { "type": "string", "description": "Contest ID (directory name under contests/)." },
+                    "fail_on": {
+                        "type": "string",
+                        "enum": ["none", "error", "warning"],
+                        "description": "Optional CI failure policy threshold overriding contest and workspace [audit] config."
+                    },
+                    "strict": {
+                        "type": "boolean",
+                        "description": "Alias for fail_on=\"warning\" (cannot be combined with fail_on)."
+                    },
                 },
                 "required": ["id"],
                 "additionalProperties": false,

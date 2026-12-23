@@ -324,4 +324,143 @@ describe("笔记 space", () => {
     await app.waitFor("id:note-card-20261209-math");
     assertRenderedFormulas("id:note-card-20261209-math");
   });
+
+  test("NotesView issues 1 notesListAsync call per revision, paginates with offset: 30, and uses id lookup", async () => {
+    const app = await open("./notes/notesPerfTestHarness.tsx", { width: 1100, height: 760, platform: "linux" });
+    await app.waitFor("id:note-card-note-000");
+
+    type PerfStats = {
+      syncCalls: number;
+      asyncCount: number;
+      requests: Array<{
+        id?: string;
+        offset?: number;
+        limit?: number;
+        include_tags?: boolean;
+        include_kind_counts?: boolean;
+      }>;
+    };
+    const readStats = (): PerfStats => {
+      const raw = app.texts().find((s) => s.startsWith('{"syncCalls":')) ?? "{}";
+      return JSON.parse(raw) as PerfStats;
+    };
+
+    // Initial load: exactly 1 async call with kind_counts batched, 0 sync calls.
+    const initial = readStats();
+    expect(initial.syncCalls).toBe(0);
+    expect(initial.asyncCount).toBe(1);
+    expect(initial.requests[0]).toMatchObject({
+      offset: 0,
+      limit: 30,
+      include_kind_counts: true,
+    });
+    expect(app.count("id:note-card-note-000")).toBe(1);
+    expect(app.count("id:note-card-note-029")).toBe(1);
+    expect(app.count("id:note-card-note-030")).toBe(0);
+
+    // Revision bump: exactly 1 additional async call (not 6).
+    await app.press("id:perf-trigger-rev");
+    await app.waitUntil(() => readStats().asyncCount === 2);
+    const afterRev = readStats();
+    expect(afterRev.syncCalls).toBe(0);
+    expect(afterRev.asyncCount).toBe(2);
+    expect(afterRev.requests[1]).toMatchObject({
+      offset: 0,
+      limit: 30,
+      include_kind_counts: true,
+    });
+
+    // Scroll to bottom: requests offset: 30, limit: 30 (not limit: 60) and appends page 2.
+    await app.scroll("id:notes-scroll", 20000);
+    await app.waitFor("id:note-card-note-030");
+    const afterScroll = readStats();
+    expect(afterScroll.syncCalls).toBe(0);
+    const page2Req = afterScroll.requests.find((r) => r.offset === 30);
+    expect(page2Req).toBeDefined();
+    expect(page2Req).toMatchObject({
+      offset: 30,
+      limit: 30,
+      include_tags: false,
+      include_kind_counts: false,
+    });
+    expect(afterScroll.requests.some((r) => r.limit === 60)).toBe(false);
+    expect(app.count("id:note-card-note-000")).toBe(1);
+    expect(app.count("id:note-card-note-030")).toBe(1);
+
+    // Opening a note outside loaded pages uses exact `id` lookup (not `limit: 200`).
+    await app.press("id:perf-open-missing");
+    await app.waitFor("id:notes-fullscreen-paper");
+    const afterLookup = readStats();
+    expect(afterLookup.syncCalls).toBe(0);
+    const lookupReq = afterLookup.requests.find((r) => r.id === "note-060");
+    expect(lookupReq).toBeDefined();
+    expect(lookupReq).toMatchObject({
+      id: "note-060",
+      limit: 1,
+      include_tags: false,
+      include_kind_counts: false,
+    });
+    expect(afterLookup.requests.some((r) => r.limit === 200)).toBe(false);
+  });
+
+  test("CommandPalette queries notesListAsync with include_render: false, include_tags: false, and drops stale responses", async () => {
+    const app = await open("./notes/commandPaletteNotesTestHarness.tsx", { width: 1100, height: 760, platform: "linux" });
+
+    type CpStats = {
+      syncCalls: number;
+      pendingCount: number;
+      requests: Array<{
+        query?: string;
+        limit?: number;
+        include_render?: boolean;
+        include_tags?: boolean;
+      }>;
+    };
+    const readStats = (): CpStats => {
+      const raw = app.texts().find((s) => s.startsWith('{"syncCalls":')) ?? "{}";
+      return JSON.parse(raw) as CpStats;
+    };
+
+    // Initial open issues 1 async recent-notes request with projection flags.
+    await app.waitUntil(() => readStats().requests.length === 1);
+    const initStats = readStats();
+    expect(initStats.syncCalls).toBe(0);
+    expect(initStats.requests[0]).toMatchObject({
+      limit: 3,
+      include_render: false,
+      include_tags: false,
+    });
+    await app.press("id:cp-resolve-initial");
+    await app.waitUntil(() => app.texts().some((s) => s.includes("Initial Recent Note")));
+
+    // First debounced query: "alpha".
+    await app.type("id:cp-host", "alpha");
+    await app.waitUntil(() => readStats().requests.length === 2);
+    expect(readStats().requests[1]).toMatchObject({
+      query: "alpha",
+      limit: 6,
+      include_render: false,
+      include_tags: false,
+    });
+
+    // Second debounced query: "alphabeta" while first request is still pending.
+    await app.type("id:cp-host", "beta");
+    await app.waitUntil(() => readStats().requests.length === 3);
+    expect(readStats().requests[2]).toMatchObject({
+      query: "alphabeta",
+      limit: 6,
+      include_render: false,
+      include_tags: false,
+    });
+
+    // Resolve the NEWER request first, then resolve the OLDER (stale) request.
+    await app.press("id:cp-resolve-latest");
+    await app.waitUntil(() => app.texts().some((s) => s.includes("Newest Result Body")));
+
+    await app.press("id:cp-resolve-oldest");
+    await app.wait(60);
+    expect(app.texts().some((s) => s.includes("Newest Result Body"))).toBe(true);
+    expect(app.texts().some((s) => s.includes("Stale Result Body"))).toBe(false);
+    expect(readStats().syncCalls).toBe(0);
+  });
 });

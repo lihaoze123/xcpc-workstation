@@ -155,14 +155,15 @@ impl ToolDispatcher {
             .ws
             .load_trd(&id)
             .map_err(|e| fail(e.code(), e.to_string()))?;
-        let statuses = xcpc_judge::all_snippet_verify_statuses(&self.ws).unwrap_or_default();
-        let preflight = if trd.meta.frozen {
-            Vec::new()
+        let statuses = if trd.meta.frozen {
+            BTreeMap::new()
         } else {
-            self.ws
-                .preflight_trd(&id, &statuses)
-                .map_err(|e| fail(e.code(), e.to_string()))?
+            xcpc_judge::all_snippet_verify_statuses(&self.ws).unwrap_or_default()
         };
+        let preflight = self
+            .ws
+            .preflight_trd(&id, &statuses)
+            .map_err(|e| fail(e.code(), e.to_string()))?;
         Ok(structured(json!({
             "ok": true,
             "trd": trd,

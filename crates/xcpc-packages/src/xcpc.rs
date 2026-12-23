@@ -163,8 +163,12 @@ pub fn export_xcpc_package(
             let contest_dir = ws.resolve(&format!("contests/{}", contest.id))?;
             let mut entries = collect_source_tree(&contest_dir, "contest")?;
 
-            // Warn if the contest relies on a non-builtin workspace template without its own `template.typ`.
-            if !contest_dir.join("template.typ").is_file()
+            // Warn if an unfrozen contest relies on a non-builtin workspace template without its own `template.typ`.
+            let has_snapshot_template = contest.meta.frozen
+                && (contest_dir.join("snapshot/template.typ").is_file()
+                    || contest_dir.join("snapshot/template.toml").is_file());
+            if !has_snapshot_template
+                && !contest_dir.join("template.typ").is_file()
                 && let Some(ref tpl) = contest.meta.template
                 && !BUILTIN_TEMPLATE_NAMES.contains(&tpl.as_str())
             {
@@ -184,25 +188,34 @@ pub fn export_xcpc_package(
                 if !seen_ids.insert(item.id.clone()) {
                     continue;
                 }
-                let prob_dir = ws.resolve(&format!("problems/{}", item.id))?;
-                if !prob_dir.is_dir() {
-                    if contest.meta.frozen {
+                let (prob_rel, prob_dir) = if contest.meta.frozen {
+                    let rel = format!("contests/{}/snapshot/{}", contest.id, item.label);
+                    let dir = ws.resolve(&rel)?;
+                    if !dir.is_dir() {
                         warnings.push(PackageWarning::with_path(
                             "missing_referenced_problem",
                             format!(
-                                "referenced problem `{}` no longer exists in library; frozen contest snapshot was still packaged",
-                                item.id
+                                "frozen contest snapshot is missing `{}` for problem `{}`; skipped from problems/ payload",
+                                rel, item.id
                             ),
-                            format!("problems/{}", item.id),
+                            rel,
                         ));
                         continue;
                     }
-                    return Err(PackageError::Storage(xcpc_storage::Error::NotFound(
-                        format!("problems/{}", item.id),
-                    )));
-                }
-                // Validate problem metadata before packaging.
-                let _ = ws.load_problem(&item.id)?;
+                    // Validate frozen snapshot problem metadata before packaging.
+                    let _ = ws.load_problem_at(&item.id, &rel)?;
+                    (rel, dir)
+                } else {
+                    let rel = format!("problems/{}", item.id);
+                    let dir = ws.resolve(&rel)?;
+                    if !dir.is_dir() {
+                        return Err(PackageError::Storage(xcpc_storage::Error::NotFound(rel)));
+                    }
+                    // Validate problem metadata before packaging.
+                    let _ = ws.load_problem(&item.id)?;
+                    (rel, dir)
+                };
+                let _ = prob_rel;
                 let prob_entries =
                     collect_source_tree(&prob_dir, &format!("problems/{}", item.id))?;
                 entries.extend(prob_entries);
@@ -1059,6 +1072,27 @@ main = true
         src_ws
             .write("contests/icpc-2026/snapshot/icpc-2026.pdf", b"%PDF-1.7")
             .unwrap();
+        // Seed snapshot/A from p-a's frozen snapshot (while snapshot/B is absent).
+        for rel in [
+            "problem.toml",
+            "statement.md",
+            "statement.en.md",
+            "editorial.md",
+            "samples/01.in",
+            "samples/01.ans",
+            "assets/fig.png",
+            "checker.cpp",
+            "validator.cpp",
+            "solutions/std.cpp",
+            "generators/gen.cpp",
+            "tests/01.in",
+        ] {
+            if let Ok(bytes) = src_ws.read_bytes(&format!("problems/p-a/{rel}")) {
+                src_ws
+                    .write(&format!("contests/icpc-2026/snapshot/A/{rel}"), &bytes)
+                    .unwrap();
+            }
+        }
         src_ws
             .write(
                 "contests/icpc-2026/contest.toml",

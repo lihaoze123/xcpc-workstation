@@ -871,6 +871,9 @@ pub(crate) fn diff_kind_str(kind: DiffKind) -> &'static str {
         DiffKind::SamplesChanged => "samples_changed",
         DiffKind::EditorialChanged => "editorial_changed",
         DiffKind::AssetsChanged => "assets_changed",
+        DiffKind::AttachmentsChanged => "attachments_changed",
+        DiffKind::TypstHelpersChanged => "typst_helpers_changed",
+        DiffKind::PackageChanged => "package_changed",
         DiffKind::MetaChanged => "meta_changed",
         DiffKind::ProblemDeleted => "problem_deleted",
     }
