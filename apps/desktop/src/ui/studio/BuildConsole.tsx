@@ -67,6 +67,7 @@ import {
   toggleSubsetSelection,
   type BuildReportData,
   type MatrixCellData,
+  type PackageAttachmentData,
   type PackageInspectionData,
   type SafetyMarginData,
   type SolutionHeaderSpec,
@@ -252,6 +253,7 @@ type TreeSelection =
   | { kind: "grader"; activeFile?: string }
   | { kind: "checker" }
   | { kind: "subtasks" }
+  | { kind: "attachments" }
   | { kind: "generator"; file: string }
   | { kind: "solution"; name: string };
 
@@ -316,6 +318,11 @@ export function BuildConsole(props: {
   const editingSubtask = signal<SubtaskSummaryData | undefined>(undefined);
   const scoringModalSolution = signal<string | undefined>(undefined);
   const dirtyUndoNotice = signal<number | undefined>(undefined);
+  const addingAttachmentByPath = signal(false);
+  const newAttachmentFile = signal("");
+  const newAttachmentName = signal("");
+  const renamingAttachmentIdx = signal<number | undefined>(undefined);
+  const renamingAttachmentName = signal("");
   const notice = signal<UiError | undefined>(undefined);
 
   // Live build runner polling state
@@ -376,6 +383,11 @@ export function BuildConsole(props: {
         editingSubtask.set(undefined);
         scoringModalSolution.set(undefined);
         graderHeaderModal.set(undefined);
+        addingAttachmentByPath.set(false);
+        newAttachmentFile.set("");
+        newAttachmentName.set("");
+        renamingAttachmentIdx.set(undefined);
+        renamingAttachmentName.set("");
         externalReport.set(undefined);
         externalMarkdown.set(undefined);
         externalRunning.set(false);
@@ -689,6 +701,8 @@ export function BuildConsole(props: {
     Boolean(inspection()?.files?.sample_grader || inspection()?.sample_grader),
   );
   const isSubtaskProblem = computed(() => subtasks().length > 0);
+  const attachments = computed<PackageAttachmentData[]>(() => inspection()?.attachments ?? []);
+  const hasMissingAttachment = computed(() => attachments().some((a) => !a.exists));
   const judgeMode = computed(() => judgeModeOf(isInteractive(), inspection()?.checker));
   const hasCustomChecker = computed(
     () => inspection()?.checker === "checker.cpp" || !!inspection()?.files?.custom_checker,
@@ -1237,6 +1251,67 @@ export function BuildConsole(props: {
     }
     finishedReport.set(undefined);
     props.onRefreshPackage();
+  }
+
+  async function handlePickAttachment() {
+    if (props.readOnly) return;
+    const res = await preview.pickPackageAttachmentDialog(
+      props.problemId,
+      t("build.attachments.pickerTitle"),
+    );
+    if (!res.ok) {
+      if (res.code === "cancelled") return;
+      notice.set({ code: res.code, error: res.error, context: t("build.attachments.title") });
+      return;
+    }
+    props.onRefreshPackage();
+    showToast({ tone: "success", text: t("build.attachments.addedToast") });
+  }
+
+  function handleAddAttachmentByPath() {
+    if (props.readOnly) return;
+    const file = newAttachmentFile().trim();
+    if (!file) return;
+    const name = newAttachmentName().trim();
+    const res = preview.addPackageAttachment(props.problemId, file, name ? name : null);
+    if (!res.ok) {
+      notice.set({ code: res.code, error: res.error, context: t("build.attachments.title") });
+      return;
+    }
+    addingAttachmentByPath.set(false);
+    newAttachmentFile.set("");
+    newAttachmentName.set("");
+    props.onRefreshPackage();
+    showToast({ tone: "success", text: t("build.attachments.addedToast") });
+  }
+
+  function handleSaveAttachmentName(index: number) {
+    if (props.readOnly) return;
+    const raw = renamingAttachmentName().trim();
+    const res = preview.updatePackageAttachmentName(props.problemId, index, raw ? raw : null);
+    if (!res.ok) {
+      notice.set({ code: res.code, error: res.error, context: t("build.attachments.title") });
+      return;
+    }
+    renamingAttachmentIdx.set(undefined);
+    renamingAttachmentName.set("");
+    props.onRefreshPackage();
+    showToast({ tone: "success", text: t("build.attachments.renamedToast") });
+  }
+
+  function handleRemoveAttachment(index: number) {
+    if (props.readOnly) return;
+    const res = preview.removePackageAttachment(props.problemId, index);
+    if (!res.ok) {
+      notice.set({ code: res.code, error: res.error, context: t("build.attachments.title") });
+      return;
+    }
+    if (renamingAttachmentIdx() === index) {
+      renamingAttachmentIdx.set(undefined);
+      renamingAttachmentName.set("");
+    }
+    props.onRefreshPackage();
+    showToast({ tone: "success", text: t("build.attachments.removedToast") });
   }
 
   function toggleSubtaskCollapsed(key: string) {
@@ -1852,6 +1927,19 @@ export function BuildConsole(props: {
                     e.pagePosition,
                   );
                 }}
+              />
+            </View>
+
+            {/* 5. Contestant Attachments (bundled into Hydro additional_file/) */}
+            <View style={{ gap: SPACE[2] }}>
+              <TreeRow
+                testID="tree-item-attachments"
+                icon="paperclip"
+                label={t("build.tree.attachments")}
+                sub={attachments().length > 0 ? String(attachments().length) : undefined}
+                active={selection().kind === "attachments"}
+                statusDot={hasMissingAttachment() ? "fail" : undefined}
+                onPress={() => selection.set({ kind: "attachments" })}
               />
             </View>
           </Scroll>
@@ -3429,6 +3517,277 @@ export function BuildConsole(props: {
                         </View>
                       )}
                     </Each>
+                  </Scroll>
+                </If>
+              </View>
+            </If>
+
+            {/* D3b. Contestant Attachments Management View (Hydro additional_file/) */}
+            <If when={selection().kind === "attachments"}>
+              <View style={{ flex: 1, minHeight: 0 }}>
+                <View
+                  style={{
+                    minHeight: 52,
+                    paddingLeft: SPACE[20],
+                    paddingRight: SPACE[16],
+                    paddingTop: SPACE[8],
+                    paddingBottom: SPACE[8],
+                    borderBottomWidth: 1,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: SPACE[8],
+                  }}
+                  class="border-border bg-background/70"
+                >
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8], minWidth: 0, flex: 1 }}>
+                    <Icon name="paperclip" size="sm" tone="secondary-foreground" />
+                    <Text
+                      style={{
+                        fontSize: FONT_SIZE.body,
+                        fontWeight: FONT_WEIGHT.semibold,
+                        numberOfLines: 1,
+                        textOverflow: "ellipsis",
+                      }}
+                      class="text-foreground"
+                    >
+                      {t("build.attachments.title")}
+                    </Text>
+                    <Text
+                      style={{
+                        fontSize: FONT_SIZE.caption,
+                        numberOfLines: 1,
+                        textOverflow: "ellipsis",
+                      }}
+                      class="text-muted-foreground"
+                    >
+                      {t("build.attachments.subtitle")}
+                    </Text>
+                  </View>
+                  <If when={!props.readOnly}>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
+                      <Btn
+                        testID="add-attachment-path-btn"
+                        label={t("build.attachments.addByPath")}
+                        icon="plus"
+                        variant="ghost"
+                        onPress={() => addingAttachmentByPath.set(!addingAttachmentByPath())}
+                      />
+                      <Btn
+                        testID="pick-attachment-btn"
+                        label={t("build.attachments.pickFile")}
+                        icon="upload"
+                        variant="primary"
+                        onPress={() => void handlePickAttachment()}
+                      />
+                    </View>
+                  </If>
+                </View>
+
+                <If when={!props.readOnly && addingAttachmentByPath()}>
+                  <View
+                    style={{
+                      paddingLeft: SPACE[20],
+                      paddingRight: SPACE[16],
+                      paddingTop: SPACE[12],
+                      paddingBottom: SPACE[12],
+                      borderBottomWidth: 1,
+                      gap: SPACE[8],
+                    }}
+                    class="border-border bg-card/50"
+                  >
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Input
+                          testID="new-attachment-file-input"
+                          value={newAttachmentFile()}
+                          onChange={(e) => newAttachmentFile.set(e.value)}
+                          placeholder={t("build.attachments.filePlaceholder")}
+                        />
+                      </View>
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Input
+                          testID="new-attachment-name-input"
+                          value={newAttachmentName()}
+                          onChange={(e) => newAttachmentName.set(e.value)}
+                          placeholder={t("build.attachments.namePlaceholder")}
+                        />
+                      </View>
+                      <Btn
+                        testID="confirm-add-attachment-path-btn"
+                        label={t("build.attachments.save")}
+                        variant="primary"
+                        disabled={!newAttachmentFile().trim()}
+                        onPress={handleAddAttachmentByPath}
+                      />
+                      <Btn
+                        testID="cancel-add-attachment-path-btn"
+                        label={t("build.attachments.cancel")}
+                        variant="ghost"
+                        onPress={() => {
+                          addingAttachmentByPath.set(false);
+                          newAttachmentFile.set("");
+                          newAttachmentName.set("");
+                        }}
+                      />
+                    </View>
+                  </View>
+                </If>
+
+                <If
+                  when={attachments().length > 0}
+                  else={
+                    <EmptyState
+                      placement="local"
+                      icon="paperclip"
+                      title={t("build.attachments.emptyTitle")}
+                      hint={t("build.attachments.emptyHint")}
+                      action={
+                        !props.readOnly ? (
+                          <Btn
+                            testID="empty-pick-attachment-btn"
+                            label={t("build.attachments.pickFile")}
+                            icon="upload"
+                            variant="primary"
+                            size="md"
+                            onPress={() => void handlePickAttachment()}
+                          />
+                        ) : undefined
+                      }
+                    />
+                  }
+                >
+                  <Scroll style={{ flex: 1, minHeight: 0 }}>
+                    <View style={{ padding: SPACE[16], gap: SPACE[8] }}>
+                      <Each of={attachments()} key={(a, i) => `${i}:${a.file}:${a.export_name}`}>
+                        {(att, idx) => (
+                          <View
+                            testID={`attachment-row-${idx()}`}
+                            style={{
+                              paddingLeft: SPACE[12],
+                              paddingRight: SPACE[12],
+                              paddingTop: SPACE[8],
+                              paddingBottom: SPACE[8],
+                              borderRadius: RADIUS.md,
+                              borderWidth: 1,
+                              flexDirection: "row",
+                              alignItems: "center",
+                              justifyContent: "space-between",
+                              gap: SPACE[12],
+                            }}
+                            class="border-border bg-card"
+                          >
+                            <View style={{ flex: 1, minWidth: 0, gap: SPACE[4] }}>
+                              <If
+                                when={renamingAttachmentIdx() === idx()}
+                                else={
+                                  <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8], minWidth: 0 }}>
+                                    <Text
+                                      style={{
+                                        fontSize: FONT_SIZE.body,
+                                        fontWeight: FONT_WEIGHT.semibold,
+                                        numberOfLines: 1,
+                                        textOverflow: "ellipsis",
+                                      }}
+                                      class="text-foreground"
+                                    >
+                                      {`additional_file/${att().export_name}`}
+                                    </Text>
+                                    <If when={!att().exists}>
+                                      <Text
+                                        style={{
+                                          fontSize: FONT_SIZE.caption,
+                                          fontWeight: FONT_WEIGHT.semibold,
+                                          numberOfLines: 1,
+                                          textOverflow: "ellipsis",
+                                        }}
+                                        class="text-destructive"
+                                      >
+                                        {t("build.attachments.missingFile")}
+                                      </Text>
+                                    </If>
+                                  </View>
+                                }
+                              >
+                                <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
+                                  <View style={{ flex: 1, minWidth: 0 }}>
+                                    <Input
+                                      testID={`rename-attachment-input-${idx()}`}
+                                      value={renamingAttachmentName()}
+                                      onChange={(e) => renamingAttachmentName.set(e.value)}
+                                      placeholder={t("build.attachments.namePlaceholder")}
+                                    />
+                                  </View>
+                                  <Btn
+                                    testID={`save-attachment-name-btn-${idx()}`}
+                                    label={t("build.attachments.save")}
+                                    variant="primary"
+                                    onPress={() => handleSaveAttachmentName(idx())}
+                                  />
+                                  <Btn
+                                    testID={`cancel-attachment-name-btn-${idx()}`}
+                                    label={t("build.attachments.cancel")}
+                                    variant="ghost"
+                                    onPress={() => {
+                                      renamingAttachmentIdx.set(undefined);
+                                      renamingAttachmentName.set("");
+                                    }}
+                                  />
+                                </View>
+                              </If>
+
+                              <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[12], minWidth: 0 }}>
+                                <Text
+                                  style={{
+                                    fontSize: FONT_SIZE.caption,
+                                    numberOfLines: 1,
+                                    textOverflow: "ellipsis",
+                                  }}
+                                  class="text-muted-foreground"
+                                >
+                                  {att().file}
+                                </Text>
+                                <If when={att().exists && att().size_bytes != null}>
+                                  <Text
+                                    style={{
+                                      fontSize: FONT_SIZE.caption,
+                                      fontVariant: ["tabular-nums"],
+                                      numberOfLines: 1,
+                                    }}
+                                    class="text-muted-foreground"
+                                  >
+                                    {formatBytesCompact(att().size_bytes!)}
+                                  </Text>
+                                </If>
+                              </View>
+                            </View>
+
+                            <If when={!props.readOnly && renamingAttachmentIdx() !== idx()}>
+                              <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[4] }}>
+                                <IconBtn
+                                  testID={`rename-attachment-btn-${idx()}`}
+                                  icon="pencil"
+                                  size="sm"
+                                  tooltip={tip(t("build.attachments.renameTooltip"))}
+                                  onPress={() => {
+                                    renamingAttachmentIdx.set(idx());
+                                    renamingAttachmentName.set(att().name ?? att().export_name);
+                                  }}
+                                />
+                                <IconBtn
+                                  testID={`remove-attachment-btn-${idx()}`}
+                                  icon="trash"
+                                  size="sm"
+                                  tone="destructive"
+                                  tooltip={tip(t("build.attachments.removeTooltip"))}
+                                  onPress={() => handleRemoveAttachment(idx())}
+                                />
+                              </View>
+                            </If>
+                          </View>
+                        )}
+                      </Each>
+                    </View>
                   </Scroll>
                 </If>
               </View>

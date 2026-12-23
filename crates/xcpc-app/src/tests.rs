@@ -1063,6 +1063,97 @@ fn contest_compose_override_stats_freeze_and_unfreeze() {
 }
 
 #[test]
+fn remove_problem_from_contest_relabels_handles_missing_and_respects_frozen() {
+    let (dir, preview) = init_temp_preview("contest-remove-problem");
+
+    for (id, title) in [("pa", "Alpha"), ("pb", "Beta"), ("pc", "Gamma")] {
+        assert!(preview.create_problem(id.into(), title.into()).ok);
+        let stmt = format!(
+            "题目 {title} 正文。\n\n## 输入格式\n\n一个整数 $n$。\n\n## 输出格式\n\n输出答案。\n"
+        );
+        assert!(
+            preview
+                .save(format!("problems/{id}/statement.md"), stmt, None)
+                .ok
+        );
+    }
+
+    assert!(
+        preview
+            .create_contest("r1".into(), "Spring Round".into())
+            .ok
+    );
+    assert!(
+        preview
+            .compose_contest("r1".into(), vec!["pa".into(), "pb".into(), "pc".into()])
+            .ok
+    );
+    assert!(
+        preview
+            .set_override(
+                "r1".into(),
+                "C".into(),
+                OverridePatchJs {
+                    title: Patch::Set("Gamma Override".into()),
+                    ..Default::default()
+                },
+            )
+            .ok
+    );
+
+    // 1. Normal removal: removing pb relabels pa->A, pc->B while preserving pc's override,
+    //    and unblocks deleting pb from the library.
+    assert!(
+        preview
+            .remove_problem_from_contest("r1".into(), "pb".into())
+            .ok
+    );
+    let detail = preview.contest_detail("r1".into());
+    let labels_and_ids: Vec<(String, String)> = detail
+        .items
+        .iter()
+        .map(|i| (i.label.clone(), i.id.clone()))
+        .collect();
+    assert_eq!(
+        labels_and_ids,
+        vec![
+            ("A".to_owned(), "pa".to_owned()),
+            ("B".to_owned(), "pc".to_owned()),
+        ]
+    );
+    assert!(detail.items[1].overridden_title);
+    assert_eq!(detail.items[1].title, "Gamma Override");
+    assert!(preview.delete_problem("pb".into()).ok);
+
+    // 2. Missing problem removal: deleting problems/pc externally leaves a broken reference;
+    //    remove_problem_from_contest still removes it cleanly.
+    std::fs::remove_dir_all(dir.0.join("problems/pc")).unwrap();
+    assert!(
+        preview
+            .remove_problem_from_contest("r1".into(), "pc".into())
+            .ok
+    );
+    let after_missing = preview.contest_detail("r1".into());
+    assert_eq!(after_missing.items.len(), 1);
+    assert_eq!(after_missing.items[0].id, "pa");
+    assert_eq!(after_missing.items[0].label, "A");
+
+    // 3. Frozen contest rejection.
+    let frozen = preview.state.freeze_contest("r1");
+    assert!(frozen.ok, "freeze failed: {:?}", frozen.error);
+    let frozen_rm = preview.remove_problem_from_contest("r1".into(), "pa".into());
+    assert!(!frozen_rm.ok);
+    assert_eq!(frozen_rm.code.as_deref(), Some("contest_frozen"));
+
+    // 4. Archived contest rejection.
+    assert!(preview.unfreeze_contest("r1".into()).ok);
+    assert!(preview.set_contest_archived("r1".into(), true).ok);
+    let archived_rm = preview.remove_problem_from_contest("r1".into(), "pa".into());
+    assert!(!archived_rm.ok);
+    assert_eq!(archived_rm.code.as_deref(), Some("contest_archived"));
+}
+
+#[test]
 fn fuzzy_jump_frecency_and_prefs_persistence() {
     let data = TempDir::new("prefs-frecency");
     let ws = TempDir::new("ws-frecency");
@@ -5365,6 +5456,146 @@ fn practice_read_source_sandbox_and_128kib_cap() {
     // Outside practice root is rejected.
     let outside = app.practice_read_source(ws_dir.0.display().to_string());
     assert!(!outside.ok);
+}
+
+#[test]
+fn read_workspace_asset_loads_images_with_dimensions_and_enforces_sandbox_and_size_cap() {
+    let data = TempDir::new("xcpc-app-ws-asset-data");
+    let ws_dir = TempDir::new("xcpc-app-ws-asset");
+    let outside_dir = TempDir::new("xcpc-app-ws-asset-outside");
+    let app = crate::AppController::new(Some(data.0.display().to_string()));
+
+    // Before opening a workspace, returns no_workspace error.
+    let no_ws = app.read_workspace_asset("problems/a/assets/example.png".into());
+    assert!(!no_ws.ok);
+    assert_eq!(no_ws.code.as_deref(), Some("no_workspace"));
+
+    // Create a minimal workspace with a PNG and an SVG under problems/a/assets/.
+    std::fs::write(ws_dir.0.join(xcpc_storage::WORKSPACE_FILE), "version = 1\n").unwrap();
+    let assets_dir = ws_dir.0.join("problems/a/assets");
+    std::fs::create_dir_all(&assets_dir).unwrap();
+
+    // Valid 1x1 PNG
+    let png_bytes: &[u8] = &[
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x02, 0x08, 0x06, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00,
+    ];
+    std::fs::write(assets_dir.join("example.png"), png_bytes).unwrap();
+
+    // Valid SVG with explicit width/height
+    let svg_bytes = br#"<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180" viewBox="0 0 320 180"><rect width="320" height="180" fill="red"/></svg>"#;
+    std::fs::write(assets_dir.join("diagram.svg"), svg_bytes).unwrap();
+
+    assert!(
+        app.open_workspace(ws_dir.0.display().to_string(), false)
+            .error
+            .is_none()
+    );
+
+    // PNG loads with accurate dimensions and base64 payload (also tolerates ./ and backslashes).
+    let png_res = report(&app.read_workspace_asset("./problems\\a\\assets\\example.png".into()));
+    assert_eq!(png_res["mime_type"], "image/png");
+    assert_eq!(png_res["width"], 3);
+    assert_eq!(png_res["height"], 2);
+    use base64::Engine as _;
+    let decoded = base64::engine::general_purpose::STANDARD
+        .decode(png_res["base64"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(decoded, png_bytes);
+
+    // SVG loads with accurate dimensions and image/svg+xml MIME type.
+    let svg_res = report(&app.read_workspace_asset("problems/a/assets/diagram.svg".into()));
+    assert_eq!(svg_res["mime_type"], "image/svg+xml");
+    assert_eq!(svg_res["width"], 320);
+    assert_eq!(svg_res["height"], 180);
+
+    // Missing file returns not_found.
+    let missing = app.read_workspace_asset("problems/a/assets/missing.png".into());
+    assert!(!missing.ok);
+    assert_eq!(missing.code.as_deref(), Some("not_found"));
+
+    // Path traversal & absolute paths are rejected.
+    let traversal = app.read_workspace_asset("problems/a/../../outside.png".into());
+    assert!(!traversal.ok);
+    let abs = app.read_workspace_asset("/etc/passwd".into());
+    assert!(!abs.ok);
+    let empty = app.read_workspace_asset("   ".into());
+    assert!(!empty.ok);
+
+    // Symlink escaping workspace is rejected.
+    #[cfg(unix)]
+    {
+        let secret = outside_dir.0.join("secret.png");
+        std::fs::write(&secret, png_bytes).unwrap();
+        let link = assets_dir.join("escape.png");
+        std::os::unix::fs::symlink(&secret, &link).unwrap();
+        let escaped = app.read_workspace_asset("problems/a/assets/escape.png".into());
+        assert!(!escaped.ok);
+    }
+
+    // Oversized (> 16 MiB) asset is rejected with too_large.
+    let huge = assets_dir.join("huge.png");
+    let huge_file = std::fs::File::create(&huge).unwrap();
+    huge_file.set_len(16 * 1024 * 1024 + 1).unwrap();
+    let too_big = app.read_workspace_asset("problems/a/assets/huge.png".into());
+    assert!(!too_big.ok);
+    assert_eq!(too_big.code.as_deref(), Some("too_large"));
+}
+
+#[test]
+fn package_attachments_app_crud_roundtrip() {
+    let dir = TempDir::new("app-attachments");
+    let ws = xcpc_storage::init_workspace(&dir.0).unwrap();
+    ws.create_problem("att", "Attachment Problem").unwrap();
+    ws.write("problems/att/attachments/inter.cpp", b"// inter\n")
+        .unwrap();
+
+    let app = Preview::new(None);
+    assert!(
+        app.open_workspace(dir.0.display().to_string(), false)
+            .error
+            .is_none()
+    );
+
+    // Add by relative path
+    let r1 = app.add_package_attachment(
+        "att".into(),
+        "attachments/inter.cpp".into(),
+        Some("local_inter.cpp".into()),
+    );
+    assert!(r1.ok, "{:?}", r1.error);
+
+    // Import from external path
+    let ext = dir.0.join("ext_tool.py");
+    std::fs::write(&ext, b"print(42)\n").unwrap();
+    let r2 = app.import_package_attachment("att".into(), ext.display().to_string(), None);
+    assert!(r2.ok, "{:?}", r2.error);
+
+    // Inspect exposes both attachments
+    let insp_res = app.inspect_package("att".into(), None);
+    assert!(insp_res.ok, "{:?}", insp_res.error);
+    let insp: serde_json::Value = serde_json::from_str(&insp_res.inspection_json).unwrap();
+    let list = insp["attachments"].as_array().unwrap();
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[0]["export_name"], "local_inter.cpp");
+    assert_eq!(list[0]["exists"], true);
+    assert_eq!(list[1]["export_name"], "ext_tool.py");
+    assert_eq!(list[1]["exists"], true);
+
+    // Rename & remove
+    assert!(
+        app.update_package_attachment_name("att".into(), 1, Some("tool.py".into()))
+            .ok
+    );
+    let insp2: serde_json::Value =
+        serde_json::from_str(&app.inspect_package("att".into(), None).inspection_json).unwrap();
+    assert_eq!(insp2["attachments"][1]["export_name"], "tool.py");
+
+    assert!(app.remove_package_attachment("att".into(), 0).ok);
+    let insp3: serde_json::Value =
+        serde_json::from_str(&app.inspect_package("att".into(), None).inspection_json).unwrap();
+    assert_eq!(insp3["attachments"].as_array().unwrap().len(), 1);
 }
 
 #[test]
