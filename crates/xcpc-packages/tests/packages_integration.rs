@@ -1889,3 +1889,225 @@ fn export_hydro_and_domjudge_functional_grader_single_and_dual_process() {
         "{dual_cfg}"
     );
 }
+
+#[test]
+fn hydro_export_bundles_configured_attachments_and_enforces_safety() {
+    if xcpc_judge::detect_toolchain(None).active.is_none() {
+        eprintln!("skipping: no C++ compiler available");
+        return;
+    }
+    let tmp = TempDir::new().unwrap();
+    let ws = init_workspace(tmp.path().join("ws")).unwrap();
+
+    let slug = "hydro-att";
+    let mut meta = ProblemMeta {
+        title: "Hydro Attachments".to_owned(),
+        ..Default::default()
+    };
+    meta.limits.time = Some("1s".to_owned());
+    meta.limits.memory = Some("256MB".to_owned());
+    ws.write(
+        &format!("problems/{slug}/problem.toml"),
+        toml::to_string_pretty(&meta).unwrap().as_bytes(),
+    )
+    .unwrap();
+    ws.write(
+        &format!("problems/{slug}/statement.zh.md"),
+        b"Given two integers $a, b$, output $a+b$.\n\n## \xE8\xBE\x93\xE5\x85\xA5\n\n$a, b$.\n\n## \xE8\xBE\x93\xE5\x87\xBA\n\n$a+b$.\n",
+    )
+    .unwrap();
+    ws.write(&format!("problems/{slug}/samples/01.in"), b"1 2\n")
+        .unwrap();
+    ws.write(&format!("problems/{slug}/samples/01.ans"), b"3\n")
+        .unwrap();
+    xcpc_judge::init_package(&ws, slug).unwrap();
+
+    // Strict verify BEFORE adding any attachments.
+    let report = build_package(
+        &ws,
+        slug,
+        &BuildOptions {
+            mode: BuildMode::Verify,
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
+    assert!(report.verified, "strict verify failed: {:#?}", report.gates);
+
+    // Add contestant attachments AFTER strict verify — package must stay VerifiedFresh!
+    ws.write(
+        &format!("problems/{slug}/attachments/local_interactor.cpp"),
+        b"// local interactor source\n",
+    )
+    .unwrap();
+    ws.write(
+        &format!("problems/{slug}/tools/sample_helper.py"),
+        b"print('helper')\n",
+    )
+    .unwrap();
+    xcpc_judge::add_package_attachment(&ws, slug, "attachments/local_interactor.cpp", None)
+        .unwrap();
+    xcpc_judge::add_package_attachment(&ws, slug, "tools/sample_helper.py", Some("helper.py"))
+        .unwrap();
+
+    // Export Hydro ZIP WITHOUT --force (proves VerifiedFresh is preserved).
+    let hydro_zip = tmp.path().join("hydro-att.zip");
+    export_oj_package(
+        &ws,
+        &ExportTarget::Problem(slug.to_owned()),
+        &ExportOjOptions {
+            format: OjFormat::Hydro,
+            output_path: hydro_zip.clone(),
+            force: false,
+            language: Some(Language::Chinese),
+        },
+    )
+    .expect("Hydro export with attachments should succeed without --force");
+
+    let entries = read_zip_entries(&hydro_zip);
+    assert!(entries.contains_key("additional_file/problem.pdf"));
+    assert_eq!(
+        entries
+            .get("additional_file/local_interactor.cpp")
+            .expect("default-named attachment")
+            .0,
+        b"// local interactor source\n"
+    );
+    assert_eq!(
+        entries
+            .get("additional_file/helper.py")
+            .expect("custom-named attachment")
+            .0,
+        b"print('helper')\n"
+    );
+
+    // DOMjudge export remains unaffected (no additional_file/).
+    let dj_zip = tmp.path().join("dj-att.zip");
+    export_oj_package(
+        &ws,
+        &ExportTarget::Problem(slug.to_owned()),
+        &ExportOjOptions {
+            format: OjFormat::Domjudge,
+            output_path: dj_zip.clone(),
+            force: false,
+            language: Some(Language::Chinese),
+        },
+    )
+    .unwrap();
+    let dj_entries = read_zip_entries(&dj_zip);
+    assert!(!dj_entries.keys().any(|k| k.starts_with("additional_file/")));
+
+    // Helper to test invalid problem.toml attachment configs fail Hydro export cleanly.
+    let base_toml = ws
+        .read_text(&format!("problems/{slug}/problem.toml"))
+        .unwrap();
+    let base_without_att = base_toml.split("[[attachment]]").next().unwrap().to_owned();
+
+    // 1. Collision with problem.pdf
+    ws.write(
+        &format!("problems/{slug}/problem.toml"),
+        format!("{base_without_att}\n[[attachment]]\nfile = \"tools/sample_helper.py\"\nname = \"problem.pdf\"\n").as_bytes(),
+    )
+    .unwrap();
+    let err = export_oj_package(
+        &ws,
+        &ExportTarget::Problem(slug.to_owned()),
+        &ExportOjOptions {
+            format: OjFormat::Hydro,
+            output_path: tmp.path().join("bad-pdf.zip"),
+            force: false,
+            language: None,
+        },
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), "invalid_format", "{err:?}");
+
+    // 2. Duplicate target name
+    ws.write(
+        &format!("problems/{slug}/problem.toml"),
+        format!("{base_without_att}\n[[attachment]]\nfile = \"attachments/local_interactor.cpp\"\nname = \"same.txt\"\n\n[[attachment]]\nfile = \"tools/sample_helper.py\"\nname = \"same.txt\"\n").as_bytes(),
+    )
+    .unwrap();
+    let err = export_oj_package(
+        &ws,
+        &ExportTarget::Problem(slug.to_owned()),
+        &ExportOjOptions {
+            format: OjFormat::Hydro,
+            output_path: tmp.path().join("bad-dup.zip"),
+            force: false,
+            language: None,
+        },
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), "invalid_format", "{err:?}");
+
+    // 3. Missing file
+    ws.write(
+        &format!("problems/{slug}/problem.toml"),
+        format!("{base_without_att}\n[[attachment]]\nfile = \"attachments/does_not_exist.cpp\"\n")
+            .as_bytes(),
+    )
+    .unwrap();
+    let err = export_oj_package(
+        &ws,
+        &ExportTarget::Problem(slug.to_owned()),
+        &ExportOjOptions {
+            format: OjFormat::Hydro,
+            output_path: tmp.path().join("bad-missing.zip"),
+            force: false,
+            language: None,
+        },
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), "invalid_format", "{err:?}");
+
+    // 4. Escaping path
+    ws.write(
+        &format!("problems/{slug}/problem.toml"),
+        format!("{base_without_att}\n[[attachment]]\nfile = \"../escape.txt\"\n").as_bytes(),
+    )
+    .unwrap();
+    let err = export_oj_package(
+        &ws,
+        &ExportTarget::Problem(slug.to_owned()),
+        &ExportOjOptions {
+            format: OjFormat::Hydro,
+            output_path: tmp.path().join("bad-escape.zip"),
+            force: false,
+            language: None,
+        },
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), "invalid_format", "{err:?}");
+
+    // 5. Symlink rejected
+    #[cfg(unix)]
+    {
+        let outside = tmp.path().join("outside-secret.txt");
+        std::fs::write(&outside, b"secret").unwrap();
+        let link = ws
+            .root()
+            .join(format!("problems/{slug}/attachments/link.txt"));
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        ws.write(
+            &format!("problems/{slug}/problem.toml"),
+            format!("{base_without_att}\n[[attachment]]\nfile = \"attachments/link.txt\"\n")
+                .as_bytes(),
+        )
+        .unwrap();
+        let err = export_oj_package(
+            &ws,
+            &ExportTarget::Problem(slug.to_owned()),
+            &ExportOjOptions {
+                format: OjFormat::Hydro,
+                output_path: tmp.path().join("bad-symlink.zip"),
+                force: false,
+                language: None,
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err.code(), "path_escape", "{err:?}");
+    }
+}

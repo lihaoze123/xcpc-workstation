@@ -833,6 +833,59 @@ function DeleteProblem(props: { problemId: string; onJumpContest?: (contestId: s
   );
 }
 
+function RemoveContestProblem(props: {
+  open: boolean;
+  contestId: string;
+  problemId: string;
+  title: string;
+  onRemoved?: () => void;
+}) {
+  const error = signal<UiError | undefined>(undefined);
+
+  effect(() => {
+    if (!props.open) return;
+    error.set(undefined);
+  });
+
+  const confirm = () => {
+    const res = preview.removeProblemFromContest(props.contestId, props.problemId);
+    if (!res.ok) {
+      error.set(errorOf(res, t("ctx.removeContestProblem")));
+      return;
+    }
+    dialog.set(undefined);
+    if (props.onRemoved) {
+      props.onRemoved();
+    } else {
+      refresh();
+    }
+    showToast({ tone: "success", text: t("contests.removedProblemToast", { title: props.title }) });
+  };
+
+  return (
+    <View style={{ padding: SPACE[20], gap: SPACE[16] }}>
+      <DialogHeader
+        icon="triangleAlert"
+        tone="destructive"
+        title={t("dialogs.removeContestProblem.title", { title: props.title })}
+        description={t("dialogs.removeContestProblem.desc")}
+      />
+      <If when={error()}>
+        <ErrorDisplay error={error()} onDismiss={() => error.set(undefined)} />
+      </If>
+      <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: SPACE[8] }}>
+        <Btn label={t("common.cancel")} variant="ghost" onPress={() => dialog.set(undefined)} />
+        <Btn
+          label={t("dialogs.removeContestProblem.confirm")}
+          variant="danger"
+          onPress={confirm}
+          testID="confirm-remove-contest-problem"
+        />
+      </View>
+    </View>
+  );
+}
+
 // ── Group CRUD Dialogs (§5.4) ────────────────────────────────────────────────
 
 function NewGroup(props: { open: boolean }) {
@@ -1546,6 +1599,12 @@ export function Dialogs(props: { onJumpContest?: (contestId: string) => void } =
   const lastWithProblem = signal<string | undefined>(undefined);
   const lastAddProblemId = signal("");
   const lastPickContestId = signal("");
+  const lastRemoveContestProblem = signal<{
+    contestId: string;
+    problemId: string;
+    title: string;
+    onRemoved?: () => void;
+  }>({ contestId: "", problemId: "", title: "" });
   const lastDeleteProblemId = signal("");
   const lastGroupName = signal("");
   const lastBatchIds = signal<string[]>([]);
@@ -1560,7 +1619,14 @@ export function Dialogs(props: { onJumpContest?: (contestId: string) => void } =
     else if (cur.kind === "newContest") lastWithProblem.set(cur.withProblem);
     else if (cur.kind === "addToContest") lastAddProblemId.set(cur.problemId);
     else if (cur.kind === "pickProblems") lastPickContestId.set(cur.contestId);
-    else if (cur.kind === "deleteProblem") lastDeleteProblemId.set(cur.problemId);
+    else if (cur.kind === "removeContestProblem") {
+      lastRemoveContestProblem.set({
+        contestId: cur.contestId,
+        problemId: cur.problemId,
+        title: cur.title,
+        onRemoved: cur.onRemoved,
+      });
+    } else if (cur.kind === "deleteProblem") lastDeleteProblemId.set(cur.problemId);
     else if (cur.kind === "renameGroup" || cur.kind === "deleteGroup") lastGroupName.set(cur.name);
     else if (
       cur.kind === "batchTags" ||
@@ -1588,6 +1654,15 @@ export function Dialogs(props: { onJumpContest?: (contestId: string) => void } =
       </Modal>
       <Modal open={d()?.kind === "pickProblems"} onClose={close} width={640} testID="dialog-pick-problems">
         <PickProblemsBody contestId={lastPickContestId()} />
+      </Modal>
+      <Modal open={d()?.kind === "removeContestProblem"} onClose={close} width={420} testID="dialog-remove-contest-problem">
+        <RemoveContestProblem
+          open={d()?.kind === "removeContestProblem"}
+          contestId={lastRemoveContestProblem().contestId}
+          problemId={lastRemoveContestProblem().problemId}
+          title={lastRemoveContestProblem().title}
+          onRemoved={lastRemoveContestProblem().onRemoved}
+        />
       </Modal>
       <Modal open={d()?.kind === "deleteProblem"} onClose={close} width={420} testID="dialog-delete-problem">
         <DeleteProblem problemId={lastDeleteProblemId()} onJumpContest={props.onJumpContest} />
