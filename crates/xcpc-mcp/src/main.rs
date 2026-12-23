@@ -5460,7 +5460,7 @@ fn run_training(cli: &Cli, action: &TrainingCommand) -> Result<ExitCode, Fatal> 
             let db = xcpc_sync::SyncDb::open(&data_dir)?;
             let ws = open_workspace_optional(cli)?;
             let (plugin_presets, plugin_overlays, plugin_sheets) =
-                load_plugin_progression_packs(&data_dir);
+                xcpc_sync::load_plugin_progression_packs(&data_dir);
             let difficulty_resolver = Some(xcpc_sync::DifficultyResolver::from_data_dir(&data_dir));
             let opts = xcpc_sync::ProgressionOptions {
                 preset_override: preset
@@ -5468,12 +5468,12 @@ fn run_training(cli: &Cli, action: &TrainingCommand) -> Result<ExitCode, Fatal> 
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
                     .map(str::to_owned),
-                workspace_key: Some(progression_workspace_key(ws.as_ref())),
+                workspace_key: Some(xcpc_sync::progression_workspace_key(ws.as_ref())),
                 plugin_presets,
                 plugin_overlays,
                 plugin_sheets,
-                tz_offset_secs: Some(local_tz_offset_secs()),
-                now_unix: Some(current_unix_secs()),
+                tz_offset_secs: Some(xcpc_sync::local_tz_offset_secs()),
+                now_unix: Some(xcpc_sync::current_unix_secs()),
                 verified_snippets_override: None,
                 difficulty_resolver,
                 ..Default::default()
@@ -5508,7 +5508,7 @@ fn run_training(cli: &Cli, action: &TrainingCommand) -> Result<ExitCode, Fatal> 
             }
             let data_dir = resolve_data_dir()?;
             let (plugin_presets, plugin_overlays, plugin_sheets) =
-                load_plugin_progression_packs(&data_dir);
+                xcpc_sync::load_plugin_progression_packs(&data_dir);
             let ws_config = xcpc_sync::read_progression_config(&ws)?;
             let resolved = xcpc_sync::resolve_progression_definitions(
                 None,
@@ -5535,12 +5535,12 @@ fn run_training(cli: &Cli, action: &TrainingCommand) -> Result<ExitCode, Fatal> 
             let difficulty_resolver = Some(xcpc_sync::DifficultyResolver::from_data_dir(&data_dir));
             let opts = xcpc_sync::ProgressionOptions {
                 preset_override: None,
-                workspace_key: Some(progression_workspace_key(Some(&ws))),
+                workspace_key: Some(xcpc_sync::progression_workspace_key(Some(&ws))),
                 plugin_presets,
                 plugin_overlays,
                 plugin_sheets,
-                tz_offset_secs: Some(local_tz_offset_secs()),
-                now_unix: Some(current_unix_secs()),
+                tz_offset_secs: Some(xcpc_sync::local_tz_offset_secs()),
+                now_unix: Some(xcpc_sync::current_unix_secs()),
                 verified_snippets_override: None,
                 difficulty_resolver,
                 ..Default::default()
@@ -5591,7 +5591,7 @@ fn run_training(cli: &Cli, action: &TrainingCommand) -> Result<ExitCode, Fatal> 
             }
             let data_dir = resolve_data_dir()?;
             let (plugin_presets, plugin_overlays, plugin_sheets) =
-                load_plugin_progression_packs(&data_dir);
+                xcpc_sync::load_plugin_progression_packs(&data_dir);
             let ws_config = xcpc_sync::read_progression_config(&ws)?;
             let resolved = xcpc_sync::resolve_progression_definitions(
                 None,
@@ -5611,12 +5611,12 @@ fn run_training(cli: &Cli, action: &TrainingCommand) -> Result<ExitCode, Fatal> 
             let difficulty_resolver = Some(xcpc_sync::DifficultyResolver::from_data_dir(&data_dir));
             let opts = xcpc_sync::ProgressionOptions {
                 preset_override: None,
-                workspace_key: Some(progression_workspace_key(Some(&ws))),
+                workspace_key: Some(xcpc_sync::progression_workspace_key(Some(&ws))),
                 plugin_presets,
                 plugin_overlays,
                 plugin_sheets,
-                tz_offset_secs: Some(local_tz_offset_secs()),
-                now_unix: Some(current_unix_secs()),
+                tz_offset_secs: Some(xcpc_sync::local_tz_offset_secs()),
+                now_unix: Some(xcpc_sync::current_unix_secs()),
                 verified_snippets_override: None,
                 difficulty_resolver,
                 ..Default::default()
@@ -5713,15 +5713,15 @@ fn run_training_sheets(cli: &Cli, action: &TrainingSheetsCommand) -> Result<Exit
             let db = xcpc_sync::SyncDb::open(&data_dir)?;
             let ws = open_workspace_optional(cli)?;
             let (plugin_presets, plugin_overlays, plugin_sheets) =
-                load_plugin_progression_packs(&data_dir);
+                xcpc_sync::load_plugin_progression_packs(&data_dir);
             let opts = xcpc_sync::ProgressionOptions {
                 preset_override: None,
-                workspace_key: Some(progression_workspace_key(ws.as_ref())),
+                workspace_key: Some(xcpc_sync::progression_workspace_key(ws.as_ref())),
                 plugin_presets,
                 plugin_overlays,
                 plugin_sheets,
-                tz_offset_secs: Some(local_tz_offset_secs()),
-                now_unix: Some(current_unix_secs()),
+                tz_offset_secs: Some(xcpc_sync::local_tz_offset_secs()),
+                now_unix: Some(xcpc_sync::current_unix_secs()),
                 verified_snippets_override: None,
                 difficulty_resolver: None,
                 ..Default::default()
@@ -5747,15 +5747,15 @@ fn run_training_sheets(cli: &Cli, action: &TrainingSheetsCommand) -> Result<Exit
             let db = xcpc_sync::SyncDb::open(&data_dir)?;
             let ws = open_workspace_optional(cli)?;
             let (plugin_presets, plugin_overlays, plugin_sheets) =
-                load_plugin_progression_packs(&data_dir);
+                xcpc_sync::load_plugin_progression_packs(&data_dir);
             let opts = xcpc_sync::ProgressionOptions {
                 preset_override: None,
-                workspace_key: Some(progression_workspace_key(ws.as_ref())),
+                workspace_key: Some(xcpc_sync::progression_workspace_key(ws.as_ref())),
                 plugin_presets,
                 plugin_overlays,
                 plugin_sheets,
-                tz_offset_secs: Some(local_tz_offset_secs()),
-                now_unix: Some(current_unix_secs()),
+                tz_offset_secs: Some(xcpc_sync::local_tz_offset_secs()),
+                now_unix: Some(xcpc_sync::current_unix_secs()),
                 verified_snippets_override: None,
                 difficulty_resolver: None,
                 ..Default::default()
@@ -5908,109 +5908,6 @@ fn run_training_sheets(cli: &Cli, action: &TrainingSheetsCommand) -> Result<Exit
             Ok(ExitCode::SUCCESS)
         }
     }
-}
-
-pub(crate) fn current_unix_secs() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
-}
-
-pub(crate) fn local_tz_offset_secs() -> i32 {
-    #[cfg(unix)]
-    {
-        #[repr(C)]
-        struct Tm {
-            tm_sec: i32,
-            tm_min: i32,
-            tm_hour: i32,
-            tm_mday: i32,
-            tm_mon: i32,
-            tm_year: i32,
-            tm_wday: i32,
-            tm_yday: i32,
-            tm_isdst: i32,
-            _pad: [u64; 4],
-        }
-        unsafe extern "C" {
-            fn localtime_r(timep: *const std::ffi::c_long, result: *mut Tm) -> *mut Tm;
-            fn gmtime_r(timep: *const std::ffi::c_long, result: *mut Tm) -> *mut Tm;
-        }
-        let now = current_unix_secs() as std::ffi::c_long;
-        let mut local = std::mem::MaybeUninit::<Tm>::zeroed();
-        let mut utc = std::mem::MaybeUninit::<Tm>::zeroed();
-        // SAFETY: `localtime_r` and `gmtime_r` are thread-safe POSIX functions; `Tm` matches the
-        // C89 prefix and reserves trailing padding for `tm_gmtoff`/`tm_zone`.
-        unsafe {
-            if localtime_r(&now, local.as_mut_ptr()).is_null()
-                || gmtime_r(&now, utc.as_mut_ptr()).is_null()
-            {
-                return 0;
-            }
-            let l = local.assume_init();
-            let u = utc.assume_init();
-            let mut day_diff = l.tm_yday - u.tm_yday;
-            if l.tm_year != u.tm_year {
-                day_diff = if l.tm_year > u.tm_year { 1 } else { -1 };
-            }
-            day_diff * 86_400
-                + (l.tm_hour - u.tm_hour) * 3_600
-                + (l.tm_min - u.tm_min) * 60
-                + (l.tm_sec - u.tm_sec)
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        0
-    }
-}
-
-pub(crate) fn progression_workspace_key(ws: Option<&Workspace>) -> String {
-    match ws {
-        Some(ws) => std::fs::canonicalize(ws.root())
-            .unwrap_or_else(|_| ws.root().to_path_buf())
-            .to_string_lossy()
-            .into_owned(),
-        None => "default".to_owned(),
-    }
-}
-
-pub(crate) fn load_plugin_progression_packs(
-    data_dir: &std::path::Path,
-) -> (
-    Vec<xcpc_sync::PluginSkillTreePreset>,
-    Vec<xcpc_sync::PluginProgressionOverlay>,
-    Vec<xcpc_sync::PluginProblemSheet>,
-) {
-    let loaded = xcpc_plugin::PluginManager::new(data_dir).load_training_packs();
-    let presets = loaded
-        .presets
-        .into_iter()
-        .map(|p| xcpc_sync::PluginSkillTreePreset {
-            id: p.id,
-            name: p.name,
-            tree: p.tree,
-        })
-        .collect();
-    let overlays = loaded
-        .overlays
-        .into_iter()
-        .map(|o| xcpc_sync::PluginProgressionOverlay {
-            plugin_id: o.plugin_id,
-            tree_overlay: o.tree_overlay,
-            achievements: o.achievements,
-        })
-        .collect();
-    let sheets = loaded
-        .sheets
-        .into_iter()
-        .map(|s| xcpc_sync::PluginProblemSheet {
-            plugin_id: s.plugin_id,
-            sheet: s.sheet,
-        })
-        .collect();
-    (presets, overlays, sheets)
 }
 
 fn sheet_source_label(source: xcpc_domain::SheetSourceKind) -> &'static str {
