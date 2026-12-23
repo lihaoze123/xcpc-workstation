@@ -174,13 +174,18 @@ impl ConfigurableDownloader {
         Self { agent }
     }
 
-    fn is_offline() -> bool {
-        std::env::var("XCPC_OFFLINE").ok().is_some_and(|v| {
+    fn is_offline_value(val: Option<&str>) -> bool {
+        val.is_some_and(|v| {
             let trimmed = v.trim();
             trimmed == "1"
                 || trimmed.eq_ignore_ascii_case("true")
                 || trimmed.eq_ignore_ascii_case("yes")
         })
+    }
+
+    fn is_offline() -> bool {
+        let val = std::env::var("XCPC_OFFLINE").ok();
+        Self::is_offline_value(val.as_deref())
     }
 }
 
@@ -265,4 +270,119 @@ pub(crate) fn load_package_source(id: FileId, spec: &PackageSpec) -> FileResult<
     let bytes = load_package_file(spec, id.vpath())?;
     let text = strip_utf8_bom(std::str::from_utf8(&bytes).map_err(|_| FileError::InvalidUtf8)?);
     Ok(Source::new(id, text.into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flate2::Compression;
+    use flate2::write::GzEncoder;
+    use typst::syntax::{RootedPath, VirtualRoot};
+
+    fn preview_spec(name: &str, major: u32, minor: u32, patch: u32) -> PackageSpec {
+        PackageSpec {
+            namespace: UniversePackages::NAMESPACE.into(),
+            name: name.into(),
+            version: PackageVersion {
+                major,
+                minor,
+                patch,
+            },
+        }
+    }
+
+    #[test]
+    fn normalize_archive_path_strips_prefixes_and_normalizes_separators() {
+        assert_eq!(normalize_archive_path("./src/lib.typ"), "src/lib.typ");
+        assert_eq!(normalize_archive_path("/src/lib.typ"), "src/lib.typ");
+        assert_eq!(
+            normalize_archive_path(r".\src\nested\a.typ"),
+            "src/nested/a.typ"
+        );
+        assert_eq!(normalize_archive_path("typst.toml"), "typst.toml");
+    }
+
+    #[test]
+    fn strip_utf8_bom_only_strips_leading_bom() {
+        assert_eq!(strip_utf8_bom("\u{feff}#let x = 1"), "#let x = 1");
+        assert_eq!(strip_utf8_bom("#let x = 1"), "#let x = 1");
+    }
+
+    #[test]
+    fn offline_flag_parser_handles_truthy_and_falsy_values() {
+        assert!(ConfigurableDownloader::is_offline_value(Some("1")));
+        assert!(ConfigurableDownloader::is_offline_value(Some(" TRUE ")));
+        assert!(ConfigurableDownloader::is_offline_value(Some("yes")));
+        assert!(!ConfigurableDownloader::is_offline_value(Some("0")));
+        assert!(!ConfigurableDownloader::is_offline_value(Some("false")));
+        assert!(!ConfigurableDownloader::is_offline_value(Some("")));
+        assert!(!ConfigurableDownloader::is_offline_value(None));
+    }
+
+    #[test]
+    fn unpack_tar_gz_extracts_normalized_files_and_handles_corrupt_bytes() {
+        let mut tar_buf = Vec::new();
+        {
+            let enc = GzEncoder::new(&mut tar_buf, Compression::default());
+            let mut builder = tar::Builder::new(enc);
+            let data = b"\xef\xbb\xbf#let hello = 42\n";
+            let mut header = tar::Header::new_gnu();
+            header.set_size(data.len() as u64);
+            header.set_cksum();
+            builder
+                .append_data(&mut header, "./src/lib.typ", &data[..])
+                .unwrap();
+            builder.finish().unwrap();
+        }
+        let unpacked = unpack_tar_gz(&tar_buf);
+        let bytes = unpacked.get("src/lib.typ").expect("normalized file entry");
+        assert_eq!(
+            strip_utf8_bom(std::str::from_utf8(bytes).unwrap()),
+            "#let hello = 42\n"
+        );
+
+        assert!(unpack_tar_gz(b"not a gzip archive").is_empty());
+    }
+
+    #[test]
+    fn bundled_files_resolves_preview_and_rejects_non_preview_or_unknown() {
+        let oxifmt = preview_spec("oxifmt", 1, 0, 0);
+        let files = bundled_files(&oxifmt).expect("bundled oxifmt");
+        assert!(files.contains_key("typst.toml"));
+
+        let wrong_version = preview_spec("oxifmt", 9, 9, 9);
+        assert!(bundled_files(&wrong_version).is_none());
+
+        let local_spec = PackageSpec {
+            namespace: "local".into(),
+            name: "oxifmt".into(),
+            version: PackageVersion {
+                major: 1,
+                minor: 0,
+                patch: 0,
+            },
+        };
+        assert!(bundled_files(&local_spec).is_none());
+    }
+
+    #[test]
+    fn load_package_file_and_source_resolve_bundled_preview_and_report_missing() {
+        let spec = preview_spec("oxifmt", 1, 0, 0);
+        let toml_path = VirtualPath::new("typst.toml").unwrap();
+        let bytes = load_package_file(&spec, &toml_path).expect("load bundled typst.toml");
+        assert!(std::str::from_utf8(&bytes).unwrap().contains("oxifmt"));
+
+        let missing = VirtualPath::new("does/not/exist.typ").unwrap();
+        assert!(matches!(
+            load_package_file(&spec, &missing),
+            Err(FileError::NotFound(_))
+        ));
+
+        let lib_vpath = VirtualPath::new("oxifmt.typ").unwrap();
+        let file_id = RootedPath::new(VirtualRoot::Package(spec.clone()), lib_vpath).intern();
+        let first = load_package_source(file_id, &spec).expect("first source load");
+        let second = load_package_source(file_id, &spec).expect("cached source load");
+        assert_eq!(first.text(), second.text());
+        assert_eq!(first.id(), second.id());
+    }
 }
