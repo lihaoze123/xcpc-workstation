@@ -13,7 +13,7 @@
 //! - 1: document or lint error
 //! - 2: usage, workspace, I/O, frozen, conflict, or unconfirmed error
 
-use std::io::Write as _;
+use std::io::{IsTerminal as _, Write as _};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -1389,6 +1389,91 @@ fn main() -> ExitCode {
             ExitCode::from(e.exit_code)
         }
     }
+}
+
+pub(crate) fn exit_code_for_ok(ok: bool) -> ExitCode {
+    if ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    }
+}
+
+pub(crate) fn emit_json_outcome(ok: bool, mut payload: serde_json::Value) -> ExitCode {
+    if let Some(obj) = payload.as_object_mut() {
+        obj.insert("ok".to_owned(), json!(ok));
+    } else {
+        payload = json!({
+            "ok": ok,
+            "data": payload,
+        });
+    }
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&payload).expect("serializable")
+    );
+    exit_code_for_ok(ok)
+}
+
+pub(crate) enum ConfirmExpect<'a> {
+    Exact(&'a str),
+    Yes,
+}
+
+pub(crate) fn confirm_or_fail(
+    cli: &Cli,
+    kind: &str,
+    target: &str,
+    expect: ConfirmExpect<'_>,
+) -> Result<(), Fatal> {
+    if cli.json || !std::io::stdin().is_terminal() {
+        return Err(Fatal {
+            code: "unconfirmed",
+            message: format!(
+                "pass `--yes` to confirm {kind} `{target}` in non-interactive or `--json` mode"
+            ),
+            human: Some(format!(
+                "非交互或 `--json` 模式下请使用 `--yes` 确认操作 {kind}「{target}」。"
+            )),
+            exit_code: 2,
+        });
+    }
+    match expect {
+        ConfirmExpect::Exact(id) => eprint!("Type `{id}` to confirm: "),
+        ConfirmExpect::Yes => {
+            eprint!("Delete {kind} ({target})? Type \"yes\" to confirm: ")
+        }
+    }
+    let _ = std::io::stderr().flush();
+    let mut line = String::new();
+    let n = std::io::stdin().read_line(&mut line).map_err(|e| Fatal {
+        code: "io",
+        message: e.to_string(),
+        human: None,
+        exit_code: 2,
+    })?;
+    let matched = n > 0
+        && match expect {
+            ConfirmExpect::Exact(id) => line.trim() == id,
+            ConfirmExpect::Yes => {
+                matches!(line.trim().to_ascii_lowercase().as_str(), "y" | "yes")
+            }
+        };
+    if !matched {
+        return Err(Fatal {
+            code: "unconfirmed",
+            message: "confirmation did not match".into(),
+            human: Some("输入未确认或与目标不匹配，已取消操作。".into()),
+            exit_code: 2,
+        });
+    }
+    Ok(())
+}
+
+fn external_submissions_ok(submissions: &[xcpc_judge::ExternalSubmissionResult]) -> bool {
+    submissions
+        .iter()
+        .all(|s| s.verdict == xcpc_judge::Verdict::AC && s.compile_error.is_none())
 }
 
 fn fonts(cli: &Cli) -> FontOptions {
@@ -3055,6 +3140,13 @@ fn run_package(cli: &Cli, action: &PackageCommand) -> Result<ExitCode, Fatal> {
                     }
                 }
             } else {
+                if *strict && (!tests.is_empty() || !solutions.is_empty()) {
+                    return Err(xcpc_judge::JudgeError::InvalidConfig(
+                        "verify mode requires full tests and full solutions (remove --tests / --solutions)"
+                            .to_owned(),
+                    )
+                    .into());
+                }
                 let opts = xcpc_judge::BuildOptions {
                     mode: if *strict {
                         xcpc_judge::BuildMode::Verify
@@ -3126,15 +3218,13 @@ fn run_package(cli: &Cli, action: &PackageCommand) -> Result<ExitCode, Fatal> {
                 ..Default::default()
             };
             let res = xcpc_judge::stress_package(&ws, id, &opts, None)?;
+            let ok = !res.found_counterexample;
             if cli.json {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&res).expect("serializable")
-                );
-            } else {
-                print_stress_result(&res);
+                let value = serde_json::to_value(&res).expect("serializable");
+                return Ok(emit_json_outcome(ok, value));
             }
-            Ok(ExitCode::SUCCESS)
+            print_stress_result(&res);
+            Ok(exit_code_for_ok(ok))
         }
         PackageCommand::VerifyExternal {
             id,
@@ -3159,20 +3249,16 @@ fn run_package(cli: &Cli, action: &PackageCommand) -> Result<ExitCode, Fatal> {
             } else {
                 None
             };
+            let ok = external_submissions_ok(&report.submissions);
             if cli.json {
                 let mut value = serde_json::to_value(&report).expect("serializable");
-                value["ok"] = json!(true);
                 if let Some(ref p) = md_written {
                     value["markdown"] = json!(p);
                 }
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&value).expect("serializable")
-                );
-            } else {
-                print_external_problem_report(&report, md_written.as_deref());
+                return Ok(emit_json_outcome(ok, value));
             }
-            Ok(ExitCode::SUCCESS)
+            print_external_problem_report(&report, md_written.as_deref());
+            Ok(exit_code_for_ok(ok))
         }
         PackageCommand::Adopt {
             id,
@@ -4202,27 +4288,7 @@ fn run_problem(cli: &Cli, action: &ProblemCommand) -> Result<ExitCode, Fatal> {
                 return Err(xcpc_storage::Error::ReadOnly.into());
             }
             if !*yes {
-                eprint!(
-                    "Delete {} problem(s) ({})? Type \"yes\" to confirm: ",
-                    ids.len(),
-                    ids.join(", ")
-                );
-                let _ = std::io::stderr().flush();
-                let mut line = String::new();
-                let n = std::io::stdin()
-                    .read_line(&mut line)
-                    .context("reading confirmation from stdin")?;
-                if n == 0 || !matches!(line.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
-                    return Err(Fatal {
-                        code: "unconfirmed",
-                        message: "delete aborted: confirmation not received".to_owned(),
-                        human: Some(
-                            "删除已取消：未收到确认。请使用 `--yes` 或输入 `yes` 确认删除。"
-                                .to_owned(),
-                        ),
-                        exit_code: 2,
-                    });
-                }
+                confirm_or_fail(cli, "problem", &ids.join(", "), ConfirmExpect::Yes)?;
             }
             let report = ws.batch_delete_problems(ids)?;
             Ok(finish_batch(cli, &report, "problem delete"))
@@ -6666,22 +6732,7 @@ fn run_contest(cli: &Cli, action: &ContestCommand) -> Result<ExitCode, Fatal> {
             }
 
             if !*yes {
-                eprint!("Type contest ID {id:?} to confirm unfreeze: ");
-                let _ = std::io::stderr().flush();
-                let mut line = String::new();
-                let n = std::io::stdin()
-                    .read_line(&mut line)
-                    .context("reading confirmation from stdin")?;
-                if n == 0 || line.trim() != id {
-                    return Err(Fatal {
-                        code: "unconfirmed",
-                        message: format!("unfreeze aborted: confirmation did not match {id:?}"),
-                        human: Some(format!(
-                            "重新编辑已取消：输入的确认标识与比赛「{id}」不一致。请重新执行并输入正确的比赛 ID。"
-                        )),
-                        exit_code: 2,
-                    });
-                }
+                confirm_or_fail(cli, "contest", id, ConfirmExpect::Exact(id))?;
             }
 
             let contest = ws.unfreeze_contest(id)?;
@@ -6797,20 +6848,16 @@ fn run_contest(cli: &Cli, action: &ContestCommand) -> Result<ExitCode, Fatal> {
             } else {
                 None
             };
+            let ok = report.unmatched.is_empty() && external_submissions_ok(&report.submissions);
             if cli.json {
                 let mut value = serde_json::to_value(&report).expect("serializable");
-                value["ok"] = json!(true);
                 if let Some(ref p) = md_written {
                     value["markdown"] = json!(p);
                 }
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&value).expect("serializable")
-                );
-            } else {
-                print_external_contest_report(&report, md_written.as_deref());
+                return Ok(emit_json_outcome(ok, value));
             }
-            Ok(ExitCode::SUCCESS)
+            print_external_contest_report(&report, md_written.as_deref());
+            Ok(exit_code_for_ok(ok))
         }
     }
 }

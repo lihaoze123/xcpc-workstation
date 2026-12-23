@@ -215,6 +215,117 @@ pub struct SeenAchievementRow {
 pub struct SyncDb {
     conn: Connection,
     read_only: bool,
+    query_count: std::sync::atomic::AtomicU64,
+}
+
+/// Lightweight batch snapshot of OJ submission AC/attempt status + latest AC timestamp
+/// across `oj_submissions` and `oj_summaries`, loaded in 2 SQLite queries.
+#[derive(Debug, Default, Clone)]
+pub struct SyncStatusSnapshot {
+    by_problem: HashMap<(String, String), (SyncedProblemStatus, Option<i64>)>,
+}
+
+impl SyncStatusSnapshot {
+    /// Loads per-problem AC/attempted status and latest AC timestamp from `oj_submissions`
+    /// and `oj_summaries` in 2 SQLite queries.
+    pub fn load(db: &SyncDb) -> Result<Self> {
+        let mut by_problem: HashMap<(String, String), (SyncedProblemStatus, Option<i64>)> =
+            HashMap::new();
+        {
+            db.record_query();
+            let mut stmt = db.conn.prepare(
+                "SELECT
+                    LOWER(platform),
+                    LOWER(problem_key),
+                    MAX(CASE WHEN UPPER(verdict) IN ('AC', 'OK') THEN 1 ELSE 0 END),
+                    MAX(CASE WHEN UPPER(verdict) IN ('AC', 'OK') AND submitted_at > 0 THEN submitted_at ELSE NULL END)
+                 FROM oj_submissions
+                 GROUP BY LOWER(platform), LOWER(problem_key)",
+            )?;
+            let mut rows = stmt.query([])?;
+            while let Some(row) = rows.next()? {
+                let platform: String = row.get(0)?;
+                let key: String = row.get(1)?;
+                let ac: i64 = row.get(2)?;
+                let max_ac_at: Option<i64> = row.get(3)?;
+                let p = platform.trim().to_owned();
+                let k = key.trim().to_owned();
+                if p.is_empty() || k.is_empty() {
+                    continue;
+                }
+                by_problem.insert(
+                    (p, k),
+                    (
+                        SyncedProblemStatus {
+                            ac: ac > 0,
+                            attempted: true,
+                        },
+                        max_ac_at,
+                    ),
+                );
+            }
+        }
+        {
+            db.record_query();
+            let mut stmt = db
+                .conn
+                .prepare("SELECT LOWER(platform), solved_keys_json FROM oj_summaries")?;
+            let mut rows = stmt.query([])?;
+            while let Some(row) = rows.next()? {
+                let platform: String = row.get(0)?;
+                let json_str: String = row.get(1)?;
+                let p = platform.trim().to_owned();
+                if p.is_empty() {
+                    continue;
+                }
+                if let Ok(keys) = serde_json::from_str::<Vec<String>>(&json_str) {
+                    for k in keys {
+                        let norm = k.trim().to_ascii_lowercase();
+                        if !norm.is_empty() {
+                            by_problem
+                                .entry((p.clone(), norm))
+                                .and_modify(|(st, _)| {
+                                    st.ac = true;
+                                    st.attempted = true;
+                                })
+                                .or_insert((
+                                    SyncedProblemStatus {
+                                        ac: true,
+                                        attempted: true,
+                                    },
+                                    None,
+                                ));
+                        }
+                    }
+                }
+            }
+        }
+        Ok(Self { by_problem })
+    }
+
+    /// Constant-time equivalent of [`SyncDb::get_problem_sync_status_with_ac_at`].
+    pub fn status_with_ac_at(
+        &self,
+        sources: &[ProblemSource],
+    ) -> (SyncedProblemStatus, Option<i64>) {
+        let mut status = SyncedProblemStatus::default();
+        let mut latest_ac_at: Option<i64> = None;
+        for src in sources {
+            let platform = src.platform.trim().to_ascii_lowercase();
+            let key = src.id.trim().to_ascii_lowercase();
+            if platform.is_empty() || key.is_empty() {
+                continue;
+            }
+            if let Some((st, ac_at)) = self.by_problem.get(&(platform, key)) {
+                status.ac |= st.ac;
+                status.attempted |= st.attempted;
+                if let Some(ts) = *ac_at {
+                    latest_ac_at = Some(latest_ac_at.map_or(ts, |prev| prev.max(ts)));
+                }
+            }
+        }
+        (status, latest_ac_at)
+    }
 }
 
 impl SyncDb {
@@ -238,6 +349,7 @@ impl SyncDb {
         let db = Self {
             conn,
             read_only: false,
+            query_count: std::sync::atomic::AtomicU64::new(0),
         };
         db.init()?;
         Ok(db)
@@ -261,6 +373,7 @@ impl SyncDb {
         Ok(Some(Self {
             conn,
             read_only: true,
+            query_count: std::sync::atomic::AtomicU64::new(0),
         }))
     }
 
@@ -283,9 +396,20 @@ impl SyncDb {
         let db = Self {
             conn,
             read_only: false,
+            query_count: std::sync::atomic::AtomicU64::new(0),
         };
         db.init()?;
         Ok(db)
+    }
+
+    /// Number of SQLite read queries executed on this [`SyncDb`] handle since open.
+    pub fn query_count(&self) -> u64 {
+        self.query_count.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn record_query(&self) {
+        self.query_count
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 
     fn init(&self) -> Result<()> {
@@ -626,6 +750,7 @@ impl SyncDb {
                 continue;
             }
 
+            self.record_query();
             let (has_ac, count, max_ac_at): (Option<i64>, i64, Option<i64>) = sub_stmt
                 .query_row(params![&platform, &key], |row| {
                     Ok((row.get(0)?, row.get(1)?, row.get(2)?))
@@ -642,6 +767,7 @@ impl SyncDb {
 
             if !status.ac {
                 if !summary_cache.contains_key(&platform) {
+                    self.record_query();
                     let mut set = HashSet::new();
                     let mut rows = sum_stmt.query(params![&platform])?;
                     while let Some(row) = rows.next()? {
@@ -776,6 +902,7 @@ impl SyncDb {
             return Ok(None);
         }
 
+        self.record_query();
         let meta_row: Option<CachedProblemMeta> = self
             .conn
             .query_row(
@@ -805,6 +932,7 @@ impl SyncDb {
             return Ok(meta_row);
         }
 
+        self.record_query();
         let sub_row: Option<CachedProblemMeta> = self
             .conn
             .query_row(
@@ -833,6 +961,40 @@ impl SyncDb {
             .optional()?;
 
         Ok(sub_row)
+    }
+
+    /// Loads all rows from `oj_problem_meta` in a single query, keyed by
+    /// `(platform.trim().to_ascii_lowercase(), problem_key.trim().to_ascii_lowercase())`.
+    pub fn list_all_problem_meta(&self) -> Result<HashMap<(String, String), CachedProblemMeta>> {
+        self.record_query();
+        let mut stmt = self.conn.prepare(
+            "SELECT platform, problem_key, title, url, raw_rating, normalized_rating, tags_json, updated_at
+             FROM oj_problem_meta",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let tags_json: String = row.get(6)?;
+            let tags = serde_json::from_str(&tags_json).unwrap_or_default();
+            Ok(CachedProblemMeta {
+                platform: row.get(0)?,
+                problem_key: row.get(1)?,
+                title: row.get(2)?,
+                url: row.get(3)?,
+                raw_rating: row.get(4)?,
+                normalized_rating: row.get(5)?,
+                tags,
+                updated_at: row.get(7)?,
+            })
+        })?;
+        let mut out = HashMap::new();
+        for row in rows {
+            let meta = row?;
+            let p = meta.platform.trim().to_ascii_lowercase();
+            let k = meta.problem_key.trim().to_ascii_lowercase();
+            if !p.is_empty() && !k.is_empty() {
+                out.entry((p, k)).or_insert(meta);
+            }
+        }
+        Ok(out)
     }
 
     pub fn list_accounts(&self) -> Result<Vec<CachedAccount>> {
@@ -887,6 +1049,7 @@ impl SyncDb {
     }
 
     pub fn list_summaries(&self) -> Result<Vec<CachedSummary>> {
+        self.record_query();
         let mut stmt = self.conn.prepare(
             "SELECT platform, handle, solved_count, submission_count, solved_keys_json, rating, updated_at
              FROM oj_summaries
@@ -915,6 +1078,7 @@ impl SyncDb {
     }
 
     pub fn list_contests(&self) -> Result<Vec<CachedContest>> {
+        self.record_query();
         let mut stmt = self.conn.prepare(
             "SELECT platform, contest_id, name, start_time, duration_sec, url, updated_at
              FROM oj_contests
@@ -939,6 +1103,7 @@ impl SyncDb {
     }
 
     pub fn list_submissions(&self, platform: Option<&str>) -> Result<Vec<CachedSubmission>> {
+        self.record_query();
         let mut out = Vec::new();
         if let Some(p) = platform {
             let p_lower = p.trim().to_ascii_lowercase();

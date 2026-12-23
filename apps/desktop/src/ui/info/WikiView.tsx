@@ -8,6 +8,7 @@
 //   and relocating report indexing progress in the toast; packs sync quietly in the background
 
 import {
+  cleanup,
   computed,
   effect,
   keymap,
@@ -21,6 +22,7 @@ import {
   type ScrollRef,
   type ViewRef,
 } from "nsh";
+import { activeWikiDocUid } from "../ai/activeObjectStore";
 import { t } from "../i18n";
 import { Icon } from "../Icon";
 import { Btn, FOCUS_RING, IconBtn, SearchInput, tip, TruncText } from "../kit";
@@ -446,6 +448,13 @@ export function WikiView(props: { active: boolean }) {
   const tabs = signal<WikiTab[]>([]);
   const activeTabId = signal<string | null>(null);
   const currentDoc = signal<WikiDoc | null>(null);
+  effect(() => {
+    const uid = currentDoc()?.doc_uid ?? null;
+    untracked(() => activeWikiDocUid.set(uid));
+  });
+  cleanup(() => {
+    activeWikiDocUid.set(undefined);
+  });
   const docSkillLinks = signal<SkillWikiLink[]>([]);
   /** Bumped to ask the reader to open in-page find. */
   const findRequest = signal(0);
@@ -875,6 +884,7 @@ export function WikiView(props: { active: boolean }) {
     if (!props.active || !req || req.seq === lastFocusSeq) return;
     lastFocusSeq = req.seq;
     untracked(() => {
+      wikiFocusTarget.set(null);
       if (req.searchQuery) {
         searchQuery.set(req.searchQuery);
         if (docked()) setSidebarOpen("wiki", true);
