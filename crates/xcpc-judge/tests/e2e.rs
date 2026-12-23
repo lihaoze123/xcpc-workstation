@@ -1660,3 +1660,102 @@ fn build_packages_batch_cancellation_and_read_only() {
         })
     ));
 }
+
+#[test]
+fn attachments_crud_and_package_hash_invariance() {
+    use xcpc_judge::{
+        add_package_attachment, compute_package_hash, import_package_attachment,
+        remove_package_attachment, update_package_attachment_name,
+    };
+
+    let (dir, ws) = setup_workspace_with_problem(
+        "att-hash",
+        "# keep this comment\ncustom-unknown = \"preserved\"\n[solutions.std]\nmain = true\n",
+    );
+    ws.write(
+        "problems/att-hash/solutions/std.cpp",
+        b"int main() { return 0; }\n",
+    )
+    .unwrap();
+    ws.write(
+        "problems/att-hash/attachments/local_interactor.cpp",
+        b"// local interactor\n",
+    )
+    .unwrap();
+
+    let h0 = compute_package_hash(&ws, "att-hash").unwrap();
+
+    // 1. Add existing relative path attachment -> hash must NOT change.
+    let added = add_package_attachment(
+        &ws,
+        "att-hash",
+        "attachments/local_interactor.cpp",
+        Some("interactor.cpp"),
+    )
+    .unwrap();
+    assert_eq!(added.export_name, "interactor.cpp");
+    assert!(added.exists);
+    assert_eq!(
+        added.size_bytes,
+        Some(b"// local interactor\n".len() as u64)
+    );
+    assert_eq!(compute_package_hash(&ws, "att-hash").unwrap(), h0);
+
+    // 2. Import an external file into `attachments/` -> hash still unchanged.
+    let ext_file = dir.path().join("helper.py");
+    std::fs::write(&ext_file, b"print('hi')\n").unwrap();
+    let imported = import_package_attachment(&ws, "att-hash", &ext_file, None).unwrap();
+    assert_eq!(imported.file, "attachments/helper.py");
+    assert_eq!(imported.export_name, "helper.py");
+    assert!(imported.exists);
+    assert_eq!(compute_package_hash(&ws, "att-hash").unwrap(), h0);
+
+    // 3. Reject collision with problem.pdf and duplicate export name.
+    assert!(
+        add_package_attachment(
+            &ws,
+            "att-hash",
+            "attachments/helper.py",
+            Some("problem.pdf")
+        )
+        .is_err()
+    );
+    assert!(
+        add_package_attachment(
+            &ws,
+            "att-hash",
+            "attachments/helper.py",
+            Some("interactor.cpp")
+        )
+        .is_err()
+    );
+
+    // 4. Inspect package exposes attachments.
+    let insp = inspect_package(&ws, "att-hash").unwrap();
+    assert_eq!(insp.attachments.len(), 2);
+    assert_eq!(insp.attachments[0].export_name, "interactor.cpp");
+    assert_eq!(insp.attachments[1].export_name, "helper.py");
+
+    // 5. Rename export name -> hash still unchanged.
+    let renamed =
+        update_package_attachment_name(&ws, "att-hash", 1, Some("grader_helper.py")).unwrap();
+    assert_eq!(renamed.export_name, "grader_helper.py");
+    assert_eq!(compute_package_hash(&ws, "att-hash").unwrap(), h0);
+
+    // 6. Remove both attachments -> hash still unchanged, comments & unknown fields preserved.
+    remove_package_attachment(&ws, "att-hash", 1).unwrap();
+    remove_package_attachment(&ws, "att-hash", 0).unwrap();
+    assert_eq!(compute_package_hash(&ws, "att-hash").unwrap(), h0);
+    let raw_toml = ws.read_text("problems/att-hash/problem.toml").unwrap();
+    assert!(raw_toml.contains("# keep this comment"), "{raw_toml}");
+    assert!(
+        raw_toml.contains("custom-unknown = \"preserved\""),
+        "{raw_toml}"
+    );
+    assert!(
+        inspect_package(&ws, "att-hash")
+            .unwrap()
+            .attachments
+            .is_empty()
+    );
+}

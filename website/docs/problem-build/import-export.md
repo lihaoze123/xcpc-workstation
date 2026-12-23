@@ -139,7 +139,8 @@ xcpc export domjudge problem a-plus-b --force
     ├── additional_file/
     │   ├── problem.pdf               # 由当前工作区 Typst 模板实时编译的题面 PDF
     │   ├── <name>.h                  # 函数式交互题：头文件（*.h / *.hpp）
-    │   └── sample_grader.cpp         # 函数式交互题（可选）：样例交互库
+    │   ├── sample_grader.cpp         # 函数式交互题（可选）：样例交互库
+    │   └── <attachment>              # problem.toml 中 [[attachment]] 声明的选手附件
     └── testdata/
         ├── config.yaml               # type、time、memory、checker/interactor、user_extra_files 与 subtasks 配置
         ├── checker.cpp               # 非默认 Checker 或自定义 checker.cpp 时包含
@@ -148,6 +149,14 @@ xcpc export domjudge problem a-plus-b --force
         ├── 01.in
         └── 01.out
     ```
+
+    - **选手附件打包**：可在 `problem.toml` 中通过 `[[attachment]]` 声明本地交互器、示例程序、辅助工具等选手附件（或在桌面端「构建 → 选手附件」中直接添加、重命名与移除），导出时自动打包至 `additional_file/`。支持通过可选字段 `name` 指定扁平导出文件名（缺省沿用源文件 basename）；路径严格限制在题目目录内，禁止符号链接与目录，并与 `problem.pdf`、函数式交互库自动生成文件及其他附件进行重名冲突校验；修改 `[[attachment]]` 不会导致已通过严格检查的题目包失效。
+
+        ```toml
+        [[attachment]]
+        file = "attachments/local_interactor.cpp"
+        name = "interactor.cpp"
+        ```
 
     - **OI 子任务完整保留**：若题目声明了 `[[subtask]]`，导出器会在 `testdata/config.yaml` 中完整生成 `subtasks` 列表，包含分值（`score`）、计分类型（`min`/`sum`）、前置依赖索引（`if`）与对应测试点映射（`cases`）。
     - **函数式交互库打包**：若存在 `grader/grader.cpp`，导出器将评测交互库与头文件写入 `testdata/` 并在 `config.yaml` 生成 `user_extra_files`（评测侧头文件自动附带受保护的 `#include "grader.cpp"` 以直接兼容标准 Hydro 的单文件编译），同时将未修改的头文件与可选样例交互库放入 `additional_file/` 供选手下载，并附带 `hydro_functional_grader_compile_hint` 提示（双进程模式仍保留 `type: interactive`）。

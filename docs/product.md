@@ -65,6 +65,11 @@ file = "tests/handmade-1.in"
 main = true                  # 用它生成 .ans
 [solutions.brute]
 expect = ["tle", "ac"]       # 整题结论之一：ac / wa / tle / mle / re / any
+
+# 选手附件（可选）：导出 Hydro 题目包时自动打包至 additional_file/
+[[attachment]]
+file = "attachments/local_interactor.cpp"
+name = "interactor.cpp"      # 可选：指定导出文件名（扁平文件名，缺省沿用 file 的文件名）
 ```
 
 一道题包含以下资产：
@@ -192,7 +197,7 @@ prob-type = "交互型"          # 单题级模板参数覆写（按模板名隔
 | **XCPC 原生题包（`.xcpc.zip`）** | 完整 | 完整 | 含 `xcpc-package.toml` 清单的纯源码无损压缩包（单题 / 批量 / 整场，整场含专属 `template.typ`、`assets/`、全部引用题目及冻结时的 `snapshot/`）；不要求 `--strict` 验题，不含 `build/` 与训练状态；支持格式自动探测与冲突拒绝 |
 | **Codeforces Polygon（ZIP）** | 完整（Phase 3B） | — | 单题（`problem.xml`）与整场（`contest.xml` 展开子题并生成 `contest.toml`）；多语言 LaTeX 题面一次性转 `.md`（复杂环境经 `tylax` 转 ```` ```typst ```` 块）；全量导入样例、配图、`validator`/`checker`/`generators`/`solutions` 与自测；交互/非 C++/子任务保留文件并输出 `warnings` |
 | **DOMjudge（ICPC Package）** | 后续阶段 | 支持（Phase 3B） | 对齐 `Polygon2DOMjudge` 的最小集合 ZIP（单题 / 整场 `A-<slug>.zip`…）：`domjudge-problem.ini`（无气球颜色）、`problem.yaml`、`data/sample|secret/`、`problem.pdf`、标准/自定义 `output_validators/`（Kattis 42/43 适配），严格剔除内部源码与解法 |
-| **Hydro OJ** | 后续阶段 | 支持（Phase 3B） | 最小集合 ZIP（单题 / 整场批量）：`problem.yaml`、`additional_file/problem.pdf` + `problem_zh/en.md`（`@[pdf](file://problem.pdf?noDisposition=1)`）、`testdata/config.yaml` 与 `.in/.out`、自定义 `testlib` checker |
+| **Hydro OJ** | 后续阶段 | 支持（Phase 3B） | 最小集合 ZIP（单题 / 整场批量）：`problem.yaml`、`additional_file/problem.pdf` + `problem_zh/en.md`（`@[pdf](file://problem.pdf?noDisposition=1)`）、`[[attachment]]` 选手附件写入 `additional_file/`（支持自定义导出文件名）、`testdata/config.yaml` 与 `.in/.out`、自定义 `testlib` checker |
 | **Competitive Companion（`:10043`）** | 远期待定 | — | Phase 4 改为完全应用内提供（从同步记录一键收题 + 按 URL 快速新建），不常驻监听本地端口 |
 | **FPS（XML）** | 后续阶段 | 后续阶段 | 题面、样例、Base64 图片、标程 |
 | **QOJ / 通用 Markdown 包** | 后续阶段 | 后续阶段 | Markdown 题面 + 题解 + 静态资源 |

@@ -23,7 +23,7 @@ use std::fs;
 
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use serde::{Deserialize, Serialize};
-use xcpc_domain::{Language, SectionKind, recognize_section};
+use xcpc_domain::{AttachmentSpec, Language, SectionKind, recognize_section};
 use xcpc_judge::PackageFreshness;
 use xcpc_storage::{Error, Workspace};
 
@@ -31,6 +31,8 @@ use xcpc_storage::{Error, Workspace};
 pub mod code {
     pub const MISSING_PROBLEM: &str = "missing_problem";
     pub const MISSING_IMAGE: &str = "missing_image";
+    pub const MISSING_ATTACHMENT: &str = "missing_attachment";
+    pub const INVALID_ATTACHMENT: &str = "invalid_attachment";
     pub const SAMPLE_UNPAIRED: &str = "sample_unpaired";
     pub const SAMPLE_NON_CONTIGUOUS: &str = "sample_non_contiguous";
     pub const MISSING_IO_SECTION: &str = "missing_io_section";
@@ -166,6 +168,7 @@ pub fn lint_problem(
         &dir,
         false,
         !meta.subtask.is_empty(),
+        &meta.attachment,
         opts,
         &mut findings,
     )?;
@@ -215,6 +218,7 @@ pub fn lint_contest(
                     &snap_dir,
                     true,
                     false,
+                    &[],
                     opts,
                     &mut findings,
                 )?;
@@ -232,6 +236,7 @@ pub fn lint_contest(
                             &dir,
                             false,
                             !meta.subtask.is_empty(),
+                            &meta.attachment,
                             opts,
                             &mut findings,
                         )?;
@@ -267,6 +272,7 @@ fn lint_problem_dir(
     dir: &str,
     is_snapshot: bool,
     has_subtasks: bool,
+    attachments: &[AttachmentSpec],
     opts: &LintOptions<'_>,
     findings: &mut Vec<Finding>,
 ) -> Result<(), Error> {
@@ -296,6 +302,12 @@ fn lint_problem_dir(
             line: None,
             column: None,
         });
+    }
+
+    if let Some(ref prob_dir) = resolved_dir
+        && !attachments.is_empty()
+    {
+        lint_attachments(dir, prob_dir, attachments, has_grader, findings);
     }
 
     // 2. Statements (`statement.md`, `statement.zh.md`, `statement.en.md`):
@@ -361,6 +373,142 @@ fn lint_problem_dir(
     }
 
     Ok(())
+}
+
+fn lint_attachments(
+    dir: &str,
+    prob_dir: &std::path::Path,
+    attachments: &[AttachmentSpec],
+    has_grader: bool,
+    findings: &mut Vec<Finding>,
+) {
+    let meta_rel = format!("{dir}/problem.toml");
+    let mut reserved: HashSet<String> = HashSet::new();
+    reserved.insert("problem.pdf".to_owned());
+    if has_grader {
+        for (abs, _) in xcpc_judge::find_grader_headers(prob_dir) {
+            if let Some(fname) = abs.file_name().and_then(|n| n.to_str()) {
+                reserved.insert(fname.to_owned());
+            }
+        }
+        if xcpc_judge::find_sample_grader_source(prob_dir).is_some() {
+            reserved.insert("sample_grader.cpp".to_owned());
+        }
+    }
+
+    let mut seen_export_names: HashSet<String> = HashSet::new();
+    for spec in attachments {
+        let norm_file = match spec.normalized_file() {
+            Ok(f) => Some(f),
+            Err(err) => {
+                findings.push(Finding {
+                    severity: Severity::Error,
+                    code: code::INVALID_ATTACHMENT.to_owned(),
+                    message: err,
+                    file: Some(meta_rel.clone()),
+                    line: None,
+                    column: None,
+                });
+                None
+            }
+        };
+
+        match spec.resolved_export_name() {
+            Ok(export_name) => {
+                if reserved.contains(&export_name) {
+                    findings.push(Finding {
+                        severity: Severity::Error,
+                        code: code::INVALID_ATTACHMENT.to_owned(),
+                        message: format!(
+                            "attachment target name {export_name:?} collides with auto-generated additional_file/{export_name}"
+                        ),
+                        file: Some(meta_rel.clone()),
+                        line: None,
+                        column: None,
+                    });
+                } else if !seen_export_names.insert(export_name.clone()) {
+                    findings.push(Finding {
+                        severity: Severity::Error,
+                        code: code::INVALID_ATTACHMENT.to_owned(),
+                        message: format!("duplicate attachment target name {export_name:?}"),
+                        file: Some(meta_rel.clone()),
+                        line: None,
+                        column: None,
+                    });
+                }
+            }
+            Err(err) => {
+                // Avoid double-reporting when `name` is omitted and `file` already failed above.
+                if norm_file.is_some() || spec.name.as_deref().is_some_and(|n| !n.trim().is_empty())
+                {
+                    findings.push(Finding {
+                        severity: Severity::Error,
+                        code: code::INVALID_ATTACHMENT.to_owned(),
+                        message: err,
+                        file: Some(meta_rel.clone()),
+                        line: None,
+                        column: None,
+                    });
+                }
+            }
+        }
+
+        if let Some(norm) = norm_file {
+            let mut cur = prob_dir.to_path_buf();
+            let mut symlink_found = false;
+            let mut missing = false;
+            for seg in norm.split('/') {
+                cur.push(seg);
+                match fs::symlink_metadata(&cur) {
+                    Ok(meta) => {
+                        if meta.file_type().is_symlink() {
+                            symlink_found = true;
+                            break;
+                        }
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                        missing = true;
+                        break;
+                    }
+                    Err(_) => {
+                        missing = true;
+                        break;
+                    }
+                }
+            }
+
+            if symlink_found {
+                findings.push(Finding {
+                    severity: Severity::Error,
+                    code: code::INVALID_ATTACHMENT.to_owned(),
+                    message: format!("attachment {norm:?} must not be a symlink"),
+                    file: Some(format!("{dir}/{norm}")),
+                    line: None,
+                    column: None,
+                });
+            } else if missing {
+                findings.push(Finding {
+                    severity: Severity::Error,
+                    code: code::MISSING_ATTACHMENT.to_owned(),
+                    message: format!("attachment file {norm:?} not found"),
+                    file: Some(format!("{dir}/{norm}")),
+                    line: None,
+                    column: None,
+                });
+            } else if let Ok(meta) = fs::symlink_metadata(&cur)
+                && !meta.file_type().is_file()
+            {
+                findings.push(Finding {
+                    severity: Severity::Error,
+                    code: code::INVALID_ATTACHMENT.to_owned(),
+                    message: format!("attachment {norm:?} is not a regular file"),
+                    file: Some(format!("{dir}/{norm}")),
+                    line: None,
+                    column: None,
+                });
+            }
+        }
+    }
 }
 
 fn lint_package_freshness(
@@ -1594,6 +1742,102 @@ mod tests {
             !clean.iter().any(|f| f.code == code::STATEMENT_H1_HEADING
                 || f.code == code::STATEMENT_INLINE_SAMPLES),
             "{clean:#?}"
+        );
+    }
+
+    #[test]
+    fn lint_problem_validates_attachments() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("workspace.toml"), "").unwrap();
+        let ws = Workspace::open(dir.path(), false).unwrap();
+        write_problem(
+            dir.path(),
+            "att-prob",
+            "描述。\n\n## 输入\n\n整数。\n\n## 输出\n\n整数。\n",
+            None,
+        );
+        let prob_dir = dir.path().join("problems/att-prob");
+        fs::create_dir_all(prob_dir.join("attachments/subdir")).unwrap();
+        fs::write(prob_dir.join("attachments/helper.py"), b"print(1)\n").unwrap();
+        fs::write(prob_dir.join("attachments/other.py"), b"print(2)\n").unwrap();
+
+        // Valid attachment passes cleanly.
+        fs::write(
+            prob_dir.join("problem.toml"),
+            "title = \"Att\"\n\n[[attachment]]\nfile = \"attachments/helper.py\"\nname = \"run.py\"\n",
+        )
+        .unwrap();
+        let ok = lint_problem(&ws, "att-prob", &LintOptions::default()).unwrap();
+        assert!(
+            !ok.iter()
+                .any(|f| f.code == code::MISSING_ATTACHMENT || f.code == code::INVALID_ATTACHMENT),
+            "{ok:#?}"
+        );
+
+        // Broken attachments: missing, escaping, non-flat name, duplicate target, problem.pdf collision, directory.
+        fs::write(
+            prob_dir.join("problem.toml"),
+            r#"title = "Att"
+
+[[attachment]]
+file = "attachments/missing.cpp"
+
+[[attachment]]
+file = "../escape.txt"
+
+[[attachment]]
+file = "attachments/helper.py"
+name = "nested/bad.py"
+
+[[attachment]]
+file = "attachments/helper.py"
+name = "problem.pdf"
+
+[[attachment]]
+file = "attachments/helper.py"
+name = "dup.py"
+
+[[attachment]]
+file = "attachments/other.py"
+name = "dup.py"
+
+[[attachment]]
+file = "attachments/subdir"
+"#,
+        )
+        .unwrap();
+        let bad = lint_problem(&ws, "att-prob", &LintOptions::default()).unwrap();
+        assert!(
+            bad.iter()
+                .any(|f| f.code == code::MISSING_ATTACHMENT && f.is_error()),
+            "{bad:#?}"
+        );
+        let invalid_msgs: Vec<&str> = bad
+            .iter()
+            .filter(|f| f.code == code::INVALID_ATTACHMENT && f.is_error())
+            .map(|f| f.message.as_str())
+            .collect();
+        assert!(
+            invalid_msgs.iter().any(|m| m.contains("..")),
+            "{invalid_msgs:#?}"
+        );
+        assert!(
+            invalid_msgs.iter().any(|m| m.contains("flat filename")),
+            "{invalid_msgs:#?}"
+        );
+        assert!(
+            invalid_msgs.iter().any(|m| m.contains("problem.pdf")),
+            "{invalid_msgs:#?}"
+        );
+        assert!(
+            invalid_msgs.iter().any(|m| m.contains("duplicate")),
+            "{invalid_msgs:#?}"
+        );
+        assert!(
+            invalid_msgs
+                .iter()
+                .any(|m| m.contains("not a regular file")),
+            "{invalid_msgs:#?}"
         );
     }
 }
