@@ -4,7 +4,7 @@
 import { signal, untracked } from "nsh";
 import { t } from "../i18n";
 import { onWorkspaceProfileReload, preview } from "../store";
-import { showToast } from "../Toast";
+import { showErrorToast, showToast } from "../Toast";
 import { openInEditor, parseRes } from "./benchStore";
 import { openProblem } from "./miniWindow";
 
@@ -88,20 +88,20 @@ export function setCompanionEnabled(enabled: boolean) {
   if (!cur) return;
   const err = savePracticeConfig({ ...cur.config, companion_enabled: enabled });
   if (err) {
-    showToast({ tone: "issues", text: err });
+    showErrorToast(err);
     return;
   }
   const status = untracked(companionStatus);
   const failed = status.ports.filter((p) => !p.ok);
   if (enabled && failed.length > 0) {
-    showToast({ tone: "issues", text: failed.map((p) => p.error ?? String(p.port)).join("\n") });
+    showErrorToast(failed.map((p) => p.error ?? String(p.port)).join("\n"), { fallbackKey: "bench.failed" });
   }
 }
 
 function handleEvent(ev: CompanionEvent) {
   practiceLocalRevision.set(untracked(practiceLocalRevision) + 1);
   if (ev.kind === "failed") {
-    showToast({ tone: "issues", text: t("companion.failed", { title: ev.title || "", message: ev.message }) });
+    showErrorToast({ error: ev.message, context: ev.title || undefined }, { fallbackKey: "bench.failed" });
     return;
   }
   if (ev.batch || ev.problems.length > 1) {

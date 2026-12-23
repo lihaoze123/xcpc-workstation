@@ -2,40 +2,38 @@
 title: Overview & Schedule
 ---
 
-# Overview &amp; Schedule
+# Overview & Schedule
 
-The **Info** space brings five daily contest-prep workflows into one distraction-free hub: checking upcoming contests, browsing standings, running 5-hour local VPs, searching offline algorithm wikis, and reading competitor blogs. Five top-level tabs — **Schedule / Standings / Wiki / Feed / Directory** — default to **Schedule** and remember your last view, while the left navigation rail never shows unread red dots or numeric badges.
+The **Info** space brings five daily contest-prep workflows into one distraction-free hub: checking upcoming contests, browsing standings, running 5-hour local VPs, searching offline algorithm wikis, and reading competitor blogs. Five top-level tabs (**Schedule / Standings / Wiki / Feed / Directory**) default to **Schedule** and remember your last view, while the left navigation rail never shows unread red dots or numeric badges.
 
 ---
 
 ## Upcoming Schedule
 
-Opening **Info** lands on **Schedule**, aggregating upcoming contests from every enabled OJ plugin (even for platforms where you have not configured a handle yet):
+Opening **Info** lands on **Schedule**, aggregating upcoming contests from every enabled OJ plugin even for platforms where you have not configured a handle yet. Contests are grouped by local time into **Today**, **This Week**, and **Later** (plus **Finished** when **Show finished** is toggled on), using monospace start times on the left, unified platform short names, and right-aligned durations and countdowns ("in N hours" under 24 hours).
 
-- **Local-time grouping**: Organized cleanly into **Today**, **This Week**, and **Later** (plus **Finished** when **Show finished** is toggled on).
-- **Scannable monospace layout**: Monospace start times on the left, unified platform short names, and right-aligned duration and countdowns ("in N hours" under 24 hours).
-- **Direct links &amp; desktop reminders**: Hover any row to open the contest page in your browser or subscribe to a **pre-contest desktop notification** (fires while the app is running; lead time is configured under **Settings → Practice**). From the terminal, run `xcpc training contests`.
+Hover any row to open the contest page in your browser or subscribe to a pre-contest desktop notification (fires while the app is running; lead time is configured under **Settings → Practice**). From the terminal, run `xcpc training contests`.
 
 ---
 
 ## Four Core Workflows
 
-- **[Offline Standings &amp; Local VP](./boards-and-vp.md)**: Browse ICPC, CCPC, Provincial, Campus, and UCup contests by type and season, with **spoiler-free contest pages**, **5-hour frozen local VP** recomputation, pinned team manual scoring, and post-contest training sync.
-- **[Offline Algorithm Wiki](./wiki.md)**: Install offline knowledge packs in one click or mount local OI-wiki / CP-Algorithms / personal Markdown folders with zero copy — complete with offline KaTeX math, millisecond search, and Skill Tree, Notes, and Snippets linkages.
-- **[Feed Reader](./nav-and-feed.md#feed-view)**: Ships with built-in Official Announcements and Release Notes, plus opt-in subscriptions to competitor blogs and RSS / Atom / JSON Feeds with native math/code rendering, per-source keyword filters, full keyboard navigation, and blocked remote images by default.
-- **[Resource Directory](./nav-and-feed.md#directory-view)**: Search curated online judges, standings mirrors, community groups, and personal entries in grid or table layouts with pinning and one-click copy pills.
+- [Offline Standings & Local VP](./boards-and-vp.md): Browse ICPC, CCPC, Provincial, Campus, and UCup contests with spoiler-free pages and 5-hour frozen local VPs.
+- [Offline Algorithm Wiki](./wiki.md): Install offline knowledge packs or mount local OI-wiki and CP-Algorithms folders with offline KaTeX math and full-text search.
+- [Feed Reader](./nav-and-feed.md#feed-view): Read built-in announcements and opt-in RSS / Atom / JSON Feeds with keyword filters, keyboard navigation, and blocked remote images.
+- [Resource Directory](./nav-and-feed.md#directory-view): Search online judges, standings mirrors, community groups, and personal entries in grid or table layouts with pinning and copy pills.
 
 ---
 
-## Extending &amp; Hiding the Info Space
+## Extending & Hiding the Info Space
 
 The app stays lean by default with no hardcoded third-party site lists (only built-in Official Announcements and Release Notes). Use **Get More** or **Manage Sources** in any tab to install community extensions, import OPML subscriptions, or mount local folders and standings archives. All sources and caches are shared across workspaces without cluttering your problem or practice Git repositories.
 
-If you prefer not to use **Info**, turn it off under **Settings → Appearance** (Sidebar Navigation section) or right-click its sidebar icon and choose **Hide from Sidebar**. Later space shortcuts shift up automatically, and all saved subscriptions and VP history remain intact.
+If you prefer not to use **Info**, turn it off under **Settings → Navigation** or right-click its sidebar icon and choose **Hide from Sidebar**. Later space shortcuts shift up automatically, and all saved subscriptions and VP history remain intact.
 
 ---
 
-## Advanced: Custom Directory Manifests &amp; Declarative Feeds
+## Advanced: Custom Directory Manifests & Declarative Feeds
 
 Beyond standard RSS 2.0 / Atom 1.0 / JSON Feed 1.1 subscriptions and community extensions, you can load custom TOML/JSON directory manifests or map structured announcement pages into standard feeds using pure declarative descriptors (no executable script, no trust prompt).
 
@@ -98,14 +96,14 @@ Beyond standard RSS 2.0 / Atom 1.0 / JSON Feed 1.1 subscriptions and community e
     summary = "td:nth-child(3)"             # optional
     ```
 
-    For full plugin manifest schemas, dynamic sources, and security boundaries, see [OJ Sources &amp; Extensions](../plugins/oj-and-extensions.md).
+    For full plugin manifest schemas, dynamic sources, and security boundaries, see [OJ Sources & Extensions](../plugins/oj-and-extensions.md).
 
 ---
 
 ## Next Steps
 
-- [Offline Standings &amp; Local VP](./boards-and-vp.md)
+- [Offline Standings & Local VP](./boards-and-vp.md)
 - [Offline Algorithm Wiki](./wiki.md)
-- [Directory &amp; Feed Reader](./nav-and-feed.md)
+- [Directory & Feed Reader](./nav-and-feed.md)
 - Manage sources, boards, local VPs, and offline wikis from the terminal: [CLI Reference](../cli-mcp/cli.md)
 - Query cached feeds and offline wikis from AI agents: [MCP Server](../cli-mcp/mcp.md)

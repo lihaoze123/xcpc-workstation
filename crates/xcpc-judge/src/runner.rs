@@ -292,7 +292,7 @@ fn normalize_cli_path(path: &Path) -> PathBuf {
 /// On Windows, C++ solutions/generators that write to redirected `stdout` without calling
 /// `_setmode(_O_BINARY)` emit `\r\n`, which mismatches canonical LF test data and `-DFOR_LINUX`
 /// `testlib.h` validators/checkers. No-op if the file does not contain `\r`.
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 fn normalize_windows_crlf_file(path: &Path) {
     let Ok(bytes) = std::fs::read(path) else {
         return;
@@ -433,6 +433,46 @@ pub fn parse_testlib_verdict(exit_code: Option<i32>, stderr: &str) -> CheckerOut
     }
 }
 
+fn checker_outcome_from_run(outcome: &RunOutcome) -> CheckerOutcome {
+    match outcome.verdict {
+        Verdict::TLE => {
+            let clean = strip_ansi_codes(&outcome.stderr).trim().to_owned();
+            let reason = format!(
+                "checker exceeded time limit (cpu {}ms, wall {}ms)",
+                outcome.cpu_time_ms, outcome.wall_time_ms
+            );
+            let message = if clean.is_empty() {
+                reason
+            } else {
+                format!("{reason}: {clean}")
+            };
+            CheckerOutcome {
+                verdict: Verdict::JE,
+                score_ratio: 0.0,
+                message,
+            }
+        }
+        Verdict::MLE => {
+            let clean = strip_ansi_codes(&outcome.stderr).trim().to_owned();
+            let reason = format!(
+                "checker exceeded memory limit ({} KiB)",
+                outcome.peak_memory_kib
+            );
+            let message = if clean.is_empty() {
+                reason
+            } else {
+                format!("{reason}: {clean}")
+            };
+            CheckerOutcome {
+                verdict: Verdict::JE,
+                score_ratio: 0.0,
+                message,
+            }
+        }
+        _ => parse_testlib_verdict(outcome.exit_code, &outcome.stderr),
+    }
+}
+
 /// Runs a testlib checker `<checker> <in> <out> <ans>` with custom resource limits.
 pub fn run_checker_with_score_and_limits(
     checker_bin: &Path,
@@ -454,7 +494,7 @@ pub fn run_checker_with_score_and_limits(
             .into_owned(),
     ];
     let outcome = run_process(checker_bin, &args, None, None, limits, cancel)?;
-    Ok(parse_testlib_verdict(outcome.exit_code, &outcome.stderr))
+    Ok(checker_outcome_from_run(&outcome))
 }
 
 /// Runs a testlib checker `<checker> <in> <out> <ans>` and returns verdict, `quitp` ratio, and message.
@@ -487,6 +527,48 @@ pub fn run_checker(
     Ok((res.verdict, res.message))
 }
 
+fn validator_result_from_run(outcome: &RunOutcome) -> std::result::Result<(), String> {
+    if outcome.verdict == Verdict::AC && outcome.exit_code == Some(0) && outcome.signal.is_none() {
+        return Ok(());
+    }
+    let clean = strip_ansi_codes(&outcome.stderr).trim().to_owned();
+    let msg = match outcome.verdict {
+        Verdict::TLE => {
+            let reason = format!(
+                "validator exceeded time limit (cpu {}ms, wall {}ms)",
+                outcome.cpu_time_ms, outcome.wall_time_ms
+            );
+            if clean.is_empty() {
+                reason
+            } else {
+                format!("{reason}: {clean}")
+            }
+        }
+        Verdict::MLE => {
+            let reason = format!(
+                "validator exceeded memory limit ({} KiB)",
+                outcome.peak_memory_kib
+            );
+            if clean.is_empty() {
+                reason
+            } else {
+                format!("{reason}: {clean}")
+            }
+        }
+        _ => {
+            if clean.is_empty() {
+                format!(
+                    "validator exited with code {:?}, signal {:?}",
+                    outcome.exit_code, outcome.signal
+                )
+            } else {
+                clean
+            }
+        }
+    };
+    Err(msg)
+}
+
 /// Runs a testlib validator with custom resource limits and optional `--group <id>`.
 pub fn run_validator_with_group_and_limits(
     validator_bin: &Path,
@@ -500,19 +582,7 @@ pub fn run_validator_with_group_and_limits(
         None => Vec::new(),
     };
     let outcome = run_process(validator_bin, &args, Some(input_path), None, limits, cancel)?;
-    if outcome.exit_code == Some(0) && outcome.signal.is_none() {
-        Ok(Ok(()))
-    } else {
-        let msg = if outcome.stderr.trim().is_empty() {
-            format!(
-                "validator exited with code {:?}, signal {:?}",
-                outcome.exit_code, outcome.signal
-            )
-        } else {
-            outcome.stderr.trim().to_owned()
-        };
-        Ok(Err(msg))
-    }
+    Ok(validator_result_from_run(&outcome))
 }
 
 /// Runs a testlib validator with `input_path` on stdin, optionally passing `--group <id>`.
@@ -644,32 +714,144 @@ int main(int argc, char* argv[]) {
 "#;
 
 #[cfg(target_os = "linux")]
+fn get_or_build_linux_helper(
+    cache: &Mutex<Option<PathBuf>>,
+    builder: impl FnOnce() -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(ref path) = *guard
+        && path.exists()
+    {
+        return Some(path.clone());
+    }
+    let built = builder();
+    *guard = built.clone();
+    built
+}
+
+#[cfg(target_os = "linux")]
 fn ensure_linux_runner_helper() -> Option<std::path::PathBuf> {
-    use std::sync::OnceLock;
-    static HELPER: OnceLock<Option<std::path::PathBuf>> = OnceLock::new();
-    HELPER
-        .get_or_init(|| {
-            let compiler = crate::toolchain::resolve_active_compiler(None).ok()?;
-            let cache = crate::cache::JudgeCache::open_default().ok()?;
-            let testlib = crate::assets::ResolvedTestlib::Bundled {
-                content_hash: String::new(),
+    static HELPER: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+    get_or_build_linux_helper(&HELPER, || {
+        let compiler = crate::toolchain::resolve_active_compiler(None).ok()?;
+        let cache = crate::cache::JudgeCache::open_default().ok()?;
+        let testlib = crate::assets::ResolvedTestlib::Bundled {
+            content_hash: String::new(),
+        };
+        let res = crate::toolchain::compile_cached(
+            &cache,
+            &compiler,
+            crate::toolchain::SourceLanguage::Cpp {
+                std: crate::toolchain::CppStd::Cpp20,
+            },
+            "xcpc-runner-helper",
+            "<builtin:runner-helper>",
+            LINUX_RUNNER_HELPER_CPP.as_bytes(),
+            None,
+            &testlib,
+        )
+        .ok()?;
+        Some(res.binary_path)
+    })
+}
+
+#[cfg(any(unix, test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct UnixRlimits {
+    mem_bytes: u64,
+    as_limit_bytes: u64,
+    fsize_bytes: u64,
+    cpu_secs: u64,
+}
+
+#[cfg(any(unix, test))]
+fn compute_unix_rlimits(limits: &RunLimits, is_macos: bool) -> UnixRlimits {
+    // Virtual address space (RLIMIT_AS) gets headroom over RSS limit so C++ runtime
+    // mappings don't cause false MLE, while ru_maxrss enforces the exact memory limit.
+    // On macOS (especially Apple Silicon), `dyld` shared cache and virtual memory
+    // reservations cause `RLIMIT_AS` to fail or abort normal programs; rely on `ru_maxrss`.
+    // When `memory_limit_kib == 0`, disable `RLIMIT_AS` enforcement completely.
+    let mem_bytes = limits.memory_limit_kib.saturating_mul(1024);
+    let as_limit_bytes = if limits.memory_limit_kib == 0 || limits.disable_as_limit || is_macos {
+        0
+    } else {
+        mem_bytes
+            .saturating_mul(2)
+            .max(mem_bytes.saturating_add(256 * 1024 * 1024))
+    };
+    let fsize_bytes = limits.fsize_limit_bytes;
+    let cpu_secs = (limits.time_limit_ms / 1000).saturating_add(2);
+    UnixRlimits {
+        mem_bytes,
+        as_limit_bytes,
+        fsize_bytes,
+        cpu_secs,
+    }
+}
+
+#[cfg(unix)]
+fn configure_unix_pre_exec(cmd: &mut Command, rlimits: UnixRlimits) {
+    use std::os::unix::process::CommandExt;
+
+    // SAFETY: setpgid, getrlimit, and setrlimit are async-signal-safe syscalls,
+    // and all captured values are precomputed Copy integers.
+    unsafe {
+        cmd.pre_exec(move || {
+            // Put child in its own process group so watchdog kill cleans up any grandchildren.
+            let _ = libc::setpgid(0, 0);
+
+            let set_lim = |resource, soft: u64, hard: u64| {
+                let lim = libc::rlimit {
+                    rlim_cur: soft as libc::rlim_t,
+                    rlim_max: hard as libc::rlim_t,
+                };
+                let _ = libc::setrlimit(resource, &lim);
             };
-            let res = crate::toolchain::compile_cached(
-                &cache,
-                &compiler,
-                crate::toolchain::SourceLanguage::Cpp {
-                    std: crate::toolchain::CppStd::Cpp20,
-                },
-                "xcpc-runner-helper",
-                "<builtin:runner-helper>",
-                LINUX_RUNNER_HELPER_CPP.as_bytes(),
-                None,
-                &testlib,
-            )
-            .ok()?;
-            Some(res.binary_path)
-        })
-        .clone()
+
+            if rlimits.as_limit_bytes > 0 {
+                set_lim(
+                    libc::RLIMIT_AS,
+                    rlimits.as_limit_bytes,
+                    rlimits.as_limit_bytes,
+                );
+            }
+            if rlimits.fsize_bytes > 0 {
+                set_lim(libc::RLIMIT_FSIZE, rlimits.fsize_bytes, rlimits.fsize_bytes);
+            }
+            if rlimits.cpu_secs > 0 {
+                set_lim(
+                    libc::RLIMIT_CPU,
+                    rlimits.cpu_secs,
+                    rlimits.cpu_secs.saturating_add(1),
+                );
+            }
+            // Raise stack soft limit up to hard limit (or memory limit) to avoid DFS stack overflow.
+            let mut cur_stack = libc::rlimit {
+                rlim_cur: 0,
+                rlim_max: 0,
+            };
+            if libc::getrlimit(libc::RLIMIT_STACK, &mut cur_stack) == 0 {
+                let desired = if rlimits.mem_bytes > 0 {
+                    rlimits.mem_bytes as libc::rlim_t
+                } else {
+                    cur_stack.rlim_max
+                };
+                let new_soft = if cur_stack.rlim_max == libc::RLIM_INFINITY {
+                    desired
+                } else {
+                    desired.min(cur_stack.rlim_max)
+                };
+                if new_soft > cur_stack.rlim_cur {
+                    let lim = libc::rlimit {
+                        rlim_cur: new_soft,
+                        rlim_max: cur_stack.rlim_max,
+                    };
+                    let _ = libc::setrlimit(libc::RLIMIT_STACK, &lim);
+                }
+            }
+            Ok(())
+        });
+    }
 }
 
 #[cfg(unix)]
@@ -682,24 +864,8 @@ fn run_process_unix(
     cancel: Option<&Arc<AtomicBool>>,
 ) -> Result<RunOutcome> {
     use std::io::Read;
-    #[cfg(not(target_os = "linux"))]
-    use std::os::unix::process::CommandExt;
 
-    // Compute rlimits for the child process.
-    // Virtual address space (RLIMIT_AS) gets headroom over RSS limit so C++ runtime
-    // mappings don't cause false MLE, while ru_maxrss enforces the exact memory limit.
-    // On macOS (especially Apple Silicon), `dyld` shared cache and virtual memory
-    // reservations cause `RLIMIT_AS` to fail or abort normal programs; rely on `ru_maxrss`.
-    let mem_bytes = limits.memory_limit_kib.saturating_mul(1024);
-    let as_limit_bytes = if limits.disable_as_limit || cfg!(target_os = "macos") {
-        0
-    } else {
-        mem_bytes
-            .saturating_mul(2)
-            .max(mem_bytes.saturating_add(256 * 1024 * 1024))
-    };
-    let fsize_bytes = limits.fsize_limit_bytes;
-    let cpu_secs = (limits.time_limit_ms / 1000).saturating_add(2);
+    let rlimits = compute_unix_rlimits(&limits, cfg!(target_os = "macos"));
 
     // On Linux, spawning a child directly from a large parent (e.g. Desktop GUI with ~166 MB
     // RSS) leaks the parent's `mm->hiwater_rss` into the child's `wait4` `ru_maxrss` even
@@ -712,16 +878,17 @@ fn run_process_unix(
             tempfile::NamedTempFile::new().map_err(|e| io_err("create runner meta file", e))?;
         let mut c = Command::new(&helper_bin);
         c.arg(meta.path())
-            .arg(as_limit_bytes.to_string())
-            .arg(fsize_bytes.to_string())
-            .arg(cpu_secs.to_string())
-            .arg(mem_bytes.to_string())
+            .arg(rlimits.as_limit_bytes.to_string())
+            .arg(rlimits.fsize_bytes.to_string())
+            .arg(rlimits.cpu_secs.to_string())
+            .arg(rlimits.mem_bytes.to_string())
             .arg(binary)
             .args(args);
         (c, Some(meta))
     } else {
         let mut c = Command::new(binary);
         c.args(args);
+        configure_unix_pre_exec(&mut c, rlimits);
         (c, None)
     };
 
@@ -729,8 +896,14 @@ fn run_process_unix(
     let mut cmd = {
         let mut c = Command::new(binary);
         c.args(args);
+        configure_unix_pre_exec(&mut c, rlimits);
         c
     };
+
+    #[cfg(target_os = "linux")]
+    let uses_linux_helper = meta_file.is_some();
+    #[cfg(not(target_os = "linux"))]
+    let uses_linux_helper = false;
 
     match stdin_path {
         Some(p) => {
@@ -760,58 +933,6 @@ fn run_process_unix(
             "detect_leaks=0:halt_on_error=1:abort_on_error=0",
         )
         .env("UBSAN_OPTIONS", "print_stacktrace=1:halt_on_error=1");
-    }
-
-    #[cfg(not(target_os = "linux"))]
-    // SAFETY: setrlimit and setpgid are async-signal-safe syscalls.
-    unsafe {
-        cmd.pre_exec(move || {
-            // Put child in its own process group so watchdog kill cleans up any grandchildren.
-            let _ = libc::setpgid(0, 0);
-
-            let set_lim = |resource, soft: u64, hard: u64| {
-                let lim = libc::rlimit {
-                    rlim_cur: soft as libc::rlim_t,
-                    rlim_max: hard as libc::rlim_t,
-                };
-                let _ = libc::setrlimit(resource, &lim);
-            };
-
-            if as_limit_bytes > 0 {
-                set_lim(libc::RLIMIT_AS, as_limit_bytes, as_limit_bytes);
-            }
-            if fsize_bytes > 0 {
-                set_lim(libc::RLIMIT_FSIZE, fsize_bytes, fsize_bytes);
-            }
-            if cpu_secs > 0 {
-                set_lim(libc::RLIMIT_CPU, cpu_secs, cpu_secs.saturating_add(1));
-            }
-            // Raise stack soft limit up to hard limit (or memory limit) to avoid DFS stack overflow.
-            let mut cur_stack = libc::rlimit {
-                rlim_cur: 0,
-                rlim_max: 0,
-            };
-            if libc::getrlimit(libc::RLIMIT_STACK, &mut cur_stack) == 0 {
-                let desired = if mem_bytes > 0 {
-                    mem_bytes as libc::rlim_t
-                } else {
-                    cur_stack.rlim_max
-                };
-                let new_soft = if cur_stack.rlim_max == libc::RLIM_INFINITY {
-                    desired
-                } else {
-                    desired.min(cur_stack.rlim_max)
-                };
-                if new_soft > cur_stack.rlim_cur {
-                    let lim = libc::rlimit {
-                        rlim_cur: new_soft,
-                        rlim_max: cur_stack.rlim_max,
-                    };
-                    let _ = libc::setrlimit(libc::RLIMIT_STACK, &lim);
-                }
-            }
-            Ok(())
-        });
     }
 
     let start = Instant::now();
@@ -845,22 +966,36 @@ fn run_process_unix(
     let wall_limit = Duration::from_millis(limits.wall_limit_ms);
 
     let watchdog = std::thread::spawn(move || {
-        let kill_child = || unsafe {
-            #[cfg(not(target_os = "linux"))]
-            let _ = libc::kill(-pid, libc::SIGKILL);
-            let _ = libc::kill(pid, libc::SIGKILL);
+        let terminate_child = || unsafe {
+            if uses_linux_helper {
+                // SIGTERM tells helper's `on_term` to SIGKILL `-p` (child process group),
+                // reap child rusage, and write `meta_file`. Escalate to SIGKILL after 200ms.
+                let _ = libc::kill(pid, libc::SIGTERM);
+                let term_start = Instant::now();
+                while !wd_finished.load(Ordering::Acquire)
+                    && term_start.elapsed() < Duration::from_millis(200)
+                {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                if !wd_finished.load(Ordering::Acquire) {
+                    let _ = libc::kill(pid, libc::SIGKILL);
+                }
+            } else {
+                let _ = libc::kill(-pid, libc::SIGKILL);
+                let _ = libc::kill(pid, libc::SIGKILL);
+            }
         };
         while !wd_finished.load(Ordering::Acquire) {
             if let Some(ref c) = wd_cancel
                 && c.load(Ordering::Relaxed)
             {
                 wd_cancel_hit.store(true, Ordering::Release);
-                kill_child();
+                terminate_child();
                 return;
             }
             if start.elapsed() >= wall_limit {
                 wd_wall.store(true, Ordering::Release);
-                kill_child();
+                terminate_child();
                 return;
             }
             std::thread::sleep(Duration::from_millis(10));
@@ -1343,12 +1478,14 @@ where
                 Ok(n) => n,
                 Err(_) => break,
             };
-            let elapsed = start.elapsed().as_millis() as u64;
-            last_activity_ms.store(elapsed, Ordering::Relaxed);
-
             let chunk = &buf[..n];
-            if !peer_closed && (writer.write_all(chunk).is_err() || writer.flush().is_err()) {
-                peer_closed = true;
+            if !peer_closed {
+                if writer.write_all(chunk).is_err() || writer.flush().is_err() {
+                    peer_closed = true;
+                } else {
+                    let elapsed = start.elapsed().as_millis() as u64;
+                    last_activity_ms.store(elapsed, Ordering::Relaxed);
+                }
             }
 
             if let Ok(mut rec) = recorder.lock() {
@@ -1429,19 +1566,7 @@ fn run_interactive_unix(
     run_index: Option<u32>,
     cancel: Option<&Arc<AtomicBool>>,
 ) -> Result<InteractiveOutcome> {
-    #[cfg(not(target_os = "linux"))]
-    use std::os::unix::process::CommandExt;
-
-    let mem_bytes = limits.memory_limit_kib.saturating_mul(1024);
-    let as_limit_bytes = if limits.disable_as_limit || cfg!(target_os = "macos") {
-        0
-    } else {
-        mem_bytes
-            .saturating_mul(2)
-            .max(mem_bytes.saturating_add(256 * 1024 * 1024))
-    };
-    let fsize_bytes = limits.fsize_limit_bytes;
-    let cpu_secs = (limits.time_limit_ms / 1000).saturating_add(2);
+    let rlimits = compute_unix_rlimits(&limits, cfg!(target_os = "macos"));
 
     // Spawn interactor: `interactor <input_path> <tout_path>`.
     let mut inter_cmd = Command::new(interactor_bin);
@@ -1467,42 +1592,28 @@ fn run_interactive_unix(
             tempfile::NamedTempFile::new().map_err(|e| io_err("create runner meta file", e))?;
         let mut c = Command::new(&helper_bin);
         c.arg(meta.path())
-            .arg(as_limit_bytes.to_string())
-            .arg(fsize_bytes.to_string())
-            .arg(cpu_secs.to_string())
-            .arg(mem_bytes.to_string())
+            .arg(rlimits.as_limit_bytes.to_string())
+            .arg(rlimits.fsize_bytes.to_string())
+            .arg(rlimits.cpu_secs.to_string())
+            .arg(rlimits.mem_bytes.to_string())
             .arg(solution_bin);
         (c, Some(meta))
     } else {
-        (Command::new(solution_bin), None)
+        let mut c = Command::new(solution_bin);
+        configure_unix_pre_exec(&mut c, rlimits);
+        (c, None)
     };
     #[cfg(not(target_os = "linux"))]
     let mut sol_cmd = {
         let mut c = Command::new(solution_bin);
-        unsafe {
-            c.pre_exec(move || {
-                let _ = libc::setpgid(0, 0);
-                let set_lim = |resource, soft: u64, hard: u64| {
-                    let lim = libc::rlimit {
-                        rlim_cur: soft as libc::rlim_t,
-                        rlim_max: hard as libc::rlim_t,
-                    };
-                    let _ = libc::setrlimit(resource, &lim);
-                };
-                if as_limit_bytes > 0 {
-                    set_lim(libc::RLIMIT_AS, as_limit_bytes, as_limit_bytes);
-                }
-                if fsize_bytes > 0 {
-                    set_lim(libc::RLIMIT_FSIZE, fsize_bytes, fsize_bytes);
-                }
-                if cpu_secs > 0 {
-                    set_lim(libc::RLIMIT_CPU, cpu_secs, cpu_secs.saturating_add(1));
-                }
-                Ok(())
-            });
-        }
+        configure_unix_pre_exec(&mut c, rlimits);
         c
     };
+
+    #[cfg(target_os = "linux")]
+    let uses_linux_helper = meta_file.is_some();
+    #[cfg(not(target_os = "linux"))]
+    let uses_linux_helper = false;
 
     sol_cmd
         .stdin(Stdio::piped())
@@ -1575,16 +1686,19 @@ fn run_interactive_unix(
     let wall_limit_ms = limits.wall_limit_ms;
 
     let terminate_sol = |pid: libc::pid_t| unsafe {
-        #[cfg(target_os = "linux")]
-        {
+        if uses_linux_helper {
             // SIGTERM tells helper to SIGKILL child, reap rusage, write meta_file, and exit.
             let _ = libc::kill(pid, libc::SIGTERM);
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
+        } else {
             let _ = libc::kill(-pid, libc::SIGKILL);
             let _ = libc::kill(pid, libc::SIGKILL);
         }
+    };
+    let force_kill_sol = |pid: libc::pid_t| unsafe {
+        if !uses_linux_helper {
+            let _ = libc::kill(-pid, libc::SIGKILL);
+        }
+        let _ = libc::kill(pid, libc::SIGKILL);
     };
     let force_kill = |pid: libc::pid_t| unsafe {
         let _ = libc::kill(pid, libc::SIGKILL);
@@ -1680,7 +1794,7 @@ fn run_interactive_unix(
             && t_term.elapsed() >= Duration::from_millis(200)
         {
             if sol_exited.is_none() {
-                force_kill(sol_pid);
+                force_kill_sol(sol_pid);
             }
             if inter_exited.is_none() {
                 force_kill(inter_pid);
@@ -1824,6 +1938,125 @@ fn run_interactive_unix(
     })
 }
 
+#[cfg(any(windows, test))]
+fn is_windows_fatal_ntstatus(exit_code: Option<i32>) -> bool {
+    let Some(code) = exit_code else {
+        return false;
+    };
+    let u = code as u32;
+    (u & 0xF000_0000) == 0xC000_0000 || u == 0x8000_0003
+}
+
+#[cfg(any(windows, test))]
+#[allow(clippy::too_many_arguments)]
+fn classify_windows_interactive_verdict(
+    sol_exit: Option<i32>,
+    cpu_time_ms: u64,
+    peak_memory_kib: u64,
+    limits: &RunLimits,
+    killed_by_timeout: bool,
+    killed_sol_after_inter: bool,
+    sol_stderr: &str,
+    inter_outcome: CheckerOutcome,
+) -> (Verdict, f64, String) {
+    let is_bad_alloc = sol_stderr.contains("std::bad_alloc") || sol_stderr.contains("bad_alloc");
+    let is_win_oom = sol_exit == Some(0xC000_0017_u32 as i32);
+
+    if cpu_time_ms > limits.time_limit_ms {
+        (Verdict::TLE, 0.0, "超过时限".to_owned())
+    } else if (limits.memory_limit_kib > 0 && peak_memory_kib > limits.memory_limit_kib)
+        || (sol_exit != Some(0) && (is_bad_alloc || is_win_oom))
+    {
+        (Verdict::MLE, 0.0, "超出空间限制".to_owned())
+    } else if killed_by_timeout {
+        (
+            Verdict::ILE,
+            0.0,
+            "卡住了：等待超时，检查是否刷新了输出".to_owned(),
+        )
+    } else {
+        let sol_crashed = !killed_sol_after_inter && sol_exit != Some(0);
+        if sol_crashed && inter_outcome.verdict == Verdict::AC {
+            (Verdict::RE, 0.0, "解法异常退出".to_owned())
+        } else if sol_crashed
+            && matches!(inter_outcome.verdict, Verdict::WA | Verdict::PE)
+            && is_windows_fatal_ntstatus(sol_exit)
+        {
+            let code = sol_exit.unwrap_or_default() as u32;
+            (Verdict::RE, 0.0, format!("解法崩溃（异常码 0x{code:08X}）"))
+        } else {
+            (
+                inter_outcome.verdict,
+                inter_outcome.score_ratio,
+                inter_outcome.message,
+            )
+        }
+    }
+}
+
+#[cfg(windows)]
+struct WindowsJobObject(windows_sys::Win32::Foundation::HANDLE);
+
+#[cfg(windows)]
+impl WindowsJobObject {
+    fn create(memory_limit_kib: u64) -> Option<Self> {
+        use windows_sys::Win32::System::JobObjects::{
+            CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_PROCESS_MEMORY,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+            SetInformationJobObject,
+        };
+
+        let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        if handle.is_null() {
+            return None;
+        }
+        let job = Self(handle);
+        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if memory_limit_kib > 0 {
+            let mem_bytes = (memory_limit_kib as usize).saturating_mul(1024);
+            let hard_cap = mem_bytes
+                .saturating_mul(2)
+                .max(mem_bytes.saturating_add(256 * 1024 * 1024));
+            info.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_PROCESS_MEMORY;
+            info.ProcessMemoryLimit = hard_cap;
+        }
+        let ok = unsafe {
+            SetInformationJobObject(
+                job.0,
+                JobObjectExtendedLimitInformation,
+                (&raw const info).cast(),
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            )
+        };
+        if ok == 0 {
+            return None;
+        }
+        Some(job)
+    }
+
+    fn assign(&self, process_handle: windows_sys::Win32::Foundation::HANDLE) -> bool {
+        use windows_sys::Win32::System::JobObjects::AssignProcessToJobObject;
+        unsafe { AssignProcessToJobObject(self.0, process_handle) != 0 }
+    }
+
+    fn raw(&self) -> windows_sys::Win32::Foundation::HANDLE {
+        self.0
+    }
+}
+
+#[cfg(windows)]
+impl Drop for WindowsJobObject {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe {
+                windows_sys::Win32::Foundation::CloseHandle(self.0);
+            }
+            self.0 = std::ptr::null_mut();
+        }
+    }
+}
+
 #[cfg(windows)]
 fn run_interactive_windows(
     interactor_bin: &Path,
@@ -1835,12 +2068,7 @@ fn run_interactive_windows(
     cancel: Option<&Arc<AtomicBool>>,
 ) -> Result<InteractiveOutcome> {
     use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME};
-    use windows_sys::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-        JOB_OBJECT_LIMIT_PROCESS_MEMORY, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-        JobObjectExtendedLimitInformation, SetInformationJobObject,
-    };
+    use windows_sys::Win32::Foundation::FILETIME;
     use windows_sys::Win32::System::Threading::GetProcessTimes;
 
     let interactor_arg = normalize_cli_path(interactor_bin);
@@ -1854,6 +2082,14 @@ fn run_interactive_windows(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    if limits.disable_as_limit {
+        inter_cmd
+            .env(
+                "ASAN_OPTIONS",
+                "detect_leaks=0:halt_on_error=1:abort_on_error=0",
+            )
+            .env("UBSAN_OPTIONS", "print_stacktrace=1:halt_on_error=1");
+    }
 
     let solution_arg = normalize_cli_path(solution_bin);
     let mut sol_cmd = Command::new(&solution_arg);
@@ -1875,32 +2111,14 @@ fn run_interactive_windows(
     let mut inter_child = inter_cmd
         .spawn()
         .map_err(|e| io_err(format!("spawn interactor {}", interactor_bin.display()), e))?;
+    let inter_job =
+        WindowsJobObject::create(0).filter(|job| job.assign(inter_child.as_raw_handle() as _));
+
     let mut sol_child = sol_cmd
         .spawn()
         .map_err(|e| io_err(format!("spawn solution {}", solution_bin.display()), e))?;
-
-    let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
-    if !job.is_null() {
-        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
-        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        if limits.memory_limit_kib > 0 {
-            let mem_bytes = (limits.memory_limit_kib as usize).saturating_mul(1024);
-            let hard_cap = mem_bytes
-                .saturating_mul(2)
-                .max(mem_bytes.saturating_add(256 * 1024 * 1024));
-            info.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_PROCESS_MEMORY;
-            info.ProcessMemoryLimit = hard_cap;
-        }
-        unsafe {
-            SetInformationJobObject(
-                job,
-                JobObjectExtendedLimitInformation,
-                (&raw const info).cast(),
-                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-            );
-            AssignProcessToJobObject(job, sol_child.as_raw_handle() as _);
-        }
-    }
+    let sol_job = WindowsJobObject::create(limits.memory_limit_kib)
+        .filter(|job| job.assign(sol_child.as_raw_handle() as _));
 
     let inter_stdin = inter_child.stdin.take().unwrap();
     let inter_stdout = inter_child.stdout.take().unwrap();
@@ -1949,24 +2167,35 @@ fn run_interactive_windows(
 
     let mut sol_status = None;
     let mut inter_status = None;
+    let mut inter_exited_at: Option<Instant> = None;
+    let mut sol_exited_at: Option<Instant> = None;
     let mut killed_by_cancel = false;
     let mut killed_by_timeout = false;
+    let mut killed_sol_after_inter = false;
+    let mut killed_inter_after_sol = false;
 
     loop {
         if sol_status.is_none() {
             sol_status = sol_child
                 .try_wait()
                 .map_err(|e| io_err("try_wait sol", e))?;
+            if sol_status.is_some() {
+                sol_exited_at = Some(Instant::now());
+            }
         }
         if inter_status.is_none() {
             inter_status = inter_child
                 .try_wait()
                 .map_err(|e| io_err("try_wait interactor", e))?;
+            if inter_status.is_some() {
+                inter_exited_at = Some(Instant::now());
+            }
         }
         if sol_status.is_some() && inter_status.is_some() {
             break;
         }
-        if let Some(flag) = cancel
+        if !killed_by_cancel
+            && let Some(flag) = cancel
             && flag.load(Ordering::Relaxed)
         {
             killed_by_cancel = true;
@@ -1976,12 +2205,36 @@ fn run_interactive_windows(
         }
         let elapsed_ms = start.elapsed().as_millis() as u64;
         let idle_ms = elapsed_ms.saturating_sub(last_activity_ms.load(Ordering::Relaxed));
-        if elapsed_ms >= wall_limit_ms || idle_ms >= idle_limit_ms {
+        if !killed_by_timeout
+            && !killed_by_cancel
+            && (elapsed_ms >= wall_limit_ms || idle_ms >= idle_limit_ms)
+        {
             killed_by_timeout = true;
             let _ = sol_child.kill();
             let _ = inter_child.kill();
             break;
         }
+
+        // If interactor finished first, give solution a brief grace period to observe EOF and exit.
+        if let Some(t_inter) = inter_exited_at
+            && sol_status.is_none()
+            && !killed_sol_after_inter
+            && t_inter.elapsed() >= Duration::from_millis(500)
+        {
+            killed_sol_after_inter = true;
+            let _ = sol_child.kill();
+        }
+
+        // If solution finished first, give interactor a brief grace period to observe EOF and exit.
+        if let Some(t_sol) = sol_exited_at
+            && inter_status.is_none()
+            && !killed_inter_after_sol
+            && t_sol.elapsed() >= Duration::from_millis(1000)
+        {
+            killed_inter_after_sol = true;
+            let _ = inter_child.kill();
+        }
+
         std::thread::sleep(Duration::from_millis(10));
     }
 
@@ -2020,12 +2273,15 @@ fn run_interactive_windows(
         }
     };
 
-    let peak_memory_kib = query_windows_peak_memory_kib(sol_child.as_raw_handle() as _, job);
-    if !job.is_null() {
-        unsafe {
-            CloseHandle(job);
-        }
-    }
+    let sol_job_raw = sol_job
+        .as_ref()
+        .map_or(std::ptr::null_mut(), WindowsJobObject::raw);
+    let peak_memory_kib =
+        query_windows_peak_memory_kib(sol_child.as_raw_handle() as _, sol_job_raw);
+    // Close both Job Objects before joining pipe/stderr threads so any leaked child processes
+    // are terminated and inherited pipe handles close cleanly.
+    drop(sol_job);
+    drop(inter_job);
 
     let _ = i2s_handle.join();
     let _ = s2i_handle.join();
@@ -2039,29 +2295,16 @@ fn run_interactive_windows(
     normalize_windows_crlf_file(tout_path);
 
     let inter_outcome = parse_testlib_verdict(inter_status.code(), &inter_stderr);
-    let is_bad_alloc = sol_stderr.contains("std::bad_alloc") || sol_stderr.contains("bad_alloc");
-    let is_win_oom = sol_status.code() == Some(0xC000_0017_u32 as i32);
-    let (verdict, score_ratio, checker_message) = if cpu_time_ms > limits.time_limit_ms {
-        (Verdict::TLE, 0.0, "超过时限".to_owned())
-    } else if (limits.memory_limit_kib > 0 && peak_memory_kib > limits.memory_limit_kib)
-        || (sol_status.code() != Some(0) && (is_bad_alloc || is_win_oom))
-    {
-        (Verdict::MLE, 0.0, "超出空间限制".to_owned())
-    } else if killed_by_timeout {
-        (
-            Verdict::ILE,
-            0.0,
-            "卡住了：等待超时，检查是否刷新了输出".to_owned(),
-        )
-    } else if sol_status.code() != Some(0) && inter_outcome.verdict == Verdict::AC {
-        (Verdict::RE, 0.0, "解法异常退出".to_owned())
-    } else {
-        (
-            inter_outcome.verdict,
-            inter_outcome.score_ratio,
-            inter_outcome.message,
-        )
-    };
+    let (verdict, score_ratio, checker_message) = classify_windows_interactive_verdict(
+        sol_status.code(),
+        cpu_time_ms,
+        peak_memory_kib,
+        &limits,
+        killed_by_timeout,
+        killed_sol_after_inter,
+        &sol_stderr,
+        inter_outcome,
+    );
 
     let transcript = Arc::try_unwrap(recorder)
         .ok()
@@ -2303,4 +2546,475 @@ pub fn run_multi_run_process(
         peak_memory_kib: max_mem_kib,
         stderr: combined_stderr,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_outcome(verdict: Verdict, exit_code: Option<i32>, stderr: &str) -> RunOutcome {
+        RunOutcome {
+            verdict,
+            exit_code,
+            signal: None,
+            cpu_time_ms: 120,
+            wall_time_ms: 150,
+            peak_memory_kib: 4096,
+            stderr: stderr.to_owned(),
+        }
+    }
+
+    #[test]
+    fn parse_testlib_verdict_handles_standard_and_partial_codes() {
+        let ok = parse_testlib_verdict(Some(0), "\x1b[1;32mok 42\x1b[0m\n");
+        assert_eq!(ok.verdict, Verdict::AC);
+        assert!((ok.score_ratio - 1.0).abs() < f64::EPSILON);
+        assert_eq!(ok.message, "ok 42");
+
+        let wa = parse_testlib_verdict(Some(1), "wrong answer expected 1, found 2");
+        assert_eq!(wa.verdict, Verdict::WA);
+        assert_eq!(wa.score_ratio, 0.0);
+
+        let pe = parse_testlib_verdict(Some(2), "presentation error");
+        assert_eq!(pe.verdict, Verdict::PE);
+        assert_eq!(pe.score_ratio, 0.0);
+
+        let fail = parse_testlib_verdict(Some(3), "FAIL invalid answer file");
+        assert_eq!(fail.verdict, Verdict::JE);
+        assert_eq!(fail.score_ratio, 0.0);
+
+        let partial = parse_testlib_verdict(Some(7), "points 0.75 good enough");
+        assert_eq!(partial.verdict, Verdict::AC);
+        assert!((partial.score_ratio - 0.75).abs() < f64::EPSILON);
+
+        let zero_partial = parse_testlib_verdict(Some(7), "Points 0.0 nothing");
+        assert_eq!(zero_partial.verdict, Verdict::WA);
+        assert_eq!(zero_partial.score_ratio, 0.0);
+
+        let clamped_partial = parse_testlib_verdict(Some(7), "POINTS 2.5 bonus");
+        assert_eq!(clamped_partial.verdict, Verdict::AC);
+        assert!((clamped_partial.score_ratio - 1.0).abs() < f64::EPSILON);
+
+        let bad_partial = parse_testlib_verdict(Some(7), "points NaN");
+        assert_eq!(bad_partial.verdict, Verdict::JE);
+
+        let eof = parse_testlib_verdict(Some(8), "unexpected eof");
+        assert_eq!(eof.verdict, Verdict::WA);
+
+        let killed = parse_testlib_verdict(None, "terminated");
+        assert_eq!(killed.verdict, Verdict::JE);
+    }
+
+    #[test]
+    fn checker_outcome_flags_tle_and_mle_as_je_while_preserving_testlib_re() {
+        // Windows timeout kills checker with exit code 1 and Verdict::TLE — must be JE, not WA.
+        let win_tle = sample_outcome(Verdict::TLE, Some(1), "");
+        let res = checker_outcome_from_run(&win_tle);
+        assert_eq!(res.verdict, Verdict::JE);
+        assert_eq!(res.score_ratio, 0.0);
+        assert!(res.message.contains("time limit"));
+
+        // TLE with stderr preserves cleaned stderr alongside limit diagnostic.
+        let tle_with_err = sample_outcome(Verdict::TLE, Some(0), "\x1b[31mstill checking\x1b[0m");
+        let res = checker_outcome_from_run(&tle_with_err);
+        assert_eq!(res.verdict, Verdict::JE);
+        assert!(res.message.contains("time limit"));
+        assert!(res.message.contains("still checking"));
+
+        // MLE (even with exit code 0) must be JE, not AC.
+        let mle = sample_outcome(Verdict::MLE, Some(0), "std::bad_alloc");
+        let res = checker_outcome_from_run(&mle);
+        assert_eq!(res.verdict, Verdict::JE);
+        assert_eq!(res.score_ratio, 0.0);
+        assert!(res.message.contains("memory limit"));
+        assert!(res.message.contains("std::bad_alloc"));
+
+        // Normal testlib exits (Verdict::RE from non-zero exit) still map through parse_testlib_verdict.
+        assert_eq!(
+            checker_outcome_from_run(&sample_outcome(Verdict::AC, Some(0), "ok")).verdict,
+            Verdict::AC
+        );
+        assert_eq!(
+            checker_outcome_from_run(&sample_outcome(Verdict::RE, Some(1), "wrong")).verdict,
+            Verdict::WA
+        );
+        assert_eq!(
+            checker_outcome_from_run(&sample_outcome(Verdict::RE, Some(2), "pe")).verdict,
+            Verdict::PE
+        );
+        let partial =
+            checker_outcome_from_run(&sample_outcome(Verdict::RE, Some(7), "points 0.4 ok"));
+        assert_eq!(partial.verdict, Verdict::AC);
+        assert!((partial.score_ratio - 0.4).abs() < f64::EPSILON);
+        assert_eq!(
+            checker_outcome_from_run(&sample_outcome(Verdict::RE, Some(8), "eof")).verdict,
+            Verdict::WA
+        );
+    }
+
+    #[test]
+    fn validator_result_rejects_tle_and_mle_even_with_exit_code_zero() {
+        let ok = sample_outcome(Verdict::AC, Some(0), "");
+        assert!(validator_result_from_run(&ok).is_ok());
+
+        let tle_zero = sample_outcome(Verdict::TLE, Some(0), "");
+        let err = validator_result_from_run(&tle_zero).unwrap_err();
+        assert!(err.contains("time limit"));
+
+        let mle_zero = sample_outcome(Verdict::MLE, Some(0), "too much memory");
+        let err = validator_result_from_run(&mle_zero).unwrap_err();
+        assert!(err.contains("memory limit"));
+        assert!(err.contains("too much memory"));
+
+        let re = sample_outcome(Verdict::RE, Some(3), "FAIL n out of range");
+        assert_eq!(
+            validator_result_from_run(&re).unwrap_err(),
+            "FAIL n out of range"
+        );
+
+        let mut signaled = sample_outcome(Verdict::AC, Some(0), "");
+        signaled.signal = Some(11);
+        assert!(validator_result_from_run(&signaled).is_err());
+    }
+
+    #[test]
+    fn compute_unix_rlimits_disables_as_limit_for_zero_memory_sanitizer_or_macos() {
+        let base = RunLimits {
+            time_limit_ms: 1500,
+            memory_limit_kib: 0,
+            fsize_limit_bytes: 64 * 1024 * 1024,
+            wall_limit_ms: 5000,
+            disable_as_limit: false,
+        };
+        let zero_mem = compute_unix_rlimits(&base, false);
+        assert_eq!(zero_mem.mem_bytes, 0);
+        assert_eq!(zero_mem.as_limit_bytes, 0);
+        assert_eq!(zero_mem.cpu_secs, 3);
+        assert_eq!(zero_mem.fsize_bytes, 64 * 1024 * 1024);
+
+        let small_mem = RunLimits {
+            memory_limit_kib: 64 * 1024, // 64 MiB
+            ..base
+        };
+        let linux_small = compute_unix_rlimits(&small_mem, false);
+        assert_eq!(linux_small.as_limit_bytes, (64 + 256) * 1024 * 1024);
+
+        let large_mem = RunLimits {
+            memory_limit_kib: 512 * 1024, // 512 MiB
+            ..base
+        };
+        let linux_large = compute_unix_rlimits(&large_mem, false);
+        assert_eq!(linux_large.as_limit_bytes, 1024 * 1024 * 1024);
+
+        let san = RunLimits {
+            disable_as_limit: true,
+            ..large_mem
+        };
+        assert_eq!(compute_unix_rlimits(&san, false).as_limit_bytes, 0);
+        assert_eq!(compute_unix_rlimits(&large_mem, true).as_limit_bytes, 0);
+    }
+
+    #[test]
+    fn spawn_pipe_proxy_stops_updating_activity_after_peer_closed() {
+        use std::sync::mpsc;
+
+        struct ChannelReader {
+            rx: mpsc::Receiver<Vec<u8>>,
+        }
+        impl Read for ChannelReader {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                match self.rx.recv() {
+                    Ok(chunk) => {
+                        let n = chunk.len().min(buf.len());
+                        buf[..n].copy_from_slice(&chunk[..n]);
+                        Ok(n)
+                    }
+                    Err(_) => Ok(0),
+                }
+            }
+        }
+
+        struct FailAfterOneWrite {
+            writes: usize,
+        }
+        impl Write for FailAfterOneWrite {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.writes += 1;
+                if self.writes == 1 {
+                    Ok(buf.len())
+                } else {
+                    Err(std::io::Error::new(
+                        std::io::ErrorKind::BrokenPipe,
+                        "peer closed",
+                    ))
+                }
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let (tx, rx) = mpsc::channel();
+        let recorder = Arc::new(Mutex::new(TranscriptRecorder::default()));
+        let start = Instant::now();
+        let last_activity_ms = Arc::new(AtomicU64::new(0));
+
+        let handle = spawn_pipe_proxy(
+            ChannelReader { rx },
+            FailAfterOneWrite { writes: 0 },
+            TranscriptDirection::SolutionToInteractor,
+            None,
+            Arc::clone(&recorder),
+            start,
+            Arc::clone(&last_activity_ms),
+        );
+
+        std::thread::sleep(Duration::from_millis(25));
+        tx.send(b"hello\n".to_vec()).unwrap();
+        std::thread::sleep(Duration::from_millis(30));
+        let after_first = last_activity_ms.load(Ordering::Relaxed);
+        assert!(
+            after_first >= 20,
+            "expected initial activity timestamp >= 20ms, got {after_first}"
+        );
+
+        // Second chunk hits BrokenPipe -> peer_closed = true, must NOT advance last_activity_ms.
+        tx.send(b"after-close-1\n".to_vec()).unwrap();
+        std::thread::sleep(Duration::from_millis(30));
+        // Third chunk while peer_closed == true -> must also NOT advance last_activity_ms.
+        tx.send(b"after-close-2\n".to_vec()).unwrap();
+        drop(tx);
+        handle.join().unwrap();
+
+        assert_eq!(last_activity_ms.load(Ordering::Relaxed), after_first);
+        let transcript = Arc::try_unwrap(recorder)
+            .unwrap()
+            .into_inner()
+            .unwrap()
+            .finish(String::new());
+        assert_eq!(transcript.total_entries, 3);
+    }
+
+    #[test]
+    fn classify_windows_interactive_verdict_handles_grace_crash_oom_and_ile() {
+        let limits = RunLimits {
+            time_limit_ms: 1000,
+            memory_limit_kib: 256 * 1024,
+            fsize_limit_bytes: 64 * 1024 * 1024,
+            wall_limit_ms: 4000,
+            disable_as_limit: false,
+        };
+        let wa_outcome = CheckerOutcome {
+            verdict: Verdict::WA,
+            score_ratio: 0.0,
+            message: "wrong answer".to_owned(),
+        };
+        let pe_outcome = CheckerOutcome {
+            verdict: Verdict::PE,
+            score_ratio: 0.0,
+            message: "bad format".to_owned(),
+        };
+        let ac_outcome = CheckerOutcome {
+            verdict: Verdict::AC,
+            score_ratio: 1.0,
+            message: "ok".to_owned(),
+        };
+
+        // Early interactor WA + solution killed after grace period -> WA (not ILE or RE).
+        let (v, _, msg) = classify_windows_interactive_verdict(
+            Some(1),
+            10,
+            1024,
+            &limits,
+            false,
+            true,
+            "",
+            wa_outcome.clone(),
+        );
+        assert_eq!(v, Verdict::WA);
+        assert_eq!(msg, "wrong answer");
+
+        // Fatal NTSTATUS (STATUS_ACCESS_VIOLATION) elevates over interactor WA and PE -> RE.
+        let (v, _, _) = classify_windows_interactive_verdict(
+            Some(0xC000_0005_u32 as i32),
+            10,
+            1024,
+            &limits,
+            false,
+            false,
+            "",
+            wa_outcome.clone(),
+        );
+        assert_eq!(v, Verdict::RE);
+
+        let (v, _, _) = classify_windows_interactive_verdict(
+            Some(0xC000_00FD_u32 as i32),
+            10,
+            1024,
+            &limits,
+            false,
+            false,
+            "",
+            pe_outcome,
+        );
+        assert_eq!(v, Verdict::RE);
+
+        // STATUS_NO_MEMORY (0xC0000017) still takes MLE precedence over fatal NTSTATUS RE.
+        let (v, _, _) = classify_windows_interactive_verdict(
+            Some(0xC000_0017_u32 as i32),
+            10,
+            1024,
+            &limits,
+            false,
+            false,
+            "",
+            wa_outcome.clone(),
+        );
+        assert_eq!(v, Verdict::MLE);
+
+        // Non-fatal non-zero exit with interactor AC -> RE; with interactor WA -> WA.
+        let (v, _, _) = classify_windows_interactive_verdict(
+            Some(1),
+            10,
+            1024,
+            &limits,
+            false,
+            false,
+            "",
+            ac_outcome,
+        );
+        assert_eq!(v, Verdict::RE);
+
+        let (v, _, _) = classify_windows_interactive_verdict(
+            Some(1),
+            10,
+            1024,
+            &limits,
+            false,
+            false,
+            "",
+            wa_outcome.clone(),
+        );
+        assert_eq!(v, Verdict::WA);
+
+        // Timeout without exceeding CPU limit -> ILE; exceeding CPU limit -> TLE.
+        let (v, _, _) = classify_windows_interactive_verdict(
+            Some(1),
+            10,
+            1024,
+            &limits,
+            true,
+            false,
+            "",
+            wa_outcome.clone(),
+        );
+        assert_eq!(v, Verdict::ILE);
+
+        let (v, _, _) = classify_windows_interactive_verdict(
+            Some(1),
+            1500,
+            1024,
+            &limits,
+            true,
+            false,
+            "",
+            wa_outcome,
+        );
+        assert_eq!(v, Verdict::TLE);
+    }
+
+    #[test]
+    fn normalize_windows_crlf_file_converts_crlf_and_preserves_lone_cr() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("out.txt");
+
+        std::fs::write(&p, b"a\r\nb\r\nc\rd\n").unwrap();
+        normalize_windows_crlf_file(&p);
+        assert_eq!(std::fs::read(&p).unwrap(), b"a\nb\nc\rd\n");
+
+        // LF-only file is untouched.
+        std::fs::write(&p, b"plain\nlines\n").unwrap();
+        normalize_windows_crlf_file(&p);
+        assert_eq!(std::fs::read(&p).unwrap(), b"plain\nlines\n");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_helper_cache_retries_after_failure_and_caches_existing_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake_helper = dir.path().join("helper-bin");
+        std::fs::write(&fake_helper, b"bin").unwrap();
+
+        let cache: Mutex<Option<PathBuf>> = Mutex::new(None);
+        let mut attempts = 0usize;
+
+        // First attempt fails -> returns None and does NOT permanently cache failure.
+        let first = get_or_build_linux_helper(&cache, || {
+            attempts += 1;
+            None
+        });
+        assert!(first.is_none());
+        assert_eq!(attempts, 1);
+
+        // Second attempt succeeds -> returns path and caches it.
+        let second = get_or_build_linux_helper(&cache, || {
+            attempts += 1;
+            Some(fake_helper.clone())
+        });
+        assert_eq!(second.as_deref(), Some(fake_helper.as_path()));
+        assert_eq!(attempts, 2);
+
+        // Third call hits cache without invoking builder again.
+        let third = get_or_build_linux_helper(&cache, || {
+            attempts += 1;
+            None
+        });
+        assert_eq!(third.as_deref(), Some(fake_helper.as_path()));
+        assert_eq!(attempts, 2);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_watchdog_terminates_grandchild_process_group_on_timeout() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("grandchild.pid");
+        let script = format!("sleep 30 & echo $! > '{}' ; wait", pid_file.display());
+        let limits = RunLimits {
+            time_limit_ms: 500,
+            memory_limit_kib: 0,
+            fsize_limit_bytes: 16 * 1024 * 1024,
+            wall_limit_ms: 250,
+            disable_as_limit: false,
+        };
+        let outcome = run_process(
+            Path::new("/bin/sh"),
+            &["-c".to_owned(), script],
+            None,
+            None,
+            limits,
+            None,
+        )
+        .unwrap();
+        assert_eq!(outcome.verdict, Verdict::TLE);
+
+        let grandchild_pid: libc::pid_t = std::fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        // Give the kernel a brief moment to reap the killed grandchild.
+        let mut alive = true;
+        for _ in 0..20 {
+            let rc = unsafe { libc::kill(grandchild_pid, 0) };
+            if rc == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
+                alive = false;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            !alive,
+            "grandchild process {grandchild_pid} leaked after watchdog timeout"
+        );
+    }
 }

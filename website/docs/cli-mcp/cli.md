@@ -124,13 +124,14 @@ title: 命令行手册（CLI）
 
 | 命令 | 用途与主要参数 |
 | :--- | :--- |
-| `xcpc build <problem\|contest\|problems> <ID...>` | 编译并导出 PDF（默认写入 `build/`）。支持 `--editorial`（题解册）、`--language <zh\|en>`、`-o/--output <PATH>`、`--emit-typst <FILE>`；`build problems` 额外支持 `--title <TITLE>` 与 `--cover <true\|false>` |
+| `xcpc build <problem\|contest\|problems> <ID...>` | 编译并导出 PDF（默认写入 `build/`）。支持 `--editorial`（题解册）、`--language <zh\|en>`、`--template <TEMPLATE>`、`-o/--output <PATH>`、`--emit-typst <FILE>`；`build problems` 额外支持 `--title <TITLE>` 与 `--cover <true\|false>` |
 | `xcpc check <problem\|contest> <id>` | 执行 Typst 排版与 `xcpc-lint` 预检并输出诊断、页数与溢出页码，不写入任何文件。支持 `--editorial`、`--language <zh\|en>` |
-| `xcpc render <problem\|contest> <id>` | 渲染页面为 PNG（默认输出至 `build/<id>/page-<n>.png`）。支持 `--editorial`、`--language <zh\|en>`、`-o/--out <DIR>`、`--scale <F32>`（默认 `2.0`）、`--page <N>`（1-based） |
+| `xcpc render <problem\|contest> <id>` | 渲染页面为 PNG（默认输出至 `build/<id>/page-<n>.png`）。支持 `--editorial`、`--language <zh\|en>`、`--template <TEMPLATE>`、`-o/--out <DIR>`、`--scale <F32>`（默认 `2.0`）、`--page <N>`（1-based） |
 | `xcpc template list` | 列出工作区模板（`templates/*.typ`）与内置预设种子 |
 | `xcpc template schema <name>` | 查看指定工作区模板解析出的声明式 `#let schema` |
 | `xcpc template add <preset> [name]` | 将内置预设（`olymp-classic`、`cnoi-classic`、`minimal`）安装至 `templates/<name>.typ` |
 | `xcpc template fork <source> <new_name>` | 复制现有工作区模板为新模板 |
+| `xcpc template eject <target> [name]` | 将已挂载插件提供的模板弹出复制到 `templates/<name>.typ` 供本地修改 |
 | `xcpc contest compose <id> [PROBLEM_ID...]` | 创建或更新比赛题目列表（按顺序分配 `A..Z`，最多 26 题）及元数据：`--name`、`--location`、`--date`、`--author`、`--language`、`--template`、`--cover`、`--blank-pages`、`--show-metadata` |
 | `xcpc contest override <contest> <label>` | 设置或清除单题元数据覆写：`--title` / `--clear-title`、`--time` / `--clear-time`、`--memory` / `--clear-memory`、`--input` / `--clear-input`、`--output` / `--clear-output`、`--show-metadata` / `--clear-show-metadata` |
 | `xcpc contest freeze <id>` | 预检、导出试题册/题解册 PDF 并冻结比赛至只读快照 `contests/<id>/snapshot/` |
@@ -150,15 +151,16 @@ title: 命令行手册（CLI）
 | `xcpc package stress <id> --gen <name>` | 有界随机对拍（支持传统题、交互题与函数式 `grader/` 联编）并将首个反例写入 `tests/stress-<n>.in`。支持 `--args <TEMPLATE>`（`{i}` / `{seed}`）、`--solutions <LIST>`、`--max-iter <N>`（默认 `100`）、`--timeout <S>`（默认 `30`） |
 | `xcpc package verify-external <id> <FILE...>` | 在临时目录试跑外部 `.cpp` 解法而不改动工作区。支持 `--auto-build`、`-j/--jobs <N>`、`--markdown <PATH>` |
 | `xcpc package adopt <id> <file>` | 原子化收编外部 `.cpp` 到 `solutions/` 并登记至 `problem.toml`。支持 `--name`、`--expect <V1,V2>`、`--tag <T1,T2>`、`--main` |
-| `xcpc import <target> <FILE...>` | 导入外部归档：`polygon` 或 `<plugin>:<importer>`。Polygon 导入支持 `--id <SLUG>`、`--group <NAME>`、`--no-auto-group` |
-| `xcpc export <format> <problem\|contest\|problems> <ID...>` | 导出数据包：`domjudge`（别名 `dj`）、`hydro`（别名 `hydrooj`）或 `<plugin>:<exporter>`。支持 `-o/--output <PATH>`、`--force`（跳过严格验收要求，仍需已构建数据）、`--with-pdf`（插件导出器附带 Base64 PDF） |
+| `xcpc import <target> <FILE...>` | 导入外部归档：`xcpc`（原生源码题包）、`polygon` 或 `<plugin>:<importer>`。`xcpc` 与 `polygon` 导入支持 `--id <SLUG>`、`--group <NAME>`、`--no-auto-group` |
+| `xcpc export <format> <problem\|contest\|problems> <ID...>` | 导出数据包：`xcpc`（原生源码题包）、`domjudge`（别名 `dj`）、`hydro`（别名 `hydrooj`）或 `<plugin>:<exporter>`。支持 `-o/--output <PATH>`、`--force`（跳过严格验收要求，仍需已构建数据）、`--with-pdf`（插件导出器附带 Base64 PDF） |
 
 ### 7. 插件、离线工具与 MCP
 
 | 命令 | 用途与主要参数 |
 | :--- | :--- |
 | `xcpc plugin <list\|install\|uninstall\|enable\|disable\|trust\|export>` | 插件全生命周期管理，参见[插件生态与开发](../plugins/index.md) |
-| `xcpc plugin <init\|link\|unlink\|check\|pack\|test>` | 插件开发、热重载联调、静态/沙箱检查与打包（`init --kind` 支持 `tool`、`oj-source`、`template`、`training-pack`、`info-source`、`knowledge-pack` 等），参见[插件开发指南](../plugins/development.md) |
+| `xcpc plugin <init\|link\|unlink\|check\|pack\|test>` | 插件开发、热重载联调、静态/沙箱检查与打包（`init --kind` 支持 `tool`、`oj`、`template`、`training-pack`、`info-source`、`knowledge-pack`，可选 `--vite` 生成 TypeScript/Vite 脚手架），参见[插件开发指南](../plugins/development.md) |
+| `xcpc plugin sync-workspace [--trust]` | 同步当前工作区 `.xcpc/plugins.toml` 声明的插件，可选 `--trust` 自动信任所需权限 |
 | `xcpc plugin repo <list\|catalog\|add\|remove>` | 管理去中心化插件仓库（`index.json`）订阅与目录检索 |
 | `xcpc tool list` / `xcpc tool run <plugin>:<tool>` | 列出或无头运行已启用插件提供的离线工具，支持 `--input key=value` 与 `--input-json <JSON>` |
 | `xcpc mcp` | 在 `stdin`/`stdout` 上启动 MCP 服务器（通常配合 `-w <DIR>` 与可选 `--read-only` 使用），参见[MCP 服务接入](./mcp.md) |

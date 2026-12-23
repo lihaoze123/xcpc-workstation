@@ -11,7 +11,7 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use thiserror::Error;
-use xcpc_storage::canonicalize_clean;
+use xcpc_storage::{canonicalize_clean, resolve_confined_path};
 
 /// Sandbox configuration for the primitive tools.
 #[derive(Debug, Clone, Default)]
@@ -218,131 +218,31 @@ fn resolve_relative_in_root(
     is_workspace: bool,
     original_raw: &str,
 ) -> Result<ResolvedPath, SandboxError> {
-    let escape = || SandboxError::PathEscape(original_raw.to_owned());
-
-    let mut path = root.to_path_buf();
-    let mut rel_parts = Vec::<String>::new();
-    let mut checking = true;
-
-    for comp in Path::new(rel).components() {
-        match comp {
-            Component::Normal(part) => {
-                path.push(part);
-                rel_parts.push(part.to_string_lossy().into_owned());
-                if checking {
-                    match fs::symlink_metadata(&path) {
-                        Ok(meta) => {
-                            if meta.file_type().is_symlink() {
-                                match canonicalize_clean(&path) {
-                                    Ok(real) => {
-                                        if !real.starts_with(root) {
-                                            return Err(escape());
-                                        }
-                                    }
-                                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                                        // Dangling symlink: inspect link target lexically.
-                                        if !dangling_symlink_stays_inside(&path, root) {
-                                            return Err(escape());
-                                        }
-                                        checking = false;
-                                    }
-                                    Err(source) => {
-                                        return Err(SandboxError::Io {
-                                            path: path.display().to_string(),
-                                            source,
-                                        });
-                                    }
-                                }
-                            }
-                        }
-                        Err(e)
-                            if matches!(
-                                e.kind(),
-                                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-                            ) =>
-                        {
-                            checking = false;
-                        }
-                        Err(source) => {
-                            return Err(SandboxError::Io {
-                                path: path.display().to_string(),
-                                source,
-                            });
-                        }
-                    }
-                }
-            }
-            Component::CurDir => {}
-            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
-                return Err(escape());
-            }
-        }
-    }
-
-    // Defense-in-depth: if the final path exists, canonicalize it and re-check prefix.
-    if path.exists() {
-        let real = canonicalize_clean(&path).map_err(|source| SandboxError::Io {
-            path: path.display().to_string(),
-            source,
-        })?;
-        if !real.starts_with(root) {
-            return Err(escape());
-        }
-    }
+    let abs_path = resolve_confined_path(root, rel).map_err(|err| match err {
+        xcpc_storage::Error::PathEscape(_) => SandboxError::PathEscape(original_raw.to_owned()),
+        xcpc_storage::Error::Io { path, source } => SandboxError::Io { path, source },
+        _ => SandboxError::PathEscape(original_raw.to_owned()),
+    })?;
+    let rel_path = abs_path
+        .strip_prefix(root)
+        .map_err(|_| SandboxError::PathEscape(original_raw.to_owned()))?
+        .to_string_lossy()
+        .replace('\\', "/");
 
     Ok(ResolvedPath {
-        abs_path: path,
+        abs_path,
         root: root.to_path_buf(),
-        rel_path: rel_parts.join("/"),
+        rel_path,
         is_workspace,
     })
 }
 
-fn dangling_symlink_stays_inside(link_path: &Path, root: &Path) -> bool {
-    let Ok(target) = fs::read_link(link_path) else {
-        return false;
-    };
-    let candidate = if target.is_absolute() {
-        target
-    } else {
-        link_path.parent().unwrap_or(root).join(target)
-    };
-    let normalized = lexical_normalize(&candidate);
-    normalized.starts_with(root)
-}
-
-fn lexical_normalize(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for comp in path.components() {
-        match comp {
-            Component::Prefix(p) => out.push(p.as_os_str()),
-            Component::RootDir => out.push(comp.as_os_str()),
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            Component::Normal(part) => out.push(part),
-        }
-    }
-    out
-}
-
 fn check_write_guards(resolved: &ResolvedPath) -> Result<(), SandboxError> {
-    // 1. Strictly forbid writing anywhere inside `.git/`.
+    // 1. Strictly forbid writing anywhere inside `.git/` (resolved.abs_path & resolved.rel_path
+    // are already canonicalized up to the deepest existing ancestor).
     if Path::new(&resolved.rel_path)
         .components()
         .any(|c| matches!(c, Component::Normal(part) if part == ".git"))
-    {
-        return Err(SandboxError::GitWriteForbidden(resolved.rel_path.clone()));
-    }
-
-    // Also check canonicalized existing path in case a symlink inside root points into `.git/`.
-    if resolved.abs_path.exists()
-        && let Ok(real) = canonicalize_clean(&resolved.abs_path)
-        && let Ok(rel_real) = real.strip_prefix(&resolved.root)
-        && rel_real
-            .components()
-            .any(|c| matches!(c, Component::Normal(part) if part == ".git"))
     {
         return Err(SandboxError::GitWriteForbidden(resolved.rel_path.clone()));
     }
@@ -383,47 +283,125 @@ fn check_frozen_or_archived_entity(
     archived_err: impl FnOnce(String) -> SandboxError,
 ) -> Result<(), SandboxError> {
     let base = workspace_root.join(collection_dir);
-    // Check both logical path and (if existing) canonical path so internal symlinks can't bypass.
-    let mut candidates = vec![abs_path.to_path_buf()];
-    if abs_path.exists()
-        && let Ok(real) = canonicalize_clean(abs_path)
-        && real != abs_path
-    {
-        candidates.push(real);
+    let Ok(inside) = abs_path.strip_prefix(&base) else {
+        return Ok(());
+    };
+    let Some(Component::Normal(id_os)) = inside.components().next() else {
+        return Ok(());
+    };
+    let id = id_os.to_string_lossy().into_owned();
+    let manifest_path = base.join(&id).join(manifest_name);
+    if !manifest_path.is_file() {
+        return Ok(());
     }
-
-    for candidate in candidates {
-        let Ok(inside) = candidate.strip_prefix(&base) else {
-            continue;
-        };
-        let Some(Component::Normal(id_os)) = inside.components().next() else {
-            continue;
-        };
-        let id = id_os.to_string_lossy().into_owned();
-        let manifest_path = base.join(&id).join(manifest_name);
-        if !manifest_path.is_file() {
-            continue;
-        }
-        let Ok(raw) = fs::read_to_string(&manifest_path) else {
-            continue;
-        };
-        let Ok(table) = raw.parse::<toml::Table>() else {
-            continue;
-        };
-        let archived = table
-            .get("archived")
-            .and_then(toml::Value::as_bool)
-            .unwrap_or(false);
-        if archived {
-            return Err(archived_err(id));
-        }
-        let frozen = table
-            .get("frozen")
-            .and_then(toml::Value::as_bool)
-            .unwrap_or(false);
-        if frozen {
-            return Err(frozen_err(id));
-        }
+    let Ok(raw) = fs::read_to_string(&manifest_path) else {
+        return Ok(());
+    };
+    let Ok(table) = raw.parse::<toml::Table>() else {
+        return Ok(());
+    };
+    let archived = table
+        .get("archived")
+        .and_then(toml::Value::as_bool)
+        .unwrap_or(false);
+    if archived {
+        return Err(archived_err(id));
+    }
+    let frozen = table
+        .get("frozen")
+        .and_then(toml::Value::as_bool)
+        .unwrap_or(false);
+    if frozen {
+        return Err(frozen_err(id));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[cfg(unix)]
+    #[test]
+    fn resolve_write_blocks_new_files_through_internal_symlinks_to_git_or_frozen_entities() {
+        use std::os::unix::fs::symlink;
+
+        let ws = tempdir().unwrap();
+        let root = ws.path();
+
+        fs::create_dir_all(root.join(".git")).unwrap();
+        fs::create_dir_all(root.join("contests/c-frozen")).unwrap();
+        fs::write(
+            root.join("contests/c-frozen/contest.toml"),
+            "name = \"Frozen\"\nfrozen = true\n",
+        )
+        .unwrap();
+        fs::create_dir_all(root.join("contests/c-archived")).unwrap();
+        fs::write(
+            root.join("contests/c-archived/contest.toml"),
+            "name = \"Archived\"\narchived = true\n",
+        )
+        .unwrap();
+        fs::create_dir_all(root.join("trds/t-frozen")).unwrap();
+        fs::write(
+            root.join("trds/t-frozen/trd.toml"),
+            "title = \"Frozen TRD\"\nfrozen = true\n",
+        )
+        .unwrap();
+        fs::create_dir_all(root.join("trds/t-archived")).unwrap();
+        fs::write(
+            root.join("trds/t-archived/trd.toml"),
+            "title = \"Archived TRD\"\narchived = true\n",
+        )
+        .unwrap();
+        fs::create_dir_all(root.join("problems/writable")).unwrap();
+
+        symlink(root.join(".git"), root.join("git-link")).unwrap();
+        symlink(root.join("contests/c-frozen"), root.join("frozen-c-link")).unwrap();
+        symlink(
+            root.join("contests/c-archived"),
+            root.join("archived-c-link"),
+        )
+        .unwrap();
+        symlink(root.join("trds/t-frozen"), root.join("frozen-t-link")).unwrap();
+        symlink(root.join("trds/t-archived"), root.join("archived-t-link")).unwrap();
+        symlink(root.join("problems/writable"), root.join("ok-link")).unwrap();
+        symlink("../../outside/evil.txt", root.join("dangling-escape")).unwrap();
+
+        let sandbox = SandboxConfig {
+            workspace_root: Some(root.to_path_buf()),
+            practice_root: None,
+            vision_enabled: false,
+        };
+
+        assert!(matches!(
+            sandbox.resolve_write("git-link/hooks/new-hook"),
+            Err(SandboxError::GitWriteForbidden(_))
+        ));
+        assert!(matches!(
+            sandbox.resolve_write("frozen-c-link/new-file.txt"),
+            Err(SandboxError::ContestFrozen(ref id)) if id == "c-frozen"
+        ));
+        assert!(matches!(
+            sandbox.resolve_write("archived-c-link/new-file.txt"),
+            Err(SandboxError::ContestArchived(ref id)) if id == "c-archived"
+        ));
+        assert!(matches!(
+            sandbox.resolve_write("frozen-t-link/new-file.txt"),
+            Err(SandboxError::TrdFrozen(ref id)) if id == "t-frozen"
+        ));
+        assert!(matches!(
+            sandbox.resolve_write("archived-t-link/new-file.txt"),
+            Err(SandboxError::TrdArchived(ref id)) if id == "t-archived"
+        ));
+        assert!(matches!(
+            sandbox.resolve_write("dangling-escape"),
+            Err(SandboxError::PathEscape(_))
+        ));
+
+        // Valid in-workspace symlink to a writable directory remains allowed.
+        let ok = sandbox.resolve_write("ok-link/new-file.txt").unwrap();
+        assert_eq!(ok.rel_path, "problems/writable/new-file.txt");
+    }
 }

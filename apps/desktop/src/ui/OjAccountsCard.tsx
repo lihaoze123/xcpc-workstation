@@ -27,8 +27,7 @@ import {
   refreshPluginsOverview,
   setGlobalLastSyncedAt,
 } from "./store";
-import { showToast } from "./Toast";
-import { formatPluginError } from "./tools/pluginErrors";
+import { showErrorToast, showToast } from "./Toast";
 import {
   parseJsonOpt,
   resolveHandlePlaceholder,
@@ -171,7 +170,7 @@ export function CredentialRows(props: { plugin: PluginSummaryJs; onReload: () =>
       }, 1600);
       props.onReload();
     } else if (res.error) {
-      showToast({ tone: "issues", text: res.error });
+      showErrorToast(res, { plugin: true });
     }
   };
 
@@ -347,7 +346,7 @@ export function presentSyncReportToast(
   const failed = platforms.filter((p) => !p.ok);
   if (failed.length > 0) {
     if (failed.length === 1 && failed[0]!.error) {
-      showToast({ tone: "issues", text: failed[0]!.error });
+      showErrorToast(failed[0]!, { plugin: true });
     } else {
       showToast({
         tone: "issues",
@@ -389,16 +388,13 @@ export async function syncSinglePlatformWithToast(
     refresh();
     notifyPluginsChanged([plugin.id]);
     if (!report.ok && report.error) {
-      showToast({ tone: "issues", text: report.error });
+      showErrorToast(report, { plugin: true });
       return;
     }
     const allPlugins = (nextOverview.plugins ?? []) as ExtendedPluginSummary[];
     presentSyncReportToast(report.platforms ?? [], allPlugins, opts.onReload);
   } catch (err) {
-    showToast({
-      tone: "issues",
-      text: err instanceof Error ? err.message : String(err),
-    });
+    showErrorToast(err, { plugin: true });
   }
 }
 
@@ -468,7 +464,7 @@ function OjAccountRow(props: {
     if (res.ok) {
       props.onReload();
     } else if (res.error) {
-      showToast({ tone: "issues", text: res.error });
+      showErrorToast(res, { plugin: true });
     }
   };
 
@@ -478,7 +474,7 @@ function OjAccountRow(props: {
       showToast({ tone: "success", text: t("settings.plugins.exported") });
       props.onReload();
     } else if (res.error) {
-      showToast({ tone: "issues", text: res.error });
+      showErrorToast(res, { plugin: true });
     }
   };
 
@@ -492,7 +488,7 @@ function OjAccountRow(props: {
         ? props.customSetHandle(p().id, "")
         : preview.setSyncHandle(p().id, "");
       if (!saveRes.ok) {
-        if (saveRes.error) showToast({ tone: "issues", text: saveRes.error });
+        if (saveRes.error) showErrorToast(saveRes);
         return;
       }
       lastCommitted = "";
@@ -513,7 +509,7 @@ function OjAccountRow(props: {
           ? props.customSetHandle(p().id, normalized)
           : preview.setSyncHandle(p().id, normalized);
         if (!saveRes.ok) {
-          if (saveRes.error) showToast({ tone: "issues", text: saveRes.error });
+          if (saveRes.error) showErrorToast(saveRes);
           return;
         }
         handleDraft.set(normalized);
@@ -648,7 +644,7 @@ function OjAccountRow(props: {
       props.onReload();
       showToast({ tone: "info", text: t("oj.accounts.signedOut") });
     } else if (res.error) {
-      showToast({ tone: "issues", text: res.error });
+      showErrorToast(res, { plugin: true });
     }
   };
 
@@ -1064,7 +1060,7 @@ export function OjAccountsCard(props: OjAccountsCardProps) {
         text: t("plugin.toast.trustedAndEnabled", { name: plugin.name }),
       });
     } else if (res.error) {
-      showToast({ tone: "issues", text: formatPluginError(res.error) });
+      showErrorToast(res, { plugin: true });
     }
   };
 

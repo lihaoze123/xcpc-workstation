@@ -114,12 +114,12 @@ struct ResolvedPluginMount {
 struct LayeredFontStore {
     base: Arc<FontStore>,
     base_len: usize,
-    extra: FontStore,
+    extra: Arc<FontStore>,
     combined_book: LazyHash<FontBook>,
 }
 
 impl LayeredFontStore {
-    fn new(base: Arc<FontStore>, extra: FontStore) -> Self {
+    fn new(base: Arc<FontStore>, extra: Arc<FontStore>) -> Self {
         let mut book = FontBook::new();
         let mut base_len = 0usize;
         while let Some(info) = base.book().info(base_len) {
@@ -413,6 +413,36 @@ fn push_font_file(store: &mut FontStore, path: &Path) -> bool {
     added
 }
 
+/// Returns whether `filename` matches a targeted Windows CJK font file (FounderType,
+/// Source Han, or Noto CJK) that should be loaded ahead of built-in `simsun.ttc`/`simhei.ttf`.
+#[cfg(any(windows, test))]
+fn is_targeted_windows_cjk_font_filename(filename: &str) -> bool {
+    let lower = filename.to_ascii_lowercase();
+    let is_font = lower.ends_with(".ttf") || lower.ends_with(".otf") || lower.ends_with(".ttc");
+    if !is_font {
+        return false;
+    }
+    matches!(
+        lower.as_str(),
+        "fzssk.ttf" | "fzhtk.ttf" | "fzktk.ttf" | "fzfsk.ttf"
+    ) || lower.starts_with("fzshusong")
+        || lower.starts_with("fzhei")
+        || lower.starts_with("fzkai")
+        || lower.starts_with("fzfangsong")
+        || lower.starts_with("sourcehanserif")
+        || lower.starts_with("sourcehansans")
+        || lower.starts_with("source han serif")
+        || lower.starts_with("source han sans")
+        || lower.starts_with("notoserifcjk")
+        || lower.starts_with("notosanscjk")
+        || lower.starts_with("notoserifsc")
+        || lower.starts_with("notosanssc")
+        || lower.starts_with("noto serif cjk")
+        || lower.starts_with("noto sans cjk")
+        || lower.starts_with("noto serif sc")
+        || lower.starts_with("noto sans sc")
+}
+
 /// Loads only the CJK fonts needed by `CJK_ROLES` from standard Windows font directories,
 /// avoiding a full 500+-file scan of `C:\Windows\Fonts` (~180–220 MB RAM & ~250ms startup).
 /// If a custom template later references another system font, [`Engine::ensure_full_system_fonts`]
@@ -441,7 +471,7 @@ fn load_windows_cjk_fonts(store: &mut FontStore) {
 
     let mut loaded_paths = std::collections::HashSet::new();
 
-    // 1. Prefer user-installed FounderType fonts if present.
+    // 1. Prefer user-installed FounderType, Source Han, and Noto CJK fonts if present.
     for dir in &dirs {
         let Ok(entries) = std::fs::read_dir(dir) else {
             continue;
@@ -454,20 +484,7 @@ fn load_windows_cjk_fonts(store: &mut FontStore) {
             let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
                 continue;
             };
-            let lower = name.to_ascii_lowercase();
-            let is_font =
-                lower.ends_with(".ttf") || lower.ends_with(".otf") || lower.ends_with(".ttc");
-            if !is_font {
-                continue;
-            }
-            let is_foundertype = matches!(
-                lower.as_str(),
-                "fzssk.ttf" | "fzhtk.ttf" | "fzktk.ttf" | "fzfsk.ttf"
-            ) || lower.starts_with("fzshusong")
-                || lower.starts_with("fzhei")
-                || lower.starts_with("fzkai")
-                || lower.starts_with("fzfangsong");
-            if is_foundertype && loaded_paths.insert(path.clone()) {
+            if is_targeted_windows_cjk_font_filename(name) && loaded_paths.insert(path.clone()) {
                 push_font_file(store, &path);
             }
         }
@@ -783,52 +800,90 @@ pub struct Engine {
     sources: Mutex<HashMap<FileId, FileResult<Source>>>,
 }
 
+fn build_base_font_store(fonts: &FontOptions) -> (Arc<FontStore>, bool) {
+    let mut store = FontStore::new();
+    for dir in &fonts.dirs {
+        store.extend(typst_kit::fonts::scan(dir));
+    }
+    #[cfg(feature = "bundled-fonts")]
+    store.extend(bundled_fonts());
+    let full_system_fonts_loaded = if fonts.system {
+        #[cfg(windows)]
+        {
+            load_windows_cjk_fonts(&mut store);
+            false
+        }
+        #[cfg(not(windows))]
+        {
+            store.extend(typst_kit::fonts::system());
+            true
+        }
+    } else {
+        true
+    };
+    (Arc::new(store), full_system_fonts_loaded)
+}
+
 impl Engine {
+    /// Replaces the engine's base `FontStore`, recomputing `base_fonts_source` and
+    /// `base_font_fallback_warning`. Any active extra/plugin font layer is preserved
+    /// by re-layering it over the new base store.
+    fn replace_base_fonts(&mut self, store: Arc<FontStore>, full_system_fonts_loaded: bool) {
+        let (fonts_text, fallback_warning) = resolve_cjk_fonts(store.book());
+        let base_src = Source::new(project_id(FONTS_PATH), fonts_text);
+        self.fonts = store;
+        self.base_fonts_source = base_src;
+        self.base_font_fallback_warning = fallback_warning;
+        self.full_system_fonts_loaded = full_system_fonts_loaded;
+        self.extra_font_cache.clear();
+        if let Some(prev) = self.active_extra_fonts.take() {
+            let layered = Arc::new(LayeredFontStore::new(
+                Arc::clone(&self.fonts),
+                Arc::clone(&prev.extra),
+            ));
+            let (fonts_text, warn) = resolve_cjk_fonts(layered.book());
+            if let Some(key) = &self.active_extra_font_key {
+                self.extra_font_cache.insert(
+                    key.clone(),
+                    (Arc::clone(&layered), fonts_text.clone(), warn.clone()),
+                );
+            }
+            self.active_extra_fonts = Some(layered);
+            self.fonts_source = Source::new(project_id(FONTS_PATH), fonts_text);
+            self.font_fallback_warning = warn;
+        } else {
+            self.fonts_source = self.base_fonts_source.clone();
+            self.font_fallback_warning = self.base_font_fallback_warning.clone();
+        }
+    }
+
     /// An engine whose relative paths resolve against `root` (a problem or contest directory).
     pub fn new(fonts: &FontOptions, root: Option<PathBuf>) -> Self {
-        let mut store = FontStore::new();
-        for dir in &fonts.dirs {
-            store.extend(typst_kit::fonts::scan(dir));
-        }
-        #[cfg(feature = "bundled-fonts")]
-        store.extend(bundled_fonts());
-        let full_system_fonts_loaded = if fonts.system {
-            #[cfg(windows)]
-            {
-                load_windows_cjk_fonts(&mut store);
-                false
-            }
-            #[cfg(not(windows))]
-            {
-                store.extend(typst_kit::fonts::system());
-                true
-            }
-        } else {
-            true
-        };
-        let (fonts_text, font_fallback_warning) = resolve_cjk_fonts(store.book());
+        let (store, full_system_fonts_loaded) = build_base_font_store(fonts);
         let canonical_root = root.as_deref().and_then(|r| r.canonicalize().ok());
-        let base_fonts_source = Source::new(project_id(FONTS_PATH), fonts_text.clone());
-        Self {
+        let empty_fonts_src = Source::new(project_id(FONTS_PATH), String::new());
+        let mut engine = Self {
             library: Arc::new(LazyHash::new(Library::default())),
-            fonts: Arc::new(store),
+            fonts: Arc::new(FontStore::new()),
             active_extra_fonts: None,
             active_extra_font_key: None,
             extra_font_cache: HashMap::new(),
-            base_fonts_source: base_fonts_source.clone(),
-            base_font_fallback_warning: font_fallback_warning.clone(),
+            base_fonts_source: empty_fonts_src.clone(),
+            base_font_fallback_warning: None,
             font_options: fonts.clone(),
-            full_system_fonts_loaded,
+            full_system_fonts_loaded: false,
             root,
             canonical_root,
             plugin_mounts: HashMap::new(),
             main: Source::new(main_id(), String::new()),
-            fonts_source: base_fonts_source,
+            fonts_source: empty_fonts_src,
             fonts_used: AtomicBool::new(false),
-            font_fallback_warning,
+            font_fallback_warning: None,
             files: Mutex::new(HashMap::new()),
             sources: Mutex::new(HashMap::new()),
-        }
+        };
+        engine.replace_base_fonts(store, full_system_fonts_loaded);
+        engine
     }
 
     /// Creates an independent engine that shares this engine's already-scanned font store
@@ -870,28 +925,8 @@ impl Engine {
         self.active_extra_font_key = None;
         self.extra_font_cache.clear();
         self.extra_font_cache.shrink_to_fit();
-        let mut store = FontStore::new();
-        for dir in &self.font_options.dirs {
-            store.extend(typst_kit::fonts::scan(dir));
-        }
-        #[cfg(feature = "bundled-fonts")]
-        store.extend(bundled_fonts());
-        let full_system_fonts_loaded = if self.font_options.system {
-            #[cfg(windows)]
-            {
-                load_windows_cjk_fonts(&mut store);
-                false
-            }
-            #[cfg(not(windows))]
-            {
-                store.extend(typst_kit::fonts::system());
-                true
-            }
-        } else {
-            true
-        };
-        self.fonts = Arc::new(store);
-        self.full_system_fonts_loaded = full_system_fonts_loaded;
+        let (store, full_system_fonts_loaded) = build_base_font_store(&self.font_options);
+        self.replace_base_fonts(store, full_system_fonts_loaded);
     }
 
     /// Loads the full OS system font database on demand when a custom template references
@@ -924,17 +959,7 @@ impl Engine {
             s.extend(typst_kit::fonts::system());
             Arc::new(s)
         };
-        let (fonts_text, font_fallback_warning) = resolve_cjk_fonts(store.book());
-        let base_src = Source::new(project_id(FONTS_PATH), fonts_text);
-        self.fonts = store;
-        self.base_fonts_source = base_src.clone();
-        self.base_font_fallback_warning = font_fallback_warning.clone();
-        self.active_extra_fonts = None;
-        self.active_extra_font_key = None;
-        self.extra_font_cache.clear();
-        self.fonts_source = base_src;
-        self.font_fallback_warning = font_fallback_warning;
-        self.full_system_fonts_loaded = true;
+        self.replace_base_fonts(store, true);
         true
     }
 
@@ -1026,8 +1051,10 @@ impl Engine {
         let (layered, fonts_text, warn) = if let Some(hit) = self.extra_font_cache.get(&key) {
             hit.clone()
         } else {
-            let extra =
-                scan_bounded_font_dirs(&resolved.mount.font_dirs, Some(&resolved.canonical_root));
+            let extra = Arc::new(scan_bounded_font_dirs(
+                &resolved.mount.font_dirs,
+                Some(&resolved.canonical_root),
+            ));
             let layered = Arc::new(LayeredFontStore::new(Arc::clone(&self.fonts), extra));
             let (fonts_text, warn) = resolve_cjk_fonts(layered.book());
             self.extra_font_cache.insert(
@@ -1057,7 +1084,7 @@ impl Engine {
         let (layered, fonts_text, warn) = if let Some(hit) = self.extra_font_cache.get(&key) {
             hit.clone()
         } else {
-            let extra = scan_bounded_font_dirs(dirs, self.canonical_root.as_deref());
+            let extra = Arc::new(scan_bounded_font_dirs(dirs, self.canonical_root.as_deref()));
             let layered = Arc::new(LayeredFontStore::new(Arc::clone(&self.fonts), extra));
             let (fonts_text, warn) = resolve_cjk_fonts(layered.book());
             self.extra_font_cache.insert(
@@ -1105,6 +1132,7 @@ impl Engine {
     pub fn compile(&self) -> Result<Compiled, CompileError> {
         let _span = xcpc_trace::span("engine", "compile");
         let start = Instant::now();
+        self.fonts_used.store(false, Ordering::Relaxed);
         let warned = {
             let _typst = xcpc_trace::span("engine", "typst_compile");
             let out = typst::compile::<PagedDocument>(self);
@@ -1328,6 +1356,7 @@ fn builtin_template_alias(vpath: &str) -> Option<&'static str> {
 fn resolve_cjk_fonts(book: &FontBook) -> (String, Option<String>) {
     let mut source = String::new();
     let mut fallbacks = Vec::new();
+    let mut missing = Vec::new();
     for &(var, candidates) in CJK_ROLES {
         let primary = candidates[0];
         let chosen = candidates
@@ -1341,7 +1370,10 @@ fn resolve_cjk_fonts(book: &FontBook) -> (String, Option<String>) {
                 }
                 name
             }
-            None => primary,
+            None => {
+                missing.push(format!("{var} ({primary})"));
+                primary
+            }
         };
         source.push_str(&format!("#let {var} = \"{family}\"\n"));
     }
@@ -1366,12 +1398,22 @@ fn resolve_cjk_fonts(book: &FontBook) -> (String, Option<String>) {
             .unwrap_or(candidates[0]);
         source.push_str(&format!("#let {var} = \"{family}\"\n"));
     }
-    let warning = (!fallbacks.is_empty()).then(|| {
-        format!(
+    let warning = match (fallbacks.is_empty(), missing.is_empty()) {
+        (true, true) => None,
+        (false, true) => Some(format!(
             "FounderType CJK font(s) missing; using fallback: {}",
             fallbacks.join(", ")
-        )
-    });
+        )),
+        (true, false) => Some(format!(
+            "FounderType CJK font(s) missing; no CJK font installed for: {}",
+            missing.join(", ")
+        )),
+        (false, false) => Some(format!(
+            "FounderType CJK font(s) missing; using fallback: {}; no CJK font installed for: {}",
+            fallbacks.join(", "),
+            missing.join(", ")
+        )),
+    };
     (source, warning)
 }
 
@@ -1624,8 +1666,439 @@ mod tests {
 
         let empty = fake_book(&[]);
         let (src, warn) = resolve_cjk_fonts(&empty);
-        assert!(warn.is_none());
+        let warn = warn.expect("missing CJK fonts should emit warning");
+        assert!(warn.contains("cjk-song"));
+        assert!(warn.contains("cjk-hei"));
+        assert!(warn.contains("cjk-kai"));
+        assert!(warn.contains("cjk-fangsong"));
         assert!(src.contains(r#"#let cjk-song = "FZShuSong-Z01""#));
+    }
+
+    #[test]
+    fn windows_cjk_filename_matcher_recognizes_source_han_and_noto_ahead_of_simsun() {
+        for matched in [
+            "FZSSK.TTF",
+            "fzhtk.ttf",
+            "FZShuSong-Z01S.ttf",
+            "FZHei-B01.otf",
+            "FZKai-Z03.ttf",
+            "FZFangSong-Z02.ttf",
+            "SourceHanSerifSC-Regular.otf",
+            "SourceHanSansSC-Bold.otf",
+            "SourceHanSerif.ttc",
+            "SourceHanSansVF.ttf",
+            "Source Han Serif SC.otf",
+            "NotoSerifCJK-Regular.ttc",
+            "NotoSansCJKsc-Regular.otf",
+            "NotoSerifSC-VF.ttf",
+            "NotoSansSC-Regular.ttf",
+            "Noto Sans CJK SC.ttc",
+        ] {
+            assert!(
+                is_targeted_windows_cjk_font_filename(matched),
+                "expected targeted Windows CJK match for {matched}"
+            );
+        }
+        for rejected in [
+            "simsun.ttc",
+            "simhei.ttf",
+            "msyh.ttc",
+            "arial.ttf",
+            "NotoSans-Regular.ttf",
+            "SourceHanSerifSC-Regular.txt",
+            "NotoSerifCJK.woff2",
+        ] {
+            assert!(
+                !is_targeted_windows_cjk_font_filename(rejected),
+                "did not expect targeted Windows CJK match for {rejected}"
+            );
+        }
+    }
+
+    fn find_any_test_font_file() -> Option<PathBuf> {
+        let mut dirs = FontOptions::from_env().dirs;
+        dirs.push(PathBuf::from("/usr/share/fonts"));
+        let mut stack = dirs;
+        while let Some(dir) = stack.pop() {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+            paths.sort();
+            for path in paths {
+                if path.is_dir() {
+                    stack.push(path);
+                } else if path.is_file()
+                    && let Some(ext) = path.extension().and_then(|e| e.to_str())
+                    && matches!(ext.to_ascii_lowercase().as_str(), "ttf" | "otf")
+                {
+                    return Some(path);
+                }
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn ensure_full_system_fonts_preserves_active_extra_fonts() {
+        let Some(font_src) = find_any_test_font_file() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let extra_dir = dir.path().join("extra-fonts");
+        std::fs::create_dir_all(&extra_dir).unwrap();
+        let copied = extra_dir.join(font_src.file_name().unwrap());
+        std::fs::copy(&font_src, &copied).unwrap();
+        let font_bytes = std::fs::read(&copied).unwrap();
+        let extra_family = typst::text::FontInfo::iter(&font_bytes)
+            .next()
+            .expect("valid test font")
+            .family;
+
+        let mut engine = Engine::new(
+            &FontOptions {
+                dirs: Vec::new(),
+                system: true,
+            },
+            Some(dir.path().to_path_buf()),
+        );
+        // Simulate Windows startup before full system fonts are loaded.
+        engine.replace_base_fonts(Arc::new(FontStore::new()), false);
+        engine.activate_extra_font_dirs("snapshot-test", std::slice::from_ref(&extra_dir));
+        assert!(engine.active_extra_fonts.is_some());
+        assert!(
+            engine
+                .book()
+                .select_family(&extra_family.to_lowercase())
+                .next()
+                .is_some()
+        );
+
+        assert!(engine.ensure_full_system_fonts());
+        assert!(engine.full_system_fonts_loaded);
+        assert!(engine.active_extra_fonts.is_some());
+        assert!(
+            engine
+                .book()
+                .select_family(&extra_family.to_lowercase())
+                .next()
+                .is_some(),
+            "extra font family {extra_family:?} must remain available after ensure_full_system_fonts"
+        );
+        let (expected_fonts_src, expected_warn) = resolve_cjk_fonts(engine.book());
+        assert_eq!(engine.fonts_source.text(), expected_fonts_src);
+        assert_eq!(engine.font_fallback_warning, expected_warn);
+    }
+
+    #[test]
+    fn release_cached_memory_refreshes_fonts_source_and_fallback_warning() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut engine = Engine::new(&FontOptions::from_env(), Some(dir.path().to_path_buf()));
+        engine.base_fonts_source = Source::new(project_id(FONTS_PATH), "// stale base".into());
+        engine.fonts_source = Source::new(project_id(FONTS_PATH), "// stale active".into());
+        engine.base_font_fallback_warning = Some("stale base warning".into());
+        engine.font_fallback_warning = Some("stale active warning".into());
+
+        engine.release_cached_memory();
+
+        let (expected_src, expected_warn) = resolve_cjk_fonts(engine.fonts.book());
+        assert!(engine.active_extra_fonts.is_none());
+        assert!(engine.active_extra_font_key.is_none());
+        assert!(engine.extra_font_cache.is_empty());
+        assert_eq!(engine.base_fonts_source.text(), expected_src);
+        assert_eq!(engine.fonts_source.text(), expected_src);
+        assert_eq!(engine.base_font_fallback_warning, expected_warn);
+        assert_eq!(engine.font_fallback_warning, expected_warn);
+    }
+
+    #[test]
+    fn compile_resets_fonts_used_between_compiles() {
+        let mut engine = Engine::new(&FontOptions::from_env(), None);
+        engine.font_fallback_warning =
+            Some("FounderType CJK font(s) missing; using fallback: FZShuSong-Z01 -> SimSun".into());
+
+        engine.set_main("#import \"/xcpc/fonts.typ\": cjk-song\n#cjk-song");
+        let first = engine.compile().unwrap();
+        assert!(
+            first
+                .warnings
+                .iter()
+                .any(|w| w.message.contains("using fallback")),
+            "expected fallback warning when /xcpc/fonts.typ is imported: {:?}",
+            first.warnings
+        );
+
+        engine.set_main("#set page(width: 100pt, height: 100pt)\nPlain document");
+        let second = engine.compile().unwrap();
+        assert!(
+            !second
+                .warnings
+                .iter()
+                .any(|w| w.message.contains("using fallback")),
+            "fallback warning leaked into compile without /xcpc/fonts.typ: {:?}",
+            second.warnings
+        );
+
+        engine.set_main("#import \"/xcpc/fonts.typ\": cjk-hei\n#cjk-hei");
+        let third = engine.compile().unwrap();
+        assert!(
+            third
+                .warnings
+                .iter()
+                .any(|w| w.message.contains("using fallback")),
+            "expected fallback warning on subsequent import of /xcpc/fonts.typ: {:?}",
+            third.warnings
+        );
+    }
+
+    #[test]
+    fn olymp_classic_custom_margins_keep_samples_within_text_area() {
+        let dir = seeded_presets_dir();
+        let mut engine = Engine::new(&FontOptions::from_env(), Some(dir.path().to_path_buf()));
+
+        for layout in ["two-column", "wide"] {
+            engine.set_main(&format!(
+                r#"#import "/xcpc/defaults.typ": section, samples, subsection, runin
+#import "/templates/olymp-classic.typ" as __xcpc_tpl
+#import "/templates/olymp-classic.typ": *
+#__xcpc_tpl.render((
+  name: "Margin Test",
+  language: "chinese",
+  book: "statements",
+  single: true,
+  options: ("margin-x": "25mm", "margin-y": "30mm"),
+  problems: ((
+    id: "a",
+    label: "A",
+    title: "Custom Margins",
+    options: ("sample-layout": "{layout}"),
+    body: [
+      给定两个整数，输出它们的和。
+      #samples(("1 2\n", "3\n"), ("10 20\n", "30\n"))
+    ],
+  ),),
+))
+"#
+            ));
+            let compiled = engine.compile().unwrap();
+            let overflows: Vec<_> = compiled
+                .warnings
+                .iter()
+                .filter(|w| w.message.contains("past the"))
+                .collect();
+            assert!(
+                overflows.is_empty(),
+                "unexpected overflow warnings for olymp-classic {layout} with custom margins: {overflows:?}"
+            );
+        }
+    }
+
+    fn collect_text_families(frame: &typst::layout::Frame, out: &mut Vec<String>) {
+        for (_, item) in frame.items() {
+            match item {
+                typst::layout::FrameItem::Group(group) => collect_text_families(&group.frame, out),
+                typst::layout::FrameItem::Text(text) => {
+                    out.push(text.font.info().family.clone());
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn collect_stroke_thicknesses_pt(frame: &typst::layout::Frame, out: &mut Vec<f64>) {
+        for (_, item) in frame.items() {
+            match item {
+                typst::layout::FrameItem::Group(group) => {
+                    collect_stroke_thicknesses_pt(&group.frame, out);
+                }
+                typst::layout::FrameItem::Shape(shape, _) => {
+                    if let Some(stroke) = &shape.stroke {
+                        out.push(stroke.thickness.to_pt());
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn templates_apply_custom_cjk_body_and_heading_fonts() {
+        let dir = seeded_presets_dir();
+        let mut engine = Engine::new(&FontOptions::from_env(), Some(dir.path().to_path_buf()));
+        let custom_body = if engine
+            .book()
+            .select_family("noto serif cjk sc")
+            .next()
+            .is_some()
+        {
+            "Noto Serif CJK SC"
+        } else {
+            return;
+        };
+        let custom_heading = if engine
+            .book()
+            .select_family("noto sans cjk sc")
+            .next()
+            .is_some()
+        {
+            "Noto Sans CJK SC"
+        } else {
+            return;
+        };
+
+        for (tpl, book) in [
+            ("olymp-classic", "statements"),
+            ("olymp-classic", "editorial"),
+            ("cnoi-classic", "statements"),
+            ("cnoi-classic", "editorial"),
+        ] {
+            engine.set_main(&format!(
+                r#"#import "/xcpc/defaults.typ": section, samples, subsection, runin
+#import "/templates/{tpl}.typ" as __xcpc_tpl
+#import "/templates/{tpl}.typ": *
+#__xcpc_tpl.render((
+  name: "字体测试赛",
+  author: "测试作者",
+  date: "2026-12-22",
+  language: "chinese",
+  book: "{book}",
+  single: false,
+  options: (
+    "cover": "on",
+    "cjk-body-font": "{custom_body}",
+    "cjk-heading-font": "{custom_heading}",
+  ),
+  problems: ((
+    id: "a",
+    label: "A",
+    title: "测试题目",
+    body: [
+      #section("input")
+      正文段落测试。
+      #subsection[子标题]
+      #runin[引理]内容。
+      #samples(("1 2\n", "3\n"),)
+    ],
+  ),),
+))
+"#
+            ));
+            let compiled = engine.compile().unwrap();
+            let mut families = Vec::new();
+            for page in compiled.document.pages() {
+                collect_text_families(&page.frame, &mut families);
+            }
+            assert!(
+                families.iter().any(|f| f == custom_body),
+                "{tpl} ({book}) did not render with custom cjk-body-font {custom_body:?}: {families:?}"
+            );
+            assert!(
+                families.iter().any(|f| f == custom_heading),
+                "{tpl} ({book}) did not render with custom cjk-heading-font {custom_heading:?}: {families:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn markdown_tables_follow_template_rules_in_olymp_editorial_and_cnoi() {
+        let dir = seeded_presets_dir();
+        let mut engine = Engine::new(&FontOptions::from_env(), Some(dir.path().to_path_buf()));
+        let table_markup = r#"#align(center, block(above: 8pt, below: 8pt, table(columns: 2, align: (left, right,), table.header([Subtask], [Score], ), [1], [30], [2], [70], )))"#;
+
+        // 1. olymp-classic statements: 0.9pt top + bottom, 0.45pt header separator.
+        engine.set_main(&format!(
+            r#"#import "/xcpc/defaults.typ": section, samples, subsection, runin
+#import "/templates/olymp-classic.typ" as __xcpc_tpl
+#import "/templates/olymp-classic.typ": *
+#__xcpc_tpl.render((
+  name: "Table Test",
+  language: "english",
+  book: "statements",
+  single: true,
+  options: (:),
+  problems: ((id: "a", label: "A", title: "T", body: [{table_markup}]),),
+))
+"#
+        ));
+        let stmt = engine.compile().unwrap();
+        let mut stmt_strokes = Vec::new();
+        for page in stmt.document.pages() {
+            collect_stroke_thicknesses_pt(&page.frame, &mut stmt_strokes);
+        }
+        let count_09 = stmt_strokes
+            .iter()
+            .filter(|&&t| (t - 0.9).abs() < 0.02)
+            .count();
+        let count_045 = stmt_strokes
+            .iter()
+            .filter(|&&t| (t - 0.45).abs() < 0.02)
+            .count();
+        // Typst merges collinear horizontal border segments across columns:
+        // 1 top rule + 1 bottom rule = 2 lines at 0.9pt (no interior body row rules).
+        assert_eq!(
+            count_09, 2,
+            "expected top + bottom 0.9pt rules only in olymp-classic statement table, got strokes: {stmt_strokes:?}"
+        );
+        assert_eq!(
+            count_045, 1,
+            "expected header 0.45pt rule in olymp-classic statement table, got strokes: {stmt_strokes:?}"
+        );
+
+        // 2. olymp-classic editorial: ruleless tables (no 0.9pt or 0.45pt strokes).
+        engine.set_main(&format!(
+            r#"#import "/xcpc/defaults.typ": section, samples, subsection, runin
+#import "/templates/olymp-classic.typ" as __xcpc_tpl
+#import "/templates/olymp-classic.typ": *
+#__xcpc_tpl.render((
+  name: "Table Test",
+  language: "english",
+  book: "editorial",
+  single: true,
+  options: (:),
+  problems: ((id: "a", label: "A", title: "T", body: [{table_markup}]),),
+))
+"#
+        ));
+        let editorial = engine.compile().unwrap();
+        let mut ed_strokes = Vec::new();
+        for page in editorial.document.pages() {
+            collect_stroke_thicknesses_pt(&page.frame, &mut ed_strokes);
+        }
+        assert!(
+            !ed_strokes
+                .iter()
+                .any(|&t| (t - 0.9).abs() < 0.02 || (t - 0.45).abs() < 0.02),
+            "expected ruleless table in olymp-classic editorial mode, got strokes: {ed_strokes:?}"
+        );
+
+        // 3. cnoi-classic statements: preserves 1.5pt top & bottom rules.
+        engine.set_main(&format!(
+            r#"#import "/xcpc/defaults.typ": section, samples, subsection, runin
+#import "/templates/cnoi-classic.typ" as __xcpc_tpl
+#import "/templates/cnoi-classic.typ": *
+#__xcpc_tpl.render((
+  name: "Table Test",
+  language: "chinese",
+  book: "statements",
+  single: true,
+  options: (:),
+  problems: ((id: "a", label: "A", title: "T", body: [{table_markup}]),),
+))
+"#
+        ));
+        let cnoi = engine.compile().unwrap();
+        let mut cnoi_strokes = Vec::new();
+        for page in cnoi.document.pages() {
+            collect_stroke_thicknesses_pt(&page.frame, &mut cnoi_strokes);
+        }
+        let count_15 = cnoi_strokes
+            .iter()
+            .filter(|&&t| (t - 1.5).abs() < 0.02)
+            .count();
+        assert_eq!(
+            count_15, 2,
+            "expected 1.5pt top and bottom rules in cnoi-classic table, got strokes: {cnoi_strokes:?}"
+        );
     }
 
     fn seeded_presets_dir() -> tempfile::TempDir {

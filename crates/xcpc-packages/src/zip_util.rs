@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{Read, Seek, Write};
 use std::path::{Component, Path};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
@@ -225,7 +226,12 @@ impl AtomicZipWriter {
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("archive.zip");
-        let temp_path = parent.join(format!(".{file_name}.tmp-{}", std::process::id()));
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let temp_path = parent.join(format!(
+            ".{file_name}.tmp-{}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
         let file = File::create(&temp_path)
             .map_err(|e| io_err(format!("create temp zip {}", temp_path.display()), e))?;
         Ok(Self {
@@ -288,5 +294,118 @@ impl Drop for AtomicZipWriter {
             let _ = self.writer.take();
             let _ = fs::remove_file(&self.temp_path);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn sanitize_zip_path_rejects_escapes_and_normalizes_valid_paths() {
+        for bad in [
+            "../evil.txt",
+            "a/../../evil.txt",
+            "/etc/passwd",
+            "\\Windows\\System32\\cmd.exe",
+            "C:\\evil.txt",
+            "D:/evil.txt",
+            "bad\0name.txt",
+            "sub/..\\../evil.txt",
+        ] {
+            let err = sanitize_zip_path(bad).unwrap_err();
+            assert!(
+                matches!(err, PackageError::ZipSlip(_)),
+                "expected ZipSlip for {bad:?}, got {err:?}"
+            );
+        }
+
+        assert_eq!(sanitize_zip_path("").unwrap(), None);
+        assert_eq!(sanitize_zip_path(".").unwrap(), None);
+        assert_eq!(sanitize_zip_path("./").unwrap(), None);
+        assert_eq!(
+            sanitize_zip_path("dir\\sub/file.txt").unwrap().as_deref(),
+            Some("dir/sub/file.txt")
+        );
+        assert_eq!(
+            sanitize_zip_path("./a/b/c.txt").unwrap().as_deref(),
+            Some("a/b/c.txt")
+        );
+    }
+
+    #[test]
+    fn safe_zip_contents_rejects_path_escape_and_symlink_entries() {
+        // 1. Entry containing `..` traversal
+        let mut cursor = Cursor::new(Vec::new());
+        {
+            let mut writer = ZipWriter::new(&mut cursor);
+            writer
+                .start_file("../escape.txt", SimpleFileOptions::default())
+                .unwrap();
+            writer.write_all(b"boom").unwrap();
+            writer.finish().unwrap();
+        }
+        cursor.set_position(0);
+        let err = SafeZipContents::read_from_reader(
+            cursor,
+            DEFAULT_MAX_UNCOMPRESSED_BYTES,
+            DEFAULT_MAX_ENTRY_COUNT,
+        )
+        .unwrap_err();
+        assert!(matches!(err, PackageError::ZipSlip(_)), "got {err:?}");
+
+        // 2. Entry encoded as a Unix symlink (S_IFLNK = 0o120000)
+        let mut cursor = Cursor::new(Vec::new());
+        {
+            let mut writer = ZipWriter::new(&mut cursor);
+            writer
+                .add_symlink("link.txt", "/etc/passwd", SimpleFileOptions::default())
+                .unwrap();
+            writer.finish().unwrap();
+        }
+        cursor.set_position(0);
+        let err = SafeZipContents::read_from_reader(
+            cursor,
+            DEFAULT_MAX_UNCOMPRESSED_BYTES,
+            DEFAULT_MAX_ENTRY_COUNT,
+        )
+        .unwrap_err();
+        assert!(matches!(err, PackageError::ZipSlip(_)), "got {err:?}");
+    }
+
+    #[test]
+    fn concurrent_atomic_zip_writers_use_distinct_temp_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("export.zip");
+
+        let mut w1 = AtomicZipWriter::create(&target).unwrap();
+        let mut w2 = AtomicZipWriter::create(&target).unwrap();
+
+        assert_ne!(w1.temp_path, w2.temp_path);
+        assert!(w1.temp_path.exists());
+        assert!(w2.temp_path.exists());
+
+        w1.add_file("one.txt", b"first").unwrap();
+        w2.add_file("two.txt", b"second").unwrap();
+
+        let temp1 = w1.temp_path.clone();
+        let temp2 = w2.temp_path.clone();
+
+        w1.finish().unwrap();
+        assert!(!temp1.exists());
+        assert!(temp2.exists());
+
+        w2.finish().unwrap();
+        assert!(!temp2.exists());
+        assert!(target.exists());
+
+        let contents = SafeZipContents::read_from_path(
+            &target,
+            DEFAULT_MAX_UNCOMPRESSED_BYTES,
+            DEFAULT_MAX_ENTRY_COUNT,
+        )
+        .unwrap();
+        assert_eq!(contents.get_bytes("two.txt"), Some(b"second".as_slice()));
     }
 }

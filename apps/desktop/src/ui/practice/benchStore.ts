@@ -6,7 +6,7 @@ import { Window } from "nsh/desktop";
 import { t } from "../i18n";
 import { bumpPracticeRevision, openNotes, preview } from "../store";
 import type { PracticeStatus } from "../training/types";
-import { showToast } from "../Toast";
+import { showErrorToast, showToast } from "../Toast";
 
 // ── Core DTOs ─────────────────────────────────────────────────────────────────
 
@@ -120,7 +120,7 @@ export function parseRes<T>(res: JsonRes): { ok: true; data: T } | { ok: false; 
  */
 function issue(text: string, code?: string, run?: boolean) {
   benchError.set({ text, code, run });
-  showToast({ tone: "issues", text });
+  showErrorToast({ code, error: text });
 }
 
 // ── State ────────────────────────────────────────────────────────────────────

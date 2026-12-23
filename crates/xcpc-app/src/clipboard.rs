@@ -130,6 +130,33 @@ pub fn png_to_cf_dib(png_bytes: &[u8]) -> Result<Vec<u8>, String> {
     Ok(dib)
 }
 
+/// Encodes a UTF-8 string into a null-terminated UTF-16LE byte buffer for Windows `CF_UNICODETEXT`.
+pub fn text_to_cf_unicodetext(text: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity((text.len() + 1) * 2);
+    for unit in text.encode_utf16().chain(std::iter::once(0u16)) {
+        out.extend_from_slice(&unit.to_le_bytes());
+    }
+    out
+}
+
+/// Writes UTF-8 text to the native Windows clipboard as `CF_UNICODETEXT`.
+///
+/// Returns `Ok(true)` when handled natively (Windows) or `Ok(false)` on non-Windows so
+/// callers can use platform clipboard utilities.
+pub fn write_clipboard_text(text: &str) -> Result<bool, String> {
+    #[cfg(windows)]
+    {
+        let utf16_bytes = text_to_cf_unicodetext(text);
+        write_windows_clipboard_text(&utf16_bytes)?;
+        Ok(true)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = text;
+        Ok(false)
+    }
+}
+
 /// Writes a base64-encoded PNG (raw or `data:image/png;base64,...`) to the native Windows
 /// clipboard as both `CF_DIB` and `"PNG"`.
 ///
@@ -151,37 +178,40 @@ pub fn write_clipboard_image_png(png_src: &str) -> Result<bool, String> {
 }
 
 #[cfg(windows)]
-fn write_windows_clipboard_dib_and_png(dib: &[u8], png: &[u8]) -> Result<(), String> {
+unsafe fn set_windows_global_format(format: u32, data: &[u8]) -> Result<(), String> {
     use windows_sys::Win32::Foundation::GlobalFree;
-    use windows_sys::Win32::System::DataExchange::{
-        CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
-    };
+    use windows_sys::Win32::System::DataExchange::SetClipboardData;
     use windows_sys::Win32::System::Memory::{
         GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock,
     };
-    use windows_sys::Win32::System::Ole::CF_DIB;
 
-    unsafe fn set_global_format(format: u32, data: &[u8]) -> Result<(), String> {
-        let hmem = unsafe { GlobalAlloc(GMEM_MOVEABLE, data.len()) };
-        if hmem.is_null() {
-            return Err("GlobalAlloc failed for clipboard image".to_owned());
-        }
-        let ptr = unsafe { GlobalLock(hmem) };
-        if ptr.is_null() {
-            unsafe { GlobalFree(hmem) };
-            return Err("GlobalLock failed for clipboard image".to_owned());
-        }
-        unsafe {
-            std::ptr::copy_nonoverlapping(data.as_ptr(), ptr as *mut u8, data.len());
-            GlobalUnlock(hmem);
-        }
-        let handle = unsafe { SetClipboardData(format, hmem) };
-        if handle.is_null() {
-            unsafe { GlobalFree(hmem) };
-            return Err(format!("SetClipboardData({format}) failed"));
-        }
-        Ok(())
+    let hmem = unsafe { GlobalAlloc(GMEM_MOVEABLE, data.len()) };
+    if hmem.is_null() {
+        return Err("GlobalAlloc failed for clipboard data".to_owned());
     }
+    let ptr = unsafe { GlobalLock(hmem) };
+    if ptr.is_null() {
+        unsafe { GlobalFree(hmem) };
+        return Err("GlobalLock failed for clipboard data".to_owned());
+    }
+    unsafe {
+        std::ptr::copy_nonoverlapping(data.as_ptr(), ptr as *mut u8, data.len());
+        GlobalUnlock(hmem);
+    }
+    let handle = unsafe { SetClipboardData(format, hmem) };
+    if handle.is_null() {
+        unsafe { GlobalFree(hmem) };
+        return Err(format!("SetClipboardData({format}) failed"));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn with_windows_clipboard<F>(f: F) -> Result<(), String>
+where
+    F: FnOnce() -> Result<(), String>,
+{
+    use windows_sys::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard};
 
     let mut opened = false;
     for _ in 0..5 {
@@ -199,22 +229,54 @@ fn write_windows_clipboard_dib_and_png(dib: &[u8], png: &[u8]) -> Result<(), Str
         if unsafe { EmptyClipboard() } == 0 {
             return Err("EmptyClipboard failed".to_owned());
         }
-        unsafe { set_global_format(CF_DIB as u32, dib)? };
-        let png_name: [u16; 4] = [b'P' as u16, b'N' as u16, b'G' as u16, 0];
-        let png_fmt = unsafe { RegisterClipboardFormatW(png_name.as_ptr()) };
-        if png_fmt != 0 {
-            let _ = unsafe { set_global_format(png_fmt, png) };
-        }
-        Ok(())
+        f()
     })();
 
     unsafe { CloseClipboard() };
     res
 }
 
+#[cfg(windows)]
+fn write_windows_clipboard_text(utf16_bytes: &[u8]) -> Result<(), String> {
+    use windows_sys::Win32::System::Ole::CF_UNICODETEXT;
+
+    with_windows_clipboard(|| unsafe {
+        set_windows_global_format(CF_UNICODETEXT as u32, utf16_bytes)
+    })
+}
+
+#[cfg(windows)]
+fn write_windows_clipboard_dib_and_png(dib: &[u8], png: &[u8]) -> Result<(), String> {
+    use windows_sys::Win32::System::DataExchange::RegisterClipboardFormatW;
+    use windows_sys::Win32::System::Ole::CF_DIB;
+
+    with_windows_clipboard(|| {
+        unsafe { set_windows_global_format(CF_DIB as u32, dib)? };
+        let png_name: [u16; 4] = [b'P' as u16, b'N' as u16, b'G' as u16, 0];
+        let png_fmt = unsafe { RegisterClipboardFormatW(png_name.as_ptr()) };
+        if png_fmt != 0 {
+            let _ = unsafe { set_windows_global_format(png_fmt, png) };
+        }
+        Ok(())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_to_cf_unicodetext_encodes_ascii_cjk_and_surrogates_with_nul() {
+        let bytes = text_to_cf_unicodetext("A中😀");
+        let units: Vec<u16> = bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&c| u16::from_le_bytes(c))
+            .collect();
+        assert_eq!(units, vec![0x0041, 0x4E2D, 0xD83D, 0xDE00, 0x0000]);
+        assert_eq!(text_to_cf_unicodetext(""), vec![0, 0]);
+    }
 
     fn make_2x1_rgba_png() -> Vec<u8> {
         let mut out = Vec::new();

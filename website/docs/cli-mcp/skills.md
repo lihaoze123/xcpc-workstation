@@ -46,7 +46,7 @@ npx skills add lihaoze123/xcpc-workstation --skill "*"
   1. **赛后 VP 复盘**：调用 `info_list_vp_sessions` / `info_get_vp_detail` 与 `get_practice_view`，基于逐次提交时间、WA 次数、卡题间隔、全场过题率与奖牌线差距分析开题顺序与罚时损耗；按需调用 `bind_practice` 绑定 VP 场次与 OJ 题号，并通过 `write_note` 将结构化复盘写入工作区 `notes/`。
   2. **短板诊断与周计划**：综合 `get_training_dashboard`、`get_training_progression`、`list_training_submissions` 与 `list_upcoming_contests` 诊断近期失分点、薄弱知识点与赛程节奏，结合自评难度（`set_training_difficulty`）生成每周训练计划，使用 `add_problem_sheet_item` 增量维护 `training/sheets/*.toml` 自定义题单，按需用 `set_domain_skill_status` 更新领域熟练度。
   3. **赛后知识沉淀**：通过 `list_notes` / `read_note` 回顾已补题复盘与代码总结，配合 `search_snippets` / `write_snippet` / `verify_snippet` 将可复用的通用技巧、模板或纯公式卡沉淀进 `snippets/`。
-- **职责边界**：仅用于赛后复盘、训练规划与知识整理；工作站不在 MCP 中暴露本地跑样或对拍执行工具，也不在赛中或做题期间代写或调试代码。
+- **职责边界**：该 Skill 本身聚焦赛后复盘、训练规划与知识整理，不用于赛中代写代码；如需在本地做题调试阶段跑样例或做随机对拍，MCP 侧仍按需提供 `run_practice` 与 `stress_practice` 工具。
 
 ### 2. `xcpc-trd-curator` — 算法模板库与团队参考手册（TRD）维护
 
@@ -59,8 +59,8 @@ npx skills add lihaoze123/xcpc-workstation --skill "*"
 
 ### 3. `xcpc-problem-creator` — 题目构建、验收与出版
 
-- **适用场景**：端到端创作或重构算法竞赛题目，覆盖**传统题**、**stdio 交互题（`interactor.cpp`）**、**多轮通信题（`runs = N`）**与 **OI 子任务 / 部分分（`[[subtask]]`）**。
-- **核心协作流程（7 步闭环）**：
+- **适用场景**：端到端创作或重构算法竞赛题目，覆盖**传统题**、**stdio 交互题（`interactor.cpp`）**、**函数式交互题（`grader/`）**、**多轮通信题（`runs = N`）**与 **OI 子任务 / 部分分（`[[subtask]]`）**。
+- **核心协作流程（7 步流程）**：
   1. **审题、建题与编写题面样例**：确认题型、核心做法、数据范围、时限/内存与判定方式，先通过 `write_problem` 创建 `problem.toml`、`statement.md`（不写 `#` 一级标题、按 `##` 划分章节，交互题补充 `## 交互方式`，OI 题补充 `## 子任务`）与 `samples/01..NN.{in,ans}`（样例只放文件，不写进正文代码块）。
   2. **初始化题目包骨架**：在 `problem.toml` 就绪后，调用 `inspect_package` / `init_package` 生成 `validator.cpp`、生成器、标程骨架并向 `problem.toml` 追加初始测试与解法声明。
   3. **Validator / Checker / Interactor 与自测**：编写带 `testlib.h` 校验的 `validator.cpp`（支持 `--group` 子任务校验）、按需编写 `interactor.cpp` / 自定义 `checker.cpp`，并配齐正反例自测目录。
@@ -73,7 +73,7 @@ npx skills add lihaoze123/xcpc-workstation --skill "*"
 ### 4. `xcpc-plugin-creator` — 混合沙箱插件全生命周期开发
 
 - **适用场景**：设计、编写、测试、热重载联调与打包 XCPC 插件，覆盖 **OJ 数据源（`oj_source`）**、**无头表单工具（`tool`）**与 **纯 Web `<WebView>` 交互工具（`tool` + `commands`）**。
-- **核心协作流程（6 步闭环）**：
+- **核心协作流程（6 步流程）**：
   1. **初始化脚手架**：根据复杂度选择 `xcpc plugin init <dir> --kind <tool|oj> --vite`（推荐，基于 `@xcpc-workstation/plugin-sdk` 与 Vite 单文件内联构建）或零构建纯文件模式。
   2. **实现 `manifest.toml` 与 QuickJS 逻辑**：遵循 `manifest.schema.json` 与最小权限原则（仅声明必需 `domains`、`credentials`、`workspace_read`），在 `src/index.ts` / `index.js` 中使用 `host.*` API 实现导出函数。
   3. **实现纯 Web UI（可选）**：单文件自包含 `ui.html`，消费宿主 `--xcpc-*` 主题变量并订阅 `window.xcpc.onThemeChange`，所有外部网络请求委托 `window.xcpc.runTool`，状态持久化使用 `window.xcpc.storage`。

@@ -36,7 +36,7 @@ import {
   ratioOf,
   type Book,
 } from "../logic";
-import { setToastBottomLift, showToast } from "../Toast";
+import { setToastBottomLift, showErrorToast, showToast } from "../Toast";
 import {
   parseJsonReport,
   type PluginExportReport,
@@ -580,6 +580,7 @@ export function StudioView(props: { active: boolean }) {
   }
 
   function save(): boolean {
+    editor?.flush();
     clearTimeout(saveTimer);
     saveTimer = undefined;
     const f = untracked(file);
@@ -785,7 +786,7 @@ export function StudioView(props: { active: boolean }) {
     if (!cur || exporting()) return;
     const res = await preview.pluginRunExporter(pluginId, exporterId, cur.target, cur.id);
     if (!res.ok) {
-      showToast({ tone: "issues", text: res.error ?? t("tools.exportFailed") });
+      showErrorToast(res, { fallbackKey: "tools.exportFailed", plugin: true });
       return;
     }
     const report = parseJsonReport<PluginExportReport>(res, { out_dir: "", files: [] });

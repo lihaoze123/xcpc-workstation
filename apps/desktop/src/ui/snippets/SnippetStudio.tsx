@@ -16,7 +16,7 @@ import { NotesEntry } from "../notes/NotesEntry";
 import { PreviewCanvas, type CanvasController } from "../studio/PreviewCanvas";
 import { TitleBar } from "../TitleBar";
 import { AiTopBarButton } from "../ai/AiTopBarButton";
-import { showToast } from "../Toast";
+import { showErrorToast, showToast } from "../Toast";
 import {
   activeSnippetStudio,
   bumpSnippetsRevision,
@@ -128,7 +128,7 @@ export function SnippetStudio(props: { active: boolean }) {
     }
     const res = preview.updateSnippetMeta(s, JSON.stringify(patch));
     if (!res.ok) {
-      showToast({ tone: "issues", text: res.error ?? t("snippets.error.updateFailed") });
+      showErrorToast(res, { fallbackKey: "snippets.error.updateFailed" });
       return;
     }
     bumpSnippetsRevision();
@@ -160,6 +160,7 @@ export function SnippetStudio(props: { active: boolean }) {
   }
 
   function flushSave(targetSlug?: string) {
+    notesEditorRef?.flush();
     clearTimeout(autoSaveTimer);
     autoSaveTimer = undefined;
     const s = targetSlug ?? slug();
@@ -172,7 +173,7 @@ export function SnippetStudio(props: { active: boolean }) {
         dirtyCode.set(false);
         wrote = true;
       } else if (r.error) {
-        showToast({ tone: "issues", text: r.error });
+        showErrorToast(r);
       }
     }
     if (dirtyNotes()) {
@@ -181,7 +182,7 @@ export function SnippetStudio(props: { active: boolean }) {
         dirtyNotes.set(false);
         wrote = true;
       } else if (r.error) {
-        showToast({ tone: "issues", text: r.error });
+        showErrorToast(r);
       }
     }
     if (wrote) {
@@ -252,7 +253,7 @@ export function SnippetStudio(props: { active: boolean }) {
       void Clipboard.writeText(parsed.code);
       copiedFlag.trigger();
     } else if (res.error) {
-      showToast({ tone: "issues", text: res.error });
+      showErrorToast(res);
     }
   }
 

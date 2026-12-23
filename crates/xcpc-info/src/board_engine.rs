@@ -92,6 +92,15 @@ pub fn compute_problem_solved_counts(data: &BoardContestData) -> Vec<usize> {
     counts
 }
 
+fn resolve_freeze(data: &BoardContestData, apply_freeze: bool) -> (u64, bool) {
+    let freeze_start = data
+        .meta
+        .duration_seconds
+        .saturating_sub(data.meta.frozen_seconds);
+    let freeze_active = apply_freeze && data.meta.frozen_seconds > 0;
+    (freeze_start, freeze_active)
+}
+
 /// Recompute full contest standings in memory in milliseconds.
 ///
 /// Designed for 500+ teams × 5,000+ runs with flat dense cell storage and zero per-run
@@ -99,10 +108,7 @@ pub fn compute_problem_solved_counts(data: &BoardContestData) -> Vec<usize> {
 pub fn compute_standings(data: &BoardContestData, opts: &StandingsOptions<'_>) -> BoardStandings {
     let duration = data.meta.duration_seconds;
     let cutoff = opts.cutoff_seconds.unwrap_or(duration);
-    let freeze_start = duration.saturating_sub(data.meta.frozen_seconds);
-    let freeze_active = opts.apply_freeze
-        && data.meta.frozen_seconds > 0
-        && (cutoff < duration || opts.virtual_team.is_some());
+    let (freeze_start, freeze_active) = resolve_freeze(data, opts.apply_freeze);
 
     let problem_count = data
         .meta
@@ -524,28 +530,42 @@ pub fn compute_standings(data: &BoardContestData, opts: &StandingsOptions<'_>) -
 
     if let (Some(vslot), Some((vname, _))) = (virtual_slot, opts.virtual_team) {
         let vscore = compute_score(vslot);
-        // Virtual rank = 1 + count of real teams strictly ahead of virtual team.
-        let ahead = real_scores
+        let vkey = (
+            Reverse(vscore.solved),
+            vscore.sort_penalty_key,
+            vscore.last_ac_seconds,
+        );
+        // Virtual overall rank = 1 + count of all active real teams strictly ahead of virtual team.
+        let ahead_all = real_scores
             .iter()
-            .filter(|s| {
-                (Reverse(s.solved), s.sort_penalty_key, s.last_ac_seconds)
-                    < (
-                        Reverse(vscore.solved),
-                        vscore.sort_penalty_key,
-                        vscore.last_ac_seconds,
-                    )
-            })
+            .filter(|s| (Reverse(s.solved), s.sort_penalty_key, s.last_ac_seconds) < vkey)
             .count();
-        let vrank = ahead + 1;
+        let vrank = ahead_all + 1;
+
+        // Virtual official rank = 1 + count of official teams strictly ahead (falling back to all
+        // active teams when no official teams exist).
+        let ahead_official = if official_teams > 0 {
+            real_scores
+                .iter()
+                .enumerate()
+                .filter(|(i, s)| {
+                    !team_unofficial[*i]
+                        && (Reverse(s.solved), s.sort_penalty_key, s.last_ac_seconds) < vkey
+                })
+                .count()
+        } else {
+            ahead_all
+        };
+        let vofficial_rank = ahead_official + 1;
 
         let vmedal = if has_medals {
             if vscore.solved == 0 {
                 Some(BoardMedal::Honorable)
-            } else if vrank <= gold_n {
+            } else if vofficial_rank <= gold_n {
                 Some(BoardMedal::Gold)
-            } else if vrank <= gold_n + silver_n {
+            } else if vofficial_rank <= gold_n + silver_n {
                 Some(BoardMedal::Silver)
-            } else if vrank <= gold_n + silver_n + bronze_n {
+            } else if vofficial_rank <= gold_n + silver_n + bronze_n {
                 Some(BoardMedal::Bronze)
             } else {
                 Some(BoardMedal::Honorable)
@@ -597,7 +617,7 @@ pub fn compute_standings(data: &BoardContestData, opts: &StandingsOptions<'_>) -
 
         virtual_row = Some(BoardRow {
             rank: Some(vrank),
-            official_rank: Some(vrank),
+            official_rank: Some(vofficial_rank),
             school_rank: None,
             is_unofficial: false,
             team_id: VIRTUAL_TEAM_ID.to_string(),
@@ -691,8 +711,7 @@ pub fn team_timeline(
 ) -> Vec<TeamTimelineEntry> {
     let duration = data.meta.duration_seconds;
     let cutoff = cutoff_seconds.unwrap_or(duration);
-    let freeze_start = duration.saturating_sub(data.meta.frozen_seconds);
-    let freeze_active = apply_freeze && data.meta.frozen_seconds > 0 && cutoff < duration;
+    let (freeze_start, freeze_active) = resolve_freeze(data, apply_freeze);
 
     // Determine first-blood timestamps per problem across all teams up to cutoff.
     let mut fb_by_problem: HashMap<usize, (u64, &str)> = HashMap::new();

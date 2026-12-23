@@ -1,6 +1,6 @@
-import { describe, expect, test } from "nsh/test";
+import { describe, expect, open, test } from "nsh/test";
 import { languagePref, systemLocale, t } from "./i18n";
-import { currentToast, dismissToast, showToast } from "./Toast";
+import { DEFAULT_ISSUES_TOAST_MS, currentToast, dismissToast, showErrorToast, showToast } from "./Toast";
 import { markForPackageStatus, problemStatusModel, problemTypeSummary, type ProblemStatusInput } from "./studio/statusLogic";
 
 function input(over: Partial<ProblemStatusInput> = {}): ProblemStatusInput {
@@ -174,10 +174,112 @@ describe("Single-slot Toast (design-system §6.5 tier 3)", () => {
     const second = currentToast();
     expect(second?.id).not.toBe(first?.id);
     expect(second?.tone).toBe("issues");
-    expect(second?.durationMs).toBe(4500);
+    expect(second?.durationMs).toBe(DEFAULT_ISSUES_TOAST_MS);
+    expect(second?.durationMs).toBeGreaterThan(4500);
     expect(second?.action?.label).toBe("查看");
 
     dismissToast();
     expect(currentToast()).toBeUndefined();
+  });
+
+  test("showErrorToast translates known Core codes and attaches structured errorDetails", () => {
+    const prevLang = languagePref();
+    languagePref.set("zh-CN");
+    dismissToast();
+    try {
+      showErrorToast({ ok: false, code: "contest_frozen", error: "contest is frozen" });
+      const toast = currentToast();
+      expect(toast?.tone).toBe("issues");
+      expect(toast?.text).toBe(t("error.contestFrozen"));
+      expect(toast?.details).toContain("code: contest_frozen");
+      expect(toast?.details).toContain("error: contest is frozen");
+
+      languagePref.set("en");
+      showErrorToast({ ok: false, code: "contest_frozen", error: "contest is frozen" });
+      const enToast = currentToast();
+      expect(enToast?.text).toBe(t("error.contestFrozen"));
+      expect(enToast?.details).toContain("code: contest_frozen");
+    } finally {
+      dismissToast();
+      languagePref.set(prevLang);
+    }
+  });
+
+  test("showErrorToast hides unknown raw English Core/plugin errors behind localized fallback and puts raw text in details", () => {
+    const prevLang = languagePref();
+    languagePref.set("zh-CN");
+    dismissToast();
+    try {
+      showErrorToast({ ok: false, error: "SQLITE_BUSY: database is locked" });
+      expect(currentToast()?.text).toBe(t("error.generic"));
+      expect(currentToast()?.details).toBe("error: SQLITE_BUSY: database is locked");
+
+      showErrorToast({ ok: false, error: "disk full (ENOSPC)" }, { fallbackKey: "notes.saveFailed" });
+      expect(currentToast()?.text).toBe(t("notes.saveFailed"));
+      expect(currentToast()?.details).toBe("error: disk full (ENOSPC)");
+
+      showErrorToast("HTTP_ERROR: unexpected status 503", { plugin: true });
+      expect(currentToast()?.text).toBe(t("tools.error.operationFailed"));
+      expect(currentToast()?.details).toBe("error: HTTP_ERROR: unexpected status 503");
+
+      showErrorToast("CHECKSUM_MISMATCH: expected sha256 abc", { plugin: true });
+      expect(currentToast()?.text).toBe(t("tools.error.packageChecksumMismatchInstallCancelled"));
+      expect(currentToast()?.details).toContain("CHECKSUM_MISMATCH");
+
+      showErrorToast(new Error("ECONNREFUSED 127.0.0.1:9999"), { context: "同步" });
+      expect(currentToast()?.text).toBe(t("error.contextJoin", { context: "同步", message: t("error.generic") }));
+      expect(currentToast()?.details).toContain("同步");
+      expect(currentToast()?.details).toContain("error: ECONNREFUSED 127.0.0.1:9999");
+    } finally {
+      dismissToast();
+      languagePref.set(prevLang);
+    }
+  });
+
+  test("ToastHost renders Copy Details alongside primary action, copies details, and supports quiet dismiss", async () => {
+    const prevLang = languagePref();
+    languagePref.set("zh-CN");
+    try {
+      const app = await open("./toastTestHarness.tsx", {
+        width: 640,
+        height: 320,
+        platform: "linux",
+      });
+
+      // 1. Known Core code shows localized text, Copy Details, and quiet dismiss button
+      await app.press("id:trigger-known-code");
+      await app.waitFor("id:app-toast");
+      await app.waitFor("id:app-toast-copy-details");
+      await app.waitFor("id:app-toast-dismiss");
+      expect(app.texts()).toContain(t("error.contestFrozen"));
+      expect(app.texts()).toContain(t("common.copyDetails"));
+
+      // Clicking Copy Details transitions to Copied
+      await app.press("id:app-toast-copy-details");
+      await app.waitUntil(() => app.texts().includes(t("common.copied")));
+
+      // Clicking quiet dismiss closes the toast
+      await app.press("id:app-toast-dismiss");
+      await app.waitUntil(() => !app.texts().includes(t("error.contestFrozen")));
+
+      // 2. Primary recovery action renders alongside Copy Details and invokes action
+      await app.press("id:trigger-raw-with-action");
+      await app.waitFor("id:app-toast-action");
+      await app.waitFor("id:app-toast-copy-details");
+      expect(app.texts()).toContain(t("snippets.verify.goSettings"));
+      expect(app.texts()).toContain(t("common.copyDetails"));
+
+      await app.press("id:app-toast-action");
+      await app.waitUntil(() => app.texts().includes("action:1"));
+
+      // 3. Unknown English plugin error shows localized fallback, not raw HTTP_ERROR string
+      await app.press("id:trigger-unknown-english");
+      await app.waitFor("id:app-toast");
+      expect(app.texts()).toContain(t("tools.exportFailed"));
+      expect(app.texts().join(" ")).not.toContain("unexpected status 503");
+    } finally {
+      dismissToast();
+      languagePref.set(prevLang);
+    }
   });
 });

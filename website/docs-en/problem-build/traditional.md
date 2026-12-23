@@ -125,6 +125,7 @@ When running `xcpc package build <id> --strict`, the engine evaluates the follow
 | Gate ID | Check | Debug Mode | Strict Verification (`--strict`) |
 | :--- | :--- | :--- | :--- |
 | `compile` | All tools and solutions compile cleanly | Blocking | Blocking |
+| `sample_grader_compile` | When `grader/sample_grader.*` exists, compiles cleanly when linked with the main solution | Blocking | **Blocking** |
 | `validator` | `validator.cpp` exists with ≥ 1 `valid` and ≥ 1 `invalid` self-test, all passing | Missing/insufficient: warning; failed self-test: blocking | **Blocking** |
 | `checker_self_tests` | Custom `checker.cpp` has ≥ 1 `ok` and ≥ 1 `wa` self-test, all passing | Insufficient: warning; failed self-test: blocking | **Blocking** |
 | `subtasks` | OI `[[subtask]]` DAG is acyclic, non-empty, and covers all non-sample tests | Errors blocking; total score ≠ 100 is warning | Errors blocking; total score ≠ 100 is warning |

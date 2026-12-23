@@ -8,7 +8,7 @@ import { t } from "../i18n";
 import { Btn, TruncText } from "../kit";
 import { openToolPlugin } from "../store";
 import { cardShadow, MONO, SANS, token } from "../theme";
-import { showToast } from "../Toast";
+import { showErrorToast, showToast } from "../Toast";
 import type { GraphEdge, GraphNode, ToolOutputBlock } from "./types";
 
 import { FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE } from "../tokens";
@@ -434,7 +434,7 @@ function SvgBlockView(props: { block: Extract<ToolOutputBlock, { type: "svg" }> 
     if (saved.ok) {
       showToast({ tone: "success", text: t("tools.savedPng") });
     } else if (!saved.cancelled && saved.error) {
-      showToast({ tone: "issues", text: saved.error });
+      showErrorToast(saved);
     }
   };
 
@@ -513,7 +513,7 @@ function ImageBlockView(props: { block: Extract<ToolOutputBlock, { type: "image"
     if (saved.ok) {
       showToast({ tone: "success", text: t("tools.savedPng") });
     } else if (!saved.cancelled && saved.error) {
-      showToast({ tone: "issues", text: saved.error });
+      showErrorToast(saved);
     }
   };
 

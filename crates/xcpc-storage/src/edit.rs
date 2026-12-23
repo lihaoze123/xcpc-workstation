@@ -550,10 +550,11 @@ impl Workspace {
         let src_meta_rel = format!("{src_dir_rel}/problem.toml");
         let src_dir = self.resolve(&src_dir_rel)?;
         let src_meta = self.resolve(&src_meta_rel)?;
-        let src_dir_meta = fs::symlink_metadata(&src_dir).map_err(|e| match e.kind() {
-            std::io::ErrorKind::NotFound => Error::NotFound(format!("problem {source_id:?}")),
-            _ => io(&src_dir_rel, e),
-        })?;
+        let src_dir_meta =
+            fs::symlink_metadata(self.root().join(&src_dir_rel)).map_err(|e| match e.kind() {
+                std::io::ErrorKind::NotFound => Error::NotFound(format!("problem {source_id:?}")),
+                _ => io(&src_dir_rel, e),
+            })?;
         if src_dir_meta.file_type().is_symlink() {
             return Err(Error::PathEscape(src_dir_rel));
         }
@@ -715,7 +716,7 @@ impl Workspace {
         }
 
         // Refuse deleting through a symlink.
-        let meta = fs::symlink_metadata(&dir_path).map_err(|e| io(&dir_rel, e))?;
+        let meta = fs::symlink_metadata(self.root().join(&dir_rel)).map_err(|e| io(&dir_rel, e))?;
         if meta.file_type().is_symlink() {
             return Err(Error::PathEscape(dir_rel));
         }
@@ -1117,7 +1118,7 @@ impl Workspace {
                     continue;
                 }
             };
-            let meta = match fs::symlink_metadata(&dir_path) {
+            let meta = match fs::symlink_metadata(self.root().join(&dir_rel)) {
                 Ok(m) => m,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                     let err = Error::NotFound(format!("problem {id:?}"));
@@ -1625,7 +1626,8 @@ impl Workspace {
 
         // Remove any leftover snapshot directory (contest is not frozen yet), then rename.
         if snapshot_dir.exists() {
-            let meta = fs::symlink_metadata(&snapshot_dir).map_err(|e| io(&snapshot_rel, e))?;
+            let meta = fs::symlink_metadata(self.root().join(&snapshot_rel))
+                .map_err(|e| io(&snapshot_rel, e))?;
             if meta.file_type().is_symlink() {
                 let _ = fs::remove_dir_all(&stage_dir);
                 return Err(Error::PathEscape(snapshot_rel));
@@ -1757,7 +1759,8 @@ impl Workspace {
         let snapshot_rel = format!("contests/{contest_id}/snapshot");
         let snapshot_path = self.resolve(&snapshot_rel)?;
         if snapshot_path.exists() {
-            let meta = fs::symlink_metadata(&snapshot_path).map_err(|e| io(&snapshot_rel, e))?;
+            let meta = fs::symlink_metadata(self.root().join(&snapshot_rel))
+                .map_err(|e| io(&snapshot_rel, e))?;
             if meta.file_type().is_symlink() {
                 return Err(Error::PathEscape(snapshot_rel));
             }
