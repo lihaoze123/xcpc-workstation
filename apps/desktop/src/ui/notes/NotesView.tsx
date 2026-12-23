@@ -30,7 +30,7 @@ import {
   sidebarOpen,
   snippetsRevision,
 } from "../store";
-import { showToast } from "../Toast";
+import { showErrorToast, showToast } from "../Toast";
 import { cardFadeImage } from "../theme";
 import { animateLayoutStandard, colorTransition, CONTROL, FONT_SIZE, GUTTER, LINE_HEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
 import { LinkChip } from "./LinkChip";
@@ -194,7 +194,7 @@ function NoteComposer(props: {
       pinned: props.note.pinned,
     });
     if (!res.ok) {
-      showToast({ tone: "issues", text: res.error ?? t("notes.saveFailed") });
+      showErrorToast(res, { fallbackKey: "notes.saveFailed" });
       return undefined;
     }
     return res.note;
@@ -229,7 +229,7 @@ function NoteComposer(props: {
     if (!text.trim()) return;
     const res = notesWrite({ body: text, links: linksFromDraft(untracked(links)) });
     if (!res.ok) {
-      showToast({ tone: "issues", text: res.error ?? t("notes.saveFailed") });
+      showErrorToast(res, { fallbackKey: "notes.saveFailed" });
       return;
     }
     text = "";
@@ -259,7 +259,7 @@ function NoteComposer(props: {
     });
     if (res.cancelled) return;
     if (!res.ok || (!res.markdown && !res.rel_path)) {
-      showToast({ tone: "issues", text: res.error ?? t("notes.asset.importFailed") });
+      showErrorToast(res, { fallbackKey: "notes.asset.importFailed" });
       return;
     }
     if (editorRef) {
@@ -412,7 +412,7 @@ function NoteComposer(props: {
             }}
             onPasteImage={(ext, bytes) => {
               const res = notesImportImage(ext, bytes);
-              if (res.error) showToast({ tone: "issues", text: res.error });
+              if (res.error) showErrorToast(res, { fallbackKey: "notes.asset.importFailed" });
               return res.rel ?? null;
             }}
             onInsertImage={handlePickAsset}
@@ -933,7 +933,7 @@ export function NotesView(props: { active: boolean }) {
   function togglePin(note: NoteView) {
     const res = notesSetPinned(note.id, !note.pinned);
     if (!res.ok) {
-      showToast({ tone: "issues", text: res.error ?? t("notes.pinFailed") });
+      showErrorToast(res, { fallbackKey: "notes.pinFailed" });
       return;
     }
     refresh();
@@ -958,7 +958,7 @@ export function NotesView(props: { active: boolean }) {
     deleting.set(undefined);
     if (!n) return;
     const res = notesDelete(n.id);
-    if (!res.ok) showToast({ tone: "issues", text: res.error ?? t("notes.deleteFailed") });
+    if (!res.ok) showErrorToast(res, { fallbackKey: "notes.deleteFailed" });
     else {
       if (untracked(fullscreen)?.note?.id === n.id) fullscreen.set(undefined);
       refresh();

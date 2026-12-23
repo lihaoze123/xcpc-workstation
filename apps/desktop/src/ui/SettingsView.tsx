@@ -94,8 +94,7 @@ import {
   type SettingsSection,
   type UiError,
 } from "./store";
-import { showToast } from "./Toast";
-import { formatPluginError } from "./tools/pluginErrors";
+import { showErrorToast, showToast } from "./Toast";
 import {
   editorialTemplates,
   encodeSingleOptionPatch,
@@ -474,7 +473,7 @@ function WorkspacePane(props: { active: boolean }) {
   const handleToggleWorkspaceProfile = (enabled: boolean) => {
     const res = toggleWorkspaceProfile(enabled);
     if (!res.ok) {
-      showToast({ tone: "issues", text: res.error || t("settings.workspace.profileLabel") });
+      showErrorToast(res, { context: t("settings.workspace.profileLabel") });
       return;
     }
     showToast({
@@ -1299,19 +1298,11 @@ export function ToolchainPane(props: ToolchainPaneProps = {}) {
         });
         await runDoctor(false);
       } else {
-        showToast({
-          tone: "issues",
-          text: t("settings.env.pchBuildFailed", { error: parsed.error }),
-        });
+        showErrorToast(parsed, { context: t("settings.env.pchBuildContext") });
       }
     } catch (err) {
       if (!alive) return;
-      showToast({
-        tone: "issues",
-        text: t("settings.env.pchBuildFailed", {
-          error: err instanceof Error ? err.message : String(err),
-        }),
-      });
+      showErrorToast(err, { context: t("settings.env.pchBuildContext") });
     } finally {
       if (alive) pchBuilding.set(false);
     }
@@ -1334,19 +1325,11 @@ export function ToolchainPane(props: ToolchainPaneProps = {}) {
         });
         await runDoctor(false);
       } else {
-        showToast({
-          tone: "issues",
-          text: t("settings.env.pchCleanFailed", { error: parsed.error }),
-        });
+        showErrorToast(parsed, { context: t("settings.env.pchCleanContext") });
       }
     } catch (err) {
       if (!alive) return;
-      showToast({
-        tone: "issues",
-        text: t("settings.env.pchCleanFailed", {
-          error: err instanceof Error ? err.message : String(err),
-        }),
-      });
+      showErrorToast(err, { context: t("settings.env.pchCleanContext") });
     } finally {
       if (alive) pchCleaning.set(false);
     }
@@ -1954,7 +1937,7 @@ function AccountsPane() {
       syncOverviewFromStore(false);
       refresh();
       if (!report.ok && report.error) {
-        showToast({ tone: "issues", text: report.error });
+        showErrorToast(report, { plugin: true });
         return;
       }
       presentSyncReportToast(
@@ -1963,10 +1946,7 @@ function AccountsPane() {
         () => syncOverviewFromStore(false),
       );
     } catch (err) {
-      showToast({
-        tone: "issues",
-        text: err instanceof Error ? err.message : String(err),
-      });
+      showErrorToast(err, { plugin: true });
     } finally {
       syncing.set(false);
     }
@@ -1977,7 +1957,7 @@ function AccountsPane() {
     if (res.ok) {
       syncOverviewFromStore(false);
     } else if (res.error) {
-      showToast({ tone: "issues", text: res.error });
+      showErrorToast(res, { plugin: true });
     }
   };
 
@@ -1994,7 +1974,7 @@ function AccountsPane() {
         text: t("plugin.toast.trustedAndEnabled", { name: plugin.name }),
       });
     } else if (res.error) {
-      showToast({ tone: "issues", text: formatPluginError(res.error) });
+      showErrorToast(res, { plugin: true });
     }
   };
 
@@ -2028,7 +2008,7 @@ function AccountsPane() {
       }
       syncOverviewFromStore(true);
     } else if (res.error) {
-      showToast({ tone: "issues", text: formatPluginError(res.error) });
+      showErrorToast(res, { plugin: true });
     }
   };
 

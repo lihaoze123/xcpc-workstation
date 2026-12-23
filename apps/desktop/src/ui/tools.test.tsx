@@ -296,7 +296,8 @@ describe("Phase 4C/4D Pure Tools space & WebView Plugin Bridge", () => {
       expect(formatPluginError("连接超时 (os error 110)")).toContain("网络连接失败");
       expect(formatPluginError("名称解析失败")).toContain("网络连接失败");
       expect(formatPluginError("HTTP_ERROR: dns failed for example.invalid")).toContain("网络连接失败");
-      expect(formatPluginError("HTTP_ERROR: unexpected status 503")).toBe("unexpected status 503");
+      expect(formatPluginError("HTTP_ERROR: unexpected status 503")).toBe("操作失败");
+      expect(formatPluginError("HTTP_ERROR: unexpected status 503", "自定义回退")).toBe("自定义回退");
 
       const mountErr = classifyPluginUiError("SyntaxError: bad token\n    at xcpc-plugin://bad/ui.html:1:5", "mount");
       expect(mountErr.title).toBe("插件界面加载失败");

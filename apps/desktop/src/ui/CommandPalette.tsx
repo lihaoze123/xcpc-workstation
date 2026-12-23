@@ -16,7 +16,7 @@ import { backdropTransition, CONTROL, overlayCloseMs, overlayTransform, overlayT
 import { openDiagnosticsWindow } from "./o11y/windowManager";
 import { shortcutsOpen } from "./ShortcutsModal";
 import { modalBackdrop, modalShadow } from "./theme";
-import { showToast } from "./Toast";
+import { showErrorToast, showToast } from "./Toast";
 import { parseJsonPayload } from "./snippets/snippetLogic";
 import type { SnippetListPayload, TrdSummaryItem } from "./snippets/types";
 import { runSnippetVerifyJob } from "./snippets/verifyJob";
@@ -348,7 +348,7 @@ function actions(): Action[] {
         .pluginRunCommand(reg.plugin_id, reg.command.id, JSON.stringify(ctxPayload))
         .then((res) => {
           if (!res.ok) {
-            showToast({ tone: "issues", text: res.error ?? t("tools.commandFailed") });
+            showErrorToast(res, { fallbackKey: "tools.commandFailed", plugin: true });
             return;
           }
           const action = parseJsonReport<PluginCommandAction>(res, { type: "none" });
