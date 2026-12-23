@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -59,7 +58,7 @@ impl SyncConfig {
     pub fn save(&self, data_dir: &Path) -> Result<()> {
         let path = Self::path(data_dir);
         let bytes = serde_json::to_vec_pretty(self)?;
-        write_atomic(&path, &bytes)
+        xcpc_storage::write_atomic_ensuring_parent(&path, &bytes).map_err(Into::into)
     }
 
     /// Sets the configured handle for `platform` (trimmed; an empty handle clears it).
@@ -101,17 +100,4 @@ impl SyncConfig {
             .map(|(_, v)| v.trim())
             .filter(|v| !v.is_empty())
     }
-}
-
-pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-        let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
-        tmp.write_all(bytes)?;
-        tmp.flush()?;
-        tmp.persist(path).map_err(|e| e.error)?;
-    } else {
-        std::fs::write(path, bytes)?;
-    }
-    Ok(())
 }

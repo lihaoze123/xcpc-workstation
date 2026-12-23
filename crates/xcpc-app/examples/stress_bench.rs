@@ -220,7 +220,7 @@ fn generate_workspace(root: &Path) {
     // 3. 20,000 training log entries in training/logs.jsonl
     let log_file = fs::File::create(root.join("training/logs.jsonl")).unwrap();
     let mut w = BufWriter::new(log_file);
-    let statuses = ["ac", "ac", "upsolved", "attempted", "todo", "ac"];
+    let statuses = ["ac", "ac", "ac", "attempted", "todo", "ac"];
     for i in 0..NUM_LOGS {
         let year = if i < NUM_LOGS / 2 { 2024 } else { 2025 };
         let month = (i % 12) + 1;

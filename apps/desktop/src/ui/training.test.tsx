@@ -1890,4 +1890,29 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
     expect(app.shows("id:training-practice-loading")).toBe(false);
     expect(app.shows("id:training-practice-error")).toBe(false);
   });
+
+  test("TrainingView calls trainingDashboardAsync and trainingDashboard exactly once per load when available_years contains previous year", async () => {
+    const asyncApp = await open("./training/testHarness.tsx", {
+      width: 960,
+      height: 980,
+      storage: { mode: "bridge-async-multi-year" },
+    });
+    await asyncApp.waitFor("id:training-kpi-total");
+    await new Promise((r) => setTimeout(r, 40));
+    expect(asyncApp.texts()).toContain("bridgeCalls:async:all:null");
+
+    // Switching time window issues exactly one additional async bridge call (no prevYear fetch).
+    await asyncApp.press("id:training-window-90d");
+    await new Promise((r) => setTimeout(r, 40));
+    expect(asyncApp.texts()).toContain("bridgeCalls:async:all:null,async:90d:null");
+
+    const syncApp = await open("./training/testHarness.tsx", {
+      width: 960,
+      height: 980,
+      storage: { mode: "bridge-sync-multi-year" },
+    });
+    await syncApp.waitFor("id:training-kpi-total");
+    await new Promise((r) => setTimeout(r, 40));
+    expect(syncApp.texts()).toContain("bridgeCalls:sync:all:null");
+  });
 });

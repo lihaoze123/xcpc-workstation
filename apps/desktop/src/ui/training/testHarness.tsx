@@ -742,6 +742,7 @@ function TrainingTestHarness() {
   const markedSeenCount = signal(0);
   const livePractice = signal<PracticeView>(makeSamplePractice());
   const practiceCalls = signal<string[]>([]);
+  const bridgeCalls = signal<string[]>([]);
 
   return (
     <View style={{ flex: 1, height: "100%", minHeight: 0, overflow: "hidden", flexDirection: "column" }} class="bg-background">
@@ -827,6 +828,70 @@ function TrainingTestHarness() {
             ]}
             fetchContests={() => []}
             fetchSubmissions={() => ({ total: 0, offset: 0, limit: 50, items: [] })}
+          />
+        </View>
+      </If>
+
+      <If when={mode() === "bridge-async-multi-year"}>
+        <View style={{ flex: 1, height: "100%", minHeight: 0, overflow: "hidden", flexDirection: "column" }}>
+          <Text testID="harness-bridge-calls" style={{ fontSize: FONT_SIZE.micro }} class="text-foreground">
+            {`bridgeCalls:${bridgeCalls().join(",")}`}
+          </Text>
+          <TrainingView
+            active
+            dashboardBridge={{
+              trainingDashboard: (w, y) => {
+                bridgeCalls.set([...bridgeCalls(), `sync:${w ?? "null"}:${y ?? "null"}`]);
+                return {
+                  ok: true,
+                  reportJson: JSON.stringify({
+                    ...makeSampleDashboard(),
+                    window: (w as TimeWindow) ?? "all",
+                  }),
+                };
+              },
+              trainingDashboardAsync: async (w, y) => {
+                bridgeCalls.set([...bridgeCalls(), `async:${w ?? "null"}:${y ?? "null"}`]);
+                return {
+                  ok: true,
+                  reportJson: JSON.stringify({
+                    ...makeSampleDashboard(),
+                    window: (w as TimeWindow) ?? "all",
+                  }),
+                };
+              },
+            }}
+            fetchProgression={() => liveProgression}
+            fetchOjSources={() => [{ id: "codeforces", name: "Codeforces", handle: "tourist" }]}
+            fetchContests={() => []}
+            fetchSubmissions={() => makeSampleSubmissions()}
+          />
+        </View>
+      </If>
+
+      <If when={mode() === "bridge-sync-multi-year"}>
+        <View style={{ flex: 1, height: "100%", minHeight: 0, overflow: "hidden", flexDirection: "column" }}>
+          <Text testID="harness-bridge-calls" style={{ fontSize: FONT_SIZE.micro }} class="text-foreground">
+            {`bridgeCalls:${bridgeCalls().join(",")}`}
+          </Text>
+          <TrainingView
+            active
+            dashboardBridge={{
+              trainingDashboard: (w, y) => {
+                bridgeCalls.set([...bridgeCalls(), `sync:${w ?? "null"}:${y ?? "null"}`]);
+                return {
+                  ok: true,
+                  reportJson: JSON.stringify({
+                    ...makeSampleDashboard(),
+                    window: (w as TimeWindow) ?? "all",
+                  }),
+                };
+              },
+            }}
+            fetchProgression={() => liveProgression}
+            fetchOjSources={() => [{ id: "codeforces", name: "Codeforces", handle: "tourist" }]}
+            fetchContests={() => []}
+            fetchSubmissions={() => makeSampleSubmissions()}
           />
         </View>
       </If>

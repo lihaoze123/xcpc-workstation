@@ -36,9 +36,10 @@ pub use progression::{
     MatchedSnippetRef, NewlyUnlockedAchievement, NextLevelGap, PluginProgressionOverlay,
     PluginSkillTreePreset, ProgressionOptions, ProgressionPresetOption, ResolvedProgressionDefs,
     SkillDomainState, SkillNodeState, SkillTreeSummary, TrainingProgression, VerifiedSnippetRecord,
-    compute_progression, normalize_programming_language, read_progression_config,
-    read_skill_states, resolve_progression_definitions, set_domain_skill_status,
-    set_skill_node_manual_status, write_skill_states,
+    compute_progression, load_plugin_progression_packs, normalize_programming_language,
+    progression_workspace_key, read_progression_config, read_skill_states,
+    resolve_progression_definitions, set_domain_skill_status, set_skill_node_manual_status,
+    write_skill_states,
 };
 pub use scheduler::{
     PlatformSyncReport, ResolvedProblemUrl, SyncEngine, SyncOptions, SyncReport,
@@ -88,13 +89,22 @@ pub(crate) fn default_data_dir_with(
     Some(support.join(APP_ID))
 }
 
-/// Returns the current UTC wall-clock timestamp formatted as RFC 3339 (`YYYY-MM-DDTHH:MM:SSZ`).
-pub fn now_rfc3339_utc() -> String {
-    let secs = SystemTime::now()
+/// Returns the current UTC Unix timestamp in seconds.
+pub fn current_unix_secs() -> i64 {
+    SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
-    unix_secs_to_rfc3339_utc(secs)
+        .unwrap_or(0)
+}
+
+/// Returns the local timezone offset from UTC in seconds.
+pub fn local_tz_offset_secs() -> i32 {
+    chrono::Local::now().offset().local_minus_utc()
+}
+
+/// Returns the current UTC wall-clock timestamp formatted as RFC 3339 (`YYYY-MM-DDTHH:MM:SSZ`).
+pub fn now_rfc3339_utc() -> String {
+    unix_secs_to_rfc3339_utc(current_unix_secs())
 }
 
 /// Formats a Unix timestamp in seconds as RFC 3339 UTC (`YYYY-MM-DDTHH:MM:SSZ`).

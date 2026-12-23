@@ -147,6 +147,38 @@ fn writes_are_atomic_and_leave_no_temporary_files() {
 }
 
 #[test]
+fn write_atomic_fails_when_parent_directory_is_missing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let missing_dir = tmp.path().join("does/not/exist");
+    let target = missing_dir.join("file.txt");
+
+    let err = write_atomic(&target, b"hello").unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
+    assert!(!missing_dir.exists());
+    assert!(!target.exists());
+}
+
+#[test]
+fn write_atomic_ensuring_parent_creates_missing_parents_and_writes_atomically() {
+    let tmp = tempfile::tempdir().unwrap();
+    let parent = tmp.path().join("nested/deep/dir");
+    let target = parent.join("data.json");
+
+    assert!(!parent.exists());
+    write_atomic_ensuring_parent(&target, b"first").unwrap();
+    assert_eq!(fs::read(&target).unwrap(), b"first");
+
+    write_atomic_ensuring_parent(&target, b"second").unwrap();
+    assert_eq!(fs::read(&target).unwrap(), b"second");
+
+    let names: Vec<_> = fs::read_dir(&parent)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(names, ["data.json"]);
+}
+
+#[test]
 fn read_only_refuses_writes() {
     let (dir, _) = workspace();
     let ws = Workspace::open(dir.path(), true).unwrap();

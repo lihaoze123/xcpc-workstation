@@ -276,7 +276,7 @@ function UndoBar(props: { index: number; onUndo: () => void; onDismiss: () => vo
         {t("samples.deletedBanner", { num: String(props.index + 1).padStart(2, "0") })}
       </Text>
       <Btn label={t("common.undo")} variant="ghost" onPress={props.onUndo} />
-      <IconBtn icon="x" size="sm" tone="muted-foreground" onPress={props.onDismiss} />
+      <IconBtn icon="x" size="sm" tone="muted-foreground" tooltip={tip(t("common.close"))} onPress={props.onDismiss} />
     </View>
   );
 }

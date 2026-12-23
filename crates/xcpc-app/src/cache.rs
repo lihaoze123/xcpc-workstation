@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, LazyLock, Mutex};
+use std::sync::{Arc, Condvar, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use xcpc_convert::{Document, publish};
@@ -278,7 +278,7 @@ pub(crate) struct CachedCompile {
     pub(crate) doc: Document,
     pub(crate) report: publish::Report,
     /// Lazily computed span-free fingerprints per page (computed only when a page enters `view`).
-    pub(crate) fingerprints: Vec<Option<u128>>,
+    pub(crate) fingerprints: Vec<OnceLock<u128>>,
 }
 
 impl CachedCompile {
@@ -332,8 +332,8 @@ pub(crate) struct RenderedLayer {
 
 pub(crate) fn rasterize_cached(
     owner: u64,
-    active: &mut HashSet<String>,
-    cached: &mut CachedCompile,
+    active: &Mutex<HashSet<String>>,
+    cached: &CachedCompile,
     scale: f32,
     view: &[PreviewView],
     cancel: CancelToken<'_>,
@@ -347,7 +347,7 @@ pub(crate) fn rasterize_cached(
     });
     let start = Instant::now();
     let compiled = &cached.compiled;
-    let fingerprints = &mut cached.fingerprints;
+    let fingerprints = &cached.fingerprints;
     let page_count = compiled.page_count();
     let base = scale.min(BASE_SCALE);
 
@@ -368,7 +368,7 @@ pub(crate) fn rasterize_cached(
         if i >= page_count || !in_view.insert(i) {
             continue;
         }
-        fingerprints[i].get_or_insert_with(|| compiled.page_fingerprint(i).unwrap_or_default());
+        fingerprints[i].get_or_init(|| compiled.page_fingerprint(i).unwrap_or_default());
         if scale > base && part.width > 0.0 && part.height > 0.0 {
             let size = compiled.page_size(i).unwrap_or_default();
             let regions = tiles(part, scale, size);
@@ -414,7 +414,7 @@ pub(crate) fn rasterize_cached(
                 });
             };
             if in_view.contains(&i) {
-                let fingerprint = fp.expect("computed for in-view page");
+                let fingerprint = *fp.get().expect("computed for in-view page");
                 add(
                     format!("{owner}:{fingerprint:032x}@{base}"),
                     None,
@@ -428,7 +428,7 @@ pub(crate) fn rasterize_cached(
                         add(key, Some(region), scale, &mut layers);
                     }
                 }
-            } else if let Some(fingerprint) = *fp {
+            } else if let Some(&fingerprint) = fp.get() {
                 let prefix = format!("{owner}:{fingerprint:032x}@");
                 if let Some(key) = pixels.nearest(&prefix, scale) {
                     layers.push(PreviewLayer {
@@ -474,15 +474,17 @@ pub(crate) fn rasterize_cached(
     };
 
     {
+        // Always lock `active` before `PIXELS` to keep lock ordering consistent across threads.
+        let mut active_guard = active.lock().unwrap();
         let mut pixels = PIXELS.lock().unwrap();
         for item in rendered {
             pixels.insert(item.key, item.src, item.bytes, item.kind, owner);
         }
         if !cancelled {
-            *active = current_keys;
-            pixels.touch_all(active.iter());
+            *active_guard = current_keys;
+            pixels.touch_all(active_guard.iter());
         }
-        pixels.evict(active);
+        pixels.evict(&active_guard);
     }
 
     let render_ms = start.elapsed().as_secs_f64() * 1000.0;
@@ -525,8 +527,8 @@ pub(crate) fn rasterize_cached(
 /// every page and never mutates `active` so visible layers are never disturbed.
 pub(crate) fn prewarm_cached(
     owner: u64,
-    active: &HashSet<String>,
-    cached: &mut CachedCompile,
+    active: &Mutex<HashSet<String>>,
+    cached: &CachedCompile,
     scale: f32,
     neighbor_pages: &[u32],
     cancel: CancelToken<'_>,
@@ -541,7 +543,7 @@ pub(crate) fn prewarm_cached(
         })
     });
     let compiled = &cached.compiled;
-    let fingerprints = &mut cached.fingerprints;
+    let fingerprints = &cached.fingerprints;
     let page_count = compiled.page_count();
     let base = scale.min(BASE_SCALE);
 
@@ -555,8 +557,8 @@ pub(crate) fn prewarm_cached(
         if i >= page_count {
             continue;
         }
-        let fingerprint = *fingerprints[i]
-            .get_or_insert_with(|| compiled.page_fingerprint(i).unwrap_or_default());
+        let fingerprint =
+            *fingerprints[i].get_or_init(|| compiled.page_fingerprint(i).unwrap_or_default());
         let key = format!("{owner}:{fingerprint:032x}@{base}");
         let cached_hit = {
             let mut pixels = PIXELS.lock().unwrap();
@@ -579,7 +581,8 @@ pub(crate) fn prewarm_cached(
     let rendered = render(&cached.compiled, jobs, cancel);
     let count = rendered.len() as u32;
     if count > 0 {
-        let mut protected = active.clone();
+        // Clone `active` and drop its lock before acquiring `PIXELS` to prevent lock-order deadlocks.
+        let mut protected = active.lock().unwrap().clone();
         let mut pixels = PIXELS.lock().unwrap();
         for item in rendered {
             protected.insert(item.key.clone());

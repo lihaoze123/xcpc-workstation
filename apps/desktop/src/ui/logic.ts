@@ -3,6 +3,7 @@
 // the error wording of docs/design-system.md §7.3.
 
 import type {
+  ContestItemDetailJs,
   ExportBookStatusJs,
   FuzzyHitJs,
   PreviewDiagnostic,
@@ -226,6 +227,81 @@ export function dropIndex(slots: readonly { top: number; height: number }[], fro
 /** The contest labels `A..Z` for `n` problems. */
 export function labels(n: number): string[] {
   return Array.from({ length: Math.min(n, 26) }, (_, i) => String.fromCharCode(65 + i));
+}
+
+/**
+ * Whether a contest problem entry has any contest-level metadata or template-option overrides
+ * that will be cleared when removing it from the contest.
+ */
+export function hasContestItemOverrides(
+  item: Pick<
+    ContestItemDetailJs,
+    | "overriddenTitle"
+    | "overriddenTime"
+    | "overriddenMemory"
+    | "overriddenInput"
+    | "overriddenOutput"
+    | "overriddenShowMetadata"
+    | "overrideOptionsJson"
+  >,
+): boolean {
+  if (
+    item.overriddenTitle ||
+    item.overriddenTime ||
+    item.overriddenMemory ||
+    item.overriddenInput ||
+    item.overriddenOutput ||
+    item.overriddenShowMetadata
+  ) {
+    return true;
+  }
+  const raw = item.overrideOptionsJson?.trim();
+  if (!raw || raw === "{}") return false;
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object") return false;
+    return Object.values(parsed).some(
+      (ns) => ns != null && typeof ns === "object" && Object.keys(ns as Record<string, unknown>).length > 0,
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Computes the next Studio contest selection (`label` / `coverActive`) after removing
+ * `removedId` from the pre-removal `items` list.
+ *
+ * - If no problems remain, falls back to the contest cover when `hasCover` is true.
+ * - If the cover was active, stays on the cover.
+ * - If another problem was active, follows that same problem to its new relabelled slot.
+ * - If the removed problem itself was active, selects the adjacent problem (same index,
+ *   clamped to the last remaining problem).
+ */
+export function nextStudioContestSelectionAfterRemove(opts: {
+  items: readonly { id: string }[];
+  removedId: string;
+  activeProblemId: string | undefined;
+  coverActive: boolean;
+  hasCover: boolean;
+}): { label: string | undefined; coverActive: boolean } {
+  const remaining = opts.items.filter((i) => i.id !== opts.removedId);
+  if (remaining.length === 0) {
+    return { label: undefined, coverActive: opts.hasCover };
+  }
+  if (opts.coverActive) {
+    return { label: undefined, coverActive: true };
+  }
+  const ls = labels(remaining.length);
+  if (opts.activeProblemId && opts.activeProblemId !== opts.removedId) {
+    const keptIdx = remaining.findIndex((i) => i.id === opts.activeProblemId);
+    if (keptIdx >= 0) {
+      return { label: ls[keptIdx], coverActive: false };
+    }
+  }
+  const oldIdx = opts.items.findIndex((i) => i.id === opts.removedId);
+  const nextIdx = oldIdx < 0 ? 0 : Math.min(oldIdx, remaining.length - 1);
+  return { label: ls[nextIdx], coverActive: false };
 }
 
 // ── Samples ──────────────────────────────────────────────────────────────────
