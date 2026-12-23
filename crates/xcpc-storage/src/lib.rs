@@ -120,6 +120,53 @@ pub const TRAINING_DIFFICULTY_REL_PATH: &str = "training/difficulty.toml";
 /// Workspace-relative path of the custom 做题 groups (`training/practice-groups.json`).
 pub const PRACTICE_GROUPS_REL_PATH: &str = "training/practice-groups.json";
 
+/// Workspace-relative directory storing local advisory lock files (`.xcpc/cache/locks/`).
+/// Covered by `.gitignore` and ignored by the workspace file watcher.
+pub const WORKSPACE_LOCKS_DIR: &str = ".xcpc/cache/locks";
+
+/// RAII guard holding an exclusive OS advisory lock on a file under `.xcpc/cache/locks/`.
+///
+/// The lock file is intentionally left in place when unlocked to avoid inode-unlink races
+/// between concurrent callers.
+#[derive(Debug)]
+pub struct WorkspaceLock {
+    file: fs::File,
+}
+
+impl Drop for WorkspaceLock {
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
+}
+
+fn lock_file_name(scope: &str) -> String {
+    if !scope.is_empty()
+        && scope.len() <= 64
+        && scope
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return format!("{scope}.lock");
+    }
+    let prefix: String = scope
+        .chars()
+        .take(48)
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let hash = &content_hash(scope.as_bytes())[..12];
+    if prefix.is_empty() {
+        format!("lock-{hash}.lock")
+    } else {
+        format!("{prefix}-{hash}.lock")
+    }
+}
+
 /// Static workspace-level `AGENTS.md` written by [`init_workspace`] when absent.
 /// Once created, it belongs to the user and is never overwritten.
 pub const WORKSPACE_AGENTS_MD: &str = r#"# XCPC Workspace Guide
@@ -916,6 +963,31 @@ impl Workspace {
         self.read_only
     }
 
+    /// Acquires an exclusive OS advisory lock for `scope` under `.xcpc/cache/locks/`.
+    ///
+    /// Refuses read-only workspaces so no lock directory or file is created on disk.
+    pub fn lock_scope(&self, scope: &str) -> Result<WorkspaceLock> {
+        if self.read_only {
+            return Err(Error::ReadOnly);
+        }
+        let lock_rel = format!("{WORKSPACE_LOCKS_DIR}/{}", lock_file_name(scope));
+        let lock_path = self.resolve(&lock_rel)?;
+        if let Some(dir) = lock_path.parent() {
+            fs::create_dir_all(dir).map_err(|e| io(&lock_rel, e))?;
+            // Re-verify confinement after creating directories.
+            self.resolve(&lock_rel)?;
+        }
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&lock_path)
+            .map_err(|e| io(&lock_rel, e))?;
+        file.lock().map_err(|e| io(&lock_rel, e))?;
+        Ok(WorkspaceLock { file })
+    }
+
     /// Releases in-memory metadata, notes, and training log caches so idle memory
     /// can be reclaimed by the OS.
     pub fn clear_caches(&self) {
@@ -1037,6 +1109,7 @@ impl Workspace {
             path: TRAINING_LOGS_REL_PATH.to_owned(),
             message: msg,
         })?;
+        let _lock = self.lock_scope("training-logs")?;
         let mut updated = match self.read_text(TRAINING_LOGS_REL_PATH) {
             Ok(existing) => existing,
             Err(Error::NotFound(_)) => String::new(),
@@ -1070,6 +1143,7 @@ impl Workspace {
             message: e.to_string(),
         })?;
         text.push('\n');
+        let _lock = self.lock_scope("training-bindings")?;
         self.write(TRAINING_BINDINGS_REL_PATH, text.as_bytes())
     }
 
@@ -1108,6 +1182,7 @@ impl Workspace {
         difficulty: Option<Difficulty>,
     ) -> Result<()> {
         self.check_writable(TRAINING_DIFFICULTY_REL_PATH)?;
+        let _lock = self.lock_scope("training-difficulty")?;
         let existing = match self.read_text(TRAINING_DIFFICULTY_REL_PATH) {
             Ok(text) => text,
             Err(Error::NotFound(_)) => String::new(),
@@ -1166,6 +1241,7 @@ impl Workspace {
             message: e.to_string(),
         })?;
         text.push('\n');
+        let _lock = self.lock_scope("practice-groups")?;
         self.write(PRACTICE_GROUPS_REL_PATH, text.as_bytes())
     }
 

@@ -3456,6 +3456,86 @@ fn check_writable_rejects_directory_level_frozen_and_archived_entities() {
     }
 }
 
+#[test]
+fn concurrent_freeze_commit_yields_one_ok_and_one_already_frozen_with_intact_snapshot() {
+    let (dir, ws) = workspace();
+
+    let barrier = std::sync::Barrier::new(2);
+    let results: Vec<Result<Contest>> = std::thread::scope(|s| {
+        let h1 = s.spawn(|| {
+            let ws1 = Workspace::open(dir.path(), false).unwrap();
+            barrier.wait();
+            ws1.freeze_commit_with_templates("live", b"%PDF-1.4\n", None, None, None)
+        });
+        let h2 = s.spawn(|| {
+            let ws2 = Workspace::open(dir.path(), false).unwrap();
+            barrier.wait();
+            ws2.freeze_commit_with_templates("live", b"%PDF-1.4\n", None, None, None)
+        });
+        vec![h1.join().unwrap(), h2.join().unwrap()]
+    });
+
+    let ok_count = results.iter().filter(|r| r.is_ok()).count();
+    let already_frozen_count = results
+        .iter()
+        .filter(|r| matches!(r, Err(Error::AlreadyFrozen(id)) if id == "live"))
+        .count();
+    assert_eq!(ok_count, 1, "expected exactly 1 Ok, got {results:?}");
+    assert_eq!(
+        already_frozen_count, 1,
+        "expected exactly 1 AlreadyFrozen, got {results:?}"
+    );
+
+    let contest = ws.load_contest("live").unwrap();
+    assert!(contest.meta.frozen);
+    assert!(dir.path().join("contests/live/snapshot/live.pdf").is_file());
+    assert!(
+        dir.path()
+            .join("contests/live/snapshot/A/problem.toml")
+            .is_file()
+    );
+    assert!(dir.path().join(WORKSPACE_LOCKS_DIR).is_dir());
+}
+
+#[test]
+fn concurrent_append_training_log_retains_all_entries() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = init_workspace(dir.path()).unwrap();
+
+    let threads = 4usize;
+    let per_thread = 15usize;
+    let barrier = std::sync::Barrier::new(threads);
+
+    std::thread::scope(|s| {
+        for t in 0..threads {
+            let b = &barrier;
+            let root = dir.path();
+            s.spawn(move || {
+                let ws_t = Workspace::open(root, false).unwrap();
+                b.wait();
+                for i in 0..per_thread {
+                    let entry = TrainingLogEntry::for_problem(
+                        "2026-12-23T00:00:00Z",
+                        Some(format!("p-{t}-{i}")),
+                        None,
+                        xcpc_domain::TrainingLogStatus::Ac,
+                    );
+                    ws_t.append_training_log(&entry).unwrap();
+                }
+            });
+        }
+    });
+
+    let logs = ws.read_training_logs().unwrap();
+    assert_eq!(logs.len(), threads * per_thread);
+    let ids: HashSet<String> = logs.into_iter().filter_map(|e| e.problem_id).collect();
+    for t in 0..threads {
+        for i in 0..per_thread {
+            assert!(ids.contains(&format!("p-{t}-{i}")));
+        }
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn freeze_commit_rejects_symlinks_inside_problem_tree() {

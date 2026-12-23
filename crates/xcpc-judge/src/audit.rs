@@ -400,9 +400,9 @@ pub fn audit_contest(
             .map(|(_, p)| p.clone());
         let row = audit_single_problem(
             ws,
-            &contest.id,
+            Some(&contest.id),
             contest.meta.frozen,
-            &item.label,
+            Some(&item.label),
             &item.id,
             preloaded,
             opts,
@@ -458,21 +458,39 @@ pub fn audit_contest(
     })
 }
 
+/// Performs a read-only readiness audit for a single standalone problem `problem_id`.
+pub fn audit_problem(
+    ws: &Workspace,
+    problem_id: &str,
+    opts: &AuditOptions,
+) -> Result<ProblemAuditRow> {
+    ws.load_problem_meta(problem_id)?;
+    Ok(audit_single_problem(
+        ws, None, false, None, problem_id, None, opts,
+    ))
+}
+
 fn audit_single_problem(
     ws: &Workspace,
-    contest_id: &str,
+    contest_id: Option<&str>,
     is_frozen_contest: bool,
-    label: &str,
+    label: Option<&str>,
     slug: &str,
     preloaded: Option<xcpc_domain::Problem>,
     opts: &AuditOptions,
 ) -> ProblemAuditRow {
     let mut risk_flags = Vec::new();
+    let prefix = match label {
+        Some(lbl) => format!("题目 {lbl}（{slug}）"),
+        None => format!("题目「{slug}」"),
+    };
+    let label_owned = label.unwrap_or(slug).to_owned();
+    let problem_label = label.map(str::to_owned);
     let problem = match preloaded {
         Some(p) => p,
         None => {
-            let loaded = if is_frozen_contest {
-                let snap_dir = format!("contests/{contest_id}/snapshot/{label}");
+            let loaded = if is_frozen_contest && let (Some(cid), Some(lbl)) = (contest_id, label) {
+                let snap_dir = format!("contests/{cid}/snapshot/{lbl}");
                 ws.load_problem_at(slug, &snap_dir)
             } else {
                 ws.load_problem(slug)
@@ -483,12 +501,12 @@ fn audit_single_problem(
                     risk_flags.push(AuditRiskFlag {
                         level: AuditRiskLevel::Error,
                         code: "missing_problem".to_owned(),
-                        problem_label: Some(label.to_owned()),
+                        problem_label: problem_label.clone(),
                         problem_id: Some(slug.to_owned()),
-                        message: format!("题目 {label}（{slug}）无法加载：{e}"),
+                        message: format!("{prefix}无法加载：{e}"),
                     });
                     return ProblemAuditRow {
-                        label: label.to_owned(),
+                        label: label_owned,
                         problem_id: slug.to_owned(),
                         title: slug.to_owned(),
                         verification_status: VerificationStatus::Failed,
@@ -520,7 +538,7 @@ fn audit_single_problem(
         }
     };
 
-    let scope = resolve_package_scope(ws, slug, Some(contest_id)).ok();
+    let scope = resolve_package_scope(ws, slug, contest_id).ok();
     let prob_dir = scope
         .as_ref()
         .map(|s| s.problem_dir.clone())
@@ -540,20 +558,17 @@ fn audit_single_problem(
     let interactive = find_interactor_source(&prob_dir).is_some();
     let has_subtasks = !problem.meta.subtask.is_empty();
     // Checks inside a contest run under the contest's overridden limits.
-    let time_limit_ms = effective_run_limits(ws, slug, Some(contest_id))
+    let time_limit_ms = effective_run_limits(ws, slug, contest_id)
         .ok()
         .map(|l| l.time_limit_ms);
-    let limits_key = contest_limits_key(ws, slug, Some(contest_id))
-        .ok()
-        .flatten();
+    let limits_key = contest_limits_key(ws, slug, contest_id).ok().flatten();
     let limits_key = limits_key.as_deref();
 
-    let freshness = check_package_freshness_in(ws, slug, Some(contest_id)).unwrap_or(
-        PackageFreshness::Failed {
+    let freshness =
+        check_package_freshness_in(ws, slug, contest_id).unwrap_or(PackageFreshness::Failed {
             package_hash: String::new(),
             summary: "无法读取检查记录".to_owned(),
-        },
-    );
+        });
     let current_hash = if limits_key.is_none() {
         match &freshness {
             PackageFreshness::NotAPackage => String::new(),
@@ -581,27 +596,27 @@ fn audit_single_problem(
             risk_flags.push(AuditRiskFlag {
                 level: AuditRiskLevel::Error,
                 code: "package_stale".to_owned(),
-                problem_label: Some(label.to_owned()),
+                problem_label: problem_label.clone(),
                 problem_id: Some(slug.to_owned()),
-                message: format!("题目 {label}（{slug}）改动后还没重新检查"),
+                message: format!("{prefix}改动后还没重新检查"),
             });
         }
         PackageFreshness::Failed { summary, .. } => {
             risk_flags.push(AuditRiskFlag {
                 level: AuditRiskLevel::Error,
                 code: "package_failed".to_owned(),
-                problem_label: Some(label.to_owned()),
+                problem_label: problem_label.clone(),
                 problem_id: Some(slug.to_owned()),
-                message: format!("题目 {label}（{slug}）有问题：{summary}"),
+                message: format!("{prefix}有问题：{summary}"),
             });
         }
         PackageFreshness::Unverified { .. } => {
             risk_flags.push(AuditRiskFlag {
                 level: AuditRiskLevel::Error,
                 code: "package_unverified".to_owned(),
-                problem_label: Some(label.to_owned()),
+                problem_label: problem_label.clone(),
                 problem_id: Some(slug.to_owned()),
-                message: format!("题目 {label}（{slug}）还没检查"),
+                message: format!("{prefix}还没检查"),
             });
         }
         PackageFreshness::NotAPackage | PackageFreshness::VerifiedFresh { .. } => {}
@@ -652,18 +667,18 @@ fn audit_single_problem(
             risk_flags.push(AuditRiskFlag {
                 level: AuditRiskLevel::Warning,
                 code: "missing_independent_ac".to_owned(),
-                problem_label: Some(label.to_owned()),
+                problem_label: problem_label.clone(),
                 problem_id: Some(slug.to_owned()),
-                message: format!("题目 {label}（{slug}）只有标程，没有另一份正确解法互相印证"),
+                message: format!("{prefix}只有标程，没有另一份正确解法互相印证"),
             });
         }
         if wrong_solution_count == 0 {
             risk_flags.push(AuditRiskFlag {
                 level: AuditRiskLevel::Warning,
                 code: "missing_wrong_solution".to_owned(),
-                problem_label: Some(label.to_owned()),
+                problem_label: problem_label.clone(),
                 problem_id: Some(slug.to_owned()),
-                message: format!("题目 {label}（{slug}）没有错解，无法确认数据能卡掉错误做法"),
+                message: format!("{prefix}没有错解，无法确认数据能卡掉错误做法"),
             });
         }
     }
@@ -710,10 +725,10 @@ fn audit_single_problem(
             risk_flags.push(AuditRiskFlag {
                 level: AuditRiskLevel::Warning,
                 code: "tight_std_time_margin".to_owned(),
-                problem_label: Some(label.to_owned()),
+                problem_label: problem_label.clone(),
                 problem_id: Some(slug.to_owned()),
                 message: format!(
-                    "题目 {label}（{slug}）在 {} 时限下，标程最慢 {}（{:.0}%），超过阈值 {:.0}%",
+                    "{prefix}在 {} 时限下，标程最慢 {}（{:.0}%），超过阈值 {:.0}%",
                     format_seconds(tl_ms),
                     format_seconds(sm.std_max_time_ms),
                     std_time_ratio * 100.0,
@@ -727,10 +742,10 @@ fn audit_single_problem(
             risk_flags.push(AuditRiskFlag {
                 level: AuditRiskLevel::Warning,
                 code: "tight_ac_tle_margin".to_owned(),
-                problem_label: Some(label.to_owned()),
+                problem_label: problem_label.clone(),
                 problem_id: Some(slug.to_owned()),
                 message: format!(
-                    "题目 {label}（{slug}）最慢的正确解法和最快的超时解法用时太接近（只差 {margin:.2} 倍，低于 {:.2} 倍阈值）",
+                    "{prefix}最慢的正确解法和最快的超时解法用时太接近（只差 {margin:.2} 倍，低于 {:.2} 倍阈值）",
                     opts.min_ac_tle_margin_ratio
                 ),
             });
@@ -741,10 +756,10 @@ fn audit_single_problem(
             risk_flags.push(AuditRiskFlag {
                 level: AuditRiskLevel::Warning,
                 code: "excessive_cumulative_std_time".to_owned(),
-                problem_label: Some(label.to_owned()),
+                problem_label: problem_label.clone(),
                 problem_id: Some(slug.to_owned()),
                 message: format!(
-                    "题目 {label}（{slug}）标程跑完全部数据要 {:.1} 秒，超过 {:.1} 秒，评测会排队",
+                    "{prefix}标程跑完全部数据要 {:.1} 秒，超过 {:.1} 秒，评测会排队",
                     cum as f64 / 1000.0,
                     opts.max_cumulative_std_ms as f64 / 1000.0
                 ),
@@ -782,10 +797,10 @@ fn audit_single_problem(
         risk_flags.push(AuditRiskFlag {
             level: AuditRiskLevel::Warning,
             code: "large_test_file".to_owned(),
-            problem_label: Some(label.to_owned()),
+            problem_label: problem_label.clone(),
             problem_id: Some(slug.to_owned()),
             message: format!(
-                "题目 {label}（{slug}）的数据 {} 有 {mb:.1} MiB，超过 {limit_mb:.0} MiB",
+                "{prefix}的数据 {} 有 {mb:.1} MiB，超过 {limit_mb:.0} MiB",
                 max_test_file_name.as_deref().unwrap_or("test")
             ),
         });
@@ -825,9 +840,9 @@ fn audit_single_problem(
                     risk_flags.push(AuditRiskFlag {
                         level: AuditRiskLevel::Warning,
                         code: "sanitizer_ub_found".to_owned(),
-                        problem_label: Some(label.to_owned()),
+                        problem_label: problem_label.clone(),
                         problem_id: Some(slug.to_owned()),
-                        message: format!("题目 {label}（{slug}）内存检查发现 {fc} 处问题"),
+                        message: format!("{prefix}内存检查发现 {fc} 处问题"),
                     });
                     SanitizerAuditStatus::Failed
                 }
@@ -854,25 +869,22 @@ fn audit_single_problem(
         risk_flags.push(AuditRiskFlag {
             level: AuditRiskLevel::Error,
             code: "lint_errors".to_owned(),
-            problem_label: Some(label.to_owned()),
+            problem_label: problem_label.clone(),
             problem_id: Some(slug.to_owned()),
-            message: format!("题目 {label}（{slug}）的题面有 {} 处错误", lint.error_count),
+            message: format!("{prefix}的题面有 {} 处错误", lint.error_count),
         });
     } else if lint.warning_count > 0 {
         risk_flags.push(AuditRiskFlag {
             level: AuditRiskLevel::Warning,
             code: "lint_warnings".to_owned(),
-            problem_label: Some(label.to_owned()),
+            problem_label: problem_label.clone(),
             problem_id: Some(slug.to_owned()),
-            message: format!(
-                "题目 {label}（{slug}）的题面、题解或样例有 {} 处提醒",
-                lint.warning_count
-            ),
+            message: format!("{prefix}的题面、题解或样例有 {} 处提醒", lint.warning_count),
         });
     }
 
     ProblemAuditRow {
-        label: label.to_owned(),
+        label: label_owned,
         problem_id: slug.to_owned(),
         title: problem.meta.title,
         verification_status,

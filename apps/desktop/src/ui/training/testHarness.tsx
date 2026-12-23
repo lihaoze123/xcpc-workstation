@@ -3,9 +3,11 @@
 // ManualLogModal submission and SubmissionsTab interactions.
 
 import "../theme";
-import { mount, signal, Storage, Text, View } from "nsh";
+import { cleanup, mount, signal, Storage, Text, View } from "nsh";
 import { languagePref } from "../i18n";
 import { ScheduleView } from "../info/ScheduleView";
+import { practiceRevision, preview } from "../store";
+import { currentToast, dismissToast } from "../Toast";
 import { TrainingView } from "../TrainingView";
 import { setOjPlatformsMetadata } from "./difficultyState";
 import { DifficultyCard } from "./DifficultyCard";
@@ -627,6 +629,110 @@ function makeSampleProgression(): TrainingProgression {
   };
 }
 
+function makeEmptyPractice(): PracticeView {
+  return { vp_groups: [], contest_groups: [], loose: [], done: [] };
+}
+
+type Deferred<T> = {
+  promise: Promise<T>;
+  resolve: (value: T) => void;
+  reject: (reason?: unknown) => void;
+};
+
+function createDeferred<T>(): Deferred<T> {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+type NativeReport = { ok: boolean; reportJson?: string | null; error?: string | null; code?: string | null };
+
+function AsyncStatesHarness() {
+  const dashCalls = signal(0);
+  const pracCalls = signal(0);
+  const dashQueue: Deferred<NativeReport>[] = [];
+  const pracQueue: Deferred<NativeReport>[] = [];
+
+  const origDash = preview.trainingDashboardAsync;
+  const origPrac = preview.trainingPracticeAsync;
+  dismissToast();
+
+  (preview as unknown as { trainingDashboardAsync: (win: unknown, year: unknown, minDiff: unknown) => Promise<NativeReport> }).trainingDashboardAsync = (_win, year) => {
+    if (year != null) {
+      return Promise.resolve({ ok: true, reportJson: null });
+    }
+    const d = createDeferred<NativeReport>();
+    dashQueue.push(d);
+    dashCalls.set(dashCalls() + 1);
+    return d.promise;
+  };
+  (preview as unknown as { trainingPracticeAsync: (...args: unknown[]) => Promise<NativeReport> }).trainingPracticeAsync = () => {
+    const d = createDeferred<NativeReport>();
+    pracQueue.push(d);
+    pracCalls.set(pracCalls() + 1);
+    return d.promise;
+  };
+
+  cleanup(() => {
+    (preview as unknown as { trainingDashboardAsync: typeof origDash }).trainingDashboardAsync = origDash;
+    (preview as unknown as { trainingPracticeAsync: typeof origPrac }).trainingPracticeAsync = origPrac;
+    dismissToast();
+  });
+
+  const latestDash = () => dashQueue[dashQueue.length - 1];
+  const latestPrac = () => pracQueue[pracQueue.length - 1];
+
+  return (
+    <View style={{ flex: 1, height: "100%", minHeight: 0, overflow: "hidden", flexDirection: "column" }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: SPACE[4], padding: SPACE[4] }}>
+        <Text testID="harness-dash-calls" style={{ fontSize: FONT_SIZE.micro }} class="text-foreground">
+          {`dash:${dashCalls()}`}
+        </Text>
+        <Text testID="harness-prac-calls" style={{ fontSize: FONT_SIZE.micro }} class="text-foreground">
+          {`prac:${pracCalls()}`}
+        </Text>
+        <Text testID="harness-toast-text" style={{ fontSize: FONT_SIZE.micro }} class="text-foreground">
+          {currentToast()?.text ?? ""}
+        </Text>
+        <Text testID="harness-toast-details" style={{ fontSize: FONT_SIZE.micro }} class="text-foreground">
+          {currentToast()?.details ?? ""}
+        </Text>
+        <View testID="harness-dash-resolve-populated" onPress={() => latestDash()?.resolve({ ok: true, reportJson: JSON.stringify(makeSampleDashboard()) })}><Text style={{ fontSize: FONT_SIZE.micro }}>dp</Text></View>
+        <View testID="harness-dash-resolve-777" onPress={() => {
+          const d = makeSampleDashboard();
+          latestDash()?.resolve({ ok: true, reportJson: JSON.stringify({ ...d, kpi: { ...d.kpi, total_ac: 777 } }) });
+        }}><Text style={{ fontSize: FONT_SIZE.micro }}>d777</Text></View>
+        <View testID="harness-dash-resolve-first-111" onPress={() => {
+          const d = makeSampleDashboard();
+          dashQueue[dashQueue.length - 2]?.resolve({ ok: true, reportJson: JSON.stringify({ ...d, kpi: { ...d.kpi, total_ac: 111 } }) });
+        }}><Text style={{ fontSize: FONT_SIZE.micro }}>d111</Text></View>
+        <View testID="harness-dash-reject-prev" onPress={() => dashQueue[dashQueue.length - 2]?.reject(new Error("stale failure"))}><Text style={{ fontSize: FONT_SIZE.micro }}>drp</Text></View>
+        <View testID="harness-dash-resolve-empty" onPress={() => latestDash()?.resolve({ ok: true, reportJson: JSON.stringify(makeEmptyDashboard()) })}><Text style={{ fontSize: FONT_SIZE.micro }}>de</Text></View>
+        <View testID="harness-dash-fail-ok" onPress={() => latestDash()?.resolve({ ok: false, code: "io", error: "db locked" })}><Text style={{ fontSize: FONT_SIZE.micro }}>df</Text></View>
+        <View testID="harness-dash-missing-json" onPress={() => latestDash()?.resolve({ ok: true, reportJson: null })}><Text style={{ fontSize: FONT_SIZE.micro }}>dm</Text></View>
+        <View testID="harness-dash-reject" onPress={() => latestDash()?.reject(new Error("sync db timeout"))}><Text style={{ fontSize: FONT_SIZE.micro }}>dr</Text></View>
+        <View testID="harness-prac-resolve-populated" onPress={() => latestPrac()?.resolve({ ok: true, reportJson: JSON.stringify(makeSamplePractice()) })}><Text style={{ fontSize: FONT_SIZE.micro }}>pp</Text></View>
+        <View testID="harness-prac-resolve-empty" onPress={() => latestPrac()?.resolve({ ok: true, reportJson: JSON.stringify(makeEmptyPractice()) })}><Text style={{ fontSize: FONT_SIZE.micro }}>pe</Text></View>
+        <View testID="harness-prac-fail-ok" onPress={() => latestPrac()?.resolve({ ok: false, error: "sync conflict" })}><Text style={{ fontSize: FONT_SIZE.micro }}>pf</Text></View>
+        <View testID="harness-prac-missing-json" onPress={() => latestPrac()?.resolve({ ok: true, reportJson: null })}><Text style={{ fontSize: FONT_SIZE.micro }}>pm</Text></View>
+        <View testID="harness-prac-reject" onPress={() => latestPrac()?.reject(new Error("workspace unavailable"))}><Text style={{ fontSize: FONT_SIZE.micro }}>pr</Text></View>
+        <View testID="harness-prac-reload" onPress={() => practiceRevision.set(practiceRevision() + 1)}><Text style={{ fontSize: FONT_SIZE.micro }}>prel</Text></View>
+      </View>
+      <TrainingView
+        active
+        fetchOjSources={() => [{ id: "codeforces", name: "Codeforces", handle: "" }]}
+        fetchContests={() => []}
+        fetchSubmissions={() => ({ total: 0, offset: 0, limit: 50, items: [] })}
+        fetchProgression={() => makeSampleProgression()}
+      />
+    </View>
+  );
+}
+
 function TrainingTestHarness() {
   languagePref.set("zh-CN");
   const mode = signal("");
@@ -805,6 +911,7 @@ function TrainingTestHarness() {
               ...makeSampleDashboard(),
               window: w,
             })}
+            fetchPractice={() => makeEmptyPractice()}
             fetchProgression={() => liveProgression}
             setSkillStatus={(nodeId: string, status: SkillManualStatus) => {
               liveProgression = applyOptimisticSkillStatus(liveProgression, nodeId, status);
@@ -906,7 +1013,7 @@ function TrainingTestHarness() {
 
       <If when={mode() === "overview"}>
         <OverviewTab
-          data={makeSampleDashboard()}
+          data={{ status: "ready", data: makeSampleDashboard() }}
           window={win()}
           onDrilldownLevel={() => {}}
           onDrilldownTag={() => {}}
@@ -916,17 +1023,20 @@ function TrainingTestHarness() {
       <If when={mode() === "local-overview"}>
         <OverviewTab
           data={{
-            ...makeSampleDashboard(),
-            has_local_records: true,
-            local_solved_count: 3,
-            accounts: [],
-            rating_series: [],
-            kpi: {
-              ...makeSampleDashboard().kpi,
-              total_ac: 3,
-              total_submissions: 3,
-              window_ac: 3,
-              window_submissions: 3,
+            status: "ready",
+            data: {
+              ...makeSampleDashboard(),
+              has_local_records: true,
+              local_solved_count: 3,
+              accounts: [],
+              rating_series: [],
+              kpi: {
+                ...makeSampleDashboard().kpi,
+                total_ac: 3,
+                total_submissions: 3,
+                window_ac: 3,
+                window_submissions: 3,
+              },
             },
           }}
           hasConfiguredAccounts={false}
@@ -939,18 +1049,21 @@ function TrainingTestHarness() {
       <If when={mode() === "empty"}>
         <OverviewTab
           data={{
-            ...makeSampleDashboard(),
-            has_local_records: false,
-            local_solved_count: 0,
-            accounts: [],
-            kpi: {
-              ...makeSampleDashboard().kpi,
-              total_submissions: 0,
-              total_ac: 0,
-              window_ac: 0,
-              window_submissions: 0,
+            status: "ready",
+            data: {
+              ...makeSampleDashboard(),
+              has_local_records: false,
+              local_solved_count: 0,
+              accounts: [],
+              kpi: {
+                ...makeSampleDashboard().kpi,
+                total_submissions: 0,
+                total_ac: 0,
+                window_ac: 0,
+                window_submissions: 0,
+              },
+              rating_series: [],
             },
-            rating_series: [],
           }}
           ojSources={[
             { id: "codeforces", name: "Codeforces", handle: "" },
@@ -962,6 +1075,10 @@ function TrainingTestHarness() {
           onDrilldownTag={() => {}}
           onOpenManualLog={() => openedRecord.set("manual-log-opened")}
         />
+      </If>
+
+      <If when={mode() === "async-states"}>
+        <AsyncStatesHarness />
       </If>
 
       <If when={mode() === "native-difficulty"}>

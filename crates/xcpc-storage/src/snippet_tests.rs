@@ -396,3 +396,99 @@ fn example_workspaces_seed_snippets_and_trd_and_watcher_observes_them() {
         "watcher should report snippets/ external edits"
     );
 }
+
+#[test]
+fn concurrent_freeze_trd_yields_one_ok_and_one_already_frozen() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = init_example_workspace(dir.path()).unwrap();
+
+    let barrier = std::sync::Barrier::new(2);
+    let results: Vec<crate::Result<xcpc_domain::TrdFreezeResult>> = std::thread::scope(|s| {
+        let h1 = s.spawn(|| {
+            let ws1 = crate::Workspace::open(dir.path(), false).unwrap();
+            let statuses = BTreeMap::new();
+            barrier.wait();
+            ws1.freeze_trd("icpc-regional", false, &statuses, None, Some(b"%PDF-1.4\n"))
+        });
+        let h2 = s.spawn(|| {
+            let ws2 = crate::Workspace::open(dir.path(), false).unwrap();
+            let statuses = BTreeMap::new();
+            barrier.wait();
+            ws2.freeze_trd("icpc-regional", false, &statuses, None, Some(b"%PDF-1.4\n"))
+        });
+        vec![h1.join().unwrap(), h2.join().unwrap()]
+    });
+
+    let ok_count = results.iter().filter(|r| r.is_ok()).count();
+    let already_frozen_count = results
+        .iter()
+        .filter(|r| matches!(r, Err(Error::TrdAlreadyFrozen(id)) if id == "icpc-regional"))
+        .count();
+    assert_eq!(ok_count, 1, "expected 1 Ok, got {results:?}");
+    assert_eq!(
+        already_frozen_count, 1,
+        "expected 1 TrdAlreadyFrozen, got {results:?}"
+    );
+
+    let trd = ws.load_trd("icpc-regional").unwrap();
+    assert!(trd.meta.frozen);
+    assert!(
+        dir.path()
+            .join("trds/icpc-regional/snapshot/icpc-regional.pdf")
+            .is_file()
+    );
+    assert!(
+        dir.path()
+            .join("trds/icpc-regional/snapshot/snippets/dsu/code.hpp")
+            .is_file()
+    );
+}
+
+#[test]
+fn freeze_trd_rejects_bundle_traversal_and_cleans_staging_dir() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = init_example_workspace(dir.path()).unwrap();
+
+    // Seed a sentinel file in a pre-existing non-frozen snapshot dir to confirm failed freeze
+    // leaves prior state untouched.
+    let sentinel = dir.path().join("trds/icpc-regional/snapshot/sentinel.txt");
+    fs::create_dir_all(sentinel.parent().unwrap()).unwrap();
+    fs::write(&sentinel, b"prior").unwrap();
+
+    let mut bad_bundle = BTreeMap::new();
+    bad_bundle.insert("../escape.typ".to_owned(), b"pwn".to_vec());
+    let archive = SnapshotTemplateArchive {
+        meta: SnapshotTemplateMeta {
+            template: "trd-compact".to_owned(),
+            ..Default::default()
+        },
+        plugin_bundle_files: bad_bundle,
+        ..Default::default()
+    };
+
+    let err = ws
+        .freeze_trd(
+            "icpc-regional",
+            false,
+            &BTreeMap::new(),
+            Some(&archive),
+            Some(b"%PDF-1.4\n"),
+        )
+        .unwrap_err();
+    assert!(
+        matches!(err, Error::PathEscape(_)),
+        "expected PathEscape, got {err:?}"
+    );
+
+    // TRD remains unfrozen, prior sentinel is untouched, and no temp staging dir remains.
+    assert!(!ws.load_trd("icpc-regional").unwrap().meta.frozen);
+    assert_eq!(fs::read(&sentinel).unwrap(), b"prior");
+    assert!(!dir.path().join("trds/icpc-regional/escape.typ").exists());
+    for entry in fs::read_dir(dir.path().join("trds/icpc-regional")).unwrap() {
+        let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+        assert!(
+            !name.starts_with(".snapshot.tmp-"),
+            "leftover staging dir found: {name}"
+        );
+    }
+}

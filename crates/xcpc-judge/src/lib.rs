@@ -25,7 +25,7 @@ pub use audit::{
     ContestAuditReport, ContestAuditSummary, DEFAULT_MAX_CUMULATIVE_STD_MS,
     DEFAULT_MAX_SINGLE_FILE_BYTES, DEFAULT_MAX_STD_TIME_RATIO, DEFAULT_MIN_AC_TLE_MARGIN_RATIO,
     ProblemAuditRow, ProblemLintSummary, SanitizerAuditStatus, SelfTestAuditStatus,
-    VerificationStatus, audit_contest, render_contest_audit_markdown,
+    VerificationStatus, audit_contest, audit_problem, render_contest_audit_markdown,
 };
 pub use build::{
     BatchBuildEvent, BatchBuildItemResult, BatchBuildItemStatus, BatchBuildReport, BuildOptions,

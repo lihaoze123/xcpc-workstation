@@ -1,8 +1,18 @@
 // Types & helpers for the Phase 4B Training space.
 import { hexToOklch, oklchToHex } from "../oklch";
+import type { UiError } from "../store";
 import { activeThemePalette } from "../theme";
 import type { BoardMedal, VpSession } from "../info/types";
 
+/**
+ * Discriminated async resource state for Training tabs.
+ * `loading` and `error` may carry optional stale `data` during background reloads
+ * so existing views stay visible without flashing a full-page spinner or blanking out.
+ */
+export type AsyncData<T, E = UiError> =
+  | { status: "loading"; data?: T }
+  | { status: "ready"; data: T }
+  | { status: "error"; error: E; data?: T };
 
 export type TimeWindow = "30d" | "90d" | "year" | "all";
 export type TrainingTab = "overview" | "practice" | "skills" | "achievements";

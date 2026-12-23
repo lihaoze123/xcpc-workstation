@@ -16,10 +16,11 @@ import { Icon as NshIcon } from "nsh-icon";
 import { RadioReceiver } from "nsh-icon-lucide";
 import { Preview } from "xcpc-workstation/native";
 import { activePracticeSelection } from "../ai/activeObjectStore";
+import { ErrorDisplay } from "../ErrorDisplay";
 import { resolveLocalized, t } from "../i18n";
 import { Icon } from "../Icon";
 import { Btn, Chevron, DifficultyDot, FOCUS_RING, IconBtn, SearchInput, Segmented, tip, TruncText } from "../kit";
-import { EmptyState, FilterEmpty, SectionEmpty, Toolbar, WithSidebar } from "../layout";
+import { EmptyState, FilterEmpty, PageLoading, SectionEmpty, Toolbar, WithSidebar } from "../layout";
 import { TriCheckbox } from "../library/cells";
 import { headerCheckboxState, sectionDifficulty, type CheckboxTriState } from "../logic";
 import { AppMenu, type MenuEntry } from "../Menu";
@@ -42,7 +43,7 @@ import {
 } from "./practiceGroups";
 import { problemIdentity } from "./problemIdentity";
 import type { ProblemSheetState } from "./progressionLogic";
-import { isPracticeDone, platformDisplayName, practiceMatches, type PracticeStatus, type PracticeView } from "./types";
+import { isPracticeDone, platformDisplayName, practiceMatches, type AsyncData, type PracticeStatus, type PracticeView } from "./types";
 import { GroupNameModal, PracticeBatchBar } from "./PracticeGroupsUi";
 import { PracticeDetailPane, type VpGroupDetailContext } from "./PracticeDetailPane";
 import { difficultyDesktopItems } from "../difficultyMenu";
@@ -574,7 +575,8 @@ export function dedupeAndNormalizePracticeEntries(entries: readonly PracticeEntr
 }
 
 export function PracticeTab(props: {
-  data: PracticeView | undefined;
+  data: AsyncData<PracticeView>;
+  onRetry?: () => void;
   /** S1: Problem sheets merged into Practice left sidebar. */
   sheets?: readonly ProblemSheetState[];
   query: string;
@@ -625,8 +627,12 @@ export function PracticeTab(props: {
   let listRef: ListRef | undefined;
   const searching = () => Boolean(props.query.trim());
 
+  const practiceData = () => props.data.data;
+  const isInitialLoading = () => props.data.status === "loading" && props.data.data === undefined;
+  const initialError = () => (props.data.status === "error" && props.data.data === undefined ? props.data.error : undefined);
+
   const sheetsList = computed(() => props.sheets ?? []);
-  const customGroups = computed(() => props.data?.custom_groups ?? []);
+  const customGroups = computed(() => practiceData()?.custom_groups ?? []);
   const groupNames = computed(() => customGroups().map((g) => g.name));
   const groupOfKey = computed(() => {
     const m = new Map<string, string>();
@@ -634,7 +640,7 @@ export function PracticeTab(props: {
     return m;
   });
 
-  const all = computed(() => dedupeAndNormalizePracticeEntries(practiceEntries(props.data, { sheetOf: props.sheetOf, isEn: isEn() })));
+  const all = computed(() => dedupeAndNormalizePracticeEntries(practiceEntries(practiceData(), { sheetOf: props.sheetOf, isEn: isEn() })));
   const allByKey = computed(() => {
     const m = new Map<string, PracticeEntry>();
     for (const e of all()) m.set(e.key.toLowerCase(), e);
@@ -675,7 +681,7 @@ export function PracticeTab(props: {
       string,
       { key: string; title: string; count: number; sessionId?: string; contestId?: string; bindingUrl?: string | null; active?: boolean }
     >();
-    for (const g of props.data?.vp_groups ?? []) {
+    for (const g of practiceData()?.vp_groups ?? []) {
       const key = `board:${g.contest_id}`;
       map.set(key, {
         key,
@@ -687,7 +693,7 @@ export function PracticeTab(props: {
         active: g.active,
       });
     }
-    for (const c of props.data?.contest_groups ?? []) {
+    for (const c of practiceData()?.contest_groups ?? []) {
       if (!map.has(c.key)) {
         map.set(c.key, { key: c.key, title: c.title, count: countFor(c.key) });
       }
@@ -812,7 +818,7 @@ export function PracticeTab(props: {
       targetContestId = entryVp.contestId;
     }
     if (!targetContestId) return null;
-    const g = props.data?.vp_groups.find((x) => x.contest_id === targetContestId);
+    const g = practiceData()?.vp_groups.find((x) => x.contest_id === targetContestId);
     if (!g) return null;
     const isRunning = Boolean(g.active || (curRun && curRun.contest_id === g.contest_id && curRun.ended_at == null));
     return {
@@ -1049,7 +1055,7 @@ export function PracticeTab(props: {
         return;
       }
     }
-    if (!props.data) return;
+    if (!practiceData()) return;
     if (focus.problemKey) {
       const needle = focus.problemKey.trim().toLowerCase();
       const match = all().find(
@@ -1404,6 +1410,29 @@ export function PracticeTab(props: {
       style={{ flex: 1, minHeight: 0, flexDirection: "column" }}
     >
       <If
+        when={!isInitialLoading()}
+        else={<PageLoading active testID="training-practice-loading" />}
+      >
+      <If
+        when={!initialError()}
+        else={
+          <View
+            testID="training-practice-error"
+            style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: SPACE[24], paddingBottom: SPACE[32], gap: SPACE[16] }}
+          >
+            <ErrorDisplay error={initialError()} align="center" />
+            <If when={props.onRetry}>
+              <Btn
+                testID="training-practice-retry"
+                label={t("training.progression.retry")}
+                variant="primary"
+                onPress={() => props.onRetry?.()}
+              />
+            </If>
+          </View>
+        }
+      >
+      <If
         when={!isEmpty()}
         else={
           <EmptyState
@@ -1733,6 +1762,8 @@ export function PracticeTab(props: {
             />
           </View>
         </WithSidebar>
+      </If>
+      </If>
       </If>
 
       <BindUrlModal

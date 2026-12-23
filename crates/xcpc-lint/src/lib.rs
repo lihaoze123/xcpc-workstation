@@ -23,7 +23,7 @@ use std::fs;
 
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use serde::{Deserialize, Serialize};
-use xcpc_domain::{AttachmentSpec, Language, SectionKind, recognize_section};
+use xcpc_domain::{AttachmentSpec, CheckStage, Language, SectionKind, recognize_section};
 use xcpc_judge::{AuditLintFinding, PackageFreshness, ProblemLintSummary};
 use xcpc_storage::{Contest, Error, Workspace};
 
@@ -95,10 +95,10 @@ pub struct LintOptions<'a> {
     pub check_editorial: bool,
     /// Optional unsaved editor buffer `(workspace_relative_path, text)` overlaying disk.
     pub unsaved: Option<(&'a str, &'a str)>,
-    /// Skip static package freshness hashing (`tests/`, `samples/`, etc.).
-    /// Used by interactive desktop preview (whose HUD filters out `package_*` findings);
-    /// `xcpc check` and `freeze_contest` always keep this `false`.
-    pub skip_package_freshness: bool,
+    /// Quality gate stage controlling package freshness severity (`Draft` downgrades
+    /// `package_unverified` and `package_stale` to warnings; `Ready`/`Release` keep them
+    /// as blocking errors).
+    pub stage: CheckStage,
 }
 
 /// Validates and normalizes an image URL referenced inside `problem_dir` into a
@@ -177,7 +177,7 @@ pub fn lint_problem(
 
 /// Collects per-problem lint summaries for all problems in a contest, configured for
 /// contest readiness auditing (`check_editorial: true`, `language: Some(contest.meta.language)`,
-/// `skip_package_freshness: true`, and `package_*` findings filtered out because
+/// `stage: CheckStage::Draft`, and `package_*` findings filtered out because
 /// `xcpc_judge::audit_contest` audits package freshness directly with richer context).
 pub fn collect_contest_audit_lint(
     ws: &Workspace,
@@ -187,7 +187,7 @@ pub fn collect_contest_audit_lint(
         language: Some(contest.meta.language),
         check_editorial: true,
         unsaved: None,
-        skip_package_freshness: true,
+        stage: CheckStage::Draft,
     };
 
     let mut lint_by_problem: BTreeMap<String, ProblemLintSummary> = BTreeMap::new();
@@ -412,8 +412,8 @@ fn lint_problem_dir(
 
     // 4. Static package freshness check (never compiles or executes anything).
     //    Frozen contest snapshots exclude package files and are already frozen.
-    if !is_snapshot && !opts.skip_package_freshness {
-        lint_package_freshness(ws, contest_id, problem_id, label, dir, findings);
+    if !is_snapshot {
+        lint_package_freshness(ws, contest_id, problem_id, label, dir, opts.stage, findings);
     }
 
     Ok(())
@@ -561,18 +561,23 @@ fn lint_package_freshness(
     problem_id: &str,
     label: Option<&str>,
     dir: &str,
+    stage: CheckStage,
     findings: &mut Vec<Finding>,
 ) {
     let prefix = match label {
         Some(lbl) => format!("题目 {lbl}（{problem_id}）"),
         None => format!("题目「{problem_id}」"),
     };
+    let freshness_severity = match stage {
+        CheckStage::Draft => Severity::Warning,
+        CheckStage::Ready | CheckStage::Release => Severity::Error,
+    };
     let meta_rel = format!("{dir}/problem.toml");
     match xcpc_judge::check_package_freshness_in(ws, problem_id, contest_id) {
         Ok(PackageFreshness::NotAPackage | PackageFreshness::VerifiedFresh { .. }) => {}
         Ok(PackageFreshness::Unverified { .. }) => {
             findings.push(Finding {
-                severity: Severity::Error,
+                severity: freshness_severity,
                 code: code::PACKAGE_UNVERIFIED.to_owned(),
                 message: format!("{prefix}的测试数据还没检查，请先检查"),
                 file: Some(meta_rel),
@@ -582,7 +587,7 @@ fn lint_package_freshness(
         }
         Ok(PackageFreshness::Stale { .. }) => {
             findings.push(Finding {
-                severity: Severity::Error,
+                severity: freshness_severity,
                 code: code::PACKAGE_STALE.to_owned(),
                 message: format!("{prefix}改动后还没重新检查，请重新检查"),
                 file: Some(meta_rel),
@@ -1631,7 +1636,7 @@ mod tests {
     }
 
     #[test]
-    fn lint_problem_skip_package_freshness_skips_package_checks() {
+    fn lint_problem_draft_stage_downgrades_unverified_and_stale_to_warnings() {
         let (dir, ws) = scratch_ws();
         write_problem(dir.path(), "pkg", "## Input\nx\n## Output\ny\n", None);
         fs::create_dir_all(dir.path().join("problems/pkg/solutions")).unwrap();
@@ -1641,20 +1646,99 @@ mod tests {
         )
         .unwrap();
 
-        let with_pkg = lint_problem(&ws, "pkg", &LintOptions::default()).unwrap();
+        // Ready (default): package_unverified is an Error.
+        let ready = lint_problem(&ws, "pkg", &LintOptions::default()).unwrap();
         assert!(
-            with_pkg.iter().any(|f| f.code == code::PACKAGE_UNVERIFIED),
-            "{with_pkg:#?}"
+            ready
+                .iter()
+                .any(|f| f.code == code::PACKAGE_UNVERIFIED && f.severity == Severity::Error),
+            "{ready:#?}"
         );
 
-        let opts = LintOptions {
-            skip_package_freshness: true,
+        // Draft: package_unverified is downgraded to a Warning (non-blocking).
+        let draft_opts = LintOptions {
+            stage: CheckStage::Draft,
             ..LintOptions::default()
         };
-        let without_pkg = lint_problem(&ws, "pkg", &opts).unwrap();
+        let draft = lint_problem(&ws, "pkg", &draft_opts).unwrap();
         assert!(
-            without_pkg.is_empty(),
-            "skip_package_freshness should omit package_* findings: {without_pkg:#?}"
+            draft
+                .iter()
+                .any(|f| f.code == code::PACKAGE_UNVERIFIED && f.severity == Severity::Warning),
+            "Draft stage should downgrade package_unverified to warning: {draft:#?}"
+        );
+        assert!(
+            !draft.iter().any(Finding::is_error),
+            "Draft stage should have no blocking errors for unverified package: {draft:#?}"
+        );
+
+        // Seed a stale verified report -> Ready emits Error, Draft emits Warning.
+        let verified_path = xcpc_judge::verified_report_path_for(&ws, "pkg");
+        fs::create_dir_all(verified_path.parent().unwrap()).unwrap();
+        let stale_report = xcpc_judge::BuildReport {
+            problem_id: "pkg".to_owned(),
+            package_hash: "outdated-hash".to_owned(),
+            mode: xcpc_judge::BuildMode::Verify,
+            verified: true,
+            ok: true,
+            subset: false,
+            built_at_epoch_secs: 1_700_000_000,
+            compiler: None,
+            checker: "wcmp".to_owned(),
+            interactive: false,
+            grader: None,
+            sample_grader: None,
+            grader_headers: Vec::new(),
+            runs: 1,
+            subtasks: Vec::new(),
+            total_score: None,
+            compile_failures: Vec::new(),
+            dirty_inputs: Vec::new(),
+            self_tests: Vec::new(),
+            tests: Vec::new(),
+            solutions: Vec::new(),
+            matrix: Vec::new(),
+            gates: Vec::new(),
+            safety_margin: xcpc_judge::SafetyMargin::default(),
+            diagnostics: Vec::new(),
+            repro_commands: Vec::new(),
+            next_steps: Vec::new(),
+        };
+        fs::write(
+            &verified_path,
+            serde_json::to_vec_pretty(&stale_report).unwrap(),
+        )
+        .unwrap();
+
+        let ready_stale = lint_problem(&ws, "pkg", &LintOptions::default()).unwrap();
+        assert!(
+            ready_stale
+                .iter()
+                .any(|f| f.code == code::PACKAGE_STALE && f.severity == Severity::Error),
+            "{ready_stale:#?}"
+        );
+        let draft_stale = lint_problem(&ws, "pkg", &draft_opts).unwrap();
+        assert!(
+            draft_stale
+                .iter()
+                .any(|f| f.code == code::PACKAGE_STALE && f.severity == Severity::Warning),
+            "{draft_stale:#?}"
+        );
+        assert!(!draft_stale.iter().any(Finding::is_error));
+
+        // Missing image still blocks in Draft stage.
+        write_problem(
+            dir.path(),
+            "pkg",
+            "## Input\n![missing](nope.png)\n## Output\ny\n",
+            None,
+        );
+        let draft_broken = lint_problem(&ws, "pkg", &draft_opts).unwrap();
+        assert!(
+            draft_broken
+                .iter()
+                .any(|f| f.code == code::MISSING_IMAGE && f.severity == Severity::Error),
+            "{draft_broken:#?}"
         );
     }
 
