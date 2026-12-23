@@ -1132,28 +1132,123 @@ fn remote_xcpcio_and_clics_fetches_run_in_bounded_parallel_waves_and_reuse_pool(
     use std::io::{BufRead, BufReader};
     use std::net::{TcpListener, TcpStream};
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::{Condvar, Mutex};
     use std::time::Duration;
 
     use crate::board_parsers::{fetch_clics_contest_remote, fetch_xcpcio_contest_remote};
     use crate::fetch::HttpFetcher;
 
-    struct DelayedBoardServer {
+    struct WaveGateState {
+        expected_waves: Vec<usize>,
+        wave_idx: usize,
+        arrived_in_wave: usize,
+        generation: usize,
+        in_flight: usize,
+        peak_in_flight: usize,
+        total_requests: usize,
+        completed_waves: Vec<usize>,
+        timed_out: bool,
+        stopped: bool,
+    }
+
+    struct WaveGate {
+        state: Mutex<WaveGateState>,
+        cvar: Condvar,
+        timeout: Duration,
+    }
+
+    impl WaveGate {
+        fn new(expected_waves: Vec<usize>, timeout: Duration) -> Self {
+            Self {
+                state: Mutex::new(WaveGateState {
+                    expected_waves,
+                    wave_idx: 0,
+                    arrived_in_wave: 0,
+                    generation: 0,
+                    in_flight: 0,
+                    peak_in_flight: 0,
+                    total_requests: 0,
+                    completed_waves: Vec::new(),
+                    timed_out: false,
+                    stopped: false,
+                }),
+                cvar: Condvar::new(),
+                timeout,
+            }
+        }
+
+        /// Synchronize all concurrent requests in the current expected wave before releasing them.
+        ///
+        /// Decrements `in_flight` before returning so that bounded waves (where the client waits
+        /// for wave N to finish before launching wave N+1) observe exact wave concurrency without
+        /// racing against server-side response flushing.
+        fn enter_and_wait(&self) {
+            let mut st = self.state.lock().expect("wave gate lock");
+            st.total_requests += 1;
+            st.in_flight += 1;
+            if st.in_flight > st.peak_in_flight {
+                st.peak_in_flight = st.in_flight;
+            }
+
+            if let Some(&target) = st.expected_waves.get(st.wave_idx) {
+                st.arrived_in_wave += 1;
+                if st.arrived_in_wave >= target {
+                    let arrived = st.arrived_in_wave;
+                    st.completed_waves.push(arrived);
+                    st.wave_idx += 1;
+                    st.arrived_in_wave = 0;
+                    st.generation += 1;
+                    self.cvar.notify_all();
+                } else {
+                    let my_gen = st.generation;
+                    let deadline = Instant::now() + self.timeout;
+                    while st.generation == my_gen && !st.stopped {
+                        let Some(remaining) = deadline.checked_duration_since(Instant::now())
+                        else {
+                            st.timed_out = true;
+                            break;
+                        };
+                        let (guard, wait_res) =
+                            self.cvar.wait_timeout(st, remaining).expect("wave wait");
+                        st = guard;
+                        if wait_res.timed_out() && st.generation == my_gen && !st.stopped {
+                            st.timed_out = true;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            st.in_flight -= 1;
+        }
+
+        fn stop(&self) {
+            let mut st = self.state.lock().expect("wave gate lock");
+            st.stopped = true;
+            self.cvar.notify_all();
+        }
+    }
+
+    struct WaveBoardServer {
         base_url: String,
         accepted: Arc<AtomicUsize>,
+        gate: Arc<WaveGate>,
         stop: Arc<AtomicBool>,
         addr: std::net::SocketAddr,
         accept_handle: Option<std::thread::JoinHandle<()>>,
     }
 
-    impl DelayedBoardServer {
-        fn start(routes: HashMap<String, String>, delay: Duration) -> Self {
+    impl WaveBoardServer {
+        fn start(routes: HashMap<String, String>, expected_waves: Vec<usize>) -> Self {
             let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
             let addr = listener.local_addr().expect("local addr");
             let accepted = Arc::new(AtomicUsize::new(0));
+            let gate = Arc::new(WaveGate::new(expected_waves, Duration::from_secs(5)));
             let stop = Arc::new(AtomicBool::new(false));
             let routes = Arc::new(routes);
 
             let accepted_clone = Arc::clone(&accepted);
+            let gate_clone = Arc::clone(&gate);
             let stop_clone = Arc::clone(&stop);
             let routes_clone = Arc::clone(&routes);
 
@@ -1167,9 +1262,11 @@ fn remote_xcpcio_and_clics_fetches_run_in_bounded_parallel_waves_and_reuse_pool(
                         break;
                     }
                     accepted_clone.fetch_add(1, Ordering::SeqCst);
+                    let worker_gate = Arc::clone(&gate_clone);
                     let worker_stop = Arc::clone(&stop_clone);
                     let worker_routes = Arc::clone(&routes_clone);
                     workers.push(std::thread::spawn(move || {
+                        let _ = stream.set_nodelay(true);
                         let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
                         let mut writer = match stream.try_clone() {
                             Ok(s) => s,
@@ -1226,7 +1323,7 @@ fn remote_xcpcio_and_clics_fetches_run_in_bounded_parallel_waves_and_reuse_pool(
                                 }
                             }
 
-                            std::thread::sleep(delay);
+                            worker_gate.enter_and_wait();
 
                             let (status_line, body) = match worker_routes.get(&path) {
                                 Some(payload) => ("HTTP/1.1 200 OK", payload.as_bytes()),
@@ -1241,10 +1338,10 @@ fn remote_xcpcio_and_clics_fetches_run_in_bounded_parallel_waves_and_reuse_pool(
                                 "{status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: {conn_header}\r\n\r\n",
                                 body.len()
                             );
-                            if writer.write_all(headers.as_bytes()).is_err()
-                                || writer.write_all(body).is_err()
-                                || writer.flush().is_err()
-                            {
+                            let mut response = Vec::with_capacity(headers.len() + body.len());
+                            response.extend_from_slice(headers.as_bytes());
+                            response.extend_from_slice(body);
+                            if writer.write_all(&response).is_err() || writer.flush().is_err() {
                                 break;
                             }
                             if close_requested {
@@ -1261,6 +1358,7 @@ fn remote_xcpcio_and_clics_fetches_run_in_bounded_parallel_waves_and_reuse_pool(
             Self {
                 base_url: format!("http://127.0.0.1:{}", addr.port()),
                 accepted,
+                gate,
                 stop,
                 addr,
                 accept_handle: Some(accept_handle),
@@ -1270,11 +1368,22 @@ fn remote_xcpcio_and_clics_fetches_run_in_bounded_parallel_waves_and_reuse_pool(
         fn accepted_count(&self) -> usize {
             self.accepted.load(Ordering::SeqCst)
         }
+
+        fn snapshot(&self) -> (usize, usize, Vec<usize>, bool) {
+            let st = self.gate.state.lock().expect("wave gate lock");
+            (
+                st.total_requests,
+                st.peak_in_flight,
+                st.completed_waves.clone(),
+                st.timed_out,
+            )
+        }
     }
 
-    impl Drop for DelayedBoardServer {
+    impl Drop for WaveBoardServer {
         fn drop(&mut self) {
             self.stop.store(true, Ordering::SeqCst);
+            self.gate.stop();
             let _ = TcpStream::connect(self.addr);
             if let Some(handle) = self.accept_handle.take() {
                 let _ = handle.join();
@@ -1282,9 +1391,7 @@ fn remote_xcpcio_and_clics_fetches_run_in_bounded_parallel_waves_and_reuse_pool(
         }
     }
 
-    let per_req_delay = Duration::from_millis(80);
-
-    // 1. XCPCIO: 3 endpoints fetched in 1 concurrent wave (well under 3 * 80 ms = 240 ms serial).
+    // 1. XCPCIO: all 3 endpoints arrive concurrently in 1 wave and release together via the barrier.
     let xcpcio_routes = HashMap::from([
         (
             "/xcpcio/config.json".to_string(),
@@ -1299,9 +1406,8 @@ fn remote_xcpcio_and_clics_fetches_run_in_bounded_parallel_waves_and_reuse_pool(
             r#"[{"submission_id":"1","team_id":"t1","problem_id":0,"timestamp":600,"status":"ACCEPTED"}]"#.to_string(),
         ),
     ]);
-    let xcpcio_server = DelayedBoardServer::start(xcpcio_routes, per_req_delay);
+    let xcpcio_server = WaveBoardServer::start(xcpcio_routes, vec![3]);
     let fetcher = HttpFetcher::with_fresh_pool();
-    let start = Instant::now();
     let xcpcio_data = fetch_xcpcio_contest_remote(
         &fetcher,
         &format!("{}/xcpcio", xcpcio_server.base_url),
@@ -1309,19 +1415,28 @@ fn remote_xcpcio_and_clics_fetches_run_in_bounded_parallel_waves_and_reuse_pool(
         "parallel-demo",
     )
     .expect("parallel xcpcio fetch");
-    let xcpcio_elapsed = start.elapsed();
     assert_eq!(xcpcio_data.meta.title, "Parallel XCPCIO");
     assert_eq!(xcpcio_data.teams.len(), 1);
     assert_eq!(xcpcio_data.runs.len(), 1);
+    let (xcpcio_reqs, xcpcio_peak, xcpcio_waves, xcpcio_timed_out) = xcpcio_server.snapshot();
     assert!(
-        xcpcio_elapsed < per_req_delay * 3,
-        "expected XCPCIO 3-endpoint fetch to finish in ~1 wave (< {:?}), took {:?}",
-        per_req_delay * 3,
-        xcpcio_elapsed
+        !xcpcio_timed_out,
+        "expected XCPCIO 3 endpoints to arrive concurrently in 1 wave without timing out"
+    );
+    assert_eq!(xcpcio_reqs, 3);
+    assert_eq!(xcpcio_waves, vec![3]);
+    assert_eq!(
+        xcpcio_peak, 3,
+        "expected XCPCIO peak in-flight concurrency to be 3, got {xcpcio_peak}"
+    );
+    assert!(
+        xcpcio_server.accepted_count() <= 3,
+        "expected XCPCIO 3-endpoint fetch to open at most 3 TCP connections, got {}",
+        xcpcio_server.accepted_count()
     );
 
-    // 2. CLICS: 7 endpoints fetched in 2 bounded waves of <= 4 (well under 7 * 80 ms = 560 ms serial)
-    // and wave 2 reuses wave 1's pooled keep-alive connections (<= 4 total TCP connections).
+    // 2. CLICS: 7 endpoints fetched in 2 bounded waves of [4, 3] and wave 2 reuses wave 1's
+    // pooled keep-alive connections (<= 4 total TCP connections across all 7 requests).
     let clics_routes = HashMap::from([
         (
             "/api/v4/contests/c1".to_string(),
@@ -1352,27 +1467,29 @@ fn remote_xcpcio_and_clics_fetches_run_in_bounded_parallel_waves_and_reuse_pool(
             r#"[{"id":"j1","submission_id":"s1","judgement_type_id":"AC"}]"#.to_string(),
         ),
     ]);
-    let clics_server = DelayedBoardServer::start(clics_routes, per_req_delay);
+    let clics_server = WaveBoardServer::start(clics_routes, vec![4, 3]);
     let clics_fetcher = HttpFetcher::with_fresh_pool();
-    let start = Instant::now();
     let clics_data = fetch_clics_contest_remote(
         &clics_fetcher,
         &format!("{}/api/v4/contests/c1", clics_server.base_url),
         "clics:bench",
     )
     .expect("parallel clics fetch");
-    let clics_elapsed = start.elapsed();
     assert_eq!(clics_data.meta.title, "Parallel CLICS");
     assert_eq!(clics_data.teams.len(), 1);
     assert_eq!(clics_data.teams[0].organization.as_deref(), Some("THU"));
     assert_eq!(clics_data.runs.len(), 1);
     assert_eq!(clics_data.runs[0].status, BoardRunStatus::Ac);
+    let (clics_reqs, clics_peak, clics_waves, clics_timed_out) = clics_server.snapshot();
     assert!(
-        clics_elapsed < per_req_delay * 5,
-        "expected CLICS 7-endpoint fetch to finish in ~2 waves (< {:?}, serial = {:?}), took {:?}",
-        per_req_delay * 5,
-        per_req_delay * 7,
-        clics_elapsed
+        !clics_timed_out,
+        "expected CLICS 7 endpoints to arrive in bounded parallel waves [4, 3] without timing out"
+    );
+    assert_eq!(clics_reqs, 7);
+    assert_eq!(clics_waves, vec![4, 3]);
+    assert_eq!(
+        clics_peak, 4,
+        "expected CLICS peak in-flight concurrency to be bounded at 4, got {clics_peak}"
     );
     assert!(
         clics_server.accepted_count() <= 4,
