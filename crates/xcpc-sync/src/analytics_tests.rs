@@ -1963,3 +1963,299 @@ fn query_submissions_timeline_excludes_manual_logs_and_filters_by_problem_key() 
     assert_eq!(page.items[0].submission_id, "lg-p1000-old");
     assert_eq!(page.items[0].verdict, "WA");
 }
+
+#[test]
+fn manual_entry_context_tag_modes_url_normalization_and_canonical_key_fallback() {
+    use std::collections::{HashMap, HashSet};
+
+    use xcpc_domain::ProblemMeta;
+
+    use crate::analytics::{ManualTagMergeMode, normalize_url, resolve_manual_entry_context};
+
+    assert_eq!(
+        normalize_url("  HTTPS://Codeforces.COM/problemset/problem/1999/A///  "),
+        "https://codeforces.com/problemset/problem/1999/a"
+    );
+    assert_eq!(normalize_url("   ///   "), "");
+
+    let mut problems_by_id: HashMap<String, ProblemMeta> = HashMap::new();
+    let meta_known = ProblemMeta {
+        title: "Workspace Known".into(),
+        tags: vec!["dp".into(), "math".into()],
+        difficulty: Some(Difficulty::Medium),
+        sources: vec![
+            ProblemSource {
+                platform: "luogu".into(),
+                id: "P1000".into(),
+                url: Some("https://luogu.example/P1000".into()),
+                difficulty: None,
+            },
+            ProblemSource {
+                platform: "codeforces".into(),
+                id: "1999A".into(),
+                url: Some("https://codeforces.com/problemset/problem/1999/A".into()),
+                difficulty: None,
+            },
+        ],
+        ..Default::default()
+    };
+    problems_by_id.insert("p-known".into(), meta_known);
+
+    let meta_local = ProblemMeta {
+        title: "Local Only".into(),
+        tags: vec!["graphs".into()],
+        ..Default::default()
+    };
+    problems_by_id.insert("p-local".into(), meta_local);
+
+    let mut source_map: HashMap<(String, String), String> = HashMap::new();
+    source_map.insert(("codeforces".into(), "1999a".into()), "p-known".into());
+
+    let mut oj_known_keys: HashSet<(String, String)> = HashSet::new();
+    oj_known_keys.insert(("codeforces".into(), "1999a".into()));
+
+    let mut oj_url_to_key: HashMap<String, (String, String)> = HashMap::new();
+    oj_url_to_key.insert(
+        "https://atcoder.jp/contests/abc300/tasks/abc300_a".into(),
+        ("atcoder".into(), "abc300_a".into()),
+    );
+
+    // 1. Tag merge modes when entry.tags is non-empty and workspace problem has tags.
+    let entry_with_tags = TrainingLogEntry {
+        tags: vec!["greedy".into()],
+        ..TrainingLogEntry::for_problem(
+            "2026-06-05T10:00:00Z",
+            Some("p-known".into()),
+            None,
+            TrainingLogStatus::Ac,
+        )
+    };
+    let ctx_override = resolve_manual_entry_context(
+        &entry_with_tags,
+        &problems_by_id,
+        &source_map,
+        &oj_known_keys,
+        &oj_url_to_key,
+        ManualTagMergeMode::Override,
+    )
+    .unwrap();
+    let ctx_union = resolve_manual_entry_context(
+        &entry_with_tags,
+        &problems_by_id,
+        &source_map,
+        &oj_known_keys,
+        &oj_url_to_key,
+        ManualTagMergeMode::Union,
+    )
+    .unwrap();
+    assert_eq!(ctx_override.tags, vec!["greedy"]);
+    assert_eq!(ctx_union.tags, vec!["dp", "math", "greedy"]);
+    // Workspace source matching oj_known_keys is preferred over earlier unknown source.
+    assert_eq!(
+        ctx_override.canonical_key,
+        ("codeforces".into(), "1999a".into())
+    );
+    assert_eq!(ctx_override.display_platform, "codeforces");
+    assert_eq!(ctx_override.display_key, "1999A");
+
+    // 2. When entry.tags is empty, both Override and Union fall back to workspace tags.
+    let entry_no_tags = TrainingLogEntry::for_problem(
+        "2026-06-05T10:05:00Z",
+        Some("p-known".into()),
+        None,
+        TrainingLogStatus::Todo,
+    );
+    let ctx_override_empty = resolve_manual_entry_context(
+        &entry_no_tags,
+        &problems_by_id,
+        &source_map,
+        &oj_known_keys,
+        &oj_url_to_key,
+        ManualTagMergeMode::Override,
+    )
+    .unwrap();
+    let ctx_union_empty = resolve_manual_entry_context(
+        &entry_no_tags,
+        &problems_by_id,
+        &source_map,
+        &oj_known_keys,
+        &oj_url_to_key,
+        ManualTagMergeMode::Union,
+    )
+    .unwrap();
+    assert_eq!(ctx_override_empty.tags, vec!["dp", "math"]);
+    assert_eq!(ctx_union_empty.tags, vec!["dp", "math"]);
+
+    // 3. URL lookup via normalize_url resolves to external OJ canonical key.
+    let entry_by_url = TrainingLogEntry {
+        url: Some("  HTTPS://AtCoder.jp/contests/abc300/tasks/abc300_a/// ".into()),
+        ..TrainingLogEntry::for_problem("2026-06-05T10:10:00Z", None, None, TrainingLogStatus::Ac)
+    };
+    let ctx_url_oj = resolve_manual_entry_context(
+        &entry_by_url,
+        &problems_by_id,
+        &source_map,
+        &oj_known_keys,
+        &oj_url_to_key,
+        ManualTagMergeMode::Override,
+    )
+    .unwrap();
+    assert_eq!(
+        ctx_url_oj.canonical_key,
+        ("atcoder".into(), "abc300_a".into())
+    );
+    assert_eq!(ctx_url_oj.display_platform, "atcoder");
+    assert_eq!(ctx_url_oj.display_key, "abc300_a");
+
+    // 4. Canonical key fallback order: local id -> local normalized url -> local title -> None.
+    let entry_local_id = TrainingLogEntry::for_problem(
+        "2026-06-05T10:15:00Z",
+        Some("p-local".into()),
+        None,
+        TrainingLogStatus::Todo,
+    );
+    let ctx_local_id = resolve_manual_entry_context(
+        &entry_local_id,
+        &problems_by_id,
+        &source_map,
+        &oj_known_keys,
+        &oj_url_to_key,
+        ManualTagMergeMode::Override,
+    )
+    .unwrap();
+    assert_eq!(
+        ctx_local_id.canonical_key,
+        ("local".into(), "id:p-local".into())
+    );
+
+    let entry_local_url = TrainingLogEntry {
+        url: Some(" HTTPS://Example.ORG/Task/42/ ".into()),
+        title: Some("Some Title".into()),
+        ..TrainingLogEntry::for_problem("2026-06-05T10:20:00Z", None, None, TrainingLogStatus::Todo)
+    };
+    let ctx_local_url = resolve_manual_entry_context(
+        &entry_local_url,
+        &problems_by_id,
+        &source_map,
+        &oj_known_keys,
+        &oj_url_to_key,
+        ManualTagMergeMode::Override,
+    )
+    .unwrap();
+    assert_eq!(
+        ctx_local_url.canonical_key,
+        ("local".into(), "url:https://example.org/task/42".into())
+    );
+
+    let entry_local_title = TrainingLogEntry {
+        title: Some("  Custom Problem  ".into()),
+        ..TrainingLogEntry::for_problem("2026-06-05T10:25:00Z", None, None, TrainingLogStatus::Todo)
+    };
+    let ctx_local_title = resolve_manual_entry_context(
+        &entry_local_title,
+        &problems_by_id,
+        &source_map,
+        &oj_known_keys,
+        &oj_url_to_key,
+        ManualTagMergeMode::Override,
+    )
+    .unwrap();
+    assert_eq!(
+        ctx_local_title.canonical_key,
+        ("local".into(), "title:custom problem".into())
+    );
+
+    let entry_empty =
+        TrainingLogEntry::for_problem("2026-06-05T10:30:00Z", None, None, TrainingLogStatus::Todo);
+    assert!(
+        resolve_manual_entry_context(
+            &entry_empty,
+            &problems_by_id,
+            &source_map,
+            &oj_known_keys,
+            &oj_url_to_key,
+            ManualTagMergeMode::Override,
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn contest_group_note_preserved_on_clear_log_and_reset_in_resolved_state() {
+    use crate::{practice_log_items, set_practice_status};
+    use xcpc_domain::{encode_contest_group_note, parse_contest_group_note};
+
+    let dir = TempDir::new().unwrap();
+    init_workspace(dir.path()).unwrap();
+    let ws = Workspace::open(dir.path(), false).unwrap();
+    let db = SyncDb::open_in_memory().unwrap();
+
+    let note = encode_contest_group_note("codeforces", "1999", "Codeforces Round 964");
+    let initial = TrainingLogEntry {
+        title: Some("Slavic's Exam".into()),
+        note: Some(note.clone()),
+        ..TrainingLogEntry::for_problem(
+            "2026-06-05T16:00:00Z",
+            None,
+            Some(ProblemSource {
+                platform: "codeforces".into(),
+                id: "1999D".into(),
+                url: None,
+                difficulty: None,
+            }),
+            TrainingLogStatus::Todo,
+        )
+    };
+    ws.append_training_log(&initial).unwrap();
+
+    // Non-clear status change preserves contest_group in practice_log_items.
+    assert!(
+        set_practice_status(&db, &ws, "codeforces:1999d", TrainingLogStatus::Attempted).unwrap()
+    );
+    let items = practice_log_items(&db, &ws).unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].contest_id.as_deref(), Some("1999"));
+    assert_eq!(
+        items[0].contest_name.as_deref(),
+        Some("Codeforces Round 964")
+    );
+
+    // Clear event preserves the contest_group note on the appended log entry while clearing active state.
+    assert!(set_practice_status(&db, &ws, "codeforces:1999d", TrainingLogStatus::Clear).unwrap());
+    let logs = ws.read_training_logs_arc().unwrap();
+    let clear_entry = logs.last().unwrap();
+    assert_eq!(clear_entry.status, TrainingLogStatus::Clear);
+    assert_eq!(
+        clear_entry
+            .note
+            .as_deref()
+            .and_then(parse_contest_group_note),
+        Some((
+            "codeforces".into(),
+            "1999".into(),
+            "Codeforces Round 964".into()
+        ))
+    );
+    assert!(practice_log_items(&db, &ws).unwrap().is_empty());
+
+    // Re-adding without a contest_group note starts clean with no stale contest_group.
+    let readded = TrainingLogEntry {
+        title: Some("Slavic's Exam".into()),
+        ..TrainingLogEntry::for_problem(
+            "2026-06-06T16:00:00Z",
+            None,
+            Some(ProblemSource {
+                platform: "codeforces".into(),
+                id: "1999D".into(),
+                url: None,
+                difficulty: None,
+            }),
+            TrainingLogStatus::Todo,
+        )
+    };
+    ws.append_training_log(&readded).unwrap();
+    let readded_items = practice_log_items(&db, &ws).unwrap();
+    assert_eq!(readded_items.len(), 1);
+    assert_eq!(readded_items[0].contest_id, None);
+    assert_eq!(readded_items[0].contest_name, None);
+}

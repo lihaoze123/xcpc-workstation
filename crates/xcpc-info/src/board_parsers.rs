@@ -1579,9 +1579,18 @@ pub fn fetch_xcpcio_contest_remote(
 ) -> Result<BoardContestData> {
     let base = validate_source_url(contest_base_url)?;
     let base_str = base.as_str().trim_end_matches('/');
-    let config_bytes = fetch_required_bytes(fetcher, &format!("{base_str}/config.json"))?;
-    let team_bytes = fetch_required_bytes(fetcher, &format!("{base_str}/team.json"))?;
-    let run_bytes = fetch_required_bytes(fetcher, &format!("{base_str}/run.json"))?;
+    let config_url = format!("{base_str}/config.json");
+    let team_url = format!("{base_str}/team.json");
+    let run_url = format!("{base_str}/run.json");
+    let endpoints = [
+        (config_url.as_str(), true),
+        (team_url.as_str(), true),
+        (run_url.as_str(), true),
+    ];
+    let mut fetched = fetch_endpoints_bounded(fetcher, &endpoints, MAX_BOARD_FETCH_CONCURRENCY)?;
+    let run_bytes = fetched.pop().flatten().unwrap_or_default();
+    let team_bytes = fetched.pop().flatten().unwrap_or_default();
+    let config_bytes = fetched.pop().flatten().unwrap_or_default();
     let mut data = parse_xcpcio_contest(
         &config_bytes,
         &team_bytes,
@@ -2028,6 +2037,9 @@ pub fn parse_clics_event_feed(bytes: &[u8], source_id: &str) -> Result<BoardCont
     ))
 }
 
+/// Default bounded worker concurrency for multi-endpoint remote board fetches.
+const MAX_BOARD_FETCH_CONCURRENCY: usize = crate::service::MAX_SYNC_CONCURRENCY;
+
 /// Fetch a single CLICS contest via DOMjudge `/api/v4/contests/{id}` REST endpoints.
 pub fn fetch_clics_contest_remote(
     fetcher: &dyn Fetcher,
@@ -2037,13 +2049,31 @@ pub fn fetch_clics_contest_remote(
     let base = validate_source_url(contest_api_url)?;
     let base_str = base.as_str().trim_end_matches('/');
 
-    let contest_bytes = fetch_required_bytes(fetcher, base_str)?;
-    let problems_bytes = fetch_required_bytes(fetcher, &format!("{base_str}/problems"))?;
-    let groups_bytes = fetch_optional_bytes(fetcher, &format!("{base_str}/groups"));
-    let orgs_bytes = fetch_optional_bytes(fetcher, &format!("{base_str}/organizations"));
-    let teams_bytes = fetch_required_bytes(fetcher, &format!("{base_str}/teams"))?;
-    let submissions_bytes = fetch_required_bytes(fetcher, &format!("{base_str}/submissions"))?;
-    let judgements_bytes = fetch_optional_bytes(fetcher, &format!("{base_str}/judgements"));
+    let problems_url = format!("{base_str}/problems");
+    let groups_url = format!("{base_str}/groups");
+    let orgs_url = format!("{base_str}/organizations");
+    let teams_url = format!("{base_str}/teams");
+    let submissions_url = format!("{base_str}/submissions");
+    let judgements_url = format!("{base_str}/judgements");
+
+    let endpoints = [
+        (base_str, true),
+        (problems_url.as_str(), true),
+        (groups_url.as_str(), false),
+        (orgs_url.as_str(), false),
+        (teams_url.as_str(), true),
+        (submissions_url.as_str(), true),
+        (judgements_url.as_str(), false),
+    ];
+
+    let mut fetched = fetch_endpoints_bounded(fetcher, &endpoints, MAX_BOARD_FETCH_CONCURRENCY)?;
+    let judgements_bytes = fetched.pop().flatten();
+    let submissions_bytes = fetched.pop().flatten().unwrap_or_default();
+    let teams_bytes = fetched.pop().flatten().unwrap_or_default();
+    let orgs_bytes = fetched.pop().flatten();
+    let groups_bytes = fetched.pop().flatten();
+    let problems_bytes = fetched.pop().flatten().unwrap_or_default();
+    let contest_bytes = fetched.pop().flatten().unwrap_or_default();
 
     let mut data = parse_clics_contest_json(
         &contest_bytes,
@@ -2059,6 +2089,52 @@ pub fn fetch_clics_contest_remote(
     Ok(data)
 }
 
+/// Fetch `(url, required)` endpoints in bounded `std::thread::scope` waves while preserving
+/// original endpoint order and deterministic error precedence for required endpoints.
+fn fetch_endpoints_bounded(
+    fetcher: &dyn Fetcher,
+    endpoints: &[(&str, bool)],
+    max_concurrency: usize,
+) -> Result<Vec<Option<Vec<u8>>>> {
+    let chunk_size = max_concurrency.max(1);
+    let mut results = Vec::with_capacity(endpoints.len());
+
+    for chunk in endpoints.chunks(chunk_size) {
+        let wave: Vec<(bool, Result<Vec<u8>>)> = std::thread::scope(|scope| {
+            let handles: Vec<_> = chunk
+                .iter()
+                .map(|&(url, required)| {
+                    scope.spawn(move || (required, fetch_required_bytes(fetcher, url)))
+                })
+                .collect();
+            handles
+                .into_iter()
+                .zip(chunk.iter())
+                .map(|(handle, &(url, required))| {
+                    handle.join().unwrap_or_else(|_| {
+                        (
+                            required,
+                            Err(InfoError::Http(format!(
+                                "board fetch worker thread panicked for {url}"
+                            ))),
+                        )
+                    })
+                })
+                .collect()
+        });
+
+        for (required, outcome) in wave {
+            match outcome {
+                Ok(bytes) => results.push(Some(bytes)),
+                Err(err) if required => return Err(err),
+                Err(_) => results.push(None),
+            }
+        }
+    }
+
+    Ok(results)
+}
+
 fn fetch_required_bytes(fetcher: &dyn Fetcher, url: &str) -> Result<Vec<u8>> {
     let opts = FetchOptions {
         etag: None,
@@ -2071,10 +2147,6 @@ fn fetch_required_bytes(fetcher: &dyn Fetcher, url: &str) -> Result<Vec<u8>> {
             "unexpected 304 Not Modified without conditional headers for {url}"
         ))),
     }
-}
-
-fn fetch_optional_bytes(fetcher: &dyn Fetcher, url: &str) -> Option<Vec<u8>> {
-    fetch_required_bytes(fetcher, url).ok()
 }
 
 // ============================================================================

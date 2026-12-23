@@ -29,8 +29,9 @@ import { Btn, createTransientValue, FOCUS_RING, IconBtn, tip, TruncText } from "
 import { EmptyState, PageLoading } from "../layout";
 import { Modal } from "../Modal";
 import { colorTransition, isReducedMotion, overlayCloseMs, overlayTransform, overlayTransition, panelTransition } from "../tokens";
-import { errorOf, preview, revision, type UiError } from "../store";
+import { errorOf, info, preview, revision, type UiError } from "../store";
 import { MONO, token } from "../theme";
+import { absPathToWorkspaceRel, clearWorkspaceAssetCache, readWorkspaceAsset } from "../workspaceAsset";
 
 import { CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE, TOOLBAR } from "../tokens";
 type DeleteConfirm = { kind: "single"; asset: ProblemAssetJs } | { kind: "unused" };
@@ -152,6 +153,7 @@ export function AssetsGalleryModal(props: {
     void revision();
     void localRev();
     void props.refreshSeq;
+    clearWorkspaceAssetCache();
     const target = props.target;
     const id = props.id;
     const label = target === "contest" ? (props.label ?? null) : null;
@@ -679,6 +681,7 @@ export function AssetsGalleryModal(props: {
                   {(asset, index) => (
                     <AssetTile
                       asset={asset()}
+                      cacheEpoch={`${revision()}:${localRev()}:${props.refreshSeq}`}
                       selected={selectedIndex() === index()}
                       readOnly={props.readOnly}
                       checkerboard={checkerboardBg()}
@@ -713,7 +716,9 @@ export function AssetsGalleryModal(props: {
             {() => {
               const asset = lightboxAsset()!;
               const ref0 = asset.references[0];
-              const showFallback = isPdfAsset(asset.name) || lightboxFailed();
+              const epoch = `${revision()}:${localRev()}:${props.refreshSeq}`;
+              const lightboxUri = resolveGalleryImageUri(asset.absPath, epoch);
+              const showFallback = isPdfAsset(asset.name) || lightboxFailed() || !lightboxUri;
               const dpr = Math.max(1, pixelRatio());
               const maxWidth = asset.width != null && asset.width > 0 ? asset.width / dpr : undefined;
               const maxHeight = asset.height != null && asset.height > 0 ? asset.height / dpr : undefined;
@@ -771,7 +776,7 @@ export function AssetsGalleryModal(props: {
                         }
                       >
                         <Image
-                          src={asset.absPath}
+                          src={lightboxUri!}
                           onError={() => lightboxFailed.set(true)}
                           style={{
                             width: "100%",
@@ -923,8 +928,17 @@ export function AssetsGalleryModal(props: {
   );
 }
 
+function resolveGalleryImageUri(absPath: string | null | undefined, cacheEpoch: string): string | undefined {
+  if (!absPath) return undefined;
+  if (absPath.startsWith("data:")) return absPath;
+  const rel = absPathToWorkspaceRel(untracked(info).root, absPath);
+  if (!rel) return undefined;
+  return readWorkspaceAsset(rel, cacheEpoch)?.uri;
+}
+
 function AssetTile(props: {
   asset: ProblemAssetJs;
+  cacheEpoch: string;
   selected: boolean;
   readOnly: boolean;
   checkerboard: { backgroundColor: string; backgroundImage: string };
@@ -944,9 +958,10 @@ function AssetTile(props: {
   const thumbFallbackToOrig = signal(false);
   const thumbFailed = signal(false);
 
-  const thumbPath = () => props.asset.thumbPath || undefined;
-  const imgSrc = () => (!thumbFallbackToOrig() && thumbPath() ? thumbPath()! : props.asset.absPath);
-  const showFallback = () => isPdfAsset(props.asset.name) || thumbFailed();
+  const thumbUri = () => resolveGalleryImageUri(props.asset.thumbPath, props.cacheEpoch);
+  const origUri = () => resolveGalleryImageUri(props.asset.absPath, props.cacheEpoch);
+  const imgSrc = () => (!thumbFallbackToOrig() && thumbUri() ? thumbUri() : origUri());
+  const showFallback = () => isPdfAsset(props.asset.name) || thumbFailed() || !imgSrc();
 
   return (
     <View
@@ -985,9 +1000,9 @@ function AssetTile(props: {
             else={<Icon name="fileText" size="lg" tone="muted-foreground" />}
           >
             <Image
-              src={imgSrc()}
+              src={imgSrc()!}
               onError={() => {
-                if (!thumbFallbackToOrig() && thumbPath()) {
+                if (!thumbFallbackToOrig() && thumbUri()) {
                   thumbFallbackToOrig.set(true);
                 } else {
                   thumbFailed.set(true);

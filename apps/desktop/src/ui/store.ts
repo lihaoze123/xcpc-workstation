@@ -1605,6 +1605,13 @@ export const dialog = signal<
   | { kind: "newContest"; withProblem?: string }
   | { kind: "addToContest"; problemId: string }
   | { kind: "pickProblems"; contestId: string }
+  | {
+      kind: "removeContestProblem";
+      contestId: string;
+      problemId: string;
+      title: string;
+      onRemoved?: () => void;
+    }
   | { kind: "deleteProblem"; problemId: string }
   | { kind: "newGroup" }
   | { kind: "renameGroup"; name: string }
