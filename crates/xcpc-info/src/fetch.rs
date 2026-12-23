@@ -14,13 +14,15 @@ pub const MAX_IDLE_CONNECTIONS_PER_HOST: usize = 8;
 static SHARED_AGENT: OnceLock<ureq::Agent> = OnceLock::new();
 
 fn build_agent() -> ureq::Agent {
-    ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(CONNECT_TIMEOUT_SECS))
-        .timeout_read(Duration::from_secs(READ_TIMEOUT_SECS))
-        .redirects(0)
-        .user_agent("XCPC-Workstation/0.8")
+    let config = ureq::Agent::config_builder()
+        .timeout_connect(Some(Duration::from_secs(CONNECT_TIMEOUT_SECS)))
+        .timeout_per_read(Some(Duration::from_secs(READ_TIMEOUT_SECS)))
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .user_agent(concat!("XCPC-Workstation/", env!("CARGO_PKG_VERSION")))
         .max_idle_connections_per_host(MAX_IDLE_CONNECTIONS_PER_HOST)
-        .build()
+        .build();
+    ureq::Agent::new_with_config(config)
 }
 
 fn shared_agent() -> &'static ureq::Agent {
@@ -103,24 +105,18 @@ impl Fetcher for HttpFetcher {
         for hop in 0..=MAX_REDIRECT_HOPS {
             let mut req = self.agent.get(current.as_str());
             if let Some(ref etag) = opts.etag {
-                req = req.set("If-None-Match", etag);
+                req = req.header("If-None-Match", etag);
             }
             if let Some(ref lm) = opts.last_modified {
-                req = req.set("If-Modified-Since", lm);
+                req = req.header("If-Modified-Since", lm);
             }
             // Explicitly never send Referer.
 
-            let resp = match req.call() {
-                Ok(resp) => resp,
-                Err(ureq::Error::Status(_, resp)) => resp,
-                Err(ureq::Error::Transport(t)) => {
-                    return Err(InfoError::Http(format!(
-                        "request failed for {current}: {t}"
-                    )));
-                }
-            };
+            let resp = req
+                .call()
+                .map_err(|t| InfoError::Http(format!("request failed for {current}: {t}")))?;
 
-            let status = resp.status();
+            let status = resp.status().as_u16();
 
             if matches!(status, 301 | 302 | 303 | 307 | 308) {
                 if hop == MAX_REDIRECT_HOPS {
@@ -128,18 +124,30 @@ impl Fetcher for HttpFetcher {
                         "too many redirects (max {MAX_REDIRECT_HOPS}) for {url}"
                     )));
                 }
-                let loc = resp.header("location").ok_or_else(|| {
-                    InfoError::Http(format!(
-                        "HTTP {status} redirect without Location header from {current}"
-                    ))
-                })?;
+                let loc = resp
+                    .headers()
+                    .get("location")
+                    .and_then(|v| v.to_str().ok())
+                    .ok_or_else(|| {
+                        InfoError::Http(format!(
+                            "HTTP {status} redirect without Location header from {current}"
+                        ))
+                    })?;
                 let next_url = resolve_redirect_url(&current, loc)?;
                 current = validate_source_url(next_url.as_str())?;
                 continue;
             }
 
-            let etag = resp.header("etag").map(ToOwned::to_owned);
-            let last_modified = resp.header("last-modified").map(ToOwned::to_owned);
+            let etag = resp
+                .headers()
+                .get("etag")
+                .and_then(|v| v.to_str().ok())
+                .map(ToOwned::to_owned);
+            let last_modified = resp
+                .headers()
+                .get("last-modified")
+                .and_then(|v| v.to_str().ok())
+                .map(ToOwned::to_owned);
 
             if status == 304 {
                 return Ok(FetchOutcome::NotModified {
@@ -152,10 +160,15 @@ impl Fetcher for HttpFetcher {
                 return Err(InfoError::Http(format!("HTTP {status} for {current}")));
             }
 
-            let content_type = resp.header("content-type").map(ToOwned::to_owned);
+            let content_type = resp
+                .headers()
+                .get("content-type")
+                .and_then(|v| v.to_str().ok())
+                .map(ToOwned::to_owned);
             let mut body = Vec::new();
             let cap = opts.max_bytes.saturating_add(1) as u64;
-            resp.into_reader()
+            resp.into_body()
+                .into_reader()
                 .take(cap)
                 .read_to_end(&mut body)
                 .map_err(|e| InfoError::Http(format!("failed reading body from {current}: {e}")))?;

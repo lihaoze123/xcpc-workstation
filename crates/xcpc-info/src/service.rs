@@ -1,11 +1,10 @@
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 
 use url::Url;
 
-use crate::board_cache::{BOARD_CACHE_DIRNAME, BoardCache};
+use crate::board_cache::{BOARD_CACHE_DIRNAME, BoardBlobFingerprint, BoardCache, BoardMemoryCache};
 use crate::board_engine::{
     StandingsOptions, compute_problem_solved_counts, compute_standings, team_timeline,
 };
@@ -53,7 +52,7 @@ pub struct InfoService {
     fetcher: Arc<dyn Fetcher>,
     retention_limit: usize,
     board_cache: Option<BoardCache>,
-    mem_board_cache: Mutex<HashMap<String, BoardContestData>>,
+    mem_board_cache: Arc<BoardMemoryCache>,
     pub(crate) wiki_index: WikiIndexDb,
     pub(crate) wiki_packs_dir: Option<PathBuf>,
     /// Called with `(done, total)` pages while a wiki pack syncs.
@@ -86,7 +85,7 @@ impl InfoService {
             fetcher: Arc::new(HttpFetcher::new()),
             retention_limit: DEFAULT_RETENTION_LIMIT,
             board_cache: Some(BoardCache::new(cache_dir)),
-            mem_board_cache: Mutex::new(HashMap::new()),
+            mem_board_cache: Arc::new(BoardMemoryCache::new()),
             wiki_index,
             wiki_packs_dir,
             wiki_progress: None,
@@ -101,7 +100,7 @@ impl InfoService {
             fetcher: Arc::new(HttpFetcher::new()),
             retention_limit: DEFAULT_RETENTION_LIMIT,
             board_cache: None,
-            mem_board_cache: Mutex::new(HashMap::new()),
+            mem_board_cache: Arc::new(BoardMemoryCache::new()),
             wiki_index,
             wiki_packs_dir: None,
             wiki_progress: None,
@@ -116,7 +115,7 @@ impl InfoService {
             fetcher,
             retention_limit: DEFAULT_RETENTION_LIMIT,
             board_cache: None,
-            mem_board_cache: Mutex::new(HashMap::new()),
+            mem_board_cache: Arc::new(BoardMemoryCache::new()),
             wiki_index,
             wiki_packs_dir: None,
             wiki_progress: None,
@@ -139,6 +138,17 @@ impl InfoService {
     pub fn with_board_cache_dir(mut self, dir: impl Into<PathBuf>) -> Self {
         self.board_cache = Some(BoardCache::new(dir));
         self
+    }
+
+    /// Attach a shared bounded in-memory board cache (e.g. owned by `State`) so repeated
+    /// `InfoService::open` calls reuse parsed `Arc<BoardContestData>` payloads.
+    pub fn with_shared_board_cache(mut self, cache: Arc<BoardMemoryCache>) -> Self {
+        self.mem_board_cache = cache;
+        self
+    }
+
+    pub fn shared_board_cache(&self) -> &Arc<BoardMemoryCache> {
+        &self.mem_board_cache
     }
 
     pub fn with_retention_limit(mut self, limit: usize) -> Self {
@@ -1177,7 +1187,7 @@ impl InfoService {
         &self,
         contest_id: &str,
         force_fetch: bool,
-    ) -> Result<BoardContestData> {
+    ) -> Result<Arc<BoardContestData>> {
         let (summary, blob_path) = self
             .db
             .get_board_contest(contest_id)?
@@ -1185,16 +1195,26 @@ impl InfoService {
 
         if !force_fetch && let Some(ref bp) = blob_path {
             if bp.starts_with("mem://") {
-                if let Ok(guard) = self.mem_board_cache.lock()
-                    && let Some(cached) = guard.get(contest_id)
-                {
-                    return Ok(cached.clone());
+                if let Some(cached) = self.mem_board_cache.get_mem(contest_id) {
+                    return Ok(cached);
                 }
             } else if let Some(ref cache) = self.board_cache {
                 let path = Path::new(bp);
-                if path.is_file() {
-                    return cache.read(path);
+                if let Some(fp) = BoardBlobFingerprint::from_path(path)? {
+                    if let Some(cached) = self.mem_board_cache.get_disk(contest_id, &fp) {
+                        return Ok(cached);
+                    }
+                    let data = Arc::new(cache.read(path)?);
+                    self.mem_board_cache.record_disk_read();
+                    self.mem_board_cache.insert(
+                        contest_id.to_string(),
+                        bp.clone(),
+                        Arc::clone(&data),
+                        Some(fp),
+                    );
+                    return Ok(data);
                 }
+                self.mem_board_cache.remove(contest_id);
             }
         }
 
@@ -1249,7 +1269,8 @@ impl InfoService {
             }
         };
 
-        self.store_board_contest_data(&fetched, now_unix_secs())?;
+        let fetched = Arc::new(fetched);
+        self.store_board_contest_arc(Arc::clone(&fetched), now_unix_secs())?;
         Ok(fetched)
     }
 
@@ -1290,16 +1311,16 @@ impl InfoService {
                     }
                 }
             }
-        }
-        if let Ok(mut guard) = self.mem_board_cache.lock() {
-            removed += guard.len();
-            guard.clear();
+            let _ = self.mem_board_cache.clear();
+        } else {
+            removed += self.mem_board_cache.clear();
         }
         Ok(removed)
     }
 
     /// Best-effort removal of cached contest blobs (disk files or in-memory entries).
     fn remove_board_blobs(&self, blob_paths: &[String]) {
+        self.mem_board_cache.remove_by_blob_paths(blob_paths);
         for bp in blob_paths {
             if bp.starts_with("mem://") {
                 continue;
@@ -1311,7 +1332,11 @@ impl InfoService {
     }
 
     fn store_board_contest_data(&self, data: &BoardContestData, now: i64) -> Result<()> {
-        let solved_counts = compute_problem_solved_counts(data);
+        self.store_board_contest_arc(Arc::new(data.clone()), now)
+    }
+
+    fn store_board_contest_arc(&self, data: Arc<BoardContestData>, now: i64) -> Result<()> {
+        let solved_counts = compute_problem_solved_counts(&data);
         let mut meta = data.meta.clone();
         if meta.problem_count < solved_counts.len() {
             meta.problem_count = solved_counts.len();
@@ -1332,13 +1357,20 @@ impl InfoService {
         self.db.upsert_board_contest(&meta)?;
 
         let blob_path = if let Some(ref cache) = self.board_cache {
-            let p = cache.write(&meta.id, data)?;
-            p.to_string_lossy().into_owned()
-        } else {
-            if let Ok(mut guard) = self.mem_board_cache.lock() {
-                guard.insert(meta.id.clone(), data.clone());
+            let p = cache.write(&meta.id, &data)?;
+            let bp = p.to_string_lossy().into_owned();
+            if let Ok(Some(fp)) = BoardBlobFingerprint::from_path(&p) {
+                self.mem_board_cache
+                    .insert(meta.id.clone(), bp.clone(), data, Some(fp));
+            } else {
+                self.mem_board_cache.remove(&meta.id);
             }
-            format!("mem://{}", sha256_hex(meta.id.as_bytes()))
+            bp
+        } else {
+            let bp = format!("mem://{}", sha256_hex(meta.id.as_bytes()));
+            self.mem_board_cache
+                .insert(meta.id.clone(), bp.clone(), data, None);
+            bp
         };
 
         self.db.set_board_contest_cache(&meta.id, now, &blob_path)?;
@@ -1477,19 +1509,16 @@ impl InfoService {
         self.db.delete_vp_run(run_id)
     }
 
-    /// Recompute live (or finished) standings for an in-memory VP session + runs, decoupled
-    /// from `info.db`'s `vp_sessions` / `vp_runs` tables. Contest board data is still loaded
-    /// from `info.db` + `board_cache/`.
-    pub fn compute_vp_standings_from_session(
-        &self,
+    /// Recompute live (or finished) standings for an in-memory VP session + runs using
+    /// already-loaded [`BoardContestData`], performing no disk or DB I/O.
+    pub fn compute_vp_standings_from_session_with_data(
         session: &VpSession,
         runs: &[VpRun],
+        data: &BoardContestData,
         group_filter: Option<&str>,
         team_query: Option<&str>,
         org_query: Option<&str>,
-    ) -> Result<BoardStandings> {
-        let data = self.load_board_contest_data(&session.contest_id, false)?;
-
+    ) -> BoardStandings {
         let is_finished = session.ended_at.is_some();
         let opts = StandingsOptions {
             cutoff_seconds: if is_finished {
@@ -1504,19 +1533,39 @@ impl InfoService {
             org_query,
             virtual_team: Some((session.team_name.as_str(), runs)),
         };
-        Ok(compute_standings(&data, &opts))
+        compute_standings(data, &opts)
     }
 
-    /// Compute final unfrozen standings and updated finished [`VpSession`] from an in-memory
-    /// session + runs without mutating `info.db`.
-    pub fn compute_vp_finish_from_session(
+    /// Recompute live (or finished) standings for an in-memory VP session + runs, decoupled
+    /// from `info.db`'s `vp_sessions` / `vp_runs` tables. Contest board data is still loaded
+    /// from `info.db` + `board_cache/`.
+    pub fn compute_vp_standings_from_session(
         &self,
         session: &VpSession,
         runs: &[VpRun],
-        elapsed_seconds: Option<u64>,
-    ) -> Result<VpFinishSummary> {
+        group_filter: Option<&str>,
+        team_query: Option<&str>,
+        org_query: Option<&str>,
+    ) -> Result<BoardStandings> {
         let data = self.load_board_contest_data(&session.contest_id, false)?;
+        Ok(Self::compute_vp_standings_from_session_with_data(
+            session,
+            runs,
+            &data,
+            group_filter,
+            team_query,
+            org_query,
+        ))
+    }
 
+    /// Compute final unfrozen standings and updated finished [`VpSession`] from an in-memory
+    /// session + runs and already-loaded [`BoardContestData`], performing no disk or DB I/O.
+    pub fn compute_vp_finish_from_session_with_data(
+        session: &VpSession,
+        runs: &[VpRun],
+        elapsed_seconds: Option<u64>,
+        data: &BoardContestData,
+    ) -> VpFinishSummary {
         let final_elapsed =
             elapsed_seconds.unwrap_or(session.elapsed_seconds.max(data.meta.duration_seconds));
         let opts = StandingsOptions {
@@ -1528,7 +1577,7 @@ impl InfoService {
             org_query: None,
             virtual_team: Some((session.team_name.as_str(), runs)),
         };
-        let standings = compute_standings(&data, &opts);
+        let standings = compute_standings(data, &opts);
 
         let (final_rank, final_medal, solved_count, penalty_minutes) = standings
             .virtual_row
@@ -1545,11 +1594,28 @@ impl InfoService {
         updated.penalty_minutes = penalty_minutes;
 
         let upsolve_recommendations = standings.upsolve_recommendations.clone();
-        Ok(VpFinishSummary {
+        VpFinishSummary {
             session: updated,
             standings,
             upsolve_recommendations,
-        })
+        }
+    }
+
+    /// Compute final unfrozen standings and updated finished [`VpSession`] from an in-memory
+    /// session + runs without mutating `info.db`.
+    pub fn compute_vp_finish_from_session(
+        &self,
+        session: &VpSession,
+        runs: &[VpRun],
+        elapsed_seconds: Option<u64>,
+    ) -> Result<VpFinishSummary> {
+        let data = self.load_board_contest_data(&session.contest_id, false)?;
+        Ok(Self::compute_vp_finish_from_session_with_data(
+            session,
+            runs,
+            elapsed_seconds,
+            &data,
+        ))
     }
 
     /// Recompute live (or finished) standings for a VP session stored in `info.db`.
@@ -1568,19 +1634,18 @@ impl InfoService {
         self.compute_vp_standings_from_session(&session, &runs, group_filter, team_query, org_query)
     }
 
-    /// Finish a VP session: unfreeze standings, lock final rank/medal/solved/penalty,
-    /// and return upsolve recommendations sorted by real contest solve rate descending.
-    pub fn finish_vp(
+    /// Finish a VP session stored in `info.db` using already-loaded [`BoardContestData`].
+    pub fn finish_vp_with_data(
         &self,
         session_id: &str,
         elapsed_seconds: Option<u64>,
+        data: &BoardContestData,
     ) -> Result<VpFinishSummary> {
         let session = self
             .db
             .get_vp_session(session_id)?
             .ok_or_else(|| InfoError::NotFound(format!("VP session not found: {session_id}")))?;
         let runs = self.db.list_vp_runs(session_id)?;
-        let data = self.load_board_contest_data(&session.contest_id, false)?;
 
         let final_elapsed =
             elapsed_seconds.unwrap_or(session.elapsed_seconds.max(data.meta.duration_seconds));
@@ -1593,7 +1658,7 @@ impl InfoService {
             org_query: None,
             virtual_team: Some((session.team_name.as_str(), runs.as_slice())),
         };
-        let standings = compute_standings(&data, &opts);
+        let standings = compute_standings(data, &opts);
 
         let (final_rank, final_medal, solved_count, penalty_minutes) = standings
             .virtual_row
@@ -1617,6 +1682,21 @@ impl InfoService {
             standings,
             upsolve_recommendations,
         })
+    }
+
+    /// Finish a VP session: unfreeze standings, lock final rank/medal/solved/penalty,
+    /// and return upsolve recommendations sorted by real contest solve rate descending.
+    pub fn finish_vp(
+        &self,
+        session_id: &str,
+        elapsed_seconds: Option<u64>,
+    ) -> Result<VpFinishSummary> {
+        let session = self
+            .db
+            .get_vp_session(session_id)?
+            .ok_or_else(|| InfoError::NotFound(format!("VP session not found: {session_id}")))?;
+        let data = self.load_board_contest_data(&session.contest_id, false)?;
+        self.finish_vp_with_data(session_id, elapsed_seconds, &data)
     }
 
     pub fn delete_vp_session(&self, session_id: &str) -> Result<bool> {

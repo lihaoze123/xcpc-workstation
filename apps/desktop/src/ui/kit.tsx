@@ -405,7 +405,8 @@ export function IconBtn(props: {
   tone?: IconTone;
   iconSize?: IconSize;
   onPress?: () => void;
-  tooltip?: JSX.Element;
+  /** Required hover tooltip describing the icon action; pass `false` only for explicitly decorative opt-outs. */
+  tooltip: JSX.Element | false;
   disabled?: boolean;
   size?: ControlSize;
   style?: StyleProp<ViewStyle>;
@@ -420,7 +421,7 @@ export function IconBtn(props: {
       onPress={() => {
         if (!props.disabled) props.onPress?.();
       }}
-      tooltip={props.tooltip}
+      tooltip={props.tooltip || undefined}
       class={props.disabled ? "" : `hover:bg-muted active:bg-accent ${FOCUS_RING}`}
       style={[
         {

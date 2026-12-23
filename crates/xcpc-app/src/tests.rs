@@ -263,8 +263,8 @@ fn fingerprints_computed_lazily_only_for_in_view_pages() {
         let compiler = preview.state.compiler.lock().unwrap();
         let fps = &compiler.cached.as_ref().unwrap().fingerprints;
         assert_eq!(fps.len(), 5);
-        assert!(fps[0].is_some());
-        assert!(fps[1..].iter().all(Option::is_none));
+        assert!(fps[0].get().is_some());
+        assert!(fps[1..].iter().all(|fp| fp.get().is_none()));
     }
 
     // Move view to page 2 at a different scale.
@@ -280,11 +280,11 @@ fn fingerprints_computed_lazily_only_for_in_view_pages() {
     {
         let compiler = preview.state.compiler.lock().unwrap();
         let fps = &compiler.cached.as_ref().unwrap().fingerprints;
-        assert!(fps[0].is_some());
-        assert!(fps[1].is_none());
-        assert!(fps[2].is_some());
-        assert!(fps[3].is_none());
-        assert!(fps[4].is_none());
+        assert!(fps[0].get().is_some());
+        assert!(fps[1].get().is_none());
+        assert!(fps[2].get().is_some());
+        assert!(fps[3].get().is_none());
+        assert!(fps[4].get().is_none());
     }
 }
 
@@ -4818,6 +4818,9 @@ fn practice_mark_records_training_status() {
     let (_data, _ws, app) = practice_app("bench-mark");
     let opened = report(&app.practice_open(r#"{"target":"luogu:P1001","title":"A+B"}"#.into()));
     let dir = opened["dir"].as_str().unwrap().to_owned();
+    let bad = app.practice_mark(dir.clone(), "upsolved".into());
+    assert!(!bad.ok);
+    assert_eq!(bad.code.as_deref(), Some("invalid_status"));
     let marked = report(&app.practice_mark(dir, "ac".into()));
     assert_eq!(marked["log_key"], "luogu:p1001");
     let view = report(&app.training_practice());
@@ -5578,4 +5581,161 @@ fn package_attachments_app_crud_roundtrip() {
     let insp3: serde_json::Value =
         serde_json::from_str(&app.inspect_package("att".into(), None).inspection_json).unwrap();
     assert_eq!(insp3["attachments"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn compiler_mutex_released_during_rasterization_export_and_snapshot() {
+    use std::sync::atomic::AtomicBool;
+    use std::sync::{Arc, Barrier};
+    use std::time::Instant;
+
+    let dir = TempDir::new("contention_regression");
+    fn copy_dir_all(src: &std::path::Path, dst: &std::path::Path) {
+        std::fs::create_dir_all(dst).unwrap();
+        for entry in std::fs::read_dir(src).unwrap() {
+            let entry = entry.unwrap();
+            let ty = entry.file_type().unwrap();
+            let to = dst.join(entry.file_name());
+            if ty.is_dir() {
+                copy_dir_all(&entry.path(), &to);
+            } else {
+                std::fs::copy(entry.path(), to).unwrap();
+            }
+        }
+    }
+    copy_dir_all(std::path::Path::new(&Preview::fixture()), &dir.0);
+
+    let data_dir = TempDir::new("contention_regression_data");
+    let preview = Preview::new(Some(data_dir.0.display().to_string()));
+    let info = preview.open_workspace(dir.0.display().to_string(), false);
+    assert!(info.error.is_none(), "open error: {:?}", info.error);
+
+    let req = contest_request("", "");
+    let latest = Arc::new(AtomicU64::new(1));
+    let token = CancelToken {
+        generation: 1,
+        latest: &latest,
+    };
+
+    // Warm compile once so `cached` is populated (5-page contest).
+    let warm = preview.state.run(&req, 0.9, &[page_view(0)], token);
+    assert!(warm.error.is_none(), "warm error: {:?}", warm.error);
+    assert_eq!(warm.pages.len(), 5);
+
+    let meta_json = format!(
+        r#"{{"workspace":{:?},"target":"contest","id":"contest-zh","book":"statements","zoom":1.0,"scrollY":0.0}}"#,
+        info.root
+    );
+
+    xcpc_trace::clear_all();
+    xcpc_trace::start();
+
+    let state = Arc::clone(&preview.state);
+    let done = Arc::new(AtomicBool::new(false));
+    let barrier = Arc::new(Barrier::new(5));
+
+    // Probe thread: continuously checks `compiler.try_lock()` while rasterization,
+    // prewarm, PDF export, and cold-start snapshot I/O run concurrently.
+    let st_probe = Arc::clone(&state);
+    let done_probe = Arc::clone(&done);
+    let b_probe = Arc::clone(&barrier);
+    let t_probe = std::thread::spawn(move || {
+        let mut acquired = 0u64;
+        let mut contended = 0u64;
+        b_probe.wait();
+        while !done_probe.load(Ordering::Acquire) {
+            if let Ok(_guard) = st_probe.compiler.try_lock() {
+                acquired += 1;
+            } else {
+                contended += 1;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        (acquired, contended)
+    });
+
+    // Background thread 1: prewarm pages 1..=4 at base scale.
+    let st_prewarm = Arc::clone(&state);
+    let b_prewarm = Arc::clone(&barrier);
+    let lat_prewarm = Arc::clone(&latest);
+    let t_prewarm = std::thread::spawn(move || {
+        let tok = CancelToken {
+            generation: 1,
+            latest: &lat_prewarm,
+        };
+        b_prewarm.wait();
+        let t0 = Instant::now();
+        let count = st_prewarm.prewarm_neighbors(1.5, &[1, 2, 3, 4], tok);
+        (count, t0.elapsed().as_secs_f64() * 1000.0)
+    });
+
+    // Background thread 2: export PDF from cached compile.
+    let st_export = Arc::clone(&state);
+    let b_export = Arc::clone(&barrier);
+    let req_export = req.clone();
+    let t_export = std::thread::spawn(move || {
+        b_export.wait();
+        let t0 = Instant::now();
+        let f = st_export.export(&req_export);
+        (f.error, t0.elapsed().as_secs_f64() * 1000.0)
+    });
+
+    // Background thread 3: cold-start snapshot rendering + PNG encoding + disk writes.
+    let st_snap = Arc::clone(&state);
+    let b_snap = Arc::clone(&barrier);
+    let meta_snap = meta_json.clone();
+    let t_snap = std::thread::spawn(move || {
+        b_snap.wait();
+        let t0 = Instant::now();
+        let ok = st_snap.save_cold_start_snapshot(&meta_snap, &[0, 1], 1.5);
+        (ok, t0.elapsed().as_secs_f64() * 1000.0)
+    });
+
+    // Foreground thread: interactive State::run on page 2 while prewarm, export, and snapshot run.
+    barrier.wait();
+    std::thread::sleep(Duration::from_millis(5));
+    let t_run_start = Instant::now();
+    let run_res = state.run(&req, 1.25, &[page_view(2)], token);
+    let run_wall_ms = t_run_start.elapsed().as_secs_f64() * 1000.0;
+    assert!(run_res.error.is_none(), "run error: {:?}", run_res.error);
+    assert_eq!(run_res.compile_ms, 0.0);
+    assert_eq!(run_res.pages.len(), 5);
+    assert!(!run_res.pages[2].layers.is_empty());
+
+    let (prewarm_count, prewarm_ms) = t_prewarm.join().unwrap();
+    let (export_err, export_ms) = t_export.join().unwrap();
+    let (snap_ok, snap_ms) = t_snap.join().unwrap();
+    done.store(true, Ordering::Release);
+    let (probe_acquired, probe_contended) = t_probe.join().unwrap();
+
+    assert!(export_err.is_none(), "export error: {:?}", export_err);
+    assert!(
+        snap_ok,
+        "save_cold_start_snapshot should succeed without skipping during post-compile work"
+    );
+    assert!(
+        probe_acquired > 0 && probe_acquired > probe_contended,
+        "compiler lock should stay unlocked during post-compile work: acquired={probe_acquired} contended={probe_contended}"
+    );
+
+    let delta = xcpc_trace::poll_delta(0, 0, 1000, 100);
+    xcpc_trace::stop();
+
+    println!(
+        "[CONTENTION] run_wall_ms={run_wall_ms:.2} compile_ms={:.2} render_ms={:.2} | prewarm_ms={prewarm_ms:.2} (pages={prewarm_count}) | export_ms={export_ms:.2} | snap_ms={snap_ms:.2} | probe_acquired={probe_acquired} probe_contended={probe_contended}",
+        run_res.compile_ms, run_res.render_ms
+    );
+    for ev in &delta.events {
+        if matches!(
+            ev.name.as_str(),
+            "preview_request" | "rasterize_cached" | "prewarm_neighbors"
+        ) {
+            println!(
+                "[TRACE] name={} dur_ms={:.2} args={:?}",
+                ev.name,
+                ev.dur_us.unwrap_or(0.0) / 1000.0,
+                ev.args
+            );
+        }
+    }
 }

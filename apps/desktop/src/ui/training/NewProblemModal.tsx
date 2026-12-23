@@ -5,7 +5,7 @@
 import { effect, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { t } from "../i18n";
-import { Btn, IconBtn } from "../kit";
+import { Btn, IconBtn, tip } from "../kit";
 import { DialogHeader, Modal } from "../Modal";
 import { preview } from "../store";
 import { CONTROL, FONT_SIZE, RADIUS, SPACE } from "../tokens";
@@ -51,7 +51,7 @@ export function NewProblemModal(props: {
           <View style={{ flex: 1, minWidth: 0 }}>
             <DialogHeader icon="plus" title={t("training.practice.addSingleProblem")} description={t("training.practice.newDesc")} />
           </View>
-          <IconBtn testID="practice-new-close" icon="x" size="sm" tone="muted-foreground" onPress={props.onClose} />
+          <IconBtn testID="practice-new-close" icon="x" size="sm" tone="muted-foreground" tooltip={tip(t("common.close"), "escape")} onPress={props.onClose} />
         </View>
         <View style={{ gap: SPACE[6] }}>
           <View

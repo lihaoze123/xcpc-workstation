@@ -1193,32 +1193,347 @@ fn persisted_solved_counts_match_standings_and_backfill_once() {
 }
 
 #[test]
+fn board_memory_cache_enforces_lru_entry_and_byte_bounds() {
+    use crate::board_cache::{
+        BoardBlobFingerprint, BoardMemoryCache, estimate_board_contest_bytes,
+    };
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    let make_contest = |id: &str, run_count: usize| -> Arc<BoardContestData> {
+        let mut runs = Vec::with_capacity(run_count);
+        for i in 0..run_count {
+            runs.push(BoardRun {
+                run_id: format!("r-{id}-{i}"),
+                team_id: "t1".to_string(),
+                problem_index: i % 5,
+                timestamp_seconds: (i as u64) * 10,
+                status: BoardRunStatus::Ac,
+            });
+        }
+        Arc::new(BoardContestData {
+            meta: BoardContestMeta {
+                id: id.to_string(),
+                source_id: "local:boards".to_string(),
+                title: format!("Contest {id}"),
+                year: Some(2025),
+                group: Vec::new(),
+                short_title: None,
+                index_order: None,
+                start_time: None,
+                duration_seconds: 18_000,
+                frozen_seconds: 3_600,
+                problem_count: 5,
+                problem_labels: vec![
+                    "A".to_string(),
+                    "B".to_string(),
+                    "C".to_string(),
+                    "D".to_string(),
+                    "E".to_string(),
+                ],
+                penalty_minutes: 20,
+                medals: None,
+                groups: std::collections::BTreeMap::new(),
+                data_url: None,
+                extra: std::collections::BTreeMap::new(),
+            },
+            teams: vec![BoardTeam {
+                team_id: "t1".to_string(),
+                name: "Alpha".to_string(),
+                organization: Some("Uni".to_string()),
+                members: Vec::new(),
+                groups: Vec::new(),
+            }],
+            runs,
+        })
+    };
+
+    let fp = |name: &str| BoardBlobFingerprint {
+        path: PathBuf::from(format!("/tmp/{name}.json.gz")),
+        len: 123,
+        mtime: None,
+    };
+
+    // 1. Entry-count LRU eviction (max_entries = 2)
+    let cache = BoardMemoryCache::with_limits(2, 10 * 1024 * 1024);
+    let c1 = make_contest("c1", 10);
+    let c2 = make_contest("c2", 10);
+    let c3 = make_contest("c3", 10);
+
+    cache.insert(
+        "c1".into(),
+        "/tmp/c1.json.gz".into(),
+        Arc::clone(&c1),
+        Some(fp("c1")),
+    );
+    cache.insert(
+        "c2".into(),
+        "/tmp/c2.json.gz".into(),
+        Arc::clone(&c2),
+        Some(fp("c2")),
+    );
+    assert_eq!(cache.len(), 2);
+
+    // Touch c1 so c2 becomes the least-recently-used entry.
+    let hit = cache.get_disk("c1", &fp("c1")).expect("c1 hit");
+    assert!(Arc::ptr_eq(&hit, &c1));
+
+    // Inserting c3 should evict c2 and keep c1 + c3.
+    cache.insert(
+        "c3".into(),
+        "/tmp/c3.json.gz".into(),
+        Arc::clone(&c3),
+        Some(fp("c3")),
+    );
+    assert_eq!(cache.len(), 2);
+    assert!(cache.get_disk("c1", &fp("c1")).is_some());
+    assert!(cache.get_disk("c3", &fp("c3")).is_some());
+    assert!(cache.get_disk("c2", &fp("c2")).is_none());
+
+    // 2. Byte-size LRU eviction and oversized disk entry guard
+    let entry_bytes = estimate_board_contest_bytes(&c1);
+    let byte_cache = BoardMemoryCache::with_limits(10, entry_bytes + entry_bytes / 2);
+    byte_cache.insert(
+        "c1".into(),
+        "/tmp/c1.json.gz".into(),
+        Arc::clone(&c1),
+        Some(fp("c1")),
+    );
+    assert_eq!(byte_cache.len(), 1);
+    assert!(byte_cache.total_bytes() <= entry_bytes + entry_bytes / 2);
+
+    // Inserting a second entry of the same size exceeds the 1.5x budget, evicting c1.
+    byte_cache.insert(
+        "c2".into(),
+        "/tmp/c2.json.gz".into(),
+        Arc::clone(&c2),
+        Some(fp("c2")),
+    );
+    assert_eq!(byte_cache.len(), 1);
+    assert!(byte_cache.get_disk("c1", &fp("c1")).is_none());
+    assert!(byte_cache.get_disk("c2", &fp("c2")).is_some());
+
+    // A single disk-backed entry larger than max_bytes is skipped rather than exceeding the cap.
+    let huge = make_contest("huge", 500);
+    assert!(estimate_board_contest_bytes(&huge) > entry_bytes + entry_bytes / 2);
+    byte_cache.insert(
+        "huge".into(),
+        "/tmp/huge.json.gz".into(),
+        huge,
+        Some(fp("huge")),
+    );
+    assert!(byte_cache.get_disk("huge", &fp("huge")).is_none());
+    assert!(byte_cache.total_bytes() <= entry_bytes + entry_bytes / 2);
+}
+
+#[test]
+fn shared_board_cache_reuses_disk_blobs_and_invalidates_on_edit_reimport_clear_and_prune() {
+    use crate::board_cache::{BoardCache, BoardMemoryCache};
+    use std::sync::Arc;
+
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("info.db");
+    let shared = Arc::new(BoardMemoryCache::new());
+
+    let srk_path = dir.path().join("contest.srk.json");
+    let srk_v1 = r#"{
+        "type": "general",
+        "version": "0.3.14",
+        "contest": {
+            "title": { "text": "Shared Cache Contest" },
+            "startAt": "2025-10-01T00:00:00Z",
+            "duration": [5, "h"],
+            "frozenDuration": [1, "h"]
+        },
+        "problems": [{ "alias": "A" }, { "alias": "B" }],
+        "rows": [
+            {
+                "user": { "id": "t1", "name": { "text": "Team V1" }, "organization": { "text": "Uni" } },
+                "score": { "value": 1, "time": [15, "min"] },
+                "statuses": [{ "result": "AC", "time": [15, "min"], "tries": 1 }, {}]
+            }
+        ]
+    }"#;
+    std::fs::write(&srk_path, srk_v1).unwrap();
+
+    let svc1 = InfoService::open(&db_path)
+        .unwrap()
+        .with_shared_board_cache(Arc::clone(&shared));
+    let summary = svc1.import_local_board(&srk_path).unwrap();
+    let cid = summary.id.clone();
+
+    // Clear in-memory cache to force a cold disk read on the first load from a new InfoService.
+    shared.clear();
+    assert_eq!(shared.disk_read_count(), 0);
+
+    let svc2 = InfoService::open(&db_path)
+        .unwrap()
+        .with_shared_board_cache(Arc::clone(&shared));
+    let loaded1 = svc2.load_board_contest_data(&cid, false).unwrap();
+    assert_eq!(loaded1.teams[0].name, "Team V1");
+    assert_eq!(shared.disk_read_count(), 1);
+
+    // Subsequent loads from fresh InfoService instances hit the shared Arc without reading disk.
+    let svc3 = InfoService::open(&db_path)
+        .unwrap()
+        .with_shared_board_cache(Arc::clone(&shared));
+    let loaded2 = svc3.load_board_contest_data(&cid, false).unwrap();
+    assert!(Arc::ptr_eq(&loaded1, &loaded2));
+    let _ = svc3
+        .compute_board_standings(&cid, &StandingsOptions::default())
+        .unwrap();
+    let _ = svc3.get_team_timeline(&cid, "t1", None, false).unwrap();
+    assert_eq!(shared.disk_read_count(), 1);
+
+    // External modification of the .json.gz blob invalidates the cached fingerprint automatically.
+    let mut modified = (*loaded1).clone();
+    modified.teams[0].name = "Team Externally Edited".to_string();
+    let disk_cache = BoardCache::new(dir.path().join(BOARD_CACHE_DIRNAME));
+    disk_cache.write(&cid, &modified).unwrap();
+
+    let svc4 = InfoService::open(&db_path)
+        .unwrap()
+        .with_shared_board_cache(Arc::clone(&shared));
+    let loaded3 = svc4.load_board_contest_data(&cid, false).unwrap();
+    assert_eq!(loaded3.teams[0].name, "Team Externally Edited");
+    assert_eq!(shared.disk_read_count(), 2);
+
+    // Re-importing via import_local_board updates the shared cache immediately.
+    let srk_v2 = srk_v1.replace("Team V1", "Team V2 Reimported");
+    std::fs::write(&srk_path, srk_v2).unwrap();
+    svc4.import_local_board(&srk_path).unwrap();
+    let loaded4 = svc4.load_board_contest_data(&cid, false).unwrap();
+    assert_eq!(loaded4.teams[0].name, "Team V2 Reimported");
+    assert_eq!(shared.disk_read_count(), 2);
+
+    // clear_board_cache clears both disk blobs and shared memory cache.
+    assert!(!shared.is_empty());
+    svc4.clear_board_cache().unwrap();
+    assert!(shared.is_empty());
+}
+
+#[test]
 fn remote_xcpcio_and_clics_fetches_run_in_bounded_parallel_waves_and_reuse_pool() {
     use std::io::{BufRead, BufReader};
     use std::net::{TcpListener, TcpStream};
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::{Condvar, Mutex};
     use std::time::Duration;
 
     use crate::board_parsers::{fetch_clics_contest_remote, fetch_xcpcio_contest_remote};
     use crate::fetch::HttpFetcher;
 
-    struct DelayedBoardServer {
+    struct WaveGateState {
+        expected_waves: Vec<usize>,
+        wave_idx: usize,
+        arrived_in_wave: usize,
+        generation: usize,
+        in_flight: usize,
+        peak_in_flight: usize,
+        total_requests: usize,
+        completed_waves: Vec<usize>,
+        timed_out: bool,
+        stopped: bool,
+    }
+
+    struct WaveGate {
+        state: Mutex<WaveGateState>,
+        cvar: Condvar,
+        timeout: Duration,
+    }
+
+    impl WaveGate {
+        fn new(expected_waves: Vec<usize>, timeout: Duration) -> Self {
+            Self {
+                state: Mutex::new(WaveGateState {
+                    expected_waves,
+                    wave_idx: 0,
+                    arrived_in_wave: 0,
+                    generation: 0,
+                    in_flight: 0,
+                    peak_in_flight: 0,
+                    total_requests: 0,
+                    completed_waves: Vec::new(),
+                    timed_out: false,
+                    stopped: false,
+                }),
+                cvar: Condvar::new(),
+                timeout,
+            }
+        }
+
+        /// Synchronize all concurrent requests in the current expected wave before releasing them.
+        ///
+        /// Decrements `in_flight` before returning so that bounded waves (where the client waits
+        /// for wave N to finish before launching wave N+1) observe exact wave concurrency without
+        /// racing against server-side response flushing.
+        fn enter_and_wait(&self) {
+            let mut st = self.state.lock().expect("wave gate lock");
+            st.total_requests += 1;
+            st.in_flight += 1;
+            if st.in_flight > st.peak_in_flight {
+                st.peak_in_flight = st.in_flight;
+            }
+
+            if let Some(&target) = st.expected_waves.get(st.wave_idx) {
+                st.arrived_in_wave += 1;
+                if st.arrived_in_wave >= target {
+                    let arrived = st.arrived_in_wave;
+                    st.completed_waves.push(arrived);
+                    st.wave_idx += 1;
+                    st.arrived_in_wave = 0;
+                    st.generation += 1;
+                    self.cvar.notify_all();
+                } else {
+                    let my_gen = st.generation;
+                    let deadline = Instant::now() + self.timeout;
+                    while st.generation == my_gen && !st.stopped {
+                        let Some(remaining) = deadline.checked_duration_since(Instant::now())
+                        else {
+                            st.timed_out = true;
+                            break;
+                        };
+                        let (guard, wait_res) =
+                            self.cvar.wait_timeout(st, remaining).expect("wave wait");
+                        st = guard;
+                        if wait_res.timed_out() && st.generation == my_gen && !st.stopped {
+                            st.timed_out = true;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            st.in_flight -= 1;
+        }
+
+        fn stop(&self) {
+            let mut st = self.state.lock().expect("wave gate lock");
+            st.stopped = true;
+            self.cvar.notify_all();
+        }
+    }
+
+    struct WaveBoardServer {
         base_url: String,
         accepted: Arc<AtomicUsize>,
+        gate: Arc<WaveGate>,
         stop: Arc<AtomicBool>,
         addr: std::net::SocketAddr,
         accept_handle: Option<std::thread::JoinHandle<()>>,
     }
 
-    impl DelayedBoardServer {
-        fn start(routes: HashMap<String, String>, delay: Duration) -> Self {
+    impl WaveBoardServer {
+        fn start(routes: HashMap<String, String>, expected_waves: Vec<usize>) -> Self {
             let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
             let addr = listener.local_addr().expect("local addr");
             let accepted = Arc::new(AtomicUsize::new(0));
+            let gate = Arc::new(WaveGate::new(expected_waves, Duration::from_secs(5)));
             let stop = Arc::new(AtomicBool::new(false));
             let routes = Arc::new(routes);
 
             let accepted_clone = Arc::clone(&accepted);
+            let gate_clone = Arc::clone(&gate);
             let stop_clone = Arc::clone(&stop);
             let routes_clone = Arc::clone(&routes);
 
@@ -1232,9 +1547,11 @@ fn remote_xcpcio_and_clics_fetches_run_in_bounded_parallel_waves_and_reuse_pool(
                         break;
                     }
                     accepted_clone.fetch_add(1, Ordering::SeqCst);
+                    let worker_gate = Arc::clone(&gate_clone);
                     let worker_stop = Arc::clone(&stop_clone);
                     let worker_routes = Arc::clone(&routes_clone);
                     workers.push(std::thread::spawn(move || {
+                        let _ = stream.set_nodelay(true);
                         let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
                         let mut writer = match stream.try_clone() {
                             Ok(s) => s,
@@ -1291,7 +1608,7 @@ fn remote_xcpcio_and_clics_fetches_run_in_bounded_parallel_waves_and_reuse_pool(
                                 }
                             }
 
-                            std::thread::sleep(delay);
+                            worker_gate.enter_and_wait();
 
                             let (status_line, body) = match worker_routes.get(&path) {
                                 Some(payload) => ("HTTP/1.1 200 OK", payload.as_bytes()),
@@ -1306,10 +1623,10 @@ fn remote_xcpcio_and_clics_fetches_run_in_bounded_parallel_waves_and_reuse_pool(
                                 "{status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: {conn_header}\r\n\r\n",
                                 body.len()
                             );
-                            if writer.write_all(headers.as_bytes()).is_err()
-                                || writer.write_all(body).is_err()
-                                || writer.flush().is_err()
-                            {
+                            let mut response = Vec::with_capacity(headers.len() + body.len());
+                            response.extend_from_slice(headers.as_bytes());
+                            response.extend_from_slice(body);
+                            if writer.write_all(&response).is_err() || writer.flush().is_err() {
                                 break;
                             }
                             if close_requested {
@@ -1326,6 +1643,7 @@ fn remote_xcpcio_and_clics_fetches_run_in_bounded_parallel_waves_and_reuse_pool(
             Self {
                 base_url: format!("http://127.0.0.1:{}", addr.port()),
                 accepted,
+                gate,
                 stop,
                 addr,
                 accept_handle: Some(accept_handle),
@@ -1335,11 +1653,22 @@ fn remote_xcpcio_and_clics_fetches_run_in_bounded_parallel_waves_and_reuse_pool(
         fn accepted_count(&self) -> usize {
             self.accepted.load(Ordering::SeqCst)
         }
+
+        fn snapshot(&self) -> (usize, usize, Vec<usize>, bool) {
+            let st = self.gate.state.lock().expect("wave gate lock");
+            (
+                st.total_requests,
+                st.peak_in_flight,
+                st.completed_waves.clone(),
+                st.timed_out,
+            )
+        }
     }
 
-    impl Drop for DelayedBoardServer {
+    impl Drop for WaveBoardServer {
         fn drop(&mut self) {
             self.stop.store(true, Ordering::SeqCst);
+            self.gate.stop();
             let _ = TcpStream::connect(self.addr);
             if let Some(handle) = self.accept_handle.take() {
                 let _ = handle.join();
@@ -1347,9 +1676,7 @@ fn remote_xcpcio_and_clics_fetches_run_in_bounded_parallel_waves_and_reuse_pool(
         }
     }
 
-    let per_req_delay = Duration::from_millis(80);
-
-    // 1. XCPCIO: 3 endpoints fetched in 1 concurrent wave (well under 3 * 80 ms = 240 ms serial).
+    // 1. XCPCIO: all 3 endpoints arrive concurrently in 1 wave and release together via the barrier.
     let xcpcio_routes = HashMap::from([
         (
             "/xcpcio/config.json".to_string(),
@@ -1364,9 +1691,8 @@ fn remote_xcpcio_and_clics_fetches_run_in_bounded_parallel_waves_and_reuse_pool(
             r#"[{"submission_id":"1","team_id":"t1","problem_id":0,"timestamp":600,"status":"ACCEPTED"}]"#.to_string(),
         ),
     ]);
-    let xcpcio_server = DelayedBoardServer::start(xcpcio_routes, per_req_delay);
+    let xcpcio_server = WaveBoardServer::start(xcpcio_routes, vec![3]);
     let fetcher = HttpFetcher::with_fresh_pool();
-    let start = Instant::now();
     let xcpcio_data = fetch_xcpcio_contest_remote(
         &fetcher,
         &format!("{}/xcpcio", xcpcio_server.base_url),
@@ -1374,19 +1700,28 @@ fn remote_xcpcio_and_clics_fetches_run_in_bounded_parallel_waves_and_reuse_pool(
         "parallel-demo",
     )
     .expect("parallel xcpcio fetch");
-    let xcpcio_elapsed = start.elapsed();
     assert_eq!(xcpcio_data.meta.title, "Parallel XCPCIO");
     assert_eq!(xcpcio_data.teams.len(), 1);
     assert_eq!(xcpcio_data.runs.len(), 1);
+    let (xcpcio_reqs, xcpcio_peak, xcpcio_waves, xcpcio_timed_out) = xcpcio_server.snapshot();
     assert!(
-        xcpcio_elapsed < per_req_delay * 3,
-        "expected XCPCIO 3-endpoint fetch to finish in ~1 wave (< {:?}), took {:?}",
-        per_req_delay * 3,
-        xcpcio_elapsed
+        !xcpcio_timed_out,
+        "expected XCPCIO 3 endpoints to arrive concurrently in 1 wave without timing out"
+    );
+    assert_eq!(xcpcio_reqs, 3);
+    assert_eq!(xcpcio_waves, vec![3]);
+    assert_eq!(
+        xcpcio_peak, 3,
+        "expected XCPCIO peak in-flight concurrency to be 3, got {xcpcio_peak}"
+    );
+    assert!(
+        xcpcio_server.accepted_count() <= 3,
+        "expected XCPCIO 3-endpoint fetch to open at most 3 TCP connections, got {}",
+        xcpcio_server.accepted_count()
     );
 
-    // 2. CLICS: 7 endpoints fetched in 2 bounded waves of <= 4 (well under 7 * 80 ms = 560 ms serial)
-    // and wave 2 reuses wave 1's pooled keep-alive connections (<= 4 total TCP connections).
+    // 2. CLICS: 7 endpoints fetched in 2 bounded waves of [4, 3] and wave 2 reuses wave 1's
+    // pooled keep-alive connections (<= 4 total TCP connections across all 7 requests).
     let clics_routes = HashMap::from([
         (
             "/api/v4/contests/c1".to_string(),
@@ -1417,27 +1752,29 @@ fn remote_xcpcio_and_clics_fetches_run_in_bounded_parallel_waves_and_reuse_pool(
             r#"[{"id":"j1","submission_id":"s1","judgement_type_id":"AC"}]"#.to_string(),
         ),
     ]);
-    let clics_server = DelayedBoardServer::start(clics_routes, per_req_delay);
+    let clics_server = WaveBoardServer::start(clics_routes, vec![4, 3]);
     let clics_fetcher = HttpFetcher::with_fresh_pool();
-    let start = Instant::now();
     let clics_data = fetch_clics_contest_remote(
         &clics_fetcher,
         &format!("{}/api/v4/contests/c1", clics_server.base_url),
         "clics:bench",
     )
     .expect("parallel clics fetch");
-    let clics_elapsed = start.elapsed();
     assert_eq!(clics_data.meta.title, "Parallel CLICS");
     assert_eq!(clics_data.teams.len(), 1);
     assert_eq!(clics_data.teams[0].organization.as_deref(), Some("THU"));
     assert_eq!(clics_data.runs.len(), 1);
     assert_eq!(clics_data.runs[0].status, BoardRunStatus::Ac);
+    let (clics_reqs, clics_peak, clics_waves, clics_timed_out) = clics_server.snapshot();
     assert!(
-        clics_elapsed < per_req_delay * 5,
-        "expected CLICS 7-endpoint fetch to finish in ~2 waves (< {:?}, serial = {:?}), took {:?}",
-        per_req_delay * 5,
-        per_req_delay * 7,
-        clics_elapsed
+        !clics_timed_out,
+        "expected CLICS 7 endpoints to arrive in bounded parallel waves [4, 3] without timing out"
+    );
+    assert_eq!(clics_reqs, 7);
+    assert_eq!(clics_waves, vec![4, 3]);
+    assert_eq!(
+        clics_peak, 4,
+        "expected CLICS peak in-flight concurrency to be bounded at 4, got {clics_peak}"
     );
     assert!(
         clics_server.accepted_count() <= 4,

@@ -12,8 +12,9 @@ import { tintPalette, type SlashTint } from "../editor/slashTint";
 import { popoverShadow } from "../theme";
 import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, inner, LINE_HEIGHT, overlayTransform, overlayTransition, RADIUS, ROW, SPACE } from "../tokens";
 import { LINK_ICON, labelText } from "./linkUi";
-import { notesLinkCandidates } from "./notesBridge";
-import type { DraftLink, NoteLinkKind } from "./types";
+import { createMentionLookup } from "./mentionLookup";
+import { notesLinkCandidatesAsync } from "./notesBridge";
+import type { DraftLink, NoteLinkCandidates, NoteLinkKind } from "./types";
 
 const MENU_WIDTH = 300;
 const EDGE_MARGIN = SPACE[12];
@@ -46,12 +47,24 @@ export function MentionPopover(props: {
   const query = signal(props.initialQuery ?? "");
   const activeIndex = signal(0);
   const shown = signal(false);
+  const groups = signal<NoteLinkCandidates["groups"]>([]);
+  const pending = signal(false);
   let inputRef: InputRef | undefined;
   let scrollRef: ScrollRef | undefined;
   let blurTimer: ReturnType<typeof setTimeout> | undefined;
   let pointerAt = 0;
 
-  const groups = computed(() => notesLinkCandidates(query()).groups);
+  const lookup = createMentionLookup({
+    fetch: notesLinkCandidatesAsync,
+    onResult: (nextGroups) => {
+      groups.set(nextGroups);
+      activeIndex.set(0);
+    },
+    onPendingChange: (isPending) => {
+      pending.set(isPending);
+    },
+  });
+
   const flat = computed(() => groups().flatMap((g) => g.items.map((it) => ({ kind: g.kind, ...it }))));
   /** Index of each group's first row in `flat`. */
   const starts = computed(() => {
@@ -65,8 +78,11 @@ export function MentionPopover(props: {
   });
 
   effect(() => {
-    void query();
-    untracked(() => activeIndex.set(0));
+    const q = query();
+    untracked(() => {
+      activeIndex.set(0);
+      lookup.update(q);
+    });
   });
 
   const raf = requestAnimationFrame(() => {
@@ -76,6 +92,7 @@ export function MentionPopover(props: {
   cleanup(() => {
     cancelAnimationFrame(raf);
     if (blurTimer !== undefined) clearTimeout(blurTimer);
+    lookup.dispose();
   });
 
   function move(delta: number) {
@@ -88,7 +105,12 @@ export function MentionPopover(props: {
 
   function choose(index: number) {
     const item = untracked(flat)[index];
-    if (item) props.onSelect({ kind: item.kind, target: item.target, label: item.label });
+    if (item) {
+      lookup.dispose();
+      props.onSelect({ kind: item.kind, target: item.target, label: item.label });
+    } else {
+      lookup.flush();
+    }
   }
 
   effect(() => {
@@ -177,7 +199,7 @@ export function MentionPopover(props: {
               {t("notes.mention.hint")}
             </Text>
           </If>
-          <If when={flat().length > 0 || !query().trim()} else={<SectionEmpty message={t("notes.mention.empty")} style={{ paddingVertical: SPACE[12] }} />}>
+          <If when={flat().length > 0 || !query().trim() || pending()} else={<SectionEmpty message={t("notes.mention.empty")} style={{ paddingVertical: SPACE[12] }} />}>
             <Each of={groups()} key={(g) => g.kind}>
               {(g, gi) => (
                 <View style={{ gap: SPACE[2] }}>

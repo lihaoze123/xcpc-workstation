@@ -50,6 +50,14 @@ All shortcuts below work in both the expanded view and the compact 96pt pill mod
 
 ---
 
+## Notes
+
+| Action | Shortcut | Scope & Notes |
+| :--- | :--- | :--- |
+| New Note | `n` | Notes view (when no input is focused in a writable workspace). |
+
+---
+
 ## Info Hub (Feed & Wiki Views)
 
 | Action | Shortcut | Scope & Notes |
@@ -75,11 +83,11 @@ All shortcuts below work in both the expanded view and the compact 96pt pill mod
 | Switch to Editorial | `Alt+3` | Publishing Studio. |
 | Switch to Data mode | `Alt+4` | Publishing Studio (top bar **Write \| Data** toggle). |
 | Check problem data | `Ctrl+B` | Publishing Studio **Data** mode (**Bold** inside the rich text editor). |
-| Toggle Properties | `Ctrl+I` | Publishing Studio / Snippets & Team Reference Document (TRD) Studio (Properties drawer; **Italic** inside the rich text editor). |
+| Toggle Properties | `Ctrl+Shift+I` | Publishing Studio / Snippets & Team Reference Document (TRD) Studio (Properties drawer). |
 | Show / Hide Preview | `Ctrl+\` | Publishing Studio (outside the full-screen Authoring console). |
 | Focus Mode | `Ctrl+Shift+F` | Publishing Studio. |
 | Save current file | `Ctrl+S` | Editor (in addition to 500 ms atomic auto-save). |
-| Export PDF | `Ctrl+E` | Publishing Studio / Team Reference Document (TRD) Studio (**Inline Code** inside the rich text editor). |
+| Export PDF | `Ctrl+Shift+E` | Publishing Studio / Team Reference Document (TRD) Studio. |
 | Find & Replace | `Ctrl+F` / `Ctrl+H` | Rich text and Source editors. |
 | Heading 1–3 | `Ctrl+Alt+1` / `Ctrl+Alt+2` / `Ctrl+Alt+3` | Rich Text Editor. |
 | Bold | `Ctrl+B` | Rich Text Editor. |

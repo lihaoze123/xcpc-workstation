@@ -21,7 +21,6 @@ export {
   SLASH_SUGGESTION_KEY,
 } from "./extensions";
 export {
-  edText,
   rectToBounds,
   type MentionTriggerState,
   type RichEditorMode,

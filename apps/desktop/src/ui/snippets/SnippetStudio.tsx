@@ -5,7 +5,7 @@
 import { cleanup, Clipboard, colorScheme, computed, effect, keymap, Scroll, signal, Text, View } from "nsh";
 import { Editor, Input, ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import type { PreviewRequest } from "xcpc-workstation/native";
-import { edText, RichMarkdownEditor, SourceModeToggle, type RichMarkdownEditorRef } from "../editor";
+import { RichMarkdownEditor, SourceModeToggle, type RichMarkdownEditorRef } from "../editor";
 import { Icon } from "../Icon";
 import { t, type MessageKey } from "../i18n";
 import { Btn, Chip, createTransientFlag, IconBtn, Segmented, tip, TruncText } from "../kit";
@@ -276,7 +276,7 @@ export function SnippetStudio(props: { active: boolean }) {
     {
       escape: () => props.active && handleBack(),
       "mod+s": () => props.active && flushSave(),
-      "mod+i": () => props.active && infoOpen.set(!infoOpen()),
+      "mod+shift+i": () => props.active && infoOpen.set(!infoOpen()),
     },
     { when: "always" },
   );
@@ -422,7 +422,7 @@ export function SnippetStudio(props: { active: boolean }) {
             <IconBtn
               testID="snippet-info-toggle"
               icon="panelRight"
-              tooltip={tip(t("palette.action.properties"), "mod+i")}
+              tooltip={tip(t("palette.action.properties"), "mod+shift+i")}
               tone={infoOpen() ? "foreground" : "secondary-foreground"}
               onPress={() => infoOpen.set(!infoOpen())}
             />
@@ -508,10 +508,7 @@ export function SnippetStudio(props: { active: boolean }) {
                     sourceMode={editorSourceMode()}
                     readOnly={info().readOnly || tab() !== "notes"}
                     active={() => props.active && tab() === "notes"}
-                    placeholder={edText(
-                      "输入算法说明、复杂度分析与易错点… 输入 / 插入块",
-                      "Write algorithm notes, complexity, or tips… Type / for blocks",
-                    )}
+                    placeholder={t("snippets.studio.notesPlaceholder")}
                     class="bg-card"
                     style={{ flex: 1 }}
                     onRef={(r) => {
@@ -613,7 +610,7 @@ export function SnippetStudio(props: { active: boolean }) {
                                       label={t("snippets.verify.goSettings")}
                                       onPress={() => {
                                         handleBack();
-                                        goSettings("toolchain", { expandAdvanced: true });
+                                        goSettings("extensions");
                                       }}
                                     />
                                   </View>

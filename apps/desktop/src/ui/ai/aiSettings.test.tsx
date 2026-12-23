@@ -115,4 +115,37 @@ describe("Phase 12B AiSettingsPane headless UI", () => {
     await app.waitFor("id:ai-model-row-deepseek-gpt-5");
     expect(app.texts()).toContain("save:1");
   });
+
+  test("requires ConfirmDeleteModal before removing AI model or provider and warns on active defaults", async () => {
+    const app = await open("./aiSettingsHarness.tsx", {
+      width: 780,
+      height: 900,
+      platform: "linux",
+    });
+
+    await app.waitFor("id:ai-model-remove-deepseek-deepseek-chat");
+    // Removing the active default model opens ConfirmDeleteModal and explains default clearing.
+    await app.press("id:ai-model-remove-deepseek-deepseek-chat");
+    await app.waitFor("id:ai-delete-confirm-modal");
+    expect(app.shows("id:ai-model-row-deepseek-deepseek-chat")).toBe(true);
+    expect(app.texts().some((line) => line.includes("默认模型"))).toBe(true);
+
+    // Pressing Cancel closes the modal without deleting the model.
+    await app.press("id:ai-delete-confirm-cancel");
+    await app.waitUntil(() => !app.shows("id:ai-delete-confirm-modal"));
+    expect(app.shows("id:ai-model-row-deepseek-deepseek-chat")).toBe(true);
+
+    // Re-opening and confirming removes the model.
+    await app.press("id:ai-model-remove-deepseek-deepseek-chat");
+    await app.waitFor("id:ai-delete-confirm-modal");
+    await app.press("id:ai-delete-confirm-btn");
+    await app.waitUntil(() => !app.shows("id:ai-model-row-deepseek-deepseek-chat"));
+
+    // Removing the provider also requires ConfirmDeleteModal.
+    await app.press("id:ai-provider-remove-deepseek");
+    await app.waitFor("id:ai-delete-confirm-modal");
+    expect(app.shows("id:ai-provider-deepseek")).toBe(true);
+    await app.press("id:ai-delete-confirm-btn");
+    await app.waitUntil(() => !app.shows("id:ai-provider-deepseek"));
+  });
 });
