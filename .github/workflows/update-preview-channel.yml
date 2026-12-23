@@ -25,7 +25,7 @@ concurrency:
 jobs:
   sync:
     name: Update preview manifest release
-    if: github.event_name != 'release' || github.event.release.tag_name != 'update-preview'
+    if: github.event_name != 'release' || (github.event.release.tag_name != 'update-preview' && github.event.release.tag_name != 'nightly')
     runs-on: ubuntu-24.04
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -43,9 +43,9 @@ jobs:
             TAG="$INPUT_TAG"
           else
             TAG=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --limit 20 --json tagName \
-              --jq '[.[] | select(.tagName != "update-preview")][0].tagName // empty')
+              --jq '[.[] | select(.tagName != "update-preview" and .tagName != "nightly")][0].tagName // empty')
           fi
-          if [[ -z "$TAG" || "$TAG" == "$CHANNEL_TAG" ]]; then
+          if [[ -z "$TAG" || "$TAG" == "$CHANNEL_TAG" || "$TAG" == "nightly" ]]; then
             echo "::notice::No eligible source release tag found; skipping."
             echo "skip=true" >> "$GITHUB_OUTPUT"
             exit 0

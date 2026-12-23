@@ -1,0 +1,177 @@
+name: Nightly
+
+on:
+  schedule:
+    # Daily at 02:00 CST (Asia/Shanghai, UTC+8)
+    - cron: "0 18 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Force rebuild and publish nightly even if main has no new commits"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nightly-release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Check main & resolve nightly version
+    runs-on: ubuntu-24.04
+    outputs:
+      should_build: ${{ steps.meta.outputs.should_build }}
+      sha: ${{ steps.meta.outputs.sha }}
+      short_sha: ${{ steps.meta.outputs.short_sha }}
+      previous_nightly_sha: ${{ steps.meta.outputs.previous_nightly_sha }}
+      version: ${{ steps.meta.outputs.version }}
+      build_time: ${{ steps.meta.outputs.build_time }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          fetch-tags: true
+
+      - id: meta
+        env:
+          FORCE_BUILD: ${{ inputs.force }}
+        run: |
+          HEAD_SHA=$(git rev-parse HEAD)
+          SHORT_SHA=$(git rev-parse --short=7 HEAD)
+          NIGHTLY_SHA=$(git rev-parse --verify "refs/tags/nightly^{commit}" 2>/dev/null || true)
+
+          echo "main HEAD: ${HEAD_SHA} (${SHORT_SHA})"
+          echo "current nightly tag: ${NIGHTLY_SHA:-<none>}"
+          echo "force: ${FORCE_BUILD:-false}"
+
+          if [[ -n "$NIGHTLY_SHA" && "$NIGHTLY_SHA" == "$HEAD_SHA" && "$FORCE_BUILD" != "true" ]]; then
+            echo "::notice::main (${SHORT_SHA}) has no new commits since nightly tag; skipping nightly build."
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+            echo "sha=${HEAD_SHA}" >> "$GITHUB_OUTPUT"
+            echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+            echo "previous_nightly_sha=${NIGHTLY_SHA}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          BASE_VERSION=$(python3 - <<'PY'
+          import json, re, sys
+          raw = json.load(open("apps/desktop/nsh.json"))["version"]
+          m = re.match(r"^(\d+\.\d+\.\d+)", raw.strip())
+          if not m:
+              sys.exit(f"Failed to parse MAJOR.MINOR.PATCH from nsh.json version: {raw!r}")
+          print(m.group(1))
+          PY
+          )
+          BUILD_DATE=$(TZ=Asia/Shanghai date +%Y%m%d)
+          BUILD_TIME_CST=$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S CST')
+          BUILD_TIME_UTC=$(date -u '+%Y-%m-%d %H:%M:%S UTC')
+          BUILD_TIME="${BUILD_TIME_CST} (${BUILD_TIME_UTC})"
+          VERSION="${BASE_VERSION}-nightly.${BUILD_DATE}.${SHORT_SHA}"
+
+          echo "Resolved nightly version: ${VERSION}"
+          echo "should_build=true" >> "$GITHUB_OUTPUT"
+          echo "sha=${HEAD_SHA}" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "previous_nightly_sha=${NIGHTLY_SHA}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "build_time=${BUILD_TIME}" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build cross-platform artifacts
+    needs: prepare
+    if: needs.prepare.outputs.should_build == 'true'
+    uses: ./.github/workflows/build-artifacts.yml
+    with:
+      version: ${{ needs.prepare.outputs.version }}
+      ref: ${{ needs.prepare.outputs.sha }}
+    secrets: inherit
+
+  publish:
+    name: Publish Nightly Pre-release
+    needs: [prepare, build]
+    if: needs.prepare.outputs.should_build == 'true'
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Download all nightly build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist
+
+      - name: Generate SHA256SUMS.txt and artifact size summary
+        working-directory: dist
+        run: |
+          ls -lh
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Generate Nightly release notes
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TARGET_SHA: ${{ needs.prepare.outputs.sha }}
+          PREVIOUS_NIGHTLY_SHA: ${{ needs.prepare.outputs.previous_nightly_sha }}
+          BUILD_TIME: ${{ needs.prepare.outputs.build_time }}
+        run: |
+          python3 scripts/generate-nightly-notes.py \
+            --repo "$GITHUB_REPOSITORY" \
+            --version "$VERSION" \
+            --commit "$TARGET_SHA" \
+            --build-time "$BUILD_TIME" \
+            --base-sha "$PREVIOUS_NIGHTLY_SHA" \
+            --output release-notes.md
+          cat release-notes.md
+
+      - name: Move nightly tag and publish rolling Pre-release
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TARGET_SHA: ${{ needs.prepare.outputs.sha }}
+        run: |
+          git tag -f nightly "$TARGET_SHA"
+          git push --force origin "refs/tags/nightly"
+
+          RELEASE_TITLE="XCPC Workstation Nightly (${VERSION})"
+
+          if gh release view nightly --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            mapfile -t OLD_ASSETS < <(
+              gh release view nightly --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name'
+            )
+            for asset in "${OLD_ASSETS[@]}"; do
+              [[ -n "$asset" ]] || continue
+              echo "Deleting old nightly asset: ${asset}"
+              gh release delete-asset nightly "$asset" --repo "$GITHUB_REPOSITORY" --yes
+            done
+
+            gh release edit nightly \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$TARGET_SHA" \
+              --title "$RELEASE_TITLE" \
+              --notes-file release-notes.md \
+              --prerelease \
+              --draft=false
+
+            gh release upload nightly \
+              --repo "$GITHUB_REPOSITORY" \
+              --clobber \
+              dist/*
+          else
+            gh release create nightly dist/* \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$TARGET_SHA" \
+              --title "$RELEASE_TITLE" \
+              --notes-file release-notes.md \
+              --prerelease
+          fi
