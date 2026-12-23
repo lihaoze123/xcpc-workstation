@@ -6882,32 +6882,14 @@ impl State {
         if let Err(e) = check_id(contest_id) {
             return JsonReportResultJs::err("invalid_id", e.to_string());
         }
-        let mut opts = xcpc_judge::AuditOptions::default();
-        if let Ok(contest) = ws.load_contest(contest_id) {
-            let lint_opts = xcpc_lint::LintOptions::default();
-            for item in &contest.meta.problems {
-                if let Ok(findings) = xcpc_lint::lint_problem(&ws, &item.id, &lint_opts) {
-                    let mut summary = xcpc_judge::ProblemLintSummary::default();
-                    for f in findings {
-                        if f.code.starts_with("package_") {
-                            continue;
-                        }
-                        if f.is_error() {
-                            summary.error_count += 1;
-                        } else {
-                            summary.warning_count += 1;
-                        }
-                        summary.findings.push(xcpc_judge::AuditLintFinding {
-                            severity: f.severity.as_str().to_owned(),
-                            code: f.code,
-                            message: f.message,
-                            file: f.file,
-                        });
-                    }
-                    opts.lint_by_problem.insert(item.id.clone(), summary);
-                }
+        let opts = match ws.load_contest(contest_id) {
+            Ok(contest) => {
+                let mut opts = xcpc_judge::AuditOptions::resolve(&ws, &contest.meta, None);
+                opts.lint_by_problem = xcpc_lint::collect_contest_audit_lint(&ws, &contest);
+                opts
             }
-        }
+            Err(_) => xcpc_judge::AuditOptions::default(),
+        };
         match xcpc_judge::audit_contest(&ws, contest_id, &opts) {
             Ok(report) => {
                 let md = xcpc_judge::render_contest_audit_markdown(&report);
