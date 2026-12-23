@@ -47,8 +47,8 @@ jobs:
               - 'scripts/fetch-bundled-fonts.py'
               - '.github/workflows/ci.yml'
             desktop:
-              - 'apps/desktop/**'
-              - '!apps/desktop/README.md'
+              - 'apps/desktop/!(README.md)'
+              - 'apps/desktop/*/**'
               - 'Cargo.toml'
               - 'Cargo.lock'
               - '.cargo/**'

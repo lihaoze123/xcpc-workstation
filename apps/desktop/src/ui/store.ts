@@ -559,16 +559,17 @@ function initialSpace(): Space {
 export const space = signal<Space>(initialSpace());
 export type SettingsSection =
   | "workspace"
-  | "accounts"
+  | "navigation"
+  | "layout"
   | "practice"
   | "toolchain"
-  | "layout"
+  | "accounts"
   | "extensions"
   | "ai"
   | "appearance"
   | "shortcuts"
   | "about";
-/** Accepted by `goSettings`: includes legacy `"sidebar"` / `"editor"` aliases that map to `"appearance"`. */
+/** Accepted by `goSettings`: includes legacy `"sidebar"` -> `"navigation"` and `"editor"` -> `"appearance"` aliases. */
 export type SettingsSectionTarget = SettingsSection | "sidebar" | "editor";
 
 export function firstVisibleSettingsSection(): SettingsSection {
@@ -579,7 +580,8 @@ export function resolveSettingsSection(
   section: SettingsSectionTarget,
   authoringHidden = spaceHidden("authoring"),
 ): SettingsSection {
-  if (section === "sidebar" || section === "editor") return "appearance";
+  if (section === "sidebar") return "navigation";
+  if (section === "editor") return "appearance";
   if (section === "layout" && authoringHidden) return firstVisibleSettingsSection();
   return section;
 }

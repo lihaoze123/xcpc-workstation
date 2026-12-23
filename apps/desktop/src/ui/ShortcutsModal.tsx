@@ -6,7 +6,7 @@ import { computed, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { t, type MessageKey } from "./i18n";
 import { Icon } from "./Icon";
-import { FOCUS_RING, IconBtn, Kbd, keyLabel, TruncText } from "./kit";
+import { FOCUS_RING, IconBtn, Kbd, keyLabel, tip, TruncText } from "./kit";
 import { FilterEmpty } from "./layout";
 import { shortcutForSpace, type NavOpts, type Space } from "./logic";
 import { Modal } from "./Modal";
@@ -64,6 +64,25 @@ const SHORTCUT_GROUP_DEFS: readonly ShortcutGroupDef[] = [
     ],
   },
   {
+    id: "notes",
+    titleKey: "shortcuts.group.notes",
+    items: [
+      { id: "note-new", labelKey: "shortcuts.item.noteNew", keys: "n", keywords: ["note", "new", "compose", "新建", "笔记"] },
+    ],
+  },
+  {
+    id: "feed",
+    titleKey: "shortcuts.group.feed",
+    items: [
+      { id: "feed-next", labelKey: "shortcuts.item.feedNext", keys: "j", keywords: ["feed", "down", "next", "动态", "下一条"] },
+      { id: "feed-prev", labelKey: "shortcuts.item.feedPrev", keys: "k", keywords: ["feed", "up", "prev", "动态", "上一条"] },
+      { id: "feed-toggle-read", labelKey: "shortcuts.item.feedToggleRead", keys: "m", keywords: ["feed", "read", "unread", "已读", "未读"] },
+      { id: "feed-toggle-star", labelKey: "shortcuts.item.feedToggleStar", keys: "s", keywords: ["feed", "star", "bookmark", "收藏", "标星"] },
+      { id: "feed-open", labelKey: "shortcuts.item.feedOpen", keys: "o", keywords: ["feed", "open", "browser", "link", "打开", "原文"] },
+      { id: "feed-refresh", labelKey: "shortcuts.item.feedRefresh", keys: "r", keywords: ["feed", "refresh", "reload", "sync", "刷新"] },
+    ],
+  },
+  {
     id: "workspace",
     titleKey: "shortcuts.group.workspace",
     items: [
@@ -81,11 +100,13 @@ const SHORTCUT_GROUP_DEFS: readonly ShortcutGroupDef[] = [
       { id: "tab-statement", labelKey: "shortcuts.item.tabStatement", keys: "alt+1", keywords: ["statement", "题面"] },
       { id: "tab-samples", labelKey: "shortcuts.item.tabSamples", keys: "alt+2", keywords: ["samples", "样例"] },
       { id: "tab-editorial", labelKey: "shortcuts.item.tabEditorial", keys: "alt+3", keywords: ["editorial", "题解"] },
+      { id: "tab-build", labelKey: "shortcuts.item.tabBuild", keys: "alt+4", keywords: ["build", "authoring", "data", "数据", "出题"] },
       { id: "build-verify", labelKey: "shortcuts.item.buildVerify", contextKey: "shortcuts.ctx.buildTab", keys: "mod+b", keywords: ["build", "check", "judge", "数据", "检查"] },
-      { id: "inspector", labelKey: "shortcuts.item.inspector", keys: "mod+i", keywords: ["inspector", "properties", "属性"] },
+      { id: "inspector", labelKey: "shortcuts.item.inspector", keys: "mod+shift+i", keywords: ["inspector", "properties", "属性"] },
+      { id: "toggle-preview", labelKey: "shortcuts.item.togglePreview", keys: "mod+\\", keywords: ["preview", "panel", "toggle", "预览", "画布"] },
       { id: "focus-mode", labelKey: "shortcuts.item.focusMode", keys: "mod+shift+f", keywords: ["focus", "zen", "专注"] },
       { id: "save", labelKey: "shortcuts.item.save", keys: "mod+s", keywords: ["save", "保存"] },
-      { id: "export-pdf", labelKey: "shortcuts.item.exportPdf", keys: "mod+e", keywords: ["pdf", "export", "导出"] },
+      { id: "export-pdf", labelKey: "shortcuts.item.exportPdf", keys: "mod+shift+e", keywords: ["pdf", "export", "导出"] },
       { id: "editor-find", labelKey: "shortcuts.item.editorFind", contextKey: "shortcuts.ctx.sourceEditor", keys: "mod+f", keywords: ["find", "replace", "查找", "替换"] },
       { id: "heading-1", labelKey: "shortcuts.item.heading1", keys: "mod+alt+1", keywords: ["h1", "heading", "title", "标题"] },
       { id: "heading-2", labelKey: "shortcuts.item.heading2", keys: "mod+alt+2", keywords: ["h2", "heading", "section", "标题", "章节"] },
@@ -377,7 +398,7 @@ export function ShortcutsList(props: {
           onChange={(e) => setQuery(e.value)}
         />
         <If when={query().length > 0}>
-          <IconBtn icon="x" size="sm" tone="muted-foreground" onPress={() => setQuery("")} />
+          <IconBtn icon="x" size="sm" tone="muted-foreground" tooltip={tip(t("common.clear"))} onPress={() => setQuery("")} />
         </If>
       </View>
 
@@ -410,7 +431,7 @@ export function ShortcutsModal(props?: { open?: boolean; onClose?: () => void })
             </Text>
             <Kbd keys="mod+/" faint />
           </View>
-          <IconBtn icon="x" size="sm" tone="muted-foreground" onPress={close} />
+          <IconBtn icon="x" size="sm" tone="muted-foreground" tooltip={tip(t("common.close"), "escape")} onPress={close} />
         </View>
         <ShortcutsList autoFocus maxHeight={460} />
       </View>

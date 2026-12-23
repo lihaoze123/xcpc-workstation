@@ -95,13 +95,15 @@ fn asset() -> Result<String> {
 }
 
 fn download(name: &str, limit: u64, out: &mut impl Write) -> Result<()> {
-    let response = ureq::AgentBuilder::new()
+    let config = ureq::Agent::config_builder()
         .https_only(true)
-        .timeout(Duration::from_secs(180))
-        .build()
+        .timeout_global(Some(Duration::from_secs(180)))
+        .user_agent(concat!("XCPC-Workstation/", env!("CARGO_PKG_VERSION")))
+        .build();
+    let response = ureq::Agent::new_with_config(config)
         .get(&format!("{RELEASES}/v{VERSION}/{name}"))
         .call()?;
-    let size = io::copy(&mut response.into_reader().take(limit + 1), out)?;
+    let size = io::copy(&mut response.into_body().into_reader().take(limit + 1), out)?;
     ensure!(size > 0 && size <= limit, "Invalid download size");
     Ok(())
 }

@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::{Instant, SystemTime};
 
 use xcpc_convert::publish::{self, Kind, MergedBookOptions, Target};
@@ -113,9 +113,7 @@ pub(crate) struct CompilerState {
     pub(crate) engine: Engine,
     engine_root: Option<PathBuf>,
     last_files_rev: u64,
-    pub(crate) cached: Option<CachedCompile>,
-    /// Layer keys of the latest committed preview result, protected from LRU eviction.
-    pub(crate) active: HashSet<String>,
+    pub(crate) cached: Option<Arc<CachedCompile>>,
 }
 
 impl CompilerState {
@@ -250,6 +248,9 @@ pub struct State {
     /// Lightweight UI-accessible snapshot of the latest compiled preview.
     pub(crate) snapshot: Mutex<Option<Arc<CachedSnapshot>>>,
     pub(crate) compiler: Mutex<CompilerState>,
+    /// Layer keys of the latest committed preview result, protected from LRU eviction.
+    /// Always acquired before `PIXELS` when both locks are needed.
+    pub(crate) active: Mutex<HashSet<String>>,
     /// Dedicated lightweight Typst engine for inline floating math previews (never contends with `compiler`).
     pub(crate) math_engine: Mutex<Engine>,
     /// Cached evaluated statement template schemas + engine font families.
@@ -277,6 +278,8 @@ pub struct State {
     pub(crate) companion: crate::companion::CompanionService,
     /// The practice window's running sample judge: its cancel flag and finished-case count.
     pub(crate) practice_run: Mutex<Option<(Arc<AtomicBool>, Arc<std::sync::atomic::AtomicUsize>)>>,
+    /// Shared bounded LRU in-memory cache of parsed `BoardContestData` payloads across `InfoService` opens.
+    pub(crate) board_mem_cache: Arc<xcpc_info::BoardMemoryCache>,
 }
 
 impl Drop for State {
@@ -356,8 +359,8 @@ impl State {
                 engine_root: None,
                 last_files_rev: 0,
                 cached: None,
-                active: HashSet::new(),
             }),
+            active: Mutex::new(HashSet::new()),
             math_engine: Mutex::new(math_engine),
             templates_cache: Mutex::new(None),
             trd_templates_cache: Mutex::new(None),
@@ -371,6 +374,7 @@ impl State {
             plugin_watcher: Mutex::new(None),
             companion: crate::companion::CompanionService::default(),
             practice_run: Mutex::new(None),
+            board_mem_cache: Arc::new(xcpc_info::BoardMemoryCache::new()),
         };
 
         if let Some(ws) = workspace {
@@ -409,10 +413,18 @@ impl State {
         self.revision.load(Ordering::Acquire)
     }
 
+    /// Number of `.json.gz` disk reads performed through this `State`'s shared board cache.
+    pub fn board_cache_disk_read_count(&self) -> u64 {
+        self.board_mem_cache.disk_read_count()
+    }
+
     /// Reclaims transient preview pixels, cached Typst AST/frames, and cold OS working-set
     /// pages when leaving heavy views (Studio, Tools WebView2, or Diagnostics). Never blocks
     /// an active compilation (`try_lock`).
     pub fn reclaim_memory(&self, clear_pixels: bool) {
+        if clear_pixels && let Ok(mut active) = self.active.try_lock() {
+            active.clear();
+        }
         if let Ok(mut pixels) = PIXELS.lock() {
             if clear_pixels {
                 pixels.remove_owner(self.id);
@@ -423,7 +435,6 @@ impl State {
         if let Ok(mut compiler) = self.compiler.try_lock() {
             compiler.cached = None;
             if clear_pixels {
-                compiler.active.clear();
                 compiler.engine.release_cached_memory();
             } else {
                 compiler.engine.reset_files();
@@ -908,17 +919,26 @@ impl State {
         if cancel.is_cancelled() || neighbor_pages.is_empty() {
             return 0;
         }
-        let Ok(mut compiler) = self.compiler.try_lock() else {
-            return 0;
+        let cached = {
+            let Ok(compiler) = self.compiler.try_lock() else {
+                return 0;
+            };
+            if cancel.is_cancelled() {
+                return 0;
+            }
+            let Some(cached) = compiler.cached.clone() else {
+                return 0;
+            };
+            cached
         };
-        if cancel.is_cancelled() {
-            return 0;
-        }
-        let CompilerState { cached, active, .. } = &mut *compiler;
-        let Some(cached) = cached.as_mut() else {
-            return 0;
-        };
-        crate::cache::prewarm_cached(self.id, active, cached, scale, neighbor_pages, cancel)
+        crate::cache::prewarm_cached(
+            self.id,
+            &self.active,
+            &cached,
+            scale,
+            neighbor_pages,
+            cancel,
+        )
     }
 
     pub fn run(
@@ -939,130 +959,134 @@ impl State {
             };
         };
 
-        let mut compiler = self.compiler.lock().unwrap();
-        if cancel.is_cancelled() {
-            return PreviewResult::default();
-        }
-        compiler.sync_root(&ws);
+        let (cached, compile_ms, _preview_span) = {
+            let mut compiler = self.compiler.lock().unwrap();
+            if cancel.is_cancelled() {
+                return PreviewResult::default();
+            }
+            compiler.sync_root(&ws);
 
-        let rev = self.revision();
-        if compiler.last_files_rev != rev {
-            compiler.engine.reset_files();
-            compiler.last_files_rev = rev;
-        }
-        let cache_hit = compiler
-            .cached
-            .as_ref()
-            .is_some_and(|c| c.matches_request(request, rev));
-        let _preview_span = xcpc_trace::span_with("desktop", "preview_request", || {
-            serde_json::json!({
-                "kind": format!("{:?}", request.kind()),
-                "id": request.id,
-                "cacheHit": cache_hit,
-                "scale": scale,
-            })
-        });
-        let compile_ms = if cache_hit {
-            0.0
-        } else {
-            // Clear stale cache & snapshot before mutating `compiler.engine` so `locate_click`
-            // never queries spans against a mismatched `/main.typ`.
-            compiler.cached = None;
-            *self.snapshot.lock().unwrap() = None;
+            let rev = self.revision();
+            if compiler.last_files_rev != rev {
+                compiler.engine.reset_files();
+                compiler.last_files_rev = rev;
+            }
+            let cache_hit = compiler
+                .cached
+                .as_ref()
+                .is_some_and(|c| c.matches_request(request, rev));
+            let preview_span = xcpc_trace::span_with("desktop", "preview_request", || {
+                serde_json::json!({
+                    "kind": format!("{:?}", request.kind()),
+                    "id": request.id,
+                    "cacheHit": cache_hit,
+                    "scale": scale,
+                })
+            });
+            let compile_ms = if cache_hit {
+                0.0
+            } else {
+                // Clear stale cache & snapshot before mutating `compiler.engine` so `locate_click`
+                // never queries spans against a mismatched `/main.typ`.
+                compiler.cached = None;
+                *self.snapshot.lock().unwrap() = None;
 
-            let start = Instant::now();
-            let compiled = compiler.compile(&ws, request);
-            let elapsed = start.elapsed().as_secs_f64() * 1000.0;
-            let (compiled, doc, report) = match compiled {
-                Ok(r) => r,
-                Err(error) => {
-                    xcpc_trace::log_error(
+                let start = Instant::now();
+                let compiled = compiler.compile(&ws, request);
+                let elapsed = start.elapsed().as_secs_f64() * 1000.0;
+                let (compiled, doc, report) = match compiled {
+                    Ok(r) => r,
+                    Err(error) => {
+                        xcpc_trace::log_error(
+                            "engine",
+                            format!("Preview compile error for {}: {}", request.id, error),
+                            Some(serde_json::json!({
+                                "id": request.id,
+                                "target": request.target,
+                                "compileMs": (elapsed * 100.0).round() / 100.0,
+                            })),
+                        );
+                        return PreviewResult {
+                            error: Some(error),
+                            compile_ms: elapsed,
+                            ..Default::default()
+                        };
+                    }
+                };
+                if elapsed > 50.0 {
+                    xcpc_trace::record_slow_event(
                         "engine",
-                        format!("Preview compile error for {}: {}", request.id, error),
+                        "compile_preview",
+                        elapsed,
                         Some(serde_json::json!({
                             "id": request.id,
                             "target": request.target,
-                            "compileMs": (elapsed * 100.0).round() / 100.0,
                         })),
                     );
+                }
+                let (Some(compiled), Some(doc)) = (compiled, doc) else {
+                    let (error, diagnostics, starts) = preview_report(&report);
                     return PreviewResult {
-                        error: Some(error),
+                        error,
+                        diagnostics,
+                        starts,
                         compile_ms: elapsed,
                         ..Default::default()
                     };
+                };
+
+                let page_count = compiled.page_count();
+                let matches_disk = Arc::new(AtomicBool::new(request.path.is_empty()));
+
+                let snap = Arc::new(CachedSnapshot {
+                    request: request.clone(),
+                    revision: rev,
+                    matches_disk: matches_disk.clone(),
+                    doc_source: doc.source.clone(),
+                });
+
+                let switching_target = compiler.cached.as_ref().is_some_and(|prev| {
+                    prev.request.target != request.target
+                        || prev.request.id != request.id
+                        || prev.request.book != request.book
+                });
+                if switching_target {
+                    if let Ok(mut active) = self.active.lock() {
+                        active.clear();
+                    }
+                    if let Ok(mut pixels) = PIXELS.lock() {
+                        pixels.evict_tiles_for_owner(self.id);
+                    }
+                    // Switching away from a heavy CeTZ/WASM/contest target immediately evicts
+                    // its stale comemo entries while preserving the newly compiled target.
+                    xcpc_engine::evict_typst_cache();
                 }
+
+                compiler.cached = Some(Arc::new(CachedCompile {
+                    request: request.clone(),
+                    revision: rev,
+                    matches_disk,
+                    compiled: Arc::new(compiled),
+                    doc,
+                    report,
+                    fingerprints: (0..page_count).map(|_| OnceLock::new()).collect(),
+                }));
+
+                // Only publish snapshot if no mutation invalidated `rev` while compiling.
+                if self.revision() == rev {
+                    *self.snapshot.lock().unwrap() = Some(snap);
+                }
+                elapsed
             };
-            if elapsed > 50.0 {
-                xcpc_trace::record_slow_event(
-                    "engine",
-                    "compile_preview",
-                    elapsed,
-                    Some(serde_json::json!({
-                        "id": request.id,
-                        "target": request.target,
-                    })),
-                );
-            }
-            let (Some(compiled), Some(doc)) = (compiled, doc) else {
-                let (error, diagnostics, starts) = preview_report(&report);
+            if cancel.is_cancelled() {
                 return PreviewResult {
-                    error,
-                    diagnostics,
-                    starts,
-                    compile_ms: elapsed,
+                    compile_ms,
                     ..Default::default()
                 };
-            };
-
-            let page_count = compiled.page_count();
-            let matches_disk = Arc::new(AtomicBool::new(request.path.is_empty()));
-
-            let snap = Arc::new(CachedSnapshot {
-                request: request.clone(),
-                revision: rev,
-                matches_disk: matches_disk.clone(),
-                doc_source: doc.source.clone(),
-            });
-
-            let switching_target = compiler.cached.as_ref().is_some_and(|prev| {
-                prev.request.target != request.target
-                    || prev.request.id != request.id
-                    || prev.request.book != request.book
-            });
-            if switching_target {
-                compiler.active.clear();
-                if let Ok(mut pixels) = PIXELS.lock() {
-                    pixels.evict_tiles_for_owner(self.id);
-                }
-                // Switching away from a heavy CeTZ/WASM/contest target immediately evicts
-                // its stale comemo entries while preserving the newly compiled target.
-                xcpc_engine::evict_typst_cache();
             }
-
-            compiler.cached = Some(CachedCompile {
-                request: request.clone(),
-                revision: rev,
-                matches_disk,
-                compiled: Arc::new(compiled),
-                doc,
-                report,
-                fingerprints: vec![None; page_count],
-            });
-
-            // Only publish snapshot if no mutation invalidated `rev` while compiling.
-            if self.revision() == rev {
-                *self.snapshot.lock().unwrap() = Some(snap);
-            }
-            elapsed
+            let cached = compiler.cached.clone().expect("cached above");
+            (cached, compile_ms, preview_span)
         };
-        if cancel.is_cancelled() {
-            return PreviewResult {
-                compile_ms,
-                ..Default::default()
-            };
-        }
-        let CompilerState { cached, active, .. } = &mut *compiler;
-        let cached = cached.as_mut().expect("cached above");
 
         #[cfg(feature = "vello-preview")]
         {
@@ -1100,7 +1124,7 @@ impl State {
         }
 
         let (mut result, cancelled) =
-            rasterize_cached(self.id, active, cached, scale, view, cancel);
+            rasterize_cached(self.id, &self.active, &cached, scale, view, cancel);
         result.compile_ms = compile_ms;
         if cancelled {
             return result;
@@ -1130,8 +1154,9 @@ impl State {
             return fail("当前未打开工作区，无法导出 PDF。请先打开或新建工作区。".into());
         };
 
-        // Compile / generate PDF under `compiler` lock (UI thread `core` stays free).
-        let (pdf, doc_source) = {
+        // Compile (or reuse cached `Arc<Compiled>`) under `compiler` lock, then drop
+        // the lock before PDF serialization and disk writes.
+        let (compiled, doc_source) = {
             let mut compiler = self.compiler.lock().unwrap();
             compiler.sync_root(&ws);
             let rev = self.revision();
@@ -1141,12 +1166,7 @@ impl State {
                 .as_ref()
                 .filter(|c| c.matches_request(request, rev) && c.report.ok)
             {
-                match cached.compiled.pdf() {
-                    Ok(pdf) => (pdf, cached.doc.source.clone()),
-                    Err(e) => {
-                        return fail(e.first().map(|d| d.message.clone()).unwrap_or_default());
-                    }
-                }
+                (Arc::clone(&cached.compiled), cached.doc.source.clone())
             } else {
                 compiler.cached = None;
                 *self.snapshot.lock().unwrap() = None;
@@ -1157,12 +1177,14 @@ impl State {
                 let (Some(compiled), Some(doc)) = (compiled.filter(|_| report.ok), doc) else {
                     return fail(first_error(&report).unwrap_or_default());
                 };
-                match compiled.pdf() {
-                    Ok(pdf) => (pdf, doc.source),
-                    Err(e) => {
-                        return fail(e.first().map(|d| d.message.clone()).unwrap_or_default());
-                    }
-                }
+                (Arc::new(compiled), doc.source)
+            }
+        };
+
+        let pdf = match compiled.pdf() {
+            Ok(pdf) => pdf,
+            Err(e) => {
+                return fail(e.first().map(|d| d.message.clone()).unwrap_or_default());
             }
         };
 
@@ -2291,16 +2313,18 @@ impl State {
                 ..Default::default()
             };
         };
-        // `publish::freeze_contest` compiles statements (and optionally editorial) using
-        // `compiler.engine`, so clear `cached` & `snapshot` to preserve the engine/cached
-        // span invariant while leaving `core` unlocked for the UI thread.
-        let outcome = {
+        // `publish::prepare_freeze_contest` compiles statements (and optionally editorial)
+        // and resolves template archives using `compiler.engine`, so clear `cached` &
+        // `snapshot` to preserve the engine/cached span invariant, then drop `compiler`
+        // before PDF serialization and snapshot disk writes in `commit_freeze_contest`.
+        let prepared = {
             let mut compiler = self.compiler.lock().unwrap();
             compiler.sync_root(&ws);
             compiler.cached = None;
             *self.snapshot.lock().unwrap() = None;
-            publish::freeze_contest(&ws, &mut compiler.engine, id)
+            publish::prepare_freeze_contest(&ws, &mut compiler.engine, id)
         };
+        let outcome = prepared.and_then(|p| publish::commit_freeze_contest(&ws, p));
         match outcome {
             Ok(outcome) => {
                 let (first_err, diagnostics, _) = extract_report(&outcome.report);
@@ -3336,14 +3360,16 @@ impl State {
         render_scale: f32,
     ) -> bool {
         let ws = self.core.lock().unwrap().workspace.clone();
-        let Ok(compiler) = self.compiler.try_lock() else {
-            return false;
+        let compiled = {
+            let Ok(compiler) = self.compiler.try_lock() else {
+                return false;
+            };
+            compiler.cached.as_ref().map(|c| Arc::clone(&c.compiled))
         };
-        let compiled = compiler.cached.as_ref().map(|c| c.compiled.as_ref());
         snapshot::save_cold_start_snapshot(
             self.data_dir.as_deref(),
             ws.as_ref(),
-            compiled,
+            compiled.as_deref(),
             meta_json,
             pages,
             render_scale,

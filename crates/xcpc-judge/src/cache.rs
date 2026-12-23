@@ -9,17 +9,13 @@
 //! threads and processes never observe partially written artifacts.
 
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::assets::TESTLIB_H;
 use crate::error::{Result, io_err};
-
-static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Handle to the 3-level content-hash cache directory.
 #[derive(Debug, Clone)]
@@ -130,29 +126,6 @@ pub fn default_cache_root() -> PathBuf {
 
 /// Atomically writes `bytes` to `path` via a temp file in the same directory + rename.
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    fs::create_dir_all(parent)
-        .map_err(|e| io_err(format!("create directory {}", parent.display()), e))?;
-    let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let pid = std::process::id();
-    let file_name = path
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("artifact");
-    let tmp = parent.join(format!(".{file_name}.{pid}.{seq}.tmp"));
-    let write_res = (|| -> std::io::Result<()> {
-        let mut f = fs::File::create(&tmp)?;
-        f.write_all(bytes)?;
-        f.flush()?;
-        Ok(())
-    })();
-    if let Err(e) = write_res {
-        let _ = fs::remove_file(&tmp);
-        return Err(io_err(format!("write {}", path.display()), e));
-    }
-    if let Err(e) = fs::rename(&tmp, path) {
-        let _ = fs::remove_file(&tmp);
-        return Err(io_err(format!("rename into {}", path.display()), e));
-    }
-    Ok(())
+    xcpc_storage::write_atomic_ensuring_parent(path, bytes)
+        .map_err(|e| io_err(format!("write {}", path.display()), e))
 }

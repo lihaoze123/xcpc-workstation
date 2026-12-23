@@ -411,11 +411,19 @@ fn training_status_appends_logs_derives_status_and_handles_clear_and_readonly() 
     assert_eq!(j1["status"], "todo");
     assert!(ws.path().join("training/logs.jsonl").is_file());
 
-    // Mark p1 as upsolved (legacy alias normalizes to ac)
-    let j2 = parse_json_stdout(&run_xcpc(
+    // Legacy "upsolved" alias is rejected by CLI write parser
+    let bad = run_xcpc(
         Some(ws.path()),
         data_dir.path(),
         &["training", "status", "p1", "upsolved", "--json"],
+    );
+    assert!(!bad.status.success());
+
+    // Mark p1 as ac
+    let j2 = parse_json_stdout(&run_xcpc(
+        Some(ws.path()),
+        data_dir.path(),
+        &["training", "status", "p1", "ac", "--json"],
     ));
     assert_eq!(j2["status"], "ac");
 
@@ -462,11 +470,11 @@ fn training_status_appends_logs_derives_status_and_handles_clear_and_readonly() 
     assert_eq!(j4["synced"]["ac"], true);
     assert_eq!(j4["status"], "ac");
 
-    // With external AC, recording `upsolved` normalizes to `ac`
+    // With external AC, recording `ac` succeeds and keeps `ac`
     let j5 = parse_json_stdout(&run_xcpc(
         Some(ws.path()),
         data_dir.path(),
-        &["training", "status", "p1", "upsolved", "--json"],
+        &["training", "status", "p1", "ac", "--json"],
     ));
     assert_eq!(j5["status"], "ac");
 
@@ -1078,12 +1086,21 @@ fn mcp_training_tools_end_to_end_and_read_only_guard() {
         .sum();
     assert_eq!(rated + dist["unrated"].as_u64().unwrap(), 2);
 
-    // 3. `set_training_status` appends logs.jsonl and returns derived status
-    let st = client.call_tool(
+    // 3. `set_training_status` rejects legacy "upsolved" and appends canonical statuses to logs.jsonl
+    let st_bad = client.call_tool(
         "set_training_status",
         serde_json::json!({
             "problem_id": "p1",
             "status": "upsolved",
+        }),
+    );
+    assert_eq!(st_bad["isError"], true);
+
+    let st = client.call_tool(
+        "set_training_status",
+        serde_json::json!({
+            "problem_id": "p1",
+            "status": "ac",
         }),
     );
     assert_ne!(st["isError"], true);
@@ -1106,11 +1123,19 @@ fn mcp_training_tools_end_to_end_and_read_only_guard() {
         "board:local::icpc-2025-shenyang/F"
     );
     assert_eq!(board["structuredContent"]["status"], "todo");
-    let board_log = client.call_tool(
+    let board_log_bad = client.call_tool(
         "log_training_record",
         serde_json::json!({
             "problem_id": "board:local::icpc-2025-shenyang/F",
             "status": "upsolved",
+        }),
+    );
+    assert_eq!(board_log_bad["isError"], true);
+    let board_log = client.call_tool(
+        "log_training_record",
+        serde_json::json!({
+            "problem_id": "board:local::icpc-2025-shenyang/F",
+            "status": "ac",
         }),
     );
     assert_ne!(board_log["isError"], true);

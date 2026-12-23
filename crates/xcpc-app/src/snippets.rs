@@ -576,31 +576,52 @@ impl State {
                 ..Default::default()
             };
         };
-        let mut compiler = self.compiler.lock().unwrap();
-        compiler.sync_root(&ws);
-        match publish::export_trd_pdf(&ws, &mut compiler.engine, id, None) {
-            Ok((Some(rel_path), _report)) => WorkspaceFile {
+        let rel_path = publish::default_trd_output(&ws, id);
+        let fail = |error: String| WorkspaceFile {
+            path: rel_path.clone(),
+            error: Some(error),
+            ..Default::default()
+        };
+        if ws.is_read_only() {
+            return fail(xcpc_storage::Error::ReadOnly.to_string());
+        }
+        if let Err(e) = ws.check_writable(&rel_path) {
+            return fail(e.to_string());
+        }
+        let compiled_res = {
+            let mut compiler = self.compiler.lock().unwrap();
+            compiler.sync_root(&ws);
+            publish::compile_trd(&ws, &mut compiler.engine, id)
+        };
+        let (compiled, _doc, report) = match compiled_res {
+            Ok(r) => r,
+            Err(e) => return fail(e.to_string()),
+        };
+        let Some(compiled) = compiled.filter(|_| report.ok) else {
+            let err = report
+                .diagnostics
+                .iter()
+                .find(|d| d.is_error())
+                .map(|d| d.message.clone())
+                .unwrap_or_else(|| "导出失败".into());
+            return fail(err);
+        };
+        let pdf_bytes = match compiled.pdf() {
+            Ok(bytes) => bytes,
+            Err(errs) => {
+                let err = errs
+                    .first()
+                    .map(|d| d.message.clone())
+                    .unwrap_or_else(|| "导出失败".into());
+                return fail(err);
+            }
+        };
+        match ws.write(&rel_path, &pdf_bytes) {
+            Ok(()) => WorkspaceFile {
                 path: rel_path,
                 ..Default::default()
             },
-            Ok((None, report)) => {
-                let err = report
-                    .diagnostics
-                    .iter()
-                    .find(|d| d.is_error())
-                    .map(|d| d.message.clone())
-                    .unwrap_or_else(|| "导出失败".into());
-                WorkspaceFile {
-                    path: publish::default_trd_output(&ws, id),
-                    error: Some(err),
-                    ..Default::default()
-                }
-            }
-            Err(e) => WorkspaceFile {
-                path: publish::default_trd_output(&ws, id),
-                error: Some(e.to_string()),
-                ..Default::default()
-            },
+            Err(e) => fail(e.to_string()),
         }
     }
 
@@ -626,9 +647,12 @@ impl State {
             return err_json("no_workspace", "no workspace open");
         };
         let statuses = all_snippet_verify_statuses(&ws).unwrap_or_default();
-        let mut compiler = self.compiler.lock().unwrap();
-        compiler.sync_root(&ws);
-        match publish::freeze_trd_with_pdf(&ws, &mut compiler.engine, id, strict, &statuses) {
+        let prepared = {
+            let mut compiler = self.compiler.lock().unwrap();
+            compiler.sync_root(&ws);
+            publish::prepare_freeze_trd(&ws, &mut compiler.engine, id, strict, &statuses)
+        };
+        match prepared.and_then(|p| publish::commit_freeze_trd(&ws, p, &statuses)) {
             Ok((Some(res), _report)) => {
                 self.invalidate_cache();
                 ok_json(&serde_json::to_value(&res).unwrap_or_default())

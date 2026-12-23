@@ -303,8 +303,8 @@ export function TrdStudio(props: { active: boolean }) {
         !reopenOpen() &&
         !deleteChapterTarget() &&
         closeTrdStudio(),
-      "mod+i": () => props.active && propsOpen.set(!propsOpen()),
-      "mod+e": () => props.active && void exportPdf(),
+      "mod+shift+i": () => props.active && propsOpen.set(!propsOpen()),
+      "mod+shift+e": () => props.active && void exportPdf(),
     },
     { when: "always" },
   );
@@ -447,7 +447,7 @@ export function TrdStudio(props: { active: boolean }) {
 
             <IconBtn
               icon="panelRight"
-              tooltip={tip(t("palette.action.properties"), "mod+i")}
+              tooltip={tip(t("palette.action.properties"), "mod+shift+i")}
               tone={propsOpen() ? "foreground" : "secondary-foreground"}
               onPress={() => propsOpen.set(!propsOpen())}
             />
