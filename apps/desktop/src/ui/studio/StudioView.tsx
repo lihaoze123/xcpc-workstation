@@ -17,6 +17,7 @@ import type {
   ExportBookStatusJs,
   PackageInspectionResultJs,
   PreviewDiagnostic,
+  ContestItemDetailJs,
   PreviewRequest,
   PreviewStart,
   WorkspaceFile,
@@ -28,13 +29,24 @@ import { locale, t, type MessageKey } from "../i18n";
 import { Btn, FOCUS_RING, IconBtn, Lock, Segmented, tip, TruncText } from "../kit";
 import { EmptyState, InsetPanel } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
-import { adaptiveCompileDelayMs, ratioOf, type Book } from "../logic";
+import {
+  adaptiveCompileDelayMs,
+  hasContestItemOverrides,
+  nextStudioContestSelectionAfterRemove,
+  ratioOf,
+  type Book,
+} from "../logic";
 import { setToastBottomLift, showToast } from "../Toast";
 import {
   parseJsonReport,
   type PluginExportReport,
   type RegisteredExporter,
 } from "../tools/types";
+import {
+  clearWorkspaceAssetCache,
+  resolveWorkspaceImageSrc,
+  type ResolvedImageAsset,
+} from "../workspaceAsset";
 import {
   activeRevision,
   aiPanelRightInset,
@@ -568,6 +580,7 @@ export function StudioView(props: { active: boolean }) {
   }
 
   function save(): boolean {
+    editor?.flush();
     clearTimeout(saveTimer);
     saveTimer = undefined;
     const f = untracked(file);
@@ -940,13 +953,16 @@ export function StudioView(props: { active: boolean }) {
     });
   }
 
-  /** A Markdown image's file on disk: relative to the file's folder, never outside the workspace. */
-  function resolveAssetSrc(filePath: string, src: string): string | undefined {
-    const root = untracked(info).root;
-    const rel = src.trim().replace(/^\.\//, "");
-    if (!root || !rel || /^[a-z]+:/i.test(rel) || rel.startsWith("/") || rel.split("/").includes("..")) return undefined;
-    const dir = filePath.includes("/") ? filePath.slice(0, filePath.lastIndexOf("/") + 1) : "";
-    return `${root}/${dir}${rel}`;
+  effect(() => {
+    void info().root;
+    void assetsRefreshSeq();
+    clearWorkspaceAssetCache();
+  });
+
+  /** Loads a Markdown image inside the active workspace as a data URI + natural dimensions via Core. */
+  function resolveAssetSrc(filePath: string, src: string): ResolvedImageAsset | undefined {
+    const epoch = `${rev()}:${assetsRefreshSeq()}`;
+    return resolveWorkspaceImageSrc(filePath, src, epoch);
   }
 
   /** Opens the file of `loc` in the editor: its problem and its tab. */
@@ -1171,6 +1187,57 @@ export function StudioView(props: { active: boolean }) {
     return true;
   }
 
+  function removeContestProblem(targetItem: ContestItemDetailJs) {
+    const cur = target();
+    const c = contest();
+    if (!cur || cur.target !== "contest" || !c) return;
+    if (c.frozen || c.archived || info().readOnly) return;
+
+    const afterRemoved = () => {
+      const activeCur = target();
+      const latestContest = contest();
+      if (activeCur?.target === "contest" && activeCur.id === cur.id && latestContest) {
+        const next = nextStudioContestSelectionAfterRemove({
+          items: latestContest.items,
+          removedId: targetItem.id,
+          activeProblemId: item()?.id,
+          coverActive: coverActive(),
+          hasCover: latestContest.hasCover,
+        });
+        pendingLabel.set(undefined);
+        if (next.coverActive) {
+          coverActive.set(true);
+          openStudio({ target: "contest", id: cur.id });
+        } else {
+          coverActive.set(false);
+          openStudio({ target: "contest", id: cur.id, label: next.label });
+        }
+      }
+      refresh();
+      compileNow();
+    };
+
+    if (hasContestItemOverrides(targetItem)) {
+      dialog.set({
+        kind: "removeContestProblem",
+        contestId: cur.id,
+        problemId: targetItem.id,
+        title: targetItem.title,
+        onRemoved: afterRemoved,
+      });
+      return;
+    }
+
+    const res = preview.removeProblemFromContest(cur.id, targetItem.id);
+    if (!res.ok) {
+      notice.set(errorOf(res, t("ctx.removeContestProblem")));
+      return;
+    }
+    notice.set(undefined);
+    afterRemoved();
+    showToast({ tone: "success", text: t("contests.removedProblemToast", { title: targetItem.title }) });
+  }
+
   function toggleInspector() {
     userToggledInspector = true;
     const next = !inspectorOpen();
@@ -1229,12 +1296,12 @@ export function StudioView(props: { active: boolean }) {
       "mod+b": on(() => {
         if (isAuthoring()) buildConsole()?.triggerPrimaryRun();
       }),
-      "mod+i": on(toggleInspector),
+      "mod+shift+i": on(toggleInspector),
       "mod+\\": on(() => {
         if (!isFullConsole()) togglePreview();
       }),
       "mod+s": on(save),
-      "mod+e": on(() => void exportBook(book())),
+      "mod+shift+e": on(() => void exportBook(book())),
       "mod+plus": on(() => canvas?.zoomBy(1.25)),
       "mod+minus": on(() => canvas?.zoomBy(1 / 1.25)),
       "mod+0": on(() => canvas?.fitWidth()),
@@ -1465,7 +1532,7 @@ export function StudioView(props: { active: boolean }) {
                 icon="panelRight"
                 tone={inspectorOpen() ? "foreground" : "secondary-foreground"}
                 testID="toggle-inspector"
-                tooltip={tip(t("studio.properties"), "mod+i")}
+                tooltip={tip(t("studio.properties"), "mod+shift+i")}
                 onPress={toggleInspector}
                 style={inspectorOpen() ? { backgroundColor: token("accent") } : undefined}
               />
@@ -1516,6 +1583,10 @@ export function StudioView(props: { active: boolean }) {
               onPickProblems={() => {
                 const cid = contest()?.id;
                 if (cid) dialog.set({ kind: "pickProblems", contestId: cid });
+              }}
+              onRemoveProblem={removeContestProblem}
+              onRevealProblem={(pid) => {
+                void preview.revealInFolder(`problems/${pid}`);
               }}
             />
           </View>

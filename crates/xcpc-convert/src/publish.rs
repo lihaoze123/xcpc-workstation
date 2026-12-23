@@ -1128,22 +1128,25 @@ fn check_inner(
     Ok((compiled, Some(doc), report))
 }
 
-/// Validates, compiles, exports PDFs and atomically freezes `contest_id`.
-///
-/// - Enforces non-read-only workspace, contest existence and unfrozen status.
-/// - Runs full statements compilation and preflight lint (including `missing_editorial`
-///   warnings). Any error (`missing_problem`, `missing_image`, compile error) aborts
-///   without touching disk; warnings never block freezing.
-/// - Exports the statements PDF, and if at least one problem has `editorial.md`,
-///   compiles and exports the editorial PDF too (aborting without writing if editorial
-///   compilation produces any error).
-/// - Atomically commits the snapshot and flips `frozen = true` via
-///   [`Workspace::freeze_commit`].
-pub fn freeze_contest(
+/// Intermediate result of [`prepare_freeze_contest`] containing compiled Typst
+/// documents and resolved template archives so callers can release any engine lock
+/// before PDF serialization and disk writes in [`commit_freeze_contest`].
+pub struct PreparedContestFreeze {
+    contest_id: String,
+    compiled_stmts: Option<Compiled>,
+    compiled_ed: Option<Compiled>,
+    report: Report,
+    archive: Option<SnapshotTemplateArchive>,
+    editorial_archive: Option<SnapshotTemplateArchive>,
+}
+
+/// Phase 1 of contest freezing: validates the contest, compiles statements (and
+/// editorial when present), and resolves template/plugin archives using `engine`.
+pub fn prepare_freeze_contest(
     ws: &Workspace,
     engine: &mut Engine,
     contest_id: &str,
-) -> Result<FreezeOutcome, Error> {
+) -> Result<PreparedContestFreeze, Error> {
     check_id(contest_id)?;
     if ws.is_read_only() {
         return Err(Error::ReadOnly);
@@ -1171,32 +1174,19 @@ pub fn freeze_contest(
 
     let Some(compiled_stmts) = compiled_stmts.filter(|_| report.ok) else {
         report.ok = false;
-        return Ok(FreezeOutcome {
-            frozen: false,
+        return Ok(PreparedContestFreeze {
+            contest_id: contest_id.to_owned(),
+            compiled_stmts: None,
+            compiled_ed: None,
             report,
-            outputs: Vec::new(),
+            archive: None,
+            editorial_archive: None,
         });
-    };
-
-    let statements_pdf = match compiled_stmts.pdf() {
-        Ok(pdf) => pdf,
-        Err(errs) => {
-            report.ok = false;
-            merge_diagnostics(
-                &mut report.diagnostics,
-                errs.into_iter().map(from_engine_plain).collect(),
-            );
-            return Ok(FreezeOutcome {
-                frozen: false,
-                report,
-                outputs: Vec::new(),
-            });
-        }
     };
 
     let problems = ws.contest_problems(&contest)?;
     let has_any_editorial = problems.iter().any(|(_, p)| p.editorial.is_some());
-    let editorial_pdf = if has_any_editorial {
+    let compiled_ed = if has_any_editorial {
         let ed_doc =
             document_with_engine(ws, Some(engine), &target, Kind::Editorial, None, None, None)?;
         engine.reset_files();
@@ -1205,27 +1195,16 @@ pub fn freeze_contest(
         merge_diagnostics(&mut report.diagnostics, ed_report.diagnostics);
         let Some(compiled_ed) = compiled_ed.filter(|_| ed_report.ok) else {
             report.ok = false;
-            return Ok(FreezeOutcome {
-                frozen: false,
+            return Ok(PreparedContestFreeze {
+                contest_id: contest_id.to_owned(),
+                compiled_stmts: None,
+                compiled_ed: None,
                 report,
-                outputs: Vec::new(),
+                archive: None,
+                editorial_archive: None,
             });
         };
-        match compiled_ed.pdf() {
-            Ok(pdf) => Some(pdf),
-            Err(errs) => {
-                report.ok = false;
-                merge_diagnostics(
-                    &mut report.diagnostics,
-                    errs.into_iter().map(from_engine_plain).collect(),
-                );
-                return Ok(FreezeOutcome {
-                    frozen: false,
-                    report,
-                    outputs: Vec::new(),
-                });
-            }
-        }
+        Some(compiled_ed)
     } else {
         None
     };
@@ -1359,7 +1338,7 @@ pub fn freeze_contest(
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
         .or_else(|| ws.default_editorial_template());
-    let editorial_archive = if editorial_pdf.is_some()
+    let editorial_archive = if compiled_ed.is_some()
         && let Some(ed_tpl) = eff_editorial_explicit
         && ed_tpl != eff_template
     {
@@ -1461,11 +1440,80 @@ pub fn freeze_contest(
         None
     };
 
-    ws.freeze_commit_with_templates(
+    Ok(PreparedContestFreeze {
+        contest_id: contest_id.to_owned(),
+        compiled_stmts: Some(compiled_stmts),
+        compiled_ed,
+        report,
+        archive: Some(archive),
+        editorial_archive,
+    })
+}
+
+/// Phase 2 of contest freezing: serializes PDFs and atomically commits the snapshot
+/// to disk without requiring access to `Engine`.
+pub fn commit_freeze_contest(
+    ws: &Workspace,
+    prepared: PreparedContestFreeze,
+) -> Result<FreezeOutcome, Error> {
+    let PreparedContestFreeze {
         contest_id,
+        compiled_stmts,
+        compiled_ed,
+        mut report,
+        archive,
+        editorial_archive,
+    } = prepared;
+
+    let Some(compiled_stmts) = compiled_stmts else {
+        return Ok(FreezeOutcome {
+            frozen: false,
+            report,
+            outputs: Vec::new(),
+        });
+    };
+
+    let statements_pdf = match compiled_stmts.pdf() {
+        Ok(pdf) => pdf,
+        Err(errs) => {
+            report.ok = false;
+            merge_diagnostics(
+                &mut report.diagnostics,
+                errs.into_iter().map(from_engine_plain).collect(),
+            );
+            return Ok(FreezeOutcome {
+                frozen: false,
+                report,
+                outputs: Vec::new(),
+            });
+        }
+    };
+
+    let editorial_pdf = if let Some(compiled_ed) = compiled_ed {
+        match compiled_ed.pdf() {
+            Ok(pdf) => Some(pdf),
+            Err(errs) => {
+                report.ok = false;
+                merge_diagnostics(
+                    &mut report.diagnostics,
+                    errs.into_iter().map(from_engine_plain).collect(),
+                );
+                return Ok(FreezeOutcome {
+                    frozen: false,
+                    report,
+                    outputs: Vec::new(),
+                });
+            }
+        }
+    } else {
+        None
+    };
+
+    ws.freeze_commit_with_templates(
+        &contest_id,
         &statements_pdf,
         editorial_pdf.as_deref(),
-        Some(&archive),
+        archive.as_ref(),
         editorial_archive.as_ref(),
     )?;
 
@@ -1482,6 +1530,26 @@ pub fn freeze_contest(
         report,
         outputs,
     })
+}
+
+/// Validates, compiles, exports PDFs and atomically freezes `contest_id`.
+///
+/// - Enforces non-read-only workspace, contest existence and unfrozen status.
+/// - Runs full statements compilation and preflight lint (including `missing_editorial`
+///   warnings). Any error (`missing_problem`, `missing_image`, compile error) aborts
+///   without touching disk; warnings never block freezing.
+/// - Exports the statements PDF, and if at least one problem has `editorial.md`,
+///   compiles and exports the editorial PDF too (aborting without writing if editorial
+///   compilation produces any error).
+/// - Atomically commits the snapshot and flips `frozen = true` via
+///   [`Workspace::freeze_commit`].
+pub fn freeze_contest(
+    ws: &Workspace,
+    engine: &mut Engine,
+    contest_id: &str,
+) -> Result<FreezeOutcome, Error> {
+    let prepared = prepare_freeze_contest(ws, engine, contest_id)?;
+    commit_freeze_contest(ws, prepared)
 }
 
 fn from_lint(finding: xcpc_lint::Finding) -> Diagnostic {
@@ -2596,15 +2664,26 @@ pub fn render_snippet_page_png(
     Ok((compiled.render_png(idx, pixel_per_pt), report))
 }
 
-/// Validates, compiles PDF, builds the effective template archive, and atomically freezes
-/// `trds/<trd_id>/` into `snapshot/`.
-pub fn freeze_trd_with_pdf(
+/// Intermediate result of [`prepare_freeze_trd`] containing the compiled Typst
+/// document and resolved template archive so callers can release any engine lock
+/// before PDF serialization and disk writes in [`commit_freeze_trd`].
+pub struct PreparedTrdFreeze {
+    trd_id: String,
+    strict: bool,
+    compiled: Option<Compiled>,
+    report: Report,
+    archive: Option<SnapshotTemplateArchive>,
+}
+
+/// Phase 1 of TRD freezing: validates preflight rules, compiles the TRD with `engine`,
+/// and resolves its template/plugin archive.
+pub fn prepare_freeze_trd(
     ws: &Workspace,
     engine: &mut Engine,
     trd_id: &str,
     strict: bool,
     verify_statuses: &BTreeMap<String, SnippetVerifyStatus>,
-) -> Result<(Option<TrdFreezeResult>, Report), Error> {
+) -> Result<PreparedTrdFreeze, Error> {
     check_id(trd_id)?;
     if ws.is_read_only() {
         return Err(Error::ReadOnly);
@@ -2642,9 +2721,16 @@ pub fn freeze_trd_with_pdf(
         });
     }
 
-    let (pdf_bytes, _doc, report) = compile_trd_pdf_bytes(ws, engine, trd_id)?;
-    let Some(pdf_bytes) = pdf_bytes else {
-        return Ok((None, report));
+    let (compiled, _doc, mut report) = compile_trd(ws, engine, trd_id)?;
+    let Some(compiled) = compiled.filter(|_| report.ok) else {
+        report.ok = false;
+        return Ok(PreparedTrdFreeze {
+            trd_id: trd_id.to_owned(),
+            strict,
+            compiled: None,
+            report,
+            archive: None,
+        });
     };
 
     // Build template archive so frozen snapshots reproduce even if workspace/plugin templates change.
@@ -2725,12 +2811,65 @@ pub fn freeze_trd_with_pdf(
         plugin_bundle_files,
     };
 
-    let result = ws.freeze_trd(
+    Ok(PreparedTrdFreeze {
+        trd_id: trd_id.to_owned(),
+        strict,
+        compiled: Some(compiled),
+        report,
+        archive: Some(archive),
+    })
+}
+
+/// Phase 2 of TRD freezing: serializes the PDF and atomically commits `trds/<id>/snapshot/`
+/// without requiring access to `Engine`.
+pub fn commit_freeze_trd(
+    ws: &Workspace,
+    prepared: PreparedTrdFreeze,
+    verify_statuses: &BTreeMap<String, SnippetVerifyStatus>,
+) -> Result<(Option<TrdFreezeResult>, Report), Error> {
+    let PreparedTrdFreeze {
         trd_id,
         strict,
+        compiled,
+        mut report,
+        archive,
+    } = prepared;
+
+    let Some(compiled) = compiled else {
+        return Ok((None, report));
+    };
+
+    let pdf_bytes = match compiled.pdf() {
+        Ok(bytes) => bytes,
+        Err(errs) => {
+            report.ok = false;
+            merge_diagnostics(
+                &mut report.diagnostics,
+                errs.into_iter().map(from_engine_plain).collect(),
+            );
+            return Ok((None, report));
+        }
+    };
+
+    let result = ws.freeze_trd(
+        &trd_id,
+        strict,
         verify_statuses,
-        Some(&archive),
+        archive.as_ref(),
         Some(&pdf_bytes),
     )?;
     Ok((Some(result), report))
+}
+
+/// Validates, compiles PDF, builds the effective template archive, and atomically freezes
+/// `trds/<trd_id>/` into `snapshot/`.
+pub fn freeze_trd_with_pdf(
+    ws: &Workspace,
+    engine: &mut Engine,
+    trd_id: &str,
+    strict: bool,
+    verify_statuses: &BTreeMap<String, SnippetVerifyStatus>,
+) -> Result<(Option<TrdFreezeResult>, Report), Error> {
+    let prepared = prepare_freeze_trd(ws, engine, trd_id, strict, verify_statuses)?;
+    commit_freeze_trd(ws, prepared, verify_statuses)
 }

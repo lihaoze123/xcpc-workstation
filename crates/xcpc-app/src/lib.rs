@@ -32,7 +32,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use xcpc_storage::Workspace;
 
 pub use crate::cache::{CancelToken, LayerKind, PIXELS, PixelCache, RgbaPixels};
-pub use crate::plugins::atomic_write_file;
 pub use crate::state::{State, WatchSession};
 pub use crate::theme_config::{
     ALLOWED_THEME_PRESETS, STARTER_THEME_TOML, ThemeColorEntryJs, ThemeOverridesJs,
@@ -736,6 +735,11 @@ impl AppController {
         )
     }
 
+    /// Reads an image/asset inside the active workspace as `{ mime_type, base64, width?, height? }`.
+    pub fn read_workspace_asset(&self, rel_path: String) -> JsonReportResultJs {
+        self.state.read_workspace_asset(&rel_path)
+    }
+
     // ---- Contest composition, overrides, stats, freeze & unfreeze ----------------------
 
     /// Loads full contest metadata and per-item effective/original values with override flags.
@@ -758,6 +762,18 @@ impl AppController {
     /// existing overrides on kept problems, and removing overrides for dropped problems.
     pub fn compose_contest(&self, id: String, problem_ids: Vec<String>) -> ActionResult {
         self.state.compose_contest(&id, &problem_ids)
+    }
+
+    /// Removes `problem_id` (and its contest-level overrides) from `contest_id`, re-labelling
+    /// the remaining problems `A..Z`. Works even when the removed or another referenced problem
+    /// directory is missing on disk; refuses frozen, archived, or read-only contests.
+    pub fn remove_problem_from_contest(
+        &self,
+        contest_id: String,
+        problem_id: String,
+    ) -> ActionResult {
+        self.state
+            .remove_problem_from_contest(&contest_id, &problem_id)
     }
 
     /// Partially updates `contests/<id>/contest.toml` metadata via `toml_edit`.
@@ -1203,6 +1219,44 @@ impl AppController {
     /// Updates `[package].runs` in `problem.toml` (`null` or `1` returns to single-run default).
     pub fn set_package_runs(&self, slug: String, runs: Option<u32>) -> ActionResult {
         self.state.set_package_runs(&slug, runs)
+    }
+
+    /// Appends a `[[attachment]]` entry to `problem.toml`.
+    pub fn add_package_attachment(
+        &self,
+        slug: String,
+        file: String,
+        name: Option<String>,
+    ) -> ActionResult {
+        self.state
+            .add_package_attachment(&slug, &file, name.as_deref())
+    }
+
+    /// Copies a local file into `problems/<slug>/attachments/` and registers it in `problem.toml`.
+    pub fn import_package_attachment(
+        &self,
+        slug: String,
+        src_path: String,
+        name: Option<String>,
+    ) -> ActionResult {
+        self.state
+            .import_package_attachment(&slug, &src_path, name.as_deref())
+    }
+
+    /// Updates or clears the optional export filename on the `index`-th `[[attachment]]`.
+    pub fn update_package_attachment_name(
+        &self,
+        slug: String,
+        index: u32,
+        name: Option<String>,
+    ) -> ActionResult {
+        self.state
+            .update_package_attachment_name(&slug, index as usize, name.as_deref())
+    }
+
+    /// Removes the `index`-th `[[attachment]]` entry from `problem.toml`.
+    pub fn remove_package_attachment(&self, slug: String, index: u32) -> ActionResult {
+        self.state.remove_package_attachment(&slug, index as usize)
     }
 
     /// Adds or updates a `[[subtask]]` entry in `problem.toml` (matched by `id`).
@@ -1784,41 +1838,9 @@ impl AppController {
                 "only http:// and https:// URLs are supported",
             );
         }
-        let spawned = {
-            #[cfg(target_os = "macos")]
-            {
-                std::process::Command::new("open")
-                    .arg(trimmed)
-                    .stdin(std::process::Stdio::null())
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .spawn()
-            }
-            #[cfg(target_os = "windows")]
-            {
-                use std::os::windows::process::CommandExt;
-                const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-                std::process::Command::new("cmd")
-                    .args(["/C", "start", "", trimmed])
-                    .creation_flags(CREATE_NO_WINDOW)
-                    .stdin(std::process::Stdio::null())
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .spawn()
-            }
-            #[cfg(all(unix, not(target_os = "macos")))]
-            {
-                std::process::Command::new("xdg-open")
-                    .arg(trimmed)
-                    .stdin(std::process::Stdio::null())
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .spawn()
-            }
-        };
-        match spawned {
-            Ok(_) => ActionResult::ok(),
-            Err(err) => ActionResult::err("io", err.to_string()),
+        match open_shell_target(std::ffi::OsStr::new(trimmed)) {
+            Ok(()) => ActionResult::ok(),
+            Err(err) => ActionResult::err("io", err),
         }
     }
 
@@ -2760,6 +2782,73 @@ pub fn classify_workspace_folder(dir: &Path) -> &'static str {
         }
         Err(_) => "non_empty",
     }
+}
+
+/// Opens a URL or local file path with the platform's native desktop shell without invoking
+/// `cmd.exe` on Windows (preventing shell metacharacter injection on `&`, `|`, `^`, etc.).
+pub fn open_shell_target(target: &std::ffi::OsStr) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(target)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map(|_| ())
+            .map_err(|err| err.to_string())
+    }
+    #[cfg(target_os = "windows")]
+    {
+        shell_execute_open(target)
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(target)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map(|_| ())
+            .map_err(|err| err.to_string())
+    }
+}
+
+/// Opens a local file path in the user's default desktop application after stripping any
+/// Windows `\\?\` verbatim prefix.
+pub fn open_path_in_default_app(path: &Path) -> Result<(), String> {
+    let clean = xcpc_storage::strip_verbatim_prefix(path);
+    open_shell_target(clean.as_os_str())
+}
+
+#[cfg(target_os = "windows")]
+fn shell_execute_open(target: &std::ffi::OsStr) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+
+    const SW_SHOWNORMAL: i32 = 1;
+    let mut wide: Vec<u16> = target.encode_wide().collect();
+    if wide.contains(&0) {
+        return Err("target contains interior NUL byte".to_owned());
+    }
+    wide.push(0);
+    let verb: [u16; 5] = [b'o' as u16, b'p' as u16, b'e' as u16, b'n' as u16, 0];
+    let ret = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            wide.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    let code = ret as isize;
+    if code <= 32 {
+        return Err(format!("ShellExecuteW failed with code {code}"));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

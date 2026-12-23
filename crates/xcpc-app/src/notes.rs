@@ -329,11 +329,11 @@ impl<'a> Names<'a> {
         if self.skills.is_none() {
             let nodes = self
                 .state
-                .compute_current_progression(None)
-                .map(|p| {
-                    p.nodes
+                .resolve_skill_node_names(Some(self.ws))
+                .map(|nodes| {
+                    nodes
                         .into_iter()
-                        .map(|n| (n.id, serde_json::to_value(n.name).unwrap_or(Value::Null)))
+                        .map(|(id, name)| (id, serde_json::to_value(name).unwrap_or(Value::Null)))
                         .collect()
                 })
                 .unwrap_or_default();
@@ -423,9 +423,9 @@ impl<'a> Names<'a> {
                 },
                 None => missing(target),
             },
-            "snippets" => match self.ws.load_snippet(target) {
-                Ok(detail) => LinkLabel {
-                    label: Value::String(detail.meta.title),
+            "snippets" => match self.ws.load_snippet_meta(target) {
+                Ok(meta) => LinkLabel {
+                    label: Value::String(meta.title),
                     ..Default::default()
                 },
                 Err(_) => missing(target),
@@ -844,11 +844,11 @@ impl State {
         // Snippets.
         let mut snippets = Vec::new();
         for slug in ws.list_snippets().unwrap_or_default() {
-            let Ok(detail) = ws.load_snippet(&slug) else {
+            let Ok(meta) = ws.load_snippet_meta(&slug) else {
                 continue;
             };
-            if lower_contains(&detail.meta.title, &q) || lower_contains(&slug, &q) {
-                snippets.push(item(&slug, Value::String(detail.meta.title), None));
+            if lower_contains(&meta.title, &q) || lower_contains(&slug, &q) {
+                snippets.push(item(&slug, Value::String(meta.title), None));
             }
         }
         push("snippets", snippets);
@@ -1218,5 +1218,147 @@ mod tests {
         assert_eq!(page2["notes"].as_array().unwrap().len(), 30);
         assert_eq!(page2["total"], 300);
         assert_eq!(NOTE_RENDER_COUNT.with(|c| c.get()), 30);
+    }
+
+    fn temp_test_dir(prefix: &str) -> std::path::PathBuf {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "xcpc-notes-{prefix}-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn notes_link_candidates_and_labels_use_lightweight_loaders() {
+        let base = temp_test_dir("lightweight");
+        let ws_dir = base.join("ws");
+        let data_dir = base.join("data");
+        std::fs::create_dir_all(ws_dir.join("snippets/meta-only")).unwrap();
+        std::fs::create_dir_all(ws_dir.join("snippets/full-snip")).unwrap();
+        std::fs::create_dir_all(&data_dir).unwrap();
+        std::fs::write(ws_dir.join("workspace.toml"), "name = \"test\"\n").unwrap();
+        // Snippet with only snippet.toml (no code.hpp).
+        std::fs::write(
+            ws_dir.join("snippets/meta-only/snippet.toml"),
+            "title = \"Segment Tree Meta Only\"\n",
+        )
+        .unwrap();
+        // Snippet with both snippet.toml and code.hpp.
+        std::fs::write(
+            ws_dir.join("snippets/full-snip/snippet.toml"),
+            "title = \"Fenwick Tree Full\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            ws_dir.join("snippets/full-snip/code.hpp"),
+            "#pragma once\nstruct Fenwick {};\n",
+        )
+        .unwrap();
+
+        let state =
+            crate::state::State::new_with_sources(Some(data_dir.clone()), Some(&ws_dir), &ws_dir);
+
+        // Query snippets: both meta-only (without code.hpp) and full-snip match.
+        let res = state.notes_link_candidates("tree");
+        assert!(res.ok, "notes_link_candidates failed: {:?}", res.error);
+        let report: Value = serde_json::from_str(res.report_json.as_deref().unwrap()).unwrap();
+        let groups = report["groups"].as_array().unwrap();
+        let snippet_group = groups
+            .iter()
+            .find(|g| g["kind"] == "snippets")
+            .expect("expected snippets group");
+        let snippet_targets: Vec<&str> = snippet_group["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|it| it["target"].as_str().unwrap())
+            .collect();
+        assert!(snippet_targets.contains(&"meta-only"));
+        assert!(snippet_targets.contains(&"full-snip"));
+
+        // Query skills: matches built-in default skill tree without requiring SyncDb data.
+        let skill_res = state.notes_link_candidates("dp");
+        assert!(skill_res.ok);
+        let skill_report: Value =
+            serde_json::from_str(skill_res.report_json.as_deref().unwrap()).unwrap();
+        let skill_group = skill_report["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|g| g["kind"] == "skills")
+            .expect("expected skills group");
+        let skill_items = skill_group["items"].as_array().unwrap();
+        assert!(!skill_items.is_empty());
+        let first_skill_id = skill_items[0]["target"].as_str().unwrap().to_owned();
+
+        // Exact parity with compute_current_progression node ids and names.
+        let ws = state.notes_workspace().unwrap();
+        let lightweight_skills = state.resolve_skill_node_names(Some(&ws)).unwrap();
+        let full_prog = state.compute_current_progression(None).unwrap();
+        let full_skills: Vec<_> = full_prog
+            .nodes
+            .into_iter()
+            .map(|n| (n.id, n.name))
+            .collect();
+        assert_eq!(lightweight_skills, full_skills);
+
+        // Names::label resolves both meta-only snippet and skill via notes_list.
+        let write_res = state.notes_write(
+            &json!({
+                "body": "Testing lightweight labels",
+                "links": {
+                    "snippets": ["meta-only"],
+                    "skills": [first_skill_id],
+                }
+            })
+            .to_string(),
+        );
+        assert!(write_res.ok, "notes_write failed: {:?}", write_res.error);
+        let list_res = state.notes_list("{}");
+        assert!(list_res.ok, "notes_list failed: {:?}", list_res.error);
+        let list_report: Value =
+            serde_json::from_str(list_res.report_json.as_deref().unwrap()).unwrap();
+        assert_eq!(
+            list_report["labels"]["snippets:meta-only"]["label"],
+            Value::String("Segment Tree Meta Only".to_owned())
+        );
+        assert!(
+            list_report["labels"][format!("skills:{first_skill_id}")]["missing"].is_null(),
+            "expected skill label to resolve cleanly"
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn notes_link_candidates_handles_invalid_progression_toml_cleanly() {
+        let base = temp_test_dir("invalid-prog");
+        let ws_dir = base.join("ws");
+        let data_dir = base.join("data");
+        std::fs::create_dir_all(ws_dir.join("training")).unwrap();
+        std::fs::create_dir_all(&data_dir).unwrap();
+        std::fs::write(ws_dir.join("workspace.toml"), "name = \"test\"\n").unwrap();
+        std::fs::write(
+            ws_dir.join("training/progression.toml"),
+            "this is = [not valid toml",
+        )
+        .unwrap();
+
+        let state = crate::state::State::new_with_sources(Some(data_dir), Some(&ws_dir), &ws_dir);
+        let res = state.notes_link_candidates("dp");
+        assert!(res.ok, "notes_link_candidates failed: {:?}", res.error);
+        let report: Value = serde_json::from_str(res.report_json.as_deref().unwrap()).unwrap();
+        let groups = report["groups"].as_array().unwrap();
+        assert!(
+            !groups.iter().any(|g| g["kind"] == "skills"),
+            "invalid progression.toml should fall back to empty skill list"
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

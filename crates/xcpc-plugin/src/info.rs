@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::path::{Component, Path};
+use std::path::Path;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -822,104 +822,27 @@ enum StructuredFormat {
     Json,
 }
 
-fn read_plugin_structured_file_safe(
-    dir: &Path,
-    rel_path: &str,
-    field_name: &str,
-    max_bytes: usize,
-) -> Result<(String, StructuredFormat)> {
-    if rel_path.trim().is_empty() || rel_path.contains('\\') || rel_path.starts_with('/') {
-        return Err(PluginError::ZipSlip(rel_path.to_string()));
-    }
-    let lower = rel_path.to_ascii_lowercase();
-    let format = if lower.ends_with(".toml") {
-        StructuredFormat::Toml
-    } else if lower.ends_with(".json") {
-        StructuredFormat::Json
-    } else {
-        return Err(PluginError::InvalidPackage(format!(
-            "{field_name} '{rel_path}' must be a .toml or .json file"
-        )));
-    };
-
-    let rel = Path::new(rel_path);
-    if rel.is_absolute() {
-        return Err(PluginError::ZipSlip(rel_path.to_string()));
-    }
-    let canonical_dir = std::fs::canonicalize(dir).map_err(|e| {
-        PluginError::InvalidPackage(format!(
-            "failed to resolve plugin directory '{}': {e}",
-            dir.display()
-        ))
-    })?;
-    let mut current = canonical_dir.clone();
-    for comp in rel.components() {
-        match comp {
-            Component::CurDir => continue,
-            Component::Normal(part) => {
-                current.push(part);
-                let meta = std::fs::symlink_metadata(&current).map_err(|e| {
-                    PluginError::InvalidPackage(format!(
-                        "failed to read {field_name} '{rel_path}': {e}"
-                    ))
-                })?;
-                if meta.file_type().is_symlink() {
-                    return Err(PluginError::SymlinkEscape(format!(
-                        "{field_name} '{rel_path}' contains a symlink"
-                    )));
-                }
-            }
-            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
-                return Err(PluginError::ZipSlip(rel_path.to_string()));
-            }
+impl StructuredFormat {
+    fn from_rel_path(rel_path: &str) -> Self {
+        if rel_path.to_ascii_lowercase().ends_with(".toml") {
+            Self::Toml
+        } else {
+            Self::Json
         }
     }
-    let canonical_file = std::fs::canonicalize(&current).map_err(|e| {
-        PluginError::InvalidPackage(format!("failed to read {field_name} '{rel_path}': {e}"))
-    })?;
-    if !canonical_file.starts_with(&canonical_dir) {
-        return Err(PluginError::SymlinkEscape(format!(
-            "{field_name} '{rel_path}' escapes plugin directory"
-        )));
-    }
-    let meta = std::fs::metadata(&canonical_file).map_err(|e| {
-        PluginError::InvalidPackage(format!("failed to stat {field_name} '{rel_path}': {e}"))
-    })?;
-    if !meta.is_file() {
-        return Err(PluginError::InvalidPackage(format!(
-            "{field_name} '{rel_path}' is not a regular file"
-        )));
-    }
-    if meta.len() > max_bytes as u64 {
-        return Err(PluginError::InvalidPackage(format!(
-            "{field_name} '{rel_path}' size ({} bytes) exceeds limit ({max_bytes} bytes)",
-            meta.len()
-        )));
-    }
-
-    let raw = std::fs::read_to_string(&canonical_file).map_err(|e| {
-        PluginError::InvalidPackage(format!(
-            "failed to read UTF-8 {field_name} '{rel_path}': {e}"
-        ))
-    })?;
-    if raw.len() > max_bytes {
-        return Err(PluginError::InvalidPackage(format!(
-            "{field_name} '{rel_path}' size ({} bytes) exceeds limit ({max_bytes} bytes)",
-            raw.len()
-        )));
-    }
-    Ok((raw, format))
 }
 
 /// Safely reads, parses, and validates a single nav pack file (`.toml` or `.json`) inside `dir`.
 /// Returns the parsed [`NavPackDocument`] together with its UTF-8 byte length.
 pub fn load_nav_pack_file(dir: &Path, rel_path: &str) -> Result<(NavPackDocument, usize)> {
-    let (raw, format) = read_plugin_structured_file_safe(
+    let raw = crate::safe_fs::read_plugin_text_file_safe(
         dir,
         rel_path,
         "nav_packs[].entry",
-        MAX_NAV_PACKS_TOTAL_BYTES,
+        &[".toml", ".json"],
+        Some(MAX_NAV_PACKS_TOTAL_BYTES),
     )?;
+    let format = StructuredFormat::from_rel_path(rel_path);
     let byte_len = raw.len();
     let doc: NavPackDocument = match format {
         StructuredFormat::Toml => toml::from_str(&raw).map_err(|e| {
@@ -935,12 +858,14 @@ pub fn load_nav_pack_file(dir: &Path, rel_path: &str) -> Result<(NavPackDocument
 
 /// Safely reads, parses, and validates a single declarative feed descriptor file (`.toml` or `.json`) inside `dir`.
 pub fn load_declarative_feed_file(dir: &Path, rel_path: &str) -> Result<DeclarativeFeedDescriptor> {
-    let (raw, format) = read_plugin_structured_file_safe(
+    let raw = crate::safe_fs::read_plugin_text_file_safe(
         dir,
         rel_path,
         "declarative_feeds[].entry",
-        MAX_DECLARATIVE_FEED_BYTES,
+        &[".toml", ".json"],
+        Some(MAX_DECLARATIVE_FEED_BYTES),
     )?;
+    let format = StructuredFormat::from_rel_path(rel_path);
     let desc: DeclarativeFeedDescriptor = match format {
         StructuredFormat::Toml => toml::from_str(&raw).map_err(|e| {
             PluginError::InvalidPackage(format!("declarative_feed '{rel_path}' invalid TOML: {e}"))

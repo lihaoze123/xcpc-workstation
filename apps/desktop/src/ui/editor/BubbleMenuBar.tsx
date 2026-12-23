@@ -11,11 +11,11 @@ import {
   unsetLink,
   type RichEditorSession,
 } from "nsh/base";
+import { t } from "../i18n";
 import { Icon, type IconName } from "../Icon";
 import { FOCUS_RING, tip } from "../kit";
 import { popoverShadow } from "../theme";
 import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE } from "../tokens";
-import { edText } from "./types";
 
 function normalizeHref(raw: string): string {
   const trimmed = raw.trim();
@@ -181,7 +181,7 @@ export function BubbleMenuBar(props: {
                 }}
                 testID="bubble-link-input"
                 value={linkDraft()}
-                placeholder={edText("输入链接地址…", "Enter URL…")}
+                placeholder={t("editor.bubble.linkPlaceholder")}
                 autoCapitalize="none"
                 autoCorrect={false}
                 submitBehavior="submit"
@@ -224,14 +224,14 @@ export function BubbleMenuBar(props: {
                   }}
                   class="text-primary-foreground"
                 >
-                  {edText("确定", "Apply")}
+                  {t("editor.bubble.apply")}
                 </Text>
               </View>
               <If when={isLink()}>
                 <ActionBtn
                   testID="bubble-link-remove"
                   icon="trash"
-                  label={edText("移除链接", "Remove link")}
+                  label={t("editor.bubble.removeLink")}
                   onPress={() => {
                     linkEditing.set(false);
                     props.session.run(unsetLink());
@@ -245,7 +245,7 @@ export function BubbleMenuBar(props: {
           <ActionBtn
             testID="bubble-bold"
             icon="bold"
-            label={edText("粗体", "Bold")}
+            label={t("editor.bubble.bold")}
             shortcut="mod+b"
             active={isBold}
             onPress={() => {
@@ -256,7 +256,7 @@ export function BubbleMenuBar(props: {
           <ActionBtn
             testID="bubble-italic"
             icon="italic"
-            label={edText("斜体", "Italic")}
+            label={t("editor.bubble.italic")}
             shortcut="mod+i"
             active={isItalic}
             onPress={() => {
@@ -267,7 +267,7 @@ export function BubbleMenuBar(props: {
           <ActionBtn
             testID="bubble-code"
             icon="code"
-            label={edText("行内代码", "Inline code")}
+            label={t("editor.bubble.inlineCode")}
             shortcut="mod+e"
             active={isCode}
             onPress={() => {
@@ -278,7 +278,7 @@ export function BubbleMenuBar(props: {
           <ActionBtn
             testID="bubble-inline-math"
             icon="sigma"
-            label={edText("转为行内公式", "Convert to inline math")}
+            label={t("editor.bubble.toInlineMath")}
             onPress={() => convertToInlineMath()}
           />
 
@@ -290,14 +290,14 @@ export function BubbleMenuBar(props: {
           <ActionBtn
             testID="bubble-link"
             icon="link"
-            label={edText("链接", "Link")}
+            label={t("editor.bubble.link")}
             active={isLink}
             onPress={() => openLinkInput()}
           />
           <ActionBtn
             testID="bubble-clear"
             icon="filterX"
-            label={edText("清除格式", "Clear formatting")}
+            label={t("editor.bubble.clearFormatting")}
             onPress={() => {
               props.session.run(unsetAllMarks());
               props.session.focus();

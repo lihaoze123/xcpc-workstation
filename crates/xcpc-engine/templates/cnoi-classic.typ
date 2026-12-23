@@ -260,6 +260,7 @@
 #let sample-border-state = state("xcpc-cnoi-sample-border", rgb("#0000ff"))
 #let sample-linenos-state = state("xcpc-cnoi-sample-linenos", true)
 #let body-size-state = state("xcpc-cnoi-body-size", size-xiaosi)
+#let song-font-state = state("xcpc-cnoi-song-font", song-font)
 #let hei-font-state = state("xcpc-cnoi-hei-font", hei-font)
 
 #let words = (
@@ -374,9 +375,9 @@
   block(breakable: false, sticky: true, below: 8pt)[
     #set par(first-line-indent: 0pt)
     #context if lang-state.get() == "chinese" {
-      pad(left: 1.5em, text(font: hei-font, weight: "regular", size: size-xiaosi)[【#heading-text】])
+      pad(left: 1.5em, text(font: hei-font-state.get(), weight: "regular", size: size-xiaosi)[【#heading-text】])
     } else {
-      text(font: hei-font, weight: "bold", size: size-xiaosi)[#heading-text]
+      text(font: hei-font-state.get(), weight: "bold", size: size-xiaosi)[#heading-text]
     }
   ]
 }
@@ -388,6 +389,7 @@
     let border-col = sample-border-state.get()
     let show-linenos = sample-linenos-state.get()
     let bsize = body-size-state.get()
+    let sfont = song-font-state.get()
     pad(
       left: if show-linenos { 0.5em } else { 0pt },
       rect(
@@ -403,7 +405,7 @@
                 align: (right + horizon, left + horizon),
                 move(
                   dx: -1.25em,
-                  text(font: song-font, size: 0.8em, fill: luma(45%), str(idx + 1)),
+                  text(font: sfont, size: 0.8em, fill: luma(45%), str(idx + 1)),
                 ),
                 text(font: mono-font, size: bsize, raw(if ln == "" { " " } else { ln })),
               ))
@@ -428,9 +430,9 @@
     block(breakable: false, sticky: true, below: 7pt)[
       #set par(first-line-indent: 0pt)
       #context if lang-state.get() == "chinese" {
-        pad(left: 1.5em, text(font: hei-font, weight: "regular", size: size-xiaosi)[【样例 #n 输入】])
+        pad(left: 1.5em, text(font: hei-font-state.get(), weight: "regular", size: size-xiaosi)[【样例 #n 输入】])
       } else {
-        text(font: hei-font, weight: "bold", size: size-xiaosi)[Sample #n Input]
+        text(font: hei-font-state.get(), weight: "bold", size: size-xiaosi)[Sample #n Input]
       }
     ]
     cnoi-sample-box(inp)
@@ -438,9 +440,9 @@
     block(breakable: false, sticky: true, below: 7pt)[
       #set par(first-line-indent: 0pt)
       #context if lang-state.get() == "chinese" {
-        pad(left: 1.5em, text(font: hei-font, weight: "regular", size: size-xiaosi)[【样例 #n 输出】])
+        pad(left: 1.5em, text(font: hei-font-state.get(), weight: "regular", size: size-xiaosi)[【样例 #n 输出】])
       } else {
-        text(font: hei-font, weight: "bold", size: size-xiaosi)[Sample #n Output]
+        text(font: hei-font-state.get(), weight: "bold", size: size-xiaosi)[Sample #n Output]
       }
     ]
     cnoi-sample-box(out)
@@ -542,7 +544,7 @@
     }
     #if date != none and date != "" {
       v(8pt)
-      text(font: song-font, size: size-si)[时间：#date]
+      context text(font: song-font-state.get(), size: size-si)[时间：#date]
     }
   ]
   v(14pt)
@@ -626,20 +628,20 @@
     v(42pt)
   }
   align(center)[
-    #text(font: hei-font, weight: "regular", size: size-er)[#name]
+    #context text(font: hei-font-state.get(), weight: "regular", size: size-er)[#name]
     #v(10pt)
-    #text(font: hei-font, weight: "regular", size: size-xiaoer)[参考题解]
+    #context text(font: hei-font-state.get(), weight: "regular", size: size-xiaoer)[参考题解]
     #if location != none and location != "" {
       v(10pt)
       text(font: kai-font, size: size-xiaosan)[#location]
     }
     #if author != none and author != "" {
       v(6pt)
-      text(font: song-font, size: size-si)[#author]
+      context text(font: song-font-state.get(), size: size-si)[#author]
     }
     #if date != none and date != "" {
       v(8pt)
-      text(font: song-font, size: size-xiaosi, fill: luma(35%))[时间：#date]
+      context text(font: song-font-state.get(), size: size-xiaosi, fill: luma(35%))[时间：#date]
     }
   ]
   v(28pt)
@@ -680,7 +682,7 @@
     #set par(first-line-indent: 0pt)
     #metadata((label: label, title: title, display: heading-display)) <xcpc-problem>
     #align(center)[
-      #text(font: hei-font, weight: "regular", size: size-xiaoer)[#heading-display]
+      #context text(font: hei-font-state.get(), weight: "regular", size: size-xiaoer)[#heading-display]
     ]
     #if meta.len() > 0 {
       v(4pt)
@@ -696,12 +698,12 @@
   v(10pt, weak: true)
   block(width: 100%, breakable: false, sticky: true, below: 5pt)[
     #set par(first-line-indent: 0pt)
-    #text(font: hei-font, weight: "regular", size: size-xiaosi)[#title]
+    #context text(font: hei-font-state.get(), weight: "regular", size: size-xiaosi)[#title]
   ]
 }
 
 #let runin(title) = {
-  text(font: hei-font, weight: "regular", title)
+  context text(font: hei-font-state.get(), weight: "regular", title)
   h(0.8em)
 }
 
@@ -851,6 +853,7 @@
   sample-border-state.update(eff-border-color)
   sample-linenos-state.update(eff-linenos)
   body-size-state.update(eff-body-size)
+  song-font-state.update(eff-song-font)
   hei-font-state.update(eff-hei-font)
 
   if show-cover {

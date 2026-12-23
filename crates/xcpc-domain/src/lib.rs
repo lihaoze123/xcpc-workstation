@@ -557,6 +557,116 @@ pub struct SolutionSpec {
     pub subtasks: BTreeMap<String, ExpectVerdict>,
 }
 
+/// One `[[attachment]]` entry in `problem.toml` (contestant-facing files bundled into
+/// `additional_file/` on Hydro OJ export).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct AttachmentSpec {
+    /// Relative path to the attachment file inside the problem directory
+    /// (e.g. `"attachments/local_interactor.cpp"` or `"samples/helper.py"`).
+    pub file: String,
+    /// Optional flat filename inside `additional_file/` (defaults to the basename of `file`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+/// Validates and normalizes an attachment's `file` path relative to `problems/<slug>/`.
+///
+/// Rejects empty paths, NUL bytes, backslashes, absolute paths, Windows drive prefixes,
+/// URL schemes, and any `..` segment. Returns a clean `/`-separated relative path.
+pub fn normalize_attachment_file_path(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("attachment file path is empty".to_owned());
+    }
+    if trimmed.contains('\0') {
+        return Err(format!(
+            "attachment file path {raw:?} contains NUL character"
+        ));
+    }
+    if trimmed.contains('\\') {
+        return Err(format!(
+            "attachment file path {raw:?}: use '/' in relative paths"
+        ));
+    }
+    if trimmed.contains("://") || trimmed.starts_with("data:") {
+        return Err(format!(
+            "attachment file path {raw:?}: only local files inside the problem directory are allowed"
+        ));
+    }
+    if trimmed.starts_with('/') {
+        return Err(format!(
+            "attachment file path {raw:?}: must be relative to the problem directory"
+        ));
+    }
+    let bytes = trimmed.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return Err(format!(
+            "attachment file path {raw:?}: absolute drive paths are not allowed"
+        ));
+    }
+
+    let mut parts = Vec::new();
+    for seg in trimmed.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                return Err(format!("attachment file path {raw:?}: '..' is not allowed"));
+            }
+            p => parts.push(p),
+        }
+    }
+    if parts.is_empty() {
+        return Err(format!(
+            "attachment file path {raw:?}: must point to a file inside the problem directory"
+        ));
+    }
+    Ok(parts.join("/"))
+}
+
+/// Validates a flat target filename for Hydro `additional_file/<name>`.
+///
+/// Rejects empty names, `.` / `..`, path separators (`/` or `\`), and NUL bytes.
+pub fn validate_attachment_export_name(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("attachment name is empty".to_owned());
+    }
+    if trimmed.contains('\0') {
+        return Err(format!("attachment name {raw:?} contains NUL character"));
+    }
+    if trimmed.contains('/') || trimmed.contains('\\') {
+        return Err(format!(
+            "attachment name {raw:?}: must be a flat filename without path separators"
+        ));
+    }
+    if trimmed == "." || trimmed == ".." {
+        return Err(format!("attachment name {raw:?} is not a valid filename"));
+    }
+    Ok(trimmed.to_owned())
+}
+
+impl AttachmentSpec {
+    /// Returns the normalized relative file path inside `problems/<slug>/`.
+    pub fn normalized_file(&self) -> Result<String, String> {
+        normalize_attachment_file_path(&self.file)
+    }
+
+    /// Resolves the effective flat filename inside `additional_file/`.
+    ///
+    /// Uses `name` if specified and non-empty; otherwise falls back to the basename of `file`.
+    pub fn resolved_export_name(&self) -> Result<String, String> {
+        if let Some(ref explicit) = self.name
+            && !explicit.trim().is_empty()
+        {
+            return validate_attachment_export_name(explicit);
+        }
+        let norm = self.normalized_file()?;
+        let base = norm.rsplit('/').next().unwrap_or(norm.as_str());
+        validate_attachment_export_name(base)
+    }
+}
+
 /// `problem.toml`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -581,6 +691,9 @@ pub struct ProblemMeta {
     /// Local Polygon package configuration (`[package]`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub package: Option<PackageConfig>,
+    /// Contestant-facing attachments (`[[attachment]]`) bundled into `additional_file/` on Hydro export.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachment: Vec<AttachmentSpec>,
     /// Ordered OI subtask specifications (`[[subtask]]`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub subtask: Vec<SubtaskSpec>,
@@ -1518,14 +1631,13 @@ impl TrainingStatus {
         }
     }
 
-    /// Parses a training status string (case-insensitive, trimmed).
-    /// Legacy `"upsolved"` normalizes to [`TrainingStatus::Ac`].
+    /// Parses a canonical training status string (case-insensitive, trimmed).
     pub fn parse(s: &str) -> Option<Self> {
         match s.trim().to_ascii_lowercase().as_str() {
             "none" => Some(TrainingStatus::None),
             "todo" => Some(TrainingStatus::Todo),
             "attempted" => Some(TrainingStatus::Attempted),
-            "ac" | "upsolved" => Some(TrainingStatus::Ac),
+            "ac" => Some(TrainingStatus::Ac),
             _ => None,
         }
     }
@@ -1567,13 +1679,12 @@ impl TrainingLogStatus {
         }
     }
 
-    /// Parses a training log status string (case-insensitive, trimmed).
-    /// Legacy `"upsolved"` normalizes to [`TrainingLogStatus::Ac`].
+    /// Parses a canonical training log status string (case-insensitive, trimmed).
     pub fn parse(s: &str) -> Option<Self> {
         match s.trim().to_ascii_lowercase().as_str() {
             "todo" => Some(TrainingLogStatus::Todo),
             "attempted" => Some(TrainingLogStatus::Attempted),
-            "ac" | "upsolved" => Some(TrainingLogStatus::Ac),
+            "ac" => Some(TrainingLogStatus::Ac),
             "clear" => Some(TrainingLogStatus::Clear),
             _ => None,
         }
@@ -2446,8 +2557,9 @@ score = [20, 40]
                 status
             );
         }
-        // Legacy "upsolved" normalizes to Ac.
-        assert_eq!(TrainingStatus::parse("upsolved"), Some(TrainingStatus::Ac));
+        // Active write parser rejects legacy "upsolved"; serde still deserializes it to Ac.
+        assert_eq!(TrainingStatus::parse("upsolved"), None);
+        assert!("upsolved".parse::<TrainingStatus>().is_err());
         assert_eq!(
             serde_json::from_str::<TrainingStatus>("\"upsolved\"").unwrap(),
             TrainingStatus::Ac
@@ -2477,10 +2589,8 @@ score = [20, 40]
                 status
             );
         }
-        assert_eq!(
-            TrainingLogStatus::parse("upsolved"),
-            Some(TrainingLogStatus::Ac)
-        );
+        assert_eq!(TrainingLogStatus::parse("upsolved"), None);
+        assert!("upsolved".parse::<TrainingLogStatus>().is_err());
         assert_eq!(
             serde_json::from_str::<TrainingLogStatus>("\"upsolved\"").unwrap(),
             TrainingLogStatus::Ac
@@ -2781,5 +2891,72 @@ score = [20, 40]
             Some(("atcoder".to_owned(), "abc350".to_owned(), String::new()))
         );
         assert_eq!(parse_contest_group_note("just a regular note"), None);
+    }
+
+    #[test]
+    fn attachment_spec_round_trips_and_validates() {
+        let raw = r#"
+title = "Interactive Guess"
+
+[[attachment]]
+file = "attachments/local_interactor.cpp"
+
+[[attachment]]
+file = "tools/helper.py"
+name = "grader_helper.py"
+"#;
+        let meta: ProblemMeta = toml::from_str(raw).expect("parse problem.toml");
+        assert_eq!(meta.attachment.len(), 2);
+        assert_eq!(
+            meta.attachment[0].normalized_file().unwrap(),
+            "attachments/local_interactor.cpp"
+        );
+        assert_eq!(
+            meta.attachment[0].resolved_export_name().unwrap(),
+            "local_interactor.cpp"
+        );
+        assert_eq!(
+            meta.attachment[1].normalized_file().unwrap(),
+            "tools/helper.py"
+        );
+        assert_eq!(
+            meta.attachment[1].resolved_export_name().unwrap(),
+            "grader_helper.py"
+        );
+
+        // Reject unsafe file paths.
+        for bad in [
+            "",
+            "   ",
+            "/etc/passwd",
+            "../secret.txt",
+            "attachments/../secret.txt",
+            "attachments\\foo.cpp",
+            "C:foo.cpp",
+            "https://example.com/a.zip",
+            "a\0b.txt",
+            ".",
+        ] {
+            assert!(
+                normalize_attachment_file_path(bad).is_err(),
+                "expected err for file path {bad:?}"
+            );
+        }
+
+        // Reject invalid / non-flat export names.
+        for bad in [
+            "",
+            "   ",
+            ".",
+            "..",
+            "sub/file.txt",
+            "sub\\file.txt",
+            "a\0b",
+        ] {
+            assert!(
+                validate_attachment_export_name(bad).is_err(),
+                "expected err for export name {bad:?}"
+            );
+        }
     }
 }

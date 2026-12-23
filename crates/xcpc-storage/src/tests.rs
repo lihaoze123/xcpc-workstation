@@ -147,6 +147,38 @@ fn writes_are_atomic_and_leave_no_temporary_files() {
 }
 
 #[test]
+fn write_atomic_fails_when_parent_directory_is_missing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let missing_dir = tmp.path().join("does/not/exist");
+    let target = missing_dir.join("file.txt");
+
+    let err = write_atomic(&target, b"hello").unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
+    assert!(!missing_dir.exists());
+    assert!(!target.exists());
+}
+
+#[test]
+fn write_atomic_ensuring_parent_creates_missing_parents_and_writes_atomically() {
+    let tmp = tempfile::tempdir().unwrap();
+    let parent = tmp.path().join("nested/deep/dir");
+    let target = parent.join("data.json");
+
+    assert!(!parent.exists());
+    write_atomic_ensuring_parent(&target, b"first").unwrap();
+    assert_eq!(fs::read(&target).unwrap(), b"first");
+
+    write_atomic_ensuring_parent(&target, b"second").unwrap();
+    assert_eq!(fs::read(&target).unwrap(), b"second");
+
+    let names: Vec<_> = fs::read_dir(&parent)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(names, ["data.json"]);
+}
+
+#[test]
 fn read_only_refuses_writes() {
     let (dir, _) = workspace();
     let ws = Workspace::open(dir.path(), true).unwrap();
@@ -3275,4 +3307,142 @@ fn workspace_agents_md_reflects_shared_tool_core_and_portable_layout() {
     assert!(WORKSPACE_AGENTS_MD.contains("template.cpp"));
     assert!(WORKSPACE_AGENTS_MD.contains(".xcpc/"));
     assert!(WORKSPACE_AGENTS_MD.contains("cache/"));
+}
+
+#[test]
+fn write_atomic_overwrites_existing_file_and_cleans_up_temp() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("state.toml");
+
+    write_atomic(&target, b"version = 1\n").unwrap();
+    assert_eq!(fs::read(&target).unwrap(), b"version = 1\n");
+
+    write_atomic(&target, b"version = 2\n").unwrap();
+    assert_eq!(fs::read(&target).unwrap(), b"version = 2\n");
+
+    let entries: Vec<_> = fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(entries, ["state.toml"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn resolve_rejects_dangling_relative_symlink_escapes() {
+    use std::os::unix::fs::symlink;
+
+    let (dir, ws) = workspace();
+    symlink("../../outside/evil.zip", dir.path().join("dangling-out")).unwrap();
+    assert_eq!(
+        ws.resolve("dangling-out").unwrap_err().code(),
+        "path_escape"
+    );
+
+    // Dangling relative symlink staying inside workspace resolves to its normalized destination.
+    symlink("build/future.zip", dir.path().join("dangling-in")).unwrap();
+    let resolved = ws.resolve("dangling-in").unwrap();
+    assert_eq!(resolved, ws.root().join("build/future.zip"));
+}
+
+#[test]
+fn check_writable_rejects_directory_level_frozen_and_archived_entities() {
+    let (dir, ws) = workspace();
+    freeze(&ws);
+
+    // Archived contest
+    fs::create_dir_all(dir.path().join("contests/arch-c")).unwrap();
+    fs::write(
+        dir.path().join("contests/arch-c/contest.toml"),
+        "name = \"Archived\"\narchived = true\n",
+    )
+    .unwrap();
+
+    // Frozen & archived TRDs
+    fs::create_dir_all(dir.path().join("trds/frozen-t")).unwrap();
+    fs::write(
+        dir.path().join("trds/frozen-t/trd.toml"),
+        "name = \"Frozen TRD\"\nfrozen = true\n",
+    )
+    .unwrap();
+    fs::create_dir_all(dir.path().join("trds/arch-t")).unwrap();
+    fs::write(
+        dir.path().join("trds/arch-t/trd.toml"),
+        "name = \"Archived TRD\"\narchived = true\n",
+    )
+    .unwrap();
+
+    assert_eq!(
+        ws.check_writable("contests/old").unwrap_err().code(),
+        "contest_frozen"
+    );
+    assert_eq!(
+        ws.check_writable("contests/arch-c").unwrap_err().code(),
+        "contest_archived"
+    );
+    assert_eq!(
+        ws.check_writable("trds/frozen-t").unwrap_err().code(),
+        "trd_frozen"
+    );
+    assert_eq!(
+        ws.check_writable("trds/arch-t").unwrap_err().code(),
+        "trd_archived"
+    );
+    // Mutable contest directory stays writable.
+    assert!(ws.check_writable("contests/live").is_ok());
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+
+        symlink(
+            dir.path().join("contests/old"),
+            dir.path().join("link-frozen-c"),
+        )
+        .unwrap();
+        symlink(
+            dir.path().join("contests/arch-c"),
+            dir.path().join("link-arch-c"),
+        )
+        .unwrap();
+        symlink(
+            dir.path().join("trds/frozen-t"),
+            dir.path().join("link-frozen-t"),
+        )
+        .unwrap();
+        symlink(
+            dir.path().join("trds/arch-t"),
+            dir.path().join("link-arch-t"),
+        )
+        .unwrap();
+
+        assert_eq!(
+            ws.check_writable("link-frozen-c").unwrap_err().code(),
+            "contest_frozen"
+        );
+        assert_eq!(
+            ws.check_writable("link-frozen-c/new.zip")
+                .unwrap_err()
+                .code(),
+            "contest_frozen"
+        );
+        assert_eq!(
+            ws.check_writable("link-arch-c/new.zip").unwrap_err().code(),
+            "contest_archived"
+        );
+        assert_eq!(
+            ws.check_writable("link-frozen-t").unwrap_err().code(),
+            "trd_frozen"
+        );
+        assert_eq!(
+            ws.check_writable("link-frozen-t/new.typ")
+                .unwrap_err()
+                .code(),
+            "trd_frozen"
+        );
+        assert_eq!(
+            ws.check_writable("link-arch-t/new.typ").unwrap_err().code(),
+            "trd_archived"
+        );
+    }
 }

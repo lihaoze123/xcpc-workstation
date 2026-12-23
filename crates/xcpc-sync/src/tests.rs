@@ -76,6 +76,27 @@ fn default_data_dir_matches_nsh_and_env_override() {
 }
 
 #[test]
+fn progression_workspace_key_and_clock_helpers() {
+    assert_eq!(crate::progression_workspace_key(None), "default");
+
+    let dir = TempDir::new().unwrap();
+    xcpc_storage::init_workspace(dir.path()).unwrap();
+    let ws = xcpc_storage::Workspace::open(dir.path(), false).unwrap();
+    let expected = std::fs::canonicalize(ws.root())
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    assert_eq!(crate::progression_workspace_key(Some(&ws)), expected);
+
+    let tz_offset = crate::local_tz_offset_secs();
+    assert!(
+        (-86_400..=86_400).contains(&tz_offset),
+        "unexpected local_tz_offset_secs: {tz_offset}"
+    );
+    assert!(crate::current_unix_secs() > 0);
+}
+
+#[test]
 fn sync_config_roundtrip_and_handle_management() {
     let dir = TempDir::new().unwrap();
     let mut cfg = SyncConfig::load(dir.path()).unwrap();

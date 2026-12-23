@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::{Instant, SystemTime};
 
 use xcpc_convert::publish::{self, Kind, MergedBookOptions, Target};
@@ -31,16 +31,15 @@ use crate::types::{
     BatchTaskEventJs, BatchTaskItemJs, BatchTaskSnapshotJs, CleanUnusedAssetsResultJs,
     ColdStartSnapshotJs, ContestDetailJs, ContestItemDetailJs, ContestMetaPatchJs, ContestStatsJs,
     ExportBookStatusJs, ExportOjResultJs, FreezeResultJs, FuzzyHitJs, GroupSummaryJs,
-    JsonReportResultJs, MathPreviewJs, NormalizeDirtyResultJs, OverridePatchJs,
-    PackageBuildStatusJs, PackageCreateResultJs, PackageFileContentJs, PackageInitResultJs,
-    PackageInspectionResultJs, PdfFreshnessJs, PolygonImportResultJs, PreviewDiagnostic,
-    PreviewRequest, PreviewResult, PreviewStart, PreviewView, ProblemAssetJs, ProblemDetailJs,
-    ProblemMetaPatchJs, ProblemSearchQuery, ProblemSummaryJs, SamplePairJs,
-    SavePackageFileResultJs, SaveResult, TagCountJs, TestCasePreviewJs, ToolchainStatusJs,
-    UnfreezeDiffResultJs, UnfreezeProblemDiffJs, WatchEventJs, WorkspaceContest, WorkspaceFacets,
-    WorkspaceFile, WorkspaceInfo, WorkspaceItem, WorkspaceProblem, diff_kind_str,
-    difficulty_from_js, difficulty_to_js, extract_report, first_error, limits_to_js,
-    parse_namespaced_options_json, source_to_js,
+    JsonReportResultJs, NormalizeDirtyResultJs, OverridePatchJs, PackageBuildStatusJs,
+    PackageCreateResultJs, PackageFileContentJs, PackageInitResultJs, PackageInspectionResultJs,
+    PdfFreshnessJs, PolygonImportResultJs, PreviewDiagnostic, PreviewRequest, PreviewResult,
+    PreviewStart, PreviewView, ProblemAssetJs, ProblemDetailJs, ProblemMetaPatchJs,
+    ProblemSearchQuery, ProblemSummaryJs, SamplePairJs, SavePackageFileResultJs, SaveResult,
+    TagCountJs, TestCasePreviewJs, ToolchainStatusJs, UnfreezeDiffResultJs, UnfreezeProblemDiffJs,
+    WatchEventJs, WorkspaceContest, WorkspaceFacets, WorkspaceFile, WorkspaceInfo, WorkspaceItem,
+    WorkspaceProblem, diff_kind_str, difficulty_from_js, difficulty_to_js, extract_report,
+    first_error, limits_to_js, parse_namespaced_options_json, source_to_js,
 };
 
 /// Compacts the process heap and, when `trim_ws` is true (genuine idle after leaving Studio),
@@ -114,9 +113,7 @@ pub(crate) struct CompilerState {
     pub(crate) engine: Engine,
     engine_root: Option<PathBuf>,
     last_files_rev: u64,
-    pub(crate) cached: Option<CachedCompile>,
-    /// Layer keys of the latest committed preview result, protected from LRU eviction.
-    pub(crate) active: HashSet<String>,
+    pub(crate) cached: Option<Arc<CachedCompile>>,
 }
 
 impl CompilerState {
@@ -251,6 +248,9 @@ pub struct State {
     /// Lightweight UI-accessible snapshot of the latest compiled preview.
     pub(crate) snapshot: Mutex<Option<Arc<CachedSnapshot>>>,
     pub(crate) compiler: Mutex<CompilerState>,
+    /// Layer keys of the latest committed preview result, protected from LRU eviction.
+    /// Always acquired before `PIXELS` when both locks are needed.
+    pub(crate) active: Mutex<HashSet<String>>,
     /// Dedicated lightweight Typst engine for inline floating math previews (never contends with `compiler`).
     pub(crate) math_engine: Mutex<Engine>,
     /// Cached evaluated statement template schemas + engine font families.
@@ -278,6 +278,8 @@ pub struct State {
     pub(crate) companion: crate::companion::CompanionService,
     /// The practice window's running sample judge: its cancel flag and finished-case count.
     pub(crate) practice_run: Mutex<Option<(Arc<AtomicBool>, Arc<std::sync::atomic::AtomicUsize>)>>,
+    /// Shared bounded LRU in-memory cache of parsed `BoardContestData` payloads across `InfoService` opens.
+    pub(crate) board_mem_cache: Arc<xcpc_info::BoardMemoryCache>,
 }
 
 impl Drop for State {
@@ -357,8 +359,8 @@ impl State {
                 engine_root: None,
                 last_files_rev: 0,
                 cached: None,
-                active: HashSet::new(),
             }),
+            active: Mutex::new(HashSet::new()),
             math_engine: Mutex::new(math_engine),
             templates_cache: Mutex::new(None),
             trd_templates_cache: Mutex::new(None),
@@ -372,6 +374,7 @@ impl State {
             plugin_watcher: Mutex::new(None),
             companion: crate::companion::CompanionService::default(),
             practice_run: Mutex::new(None),
+            board_mem_cache: Arc::new(xcpc_info::BoardMemoryCache::new()),
         };
 
         if let Some(ws) = workspace {
@@ -410,10 +413,18 @@ impl State {
         self.revision.load(Ordering::Acquire)
     }
 
+    /// Number of `.json.gz` disk reads performed through this `State`'s shared board cache.
+    pub fn board_cache_disk_read_count(&self) -> u64 {
+        self.board_mem_cache.disk_read_count()
+    }
+
     /// Reclaims transient preview pixels, cached Typst AST/frames, and cold OS working-set
     /// pages when leaving heavy views (Studio, Tools WebView2, or Diagnostics). Never blocks
     /// an active compilation (`try_lock`).
     pub fn reclaim_memory(&self, clear_pixels: bool) {
+        if clear_pixels && let Ok(mut active) = self.active.try_lock() {
+            active.clear();
+        }
         if let Ok(mut pixels) = PIXELS.lock() {
             if clear_pixels {
                 pixels.remove_owner(self.id);
@@ -424,7 +435,6 @@ impl State {
         if let Ok(mut compiler) = self.compiler.try_lock() {
             compiler.cached = None;
             if clear_pixels {
-                compiler.active.clear();
                 compiler.engine.release_cached_memory();
             } else {
                 compiler.engine.reset_files();
@@ -909,17 +919,26 @@ impl State {
         if cancel.is_cancelled() || neighbor_pages.is_empty() {
             return 0;
         }
-        let Ok(mut compiler) = self.compiler.try_lock() else {
-            return 0;
+        let cached = {
+            let Ok(compiler) = self.compiler.try_lock() else {
+                return 0;
+            };
+            if cancel.is_cancelled() {
+                return 0;
+            }
+            let Some(cached) = compiler.cached.clone() else {
+                return 0;
+            };
+            cached
         };
-        if cancel.is_cancelled() {
-            return 0;
-        }
-        let CompilerState { cached, active, .. } = &mut *compiler;
-        let Some(cached) = cached.as_mut() else {
-            return 0;
-        };
-        crate::cache::prewarm_cached(self.id, active, cached, scale, neighbor_pages, cancel)
+        crate::cache::prewarm_cached(
+            self.id,
+            &self.active,
+            &cached,
+            scale,
+            neighbor_pages,
+            cancel,
+        )
     }
 
     pub fn run(
@@ -940,130 +959,134 @@ impl State {
             };
         };
 
-        let mut compiler = self.compiler.lock().unwrap();
-        if cancel.is_cancelled() {
-            return PreviewResult::default();
-        }
-        compiler.sync_root(&ws);
+        let (cached, compile_ms, _preview_span) = {
+            let mut compiler = self.compiler.lock().unwrap();
+            if cancel.is_cancelled() {
+                return PreviewResult::default();
+            }
+            compiler.sync_root(&ws);
 
-        let rev = self.revision();
-        if compiler.last_files_rev != rev {
-            compiler.engine.reset_files();
-            compiler.last_files_rev = rev;
-        }
-        let cache_hit = compiler
-            .cached
-            .as_ref()
-            .is_some_and(|c| c.matches_request(request, rev));
-        let _preview_span = xcpc_trace::span_with("desktop", "preview_request", || {
-            serde_json::json!({
-                "kind": format!("{:?}", request.kind()),
-                "id": request.id,
-                "cacheHit": cache_hit,
-                "scale": scale,
-            })
-        });
-        let compile_ms = if cache_hit {
-            0.0
-        } else {
-            // Clear stale cache & snapshot before mutating `compiler.engine` so `locate_click`
-            // never queries spans against a mismatched `/main.typ`.
-            compiler.cached = None;
-            *self.snapshot.lock().unwrap() = None;
+            let rev = self.revision();
+            if compiler.last_files_rev != rev {
+                compiler.engine.reset_files();
+                compiler.last_files_rev = rev;
+            }
+            let cache_hit = compiler
+                .cached
+                .as_ref()
+                .is_some_and(|c| c.matches_request(request, rev));
+            let preview_span = xcpc_trace::span_with("desktop", "preview_request", || {
+                serde_json::json!({
+                    "kind": format!("{:?}", request.kind()),
+                    "id": request.id,
+                    "cacheHit": cache_hit,
+                    "scale": scale,
+                })
+            });
+            let compile_ms = if cache_hit {
+                0.0
+            } else {
+                // Clear stale cache & snapshot before mutating `compiler.engine` so `locate_click`
+                // never queries spans against a mismatched `/main.typ`.
+                compiler.cached = None;
+                *self.snapshot.lock().unwrap() = None;
 
-            let start = Instant::now();
-            let compiled = compiler.compile(&ws, request);
-            let elapsed = start.elapsed().as_secs_f64() * 1000.0;
-            let (compiled, doc, report) = match compiled {
-                Ok(r) => r,
-                Err(error) => {
-                    xcpc_trace::log_error(
+                let start = Instant::now();
+                let compiled = compiler.compile(&ws, request);
+                let elapsed = start.elapsed().as_secs_f64() * 1000.0;
+                let (compiled, doc, report) = match compiled {
+                    Ok(r) => r,
+                    Err(error) => {
+                        xcpc_trace::log_error(
+                            "engine",
+                            format!("Preview compile error for {}: {}", request.id, error),
+                            Some(serde_json::json!({
+                                "id": request.id,
+                                "target": request.target,
+                                "compileMs": (elapsed * 100.0).round() / 100.0,
+                            })),
+                        );
+                        return PreviewResult {
+                            error: Some(error),
+                            compile_ms: elapsed,
+                            ..Default::default()
+                        };
+                    }
+                };
+                if elapsed > 50.0 {
+                    xcpc_trace::record_slow_event(
                         "engine",
-                        format!("Preview compile error for {}: {}", request.id, error),
+                        "compile_preview",
+                        elapsed,
                         Some(serde_json::json!({
                             "id": request.id,
                             "target": request.target,
-                            "compileMs": (elapsed * 100.0).round() / 100.0,
                         })),
                     );
+                }
+                let (Some(compiled), Some(doc)) = (compiled, doc) else {
+                    let (error, diagnostics, starts) = preview_report(&report);
                     return PreviewResult {
-                        error: Some(error),
+                        error,
+                        diagnostics,
+                        starts,
                         compile_ms: elapsed,
                         ..Default::default()
                     };
+                };
+
+                let page_count = compiled.page_count();
+                let matches_disk = Arc::new(AtomicBool::new(request.path.is_empty()));
+
+                let snap = Arc::new(CachedSnapshot {
+                    request: request.clone(),
+                    revision: rev,
+                    matches_disk: matches_disk.clone(),
+                    doc_source: doc.source.clone(),
+                });
+
+                let switching_target = compiler.cached.as_ref().is_some_and(|prev| {
+                    prev.request.target != request.target
+                        || prev.request.id != request.id
+                        || prev.request.book != request.book
+                });
+                if switching_target {
+                    if let Ok(mut active) = self.active.lock() {
+                        active.clear();
+                    }
+                    if let Ok(mut pixels) = PIXELS.lock() {
+                        pixels.evict_tiles_for_owner(self.id);
+                    }
+                    // Switching away from a heavy CeTZ/WASM/contest target immediately evicts
+                    // its stale comemo entries while preserving the newly compiled target.
+                    xcpc_engine::evict_typst_cache();
                 }
+
+                compiler.cached = Some(Arc::new(CachedCompile {
+                    request: request.clone(),
+                    revision: rev,
+                    matches_disk,
+                    compiled: Arc::new(compiled),
+                    doc,
+                    report,
+                    fingerprints: (0..page_count).map(|_| OnceLock::new()).collect(),
+                }));
+
+                // Only publish snapshot if no mutation invalidated `rev` while compiling.
+                if self.revision() == rev {
+                    *self.snapshot.lock().unwrap() = Some(snap);
+                }
+                elapsed
             };
-            if elapsed > 50.0 {
-                xcpc_trace::record_slow_event(
-                    "engine",
-                    "compile_preview",
-                    elapsed,
-                    Some(serde_json::json!({
-                        "id": request.id,
-                        "target": request.target,
-                    })),
-                );
-            }
-            let (Some(compiled), Some(doc)) = (compiled, doc) else {
-                let (error, diagnostics, starts) = preview_report(&report);
+            if cancel.is_cancelled() {
                 return PreviewResult {
-                    error,
-                    diagnostics,
-                    starts,
-                    compile_ms: elapsed,
+                    compile_ms,
                     ..Default::default()
                 };
-            };
-
-            let page_count = compiled.page_count();
-            let matches_disk = Arc::new(AtomicBool::new(request.path.is_empty()));
-
-            let snap = Arc::new(CachedSnapshot {
-                request: request.clone(),
-                revision: rev,
-                matches_disk: matches_disk.clone(),
-                doc_source: doc.source.clone(),
-            });
-
-            let switching_target = compiler.cached.as_ref().is_some_and(|prev| {
-                prev.request.target != request.target
-                    || prev.request.id != request.id
-                    || prev.request.book != request.book
-            });
-            if switching_target {
-                compiler.active.clear();
-                if let Ok(mut pixels) = PIXELS.lock() {
-                    pixels.evict_tiles_for_owner(self.id);
-                }
-                // Switching away from a heavy CeTZ/WASM/contest target immediately evicts
-                // its stale comemo entries while preserving the newly compiled target.
-                xcpc_engine::evict_typst_cache();
             }
-
-            compiler.cached = Some(CachedCompile {
-                request: request.clone(),
-                revision: rev,
-                matches_disk,
-                compiled: Arc::new(compiled),
-                doc,
-                report,
-                fingerprints: vec![None; page_count],
-            });
-
-            // Only publish snapshot if no mutation invalidated `rev` while compiling.
-            if self.revision() == rev {
-                *self.snapshot.lock().unwrap() = Some(snap);
-            }
-            elapsed
+            let cached = compiler.cached.clone().expect("cached above");
+            (cached, compile_ms, preview_span)
         };
-        if cancel.is_cancelled() {
-            return PreviewResult {
-                compile_ms,
-                ..Default::default()
-            };
-        }
-        let CompilerState { cached, active, .. } = &mut *compiler;
-        let cached = cached.as_mut().expect("cached above");
 
         #[cfg(feature = "vello-preview")]
         {
@@ -1101,7 +1124,7 @@ impl State {
         }
 
         let (mut result, cancelled) =
-            rasterize_cached(self.id, active, cached, scale, view, cancel);
+            rasterize_cached(self.id, &self.active, &cached, scale, view, cancel);
         result.compile_ms = compile_ms;
         if cancelled {
             return result;
@@ -1131,8 +1154,9 @@ impl State {
             return fail("当前未打开工作区，无法导出 PDF。请先打开或新建工作区。".into());
         };
 
-        // Compile / generate PDF under `compiler` lock (UI thread `core` stays free).
-        let (pdf, doc_source) = {
+        // Compile (or reuse cached `Arc<Compiled>`) under `compiler` lock, then drop
+        // the lock before PDF serialization and disk writes.
+        let (compiled, doc_source) = {
             let mut compiler = self.compiler.lock().unwrap();
             compiler.sync_root(&ws);
             let rev = self.revision();
@@ -1142,12 +1166,7 @@ impl State {
                 .as_ref()
                 .filter(|c| c.matches_request(request, rev) && c.report.ok)
             {
-                match cached.compiled.pdf() {
-                    Ok(pdf) => (pdf, cached.doc.source.clone()),
-                    Err(e) => {
-                        return fail(e.first().map(|d| d.message.clone()).unwrap_or_default());
-                    }
-                }
+                (Arc::clone(&cached.compiled), cached.doc.source.clone())
             } else {
                 compiler.cached = None;
                 *self.snapshot.lock().unwrap() = None;
@@ -1158,12 +1177,14 @@ impl State {
                 let (Some(compiled), Some(doc)) = (compiled.filter(|_| report.ok), doc) else {
                     return fail(first_error(&report).unwrap_or_default());
                 };
-                match compiled.pdf() {
-                    Ok(pdf) => (pdf, doc.source),
-                    Err(e) => {
-                        return fail(e.first().map(|d| d.message.clone()).unwrap_or_default());
-                    }
-                }
+                (Arc::new(compiled), doc.source)
+            }
+        };
+
+        let pdf = match compiled.pdf() {
+            Ok(pdf) => pdf,
+            Err(e) => {
+                return fail(e.first().map(|d| d.message.clone()).unwrap_or_default());
             }
         };
 
@@ -1544,90 +1565,6 @@ impl State {
             &problem.samples,
             lang,
         ))
-    }
-
-    /// Compiles and rasterizes a single LaTeX math expression into the shared `PIXELS`
-    /// cache for the editor's floating mini math preview. Runs off the UI thread via
-    /// `math_engine` so it never contends with full-document preview compilation.
-    pub fn render_math_preview(
-        &self,
-        latex: &str,
-        display: bool,
-        dark: bool,
-        scale: f32,
-    ) -> MathPreviewJs {
-        let trimmed = latex.trim();
-        if trimmed.is_empty() {
-            return MathPreviewJs::default();
-        }
-        let typst_math = match xcpc_convert::math_to_typst(trimmed) {
-            Ok(code) if !code.is_empty() => code,
-            Ok(_) => return MathPreviewJs::default(),
-            Err(err) => {
-                return MathPreviewJs {
-                    error: Some(err),
-                    ..Default::default()
-                };
-            }
-        };
-        let scale = scale.clamp(1.0, 3.5);
-        let fg = if dark { "#FAFAFA" } else { "#09090B" };
-        let fn_name = if display { "dm" } else { "m" };
-        let escaped = typst_math.replace('\\', "\\\\").replace('"', "\\\"");
-        let source = format!(
-            "#import \"/xcpc/markdown.typ\": m, dm\n\
-             #set page(width: auto, height: auto, margin: (x: 10pt, y: 7pt), fill: none)\n\
-             #set text(font: (\"Latin Modern Roman 12\", \"FZShuSong-Z01\", \"Source Han Serif SC\", \"Noto Serif CJK SC\"), size: 12pt, fill: rgb(\"{fg}\"))\n\
-             #show math.equation: set text(font: \"Latin Modern Math\")\n\
-             #{fn_name}(\"{escaped}\")\n"
-        );
-        let hash = content_hash(format!("{source}@{scale:.2}").as_bytes());
-        let key = format!("{}:math:{}", self.id, &hash[..16]);
-
-        let compiled = {
-            let mut engine = self.math_engine.lock().unwrap();
-            engine.set_main(&source);
-            match engine.compile() {
-                Ok(doc) => doc,
-                Err(err) => {
-                    let msg = err
-                        .errors
-                        .into_iter()
-                        .next()
-                        .map(|d| d.message)
-                        .unwrap_or_else(|| "公式渲染失败".into());
-                    return MathPreviewJs {
-                        error: Some(msg),
-                        ..Default::default()
-                    };
-                }
-            }
-        };
-        let Some((width, height)) = compiled.page_size(0) else {
-            return MathPreviewJs::default();
-        };
-        if !PIXELS.lock().unwrap().contains_and_touch(&key) {
-            let Some(pixmap) = compiled.render(0, scale) else {
-                return MathPreviewJs::default();
-            };
-            let (w, h) = (pixmap.width(), pixmap.height());
-            let bytes = (w as usize).saturating_mul(h as usize).saturating_mul(4);
-            let src = crate::cache::RgbaPixels::new(w, h, pixmap.take());
-            let mut pixels = PIXELS.lock().unwrap();
-            pixels.insert(
-                key.clone(),
-                src,
-                bytes,
-                crate::cache::LayerKind::Tile,
-                self.id,
-            );
-        }
-        MathPreviewJs {
-            key,
-            width,
-            height,
-            error: None,
-        }
     }
 
     pub fn suggest_problem_slug(&self, title: &str) -> String {
@@ -2282,6 +2219,26 @@ impl State {
         }
     }
 
+    pub fn remove_problem_from_contest(&self, contest_id: &str, problem_id: &str) -> ActionResult {
+        let ws = self.core.lock().unwrap().workspace.clone();
+        let Some(ws) = ws else {
+            return ActionResult::err("no_workspace", "no workspace open");
+        };
+        match ws.remove_problem_from_contest(contest_id, problem_id) {
+            Ok(_) => {
+                let _ = self
+                    .core
+                    .lock()
+                    .unwrap()
+                    .index
+                    .refresh_contest(&ws, contest_id);
+                self.invalidate_cache();
+                ActionResult::ok()
+            }
+            Err(e) => ActionResult::from_storage_err(e),
+        }
+    }
+
     pub fn update_contest_meta(&self, id: &str, patch: ContestMetaPatchJs) -> ActionResult {
         let ws = self.core.lock().unwrap().workspace.clone();
         let Some(ws) = ws else {
@@ -2356,16 +2313,18 @@ impl State {
                 ..Default::default()
             };
         };
-        // `publish::freeze_contest` compiles statements (and optionally editorial) using
-        // `compiler.engine`, so clear `cached` & `snapshot` to preserve the engine/cached
-        // span invariant while leaving `core` unlocked for the UI thread.
-        let outcome = {
+        // `publish::prepare_freeze_contest` compiles statements (and optionally editorial)
+        // and resolves template archives using `compiler.engine`, so clear `cached` &
+        // `snapshot` to preserve the engine/cached span invariant, then drop `compiler`
+        // before PDF serialization and snapshot disk writes in `commit_freeze_contest`.
+        let prepared = {
             let mut compiler = self.compiler.lock().unwrap();
             compiler.sync_root(&ws);
             compiler.cached = None;
             *self.snapshot.lock().unwrap() = None;
-            publish::freeze_contest(&ws, &mut compiler.engine, id)
+            publish::prepare_freeze_contest(&ws, &mut compiler.engine, id)
         };
+        let outcome = prepared.and_then(|p| publish::commit_freeze_contest(&ws, p));
         match outcome {
             Ok(outcome) => {
                 let (first_err, diagnostics, _) = extract_report(&outcome.report);
@@ -3085,6 +3044,92 @@ impl State {
             .collect()
     }
 
+    /// Reads an image/asset inside the active workspace as base64 with MIME type and
+    /// optional pixel `(width, height)`. Strictly confines `rel_path` to the workspace
+    /// root (rejecting `..`, absolute paths, and escaping symlinks) and enforces a 16 MiB cap.
+    pub fn read_workspace_asset(&self, rel_path: &str) -> JsonReportResultJs {
+        const MAX_WORKSPACE_ASSET_BYTES: u64 = 16 * 1024 * 1024;
+        let ws = {
+            let core = self.core.lock().unwrap();
+            match core.workspace.clone() {
+                Some(ws) => ws,
+                None => return crate::info::err_json("no_workspace", "no workspace open"),
+            }
+        };
+        let normalized = rel_path.trim().replace('\\', "/");
+        let rel = normalized.trim_start_matches("./");
+        if rel.is_empty() || rel.starts_with('/') {
+            return crate::info::err_json(
+                "invalid",
+                format!("invalid workspace asset path: {rel_path}"),
+            );
+        }
+        let abs = match ws.resolve(rel) {
+            Ok(p) => p,
+            Err(e) => return crate::info::err_json(e.code(), e.to_string()),
+        };
+        let meta = match std::fs::metadata(&abs) {
+            Ok(m) => m,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return crate::info::err_json("not_found", format!("asset not found: {rel}"));
+            }
+            Err(e) => return crate::info::err_json("io", e.to_string()),
+        };
+        if !meta.is_file() {
+            return crate::info::err_json("invalid", format!("asset is not a file: {rel}"));
+        }
+        if meta.len() > MAX_WORKSPACE_ASSET_BYTES {
+            return crate::info::err_json(
+                "too_large",
+                format!(
+                    "asset exceeds {} MiB limit",
+                    MAX_WORKSPACE_ASSET_BYTES / (1024 * 1024)
+                ),
+            );
+        }
+        let bytes = match std::fs::read(&abs) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return crate::info::err_json("not_found", format!("asset not found: {rel}"));
+            }
+            Err(e) => return crate::info::err_json("io", e.to_string()),
+        };
+        if bytes.len() as u64 > MAX_WORKSPACE_ASSET_BYTES {
+            return crate::info::err_json(
+                "too_large",
+                format!(
+                    "asset exceeds {} MiB limit",
+                    MAX_WORKSPACE_ASSET_BYTES / (1024 * 1024)
+                ),
+            );
+        }
+        let mime_type = match abs
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+        {
+            Some("png") => "image/png",
+            Some("jpg" | "jpeg") => "image/jpeg",
+            Some("webp") => "image/webp",
+            Some("gif") => "image/gif",
+            Some("svg") => "image/svg+xml",
+            Some("bmp") => "image/bmp",
+            Some("ico") => "image/x-icon",
+            Some("avif") => "image/avif",
+            _ => "application/octet-stream",
+        };
+        let dims = xcpc_storage::read_image_dimensions(&abs);
+        use base64::Engine as _;
+        let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        crate::info::ok_json(&serde_json::json!({
+            "mime_type": mime_type,
+            "base64": encoded,
+            "width": dims.map(|(w, _)| w),
+            "height": dims.map(|(_, h)| h),
+        }))
+    }
+
     /// Atomically renames `assets/<old_name>` to `assets/<new_name>` inside the target
     /// problem and updates matching references in `statement*.md` / `editorial.md` via Core.
     pub fn rename_problem_asset(
@@ -3315,14 +3360,16 @@ impl State {
         render_scale: f32,
     ) -> bool {
         let ws = self.core.lock().unwrap().workspace.clone();
-        let Ok(compiler) = self.compiler.try_lock() else {
-            return false;
+        let compiled = {
+            let Ok(compiler) = self.compiler.try_lock() else {
+                return false;
+            };
+            compiler.cached.as_ref().map(|c| Arc::clone(&c.compiled))
         };
-        let compiled = compiler.cached.as_ref().map(|c| c.compiled.as_ref());
         snapshot::save_cold_start_snapshot(
             self.data_dir.as_deref(),
             ws.as_ref(),
-            compiled,
+            compiled.as_deref(),
             meta_json,
             pages,
             render_scale,
@@ -4553,6 +4600,101 @@ impl State {
         }
         match xcpc_judge::delete_package_source(&ws, slug, rel_path) {
             Ok(_) => {
+                {
+                    let mut core = self.core.lock().unwrap();
+                    let _ = core.index.refresh_problem(&ws, slug);
+                }
+                self.invalidate_cache();
+                ActionResult::ok()
+            }
+            Err(e) => ActionResult::err(e.code(), e.human_message()),
+        }
+    }
+
+    pub fn add_package_attachment(
+        &self,
+        slug: &str,
+        file: &str,
+        name: Option<&str>,
+    ) -> ActionResult {
+        let Some(ws) = self.core.lock().unwrap().workspace.clone() else {
+            return ActionResult::err("no_workspace", "no workspace open");
+        };
+        if ws.is_read_only() {
+            return ActionResult::err("read_only", "workspace is read-only");
+        }
+        match xcpc_judge::add_package_attachment(&ws, slug, file, name) {
+            Ok(_) => {
+                {
+                    let mut core = self.core.lock().unwrap();
+                    let _ = core.index.refresh_problem(&ws, slug);
+                }
+                self.invalidate_cache();
+                ActionResult::ok()
+            }
+            Err(e) => ActionResult::err(e.code(), e.human_message()),
+        }
+    }
+
+    pub fn import_package_attachment(
+        &self,
+        slug: &str,
+        src_path: &str,
+        name: Option<&str>,
+    ) -> ActionResult {
+        let Some(ws) = self.core.lock().unwrap().workspace.clone() else {
+            return ActionResult::err("no_workspace", "no workspace open");
+        };
+        if ws.is_read_only() {
+            return ActionResult::err("read_only", "workspace is read-only");
+        }
+        match xcpc_judge::import_package_attachment(&ws, slug, Path::new(src_path), name) {
+            Ok(_) => {
+                {
+                    let mut core = self.core.lock().unwrap();
+                    let _ = core.index.refresh_problem(&ws, slug);
+                }
+                self.invalidate_cache();
+                ActionResult::ok()
+            }
+            Err(e) => ActionResult::err(e.code(), e.human_message()),
+        }
+    }
+
+    pub fn update_package_attachment_name(
+        &self,
+        slug: &str,
+        index: usize,
+        name: Option<&str>,
+    ) -> ActionResult {
+        let Some(ws) = self.core.lock().unwrap().workspace.clone() else {
+            return ActionResult::err("no_workspace", "no workspace open");
+        };
+        if ws.is_read_only() {
+            return ActionResult::err("read_only", "workspace is read-only");
+        }
+        match xcpc_judge::update_package_attachment_name(&ws, slug, index, name) {
+            Ok(_) => {
+                {
+                    let mut core = self.core.lock().unwrap();
+                    let _ = core.index.refresh_problem(&ws, slug);
+                }
+                self.invalidate_cache();
+                ActionResult::ok()
+            }
+            Err(e) => ActionResult::err(e.code(), e.human_message()),
+        }
+    }
+
+    pub fn remove_package_attachment(&self, slug: &str, index: usize) -> ActionResult {
+        let Some(ws) = self.core.lock().unwrap().workspace.clone() else {
+            return ActionResult::err("no_workspace", "no workspace open");
+        };
+        if ws.is_read_only() {
+            return ActionResult::err("read_only", "workspace is read-only");
+        }
+        match xcpc_judge::remove_package_attachment(&ws, slug, index) {
+            Ok(()) => {
                 {
                     let mut core = self.core.lock().unwrap();
                     let _ = core.index.refresh_problem(&ws, slug);

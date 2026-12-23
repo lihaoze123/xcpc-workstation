@@ -18,6 +18,7 @@ export interface NotesBridgeHost {
   notesDelete?: (id: string) => ActionResult;
   notesLinkCounts?: () => JsonReportResultJs;
   notesLinkCandidates?: (query: string) => JsonReportResultJs;
+  notesLinkCandidatesAsync?: (query: string) => Promise<JsonReportResultJs>;
   notesImportImage?: (ext: string, bytes: Uint8Array) => string;
   notesImportAssetFile?: (sourcePath: string) => JsonReportResultJs;
   pickAndImportNoteAsset?: (labels?: DialogLabelsJs | null) => Promise<JsonReportResultJs>;
@@ -110,6 +111,19 @@ export function notesLinkCandidates(query: string): NoteLinkCandidates {
   } catch {
     return { groups: [] };
   }
+}
+
+export async function notesLinkCandidatesAsync(query: string): Promise<NoteLinkCandidates> {
+  const h = host();
+  if (typeof h.notesLinkCandidatesAsync === "function") {
+    try {
+      const res = await h.notesLinkCandidatesAsync(query);
+      return parseInfoReport<NoteLinkCandidates>(res, { groups: [] });
+    } catch {
+      return { groups: [] };
+    }
+  }
+  return notesLinkCandidates(query);
 }
 
 /** Saves pasted image bytes under `notes/assets/`; the body's path for them, or an error. */

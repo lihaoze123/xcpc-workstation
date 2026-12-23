@@ -3,9 +3,10 @@
 
 import { describe, expect, open, test } from "nsh/test";
 import { resolveProblemJump } from "./notes/linkUi";
-import { setNotesBridgeOverride } from "./notes/notesBridge";
+import { createMentionLookup } from "./notes/mentionLookup";
+import { notesLinkCandidatesAsync, setNotesBridgeOverride } from "./notes/notesBridge";
 import { extractSnippetSeedFromNote } from "./notes/promoteSnippet";
-import { contextDraftLink, extractNotePlainSummary, linkPairs, linksFromDraft } from "./notes/types";
+import { contextDraftLink, extractNotePlainSummary, linkPairs, linksFromDraft, type NoteLinkCandidates } from "./notes/types";
 
 describe("笔记 link helpers", () => {
   test("a context adds its own link; a VP round adds its latest VP", () => {
@@ -89,6 +90,66 @@ describe("笔记 link helpers", () => {
       }),
     ).toEqual({ kind: "url", url: "https://codeforces.com/problemset/problem/9999/Z" });
     setNotesBridgeOverride(null);
+  });
+
+  test("notesLinkCandidatesAsync falls back to synchronous notesLinkCandidates when async host is absent", async () => {
+    setNotesBridgeOverride({
+      notesLinkCandidates: (query) => ({
+        ok: true,
+        reportJson: JSON.stringify({
+          groups: [{ kind: "snippets", items: [{ target: `snip-${query}`, label: `Snippet ${query}` }] }],
+        }),
+      }),
+    });
+    const res = await notesLinkCandidatesAsync("dp");
+    expect(res.groups).toEqual([{ kind: "snippets", items: [{ target: "snip-dp", label: "Snippet dp" }] }]);
+    setNotesBridgeOverride(null);
+  });
+
+  test("createMentionLookup fetches initial query immediately, debounces typing, and discards stale responses", async () => {
+    const calls: string[] = [];
+    const resolvers = new Map<string, (value: NoteLinkCandidates) => void>();
+    const results: NoteLinkCandidates["groups"][] = [];
+
+    const lookup = createMentionLookup({
+      debounceMs: 25,
+      fetch: (q) => {
+        calls.push(q);
+        return new Promise<NoteLinkCandidates>((resolve) => {
+          resolvers.set(q, resolve);
+        });
+      },
+      onResult: (groups) => results.push(groups),
+    });
+
+    // Initial open query runs immediately.
+    lookup.update("");
+    expect(calls).toEqual([""]);
+
+    // Rapid non-empty typing is debounced so only the latest query fires.
+    lookup.update("d");
+    lookup.update("dp");
+    expect(calls).toEqual([""]);
+
+    await new Promise((r) => setTimeout(r, 40));
+    expect(calls).toEqual(["", "dp"]);
+
+    // Newer response arrives first, then stale initial response arrives later and is discarded.
+    resolvers.get("dp")?.({ groups: [{ kind: "skills", items: [{ target: "dp.knapsack", label: "Knapsack" }] }] });
+    await Promise.resolve();
+    resolvers.get("")?.({ groups: [{ kind: "vps", items: [{ target: "vp-stale", label: "Stale VP" }] }] });
+    await Promise.resolve();
+
+    expect(results).toEqual([[{ kind: "skills", items: [{ target: "dp.knapsack", label: "Knapsack" }] }]]);
+
+    // Dispose ignores any subsequent late response.
+    lookup.update("seg");
+    lookup.flush();
+    expect(calls).toEqual(["", "dp", "seg"]);
+    lookup.dispose();
+    resolvers.get("seg")?.({ groups: [{ kind: "snippets", items: [{ target: "seg", label: "SegTree" }] }] });
+    await Promise.resolve();
+    expect(results).toHaveLength(1);
   });
 });
 

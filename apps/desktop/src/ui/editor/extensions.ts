@@ -21,7 +21,7 @@ import {
   type RichNodeJSON,
   type RichPluginSpec,
 } from "nsh/base";
-import { createImageNodeView } from "./ImageNodeView";
+import { createImageNodeView, type ImageSrcResolver } from "./ImageNodeView";
 import { BlockMathNodeView, InlineMathNodeView } from "./MathNodeViews";
 import { createInlineTagNodeView } from "./TagNodeView";
 
@@ -67,7 +67,8 @@ export const BlockMathExtension: RichExtension = defineExtension({
 
 /** Builds the complete extension stack for `<RichMarkdownEditor>`. */
 export function buildEditorExtensions(options: {
-  getResolveImageSrc?: () => ((src: string) => string | undefined) | undefined;
+  getResolveImageSrc?: () => ImageSrcResolver | undefined;
+  getContentWidth?: () => number;
   mode?: "stream" | "block";
   enableMention?: boolean;
 }): (RichExtension | RichExtensionClass)[] {
@@ -80,7 +81,7 @@ export function buildEditorExtensions(options: {
         },
       },
     ],
-    addNodeView: () => createImageNodeView(options.getResolveImageSrc, options.mode),
+    addNodeView: () => createImageNodeView(options.getResolveImageSrc, options.mode, options.getContentWidth),
   });
 
   const ConfiguredLink = RichLink.configure({

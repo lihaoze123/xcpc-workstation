@@ -40,7 +40,11 @@ pub mod wiki_render;
 pub mod wiki_service;
 pub mod wiki_sync;
 
-pub use board_cache::{BOARD_CACHE_DIRNAME, BoardCache};
+pub use board_cache::{
+    BOARD_CACHE_DIRNAME, BoardBlobFingerprint, BoardCache, BoardMemoryCache,
+    DEFAULT_BOARD_MEM_CACHE_MAX_BYTES, DEFAULT_BOARD_MEM_CACHE_MAX_ENTRIES,
+    estimate_board_contest_bytes,
+};
 pub use board_engine::{StandingsOptions, VIRTUAL_TEAM_ID, compute_standings, team_timeline};
 pub use board_model::{
     BoardContestData, BoardContestMeta, BoardContestQuery, BoardContestSummary, BoardMedal,
