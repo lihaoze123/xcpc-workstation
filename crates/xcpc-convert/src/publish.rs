@@ -13,12 +13,13 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use xcpc_domain::{
-    ContestItem, ContestMeta, Language, LocalizedText, SnippetVerifyStatus, Statement,
+    CheckStage, ContestItem, ContestMeta, Language, LocalizedText, SnippetVerifyStatus, Statement,
     TemplateFieldScope, TemplateFieldType, TemplateInfo, TemplateKind, TemplateOptionValue,
     TemplateOptionsMap, TemplateSource, TextFile, TrdFreezeResult, TrdPreflightSeverity, check_id,
     format_plugin_template_ref, label_for_index, parse_plugin_template_ref,
 };
 use xcpc_engine::{Compiled, Engine, PluginMount};
+use xcpc_judge::{AuditOptions, ProblemAuditRow, SelfTestAuditStatus};
 use xcpc_storage::{Error, SnapshotTemplateArchive, SnapshotTemplateMeta, Workspace};
 
 use crate::{Book, Document, Entry, TrdBook, TrdChapterInput};
@@ -530,6 +531,7 @@ pub struct Pages {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Report {
     pub ok: bool,
+    pub stage: CheckStage,
     /// Pages in all (none when it failed).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pages: Option<usize>,
@@ -889,6 +891,7 @@ pub fn compile(engine: &mut Engine, doc: &Document) -> (Option<Compiled>, Report
             None,
             Report {
                 ok: false,
+                stage: CheckStage::Ready,
                 pages: None,
                 problems: Vec::new(),
                 diagnostics,
@@ -956,6 +959,7 @@ pub fn compile(engine: &mut Engine, doc: &Document) -> (Option<Compiled>, Report
             let problems = pages(doc, &starts, total);
             let report = Report {
                 ok: !diagnostics.iter().any(Diagnostic::is_error),
+                stage: CheckStage::Ready,
                 pages: Some(total),
                 problems,
                 diagnostics,
@@ -968,6 +972,7 @@ pub fn compile(engine: &mut Engine, doc: &Document) -> (Option<Compiled>, Report
             diagnostics.extend(e.warnings.iter().map(map));
             let report = Report {
                 ok: false,
+                stage: CheckStage::Ready,
                 pages: None,
                 problems: Vec::new(),
                 diagnostics,
@@ -996,6 +1001,27 @@ pub fn check(
     language: Option<Language>,
     unsaved: Option<(&str, &str)>,
 ) -> Result<(Option<Compiled>, Option<Document>, Report), Error> {
+    check_with_stage(
+        ws,
+        engine,
+        target,
+        kind,
+        language,
+        unsaved,
+        CheckStage::Ready,
+    )
+}
+
+/// [`check`] with an explicit [`CheckStage`] quality profile.
+pub fn check_with_stage(
+    ws: &Workspace,
+    engine: &mut Engine,
+    target: &Target,
+    kind: Kind,
+    language: Option<Language>,
+    unsaved: Option<(&str, &str)>,
+    stage: CheckStage,
+) -> Result<(Option<Compiled>, Option<Document>, Report), Error> {
     check_inner(
         ws,
         engine,
@@ -1004,7 +1030,7 @@ pub fn check(
         language,
         unsaved,
         kind == Kind::Editorial,
-        false,
+        stage,
         None,
     )
 }
@@ -1019,6 +1045,30 @@ pub fn check_with_template(
     unsaved: Option<(&str, &str)>,
     template_override: Option<&str>,
 ) -> Result<(Option<Compiled>, Option<Document>, Report), Error> {
+    check_with_stage_and_template(
+        ws,
+        engine,
+        target,
+        kind,
+        language,
+        unsaved,
+        CheckStage::Ready,
+        template_override,
+    )
+}
+
+/// [`check`] with both an explicit [`CheckStage`] and optional `--template` override.
+#[allow(clippy::too_many_arguments)]
+pub fn check_with_stage_and_template(
+    ws: &Workspace,
+    engine: &mut Engine,
+    target: &Target,
+    kind: Kind,
+    language: Option<Language>,
+    unsaved: Option<(&str, &str)>,
+    stage: CheckStage,
+    template_override: Option<&str>,
+) -> Result<(Option<Compiled>, Option<Document>, Report), Error> {
     check_inner(
         ws,
         engine,
@@ -1027,14 +1077,13 @@ pub fn check_with_template(
         language,
         unsaved,
         kind == Kind::Editorial,
-        false,
+        stage,
         template_override,
     )
 }
 
-/// Interactive preview variant of [`check`] that skips static package freshness hashing
-/// (`tests/`, `samples/`, etc.), since the preview HUD filters out `package_*` diagnostics
-/// and package freshness is tracked independently by the authoring status slot.
+/// Interactive preview variant of [`check`] running under [`CheckStage::Draft`] so
+/// unverified or stale packages do not block live statement previews.
 pub fn check_preview(
     ws: &Workspace,
     engine: &mut Engine,
@@ -1051,7 +1100,7 @@ pub fn check_preview(
         language,
         unsaved,
         kind == Kind::Editorial,
-        true,
+        CheckStage::Draft,
         None,
     )
 }
@@ -1065,25 +1114,31 @@ fn check_inner(
     language: Option<Language>,
     unsaved: Option<(&str, &str)>,
     check_editorial: bool,
-    skip_package_freshness: bool,
+    stage: CheckStage,
     template_override: Option<&str>,
 ) -> Result<(Option<Compiled>, Option<Document>, Report), Error> {
     let lint_opts = xcpc_lint::LintOptions {
         language,
         check_editorial,
         unsaved,
-        skip_package_freshness,
+        stage,
     };
     let lint_findings = {
         let _lint_span = xcpc_trace::span_with(
             "convert",
             "lint",
-            || serde_json::json!({ "skipPackageFreshness": skip_package_freshness }),
+            || serde_json::json!({ "stage": stage.as_str() }),
         );
         match target {
             Target::Problem(id) => xcpc_lint::lint_problem(ws, id, &lint_opts)?,
             Target::Contest(id) => xcpc_lint::lint_contest(ws, id, &lint_opts)?,
         }
+    };
+
+    let release_diags = if stage == CheckStage::Release {
+        release_audit_diagnostics(ws, target)
+    } else {
+        Vec::new()
     };
 
     let has_missing_problem = lint_findings
@@ -1095,8 +1150,10 @@ fn check_inner(
             &mut diagnostics,
             lint_findings.into_iter().map(from_lint).collect(),
         );
+        merge_diagnostics(&mut diagnostics, release_diags);
         let report = Report {
             ok: !diagnostics.iter().any(Diagnostic::is_error),
+            stage,
             pages: None,
             problems: Vec::new(),
             diagnostics,
@@ -1120,12 +1177,142 @@ fn check_inner(
         engine.reset_files();
     }
     let (compiled, mut report) = compile(engine, &doc);
+    report.stage = stage;
     merge_diagnostics(
         &mut report.diagnostics,
         lint_findings.into_iter().map(from_lint).collect(),
     );
+    merge_diagnostics(&mut report.diagnostics, release_diags);
     report.ok = compiled.is_some() && !report.diagnostics.iter().any(Diagnostic::is_error);
     Ok((compiled, Some(doc), report))
+}
+
+const RELEASE_BLOCKING_AUDIT_CODES: &[&str] = &[
+    "sanitizer_ub_found",
+    "tight_std_time_margin",
+    "tight_ac_tle_margin",
+    "excessive_cumulative_std_time",
+    "large_test_file",
+    "missing_independent_ac",
+    "missing_wrong_solution",
+];
+
+fn release_audit_diagnostics(ws: &Workspace, target: &Target) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    let opts = AuditOptions::default();
+    match target {
+        Target::Contest(contest_id) => match xcpc_judge::audit_contest(ws, contest_id, &opts) {
+            Ok(audit) => {
+                for row in &audit.problems {
+                    collect_release_row_diagnostics(row, true, &mut out);
+                }
+            }
+            Err(err) => {
+                out.push(Diagnostic {
+                    severity: "error",
+                    code: Some("audit_failed".to_owned()),
+                    message: format!("比赛「{contest_id}」发布前检查失败：{err}"),
+                    file: Some(format!("contests/{contest_id}/contest.toml")),
+                    line: None,
+                    column: None,
+                    page: None,
+                    hints: Vec::new(),
+                });
+            }
+        },
+        Target::Problem(problem_id) => match xcpc_judge::audit_problem(ws, problem_id, &opts) {
+            Ok(row) => {
+                collect_release_row_diagnostics(&row, false, &mut out);
+            }
+            Err(err) => {
+                out.push(Diagnostic {
+                    severity: "error",
+                    code: Some("audit_failed".to_owned()),
+                    message: format!("题目「{problem_id}」发布前检查失败：{err}"),
+                    file: Some(format!("problems/{problem_id}/problem.toml")),
+                    line: None,
+                    column: None,
+                    page: None,
+                    hints: Vec::new(),
+                });
+            }
+        },
+    }
+    out
+}
+
+fn collect_release_row_diagnostics(
+    row: &ProblemAuditRow,
+    in_contest: bool,
+    out: &mut Vec<Diagnostic>,
+) {
+    let file = Some(format!("problems/{}/problem.toml", row.problem_id));
+    for flag in &row.risk_flags {
+        if RELEASE_BLOCKING_AUDIT_CODES.contains(&flag.code.as_str()) {
+            out.push(Diagnostic {
+                severity: "error",
+                code: Some(flag.code.clone()),
+                message: flag.message.clone(),
+                file: file.clone(),
+                line: None,
+                column: None,
+                page: None,
+                hints: Vec::new(),
+            });
+        }
+    }
+
+    let prefix = if in_contest {
+        format!("题目 {}（{}）", row.label, row.problem_id)
+    } else {
+        format!("题目「{}」", row.problem_id)
+    };
+    match row.validator_self_test {
+        SelfTestAuditStatus::Failed => out.push(Diagnostic {
+            severity: "error",
+            code: Some("validator_self_test_failed".to_owned()),
+            message: format!("{prefix}的校验器自测未通过"),
+            file: file.clone(),
+            line: None,
+            column: None,
+            page: None,
+            hints: Vec::new(),
+        }),
+        SelfTestAuditStatus::Missing => out.push(Diagnostic {
+            severity: "error",
+            code: Some("validator_self_test_missing".to_owned()),
+            message: format!("{prefix}缺少校验器或校验器自测记录"),
+            file: file.clone(),
+            line: None,
+            column: None,
+            page: None,
+            hints: Vec::new(),
+        }),
+        SelfTestAuditStatus::Passed | SelfTestAuditStatus::NotApplicable => {}
+    }
+    match row.checker_self_test {
+        SelfTestAuditStatus::Failed => out.push(Diagnostic {
+            severity: "error",
+            code: Some("checker_self_test_failed".to_owned()),
+            message: format!("{prefix}的自定义 Checker 自测未通过"),
+            file,
+            line: None,
+            column: None,
+            page: None,
+            hints: Vec::new(),
+        }),
+        SelfTestAuditStatus::Missing => out.push(Diagnostic {
+            severity: "error",
+            code: Some("checker_self_test_missing".to_owned()),
+            message: format!("{prefix}的自定义 Checker 缺少自测记录"),
+            file,
+            line: None,
+            column: None,
+            page: None,
+            hints: Vec::new(),
+        }),
+        SelfTestAuditStatus::Passed | SelfTestAuditStatus::NotApplicable => {}
+    }
 }
 
 /// Archives `TemplateFieldType::Image` book options from `opts` into a map of
@@ -1198,6 +1385,16 @@ pub fn prepare_freeze_contest(
     engine: &mut Engine,
     contest_id: &str,
 ) -> Result<PreparedContestFreeze, Error> {
+    prepare_freeze_contest_with_stage(ws, engine, contest_id, CheckStage::Ready)
+}
+
+/// Phase 1 of contest freezing with an explicit [`CheckStage`] (`Ready` or `Release`).
+pub fn prepare_freeze_contest_with_stage(
+    ws: &Workspace,
+    engine: &mut Engine,
+    contest_id: &str,
+    stage: CheckStage,
+) -> Result<PreparedContestFreeze, Error> {
     check_id(contest_id)?;
     if ws.is_read_only() {
         return Err(Error::ReadOnly);
@@ -1219,7 +1416,7 @@ pub fn prepare_freeze_contest(
         None,
         None,
         true,
-        false,
+        stage,
         None,
     )?;
 
@@ -1538,7 +1735,17 @@ pub fn freeze_contest(
     engine: &mut Engine,
     contest_id: &str,
 ) -> Result<FreezeOutcome, Error> {
-    let prepared = prepare_freeze_contest(ws, engine, contest_id)?;
+    freeze_contest_with_stage(ws, engine, contest_id, CheckStage::Ready)
+}
+
+/// Validates, compiles, exports PDFs and atomically freezes `contest_id` under `stage`.
+pub fn freeze_contest_with_stage(
+    ws: &Workspace,
+    engine: &mut Engine,
+    contest_id: &str,
+    stage: CheckStage,
+) -> Result<FreezeOutcome, Error> {
+    let prepared = prepare_freeze_contest_with_stage(ws, engine, contest_id, stage)?;
     commit_freeze_contest(ws, prepared)
 }
 
