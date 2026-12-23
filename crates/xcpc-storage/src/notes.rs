@@ -17,7 +17,7 @@ use std::time::SystemTime;
 use chrono::{DateTime, Local, NaiveDateTime, SecondsFormat, TimeZone};
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use serde::{Deserialize, Serialize};
-use serde_yaml::{Mapping, Value};
+use serde_json::{Map, Value};
 
 use crate::assets::is_windows_reserved_name;
 use crate::watcher::SELF_DELETE_SENTINEL;
@@ -581,7 +581,7 @@ impl Workspace {
                         path: rel.clone(),
                         message: "the frontmatter is not a YAML mapping".to_owned(),
                     })?,
-                    None => Mapping::new(),
+                    None => Map::new(),
                 };
                 (id.to_owned(), map)
             }
@@ -594,7 +594,7 @@ impl Workspace {
                     }
                     at += chrono::Duration::seconds(1);
                 };
-                let mut map = Mapping::new();
+                let mut map = Map::new();
                 map.insert("created".into(), stamp.clone().into());
                 (id, map)
             }
@@ -623,14 +623,14 @@ impl Workspace {
             if links.is_empty() {
                 map.remove("links");
             } else {
-                let value = serde_yaml::to_value(&links).map_err(|e| Error::Invalid {
+                let value = serde_json::to_value(&links).map_err(|e| Error::Invalid {
                     path: rel.clone(),
                     message: e.to_string(),
                 })?;
                 map.insert("links".into(), value);
             }
         }
-        let yaml = serde_yaml::to_string(&Value::Mapping(map)).map_err(|e| Error::Invalid {
+        let yaml = serde_saphyr::to_string(&Value::Object(map)).map_err(|e| Error::Invalid {
             path: rel.clone(),
             message: e.to_string(),
         })?;
@@ -655,7 +655,7 @@ impl Workspace {
                 path: rel.clone(),
                 message: "the frontmatter is not a YAML mapping".to_owned(),
             })?,
-            None => Mapping::new(),
+            None => Map::new(),
         };
         if !map.contains_key("created") {
             let fallback = created_from_id(id)
@@ -668,7 +668,7 @@ impl Workspace {
             map.remove("pinned");
         }
         let body = body.trim_matches(|c| c == '\n' || c == '\r').trim_end();
-        let yaml = serde_yaml::to_string(&Value::Mapping(map)).map_err(|e| Error::Invalid {
+        let yaml = serde_saphyr::to_string(&Value::Object(map)).map_err(|e| Error::Invalid {
             path: rel.clone(),
             message: e.to_string(),
         })?;
@@ -879,13 +879,13 @@ fn split_frontmatter(raw: &str) -> (Option<&str>, &str) {
     (None, raw)
 }
 
-fn parse_mapping(yaml: &str) -> Option<Mapping> {
+fn parse_mapping(yaml: &str) -> Option<Map<String, Value>> {
     if yaml.trim().is_empty() {
-        return Some(Mapping::new());
+        return Some(Map::new());
     }
-    match serde_yaml::from_str::<Value>(yaml).ok()? {
-        Value::Mapping(m) => Some(m),
-        Value::Null => Some(Mapping::new()),
+    match serde_saphyr::from_str::<Value>(yaml).ok()? {
+        Value::Object(m) => Some(m),
+        Value::Null => Some(Map::new()),
         _ => None,
     }
 }
@@ -894,14 +894,13 @@ fn yaml_str(v: &Value) -> Option<String> {
     match v {
         Value::String(s) => Some(s.clone()),
         Value::Number(n) => Some(n.to_string()),
-        Value::Tagged(t) => yaml_str(&t.value),
         _ => None,
     }
 }
 
 fn yaml_strings(v: Option<&Value>) -> Vec<String> {
     match v {
-        Some(Value::Sequence(seq)) => seq.iter().filter_map(yaml_str).collect(),
+        Some(Value::Array(seq)) => seq.iter().filter_map(yaml_str).collect(),
         Some(other) => yaml_str(other)
             .map(|s| {
                 s.split([',', ' '])
@@ -948,7 +947,7 @@ fn parse_note(id: &str, raw: &str, mtime: Option<&str>) -> Note {
         .unwrap_or_else(|| created.clone());
     let links = map
         .get("links")
-        .and_then(|v| serde_yaml::from_value::<NoteLinks>(v.clone()).ok())
+        .and_then(|v| serde_json::from_value::<NoteLinks>(v.clone()).ok())
         .map(|l| l.normalized())
         .unwrap_or_default();
     let pinned = map.get("pinned").and_then(Value::as_bool).unwrap_or(false);
@@ -1321,5 +1320,137 @@ mod tests {
         assert_eq!(idx.search("", None, Some("wiki"), None)[0].id, n2.id);
         assert_eq!(idx.search("", None, None, Some(true)).len(), 1);
         assert_eq!(idx.search("", None, None, Some(false)).len(), 1);
+    }
+
+    #[test]
+    fn null_and_empty_frontmatter_parse_and_rewrite_cleanly() {
+        let (dir, ws) = ws();
+        fs::create_dir_all(dir.path().join("notes")).unwrap();
+
+        let null_path = dir.path().join("notes/20250101-120000.md");
+        fs::write(&null_path, "---\nnull\n---\nnull frontmatter body\n").unwrap();
+        let note = ws.read_note("20250101-120000").unwrap();
+        assert_eq!(note.body, "null frontmatter body");
+        assert!(note.created.starts_with("2025-01-01T12:00:00"));
+        assert!(!note.pinned);
+        assert!(note.links.is_empty());
+
+        let tilde_path = dir.path().join("notes/20250102-120000.md");
+        fs::write(&tilde_path, "---\n~\n---\ntilde frontmatter body\n").unwrap();
+        let tilde_note = ws.read_note("20250102-120000").unwrap();
+        assert_eq!(tilde_note.body, "tilde frontmatter body");
+        assert!(tilde_note.created.starts_with("2025-01-02T12:00:00"));
+
+        let empty_path = dir.path().join("notes/20250103-120000.md");
+        fs::write(&empty_path, "---\n\n---\nempty frontmatter body\n").unwrap();
+        let empty_note = ws.read_note("20250103-120000").unwrap();
+        assert_eq!(empty_note.body, "empty frontmatter body");
+
+        // Rewriting a null-frontmatter note succeeds and keeps proper `---` delimiter lines.
+        let rewritten = ws
+            .write_note(Some("20250101-120000"), "rewritten body", None)
+            .unwrap();
+        assert_eq!(rewritten.body, "rewritten body");
+        let raw = fs::read_to_string(&null_path).unwrap();
+        assert!(raw.starts_with("---\n"), "{raw}");
+        assert!(raw.contains("\n---\n\nrewritten body\n"), "{raw}");
+    }
+
+    #[test]
+    fn non_mapping_frontmatter_falls_back_on_read_and_errors_on_write() {
+        let (dir, ws) = ws();
+        fs::create_dir_all(dir.path().join("notes")).unwrap();
+
+        let cases = [
+            ("seq-fm", "---\n- item1\n- item2\n---\nbody text\n"),
+            ("scalar-fm", "---\njust a string\n---\nbody text\n"),
+            ("seq-key-fm", "---\n[1, 2]: value\n---\nbody text\n"),
+        ];
+
+        for (id, raw) in cases {
+            fs::write(dir.path().join(format!("notes/{id}.md")), raw).unwrap();
+            let note = ws.read_note(id).unwrap();
+            assert_eq!(note.body, raw.trim_end(), "fallback failed for {id}");
+            assert!(!note.pinned);
+            assert!(note.links.is_empty());
+
+            assert!(
+                matches!(
+                    ws.write_note(Some(id), "new body", None),
+                    Err(Error::Invalid { .. })
+                ),
+                "write_note should reject non-mapping frontmatter for {id}"
+            );
+            assert!(
+                matches!(ws.set_note_pinned(id, true), Err(Error::Invalid { .. })),
+                "set_note_pinned should reject non-mapping frontmatter for {id}"
+            );
+        }
+    }
+
+    #[test]
+    fn tagged_string_scalars_parse_as_strings() {
+        let (dir, ws) = ws();
+        fs::create_dir_all(dir.path().join("notes")).unwrap();
+        fs::write(
+            dir.path().join("notes/20250201-080000.md"),
+            "---\ncreated: !!str 2025-02-01T08:00:00Z\ntags:\n  - !!str 123\n  - !!str dp\n---\nbody\n",
+        )
+        .unwrap();
+
+        let note = ws.read_note("20250201-080000").unwrap();
+        assert_eq!(note.created, "2025-02-01T08:00:00Z");
+        assert_eq!(note.tags, vec!["123", "dp"]);
+        assert_eq!(note.body, "body");
+    }
+
+    #[test]
+    fn unknown_keys_and_delimiters_roundtrip_across_writes_and_pinning() {
+        let (dir, ws) = ws();
+        fs::create_dir_all(dir.path().join("notes")).unwrap();
+        let path = dir.path().join("notes/20250301-090000.md");
+        fs::write(
+            &path,
+            "---\ncreated: 2025-03-01T09:00:00Z\ntitle: Algorithm Note\npriority: 2\nmeta:\n  source: obsidian\n  flags: [a, b]\n---\ninitial body\n",
+        )
+        .unwrap();
+
+        let pinned = ws.set_note_pinned("20250301-090000", true).unwrap();
+        assert!(pinned.pinned);
+        assert_eq!(pinned.created, "2025-03-01T09:00:00Z");
+        let raw_after_pin = fs::read_to_string(&path).unwrap();
+        assert!(raw_after_pin.starts_with("---\n"), "{raw_after_pin}");
+        assert!(
+            raw_after_pin.contains("\n---\n\ninitial body\n"),
+            "{raw_after_pin}"
+        );
+
+        let edited = ws
+            .write_note_with_pinned(Some("20250301-090000"), "updated body", None, None)
+            .unwrap();
+        assert!(edited.pinned);
+        assert_eq!(edited.created, "2025-03-01T09:00:00Z");
+        assert_eq!(edited.body, "updated body");
+
+        let raw_after_edit = fs::read_to_string(&path).unwrap();
+        assert!(
+            raw_after_edit.contains("\n---\n\nupdated body\n"),
+            "{raw_after_edit}"
+        );
+        let (fm, _) = split_frontmatter(&raw_after_edit);
+        let map = parse_mapping(fm.unwrap()).unwrap();
+        assert_eq!(
+            map.get("title"),
+            Some(&Value::String("Algorithm Note".to_owned()))
+        );
+        assert_eq!(map.get("priority"), Some(&Value::from(2)));
+        assert_eq!(
+            map.get("meta").and_then(|v| v.get("source")),
+            Some(&Value::String("obsidian".to_owned()))
+        );
+        assert_eq!(
+            map.get("meta").and_then(|v| v.get("flags")),
+            Some(&serde_json::json!(["a", "b"]))
+        );
     }
 }
