@@ -6,12 +6,13 @@ use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use xcpc_storage::write_atomic_ensuring_parent;
 
 use crate::builtin::{BUILTIN_PLUGINS, find_builtin};
 use crate::credentials::{CredentialStore, MemoryCredentialStore};
 use crate::error::{PluginError, Result};
 use crate::http::{HttpClient, HttpRequest, MockHttpClient};
-use crate::kv::{KvStore, write_atomic};
+use crate::kv::KvStore;
 use crate::manifest::{
     InfoProvides, PluginCapability, PluginManifest, PluginPermissionSummary, SkillTreeMode,
     requires_trust, validate_plugin_id,
@@ -524,7 +525,7 @@ impl PluginManager {
         let bytes = serde_json::to_vec_pretty(&PluginLinksFile {
             links: links.to_vec(),
         })?;
-        write_atomic(&self.links_path(), &bytes)
+        write_atomic_ensuring_parent(&self.links_path(), &bytes).map_err(Into::into)
     }
 
     fn load_state(&self) -> Result<PluginsStateFile> {
@@ -541,7 +542,7 @@ impl PluginManager {
 
     fn save_state(&self, state: &PluginsStateFile) -> Result<()> {
         let bytes = serde_json::to_vec_pretty(state)?;
-        write_atomic(&self.state_path(), &bytes)
+        write_atomic_ensuring_parent(&self.state_path(), &bytes).map_err(Into::into)
     }
 
     /// Resolves a candidate directory inside `<dataDir>/plugins/` enforcing the symlink security model:
@@ -1027,13 +1028,13 @@ impl PluginManager {
         let builtin = find_builtin(id).ok_or_else(|| PluginError::NotFound(id.to_string()))?;
         let dest = self.plugins_dir().join(builtin.id);
         std::fs::create_dir_all(&dest)?;
-        write_atomic(
+        write_atomic_ensuring_parent(
             &dest.join("manifest.toml"),
             builtin.manifest_toml.as_bytes(),
         )?;
-        write_atomic(&dest.join("index.js"), builtin.index_js.as_bytes())?;
+        write_atomic_ensuring_parent(&dest.join("index.js"), builtin.index_js.as_bytes())?;
         if let Some(ui) = builtin.ui_js {
-            write_atomic(&dest.join("ui.js"), ui.as_bytes())?;
+            write_atomic_ensuring_parent(&dest.join("ui.js"), ui.as_bytes())?;
         }
         // Trust the initial exported copy's built-in permissions; any newly added permissions later will re-trigger trust.
         let _ = self.trust_plugin(builtin.id);
@@ -1230,7 +1231,7 @@ impl PluginManager {
 
     fn save_repos_file(&self, file: &PluginReposFile) -> Result<()> {
         let bytes = serde_json::to_vec_pretty(file)?;
-        write_atomic(&self.repos_path(), &bytes)
+        write_atomic_ensuring_parent(&self.repos_path(), &bytes).map_err(Into::into)
     }
 
     pub fn list_repos(&self) -> Result<Vec<PluginRepoConfig>> {
@@ -2522,10 +2523,10 @@ module.exports = { runTool };
         ),
     };
 
-    write_atomic(&dir.join("manifest.toml"), manifest.as_bytes())?;
-    write_atomic(&dir.join("index.js"), index_js.as_bytes())?;
+    write_atomic_ensuring_parent(&dir.join("manifest.toml"), manifest.as_bytes())?;
+    write_atomic_ensuring_parent(&dir.join("index.js"), index_js.as_bytes())?;
     if let Some(html) = ui_html {
-        write_atomic(&dir.join("ui.html"), html.as_bytes())?;
+        write_atomic_ensuring_parent(&dir.join("ui.html"), html.as_bytes())?;
     }
     Ok(())
 }
@@ -2641,9 +2642,9 @@ description = "Starter statement template with declarative schema and bundled as
 </svg>
 "##;
 
-    write_atomic(&dir.join("manifest.toml"), manifest.as_bytes())?;
-    write_atomic(&dir.join("templates/sample.typ"), sample_typ.as_bytes())?;
-    write_atomic(&dir.join("assets/badge.svg"), badge_svg.as_bytes())?;
+    write_atomic_ensuring_parent(&dir.join("manifest.toml"), manifest.as_bytes())?;
+    write_atomic_ensuring_parent(&dir.join("templates/sample.typ"), sample_typ.as_bytes())?;
+    write_atomic_ensuring_parent(&dir.join("assets/badge.svg"), badge_svg.as_bytes())?;
     Ok(())
 }
 
@@ -2752,13 +2753,13 @@ preset = "plugin:{id}/starter"
 "#
     );
 
-    write_atomic(&dir.join("manifest.toml"), manifest.as_bytes())?;
-    write_atomic(&dir.join("trees/starter.toml"), starter_tree.as_bytes())?;
-    write_atomic(
+    write_atomic_ensuring_parent(&dir.join("manifest.toml"), manifest.as_bytes())?;
+    write_atomic_ensuring_parent(&dir.join("trees/starter.toml"), starter_tree.as_bytes())?;
+    write_atomic_ensuring_parent(
         &dir.join("achievements/starter.toml"),
         starter_achievements.as_bytes(),
     )?;
-    write_atomic(&dir.join("README.md"), readme.as_bytes())?;
+    write_atomic_ensuring_parent(&dir.join("README.md"), readme.as_bytes())?;
     Ok(())
 }
 
@@ -2818,9 +2819,9 @@ xcpc plugin link .
 "#
     );
 
-    write_atomic(&dir.join("manifest.toml"), manifest.as_bytes())?;
-    write_atomic(&dir.join("nav/starter.toml"), starter_nav.as_bytes())?;
-    write_atomic(&dir.join("README.md"), readme.as_bytes())?;
+    write_atomic_ensuring_parent(&dir.join("manifest.toml"), manifest.as_bytes())?;
+    write_atomic_ensuring_parent(&dir.join("nav/starter.toml"), starter_nav.as_bytes())?;
+    write_atomic_ensuring_parent(&dir.join("README.md"), readme.as_bytes())?;
     Ok(())
 }
 
@@ -3046,10 +3047,10 @@ int lower_bound_idx(const vector<int>& a, int target) {{
 "#
     );
 
-    write_atomic(&dir.join("manifest.toml"), manifest.as_bytes())?;
-    write_atomic(&dir.join("pack").join("pack.toml"), pack_toml.as_bytes())?;
-    write_atomic(&dir.join("pack").join("LICENSE"), license_txt.as_bytes())?;
-    write_atomic(
+    write_atomic_ensuring_parent(&dir.join("manifest.toml"), manifest.as_bytes())?;
+    write_atomic_ensuring_parent(&dir.join("pack").join("pack.toml"), pack_toml.as_bytes())?;
+    write_atomic_ensuring_parent(&dir.join("pack").join("LICENSE"), license_txt.as_bytes())?;
+    write_atomic_ensuring_parent(
         &dir.join("pack").join("docs").join("index.md"),
         index_md.as_bytes(),
     )?;
@@ -3348,16 +3349,16 @@ pre {
         ),
     };
 
-    write_atomic(&dir.join("package.json"), package_json.as_bytes())?;
-    write_atomic(&dir.join("vite.config.ts"), vite_config_ts.as_bytes())?;
-    write_atomic(&dir.join("tsconfig.json"), tsconfig_json.as_bytes())?;
-    write_atomic(&dir.join(".gitignore"), gitignore.as_bytes())?;
-    write_atomic(&dir.join("manifest.toml"), manifest_toml.as_bytes())?;
-    write_atomic(&dir.join("src/index.ts"), index_ts.as_bytes())?;
+    write_atomic_ensuring_parent(&dir.join("package.json"), package_json.as_bytes())?;
+    write_atomic_ensuring_parent(&dir.join("vite.config.ts"), vite_config_ts.as_bytes())?;
+    write_atomic_ensuring_parent(&dir.join("tsconfig.json"), tsconfig_json.as_bytes())?;
+    write_atomic_ensuring_parent(&dir.join(".gitignore"), gitignore.as_bytes())?;
+    write_atomic_ensuring_parent(&dir.join("manifest.toml"), manifest_toml.as_bytes())?;
+    write_atomic_ensuring_parent(&dir.join("src/index.ts"), index_ts.as_bytes())?;
     if let Some((index_html, main_ts, style_css)) = web_files {
-        write_atomic(&dir.join("index.html"), index_html.as_bytes())?;
-        write_atomic(&dir.join("src/main.ts"), main_ts.as_bytes())?;
-        write_atomic(&dir.join("src/style.css"), style_css.as_bytes())?;
+        write_atomic_ensuring_parent(&dir.join("index.html"), index_html.as_bytes())?;
+        write_atomic_ensuring_parent(&dir.join("src/main.ts"), main_ts.as_bytes())?;
+        write_atomic_ensuring_parent(&dir.join("src/style.css"), style_css.as_bytes())?;
     }
     Ok(())
 }
@@ -3792,7 +3793,7 @@ pub fn pack_plugin_dir(dir: &Path, out_zip: Option<&Path>) -> Result<PluginPackR
     let zip_bytes = zip_buf.into_inner();
     let sha256 = sha256_hex(&zip_bytes);
     let size_bytes = zip_bytes.len() as u64;
-    write_atomic(&out_path, &zip_bytes)?;
+    write_atomic_ensuring_parent(&out_path, &zip_bytes)?;
 
     Ok(PluginPackReport {
         plugin_id: manifest.id,

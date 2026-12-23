@@ -3941,7 +3941,7 @@ impl Preview {
             }
         };
         let path_str = picked.display().to_string();
-        match blocking(move || xcpc_app::atomic_write_file(&picked, &bytes)).await {
+        match blocking(move || xcpc_storage::write_atomic_ensuring_parent(&picked, &bytes)).await {
             Ok(Ok(())) => SaveReportResultJs {
                 ok: true,
                 cancelled: false,
@@ -4020,7 +4020,7 @@ impl Preview {
             }
         };
         let path_str = picked.display().to_string();
-        match blocking(move || xcpc_app::atomic_write_file(&picked, &bytes)).await {
+        match blocking(move || xcpc_storage::write_atomic_ensuring_parent(&picked, &bytes)).await {
             Ok(Ok(())) => SaveReportResultJs {
                 ok: true,
                 cancelled: false,
@@ -4105,7 +4105,7 @@ impl Preview {
         };
         let path_str = picked.display().to_string();
         let bytes = text.into_bytes();
-        match blocking(move || xcpc_app::atomic_write_file(&picked, &bytes)).await {
+        match blocking(move || xcpc_storage::write_atomic_ensuring_parent(&picked, &bytes)).await {
             Ok(Ok(())) => SaveReportResultJs {
                 ok: true,
                 cancelled: false,
