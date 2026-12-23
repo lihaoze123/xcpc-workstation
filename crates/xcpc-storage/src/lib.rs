@@ -1964,7 +1964,9 @@ impl Workspace {
             })
     }
 
-    fn load_problem_at(&self, id: &str, dir: &str) -> Result<Problem> {
+    /// Loads a problem rooted at an explicit workspace-relative directory
+    /// (e.g. `problems/<slug>` or `contests/<id>/snapshot/<label>`).
+    pub fn load_problem_at(&self, id: &str, dir: &str) -> Result<Problem> {
         let meta_path = format!("{dir}/problem.toml");
         let meta: ProblemMeta = parse_toml(&meta_path, &self.read_text(&meta_path)?)?;
         let mut statements = Vec::new();

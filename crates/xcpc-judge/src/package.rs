@@ -129,9 +129,127 @@ pub struct DiscoveredSolution {
     pub subtasks: BTreeMap<String, ExpectVerdict>,
 }
 
+/// Resolved source directory, build directory, and workspace `testlib.h` root for a problem
+/// in either standalone/unfrozen or frozen-contest scope.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedPackageScope {
+    /// Workspace-relative problem source directory (`problems/<slug>` or
+    /// `contests/<cid>/snapshot/<label>`).
+    pub problem_dir_rel: String,
+    /// Resolved absolute path of [`Self::problem_dir_rel`].
+    pub problem_dir: PathBuf,
+    /// Build output directory (`build/problems/<slug>` or `build/contests/<cid>/<label>`).
+    pub build_dir: PathBuf,
+    /// Directory containing optional workspace-level `testlib.h` (`ws.root()` for live problems,
+    /// `contests/<cid>/snapshot` for frozen contests).
+    pub testlib_root: PathBuf,
+    /// `true` when `contest` targets a frozen contest.
+    pub is_frozen_contest: bool,
+    /// Contest label when `is_frozen_contest` is `true`.
+    pub contest_label: Option<String>,
+}
+
+/// Resolves the source directory, build directory, and `testlib.h` root for `slug`,
+/// routing frozen contests strictly to `contests/<cid>/snapshot/<label>/` and
+/// `build/contests/<cid>/<label>/`.
+pub fn resolve_package_scope(
+    ws: &Workspace,
+    slug: &str,
+    contest: Option<&str>,
+) -> Result<ResolvedPackageScope> {
+    if let Some(cid) = contest {
+        let c = ws.load_contest(cid)?;
+        if c.meta.frozen {
+            let item = c
+                .meta
+                .problems
+                .iter()
+                .find(|i| i.id == slug)
+                .ok_or_else(|| {
+                    JudgeError::Storage(xcpc_storage::Error::NotFound(format!(
+                        "problem {slug:?} in frozen contest {cid:?}"
+                    )))
+                })?;
+            let problem_dir_rel = format!("contests/{cid}/snapshot/{}", item.label);
+            let problem_dir = ws.resolve(&problem_dir_rel)?;
+            let testlib_root = ws.resolve(&format!("contests/{cid}/snapshot"))?;
+            let build_dir = ws
+                .root()
+                .join("build")
+                .join("contests")
+                .join(cid)
+                .join(&item.label);
+            return Ok(ResolvedPackageScope {
+                problem_dir_rel,
+                problem_dir,
+                build_dir,
+                testlib_root,
+                is_frozen_contest: true,
+                contest_label: Some(item.label.clone()),
+            });
+        }
+    }
+
+    let problem_dir_rel = format!("problems/{slug}");
+    let problem_dir = ws.resolve(&problem_dir_rel)?;
+    Ok(ResolvedPackageScope {
+        problem_dir_rel,
+        problem_dir,
+        build_dir: build_dir_for(ws, slug),
+        testlib_root: ws.root().to_path_buf(),
+        is_frozen_contest: false,
+        contest_label: None,
+    })
+}
+
+/// Returns `true` when a frozen contest snapshot directory is missing judge or attachment
+/// source files declared in its `problem.toml` (i.e. a legacy snapshot created before
+/// self-contained source snapshots).
+pub fn is_legacy_frozen_snapshot(prob_dir: &Path, meta: &ProblemMeta) -> bool {
+    let has_solutions_file = prob_dir.join("solutions").is_dir()
+        && fs::read_dir(prob_dir.join("solutions"))
+            .ok()
+            .into_iter()
+            .flatten()
+            .filter_map(|e| e.ok())
+            .any(|e| e.file_type().is_ok_and(|t| t.is_file()));
+
+    if (!meta.solutions.is_empty() || !meta.test.is_empty()) && !has_solutions_file {
+        return true;
+    }
+
+    if let Some(raw) = meta
+        .package
+        .as_ref()
+        .and_then(|p| p.checker.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        && !is_standard_checker(raw)
+        && !prob_dir.join(raw).is_file()
+    {
+        return true;
+    }
+
+    for spec in &meta.attachment {
+        if let Ok(norm) = spec.normalized_file()
+            && !prob_dir.join(&norm).is_file()
+        {
+            return true;
+        }
+    }
+
+    false
+}
+
 /// Returns `<workspace>/build/problems/<slug>`.
 pub fn build_dir_for(ws: &Workspace, slug: &str) -> PathBuf {
     ws.root().join("build").join("problems").join(slug)
+}
+
+/// Returns the build directory for `slug` in `contest` (`build/contests/<cid>/<label>` for
+/// frozen contests, `build/problems/<slug>` otherwise).
+pub fn build_dir_for_in(ws: &Workspace, slug: &str, contest: Option<&str>) -> Result<PathBuf> {
+    Ok(resolve_package_scope(ws, slug, contest)?.build_dir)
 }
 
 /// Path to the latest build report (`build/problems/<slug>/report.json`).
@@ -147,9 +265,14 @@ pub fn verified_report_path_for(ws: &Workspace, slug: &str) -> PathBuf {
 /// Path to the strict-verified report for a contest limit context (`key` from
 /// [`contest_limits_key`]); `None` is the problem's own limits ([`verified_report_path_for`]).
 pub fn verified_report_path_in(ws: &Workspace, slug: &str, key: Option<&str>) -> PathBuf {
+    verified_report_path_in_dir(&build_dir_for(ws, slug), key)
+}
+
+/// Path to the strict-verified report inside an explicit `build_dir`.
+pub fn verified_report_path_in_dir(build_dir: &Path, key: Option<&str>) -> PathBuf {
     match key {
-        None => verified_report_path_for(ws, slug),
-        Some(k) => build_dir_for(ws, slug).join(format!("verified_report.{k}.json")),
+        None => build_dir.join("verified_report.json"),
+        Some(k) => build_dir.join(format!("verified_report.{k}.json")),
     }
 }
 
@@ -158,16 +281,37 @@ pub fn sanitizer_report_path_for(ws: &Workspace, slug: &str) -> PathBuf {
     build_dir_for(ws, slug).join("sanitizer-report.json")
 }
 
+/// Loads the latest build report from an explicit `build_dir` if present and valid JSON.
+pub fn load_latest_report_in_dir(build_dir: &Path) -> Option<BuildReport> {
+    let bytes = fs::read(build_dir.join("report.json")).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
 /// Loads the latest build report if present and valid JSON.
 pub fn load_latest_report(ws: &Workspace, slug: &str) -> Option<BuildReport> {
-    let bytes = fs::read(report_path_for(ws, slug)).ok()?;
+    load_latest_report_in_dir(&build_dir_for(ws, slug))
+}
+
+/// Loads the latest build report for `slug` in `contest` (resolving frozen contests to
+/// `build/contests/<cid>/<label>/report.json`).
+pub fn load_latest_report_for_contest(
+    ws: &Workspace,
+    slug: &str,
+    contest: Option<&str>,
+) -> Option<BuildReport> {
+    let build_dir = build_dir_for_in(ws, slug, contest).ok()?;
+    load_latest_report_in_dir(&build_dir)
+}
+
+/// Loads the strict-verified report from an explicit `build_dir` if present and valid JSON.
+pub fn load_verified_report_in_dir(build_dir: &Path, key: Option<&str>) -> Option<BuildReport> {
+    let bytes = fs::read(verified_report_path_in_dir(build_dir, key)).ok()?;
     serde_json::from_slice(&bytes).ok()
 }
 
 /// Loads the preserved strict-verified report if present and valid JSON.
 pub fn load_verified_report(ws: &Workspace, slug: &str) -> Option<BuildReport> {
-    let bytes = fs::read(verified_report_path_for(ws, slug)).ok()?;
-    serde_json::from_slice(&bytes).ok()
+    load_verified_report_in_dir(&build_dir_for(ws, slug), None)
 }
 
 /// Loads the strict-verified report for a contest limit context (see [`verified_report_path_in`]).
@@ -176,33 +320,65 @@ pub fn load_verified_report_in(
     slug: &str,
     key: Option<&str>,
 ) -> Option<BuildReport> {
-    let bytes = fs::read(verified_report_path_in(ws, slug, key)).ok()?;
-    serde_json::from_slice(&bytes).ok()
+    load_verified_report_in_dir(&build_dir_for(ws, slug), key)
+}
+
+/// Loads the strict-verified report for `slug` in `contest` (resolving frozen contests to
+/// `build/contests/<cid>/<label>/verified_report.json`).
+pub fn load_verified_report_for_contest(
+    ws: &Workspace,
+    slug: &str,
+    contest: Option<&str>,
+    key: Option<&str>,
+) -> Option<BuildReport> {
+    let build_dir = build_dir_for_in(ws, slug, contest).ok()?;
+    load_verified_report_in_dir(&build_dir, key)
 }
 
 /// The time and memory limits a check of `slug` runs under: the problem's own `[limits]`,
-/// or, inside `contest`, the contest item's overrides over them.
+/// or, inside `contest`, the contest item's overrides over them (reading from the frozen
+/// snapshot when `contest` is frozen).
 pub fn effective_run_limits(
     ws: &Workspace,
     slug: &str,
     contest: Option<&str>,
 ) -> Result<RunLimits> {
-    let meta = ws.load_problem_meta(slug)?;
-    let mut limits = meta.limits.clone();
     if let Some(cid) = contest {
-        let contest = ws.load_contest(cid)?;
-        if let Some(item) = contest.meta.problems.iter().find(|i| i.id == slug) {
+        let c = ws.load_contest(cid)?;
+        if c.meta.frozen {
+            let item = c
+                .meta
+                .problems
+                .iter()
+                .find(|i| i.id == slug)
+                .ok_or_else(|| {
+                    JudgeError::Storage(xcpc_storage::Error::NotFound(format!(
+                        "problem {slug:?} in frozen contest {cid:?}"
+                    )))
+                })?;
+            let snap_rel = format!("contests/{cid}/snapshot/{}", item.label);
+            let problem = ws.load_problem_at(slug, &snap_rel)?;
+            let limits = item.apply(&problem.meta).limits;
+            return RunLimits::from_problem_limits(
+                limits.time.as_deref(),
+                limits.memory.as_deref(),
+            );
+        }
+        let meta = ws.load_problem_meta(slug)?;
+        let mut limits = meta.limits.clone();
+        if let Some(item) = c.meta.problems.iter().find(|i| i.id == slug) {
             limits = item.apply(&meta).limits;
         }
+        return RunLimits::from_problem_limits(limits.time.as_deref(), limits.memory.as_deref());
     }
-    RunLimits::from_problem_limits(limits.time.as_deref(), limits.memory.as_deref())
+    let meta = ws.load_problem_meta(slug)?;
+    RunLimits::from_problem_limits(meta.limits.time.as_deref(), meta.limits.memory.as_deref())
 }
 
 /// A stable, filesystem-safe key (`t1000-m262144`) for a contest whose overrides change the
-/// time or memory limit of `slug`; `None` when the check runs under the problem's own limits.
-///
-/// A strict check under different limits is a different check: it gets its own package hash
-/// and its own verified report, so checking in a contest never invalidates the library state.
+/// time or memory limit of `slug`; `None` when the check runs under the problem's own limits
+/// or when `contest` is frozen (frozen contests already use isolated `build/contests/<cid>/<label>/`
+/// directories with merged `problem.toml` limits).
 pub fn contest_limits_key(
     ws: &Workspace,
     slug: &str,
@@ -211,6 +387,10 @@ pub fn contest_limits_key(
     let Some(cid) = contest else {
         return Ok(None);
     };
+    let c = ws.load_contest(cid)?;
+    if c.meta.frozen {
+        return Ok(None);
+    }
     let own = effective_run_limits(ws, slug, None)?;
     let eff = effective_run_limits(ws, slug, Some(cid))?;
     if own.time_limit_ms == eff.time_limit_ms && own.memory_limit_kib == eff.memory_limit_kib {
@@ -225,15 +405,19 @@ pub fn contest_limits_key(
 /// [`compute_package_hash`] for a limit context: the plain hash when `key` is `None`.
 pub fn compute_package_hash_in(ws: &Workspace, slug: &str, key: Option<&str>) -> Result<String> {
     let base = compute_package_hash(ws, slug)?;
+    Ok(mix_limits_key(base, key))
+}
+
+fn mix_limits_key(base: String, key: Option<&str>) -> String {
     let Some(k) = key else {
-        return Ok(base);
+        return base;
     };
     let mut hasher = Sha256::new();
     hasher.update(b"xcpc-package-hash-limits-v1\0");
     hasher.update(base.as_bytes());
     hasher.update(b"\0");
     hasher.update(k.as_bytes());
-    Ok(format!("{:x}", hasher.finalize()))
+    format!("{:x}", hasher.finalize())
 }
 
 const STREAM_CHUNK_BYTES: usize = 64 * 1024;
@@ -282,7 +466,17 @@ fn file_sha256_cached(abs: &Path) -> Result<(u64, [u8; 32])> {
 pub fn compute_package_hash(ws: &Workspace, slug: &str) -> Result<String> {
     let _meta = ws.load_problem_meta(slug)?;
     let prob_dir = ws.resolve(&format!("problems/{slug}"))?;
+    compute_package_hash_at(&prob_dir, ws.root(), None)
+}
 
+/// Computes a deterministic SHA-256 content hash over all package-relevant files inside
+/// `prob_dir` (with optional `testlib.h` resolved under `testlib_root`), optionally mixed
+/// with a contest limits `key`.
+pub fn compute_package_hash_at(
+    prob_dir: &Path,
+    testlib_root: &Path,
+    key: Option<&str>,
+) -> Result<String> {
     let mut entries: Vec<(String, PathBuf)> = Vec::new();
 
     // Single files at problem root.
@@ -308,8 +502,8 @@ pub fn compute_package_hash(ws: &Workspace, slug: &str) -> Result<String> {
         }
     }
 
-    // Optional workspace-level testlib.h.
-    let ws_testlib = ws.root().join("testlib.h");
+    // Optional workspace-level (or snapshot-level) testlib.h.
+    let ws_testlib = testlib_root.join("testlib.h");
     if ws_testlib.is_file() {
         entries.push(("../testlib.h".to_owned(), ws_testlib));
     }
@@ -332,7 +526,7 @@ pub fn compute_package_hash(ws: &Workspace, slug: &str) -> Result<String> {
                 entries.push((format!("grader/{name}"), p));
             }
         }
-        for (abs, rel) in find_grader_headers(&prob_dir) {
+        for (abs, rel) in find_grader_headers(prob_dir) {
             entries.push((rel, abs));
         }
     }
@@ -345,7 +539,7 @@ pub fn compute_package_hash(ws: &Workspace, slug: &str) -> Result<String> {
         }
         for entry in WalkDir::new(&dir).follow_links(false).into_iter().flatten() {
             if entry.file_type().is_file()
-                && let Ok(rel) = entry.path().strip_prefix(&prob_dir)
+                && let Ok(rel) = entry.path().strip_prefix(prob_dir)
             {
                 let key = rel.to_string_lossy().replace('\\', "/");
                 entries.push((key, entry.path().to_path_buf()));
@@ -370,7 +564,8 @@ pub fn compute_package_hash(ws: &Workspace, slug: &str) -> Result<String> {
         hasher.update(b"\0");
     }
 
-    Ok(format!("{:x}", hasher.finalize()))
+    let base = format!("{:x}", hasher.finalize());
+    Ok(mix_limits_key(base, key))
 }
 
 /// Computes `(len, sha256)` of `problem.toml` with any `[[attachment]]` array stripped so
@@ -399,25 +594,41 @@ pub fn check_package_freshness(ws: &Workspace, slug: &str) -> Result<PackageFres
 }
 
 /// [`check_package_freshness`] for a check inside `contest`: uses the contest's overridden
-/// time and memory limits (see [`contest_limits_key`]).
+/// time and memory limits (see [`contest_limits_key`]), and resolves frozen contests against
+/// `contests/<id>/snapshot/<label>/` and `build/contests/<id>/<label>/`.
 pub fn check_package_freshness_in(
     ws: &Workspace,
     slug: &str,
     contest: Option<&str>,
 ) -> Result<PackageFreshness> {
-    let meta = ws.load_problem_meta(slug)?;
-    let prob_dir = ws.resolve(&format!("problems/{slug}"))?;
+    let scope = resolve_package_scope(ws, slug, contest)?;
+    let meta = if scope.is_frozen_contest {
+        ws.load_problem_at(slug, &scope.problem_dir_rel)?.meta
+    } else {
+        ws.load_problem_meta(slug)?
+    };
 
-    if !meta.has_package_in_dir(&prob_dir) && find_grader_source(&prob_dir).is_none() {
+    if !meta.has_package_in_dir(&scope.problem_dir)
+        && find_grader_source(&scope.problem_dir).is_none()
+    {
         return Ok(PackageFreshness::NotAPackage);
+    }
+
+    if scope.is_frozen_contest && is_legacy_frozen_snapshot(&scope.problem_dir, &meta) {
+        return Ok(PackageFreshness::Failed {
+            package_hash: String::new(),
+            summary: format!(
+                "定稿比赛「{}」的快照缺少评测源文件（旧版快照），请先解冻并重新定稿（unfreeze & refreeze）",
+                contest.unwrap_or_default()
+            ),
+        });
     }
 
     let key = contest_limits_key(ws, slug, contest)?;
     let key = key.as_deref();
-    let current_hash = compute_package_hash_in(ws, slug, key)?;
-    Ok(evaluate_package_freshness(
-        ws,
-        slug,
+    let current_hash = compute_package_hash_at(&scope.problem_dir, &scope.testlib_root, key)?;
+    Ok(evaluate_package_freshness_in_dir(
+        &scope.build_dir,
         key,
         true,
         current_hash,
@@ -433,11 +644,20 @@ pub(crate) fn evaluate_package_freshness(
     has_package: bool,
     current_hash: String,
 ) -> PackageFreshness {
+    evaluate_package_freshness_in_dir(&build_dir_for(ws, slug), key, has_package, current_hash)
+}
+
+pub(crate) fn evaluate_package_freshness_in_dir(
+    build_dir: &Path,
+    key: Option<&str>,
+    has_package: bool,
+    current_hash: String,
+) -> PackageFreshness {
     if !has_package {
         return PackageFreshness::NotAPackage;
     }
 
-    if let Some(verified) = load_verified_report_in(ws, slug, key)
+    if let Some(verified) = load_verified_report_in_dir(build_dir, key)
         && verified.verified
     {
         if verified.package_hash == current_hash {
@@ -447,7 +667,7 @@ pub(crate) fn evaluate_package_freshness(
             };
         }
         // Check if the latest report for the *current* hash failed.
-        if let Some(latest) = load_latest_report(ws, slug)
+        if let Some(latest) = load_latest_report_in_dir(build_dir)
             && latest.package_hash == current_hash
             && !latest.ok
         {
@@ -462,7 +682,7 @@ pub(crate) fn evaluate_package_freshness(
         };
     }
 
-    if let Some(latest) = load_latest_report(ws, slug)
+    if let Some(latest) = load_latest_report_in_dir(build_dir)
         && latest.package_hash == current_hash
         && !latest.ok
     {

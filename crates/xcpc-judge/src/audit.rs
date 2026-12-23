@@ -14,10 +14,10 @@ use xcpc_storage::Workspace;
 
 use crate::error::Result;
 use crate::package::{
-    PackageFreshness, build_dir_for, check_package_freshness_in, compute_package_hash,
-    contest_limits_key, discover_solutions, effective_run_limits, expand_tests,
-    find_interactor_source, find_validator_source, has_explicit_checker, load_latest_report,
-    load_verified_report_in, resolve_checker_spec,
+    PackageFreshness, check_package_freshness_in, compute_package_hash_at, contest_limits_key,
+    discover_solutions, effective_run_limits, expand_tests, find_interactor_source,
+    find_validator_source, has_explicit_checker, load_latest_report_in_dir,
+    load_verified_report_in_dir, resolve_checker_spec, resolve_package_scope,
 };
 use crate::report::{BuildReport, GateStatus};
 use crate::sanitize::{SanitizerStatus, load_sanitizer_report};
@@ -244,8 +244,27 @@ pub fn audit_contest(
         ..Default::default()
     };
 
-    for item in &contest.meta.problems {
-        let row = audit_single_problem(ws, &contest.id, &item.label, &item.id, opts);
+    let frozen_loaded: Option<Vec<(xcpc_domain::ContestItem, xcpc_domain::Problem)>> =
+        if contest.meta.frozen {
+            ws.contest_problems(&contest).ok()
+        } else {
+            None
+        };
+
+    for (idx, item) in contest.meta.problems.iter().enumerate() {
+        let preloaded = frozen_loaded
+            .as_ref()
+            .and_then(|list| list.get(idx))
+            .map(|(_, p)| p.clone());
+        let row = audit_single_problem(
+            ws,
+            &contest.id,
+            contest.meta.frozen,
+            &item.label,
+            &item.id,
+            preloaded,
+            opts,
+        );
         match row.verification_status {
             VerificationStatus::Fresh => summary.fresh_count += 1,
             VerificationStatus::Stale => summary.stale_count += 1,
@@ -298,56 +317,81 @@ pub fn audit_contest(
 fn audit_single_problem(
     ws: &Workspace,
     contest_id: &str,
+    is_frozen_contest: bool,
     label: &str,
     slug: &str,
+    preloaded: Option<xcpc_domain::Problem>,
     opts: &AuditOptions,
 ) -> ProblemAuditRow {
     let mut risk_flags = Vec::new();
-    let problem = match ws.load_problem(slug) {
-        Ok(p) => p,
-        Err(e) => {
-            risk_flags.push(AuditRiskFlag {
-                level: AuditRiskLevel::Error,
-                code: "missing_problem".to_owned(),
-                problem_label: Some(label.to_owned()),
-                problem_id: Some(slug.to_owned()),
-                message: format!("题目 {label}（{slug}）无法加载：{e}"),
-            });
-            return ProblemAuditRow {
-                label: label.to_owned(),
-                problem_id: slug.to_owned(),
-                title: slug.to_owned(),
-                verification_status: VerificationStatus::Failed,
-                interactive: false,
-                has_subtasks: false,
-                time_limit_ms: None,
-                std_max_time_ms: None,
-                std_time_ratio: None,
-                slowest_ac_time_ms: None,
-                fastest_tle_time_ms: None,
-                ac_tle_margin_ratio: None,
-                cumulative_std_time_ms: None,
-                test_count: 0,
-                max_test_file_bytes: 0,
-                max_test_file_name: None,
-                total_test_data_bytes: 0,
-                independent_ac_count: 0,
-                wrong_solution_count: 0,
-                validator_self_test: SelfTestAuditStatus::NotApplicable,
-                checker_self_test: SelfTestAuditStatus::NotApplicable,
-                sanitizer_status: SanitizerAuditStatus::NotRun,
-                sanitizer_findings_count: 0,
-                lint_error_count: 1,
-                lint_warning_count: 0,
-                risk_flags,
+    let problem = match preloaded {
+        Some(p) => p,
+        None => {
+            let loaded = if is_frozen_contest {
+                let snap_dir = format!("contests/{contest_id}/snapshot/{label}");
+                ws.load_problem_at(slug, &snap_dir)
+            } else {
+                ws.load_problem(slug)
             };
+            match loaded {
+                Ok(p) => p,
+                Err(e) => {
+                    risk_flags.push(AuditRiskFlag {
+                        level: AuditRiskLevel::Error,
+                        code: "missing_problem".to_owned(),
+                        problem_label: Some(label.to_owned()),
+                        problem_id: Some(slug.to_owned()),
+                        message: format!("题目 {label}（{slug}）无法加载：{e}"),
+                    });
+                    return ProblemAuditRow {
+                        label: label.to_owned(),
+                        problem_id: slug.to_owned(),
+                        title: slug.to_owned(),
+                        verification_status: VerificationStatus::Failed,
+                        interactive: false,
+                        has_subtasks: false,
+                        time_limit_ms: None,
+                        std_max_time_ms: None,
+                        std_time_ratio: None,
+                        slowest_ac_time_ms: None,
+                        fastest_tle_time_ms: None,
+                        ac_tle_margin_ratio: None,
+                        cumulative_std_time_ms: None,
+                        test_count: 0,
+                        max_test_file_bytes: 0,
+                        max_test_file_name: None,
+                        total_test_data_bytes: 0,
+                        independent_ac_count: 0,
+                        wrong_solution_count: 0,
+                        validator_self_test: SelfTestAuditStatus::NotApplicable,
+                        checker_self_test: SelfTestAuditStatus::NotApplicable,
+                        sanitizer_status: SanitizerAuditStatus::NotRun,
+                        sanitizer_findings_count: 0,
+                        lint_error_count: 1,
+                        lint_warning_count: 0,
+                        risk_flags,
+                    };
+                }
+            }
         }
     };
 
-    let prob_dir = match ws.resolve(&problem.dir) {
-        Ok(d) => d,
-        Err(_) => ws.root().join(&problem.dir),
-    };
+    let scope = resolve_package_scope(ws, slug, Some(contest_id)).ok();
+    let prob_dir = scope
+        .as_ref()
+        .map(|s| s.problem_dir.clone())
+        .unwrap_or_else(|| {
+            ws.resolve(&problem.dir)
+                .unwrap_or_else(|_| ws.root().join(&problem.dir))
+        });
+    let build_dir = scope
+        .as_ref()
+        .map(|s| s.build_dir.clone())
+        .unwrap_or_else(|| crate::package::build_dir_for(ws, slug));
+    let testlib_root = scope
+        .as_ref()
+        .map(|s| s.testlib_root.clone())
+        .unwrap_or_else(|| ws.root().to_path_buf());
 
     let interactive = find_interactor_source(&prob_dir).is_some();
     let has_subtasks = !problem.meta.subtask.is_empty();
@@ -377,7 +421,7 @@ fn audit_single_problem(
     } else if matches!(freshness, PackageFreshness::NotAPackage) {
         String::new()
     } else {
-        compute_package_hash(ws, slug).unwrap_or_default()
+        compute_package_hash_at(&prob_dir, &testlib_root, None).unwrap_or_default()
     };
 
     let verification_status = match &freshness {
@@ -421,11 +465,11 @@ fn audit_single_problem(
 
     // Prefer verified report when fresh; otherwise latest report.
     let report: Option<BuildReport> = match verification_status {
-        VerificationStatus::Fresh => {
-            load_verified_report_in(ws, slug, limits_key).or_else(|| load_latest_report(ws, slug))
-        }
+        VerificationStatus::Fresh => load_verified_report_in_dir(&build_dir, limits_key)
+            .or_else(|| load_latest_report_in_dir(&build_dir)),
         VerificationStatus::StatementOnly => None,
-        _ => load_latest_report(ws, slug).or_else(|| load_verified_report_in(ws, slug, limits_key)),
+        _ => load_latest_report_in_dir(&build_dir)
+            .or_else(|| load_verified_report_in_dir(&build_dir, limits_key)),
     };
 
     // Solutions coverage (independent AC & wrong solutions).
@@ -584,7 +628,7 @@ fn audit_single_problem(
                 .unwrap_or(0)
         });
     let (max_test_file_bytes, max_test_file_name, total_test_data_bytes) =
-        scan_test_data_sizes(ws, slug, &prob_dir);
+        scan_test_data_sizes(&build_dir, &prob_dir);
 
     if max_test_file_bytes > opts.max_single_file_bytes {
         let mb = max_test_file_bytes as f64 / (1024.0 * 1024.0);
@@ -745,12 +789,12 @@ fn evaluate_checker_self_test(report: Option<&BuildReport>) -> SelfTestAuditStat
     SelfTestAuditStatus::Missing
 }
 
-fn scan_test_data_sizes(ws: &Workspace, slug: &str, prob_dir: &Path) -> (u64, Option<String>, u64) {
+fn scan_test_data_sizes(build_dir: &Path, prob_dir: &Path) -> (u64, Option<String>, u64) {
     let mut max_bytes = 0u64;
     let mut max_name: Option<String> = None;
     let mut total_bytes = 0u64;
 
-    let build_tests_dir = build_dir_for(ws, slug).join("tests");
+    let build_tests_dir = build_dir.join("tests");
     let scan_dir = if build_tests_dir.is_dir() {
         build_tests_dir
     } else {

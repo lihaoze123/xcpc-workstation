@@ -6988,6 +6988,9 @@ fn format_diff_kind(kind: DiffKind) -> &'static str {
         DiffKind::SamplesChanged => "samples changed",
         DiffKind::EditorialChanged => "editorial changed",
         DiffKind::AssetsChanged => "assets changed",
+        DiffKind::AttachmentsChanged => "attachments changed",
+        DiffKind::TypstHelpersChanged => "typst helpers changed",
+        DiffKind::PackageChanged => "package sources changed",
         DiffKind::MetaChanged => "metadata changed",
         DiffKind::ProblemDeleted => "problem deleted",
     }

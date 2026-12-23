@@ -1115,6 +1115,7 @@ pub fn sanitize_packages_batch(
     run_packages_batch(
         ws,
         slugs,
+        None,
         opts.cxx_override.as_deref(),
         cancel,
         progress,

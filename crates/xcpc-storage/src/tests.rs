@@ -875,8 +875,8 @@ time = "2s"
     assert!(snap_a.join("samples/01.in").is_file());
     assert!(snap_a.join("assets/fig.png").is_file());
 
-    // ...and strictly EXCLUDES problem-package code and tests!
-    for forbidden in [
+    // ...and INCLUDES all problem-package source files for self-contained frozen builds/exports!
+    for included in [
         "solutions",
         "generators",
         "tests",
@@ -885,8 +885,8 @@ time = "2s"
         "interactor.cpp",
     ] {
         assert!(
-            !snap_a.join(forbidden).exists(),
-            "must not copy {forbidden}"
+            snap_a.join(included).exists(),
+            "must copy {included} into self-contained snapshot"
         );
     }
 
@@ -918,10 +918,17 @@ time = "2s"
     // Immediately after freeze (even with overrides!), unfreeze_diff reports NO differences.
     assert!(ws.unfreeze_diff("live").unwrap().is_empty());
 
-    // Modifying package files (`solutions/`) must NOT trigger false-positive diff.
+    // Modifying package files (`solutions/`) triggers `DiffKind::PackageChanged`.
     ws.write("problems/two-sum/solutions/brute.cpp", b"int main(){}\n")
         .unwrap();
-    assert!(ws.unfreeze_diff("live").unwrap().is_empty());
+    let pkg_diffs = ws.unfreeze_diff("live").unwrap();
+    assert_eq!(pkg_diffs.len(), 1);
+    assert_eq!(pkg_diffs[0].kinds, vec![DiffKind::PackageChanged]);
+    assert!(
+        pkg_diffs[0]
+            .changed_files
+            .contains(&"solutions/brute.cpp".to_owned())
+    );
 
     // Modify statement, sample, editorial, binary asset, and non-overridden meta field.
     ws.write("problems/two-sum/statement.md", "改动题面\n".as_bytes())
@@ -952,6 +959,7 @@ time = "2s"
             DiffKind::SamplesChanged,
             DiffKind::EditorialChanged,
             DiffKind::AssetsChanged,
+            DiffKind::PackageChanged,
             DiffKind::MetaChanged,
         ]
     );
@@ -3445,4 +3453,42 @@ fn check_writable_rejects_directory_level_frozen_and_archived_entities() {
             "trd_archived"
         );
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn freeze_commit_rejects_symlinks_inside_problem_tree() {
+    use std::os::unix::fs::symlink;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let ws = init_workspace(tmp.path().join("ws")).unwrap();
+    ws.create_problem("sym-prob", "Symlink Problem").unwrap();
+    ws.write(
+        "problems/sym-prob/statement.md",
+        b"Body.\n\n## Input\n\nx\n\n## Output\n\ny\n",
+    )
+    .unwrap();
+    ws.write(
+        "contests/c-sym/contest.toml",
+        br#"name = "Symlink Contest"
+language = "english"
+
+[[problem]]
+id = "sym-prob"
+label = "A"
+"#,
+    )
+    .unwrap();
+
+    let outside = tmp.path().join("outside-secret.txt");
+    fs::write(&outside, b"secret").unwrap();
+    fs::create_dir_all(ws.root().join("problems/sym-prob/solutions")).unwrap();
+    symlink(
+        &outside,
+        ws.root().join("problems/sym-prob/solutions/leak.cpp"),
+    )
+    .unwrap();
+
+    let err = ws.freeze_commit("c-sym", b"%PDF-1.7", None).unwrap_err();
+    assert_eq!(err.code(), "path_escape", "unexpected error: {err:?}");
 }

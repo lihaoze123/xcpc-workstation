@@ -1571,6 +1571,9 @@ pub enum DiffKind {
     SamplesChanged,
     EditorialChanged,
     AssetsChanged,
+    AttachmentsChanged,
+    TypstHelpersChanged,
+    PackageChanged,
     MetaChanged,
     ProblemDeleted,
 }
