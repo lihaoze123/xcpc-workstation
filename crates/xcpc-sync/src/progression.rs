@@ -1010,7 +1010,7 @@ fn build_full_history(
         let canonical = (p_lower.clone(), k_lower.clone());
         oj_known_keys.insert(canonical.clone());
         if let Some(ref u) = sub.problem_url {
-            let norm_u = u.trim().trim_end_matches('/').to_ascii_lowercase();
+            let norm_u = crate::analytics::normalize_url(u);
             if !norm_u.is_empty() {
                 oj_url_to_key
                     .entry(norm_u)
@@ -1241,165 +1241,46 @@ fn merge_manual_logs_into_history(
     let mut resolved: HashMap<(String, String), ManualState> = HashMap::new();
 
     for entry in logs {
-        let entry_pid = entry
-            .problem_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        let entry_src = entry
-            .source
-            .as_ref()
-            .filter(|s| !s.platform.trim().is_empty() && !s.id.trim().is_empty());
-
-        let ws_prob: Option<(&String, &ProblemMeta)> = entry_pid
-            .and_then(|pid| problems_by_id.get_key_value(pid))
-            .or_else(|| {
-                entry_src.and_then(|src| {
-                    let key = (
-                        src.platform.trim().to_ascii_lowercase(),
-                        src.id.trim().to_ascii_lowercase(),
-                    );
-                    source_map
-                        .get(&key)
-                        .and_then(|pid| problems_by_id.get_key_value(pid))
-                })
-            });
-
-        let linked_pid = ws_prob
-            .map(|(id, _)| id.clone())
-            .or_else(|| entry_pid.map(str::to_owned));
-
-        let external_pair: Option<(String, String, Option<String>)> = if let Some(src) = entry_src {
-            Some((
-                src.platform.trim().to_ascii_lowercase(),
-                src.id.trim().to_owned(),
-                src.url.clone(),
-            ))
-        } else if let Some((_, meta)) = ws_prob {
-            meta.sources
-                .iter()
-                .find(|s| {
-                    !s.platform.trim().is_empty()
-                        && !s.id.trim().is_empty()
-                        && oj_known_keys.contains(&(
-                            s.platform.trim().to_ascii_lowercase(),
-                            s.id.trim().to_ascii_lowercase(),
-                        ))
-                })
-                .or_else(|| {
-                    meta.sources
-                        .iter()
-                        .find(|s| !s.platform.trim().is_empty() && !s.id.trim().is_empty())
-                })
-                .map(|s| {
-                    (
-                        s.platform.trim().to_ascii_lowercase(),
-                        s.id.trim().to_owned(),
-                        s.url.clone(),
-                    )
-                })
-        } else if let Some(url) = entry.url.as_deref() {
-            let norm = url.trim().trim_end_matches('/').to_ascii_lowercase();
-            oj_url_to_key
-                .get(&norm)
-                .map(|(p, k)| (p.clone(), k.clone(), Some(url.trim().to_owned())))
-        } else {
-            None
-        };
-
-        let title = entry
-            .title
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-            .or_else(|| ws_prob.map(|(_, m)| m.title.clone()));
-        let url = entry
-            .url
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-            .or_else(|| external_pair.as_ref().and_then(|(_, _, u)| u.clone()));
-        let difficulty = entry
-            .difficulty
-            .or_else(|| ws_prob.and_then(|(_, m)| m.difficulty));
-
-        let mut tags = Vec::new();
-        if let Some((_, meta)) = ws_prob {
-            tags.extend(meta.tags.iter().cloned());
-        }
-        tags.extend(entry.tags.iter().cloned());
-
-        let canonical = if let Some((ref p, ref k, _)) = external_pair {
-            (p.clone(), k.to_ascii_lowercase())
-        } else if let Some(ref pid) = linked_pid {
-            (
-                "local".to_owned(),
-                format!("id:{}", pid.to_ascii_lowercase()),
-            )
-        } else if let Some(ref u) = url {
-            (
-                "local".to_owned(),
-                format!(
-                    "url:{}",
-                    u.trim().trim_end_matches('/').to_ascii_lowercase()
-                ),
-            )
-        } else if let Some(ref t) = title {
-            (
-                "local".to_owned(),
-                format!("title:{}", t.trim().to_ascii_lowercase()),
-            )
-        } else {
+        let Some(ctx) = crate::analytics::resolve_manual_entry_context(
+            entry,
+            problems_by_id,
+            source_map,
+            oj_known_keys,
+            oj_url_to_key,
+            crate::analytics::ManualTagMergeMode::Union,
+        ) else {
             continue;
         };
 
-        let display_platform = entry
-            .platform
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_ascii_lowercase)
-            .or_else(|| external_pair.as_ref().map(|(p, _, _)| p.clone()))
-            .unwrap_or_else(|| "local".to_owned());
-        let display_key = external_pair
-            .as_ref()
-            .map(|(_, k, _)| k.clone())
-            .or_else(|| linked_pid.clone())
-            .or_else(|| title.clone())
-            .or_else(|| url.clone())
-            .unwrap_or_else(|| canonical.1.clone());
-
         let ts = parse_rfc3339_to_unix_secs(&entry.at).unwrap_or(0);
         let st = resolved
-            .entry(canonical.clone())
+            .entry(ctx.canonical_key.clone())
             .or_insert_with(|| ManualState {
-                canonical,
-                platform: display_platform.clone(),
-                problem_key: display_key.clone(),
-                title: title.clone(),
-                url: url.clone(),
-                difficulty,
+                canonical: ctx.canonical_key,
+                platform: ctx.display_platform.clone(),
+                problem_key: ctx.display_key.clone(),
+                title: ctx.title.clone(),
+                url: ctx.url.clone(),
+                difficulty: ctx.difficulty,
                 tags: Vec::new(),
-                problem_id: linked_pid.clone(),
+                problem_id: ctx.problem_id.clone(),
                 latest_status: entry.status,
                 effective_ac_at: None,
             });
 
-        if title.is_some() {
-            st.title = title;
+        if ctx.title.is_some() {
+            st.title = ctx.title;
         }
-        if url.is_some() {
-            st.url = url;
+        if ctx.url.is_some() {
+            st.url = ctx.url;
         }
-        if difficulty.is_some() {
-            st.difficulty = difficulty;
+        if ctx.difficulty.is_some() {
+            st.difficulty = ctx.difficulty;
         }
-        if st.problem_id.is_none() && linked_pid.is_some() {
-            st.problem_id = linked_pid;
+        if st.problem_id.is_none() && ctx.problem_id.is_some() {
+            st.problem_id = ctx.problem_id;
         }
-        st.tags.extend(tags);
+        st.tags.extend(ctx.tags);
         st.latest_status = entry.status;
         match entry.status {
             TrainingLogStatus::Ac => {
