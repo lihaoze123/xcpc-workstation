@@ -124,13 +124,14 @@ All commands below work globally without a workspace. When invoked inside a work
 
 | Command | Purpose & Key Options |
 | :--- | :--- |
-| `xcpc build <problem\|contest\|problems> <ID...>` | Compile and export PDF (writes to `build/` by default). Supports `--editorial` (editorial booklet), `--language <zh\|en>`, `-o/--output <PATH>`, `--emit-typst <FILE>`; `build problems` also supports `--title <TITLE>` and `--cover <true\|false>` |
+| `xcpc build <problem\|contest\|problems> <ID...>` | Compile and export PDF (writes to `build/` by default). Supports `--editorial` (editorial booklet), `--language <zh\|en>`, `--template <TEMPLATE>`, `-o/--output <PATH>`, `--emit-typst <FILE>`; `build problems` also supports `--title <TITLE>` and `--cover <true\|false>` |
 | `xcpc check <problem\|contest> <id>` | Run Typst typesetting and `xcpc-lint` preflight, reporting diagnostics, page count, and overflow page numbers without writing files. Supports `--editorial`, `--language <zh\|en>` |
-| `xcpc render <problem\|contest> <id>` | Render pages to PNG (defaults to `build/<id>/page-<n>.png`). Supports `--editorial`, `--language <zh\|en>`, `-o/--out <DIR>`, `--scale <F32>` (default `2.0`), `--page <N>` (1-based) |
+| `xcpc render <problem\|contest> <id>` | Render pages to PNG (defaults to `build/<id>/page-<n>.png`). Supports `--editorial`, `--language <zh\|en>`, `--template <TEMPLATE>`, `-o/--out <DIR>`, `--scale <F32>` (default `2.0`), `--page <N>` (1-based) |
 | `xcpc template list` | List workspace templates (`templates/*.typ`) and built-in preset seeds |
 | `xcpc template schema <name>` | Inspect the parsed declarative `#let schema` of a workspace template |
 | `xcpc template add <preset> [name]` | Install a built-in preset (`olymp-classic`, `cnoi-classic`, `minimal`) into `templates/<name>.typ` |
 | `xcpc template fork <source> <new_name>` | Duplicate an existing workspace template under a new name |
+| `xcpc template eject <target> [name]` | Copy a mounted plugin-provided template into `templates/<name>.typ` for local customization |
 | `xcpc contest compose <id> [PROBLEM_ID...]` | Create or update a contest's ordered problem list (`A..Z`, up to 26 problems) and metadata: `--name`, `--location`, `--date`, `--author`, `--language`, `--template`, `--cover`, `--blank-pages`, `--show-metadata` |
 | `xcpc contest override <contest> <label>` | Set or clear per-problem metadata overrides: `--title` / `--clear-title`, `--time` / `--clear-time`, `--memory` / `--clear-memory`, `--input` / `--clear-input`, `--output` / `--clear-output`, `--show-metadata` / `--clear-show-metadata` |
 | `xcpc contest freeze <id>` | Run preflight checks, export statement/editorial PDFs, and finalize the contest into a read-only snapshot at `contests/<id>/snapshot/` |
@@ -150,15 +151,16 @@ All commands below work globally without a workspace. When invoked inside a work
 | `xcpc package stress <id> --gen <name>` | Bounded randomized stress testing (supports traditional, interactive, and functional `grader/` problems); saves the first counterexample to `tests/stress-<n>.in`. Supports `--args <TEMPLATE>` (`{i}` / `{seed}`), `--solutions <LIST>`, `--max-iter <N>` (default `100`), `--timeout <S>` (default `30`) |
 | `xcpc package verify-external <id> <FILE...>` | Trial-run external `.cpp` solutions in a temporary directory without modifying the workspace. Supports `--auto-build`, `-j/--jobs <N>`, `--markdown <PATH>` |
 | `xcpc package adopt <id> <file>` | Atomically adopt an external `.cpp` into `solutions/` and register it in `problem.toml`. Supports `--name`, `--expect <V1,V2>`, `--tag <T1,T2>`, `--main` |
-| `xcpc import <target> <FILE...>` | Import external archives: `polygon` or `<plugin>:<importer>`. Polygon import supports `--id <SLUG>`, `--group <NAME>`, `--no-auto-group` |
-| `xcpc export <format> <problem\|contest\|problems> <ID...>` | Export judge packages: `domjudge` (alias `dj`), `hydro` (alias `hydrooj`), or `<plugin>:<exporter>`. Supports `-o/--output <PATH>`, `--force` (bypass strict verification gate while still requiring built test data), `--with-pdf` (attach Base64 PDF for plugin exporters) |
+| `xcpc import <target> <FILE...>` | Import external archives: `xcpc` (native source package), `polygon`, or `<plugin>:<importer>`. `xcpc` and `polygon` imports support `--id <SLUG>`, `--group <NAME>`, `--no-auto-group` |
+| `xcpc export <format> <problem\|contest\|problems> <ID...>` | Export packages: `xcpc` (native source package), `domjudge` (alias `dj`), `hydro` (alias `hydrooj`), or `<plugin>:<exporter>`. Supports `-o/--output <PATH>`, `--force` (bypass strict verification gate while still requiring built test data), `--with-pdf` (attach Base64 PDF for plugin exporters) |
 
 ### 7. Plugins, Offline Tools & MCP
 
 | Command | Purpose & Key Options |
 | :--- | :--- |
 | `xcpc plugin <list\|install\|uninstall\|enable\|disable\|trust\|export>` | Full plugin lifecycle management; see [Plugin Ecosystem & Development](../plugins/index.md) |
-| `xcpc plugin <init\|link\|unlink\|check\|pack\|test>` | Plugin scaffolding, hot-reload linking, static/sandbox checks, and packaging (`init --kind` supports `tool`, `oj-source`, `template`, `training-pack`, `info-source`, `knowledge-pack`, etc.); see [Plugin Development Guide](../plugins/development.md) |
+| `xcpc plugin <init\|link\|unlink\|check\|pack\|test>` | Plugin scaffolding, hot-reload linking, static/sandbox checks, and packaging (`init --kind` supports `tool`, `oj`, `template`, `training-pack`, `info-source`, `knowledge-pack`; optional `--vite` generates a TypeScript/Vite scaffold); see [Plugin Development Guide](../plugins/development.md) |
+| `xcpc plugin sync-workspace [--trust]` | Sync plugins declared in the workspace `.xcpc/plugins.toml`; optional `--trust` auto-trusts declared permissions |
 | `xcpc plugin repo <list\|catalog\|add\|remove>` | Manage decentralized plugin repository (`index.json`) subscriptions and browse catalogs |
 | `xcpc tool list` / `xcpc tool run <plugin>:<tool>` | List or run offline tools provided by enabled plugins headlessly; supports `--input key=value` and `--input-json <JSON>` |
 | `xcpc mcp` | Start the MCP server over `stdin`/`stdout` (typically with `-w <DIR>` and optional `--read-only`); see [MCP Server Integration](./mcp.md) |

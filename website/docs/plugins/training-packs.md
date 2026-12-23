@@ -18,7 +18,7 @@ title: 训练成长包插件指南
 | :--- | :--- | :--- |
 | **完整技能树预设** | `[[skill_trees]]`（`mode = "preset"`） | 提供一套完整的独立技能树预设，注册为 `plugin:<plugin_id>/<tree_id>`，用户可在桌面端预设选择器、`training/progression.toml` 或 CLI `--preset` 中切换启用。 |
 | **增量技能树叠加** | `[[skill_trees]]`（`mode = "overlay"`） | 在当前生效的基础技能树之上追加或覆写领域（`domains`）、节点（`nodes`）以及标签别名（`tag_aliases`）；启用插件后自动生效。 |
-| **精选训练题单** | `[[problem_sheets]]` | 声明式提供结构化题单与章节，可通过 `skill_nodes`（或技能节点的 `sheet_sections`）与技能树双向绑定，直接驱动 0–100 统一熟练度与题目级推荐。 |
+| **精选训练题单** | `[[problem_sheets]]` | 声明式提供结构化题单与章节，可通过 `skill_nodes`（或技能节点的 `sheet_sections`）与技能树双向绑定，直接参与计算 0–100 统一熟练度与题目级推荐。 |
 | **里程碑成就包** | `[[achievement_packs]]` | 向成就系统追加新的声明式成就（或按 `id` 覆写既有成就），由 Rust Core 的 26 种内置指标原语确定性评估并按时间戳回溯解锁日期。 |
 
 Rust Core 在每次计算训练进度时，严格按照以下**三层合并顺序**解析最终定义：

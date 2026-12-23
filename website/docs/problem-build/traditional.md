@@ -125,6 +125,7 @@ XCPC Workstation 内置了 9 个标准 `testlib.h` Checker，无需手工复制�
 | 门禁 ID | 检查项 | 开发态（Debug） | 严格验收（`--strict`） |
 | :--- | :--- | :--- | :--- |
 | `compile` | 所有工具与解法编译通过 | 失败阻断 | 失败阻断 |
+| `sample_grader_compile` | 存在 `grader/sample_grader.*` 时，样例交互库与主标程可联编通过 | 失败阻断 | **失败阻断** |
 | `validator` | `validator.cpp` 存在且 `valid`/`invalid` 自测各至少 1 组并全部通过 | 缺失/不足为警告；自测失败阻断 | **失败阻断** |
 | `checker_self_tests` | 自定义 `checker.cpp` 具备至少 1 组 `ok` 与 `wa` 自测并全部通过 | 不足为警告；自测失败阻断 | **失败阻断** |
 | `subtasks` | OI `[[subtask]]` 结构无环、无空子任务、无未归属非样例点 | 错误阻断；总分非 100 为警告 | 错误阻断；总分非 100 为警告 |
