@@ -31,16 +31,15 @@ use crate::types::{
     BatchTaskEventJs, BatchTaskItemJs, BatchTaskSnapshotJs, CleanUnusedAssetsResultJs,
     ColdStartSnapshotJs, ContestDetailJs, ContestItemDetailJs, ContestMetaPatchJs, ContestStatsJs,
     ExportBookStatusJs, ExportOjResultJs, FreezeResultJs, FuzzyHitJs, GroupSummaryJs,
-    JsonReportResultJs, MathPreviewJs, NormalizeDirtyResultJs, OverridePatchJs,
-    PackageBuildStatusJs, PackageCreateResultJs, PackageFileContentJs, PackageInitResultJs,
-    PackageInspectionResultJs, PdfFreshnessJs, PolygonImportResultJs, PreviewDiagnostic,
-    PreviewRequest, PreviewResult, PreviewStart, PreviewView, ProblemAssetJs, ProblemDetailJs,
-    ProblemMetaPatchJs, ProblemSearchQuery, ProblemSummaryJs, SamplePairJs,
-    SavePackageFileResultJs, SaveResult, TagCountJs, TestCasePreviewJs, ToolchainStatusJs,
-    UnfreezeDiffResultJs, UnfreezeProblemDiffJs, WatchEventJs, WorkspaceContest, WorkspaceFacets,
-    WorkspaceFile, WorkspaceInfo, WorkspaceItem, WorkspaceProblem, diff_kind_str,
-    difficulty_from_js, difficulty_to_js, extract_report, first_error, limits_to_js,
-    parse_namespaced_options_json, source_to_js,
+    JsonReportResultJs, NormalizeDirtyResultJs, OverridePatchJs, PackageBuildStatusJs,
+    PackageCreateResultJs, PackageFileContentJs, PackageInitResultJs, PackageInspectionResultJs,
+    PdfFreshnessJs, PolygonImportResultJs, PreviewDiagnostic, PreviewRequest, PreviewResult,
+    PreviewStart, PreviewView, ProblemAssetJs, ProblemDetailJs, ProblemMetaPatchJs,
+    ProblemSearchQuery, ProblemSummaryJs, SamplePairJs, SavePackageFileResultJs, SaveResult,
+    TagCountJs, TestCasePreviewJs, ToolchainStatusJs, UnfreezeDiffResultJs, UnfreezeProblemDiffJs,
+    WatchEventJs, WorkspaceContest, WorkspaceFacets, WorkspaceFile, WorkspaceInfo, WorkspaceItem,
+    WorkspaceProblem, diff_kind_str, difficulty_from_js, difficulty_to_js, extract_report,
+    first_error, limits_to_js, parse_namespaced_options_json, source_to_js,
 };
 
 /// Compacts the process heap and, when `trim_ws` is true (genuine idle after leaving Studio),
@@ -1546,90 +1545,6 @@ impl State {
         ))
     }
 
-    /// Compiles and rasterizes a single LaTeX math expression into the shared `PIXELS`
-    /// cache for the editor's floating mini math preview. Runs off the UI thread via
-    /// `math_engine` so it never contends with full-document preview compilation.
-    pub fn render_math_preview(
-        &self,
-        latex: &str,
-        display: bool,
-        dark: bool,
-        scale: f32,
-    ) -> MathPreviewJs {
-        let trimmed = latex.trim();
-        if trimmed.is_empty() {
-            return MathPreviewJs::default();
-        }
-        let typst_math = match xcpc_convert::math_to_typst(trimmed) {
-            Ok(code) if !code.is_empty() => code,
-            Ok(_) => return MathPreviewJs::default(),
-            Err(err) => {
-                return MathPreviewJs {
-                    error: Some(err),
-                    ..Default::default()
-                };
-            }
-        };
-        let scale = scale.clamp(1.0, 3.5);
-        let fg = if dark { "#FAFAFA" } else { "#09090B" };
-        let fn_name = if display { "dm" } else { "m" };
-        let escaped = typst_math.replace('\\', "\\\\").replace('"', "\\\"");
-        let source = format!(
-            "#import \"/xcpc/markdown.typ\": m, dm\n\
-             #set page(width: auto, height: auto, margin: (x: 10pt, y: 7pt), fill: none)\n\
-             #set text(font: (\"Latin Modern Roman 12\", \"FZShuSong-Z01\", \"Source Han Serif SC\", \"Noto Serif CJK SC\"), size: 12pt, fill: rgb(\"{fg}\"))\n\
-             #show math.equation: set text(font: \"Latin Modern Math\")\n\
-             #{fn_name}(\"{escaped}\")\n"
-        );
-        let hash = content_hash(format!("{source}@{scale:.2}").as_bytes());
-        let key = format!("{}:math:{}", self.id, &hash[..16]);
-
-        let compiled = {
-            let mut engine = self.math_engine.lock().unwrap();
-            engine.set_main(&source);
-            match engine.compile() {
-                Ok(doc) => doc,
-                Err(err) => {
-                    let msg = err
-                        .errors
-                        .into_iter()
-                        .next()
-                        .map(|d| d.message)
-                        .unwrap_or_else(|| "公式渲染失败".into());
-                    return MathPreviewJs {
-                        error: Some(msg),
-                        ..Default::default()
-                    };
-                }
-            }
-        };
-        let Some((width, height)) = compiled.page_size(0) else {
-            return MathPreviewJs::default();
-        };
-        if !PIXELS.lock().unwrap().contains_and_touch(&key) {
-            let Some(pixmap) = compiled.render(0, scale) else {
-                return MathPreviewJs::default();
-            };
-            let (w, h) = (pixmap.width(), pixmap.height());
-            let bytes = (w as usize).saturating_mul(h as usize).saturating_mul(4);
-            let src = crate::cache::RgbaPixels::new(w, h, pixmap.take());
-            let mut pixels = PIXELS.lock().unwrap();
-            pixels.insert(
-                key.clone(),
-                src,
-                bytes,
-                crate::cache::LayerKind::Tile,
-                self.id,
-            );
-        }
-        MathPreviewJs {
-            key,
-            width,
-            height,
-            error: None,
-        }
-    }
-
     pub fn suggest_problem_slug(&self, title: &str) -> String {
         let ws = self.core.lock().unwrap().workspace.clone();
         let existing: std::collections::HashSet<String> = ws
@@ -2275,6 +2190,26 @@ impl State {
         match ws.compose_contest(id, problem_ids, None) {
             Ok(_) => {
                 let _ = self.core.lock().unwrap().index.refresh_contest(&ws, id);
+                self.invalidate_cache();
+                ActionResult::ok()
+            }
+            Err(e) => ActionResult::from_storage_err(e),
+        }
+    }
+
+    pub fn remove_problem_from_contest(&self, contest_id: &str, problem_id: &str) -> ActionResult {
+        let ws = self.core.lock().unwrap().workspace.clone();
+        let Some(ws) = ws else {
+            return ActionResult::err("no_workspace", "no workspace open");
+        };
+        match ws.remove_problem_from_contest(contest_id, problem_id) {
+            Ok(_) => {
+                let _ = self
+                    .core
+                    .lock()
+                    .unwrap()
+                    .index
+                    .refresh_contest(&ws, contest_id);
                 self.invalidate_cache();
                 ActionResult::ok()
             }
@@ -3083,6 +3018,92 @@ impl State {
                 }
             })
             .collect()
+    }
+
+    /// Reads an image/asset inside the active workspace as base64 with MIME type and
+    /// optional pixel `(width, height)`. Strictly confines `rel_path` to the workspace
+    /// root (rejecting `..`, absolute paths, and escaping symlinks) and enforces a 16 MiB cap.
+    pub fn read_workspace_asset(&self, rel_path: &str) -> JsonReportResultJs {
+        const MAX_WORKSPACE_ASSET_BYTES: u64 = 16 * 1024 * 1024;
+        let ws = {
+            let core = self.core.lock().unwrap();
+            match core.workspace.clone() {
+                Some(ws) => ws,
+                None => return crate::info::err_json("no_workspace", "no workspace open"),
+            }
+        };
+        let normalized = rel_path.trim().replace('\\', "/");
+        let rel = normalized.trim_start_matches("./");
+        if rel.is_empty() || rel.starts_with('/') {
+            return crate::info::err_json(
+                "invalid",
+                format!("invalid workspace asset path: {rel_path}"),
+            );
+        }
+        let abs = match ws.resolve(rel) {
+            Ok(p) => p,
+            Err(e) => return crate::info::err_json(e.code(), e.to_string()),
+        };
+        let meta = match std::fs::metadata(&abs) {
+            Ok(m) => m,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return crate::info::err_json("not_found", format!("asset not found: {rel}"));
+            }
+            Err(e) => return crate::info::err_json("io", e.to_string()),
+        };
+        if !meta.is_file() {
+            return crate::info::err_json("invalid", format!("asset is not a file: {rel}"));
+        }
+        if meta.len() > MAX_WORKSPACE_ASSET_BYTES {
+            return crate::info::err_json(
+                "too_large",
+                format!(
+                    "asset exceeds {} MiB limit",
+                    MAX_WORKSPACE_ASSET_BYTES / (1024 * 1024)
+                ),
+            );
+        }
+        let bytes = match std::fs::read(&abs) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return crate::info::err_json("not_found", format!("asset not found: {rel}"));
+            }
+            Err(e) => return crate::info::err_json("io", e.to_string()),
+        };
+        if bytes.len() as u64 > MAX_WORKSPACE_ASSET_BYTES {
+            return crate::info::err_json(
+                "too_large",
+                format!(
+                    "asset exceeds {} MiB limit",
+                    MAX_WORKSPACE_ASSET_BYTES / (1024 * 1024)
+                ),
+            );
+        }
+        let mime_type = match abs
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+        {
+            Some("png") => "image/png",
+            Some("jpg" | "jpeg") => "image/jpeg",
+            Some("webp") => "image/webp",
+            Some("gif") => "image/gif",
+            Some("svg") => "image/svg+xml",
+            Some("bmp") => "image/bmp",
+            Some("ico") => "image/x-icon",
+            Some("avif") => "image/avif",
+            _ => "application/octet-stream",
+        };
+        let dims = xcpc_storage::read_image_dimensions(&abs);
+        use base64::Engine as _;
+        let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        crate::info::ok_json(&serde_json::json!({
+            "mime_type": mime_type,
+            "base64": encoded,
+            "width": dims.map(|(w, _)| w),
+            "height": dims.map(|(_, h)| h),
+        }))
     }
 
     /// Atomically renames `assets/<old_name>` to `assets/<new_name>` inside the target
@@ -4553,6 +4574,101 @@ impl State {
         }
         match xcpc_judge::delete_package_source(&ws, slug, rel_path) {
             Ok(_) => {
+                {
+                    let mut core = self.core.lock().unwrap();
+                    let _ = core.index.refresh_problem(&ws, slug);
+                }
+                self.invalidate_cache();
+                ActionResult::ok()
+            }
+            Err(e) => ActionResult::err(e.code(), e.human_message()),
+        }
+    }
+
+    pub fn add_package_attachment(
+        &self,
+        slug: &str,
+        file: &str,
+        name: Option<&str>,
+    ) -> ActionResult {
+        let Some(ws) = self.core.lock().unwrap().workspace.clone() else {
+            return ActionResult::err("no_workspace", "no workspace open");
+        };
+        if ws.is_read_only() {
+            return ActionResult::err("read_only", "workspace is read-only");
+        }
+        match xcpc_judge::add_package_attachment(&ws, slug, file, name) {
+            Ok(_) => {
+                {
+                    let mut core = self.core.lock().unwrap();
+                    let _ = core.index.refresh_problem(&ws, slug);
+                }
+                self.invalidate_cache();
+                ActionResult::ok()
+            }
+            Err(e) => ActionResult::err(e.code(), e.human_message()),
+        }
+    }
+
+    pub fn import_package_attachment(
+        &self,
+        slug: &str,
+        src_path: &str,
+        name: Option<&str>,
+    ) -> ActionResult {
+        let Some(ws) = self.core.lock().unwrap().workspace.clone() else {
+            return ActionResult::err("no_workspace", "no workspace open");
+        };
+        if ws.is_read_only() {
+            return ActionResult::err("read_only", "workspace is read-only");
+        }
+        match xcpc_judge::import_package_attachment(&ws, slug, Path::new(src_path), name) {
+            Ok(_) => {
+                {
+                    let mut core = self.core.lock().unwrap();
+                    let _ = core.index.refresh_problem(&ws, slug);
+                }
+                self.invalidate_cache();
+                ActionResult::ok()
+            }
+            Err(e) => ActionResult::err(e.code(), e.human_message()),
+        }
+    }
+
+    pub fn update_package_attachment_name(
+        &self,
+        slug: &str,
+        index: usize,
+        name: Option<&str>,
+    ) -> ActionResult {
+        let Some(ws) = self.core.lock().unwrap().workspace.clone() else {
+            return ActionResult::err("no_workspace", "no workspace open");
+        };
+        if ws.is_read_only() {
+            return ActionResult::err("read_only", "workspace is read-only");
+        }
+        match xcpc_judge::update_package_attachment_name(&ws, slug, index, name) {
+            Ok(_) => {
+                {
+                    let mut core = self.core.lock().unwrap();
+                    let _ = core.index.refresh_problem(&ws, slug);
+                }
+                self.invalidate_cache();
+                ActionResult::ok()
+            }
+            Err(e) => ActionResult::err(e.code(), e.human_message()),
+        }
+    }
+
+    pub fn remove_package_attachment(&self, slug: &str, index: usize) -> ActionResult {
+        let Some(ws) = self.core.lock().unwrap().workspace.clone() else {
+            return ActionResult::err("no_workspace", "no workspace open");
+        };
+        if ws.is_read_only() {
+            return ActionResult::err("read_only", "workspace is read-only");
+        }
+        match xcpc_judge::remove_package_attachment(&ws, slug, index) {
+            Ok(()) => {
                 {
                     let mut core = self.core.lock().unwrap();
                     let _ = core.index.refresh_problem(&ws, slug);

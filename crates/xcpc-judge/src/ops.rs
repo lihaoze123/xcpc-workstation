@@ -14,7 +14,10 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, Value, value};
-use xcpc_domain::{ExpectVerdict, ScoreExpect, SubtaskScoring, SubtaskSpec};
+use xcpc_domain::{
+    AttachmentSpec, ExpectVerdict, ScoreExpect, SubtaskScoring, SubtaskSpec,
+    normalize_attachment_file_path, validate_attachment_export_name,
+};
 use xcpc_storage::Workspace;
 
 use crate::assets::{is_standard_checker, resolve_testlib, standard_checker_source};
@@ -93,6 +96,18 @@ pub struct PackageSolutionInfo {
     pub subtasks: BTreeMap<String, ExpectVerdict>,
 }
 
+/// One configured contestant attachment (`[[attachment]]`) inspected from `problem.toml`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PackageAttachmentInfo {
+    pub file: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub export_name: String,
+    pub exists: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_bytes: Option<u64>,
+}
+
 /// Read-only overview of a problem package (`inspect_package`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PackageInspection {
@@ -116,6 +131,8 @@ pub struct PackageInspection {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub total_score: Option<u32>,
     pub files: PackageFiles,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<PackageAttachmentInfo>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub solutions: Vec<PackageSolutionInfo>,
     pub expanded_tests: Vec<ExpandedTest>,
@@ -423,6 +440,12 @@ pub fn inspect_package_in(
         }
     }
 
+    let attachments: Vec<PackageAttachmentInfo> = meta
+        .attachment
+        .iter()
+        .map(|spec| inspect_attachment_spec(&prob_dir, spec))
+        .collect();
+
     Ok(PackageInspection {
         problem_id: slug.to_owned(),
         has_package: has_pkg,
@@ -437,6 +460,7 @@ pub fn inspect_package_in(
         subtasks: subtask_val.summaries,
         total_score: has_subtasks.then_some(subtask_val.total_score),
         files,
+        attachments,
         solutions,
         expanded_tests,
         dirty_inputs,
@@ -3479,3 +3503,317 @@ int main(int argc, char* argv[]) {
     }
 }
 "#;
+
+// ---------------------------------------------------------------------------
+// Contestant Attachments (`[[attachment]]` in `problem.toml`)
+// ---------------------------------------------------------------------------
+
+/// Checks that `prob_dir/<norm_rel>` exists as a regular file without traversing any symlink,
+/// returning its size in bytes.
+fn stat_confined_regular_file(prob_dir: &Path, norm_rel: &str) -> Option<u64> {
+    let mut cur = prob_dir.to_path_buf();
+    for seg in norm_rel.split('/') {
+        cur.push(seg);
+        let meta = fs::symlink_metadata(&cur).ok()?;
+        if meta.file_type().is_symlink() {
+            return None;
+        }
+    }
+    let meta = fs::symlink_metadata(&cur).ok()?;
+    if meta.file_type().is_file() {
+        Some(meta.len())
+    } else {
+        None
+    }
+}
+
+/// Inspects a single [`AttachmentSpec`] against `prob_dir`.
+fn inspect_attachment_spec(prob_dir: &Path, spec: &AttachmentSpec) -> PackageAttachmentInfo {
+    let export_name = spec.resolved_export_name().unwrap_or_else(|_| {
+        spec.name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| spec.file.clone())
+    });
+    let size_bytes = spec
+        .normalized_file()
+        .ok()
+        .and_then(|norm| stat_confined_regular_file(prob_dir, &norm));
+    PackageAttachmentInfo {
+        file: spec.file.clone(),
+        name: spec.name.clone(),
+        export_name,
+        exists: size_bytes.is_some(),
+        size_bytes,
+    }
+}
+
+/// Collects auto-generated Hydro `additional_file/` filenames reserved by the exporter
+/// (`problem.pdf`, plus functional grader headers and `sample_grader.cpp` when active).
+fn reserved_hydro_attachment_names(prob_dir: &Path) -> Vec<String> {
+    let mut names = vec!["problem.pdf".to_owned()];
+    if find_grader_source(prob_dir).is_some() {
+        for (abs, _) in find_grader_headers(prob_dir) {
+            if let Some(fname) = abs.file_name().and_then(|n| n.to_str()) {
+                names.push(fname.to_owned());
+            }
+        }
+        if find_sample_grader_source(prob_dir).is_some() {
+            names.push("sample_grader.cpp".to_owned());
+        }
+    }
+    names
+}
+
+fn check_attachment_export_name_available(
+    prob_dir: &Path,
+    existing: &[AttachmentSpec],
+    skip_index: Option<usize>,
+    candidate_export_name: &str,
+) -> Result<()> {
+    let reserved = reserved_hydro_attachment_names(prob_dir);
+    if reserved.iter().any(|r| r == candidate_export_name) {
+        return Err(JudgeError::InvalidConfig(format!(
+            "attachment name {candidate_export_name:?} conflicts with a reserved Hydro additional_file entry"
+        )));
+    }
+    for (idx, spec) in existing.iter().enumerate() {
+        if skip_index == Some(idx) {
+            continue;
+        }
+        if let Ok(other_name) = spec.resolved_export_name()
+            && other_name == candidate_export_name
+        {
+            return Err(JudgeError::InvalidConfig(format!(
+                "duplicate attachment export name {candidate_export_name:?}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Appends a `[[attachment]]` entry to `problem.toml` via `toml_edit` (preserving comments & unknown fields).
+pub fn add_package_attachment(
+    ws: &Workspace,
+    slug: &str,
+    file: &str,
+    name: Option<&str>,
+) -> Result<PackageAttachmentInfo> {
+    let problem = ws.load_problem(slug)?;
+    let prob_dir = ws.resolve(&problem.dir)?;
+    let norm_file = normalize_attachment_file_path(file).map_err(JudgeError::InvalidConfig)?;
+    let clean_name = match name.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(n) => Some(validate_attachment_export_name(n).map_err(JudgeError::InvalidConfig)?),
+        None => None,
+    };
+    let spec = AttachmentSpec {
+        file: norm_file,
+        name: clean_name,
+    };
+    let export_name = spec
+        .resolved_export_name()
+        .map_err(JudgeError::InvalidConfig)?;
+    check_attachment_export_name_available(
+        &prob_dir,
+        &problem.meta.attachment,
+        None,
+        &export_name,
+    )?;
+
+    let toml_rel = format!("{}/problem.toml", problem.dir);
+    let raw_toml = ws.read_text(&toml_rel)?;
+    let mut doc: DocumentMut = raw_toml
+        .parse()
+        .map_err(|e| JudgeError::InvalidConfig(format!("parse {toml_rel}: {e}")))?;
+
+    let arr = doc
+        .entry("attachment")
+        .or_insert_with(|| Item::ArrayOfTables(ArrayOfTables::new()))
+        .as_array_of_tables_mut()
+        .ok_or_else(|| {
+            JudgeError::InvalidConfig("[[attachment]] is not an array of tables".to_owned())
+        })?;
+    let mut tbl = Table::new();
+    tbl.insert("file", value(spec.file.as_str()));
+    if let Some(ref n) = spec.name {
+        tbl.insert("name", value(n.as_str()));
+    }
+    arr.push(tbl);
+
+    ws.write(&toml_rel, doc.to_string().as_bytes())?;
+    Ok(inspect_attachment_spec(&prob_dir, &spec))
+}
+
+/// Atomically copies an external file into `problems/<slug>/attachments/<filename>` (avoiding
+/// overwriting existing files) and appends a `[[attachment]]` entry in `problem.toml`.
+pub fn import_package_attachment(
+    ws: &Workspace,
+    slug: &str,
+    src_abs: &Path,
+    name: Option<&str>,
+) -> Result<PackageAttachmentInfo> {
+    let problem = ws.load_problem(slug)?;
+    let prob_dir = ws.resolve(&problem.dir)?;
+
+    let src_meta = fs::metadata(src_abs)
+        .map_err(|e| io_err(format!("stat attachment {}", src_abs.display()), e))?;
+    if !src_meta.is_file() {
+        return Err(JudgeError::InvalidConfig(format!(
+            "attachment source {} is not a regular file",
+            src_abs.display()
+        )));
+    }
+    let raw_fname = src_abs
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| JudgeError::InvalidConfig("invalid attachment filename".to_owned()))?;
+    let base_fname =
+        validate_attachment_export_name(raw_fname).map_err(JudgeError::InvalidConfig)?;
+
+    let clean_name = match name.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(n) => Some(validate_attachment_export_name(n).map_err(JudgeError::InvalidConfig)?),
+        None => None,
+    };
+    let desired_export_name = clean_name.as_deref().unwrap_or(&base_fname);
+    check_attachment_export_name_available(
+        &prob_dir,
+        &problem.meta.attachment,
+        None,
+        desired_export_name,
+    )?;
+
+    // Pick a non-colliding file path under `problems/<slug>/attachments/`.
+    let (stem, ext) = match base_fname.rsplit_once('.') {
+        Some((s, e)) if !s.is_empty() => (s, Some(e)),
+        _ => (base_fname.as_str(), None),
+    };
+    let mut dest_fname = base_fname.clone();
+    let mut counter = 2u32;
+    while prob_dir.join("attachments").join(&dest_fname).exists() {
+        dest_fname = match ext {
+            Some(e) => format!("{stem}-{counter}.{e}"),
+            None => format!("{stem}-{counter}"),
+        };
+        counter += 1;
+    }
+
+    let bytes = fs::read(src_abs)
+        .map_err(|e| io_err(format!("read attachment {}", src_abs.display()), e))?;
+    let dest_rel_in_prob = format!("attachments/{dest_fname}");
+    let dest_rel_in_ws = format!("{}/{dest_rel_in_prob}", problem.dir);
+    ws.write(&dest_rel_in_ws, &bytes)?;
+
+    // If disk filename had to be disambiguated (e.g. `foo-2.cpp`), preserve the original
+    // desired export name explicitly unless the caller already passed one.
+    let effective_name_opt = if clean_name.is_some() {
+        clean_name.as_deref()
+    } else if dest_fname != base_fname {
+        Some(base_fname.as_str())
+    } else {
+        None
+    };
+
+    add_package_attachment(ws, slug, &dest_rel_in_prob, effective_name_opt)
+}
+
+/// Updates (or clears) the optional export `name` on the `index`-th `[[attachment]]` in `problem.toml`.
+pub fn update_package_attachment_name(
+    ws: &Workspace,
+    slug: &str,
+    index: usize,
+    name: Option<&str>,
+) -> Result<PackageAttachmentInfo> {
+    let problem = ws.load_problem(slug)?;
+    let prob_dir = ws.resolve(&problem.dir)?;
+    let existing = problem.meta.attachment.get(index).ok_or_else(|| {
+        JudgeError::InvalidConfig(format!("attachment index {index} out of bounds"))
+    })?;
+
+    let clean_name = match name.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(n) => Some(validate_attachment_export_name(n).map_err(JudgeError::InvalidConfig)?),
+        None => None,
+    };
+    let updated_spec = AttachmentSpec {
+        file: existing.file.clone(),
+        name: clean_name.clone(),
+    };
+    let export_name = updated_spec
+        .resolved_export_name()
+        .map_err(JudgeError::InvalidConfig)?;
+    check_attachment_export_name_available(
+        &prob_dir,
+        &problem.meta.attachment,
+        Some(index),
+        &export_name,
+    )?;
+
+    let toml_rel = format!("{}/problem.toml", problem.dir);
+    let raw_toml = ws.read_text(&toml_rel)?;
+    let mut doc: DocumentMut = raw_toml
+        .parse()
+        .map_err(|e| JudgeError::InvalidConfig(format!("parse {toml_rel}: {e}")))?;
+
+    let arr = doc
+        .get_mut("attachment")
+        .and_then(Item::as_array_of_tables_mut)
+        .ok_or_else(|| {
+            JudgeError::InvalidConfig("[[attachment]] array not found in problem.toml".to_owned())
+        })?;
+    let tbl = arr.get_mut(index).ok_or_else(|| {
+        JudgeError::InvalidConfig(format!("attachment index {index} out of bounds"))
+    })?;
+    match clean_name {
+        Some(ref n) => {
+            tbl.insert("name", value(n.as_str()));
+        }
+        None => {
+            tbl.remove("name");
+        }
+    }
+
+    ws.write(&toml_rel, doc.to_string().as_bytes())?;
+    Ok(inspect_attachment_spec(&prob_dir, &updated_spec))
+}
+
+/// Removes the `index`-th `[[attachment]]` entry from `problem.toml` via `toml_edit`
+/// (does not delete the underlying file on disk).
+pub fn remove_package_attachment(ws: &Workspace, slug: &str, index: usize) -> Result<()> {
+    let problem = ws.load_problem(slug)?;
+    if index >= problem.meta.attachment.len() {
+        return Err(JudgeError::InvalidConfig(format!(
+            "attachment index {index} out of bounds"
+        )));
+    }
+
+    let toml_rel = format!("{}/problem.toml", problem.dir);
+    let raw_toml = ws.read_text(&toml_rel)?;
+    let mut doc: DocumentMut = raw_toml
+        .parse()
+        .map_err(|e| JudgeError::InvalidConfig(format!("parse {toml_rel}: {e}")))?;
+
+    let remove_key = {
+        let arr = doc
+            .get_mut("attachment")
+            .and_then(Item::as_array_of_tables_mut)
+            .ok_or_else(|| {
+                JudgeError::InvalidConfig(
+                    "[[attachment]] array not found in problem.toml".to_owned(),
+                )
+            })?;
+        if index >= arr.len() {
+            return Err(JudgeError::InvalidConfig(format!(
+                "attachment index {index} out of bounds"
+            )));
+        }
+        arr.remove(index);
+        arr.is_empty()
+    };
+    if remove_key {
+        doc.remove("attachment");
+    }
+
+    ws.write(&toml_rel, doc.to_string().as_bytes())?;
+    Ok(())
+}

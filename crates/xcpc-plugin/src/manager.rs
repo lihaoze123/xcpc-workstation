@@ -1724,7 +1724,13 @@ pub fn load_training_pack_from_dir(
     let mut warnings: Vec<TrainingPackWarning> = Vec::new();
 
     for st in &manifest.skill_trees {
-        let raw = read_plugin_toml_safe(&canonical_dir, &st.entry, "skill_trees[].entry")?;
+        let raw = crate::safe_fs::read_plugin_text_file_safe(
+            &canonical_dir,
+            &st.entry,
+            "skill_trees[].entry",
+            &[".toml"],
+            None,
+        )?;
         pack_bytes = pack_bytes.saturating_add(raw.len());
         if pack_bytes > xcpc_domain::MAX_TRAINING_PACK_BYTES {
             return Err(PluginError::InvalidPackage(format!(
@@ -1784,7 +1790,13 @@ pub fn load_training_pack_from_dir(
     }
 
     for ap in &manifest.achievement_packs {
-        let raw = read_plugin_toml_safe(&canonical_dir, &ap.entry, "achievement_packs[].entry")?;
+        let raw = crate::safe_fs::read_plugin_text_file_safe(
+            &canonical_dir,
+            &ap.entry,
+            "achievement_packs[].entry",
+            &[".toml"],
+            None,
+        )?;
         pack_bytes = pack_bytes.saturating_add(raw.len());
         if pack_bytes > xcpc_domain::MAX_TRAINING_PACK_BYTES {
             return Err(PluginError::InvalidPackage(format!(
@@ -1829,7 +1841,13 @@ pub fn load_training_pack_from_dir(
         }
 
         for ps in &manifest.problem_sheets {
-            let raw = read_plugin_toml_safe(&canonical_dir, &ps.entry, "problem_sheets[].entry")?;
+            let raw = crate::safe_fs::read_plugin_text_file_safe(
+                &canonical_dir,
+                &ps.entry,
+                "problem_sheets[].entry",
+                &[".toml"],
+                None,
+            )?;
             pack_bytes = pack_bytes.saturating_add(raw.len());
             if pack_bytes > xcpc_domain::MAX_TRAINING_PACK_BYTES {
                 return Err(PluginError::InvalidPackage(format!(
@@ -1897,69 +1915,6 @@ fn is_pure_training_pack(manifest: &PluginManifest) -> bool {
     manifest.has_capability(PluginCapability::TrainingPack)
         && !manifest.has_capability(PluginCapability::Template)
         && manifest.font_dirs.is_empty()
-}
-
-/// Reads a plugin-relative UTF-8 `.toml` file after rejecting path traversal and any symlinks
-/// along the path, verifying its canonical path stays strictly inside `dir`.
-fn read_plugin_toml_safe(dir: &Path, rel_path: &str, field_name: &str) -> Result<String> {
-    if rel_path.trim().is_empty() || rel_path.contains('\\') || rel_path.starts_with('/') {
-        return Err(PluginError::ZipSlip(rel_path.to_string()));
-    }
-    if !rel_path.to_ascii_lowercase().ends_with(".toml") {
-        return Err(PluginError::InvalidPackage(format!(
-            "{field_name} '{rel_path}' must be a .toml file"
-        )));
-    }
-    let rel = Path::new(rel_path);
-    if rel.is_absolute() {
-        return Err(PluginError::ZipSlip(rel_path.to_string()));
-    }
-    let canonical_dir = std::fs::canonicalize(dir).map_err(|e| {
-        PluginError::InvalidPackage(format!(
-            "failed to resolve plugin directory '{}': {e}",
-            dir.display()
-        ))
-    })?;
-    let mut current = canonical_dir.clone();
-    for comp in rel.components() {
-        match comp {
-            Component::CurDir => continue,
-            Component::Normal(part) => {
-                current.push(part);
-                let meta = std::fs::symlink_metadata(&current).map_err(|e| {
-                    PluginError::InvalidPackage(format!(
-                        "failed to read {field_name} '{rel_path}': {e}"
-                    ))
-                })?;
-                if meta.file_type().is_symlink() {
-                    return Err(PluginError::SymlinkEscape(format!(
-                        "{field_name} '{rel_path}' contains a symlink"
-                    )));
-                }
-            }
-            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
-                return Err(PluginError::ZipSlip(rel_path.to_string()));
-            }
-        }
-    }
-    let canonical_file = std::fs::canonicalize(&current).map_err(|e| {
-        PluginError::InvalidPackage(format!("failed to read {field_name} '{rel_path}': {e}"))
-    })?;
-    if !canonical_file.starts_with(&canonical_dir) {
-        return Err(PluginError::SymlinkEscape(format!(
-            "{field_name} '{rel_path}' escapes plugin directory"
-        )));
-    }
-    if !canonical_file.is_file() {
-        return Err(PluginError::InvalidPackage(format!(
-            "{field_name} '{rel_path}' is not a regular file"
-        )));
-    }
-    std::fs::read_to_string(&canonical_file).map_err(|e| {
-        PluginError::InvalidPackage(format!(
-            "failed to read UTF-8 {field_name} '{rel_path}': {e}"
-        ))
-    })
 }
 
 /// Validates that a plugin repository or download URL uses HTTPS,
@@ -2038,16 +1993,33 @@ pub fn validate_plugin_package_limits(dir: &Path, manifest: &PluginManifest) -> 
     {
         let mut pack_bytes: usize = 0;
         for st in &manifest.skill_trees {
-            let raw = read_plugin_toml_safe(&canonical_dir, &st.entry, "skill_trees[].entry")?;
+            let raw = crate::safe_fs::read_plugin_text_file_safe(
+                &canonical_dir,
+                &st.entry,
+                "skill_trees[].entry",
+                &[".toml"],
+                None,
+            )?;
             pack_bytes = pack_bytes.saturating_add(raw.len());
         }
         for ap in &manifest.achievement_packs {
-            let raw =
-                read_plugin_toml_safe(&canonical_dir, &ap.entry, "achievement_packs[].entry")?;
+            let raw = crate::safe_fs::read_plugin_text_file_safe(
+                &canonical_dir,
+                &ap.entry,
+                "achievement_packs[].entry",
+                &[".toml"],
+                None,
+            )?;
             pack_bytes = pack_bytes.saturating_add(raw.len());
         }
         for ps in &manifest.problem_sheets {
-            let raw = read_plugin_toml_safe(&canonical_dir, &ps.entry, "problem_sheets[].entry")?;
+            let raw = crate::safe_fs::read_plugin_text_file_safe(
+                &canonical_dir,
+                &ps.entry,
+                "problem_sheets[].entry",
+                &[".toml"],
+                None,
+            )?;
             pack_bytes = pack_bytes.saturating_add(raw.len());
         }
         if pack_bytes > xcpc_domain::MAX_TRAINING_PACK_BYTES {
