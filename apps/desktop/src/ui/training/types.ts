@@ -708,24 +708,6 @@ export function heatmapLevelColor(level: number, dark: boolean): string {
 
 // ── Time formatting ──────────────────────────────────────────────────────────
 
-export function formatUnixDateTime(unixSec: number): string {
-  if (!Number.isFinite(unixSec) || unixSec <= 0) return "";
-  const d = new Date(unixSec * 1000);
-  if (Number.isNaN(d.getTime())) return "";
-  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
-}
-
-const WEEKDAYS_ZH = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"] as const;
-const WEEKDAYS_EN = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
-
-export function formatContestStartBrief(unixSec: number, isEn = false): string {
-  if (!Number.isFinite(unixSec) || unixSec <= 0) return "";
-  const d = new Date(unixSec * 1000);
-  if (Number.isNaN(d.getTime())) return "";
-  const wd = (isEn ? WEEKDAYS_EN : WEEKDAYS_ZH)[d.getDay()];
-  return `${wd} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
-}
-
 export function formatDuration(durationSec: number, isEn = false): string {
   const mins = Math.max(0, Math.round(durationSec / 60));
   const totalHours = Math.floor(mins / 60);

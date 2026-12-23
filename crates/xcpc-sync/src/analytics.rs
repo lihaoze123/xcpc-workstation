@@ -1,7 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::str::FromStr;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use xcpc_domain::{
@@ -341,7 +340,7 @@ pub fn compute_training_dashboard_with_resolver(
     query: &TrainingDashboardQuery,
     resolver: &DifficultyResolver,
 ) -> Result<TrainingDashboard> {
-    let now_unix = query.now_unix.unwrap_or_else(current_unix_secs);
+    let now_unix = query.now_unix.unwrap_or_else(crate::current_unix_secs);
     let today_day = now_unix.div_euclid(SECS_PER_DAY);
     let (current_year, _, _) = days_to_ymd(today_day);
     let heatmap_year = query.heatmap_year.unwrap_or(current_year);
@@ -965,7 +964,7 @@ pub fn compute_training_dashboard_with_resolver(
 /// Aggregates synced contests across all platforms, computing `end_time` and `status`
 /// (`"running" | "upcoming" | "finished"`), ordered by `start_time` ascending.
 pub fn query_contests(db: &SyncDb, query: &ContestsQuery) -> Result<Vec<ContestCalendarItem>> {
-    let now_unix = query.now_unix.unwrap_or_else(current_unix_secs);
+    let now_unix = query.now_unix.unwrap_or_else(crate::current_unix_secs);
     let platform_filter = query
         .platform
         .as_deref()
@@ -1764,13 +1763,6 @@ pub fn list_recent_official_contests(
         out.truncate(max_items);
     }
     Ok(out)
-}
-
-fn current_unix_secs() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
 }
 
 fn build_summary_solved_set(summaries: &[crate::db::CachedSummary]) -> HashSet<(String, String)> {
