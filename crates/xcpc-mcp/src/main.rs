@@ -986,7 +986,6 @@ impl TimeWindowArg {
 enum TrainingStatusArg {
     Todo,
     Attempted,
-    #[value(alias = "upsolved")]
     Ac,
     Clear,
 }

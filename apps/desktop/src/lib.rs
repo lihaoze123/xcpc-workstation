@@ -3663,7 +3663,7 @@ impl Preview {
         self.app.practice_open_editor(dir, file).into()
     }
 
-    /// Records the problem as `ac` / `upsolved` in 做题.
+    /// Records the problem status (`todo` / `attempted` / `ac`) in 做题.
     pub fn practice_mark(&self, dir: String, status: String) -> JsonReportResultJs {
         self.app.practice_mark(dir, status).into()
     }

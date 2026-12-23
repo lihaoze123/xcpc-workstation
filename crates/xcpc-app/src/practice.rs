@@ -1191,7 +1191,7 @@ impl State {
         ok_json(&groups)
     }
 
-    /// Sets a 做题 problem's status (`todo` / `attempted` / `ac` / `upsolved` / `clear`).
+    /// Sets a 做题 problem's status (`todo` / `attempted` / `ac` / `clear`).
     pub fn training_practice_set_status(&self, key: &str, status: &str) -> ActionResult {
         let ws = match self.practice_workspace() {
             Ok(ws) => ws,

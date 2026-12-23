@@ -4745,6 +4745,9 @@ fn practice_mark_records_training_status() {
     let (_data, _ws, app) = practice_app("bench-mark");
     let opened = report(&app.practice_open(r#"{"target":"luogu:P1001","title":"A+B"}"#.into()));
     let dir = opened["dir"].as_str().unwrap().to_owned();
+    let bad = app.practice_mark(dir.clone(), "upsolved".into());
+    assert!(!bad.ok);
+    assert_eq!(bad.code.as_deref(), Some("invalid_status"));
     let marked = report(&app.practice_mark(dir, "ac".into()));
     assert_eq!(marked["log_key"], "luogu:p1001");
     let view = report(&app.training_practice());
