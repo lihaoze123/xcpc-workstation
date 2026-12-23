@@ -6,17 +6,20 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
 
 use tempfile::TempDir;
 use xcpc_judge::{
     AdoptSolutionOptions, AuditLintFinding, AuditOptions, AuditRiskLevel, BuildMode, BuildOptions,
-    ExternalContestMode, ExternalRunOptions, ProblemLintSummary, SanitizeOptions,
-    SanitizerAuditStatus, SanitizerStatus, SelfTestAuditStatus, Verdict, VerificationStatus,
-    adopt_external_solution, audit_contest, build_package, detect_toolchain, load_latest_report,
-    load_sanitizer_report, load_verified_report, render_contest_audit_markdown,
-    render_external_contest_markdown, render_external_problem_markdown, report_path_for,
-    run_external_solutions_for_contest, run_external_solutions_for_problem, sanitize_package,
-    sanitizer_report_path_for,
+    ExternalContestMode, ExternalRunOptions, ExternalSubmissionResult, JudgeError,
+    ProblemLintSummary, SanitizeOptions, SanitizerAuditStatus, SanitizerStatus,
+    SelfTestAuditStatus, Verdict, VerificationStatus, adopt_external_solution, audit_contest,
+    build_package, detect_toolchain, load_latest_report, load_sanitizer_report,
+    load_verified_report, render_contest_audit_markdown, render_external_contest_markdown,
+    render_external_problem_markdown, report_path_for, run_external_solutions_for_contest,
+    run_external_solutions_for_problem, sanitize_package, sanitizer_report_path_for,
 };
 use xcpc_storage::Workspace;
 
@@ -673,4 +676,345 @@ fn contest_limit_overrides_get_their_own_check() {
         audit.problems[0].verification_status,
         VerificationStatus::Fresh
     );
+}
+
+fn assert_submission_deterministic_eq(
+    serial: &ExternalSubmissionResult,
+    parallel: &ExternalSubmissionResult,
+) {
+    assert_eq!(serial.tester, parallel.tester);
+    assert_eq!(serial.problem_id, parallel.problem_id);
+    assert_eq!(serial.problem_label, parallel.problem_label);
+    assert_eq!(serial.file_path, parallel.file_path);
+    assert_eq!(serial.file_name, parallel.file_name);
+    assert_eq!(serial.verdict, parallel.verdict);
+    assert_eq!(serial.passed_tests, parallel.passed_tests);
+    assert_eq!(serial.total_tests, parallel.total_tests);
+    assert_eq!(serial.total_score, parallel.total_score);
+    assert_eq!(serial.max_score, parallel.max_score);
+    assert_eq!(serial.first_failure, parallel.first_failure);
+    assert_eq!(
+        serial.compile_error.is_some(),
+        parallel.compile_error.is_some()
+    );
+    assert_eq!(serial.cells.len(), parallel.cells.len());
+    for (sc, pc) in serial.cells.iter().zip(parallel.cells.iter()) {
+        assert_eq!(sc.test_index, pc.test_index);
+        assert_eq!(sc.test_name, pc.test_name);
+        assert_eq!(sc.solution, pc.solution);
+        assert_eq!(sc.verdict, pc.verdict);
+        assert_eq!(sc.checker_message, pc.checker_message);
+        assert_eq!(sc.score_ratio, pc.score_ratio);
+    }
+}
+
+fn create_multi_test_apb_package(ws: &Workspace, slug: &str, extra_gen_tests: usize) {
+    create_apb_package(ws, slug, false);
+    let toml_path = ws.root().join("problems").join(slug).join("problem.toml");
+    let mut toml = fs::read_to_string(&toml_path).unwrap();
+    for i in 2..=(extra_gen_tests + 1) {
+        toml.push_str(&format!(
+            "\n[[test]]\ngen = \"gen_pair\"\nargs = \"{} {}\"\nname = \"gen-{i}\"\n",
+            i * 10,
+            i * 20
+        ));
+    }
+    fs::write(&toml_path, toml).unwrap();
+}
+
+#[test]
+fn external_parallel_matches_serial_deterministically() {
+    if detect_toolchain(None).active.is_none() {
+        return;
+    }
+
+    let (_dir, ws, cache) = setup_workspace();
+    create_multi_test_apb_package(&ws, "apb-det-a", 3);
+    create_multi_test_apb_package(&ws, "apb-det-b", 3);
+    create_contest(&ws, "det-round", &[("A", "apb-det-a"), ("B", "apb-det-b")]);
+
+    let build_opts = BuildOptions {
+        mode: BuildMode::Verify,
+        cache_dir: Some(cache.path().to_path_buf()),
+        ..Default::default()
+    };
+    build_package(&ws, "apb-det-a", &build_opts, None, None).unwrap();
+    build_package(&ws, "apb-det-b", &build_opts, None, None).unwrap();
+
+    let ext_dir = TempDir::new().unwrap();
+    let ac_file = ext_dir.path().join("01_ac.cpp");
+    let wa_late_file = ext_dir.path().join("02_wa_late.cpp");
+    let wa_early_file = ext_dir.path().join("03_wa_early.cpp");
+    let ce_file = ext_dir.path().join("04_ce.cpp");
+    let unsupported_file = ext_dir.path().join("05_unsupported.py");
+
+    fs::write(
+        &ac_file,
+        "#include <iostream>\nint main(){long long a,b;if(std::cin>>a>>b)std::cout<<a+b<<'\\n';}\n",
+    )
+    .unwrap();
+    // Fails only on gen-2+ (a >= 20), so first_failure must deterministically point to gen-2.
+    fs::write(
+        &wa_late_file,
+        "#include <iostream>\nint main(){long long a,b;if(std::cin>>a>>b)std::cout<<(a>=20?a+b+7:a+b)<<'\\n';}\n",
+    )
+    .unwrap();
+    fs::write(
+        &wa_early_file,
+        "#include <iostream>\nint main(){long long a,b;if(std::cin>>a>>b)std::cout<<a+b+1<<'\\n';}\n",
+    )
+    .unwrap();
+    fs::write(&ce_file, "int main( { broken }\n").unwrap();
+    fs::write(&unsupported_file, "print(1 + 2)\n").unwrap();
+
+    let files = vec![
+        ac_file.clone(),
+        wa_late_file.clone(),
+        wa_early_file.clone(),
+        ce_file.clone(),
+        unsupported_file.clone(),
+    ];
+
+    let opts_serial = ExternalRunOptions {
+        auto_build: false,
+        cache_dir: Some(cache.path().to_path_buf()),
+        jobs: Some(1),
+        ..Default::default()
+    };
+    let opts_parallel = ExternalRunOptions {
+        auto_build: false,
+        cache_dir: Some(cache.path().to_path_buf()),
+        jobs: Some(4),
+        ..Default::default()
+    };
+
+    // Single-problem report comparison.
+    let rep_serial =
+        run_external_solutions_for_problem(&ws, "apb-det-a", &files, &opts_serial, None).unwrap();
+    let rep_parallel =
+        run_external_solutions_for_problem(&ws, "apb-det-a", &files, &opts_parallel, None).unwrap();
+
+    assert_eq!(rep_serial.problem_id, rep_parallel.problem_id);
+    assert_eq!(rep_serial.submissions.len(), rep_parallel.submissions.len());
+    assert_eq!(rep_serial.submissions.len(), 5);
+    assert_eq!(
+        rep_serial.submissions[1]
+            .first_failure
+            .as_ref()
+            .map(|f| f.test_name.as_str()),
+        Some("gen-2")
+    );
+    for (s, p) in rep_serial
+        .submissions
+        .iter()
+        .zip(rep_parallel.submissions.iter())
+    {
+        assert_submission_deterministic_eq(s, p);
+    }
+
+    // Whole-contest multi-tester report comparison.
+    let multi_dir = TempDir::new().unwrap();
+    fs::create_dir_all(multi_dir.path().join("alice")).unwrap();
+    fs::create_dir_all(multi_dir.path().join("bob")).unwrap();
+    fs::copy(&ac_file, multi_dir.path().join("alice/A.cpp")).unwrap();
+    fs::copy(&wa_late_file, multi_dir.path().join("alice/B.cpp")).unwrap();
+    fs::copy(&wa_early_file, multi_dir.path().join("bob/A-wrong.cpp")).unwrap();
+    fs::copy(&ce_file, multi_dir.path().join("bob/B-ce.cpp")).unwrap();
+    fs::copy(&ac_file, multi_dir.path().join("bob/unmatched.cpp")).unwrap();
+
+    let contest_serial =
+        run_external_solutions_for_contest(&ws, "det-round", multi_dir.path(), &opts_serial, None)
+            .unwrap();
+    let contest_parallel = run_external_solutions_for_contest(
+        &ws,
+        "det-round",
+        multi_dir.path(),
+        &opts_parallel,
+        None,
+    )
+    .unwrap();
+
+    assert_eq!(contest_serial.contest_id, contest_parallel.contest_id);
+    assert_eq!(contest_serial.contest_title, contest_parallel.contest_title);
+    assert_eq!(contest_serial.mode, contest_parallel.mode);
+    assert_eq!(contest_serial.problems, contest_parallel.problems);
+    assert_eq!(contest_serial.testers, contest_parallel.testers);
+    assert_eq!(contest_serial.unmatched, contest_parallel.unmatched);
+    assert_eq!(
+        contest_serial.submissions.len(),
+        contest_parallel.submissions.len()
+    );
+    for (s, p) in contest_serial
+        .submissions
+        .iter()
+        .zip(contest_parallel.submissions.iter())
+    {
+        assert_submission_deterministic_eq(s, p);
+    }
+}
+
+#[test]
+fn external_parallel_cancellation_stops_cleanly() {
+    if detect_toolchain(None).active.is_none() {
+        return;
+    }
+
+    let (_dir, ws, cache) = setup_workspace();
+    create_multi_test_apb_package(&ws, "apb-cancel", 5);
+
+    let build_opts = BuildOptions {
+        mode: BuildMode::Verify,
+        cache_dir: Some(cache.path().to_path_buf()),
+        ..Default::default()
+    };
+    build_package(&ws, "apb-cancel", &build_opts, None, None).unwrap();
+
+    let ext_dir = TempDir::new().unwrap();
+    let mut files = Vec::new();
+    for i in 0..4 {
+        let p = ext_dir.path().join(format!("slow_{i}.cpp"));
+        fs::write(
+            &p,
+            r#"#include <chrono>
+#include <iostream>
+#include <thread>
+int main() {
+    long long a, b;
+    if (std::cin >> a >> b) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        std::cout << (a + b) << '\n';
+    }
+    return 0;
+}
+"#,
+        )
+        .unwrap();
+        files.push(p);
+    }
+
+    let opts = ExternalRunOptions {
+        auto_build: false,
+        cache_dir: Some(cache.path().to_path_buf()),
+        jobs: Some(4),
+        ..Default::default()
+    };
+
+    // 1. Pre-cancelled flag stops immediately.
+    let pre_cancel = Arc::new(AtomicBool::new(true));
+    let pre_err =
+        run_external_solutions_for_problem(&ws, "apb-cancel", &files, &opts, Some(pre_cancel))
+            .unwrap_err();
+    assert!(
+        matches!(pre_err, JudgeError::Cancelled),
+        "expected Cancelled, got {pre_err:?}"
+    );
+
+    // 2. Mid-flight cancellation stops queued parallel work cleanly.
+    let cancel = Arc::new(AtomicBool::new(false));
+    let cancel_trigger = Arc::clone(&cancel);
+    let trigger = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        cancel_trigger.store(true, Ordering::Relaxed);
+    });
+
+    let mid_err =
+        run_external_solutions_for_problem(&ws, "apb-cancel", &files, &opts, Some(cancel))
+            .unwrap_err();
+    trigger.join().unwrap();
+    assert!(
+        matches!(mid_err, JudgeError::Cancelled),
+        "expected Cancelled during parallel run, got {mid_err:?}"
+    );
+}
+
+#[test]
+fn external_parallel_benchmark_speedup() {
+    if detect_toolchain(None).active.is_none() {
+        return;
+    }
+
+    let (_dir, ws, cache) = setup_workspace();
+    create_multi_test_apb_package(&ws, "apb-bench", 3);
+
+    let build_opts = BuildOptions {
+        mode: BuildMode::Verify,
+        cache_dir: Some(cache.path().to_path_buf()),
+        ..Default::default()
+    };
+    build_package(&ws, "apb-bench", &build_opts, None, None).unwrap();
+
+    let ext_dir = TempDir::new().unwrap();
+    let mut files = Vec::new();
+    for i in 0..4 {
+        let p = ext_dir.path().join(format!("bench_{i}.cpp"));
+        fs::write(
+            &p,
+            format!(
+                r#"#include <chrono>
+#include <iostream>
+#include <thread>
+int main() {{
+    long long a, b;
+    if (std::cin >> a >> b) {{
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        std::cout << (a + b + 0 * {i}) << '\n';
+    }}
+    return 0;
+}}
+"#
+            ),
+        )
+        .unwrap();
+        files.push(p);
+    }
+
+    let opts_serial = ExternalRunOptions {
+        auto_build: false,
+        cache_dir: Some(cache.path().to_path_buf()),
+        jobs: Some(1),
+        ..Default::default()
+    };
+    let opts_parallel = ExternalRunOptions {
+        auto_build: false,
+        cache_dir: Some(cache.path().to_path_buf()),
+        jobs: Some(4),
+        ..Default::default()
+    };
+
+    let t0 = Instant::now();
+    let rep_serial =
+        run_external_solutions_for_problem(&ws, "apb-bench", &files, &opts_serial, None).unwrap();
+    let serial_ms = t0.elapsed().as_millis();
+
+    let t1 = Instant::now();
+    let rep_parallel =
+        run_external_solutions_for_problem(&ws, "apb-bench", &files, &opts_parallel, None).unwrap();
+    let parallel_ms = t1.elapsed().as_millis();
+
+    eprintln!(
+        "[external_parallel_benchmark_speedup] serial(jobs=1)={serial_ms}ms, parallel(jobs=4)={parallel_ms}ms, speedup={:.2}x",
+        serial_ms as f64 / parallel_ms.max(1) as f64
+    );
+
+    assert_eq!(rep_serial.submissions.len(), 4);
+    assert_eq!(rep_parallel.submissions.len(), 4);
+    for (s, p) in rep_serial
+        .submissions
+        .iter()
+        .zip(rep_parallel.submissions.iter())
+    {
+        assert_eq!(s.verdict, Verdict::AC);
+        assert_submission_deterministic_eq(s, p);
+    }
+
+    if std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        >= 2
+    {
+        assert!(
+            parallel_ms * 100 < serial_ms * 75,
+            "expected jobs=4 ({parallel_ms}ms) to be significantly faster than jobs=1 ({serial_ms}ms)"
+        );
+    }
 }

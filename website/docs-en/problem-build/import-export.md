@@ -139,7 +139,8 @@ xcpc export domjudge problem a-plus-b --force
     ├── additional_file/
     │   ├── problem.pdf               # Statement PDF compiled from the active Typst template
     │   ├── <name>.h                  # Functional interactive: Headers (*.h / *.hpp)
-    │   └── sample_grader.cpp         # Functional interactive (optional): Sample grader
+    │   ├── sample_grader.cpp         # Functional interactive (optional): Sample grader
+    │   └── <attachment>              # Contestant attachments declared via [[attachment]] in problem.toml
     └── testdata/
         ├── config.yaml               # type, time, memory, checker/interactor, user_extra_files, and subtasks
         ├── checker.cpp               # Included for non-default built-in or custom checker.cpp
@@ -148,6 +149,14 @@ xcpc export domjudge problem a-plus-b --force
         ├── 01.in
         └── 01.out
     ```
+
+    - **Contestant attachments**: Declare local interactors, sample programs, or helper tools via `[[attachment]]` in `problem.toml` (or manage them under **Build → Attachments** in the desktop app) to bundle them automatically into `additional_file/`. Set the optional `name` field to specify a custom flat filename inside `additional_file/` (defaults to the basename of `file`). Source paths are strictly confined to the problem directory (rejecting symlinks and directories), collisions with `problem.pdf`, functional grader files, or other attachments are rejected, and editing `[[attachment]]` never invalidates a strictly verified package.
+
+        ```toml
+        [[attachment]]
+        file = "attachments/local_interactor.cpp"
+        name = "interactor.cpp"
+        ```
 
     - **Full OI subtask preservation**: When `[[subtask]]` is declared, the exporter writes the complete `subtasks` list into `testdata/config.yaml`, including `score`, scoring type (`min`/`sum`), prerequisite indices (`if`), and test case mappings (`cases`).
     - **Functional grader packaging**: When `grader/grader.cpp` exists, the exporter copies the judge grader and headers into `testdata/` (writing `user_extra_files` in `config.yaml` and wrapping `testdata/` headers with a guarded `#include "grader.cpp"` so standard Hydro single-file compilation works out of the box), places unmodified headers and the optional sample grader into `additional_file/` for contestant download, and emits `hydro_functional_grader_compile_hint` (preserving `type: interactive` when `interactor.cpp` also exists).

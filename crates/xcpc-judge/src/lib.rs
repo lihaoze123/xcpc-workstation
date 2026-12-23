@@ -50,15 +50,17 @@ pub use external::{
     run_external_solutions_for_contest, run_external_solutions_for_problem,
 };
 pub use ops::{
-    AddedTestInfo, InitPackageOptions, InitPackageResult, PackageFiles, PackageInspection,
-    PackageSolutionInfo, PackageSourceKind, StressOptions, StressResult, TestCasePreview,
-    add_generator_test, add_hand_test, create_package_source, delete_generator, delete_grader_dir,
-    delete_interactor, delete_package_source, delete_self_test, delete_solution, delete_subtask,
-    enable_grader_mode, init_package, init_package_with_options, inspect_package,
+    AddedTestInfo, InitPackageOptions, InitPackageResult, PackageAttachmentInfo, PackageFiles,
+    PackageInspection, PackageSolutionInfo, PackageSourceKind, StressOptions, StressResult,
+    TestCasePreview, add_generator_test, add_hand_test, add_package_attachment,
+    create_package_source, delete_generator, delete_grader_dir, delete_interactor,
+    delete_package_source, delete_self_test, delete_solution, delete_subtask, enable_grader_mode,
+    import_package_attachment, init_package, init_package_with_options, inspect_package,
     inspect_package_in, inspect_test_case, normalize_dirty_inputs, read_package_source,
-    remove_test_rule, rename_grader_header, set_package_checker, set_package_runs,
-    set_solution_config, set_solution_scoring, set_test_subtask, slug_to_c_ident, stress_package,
-    update_generator_test, upsert_subtask, validate_package_source_rel_path, write_package_source,
+    remove_package_attachment, remove_test_rule, rename_grader_header, set_package_checker,
+    set_package_runs, set_solution_config, set_solution_scoring, set_test_subtask, slug_to_c_ident,
+    stress_package, update_generator_test, update_package_attachment_name, upsert_subtask,
+    validate_package_source_rel_path, write_package_source,
 };
 pub use package::{
     CheckerSpec, DiscoveredSolution, ExpandedTest, PackageFreshness, TestSource, build_dir_for,
