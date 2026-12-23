@@ -2824,6 +2824,7 @@ fn cli_check_build_and_freeze_stage_profiles() {
         dirty_inputs: Vec::new(),
         self_tests: Vec::new(),
         tests: Vec::new(),
+        test_outputs: Vec::new(),
         solutions: Vec::new(),
         matrix: Vec::new(),
         gates: Vec::new(),
@@ -2986,12 +2987,31 @@ fn cli_check_build_and_freeze_stage_profiles() {
 
     // 4. Release stage & `contest freeze --strict`:
     //    Seed sanitizer failure + tight AC/TLE margin + large test file + missing independent AC.
+    let build_tests_dir = xcpc_judge::build_dir_for(&ws, "stage-cli").join("tests");
+    fs::create_dir_all(&build_tests_dir).unwrap();
+    let big_file = build_tests_dir.join("01.in");
+    let big_len = 21 * 1024 * 1024u64;
+    let f = fs::File::create(&big_file).unwrap();
+    f.set_len(big_len).unwrap();
+    let big_bytes = fs::read(&big_file).unwrap();
+    let sample_entry = xcpc_judge::TestOutputEntry {
+        relative_name: "001.in".to_owned(),
+        size_bytes: 4,
+        sha256: xcpc_storage::content_hash(b"1 2\n"),
+    };
+    let big_entry = xcpc_judge::TestOutputEntry {
+        relative_name: "01.in".to_owned(),
+        size_bytes: big_len,
+        sha256: xcpc_storage::content_hash(&big_bytes),
+    };
+
     let hash_now = xcpc_judge::compute_package_hash(&ws, "stage-cli").unwrap();
     let verified_path = xcpc_judge::verified_report_path_for(&ws, "stage-cli");
     let mut bad_verified = debug_report.clone();
     bad_verified.package_hash = hash_now.clone();
     bad_verified.mode = xcpc_judge::BuildMode::Verify;
     bad_verified.verified = true;
+    bad_verified.test_outputs = vec![sample_entry.clone(), big_entry];
     bad_verified.safety_margin = xcpc_judge::SafetyMargin {
         time_limit_ms: 1000,
         std_max_time_ms: 200,
@@ -3032,13 +3052,6 @@ fn cli_check_build_and_freeze_stage_profiles() {
         next_steps: Vec::new(),
     };
     fs::write(&san_path, serde_json::to_vec_pretty(&san_fail).unwrap()).unwrap();
-
-    // Create a large test file (>20 MiB) in build/problems/stage-cli/tests/01.in
-    let build_tests_dir = xcpc_judge::build_dir_for(&ws, "stage-cli").join("tests");
-    fs::create_dir_all(&build_tests_dir).unwrap();
-    let big_file = build_tests_dir.join("01.in");
-    let f = fs::File::create(&big_file).unwrap();
-    f.set_len(21 * 1024 * 1024).unwrap();
 
     // `xcpc --read-only check contest stage-round --stage release --json` exits 1 with all failing codes.
     let rel_check = run_xcpc(
@@ -3109,6 +3122,7 @@ fn cli_check_build_and_freeze_stage_profiles() {
     let clean_hash = xcpc_judge::compute_package_hash(&ws, "stage-cli").unwrap();
     let mut clean_verified = bad_verified;
     clean_verified.package_hash = clean_hash.clone();
+    clean_verified.test_outputs = vec![sample_entry];
     clean_verified.safety_margin = xcpc_judge::SafetyMargin {
         time_limit_ms: 1000,
         std_max_time_ms: 100,
