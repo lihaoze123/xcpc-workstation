@@ -1145,6 +1145,30 @@ impl State {
             .map_err(|err| JsonReportResultJs::from_sync_error(&err))
     }
 
+    pub(crate) fn resolve_skill_node_names(
+        &self,
+        ws: Option<&Workspace>,
+    ) -> Result<Vec<(String, LocalizedText)>, JsonReportResultJs> {
+        let dir = self
+            .effective_data_dir()
+            .map_err(|err| JsonReportResultJs::err("data_dir", err))?;
+        let (plugin_presets, plugin_overlays, _) = load_plugin_progression_packs(&dir);
+        let ws_config = match ws {
+            Some(ws) => read_progression_config(ws)
+                .map_err(|err| JsonReportResultJs::from_sync_error(&err))?,
+            None => xcpc_domain::ProgressionConfig::default(),
+        };
+        let resolved =
+            resolve_progression_definitions(None, &plugin_presets, &plugin_overlays, &ws_config)
+                .map_err(|err| JsonReportResultJs::from_sync_error(&err))?;
+        Ok(resolved
+            .tree
+            .nodes
+            .into_iter()
+            .map(|n| (n.id, n.name))
+            .collect())
+    }
+
     pub fn training_progression(&self, preset: Option<String>) -> JsonReportResultJs {
         match self.compute_current_progression(preset) {
             Ok(progression) => match serde_json::to_string(&progression) {
