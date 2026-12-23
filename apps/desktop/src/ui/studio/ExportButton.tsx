@@ -78,13 +78,13 @@ export function ExportButton(props: {
         id: "statements",
         label: t("export.statements"),
         icon: "fileDown",
-        keys: props.book === "statements" ? "mod+e" : undefined,
+        keys: props.book === "statements" ? "mod+shift+e" : undefined,
       },
       {
         id: "editorial",
         label: t("export.editorial"),
         icon: "fileDown",
-        keys: props.book === "editorial" ? "mod+e" : undefined,
+        keys: props.book === "editorial" ? "mod+shift+e" : undefined,
       },
       {
         id: "reveal",

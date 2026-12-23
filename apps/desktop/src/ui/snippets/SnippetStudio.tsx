@@ -276,7 +276,7 @@ export function SnippetStudio(props: { active: boolean }) {
     {
       escape: () => props.active && handleBack(),
       "mod+s": () => props.active && flushSave(),
-      "mod+i": () => props.active && infoOpen.set(!infoOpen()),
+      "mod+shift+i": () => props.active && infoOpen.set(!infoOpen()),
     },
     { when: "always" },
   );
@@ -422,7 +422,7 @@ export function SnippetStudio(props: { active: boolean }) {
             <IconBtn
               testID="snippet-info-toggle"
               icon="panelRight"
-              tooltip={tip(t("palette.action.properties"), "mod+i")}
+              tooltip={tip(t("palette.action.properties"), "mod+shift+i")}
               tone={infoOpen() ? "foreground" : "secondary-foreground"}
               onPress={() => infoOpen.set(!infoOpen())}
             />
