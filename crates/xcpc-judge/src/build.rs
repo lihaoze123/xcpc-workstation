@@ -132,22 +132,27 @@ pub struct BatchBuildReport {
     pub items: Vec<BatchBuildItemResult>,
 }
 
-/// Builds and/or strictly verifies multiple problem packages strictly sequentially.
-///
-/// Deduplicates `slugs` preserving caller order, pre-checks workspace writability and active
-/// compiler once upfront, skips pure-publishing problems (`not_a_package`), and supports
-/// cooperative cancellation via `cancel`.
-pub fn build_packages_batch(
+/// Shared sequential batch driver used by [`build_packages_batch`] and
+/// [`crate::sanitize::sanitize_packages_batch`].
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_packages_batch(
     ws: &Workspace,
     slugs: &[String],
-    opts: &BuildOptions,
+    cxx_override: Option<&Path>,
     cancel: Option<Arc<AtomicBool>>,
     progress: Option<&(dyn Fn(BatchBuildEvent) + Send + Sync)>,
+    format_skip_message: impl Fn(&str) -> String,
+    emit_problem_finished_on_midflight_cancel: bool,
+    run_problem: impl Fn(
+        &str,
+        Option<Arc<AtomicBool>>,
+        Option<ProgressCallback<'_>>,
+    ) -> Result<BatchBuildItemResult>,
 ) -> Result<BatchBuildReport> {
     if ws.is_read_only() {
         return Err(JudgeError::Storage(xcpc_storage::Error::ReadOnly));
     }
-    resolve_active_compiler(opts.cxx_override.as_deref())?;
+    resolve_active_compiler(cxx_override)?;
 
     let mut seen = HashSet::with_capacity(slugs.len());
     let unique_slugs: Vec<String> = slugs
@@ -249,9 +254,7 @@ pub fn build_packages_batch(
                 verified: false,
                 elapsed_ms: item_start.elapsed().as_millis() as u64,
                 code: Some("not_a_package".to_owned()),
-                message: Some(format!(
-                    "题目「{slug}」为纯出版题（未配置题目包），已跳过。"
-                )),
+                message: Some(format_skip_message(slug)),
             };
             skipped += 1;
             emit(BatchBuildEvent::ProblemFinished {
@@ -282,37 +285,15 @@ pub fn build_packages_batch(
         let inner_progress: Option<ProgressCallback<'_>> =
             progress.map(|_| &wrapped_cb as ProgressCallback<'_>);
 
-        match build_package(ws, slug, opts, cancel.clone(), inner_progress) {
-            Ok(report) => {
-                let elapsed_ms = item_start.elapsed().as_millis() as u64;
-                let item = if report.ok {
-                    passed += 1;
-                    BatchBuildItemResult {
-                        problem_id: slug.clone(),
-                        status: BatchBuildItemStatus::Passed,
-                        verified: report.verified,
-                        elapsed_ms,
-                        code: None,
-                        message: None,
-                    }
-                } else {
-                    failed += 1;
-                    let msg = report
-                        .gates
-                        .iter()
-                        .find(|g| g.status == GateStatus::Fail)
-                        .map(|g| format!("{}：{}", g.title, g.message))
-                        .or_else(|| report.diagnostics.first().cloned())
-                        .unwrap_or_else(|| "题目包构建未通过验收门禁。".to_owned());
-                    BatchBuildItemResult {
-                        problem_id: slug.clone(),
-                        status: BatchBuildItemStatus::Failed,
-                        verified: false,
-                        elapsed_ms,
-                        code: Some("build_failed".to_owned()),
-                        message: Some(msg),
-                    }
-                };
+        match run_problem(slug, cancel.clone(), inner_progress) {
+            Ok(mut item) => {
+                item.elapsed_ms = item_start.elapsed().as_millis() as u64;
+                match item.status {
+                    BatchBuildItemStatus::Passed => passed += 1,
+                    BatchBuildItemStatus::Skipped => skipped += 1,
+                    BatchBuildItemStatus::Failed | BatchBuildItemStatus::Error => failed += 1,
+                    BatchBuildItemStatus::Cancelled => cancelled_count += 1,
+                }
                 emit(BatchBuildEvent::ProblemFinished {
                     item: item.clone(),
                     index,
@@ -322,23 +303,28 @@ pub fn build_packages_batch(
             }
             Err(JudgeError::Cancelled) => {
                 was_cancelled = true;
-                let item = BatchBuildItemResult {
-                    problem_id: slug.clone(),
-                    status: BatchBuildItemStatus::Cancelled,
-                    verified: false,
-                    elapsed_ms: item_start.elapsed().as_millis() as u64,
-                    code: Some(JudgeError::Cancelled.code().to_owned()),
-                    message: Some(JudgeError::Cancelled.human_message()),
+                let remaining_start = if emit_problem_finished_on_midflight_cancel {
+                    let item = BatchBuildItemResult {
+                        problem_id: slug.clone(),
+                        status: BatchBuildItemStatus::Cancelled,
+                        verified: false,
+                        elapsed_ms: item_start.elapsed().as_millis() as u64,
+                        code: Some(JudgeError::Cancelled.code().to_owned()),
+                        message: Some(JudgeError::Cancelled.human_message()),
+                    };
+                    cancelled_count += 1;
+                    emit(BatchBuildEvent::ProblemFinished {
+                        item: item.clone(),
+                        index,
+                        total,
+                    });
+                    items.push(item);
+                    index + 1
+                } else {
+                    index
                 };
-                cancelled_count += 1;
-                emit(BatchBuildEvent::ProblemFinished {
-                    item: item.clone(),
-                    index,
-                    total,
-                });
-                items.push(item);
 
-                for rem_slug in &unique_slugs[(index + 1)..] {
+                for rem_slug in &unique_slugs[remaining_start..] {
                     cancelled_count += 1;
                     items.push(BatchBuildItemResult {
                         problem_id: rem_slug.clone(),
@@ -396,6 +382,59 @@ pub fn build_packages_batch(
         elapsed_ms,
         items,
     })
+}
+
+/// Builds and/or strictly verifies multiple problem packages strictly sequentially.
+///
+/// Deduplicates `slugs` preserving caller order, pre-checks workspace writability and active
+/// compiler once upfront, skips pure-publishing problems (`not_a_package`), and supports
+/// cooperative cancellation via `cancel`.
+pub fn build_packages_batch(
+    ws: &Workspace,
+    slugs: &[String],
+    opts: &BuildOptions,
+    cancel: Option<Arc<AtomicBool>>,
+    progress: Option<&(dyn Fn(BatchBuildEvent) + Send + Sync)>,
+) -> Result<BatchBuildReport> {
+    run_packages_batch(
+        ws,
+        slugs,
+        opts.cxx_override.as_deref(),
+        cancel,
+        progress,
+        |slug| format!("题目「{slug}」为纯出版题（未配置题目包），已跳过。"),
+        true,
+        |slug, item_cancel, inner_progress| {
+            let report = build_package(ws, slug, opts, item_cancel, inner_progress)?;
+            let item = if report.ok {
+                BatchBuildItemResult {
+                    problem_id: slug.to_owned(),
+                    status: BatchBuildItemStatus::Passed,
+                    verified: report.verified,
+                    elapsed_ms: 0,
+                    code: None,
+                    message: None,
+                }
+            } else {
+                let msg = report
+                    .gates
+                    .iter()
+                    .find(|g| g.status == GateStatus::Fail)
+                    .map(|g| format!("{}：{}", g.title, g.message))
+                    .or_else(|| report.diagnostics.first().cloned())
+                    .unwrap_or_else(|| "题目包构建未通过验收门禁。".to_owned());
+                BatchBuildItemResult {
+                    problem_id: slug.to_owned(),
+                    status: BatchBuildItemStatus::Failed,
+                    verified: false,
+                    elapsed_ms: 0,
+                    code: Some("build_failed".to_owned()),
+                    message: Some(msg),
+                }
+            };
+            Ok(item)
+        },
+    )
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
