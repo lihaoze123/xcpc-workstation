@@ -6,9 +6,9 @@ use std::path::Path;
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 use xcpc_domain::{
-    ContestItem, ContestMeta, ExpectVerdict, Language, Limits, MAX_GROUP_NAME_CHARS, PackageConfig,
-    ProblemMeta, SolutionSpec, Source, SubtaskScoring, SubtaskSpec, TestSpec, check_id,
-    label_for_index, normalize_group_name,
+    AttachmentSpec, ContestItem, ContestMeta, ExpectVerdict, Language, Limits,
+    MAX_GROUP_NAME_CHARS, PackageConfig, ProblemMeta, SolutionSpec, Source, SubtaskScoring,
+    SubtaskSpec, TestSpec, check_id, label_for_index, normalize_group_name,
 };
 use xcpc_judge::is_standard_checker;
 use xcpc_storage::Workspace;
@@ -367,24 +367,53 @@ fn stage_polygon_problem(
         title = t;
     }
 
-    // 3. Generators (`<files><executables>`).
+    // 3. Resources (`<files><resources>`) & attachments (`<files><attachments>`).
+    stage_resources(zip, xml, &prob_dir, staged, warnings);
+    let attachment_specs = stage_attachments(zip, xml, &prob_dir, staged, warnings);
+
+    // 4. Generators (`<files><executables>`).
     let mut cpp_generators: HashSet<String> = HashSet::new();
-    let mut generators_count = 0usize;
+    let mut seen_gen_paths: HashSet<String> = HashSet::new();
+    let mut used_gen_files: HashSet<String> = HashSet::new();
+    let mut used_gen_stems: HashSet<String> = HashSet::new();
     for exe in &xml.executables {
+        if !seen_gen_paths.insert(exe.path.clone()) {
+            continue;
+        }
         let Some(bytes) = zip.get_bytes(&exe.path) else {
             continue;
         };
-        let fname = file_name_of(&exe.path);
-        let stem = Path::new(&fname)
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or(&fname)
-            .to_owned();
+        let orig_fname = file_name_of(&exe.path);
+        let is_cpp = is_cpp_source(&exe.source_type, &exe.path);
+        let (fname, stem, collided) = disambiguate_staged_name(
+            &orig_fname,
+            &used_gen_files,
+            if is_cpp { Some(&used_gen_stems) } else { None },
+            |name| {
+                Path::new(name)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or(name)
+                    .to_owned()
+            },
+        );
+        used_gen_files.insert(fname.clone());
         let dest = format!("{prob_dir}/generators/{fname}");
         staged.insert(dest.clone(), bytes.to_vec());
-        generators_count += 1;
 
-        if is_cpp_source(&exe.source_type, &exe.path) {
+        if collided {
+            warnings.push(PackageWarning::with_path(
+                "generator_name_collision",
+                format!(
+                    "generator `{}` collided with an existing generator filename or stem; staged as `{fname}`",
+                    exe.path
+                ),
+                dest.clone(),
+            ));
+        }
+
+        if is_cpp {
+            used_gen_stems.insert(stem.clone());
             cpp_generators.insert(stem);
         } else {
             warnings.push(PackageWarning::with_path(
@@ -397,13 +426,16 @@ fn stage_polygon_problem(
             ));
         }
     }
+    let generators_count = used_gen_files.len();
 
-    // 4. Samples, `[[subtask]]`, and `[[test]]` specs.
+    // 5. Samples, `[[subtask]]`, and `[[test]]` specs.
     let mut samples_count = 0usize;
     let mut test_specs: Vec<TestSpec> = Vec::new();
     let mut non_sample_group_counts: BTreeMap<String, usize> = BTreeMap::new();
     let mut non_sample_group_points: BTreeMap<String, f64> = BTreeMap::new();
+    let mut sample_group_points: BTreeMap<String, f64> = BTreeMap::new();
     let mut sample_only_groups: HashSet<String> = HashSet::new();
+    let mut staged_group_samples: Vec<(String, String, Option<f64>)> = Vec::new();
     let has_defined_groups = !xml.groups.is_empty();
 
     for (idx0, test) in xml.tests.iter().enumerate() {
@@ -414,14 +446,24 @@ fn stage_polygon_problem(
         if test.sample {
             samples_count += 1;
             let stem = format!("{samples_count:02}");
-            if let Some(in_bytes) = zip.get_bytes(&in_zip) {
-                staged.insert(format!("{prob_dir}/samples/{stem}.in"), in_bytes.to_vec());
-            }
+            let sample_rel = format!("samples/{stem}.in");
+            let has_in = if let Some(in_bytes) = zip.get_bytes(&in_zip) {
+                staged.insert(format!("{prob_dir}/{sample_rel}"), in_bytes.to_vec());
+                true
+            } else {
+                false
+            };
             if let Some(ans_bytes) = zip.get_bytes(&ans_zip) {
                 staged.insert(format!("{prob_dir}/samples/{stem}.ans"), ans_bytes.to_vec());
             }
             if let Some(ref g) = test.group {
                 sample_only_groups.insert(g.clone());
+                if let Some(pts) = test.points {
+                    *sample_group_points.entry(g.clone()).or_insert(0.0) += pts;
+                }
+                if has_defined_groups && has_in {
+                    staged_group_samples.push((sample_rel, g.clone(), test.points));
+                }
             }
             continue;
         }
@@ -448,7 +490,7 @@ fn stage_polygon_problem(
             && cpp_generators.contains(gen_name)
         {
             let args = if tokens.len() > 1 {
-                Some(cmd[gen_name.len()..].trim().to_owned())
+                shlex::try_join(tokens[1..].iter().map(String::as_str)).ok()
             } else {
                 None
             };
@@ -503,7 +545,10 @@ fn stage_polygon_problem(
         .iter()
         .filter(|g| {
             let non_sample_cnt = non_sample_group_counts.get(&g.name).copied().unwrap_or(0);
-            let pts = g.points.unwrap_or(0.0);
+            let pts = g
+                .points
+                .or_else(|| sample_group_points.get(&g.name).copied())
+                .unwrap_or(0.0);
             non_sample_cnt == 0 && pts == 0.0 && sample_only_groups.contains(&g.name)
         })
         .map(|g| g.name.clone())
@@ -516,7 +561,17 @@ fn stage_polygon_problem(
         .map(|g| {
             let raw_points = g
                 .points
-                .or_else(|| non_sample_group_points.get(&g.name).copied())
+                .or_else(|| {
+                    match (
+                        non_sample_group_points.get(&g.name).copied(),
+                        sample_group_points.get(&g.name).copied(),
+                    ) {
+                        (Some(a), Some(b)) => Some(a + b),
+                        (Some(a), None) => Some(a),
+                        (None, Some(b)) => Some(b),
+                        (None, None) => None,
+                    }
+                })
                 .unwrap_or(0.0);
             let score = if raw_points.is_finite() && raw_points > 0.0 {
                 raw_points.round() as u32
@@ -542,6 +597,27 @@ fn stage_polygon_problem(
         })
         .collect();
 
+    // Include staged sample tests in `test_specs` when they belong to a kept sample-only
+    // scored group (so Hydro `config.yaml` never emits an empty `cases:` block) or carry
+    // explicit per-test points.
+    let kept_subtasks: HashSet<&str> = subtask_specs.iter().map(|s| s.id.as_str()).collect();
+    for (sample_rel, group_name, pts) in &staged_group_samples {
+        if kept_subtasks.contains(group_name.as_str())
+            && (non_sample_group_counts
+                .get(group_name)
+                .copied()
+                .unwrap_or(0)
+                == 0
+                || pts.is_some_and(|p| p > 0.0))
+        {
+            test_specs.push(TestSpec {
+                file: Some(sample_rel.clone()),
+                subtask: Some(group_name.clone()),
+                ..Default::default()
+            });
+        }
+    }
+
     // Fallback: if no samples were marked in problem.xml, look for `statement-sections/<lang>/example.NN`.
     if samples_count == 0 {
         samples_count = stage_statement_section_examples(zip, &prob_dir, staged);
@@ -558,18 +634,41 @@ fn stage_polygon_problem(
 
     // 8. Solutions (`<assets><solutions>`).
     let mut solutions_map: BTreeMap<String, SolutionSpec> = BTreeMap::new();
-    let mut solutions_count = 0usize;
+    let mut seen_sol_paths: HashSet<String> = HashSet::new();
+    let mut used_sol_files: HashSet<String> = HashSet::new();
+    let mut used_sol_stems: HashSet<String> = HashSet::new();
     let mut has_main = false;
     for sol in &xml.solutions {
+        if !seen_sol_paths.insert(sol.path.clone()) {
+            continue;
+        }
         let Some(bytes) = zip.get_bytes(&sol.path) else {
             continue;
         };
-        let fname = file_name_of(&sol.path);
+        let orig_fname = file_name_of(&sol.path);
+        let is_cpp = is_cpp_source(&sol.source_type, &sol.path);
+        let (fname, logical_stem, collided) = disambiguate_staged_name(
+            &orig_fname,
+            &used_sol_files,
+            if is_cpp { Some(&used_sol_stems) } else { None },
+            solution_logical_stem,
+        );
+        used_sol_files.insert(fname.clone());
         let dest = format!("{prob_dir}/solutions/{fname}");
         staged.insert(dest.clone(), bytes.to_vec());
-        solutions_count += 1;
 
-        if !is_cpp_source(&sol.source_type, &sol.path) {
+        if collided {
+            warnings.push(PackageWarning::with_path(
+                "solution_name_collision",
+                format!(
+                    "solution `{}` collided with an existing solution filename or logical stem; staged as `{fname}`",
+                    sol.path
+                ),
+                dest.clone(),
+            ));
+        }
+
+        if !is_cpp {
             warnings.push(PackageWarning::with_path(
                 "non_cpp_program",
                 format!(
@@ -581,14 +680,7 @@ fn stage_polygon_problem(
             continue;
         }
 
-        let logical_stem = xcpc_judge::SourceLanguage::logical_stem(Path::new(&fname))
-            .unwrap_or_else(|| {
-                Path::new(&fname)
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or(&fname)
-                    .to_owned()
-            });
+        used_sol_stems.insert(logical_stem.clone());
         let (is_main, expect) = map_polygon_solution_tag(&sol.tag);
         let main_flag = if is_main && !has_main {
             has_main = true;
@@ -607,6 +699,7 @@ fn stage_polygon_problem(
             },
         );
     }
+    let solutions_count = used_sol_files.len();
 
     // 9. Build and serialize `problem.toml`.
     let package_checker = if has_interactor && xml.checker.is_none() {
@@ -623,6 +716,7 @@ fn stage_polygon_problem(
             checker: package_checker,
             runs: xml.run_count,
         }),
+        attachment: attachment_specs,
         subtask: subtask_specs.clone(),
         test: test_specs.clone(),
         solutions: solutions_map,
@@ -956,60 +1050,270 @@ fn stage_validator(
     staged: &mut BTreeMap<String, Vec<u8>>,
     warnings: &mut Vec<PackageWarning>,
 ) -> bool {
-    let Some(val) = xml.validators.first() else {
-        return false;
-    };
-    let Some(bytes) = zip.get_bytes(&val.source_path) else {
+    let Some(primary) = xml.validators.first() else {
         return false;
     };
 
-    if !is_cpp_source(&val.source_type, &val.source_path) {
-        let fname = file_name_of(&val.source_path);
-        let dest = format!("{prob_dir}/{fname}");
-        staged.insert(dest.clone(), bytes.to_vec());
-        warnings.push(PackageWarning::with_path(
-            "non_cpp_program",
-            format!(
-                "non-C++ validator `{fname}` (type={:?}) was preserved but cannot be executed by xcpc-judge",
-                val.source_type
-            ),
-            dest,
-        ));
-        return false;
-    }
-
-    staged.insert(format!("{prob_dir}/validator.cpp"), bytes.to_vec());
-
-    if let Some(ref ts) = val.testset {
-        let mut valid_idx = 0usize;
-        let mut invalid_idx = 0usize;
-        for (i0, verdict) in ts.verdicts.iter().enumerate() {
-            let idx = i0 + 1;
-            let in_key = format_printf_pattern(&ts.input_pattern, idx);
-            let Some(in_b) = zip.get_bytes(&in_key) else {
-                continue;
-            };
-            match verdict.as_str() {
-                "valid" => {
-                    valid_idx += 1;
-                    staged.insert(
-                        format!("{prob_dir}/tests/validator/valid/{valid_idx:02}.in"),
-                        in_b.to_vec(),
-                    );
-                }
-                "invalid" => {
-                    invalid_idx += 1;
-                    staged.insert(
-                        format!("{prob_dir}/tests/validator/invalid/{invalid_idx:02}.in"),
-                        in_b.to_vec(),
-                    );
-                }
-                _ => {}
-            }
+    let mut has_primary = false;
+    if let Some(bytes) = zip.get_bytes(&primary.source_path) {
+        if !is_cpp_source(&primary.source_type, &primary.source_path) {
+            let fname = file_name_of(&primary.source_path);
+            let dest = format!("{prob_dir}/{fname}");
+            staged.insert(dest.clone(), bytes.to_vec());
+            warnings.push(PackageWarning::with_path(
+                "non_cpp_program",
+                format!(
+                    "non-C++ validator `{fname}` (type={:?}) was preserved but cannot be executed by xcpc-judge",
+                    primary.source_type
+                ),
+                dest,
+            ));
+        } else {
+            staged.insert(format!("{prob_dir}/validator.cpp"), bytes.to_vec());
+            stage_validator_testset(zip, primary, &format!("{prob_dir}/tests/validator"), staged);
+            has_primary = true;
         }
     }
 
-    true
+    // Preserve any additional validators beyond the primary one and warn that only the
+    // primary validator runs automatically.
+    let mut used_extra_names: HashSet<String> = HashSet::new();
+    for (extra_idx, val) in xml.validators.iter().enumerate().skip(1) {
+        let Some(bytes) = zip.get_bytes(&val.source_path) else {
+            continue;
+        };
+        let orig_fname = file_name_of(&val.source_path);
+        let (fname, _, _) = disambiguate_staged_name(&orig_fname, &used_extra_names, None, |n| {
+            Path::new(n)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or(n)
+                .to_owned()
+        });
+        used_extra_names.insert(fname.clone());
+        let rel_dest = format!("validators/{fname}");
+        let dest = format!("{prob_dir}/{rel_dest}");
+        staged.insert(dest.clone(), bytes.to_vec());
+        stage_validator_testset(
+            zip,
+            val,
+            &format!("{prob_dir}/tests/validator-{}", extra_idx + 1),
+            staged,
+        );
+        warnings.push(PackageWarning::with_path(
+            "multiple_validators",
+            format!(
+                "additional validator `{}` was staged to `{rel_dest}`, but only the primary validator runs automatically",
+                val.source_path
+            ),
+            dest,
+        ));
+    }
+
+    has_primary
+}
+
+fn stage_validator_testset(
+    zip: &SafeZipContents,
+    val: &PolygonValidator,
+    base_dir: &str,
+    staged: &mut BTreeMap<String, Vec<u8>>,
+) {
+    let Some(ref ts) = val.testset else {
+        return;
+    };
+    let mut valid_idx = 0usize;
+    let mut invalid_idx = 0usize;
+    for (i0, verdict) in ts.verdicts.iter().enumerate() {
+        let idx = i0 + 1;
+        let in_key = format_printf_pattern(&ts.input_pattern, idx);
+        let Some(in_b) = zip.get_bytes(&in_key) else {
+            continue;
+        };
+        match verdict.as_str() {
+            "valid" => {
+                valid_idx += 1;
+                staged.insert(format!("{base_dir}/valid/{valid_idx:02}.in"), in_b.to_vec());
+            }
+            "invalid" => {
+                invalid_idx += 1;
+                staged.insert(
+                    format!("{base_dir}/invalid/{invalid_idx:02}.in"),
+                    in_b.to_vec(),
+                );
+            }
+            _ => {}
+        }
+    }
+}
+
+fn stage_resources(
+    zip: &SafeZipContents,
+    xml: &PolygonProblemXml,
+    prob_dir: &str,
+    staged: &mut BTreeMap<String, Vec<u8>>,
+    warnings: &mut Vec<PackageWarning>,
+) {
+    let mut seen_paths: HashSet<String> = HashSet::new();
+    let mut used_resource_files: HashSet<String> = HashSet::new();
+    for res in &xml.resources {
+        if !seen_paths.insert(res.path.clone()) {
+            continue;
+        }
+        let Some(bytes) = zip.get_bytes(&res.path) else {
+            continue;
+        };
+        let orig_fname = file_name_of(&res.path);
+        if orig_fname == "testlib.h" {
+            let dest = format!("{prob_dir}/testlib.h");
+            staged.entry(dest).or_insert_with(|| bytes.to_vec());
+            continue;
+        }
+
+        let (fname, _, collided) =
+            disambiguate_staged_name(&orig_fname, &used_resource_files, None, |n| {
+                Path::new(n)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or(n)
+                    .to_owned()
+            });
+        used_resource_files.insert(fname.clone());
+        let dest = format!("{prob_dir}/resources/{fname}");
+        staged.insert(dest.clone(), bytes.to_vec());
+
+        if collided {
+            warnings.push(PackageWarning::with_path(
+                "resource_name_collision",
+                format!(
+                    "resource `{}` collided with an existing resource filename; staged as `resources/{fname}`",
+                    res.path
+                ),
+                dest.clone(),
+            ));
+        }
+
+        if is_cpp_header(&res.file_type, &res.path) {
+            warnings.push(PackageWarning::with_path(
+                "resource_header_include_check",
+                format!(
+                    "custom resource header `{orig_fname}` was staged to `resources/{fname}`; verify `#include` paths if problem sources include it"
+                ),
+                dest,
+            ));
+        }
+    }
+}
+
+fn stage_attachments(
+    zip: &SafeZipContents,
+    xml: &PolygonProblemXml,
+    prob_dir: &str,
+    staged: &mut BTreeMap<String, Vec<u8>>,
+    warnings: &mut Vec<PackageWarning>,
+) -> Vec<AttachmentSpec> {
+    let mut seen_paths: HashSet<String> = HashSet::new();
+    let mut used_attachment_files: HashSet<String> = HashSet::new();
+    let mut out = Vec::new();
+    for att in &xml.attachments {
+        if !seen_paths.insert(att.path.clone()) {
+            continue;
+        }
+        let Some(bytes) = zip.get_bytes(&att.path) else {
+            continue;
+        };
+        let orig_fname = file_name_of(&att.path);
+        let (fname, _, collided) =
+            disambiguate_staged_name(&orig_fname, &used_attachment_files, None, |n| {
+                Path::new(n)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or(n)
+                    .to_owned()
+            });
+        used_attachment_files.insert(fname.clone());
+        let rel = format!("attachments/{fname}");
+        let dest = format!("{prob_dir}/{rel}");
+        staged.insert(dest.clone(), bytes.to_vec());
+
+        if collided {
+            warnings.push(PackageWarning::with_path(
+                "attachment_name_collision",
+                format!(
+                    "attachment `{}` collided with an existing attachment filename; staged as `{rel}`",
+                    att.path
+                ),
+                dest,
+            ));
+        }
+
+        out.push(AttachmentSpec {
+            file: rel,
+            name: None,
+        });
+    }
+    out
+}
+
+fn solution_logical_stem(fname: &str) -> String {
+    xcpc_judge::SourceLanguage::logical_stem(Path::new(fname)).unwrap_or_else(|| {
+        Path::new(fname)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or(fname)
+            .to_owned()
+    })
+}
+
+fn disambiguate_staged_name<F>(
+    orig_fname: &str,
+    used_files: &HashSet<String>,
+    used_stems: Option<&HashSet<String>>,
+    stem_of: F,
+) -> (String, String, bool)
+where
+    F: Fn(&str) -> String,
+{
+    let orig_stem = stem_of(orig_fname);
+    let collides =
+        used_files.contains(orig_fname) || used_stems.is_some_and(|s| s.contains(&orig_stem));
+    if !collides {
+        return (orig_fname.to_owned(), orig_stem, false);
+    }
+
+    let path = Path::new(orig_fname);
+    let base_stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(orig_fname);
+    let ext_suffix = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| format!(".{e}"))
+        .unwrap_or_default();
+
+    for n in 2usize.. {
+        let cand_fname = format!("{base_stem}_{n}{ext_suffix}");
+        let cand_stem = stem_of(&cand_fname);
+        if !used_files.contains(&cand_fname) && !used_stems.is_some_and(|s| s.contains(&cand_stem))
+        {
+            return (cand_fname, cand_stem, true);
+        }
+    }
+    unreachable!()
+}
+
+fn is_cpp_header(file_type: &str, path: &str) -> bool {
+    let t = file_type.trim().to_ascii_lowercase();
+    if t.starts_with("h.") || t == "h" || t.contains("header") {
+        return true;
+    }
+    let ext = Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    matches!(ext.as_str(), "h" | "hpp" | "hh" | "hxx")
 }
 
 fn stage_interactor(
@@ -1269,11 +1573,19 @@ struct PolygonProblemXml {
     answer_pattern: String,
     groups: Vec<PolygonGroup>,
     tests: Vec<PolygonTestEntry>,
+    resources: Vec<PolygonFileEntry>,
+    attachments: Vec<PolygonFileEntry>,
     executables: Vec<PolygonSourceFile>,
     checker: Option<PolygonChecker>,
     validators: Vec<PolygonValidator>,
     solutions: Vec<PolygonSolution>,
     interactor: Option<PolygonSourceFile>,
+}
+
+#[derive(Debug)]
+struct PolygonFileEntry {
+    path: String,
+    file_type: String,
 }
 
 #[derive(Debug)]
@@ -1609,6 +1921,22 @@ fn handle_problem_open_tag(
                 points,
             });
         }
+        "file" if parent == Some("resources") && stack.iter().any(|s| s == "files") => {
+            if let Some(path) = attr_str(e, b"path") {
+                out.resources.push(PolygonFileEntry {
+                    path,
+                    file_type: attr_str(e, b"type").unwrap_or_default(),
+                });
+            }
+        }
+        "file" if parent == Some("attachments") && stack.iter().any(|s| s == "files") => {
+            if let Some(path) = attr_str(e, b"path") {
+                out.attachments.push(PolygonFileEntry {
+                    path,
+                    file_type: attr_str(e, b"type").unwrap_or_default(),
+                });
+            }
+        }
         "source" if parent == Some("executable") => {
             if let Some(path) = attr_str(e, b"path") {
                 out.executables.push(PolygonSourceFile {
@@ -1807,5 +2135,577 @@ fn handle_contest_open_tag(
             });
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs::File;
+    use std::io::{Read, Write};
+
+    use tempfile::TempDir;
+    use xcpc_judge::{BuildMode, BuildOptions, build_package};
+    use xcpc_storage::init_workspace;
+    use zip::write::SimpleFileOptions;
+    use zip::{CompressionMethod, ZipArchive, ZipWriter};
+
+    use super::*;
+    use crate::export::export_oj_package;
+    use crate::types::{ExportOjOptions, ExportTarget, OjFormat};
+
+    fn create_test_zip(path: &Path, entries: &[(&str, &[u8])]) {
+        let file = File::create(path).expect("create test zip");
+        let mut writer = ZipWriter::new(file);
+        let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        for (name, data) in entries {
+            writer.start_file(*name, opts).expect("start zip entry");
+            writer.write_all(data).expect("write zip entry");
+        }
+        writer.finish().expect("finish test zip");
+    }
+
+    fn read_zip_text(path: &Path, entry_name: &str) -> String {
+        let file = File::open(path).expect("open zip");
+        let mut archive = ZipArchive::new(file).expect("read zip");
+        let mut entry = archive.by_name(entry_name).expect("entry exists");
+        let mut out = String::new();
+        entry.read_to_string(&mut out).expect("read utf8");
+        out
+    }
+
+    #[test]
+    fn polygon_import_stages_resources_and_attachments() {
+        let tmp = TempDir::new().unwrap();
+        let ws = init_workspace(tmp.path().join("ws")).unwrap();
+        let zip_path = tmp.path().join("res-att.zip");
+
+        let problem_xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<problem short-name="res-att">
+  <names><name language="english" value="Resources And Attachments"/></names>
+  <judging>
+    <testset name="tests">
+      <time-limit>1000</time-limit>
+      <memory-limit>268435456</memory-limit>
+      <input-path-pattern>tests/%02d</input-path-pattern>
+      <answer-path-pattern>tests/%02d.a</answer-path-pattern>
+      <tests>
+        <test method="manual" sample="true"/>
+      </tests>
+    </testset>
+  </judging>
+  <files>
+    <resources>
+      <file path="files/testlib.h" type="h.g++"/>
+      <file path="files/my_lib.hpp" type="h.g++"/>
+      <file path="files/olymp.sty" type="tex"/>
+    </resources>
+    <attachments>
+      <file path="files/public_helper.py" type="python.3"/>
+      <file path="files/sub/sample_data.txt" type="other"/>
+    </attachments>
+  </files>
+  <assets>
+    <solutions>
+      <solution tag="main"><source path="solutions/std.cpp" type="cpp.g++17"/></solution>
+    </solutions>
+  </assets>
+</problem>"#;
+
+        create_test_zip(
+            &zip_path,
+            &[
+                ("problem.xml", problem_xml.as_bytes()),
+                ("statement-sections/english/legend.tex", b"Legend."),
+                ("tests/01", b"1\n"),
+                ("tests/01.a", b"1\n"),
+                ("files/testlib.h", b"// custom polygon testlib\n"),
+                ("files/my_lib.hpp", b"#pragma once\nint helper();\n"),
+                ("files/olymp.sty", b"% tex style\n"),
+                ("files/public_helper.py", b"print('hi')\n"),
+                ("files/sub/sample_data.txt", b"extra data\n"),
+                ("solutions/std.cpp", b"int main(){}\n"),
+            ],
+        );
+
+        let res = import_polygon(&ws, &zip_path, &PolygonImportOptions::default()).unwrap();
+        assert_eq!(res.problems.len(), 1);
+
+        // Problem-local testlib.h staged at problem root; other resources under resources/.
+        assert_eq!(
+            ws.read_text("problems/res-att/testlib.h").unwrap(),
+            "// custom polygon testlib\n"
+        );
+        assert_eq!(
+            ws.read_text("problems/res-att/resources/my_lib.hpp")
+                .unwrap(),
+            "#pragma once\nint helper();\n"
+        );
+        assert_eq!(
+            ws.read_text("problems/res-att/resources/olymp.sty")
+                .unwrap(),
+            "% tex style\n"
+        );
+
+        // Header warning emitted only for custom header, not testlib.h or olymp.sty.
+        let header_warns: Vec<_> = res
+            .warnings
+            .iter()
+            .filter(|w| w.code == "resource_header_include_check")
+            .collect();
+        assert_eq!(header_warns.len(), 1);
+        assert!(header_warns[0].message.contains("my_lib.hpp"));
+
+        // Attachments staged under attachments/ and registered in problem.toml [[attachment]].
+        assert_eq!(
+            ws.read_text("problems/res-att/attachments/public_helper.py")
+                .unwrap(),
+            "print('hi')\n"
+        );
+        assert_eq!(
+            ws.read_text("problems/res-att/attachments/sample_data.txt")
+                .unwrap(),
+            "extra data\n"
+        );
+        let loaded = ws.load_problem("res-att").unwrap();
+        let att_files: Vec<&str> = loaded
+            .meta
+            .attachment
+            .iter()
+            .map(|a| a.file.as_str())
+            .collect();
+        assert_eq!(
+            att_files,
+            vec![
+                "attachments/public_helper.py",
+                "attachments/sample_data.txt"
+            ]
+        );
+    }
+
+    #[test]
+    fn polygon_import_quoted_escaped_and_utf8_generator_args() {
+        let tmp = TempDir::new().unwrap();
+        let ws = init_workspace(tmp.path().join("ws")).unwrap();
+        let zip_path = tmp.path().join("quoted-gen.zip");
+
+        let problem_xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<problem short-name="quoted-gen">
+  <names><name language="english" value="Quoted Gen"/></names>
+  <judging>
+    <testset name="tests">
+      <time-limit>1000</time-limit>
+      <memory-limit>268435456</memory-limit>
+      <input-path-pattern>tests/%02d</input-path-pattern>
+      <answer-path-pattern>tests/%02d.a</answer-path-pattern>
+      <tests>
+        <test method="generated" cmd="&quot;gen&quot; 10 &quot;hello world&quot;"/>
+        <test method="generated" cmd="'gen_α' 1 2"/>
+        <test method="generated" cmd="gen\  --seed 99"/>
+      </tests>
+    </testset>
+  </judging>
+  <files>
+    <executables>
+      <executable><source path="files/gen.cpp" type="cpp.g++17"/></executable>
+      <executable><source path="files/gen_α.cpp" type="cpp.g++17"/></executable>
+      <executable><source path="files/gen .cpp" type="cpp.g++17"/></executable>
+    </executables>
+  </files>
+  <assets>
+    <solutions>
+      <solution tag="main"><source path="solutions/std.cpp" type="cpp.g++17"/></solution>
+    </solutions>
+  </assets>
+</problem>"#;
+
+        create_test_zip(
+            &zip_path,
+            &[
+                ("problem.xml", problem_xml.as_bytes()),
+                ("statement-sections/english/legend.tex", b"Legend."),
+                ("files/gen.cpp", b"int main(){}\n"),
+                ("files/gen_α.cpp", b"int main(){}\n"),
+                ("files/gen .cpp", b"int main(){}\n"),
+                ("solutions/std.cpp", b"int main(){}\n"),
+            ],
+        );
+
+        let res = import_polygon(&ws, &zip_path, &PolygonImportOptions::default()).unwrap();
+        assert_eq!(res.problems[0].tests_count, 3);
+
+        let loaded = ws.load_problem("quoted-gen").unwrap();
+        assert_eq!(loaded.meta.test.len(), 3);
+
+        assert_eq!(loaded.meta.test[0].generator.as_deref(), Some("gen"));
+        assert_eq!(
+            shlex::split(loaded.meta.test[0].args.as_deref().unwrap()),
+            Some(vec!["10".to_owned(), "hello world".to_owned()])
+        );
+
+        assert_eq!(loaded.meta.test[1].generator.as_deref(), Some("gen_α"));
+        assert_eq!(
+            shlex::split(loaded.meta.test[1].args.as_deref().unwrap()),
+            Some(vec!["1".to_owned(), "2".to_owned()])
+        );
+
+        assert_eq!(loaded.meta.test[2].generator.as_deref(), Some("gen "));
+        assert_eq!(
+            shlex::split(loaded.meta.test[2].args.as_deref().unwrap()),
+            Some(vec!["--seed".to_owned(), "99".to_owned()])
+        );
+    }
+
+    #[test]
+    fn polygon_import_disambiguates_generator_and_solution_collisions() {
+        let tmp = TempDir::new().unwrap();
+        let ws = init_workspace(tmp.path().join("ws")).unwrap();
+        let zip_path = tmp.path().join("collisions.zip");
+
+        let problem_xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<problem short-name="collisions">
+  <names><name language="english" value="Collisions"/></names>
+  <judging>
+    <testset name="tests">
+      <time-limit>1000</time-limit>
+      <memory-limit>268435456</memory-limit>
+      <input-path-pattern>tests/%02d</input-path-pattern>
+      <answer-path-pattern>tests/%02d.a</answer-path-pattern>
+      <tests>
+        <test method="manual" sample="true"/>
+      </tests>
+    </testset>
+  </judging>
+  <files>
+    <executables>
+      <executable><source path="files/a/gen.cpp" type="cpp.g++17"/></executable>
+      <executable><source path="files/b/gen.cpp" type="cpp.g++17"/></executable>
+      <executable><source path="files/gen.cc" type="cpp.g++17"/></executable>
+    </executables>
+  </files>
+  <assets>
+    <solutions>
+      <solution tag="main"><source path="solutions/a/sol.cpp" type="cpp.g++17"/></solution>
+      <solution tag="accepted"><source path="solutions/b/sol.cpp" type="cpp.g++17"/></solution>
+      <solution tag="wrong-answer"><source path="solutions/sol.cc" type="cpp.g++17"/></solution>
+      <solution tag="accepted"><source path="solutions/a/alt.py" type="python.3"/></solution>
+      <solution tag="accepted"><source path="solutions/b/alt.py" type="python.3"/></solution>
+    </solutions>
+  </assets>
+</problem>"#;
+
+        create_test_zip(
+            &zip_path,
+            &[
+                ("problem.xml", problem_xml.as_bytes()),
+                ("statement-sections/english/legend.tex", b"Legend."),
+                ("tests/01", b"1\n"),
+                ("tests/01.a", b"1\n"),
+                ("files/a/gen.cpp", b"// gen A\n"),
+                ("files/b/gen.cpp", b"// gen B\n"),
+                ("files/gen.cc", b"// gen C\n"),
+                ("solutions/a/sol.cpp", b"// sol A\n"),
+                ("solutions/b/sol.cpp", b"// sol B\n"),
+                ("solutions/sol.cc", b"// sol C\n"),
+                ("solutions/a/alt.py", b"# alt A\n"),
+                ("solutions/b/alt.py", b"# alt B\n"),
+            ],
+        );
+
+        let res = import_polygon(&ws, &zip_path, &PolygonImportOptions::default()).unwrap();
+        let p = &res.problems[0];
+        assert_eq!(p.generators_count, 3);
+        assert_eq!(p.solutions_count, 5);
+
+        assert_eq!(
+            ws.read_text("problems/collisions/generators/gen.cpp")
+                .unwrap(),
+            "// gen A\n"
+        );
+        assert_eq!(
+            ws.read_text("problems/collisions/generators/gen_2.cpp")
+                .unwrap(),
+            "// gen B\n"
+        );
+        assert_eq!(
+            ws.read_text("problems/collisions/generators/gen_3.cc")
+                .unwrap(),
+            "// gen C\n"
+        );
+
+        assert_eq!(
+            ws.read_text("problems/collisions/solutions/sol.cpp")
+                .unwrap(),
+            "// sol A\n"
+        );
+        assert_eq!(
+            ws.read_text("problems/collisions/solutions/sol_2.cpp")
+                .unwrap(),
+            "// sol B\n"
+        );
+        assert_eq!(
+            ws.read_text("problems/collisions/solutions/sol_3.cc")
+                .unwrap(),
+            "// sol C\n"
+        );
+        assert_eq!(
+            ws.read_text("problems/collisions/solutions/alt.py")
+                .unwrap(),
+            "# alt A\n"
+        );
+        assert_eq!(
+            ws.read_text("problems/collisions/solutions/alt_2.py")
+                .unwrap(),
+            "# alt B\n"
+        );
+
+        let gen_warns = res
+            .warnings
+            .iter()
+            .filter(|w| w.code == "generator_name_collision")
+            .count();
+        let sol_warns = res
+            .warnings
+            .iter()
+            .filter(|w| w.code == "solution_name_collision")
+            .count();
+        assert_eq!(gen_warns, 2);
+        assert_eq!(sol_warns, 3);
+
+        let loaded = ws.load_problem("collisions").unwrap();
+        assert_eq!(loaded.meta.solutions.len(), 3);
+        assert!(loaded.meta.solutions.contains_key("sol"));
+        assert!(loaded.meta.solutions.contains_key("sol_2"));
+        assert!(loaded.meta.solutions.contains_key("sol_3"));
+    }
+
+    #[test]
+    fn polygon_import_stages_additional_validators_with_warning() {
+        let tmp = TempDir::new().unwrap();
+        let ws = init_workspace(tmp.path().join("ws")).unwrap();
+        let zip_path = tmp.path().join("multi-val.zip");
+
+        let problem_xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<problem short-name="multi-val">
+  <names><name language="english" value="Multi Validator"/></names>
+  <judging>
+    <testset name="tests">
+      <time-limit>1000</time-limit>
+      <memory-limit>268435456</memory-limit>
+      <input-path-pattern>tests/%02d</input-path-pattern>
+      <answer-path-pattern>tests/%02d.a</answer-path-pattern>
+      <tests>
+        <test method="manual" sample="true"/>
+      </tests>
+    </testset>
+  </judging>
+  <assets>
+    <validators>
+      <validator>
+        <source path="files/val1.cpp" type="cpp.g++17"/>
+        <testset>
+          <input-path-pattern>files/tests/v1/%02d</input-path-pattern>
+          <tests><test verdict="valid"/></tests>
+        </testset>
+      </validator>
+      <validator>
+        <source path="files/val2.cpp" type="cpp.g++17"/>
+        <testset>
+          <input-path-pattern>files/tests/v2/%02d</input-path-pattern>
+          <tests><test verdict="valid"/></tests>
+        </testset>
+      </validator>
+    </validators>
+    <solutions>
+      <solution tag="main"><source path="solutions/std.cpp" type="cpp.g++17"/></solution>
+    </solutions>
+  </assets>
+</problem>"#;
+
+        create_test_zip(
+            &zip_path,
+            &[
+                ("problem.xml", problem_xml.as_bytes()),
+                ("statement-sections/english/legend.tex", b"Legend."),
+                ("tests/01", b"1\n"),
+                ("tests/01.a", b"1\n"),
+                ("files/val1.cpp", b"// primary validator\n"),
+                ("files/val2.cpp", b"// extra validator\n"),
+                ("files/tests/v1/01", b"1\n"),
+                ("files/tests/v2/01", b"2\n"),
+                ("solutions/std.cpp", b"int main(){}\n"),
+            ],
+        );
+
+        let res = import_polygon(&ws, &zip_path, &PolygonImportOptions::default()).unwrap();
+        assert!(res.problems[0].has_validator);
+        assert_eq!(
+            ws.read_text("problems/multi-val/validator.cpp").unwrap(),
+            "// primary validator\n"
+        );
+        assert_eq!(
+            ws.read_text("problems/multi-val/validators/val2.cpp")
+                .unwrap(),
+            "// extra validator\n"
+        );
+        assert_eq!(
+            ws.read_text("problems/multi-val/tests/validator/valid/01.in")
+                .unwrap(),
+            "1\n"
+        );
+        assert_eq!(
+            ws.read_text("problems/multi-val/tests/validator-2/valid/01.in")
+                .unwrap(),
+            "2\n"
+        );
+
+        let val_warns: Vec<_> = res
+            .warnings
+            .iter()
+            .filter(|w| w.code == "multiple_validators")
+            .collect();
+        assert_eq!(val_warns.len(), 1);
+        assert_eq!(
+            val_warns[0].path.as_deref(),
+            Some("problems/multi-val/validators/val2.cpp")
+        );
+    }
+
+    #[test]
+    fn polygon_import_scored_sample_subtasks_produce_non_empty_hydro_cases() {
+        let tmp = TempDir::new().unwrap();
+        let ws = init_workspace(tmp.path().join("ws")).unwrap();
+        let zip_path = tmp.path().join("scored-sample.zip");
+
+        let problem_xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<problem short-name="scored-sample">
+  <names><name language="english" value="Scored Sample"/></names>
+  <judging>
+    <testset name="tests">
+      <time-limit>1000</time-limit>
+      <memory-limit>268435456</memory-limit>
+      <input-path-pattern>tests/%02d</input-path-pattern>
+      <answer-path-pattern>tests/%02d.a</answer-path-pattern>
+      <groups>
+        <group name="0" points="10" points-policy="complete-group"/>
+        <group name="1" points="90" points-policy="complete-group">
+          <dependencies><dependency group="0"/></dependencies>
+        </group>
+      </groups>
+      <tests>
+        <test method="manual" sample="true" group="0"/>
+        <test method="manual" group="1"/>
+      </tests>
+    </testset>
+  </judging>
+  <assets>
+    <checker name="std::ncmp.cpp" type="testlib"/>
+    <validators>
+      <validator>
+        <source path="files/val.cpp" type="cpp.g++17"/>
+        <testset>
+          <input-path-pattern>files/tests/val/%02d</input-path-pattern>
+          <tests>
+            <test verdict="valid"/>
+            <test verdict="invalid"/>
+          </tests>
+        </testset>
+      </validator>
+    </validators>
+    <solutions>
+      <solution tag="main"><source path="solutions/std.cpp" type="cpp.g++17"/></solution>
+    </solutions>
+  </assets>
+</problem>"#;
+
+        create_test_zip(
+            &zip_path,
+            &[
+                ("problem.xml", problem_xml.as_bytes()),
+                ("statement-sections/english/legend.tex", b"Echo x."),
+                ("tests/01", b"5\n"),
+                ("tests/01.a", b"5\n"),
+                ("tests/02", b"42\n"),
+                ("tests/02.a", b"42\n"),
+                (
+                    "files/val.cpp",
+                    br#"#include "testlib.h"
+int main(int argc, char* argv[]) {
+    registerValidation(argc, argv);
+    inf.readInt(1, 100, "x");
+    inf.readEoln();
+    inf.readEof();
+}
+"#,
+                ),
+                ("files/tests/val/01", b"10\n"),
+                ("files/tests/val/02", b"-10\n"),
+                (
+                    "solutions/std.cpp",
+                    b"#include <iostream>\nint main(){int x;std::cin>>x;std::cout<<x<<\"\\n\";}\n",
+                ),
+            ],
+        );
+
+        let res = import_polygon(&ws, &zip_path, &PolygonImportOptions::default()).unwrap();
+        assert_eq!(res.problems[0].subtasks_count, 2);
+
+        let loaded = ws.load_problem("scored-sample").unwrap();
+        assert!(
+            loaded
+                .meta
+                .test
+                .iter()
+                .any(|t| t.file.as_deref() == Some("samples/01.in")
+                    && t.subtask.as_deref() == Some("0")),
+            "scored sample-only group must emit a [[test]] pointing to samples/01.in: {:?}",
+            loaded.meta.test
+        );
+
+        let report = build_package(
+            &ws,
+            "scored-sample",
+            &BuildOptions {
+                mode: BuildMode::Verify,
+                cache_dir: Some(tmp.path().join("cache")),
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(report.verified, "gates: {:?}", report.gates);
+
+        let hydro_zip = tmp.path().join("scored-sample-hydro.zip");
+        export_oj_package(
+            &ws,
+            &ExportTarget::Problem("scored-sample".to_owned()),
+            &ExportOjOptions {
+                format: OjFormat::Hydro,
+                output_path: hydro_zip.clone(),
+                force: false,
+                language: Some(Language::English),
+            },
+        )
+        .unwrap();
+
+        let cfg = read_zip_text(&hydro_zip, "testdata/config.yaml");
+        let lines: Vec<&str> = cfg.lines().collect();
+        let cases_positions: Vec<usize> = lines
+            .iter()
+            .enumerate()
+            .filter_map(|(i, l)| (l.trim() == "cases:").then_some(i))
+            .collect();
+        assert_eq!(
+            cases_positions.len(),
+            2,
+            "expected 2 subtask cases blocks:\n{cfg}"
+        );
+        for pos in cases_positions {
+            let next = lines.get(pos + 1).copied().unwrap_or("");
+            assert!(
+                next.trim_start().starts_with("- input:"),
+                "subtask cases: block must not be empty:\n{cfg}"
+            );
+        }
     }
 }

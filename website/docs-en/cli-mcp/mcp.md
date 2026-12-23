@@ -61,7 +61,7 @@ Install the CLI under **Settings → Workspace → Command Line and MCP**. Open 
     "args": ["-w", "/path/to/your/workspace", "--read-only", "mcp"]
     ```
 
-    In `--read-only` mode, all write and build-execution tools (such as `write_problem`, `export_pdf`, `build_package`, `write_snippet`, and `set_training_status`) are blocked at the Core layer with error code `read_only`. `manage_groups` permits only `action: "list"`, and `run_external_solution` permits only `auto_build: false`.
+    In `--read-only` mode, all write and build-execution tools (such as `write_problem`, `export_pdf`, `build_package`, `write_snippet`, and `set_training_status`) are blocked at the Core layer with error code `read_only`. `manage_groups` permits only `action: "list"`, `run_external_solution` permits only `auto_build: false`, and `stress_practice` is allowed only when `save_hack` is omitted and `save_to_samples` is not `true`.
 
 ---
 
@@ -97,9 +97,9 @@ All security boundaries are enforced inside the Rust Core rather than relying on
 
 ---
 
-## Complete MCP Tool Reference (70 Tools)
+## Complete MCP Tool Reference (72 Tools)
 
-The tables below list all 70 tools exposed by `xcpc mcp`, grouped by functional domain. The **Read-Only** column reflects each tool's `readOnlyHint` annotation and `--read-only` policy.
+The tables below list all 72 tools exposed by `xcpc mcp`, grouped by functional domain. The **Read-Only** column reflects each tool's `readOnlyHint` annotation and `--read-only` policy.
 
 ### 1. Typesetting, Preview & Templates (6 Tools)
 
@@ -151,7 +151,7 @@ The tables below list all 70 tools exposed by `xcpc mcp`, grouped by functional 
 | `export_xcpc_package` | No | Export a lossless source-only XCPC native package `.xcpc.zip` (`target: "problem" \| "contest" \| "problems"`, `id`/`ids`, optional workspace `output`) |
 | `import_xcpc_package` | No | Import an XCPC native package `.xcpc.zip` (`zip_path`, optional `id`, `group`, `no_auto_group`) |
 
-### 5. Training Dashboard, Post-Contest Review & Personal Records (17 Tools)
+### 5. Training Dashboard, Post-Contest Review & Personal Records (19 Tools)
 
 | Tool Name | Read-Only | Description & Core Parameters |
 | :--- | :---: | :--- |
@@ -172,6 +172,8 @@ The tables below list all 70 tools exposed by `xcpc mcp`, grouped by functional 
 | `bind_practice` | No | Bind or unbind a VP contest or individual problem labels to OJ URLs (required `contest_id`, at least one of `contest_url` or `problems: [{ label, url }]`; `""` unbinds), atomically written to `training/bindings.json`; blocked under `--read-only` |
 | `list_training_submissions` | Yes | Search synced OJ submissions and local records (optional `by_problem` default `false`, `unsolved_only` default `false`, `platform`, `verdict`, `min_difficulty` 1–5, `max_difficulty` 1–5, `tag`, `search`, `limit` default `50` max `200`, `offset` default `0`) |
 | `list_upcoming_contests` | Yes | List upcoming and running contests across enabled OJ platforms (optional `platform`, `include_finished` default `false`) |
+| `run_practice` | Yes | Compile and run a local practice solution against disk samples or inline cases, returning per-case verdicts and timings (`source_file`, optional `practice_dir`, `samples_dir`, `problem`, `inline_cases`, `checker`, `time_limit_ms`, `memory_limit_mb`, `std`, `sanitize`, `use_pch`, `define_local`, `compiler`) |
+| `stress_practice` | Varies | Run bounded randomized stress testing inside a local practice directory comparing `solution` against `brute` (`practice_dir`, `solution`, `brute`, `generator`, optional `gen_args`, `checker`, `max_iterations`, `timeout_secs`, `time_limit_ms`, `memory_limit_mb`, `std`, `sanitize`, `use_pch`, `define_local`, `save_hack`, `save_to_samples`, `compiler`); annotated `readOnlyHint: false`, and allowed under `--read-only` only when `save_hack` is omitted and `save_to_samples` is not `true` |
 
 ### 6. Algorithm Snippets & Team Reference Document (TRD) (8 Tools)
 

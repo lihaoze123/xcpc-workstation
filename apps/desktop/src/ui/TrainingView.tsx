@@ -38,9 +38,9 @@ import {
   vpInTraining,
   workspaceVersion,
 } from "./store";
-import { showToast } from "./Toast";
+import { showErrorToast, showToast } from "./Toast";
 import { AchievementsPane } from "./training/AchievementsPane";
-import { isEn, zhEn } from "./training/locale";
+import { isEn } from "./training/locale";
 import { loadContestCalendar } from "./info/ScheduleView";
 import { ManualLogModal } from "./training/ManualLogModal";
 import { NewProblemModal } from "./training/NewProblemModal";
@@ -427,7 +427,7 @@ export function TrainingView(props: TrainingViewProps) {
         applyProgressionData(res.data);
       } else if (!res.ok) {
         if (prev) progression.set(prev);
-        if (res.error) showToast({ tone: "issues", text: res.error });
+        if (res.error) showErrorToast(res);
       }
     });
   };
@@ -445,7 +445,7 @@ export function TrainingView(props: TrainingViewProps) {
         applyProgressionData(res.data);
       } else if (!res.ok) {
         if (prev) progression.set(prev);
-        if (res.error) showToast({ tone: "issues", text: res.error });
+        if (res.error) showErrorToast(res);
       }
     });
   };
@@ -494,7 +494,7 @@ export function TrainingView(props: TrainingViewProps) {
           });
         }
       } else if (!res.ok && res.error) {
-        showToast({ tone: "issues", text: res.error });
+        showErrorToast(res);
       }
     });
   };
@@ -523,7 +523,7 @@ export function TrainingView(props: TrainingViewProps) {
       applyProgressionData(res.data);
       return true;
     }
-    if (res.error) showToast({ tone: "issues", text: res.error });
+    if (res.error) showErrorToast(res);
     return false;
   };
 
@@ -538,7 +538,7 @@ export function TrainingView(props: TrainingViewProps) {
       applyProgressionData(res.data);
       return true;
     }
-    if (res.error) showToast({ tone: "issues", text: res.error });
+    if (res.error) showErrorToast(res);
     return false;
   };
 
@@ -554,7 +554,7 @@ export function TrainingView(props: TrainingViewProps) {
       applyProgressionData(res.data);
       return true;
     }
-    if (res.error) showToast({ tone: "issues", text: res.error });
+    if (res.error) showErrorToast(res);
     return false;
   };
 
@@ -567,7 +567,7 @@ export function TrainingView(props: TrainingViewProps) {
       const elapsedSec = runningVpSession()?.id === sessionId ? runningVpElapsed() : 0;
       const res = await preview.infoFinishVpAsync(sessionId, elapsedSec);
       if (!res.ok) {
-        showToast({ tone: "issues", text: res.error ?? t("training.practice.vp.finish") });
+        showErrorToast(res, { context: t("training.practice.vp.finish") });
         return;
       }
       const summary = parseInfoReport<VpFinishSummary | null>(res, null);
@@ -626,7 +626,7 @@ export function TrainingView(props: TrainingViewProps) {
             if (res.ok && res.reportJson) {
               applyPracticeData(JSON.parse(res.reportJson) as PracticeView);
             } else if (res.error) {
-              showToast({ tone: "issues", text: res.error });
+              showErrorToast(res);
             }
           })
           .catch(() => {
@@ -638,7 +638,7 @@ export function TrainingView(props: TrainingViewProps) {
       if (res.ok && res.reportJson) {
         applyPracticeData(JSON.parse(res.reportJson) as PracticeView);
       } else if (res.error) {
-        showToast({ tone: "issues", text: res.error });
+        showErrorToast(res);
       }
     } catch {
       // Ignore in headless tests without a native workspace.
@@ -673,7 +673,7 @@ export function TrainingView(props: TrainingViewProps) {
   const ensureFolder = (req: BenchOpenRequest): string | undefined => {
     const res = parseRes<BenchDetail>(preview.practiceOpen(JSON.stringify({ target: req.target, title: req.title, url: req.url })));
     if (!res.ok) {
-      showToast({ tone: "issues", text: res.error });
+      showErrorToast(res);
       return undefined;
     }
     practiceLocalRevision.set(practiceLocalRevision() + 1);
@@ -706,7 +706,7 @@ export function TrainingView(props: TrainingViewProps) {
       ? props.setPracticeStatus(key, status)
       : preview.trainingPracticeSetStatus(key, status);
     if (!res.ok) {
-      showToast({ tone: "issues", text: res.error || t("training.practice.saveFailed") });
+      showErrorToast(res, { fallbackKey: "training.practice.saveFailed" });
       return;
     }
     reloadTick.set(reloadTick() + 1);
@@ -718,7 +718,7 @@ export function TrainingView(props: TrainingViewProps) {
         ? props.setPracticeStatus(c.key, c.status)
         : preview.trainingPracticeSetStatus(c.key, c.status);
       if (!res.ok) {
-        showToast({ tone: "issues", text: res.error || t("training.practice.saveFailed") });
+        showErrorToast(res, { fallbackKey: "training.practice.saveFailed" });
         break;
       }
     }
@@ -819,20 +819,20 @@ export function TrainingView(props: TrainingViewProps) {
     syncing.set(true);
     showToast({
       tone: "info",
-      text: zhEn("正在同步…", "Syncing…"),
+      text: t("training.sync.inProgress"),
       durationMs: 60_000,
     });
     try {
       const report = await preview.syncOj(null, false);
       if (report.error) {
-        showToast({ tone: "issues", text: report.error });
+        showErrorToast(report, { plugin: true });
         return;
       }
       const platforms = report.platforms ?? [];
       const totalSubs = platforms.reduce((acc, p) => acc + p.submissionsSynced, 0);
       const failed = platforms.filter((p) => !p.ok);
       if (platforms.length === 0) {
-        showToast({ tone: "info", text: zhEn("先填写账号", "Configure an account first") });
+        showToast({ tone: "info", text: t("training.sync.configureFirst") });
       } else if (failed.length > 0) {
         showToast({
           tone: "issues",
@@ -843,8 +843,8 @@ export function TrainingView(props: TrainingViewProps) {
       } else {
         const fallbackText =
           totalSubs > 0
-            ? zhEn(`已同步，新增 ${totalSubs} 条提交`, `Synced, ${totalSubs} new submissions`)
-            : zhEn("已是最新", "Already up to date");
+            ? t("training.sync.addedSubmissions", { count: totalSubs })
+            : t("training.sync.upToDate");
         const progRes = await loadProgression({ notifyNew: true });
         if (!progRes.toasted) {
           showToast({ tone: "success", text: fallbackText });
@@ -854,10 +854,7 @@ export function TrainingView(props: TrainingViewProps) {
       loadOjSources();
       reloadTick.set(reloadTick() + 1);
     } catch (err) {
-      showToast({
-        tone: "issues",
-        text: err instanceof Error ? err.message : String(err),
-      });
+      showErrorToast(err, { plugin: true });
     } finally {
       syncing.set(false);
     }

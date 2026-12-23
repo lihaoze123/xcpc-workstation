@@ -483,7 +483,12 @@ fn prepare_export_item(
     warnings: &mut Vec<PackageWarning>,
 ) -> Result<PreparedExport> {
     let slug = &problem.id;
-    let prob_dir = ws.resolve(&problem.dir)?;
+    // Resolve judge assets (interactor, grader, checker, attachments, local testlib.h) from
+    // the live problem library `problems/<slug>` matching `check_package_freshness` and
+    // `build_dir_for`, while keeping `prep.problem` bound to its loaded directory (e.g.
+    // `contests/<id>/snapshot/<label>` for frozen contests) for PDF statement compilation.
+    let prob_rel = format!("problems/{slug}");
+    let prob_dir = ws.resolve(&prob_rel)?;
 
     let (effective_meta, language) = match override_meta_lang {
         Some((m, l)) => (m, l),
@@ -659,12 +664,30 @@ fn prepare_export_item(
         prepare_hydro_attachments(
             ws,
             problem,
+            &prob_rel,
             &prob_dir,
             grader_path.is_some(),
             &grader_headers,
             sample_grader_path.is_some(),
         )?
     } else {
+        if !problem.meta.attachment.is_empty() {
+            let names: Vec<String> = problem
+                .meta
+                .attachment
+                .iter()
+                .map(|a| a.resolved_export_name().unwrap_or_else(|_| a.file.clone()))
+                .collect();
+            warnings.push(PackageWarning::with_path(
+                "domjudge_attachments_skipped",
+                format!(
+                    "DOMjudge does not support contestant attachments; skipped {} attachment(s) for `{slug}`: {}",
+                    names.len(),
+                    names.join(", ")
+                ),
+                problem.dir.clone(),
+            ));
+        }
         Vec::new()
     };
 
@@ -699,6 +722,7 @@ fn prepare_export_item(
 fn prepare_hydro_attachments(
     ws: &Workspace,
     problem: &Problem,
+    prob_rel: &str,
     prob_dir: &Path,
     has_grader: bool,
     grader_headers: &[(PathBuf, String)],
@@ -742,7 +766,7 @@ fn prepare_hydro_attachments(
         }
 
         // Enforce workspace + problem-directory confinement and reject symlinks/directories.
-        let _ = ws.resolve(&format!("{}/{norm_file}", problem.dir))?;
+        let _ = ws.resolve(&format!("{prob_rel}/{norm_file}"))?;
         let mut cur = prob_dir.to_path_buf();
         for seg in norm_file.split('/') {
             cur.push(seg);
@@ -1276,4 +1300,743 @@ fn yaml_scalar(s: &str) -> String {
         .replace('"', "\\\"")
         .replace('\n', "\\n");
     format!("\"{escaped}\"")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::fs::File;
+    use std::io::Read;
+
+    use tempfile::TempDir;
+    use xcpc_domain::{
+        AttachmentSpec, ContestItem, ContestMeta, ExpectVerdict, Language, Limits, PackageConfig,
+        ProblemMeta, SolutionSpec, TestSpec,
+    };
+    use xcpc_judge::{BuildMode, BuildOptions, build_package};
+    use xcpc_storage::init_workspace;
+    use zip::ZipArchive;
+
+    use super::*;
+
+    fn read_zip_entries(path: &Path) -> BTreeMap<String, Vec<u8>> {
+        let file = File::open(path).expect("open output zip");
+        let mut archive = ZipArchive::new(file).expect("read output zip");
+        let mut map = BTreeMap::new();
+        for i in 0..archive.len() {
+            let mut entry = archive.by_index(i).expect("zip entry");
+            let name = entry.name().to_owned();
+            let mut buf = Vec::new();
+            entry.read_to_end(&mut buf).expect("read zip bytes");
+            map.insert(name, buf);
+        }
+        map
+    }
+
+    fn write_problem_toml(ws: &Workspace, slug: &str, meta: &ProblemMeta) {
+        let text = toml::to_string_pretty(meta).expect("serialize problem.toml");
+        ws.write(&format!("problems/{slug}/problem.toml"), text.as_bytes())
+            .expect("write problem.toml");
+    }
+
+    #[test]
+    fn frozen_contest_export_resolves_judge_assets_from_library_and_pdf_from_snapshot() {
+        let tmp = TempDir::new().unwrap();
+        let ws = init_workspace(tmp.path().join("ws")).unwrap();
+
+        // Problem A: Interactive problem + problem-local testlib.h
+        let inter_slug = "frozen-inter";
+        let inter_meta = ProblemMeta {
+            title: "Frozen Interactive".to_owned(),
+            limits: Limits {
+                time: Some("1s".to_owned()),
+                memory: Some("256MB".to_owned()),
+                ..Default::default()
+            },
+            package: Some(PackageConfig {
+                checker: None,
+                runs: None,
+            }),
+            test: vec![TestSpec {
+                file: Some("tests/01.in".to_owned()),
+                ..Default::default()
+            }],
+            solutions: [(
+                "std".to_owned(),
+                SolutionSpec {
+                    main: Some(true),
+                    expect: Some(ExpectVerdict::Single("AC".to_owned())),
+                    ..Default::default()
+                },
+            )]
+            .into_iter()
+            .collect(),
+            ..Default::default()
+        };
+        write_problem_toml(&ws, inter_slug, &inter_meta);
+        ws.write(
+            &format!("problems/{inter_slug}/statement.en.md"),
+            b"## Description\n\nFrozen interactive statement.\n",
+        )
+        .unwrap();
+        ws.write(&format!("problems/{inter_slug}/samples/01.in"), b"7\n")
+            .unwrap();
+        ws.write(&format!("problems/{inter_slug}/samples/01.ans"), b"7\n")
+            .unwrap();
+        ws.write(&format!("problems/{inter_slug}/tests/01.in"), b"42\n")
+            .unwrap();
+        let inter_testlib = format!("// LOCAL_TESTLIB_INTER\n{TESTLIB_H}");
+        ws.write(
+            &format!("problems/{inter_slug}/testlib.h"),
+            inter_testlib.as_bytes(),
+        )
+        .unwrap();
+        ws.write(
+            &format!("problems/{inter_slug}/interactor.cpp"),
+            br#"#include "testlib.h"
+#include <iostream>
+int main(int argc, char* argv[]) {
+    registerInteraction(argc, argv);
+    int x = inf.readInt();
+    std::cout << x << std::endl;
+    int y = ouf.readInt();
+    if (x != y) quitf(_wa, "expected %d got %d", x, y);
+    quitf(_ok, "ok");
+}
+"#,
+        )
+        .unwrap();
+        ws.write(
+            &format!("problems/{inter_slug}/solutions/std.cpp"),
+            br#"#include <iostream>
+int main() {
+    int x;
+    if (std::cin >> x) std::cout << x << std::endl;
+    return 0;
+}
+"#,
+        )
+        .unwrap();
+        ws.write(
+            &format!("problems/{inter_slug}/validator.cpp"),
+            br#"#include "testlib.h"
+int main(int argc, char* argv[]) {
+    registerValidation(argc, argv);
+    inf.readInt(1, 100, "x");
+    inf.readEoln();
+    inf.readEof();
+}
+"#,
+        )
+        .unwrap();
+        ws.write(
+            &format!("problems/{inter_slug}/tests/validator/valid/01.in"),
+            b"10\n",
+        )
+        .unwrap();
+        ws.write(
+            &format!("problems/{inter_slug}/tests/validator/invalid/01.in"),
+            b"-1\n",
+        )
+        .unwrap();
+
+        // Problem B: Custom checker + problem-local testlib.h + Hydro attachment
+        let chk_slug = "frozen-chk";
+        let chk_meta = ProblemMeta {
+            title: "Frozen Checker".to_owned(),
+            limits: Limits {
+                time: Some("1s".to_owned()),
+                memory: Some("256MB".to_owned()),
+                ..Default::default()
+            },
+            package: Some(PackageConfig {
+                checker: Some("checker.cpp".to_owned()),
+                runs: None,
+            }),
+            attachment: vec![AttachmentSpec {
+                file: "attachments/helper.txt".to_owned(),
+                name: None,
+            }],
+            test: vec![TestSpec {
+                file: Some("tests/01.in".to_owned()),
+                ..Default::default()
+            }],
+            solutions: [(
+                "std".to_owned(),
+                SolutionSpec {
+                    main: Some(true),
+                    expect: Some(ExpectVerdict::Single("AC".to_owned())),
+                    ..Default::default()
+                },
+            )]
+            .into_iter()
+            .collect(),
+            ..Default::default()
+        };
+        write_problem_toml(&ws, chk_slug, &chk_meta);
+        ws.write(
+            &format!("problems/{chk_slug}/statement.en.md"),
+            b"## Description\n\nFrozen checker statement alpha.\n",
+        )
+        .unwrap();
+        ws.write(&format!("problems/{chk_slug}/samples/01.in"), b"1 2\n")
+            .unwrap();
+        ws.write(&format!("problems/{chk_slug}/samples/01.ans"), b"3\n")
+            .unwrap();
+        ws.write(&format!("problems/{chk_slug}/tests/01.in"), b"10 20\n")
+            .unwrap();
+        ws.write(
+            &format!("problems/{chk_slug}/attachments/helper.txt"),
+            b"contestant helper payload\n",
+        )
+        .unwrap();
+        let chk_testlib = format!("// LOCAL_TESTLIB_CHK\n{TESTLIB_H}");
+        ws.write(
+            &format!("problems/{chk_slug}/testlib.h"),
+            chk_testlib.as_bytes(),
+        )
+        .unwrap();
+        ws.write(
+            &format!("problems/{chk_slug}/checker.cpp"),
+            br#"#include "testlib.h"
+int main(int argc, char* argv[]) {
+    registerTestlibCmd(argc, argv);
+    int pa = ouf.readInt();
+    int ja = ans.readInt();
+    if (pa != ja) quitf(_wa, "mismatch");
+    quitf(_ok, "ok");
+}
+"#,
+        )
+        .unwrap();
+        ws.write(
+            &format!("problems/{chk_slug}/solutions/std.cpp"),
+            br#"#include <iostream>
+int main() {
+    int a, b;
+    std::cin >> a >> b;
+    std::cout << (a + b) << "\n";
+    return 0;
+}
+"#,
+        )
+        .unwrap();
+        ws.write(
+            &format!("problems/{chk_slug}/validator.cpp"),
+            br#"#include "testlib.h"
+int main(int argc, char* argv[]) {
+    registerValidation(argc, argv);
+    inf.readInt(1, 100, "a");
+    inf.readSpace();
+    inf.readInt(1, 100, "b");
+    inf.readEoln();
+    inf.readEof();
+}
+"#,
+        )
+        .unwrap();
+        ws.write(
+            &format!("problems/{chk_slug}/tests/validator/valid/01.in"),
+            b"1 2\n",
+        )
+        .unwrap();
+        ws.write(
+            &format!("problems/{chk_slug}/tests/validator/invalid/01.in"),
+            b"-1 2\n",
+        )
+        .unwrap();
+        ws.write(
+            &format!("problems/{chk_slug}/tests/checker/ok-01/in"),
+            b"1 2\n",
+        )
+        .unwrap();
+        ws.write(
+            &format!("problems/{chk_slug}/tests/checker/ok-01/out"),
+            b"3\n",
+        )
+        .unwrap();
+        ws.write(
+            &format!("problems/{chk_slug}/tests/checker/ok-01/ans"),
+            b"3\n",
+        )
+        .unwrap();
+        ws.write(
+            &format!("problems/{chk_slug}/tests/checker/wa-01/in"),
+            b"1 2\n",
+        )
+        .unwrap();
+        ws.write(
+            &format!("problems/{chk_slug}/tests/checker/wa-01/out"),
+            b"4\n",
+        )
+        .unwrap();
+        ws.write(
+            &format!("problems/{chk_slug}/tests/checker/wa-01/ans"),
+            b"3\n",
+        )
+        .unwrap();
+
+        // Problem C: Functional grader + header + sample_grader.cpp
+        let grader_slug = "frozen-grader";
+        let grader_meta = ProblemMeta {
+            title: "Frozen Grader".to_owned(),
+            limits: Limits {
+                time: Some("1s".to_owned()),
+                memory: Some("256MB".to_owned()),
+                ..Default::default()
+            },
+            package: Some(PackageConfig {
+                checker: Some("ncmp".to_owned()),
+                runs: None,
+            }),
+            test: vec![TestSpec {
+                file: Some("tests/01.in".to_owned()),
+                ..Default::default()
+            }],
+            solutions: [(
+                "std".to_owned(),
+                SolutionSpec {
+                    main: Some(true),
+                    expect: Some(ExpectVerdict::Single("AC".to_owned())),
+                    ..Default::default()
+                },
+            )]
+            .into_iter()
+            .collect(),
+            ..Default::default()
+        };
+        write_problem_toml(&ws, grader_slug, &grader_meta);
+        ws.write(
+            &format!("problems/{grader_slug}/statement.en.md"),
+            b"## Description\n\nFrozen grader statement.\n",
+        )
+        .unwrap();
+        ws.write(&format!("problems/{grader_slug}/samples/01.in"), b"3 4\n")
+            .unwrap();
+        ws.write(&format!("problems/{grader_slug}/samples/01.ans"), b"7\n")
+            .unwrap();
+        ws.write(&format!("problems/{grader_slug}/tests/01.in"), b"5 6\n")
+            .unwrap();
+        ws.write(
+            &format!("problems/{grader_slug}/grader/solve.h"),
+            b"int add_nums(int a, int b);\n",
+        )
+        .unwrap();
+        ws.write(
+            &format!("problems/{grader_slug}/grader/grader.cpp"),
+            br#"#include "solve.h"
+#include <iostream>
+int main() {
+    int a, b;
+    std::cin >> a >> b;
+    std::cout << add_nums(a, b) << "\n";
+    return 0;
+}
+"#,
+        )
+        .unwrap();
+        let sample_grader_src = b"#include \"solve.h\"\n#include <iostream>\nint main(){ int a,b; if (std::cin>>a>>b) std::cout<<add_nums(a,b)<<\"\\n\"; return 0; }\n";
+        ws.write(
+            &format!("problems/{grader_slug}/grader/sample_grader.cpp"),
+            sample_grader_src,
+        )
+        .unwrap();
+        ws.write(
+            &format!("problems/{grader_slug}/solutions/std.cpp"),
+            br#"#include "solve.h"
+int add_nums(int a, int b) { return a + b; }
+"#,
+        )
+        .unwrap();
+        ws.write(
+            &format!("problems/{grader_slug}/validator.cpp"),
+            br#"#include "testlib.h"
+int main(int argc, char* argv[]) {
+    registerValidation(argc, argv);
+    inf.readInt(1, 100, "a");
+    inf.readSpace();
+    inf.readInt(1, 100, "b");
+    inf.readEoln();
+    inf.readEof();
+}
+"#,
+        )
+        .unwrap();
+        ws.write(
+            &format!("problems/{grader_slug}/tests/validator/valid/01.in"),
+            b"3 4\n",
+        )
+        .unwrap();
+        ws.write(
+            &format!("problems/{grader_slug}/tests/validator/invalid/01.in"),
+            b"-3 4\n",
+        )
+        .unwrap();
+
+        // Build & strictly verify all three problems.
+        let build_opts = BuildOptions {
+            mode: BuildMode::Verify,
+            cache_dir: Some(tmp.path().join("cache")),
+            ..Default::default()
+        };
+        for slug in [inter_slug, chk_slug, grader_slug] {
+            let report =
+                build_package(&ws, slug, &build_opts, None, None).expect("strict build succeeds");
+            assert!(
+                report.verified,
+                "problem `{slug}` should be verified: {:?}",
+                report.gates
+            );
+        }
+
+        // Create and freeze the contest.
+        let contest_id = "frozen-round";
+        let contest_meta = ContestMeta {
+            name: "Frozen Round".to_owned(),
+            language: Language::English,
+            show_metadata: true,
+            problems: vec![
+                ContestItem {
+                    id: inter_slug.to_owned(),
+                    label: "A".to_owned(),
+                    ..Default::default()
+                },
+                ContestItem {
+                    id: chk_slug.to_owned(),
+                    label: "B".to_owned(),
+                    ..Default::default()
+                },
+                ContestItem {
+                    id: grader_slug.to_owned(),
+                    label: "C".to_owned(),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        ws.save_contest_meta(contest_id, &contest_meta).unwrap();
+        ws.freeze_commit(contest_id, b"%PDF-1.4\n", None).unwrap();
+
+        // Confirm snapshot excludes judge assets.
+        assert!(
+            !ws.resolve(&format!("contests/{contest_id}/snapshot/A/interactor.cpp"))
+                .unwrap()
+                .exists()
+        );
+        assert!(
+            !ws.resolve(&format!("contests/{contest_id}/snapshot/B/checker.cpp"))
+                .unwrap()
+                .exists()
+        );
+        assert!(
+            !ws.resolve(&format!(
+                "contests/{contest_id}/snapshot/B/attachments/helper.txt"
+            ))
+            .unwrap()
+            .exists()
+        );
+        assert!(
+            !ws.resolve(&format!("contests/{contest_id}/snapshot/C/grader.cpp"))
+                .unwrap()
+                .exists()
+        );
+
+        // Compile reference PDF of the frozen snapshot statement before editing the live statement.
+        let contest = ws.load_contest(contest_id).unwrap();
+        let contest_probs = ws.contest_problems(&contest).unwrap();
+        let (_, ref frozen_chk_prob) = contest_probs[1];
+        let mut ref_warnings = Vec::new();
+        let ref_prep = prepare_export_item(
+            &ws,
+            frozen_chk_prob,
+            Some(contest_probs[1].0.clone()),
+            Some((
+                contest_probs[1].0.apply(&frozen_chk_prob.meta),
+                Language::English,
+            )),
+            &ExportOjOptions {
+                format: OjFormat::Domjudge,
+                output_path: tmp.path().join("unused"),
+                force: false,
+                language: Some(Language::English),
+            },
+            &mut ref_warnings,
+        )
+        .unwrap();
+        let mut ref_engine = Engine::new(&FontOptions::from_env(), Some(ws.root().to_path_buf()));
+        let expected_frozen_pdf = compile_problem_pdf(&ws, &mut ref_engine, &ref_prep).unwrap();
+
+        // Edit the live statement AFTER freezing — frozen contest export must still render the snapshot!
+        ws.write(
+            &format!("problems/{chk_slug}/statement.en.md"),
+            b"## Description\n\nPost-freeze edited statement beta with much longer text and extra content to ensure a distinct compiled PDF.\n",
+        )
+        .unwrap();
+        let live_chk_prob = ws.load_problem(chk_slug).unwrap();
+        let live_prep = prepare_export_item(
+            &ws,
+            &live_chk_prob,
+            Some(contest_probs[1].0.clone()),
+            Some((
+                contest_probs[1].0.apply(&live_chk_prob.meta),
+                Language::English,
+            )),
+            &ExportOjOptions {
+                format: OjFormat::Domjudge,
+                output_path: tmp.path().join("unused"),
+                force: false,
+                language: Some(Language::English),
+            },
+            &mut Vec::new(),
+        )
+        .unwrap();
+        let live_edited_pdf = compile_problem_pdf(&ws, &mut ref_engine, &live_prep).unwrap();
+        assert_ne!(
+            expected_frozen_pdf, live_edited_pdf,
+            "sanity check: edited live statement must compile to a different PDF"
+        );
+
+        // 1. Export frozen contest to DOMjudge.
+        let dj_dir = tmp.path().join("dj-out");
+        let dj_res = export_oj_package(
+            &ws,
+            &ExportTarget::Contest(contest_id.to_owned()),
+            &ExportOjOptions {
+                format: OjFormat::Domjudge,
+                output_path: dj_dir.clone(),
+                force: false,
+                language: Some(Language::English),
+            },
+        )
+        .expect("DOMjudge export of frozen contest succeeds");
+        assert_eq!(dj_res.artifacts.len(), 3);
+
+        let dj_a = read_zip_entries(&dj_dir.join(format!("A-{inter_slug}.zip")));
+        assert!(dj_a.contains_key("output_validators/interactor/interactor.cpp"));
+        assert!(
+            String::from_utf8_lossy(&dj_a["output_validators/interactor/testlib.h"])
+                .contains("LOCAL_TESTLIB_INTER"),
+            "DOMjudge interactive export must package problem-local testlib.h"
+        );
+
+        let dj_b = read_zip_entries(&dj_dir.join(format!("B-{chk_slug}.zip")));
+        assert!(dj_b.contains_key("output_validators/checker/checker.cpp"));
+        assert!(
+            String::from_utf8_lossy(&dj_b["output_validators/checker/testlib.h"])
+                .contains("LOCAL_TESTLIB_CHK"),
+            "DOMjudge custom checker export must package problem-local testlib.h"
+        );
+        assert_eq!(
+            dj_b["problem.pdf"], expected_frozen_pdf,
+            "DOMjudge problem.pdf must come from frozen snapshot, not post-freeze live edits"
+        );
+        assert!(
+            dj_res
+                .warnings
+                .iter()
+                .any(|w| w.code == "domjudge_attachments_skipped"
+                    && w.message.contains("helper.txt")),
+            "DOMjudge export must warn when skipping attachments: {:?}",
+            dj_res.warnings
+        );
+
+        // 2. Export frozen contest to Hydro.
+        let hydro_dir = tmp.path().join("hydro-out");
+        let hydro_res = export_oj_package(
+            &ws,
+            &ExportTarget::Contest(contest_id.to_owned()),
+            &ExportOjOptions {
+                format: OjFormat::Hydro,
+                output_path: hydro_dir.clone(),
+                force: false,
+                language: Some(Language::English),
+            },
+        )
+        .expect("Hydro export of frozen contest succeeds");
+        assert_eq!(hydro_res.artifacts.len(), 3);
+
+        let hydro_a = read_zip_entries(&hydro_dir.join(format!("A-{inter_slug}.zip")));
+        assert!(hydro_a.contains_key("testdata/interactor.cpp"));
+        assert!(
+            String::from_utf8_lossy(&hydro_a["testdata/testlib.h"]).contains("LOCAL_TESTLIB_INTER"),
+            "Hydro interactive export must package problem-local testlib.h"
+        );
+
+        let hydro_b = read_zip_entries(&hydro_dir.join(format!("B-{chk_slug}.zip")));
+        assert!(hydro_b.contains_key("testdata/checker.cpp"));
+        assert_eq!(
+            hydro_b["additional_file/helper.txt"],
+            b"contestant helper payload\n"
+        );
+        assert_eq!(
+            hydro_b["additional_file/problem.pdf"], expected_frozen_pdf,
+            "Hydro problem.pdf must come from frozen snapshot"
+        );
+
+        let hydro_c = read_zip_entries(&hydro_dir.join(format!("C-{grader_slug}.zip")));
+        assert!(hydro_c.contains_key("testdata/grader.cpp"));
+        assert!(
+            String::from_utf8_lossy(&hydro_c["testdata/solve.h"])
+                .contains("#include \"grader.cpp\"")
+        );
+        assert_eq!(
+            hydro_c["additional_file/solve.h"],
+            b"int add_nums(int a, int b);\n"
+        );
+        assert_eq!(
+            hydro_c["additional_file/sample_grader.cpp"],
+            sample_grader_src
+        );
+    }
+
+    #[test]
+    fn domjudge_export_warns_when_attachments_are_skipped() {
+        let tmp = TempDir::new().unwrap();
+        let ws = init_workspace(tmp.path().join("ws")).unwrap();
+        let slug = "att-warn-prob";
+
+        let meta = ProblemMeta {
+            title: "Attachment Warning".to_owned(),
+            limits: Limits {
+                time: Some("1s".to_owned()),
+                memory: Some("256MB".to_owned()),
+                ..Default::default()
+            },
+            package: Some(PackageConfig {
+                checker: Some("ncmp".to_owned()),
+                runs: None,
+            }),
+            attachment: vec![
+                AttachmentSpec {
+                    file: "attachments/guide.txt".to_owned(),
+                    name: None,
+                },
+                AttachmentSpec {
+                    file: "attachments/tools/run.py".to_owned(),
+                    name: Some("runner.py".to_owned()),
+                },
+            ],
+            test: vec![TestSpec {
+                file: Some("tests/01.in".to_owned()),
+                ..Default::default()
+            }],
+            solutions: [(
+                "std".to_owned(),
+                SolutionSpec {
+                    main: Some(true),
+                    expect: Some(ExpectVerdict::Single("AC".to_owned())),
+                    ..Default::default()
+                },
+            )]
+            .into_iter()
+            .collect(),
+            ..Default::default()
+        };
+        write_problem_toml(&ws, slug, &meta);
+        ws.write(
+            &format!("problems/{slug}/statement.en.md"),
+            b"## Description\n\nSimple.\n",
+        )
+        .unwrap();
+        ws.write(&format!("problems/{slug}/samples/01.in"), b"1\n")
+            .unwrap();
+        ws.write(&format!("problems/{slug}/samples/01.ans"), b"1\n")
+            .unwrap();
+        ws.write(&format!("problems/{slug}/tests/01.in"), b"2\n")
+            .unwrap();
+        ws.write(
+            &format!("problems/{slug}/attachments/guide.txt"),
+            b"readme\n",
+        )
+        .unwrap();
+        ws.write(
+            &format!("problems/{slug}/attachments/tools/run.py"),
+            b"print(1)\n",
+        )
+        .unwrap();
+        ws.write(
+            &format!("problems/{slug}/solutions/std.cpp"),
+            b"#include <iostream>\nint main(){int x;std::cin>>x;std::cout<<x<<\"\\n\";}\n",
+        )
+        .unwrap();
+        ws.write(
+            &format!("problems/{slug}/validator.cpp"),
+            br#"#include "testlib.h"
+int main(int argc, char* argv[]) {
+    registerValidation(argc, argv);
+    inf.readInt(1, 100, "x");
+    inf.readEoln();
+    inf.readEof();
+}
+"#,
+        )
+        .unwrap();
+        ws.write(
+            &format!("problems/{slug}/tests/validator/valid/01.in"),
+            b"5\n",
+        )
+        .unwrap();
+        ws.write(
+            &format!("problems/{slug}/tests/validator/invalid/01.in"),
+            b"-5\n",
+        )
+        .unwrap();
+
+        let report = build_package(
+            &ws,
+            slug,
+            &BuildOptions {
+                mode: BuildMode::Verify,
+                cache_dir: Some(tmp.path().join("cache")),
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(report.verified, "gates: {:?}", report.gates);
+
+        let dj_zip = tmp.path().join("dj.zip");
+        let dj_res = export_oj_package(
+            &ws,
+            &ExportTarget::Problem(slug.to_owned()),
+            &ExportOjOptions {
+                format: OjFormat::Domjudge,
+                output_path: dj_zip,
+                force: false,
+                language: Some(Language::English),
+            },
+        )
+        .unwrap();
+
+        let att_warn = dj_res
+            .warnings
+            .iter()
+            .find(|w| w.code == "domjudge_attachments_skipped")
+            .expect("expected domjudge_attachments_skipped warning");
+        assert!(att_warn.message.contains("guide.txt"));
+        assert!(att_warn.message.contains("runner.py"));
+
+        let hydro_zip = tmp.path().join("hydro.zip");
+        let hydro_res = export_oj_package(
+            &ws,
+            &ExportTarget::Problem(slug.to_owned()),
+            &ExportOjOptions {
+                format: OjFormat::Hydro,
+                output_path: hydro_zip.clone(),
+                force: false,
+                language: Some(Language::English),
+            },
+        )
+        .unwrap();
+        assert!(
+            !hydro_res
+                .warnings
+                .iter()
+                .any(|w| w.code == "domjudge_attachments_skipped")
+        );
+        let hydro_entries = read_zip_entries(&hydro_zip);
+        assert_eq!(hydro_entries["additional_file/guide.txt"], b"readme\n");
+        assert_eq!(hydro_entries["additional_file/runner.py"], b"print(1)\n");
+    }
 }

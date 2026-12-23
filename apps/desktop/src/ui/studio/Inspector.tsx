@@ -207,7 +207,7 @@ export function Inspector(props: {
           onChange={(v) => activeTab.set(v)}
         />
         <View style={{ flex: 1 }} />
-        <IconBtn icon="x" tooltip={tip(t("common.close"), "mod+i")} onPress={props.onClose} />
+        <IconBtn icon="x" tooltip={tip(t("common.close"), "mod+shift+i")} onPress={props.onClose} />
       </View>
 
       <If when={everOpened()}>

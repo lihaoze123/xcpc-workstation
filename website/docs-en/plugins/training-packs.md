@@ -23,7 +23,7 @@ A single `training_pack` plugin can combine any of the following four declarativ
 
 Rust Core resolves the effective definitions using a strict **3-tier merge order**:
 
-1. **Base Preset**: `builtin:xcpc-default` (built-in 10-domain, 110-node skill tree) and `builtin:sfoi-luogu` built-in problem sheet (disableable via `disabled_sheets` in `training/progression.toml`), or the selected `plugin:<plugin_id>/<tree_id>`. If the selected preset is unavailable, Rust Core safely falls back to `builtin:xcpc-default` with a notice.
+1. **Base Preset**: `builtin:xcpc-default` (built-in default algorithm skill tree) and `builtin:sfoi-luogu` built-in problem sheet (disableable via `disabled_sheets` in `training/progression.toml`), or the selected `plugin:<plugin_id>/<tree_id>`. If the selected preset is unavailable, Rust Core safely falls back to `builtin:xcpc-default` with a notice.
 2. **Enabled Plugin Layer**: All enabled, validated `training_pack` plugins' `overlay` trees, `problem_sheets`, and `achievement_packs` are applied in deterministic lexicographical order by `plugin_id` (matching sheet IDs override the built-in sheet).
 3. **Workspace Override**: `<workspace>/training/progression.toml` and `<workspace>/training/sheets/*.toml` (highest priority) can add or override domains, nodes, tag aliases, problem sheets, and custom achievements.
 

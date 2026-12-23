@@ -236,6 +236,7 @@ Starting with `@xcpc-workstation/plugin-sdk` `v0.4.0`, the host no longer conver
 | `syncSubmissions` | `ctx: { handle: string }, cursor: string \| null` | `{ submissions: OjSubmission[], next_cursor?: string \| null }` | Incremental submission sync; `OjSubmission` fields: `submission_id`, `handle`, `contest_id?`, `problem_index?`, `problem_key`, `problem_title`, `problem_url?`, `raw_rating?` (platform-native rating or discrete tier integer), `tags?`, `verdict` (`"AC" \| "WA" \| "TLE" \| "MLE" \| "RE" \| "CE" \| "PE" \| "OTHER"`), `language?`, `submitted_at` (Unix seconds). |
 | `fetchContests` | `ctx: { handle: string }` | `OjContest[]` | Return upcoming or active contests; `OjContest = { contest_id, name, start_time, duration_sec, format?, url? }` (timestamps in seconds). |
 | `parseProblemUrl` | `url: string` | `{ platform, problem_id, contest_id?, problem_index?, url } \| null` | Extract platform and problem ID from a URL. |
+| `buildContestProblemUrl` | `contestUrl: string, label: string` | `string \| null` | Optional offline hook: derive the per-problem URL from a bound contest URL and problem label (used when binding a VP contest; falls back to `{contestUrl}/problem/{label}` if omitted or returning `null`). |
 | `fetchProblem` | `ctx: { handle: string }, id: string` | `{ problem_id, title, url?, raw_rating?, tags?, statement_md?, samples? } \| null` | Optional: fetch problem metadata and samples by ID (`raw_rating` reports the platform-native difficulty value). |
 
 ### Testing & Trusting Locally

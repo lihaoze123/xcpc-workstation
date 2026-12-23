@@ -27,15 +27,14 @@ import {
   refreshPluginsOverview,
   setGlobalLastSyncedAt,
 } from "./store";
-import { showToast } from "./Toast";
-import { formatPluginError } from "./tools/pluginErrors";
+import { showErrorToast, showToast } from "./Toast";
 import {
   parseJsonOpt,
   resolveHandlePlaceholder,
   type OjMetaSpec,
 } from "./training/difficulty";
 import { ojPlatformsMetadataMap } from "./training/difficultyState";
-import { isEn, zhEn } from "./training/locale";
+import { isEn } from "./training/locale";
 import { platformDisplayName } from "./training/types";
 import {
   colorTransition,
@@ -110,7 +109,7 @@ export function PluginBadges(props: { plugin: ExtendedPluginSummary; hideBuiltin
           style={{ paddingLeft: SPACE[4], paddingRight: SPACE[4], paddingTop: SPACE[2], paddingBottom: SPACE[2], borderRadius: RADIUS.xs }}
         >
           <Text style={{ fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.semibold }} class="text-secondary-foreground">
-            {zhEn("覆写内置", "Overrides built-in")}
+            {t("oj.accounts.badge.overridesBuiltin")}
           </Text>
         </View>
       </If>
@@ -122,7 +121,7 @@ export function PluginBadges(props: { plugin: ExtendedPluginSummary; hideBuiltin
           tooltip={p().domains.length > 0 ? tip(p().domains.join(", ")) : undefined}
         >
           <Text style={{ fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.semibold }} class="text-secondary-foreground">
-            {zhEn("联网", "Network")}
+            {t("oj.accounts.badge.network")}
           </Text>
         </View>
       </If>
@@ -133,7 +132,7 @@ export function PluginBadges(props: { plugin: ExtendedPluginSummary; hideBuiltin
           style={{ paddingLeft: SPACE[4], paddingRight: SPACE[4], paddingTop: SPACE[2], paddingBottom: SPACE[2], borderRadius: RADIUS.xs }}
         >
           <Text style={{ fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.semibold }} class="text-secondary-foreground">
-            {zhEn("工作区写入", "Workspace write")}
+            {t("oj.accounts.badge.workspaceWrite")}
           </Text>
         </View>
       </If>
@@ -144,7 +143,7 @@ export function PluginBadges(props: { plugin: ExtendedPluginSummary; hideBuiltin
           style={{ paddingLeft: SPACE[4], paddingRight: SPACE[4], paddingTop: SPACE[2], paddingBottom: SPACE[2], borderRadius: RADIUS.xs }}
         >
           <Text style={{ fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.semibold }} class="text-destructive">
-            {zhEn("待信任", "Untrusted")}
+            {t("oj.accounts.badge.untrusted")}
           </Text>
         </View>
       </If>
@@ -171,7 +170,7 @@ export function CredentialRows(props: { plugin: PluginSummaryJs; onReload: () =>
       }, 1600);
       props.onReload();
     } else if (res.error) {
-      showToast({ tone: "issues", text: res.error });
+      showErrorToast(res, { plugin: true });
     }
   };
 
@@ -241,7 +240,7 @@ export function formatResolvedIdentity(
   const h = res.handle?.trim() || fallbackHandle.trim();
   if (dn && uid) {
     if (dn !== uid) {
-      return zhEn(`${dn}（UID ${uid}）`, `${dn} (UID ${uid})`);
+      return t("oj.accounts.uidLabel", { name: dn, uid });
     }
     return dn;
   }
@@ -252,7 +251,7 @@ export function formatResolvedIdentity(
     return dn;
   }
   if (uid && uid !== h) {
-    return zhEn(`${h}（UID ${uid}）`, `${h} (UID ${uid})`);
+    return t("oj.accounts.uidLabel", { name: h, uid });
   }
   return undefined;
 }
@@ -290,7 +289,7 @@ export function launchOjWebLogin(
       if (opts.onComplete) {
         opts.onComplete(extractedHandle);
       } else {
-        showToast({ tone: "success", text: zhEn("网页登录已就绪", "Web sign-in ready") });
+        showToast({ tone: "success", text: t("oj.accounts.webLoginReady") });
         const effectiveHandle = (extractedHandle || opts.currentHandle || plugin.handle || "").trim();
         if (effectiveHandle.length > 0) {
           void syncSinglePlatformWithToast(plugin, { onReload: opts.onReload });
@@ -301,10 +300,7 @@ export function launchOjWebLogin(
   if (!opened) {
     showToast({
       tone: "issues",
-      text: zhEn(
-        "当前环境不支持内置网页登录，请展开手动 Cookie 填写。",
-        "Built-in web sign-in is unavailable here; use manual Cookie instead.",
-      ),
+      text: t("oj.accounts.webLoginUnavailable"),
     });
   }
 }
@@ -334,14 +330,11 @@ export function presentSyncReportToast(
     );
     showToast({
       tone: "issues",
-      text: zhEn(
-        `${displayName}需要登录才能同步提交记录`,
-        `${displayName} requires sign-in to sync submissions`,
-      ),
+      text: t("oj.accounts.requiresLogin", { name: displayName }),
       action:
         hasWebLogin && platPlugin
           ? {
-              label: zhEn("登录", "Sign in"),
+              label: t("oj.accounts.signIn"),
               run: () => launchOjWebLogin(platPlugin, { onReload }),
             }
           : undefined,
@@ -353,7 +346,7 @@ export function presentSyncReportToast(
   const failed = platforms.filter((p) => !p.ok);
   if (failed.length > 0) {
     if (failed.length === 1 && failed[0]!.error) {
-      showToast({ tone: "issues", text: failed[0]!.error });
+      showErrorToast(failed[0]!, { plugin: true });
     } else {
       showToast({
         tone: "issues",
@@ -369,7 +362,7 @@ export function presentSyncReportToast(
   if (subs > 0) {
     showToast({
       tone: "success",
-      text: zhEn(`已同步 ${subs} 条提交`, `Synced ${subs} submissions`),
+      text: t("oj.accounts.syncedSubmissions", { count: subs }),
     });
   } else {
     showToast({ tone: "success", text: t("settings.plugins.syncUpToDate") });
@@ -384,7 +377,7 @@ export async function syncSinglePlatformWithToast(
   const displayName = platformDisplayName(plugin.id, isEn()) || plugin.name;
   showToast({
     tone: "info",
-    text: zhEn(`正在同步 ${displayName}…`, `Syncing ${displayName}…`),
+    text: t("oj.accounts.syncing", { name: displayName }),
     durationMs: 60_000,
   });
   try {
@@ -395,16 +388,13 @@ export async function syncSinglePlatformWithToast(
     refresh();
     notifyPluginsChanged([plugin.id]);
     if (!report.ok && report.error) {
-      showToast({ tone: "issues", text: report.error });
+      showErrorToast(report, { plugin: true });
       return;
     }
     const allPlugins = (nextOverview.plugins ?? []) as ExtendedPluginSummary[];
     presentSyncReportToast(report.platforms ?? [], allPlugins, opts.onReload);
   } catch (err) {
-    showToast({
-      tone: "issues",
-      text: err instanceof Error ? err.message : String(err),
-    });
+    showErrorToast(err, { plugin: true });
   }
 }
 
@@ -474,7 +464,7 @@ function OjAccountRow(props: {
     if (res.ok) {
       props.onReload();
     } else if (res.error) {
-      showToast({ tone: "issues", text: res.error });
+      showErrorToast(res, { plugin: true });
     }
   };
 
@@ -484,7 +474,7 @@ function OjAccountRow(props: {
       showToast({ tone: "success", text: t("settings.plugins.exported") });
       props.onReload();
     } else if (res.error) {
-      showToast({ tone: "issues", text: res.error });
+      showErrorToast(res, { plugin: true });
     }
   };
 
@@ -498,7 +488,7 @@ function OjAccountRow(props: {
         ? props.customSetHandle(p().id, "")
         : preview.setSyncHandle(p().id, "");
       if (!saveRes.ok) {
-        if (saveRes.error) showToast({ tone: "issues", text: saveRes.error });
+        if (saveRes.error) showErrorToast(saveRes);
         return;
       }
       lastCommitted = "";
@@ -519,7 +509,7 @@ function OjAccountRow(props: {
           ? props.customSetHandle(p().id, normalized)
           : preview.setSyncHandle(p().id, normalized);
         if (!saveRes.ok) {
-          if (saveRes.error) showToast({ tone: "issues", text: saveRes.error });
+          if (saveRes.error) showErrorToast(saveRes);
           return;
         }
         handleDraft.set(normalized);
@@ -578,8 +568,8 @@ function OjAccountRow(props: {
       items.push({
         id: "manualCookie",
         label: hasManualCred()
-          ? zhEn("手动 Cookie（已设置）", "Manual Cookie (set)")
-          : zhEn("手动 Cookie", "Manual Cookie"),
+          ? t("oj.accounts.manualCookieSet")
+          : t("oj.accounts.manualCookie"),
         icon: "lock",
       });
     }
@@ -593,19 +583,19 @@ function OjAccountRow(props: {
     if (p().isLinked) {
       items.push({
         id: "unlink",
-        label: zhEn("取消开发链接", "Unlink dev plugin"),
+        label: t("oj.accounts.unlinkDev"),
         icon: "x",
       });
     } else if (isOverridesBuiltin(p())) {
       items.push({
         id: "revert",
-        label: zhEn("恢复内置版本", "Restore built-in"),
+        label: t("oj.accounts.restoreBuiltin"),
         icon: "rotateCcw",
       });
     } else if (p().origin === "local") {
       items.push({
         id: "uninstall",
-        label: zhEn("卸载", "Uninstall"),
+        label: t("oj.accounts.uninstall"),
         icon: "trash",
         destructive: true,
       });
@@ -638,7 +628,7 @@ function OjAccountRow(props: {
           handleDraft.set(nextHandle);
         }
         props.onReload();
-        showToast({ tone: "success", text: zhEn("网页登录已就绪", "Web sign-in ready") });
+        showToast({ tone: "success", text: t("oj.accounts.webLoginReady") });
         const effective = handleDraft().trim() || nextHandle;
         if (effective.length > 0) {
           if (handleDraft().trim() !== effective) handleDraft.set(effective);
@@ -652,9 +642,9 @@ function OjAccountRow(props: {
     const res = preview.setPluginWebLoggedIn(p().id, false);
     if (res.ok) {
       props.onReload();
-      showToast({ tone: "info", text: zhEn("已退出网页登录", "Signed out of web session") });
+      showToast({ tone: "info", text: t("oj.accounts.signedOut") });
     } else if (res.error) {
-      showToast({ tone: "issues", text: res.error });
+      showErrorToast(res, { plugin: true });
     }
   };
 
@@ -798,7 +788,7 @@ function OjAccountRow(props: {
                       style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption, numberOfLines: 1, textOverflow: "ellipsis" }}
                       class="text-muted-foreground"
                     >
-                      {zhEn("未登录，只能同步公开信息", "Not signed in; only public profile info can be synced")}
+                      {t("oj.accounts.notSignedInHint")}
                     </TruncText>
                   </If>
                 }
@@ -823,7 +813,7 @@ function OjAccountRow(props: {
                 testID={`plugin-trust-btn-${p().id}`}
                 variant="outline"
                 size="sm"
-                label={zhEn("确认信任", "Trust")}
+                label={t("oj.accounts.trust")}
                 onPress={() => props.onRequestTrust?.(p())}
               />
             </If>
@@ -850,7 +840,7 @@ function OjAccountRow(props: {
               testID={`plugin-trust-btn-${p().id}`}
               variant="outline"
               size="sm"
-              label={zhEn("确认信任", "Trust")}
+              label={t("oj.accounts.trust")}
               onPress={() => props.onRequestTrust?.(p())}
             />
           </View>
@@ -862,7 +852,7 @@ function OjAccountRow(props: {
               testID={`oj-weblogin-${p().id}`}
               variant="outline"
               size="sm"
-              label={zhEn("登录", "Sign in")}
+              label={t("oj.accounts.signIn")}
               onPress={startWebLogin}
             />
           </View>
@@ -903,14 +893,14 @@ function OjAccountRow(props: {
                     class="text-muted-foreground"
                   >
                     {hasManualCred()
-                      ? zhEn("已使用手动 Cookie", "Using manual Cookie")
-                      : zhEn("未登录，只能同步公开信息", "Not signed in; only public profile info can be synced")}
+                      ? t("oj.accounts.usingManualCookie")
+                      : t("oj.accounts.notSignedInHint")}
                   </TruncText>
                 }
               >
                 <Icon name="check" size="sm" tone="chart-2" />
                 <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-secondary-foreground">
-                  {zhEn("网页已登录", "Signed in")}
+                  {t("oj.accounts.signedIn")}
                 </Text>
               </If>
             </View>
@@ -922,7 +912,7 @@ function OjAccountRow(props: {
                     testID={`oj-weblogin-${p().id}`}
                     variant="outline"
                     size="sm"
-                    label={zhEn("网页登录", "Web Sign-in")}
+                    label={t("oj.accounts.webSignIn")}
                     onPress={startWebLogin}
                   />
                 }
@@ -931,14 +921,14 @@ function OjAccountRow(props: {
                   testID={`oj-weblogin-relogin-${p().id}`}
                   variant="outline"
                   size="sm"
-                  label={zhEn("重新登录", "Re-sign in")}
+                  label={t("oj.accounts.reSignIn")}
                   onPress={startWebLogin}
                 />
                 <Btn
                   testID={`oj-weblogin-signout-${p().id}`}
                   variant="ghost"
                   size="sm"
-                  label={zhEn("退出", "Sign out")}
+                  label={t("oj.accounts.signOut")}
                   onPress={signOutWebLogin}
                 />
               </If>
@@ -1067,10 +1057,10 @@ export function OjAccountsCard(props: OjAccountsCardProps) {
       autoFocusId.set(plugin.id);
       showToast({
         tone: "success",
-        text: zhEn(`已信任并启用「${plugin.name}」`, `Trusted and enabled "${plugin.name}"`),
+        text: t("plugin.toast.trustedAndEnabled", { name: plugin.name }),
       });
     } else if (res.error) {
-      showToast({ tone: "issues", text: formatPluginError(res.error) });
+      showErrorToast(res, { plugin: true });
     }
   };
 
@@ -1079,7 +1069,7 @@ export function OjAccountsCard(props: OjAccountsCardProps) {
     localPendingTrust.set(undefined);
     showToast({
       tone: "info",
-      text: zhEn("插件已安装，待确认信任后可用", "Plugin installed; awaiting trust confirmation"),
+      text: t("plugin.toast.installedAwaitingTrust"),
     });
   };
 
@@ -1126,7 +1116,7 @@ export function OjAccountsCard(props: OjAccountsCardProps) {
           variant="ghost"
           size="sm"
           icon="plus"
-          label={zhEn("添加 OJ…", "Add OJ…")}
+          label={t("oj.accounts.addOj")}
           onPress={() => openGetMore("oj")}
         />
       </View>

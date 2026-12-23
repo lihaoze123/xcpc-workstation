@@ -1855,31 +1855,6 @@ pub struct TrainingSubmissionsQueryJs {
     pub offset: Option<u32>,
 }
 
-/// Request payload for `trainingIngestProblem(req)`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct IngestProblemRequestJs {
-    pub url: Option<String>,
-    pub platform: Option<String>,
-    pub problem_key: Option<String>,
-    pub id: Option<String>,
-    pub title: Option<String>,
-    pub tags: Option<Vec<String>>,
-    /// Difficulty `1..=5` written to the new problem's `problem.toml`.
-    pub difficulty: Option<u32>,
-    pub initial_status: Option<String>,
-}
-
-/// Result of `trainingIngestProblem(req)`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct IngestProblemResultJs {
-    pub ok: bool,
-    pub problem_id: String,
-    pub created: bool,
-    pub title: String,
-    pub code: Option<String>,
-    pub error: Option<String>,
-}
-
 /// Result of `trainingLogRecord(reqJson)`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ManualLogResultJs {

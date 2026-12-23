@@ -46,7 +46,7 @@ Run `npx skills check` in the workspace to check for updates. Back up customized
   1. **Post-Contest VP Review**: Call `info_list_vp_sessions` / `info_get_vp_detail` and `get_practice_view` to inspect submission timestamps, WA counts, stuck intervals, field solve rates, and medal-line gaps, diagnose problem ordering and penalty loss, bind VP contests or OJ problem IDs with `bind_practice` when needed, and write structured review notes to `notes/` via `write_note`.
   2. **Weakness Diagnosis & Weekly Plan**: Combine `get_training_dashboard`, `get_training_progression`, `list_training_submissions`, and `list_upcoming_contests` to identify recurring mistakes, weak topics, and upcoming contest schedules; pair with self-rated difficulty (`set_training_difficulty`) to build weekly training plans, append targeted problems to `training/sheets/*.toml` via `add_problem_sheet_item`, and update domain proficiency via `set_domain_skill_status` as needed.
   3. **Post-Contest Knowledge Capture**: Review upsolved problem notes via `list_notes` / `read_note` and distill reusable techniques, implementations, or formula cards into `snippets/` using `search_snippets`, `write_snippet`, and `verify_snippet`.
-- **Scope Boundary**: Post-contest review, planning, and knowledge curation only; XCPC Workstation deliberately does not expose local sample-run or stress-test execution tools over MCP, and this Skill never assists with live-contest or practice-time code writing or debugging.
+- **Scope Boundary**: This Skill itself focuses on post-contest review, training planning, and knowledge curation rather than live-contest coding; when local sample runs or stress testing are needed on demand, MCP exposes `run_practice` and `stress_practice` separately.
 
 ### 2. `xcpc-trd-curator` — Algorithm Snippets & Team Reference Document (TRD)
 
@@ -59,7 +59,7 @@ Run `npx skills check` in the workspace to check for updates. Back up customized
 
 ### 3. `xcpc-problem-creator` — Problem Authoring, Verification & Publishing
 
-- **Scope**: End-to-end creation or refactoring of competitive programming problems, covering **standard problems**, **stdio interactive problems (`interactor.cpp`)**, **multi-run communication problems (`runs = N`)**, and **OI subtasks / partial scoring (`[[subtask]]`)**.
+- **Scope**: End-to-end creation or refactoring of competitive programming problems, covering **standard problems**, **stdio interactive problems (`interactor.cpp`)**, **functional interactive problems (`grader/`)**, **multi-run communication problems (`runs = N`)**, and **OI subtasks / partial scoring (`[[subtask]]`)**.
 - **Core Workflow (7-Step Loop)**:
   1. **Specification, Statement & Samples**: Confirm problem type, intended algorithm, constraints, time/memory limits, and judging mode; call `write_problem` first to create `problem.toml`, `statement.md` (no `#` H1 title, sectioned with `##` headings, adding `## Interaction` for interactive problems and `## Subtasks` for OI problems), and `samples/01..NN.{in,ans}` (keep sample I/O in `samples/`, not inline Markdown code blocks).
   2. **Package Scaffolding**: Once `problem.toml` exists, call `inspect_package` / `init_package` to scaffold `validator.cpp`, generators, `solutions/std.cpp`, and append initial `[[test]]` / `[solutions.std]` declarations.

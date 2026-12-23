@@ -49,7 +49,7 @@ enum Open {
 enum Capture {
     Heading(HeadingLevel),
     Code(Option<String>),
-    Image(String),
+    Image { path: String, at_par_start: bool },
 }
 
 /// The Markdown dialect: GFM with math, no smart punctuation.
@@ -72,6 +72,8 @@ pub(crate) fn convert(body: Body, out: &mut Out, diagnostics: &mut Vec<Diagnosti
     // The section we are in: after the input and output sections, the next other
     // heading gets the samples first.
     let mut in_io = false;
+    let mut in_paragraph = false;
+    let mut par_has_content = false;
     let place_samples = |out: &mut Out, samples: &mut Option<String>| {
         if let Some(code) = samples.take() {
             out.block(&code);
@@ -88,7 +90,10 @@ pub(crate) fn convert(body: Body, out: &mut Out, diagnostics: &mut Vec<Diagnosti
         out.mark(body.file, range.start);
         match event {
             Event::Start(tag) => match tag {
-                Tag::Paragraph => {}
+                Tag::Paragraph => {
+                    in_paragraph = true;
+                    par_has_content = false;
+                }
                 Tag::Heading { level, .. } => {
                     out.capture();
                     stack.push(Open::Capture {
@@ -148,7 +153,7 @@ pub(crate) fn convert(body: Body, out: &mut Out, diagnostics: &mut Vec<Diagnosti
                         aligns.len(),
                         aligns.join(", ")
                     ));
-                    stack.push(Open::Close("table.hline(stroke: 0.9pt + black))))"));
+                    stack.push(Open::Close(")))"));
                 }
                 Tag::TableHead => {
                     out.raw("table.header(");
@@ -159,15 +164,53 @@ pub(crate) fn convert(body: Body, out: &mut Out, diagnostics: &mut Vec<Diagnosti
                     out.raw("[");
                     stack.push(Open::Close("], "));
                 }
-                Tag::Emphasis => open(out, &mut stack, "#emph["),
-                Tag::Strong => open(out, &mut stack, "#strong["),
-                Tag::Strikethrough => open(out, &mut stack, "#strike["),
-                Tag::Superscript => open(out, &mut stack, "#super["),
-                Tag::Subscript => open(out, &mut stack, "#sub["),
+                Tag::Emphasis => {
+                    if in_paragraph && !matches!(stack.last(), Some(Open::Capture { .. })) {
+                        par_has_content = true;
+                    }
+                    open(out, &mut stack, "#emph[");
+                }
+                Tag::Strong => {
+                    if in_paragraph && !matches!(stack.last(), Some(Open::Capture { .. })) {
+                        par_has_content = true;
+                    }
+                    open(out, &mut stack, "#strong[");
+                }
+                Tag::Strikethrough => {
+                    if in_paragraph && !matches!(stack.last(), Some(Open::Capture { .. })) {
+                        par_has_content = true;
+                    }
+                    open(out, &mut stack, "#strike[");
+                }
+                Tag::Superscript => {
+                    if in_paragraph && !matches!(stack.last(), Some(Open::Capture { .. })) {
+                        par_has_content = true;
+                    }
+                    open(out, &mut stack, "#super[");
+                }
+                Tag::Subscript => {
+                    if in_paragraph && !matches!(stack.last(), Some(Open::Capture { .. })) {
+                        par_has_content = true;
+                    }
+                    open(out, &mut stack, "#sub[");
+                }
                 Tag::Link { dest_url, .. } => {
-                    open(out, &mut stack, &format!("#link({})[", string(&dest_url)))
+                    if in_paragraph && !matches!(stack.last(), Some(Open::Capture { .. })) {
+                        par_has_content = true;
+                    }
+                    if dest_url.trim().is_empty() {
+                        stack.push(Open::Close(""));
+                    } else {
+                        open(out, &mut stack, &format!("#link({})[", string(&dest_url)));
+                    }
                 }
                 Tag::Image { dest_url, .. } => {
+                    let at_par_start = in_paragraph
+                        && !par_has_content
+                        && !matches!(stack.last(), Some(Open::Capture { .. }));
+                    if in_paragraph && !matches!(stack.last(), Some(Open::Capture { .. })) {
+                        par_has_content = true;
+                    }
                     let path = match picture(body.dir, &dest_url) {
                         Ok(path) => path,
                         Err(message) => {
@@ -184,7 +227,7 @@ pub(crate) fn convert(body: Body, out: &mut Out, diagnostics: &mut Vec<Diagnosti
                     };
                     out.capture();
                     stack.push(Open::Capture {
-                        kind: Capture::Image(path),
+                        kind: Capture::Image { path, at_par_start },
                         start: range.start,
                     });
                 }
@@ -192,7 +235,11 @@ pub(crate) fn convert(body: Body, out: &mut Out, diagnostics: &mut Vec<Diagnosti
                 _ => {}
             },
             Event::End(tag) => match tag {
-                TagEnd::Paragraph => out.par_end(),
+                TagEnd::Paragraph => {
+                    in_paragraph = false;
+                    par_has_content = false;
+                    out.par_end();
+                }
                 TagEnd::HtmlBlock => {}
                 TagEnd::Heading(_) | TagEnd::CodeBlock | TagEnd::Image => {
                     if matches!(tag, TagEnd::CodeBlock)
@@ -259,7 +306,7 @@ pub(crate) fn convert(body: Body, out: &mut Out, diagnostics: &mut Vec<Diagnosti
                             let code = plain.strip_suffix('\n').unwrap_or(&plain);
                             out.block(&format!("#raw(block: true, {lang}{})", string(code)));
                         }
-                        Capture::Image(path) => {
+                        Capture::Image { path, at_par_start } => {
                             let width_attr = iter.peek().and_then(|(next_ev, next_range)| {
                                 if next_range.start != range.end {
                                     return None;
@@ -281,6 +328,12 @@ pub(crate) fn convert(body: Body, out: &mut Out, diagnostics: &mut Vec<Diagnosti
                             } else {
                                 None
                             };
+                            let trailing_is_blank = trailing
+                                .as_ref()
+                                .is_none_or(|(rest, _)| rest.trim().is_empty());
+                            let standalone = at_par_start
+                                && trailing_is_blank
+                                && matches!(iter.peek(), Some((Event::End(TagEnd::Paragraph), _)));
                             if !path.is_empty() {
                                 let alt = if plain.is_empty() {
                                     String::new()
@@ -288,15 +341,22 @@ pub(crate) fn convert(body: Body, out: &mut Out, diagnostics: &mut Vec<Diagnosti
                                     format!(", alt: {}", string(&plain))
                                 };
                                 if let Some((width_pct, _)) = width_attr {
-                                    out.block(&format!(
-                                        "#align(center, image({}{alt}, width: {width_pct}%))",
-                                        string(&path)
-                                    ));
+                                    if standalone {
+                                        out.block(&format!(
+                                            "#align(center, image({}{alt}, width: {width_pct}%))",
+                                            string(&path)
+                                        ));
+                                    } else {
+                                        out.inline(&format!(
+                                            "#box(image({}{alt}, width: {width_pct}%));",
+                                            string(&path)
+                                        ));
+                                    }
                                 } else {
                                     out.inline(&format!("#box(image({}{alt}));", string(&path)));
                                 }
                             }
-                            if let Some((rest, rest_offset)) = trailing {
+                            if !standalone && let Some((rest, rest_offset)) = trailing {
                                 out.mark(body.file, rest_offset);
                                 out.text(&rest);
                             }
@@ -331,11 +391,22 @@ pub(crate) fn convert(body: Body, out: &mut Out, diagnostics: &mut Vec<Diagnosti
                         offset += chunk.len();
                     }
                 } else {
+                    if in_paragraph && !matches!(stack.last(), Some(Open::Capture { .. })) {
+                        par_has_content = true;
+                    }
                     out.text(&text);
                 }
             }
-            Event::Code(code) => out.inline(&format!("#raw({});", string(&code))),
+            Event::Code(code) => {
+                if in_paragraph && !matches!(stack.last(), Some(Open::Capture { .. })) {
+                    par_has_content = true;
+                }
+                out.inline(&format!("#raw({});", string(&code)));
+            }
             Event::InlineMath(ref tex) | Event::DisplayMath(ref tex) => {
+                if in_paragraph && !matches!(stack.last(), Some(Open::Capture { .. })) {
+                    par_has_content = true;
+                }
                 let display = matches!(event, Event::DisplayMath(_));
                 match convert_math_cached(tex) {
                     Ok(code) => {
@@ -357,15 +428,31 @@ pub(crate) fn convert(body: Body, out: &mut Out, diagnostics: &mut Vec<Diagnosti
             Event::Html(html) | Event::InlineHtml(html) => {
                 let tag = html.trim().to_lowercase();
                 if tag.starts_with("<br") {
+                    if in_paragraph && !matches!(stack.last(), Some(Open::Capture { .. })) {
+                        par_has_content = true;
+                    }
                     out.inline("#linebreak();");
                 } else if !tag.starts_with("<!--") {
+                    if in_paragraph && !matches!(stack.last(), Some(Open::Capture { .. })) {
+                        par_has_content = true;
+                    }
                     out.text(&html);
                 }
             }
             Event::SoftBreak => out.soft_break(),
-            Event::HardBreak => out.inline("#linebreak();"),
+            Event::HardBreak => {
+                if in_paragraph && !matches!(stack.last(), Some(Open::Capture { .. })) {
+                    par_has_content = true;
+                }
+                out.inline("#linebreak();");
+            }
             Event::Rule => out.block("#line(length: 100%)"),
-            Event::TaskListMarker(done) => out.text(if done { "☒ " } else { "☐ " }),
+            Event::TaskListMarker(done) => {
+                if in_paragraph && !matches!(stack.last(), Some(Open::Capture { .. })) {
+                    par_has_content = true;
+                }
+                out.text(if done { "☒ " } else { "☐ " });
+            }
             Event::FootnoteReference(_) => {}
         }
     }
@@ -730,5 +817,86 @@ mod tests {
         assert_eq!(out.matches("## Examples").count(), 1);
         assert!(out.contains("````text\n```raw```\n````"));
         assert!(out.contains("### Example 1 Output"));
+    }
+
+    fn convert_md(text: &str) -> (String, Vec<Diagnostic>) {
+        let mut out = Out::new();
+        let file = out.file("problems/p/statement.md", text);
+        let mut diagnostics = Vec::new();
+        convert(
+            Body {
+                text,
+                file,
+                path: "problems/p/statement.md",
+                dir: "problems/p",
+                editorial: false,
+                samples: None,
+            },
+            &mut out,
+            &mut diagnostics,
+        );
+        let doc = out.finish(Vec::new(), diagnostics);
+        (doc.source, doc.diagnostics)
+    }
+
+    #[test]
+    fn table_conversion_omits_hardcoded_bottom_hline() {
+        let md = "| A | B |\n| :--- | ---: |\n| 1 | 2 |\n";
+        let (typst, diags) = convert_md(md);
+        assert!(diags.is_empty(), "{diags:?}");
+        assert!(typst.contains("table(columns: 2, align: (left, right,)"));
+        assert!(
+            !typst.contains("table.hline("),
+            "markdown table should not hardcode table.hline: {typst}"
+        );
+    }
+
+    #[test]
+    fn empty_link_destination_emits_plain_unlinked_content() {
+        let md = "See [placeholder]() and [**bold**]() and [real](https://example.com).\n";
+        let (typst, diags) = convert_md(md);
+        assert!(diags.is_empty(), "{diags:?}");
+        assert!(
+            !typst.contains("#link(\"\")"),
+            "unexpected empty link: {typst}"
+        );
+        assert_eq!(
+            typst.trim(),
+            "See placeholder and #strong[bold]; and #link(\"https://example.com\")[real];."
+        );
+    }
+
+    #[test]
+    fn sized_image_inside_paragraph_stays_inline_and_standalone_centers() {
+        let inline_md = "Before ![fig](assets/fig.png){width=40%} after.\n";
+        let (inline_typst, diags) = convert_md(inline_md);
+        assert!(diags.is_empty(), "{diags:?}");
+        assert_eq!(
+            inline_typst.trim(),
+            "Before #box(image(\"/problems/p/assets/fig.png\", alt: \"fig\", width: 40%)); after."
+        );
+        assert!(
+            !inline_typst.trim().contains("\n\n"),
+            "inline sized image must not split paragraph: {inline_typst:?}"
+        );
+
+        let leading_inline_md = "![fig](assets/fig.png){width=40%} starts a sentence.\n";
+        let (leading_typst, diags) = convert_md(leading_inline_md);
+        assert!(diags.is_empty(), "{diags:?}");
+        assert_eq!(
+            leading_typst.trim(),
+            "#box(image(\"/problems/p/assets/fig.png\", alt: \"fig\", width: 40%)); starts a sentence."
+        );
+
+        let standalone_md =
+            "First paragraph.\n\n![fig](assets/fig.png){width=60%}\n\nNext paragraph.\n";
+        let (standalone_typst, diags) = convert_md(standalone_md);
+        assert!(diags.is_empty(), "{diags:?}");
+        assert!(
+            standalone_typst.contains(
+                "First paragraph.\n\n#align(center, image(\"/problems/p/assets/fig.png\", alt: \"fig\", width: 60%))\n\nNext paragraph."
+            ),
+            "standalone sized image should remain centered block: {standalone_typst:?}"
+        );
     }
 }

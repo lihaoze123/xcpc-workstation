@@ -8,8 +8,8 @@ import type { PluginRepoConfigJs, PluginSummaryJs } from "xcpc-workstation/nativ
 import { EXT_CATEGORIES, type ExtCategory, type ExtFilter } from "./extensionCategories";
 import { t } from "./i18n";
 import { Icon } from "./Icon";
-import { Btn, Chevron, FOCUS_RING, IconBtn, tip, TruncText } from "./kit";
-import { FilterEmpty, PageLoading, Section, Spacer } from "./layout";
+import { Btn, Chevron, createTransientFlag, FOCUS_RING, IconBtn, tip, TruncText } from "./kit";
+import { FilterEmpty, PageLoading, Section, SectionRow, Spacer } from "./layout";
 import { AppMenu, MoreTrigger, type MenuEntry } from "./Menu";
 import { DialogHeader, Modal } from "./Modal";
 import {
@@ -48,10 +48,10 @@ import {
   pluginsRevision,
   preview,
   refreshPluginsOverview,
+  syncPrefsCache,
 } from "./store";
 import { MONO } from "./theme";
-import { showToast } from "./Toast";
-import { formatPluginError } from "./tools/pluginErrors";
+import { showErrorToast, showToast } from "./Toast";
 import { parseJsonReport, type PluginToolGroup } from "./tools/types";
 import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE, TYPE } from "./tokens";
 import {
@@ -136,11 +136,44 @@ export function ExtensionsPane() {
   const pendingTrustPlugin = signal<ExtendedPluginSummary | undefined>(undefined);
   const pendingUninstall = signal<ExtendedPluginSummary | undefined>(undefined);
 
+  const initPrefs = preview.loadPrefs();
+  const savedLcMirror = signal(initPrefs.libraryCheckerMirrorUrl ?? "");
+  const savedLcRepo = signal(initPrefs.libraryCheckerLocalRepoPath ?? "");
+  const lcMirror = signal(initPrefs.libraryCheckerMirrorUrl ?? "");
+  const lcLocalRepo = signal(initPrefs.libraryCheckerLocalRepoPath ?? "");
+  const lcSaved = createTransientFlag(1600);
+  const lcDirty = () =>
+    lcMirror().trim() !== savedLcMirror().trim() || lcLocalRepo().trim() !== savedLcRepo().trim();
+
+  const saveLcConfig = () => {
+    const mirror = lcMirror().trim();
+    const repo = lcLocalRepo().trim();
+    const res = preview.setLibraryCheckerConfig(mirror || null, repo || null);
+    if (res.ok) {
+      savedLcMirror.set(mirror);
+      savedLcRepo.set(repo);
+      syncPrefsCache({
+        libraryCheckerMirrorUrl: mirror || null,
+        libraryCheckerLocalRepoPath: repo || null,
+      });
+      lcSaved.trigger();
+    }
+  };
+
+  const pickLcDir = async () => {
+    const picked = await preview.pickFolder({
+      title: t("settings.lc.localRepoLabel"),
+    });
+    if (!picked.cancelled && picked.path) {
+      lcLocalRepo.set(picked.path);
+    }
+  };
+
   const saveMirrorConfig = async (nextUrl: string | null, nextPrefer: boolean, toastText?: string) => {
     if (typeof preview.setOfficialPluginRepoMirror !== "function") return;
     const res = preview.setOfficialPluginRepoMirror(nextUrl, nextPrefer);
     if (!res.ok) {
-      showToast({ tone: "issues", text: formatPluginError(res.error) });
+      showErrorToast(res, { plugin: true });
       return;
     }
     if (res.reportJson) {
@@ -228,17 +261,17 @@ export function ExtensionsPane() {
         const pending = finishInstall(res.pluginId ?? undefined, t("settings.plugins.installSuccess", { id: res.pluginId ?? "" }));
         if (pending) pendingTrustPlugin.set(pending);
       } else if (res.error) {
-        showToast({ tone: "issues", text: formatPluginError(res.error) });
+        showErrorToast(res, { plugin: true });
       }
     } catch (err) {
-      showToast({ tone: "issues", text: formatPluginError(err instanceof Error ? err.message : String(err)) });
+      showErrorToast(err, { plugin: true });
     }
   };
 
   const togglePluginEnabled = (plugin: ExtendedPluginSummary, next: boolean) => {
     const res = preview.setPluginEnabled(plugin.id, next);
     if (res.ok) reloadInstalled();
-    else if (res.error) showToast({ tone: "issues", text: formatPluginError(res.error) });
+    else if (res.error) showErrorToast(res, { plugin: true });
   };
 
   const exportBuiltin = (plugin: ExtendedPluginSummary) => {
@@ -247,7 +280,7 @@ export function ExtensionsPane() {
       showToast({ tone: "success", text: t("settings.plugins.exported") });
       reloadInstalled();
     } else if (res.error) {
-      showToast({ tone: "issues", text: formatPluginError(res.error) });
+      showErrorToast(res, { plugin: true });
     }
   };
 
@@ -263,7 +296,7 @@ export function ExtensionsPane() {
       }
       reloadInstalled();
     } else if (res.error) {
-      showToast({ tone: "issues", text: formatPluginError(res.error) });
+      showErrorToast(res, { plugin: true });
     }
   };
 
@@ -287,7 +320,7 @@ export function ExtensionsPane() {
       showToast({ tone: "success", text: t("ext.repositoryAdded") });
       await loadCatalog();
     } else if (res.error) {
-      showToast({ tone: "issues", text: formatPluginError(res.error) });
+      showErrorToast(res, { plugin: true });
     }
   };
 
@@ -300,7 +333,7 @@ export function ExtensionsPane() {
       showToast({ tone: "success", text: t("ext.officialRepositoryRestored") });
       await loadCatalog();
     } else if (res.error) {
-      showToast({ tone: "issues", text: formatPluginError(res.error) });
+      showErrorToast(res, { plugin: true });
     }
   };
 
@@ -310,7 +343,7 @@ export function ExtensionsPane() {
       showToast({ tone: "info", text: t("ext.repositoryRemoved") });
       await loadCatalog();
     } else if (res.error) {
-      showToast({ tone: "issues", text: formatPluginError(res.error) });
+      showErrorToast(res, { plugin: true });
     }
   };
 
@@ -800,6 +833,55 @@ export function ExtensionsPane() {
             </View>
           </If>
         </View>
+      </Section>
+
+      <Section separated title={t("settings.lc.title")} description={t("settings.lc.desc")}>
+        <SectionRow first>
+          <View style={{ gap: SPACE[6] }}>
+            <Text style={{ fontSize: FONT_SIZE.body, fontWeight: FONT_WEIGHT.semibold }} class="text-foreground">
+              {t("settings.lc.mirrorLabel")}
+            </Text>
+            <Input
+              testID="lc-mirror-input"
+              value={lcMirror()}
+              placeholder={t("settings.lc.mirrorPlaceholder")}
+              onChange={(e) => lcMirror.set(e.value)}
+              class="bg-card border border-border text-foreground placeholder:text-muted-foreground focus:ring-1 focus:ring-inset focus:ring-ring"
+              style={{ height: CONTROL.lg, borderRadius: RADIUS.sm, paddingLeft: SPACE[12], paddingRight: SPACE[12], fontSize: FONT_SIZE.caption, fontFamily: MONO }}
+            />
+          </View>
+        </SectionRow>
+        <SectionRow>
+          <View style={{ gap: SPACE[6] }}>
+            <Text style={{ fontSize: FONT_SIZE.body, fontWeight: FONT_WEIGHT.semibold }} class="text-foreground">
+              {t("settings.lc.localRepoLabel")}
+            </Text>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
+              <Input
+                testID="lc-repo-input"
+                value={lcLocalRepo()}
+                placeholder={t("settings.lc.localRepoPlaceholder")}
+                onChange={(e) => lcLocalRepo.set(e.value)}
+                class="bg-card border border-border text-foreground placeholder:text-muted-foreground focus:ring-1 focus:ring-inset focus:ring-ring"
+                style={{ flex: 1, height: CONTROL.lg, borderRadius: RADIUS.sm, paddingLeft: SPACE[12], paddingRight: SPACE[12], fontSize: FONT_SIZE.caption, fontFamily: MONO }}
+              />
+              <Btn variant="outline" icon="folderOpen" label={t("settings.lc.pickDir")} onPress={() => void pickLcDir()} />
+            </View>
+          </View>
+        </SectionRow>
+        <SectionRow>
+          <View style={{ flexDirection: "row", justifyContent: "flex-end" }}>
+            <Btn
+              testID="lc-save-btn"
+              variant={lcDirty() && !lcSaved.active() ? "primary" : "outline"}
+              icon={lcSaved.active() ? "check" : undefined}
+              label={lcSaved.active() ? t("settings.toolchain.applied") : t("settings.toolchain.saveOverride")}
+              disabled={!lcDirty() && !lcSaved.active()}
+              onPress={saveLcConfig}
+              style={{ minWidth: 78 }}
+            />
+          </View>
+        </SectionRow>
       </Section>
 
       <Modal

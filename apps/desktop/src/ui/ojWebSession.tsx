@@ -17,11 +17,11 @@
 import { cleanup, effect, signal, Text, View, WebView, type WebViewRef } from "nsh";
 import { isAvailable as desktopAvailable, Window, type WindowRef } from "nsh/desktop";
 import type { WebFetchRequestJs } from "xcpc-workstation/native";
+import { t } from "./i18n";
 import { Btn } from "./kit";
 import { cachedPluginsOverview, preview } from "./store";
 import { CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, SPACE } from "./tokens";
 import { parseJsonOpt, type OjMetaSpec, type OjWebLoginSpec } from "./training/difficulty";
-import { zhEn } from "./training/locale";
 import { platformDisplayName } from "./training/types";
 
 export interface OpenOjWebLoginOptions {
@@ -444,11 +444,8 @@ export function openOjWebLoginWindow(opts: OpenOjWebLoginOptions): boolean {
   function LoginWindowContent() {
     let wvRef: WebViewRef | undefined;
     const evalBridge = createWebViewEvalBridge();
-    const defaultStatus = zhEn(
-      "请在下方完成登录（支持验证码与安全校验），完成后将自动识别。",
-      "Sign in below (CAPTCHA / security checks supported); completion is detected automatically.",
-    );
-    const statusText = signal(defaultStatus);
+    const defaultStatus = () => t("oj.webLogin.defaultStatus");
+    const statusText = signal(defaultStatus());
     const finishing = signal(false);
     const loadCount = signal(0);
     const loadError = signal<string | null>(null);
@@ -467,7 +464,7 @@ export function openOjWebLoginWindow(opts: OpenOjWebLoginOptions): boolean {
 
     const reloadPage = () => {
       loadError.set(null);
-      statusText.set(zhEn("正在重新加载登录页…", "Reloading sign-in page…"));
+      statusText.set(t("oj.webLogin.reloading"));
       try {
         if (loadCount() === 0) {
           wvRef?.load({ src: opts.webLogin.login_url });
@@ -482,7 +479,7 @@ export function openOjWebLoginWindow(opts: OpenOjWebLoginOptions): boolean {
     const finishLogin = async () => {
       if (finishing()) return;
       finishing.set(true);
-      statusText.set(zhEn("正在保存登录状态并验证…", "Saving session and verifying…"));
+      statusText.set(t("oj.webLogin.saving"));
       let extractedHandle: string | null = null;
       if (opts.webLogin.extract_handle_js && wvRef) {
         try {
@@ -552,7 +549,7 @@ export function openOjWebLoginWindow(opts: OpenOjWebLoginOptions): boolean {
         >
           <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
             <Text style={{ fontSize: FONT_SIZE.body, fontWeight: FONT_WEIGHT.semibold }} class="text-foreground">
-              {zhEn(`登录 ${displayName}`, `Sign in to ${displayName}`)}
+              {t("oj.webLogin.title", { name: displayName })}
             </Text>
             <Text
               style={{ fontSize: FONT_SIZE.caption, numberOfLines: 1, textOverflow: "ellipsis", flexShrink: 1 }}
@@ -562,9 +559,9 @@ export function openOjWebLoginWindow(opts: OpenOjWebLoginOptions): boolean {
             </Text>
           </View>
           <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8], flexShrink: 0 }}>
-            <Btn label={zhEn("刷新", "Reload")} size="sm" onPress={reloadPage} />
+            <Btn label={t("oj.webLogin.reload")} size="sm" onPress={reloadPage} />
             <Btn
-              label={finishing() ? zhEn("验证中…", "Verifying…") : zhEn("我已登录，完成验证", "I'm signed in")}
+              label={finishing() ? t("oj.webLogin.verifying") : t("oj.webLogin.signedInDone")}
               variant="primary"
               size="sm"
               disabled={finishing()}
@@ -590,7 +587,7 @@ export function openOjWebLoginWindow(opts: OpenOjWebLoginOptions): boolean {
             }}
             onLoad={() => {
               loadError.set(null);
-              if (!finishing()) statusText.set(defaultStatus);
+              if (!finishing()) statusText.set(defaultStatus());
               loadCount.set(loadCount() + 1);
               void checkLoggedIn();
             }}
@@ -602,9 +599,9 @@ export function openOjWebLoginWindow(opts: OpenOjWebLoginOptions): boolean {
               if (e.code === "ERR_ACCESS_DENIED" && loadCount() > 0 && (!errOrigin || errOrigin !== origin)) {
                 return;
               }
-              const detail = e.message || zhEn("页面加载失败", "Failed to load sign-in page");
+              const detail = e.message || t("oj.webLogin.loadErrorDefault");
               loadError.set(detail);
-              statusText.set(zhEn(`加载失败：${detail}`, `Load failed: ${detail}`));
+              statusText.set(t("oj.webLogin.loadFailed", { detail }));
             }}
           />
           <If when={loadError()}>
@@ -627,7 +624,7 @@ export function openOjWebLoginWindow(opts: OpenOjWebLoginOptions): boolean {
                   style={{ fontSize: FONT_SIZE.body, fontWeight: FONT_WEIGHT.semibold }}
                   class="text-foreground"
                 >
-                  {zhEn("无法加载登录页面", "Unable to load sign-in page")}
+                  {t("oj.webLogin.loadErrorTitle")}
                 </Text>
                 <Text
                   style={{
@@ -640,7 +637,7 @@ export function openOjWebLoginWindow(opts: OpenOjWebLoginOptions): boolean {
                 >
                   {err()}
                 </Text>
-                <Btn label={zhEn("重试", "Retry")} variant="primary" size="sm" onPress={reloadPage} />
+                <Btn label={t("oj.webLogin.retry")} variant="primary" size="sm" onPress={reloadPage} />
               </View>
             )}
           </If>
@@ -652,7 +649,7 @@ export function openOjWebLoginWindow(opts: OpenOjWebLoginOptions): boolean {
   try {
     const ref = Window.open(LoginWindowContent, {
       id: winId,
-      title: zhEn(`登录 ${displayName}`, `Sign in to ${displayName}`),
+      title: t("oj.webLogin.title", { name: displayName }),
       defaultSize: { width: 980, height: 700 },
       minSize: { width: 720, height: 520 },
     });

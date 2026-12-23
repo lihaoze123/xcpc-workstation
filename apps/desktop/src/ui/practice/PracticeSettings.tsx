@@ -3,8 +3,9 @@
 // 外部编辑器（选「自定义命令」才展开输入框）、main.cpp 模板（在外部编辑器里编辑模板文件）。
 // 开关和菜单立即生效；端口与命令在回车或失焦时保存。
 
-import { computed, signal, Text, View } from "nsh";
+import { cleanup, computed, signal, Text, View } from "nsh";
 import { Button, Input, Switch } from "nsh/base";
+import type { JsonReportResultJs } from "xcpc-workstation/native";
 import { t } from "../i18n";
 import { Btn, Chevron, FOCUS_RING, TruncText, tip } from "../kit";
 import { Section, SectionRow } from "../layout";
@@ -12,13 +13,7 @@ import { abbreviateHome } from "../logic";
 import { AppMenu, type MenuEntry } from "../Menu";
 import { info, preview } from "../store";
 import { MONO } from "../theme";
-import { showToast } from "../Toast";
-import {
-  SCHEDULE_REMINDER_OPTIONS,
-  scheduleReminderMinutes,
-  setScheduleReminderMinutes,
-  type ScheduleReminderMinutes,
-} from "../info/scheduleReminder";
+import { showErrorToast, showToast } from "../Toast";
 import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
 import { parseRes } from "./benchStore";
 import {
@@ -171,16 +166,28 @@ export function parsePorts(raw: string): number[] | undefined {
   return out;
 }
 
-export function PracticePane(props: {
+export interface PracticePaneProps {
   pickFolder?: (labels?: { title?: string }) => Promise<{ cancelled?: boolean; path?: string | null }>;
-} = {}) {
+  envSetup?: (targetDir?: string | null, editor?: string | null) => Promise<JsonReportResultJs>;
+  workspaceRoot?: () => string;
+}
+
+interface PracticeEditorFileReport {
+  status: "created" | "updated" | "unchanged";
+}
+
+interface PracticeEditorSetupReport {
+  files: PracticeEditorFileReport[];
+}
+
+export function PracticePane(props: PracticePaneProps = {}) {
   if (!practiceSettings()) loadPracticeSettings();
   const cfg = () => practiceSettings()?.config;
   const save = (patch: Partial<PracticeConfig>): boolean => {
     const cur = cfg();
     if (!cur) return false;
     const err = savePracticeConfig({ ...cur, ...patch });
-    if (err) showToast({ tone: "issues", text: err });
+    if (err) showErrorToast(err);
     return !err;
   };
 
@@ -203,14 +210,52 @@ export function PracticePane(props: {
 
   const actionEntries = computed<MenuEntry[]>(() => ACTIONS.map((a) => ({ id: a, label: t(`settings.practice.action.${a}`), checked: cfg()?.companion_action === a })));
   const editorEntries = computed<MenuEntry[]>(() => EDITORS.map((e) => ({ id: e, label: t(`settings.practice.editor.${e}`), checked: cfg()?.editor_preset === e })));
-  const reminderEntries = computed<MenuEntry[]>(() =>
-    SCHEDULE_REMINDER_OPTIONS.map((mins) => ({
-      id: String(mins),
-      label: t("settings.practice.scheduleReminderOption", { minutes: mins }),
-      checked: scheduleReminderMinutes() === mins,
-    })),
-  );
   const portErrors = () => (cfg()?.companion_enabled ? companionStatus().ports.filter((p) => !p.ok) : []);
+
+  const editorBusy = signal(false);
+  let alive = true;
+  cleanup(() => {
+    alive = false;
+  });
+
+  const effectiveTargetDir = (): string | null =>
+    (props.workspaceRoot?.() ?? practiceSettings()?.root ?? info().root ?? "").trim() || null;
+
+  const envSetupCall =
+    props.envSetup ??
+    ((targetDir?: string | null, editor?: string | null) => preview.envSetupAsync(targetDir ?? null, editor ?? null));
+
+  const handleEditorSetup = async (editor: "vscode" | "clangd" | "all") => {
+    const targetDir = effectiveTargetDir();
+    if (editorBusy() || !targetDir) return;
+    editorBusy.set(true);
+    try {
+      const res = await envSetupCall(targetDir, editor);
+      if (!alive) return;
+      const parsed = parseRes<PracticeEditorSetupReport>(res);
+      if (parsed.ok) {
+        const files = parsed.data.files ?? [];
+        const created = files.filter((f) => f.status === "created").length;
+        const updated = files.filter((f) => f.status === "updated").length;
+        const unchanged = files.filter((f) => f.status === "unchanged").length;
+        showToast({
+          tone: "success",
+          text: t("settings.env.editorSuccess", {
+            created: String(created),
+            updated: String(updated),
+            unchanged: String(unchanged),
+          }),
+        });
+      } else {
+        showErrorToast(parsed, { context: t("settings.env.editorSetupContext") });
+      }
+    } catch (err) {
+      if (!alive) return;
+      showErrorToast(err, { context: t("settings.env.editorSetupContext") });
+    } finally {
+      if (alive) editorBusy.set(false);
+    }
+  };
 
   // Each problem's place: preset selector + live example; 「自定义」 expands all three
   // path templates, placeholder chips, default source filename, and platform aliases.
@@ -363,18 +408,18 @@ export function PracticePane(props: {
   };
   const editTemplate = () => {
     const res = preview.practiceTemplateEdit();
-    if (!res.ok) showToast({ tone: "issues", text: res.error || t("bench.failed") });
+    if (!res.ok) showErrorToast(res, { fallbackKey: "bench.failed" });
     else loadPracticeSettings();
   };
   const resetTemplate = () => {
     const res = parseRes<PracticeSettings>(preview.practiceTemplateReset());
     if (res.ok) practiceSettings.set(res.data);
-    else showToast({ tone: "issues", text: res.error || t("bench.failed") });
+    else showErrorToast(res, { fallbackKey: "bench.failed" });
   };
 
   return (
     <View testID="settings-practice-pane" style={{ gap: SPACE[32] }}>
-      <Section description={t("settings.practice.companionDesc")}>
+      <Section title={t("settings.practice.workspaceSectionTitle")} description={t("settings.practice.companionDesc")}>
         <SectionRow
           first
           trailing={
@@ -727,7 +772,11 @@ export function PracticePane(props: {
           </SectionRow>
         </If>
 
+      </Section>
+
+      <Section title={t("settings.practice.editorSectionTitle")}>
         <SectionRow
+          first
           trailing={
             <AppMenu
               entries={editorEntries()}
@@ -763,6 +812,23 @@ export function PracticePane(props: {
 
         <SectionRow
           trailing={
+            <Btn
+              testID="env-editor-regen-btn"
+              variant="primary"
+              label={editorBusy() ? t("settings.env.editorGenerating") : t("settings.practice.editorConfigRegenerate")}
+              disabled={editorBusy() || !effectiveTargetDir()}
+              onPress={() => void handleEditorSetup("all")}
+            />
+          }
+        >
+          <Label
+            text={t("settings.practice.editorConfigLabel")}
+            hint={t("settings.practice.editorConfigHint")}
+          />
+        </SectionRow>
+
+        <SectionRow
+          trailing={
             <View style={{ flexDirection: "row", gap: SPACE[8] }}>
               <If when={practiceSettings()?.custom_template}>
                 <Btn testID="settings-practice-template-reset" variant="ghost" label={t("settings.practice.templateReset")} onPress={resetTemplate} />
@@ -775,30 +841,6 @@ export function PracticePane(props: {
             text={t("settings.practice.templateLabel")}
             hint={formatPracticeTemplateSubtitle(practiceSettings(), info().root)}
           />
-        </SectionRow>
-
-        <SectionRow
-          trailing={
-            <AppMenu
-              entries={reminderEntries()}
-              align="end"
-              minWidth={160}
-              onSelect={(id) => {
-                const mins = Number(id) as ScheduleReminderMinutes;
-                if ((SCHEDULE_REMINDER_OPTIONS as readonly number[]).includes(mins)) {
-                  setScheduleReminderMinutes(mins);
-                }
-              }}
-              trigger={
-                <MenuTrigger
-                  testID="settings-practice-schedule-reminder"
-                  label={t("settings.practice.scheduleReminderOption", { minutes: scheduleReminderMinutes() })}
-                />
-              }
-            />
-          }
-        >
-          <Label text={t("settings.practice.scheduleReminderLabel")} hint={t("settings.practice.scheduleReminderHint")} />
         </SectionRow>
       </Section>
     </View>

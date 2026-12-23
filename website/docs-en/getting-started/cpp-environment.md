@@ -8,6 +8,8 @@ Both **Settings → Toolchain & Environment** in the desktop app and the `xcpc e
 
 ## 1. Install & Detect a C++ Compiler
 
+Install a modern C++ compiler with `<bits/stdc++.h>`, then verify detection from the desktop app or `xcpc env doctor`.
+
 ### Recommended Compilers
 
 === "Windows"

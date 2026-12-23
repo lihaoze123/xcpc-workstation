@@ -31,23 +31,22 @@ pub use crate::types::{
     ColdStartSnapshotJs, ContestDetailJs, ContestItemDetailJs, ContestMetaPatchJs, ContestStatsJs,
     CreateProblemFromUrlResultJs, DetectedCompilerJs, DialogLabelsJs, ExportBookStatusJs,
     ExportOjResultJs, ExportPluginResultJs, FreezeResultJs, FuzzyHitJs, GroupSummaryJs,
-    IngestProblemRequestJs, IngestProblemResultJs, InstallPluginResultJs, JsonReportResultJs,
-    LimitsJs, ManualLogResultJs, MarkdownSpanJs, NormalizeDirtyResultJs, OverridePatchJs,
-    PackageBuildStatusJs, PackageCreateResultJs, PackageFileContentJs, PackageInitResultJs,
-    PackageInspectionResultJs, PackageWarningJs, PdfFreshnessJs, PickedFolder, PickedPathsJs,
-    PlatformSyncReportJs, PluginCredentialFieldJs, PluginKvResultJs, PluginPickFileResultJs,
-    PluginPickFilesResultJs, PluginPickedFileJs, PluginRenderPngResultJs, PluginRepoCatalogJs,
-    PluginRepoConfigJs, PluginSummaryJs, PluginUiHtmlJs, PluginWatchEventJs,
-    PluginWorkspaceResultJs, PluginsOverviewJs, PolygonImportResultJs, PreviewDiagnostic,
-    PreviewLayer, PreviewPage, PreviewRequest, PreviewResult, PreviewStart, PreviewView,
-    ProblemAssetJs, ProblemDetailJs, ProblemMetaPatchJs, ProblemSearchQuery, ProblemSourceJs,
-    ProblemSummaryJs, RepoCatalogResultJs, RepoFetchErrorJs, RepoPluginEntryJs,
-    RepoPluginPermissionJs, ResolvedProblemUrlJs, SamplePairJs, SavePackageFileResultJs,
-    SaveReportResultJs, SaveResult, SyncReportJs, TagCountJs, TestCasePreviewJs, ThemeColorEntryJs,
-    ThemeOverridesJs, ToolchainStatusJs, TraceExportResultJs, TraceStatusJs,
-    TrainingSubmissionsQueryJs, UnfreezeDiffResultJs, UnfreezeProblemDiffJs, VerifyPluginResultJs,
-    WatchEventJs, WebFetchRequestJs, WorkspaceContest, WorkspaceFacets, WorkspaceFile,
-    WorkspaceInfo, WorkspaceItem, WorkspaceProblem,
+    InstallPluginResultJs, JsonReportResultJs, LimitsJs, ManualLogResultJs, MarkdownSpanJs,
+    NormalizeDirtyResultJs, OverridePatchJs, PackageBuildStatusJs, PackageCreateResultJs,
+    PackageFileContentJs, PackageInitResultJs, PackageInspectionResultJs, PackageWarningJs,
+    PdfFreshnessJs, PickedFolder, PickedPathsJs, PlatformSyncReportJs, PluginCredentialFieldJs,
+    PluginKvResultJs, PluginPickFileResultJs, PluginPickFilesResultJs, PluginPickedFileJs,
+    PluginRenderPngResultJs, PluginRepoCatalogJs, PluginRepoConfigJs, PluginSummaryJs,
+    PluginUiHtmlJs, PluginWatchEventJs, PluginWorkspaceResultJs, PluginsOverviewJs,
+    PolygonImportResultJs, PreviewDiagnostic, PreviewLayer, PreviewPage, PreviewRequest,
+    PreviewResult, PreviewStart, PreviewView, ProblemAssetJs, ProblemDetailJs, ProblemMetaPatchJs,
+    ProblemSearchQuery, ProblemSourceJs, ProblemSummaryJs, RepoCatalogResultJs, RepoFetchErrorJs,
+    RepoPluginEntryJs, RepoPluginPermissionJs, ResolvedProblemUrlJs, SamplePairJs,
+    SavePackageFileResultJs, SaveReportResultJs, SaveResult, SyncReportJs, TagCountJs,
+    TestCasePreviewJs, ThemeColorEntryJs, ThemeOverridesJs, ToolchainStatusJs, TraceExportResultJs,
+    TraceStatusJs, TrainingSubmissionsQueryJs, UnfreezeDiffResultJs, UnfreezeProblemDiffJs,
+    VerifyPluginResultJs, WatchEventJs, WebFetchRequestJs, WorkspaceContest, WorkspaceFacets,
+    WorkspaceFile, WorkspaceInfo, WorkspaceItem, WorkspaceProblem,
 };
 
 /// The crate's UI set (`nsh.json` `"rust"`).
@@ -3421,12 +3420,6 @@ impl Preview {
         self.app.set_training_difficulty(keys, difficulty).into()
     }
 
-    /// Ingests an external OJ problem (by URL or `(platform, problemKey)`) into the open
-    /// workspace, deduplicating by `[[source]]` and refreshing the workspace index.
-    pub fn training_ingest_problem(&self, req: IngestProblemRequestJs) -> IngestProblemResultJs {
-        self.app.training_ingest_problem(req.into()).into()
-    }
-
     /// Records a manual training log entry (workspace check-in or standalone) into
     /// `training/logs.jsonl`, optionally creating a linked library problem.
     pub fn training_log_record(&self, req_json: String) -> ManualLogResultJs {
@@ -5952,43 +5945,11 @@ impl Preview {
 }
 
 async fn open_in_external_editor(path: PathBuf) -> Result<(), String> {
-    let spawned = {
-        #[cfg(target_os = "macos")]
-        {
-            std::process::Command::new("open")
-                .arg(&path)
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn()
-        }
-        #[cfg(target_os = "windows")]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            std::process::Command::new("cmd")
-                .args(["/C", "start", ""])
-                .arg(&path)
-                .creation_flags(CREATE_NO_WINDOW)
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn()
-        }
-        #[cfg(all(unix, not(target_os = "macos")))]
-        {
-            std::process::Command::new("xdg-open")
-                .arg(&path)
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn()
-        }
-    };
-    if spawned.is_ok() {
+    let clean = xcpc_storage::strip_verbatim_prefix(&path);
+    if xcpc_app::open_path_in_default_app(&clean).is_ok() {
         return Ok(());
     }
-    reveal_path(path).await
+    reveal_path(clean).await
 }
 
 fn label_or<'a>(opt: Option<&'a str>, fallback: &'a str) -> &'a str {

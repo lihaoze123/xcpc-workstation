@@ -2,7 +2,7 @@
 
 import { t } from "../i18n";
 import { bumpSnippetsRevision, goSettings, info, openTrainingAchievements, preview, spaceEnabled } from "../store";
-import { showToast } from "../Toast";
+import { showErrorToast, showToast } from "../Toast";
 import { fetchTrainingProgression, showNewlyUnlockedAchievementsToast } from "../training/progressionBridge";
 import { parseJsonPayload } from "./snippetLogic";
 import type { SnippetVerifyJobState } from "./types";
@@ -25,7 +25,7 @@ export function runSnippetVerifyJob(opts: {
 }): boolean {
   const res = preview.startSnippetVerify(opts.mode, opts.slug, opts.force);
   if (!res.ok) {
-    showToast({ tone: "issues", text: res.error ?? t("snippets.error.actionFailed") });
+    showErrorToast(res, { fallbackKey: "snippets.error.actionFailed" });
     return false;
   }
   opts.onStart?.();
@@ -38,9 +38,7 @@ export function runSnippetVerifyJob(opts: {
     opts.onFinish?.(st);
 
     if (st.error) {
-      showToast({
-        tone: "issues",
-        text: st.error,
+      showErrorToast(st, {
         action:
           st.errorCode === "no_compiler"
             ? { label: t("snippets.verify.goSettings"), run: () => goSettings("toolchain") }
@@ -62,7 +60,7 @@ export function runSnippetVerifyJob(opts: {
       showToast({
         tone: "issues",
         text: t("snippets.verify.unavailable"),
-        action: { label: t("snippets.verify.goSettings"), run: () => goSettings("toolchain", { expandAdvanced: true }) },
+        action: { label: t("snippets.verify.goSettings"), run: () => goSettings("extensions") },
       });
     } else if (reports.length > 0) {
       const passText = t("snippets.studio.verifyDonePass", { count: reports.length });
