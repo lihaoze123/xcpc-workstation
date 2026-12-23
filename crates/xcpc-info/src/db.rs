@@ -2,7 +2,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::str::FromStr;
 
-use rusqlite::{Connection, OptionalExtension, params};
+use std::time::Duration;
+
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use url::Url;
 
 use crate::board_model::{
@@ -317,97 +319,87 @@ impl InfoDb {
         Ok(db)
     }
 
+    fn run_migration_step<F>(
+        &mut self,
+        version: &mut i32,
+        target_version: i32,
+        migrate: F,
+    ) -> Result<()>
+    where
+        F: FnOnce(&Transaction<'_>) -> Result<()>,
+    {
+        if *version >= target_version {
+            return Ok(());
+        }
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let current: i32 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        if current < target_version {
+            migrate(&tx)?;
+            tx.pragma_update(None, "user_version", target_version)?;
+            tx.commit()?;
+            *version = target_version;
+        } else {
+            drop(tx);
+            *version = current;
+        }
+        Ok(())
+    }
+
     fn init(&mut self) -> Result<()> {
-        self.conn.execute_batch(
-            "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;",
-        )?;
+        self.conn.busy_timeout(Duration::from_millis(5000))?;
+        self.conn
+            .execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")?;
 
         let mut version: i32 = self
             .conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))?;
 
-        if version < 1 {
-            let tx = self.conn.transaction()?;
+        self.run_migration_step(&mut version, 1, |tx| {
             tx.execute_batch(MIGRATION_V1_SQL)?;
-            tx.pragma_update(None, "user_version", 1)?;
-            tx.commit()?;
-            version = 1;
-        }
-
-        if version < 2 {
-            let tx = self.conn.transaction()?;
+            Ok(())
+        })?;
+        self.run_migration_step(&mut version, 2, |tx| {
             tx.execute_batch(MIGRATION_V2_SQL)?;
-            tx.pragma_update(None, "user_version", 2)?;
-            tx.commit()?;
-            version = 2;
-        }
-
-        if version < 3 {
-            let tx = self.conn.transaction()?;
+            Ok(())
+        })?;
+        self.run_migration_step(&mut version, 3, |tx| {
             tx.execute_batch(MIGRATION_V3_SQL)?;
-            tx.pragma_update(None, "user_version", 3)?;
-            tx.commit()?;
-            version = 3;
-        }
-
-        if version < 4 {
-            let tx = self.conn.transaction()?;
+            Ok(())
+        })?;
+        self.run_migration_step(&mut version, 4, |tx| {
             tx.execute_batch(MIGRATION_V4_SQL)?;
-            tx.pragma_update(None, "user_version", 4)?;
-            tx.commit()?;
-            version = 4;
-        }
-
-        if version < 5 {
-            let tx = self.conn.transaction()?;
+            Ok(())
+        })?;
+        self.run_migration_step(&mut version, 5, |tx| {
             tx.execute_batch(MIGRATION_V5_SQL)?;
-            tx.pragma_update(None, "user_version", 5)?;
-            tx.commit()?;
-            version = 5;
-        }
-
-        if version < 6 {
-            let tx = self.conn.transaction()?;
+            Ok(())
+        })?;
+        self.run_migration_step(&mut version, 6, |tx| {
             tx.execute_batch(MIGRATION_V6_SQL)?;
-            tx.pragma_update(None, "user_version", 6)?;
-            tx.commit()?;
-            version = 6;
-        }
-
-        if version < 7 {
-            let tx = self.conn.transaction()?;
+            Ok(())
+        })?;
+        self.run_migration_step(&mut version, 7, |tx| {
             tx.execute_batch(MIGRATION_V7_SQL)?;
-            tx.pragma_update(None, "user_version", 7)?;
-            tx.commit()?;
-            version = 7;
-        }
-
-        if version < 8 {
-            let tx = self.conn.transaction()?;
+            Ok(())
+        })?;
+        self.run_migration_step(&mut version, 8, |tx| {
             tx.execute_batch(MIGRATION_V8_SQL)?;
-            tx.pragma_update(None, "user_version", 8)?;
-            tx.commit()?;
-            version = 8;
-        }
-
-        if version < 9 {
-            let tx = self.conn.transaction()?;
-            let has_info_items: bool = tx
-                .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'info_items')",
-                    [],
-                    |row| row.get(0),
-                )?;
+            Ok(())
+        })?;
+        self.run_migration_step(&mut version, 9, |tx| {
+            let has_info_items: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'info_items')",
+                [],
+                |row| row.get(0),
+            )?;
             if has_info_items {
                 tx.execute_batch(MIGRATION_V9_SQL)?;
             }
-            tx.pragma_update(None, "user_version", 9)?;
-            tx.commit()?;
-            version = 9;
-        }
-
-        if version < 10 {
-            let tx = self.conn.transaction()?;
+            Ok(())
+        })?;
+        self.run_migration_step(&mut version, 10, |tx| {
             let existing: Vec<String> = tx
                 .prepare("SELECT name FROM pragma_table_info('vp_sessions')")?
                 .query_map([], |row| row.get(0))?
@@ -417,13 +409,9 @@ impl InfoDb {
                     tx.execute_batch(&format!("ALTER TABLE vp_sessions DROP COLUMN {column};"))?;
                 }
             }
-            tx.pragma_update(None, "user_version", 10)?;
-            tx.commit()?;
-            version = 10;
-        }
-
-        if version < 11 {
-            let tx = self.conn.transaction()?;
+            Ok(())
+        })?;
+        self.run_migration_step(&mut version, 11, |tx| {
             tx.execute_batch(MIGRATION_V11_SQL)?;
             let existing: Vec<String> = tx
                 .prepare("SELECT name FROM pragma_table_info('vp_sessions')")?
@@ -434,13 +422,9 @@ impl InfoDb {
                     tx.execute_batch(&format!("ALTER TABLE vp_sessions DROP COLUMN {column};"))?;
                 }
             }
-            tx.pragma_update(None, "user_version", 11)?;
-            tx.commit()?;
-            version = 11;
-        }
-
-        if version < 12 {
-            let tx = self.conn.transaction()?;
+            Ok(())
+        })?;
+        self.run_migration_step(&mut version, 12, |tx| {
             let existing: Vec<String> = tx
                 .prepare("SELECT name FROM pragma_table_info('board_contests')")?
                 .query_map([], |row| row.get(0))?
@@ -448,9 +432,8 @@ impl InfoDb {
             if !existing.iter().any(|c| c == "solved_counts_json") {
                 tx.execute_batch(MIGRATION_V12_SQL)?;
             }
-            tx.pragma_update(None, "user_version", 12)?;
-            tx.commit()?;
-        }
+            Ok(())
+        })?;
 
         Ok(())
     }
@@ -3004,3 +2987,36 @@ WHERE (
     CASE skill_wiki_links.origin WHEN 'user' THEN 3 WHEN 'pack' THEN 2 ELSE 1 END
 )
 "#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn concurrent_info_db_open_on_fresh_db_reaches_latest_schema() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join(DB_FILENAME);
+
+        let threads = 6usize;
+        let barrier = std::sync::Barrier::new(threads);
+
+        std::thread::scope(|s| {
+            let mut handles = Vec::with_capacity(threads);
+            for _ in 0..threads {
+                let b = &barrier;
+                let path = &db_path;
+                handles.push(s.spawn(move || {
+                    b.wait();
+                    let db = InfoDb::open(path).expect("concurrent InfoDb::open should succeed");
+                    assert_eq!(db.schema_version().unwrap(), SCHEMA_VERSION);
+                }));
+            }
+            for h in handles {
+                h.join().unwrap();
+            }
+        });
+
+        let db = InfoDb::open(&db_path).unwrap();
+        assert_eq!(db.schema_version().unwrap(), SCHEMA_VERSION);
+    }
+}

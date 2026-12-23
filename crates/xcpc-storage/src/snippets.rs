@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, Value};
 use xcpc_domain::{
@@ -20,7 +21,10 @@ use crate::bundler::{
     parse_snippet_deps_from_code,
 };
 use crate::code_hash::preprocess_printed_code;
-use crate::{Error, Result, SnapshotTemplateArchive, WORKSPACE_FILE, Workspace, io, parse_toml};
+use crate::edit::validate_bundle_rel_path;
+use crate::{
+    Error, Result, SnapshotTemplateArchive, WORKSPACE_FILE, Workspace, io, parse_toml, write_atomic,
+};
 
 /// Default cumulative hash interval (lines) used when generating [`PrintedSnippetCode`]
 /// for snippet previews.
@@ -892,6 +896,7 @@ impl Workspace {
         if self.is_read_only() {
             return Err(Error::ReadOnly);
         }
+        let _lock = self.lock_scope(&format!("trd-freeze-{id}"))?;
         let trd = self.load_trd(id)?;
         if trd.meta.archived {
             return Err(Error::TrdArchived(id.to_owned()));
@@ -966,57 +971,142 @@ impl Workspace {
             }
         }
 
-        let snap_rel = format!("trds/{id}/snapshot");
+        let trd_dir_rel = format!("trds/{id}");
+        let trd_dir = self.resolve(&trd_dir_rel)?;
+        let snap_rel = format!("{trd_dir_rel}/snapshot");
         let snap_abs = self.resolve(&snap_rel)?;
-        if snap_abs.exists() {
-            fs::remove_dir_all(&snap_abs).map_err(|e| io(&snap_rel, e))?;
-        }
 
-        // Copy each referenced snippet's source files into `snapshot/snippets/<slug>/`.
+        // Pre-collect all referenced snippet files before creating staging files.
+        let mut staged_snippets: Vec<(String, BTreeMap<String, Vec<u8>>)> =
+            Vec::with_capacity(unique_slugs.len());
         for slug in &unique_slugs {
             let files = self.collect_snippet_snapshot_files(&format!("snippets/{slug}"))?;
-            for (name, bytes) in files {
-                self.write(&format!("{snap_rel}/snippets/{slug}/{name}"), &bytes)?;
-            }
+            staged_snippets.push((slug.clone(), files));
         }
 
-        // Archive effective template & options if provided.
-        if let Some(archive) = template_archive {
-            let tpl_toml = toml::to_string(&archive.meta).map_err(|e| Error::Invalid {
-                path: format!("{snap_rel}/template.toml"),
-                message: e.to_string(),
-            })?;
-            self.write(&format!("{snap_rel}/template.toml"), tpl_toml.as_bytes())?;
-            if let Some(bytes) = &archive.custom_template_bytes {
-                self.write(&format!("{snap_rel}/template.typ"), bytes)?;
-            }
-            if let Some(bytes) = &archive.preamble_bytes {
-                self.write(&format!("{snap_rel}/preamble.typ"), bytes)?;
-            }
-            for (name, bytes) in &archive.assets {
-                self.write(&format!("{snap_rel}/assets/{name}"), bytes)?;
-            }
-            for (rel_file, bytes) in &archive.plugin_bundle_files {
-                self.write(&format!("{snap_rel}/template/{rel_file}"), bytes)?;
-            }
-        }
+        static TRD_STAGE_COUNTER: AtomicU64 = AtomicU64::new(0);
+        let stage_name = format!(
+            ".snapshot.tmp-{}-{}",
+            std::process::id(),
+            TRD_STAGE_COUNTER.fetch_add(1, Ordering::Relaxed)
+        );
+        let stage_dir = trd_dir.join(&stage_name);
 
-        // Archive exported PDF if provided.
-        let pdf_archived = if let Some(pdf) = pdf_bytes {
-            self.write(&format!("{snap_rel}/{id}.pdf"), pdf)?;
-            true
-        } else {
-            false
+        let stage_result: Result<bool> = (|| {
+            fs::create_dir_all(&stage_dir).map_err(|e| io(&snap_rel, e))?;
+
+            // Copy each referenced snippet's source files into `stage/snippets/<slug>/`.
+            for (slug, files) in &staged_snippets {
+                let snippet_dir = stage_dir.join("snippets").join(slug);
+                fs::create_dir_all(&snippet_dir).map_err(|e| io(&snap_rel, e))?;
+                for (name, bytes) in files {
+                    let target = snippet_dir.join(name);
+                    if let Some(parent) = target.parent() {
+                        fs::create_dir_all(parent).map_err(|e| io(&snap_rel, e))?;
+                    }
+                    write_atomic(&target, bytes).map_err(|e| io(&snap_rel, e))?;
+                }
+            }
+
+            // Archive effective template & options if provided.
+            if let Some(archive) = template_archive {
+                let tpl_toml = toml::to_string(&archive.meta).map_err(|e| Error::Invalid {
+                    path: format!("{snap_rel}/template.toml"),
+                    message: e.to_string(),
+                })?;
+                write_atomic(&stage_dir.join("template.toml"), tpl_toml.as_bytes())
+                    .map_err(|e| io(&snap_rel, e))?;
+                if let Some(bytes) = &archive.custom_template_bytes {
+                    write_atomic(&stage_dir.join("template.typ"), bytes)
+                        .map_err(|e| io(&snap_rel, e))?;
+                }
+                if let Some(bytes) = &archive.preamble_bytes {
+                    write_atomic(&stage_dir.join("preamble.typ"), bytes)
+                        .map_err(|e| io(&snap_rel, e))?;
+                }
+                if !archive.assets.is_empty() {
+                    let assets_dir = stage_dir.join("assets");
+                    fs::create_dir_all(&assets_dir).map_err(|e| io(&snap_rel, e))?;
+                    for (name, bytes) in &archive.assets {
+                        validate_bundle_rel_path(name)?;
+                        let target = assets_dir.join(name);
+                        if let Some(parent) = target.parent() {
+                            fs::create_dir_all(parent).map_err(|e| io(&snap_rel, e))?;
+                        }
+                        write_atomic(&target, bytes).map_err(|e| io(&snap_rel, e))?;
+                    }
+                }
+                if !archive.plugin_bundle_files.is_empty() {
+                    let tpl_dir = stage_dir.join("template");
+                    fs::create_dir_all(&tpl_dir).map_err(|e| io(&snap_rel, e))?;
+                    for (rel_file, bytes) in &archive.plugin_bundle_files {
+                        validate_bundle_rel_path(rel_file)?;
+                        let target = tpl_dir.join(rel_file);
+                        if let Some(parent) = target.parent() {
+                            fs::create_dir_all(parent).map_err(|e| io(&snap_rel, e))?;
+                        }
+                        write_atomic(&target, bytes).map_err(|e| io(&snap_rel, e))?;
+                    }
+                }
+            }
+
+            // Archive exported PDF if provided.
+            let pdf_archived = if let Some(pdf) = pdf_bytes {
+                write_atomic(&stage_dir.join(format!("{id}.pdf")), pdf)
+                    .map_err(|e| io(&snap_rel, e))?;
+                true
+            } else {
+                false
+            };
+
+            Ok(pdf_archived)
+        })();
+
+        let pdf_archived = match stage_result {
+            Ok(archived) => archived,
+            Err(err) => {
+                let _ = fs::remove_dir_all(&stage_dir);
+                return Err(err);
+            }
         };
 
+        // Remove any leftover snapshot directory (TRD is not frozen yet), then swap atomically.
+        if snap_abs.exists() {
+            let meta =
+                fs::symlink_metadata(self.root().join(&snap_rel)).map_err(|e| io(&snap_rel, e))?;
+            if meta.file_type().is_symlink() {
+                let _ = fs::remove_dir_all(&stage_dir);
+                return Err(Error::PathEscape(snap_rel));
+            }
+            if let Err(e) = fs::remove_dir_all(&snap_abs) {
+                let _ = fs::remove_dir_all(&stage_dir);
+                return Err(io(&snap_rel, e));
+            }
+        }
+        if let Err(e) = fs::rename(&stage_dir, &snap_abs) {
+            let _ = fs::remove_dir_all(&stage_dir);
+            return Err(io(&snap_rel, e));
+        }
+
         // Mark `frozen = true` in `trd.toml` via `toml_edit`.
-        let trd_rel = format!("trds/{id}/trd.toml");
-        let raw = self.read_text(&trd_rel)?;
-        let mut doc = parse_doc(&trd_rel, &raw)?;
-        set_scalar(doc.as_table_mut(), "frozen", Value::from(true));
-        let rendered = doc.to_string();
-        let _: TrdMeta = parse_toml(&trd_rel, &rendered)?;
-        self.write(&trd_rel, rendered.as_bytes())?;
+        let trd_rel = format!("{trd_dir_rel}/trd.toml");
+        let mark_result: Result<()> = (|| {
+            let raw = self.read_text(&trd_rel)?;
+            let mut doc = parse_doc(&trd_rel, &raw)?;
+            set_scalar(doc.as_table_mut(), "frozen", Value::from(true));
+            let rendered = doc.to_string();
+            let _: TrdMeta = parse_toml(&trd_rel, &rendered)?;
+            self.write(&trd_rel, rendered.as_bytes())
+        })();
+
+        if let Err(err) = mark_result {
+            let already_frozen = matches!(err, Error::TrdFrozen(_) | Error::TrdAlreadyFrozen(_))
+                || self.load_trd(id).map(|t| t.meta.frozen).unwrap_or(false);
+            if !already_frozen {
+                let _ = fs::remove_dir_all(&snap_abs);
+            }
+            return Err(err);
+        }
 
         Ok(TrdFreezeResult {
             id: id.to_owned(),

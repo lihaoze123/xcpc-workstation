@@ -1492,6 +1492,7 @@ impl Workspace {
         if self.is_read_only() {
             return Err(Error::ReadOnly);
         }
+        let _lock = self.lock_scope(&format!("contest-freeze-{contest_id}"))?;
 
         let contest = self.load_contest(contest_id)?;
         if contest.meta.archived {
@@ -1677,7 +1678,14 @@ impl Workspace {
         })();
 
         if let Err(err) = mark_result {
-            let _ = fs::remove_dir_all(&snapshot_dir);
+            let already_frozen = matches!(err, Error::Frozen(_) | Error::AlreadyFrozen(_))
+                || self
+                    .load_contest(contest_id)
+                    .map(|c| c.meta.frozen)
+                    .unwrap_or(false);
+            if !already_frozen {
+                let _ = fs::remove_dir_all(&snapshot_dir);
+            }
             return Err(err);
         }
 
@@ -2357,7 +2365,7 @@ fn apply_contest_meta_patch(root: &mut dyn TableLike, patch: &ContestMetaPatch) 
     Ok(())
 }
 
-fn validate_bundle_rel_path(rel: &str) -> Result<()> {
+pub(crate) fn validate_bundle_rel_path(rel: &str) -> Result<()> {
     if rel.trim().is_empty() || rel.starts_with('/') || rel.contains('\\') {
         return Err(Error::PathEscape(rel.to_owned()));
     }
