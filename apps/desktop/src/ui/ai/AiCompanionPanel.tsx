@@ -44,7 +44,7 @@ import {
 } from "../store";
 import { MONO, panelShadow, popoverShadow } from "../theme";
 import { TITLE_BAR } from "../TitleBar";
-import { showToast } from "../Toast";
+import { showErrorToast, showToast } from "../Toast";
 import {
   AI_PANEL_DEFAULT_WIDTH,
   colorTransition,
@@ -1101,7 +1101,7 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
     const res = await bridge.loadSession(sessionId);
     const parsed = parseAiReport<LoadedSessionPayload>(res);
     if (!parsed.ok) {
-      showToast({ tone: "issues", text: parsed.error });
+      showErrorToast(parsed);
       return;
     }
     activeSessionId.set(parsed.data.record.summary.session_id);
@@ -1146,7 +1146,7 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
     }
     const res = await bridge.deleteSession(sessionId);
     if (!res.ok) {
-      showToast({ tone: "issues", text: res.error || t("ai.panel.deleteSessionFailed") });
+      showErrorToast(res, { fallbackKey: "ai.panel.deleteSessionFailed" });
       return;
     }
     if (activeSessionId() === sessionId) {
@@ -1233,7 +1233,7 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
     const res = await bridge.createSession(p?.id, m?.id);
     const parsed = parseAiReport<SessionSummary>(res);
     if (!parsed.ok) {
-      showToast({ tone: "issues", text: parsed.error });
+      showErrorToast(parsed);
       return undefined;
     }
     activeSessionId.set(parsed.data.session_id);
@@ -1605,7 +1605,7 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
       dataBase64?: string;
     }>(res);
     if (!parsed.ok) {
-      showToast({ tone: "issues", text: parsed.error });
+      showErrorToast(parsed);
       return;
     }
     if (parsed.data.cancelled || !parsed.data.dataBase64 || !parsed.data.mimeType) return;

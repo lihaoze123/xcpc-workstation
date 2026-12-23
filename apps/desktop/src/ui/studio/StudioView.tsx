@@ -29,7 +29,7 @@ import { Btn, FOCUS_RING, IconBtn, Lock, Segmented, tip, TruncText } from "../ki
 import { EmptyState, InsetPanel } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
 import { adaptiveCompileDelayMs, ratioOf, type Book } from "../logic";
-import { setToastBottomLift, showToast } from "../Toast";
+import { setToastBottomLift, showErrorToast, showToast } from "../Toast";
 import {
   parseJsonReport,
   type PluginExportReport,
@@ -773,7 +773,7 @@ export function StudioView(props: { active: boolean }) {
     if (!cur || exporting()) return;
     const res = await preview.pluginRunExporter(pluginId, exporterId, cur.target, cur.id);
     if (!res.ok) {
-      showToast({ tone: "issues", text: res.error ?? t("tools.exportFailed") });
+      showErrorToast(res, { fallbackKey: "tools.exportFailed", plugin: true });
       return;
     }
     const report = parseJsonReport<PluginExportReport>(res, { out_dir: "", files: [] });

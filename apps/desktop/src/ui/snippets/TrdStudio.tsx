@@ -16,7 +16,7 @@ import { PreviewCanvas, type CanvasController } from "../studio/PreviewCanvas";
 import { TemplateOptionsEditor, TemplatePicker } from "../TemplateOptionsEditor";
 import { TitleBar } from "../TitleBar";
 import { AiTopBarButton } from "../ai/AiTopBarButton";
-import { showToast } from "../Toast";
+import { showErrorToast, showToast } from "../Toast";
 import {
   activeTrdStudio,
   bumpSnippetsRevision,
@@ -131,7 +131,7 @@ export function TrdStudio(props: { active: boolean }) {
     if (!id || locked()) return;
     const res = preview.composeTrd(id, JSON.stringify(next), null);
     if (!res.ok) {
-      showToast({ tone: "issues", text: res.error ?? t("snippets.error.updateFailed") });
+      showErrorToast(res, { fallbackKey: "snippets.error.updateFailed" });
       return;
     }
     bumpSnippetsRevision();
@@ -208,7 +208,7 @@ export function TrdStudio(props: { active: boolean }) {
     };
     const res = preview.updateTrdMeta(id, JSON.stringify(patch));
     if (!res.ok) {
-      showToast({ tone: "issues", text: res.error ?? t("snippets.error.updateFailed") });
+      showErrorToast(res, { fallbackKey: "snippets.error.updateFailed" });
       return;
     }
     bumpSnippetsRevision();
@@ -219,7 +219,7 @@ export function TrdStudio(props: { active: boolean }) {
     if (!id || locked()) return;
     const res = preview.updateTrdMeta(id, JSON.stringify({ template: encodeStringPatch(tplId) }));
     if (!res.ok) {
-      showToast({ tone: "issues", text: res.error ?? t("snippets.error.updateFailed") });
+      showErrorToast(res, { fallbackKey: "snippets.error.updateFailed" });
       return;
     }
     bumpSnippetsRevision();
@@ -233,7 +233,7 @@ export function TrdStudio(props: { active: boolean }) {
     });
     const res = preview.updateTrdMeta(id, patchJson);
     if (!res.ok) {
-      showToast({ tone: "issues", text: res.error ?? t("snippets.error.updateFailed") });
+      showErrorToast(res, { fallbackKey: "snippets.error.updateFailed" });
       return;
     }
     bumpSnippetsRevision();
@@ -246,7 +246,7 @@ export function TrdStudio(props: { active: boolean }) {
     try {
       const out = await preview.exportTrdPdf(id);
       if (out.error) {
-        showToast({ tone: "issues", text: out.error });
+        showErrorToast(out);
       } else {
         exportedFlag.trigger();
       }
@@ -263,7 +263,7 @@ export function TrdStudio(props: { active: boolean }) {
       // Per review S-1: GUI always uses flexible finalize (strict gate remains CLI `--strict`).
       const res = await preview.freezeTrd(id, false);
       if (!res.ok) {
-        showToast({ tone: "issues", text: res.error ?? t("snippets.error.finalizeFailed") });
+        showErrorToast(res, { fallbackKey: "snippets.error.finalizeFailed" });
         return;
       }
       finalizeOpen.set(false);
@@ -288,7 +288,7 @@ export function TrdStudio(props: { active: boolean }) {
     if (!id) return;
     const res = preview.unfreezeTrd(id);
     if (!res.ok) {
-      showToast({ tone: "issues", text: res.error ?? t("snippets.error.reopenFailed") });
+      showErrorToast(res, { fallbackKey: "snippets.error.reopenFailed" });
       return;
     }
     reopenOpen.set(false);
@@ -823,7 +823,7 @@ export function TrdStudio(props: { active: boolean }) {
                         if (src?.kind !== "plugin" || typeof preview.ejectPluginTemplate !== "function") return;
                         const res = preview.ejectPluginTemplate(src.plugin_id, src.template_id, null);
                         if (!res.ok) {
-                          showToast({ tone: "issues", text: res.error ?? t("ctx.ejectPluginTemplate") });
+                          showErrorToast(res, { context: t("ctx.ejectPluginTemplate"), plugin: true });
                           return;
                         }
                         try {

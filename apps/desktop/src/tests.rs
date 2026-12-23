@@ -1095,3 +1095,197 @@ fn static_ui_primary_action_position_guardrail() {
         violations.join("\n")
     );
 }
+
+fn scan_error_toast_violations(rel: &str, text: &str) -> Vec<String> {
+    fn is_ident_char(b: u8) -> bool {
+        b.is_ascii_alphanumeric() || b == b'_' || b == b'$'
+    }
+
+    fn has_prop_access(hay: &str, prop: &str) -> bool {
+        let bytes = hay.as_bytes();
+        let needle = format!(".{prop}");
+        let mut offset = 0;
+        while let Some(pos) = hay[offset..].find(&needle) {
+            let abs = offset + pos;
+            offset = abs + needle.len();
+            let after_ok = offset >= bytes.len() || !is_ident_char(bytes[offset]);
+            if after_ok {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn extract_text_expr(call: &str) -> Option<&str> {
+        let bytes = call.as_bytes();
+        let mut offset = 0;
+        while let Some(pos) = call[offset..].find("text") {
+            let abs = offset + pos;
+            offset = abs + "text".len();
+            if abs > 0 && is_ident_char(bytes[abs - 1]) {
+                continue;
+            }
+            if offset < bytes.len() && is_ident_char(bytes[offset]) {
+                continue;
+            }
+            let after = call[offset..].trim_start();
+            if let Some(rest) = after.strip_prefix(':') {
+                return Some(rest.trim_start());
+            }
+            // Shorthand `{ tone: "issues", text }` — passes a variable directly.
+            if after.starts_with(',') || after.starts_with('}') {
+                return Some("text");
+            }
+        }
+        None
+    }
+
+    let bytes = text.as_bytes();
+    let mut violations = Vec::new();
+    let mut offset = 0;
+    while let Some(pos) = text[offset..].find("showToast") {
+        let abs = offset + pos;
+        offset = abs + "showToast".len();
+        if abs > 0 && is_ident_char(bytes[abs - 1]) {
+            continue;
+        }
+        if offset < bytes.len() && is_ident_char(bytes[offset]) {
+            continue;
+        }
+        let after = &text[offset..];
+        let ws = after.len() - after.trim_start().len();
+        if !after[ws..].starts_with('(') {
+            continue;
+        }
+        let open_paren = offset + ws;
+        let mut depth = 0i32;
+        let mut quote: Option<u8> = None;
+        let mut escaped = false;
+        let mut i = open_paren;
+        while i < bytes.len() {
+            let b = bytes[i];
+            if let Some(q) = quote {
+                if escaped {
+                    escaped = false;
+                } else if b == b'\\' {
+                    escaped = true;
+                } else if b == q {
+                    quote = None;
+                }
+            } else if b == b'"' || b == b'\'' || b == b'`' {
+                quote = Some(b);
+            } else if b == b'(' {
+                depth += 1;
+            } else if b == b')' {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            i += 1;
+        }
+        let call = &text[abs..=(i.min(bytes.len().saturating_sub(1)))];
+        let is_issues = call.contains("\"issues\"") || call.contains("'issues'");
+        if !is_issues {
+            continue;
+        }
+        let line = text[..abs].matches('\n').count() + 1;
+        let mut reason: Option<&str> = None;
+        if has_prop_access(call, "error") {
+            reason = Some("passes raw `.error` to showToast(issues) — use showErrorToast(...)");
+        } else if has_prop_access(call, "message") {
+            reason = Some("passes raw `.message` to showToast(issues) — use showErrorToast(...)");
+        } else if call.contains("String(") || call.contains("instanceof Error") {
+            reason =
+                Some("passes raw Error/String(...) to showToast(issues) — use showErrorToast(...)");
+        } else if call.contains("formatPluginError(") || call.contains("errorCopy(") {
+            reason = Some("bypasses showErrorToast (no Copy Details) — use showErrorToast(...)");
+        } else if let Some(expr) = extract_text_expr(call)
+            && !expr.starts_with("t(")
+            && !expr.starts_with("zhEn(")
+        {
+            reason = Some(
+                "passes non-localized text expression to showToast(issues) — use showErrorToast(...) or t(...)",
+            );
+        }
+        if let Some(msg) = reason {
+            violations.push(format!("{rel}:{line}: {msg}"));
+        }
+    }
+    violations
+}
+
+/// Design-system §7.3 error-toast guardrail: non-test UI files must route Core/plugin/caught
+/// errors through `showErrorToast` (which translates via `errorCopy` and attaches `Copy Details`),
+/// never passing raw `.error`, `.message`, `String(...)`, or unlocalized variables to `showToast`
+/// with `tone: "issues"`.
+#[test]
+fn static_ui_error_toast_guardrail() {
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files = vec![manifest.join("App.tsx")];
+    let mut stack = vec![manifest.join("src/ui")];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                let dir_name = path.file_name().and_then(|s| s.to_str());
+                if dir_name == Some("tokens") || dir_name == Some(".nsh") {
+                    continue;
+                }
+                stack.push(path);
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if (!name.ends_with(".ts") && !name.ends_with(".tsx"))
+                || name.ends_with(".test.ts")
+                || name.ends_with(".test.tsx")
+                || name == "Toast.tsx"
+            {
+                continue;
+            }
+            files.push(path);
+        }
+    }
+
+    let mut violations = Vec::new();
+    for path in files {
+        let rel = path
+            .strip_prefix(manifest)
+            .unwrap_or(&path)
+            .display()
+            .to_string();
+        let text = std::fs::read_to_string(&path).unwrap();
+        violations.extend(scan_error_toast_violations(&rel, &text));
+    }
+
+    assert!(
+        violations.is_empty(),
+        "Design-system §7.3 error-toast guardrail violations:\n{}",
+        violations.join("\n")
+    );
+}
+
+#[test]
+fn static_ui_error_toast_guardrail_rejects_raw_errors() {
+    let bad = r#"
+        showToast({ tone: "issues", text: res.error });
+        showToast({ tone: "issues", text: err instanceof Error ? err.message : String(err) });
+        showToast({ tone: "issues", text: formatPluginError(res.error) });
+        showToast({ tone: "issues", text: rawErr });
+        showToast({ tone: "issues", text });
+    "#;
+    let found = scan_error_toast_violations("fixture.tsx", bad);
+    assert_eq!(found.len(), 5, "expected 5 violations, got: {found:#?}");
+
+    let good = r#"
+        showErrorToast(res);
+        showErrorToast(err, { fallbackKey: "notes.saveFailed" });
+        showToast({ tone: "success", text: res.message });
+        showToast({ tone: "issues", text: t("toast.problemCheckIssues") });
+        showToast({ tone: "issues", text: zhEn("中文", "English") });
+    "#;
+    let clean = scan_error_toast_violations("fixture.tsx", good);
+    assert!(clean.is_empty(), "expected 0 violations, got: {clean:#?}");
+}

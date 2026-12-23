@@ -88,8 +88,7 @@ import {
   type SettingsSection,
   type UiError,
 } from "./store";
-import { showToast } from "./Toast";
-import { formatPluginError } from "./tools/pluginErrors";
+import { showErrorToast, showToast } from "./Toast";
 import { zhEn } from "./training/locale";
 import {
   editorialTemplates,
@@ -376,7 +375,7 @@ function WorkspacePane(props: { active: boolean }) {
   const handleToggleWorkspaceProfile = (enabled: boolean) => {
     const res = toggleWorkspaceProfile(enabled);
     if (!res.ok) {
-      showToast({ tone: "issues", text: res.error || t("settings.workspace.profileLabel") });
+      showErrorToast(res, { context: t("settings.workspace.profileLabel") });
       return;
     }
     showToast({
@@ -1274,19 +1273,11 @@ export function ToolchainPane(props: ToolchainPaneProps = {}) {
         });
         await runDoctor(false);
       } else {
-        showToast({
-          tone: "issues",
-          text: t("settings.env.pchBuildFailed", { error: parsed.error }),
-        });
+        showErrorToast(parsed, { context: zhEn("PCH 构建", "PCH build") });
       }
     } catch (err) {
       if (!alive) return;
-      showToast({
-        tone: "issues",
-        text: t("settings.env.pchBuildFailed", {
-          error: err instanceof Error ? err.message : String(err),
-        }),
-      });
+      showErrorToast(err, { context: zhEn("PCH 构建", "PCH build") });
     } finally {
       if (alive) pchBuilding.set(false);
     }
@@ -1309,19 +1300,11 @@ export function ToolchainPane(props: ToolchainPaneProps = {}) {
         });
         await runDoctor(false);
       } else {
-        showToast({
-          tone: "issues",
-          text: t("settings.env.pchCleanFailed", { error: parsed.error }),
-        });
+        showErrorToast(parsed, { context: zhEn("PCH 缓存清理", "PCH cache cleanup") });
       }
     } catch (err) {
       if (!alive) return;
-      showToast({
-        tone: "issues",
-        text: t("settings.env.pchCleanFailed", {
-          error: err instanceof Error ? err.message : String(err),
-        }),
-      });
+      showErrorToast(err, { context: zhEn("PCH 缓存清理", "PCH cache cleanup") });
     } finally {
       if (alive) pchCleaning.set(false);
     }
@@ -1349,19 +1332,11 @@ export function ToolchainPane(props: ToolchainPaneProps = {}) {
         });
         void runDoctor(false);
       } else {
-        showToast({
-          tone: "issues",
-          text: t("settings.env.editorFailed", { error: parsed.error }),
-        });
+        showErrorToast(parsed, { context: zhEn("编辑器配置生成", "Editor config generation") });
       }
     } catch (err) {
       if (!alive) return;
-      showToast({
-        tone: "issues",
-        text: t("settings.env.editorFailed", {
-          error: err instanceof Error ? err.message : String(err),
-        }),
-      });
+      showErrorToast(err, { context: zhEn("编辑器配置生成", "Editor config generation") });
     } finally {
       if (alive) editorBusy.set(false);
     }
@@ -1951,7 +1926,7 @@ function AccountsPane() {
       syncOverviewFromStore(false);
       refresh();
       if (!report.ok && report.error) {
-        showToast({ tone: "issues", text: report.error });
+        showErrorToast(report, { plugin: true });
         return;
       }
       presentSyncReportToast(
@@ -1960,10 +1935,7 @@ function AccountsPane() {
         () => syncOverviewFromStore(false),
       );
     } catch (err) {
-      showToast({
-        tone: "issues",
-        text: err instanceof Error ? err.message : String(err),
-      });
+      showErrorToast(err, { plugin: true });
     } finally {
       syncing.set(false);
     }
@@ -1974,7 +1946,7 @@ function AccountsPane() {
     if (res.ok) {
       syncOverviewFromStore(false);
     } else if (res.error) {
-      showToast({ tone: "issues", text: res.error });
+      showErrorToast(res, { plugin: true });
     }
   };
 
@@ -1991,7 +1963,7 @@ function AccountsPane() {
         text: zhEn(`已信任并启用「${plugin.name}」`, `Trusted and enabled "${plugin.name}"`),
       });
     } else if (res.error) {
-      showToast({ tone: "issues", text: formatPluginError(res.error) });
+      showErrorToast(res, { plugin: true });
     }
   };
 
@@ -2025,7 +1997,7 @@ function AccountsPane() {
       }
       syncOverviewFromStore(true);
     } else if (res.error) {
-      showToast({ tone: "issues", text: formatPluginError(res.error) });
+      showErrorToast(res, { plugin: true });
     }
   };
 

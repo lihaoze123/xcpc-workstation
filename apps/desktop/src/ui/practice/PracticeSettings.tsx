@@ -12,7 +12,7 @@ import { abbreviateHome } from "../logic";
 import { AppMenu, type MenuEntry } from "../Menu";
 import { info, preview } from "../store";
 import { MONO } from "../theme";
-import { showToast } from "../Toast";
+import { showErrorToast, showToast } from "../Toast";
 import {
   SCHEDULE_REMINDER_OPTIONS,
   scheduleReminderMinutes,
@@ -180,7 +180,7 @@ export function PracticePane(props: {
     const cur = cfg();
     if (!cur) return false;
     const err = savePracticeConfig({ ...cur, ...patch });
-    if (err) showToast({ tone: "issues", text: err });
+    if (err) showErrorToast(err);
     return !err;
   };
 
@@ -363,13 +363,13 @@ export function PracticePane(props: {
   };
   const editTemplate = () => {
     const res = preview.practiceTemplateEdit();
-    if (!res.ok) showToast({ tone: "issues", text: res.error || t("bench.failed") });
+    if (!res.ok) showErrorToast(res, { fallbackKey: "bench.failed" });
     else loadPracticeSettings();
   };
   const resetTemplate = () => {
     const res = parseRes<PracticeSettings>(preview.practiceTemplateReset());
     if (res.ok) practiceSettings.set(res.data);
-    else showToast({ tone: "issues", text: res.error || t("bench.failed") });
+    else showErrorToast(res, { fallbackKey: "bench.failed" });
   };
 
   return (

@@ -15,7 +15,7 @@ import { FilterEmpty, PageLoading } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
 import { DialogHeader, Modal } from "../Modal";
 import { preview } from "../store";
-import { showToast } from "../Toast";
+import { showErrorToast, showToast } from "../Toast";
 import {
   colorTransition,
   CONTROL,
@@ -250,7 +250,7 @@ export function ProblemSheetsPane(props: {
   const openExternal = (url: string | null | undefined) => {
     if (!url) return;
     const res = Preview.openExternalUrl(url);
-    if (!res.ok && res.error) showToast({ tone: "issues", text: res.error });
+    if (!res.ok && res.error) showErrorToast(res);
   };
 
   const toggleAc = (item: ProblemSheetItemState) => {

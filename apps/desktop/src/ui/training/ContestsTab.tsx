@@ -12,7 +12,7 @@ import { Btn, Chip, FOCUS_RING, tip, TruncText } from "../kit";
 import { EmptyState, FilterEmpty } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
 import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
-import { showToast } from "../Toast";
+import { showErrorToast } from "../Toast";
 import { isEn, zhEn } from "./locale";
 import {
   formatContestStartBrief,
@@ -105,7 +105,7 @@ export function ContestsTab(props: {
     if (!url) return;
     const res = Preview.openExternalUrl(url);
     if (!res.ok && res.error) {
-      showToast({ tone: "issues", text: res.error });
+      showErrorToast(res);
     }
   };
 

@@ -50,8 +50,7 @@ import {
   refreshPluginsOverview,
 } from "./store";
 import { MONO } from "./theme";
-import { showToast } from "./Toast";
-import { formatPluginError } from "./tools/pluginErrors";
+import { showErrorToast, showToast } from "./Toast";
 import { parseJsonReport, type PluginToolGroup } from "./tools/types";
 import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE, TYPE } from "./tokens";
 import {
@@ -140,7 +139,7 @@ export function ExtensionsPane() {
     if (typeof preview.setOfficialPluginRepoMirror !== "function") return;
     const res = preview.setOfficialPluginRepoMirror(nextUrl, nextPrefer);
     if (!res.ok) {
-      showToast({ tone: "issues", text: formatPluginError(res.error) });
+      showErrorToast(res, { plugin: true });
       return;
     }
     if (res.reportJson) {
@@ -228,17 +227,17 @@ export function ExtensionsPane() {
         const pending = finishInstall(res.pluginId ?? undefined, t("settings.plugins.installSuccess", { id: res.pluginId ?? "" }));
         if (pending) pendingTrustPlugin.set(pending);
       } else if (res.error) {
-        showToast({ tone: "issues", text: formatPluginError(res.error) });
+        showErrorToast(res, { plugin: true });
       }
     } catch (err) {
-      showToast({ tone: "issues", text: formatPluginError(err instanceof Error ? err.message : String(err)) });
+      showErrorToast(err, { plugin: true });
     }
   };
 
   const togglePluginEnabled = (plugin: ExtendedPluginSummary, next: boolean) => {
     const res = preview.setPluginEnabled(plugin.id, next);
     if (res.ok) reloadInstalled();
-    else if (res.error) showToast({ tone: "issues", text: formatPluginError(res.error) });
+    else if (res.error) showErrorToast(res, { plugin: true });
   };
 
   const exportBuiltin = (plugin: ExtendedPluginSummary) => {
@@ -247,7 +246,7 @@ export function ExtensionsPane() {
       showToast({ tone: "success", text: t("settings.plugins.exported") });
       reloadInstalled();
     } else if (res.error) {
-      showToast({ tone: "issues", text: formatPluginError(res.error) });
+      showErrorToast(res, { plugin: true });
     }
   };
 
@@ -263,7 +262,7 @@ export function ExtensionsPane() {
       }
       reloadInstalled();
     } else if (res.error) {
-      showToast({ tone: "issues", text: formatPluginError(res.error) });
+      showErrorToast(res, { plugin: true });
     }
   };
 
@@ -287,7 +286,7 @@ export function ExtensionsPane() {
       showToast({ tone: "success", text: t("ext.repositoryAdded") });
       await loadCatalog();
     } else if (res.error) {
-      showToast({ tone: "issues", text: formatPluginError(res.error) });
+      showErrorToast(res, { plugin: true });
     }
   };
 
@@ -300,7 +299,7 @@ export function ExtensionsPane() {
       showToast({ tone: "success", text: t("ext.officialRepositoryRestored") });
       await loadCatalog();
     } else if (res.error) {
-      showToast({ tone: "issues", text: formatPluginError(res.error) });
+      showErrorToast(res, { plugin: true });
     }
   };
 
@@ -310,7 +309,7 @@ export function ExtensionsPane() {
       showToast({ tone: "info", text: t("ext.repositoryRemoved") });
       await loadCatalog();
     } else if (res.error) {
-      showToast({ tone: "issues", text: formatPluginError(res.error) });
+      showErrorToast(res, { plugin: true });
     }
   };
 

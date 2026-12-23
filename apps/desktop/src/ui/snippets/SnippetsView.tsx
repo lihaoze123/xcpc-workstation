@@ -28,7 +28,7 @@ import { extractWikiRefsFromText, parseWikiUri } from "../info/wikiLogic";
 import { AppMenu, MoreTrigger, type MenuEntry } from "../Menu";
 import { Modal } from "../Modal";
 import { PreviewCanvas, type CanvasController } from "../studio/PreviewCanvas";
-import { showToast } from "../Toast";
+import { showErrorToast, showToast } from "../Toast";
 import {
   activeRevision,
   bumpSnippetsRevision,
@@ -153,7 +153,7 @@ export function SnippetsView(props: { active: boolean }) {
     const res = preview.deleteSnippet(target.slug);
     deleteSnippetTarget.set(undefined);
     if (!res.ok) {
-      showToast({ tone: "issues", text: res.error ?? t("snippets.error.deleteFailed") });
+      showErrorToast(res, { fallbackKey: "snippets.error.deleteFailed" });
       return;
     }
     bumpSnippetsRevision();
@@ -165,7 +165,7 @@ export function SnippetsView(props: { active: boolean }) {
     const res = preview.deleteTrd(target.id);
     deleteTrdTarget.set(undefined);
     if (!res.ok) {
-      showToast({ tone: "issues", text: res.error ?? t("snippets.error.deleteFailed") });
+      showErrorToast(res, { fallbackKey: "snippets.error.deleteFailed" });
       return;
     }
     bumpSnippetsRevision();
@@ -641,7 +641,7 @@ function SnippetDetailPane(props: {
       void Clipboard.writeText(parsed.code);
       copiedFlag.trigger();
     } else if (res.error) {
-      showToast({ tone: "issues", text: res.error });
+      showErrorToast(res);
     }
   }
 
@@ -1144,7 +1144,7 @@ function TrdDetailPane(props: {
   function toggleArchive() {
     const res = preview.setTrdArchived(props.id, !archived());
     if (!res.ok) {
-      showToast({ tone: "issues", text: res.error ?? t("snippets.error.actionFailed") });
+      showErrorToast(res, { fallbackKey: "snippets.error.actionFailed" });
       return;
     }
     bumpSnippetsRevision();

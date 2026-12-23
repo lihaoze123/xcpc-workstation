@@ -20,7 +20,7 @@ import {
   setAiEnabled as setGlobalAiEnabled,
 } from "../store";
 import { MONO } from "../theme";
-import { showToast } from "../Toast";
+import { showErrorToast, showToast } from "../Toast";
 import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
 import { resolveAiErrorInfo } from "./companionTypes";
 import {
@@ -227,7 +227,7 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
       const parsed = parseAiReport<AiSettingsSnapshot>(res);
       if (!parsed.ok) {
         if (prev) snapshot.set(prev);
-        showToast({ tone: "issues", text: parsed.error });
+        showErrorToast(parsed);
         return;
       }
       const normalized: AiSettingsSnapshot = {
@@ -241,7 +241,7 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
       bumpAiConfigRevision();
     } catch (e) {
       if (prev) snapshot.set(prev);
-      showToast({ tone: "issues", text: e instanceof Error ? e.message : String(e) });
+      showErrorToast(e);
     }
   }
 
@@ -409,7 +409,7 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
       const res = await bridge.fetchModels(JSON.stringify(buildProbeRequest(provider)));
       const parsed = parseAiReport<AiFetchModelsResponse>(res);
       if (!parsed.ok) {
-        showToast({ tone: "issues", text: parsed.error });
+        showErrorToast(parsed);
         return;
       }
       fetchFilter.set("");
@@ -421,7 +421,7 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
         existingIds: new Set(provider.models.map((m) => m.id)),
       });
     } catch (e) {
-      showToast({ tone: "issues", text: e instanceof Error ? e.message : String(e) });
+      showErrorToast(e);
     } finally {
       fetchingProviderId.set(undefined);
     }
@@ -514,7 +514,7 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
   async function openConfigFile() {
     const res = await bridge.openConfigFile();
     if (!res.ok) {
-      showToast({ tone: "issues", text: res.error || t("ai.panel.error.config") });
+      showErrorToast(res, { fallbackKey: "ai.panel.error.config" });
     }
   }
 
