@@ -23,11 +23,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use sha2::{Digest, Sha256};
 pub use xcpc_domain::EditorialSummary;
 use xcpc_domain::{
-    ContestItem, ContestMeta, Difficulty, Language, MAX_CONTEST_PROBLEMS, MAX_GROUP_NAME_CHARS,
-    PracticeGroups, Problem, ProblemMeta, ProblemSource, Sample, SampleInventory, Statement,
-    SyncedProblemStatus, TemplateOptionValue, TemplateOptionsMap, TextFile, TrainingBindings,
-    TrainingLogEntry, TrainingStatus, check_id, derive_training_status, normalize_group_name,
-    normalize_training_key, resolve_manual_status,
+    AuditConfig, ContestItem, ContestMeta, Difficulty, Language, MAX_CONTEST_PROBLEMS,
+    MAX_GROUP_NAME_CHARS, PracticeGroups, Problem, ProblemMeta, ProblemSource, Sample,
+    SampleInventory, Statement, SyncedProblemStatus, TemplateOptionValue, TemplateOptionsMap,
+    TextFile, TrainingBindings, TrainingLogEntry, TrainingStatus, check_id, derive_training_status,
+    normalize_group_name, normalize_training_key, resolve_manual_status,
 };
 
 pub mod assets;
@@ -1356,6 +1356,22 @@ impl Workspace {
         };
         toml::from_str::<WsOpts>(&raw)
             .map(|w| w.template_options)
+            .unwrap_or_default()
+    }
+
+    /// Reads the optional `[audit]` settings from `workspace.toml`.
+    pub fn workspace_audit_config(&self) -> AuditConfig {
+        #[derive(serde::Deserialize, Default)]
+        #[serde(rename_all = "kebab-case")]
+        struct WsAudit {
+            #[serde(default)]
+            audit: AuditConfig,
+        }
+        let Ok(raw) = fs::read_to_string(self.root.join(WORKSPACE_FILE)) else {
+            return AuditConfig::default();
+        };
+        toml::from_str::<WsAudit>(&raw)
+            .map(|w| w.audit)
             .unwrap_or_default()
     }
 

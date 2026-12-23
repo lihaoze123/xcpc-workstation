@@ -10,6 +10,7 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+use xcpc_domain::{AuditConfig, AuditFailOn, ContestMeta};
 use xcpc_storage::Workspace;
 
 use crate::error::Result;
@@ -26,6 +27,10 @@ use crate::sanitize::{SanitizerStatus, load_sanitizer_report};
 pub const DEFAULT_MAX_SINGLE_FILE_BYTES: u64 = 20 * 1024 * 1024;
 /// Default threshold for cumulative `std` runtime across all tests warning (30 seconds).
 pub const DEFAULT_MAX_CUMULATIVE_STD_MS: u64 = 30_000;
+/// Default threshold for `std_max_time_ms / time_limit_ms` warning ratio (50%).
+pub const DEFAULT_MAX_STD_TIME_RATIO: f64 = 0.50;
+/// Default threshold for `fastest_tle_time_ms / slowest_ac_time_ms` warning ratio (1.5x).
+pub const DEFAULT_MIN_AC_TLE_MARGIN_RATIO: f64 = 1.5;
 
 /// One lint finding summary supplied by `xcpc-lint` (or fallback lightweight checks).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,10 +54,16 @@ pub struct ProblemLintSummary {
 /// Options controlling [`audit_contest`].
 #[derive(Debug, Clone)]
 pub struct AuditOptions {
+    /// Policy threshold for failing the audit (default: `AuditFailOn::None`).
+    pub fail_on: AuditFailOn,
     /// Warn if any single `.in`/`.ans`/`.out` file exceeds this size (default: 20 MiB).
     pub max_single_file_bytes: u64,
     /// Warn if cumulative `std` CPU time across all tests exceeds this threshold (default: 30,000ms).
     pub max_cumulative_std_ms: u64,
+    /// Warn if `std_max_time_ms / time_limit_ms` exceeds this ratio (default: 0.50).
+    pub max_std_time_ratio: f64,
+    /// Warn if `fastest_tle_time_ms / slowest_ac_time_ms` is below this ratio (default: 1.5).
+    pub min_ac_tle_margin_ratio: f64,
     /// Optional precomputed `xcpc-lint` summaries keyed by problem slug.
     /// Callers in CLI/MCP/Desktop that depend on `xcpc-lint` (or `xcpc-convert`) can populate
     /// this map; for any problem not present here, `audit_contest` performs a lightweight
@@ -62,10 +73,139 @@ pub struct AuditOptions {
 
 impl Default for AuditOptions {
     fn default() -> Self {
+        Self::from_config(&AuditConfig::default())
+    }
+}
+
+impl AuditOptions {
+    /// Constructs [`AuditOptions`] from an [`AuditConfig`], falling back to built-in defaults.
+    pub fn from_config(config: &AuditConfig) -> Self {
         Self {
-            max_single_file_bytes: DEFAULT_MAX_SINGLE_FILE_BYTES,
-            max_cumulative_std_ms: DEFAULT_MAX_CUMULATIVE_STD_MS,
+            fail_on: config.fail_on.unwrap_or_default(),
+            max_single_file_bytes: config
+                .max_single_file_bytes
+                .unwrap_or(DEFAULT_MAX_SINGLE_FILE_BYTES),
+            max_cumulative_std_ms: config
+                .max_cumulative_std_ms
+                .unwrap_or(DEFAULT_MAX_CUMULATIVE_STD_MS),
+            max_std_time_ratio: config
+                .max_std_time_ratio
+                .unwrap_or(DEFAULT_MAX_STD_TIME_RATIO),
+            min_ac_tle_margin_ratio: config
+                .min_ac_tle_margin_ratio
+                .unwrap_or(DEFAULT_MIN_AC_TLE_MARGIN_RATIO),
             lint_by_problem: BTreeMap::new(),
+        }
+    }
+
+    /// Resolves effective [`AuditOptions`] by layering:
+    /// built-in defaults -> `workspace.toml` `[audit]` -> `contest.toml` `[audit]` -> optional `fail_on_override`.
+    pub fn resolve(
+        ws: &Workspace,
+        contest: &ContestMeta,
+        fail_on_override: Option<AuditFailOn>,
+    ) -> Self {
+        let ws_cfg = ws.workspace_audit_config();
+        let mut merged = match &contest.audit {
+            Some(c) => ws_cfg.merged(c),
+            None => ws_cfg,
+        };
+        if let Some(fail_on) = fail_on_override {
+            merged.fail_on = Some(fail_on);
+        }
+        Self::from_config(&merged)
+    }
+
+    /// Convenience helper that loads `contest_id` and resolves `[audit]` config from workspace and contest.
+    pub fn for_contest(ws: &Workspace, contest_id: &str) -> Result<Self> {
+        let contest = ws.load_contest(contest_id)?;
+        Ok(Self::resolve(ws, &contest.meta, None))
+    }
+}
+
+/// Policy governing whether a [`ContestAuditReport`] passes CI gating.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuditPolicy {
+    pub fail_on: AuditFailOn,
+}
+
+/// Structured outcome of evaluating [`AuditPolicy`] against a contest audit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuditPolicyResult {
+    pub fail_on: AuditFailOn,
+    pub passed: bool,
+    #[serde(default)]
+    pub violations: Vec<String>,
+}
+
+impl Default for AuditPolicyResult {
+    fn default() -> Self {
+        Self {
+            fail_on: AuditFailOn::None,
+            passed: true,
+            violations: Vec::new(),
+        }
+    }
+}
+
+impl AuditPolicy {
+    pub fn new(fail_on: AuditFailOn) -> Self {
+        Self { fail_on }
+    }
+
+    pub fn evaluate(
+        &self,
+        summary: &ContestAuditSummary,
+        risk_flags: &[AuditRiskFlag],
+    ) -> AuditPolicyResult {
+        match self.fail_on {
+            AuditFailOn::None => AuditPolicyResult {
+                fail_on: AuditFailOn::None,
+                passed: true,
+                violations: Vec::new(),
+            },
+            AuditFailOn::Error => {
+                let mut violations: Vec<String> = risk_flags
+                    .iter()
+                    .filter(|f| f.level == AuditRiskLevel::Error)
+                    .map(|f| format!("[error:{}] {}", f.code, f.message))
+                    .collect();
+                if !summary.ready_for_freeze && violations.is_empty() {
+                    violations.push("contest is not ready for freeze".to_owned());
+                }
+                let passed = summary.error_risk_count == 0
+                    && summary.ready_for_freeze
+                    && violations.is_empty();
+                AuditPolicyResult {
+                    fail_on: AuditFailOn::Error,
+                    passed,
+                    violations,
+                }
+            }
+            AuditFailOn::Warning => {
+                let mut violations: Vec<String> = risk_flags
+                    .iter()
+                    .map(|f| {
+                        let lvl = match f.level {
+                            AuditRiskLevel::Error => "error",
+                            AuditRiskLevel::Warning => "warning",
+                        };
+                        format!("[{lvl}:{}] {}", f.code, f.message)
+                    })
+                    .collect();
+                if !summary.ready_for_freeze && violations.is_empty() {
+                    violations.push("contest is not ready for freeze".to_owned());
+                }
+                let passed = summary.error_risk_count == 0
+                    && summary.warning_risk_count == 0
+                    && summary.ready_for_freeze
+                    && violations.is_empty();
+                AuditPolicyResult {
+                    fail_on: AuditFailOn::Warning,
+                    passed,
+                    violations,
+                }
+            }
         }
     }
 }
@@ -223,6 +363,8 @@ pub struct ContestAuditReport {
     pub frozen: bool,
     pub audited_at_epoch_secs: u64,
     pub summary: ContestAuditSummary,
+    #[serde(default)]
+    pub policy_result: AuditPolicyResult,
     pub problems: Vec<ProblemAuditRow>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub risk_flags: Vec<AuditRiskFlag>,
@@ -300,6 +442,7 @@ pub fn audit_contest(
         && summary.failed_count == 0
         && summary.unbuilt_count == 0;
 
+    let policy_result = AuditPolicy::new(opts.fail_on).evaluate(&summary, &all_risks);
     let next_steps = build_next_steps(&contest.id, &rows, &summary);
 
     Ok(ContestAuditReport {
@@ -308,6 +451,7 @@ pub fn audit_contest(
         frozen: contest.meta.frozen,
         audited_at_epoch_secs: now_epoch_secs(),
         summary,
+        policy_result,
         problems: rows,
         risk_flags: all_risks,
         next_steps,
@@ -562,22 +706,23 @@ fn audit_single_problem(
                 .sum::<u64>()
         });
 
-        if std_time_ratio > 0.50 {
+        if std_time_ratio > opts.max_std_time_ratio {
             risk_flags.push(AuditRiskFlag {
                 level: AuditRiskLevel::Warning,
                 code: "tight_std_time_margin".to_owned(),
                 problem_label: Some(label.to_owned()),
                 problem_id: Some(slug.to_owned()),
                 message: format!(
-                    "题目 {label}（{slug}）在 {} 时限下，标程最慢 {}（{:.0}%），建议不超过一半",
+                    "题目 {label}（{slug}）在 {} 时限下，标程最慢 {}（{:.0}%），超过阈值 {:.0}%",
                     format_seconds(tl_ms),
                     format_seconds(sm.std_max_time_ms),
-                    std_time_ratio * 100.0
+                    std_time_ratio * 100.0,
+                    opts.max_std_time_ratio * 100.0
                 ),
             });
         }
         if let Some(margin) = ac_tle_ratio
-            && margin < 1.5
+            && margin < opts.min_ac_tle_margin_ratio
         {
             risk_flags.push(AuditRiskFlag {
                 level: AuditRiskLevel::Warning,
@@ -585,7 +730,8 @@ fn audit_single_problem(
                 problem_label: Some(label.to_owned()),
                 problem_id: Some(slug.to_owned()),
                 message: format!(
-                    "题目 {label}（{slug}）最慢的正确解法和最快的超时解法用时太接近（只差 {margin:.2} 倍）"
+                    "题目 {label}（{slug}）最慢的正确解法和最快的超时解法用时太接近（只差 {margin:.2} 倍，低于 {:.2} 倍阈值）",
+                    opts.min_ac_tle_margin_ratio
                 ),
             });
         }

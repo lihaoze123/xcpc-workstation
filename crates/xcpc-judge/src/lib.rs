@@ -21,8 +21,9 @@ pub mod toolchain;
 
 pub use assets::{STANDARD_CHECKERS, TESTLIB_H, is_standard_checker, standard_checker_source};
 pub use audit::{
-    AuditLintFinding, AuditOptions, AuditRiskFlag, AuditRiskLevel, ContestAuditReport,
-    ContestAuditSummary, DEFAULT_MAX_CUMULATIVE_STD_MS, DEFAULT_MAX_SINGLE_FILE_BYTES,
+    AuditLintFinding, AuditOptions, AuditPolicy, AuditPolicyResult, AuditRiskFlag, AuditRiskLevel,
+    ContestAuditReport, ContestAuditSummary, DEFAULT_MAX_CUMULATIVE_STD_MS,
+    DEFAULT_MAX_SINGLE_FILE_BYTES, DEFAULT_MAX_STD_TIME_RATIO, DEFAULT_MIN_AC_TLE_MARGIN_RATIO,
     ProblemAuditRow, ProblemLintSummary, SanitizerAuditStatus, SelfTestAuditStatus,
     VerificationStatus, audit_contest, render_contest_audit_markdown,
 };
