@@ -1714,16 +1714,16 @@ impl ToolDispatcher {
         let data_dir = mcp_data_dir()?;
         let db = xcpc_sync::SyncDb::open(&data_dir).map_err(sync_err)?;
         let (plugin_presets, plugin_overlays, plugin_sheets) =
-            super::load_plugin_progression_packs(&data_dir);
+            xcpc_sync::load_plugin_progression_packs(&data_dir);
         let difficulty_resolver = Some(xcpc_sync::DifficultyResolver::from_data_dir(&data_dir));
         let opts = xcpc_sync::ProgressionOptions {
             preset_override: preset,
-            workspace_key: Some(super::progression_workspace_key(Some(&self.ws))),
+            workspace_key: Some(xcpc_sync::progression_workspace_key(Some(&self.ws))),
             plugin_presets,
             plugin_overlays,
             plugin_sheets,
-            tz_offset_secs: Some(super::local_tz_offset_secs()),
-            now_unix: Some(super::current_unix_secs()),
+            tz_offset_secs: Some(xcpc_sync::local_tz_offset_secs()),
+            now_unix: Some(xcpc_sync::current_unix_secs()),
             verified_snippets_override: None,
             difficulty_resolver,
             ..Default::default()
@@ -1773,7 +1773,7 @@ impl ToolDispatcher {
 
         let data_dir = mcp_data_dir()?;
         let (plugin_presets, plugin_overlays, plugin_sheets) =
-            super::load_plugin_progression_packs(&data_dir);
+            xcpc_sync::load_plugin_progression_packs(&data_dir);
         let ws_config = xcpc_sync::read_progression_config(&self.ws).map_err(sync_err)?;
         let resolved = xcpc_sync::resolve_progression_definitions(
             None,
@@ -1799,12 +1799,12 @@ impl ToolDispatcher {
         let db = xcpc_sync::SyncDb::open(&data_dir).map_err(sync_err)?;
         let opts = xcpc_sync::ProgressionOptions {
             preset_override: None,
-            workspace_key: Some(super::progression_workspace_key(Some(&self.ws))),
+            workspace_key: Some(xcpc_sync::progression_workspace_key(Some(&self.ws))),
             plugin_presets,
             plugin_overlays,
             plugin_sheets,
-            tz_offset_secs: Some(super::local_tz_offset_secs()),
-            now_unix: Some(super::current_unix_secs()),
+            tz_offset_secs: Some(xcpc_sync::local_tz_offset_secs()),
+            now_unix: Some(xcpc_sync::current_unix_secs()),
             verified_snippets_override: None,
             difficulty_resolver: None,
             ..Default::default()
@@ -1831,15 +1831,15 @@ impl ToolDispatcher {
         let data_dir = mcp_data_dir()?;
         let db = xcpc_sync::SyncDb::open(&data_dir).map_err(sync_err)?;
         let (plugin_presets, plugin_overlays, plugin_sheets) =
-            super::load_plugin_progression_packs(&data_dir);
+            xcpc_sync::load_plugin_progression_packs(&data_dir);
         let opts = xcpc_sync::ProgressionOptions {
             preset_override: None,
-            workspace_key: Some(super::progression_workspace_key(Some(&self.ws))),
+            workspace_key: Some(xcpc_sync::progression_workspace_key(Some(&self.ws))),
             plugin_presets,
             plugin_overlays,
             plugin_sheets,
-            tz_offset_secs: Some(super::local_tz_offset_secs()),
-            now_unix: Some(super::current_unix_secs()),
+            tz_offset_secs: Some(xcpc_sync::local_tz_offset_secs()),
+            now_unix: Some(xcpc_sync::current_unix_secs()),
             verified_snippets_override: None,
             difficulty_resolver: None,
             ..Default::default()
@@ -1869,15 +1869,15 @@ impl ToolDispatcher {
         let data_dir = mcp_data_dir()?;
         let db = xcpc_sync::SyncDb::open(&data_dir).map_err(sync_err)?;
         let (plugin_presets, plugin_overlays, plugin_sheets) =
-            super::load_plugin_progression_packs(&data_dir);
+            xcpc_sync::load_plugin_progression_packs(&data_dir);
         let opts = xcpc_sync::ProgressionOptions {
             preset_override: None,
-            workspace_key: Some(super::progression_workspace_key(Some(&self.ws))),
+            workspace_key: Some(xcpc_sync::progression_workspace_key(Some(&self.ws))),
             plugin_presets,
             plugin_overlays,
             plugin_sheets,
-            tz_offset_secs: Some(super::local_tz_offset_secs()),
-            now_unix: Some(super::current_unix_secs()),
+            tz_offset_secs: Some(xcpc_sync::local_tz_offset_secs()),
+            now_unix: Some(xcpc_sync::current_unix_secs()),
             verified_snippets_override: None,
             difficulty_resolver: None,
             ..Default::default()
@@ -1917,15 +1917,15 @@ impl ToolDispatcher {
         let data_dir = mcp_data_dir()?;
         let db = xcpc_sync::SyncDb::open(&data_dir).map_err(sync_err)?;
         let (plugin_presets, plugin_overlays, plugin_sheets) =
-            super::load_plugin_progression_packs(&data_dir);
+            xcpc_sync::load_plugin_progression_packs(&data_dir);
         let opts = xcpc_sync::ProgressionOptions {
             preset_override: None,
-            workspace_key: Some(super::progression_workspace_key(Some(&self.ws))),
+            workspace_key: Some(xcpc_sync::progression_workspace_key(Some(&self.ws))),
             plugin_presets,
             plugin_overlays,
             plugin_sheets,
-            tz_offset_secs: Some(super::local_tz_offset_secs()),
-            now_unix: Some(super::current_unix_secs()),
+            tz_offset_secs: Some(xcpc_sync::local_tz_offset_secs()),
+            now_unix: Some(xcpc_sync::current_unix_secs()),
             verified_snippets_override: None,
             difficulty_resolver: None,
             ..Default::default()
@@ -2611,15 +2611,15 @@ impl ToolDispatcher {
         let data_dir = mcp_data_dir()?;
         let db = xcpc_sync::SyncDb::open(&data_dir).map_err(sync_err)?;
         let (plugin_presets, plugin_overlays, plugin_sheets) =
-            super::load_plugin_progression_packs(&data_dir);
+            xcpc_sync::load_plugin_progression_packs(&data_dir);
         let opts = xcpc_sync::ProgressionOptions {
             preset_override: None,
-            workspace_key: Some(super::progression_workspace_key(Some(&self.ws))),
+            workspace_key: Some(xcpc_sync::progression_workspace_key(Some(&self.ws))),
             plugin_presets,
             plugin_overlays,
             plugin_sheets,
-            tz_offset_secs: Some(super::local_tz_offset_secs()),
-            now_unix: Some(super::current_unix_secs()),
+            tz_offset_secs: Some(xcpc_sync::local_tz_offset_secs()),
+            now_unix: Some(xcpc_sync::current_unix_secs()),
             verified_snippets_override: None,
             difficulty_resolver: None,
             ..Default::default()
@@ -2663,7 +2663,7 @@ impl ToolDispatcher {
 
         let data_dir = mcp_data_dir()?;
         let (plugin_presets, plugin_overlays, plugin_sheets) =
-            super::load_plugin_progression_packs(&data_dir);
+            xcpc_sync::load_plugin_progression_packs(&data_dir);
         let ws_config = xcpc_sync::read_progression_config(&self.ws).map_err(sync_err)?;
         let resolved = xcpc_sync::resolve_progression_definitions(
             None,
@@ -2682,12 +2682,12 @@ impl ToolDispatcher {
         let db = xcpc_sync::SyncDb::open(&data_dir).map_err(sync_err)?;
         let opts = xcpc_sync::ProgressionOptions {
             preset_override: None,
-            workspace_key: Some(super::progression_workspace_key(Some(&self.ws))),
+            workspace_key: Some(xcpc_sync::progression_workspace_key(Some(&self.ws))),
             plugin_presets,
             plugin_overlays,
             plugin_sheets,
-            tz_offset_secs: Some(super::local_tz_offset_secs()),
-            now_unix: Some(super::current_unix_secs()),
+            tz_offset_secs: Some(xcpc_sync::local_tz_offset_secs()),
+            now_unix: Some(xcpc_sync::current_unix_secs()),
             verified_snippets_override: None,
             difficulty_resolver: None,
             ..Default::default()
