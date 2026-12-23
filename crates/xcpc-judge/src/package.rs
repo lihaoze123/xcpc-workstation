@@ -6,7 +6,7 @@ use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -16,9 +16,9 @@ use xcpc_storage::Workspace;
 
 use crate::assets::is_standard_checker;
 use crate::error::{JudgeError, Result, io_err};
-use crate::report::{BuildReport, DirtyInputIssue};
+use crate::report::{BuildReport, DirtyInputIssue, TestOutputEntry};
 use crate::runner::RunLimits;
-use crate::toolchain::SourceLanguage;
+use crate::toolchain::{DetectedCompiler, SourceLanguage};
 
 /// Static freshness status of a problem package (never compiles or executes anything).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -404,7 +404,18 @@ pub fn contest_limits_key(
 
 /// [`compute_package_hash`] for a limit context: the plain hash when `key` is `None`.
 pub fn compute_package_hash_in(ws: &Workspace, slug: &str, key: Option<&str>) -> Result<String> {
-    let base = compute_package_hash(ws, slug)?;
+    let compiler = crate::toolchain::resolve_active_compiler_optional(None);
+    compute_package_hash_in_with_compiler(ws, slug, key, compiler.as_ref())
+}
+
+/// [`compute_package_hash_in`] using an explicit resolved compiler identity.
+pub fn compute_package_hash_in_with_compiler(
+    ws: &Workspace,
+    slug: &str,
+    key: Option<&str>,
+    compiler: Option<&DetectedCompiler>,
+) -> Result<String> {
+    let base = compute_package_hash_with_compiler(ws, slug, compiler)?;
     Ok(mix_limits_key(base, key))
 }
 
@@ -422,16 +433,26 @@ fn mix_limits_key(base: String, key: Option<&str>) -> String {
 
 const STREAM_CHUNK_BYTES: usize = 64 * 1024;
 const STAT_CACHE_MAX_ENTRIES: usize = 4096;
+/// Avoid trusting a stat-cache entry for files modified within the last 2 seconds
+/// ("racy-clean" guard against coarse filesystem timestamp granularity on rapid rewrites).
+const STAT_CACHE_RACY_WINDOW: Duration = Duration::from_secs(2);
 
 type StatKey = (PathBuf, u64, Option<SystemTime>);
 
-fn file_sha256_cached(abs: &Path) -> Result<(u64, [u8; 32])> {
+pub(crate) fn file_sha256_cached(abs: &Path) -> Result<(u64, [u8; 32])> {
     static CACHE: OnceLock<Mutex<HashMap<StatKey, [u8; 32]>>> = OnceLock::new();
     let meta = fs::metadata(abs).map_err(|e| io_err(format!("stat {}", abs.display()), e))?;
     let len = meta.len();
-    let key = (abs.to_path_buf(), len, meta.modified().ok());
+    let mtime = meta.modified().ok();
+    let is_cacheable = mtime.is_some_and(|t| {
+        SystemTime::now()
+            .duration_since(t)
+            .is_ok_and(|age| age >= STAT_CACHE_RACY_WINDOW)
+    });
+    let key = (abs.to_path_buf(), len, mtime);
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Ok(guard) = cache.lock()
+    if is_cacheable
+        && let Ok(guard) = cache.lock()
         && let Some(&digest) = guard.get(&key)
     {
         return Ok((len, digest));
@@ -451,7 +472,7 @@ fn file_sha256_cached(abs: &Path) -> Result<(u64, [u8; 32])> {
     }
     let digest: [u8; 32] = hasher.finalize().into();
 
-    if let Ok(mut guard) = cache.lock() {
+    if is_cacheable && let Ok(mut guard) = cache.lock() {
         if guard.len() >= STAT_CACHE_MAX_ENTRIES {
             guard.clear();
         }
@@ -460,13 +481,50 @@ fn file_sha256_cached(abs: &Path) -> Result<(u64, [u8; 32])> {
     Ok((len, digest))
 }
 
+pub(crate) fn file_sha256_hex_cached(abs: &Path) -> Result<(u64, String)> {
+    let (len, digest) = file_sha256_cached(abs)?;
+    Ok((len, hex_encode(&digest)))
+}
+
+fn hex_encode(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    out
+}
+
+fn is_header_extension(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| {
+            matches!(
+                ext.to_ascii_lowercase().as_str(),
+                "h" | "hpp" | "hh" | "hxx"
+            )
+        })
+}
+
 /// Computes a deterministic SHA-256 content hash over all package-relevant files of `slug`:
-/// `problem.toml`, `validator.cpp`, `checker.cpp`, `generators/*`, `solutions/*`,
-/// `samples/*`, `tests/**/*`, and user `testlib.h` (problem dir or workspace root) if present.
+/// `problem.toml`, `validator.cpp`, `checker.cpp`, `interactor.cpp`, problem-root headers
+/// (`*.h`, `*.hpp`, `*.hh`, `*.hxx`), `grader/*`, `generators/*`, `solutions/*`, `samples/*`,
+/// `tests/**/*`, `resources/**/*`, resolved custom checker path, user `testlib.h`, and the
+/// active compiler identity.
 pub fn compute_package_hash(ws: &Workspace, slug: &str) -> Result<String> {
+    let compiler = crate::toolchain::resolve_active_compiler_optional(None);
+    compute_package_hash_with_compiler(ws, slug, compiler.as_ref())
+}
+
+fn compute_package_hash_with_compiler(
+    ws: &Workspace,
+    slug: &str,
+    compiler: Option<&DetectedCompiler>,
+) -> Result<String> {
     let _meta = ws.load_problem_meta(slug)?;
     let prob_dir = ws.resolve(&format!("problems/{slug}"))?;
-    compute_package_hash_at(&prob_dir, ws.root(), None)
+    compute_package_hash_at_with_compiler(&prob_dir, ws.root(), None, compiler)
 }
 
 /// Computes a deterministic SHA-256 content hash over all package-relevant files inside
@@ -476,6 +534,17 @@ pub fn compute_package_hash_at(
     prob_dir: &Path,
     testlib_root: &Path,
     key: Option<&str>,
+) -> Result<String> {
+    let compiler = crate::toolchain::resolve_active_compiler_optional(None);
+    compute_package_hash_at_with_compiler(prob_dir, testlib_root, key, compiler.as_ref())
+}
+
+/// [`compute_package_hash_at`] using an explicit resolved compiler identity.
+pub fn compute_package_hash_at_with_compiler(
+    prob_dir: &Path,
+    testlib_root: &Path,
+    key: Option<&str>,
+    compiler: Option<&DetectedCompiler>,
 ) -> Result<String> {
     let mut entries: Vec<(String, PathBuf)> = Vec::new();
 
@@ -500,6 +569,33 @@ pub fn compute_package_hash_at(
         if p.is_file() {
             entries.push((name.to_owned(), p));
         }
+    }
+
+    // All problem-root C/C++ header files (`*.h`, `*.hpp`, `*.hh`, `*.hxx`).
+    if let Ok(read_dir) = fs::read_dir(prob_dir) {
+        for entry in read_dir.flatten() {
+            let p = entry.path();
+            if p.is_file()
+                && is_header_extension(&p)
+                && let Some(name) = p.file_name().and_then(|n| n.to_str())
+            {
+                entries.push((name.to_owned(), p));
+            }
+        }
+    }
+
+    // Resolved custom checker path (even if outside the problem root).
+    if let Ok(raw_toml) = fs::read_to_string(prob_dir.join("problem.toml"))
+        && let Ok(meta) = toml::from_str::<ProblemMeta>(&raw_toml)
+        && let Ok(CheckerSpec::Custom { path, display_name }) =
+            resolve_checker_spec(prob_dir, &meta)
+        && path.is_file()
+    {
+        let key = match path.strip_prefix(prob_dir) {
+            Ok(rel) => rel.to_string_lossy().replace('\\', "/"),
+            Err(_) => format!("@custom_checker:{display_name}"),
+        };
+        entries.push((key, path));
     }
 
     // Optional workspace-level (or snapshot-level) testlib.h.
@@ -531,8 +627,8 @@ pub fn compute_package_hash_at(
         }
     }
 
-    // Subdirectories: generators/, solutions/, samples/, tests/ (recursive).
-    for sub in ["generators", "solutions", "samples", "tests"] {
+    // Subdirectories: generators/, solutions/, samples/, tests/, resources/ (recursive).
+    for sub in ["generators", "solutions", "samples", "tests", "resources"] {
         let dir = prob_dir.join(sub);
         if !dir.is_dir() {
             continue;
@@ -548,9 +644,25 @@ pub fn compute_package_hash_at(
     }
 
     entries.sort_by(|a, b| a.0.cmp(&b.0));
+    entries.dedup_by(|a, b| a.0 == b.0);
 
     let mut hasher = Sha256::new();
-    hasher.update(b"xcpc-package-hash-v2\0");
+    hasher.update(b"xcpc-package-hash-v3\0");
+    hasher.update(b"compiler\0");
+    if let Some(c) = compiler {
+        hasher.update(c.path.as_bytes());
+        hasher.update(b"\0");
+        hasher.update(c.version.as_bytes());
+        hasher.update(b"\0");
+        hasher.update(c.target.as_bytes());
+        hasher.update(b"\0");
+    } else {
+        hasher.update(b"<none>\0");
+        if let Ok(env_cxx) = std::env::var("XCPC_CXX") {
+            hasher.update(env_cxx.trim().as_bytes());
+        }
+        hasher.update(b"\0");
+    }
     for (rel, abs) in entries {
         let (len, digest) = if rel == "problem.toml" {
             problem_toml_sha256_ignoring_attachments(&abs)?
@@ -566,6 +678,81 @@ pub fn compute_package_hash_at(
 
     let base = format!("{:x}", hasher.finalize());
     Ok(mix_limits_key(base, key))
+}
+
+/// Collects a sorted manifest of every `.in` and `.ans` file inside `tests_dir`.
+pub(crate) fn collect_test_outputs_manifest(tests_dir: &Path) -> Result<Vec<TestOutputEntry>> {
+    let mut entries = Vec::new();
+    let read_dir = fs::read_dir(tests_dir)
+        .map_err(|e| io_err(format!("read test outputs dir {}", tests_dir.display()), e))?;
+    for entry in read_dir {
+        let entry =
+            entry.map_err(|e| io_err(format!("read entry in {}", tests_dir.display()), e))?;
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if !(name.ends_with(".in") || name.ends_with(".ans")) {
+            continue;
+        }
+        let (size_bytes, sha256) = file_sha256_hex_cached(&path)?;
+        entries.push(TestOutputEntry {
+            relative_name: name.to_owned(),
+            size_bytes,
+            sha256,
+        });
+    }
+    entries.sort_by(|a, b| a.relative_name.cmp(&b.relative_name));
+    Ok(entries)
+}
+
+/// Verifies that `tests_dir` exists and contains the exact set of files in `expected`
+/// with matching file sizes and SHA-256 digests (no missing, modified, or unexpected files).
+pub(crate) fn verify_test_outputs_manifest(tests_dir: &Path, expected: &[TestOutputEntry]) -> bool {
+    if expected.is_empty() || !tests_dir.is_dir() {
+        return false;
+    }
+
+    let Ok(read_dir) = fs::read_dir(tests_dir) else {
+        return false;
+    };
+    let mut actual_names: Vec<String> = Vec::new();
+    for entry in read_dir {
+        let Ok(entry) = entry else {
+            return false;
+        };
+        let path = entry.path();
+        if !path.is_file() {
+            return false;
+        }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            return false;
+        };
+        actual_names.push(name.to_owned());
+    }
+    actual_names.sort();
+
+    if actual_names.len() != expected.len() {
+        return false;
+    }
+
+    for (actual_name, exp) in actual_names.iter().zip(expected.iter()) {
+        if actual_name != &exp.relative_name {
+            return false;
+        }
+        let file_path = tests_dir.join(actual_name);
+        let Ok((size_bytes, sha256)) = file_sha256_hex_cached(&file_path) else {
+            return false;
+        };
+        if size_bytes != exp.size_bytes || sha256 != exp.sha256 {
+            return false;
+        }
+    }
+
+    true
 }
 
 /// Computes `(len, sha256)` of `problem.toml` with any `[[attachment]]` array stripped so
@@ -601,6 +788,16 @@ pub fn check_package_freshness_in(
     slug: &str,
     contest: Option<&str>,
 ) -> Result<PackageFreshness> {
+    check_package_freshness_in_with_cxx(ws, slug, contest, None)
+}
+
+/// [`check_package_freshness_in`] with an optional explicit compiler override path.
+pub fn check_package_freshness_in_with_cxx(
+    ws: &Workspace,
+    slug: &str,
+    contest: Option<&str>,
+    cxx_override: Option<&Path>,
+) -> Result<PackageFreshness> {
     let scope = resolve_package_scope(ws, slug, contest)?;
     let meta = if scope.is_frozen_contest {
         ws.load_problem_at(slug, &scope.problem_dir_rel)?.meta
@@ -626,7 +823,13 @@ pub fn check_package_freshness_in(
 
     let key = contest_limits_key(ws, slug, contest)?;
     let key = key.as_deref();
-    let current_hash = compute_package_hash_at(&scope.problem_dir, &scope.testlib_root, key)?;
+    let compiler = crate::toolchain::resolve_active_compiler_optional(cxx_override);
+    let current_hash = compute_package_hash_at_with_compiler(
+        &scope.problem_dir,
+        &scope.testlib_root,
+        key,
+        compiler.as_ref(),
+    )?;
     Ok(evaluate_package_freshness_in_dir(
         &scope.build_dir,
         key,
@@ -661,9 +864,16 @@ pub(crate) fn evaluate_package_freshness_in_dir(
         && verified.verified
     {
         if verified.package_hash == current_hash {
-            return PackageFreshness::VerifiedFresh {
-                package_hash: current_hash,
-                built_at_epoch_secs: verified.built_at_epoch_secs,
+            let tests_dir = build_dir.join("tests");
+            if verify_test_outputs_manifest(&tests_dir, &verified.test_outputs) {
+                return PackageFreshness::VerifiedFresh {
+                    package_hash: current_hash,
+                    built_at_epoch_secs: verified.built_at_epoch_secs,
+                };
+            }
+            return PackageFreshness::Stale {
+                current_hash,
+                verified_hash: verified.package_hash,
             };
         }
         // Check if the latest report for the *current* hash failed.
