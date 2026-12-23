@@ -2664,3 +2664,146 @@ fn read_only_mcp_tools_succeed_without_creating_oj_sync_or_info_db() {
         "read-only MCP tools must not create wiki_index.db"
     );
 }
+
+#[test]
+fn mcp_contest_audit_policy_flags_and_validation() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("workspace.toml"), "name = \"mcp-audit\"\n").unwrap();
+
+    // Unverified package problem (error risk) + statement-only problem missing editorial (warning risk).
+    let pkg_dir = dir.path().join("problems/pkg-unverified");
+    fs::create_dir_all(pkg_dir.join("samples")).unwrap();
+    fs::create_dir_all(pkg_dir.join("solutions")).unwrap();
+    fs::write(
+        pkg_dir.join("problem.toml"),
+        "title = \"Unverified\"\n\n[limits]\ntime = \"1s\"\nmemory = \"256MB\"\n\n[solutions.std]\nmain = true\n",
+    )
+    .unwrap();
+    fs::write(
+        pkg_dir.join("statement.md"),
+        "Desc.\n\n## Input\n\nIn.\n\n## Output\n\nOut.\n",
+    )
+    .unwrap();
+    fs::write(pkg_dir.join("editorial.md"), "## Sol\n\nOk.\n").unwrap();
+    fs::write(pkg_dir.join("samples/01.in"), "1\n").unwrap();
+    fs::write(pkg_dir.join("samples/01.ans"), "1\n").unwrap();
+    fs::write(
+        pkg_dir.join("solutions/std.cpp"),
+        "#include <iostream>\nint main(){int x;if(std::cin>>x)std::cout<<x<<'\\n';}\n",
+    )
+    .unwrap();
+
+    let warn_dir = dir.path().join("problems/stmt-no-ed");
+    fs::create_dir_all(warn_dir.join("samples")).unwrap();
+    fs::write(warn_dir.join("problem.toml"), "title = \"No Editorial\"\n").unwrap();
+    fs::write(
+        warn_dir.join("statement.md"),
+        "Desc.\n\n## Input\n\nIn.\n\n## Output\n\nOut.\n",
+    )
+    .unwrap();
+    fs::write(warn_dir.join("samples/01.in"), "1\n").unwrap();
+    fs::write(warn_dir.join("samples/01.ans"), "1\n").unwrap();
+
+    for (cid, body) in [
+        (
+            "c-err",
+            "name = \"Err\"\n\n[[problem]]\nlabel = \"A\"\nid = \"pkg-unverified\"\n\n[[problem]]\nlabel = \"B\"\nid = \"stmt-no-ed\"\n",
+        ),
+        (
+            "c-warn",
+            "name = \"Warn\"\n\n[[problem]]\nlabel = \"A\"\nid = \"stmt-no-ed\"\n",
+        ),
+    ] {
+        let cdir = dir.path().join("contests").join(cid);
+        fs::create_dir_all(&cdir).unwrap();
+        fs::write(cdir.join("contest.toml"), body).unwrap();
+    }
+
+    let mut ro = McpClient::spawn(dir.path(), true);
+
+    // 1. Default (fail_on = none) returns ok: true and policy_result.passed: true.
+    let res_default = ro.call_tool("audit_contest", json!({ "id": "c-err" }));
+    assert_ne!(res_default["isError"], true, "{res_default}");
+    assert_eq!(res_default["structuredContent"]["ok"], true);
+    assert_eq!(
+        res_default["structuredContent"]["policy_result"]["fail_on"],
+        "none"
+    );
+    assert_eq!(
+        res_default["structuredContent"]["policy_result"]["passed"],
+        true
+    );
+
+    // 2. fail_on = "error" on c-err returns structured report with ok: false, isError: true, and violations.
+    let res_err = ro.call_tool(
+        "audit_contest",
+        json!({ "id": "c-err", "fail_on": "error" }),
+    );
+    assert_eq!(res_err["isError"], true, "{res_err}");
+    let sc_err = &res_err["structuredContent"];
+    assert_eq!(sc_err["ok"], false);
+    assert_eq!(sc_err["policy_result"]["fail_on"], "error");
+    assert_eq!(sc_err["policy_result"]["passed"], false);
+    assert!(
+        !sc_err["policy_result"]["violations"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+
+    // 3. strict = true on warning-only c-warn fails policy; fail_on = "error" passes.
+    let res_strict = ro.call_tool("audit_contest", json!({ "id": "c-warn", "strict": true }));
+    assert_eq!(res_strict["isError"], true, "{res_strict}");
+    assert_eq!(res_strict["structuredContent"]["ok"], false);
+    assert_eq!(
+        res_strict["structuredContent"]["policy_result"]["fail_on"],
+        "warning"
+    );
+    assert_eq!(
+        res_strict["structuredContent"]["policy_result"]["passed"],
+        false
+    );
+
+    let res_warn_err = ro.call_tool(
+        "audit_contest",
+        json!({ "id": "c-warn", "fail_on": "error" }),
+    );
+    assert_ne!(res_warn_err["isError"], true, "{res_warn_err}");
+    assert_eq!(res_warn_err["structuredContent"]["ok"], true);
+    assert_eq!(
+        res_warn_err["structuredContent"]["policy_result"]["passed"],
+        true
+    );
+
+    // 4. Conflicting strict + fail_on and invalid fail_on are rejected cleanly.
+    let res_conflict = ro.call_tool(
+        "audit_contest",
+        json!({ "id": "c-warn", "strict": true, "fail_on": "error" }),
+    );
+    assert_eq!(err_code(&res_conflict), "invalid_arguments");
+
+    let res_invalid = ro.call_tool(
+        "audit_contest",
+        json!({ "id": "c-warn", "fail_on": "invalid" }),
+    );
+    assert_eq!(err_code(&res_invalid), "invalid_arguments");
+
+    // 5. Parity check: MCP structuredContent matches Desktop `xcpc_app::State::audit_contest`.
+    let app_state = xcpc_app::State::new_with_sources(None, Some(dir.path()), dir.path());
+    let desktop_res = app_state.audit_contest("c-err");
+    assert!(desktop_res.ok, "{:?}", desktop_res.error);
+    let desktop_j: serde_json::Value =
+        serde_json::from_str(desktop_res.report_json.as_deref().unwrap()).unwrap();
+    assert_eq!(
+        res_default["structuredContent"]["summary"],
+        desktop_j["summary"]
+    );
+    assert_eq!(
+        res_default["structuredContent"]["risk_flags"],
+        desktop_j["risk_flags"]
+    );
+    assert_eq!(
+        res_default["structuredContent"]["policy_result"],
+        desktop_j["policy_result"]
+    );
+}

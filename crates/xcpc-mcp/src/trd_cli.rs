@@ -551,12 +551,12 @@ pub(crate) fn run_trd(cli: &Cli, action: &TrdCommand) -> Result<ExitCode, Fatal>
         }
         TrdCommand::Show { id } => {
             let trd = ws.load_trd(id)?;
-            let statuses = xcpc_judge::all_snippet_verify_statuses(&ws).unwrap_or_default();
-            let preflight = if trd.meta.frozen {
-                Vec::new()
+            let statuses = if trd.meta.frozen {
+                std::collections::BTreeMap::new()
             } else {
-                ws.preflight_trd(id, &statuses)?
+                xcpc_judge::all_snippet_verify_statuses(&ws).unwrap_or_default()
             };
+            let preflight = ws.preflight_trd(id, &statuses)?;
             if cli.json {
                 println!(
                     "{}",

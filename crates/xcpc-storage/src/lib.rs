@@ -23,11 +23,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use sha2::{Digest, Sha256};
 pub use xcpc_domain::EditorialSummary;
 use xcpc_domain::{
-    ContestItem, ContestMeta, Difficulty, Language, MAX_CONTEST_PROBLEMS, MAX_GROUP_NAME_CHARS,
-    PracticeGroups, Problem, ProblemMeta, ProblemSource, Sample, SampleInventory, Statement,
-    SyncedProblemStatus, TemplateOptionValue, TemplateOptionsMap, TextFile, TrainingBindings,
-    TrainingLogEntry, TrainingStatus, check_id, derive_training_status, normalize_group_name,
-    normalize_training_key, resolve_manual_status,
+    AuditConfig, ContestItem, ContestMeta, Difficulty, Language, MAX_CONTEST_PROBLEMS,
+    MAX_GROUP_NAME_CHARS, PracticeGroups, Problem, ProblemMeta, ProblemSource, Sample,
+    SampleInventory, Statement, SyncedProblemStatus, TemplateOptionValue, TemplateOptionsMap,
+    TextFile, TrainingBindings, TrainingLogEntry, TrainingStatus, check_id, derive_training_status,
+    normalize_group_name, normalize_training_key, resolve_manual_status,
 };
 
 pub mod assets;
@@ -1359,6 +1359,22 @@ impl Workspace {
             .unwrap_or_default()
     }
 
+    /// Reads the optional `[audit]` settings from `workspace.toml`.
+    pub fn workspace_audit_config(&self) -> AuditConfig {
+        #[derive(serde::Deserialize, Default)]
+        #[serde(rename_all = "kebab-case")]
+        struct WsAudit {
+            #[serde(default)]
+            audit: AuditConfig,
+        }
+        let Ok(raw) = fs::read_to_string(self.root.join(WORKSPACE_FILE)) else {
+            return AuditConfig::default();
+        };
+        toml::from_str::<WsAudit>(&raw)
+            .map(|w| w.audit)
+            .unwrap_or_default()
+    }
+
     /// Reads the optional top-level `groups = [...]` declaration from `workspace.toml`,
     /// normalizing each entry, ignoring empty/invalid items, and deduplicating in order.
     pub fn workspace_groups(&self) -> Vec<String> {
@@ -1964,7 +1980,9 @@ impl Workspace {
             })
     }
 
-    fn load_problem_at(&self, id: &str, dir: &str) -> Result<Problem> {
+    /// Loads a problem rooted at an explicit workspace-relative directory
+    /// (e.g. `problems/<slug>` or `contests/<id>/snapshot/<label>`).
+    pub fn load_problem_at(&self, id: &str, dir: &str) -> Result<Problem> {
         let meta_path = format!("{dir}/problem.toml");
         let meta: ProblemMeta = parse_toml(&meta_path, &self.read_text(&meta_path)?)?;
         let mut statements = Vec::new();
