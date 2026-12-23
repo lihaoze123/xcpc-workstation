@@ -1518,6 +1518,25 @@ impl Workspace {
             staged_problems.push((item.label.clone(), files));
         }
 
+        // Archive optional workspace-root `testlib.h` into `snapshot/testlib.h`.
+        let ws_testlib_bytes = {
+            let testlib_path = self.resolve("testlib.h")?;
+            match fs::symlink_metadata(self.root().join("testlib.h")) {
+                Ok(meta) => {
+                    if meta.file_type().is_symlink() {
+                        return Err(Error::PathEscape("testlib.h".to_owned()));
+                    }
+                    if meta.file_type().is_file() {
+                        Some(fs::read(&testlib_path).map_err(|e| io("testlib.h", e))?)
+                    } else {
+                        None
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(e) => return Err(io("testlib.h", e)),
+            }
+        };
+
         let contest_dir_rel = format!("contests/{contest_id}");
         let contest_dir = self.resolve(&contest_dir_rel)?;
         let snapshot_rel = format!("{contest_dir_rel}/snapshot");
@@ -1543,6 +1562,10 @@ impl Workspace {
                     }
                     write_atomic(&target, bytes).map_err(|e| io(&snapshot_rel, e))?;
                 }
+            }
+            if let Some(bytes) = &ws_testlib_bytes {
+                write_atomic(&stage_dir.join("testlib.h"), bytes)
+                    .map_err(|e| io(&snapshot_rel, e))?;
             }
             let pdf_path = stage_dir.join(format!("{contest_id}.pdf"));
             write_atomic(&pdf_path, pdf_statements).map_err(|e| io(&snapshot_rel, e))?;
@@ -1884,11 +1907,23 @@ impl Workspace {
         self.write(&rel, rendered.as_bytes())
     }
 
-    /// Collects the snapshot-scoped files (`problem.toml`, `statement*.md`, `editorial.md`,
-    /// `samples/**`, `assets/**`) from `dir` as relative path -> exact bytes.
+    /// Collects all problem source files (`problem.toml`, `statement*.md`, `editorial.md`,
+    /// problem-root `*.typ` helpers, `checker*.cpp`, `validator*.cpp`, `interactor*.cpp`,
+    /// problem-local `testlib.h`, and subdirectories `samples/`, `assets/`, `attachments/`,
+    /// `generators/`, `solutions/`, `tests/`, `grader/`) from `dir` as relative path -> exact bytes.
+    ///
+    /// Rejects symlinks and validates every relative path through [`Workspace::resolve`].
     fn collect_snapshot_files(&self, dir: &str) -> Result<BTreeMap<String, Vec<u8>>> {
         let mut out = BTreeMap::new();
         let base_path = self.resolve(dir)?;
+        match fs::symlink_metadata(self.root().join(dir)) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(Error::PathEscape(dir.to_owned()));
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(out),
+            Err(e) => return Err(io(dir, e)),
+        }
         let entries = match fs::read_dir(&base_path) {
             Ok(entries) => entries,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(out),
@@ -1904,11 +1939,29 @@ impl Workspace {
                 continue;
             }
             let rel = format!("{dir}/{name}");
+            let is_root = is_snapshot_root_file(&name);
+            let is_sub = matches!(
+                name.as_str(),
+                "samples"
+                    | "assets"
+                    | "attachments"
+                    | "generators"
+                    | "solutions"
+                    | "tests"
+                    | "grader"
+            );
+            if !is_root && !is_sub {
+                continue;
+            }
+            let raw_meta = fs::symlink_metadata(self.root().join(&rel)).map_err(|e| io(&rel, e))?;
+            if raw_meta.file_type().is_symlink() {
+                return Err(Error::PathEscape(rel));
+            }
             let resolved = self.resolve(&rel)?;
-            if is_snapshot_root_file(&name) && resolved.is_file() {
+            if is_root && raw_meta.file_type().is_file() {
                 let bytes = fs::read(&resolved).map_err(|e| io(&rel, e))?;
                 out.insert(name, bytes);
-            } else if matches!(name.as_str(), "samples" | "assets") && resolved.is_dir() {
+            } else if is_sub && raw_meta.file_type().is_dir() {
                 self.collect_subtree_files(dir, &name, &mut out)?;
             }
         }
@@ -1922,6 +1975,14 @@ impl Workspace {
         out: &mut BTreeMap<String, Vec<u8>>,
     ) -> Result<()> {
         let full_rel = format!("{root_rel}/{sub_rel}");
+        let raw_dir_meta = match fs::symlink_metadata(self.root().join(&full_rel)) {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(io(&full_rel, e)),
+        };
+        if raw_dir_meta.file_type().is_symlink() {
+            return Err(Error::PathEscape(full_rel));
+        }
         let path = self.resolve(&full_rel)?;
         let entries = match fs::read_dir(&path) {
             Ok(entries) => entries,
@@ -1938,10 +1999,15 @@ impl Workspace {
             }
             let child_sub = format!("{sub_rel}/{name}");
             let child_ws_rel = format!("{root_rel}/{child_sub}");
+            let child_meta = fs::symlink_metadata(self.root().join(&child_ws_rel))
+                .map_err(|e| io(&child_ws_rel, e))?;
+            if child_meta.file_type().is_symlink() {
+                return Err(Error::PathEscape(child_ws_rel));
+            }
             let child_path = self.resolve(&child_ws_rel)?;
-            if child_path.is_dir() {
+            if child_meta.file_type().is_dir() {
                 self.collect_subtree_files(root_rel, &child_sub, out)?;
-            } else if child_path.is_file() {
+            } else if child_meta.file_type().is_file() {
                 let bytes = fs::read(&child_path).map_err(|e| io(&child_ws_rel, e))?;
                 out.insert(child_sub, bytes);
             }
@@ -2077,11 +2143,20 @@ fn pick_hash_check_target(files: &BTreeMap<String, String>) -> Option<&str> {
     files.keys().next().map(String::as_str)
 }
 
+fn is_snapshot_judge_root_file(name: &str) -> bool {
+    name == "testlib.h"
+        || (name.starts_with("checker") && name.ends_with(".cpp"))
+        || (name.starts_with("validator") && name.ends_with(".cpp"))
+        || (name.starts_with("interactor") && name.ends_with(".cpp"))
+}
+
 fn is_snapshot_root_file(name: &str) -> bool {
     name == "problem.toml"
         || name == "editorial.md"
         || name == "statement.md"
         || (name.starts_with("statement.") && name.ends_with(".md"))
+        || name.ends_with(".typ")
+        || is_snapshot_judge_root_file(name)
 }
 
 fn classify_snapshot_file(rel: &str) -> Option<DiffKind> {
@@ -2095,6 +2170,17 @@ fn classify_snapshot_file(rel: &str) -> Option<DiffKind> {
         Some(DiffKind::SamplesChanged)
     } else if rel.starts_with("assets/") {
         Some(DiffKind::AssetsChanged)
+    } else if rel.starts_with("attachments/") {
+        Some(DiffKind::AttachmentsChanged)
+    } else if !rel.contains('/') && rel.ends_with(".typ") {
+        Some(DiffKind::TypstHelpersChanged)
+    } else if is_snapshot_judge_root_file(rel)
+        || rel.starts_with("generators/")
+        || rel.starts_with("solutions/")
+        || rel.starts_with("tests/")
+        || rel.starts_with("grader/")
+    {
+        Some(DiffKind::PackageChanged)
     } else {
         None
     }

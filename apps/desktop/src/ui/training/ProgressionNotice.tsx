@@ -7,7 +7,7 @@ import { Text, View } from "nsh";
 import { t } from "../i18n";
 import { Btn, IconBtn, tip } from "../kit";
 import { preview } from "../store";
-import { showToast } from "../Toast";
+import { showErrorToast } from "../Toast";
 import { MONO } from "../theme";
 import { SPACE, TYPE } from "../tokens";
 import type { ProgressionLoadError } from "./progressionBridge";
@@ -22,7 +22,7 @@ function issueLocation(issue: ConfigFileIssue): string {
 async function revealIssueFile(issue: ConfigFileIssue): Promise<void> {
   try {
     const res = await preview.revealInFolder(issue.file);
-    if (!res.ok && res.error) showToast({ tone: "issues", text: res.error });
+    if (!res.ok && res.error) showErrorToast(res);
   } catch {
     // Headless tests have no file manager.
   }

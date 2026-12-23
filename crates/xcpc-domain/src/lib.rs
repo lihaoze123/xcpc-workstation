@@ -858,6 +858,109 @@ pub fn parse_board_problem_ref(text: &str) -> Option<Source> {
     Some(Source::board(contest, label))
 }
 
+/// Policy threshold for failing a contest audit (CI exit gating).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AuditFailOn {
+    /// Never fail the audit policy (default; preserves backward compatibility).
+    #[default]
+    None,
+    /// Fail when any error risk exists or `ready_for_freeze` is `false`.
+    Error,
+    /// Fail when any error or warning risk exists, or `ready_for_freeze` is `false`.
+    Warning,
+}
+
+impl AuditFailOn {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AuditFailOn::None => "none",
+            AuditFailOn::Error => "error",
+            AuditFailOn::Warning => "warning",
+        }
+    }
+}
+
+impl std::str::FromStr for AuditFailOn {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "none" => Ok(AuditFailOn::None),
+            "error" => Ok(AuditFailOn::Error),
+            "warning" => Ok(AuditFailOn::Warning),
+            other => Err(format!(
+                "invalid audit fail_on policy {other:?}: expected \"none\", \"error\", or \"warning\""
+            )),
+        }
+    }
+}
+
+/// Optional `[audit]` configuration table in `workspace.toml` or `contest.toml`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct AuditConfig {
+    /// CI failure policy (`none`, `error`, `warning`).
+    #[serde(default, alias = "fail_on", skip_serializing_if = "Option::is_none")]
+    pub fail_on: Option<AuditFailOn>,
+    /// Warn if any single test file exceeds this byte size (default: 20 MiB).
+    #[serde(
+        default,
+        alias = "max_single_file_bytes",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub max_single_file_bytes: Option<u64>,
+    /// Warn if cumulative `std` runtime across all tests exceeds this many ms (default: 30,000).
+    #[serde(
+        default,
+        alias = "max_cumulative_std_ms",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub max_cumulative_std_ms: Option<u64>,
+    /// Warn if `std_max_time_ms / time_limit_ms` exceeds this ratio (default: 0.50).
+    #[serde(
+        default,
+        alias = "max_std_time_ratio",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub max_std_time_ratio: Option<f64>,
+    /// Warn if `fastest_tle_time_ms / slowest_ac_time_ms` is below this ratio (default: 1.5).
+    #[serde(
+        default,
+        alias = "min_ac_tle_margin_ratio",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub min_ac_tle_margin_ratio: Option<f64>,
+}
+
+impl AuditConfig {
+    /// Returns `true` when no audit settings are specified.
+    pub fn is_empty(&self) -> bool {
+        self.fail_on.is_none()
+            && self.max_single_file_bytes.is_none()
+            && self.max_cumulative_std_ms.is_none()
+            && self.max_std_time_ratio.is_none()
+            && self.min_ac_tle_margin_ratio.is_none()
+    }
+
+    /// Merges `override_cfg` on top of `self` (any `Some` field in `override_cfg` wins).
+    pub fn merged(&self, override_cfg: &AuditConfig) -> AuditConfig {
+        AuditConfig {
+            fail_on: override_cfg.fail_on.or(self.fail_on),
+            max_single_file_bytes: override_cfg
+                .max_single_file_bytes
+                .or(self.max_single_file_bytes),
+            max_cumulative_std_ms: override_cfg
+                .max_cumulative_std_ms
+                .or(self.max_cumulative_std_ms),
+            max_std_time_ratio: override_cfg.max_std_time_ratio.or(self.max_std_time_ratio),
+            min_ac_tle_margin_ratio: override_cfg
+                .min_ac_tle_margin_ratio
+                .or(self.min_ac_tle_margin_ratio),
+        }
+    }
+}
+
 /// `contest.toml`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -892,6 +995,9 @@ pub struct ContestMeta {
     /// Contest-level template options, namespaced by template ID (`[template-options.<tpl>]`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub template_options: TemplateOptionsMap,
+    /// Optional contest-level `[audit]` threshold and CI policy overrides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audit: Option<AuditConfig>,
     /// Archived: the contest renders from `snapshot/` and nothing in it may be written.
     #[serde(default)]
     pub frozen: bool,
@@ -1571,6 +1677,9 @@ pub enum DiffKind {
     SamplesChanged,
     EditorialChanged,
     AssetsChanged,
+    AttachmentsChanged,
+    TypstHelpersChanged,
+    PackageChanged,
     MetaChanged,
     ProblemDeleted,
 }

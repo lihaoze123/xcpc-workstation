@@ -2516,3 +2516,273 @@ fn package_init_inspect_and_build_functional_grader_cli() {
     assert_eq!(bd_j["interactive"], true);
     assert_eq!(bd_j["grader"], "grader/grader.cpp");
 }
+
+#[test]
+fn cli_contest_audit_policy_exit_codes_config_and_cross_surface_parity() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("workspace.toml"), "name = \"audit-ci\"\n").unwrap();
+
+    // 1. Unverified package problem (produces error risk + ready_for_freeze == false).
+    let pkg_dir = dir.path().join("problems/pkg-unverified");
+    fs::create_dir_all(pkg_dir.join("samples")).unwrap();
+    fs::create_dir_all(pkg_dir.join("solutions")).unwrap();
+    fs::write(
+        pkg_dir.join("problem.toml"),
+        "title = \"Unverified Pkg\"\n\n[limits]\ntime = \"1s\"\nmemory = \"256MB\"\n\n[solutions.std]\nmain = true\n",
+    )
+    .unwrap();
+    fs::write(
+        pkg_dir.join("statement.md"),
+        "Desc.\n\n## Input\n\nIn.\n\n## Output\n\nOut.\n",
+    )
+    .unwrap();
+    fs::write(pkg_dir.join("editorial.md"), "## Solution\n\nOk.\n").unwrap();
+    fs::write(pkg_dir.join("samples/01.in"), "1\n").unwrap();
+    fs::write(pkg_dir.join("samples/01.ans"), "1\n").unwrap();
+    fs::write(
+        pkg_dir.join("solutions/std.cpp"),
+        "#include <iostream>\nint main(){int x;if(std::cin>>x)std::cout<<x<<'\\n';}\n",
+    )
+    .unwrap();
+
+    // 2. Statement-only problem WITHOUT editorial.md (produces lint warning `missing_editorial`).
+    let warn_dir = dir.path().join("problems/stmt-no-ed");
+    fs::create_dir_all(warn_dir.join("samples")).unwrap();
+    fs::write(warn_dir.join("problem.toml"), "title = \"No Editorial\"\n").unwrap();
+    fs::write(
+        warn_dir.join("statement.md"),
+        "Desc.\n\n## Input\n\nIn.\n\n## Output\n\nOut.\n",
+    )
+    .unwrap();
+    fs::write(warn_dir.join("samples/01.in"), "1\n").unwrap();
+    fs::write(warn_dir.join("samples/01.ans"), "1\n").unwrap();
+
+    // 3. Clean statement-only problem WITH editorial.md (0 errors, 0 warnings).
+    let clean_dir = dir.path().join("problems/stmt-clean");
+    fs::create_dir_all(clean_dir.join("samples")).unwrap();
+    fs::write(clean_dir.join("problem.toml"), "title = \"Clean Stmt\"\n").unwrap();
+    fs::write(
+        clean_dir.join("statement.md"),
+        "Desc.\n\n## Input\n\nIn.\n\n## Output\n\nOut.\n",
+    )
+    .unwrap();
+    fs::write(clean_dir.join("editorial.md"), "## Solution\n\nTrivial.\n").unwrap();
+    fs::write(clean_dir.join("samples/01.in"), "1\n").unwrap();
+    fs::write(clean_dir.join("samples/01.ans"), "1\n").unwrap();
+
+    // Contests: c-err (error + warning), c-warn (warning only), c-clean (clean).
+    for (cid, body) in [
+        (
+            "c-err",
+            "name = \"Err Contest\"\n\n[[problem]]\nlabel = \"A\"\nid = \"pkg-unverified\"\n\n[[problem]]\nlabel = \"B\"\nid = \"stmt-no-ed\"\n",
+        ),
+        (
+            "c-warn",
+            "name = \"Warn Contest\"\n\n[[problem]]\nlabel = \"A\"\nid = \"stmt-no-ed\"\n",
+        ),
+        (
+            "c-clean",
+            "name = \"Clean Contest\"\n\n[[problem]]\nlabel = \"A\"\nid = \"stmt-clean\"\n",
+        ),
+    ] {
+        let cdir = dir.path().join("contests").join(cid);
+        fs::create_dir_all(&cdir).unwrap();
+        fs::write(cdir.join("contest.toml"), body).unwrap();
+    }
+
+    let out_dir = tempfile::tempdir().unwrap();
+
+    // A. Default (no flags, no [audit] config): exits 0 with ok: true and policy_result.passed: true.
+    let default_out = run_xcpc(
+        Some(dir.path()),
+        &["--read-only", "--json", "contest", "audit", "c-err"],
+        None,
+    );
+    assert_eq!(default_out.status.code(), Some(0));
+    let default_j = parse_json_stdout(&default_out);
+    assert_eq!(default_j["ok"], true);
+    assert_eq!(default_j["summary"]["ready_for_freeze"], false);
+    assert_eq!(default_j["policy_result"]["fail_on"], "none");
+    assert_eq!(default_j["policy_result"]["passed"], true);
+    assert_eq!(
+        default_j["policy_result"]["violations"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+
+    // B. `--fail-on error` on c-err: exits 1, preserves full valid JSON (ok: false) + Markdown.
+    let err_md = out_dir.path().join("c-err.md");
+    let err_out = run_xcpc(
+        Some(dir.path()),
+        &[
+            "--read-only",
+            "--json",
+            "contest",
+            "audit",
+            "c-err",
+            "--fail-on",
+            "error",
+            "--markdown",
+            err_md.to_str().unwrap(),
+        ],
+        None,
+    );
+    assert_eq!(err_out.status.code(), Some(1));
+    let err_j = parse_json_stdout(&err_out);
+    assert_eq!(err_j["ok"], false);
+    assert_eq!(err_j["contest_id"], "c-err");
+    assert_eq!(err_j["problems"].as_array().unwrap().len(), 2);
+    assert_eq!(err_j["policy_result"]["fail_on"], "error");
+    assert_eq!(err_j["policy_result"]["passed"], false);
+    assert!(
+        !err_j["policy_result"]["violations"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert!(err_md.is_file());
+    let err_md_text = fs::read_to_string(&err_md).unwrap();
+    assert!(err_md_text.contains("pkg-unverified"), "{err_md_text}");
+    assert!(err_md_text.contains("stmt-no-ed"), "{err_md_text}");
+
+    // C. `--strict --markdown <path>` on warning-only c-warn: exits 1, writes Markdown + full text.
+    let warn_md = out_dir.path().join("c-warn.md");
+    let strict_out = run_xcpc(
+        Some(dir.path()),
+        &[
+            "--read-only",
+            "contest",
+            "audit",
+            "c-warn",
+            "--strict",
+            "--markdown",
+            warn_md.to_str().unwrap(),
+        ],
+        None,
+    );
+    assert_eq!(strict_out.status.code(), Some(1));
+    let strict_stdout = String::from_utf8_lossy(&strict_out.stdout);
+    assert!(strict_stdout.contains("stmt-no-ed"), "{strict_stdout}");
+    assert!(strict_stdout.contains("问题与提醒"), "{strict_stdout}");
+    assert!(warn_md.is_file());
+    let warn_md_text = fs::read_to_string(&warn_md).unwrap();
+    assert!(warn_md_text.contains("stmt-no-ed"), "{warn_md_text}");
+
+    // D. `--fail-on error` on warning-only c-warn: exits 0 (warnings do not fail error policy).
+    let warn_err_out = run_xcpc(
+        Some(dir.path()),
+        &[
+            "--read-only",
+            "--json",
+            "contest",
+            "audit",
+            "c-warn",
+            "--fail-on",
+            "error",
+        ],
+        None,
+    );
+    assert_eq!(warn_err_out.status.code(), Some(0));
+    let warn_err_j = parse_json_stdout(&warn_err_out);
+    assert_eq!(warn_err_j["ok"], true);
+    assert_eq!(warn_err_j["policy_result"]["passed"], true);
+
+    // E. `--strict` on clean contest c-clean: exits 0.
+    let clean_out = run_xcpc(
+        Some(dir.path()),
+        &[
+            "--read-only",
+            "--json",
+            "contest",
+            "audit",
+            "c-clean",
+            "--strict",
+        ],
+        None,
+    );
+    assert_eq!(clean_out.status.code(), Some(0));
+    let clean_j = parse_json_stdout(&clean_out);
+    assert_eq!(clean_j["ok"], true);
+    assert_eq!(clean_j["policy_result"]["passed"], true);
+
+    // F. `--strict` combined with `--fail-on` is rejected by clap.
+    let conflict_out = run_xcpc(
+        Some(dir.path()),
+        &[
+            "contest",
+            "audit",
+            "c-warn",
+            "--strict",
+            "--fail-on",
+            "error",
+        ],
+        None,
+    );
+    assert_ne!(conflict_out.status.code(), Some(0));
+    let conflict_stderr = String::from_utf8_lossy(&conflict_out.stderr);
+    assert!(
+        conflict_stderr.contains("--fail-on") || conflict_stderr.contains("--strict"),
+        "{conflict_stderr}"
+    );
+
+    // G. Cross-surface parity: CLI, MCP view helper, and Desktop `xcpc_app::State::audit_contest`
+    //    must produce identical risk counts, lint warnings, and policy_result.
+    let ws = xcpc_storage::Workspace::open(dir.path(), true).unwrap();
+    let mcp_report =
+        xcpc_agent::dispatcher::views::audit_contest_with_lint(&ws, "c-err", None).unwrap();
+    let mcp_j = serde_json::to_value(&mcp_report).unwrap();
+
+    let app_state = xcpc_app::State::new_with_sources(None, Some(dir.path()), dir.path());
+    let desktop_res = app_state.audit_contest("c-err");
+    assert!(desktop_res.ok, "{:?}", desktop_res.error);
+    let desktop_j: serde_json::Value =
+        serde_json::from_str(desktop_res.report_json.as_deref().unwrap()).unwrap();
+
+    assert_eq!(default_j["summary"], mcp_j["summary"]);
+    assert_eq!(default_j["summary"], desktop_j["summary"]);
+    assert_eq!(default_j["risk_flags"], mcp_j["risk_flags"]);
+    assert_eq!(default_j["risk_flags"], desktop_j["risk_flags"]);
+    assert_eq!(default_j["policy_result"], mcp_j["policy_result"]);
+    assert_eq!(default_j["policy_result"], desktop_j["policy_result"]);
+    // Specifically verify Desktop now catches `missing_editorial` just like CLI and MCP.
+    assert_eq!(desktop_j["problems"][1]["lint_warning_count"], 1);
+    assert_eq!(default_j["problems"][1]["lint_warning_count"], 1);
+
+    // H. Workspace `[audit]` config is honored without CLI flags, and overridden by `--fail-on none`.
+    fs::write(
+        dir.path().join("workspace.toml"),
+        "name = \"audit-ci\"\n\n[audit]\nfail-on = \"error\"\n",
+    )
+    .unwrap();
+    let ws_cfg_out = run_xcpc(
+        Some(dir.path()),
+        &["--read-only", "--json", "contest", "audit", "c-err"],
+        None,
+    );
+    assert_eq!(ws_cfg_out.status.code(), Some(1));
+    let ws_cfg_j = parse_json_stdout(&ws_cfg_out);
+    assert_eq!(ws_cfg_j["ok"], false);
+    assert_eq!(ws_cfg_j["policy_result"]["fail_on"], "error");
+    assert_eq!(ws_cfg_j["policy_result"]["passed"], false);
+
+    let override_out = run_xcpc(
+        Some(dir.path()),
+        &[
+            "--read-only",
+            "--json",
+            "contest",
+            "audit",
+            "c-err",
+            "--fail-on",
+            "none",
+        ],
+        None,
+    );
+    assert_eq!(override_out.status.code(), Some(0));
+    let override_j = parse_json_stdout(&override_out);
+    assert_eq!(override_j["ok"], true);
+    assert_eq!(override_j["policy_result"]["fail_on"], "none");
+    assert_eq!(override_j["policy_result"]["passed"], true);
+}

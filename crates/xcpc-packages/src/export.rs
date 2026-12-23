@@ -16,10 +16,11 @@ use xcpc_convert::{Book, Entry};
 use xcpc_domain::{ContestItem, Language, Problem, ProblemMeta, SubtaskScoring, SubtaskSpec};
 use xcpc_engine::{Engine, FontOptions};
 use xcpc_judge::{
-    CheckerSpec, PackageFreshness, RunLimits, TESTLIB_H, build_dir_for, check_package_freshness,
-    find_grader_headers, find_grader_source, find_interactor_source, find_sample_grader_source,
-    has_explicit_checker, load_latest_report, load_verified_report, resolve_checker_spec,
-    standard_checker_source,
+    CheckerSpec, PackageFreshness, RunLimits, TESTLIB_H, check_package_freshness_in,
+    contest_limits_key, find_grader_headers, find_grader_source, find_interactor_source,
+    find_sample_grader_source, has_explicit_checker, is_legacy_frozen_snapshot,
+    load_latest_report_in_dir, load_verified_report, load_verified_report_in_dir,
+    resolve_checker_spec, resolve_package_scope, standard_checker_source,
 };
 use xcpc_storage::Workspace;
 
@@ -45,7 +46,8 @@ pub fn export_oj_package(
     match target {
         ExportTarget::Problem(slug) => {
             let problem = ws.load_problem(slug)?;
-            let prepared = prepare_export_item(ws, &problem, None, None, opts, &mut warnings)?;
+            let prepared =
+                prepare_export_item(ws, &problem, None, None, None, opts, &mut warnings)?;
             let zip_path = if opts.output_path.is_dir() {
                 opts.output_path.join(format!("{}.zip", problem.id))
             } else {
@@ -77,6 +79,7 @@ pub fn export_oj_package(
                 let prepared = prepare_export_item(
                     ws,
                     problem,
+                    Some(contest_id.as_str()),
                     Some(item.clone()),
                     Some((effective_meta, lang)),
                     opts,
@@ -345,7 +348,7 @@ fn export_batch_single_item(
         };
     }
 
-    let prepared = match prepare_export_item(ws, &problem, None, None, opts, warnings) {
+    let prepared = match prepare_export_item(ws, &problem, None, None, None, opts, warnings) {
         Ok(p) => p,
         Err(e @ PackageError::NotVerified { .. }) => {
             return BatchExportItemResult {
@@ -457,10 +460,13 @@ struct PreparedAttachment {
 struct PreparedExport {
     problem: Problem,
     effective_meta: ProblemMeta,
+    contest_id: Option<String>,
+    is_frozen_contest: bool,
     contest_item: Option<ContestItem>,
     label: Option<String>,
     language: Language,
     prob_dir: PathBuf,
+    testlib_root: PathBuf,
     checker_spec: CheckerSpec,
     interactor_path: Option<PathBuf>,
     grader_path: Option<PathBuf>,
@@ -477,18 +483,16 @@ struct PreparedExport {
 fn prepare_export_item(
     ws: &Workspace,
     problem: &Problem,
+    contest_id: Option<&str>,
     contest_item: Option<ContestItem>,
     override_meta_lang: Option<(ProblemMeta, Language)>,
     opts: &ExportOjOptions,
     warnings: &mut Vec<PackageWarning>,
 ) -> Result<PreparedExport> {
     let slug = &problem.id;
-    // Resolve judge assets (interactor, grader, checker, attachments, local testlib.h) from
-    // the live problem library `problems/<slug>` matching `check_package_freshness` and
-    // `build_dir_for`, while keeping `prep.problem` bound to its loaded directory (e.g.
-    // `contests/<id>/snapshot/<label>` for frozen contests) for PDF statement compilation.
-    let prob_rel = format!("problems/{slug}");
-    let prob_dir = ws.resolve(&prob_rel)?;
+    let scope = resolve_package_scope(ws, slug, contest_id)?;
+    let prob_rel = scope.problem_dir_rel.clone();
+    let prob_dir = scope.problem_dir.clone();
 
     let (effective_meta, language) = match override_meta_lang {
         Some((m, l)) => (m, l),
@@ -498,8 +502,18 @@ fn prepare_export_item(
         ),
     };
 
-    // 1. Strict gate check (pure static, no execution).
-    let freshness = check_package_freshness(ws, slug)?;
+    if scope.is_frozen_contest && is_legacy_frozen_snapshot(&prob_dir, &effective_meta) {
+        return Err(PackageError::NotVerified {
+            slug: slug.clone(),
+            reason: format!(
+                "frozen contest `{}` snapshot is missing judge/attachment source files (legacy snapshot); please unfreeze and refreeze the contest",
+                contest_id.unwrap_or_default()
+            ),
+        });
+    }
+
+    // 1. Strict gate check (pure static, no execution), scoped to contest limits & frozen snapshot.
+    let freshness = check_package_freshness_in(ws, slug, contest_id)?;
     let (verified, forced) = match freshness {
         PackageFreshness::VerifiedFresh { .. } => (true, false),
         other => {
@@ -531,15 +545,24 @@ fn prepare_export_item(
         }
     };
 
-    // 2. Load built testdata from `build/problems/<slug>/tests/` (required even with `force`).
+    // 2. Load built testdata from `scope.build_dir/tests/` (required even with `force`).
+    let limits_key = contest_limits_key(ws, slug, contest_id)?;
     let report = if verified {
-        load_verified_report(ws, slug).or_else(|| load_latest_report(ws, slug))
+        load_verified_report_in_dir(&scope.build_dir, limits_key.as_deref())
     } else {
-        load_latest_report(ws, slug).or_else(|| load_verified_report(ws, slug))
+        load_latest_report_in_dir(&scope.build_dir)
+            .or_else(|| load_verified_report_in_dir(&scope.build_dir, limits_key.as_deref()))
+            .or_else(|| {
+                if !scope.is_frozen_contest {
+                    load_verified_report(ws, slug)
+                } else {
+                    None
+                }
+            })
     }
     .ok_or_else(|| PackageError::MissingTestdata {
         slug: slug.clone(),
-        detail: "build report not found under build/problems/<slug>/".to_owned(),
+        detail: format!("build report not found under {}", scope.build_dir.display()),
     })?;
 
     if report.tests.is_empty() {
@@ -563,7 +586,7 @@ fn prepare_export_item(
     let runs = effective_meta.run_count();
     let subtasks = effective_meta.subtask.clone();
 
-    let tests_dir = build_dir_for(ws, slug).join("tests");
+    let tests_dir = scope.build_dir.join("tests");
     let mut tests = Vec::with_capacity(report.tests.len());
     for t in &report.tests {
         let in_path = tests_dir.join(format!("{:03}.in", t.index));
@@ -701,10 +724,13 @@ fn prepare_export_item(
     Ok(PreparedExport {
         problem: problem.clone(),
         effective_meta,
+        contest_id: contest_id.map(str::to_owned),
+        is_frozen_contest: scope.is_frozen_contest,
         contest_item,
         label,
         language,
         prob_dir,
+        testlib_root: scope.testlib_root,
         checker_spec,
         interactor_path,
         grader_path,
@@ -956,7 +982,7 @@ fn write_domjudge_zip(
     if let Some(ref inter_path) = prep.interactor_path {
         let inter_bytes = fs::read(inter_path)
             .map_err(|e| io_err(format!("read interactor {}", inter_path.display()), e))?;
-        let testlib_bytes = read_effective_testlib(ws, &prep.prob_dir);
+        let testlib_bytes = read_effective_testlib(&prep.testlib_root, &prep.prob_dir);
 
         zip.add_file("output_validators/interactor/interactor.cpp", &inter_bytes)?;
         zip.add_file("output_validators/interactor/testlib.h", &testlib_bytes)?;
@@ -973,7 +999,7 @@ fn write_domjudge_zip(
     } else if let CheckerSpec::Custom { ref path, .. } = prep.checker_spec {
         let checker_bytes = fs::read(path)
             .map_err(|e| io_err(format!("read custom checker {}", path.display()), e))?;
-        let testlib_bytes = read_effective_testlib(ws, &prep.prob_dir);
+        let testlib_bytes = read_effective_testlib(&prep.testlib_root, &prep.prob_dir);
 
         zip.add_file("output_validators/checker/checker.cpp", &checker_bytes)?;
         zip.add_file("output_validators/checker/testlib.h", &testlib_bytes)?;
@@ -1028,22 +1054,72 @@ fn compile_problem_pdf(
     prep: &PreparedExport,
 ) -> Result<Vec<u8>> {
     let mut book = Book::single(prep.language);
-    let tpl_name = ws
-        .default_template()
-        .unwrap_or_else(|| "olymp-classic".to_owned());
-    if ws.has_custom_template(&tpl_name) {
-        book.template_name = tpl_name.clone();
-        book.template_import = Some(format!("/templates/{tpl_name}.typ"));
-        book.template_options = ws
-            .workspace_template_options()
-            .remove(&tpl_name)
-            .unwrap_or_default();
+    let mut extra_font_key: Option<String> = None;
+    let mut extra_font_dirs: Vec<PathBuf> = Vec::new();
+
+    if prep.is_frozen_contest
+        && let Some(cid) = prep.contest_id.as_deref()
+    {
+        let snap = ws.load_snapshot_template(cid);
+        let snap_bundle_entry =
+            snap.as_ref()
+                .and_then(|s| s.entry.as_deref())
+                .and_then(|entry_rel| {
+                    let rel = format!("contests/{cid}/snapshot/template/{entry_rel}");
+                    ws.resolve(&rel).ok().filter(|p| p.is_file()).map(|_| rel)
+                });
+        let snap_tpl_rel = format!("contests/{cid}/snapshot/template.typ");
+        let has_snap_tpl = ws.resolve(&snap_tpl_rel).is_ok_and(|p| p.is_file());
+        if let Some(bundle_rel) = snap_bundle_entry {
+            book.template_name = snap
+                .as_ref()
+                .map(|s| s.template.clone())
+                .unwrap_or_else(|| "local".to_owned());
+            book.template_options = snap.as_ref().map(|s| s.options.clone()).unwrap_or_default();
+            book.template_import = Some(format!("/{bundle_rel}"));
+            if let Some(s) = &snap
+                && !s.font_dirs.is_empty()
+            {
+                extra_font_key = Some(format!("contest-snap:{cid}"));
+                for dir in &s.font_dirs {
+                    let rel = format!("contests/{cid}/snapshot/template/{dir}");
+                    if let Ok(abs) = ws.resolve(&rel)
+                        && abs.is_dir()
+                    {
+                        extra_font_dirs.push(abs);
+                    }
+                }
+            }
+        } else if has_snap_tpl {
+            book.template_name = snap
+                .as_ref()
+                .map(|s| s.template.clone())
+                .unwrap_or_else(|| "local".to_owned());
+            book.template_options = snap.as_ref().map(|s| s.options.clone()).unwrap_or_default();
+            book.template_import = Some(format!("/{snap_tpl_rel}"));
+        } else {
+            book.template_name = "olymp-classic".to_owned();
+            book.template_import = None;
+        }
+        book.preamble = ws.load_snapshot_preamble(cid);
     } else {
-        // Fallback to bundled `/xcpc/olymp-classic.typ` if workspace has no custom template file.
-        book.template_name = "olymp-classic".to_owned();
-        book.template_import = None;
+        let tpl_name = ws
+            .default_template()
+            .unwrap_or_else(|| "olymp-classic".to_owned());
+        if ws.has_custom_template(&tpl_name) {
+            book.template_name = tpl_name.clone();
+            book.template_import = Some(format!("/templates/{tpl_name}.typ"));
+            book.template_options = ws
+                .workspace_template_options()
+                .remove(&tpl_name)
+                .unwrap_or_default();
+        } else {
+            // Fallback to bundled `/xcpc/olymp-classic.typ` if workspace has no custom template file.
+            book.template_name = "olymp-classic".to_owned();
+            book.template_import = None;
+        }
+        book.preamble = ws.load_preamble();
     }
-    book.preamble = ws.load_preamble();
 
     let entry = match &prep.contest_item {
         Some(item) => Entry {
@@ -1053,7 +1129,9 @@ fn compile_problem_pdf(
         None => Entry::single(&prep.problem),
     };
 
-    let doc = xcpc_convert::statements(&book, &[entry]);
+    let mut doc = xcpc_convert::statements(&book, &[entry]);
+    doc.extra_font_key = extra_font_key;
+    doc.extra_font_dirs = extra_font_dirs;
     engine.reset_files();
     let (compiled, report) = publish::compile(engine, &doc);
     let Some(compiled) = compiled else {
@@ -1087,8 +1165,8 @@ fn compile_problem_pdf(
     })
 }
 
-fn read_effective_testlib(ws: &Workspace, prob_dir: &Path) -> Vec<u8> {
-    for candidate in [prob_dir.join("testlib.h"), ws.root().join("testlib.h")] {
+fn read_effective_testlib(testlib_root: &Path, prob_dir: &Path) -> Vec<u8> {
+    for candidate in [prob_dir.join("testlib.h"), testlib_root.join("testlib.h")] {
         if candidate.is_file()
             && let Ok(bytes) = fs::read(&candidate)
         {
@@ -1141,7 +1219,7 @@ fn write_hydro_zip(
         ));
         let inter_bytes = fs::read(inter_path)
             .map_err(|e| io_err(format!("read interactor {}", inter_path.display()), e))?;
-        let testlib_bytes = read_effective_testlib(ws, &prep.prob_dir);
+        let testlib_bytes = read_effective_testlib(&prep.testlib_root, &prep.prob_dir);
         zip.add_file("testdata/interactor.cpp", &inter_bytes)?;
         zip.add_file("testdata/testlib.h", &testlib_bytes)?;
     } else {
@@ -1717,29 +1795,45 @@ int main(int argc, char* argv[]) {
         ws.save_contest_meta(contest_id, &contest_meta).unwrap();
         ws.freeze_commit(contest_id, b"%PDF-1.4\n", None).unwrap();
 
-        // Confirm snapshot excludes judge assets.
+        // Confirm snapshot archives all judge & attachment source files.
         assert!(
-            !ws.resolve(&format!("contests/{contest_id}/snapshot/A/interactor.cpp"))
+            ws.resolve(&format!("contests/{contest_id}/snapshot/A/interactor.cpp"))
                 .unwrap()
-                .exists()
+                .is_file()
         );
         assert!(
-            !ws.resolve(&format!("contests/{contest_id}/snapshot/B/checker.cpp"))
+            ws.resolve(&format!("contests/{contest_id}/snapshot/B/checker.cpp"))
                 .unwrap()
-                .exists()
+                .is_file()
         );
         assert!(
-            !ws.resolve(&format!(
+            ws.resolve(&format!(
                 "contests/{contest_id}/snapshot/B/attachments/helper.txt"
             ))
             .unwrap()
-            .exists()
+            .is_file()
         );
         assert!(
-            !ws.resolve(&format!("contests/{contest_id}/snapshot/C/grader.cpp"))
-                .unwrap()
-                .exists()
+            ws.resolve(&format!(
+                "contests/{contest_id}/snapshot/C/grader/grader.cpp"
+            ))
+            .unwrap()
+            .is_file()
         );
+
+        // Build frozen contest packages into `build/contests/<id>/<label>/`.
+        let frozen_build_opts = BuildOptions {
+            mode: BuildMode::Verify,
+            contest: Some(contest_id.to_owned()),
+            ..Default::default()
+        };
+        for slug in [inter_slug, chk_slug, grader_slug] {
+            let rep = build_package(&ws, slug, &frozen_build_opts, None, None).unwrap();
+            assert!(
+                rep.ok && rep.verified,
+                "frozen contest build failed for `{slug}`: {rep:?}"
+            );
+        }
 
         // Compile reference PDF of the frozen snapshot statement before editing the live statement.
         let contest = ws.load_contest(contest_id).unwrap();
@@ -1749,6 +1843,7 @@ int main(int argc, char* argv[]) {
         let ref_prep = prepare_export_item(
             &ws,
             frozen_chk_prob,
+            Some(contest_id),
             Some(contest_probs[1].0.clone()),
             Some((
                 contest_probs[1].0.apply(&frozen_chk_prob.meta),
@@ -1776,6 +1871,7 @@ int main(int argc, char* argv[]) {
         let live_prep = prepare_export_item(
             &ws,
             &live_chk_prob,
+            None,
             Some(contest_probs[1].0.clone()),
             Some((
                 contest_probs[1].0.apply(&live_chk_prob.meta),

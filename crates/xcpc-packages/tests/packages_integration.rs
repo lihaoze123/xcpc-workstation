@@ -2111,3 +2111,501 @@ fn hydro_export_bundles_configured_attachments_and_enforces_safety() {
         assert_eq!(err.code(), "path_escape", "{err:?}");
     }
 }
+
+#[test]
+fn frozen_contest_end_to_end_isolation_after_live_deletion_and_build_wipe() {
+    let tmp = TempDir::new().unwrap();
+    let ws = init_workspace(tmp.path().join("ws")).unwrap();
+    let slug = "frozen-iso";
+    let contest_id = "icpc-frozen-e2e";
+
+    // Seed workspace-root testlib.h with a unique marker comment.
+    let frozen_testlib = format!(
+        "// FROZEN_WORKSPACE_TESTLIB_MARKER\n{}",
+        xcpc_judge::TESTLIB_H
+    );
+    ws.write("testlib.h", frozen_testlib.as_bytes()).unwrap();
+
+    // Seed workspace preamble.typ.
+    ws.write(
+        "templates/preamble.typ",
+        b"#let frozen_badge = \"FROZEN-PREAMBLE-OK\"\n",
+    )
+    .unwrap();
+
+    // Seed a verifiable problem with custom checker, then add attachments, local Typst helper, and custom marker.
+    seed_verifiable_problem(&ws, slug, true);
+    let orig_toml = ws
+        .read_text(&format!("problems/{slug}/problem.toml"))
+        .unwrap();
+    ws.write(
+        &format!("problems/{slug}/problem.toml"),
+        format!("{orig_toml}\n[[attachment]]\nfile = \"attachments/hint.txt\"\n").as_bytes(),
+    )
+    .unwrap();
+    ws.write(
+        &format!("problems/{slug}/figures.typ"),
+        b"#let helper_note() = [FROZEN_HELPER_OK]\n",
+    )
+    .unwrap();
+    ws.write(
+        &format!("problems/{slug}/statement.md"),
+        format!(
+            "Read $a, b$ and output $a + b$.\n\n```typst\n#import \"/problems/{slug}/figures.typ\": helper_note\n#helper_note()\n```\n\n## Input\n\nTwo integers.\n\n## Output\n\nOne integer.\n"
+        )
+        .as_bytes(),
+    )
+    .unwrap();
+    ws.write(
+        &format!("problems/{slug}/attachments/hint.txt"),
+        b"frozen-attachment-v1\n",
+    )
+    .unwrap();
+    let orig_checker = ws
+        .read_text(&format!("problems/{slug}/checker.cpp"))
+        .unwrap();
+    ws.write(
+        &format!("problems/{slug}/checker.cpp"),
+        format!("// FROZEN_CHECKER_MARKER\n{orig_checker}").as_bytes(),
+    )
+    .unwrap();
+
+    ws.write(
+        &format!("contests/{contest_id}/contest.toml"),
+        format!(
+            "name = \"Frozen E2E Contest\"\nlanguage = \"english\"\n\n[[problem]]\nid = \"{slug}\"\nlabel = \"A\"\n"
+        )
+        .as_bytes(),
+    )
+    .unwrap();
+
+    // Verify package before freezing (strict freeze requires verified packages).
+    let pre_build = build_package(
+        &ws,
+        slug,
+        &BuildOptions {
+            mode: BuildMode::Verify,
+            contest: Some(contest_id.to_owned()),
+            cache_dir: Some(tmp.path().join("cache")),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
+    assert!(
+        pre_build.verified,
+        "pre-freeze build failed: {:?}",
+        pre_build.gates
+    );
+
+    // Freeze contest via publish::freeze_contest.
+    let mut engine = xcpc_convert::publish::engine(&ws, &xcpc_engine::FontOptions::from_env());
+    let freeze_outcome =
+        xcpc_convert::publish::freeze_contest(&ws, &mut engine, contest_id).unwrap();
+    assert!(
+        freeze_outcome.report.ok && freeze_outcome.frozen,
+        "freeze_contest failed: {:#?}",
+        freeze_outcome.report.diagnostics
+    );
+
+    // Verify self-contained snapshot files exist (including workspace testlib.h and helper).
+    assert!(
+        ws.root()
+            .join(format!("contests/{contest_id}/snapshot/testlib.h"))
+            .is_file()
+    );
+    assert!(
+        ws.root()
+            .join(format!("contests/{contest_id}/snapshot/A/figures.typ"))
+            .is_file()
+    );
+    assert!(
+        ws.root()
+            .join(format!("contests/{contest_id}/snapshot/A/checker.cpp"))
+            .is_file()
+    );
+    assert!(
+        ws.root()
+            .join(format!(
+                "contests/{contest_id}/snapshot/A/attachments/hint.txt"
+            ))
+            .is_file()
+    );
+
+    // Now delete live problem, break live preamble, mutate live testlib.h, and wipe build/.
+    ws.delete_problem(slug).unwrap();
+    ws.write("templates/preamble.typ", b"#let broken = (\n")
+        .unwrap();
+    ws.write("testlib.h", b"// MUTATED_LIVE_TESTLIB\n#error live leak\n")
+        .unwrap();
+    let build_root = ws.root().join("build");
+    if build_root.exists() {
+        std::fs::remove_dir_all(&build_root).unwrap();
+    }
+
+    // 1. Rebuild strictly for the frozen contest -> writes to build/contests/<id>/A/.
+    let build_res = build_package(
+        &ws,
+        slug,
+        &BuildOptions {
+            mode: BuildMode::Verify,
+            contest: Some(contest_id.to_owned()),
+            cache_dir: Some(tmp.path().join("cache")),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
+    assert!(
+        build_res.verified,
+        "frozen contest rebuild failed: {:?}",
+        build_res.gates
+    );
+    assert!(
+        ws.root()
+            .join(format!(
+                "build/contests/{contest_id}/A/verified_report.json"
+            ))
+            .is_file()
+    );
+
+    // 2. publish::check on frozen contest renders cleanly without live problem or broken preamble.
+    let (_compiled, _doc, check_report) = xcpc_convert::publish::check(
+        &ws,
+        &mut engine,
+        &xcpc_convert::publish::Target::Contest(contest_id.to_owned()),
+        xcpc_convert::publish::Kind::Statements,
+        None,
+        None,
+    )
+    .unwrap();
+    assert!(
+        check_report.ok,
+        "frozen contest check failed: {:#?}",
+        check_report.diagnostics
+    );
+
+    // 3. audit_contest succeeds against the frozen snapshot.
+    let audit =
+        xcpc_judge::audit_contest(&ws, contest_id, &xcpc_judge::AuditOptions::default()).unwrap();
+    assert!(
+        audit.problems.len() == 1 && audit.problems[0].problem_id == slug,
+        "unexpected audit result: {audit:?}"
+    );
+
+    // 4. DOMjudge and Hydro exports succeed as verified, using frozen checker/testlib/attachments.
+    let dj_out = tmp.path().join("frozen-dj");
+    let dj_res = export_oj_package(
+        &ws,
+        &ExportTarget::Contest(contest_id.to_owned()),
+        &ExportOjOptions {
+            format: OjFormat::Domjudge,
+            output_path: dj_out.clone(),
+            force: false,
+            language: Some(Language::English),
+        },
+    )
+    .unwrap();
+    assert_eq!(dj_res.artifacts.len(), 1);
+    assert!(dj_res.artifacts[0].verified && !dj_res.artifacts[0].forced);
+    let dj_entries = read_zip_entries(Path::new(&dj_res.artifacts[0].zip_path));
+    let dj_testlib = String::from_utf8_lossy(&dj_entries["output_validators/checker/testlib.h"].0);
+    assert!(dj_testlib.contains("FROZEN_WORKSPACE_TESTLIB_MARKER"));
+    assert!(!dj_testlib.contains("MUTATED_LIVE_TESTLIB"));
+    let dj_checker =
+        String::from_utf8_lossy(&dj_entries["output_validators/checker/checker.cpp"].0);
+    assert!(dj_checker.contains("FROZEN_CHECKER_MARKER"));
+
+    let hydro_out = tmp.path().join("frozen-hydro");
+    let hydro_res = export_oj_package(
+        &ws,
+        &ExportTarget::Contest(contest_id.to_owned()),
+        &ExportOjOptions {
+            format: OjFormat::Hydro,
+            output_path: hydro_out.clone(),
+            force: false,
+            language: Some(Language::English),
+        },
+    )
+    .unwrap();
+    assert_eq!(hydro_res.artifacts.len(), 1);
+    assert!(hydro_res.artifacts[0].verified && !hydro_res.artifacts[0].forced);
+    let hydro_entries = read_zip_entries(Path::new(&hydro_res.artifacts[0].zip_path));
+    assert_eq!(
+        hydro_entries["additional_file/hint.txt"].0,
+        b"frozen-attachment-v1\n"
+    );
+
+    // 5. XCPC export produces non-empty manifest.problems from snapshot and imports cleanly.
+    let xcpc_zip = tmp.path().join("frozen.xcpc.zip");
+    let xcpc_res = xcpc_packages::export_xcpc_package(
+        &ws,
+        &ExportTarget::Contest(contest_id.to_owned()),
+        &xcpc_packages::ExportXcpcOptions {
+            output_path: xcpc_zip.clone(),
+        },
+    )
+    .unwrap();
+    assert_eq!(xcpc_res.artifacts[0].problems_count, 1);
+
+    let dst_ws = init_workspace(tmp.path().join("dst-ws")).unwrap();
+    let imported = xcpc_packages::import_xcpc_package(
+        &dst_ws,
+        &xcpc_zip,
+        &xcpc_packages::ImportXcpcOptions::default(),
+    )
+    .unwrap();
+    let imported_ids: Vec<&str> = imported.problems.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(imported_ids, vec![slug]);
+    assert!(
+        dst_ws
+            .root()
+            .join(format!("problems/{slug}/checker.cpp"))
+            .is_file()
+    );
+}
+
+#[test]
+fn legacy_frozen_snapshot_without_judge_files_emits_diagnostic_without_live_fallback() {
+    let tmp = TempDir::new().unwrap();
+    let ws = init_workspace(tmp.path().join("ws")).unwrap();
+    let slug = "legacy-prob";
+    let contest_id = "legacy-frozen";
+
+    seed_verifiable_problem(&ws, slug, false);
+    ws.write(
+        &format!("contests/{contest_id}/contest.toml"),
+        format!(
+            "name = \"Legacy Contest\"\nlanguage = \"english\"\n\n[[problem]]\nid = \"{slug}\"\nlabel = \"A\"\n"
+        )
+        .as_bytes(),
+    )
+    .unwrap();
+
+    // Freeze contest, then strip judge files from snapshot/A/ to simulate a legacy snapshot.
+    ws.freeze_commit(contest_id, b"%PDF-1.7", None).unwrap();
+    let snap_a = ws.root().join(format!("contests/{contest_id}/snapshot/A"));
+    for rel in ["solutions", "tests", "generators"] {
+        let p = snap_a.join(rel);
+        if p.exists() {
+            std::fs::remove_dir_all(p).unwrap();
+        }
+    }
+
+    // 1. Freshness check reports Failed with a clear unfreeze/refreeze diagnostic (never falls back to live).
+    let fresh = xcpc_judge::check_package_freshness_in(&ws, slug, Some(contest_id)).unwrap();
+    match fresh {
+        xcpc_judge::PackageFreshness::Failed { summary, .. } => {
+            assert!(
+                summary.contains("unfreeze") || summary.contains("解冻"),
+                "expected unfreeze/refreeze hint in freshness summary, got: {summary}"
+            );
+        }
+        other => panic!("expected PackageFreshness::Failed for legacy snapshot, got: {other:?}"),
+    }
+
+    // 2. build_package for the legacy frozen contest fails with the same clear diagnostic.
+    let build_err = build_package(
+        &ws,
+        slug,
+        &BuildOptions {
+            mode: BuildMode::Verify,
+            contest: Some(contest_id.to_owned()),
+            cache_dir: Some(tmp.path().join("cache")),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap_err();
+    let build_msg = build_err.to_string();
+    assert!(
+        build_msg.contains("unfreeze") || build_msg.contains("解冻"),
+        "expected unfreeze/refreeze hint in build error, got: {build_msg}"
+    );
+
+    // 3. export_oj_package fails closed without falling back to live problems/<slug>/.
+    let export_err = export_oj_package(
+        &ws,
+        &ExportTarget::Contest(contest_id.to_owned()),
+        &ExportOjOptions {
+            format: OjFormat::Domjudge,
+            output_path: tmp.path().join("legacy-out"),
+            force: true,
+            language: Some(Language::English),
+        },
+    )
+    .unwrap_err();
+    let export_msg = export_err.to_string();
+    assert!(
+        export_msg.contains("unfreeze") || export_msg.contains("解冻"),
+        "expected unfreeze/refreeze hint in export error, got: {export_msg}"
+    );
+}
+
+#[test]
+fn contest_export_scopes_verification_to_contest_limit_overrides() {
+    let tmp = TempDir::new().unwrap();
+    let ws = init_workspace(tmp.path().join("ws")).unwrap();
+    let slug = "slow-override-prob";
+
+    // Seed a verifiable problem, then make std.cpp burn ~40ms of CPU time:
+    // passes default 1s limit (well under 50% margin), fails 10ms contest override!
+    seed_verifiable_problem(&ws, slug, false);
+    ws.write(
+        &format!("problems/{slug}/solutions/std.cpp"),
+        br#"#include <ctime>
+#include <iostream>
+int main() {
+    clock_t start = std::clock();
+    volatile long long sink = 0;
+    while ((std::clock() - start) * 1000 / CLOCKS_PER_SEC < 40) {
+        sink += 1;
+    }
+    long long a, b;
+    if (std::cin >> a >> b) std::cout << (a + b + (sink & 0)) << '\n';
+    return 0;
+}
+"#,
+    )
+    .unwrap();
+
+    // 1. Default strict build passes (1000ms).
+    let default_build = build_package(
+        &ws,
+        slug,
+        &BuildOptions {
+            mode: BuildMode::Verify,
+            cache_dir: Some(tmp.path().join("cache")),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
+    assert!(
+        default_build.verified,
+        "default build failed: {:?}",
+        default_build.gates
+    );
+
+    // 2. Contest with 10ms override + contest without override.
+    ws.write(
+        "contests/tight-contest/contest.toml",
+        format!(
+            "name = \"Tight Contest\"\nlanguage = \"english\"\n\n[[problem]]\nid = \"{slug}\"\nlabel = \"A\"\n\n[problem.limits]\ntime = \"10ms\"\n"
+        )
+        .as_bytes(),
+    )
+    .unwrap();
+    ws.write(
+        "contests/normal-contest/contest.toml",
+        format!(
+            "name = \"Normal Contest\"\nlanguage = \"english\"\n\n[[problem]]\nid = \"{slug}\"\nlabel = \"A\"\n"
+        )
+        .as_bytes(),
+    )
+    .unwrap();
+
+    // 3. Before any contest-scoped build, tight-contest export MUST fail closed for both formats.
+    for fmt in [OjFormat::Domjudge, OjFormat::Hydro] {
+        let err = export_oj_package(
+            &ws,
+            &ExportTarget::Contest("tight-contest".to_owned()),
+            &ExportOjOptions {
+                format: fmt,
+                output_path: tmp.path().join(format!("tight-unbuilt-{fmt:?}")),
+                force: false,
+                language: Some(Language::English),
+            },
+        )
+        .unwrap_err();
+        assert_eq!(
+            err.code(),
+            "not_verified",
+            "expected not_verified for {fmt:?}: {err:?}"
+        );
+    }
+
+    // 4. Scoped strict build for tight-contest fails (TLE at 10ms).
+    let tight_build = build_package(
+        &ws,
+        slug,
+        &BuildOptions {
+            mode: BuildMode::Verify,
+            contest: Some("tight-contest".to_owned()),
+            cache_dir: Some(tmp.path().join("cache")),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
+    assert!(
+        !tight_build.verified,
+        "expected tight-contest 10ms build to fail verification"
+    );
+
+    // 5. After failed scoped build, export_oj_package still rejects both formats without --force.
+    for fmt in [OjFormat::Domjudge, OjFormat::Hydro] {
+        let err = export_oj_package(
+            &ws,
+            &ExportTarget::Contest("tight-contest".to_owned()),
+            &ExportOjOptions {
+                format: fmt,
+                output_path: tmp.path().join(format!("tight-failed-{fmt:?}")),
+                force: false,
+                language: Some(Language::English),
+            },
+        )
+        .unwrap_err();
+        assert_eq!(
+            err.code(),
+            "not_verified",
+            "expected not_verified for {fmt:?}: {err:?}"
+        );
+    }
+
+    // 6. With force = true, both formats export with forced = true and forced_unverified_export warning.
+    for fmt in [OjFormat::Domjudge, OjFormat::Hydro] {
+        let res = export_oj_package(
+            &ws,
+            &ExportTarget::Contest("tight-contest".to_owned()),
+            &ExportOjOptions {
+                format: fmt,
+                output_path: tmp.path().join(format!("tight-forced-{fmt:?}")),
+                force: true,
+                language: Some(Language::English),
+            },
+        )
+        .unwrap();
+        assert_eq!(res.artifacts.len(), 1);
+        assert!(res.artifacts[0].forced);
+        assert!(!res.artifacts[0].verified);
+        assert!(
+            res.warnings
+                .iter()
+                .any(|w| w.code == "forced_unverified_export"),
+            "expected forced_unverified_export warning for {fmt:?}, got: {:?}",
+            res.warnings
+        );
+    }
+
+    // 7. Contest without limit override still exports as verified using default report.
+    let normal_res = export_oj_package(
+        &ws,
+        &ExportTarget::Contest("normal-contest".to_owned()),
+        &ExportOjOptions {
+            format: OjFormat::Domjudge,
+            output_path: tmp.path().join("normal-out"),
+            force: false,
+            language: Some(Language::English),
+        },
+    )
+    .unwrap();
+    assert_eq!(normal_res.artifacts.len(), 1);
+    assert!(normal_res.artifacts[0].verified);
+    assert!(!normal_res.artifacts[0].forced);
+}

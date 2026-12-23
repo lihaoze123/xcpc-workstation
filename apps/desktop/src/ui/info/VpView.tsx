@@ -19,7 +19,7 @@ import { DialogHeader, Modal } from "../Modal";
 import { oklchToHex } from "../oklch";
 import { bumpInfoRevision, hasWorkspace, info as workspaceInfo, notesEnabled, openNotes, preview, refresh } from "../store";
 import { noteCount } from "../notes/notesBridge";
-import { showToast } from "../Toast";
+import { showErrorToast, showToast } from "../Toast";
 import { CONTROL, FONT_SIZE, FONT_WEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
 import { BindUrlModal, type BindTarget, type ParsedBindContestReport } from "../training/BindUrlModal";
 import type { PracticeView } from "../training/types";
@@ -207,7 +207,7 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
     const payload = { problem_index: problemIndex, timestamp_seconds: elapsed(), status, source: "manual" };
     const res = preview.infoAddVpRun(props.sessionId, JSON.stringify(payload));
     if (!res.ok) {
-      showToast({ tone: "issues", text: res.error ?? t("info.vp.recordFailed") });
+      showErrorToast(res, { fallbackKey: "info.vp.recordFailed" });
       return;
     }
     openProblemIdx.set(null);
@@ -222,7 +222,7 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
     if (!Number.isFinite(mins) || mins < 0 || mins * 60 === run.timestamp_seconds) return;
     const res = preview.infoUpdateVpRun(run.id, JSON.stringify({ timestamp_seconds: mins * 60 }));
     if (!res.ok) {
-      showToast({ tone: "issues", text: res.error ?? t("info.vp.recordFailed") });
+      showErrorToast(res, { fallbackKey: "info.vp.recordFailed" });
       return;
     }
     loadSessionAndRuns();
@@ -233,7 +233,7 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
     if (!props.sessionId) return;
     const res = preview.infoDeleteVpRun(props.sessionId, run.id);
     if (!res.ok) {
-      showToast({ tone: "issues", text: res.error ?? t("info.vp.deleteRun") });
+      showErrorToast(res, { context: t("info.vp.deleteRun") });
       return;
     }
     loadSessionAndRuns();
@@ -244,7 +244,7 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
     if (!props.sessionId) return;
     const res = preview.infoUpdateVpSettings(props.sessionId, JSON.stringify({ team_name: name }));
     if (!res.ok) {
-      showToast({ tone: "issues", text: res.error ?? t("info.vp.renameFailed") });
+      showErrorToast(res, { fallbackKey: "info.vp.renameFailed" });
       return;
     }
     const updated = parseInfoReport<VpSession | null>(res, null);
@@ -258,7 +258,7 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
     try {
       const res = await preview.infoFinishVpAsync(props.sessionId, elapsed());
       if (!res.ok) {
-        showToast({ tone: "issues", text: res.error ?? t("info.vp.finish") });
+        showErrorToast(res, { context: t("info.vp.finish") });
         return;
       }
       const summary = parseInfoReport<VpFinishSummary | null>(res, null);
@@ -611,7 +611,7 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
               problemUrls={problemUrls()}
               onOpenProblemUrl={(url) => {
                 const res = Preview.openExternalUrl(url);
-                if (!res.ok && res.error) showToast({ tone: "issues", text: res.error });
+                if (!res.ok && res.error) showErrorToast(res);
               }}
             />
           </If>

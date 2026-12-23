@@ -16,7 +16,7 @@ import { backdropTransition, CONTROL, overlayCloseMs, overlayTransform, overlayT
 import { openDiagnosticsWindow } from "./o11y/windowManager";
 import { shortcutsOpen } from "./ShortcutsModal";
 import { modalBackdrop, modalShadow } from "./theme";
-import { showToast } from "./Toast";
+import { showErrorToast, showToast } from "./Toast";
 import { parseJsonPayload } from "./snippets/snippetLogic";
 import type { SnippetListPayload, TrdSummaryItem } from "./snippets/types";
 import { runSnippetVerifyJob } from "./snippets/verifyJob";
@@ -28,6 +28,7 @@ import {
   type PluginCommandAction,
   type RegisteredPluginCommand,
 } from "./tools/types";
+import { notesListAsync, type NotesListRequest } from "./notes/notesBridge";
 import { extractNotePlainSummary, type NotesListResult } from "./notes/types";
 import { openNoteById } from "./notes/notesNav";
 import {
@@ -347,7 +348,7 @@ function actions(): Action[] {
         .pluginRunCommand(reg.plugin_id, reg.command.id, JSON.stringify(ctxPayload))
         .then((res) => {
           if (!res.ok) {
-            showToast({ tone: "issues", text: res.error ?? t("tools.commandFailed") });
+            showErrorToast(res, { fallbackKey: "tools.commandFailed", plugin: true });
             return;
           }
           const action = parseJsonReport<PluginCommandAction>(res, { type: "none" });
@@ -670,67 +671,99 @@ function PaletteBody(props: { anchored: boolean; width: number }) {
     group: string;
   }
 
-  const noteHits = computed<NotePaletteHit[]>(() => {
-    if (!paletteOpen() || !hasWorkspace() || !spaceEnabled("notes") || actionMode() || wikiPrefix()) return [];
-    if (typeof preview.notesList !== "function") return [];
+  const NOTE_SEARCH_DEBOUNCE_MS = 120;
+  const noteHits = signal<NotePaletteHit[]>([]);
+  let noteReqSeq = 0;
+  let noteSearchTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function mapNotePaletteHits(parsed: NotesListResult): NotePaletteHit[] {
+    const notes = parsed.notes ?? [];
+    const labels = parsed.labels ?? {};
+    return notes.map((n) => {
+      const firstLine = extractNotePlainSummary(n.body, n.id);
+      const metaParts: string[] = [];
+      if (n.created) {
+        const ts = Date.parse(n.created);
+        if (Number.isFinite(ts)) {
+          const diffMin = Math.max(0, Math.floor((Date.now() - ts) / 60000));
+          const rel =
+            diffMin < 1
+              ? t("time.justNow")
+              : diffMin < 60
+                ? t("time.minutesAgo", { count: diffMin })
+                : diffMin < 60 * 24
+                  ? t("time.hoursAgo", { count: Math.floor(diffMin / 60) })
+                  : t("time.daysAgo", { count: Math.floor(diffMin / (60 * 24)) });
+          metaParts.push(rel);
+        }
+      }
+      for (const tag of (n.tags ?? []).slice(0, 2)) {
+        metaParts.push(`#${tag}`);
+      }
+      if (metaParts.length < 3) {
+        for (const [kind, targets] of Object.entries(n.links ?? {})) {
+          if (!targets || targets.length === 0) continue;
+          const entry = labels[`${kind}:${targets[0]}`];
+          const text = entry
+            ? typeof entry.label === "string"
+              ? entry.label
+              : resolveLocalized(entry.label)
+            : targets[0];
+          if (text) {
+            metaParts.push(text);
+            break;
+          }
+        }
+      }
+      return {
+        id: `n:${n.id}`,
+        noteId: n.id,
+        label: firstLine,
+        meta: metaParts.length > 0 ? metaParts.join("  ") : undefined,
+        pinned: Boolean(n.pinned),
+        group: t("palette.group.notes"),
+      };
+    });
+  }
+
+  effect(() => {
+    if (noteSearchTimer !== undefined) {
+      clearTimeout(noteSearchTimer);
+      noteSearchTimer = undefined;
+    }
+    if (!paletteOpen() || !hasWorkspace() || !spaceEnabled("notes") || actionMode() || wikiPrefix()) {
+      noteReqSeq += 1;
+      noteHits.set([]);
+      return;
+    }
     void workspaceVersion();
     const q = query().trim();
-    try {
-      const req: { query?: string; limit: number } = { limit: q ? 6 : 3 };
-      if (q) req.query = q;
-      const res = preview.notesList(JSON.stringify(req));
-      if (!res?.ok || !res.reportJson) return [];
-      const parsed = JSON.parse(res.reportJson) as NotesListResult;
-      const notes = parsed.notes ?? [];
-      const labels = parsed.labels ?? {};
-      return notes.map((n) => {
-        const firstLine = extractNotePlainSummary(n.body, n.id);
-        const metaParts: string[] = [];
-        if (n.created) {
-          const ts = Date.parse(n.created);
-          if (Number.isFinite(ts)) {
-            const diffMin = Math.max(0, Math.floor((Date.now() - ts) / 60000));
-            const rel =
-              diffMin < 1
-                ? t("time.justNow")
-                : diffMin < 60
-                  ? t("time.minutesAgo", { count: diffMin })
-                  : diffMin < 60 * 24
-                    ? t("time.hoursAgo", { count: Math.floor(diffMin / 60) })
-                    : t("time.daysAgo", { count: Math.floor(diffMin / (60 * 24)) });
-            metaParts.push(rel);
-          }
-        }
-        for (const tag of (n.tags ?? []).slice(0, 2)) {
-          metaParts.push(`#${tag}`);
-        }
-        if (metaParts.length < 3) {
-          for (const [kind, targets] of Object.entries(n.links ?? {})) {
-            if (!targets || targets.length === 0) continue;
-            const entry = labels[`${kind}:${targets[0]}`];
-            const text = entry
-              ? typeof entry.label === "string"
-                ? entry.label
-                : resolveLocalized(entry.label)
-              : targets[0];
-            if (text) {
-              metaParts.push(text);
-              break;
-            }
-          }
-        }
-        return {
-          id: `n:${n.id}`,
-          noteId: n.id,
-          label: firstLine,
-          meta: metaParts.length > 0 ? metaParts.join("  ") : undefined,
-          pinned: Boolean(n.pinned),
-          group: t("palette.group.notes"),
-        };
+    const seq = ++noteReqSeq;
+    const req: NotesListRequest = {
+      limit: q ? 6 : 3,
+      include_render: false,
+      include_tags: false,
+      ...(q ? { query: q } : {}),
+    };
+    const runFetch = () => {
+      void notesListAsync(req).then((parsed) => {
+        if (seq !== noteReqSeq) return;
+        noteHits.set(mapNotePaletteHits(parsed));
       });
-    } catch {
-      return [];
+    };
+    if (!q) {
+      runFetch();
+    } else {
+      noteSearchTimer = setTimeout(() => {
+        noteSearchTimer = undefined;
+        runFetch();
+      }, NOTE_SEARCH_DEBOUNCE_MS);
     }
+  });
+
+  cleanup(() => {
+    if (noteSearchTimer !== undefined) clearTimeout(noteSearchTimer);
+    noteReqSeq += 1;
   });
 
   const allActions = computed(() => (paletteOpen() ? actions() : []));

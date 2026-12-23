@@ -13,7 +13,7 @@ import { AppMenu, type MenuEntry } from "../Menu";
 import { DialogHeader, Modal } from "../Modal";
 import { boardFocusContestId, preview } from "../store";
 import { cardFadeImage } from "../theme";
-import { showToast } from "../Toast";
+import { showErrorToast, showToast } from "../Toast";
 import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
 import {
   classifySyncError,
@@ -366,7 +366,7 @@ export function SourceManagerModal(props: {
       filterLabel: t("info.board.dialog.importFilter"),
     });
     if (!res.ok) {
-      if (res.code !== "cancelled") showToast({ tone: "issues", text: res.error ?? t("info.board.importLocal") });
+      if (res.code !== "cancelled") showErrorToast(res, { context: t("info.board.importLocal") });
       return;
     }
     const imported = parseInfoReport<BoardContestSummary | null>(res, null);
@@ -384,7 +384,7 @@ export function SourceManagerModal(props: {
   function handleClearBoardCache() {
     const res = preview.infoClearBoardCache();
     if (!res.ok) {
-      showToast({ tone: "issues", text: res.error ?? t("info.sources.clearBoardCache") });
+      showErrorToast(res, { context: t("info.sources.clearBoardCache") });
       return;
     }
     const report = parseInfoReport<BoardCacheClearReport | null>(res, null);
@@ -402,7 +402,7 @@ export function SourceManagerModal(props: {
   function handleToggleEnabled(src: InfoSource, next: boolean) {
     const res = preview.infoUpdateSource(src.id, null, null, next);
     if (!res.ok) {
-      showToast({ tone: "issues", text: res.error ?? t("info.sources.title") });
+      showErrorToast(res, { context: t("info.sources.title") });
       return;
     }
     props.onChanged();
@@ -411,7 +411,7 @@ export function SourceManagerModal(props: {
   function handleRename(src: InfoSource, name: string) {
     const res = preview.infoUpdateSource(src.id, name, null, null);
     if (!res.ok) {
-      showToast({ tone: "issues", text: res.error ?? t("info.sources.rename") });
+      showErrorToast(res, { context: t("info.sources.rename") });
       return;
     }
     props.onChanged();
@@ -420,7 +420,7 @@ export function SourceManagerModal(props: {
   function handleSaveFilter(src: InfoSource, excludeKeywords: string[], includeKeywords: string[]) {
     const res = preview.infoSetSourceFilter(src.id, excludeKeywords, includeKeywords);
     if (!res.ok) {
-      showToast({ tone: "issues", text: res.error ?? t("info.sources.filter") });
+      showErrorToast(res, { context: t("info.sources.filter") });
       return;
     }
     props.onChanged();
@@ -429,7 +429,7 @@ export function SourceManagerModal(props: {
   function handleRemove(src: InfoSource) {
     const res = preview.infoRemoveSource(src.id);
     if (!res.ok) {
-      showToast({ tone: "issues", text: res.error ?? t("common.delete") });
+      showErrorToast(res, { context: t("common.delete") });
       return;
     }
     props.onChanged();
@@ -442,7 +442,7 @@ export function SourceManagerModal(props: {
       filterLabel: t("info.sources.dialog.importOpmlFilter"),
     });
     if (!res.ok) {
-      if (res.code !== "cancelled") showToast({ tone: "issues", text: res.error ?? t("info.sources.importOpml") });
+      if (res.code !== "cancelled") showErrorToast(res, { context: t("info.sources.importOpml") });
       return;
     }
     const report = parseInfoReport<OpmlImportReport | null>(res, null);
@@ -466,7 +466,7 @@ export function SourceManagerModal(props: {
       filterLabel: t("info.sources.dialog.exportOpmlFilter"),
     });
     if (!res.ok) {
-      if (res.code !== "cancelled") showToast({ tone: "issues", text: res.error ?? t("info.sources.exportOpml") });
+      if (res.code !== "cancelled") showErrorToast(res, { context: t("info.sources.exportOpml") });
       return;
     }
     showToast({ tone: "success", text: t("info.sources.opmlExported") });

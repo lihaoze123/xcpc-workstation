@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params, params_from_iter, types::Value};
 use serde::{Deserialize, Serialize};
 use xcpc_domain::{ProblemSource, SyncedProblemStatus};
 use xcpc_plugin::{OjAccountSync, OjContest, OjSubmission, OjSummarySync};
@@ -54,6 +54,9 @@ CREATE INDEX IF NOT EXISTS idx_oj_submissions_problem
 
 CREATE INDEX IF NOT EXISTS idx_oj_submissions_lower_pk
     ON oj_submissions (LOWER(platform), LOWER(problem_key));
+
+CREATE INDEX IF NOT EXISTS idx_oj_submissions_platform_time
+    ON oj_submissions (LOWER(platform), submitted_at DESC);
 
 CREATE INDEX IF NOT EXISTS idx_oj_submissions_submitted_at
     ON oj_submissions (submitted_at);
@@ -926,6 +929,143 @@ impl SyncDb {
         Ok(out)
     }
 
+    /// Queries `oj_submissions` with optional SQLite-side filtering (`platform`, `problem_key`,
+    /// `verdict`) and optional pagination (`limit`, `offset`), returning `(page_rows, total_count)`.
+    ///
+    /// Rows are ordered by `submitted_at DESC, platform ASC, problem_key ASC, submission_id DESC`.
+    pub fn query_submissions_page(
+        &self,
+        platform: Option<&str>,
+        problem_key: Option<&str>,
+        verdict: Option<&str>,
+        limit: Option<usize>,
+        offset: Option<usize>,
+    ) -> Result<(Vec<CachedSubmission>, usize)> {
+        let (where_clause, filter_params) =
+            build_submissions_where_clause(platform, problem_key, verdict);
+        let has_problem_key = problem_key.map(str::trim).is_some_and(|s| !s.is_empty());
+
+        let paginated = limit.is_some() || offset.is_some();
+        if paginated {
+            let count_sql = format!("SELECT COUNT(*) FROM oj_submissions{where_clause}");
+            let total_i64: i64 =
+                self.conn
+                    .query_row(&count_sql, params_from_iter(filter_params.iter()), |row| {
+                        row.get(0)
+                    })?;
+            let total = total_i64.max(0) as usize;
+            let eff_offset = offset.unwrap_or(0);
+            if total == 0 || limit == Some(0) || eff_offset >= total {
+                return Ok((Vec::new(), total));
+            }
+
+            let (select_sql, select_params) = build_submissions_select_sql(
+                &where_clause,
+                &filter_params,
+                has_problem_key,
+                limit,
+                offset,
+            );
+            let mut stmt = self.conn.prepare(&select_sql)?;
+            let rows =
+                stmt.query_map(params_from_iter(select_params.iter()), map_submission_row)?;
+            let mut out = Vec::new();
+            for row in rows {
+                out.push(row?);
+            }
+            Ok((out, total))
+        } else {
+            let (select_sql, select_params) = build_submissions_select_sql(
+                &where_clause,
+                &filter_params,
+                has_problem_key,
+                None,
+                None,
+            );
+            let mut stmt = self.conn.prepare(&select_sql)?;
+            let rows =
+                stmt.query_map(params_from_iter(select_params.iter()), map_submission_row)?;
+            let mut out = Vec::new();
+            for row in rows {
+                out.push(row?);
+            }
+            let total = out.len();
+            Ok((out, total))
+        }
+    }
+
+    /// Checks which `(platform, problem_key)` pairs have at least one AC/OK submission in
+    /// `oj_submissions`, using `idx_oj_submissions_lower_pk` without reading `tags_json`.
+    ///
+    /// Returned keys are normalized to trimmed ASCII lowercase `(platform, problem_key)`.
+    pub fn find_ac_problems(&self, keys: &[(String, String)]) -> Result<HashSet<(String, String)>> {
+        let mut solved = HashSet::new();
+        if keys.is_empty() {
+            return Ok(solved);
+        }
+
+        let mut seen = HashSet::with_capacity(keys.len());
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT 1
+             FROM oj_submissions
+             WHERE LOWER(platform) = ?1
+               AND LOWER(problem_key) = ?2
+               AND UPPER(TRIM(verdict)) IN ('AC', 'OK')
+             LIMIT 1",
+        )?;
+
+        for (platform, problem_key) in keys {
+            let p = platform.trim().to_ascii_lowercase();
+            let k = problem_key.trim().to_ascii_lowercase();
+            if p.is_empty() || k.is_empty() {
+                continue;
+            }
+            let pair = (p, k);
+            if !seen.insert(pair.clone()) {
+                continue;
+            }
+            let found: Option<i64> = stmt
+                .query_row(params![&pair.0, &pair.1], |row| row.get(0))
+                .optional()?;
+            if found.is_some() {
+                solved.insert(pair);
+            }
+        }
+
+        Ok(solved)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn explain_submissions_page_plan(
+        &self,
+        platform: Option<&str>,
+        problem_key: Option<&str>,
+        verdict: Option<&str>,
+        limit: Option<usize>,
+        offset: Option<usize>,
+    ) -> Result<Vec<String>> {
+        let (where_clause, filter_params) =
+            build_submissions_where_clause(platform, problem_key, verdict);
+        let has_problem_key = problem_key.map(str::trim).is_some_and(|s| !s.is_empty());
+        let (select_sql, select_params) = build_submissions_select_sql(
+            &where_clause,
+            &filter_params,
+            has_problem_key,
+            limit,
+            offset,
+        );
+        let explain_sql = format!("EXPLAIN QUERY PLAN {select_sql}");
+        let mut stmt = self.conn.prepare(&explain_sql)?;
+        let rows = stmt.query_map(params_from_iter(select_params.iter()), |row| {
+            row.get::<_, String>(3)
+        })?;
+        let mut plan = Vec::new();
+        for row in rows {
+            plan.push(row?);
+        }
+        Ok(plan)
+    }
+
     // ---- Training Achievement Seen Cursor (Phase 8, Spec §2.2 & §4.4) ------------------
 
     /// Returns `true` if `training_achievement_seen` already has at least one row for `workspace_key`.
@@ -1047,4 +1187,85 @@ fn map_submission_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CachedSubmiss
         language: row.get(12)?,
         submitted_at: row.get(13)?,
     })
+}
+
+fn build_submissions_where_clause(
+    platform: Option<&str>,
+    problem_key: Option<&str>,
+    verdict: Option<&str>,
+) -> (String, Vec<Value>) {
+    let mut clauses: Vec<String> = Vec::new();
+    let mut params: Vec<Value> = Vec::new();
+
+    if let Some(p) = platform.map(str::trim).filter(|s| !s.is_empty()) {
+        params.push(Value::Text(p.to_ascii_lowercase()));
+        clauses.push(format!("LOWER(platform) = ?{}", params.len()));
+    }
+    if let Some(k) = problem_key.map(str::trim).filter(|s| !s.is_empty()) {
+        params.push(Value::Text(k.to_ascii_lowercase()));
+        clauses.push(format!("LOWER(problem_key) = ?{}", params.len()));
+    }
+    if let Some(v) = verdict.map(str::trim).filter(|s| !s.is_empty()) {
+        if v.eq_ignore_ascii_case("AC") || v.eq_ignore_ascii_case("OK") {
+            clauses.push("UPPER(TRIM(verdict)) IN ('AC', 'OK')".to_string());
+        } else {
+            params.push(Value::Text(v.to_ascii_uppercase()));
+            clauses.push(format!("UPPER(TRIM(verdict)) = ?{}", params.len()));
+        }
+    }
+
+    let where_clause = if clauses.is_empty() {
+        String::new()
+    } else {
+        format!(" WHERE {}", clauses.join(" AND "))
+    };
+    (where_clause, params)
+}
+
+fn build_submissions_select_sql(
+    where_clause: &str,
+    filter_params: &[Value],
+    has_problem_key: bool,
+    limit: Option<usize>,
+    offset: Option<usize>,
+) -> (String, Vec<Value>) {
+    let mut params = filter_params.to_vec();
+    // When filtering by `problem_key`, disqualify `idx_oj_submissions_platform_time` from
+    // satisfying `ORDER BY submitted_at DESC` so SQLite seeks `idx_oj_submissions_lower_pk`
+    // directly instead of scanning all submissions for the platform.
+    let order_time = if has_problem_key {
+        "+submitted_at DESC"
+    } else {
+        "submitted_at DESC"
+    };
+    let mut sql = format!(
+        "SELECT platform, submission_id, handle, contest_id, problem_index, problem_key,
+                problem_title, problem_url, raw_rating, normalized_rating, tags_json,
+                verdict, language, submitted_at
+         FROM oj_submissions{where_clause}
+         ORDER BY {order_time}, platform ASC, problem_key ASC, submission_id DESC"
+    );
+
+    match (limit, offset) {
+        (Some(lim), Some(off)) => {
+            params.push(Value::Integer(lim.min(i64::MAX as usize) as i64));
+            let lim_idx = params.len();
+            params.push(Value::Integer(off.min(i64::MAX as usize) as i64));
+            let off_idx = params.len();
+            sql.push_str(&format!(" LIMIT ?{lim_idx} OFFSET ?{off_idx}"));
+        }
+        (Some(lim), None) => {
+            params.push(Value::Integer(lim.min(i64::MAX as usize) as i64));
+            let lim_idx = params.len();
+            sql.push_str(&format!(" LIMIT ?{lim_idx}"));
+        }
+        (None, Some(off)) => {
+            params.push(Value::Integer(off.min(i64::MAX as usize) as i64));
+            let off_idx = params.len();
+            sql.push_str(&format!(" LIMIT -1 OFFSET ?{off_idx}"));
+        }
+        (None, None) => {}
+    }
+
+    (sql, params)
 }
