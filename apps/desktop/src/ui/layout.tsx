@@ -727,9 +727,9 @@ export function SectionEmpty(props: { message: string; align?: "center" | "start
 }
 
 /** Page-level loading state (Phase 6F §3): centered `DelayedSpinner` (appears only after 150ms). */
-export function PageLoading(props: { active: boolean; size?: number; style?: StyleProp<ViewStyle> }) {
+export function PageLoading(props: { active: boolean; size?: number; style?: StyleProp<ViewStyle>; testID?: string }) {
   return (
-    <View style={[{ flex: 1, alignItems: "center", justifyContent: "center" }, props.style]}>
+    <View testID={props.testID} style={[{ flex: 1, alignItems: "center", justifyContent: "center" }, props.style]}>
       <DelayedSpinner active={props.active} size={props.size ?? 18} />
     </View>
   );

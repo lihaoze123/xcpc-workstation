@@ -5,11 +5,12 @@
 
 import { cleanup, computed, Scroll, signal, Text, View, type JSX } from "nsh";
 import { Preview } from "xcpc-workstation/native";
+import { ErrorDisplay } from "../ErrorDisplay";
 import { resolveLocalized, t } from "../i18n";
 import { Icon } from "../Icon";
-import { FOCUS_RING, IconBtn, Segmented, tip, TruncText } from "../kit";
+import { Btn, FOCUS_RING, IconBtn, Segmented, tip, TruncText } from "../kit";
 import { showErrorToast } from "../Toast";
-import { PanelAnchorSpacer } from "../layout";
+import { PageLoading, PanelAnchorSpacer } from "../layout";
 import { colorTransition, CONTROL, LINE_HEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
 import type { VpSession } from "../info/types";
 import { DifficultyCard } from "./DifficultyCard";
@@ -33,6 +34,7 @@ import { RatingChartCard } from "./RatingChartCard";
 import {
   formatCountdown,
   isPracticeDone,
+  type AsyncData,
   type ContestCalendarItem,
   type PracticeView,
   type TimeWindow,
@@ -394,7 +396,7 @@ function ProgressBand(props: {
 }
 
 export function OverviewTab(props: {
-  data: TrainingDashboardData | undefined;
+  data: AsyncData<TrainingDashboardData>;
   progression?: TrainingProgression;
   practice?: PracticeView;
   runningVp?: VpSession | null;
@@ -402,6 +404,7 @@ export function OverviewTab(props: {
   hasConfiguredAccounts?: boolean;
   window: TimeWindow;
   onWindowChange?: (w: TimeWindow) => void;
+  onRetry?: () => void;
   onDrilldownLevel: (level: number) => void;
   onDrilldownTag: (tag: string) => void;
   /** Skill-tree alias of an OJ tag (`segtree` -> 线段树). */
@@ -417,7 +420,9 @@ export function OverviewTab(props: {
   nextContest?: ContestCalendarItem;
   onOpenSchedule?: () => void;
 }) {
-  const d = () => props.data;
+  const d = () => props.data.data;
+  const isInitialLoading = () => props.data.status === "loading" && props.data.data === undefined;
+  const initialError = () => (props.data.status === "error" && props.data.data === undefined ? props.data.error : undefined);
   const hasAnyData = () => {
     const cur = d();
     if (!cur) return false;
@@ -447,6 +452,29 @@ export function OverviewTab(props: {
   ]);
 
   return (
+    <If
+      when={!isInitialLoading()}
+      else={<PageLoading active testID="training-overview-loading" />}
+    >
+    <If
+      when={!initialError()}
+      else={
+        <View
+          testID="training-overview-error"
+          style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: SPACE[24], paddingBottom: SPACE[32], gap: SPACE[16] }}
+        >
+          <ErrorDisplay error={initialError()} align="center" />
+          <If when={props.onRetry}>
+            <Btn
+              testID="training-overview-retry"
+              label={t("training.progression.retry")}
+              variant="outline"
+              onPress={() => props.onRetry?.()}
+            />
+          </If>
+        </View>
+      }
+    >
     <If
       when={hasAnyData()}
       else={
@@ -556,6 +584,8 @@ export function OverviewTab(props: {
           </If>
       </View>
     </Scroll>
+    </If>
+    </If>
     </If>
   );
 }
