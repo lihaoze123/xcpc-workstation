@@ -10,11 +10,12 @@
 //   press toggles instead of opening, and a floating bar changes the status, moves to a group, sets
 //   the difficulty (Phase 11E) or removes from 做题. Esc clears.
 
-import { computed, effect, keymap, List, Scroll, signal, Text, untracked, View, type JSX, type ListRef, type ViewRef } from "nsh";
+import { cleanup, computed, effect, keymap, List, Scroll, signal, Text, untracked, View, type JSX, type ListRef, type ViewRef } from "nsh";
 import { Menu as DesktopMenu } from "nsh/desktop";
 import { Icon as NshIcon } from "nsh-icon";
 import { RadioReceiver } from "nsh-icon-lucide";
 import { Preview } from "xcpc-workstation/native";
+import { activePracticeSelection } from "../ai/activeObjectStore";
 import { resolveLocalized, t } from "../i18n";
 import { Icon } from "../Icon";
 import { Btn, Chevron, DifficultyDot, FOCUS_RING, IconBtn, SearchInput, Segmented, tip, TruncText } from "../kit";
@@ -786,6 +787,17 @@ export function PracticeTab(props: {
     const k = activeKey();
     if (!k) return null;
     return scopedEntries().find((e) => e.key === k) ?? all().find((e) => e.key === k) ?? null;
+  });
+  effect(() => {
+    const entry = activeEntry();
+    untracked(() => {
+      activePracticeSelection.set(
+        entry ? { key: entry.key, title: entry.title ?? undefined } : undefined,
+      );
+    });
+  });
+  cleanup(() => {
+    activePracticeSelection.set(undefined);
   });
 
   // S10: VP group detail context for the currently selected VP group (or active VP entry).
