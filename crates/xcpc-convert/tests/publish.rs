@@ -837,11 +837,11 @@ fn freeze_contest_succeeds_with_warnings_outputs_pdfs_excludes_package_files_and
     assert!(stmts_pdf.starts_with(b"%PDF-"));
     assert!(ed_pdf.starts_with(b"%PDF-"));
 
-    // Snapshot excludes solutions/ and tests/, includes assets/ and merged problem.toml.
+    // Snapshot includes assets/, editorial.md, solutions/, tests/, and merged problem.toml.
     assert!(cdir.join("snapshot/A/assets/fig.svg").is_file());
     assert!(cdir.join("snapshot/A/editorial.md").is_file());
-    assert!(!cdir.join("snapshot/A/solutions").exists());
-    assert!(!cdir.join("snapshot/A/tests").exists());
+    assert!(cdir.join("snapshot/A/solutions/std.cpp").is_file());
+    assert!(cdir.join("snapshot/A/tests/01.in").is_file());
     assert!(
         fs::read_to_string(cdir.join("snapshot/A/problem.toml"))
             .unwrap()
@@ -1626,4 +1626,117 @@ fn merged_pdf_over_26_problems_uses_numeric_labels() {
     assert_eq!(title, "28 Problems");
     assert!(bytes.unwrap().starts_with(b"%PDF-"));
     assert!(ws.list_contests().unwrap().is_empty());
+}
+
+#[test]
+fn freeze_trd_archives_book_image_assets_and_preflight_validates_snapshot() {
+    use std::collections::BTreeMap;
+
+    let dir = tempfile::tempdir().unwrap();
+    let ws = xcpc_storage::init_workspace(dir.path()).unwrap();
+
+    // Create a custom TRD template with a `TemplateFieldType::Image` book option.
+    ws.write(
+        "templates/trd-branded.typ",
+        br#"#let schema = (
+  fields: (
+    (
+      key: "cover_logo",
+      label: (zh: "Logo", en: "Logo"),
+      type: "image",
+      scope: "book",
+      default: "",
+    ),
+  ),
+)
+#let render(doc) = {
+  let logo = doc.options.at("cover_logo", default: none)
+  if logo != none {
+    let path = if logo.starts-with("/") { logo } else { "/" + logo }
+    image(path, width: 20pt)
+  }
+  [= #doc.name]
+  for ch in doc.chapters {
+    [== #ch.title]
+    for sn in ch.items {
+      [=== #sn.title]
+    }
+  }
+}
+"#,
+    )
+    .unwrap();
+
+    // Minimal valid 1x1 PNG.
+    let png_bytes: &[u8] = &[
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90,
+        0x77, 0x53, 0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41, 0x54, 0x08, 0xD7, 0x63, 0xF8,
+        0xCF, 0xC0, 0x00, 0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xDD, 0x8D, 0xB0, 0x00, 0x00, 0x00,
+        0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+    ws.write("assets/trd-logo.png", png_bytes).unwrap();
+
+    // Create a snippet and a TRD referencing it.
+    ws.write(
+        "snippets/dsu/snippet.toml",
+        b"title = \"Disjoint Set Union\"\n",
+    )
+    .unwrap();
+    ws.write("snippets/dsu/code.hpp", b"struct DSU { int n; };\n")
+        .unwrap();
+    ws.write(
+        "trds/finals-trd/trd.toml",
+        br#"name = "Finals TRD"
+template = "trd-branded"
+
+[template-options.trd-branded]
+cover_logo = "assets/trd-logo.png"
+
+[[chapter]]
+title = "DS"
+items = ["dsu"]
+"#,
+    )
+    .unwrap();
+
+    let mut engine = publish::engine(&ws, &FontOptions::from_env());
+    let prepared =
+        publish::prepare_freeze_trd(&ws, &mut engine, "finals-trd", false, &BTreeMap::new())
+            .unwrap();
+    let (res, report) = publish::commit_freeze_trd(&ws, prepared, &BTreeMap::new()).unwrap();
+    assert!(report.ok, "freeze_trd failed: {:#?}", report.diagnostics);
+    assert!(res.is_some());
+
+    // Image asset was archived into trds/finals-trd/snapshot/assets/ and option rewritten.
+    assert!(
+        ws.root()
+            .join("trds/finals-trd/snapshot/assets/trd-logo.png")
+            .is_file()
+    );
+    let snap_tpl_toml = ws
+        .read_text("trds/finals-trd/snapshot/template.toml")
+        .unwrap();
+    assert!(
+        snap_tpl_toml.contains("trds/finals-trd/snapshot/assets/trd-logo.png"),
+        "expected rewritten snapshot asset path, got:\n{snap_tpl_toml}"
+    );
+
+    // Delete live snippet, live image asset, and live custom template.
+    fs::remove_dir_all(ws.root().join("snippets/dsu")).unwrap();
+    fs::remove_file(ws.root().join("assets/trd-logo.png")).unwrap();
+    fs::remove_file(ws.root().join("templates/trd-branded.typ")).unwrap();
+
+    // preflight_trd validates against the frozen snapshot (not live snippets/) and succeeds.
+    let preflight = ws.preflight_trd("finals-trd", &BTreeMap::new()).unwrap();
+    assert!(preflight.is_empty(), "unexpected preflight: {preflight:?}");
+
+    // Compiling the frozen TRD still succeeds with archived image & snippet.
+    let (compiled, _doc, recompile_report) =
+        publish::compile_trd(&ws, &mut engine, "finals-trd").unwrap();
+    assert!(
+        recompile_report.ok && compiled.is_some(),
+        "frozen TRD recompile failed: {:#?}",
+        recompile_report.diagnostics
+    );
 }

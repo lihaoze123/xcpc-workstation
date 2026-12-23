@@ -14,7 +14,7 @@ import {
   refreshPluginsOverview,
   type GetMoreScope,
 } from "./store";
-import { showToast } from "./Toast";
+import { showErrorToast, showToast } from "./Toast";
 import { formatPluginError } from "./tools/pluginErrors";
 
 export interface CatalogEntryItem {
@@ -262,9 +262,9 @@ export async function installCatalogEntry(item: CatalogEntryItem): Promise<Exten
       cachedPluginsOverview.set(res.overview ?? refreshPluginsOverview(true));
       return finishInstall(id, t("tools.installedToast", { name: item.entry.name }));
     }
-    showToast({ tone: "issues", text: formatPluginError(res.error, t("tools.uiLoadFailed")) });
+    showErrorToast(res, { fallbackKey: "tools.uiLoadFailed", plugin: true });
   } catch (err) {
-    showToast({ tone: "issues", text: formatPluginError(err instanceof Error ? err.message : String(err)) });
+    showErrorToast(err, { plugin: true });
   } finally {
     clearTimeout(stageTimer);
     setBusyStage(id, undefined);
@@ -279,7 +279,7 @@ export function trustInstalledPlugin(plugin: PluginSummaryJs) {
   if (res.ok) {
     showToast({ tone: "success", text: t("ext.trustedAndEnabled", { name: plugin.name }) });
   } else if (res.error) {
-    showToast({ tone: "issues", text: formatPluginError(res.error) });
+    showErrorToast(res, { plugin: true });
   }
 }
 
@@ -307,7 +307,7 @@ export function trustInstalledPluginsBatch(plugins: readonly PluginSummaryJs[]):
   if (ok) {
     showToast({ tone: "success", text: t("ext.trustedAndEnabledBatch", { count: ids.length }) });
   } else if (errorMsg) {
-    showToast({ tone: "issues", text: formatPluginError(errorMsg) });
+    showErrorToast(errorMsg, { plugin: true });
   }
   return ok;
 }
@@ -399,6 +399,6 @@ export function enableInstalledPlugin(plugin: PluginSummaryJs): boolean {
     notifyPluginsChanged([plugin.id]);
     return true;
   }
-  if (res.error) showToast({ tone: "issues", text: formatPluginError(res.error) });
+  if (res.error) showErrorToast(res, { plugin: true });
   return false;
 }

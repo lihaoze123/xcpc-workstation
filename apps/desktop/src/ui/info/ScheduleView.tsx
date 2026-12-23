@@ -15,7 +15,7 @@ import { EmptyState, FilterEmpty } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
 import { pluginsRevision, preview, refresh, revision, workspaceVersion } from "../store";
 import { MONO } from "../theme";
-import { showToast } from "../Toast";
+import { showErrorToast, showToast } from "../Toast";
 import {
   colorTransition,
   CONTROL,
@@ -143,7 +143,7 @@ export function ScheduleView(props: {
     if (!url) return;
     const res = Preview.openExternalUrl(url);
     if (!res.ok && res.error) {
-      showToast({ tone: "issues", text: res.error });
+      showErrorToast(res);
     }
   };
 

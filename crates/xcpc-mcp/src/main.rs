@@ -1111,6 +1111,12 @@ enum ContestCommand {
         /// Also export a Markdown audit report to this file path.
         #[arg(long)]
         markdown: Option<PathBuf>,
+        /// CI failure policy threshold (`none`, `error`, `warning`); overrides contest and workspace `[audit]` config.
+        #[arg(long, value_enum, conflicts_with = "strict")]
+        fail_on: Option<AuditFailOnArg>,
+        /// Alias for `--fail-on warning` (fail on any error or warning).
+        #[arg(long, conflicts_with = "fail_on")]
+        strict: bool,
     },
     /// Evaluate a directory of external tester submissions (single-level or `<dir>/<tester>/<prob>.cpp`) against a contest without modifying the workspace.
     VerifyExternal {
@@ -1128,6 +1134,23 @@ enum ContestCommand {
         #[arg(long)]
         markdown: Option<PathBuf>,
     },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum AuditFailOnArg {
+    None,
+    Error,
+    Warning,
+}
+
+impl From<AuditFailOnArg> for xcpc_domain::AuditFailOn {
+    fn from(arg: AuditFailOnArg) -> Self {
+        match arg {
+            AuditFailOnArg::None => Self::None,
+            AuditFailOnArg::Error => Self::Error,
+            AuditFailOnArg::Warning => Self::Warning,
+        }
+    }
 }
 
 #[derive(Args)]
@@ -6669,8 +6692,18 @@ fn run_contest(cli: &Cli, action: &ContestCommand) -> Result<ExitCode, Fatal> {
             }
             Ok(ExitCode::SUCCESS)
         }
-        ContestCommand::Audit { id, markdown } => {
-            let report = views::audit_contest_with_lint(&ws, id)?;
+        ContestCommand::Audit {
+            id,
+            markdown,
+            fail_on,
+            strict,
+        } => {
+            let fail_on_override = if *strict {
+                Some(xcpc_domain::AuditFailOn::Warning)
+            } else {
+                fail_on.map(Into::into)
+            };
+            let report = views::audit_contest_with_lint(&ws, id, fail_on_override)?;
             let md_written = if let Some(path) = markdown {
                 let md = xcpc_judge::render_contest_audit_markdown(&report);
                 Some(write_explicit_file(path, md.as_bytes())?)
@@ -6679,7 +6712,7 @@ fn run_contest(cli: &Cli, action: &ContestCommand) -> Result<ExitCode, Fatal> {
             };
             if cli.json {
                 let mut value = serde_json::to_value(&report).expect("serializable");
-                value["ok"] = json!(true);
+                value["ok"] = json!(report.policy_result.passed);
                 if let Some(ref p) = md_written {
                     value["markdown"] = json!(p);
                 }
@@ -6690,7 +6723,11 @@ fn run_contest(cli: &Cli, action: &ContestCommand) -> Result<ExitCode, Fatal> {
             } else {
                 print_contest_audit_report(&report, md_written.as_deref());
             }
-            Ok(ExitCode::SUCCESS)
+            if report.policy_result.passed {
+                Ok(ExitCode::SUCCESS)
+            } else {
+                Ok(ExitCode::from(1))
+            }
         }
         ContestCommand::VerifyExternal {
             id,
@@ -6988,6 +7025,9 @@ fn format_diff_kind(kind: DiffKind) -> &'static str {
         DiffKind::SamplesChanged => "samples changed",
         DiffKind::EditorialChanged => "editorial changed",
         DiffKind::AssetsChanged => "assets changed",
+        DiffKind::AttachmentsChanged => "attachments changed",
+        DiffKind::TypstHelpersChanged => "typst helpers changed",
+        DiffKind::PackageChanged => "package sources changed",
         DiffKind::MetaChanged => "metadata changed",
         DiffKind::ProblemDeleted => "problem deleted",
     }

@@ -16,12 +16,12 @@ use crate::assets::{resolve_testlib, standard_checker_source};
 use crate::cache::{JudgeCache, write_atomic};
 use crate::error::{JudgeError, Result, io_err};
 use crate::package::{
-    CheckerSpec, DiscoveredSolution, ExpandedTest, TestSource, build_dir_for, check_dirty_inputs,
-    collect_test_outputs_manifest, compute_package_hash_in_with_compiler, contest_limits_key,
+    CheckerSpec, DiscoveredSolution, ExpandedTest, TestSource, check_dirty_inputs,
+    collect_test_outputs_manifest, compute_package_hash_at_with_compiler, contest_limits_key,
     discover_solutions, effective_run_limits, expand_tests, find_generator_source,
     find_grader_headers, find_grader_source, find_interactor_source, find_validator_source,
-    has_explicit_checker, load_latest_report, report_path_for, resolve_checker_spec,
-    verified_report_path_in,
+    has_explicit_checker, is_legacy_frozen_snapshot, load_latest_report_in_dir,
+    resolve_checker_spec, resolve_package_scope, verified_report_path_in_dir,
 };
 use crate::report::{
     BuildMode, BuildReport, GateResult, GateStatus, InteractionTranscript, MatrixCell,
@@ -139,6 +139,7 @@ pub struct BatchBuildReport {
 pub(crate) fn run_packages_batch(
     ws: &Workspace,
     slugs: &[String],
+    contest: Option<&str>,
     cxx_override: Option<&Path>,
     cancel: Option<Arc<AtomicBool>>,
     progress: Option<&(dyn Fn(BatchBuildEvent) + Send + Sync)>,
@@ -202,7 +203,33 @@ pub(crate) fn run_packages_batch(
 
         let item_start = Instant::now();
 
-        let problem = match ws.load_problem(slug) {
+        let scope = match resolve_package_scope(ws, slug, contest) {
+            Ok(s) => s,
+            Err(je) => {
+                let item = BatchBuildItemResult {
+                    problem_id: slug.clone(),
+                    status: BatchBuildItemStatus::Error,
+                    verified: false,
+                    elapsed_ms: item_start.elapsed().as_millis() as u64,
+                    code: Some(je.code().to_owned()),
+                    message: Some(je.human_message()),
+                };
+                failed += 1;
+                emit(BatchBuildEvent::ProblemFinished {
+                    item: item.clone(),
+                    index,
+                    total,
+                });
+                items.push(item);
+                continue;
+            }
+        };
+
+        let problem = match if scope.is_frozen_contest {
+            ws.load_problem_at(slug, &scope.problem_dir_rel)
+        } else {
+            ws.load_problem(slug)
+        } {
             Ok(p) => p,
             Err(e) => {
                 let je = JudgeError::Storage(e);
@@ -225,28 +252,7 @@ pub(crate) fn run_packages_batch(
             }
         };
 
-        let prob_dir = match ws.resolve(&problem.dir) {
-            Ok(d) => d,
-            Err(e) => {
-                let je = JudgeError::Storage(e);
-                let item = BatchBuildItemResult {
-                    problem_id: slug.clone(),
-                    status: BatchBuildItemStatus::Error,
-                    verified: false,
-                    elapsed_ms: item_start.elapsed().as_millis() as u64,
-                    code: Some(je.code().to_owned()),
-                    message: Some(je.human_message()),
-                };
-                failed += 1;
-                emit(BatchBuildEvent::ProblemFinished {
-                    item: item.clone(),
-                    index,
-                    total,
-                });
-                items.push(item);
-                continue;
-            }
-        };
+        let prob_dir = scope.problem_dir;
 
         if !problem.meta.has_package_in_dir(&prob_dir) && find_grader_source(&prob_dir).is_none() {
             let item = BatchBuildItemResult {
@@ -400,6 +406,7 @@ pub fn build_packages_batch(
     run_packages_batch(
         ws,
         slugs,
+        opts.contest.as_deref(),
         opts.cxx_override.as_deref(),
         cancel,
         progress,
@@ -501,23 +508,37 @@ pub fn build_package(
         ));
     }
 
-    let problem = ws.load_problem(slug)?;
-    let prob_dir = ws.resolve(&problem.dir)?;
-    let build_root = build_dir_for(ws, slug);
-    fs::create_dir_all(&build_root)
-        .map_err(|e| io_err(format!("create build dir {}", build_root.display()), e))?;
-    let lock_path = build_root.join(".build.lock");
+    let scope = resolve_package_scope(ws, slug, opts.contest.as_deref())?;
+    let problem = if scope.is_frozen_contest {
+        ws.load_problem_at(slug, &scope.problem_dir_rel)?
+    } else {
+        ws.load_problem(slug)?
+    };
+    let prob_dir = scope.problem_dir.clone();
+    if scope.is_frozen_contest && is_legacy_frozen_snapshot(&prob_dir, &problem.meta) {
+        return Err(JudgeError::InvalidConfig(format!(
+            "frozen contest `{}` snapshot for `{slug}` is missing judge source files (legacy snapshot); please unfreeze and refreeze the contest",
+            opts.contest.as_deref().unwrap_or_default()
+        )));
+    }
+    fs::create_dir_all(&scope.build_dir)
+        .map_err(|e| io_err(format!("create build dir {}", scope.build_dir.display()), e))?;
+    let lock_path = scope.build_dir.join(".build.lock");
     let _build_lock = acquire_problem_build_lock(&lock_path)?;
 
     let limits_key = contest_limits_key(ws, slug, opts.contest.as_deref())?;
     let compiler = resolve_active_compiler(opts.cxx_override.as_deref())?;
-    let mut package_hash =
-        compute_package_hash_in_with_compiler(ws, slug, limits_key.as_deref(), Some(&compiler))?;
+    let mut package_hash = compute_package_hash_at_with_compiler(
+        &prob_dir,
+        &scope.testlib_root,
+        limits_key.as_deref(),
+        Some(&compiler),
+    )?;
     let cache = match &opts.cache_dir {
         Some(dir) => JudgeCache::open(dir)?,
         None => JudgeCache::open_default()?,
     };
-    let testlib = resolve_testlib(ws.root(), &prob_dir);
+    let testlib = resolve_testlib(&scope.testlib_root, &prob_dir);
 
     let limits = effective_run_limits(ws, slug, opts.contest.as_deref())?;
 
@@ -813,7 +834,7 @@ pub fn build_package(
             repro_commands: vec![],
             next_steps: vec!["修复编译错误后重新运行构建。".to_owned()],
         };
-        persist_report(ws, slug, limits_key.as_deref(), &report)?;
+        persist_report(&scope.build_dir, limits_key.as_deref(), &report)?;
         emit(ProgressEvent::Finished {
             ok: false,
             verified: false,
@@ -865,15 +886,15 @@ pub fn build_package(
     check_cancel()?;
 
     // Phase 4: Materialize test inputs into a temporary staging directory under
-    // `build/problems/<slug>/` in parallel, swapping into `tests/` atomically only after
+    // `scope.build_dir` in parallel, swapping into `tests/` atomically only after
     // full builds succeed so interrupted or subset runs never mutate `tests/` in place.
-    let build_tests_dir = build_root.join("tests");
+    let build_tests_dir = scope.build_dir.join("tests");
     let staging_dir = tempfile::Builder::new()
         .prefix(".tests-staging-")
-        .tempdir_in(&build_root)
+        .tempdir_in(&scope.build_dir)
         .map_err(|e| {
             io_err(
-                format!("create staging tests dir in {}", build_root.display()),
+                format!("create staging tests dir in {}", scope.build_dir.display()),
                 e,
             )
         })?;
@@ -1134,6 +1155,7 @@ pub fn build_package(
                         Some((out_path.clone(), xcpc_storage::content_hash(&ans_bytes)));
 
                     if mt.spec.write_back_sample
+                        && !scope.is_frozen_contest
                         && !ws.is_read_only()
                         && !existing_sample_in_hashes.contains(&mt.input_hash)
                     {
@@ -1973,9 +1995,9 @@ pub fn build_package(
     // If `sample = true` wrote new files into `samples/`, recompute `package_hash` so the
     // persisted report matches the post-writeback package contents on disk.
     if wrote_back_sample {
-        package_hash = compute_package_hash_in_with_compiler(
-            ws,
-            slug,
+        package_hash = compute_package_hash_at_with_compiler(
+            &prob_dir,
+            &scope.testlib_root,
             limits_key.as_deref(),
             Some(&compiler),
         )?;
@@ -2000,7 +2022,7 @@ pub fn build_package(
 
     // P0-2: During subset runs, preserve untouched `(test_index, solution)` cells from the
     // previous report with `stale = true` so subset runs never wipe out the matrix overview.
-    if is_subset && let Some(prev) = load_latest_report(ws, slug) {
+    if is_subset && let Some(prev) = load_latest_report_in_dir(&scope.build_dir) {
         let fresh_keys: HashSet<(usize, String)> = matrix_cells
             .iter()
             .map(|c| (c.test_index, c.solution.clone()))
@@ -2049,7 +2071,7 @@ pub fn build_package(
         next_steps,
     };
 
-    persist_report(ws, slug, limits_key.as_deref(), &report)?;
+    persist_report(&scope.build_dir, limits_key.as_deref(), &report)?;
     emit(ProgressEvent::Finished { ok, verified });
     Ok(report)
 }
@@ -2113,18 +2135,13 @@ fn swap_dir_atomic(staging: &Path, target: &Path) -> Result<()> {
     Ok(())
 }
 
-fn persist_report(
-    ws: &Workspace,
-    slug: &str,
-    limits_key: Option<&str>,
-    report: &BuildReport,
-) -> Result<()> {
+fn persist_report(build_dir: &Path, limits_key: Option<&str>, report: &BuildReport) -> Result<()> {
     let json = serde_json::to_vec_pretty(report)
         .map_err(|e| JudgeError::Internal(format!("serialize build report: {e}")))?;
-    write_atomic(&report_path_for(ws, slug), &json)?;
+    write_atomic(&build_dir.join("report.json"), &json)?;
 
     // Preserve verified state separately so Debug / subset runs NEVER overwrite it.
-    let verified_path = verified_report_path_in(ws, slug, limits_key);
+    let verified_path = verified_report_path_in_dir(build_dir, limits_key);
     if report.verified {
         write_atomic(&verified_path, &json)?;
     } else if report.mode == BuildMode::Verify && !report.subset && verified_path.is_file() {

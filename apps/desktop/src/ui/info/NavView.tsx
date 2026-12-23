@@ -21,7 +21,7 @@ import {
 import { Collapsible, EmptyState, FilterEmpty, SectionEmpty, SidebarRow, WithSidebar } from "../layout";
 import { ConfirmDeleteModal, DialogHeader, Modal } from "../Modal";
 import { bumpInfoRevision, infoRevision, preview } from "../store";
-import { showToast } from "../Toast";
+import { showErrorToast, showToast } from "../Toast";
 import {
   chevronTransition,
   colorTransition,
@@ -1132,7 +1132,7 @@ export function NavView(props: {
     const before = pinnedBlockHeight(visibleNav().pinned.length);
     const res = entry.is_pinned ? preview.infoUnpinNav(entry.id) : preview.infoPinNav(entry.id);
     if (!res.ok) {
-      showToast({ tone: "issues", text: res.error ?? t("info.nav.pin") });
+      showErrorToast(res, { context: t("info.nav.pin") });
       return;
     }
     bumpInfoRevision();
@@ -1151,7 +1151,7 @@ export function NavView(props: {
   function handleDeleteCustom(entry: NavEntry) {
     const res = preview.infoRemoveCustomNav(entry.id);
     if (!res.ok) {
-      showToast({ tone: "issues", text: res.error ?? t("common.delete") });
+      showErrorToast(res, { context: t("common.delete") });
       return;
     }
     bumpInfoRevision();

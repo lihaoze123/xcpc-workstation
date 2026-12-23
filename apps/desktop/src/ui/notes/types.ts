@@ -16,7 +16,7 @@ export interface NoteView {
   tags: string[];
   pinned?: boolean;
   body: string;
-  render: FeedRenderDoc;
+  render?: FeedRenderDoc;
 }
 
 /** A string, or a `{ zh, en }` map (skills). */
@@ -43,6 +43,8 @@ export interface NotesListResult {
   tags: { tag: string; count: number }[];
   /** `<kind>:<target>` (and the context link) → what its chip shows. */
   labels: Record<string, NoteLinkLabel>;
+  /** Per-link-kind note counts across the workspace (returned when `include_kind_counts: true`). */
+  kind_counts?: Partial<Record<NoteLinkKind, number>>;
 }
 
 export interface NoteAssetImportResult {

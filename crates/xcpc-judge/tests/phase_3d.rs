@@ -523,6 +523,7 @@ fn contest_audit_aggregates_statuses_warnings_lint_and_markdown() {
         max_single_file_bytes: 1, // trigger large_test_file warning on built test files without tampering tests/
         max_cumulative_std_ms: 30_000,
         lint_by_problem: lint_map,
+        ..Default::default()
     };
 
     // Audit must work in read-only mode too!
@@ -1009,4 +1010,227 @@ int main() {{
             "expected jobs=4 ({parallel_ms}ms) to be significantly faster than jobs=1 ({serial_ms}ms)"
         );
     }
+}
+
+#[test]
+fn audit_config_overrides_thresholds_and_policy_in_workspace_and_contest() {
+    use xcpc_domain::AuditFailOn;
+    use xcpc_judge::package::{build_dir_for, compute_package_hash};
+    use xcpc_judge::report::{BuildReport, MatrixCell, SafetyMargin, SolutionSummary};
+
+    let (_dir, ws, _cache) = setup_workspace();
+    create_apb_package(&ws, "apb-thresh", true);
+    create_contest(&ws, "c-thresh", &[("A", "apb-thresh")]);
+
+    // Write a deterministic verified report and a 4096-byte test file so threshold checks
+    // are independent of host CPU speed.
+    let hash = compute_package_hash(&ws, "apb-thresh").unwrap();
+    let bdir = build_dir_for(&ws, "apb-thresh");
+    fs::create_dir_all(bdir.join("tests")).unwrap();
+    let input_bytes = vec![b'x'; 4096];
+    fs::write(bdir.join("tests/01.in"), &input_bytes).unwrap();
+
+    let report = BuildReport {
+        problem_id: "apb-thresh".to_owned(),
+        package_hash: hash,
+        mode: BuildMode::Verify,
+        verified: true,
+        ok: true,
+        subset: false,
+        built_at_epoch_secs: 1_700_000_000,
+        compiler: None,
+        checker: "ncmp".to_owned(),
+        interactive: false,
+        grader: None,
+        sample_grader: None,
+        grader_headers: Vec::new(),
+        runs: 1,
+        subtasks: Vec::new(),
+        total_score: None,
+        compile_failures: Vec::new(),
+        dirty_inputs: Vec::new(),
+        self_tests: Vec::new(),
+        tests: Vec::new(),
+        test_outputs: vec![xcpc_judge::TestOutputEntry {
+            relative_name: "01.in".to_owned(),
+            size_bytes: input_bytes.len() as u64,
+            sha256: xcpc_storage::content_hash(&input_bytes),
+        }],
+        solutions: vec![SolutionSummary {
+            name: "std".to_owned(),
+            is_main: true,
+            expected: vec!["AC".to_owned()],
+            actual_verdict: Verdict::AC,
+            matched: true,
+            max_time_ms: 400,
+            max_memory_kib: 1024,
+            passed_tests: 3,
+            total_tests: 3,
+            tags: None,
+            total_score: None,
+            max_score: None,
+            subtask_scores: Vec::new(),
+        }],
+        matrix: vec![
+            MatrixCell {
+                test_index: 1,
+                test_name: "01".to_owned(),
+                solution: "std".to_owned(),
+                verdict: Verdict::AC,
+                cpu_time_ms: 400,
+                wall_time_ms: 400,
+                peak_memory_kib: 1024,
+                cache_hit: false,
+                checker_message: String::new(),
+                stderr: String::new(),
+                output_preview: None,
+                stale: false,
+                repro_cmd: None,
+                score_ratio: Some(1.0),
+                transcript: None,
+            },
+            MatrixCell {
+                test_index: 2,
+                test_name: "02".to_owned(),
+                solution: "std".to_owned(),
+                verdict: Verdict::AC,
+                cpu_time_ms: 400,
+                wall_time_ms: 400,
+                peak_memory_kib: 1024,
+                cache_hit: false,
+                checker_message: String::new(),
+                stderr: String::new(),
+                output_preview: None,
+                stale: false,
+                repro_cmd: None,
+                score_ratio: Some(1.0),
+                transcript: None,
+            },
+            MatrixCell {
+                test_index: 3,
+                test_name: "03".to_owned(),
+                solution: "std".to_owned(),
+                verdict: Verdict::AC,
+                cpu_time_ms: 400,
+                wall_time_ms: 400,
+                peak_memory_kib: 1024,
+                cache_hit: false,
+                checker_message: String::new(),
+                stderr: String::new(),
+                output_preview: None,
+                stale: false,
+                repro_cmd: None,
+                score_ratio: Some(1.0),
+                transcript: None,
+            },
+        ],
+        gates: Vec::new(),
+        safety_margin: SafetyMargin {
+            max_input_bytes: 4096,
+            time_limit_ms: 1000,
+            memory_limit_kib: 256 * 1024,
+            std_max_time_ms: 400,
+            std_time_ratio: 0.40,
+            std_max_memory_kib: 1024,
+            slowest_ac_solution: Some("std".to_owned()),
+            slowest_ac_time_ms: Some(400),
+            fastest_tle_solution: Some("tle_sol".to_owned()),
+            fastest_tle_time_ms: Some(720),
+        },
+        diagnostics: Vec::new(),
+        repro_commands: Vec::new(),
+        next_steps: Vec::new(),
+    };
+    let report_json = serde_json::to_string_pretty(&report).unwrap();
+    fs::write(bdir.join("report.json"), &report_json).unwrap();
+    fs::write(bdir.join("verified_report.json"), &report_json).unwrap();
+
+    // 1. Default thresholds: 0.40 <= 0.50, 1.80 >= 1.5, 4096 <= 20 MiB, 1200ms <= 30,000ms.
+    let default_opts = AuditOptions::for_contest(&ws, "c-thresh").unwrap();
+    let default_audit = audit_contest(&ws, "c-thresh", &default_opts).unwrap();
+    let has_code = |rep: &xcpc_judge::ContestAuditReport, code: &str| {
+        rep.risk_flags.iter().any(|f| f.code == code)
+    };
+    assert!(!has_code(&default_audit, "tight_std_time_margin"));
+    assert!(!has_code(&default_audit, "tight_ac_tle_margin"));
+    assert!(!has_code(&default_audit, "large_test_file"));
+    assert!(!has_code(&default_audit, "excessive_cumulative_std_time"));
+    assert_eq!(default_audit.policy_result.fail_on, AuditFailOn::None);
+    assert!(default_audit.policy_result.passed);
+    assert!(default_audit.policy_result.violations.is_empty());
+
+    // 2. Stricter workspace.toml `[audit]` thresholds trigger all 4 risk flags + warning policy failure.
+    fs::write(
+        ws.root().join("workspace.toml"),
+        r#"name = "test-3d"
+
+[audit]
+fail-on = "warning"
+max-single-file-bytes = 2048
+max-cumulative-std-ms = 1000
+max-std-time-ratio = 0.30
+min-ac-tle-margin-ratio = 2.0
+"#,
+    )
+    .unwrap();
+    let ws_opts = AuditOptions::for_contest(&ws, "c-thresh").unwrap();
+    let ws_audit = audit_contest(&ws, "c-thresh", &ws_opts).unwrap();
+    assert!(
+        has_code(&ws_audit, "tight_std_time_margin"),
+        "{ws_audit:#?}"
+    );
+    assert!(has_code(&ws_audit, "tight_ac_tle_margin"), "{ws_audit:#?}");
+    assert!(has_code(&ws_audit, "large_test_file"), "{ws_audit:#?}");
+    assert!(
+        has_code(&ws_audit, "excessive_cumulative_std_time"),
+        "{ws_audit:#?}"
+    );
+    assert_eq!(ws_audit.policy_result.fail_on, AuditFailOn::Warning);
+    assert!(!ws_audit.policy_result.passed);
+    assert!(ws_audit.policy_result.violations.len() >= 4);
+
+    // 3. Contest-level `[audit]` overrides workspace.toml thresholds and relaxes policy to `error`.
+    fs::write(
+        ws.root().join("contests/c-thresh/contest.toml"),
+        r#"name = "Contest c-thresh"
+
+[audit]
+fail-on = "error"
+max-single-file-bytes = 8192
+max-cumulative-std-ms = 5000
+max-std-time-ratio = 0.60
+min-ac-tle-margin-ratio = 1.2
+
+[[problem]]
+label = "A"
+id = "apb-thresh"
+"#,
+    )
+    .unwrap();
+    let contest_opts = AuditOptions::for_contest(&ws, "c-thresh").unwrap();
+    let contest_audit = audit_contest(&ws, "c-thresh", &contest_opts).unwrap();
+    assert!(!has_code(&contest_audit, "tight_std_time_margin"));
+    assert!(!has_code(&contest_audit, "tight_ac_tle_margin"));
+    assert!(!has_code(&contest_audit, "large_test_file"));
+    assert!(!has_code(&contest_audit, "excessive_cumulative_std_time"));
+    assert_eq!(contest_audit.policy_result.fail_on, AuditFailOn::Error);
+    assert!(contest_audit.policy_result.passed);
+    assert!(contest_audit.policy_result.violations.is_empty());
+
+    // 4. Explicit fail_on_override takes precedence over contest.toml `[audit]`.
+    create_apb_package(&ws, "apb-unbuilt", false);
+    create_contest(&ws, "c-unbuilt", &[("A", "apb-unbuilt")]);
+    let unbuilt_contest = ws.load_contest("c-unbuilt").unwrap();
+    let err_opts = AuditOptions::resolve(&ws, &unbuilt_contest.meta, Some(AuditFailOn::Error));
+    let err_audit = audit_contest(&ws, "c-unbuilt", &err_opts).unwrap();
+    assert!(!err_audit.summary.ready_for_freeze);
+    assert_eq!(err_audit.policy_result.fail_on, AuditFailOn::Error);
+    assert!(!err_audit.policy_result.passed);
+    assert!(!err_audit.policy_result.violations.is_empty());
+
+    let none_opts = AuditOptions::resolve(&ws, &unbuilt_contest.meta, Some(AuditFailOn::None));
+    let none_audit = audit_contest(&ws, "c-unbuilt", &none_opts).unwrap();
+    assert_eq!(none_audit.policy_result.fail_on, AuditFailOn::None);
+    assert!(none_audit.policy_result.passed);
+    assert!(none_audit.policy_result.violations.is_empty());
 }

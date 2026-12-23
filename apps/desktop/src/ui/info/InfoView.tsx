@@ -28,7 +28,7 @@ import {
   refresh,
   setInfoSubTab,
 } from "../store";
-import { showToast } from "../Toast";
+import { showErrorToast, showToast } from "../Toast";
 import { BoardView } from "./BoardView";
 import { FeedView } from "./FeedView";
 import {
@@ -67,7 +67,7 @@ export function InfoView(props: { active: boolean }) {
       const report = await preview.syncOj(null, false);
       if (report.error) {
         if (!silent) {
-          showToast({ tone: "issues", text: report.error || t("info.schedule.syncFailed") });
+          showErrorToast(report, { fallbackKey: "info.schedule.syncFailed", plugin: true });
         }
         return;
       }
@@ -75,10 +75,7 @@ export function InfoView(props: { active: boolean }) {
       if (!silent) scheduleRefreshedFlag.trigger();
     } catch (err) {
       if (!silent) {
-        showToast({
-          tone: "issues",
-          text: err instanceof Error ? err.message : t("info.schedule.syncFailed"),
-        });
+        showErrorToast(err, { fallbackKey: "info.schedule.syncFailed", plugin: true });
       }
     } finally {
       if (!silent) scheduleSyncing.set(false);

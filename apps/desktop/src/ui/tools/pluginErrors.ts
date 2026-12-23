@@ -9,10 +9,10 @@ export interface PluginUiErrorInfo {
   untrusted?: boolean;
 }
 
-/** Maps raw Core/CLI plugin error codes & transport errors into concise user-facing text. */
-export function formatPluginError(raw?: string | null, fallback?: string): string {
+/** Maps known Core/CLI plugin error codes & transport errors into localized user-facing text, or `undefined` if unmatched. */
+export function matchPluginError(raw?: string | null): string | undefined {
   const msg = (raw ?? "").trim();
-  if (!msg) return fallback ?? t("tools.error.operationFailed");
+  if (!msg) return undefined;
 
   const upper = msg.toUpperCase();
   const lower = msg.toLowerCase();
@@ -92,12 +92,12 @@ export function formatPluginError(raw?: string | null, fallback?: string): strin
     return t("tools.error.remoteFileNotFound404");
   }
 
-  // Strip duplicate error code prefixes like "FOO_BAR: FOO_BAR: ..." and raw HTTP_ERROR: prefixes.
-  const cleaned = msg
-    .replace(/^([A-Z0-9_]+):\s*\1:\s*/u, "$1: ")
-    .replace(/^HTTP_ERROR:\s*/iu, "");
-  const firstLine = cleaned.split(/\r?\n/u)[0]?.trim() || cleaned;
-  return firstLine;
+  return undefined;
+}
+
+/** Maps raw Core/CLI plugin error codes & transport errors into localized user-facing text. */
+export function formatPluginError(raw?: string | null, fallback?: string): string {
+  return matchPluginError(raw) ?? fallback ?? t("tools.error.operationFailed");
 }
 
 /** Classifies a QuickJS sandbox UI error into a clear title, concise summary, and collapsible raw stack trace. */
