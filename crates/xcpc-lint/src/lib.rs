@@ -1394,6 +1394,19 @@ mod tests {
     ) {
         let dir = xcpc_judge::build_dir_for(ws, slug);
         fs::create_dir_all(&dir).unwrap();
+        let test_outputs = if verified {
+            let tests_dir = dir.join("tests");
+            fs::create_dir_all(&tests_dir).unwrap();
+            let sample = b"1 2\n";
+            fs::write(tests_dir.join("001.in"), sample).unwrap();
+            vec![xcpc_judge::TestOutputEntry {
+                relative_name: "001.in".to_owned(),
+                size_bytes: sample.len() as u64,
+                sha256: xcpc_storage::content_hash(sample),
+            }]
+        } else {
+            Vec::new()
+        };
         let report = xcpc_judge::BuildReport {
             problem_id: slug.to_owned(),
             package_hash: package_hash.to_owned(),
@@ -1419,6 +1432,7 @@ mod tests {
             dirty_inputs: Vec::new(),
             self_tests: Vec::new(),
             tests: Vec::new(),
+            test_outputs,
             solutions: Vec::new(),
             matrix: Vec::new(),
             gates: Vec::new(),

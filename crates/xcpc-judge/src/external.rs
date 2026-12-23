@@ -25,8 +25,9 @@ use crate::cache::JudgeCache;
 use crate::error::{JudgeError, Result, io_err};
 use crate::ops::set_solution_config;
 use crate::package::{
-    CheckerSpec, ExpandedTest, TestSource, build_dir_for, expand_tests, find_interactor_source,
+    CheckerSpec, ExpandedTest, build_dir_for, expand_tests, find_interactor_source,
     has_explicit_checker, load_latest_report, load_verified_report, resolve_checker_spec,
+    verify_test_outputs_manifest,
 };
 use crate::report::{BuildMode, MatrixCell};
 use crate::runner::{
@@ -1062,61 +1063,48 @@ fn run_external_batch_for_problem(
     Ok(results)
 }
 
-struct PreparedTest {
-    spec: ExpandedTest,
-    input_path: PathBuf,
-    ans_path: Option<PathBuf>,
+pub(crate) struct PreparedTest {
+    pub(crate) spec: ExpandedTest,
+    pub(crate) input_path: PathBuf,
+    pub(crate) ans_path: Option<PathBuf>,
 }
 
-fn resolve_built_tests(
+pub(crate) fn resolve_built_tests(
     ws: &Workspace,
     slug: &str,
-    prob_dir: &Path,
+    _prob_dir: &Path,
     all_tests: &[ExpandedTest],
     is_interactive: bool,
 ) -> Option<Vec<PreparedTest>> {
     let build_tests_dir = build_dir_for(ws, slug).join("tests");
+    let manifest_report = load_latest_report(ws, slug)
+        .filter(|r| !r.test_outputs.is_empty())
+        .or_else(|| load_verified_report(ws, slug).filter(|r| !r.test_outputs.is_empty()))?;
+    if !verify_test_outputs_manifest(&build_tests_dir, &manifest_report.test_outputs) {
+        return None;
+    }
+
     let mut out = Vec::with_capacity(all_tests.len());
     for t in all_tests {
         let built_in = build_tests_dir.join(format!("{:03}.in", t.index));
-        let input_path = if built_in.is_file() {
-            built_in
-        } else {
-            match &t.source {
-                TestSource::Sample { input_rel, .. } => {
-                    let p = prob_dir.join(input_rel);
-                    if p.is_file() { p } else { return None }
-                }
-                TestSource::File { file_rel } => {
-                    let p = prob_dir.join(file_rel);
-                    if p.is_file() { p } else { return None }
-                }
-                TestSource::Generated { .. } => return None,
-            }
-        };
+        if !built_in.is_file() {
+            return None;
+        }
 
         let ans_path = if is_interactive {
             let built_ans = build_tests_dir.join(format!("{:03}.ans", t.index));
             built_ans.is_file().then_some(built_ans)
         } else {
             let built_ans = build_tests_dir.join(format!("{:03}.ans", t.index));
-            if built_ans.is_file() {
-                Some(built_ans)
-            } else if let TestSource::Sample {
-                manual_ans_rel: Some(ref ans_rel),
-                ..
-            } = t.source
-            {
-                let p = prob_dir.join(ans_rel);
-                if p.is_file() { Some(p) } else { return None }
-            } else {
+            if !built_ans.is_file() {
                 return None;
             }
+            Some(built_ans)
         };
 
         out.push(PreparedTest {
             spec: t.clone(),
-            input_path,
+            input_path: built_in,
             ans_path,
         });
     }

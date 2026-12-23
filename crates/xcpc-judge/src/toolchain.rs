@@ -1,16 +1,18 @@
 //! Native C++ toolchain detection, thin `Language` abstraction, and cached compilation.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::assets::ResolvedTestlib;
-use crate::cache::JudgeCache;
+use crate::cache::{CompiledDepEntry, CompiledDepsManifest, JudgeCache};
 use crate::error::{JudgeError, Result, io_err};
+use crate::package::file_sha256_hex_cached;
 
 /// Compiler family detected on the host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,6 +29,8 @@ pub struct DetectedCompiler {
     pub name: String,
     pub path: String,
     pub version: String,
+    #[serde(default)]
+    pub target: String,
     pub kind: CompilerKind,
 }
 
@@ -244,7 +248,7 @@ pub fn detect_toolchain(cxx_override: Option<&Path>) -> ToolchainStatus {
         if let Some(info) = probe_compiler(candidate) {
             let path_key =
                 fs::canonicalize(&info.path).unwrap_or_else(|_| PathBuf::from(&info.path));
-            let nv_key = (info.name.clone(), info.version.clone());
+            let nv_key = (info.name.clone(), info.version.clone(), info.target.clone());
             if seen_paths.insert(path_key) && seen_name_versions.insert(nv_key) {
                 compilers.push(info);
             }
@@ -457,6 +461,27 @@ pub fn validate_compiler_path(path: &Path) -> Result<DetectedCompiler> {
     Ok(info)
 }
 
+/// Fast resolution of the active compiler without probing unrelated compilers on `PATH`
+/// when `cxx_override` or `XCPC_CXX` is explicitly set.
+pub(crate) fn resolve_active_compiler_optional(
+    cxx_override: Option<&Path>,
+) -> Option<DetectedCompiler> {
+    if let Some(ov) = cxx_override
+        .map(|p| p.to_string_lossy().trim().to_owned())
+        .filter(|s| !s.is_empty())
+    {
+        return resolve_in_path(Path::new(&ov)).and_then(|found| probe_compiler(&found));
+    }
+    if let Some(env_cxx) = std::env::var("XCPC_CXX")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+    {
+        return resolve_in_path(Path::new(&env_cxx)).and_then(|found| probe_compiler(&found));
+    }
+    detect_toolchain(None).active
+}
+
 /// Resolves the active compiler or returns an error if missing / invalid override.
 pub fn resolve_active_compiler(cxx_override: Option<&Path>) -> Result<DetectedCompiler> {
     let status = detect_toolchain(cxx_override);
@@ -556,12 +581,34 @@ fn probe_compiler(path: &Path) -> Option<DetectedCompiler> {
     } else {
         CompilerKind::Other
     };
+    let target = probe_compiler_target(path);
     Some(DetectedCompiler {
         name: file_name,
         path: path.to_string_lossy().into_owned(),
         version: first_line,
+        target,
         kind,
     })
+}
+
+fn probe_compiler_target(path: &Path) -> String {
+    let mut cmd = Command::new(path);
+    cmd.arg("-dumpmachine");
+    crate::runner::configure_no_window(&mut cmd);
+    if let Ok(output) = cmd.output()
+        && output.status.success()
+    {
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        if let Some(line) = stdout
+            .lines()
+            .next()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return line.to_owned();
+        }
+    }
+    format!("{}-{}", std::env::consts::ARCH, std::env::consts::OS)
 }
 
 fn platform_install_guide() -> &'static str {
@@ -777,6 +824,307 @@ pub fn compile_cached_with_includes(
     )
 }
 
+static TMP_COUNTER: AtomicU64 = AtomicU64::new(1);
+
+fn unique_tmp_ext() -> String {
+    let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    if cfg!(windows) {
+        format!("{}.{seq}.tmp.exe", std::process::id())
+    } else {
+        format!("{}.{seq}.tmp", std::process::id())
+    }
+}
+
+/// Replaces `bin_path` with `tmp_out`, handling existing destination files on Windows.
+fn replace_binary_atomic(tmp_out: &Path, bin_path: &Path) -> std::io::Result<()> {
+    match fs::rename(tmp_out, bin_path) {
+        Ok(()) => Ok(()),
+        Err(first_err) => {
+            #[cfg(windows)]
+            {
+                if bin_path.exists() {
+                    let _ = fs::remove_file(bin_path);
+                    if fs::rename(tmp_out, bin_path).is_ok() {
+                        return Ok(());
+                    }
+                }
+            }
+            Err(first_err)
+        }
+    }
+}
+
+fn stderr_suggests_depfile_unsupported(stderr: &str) -> bool {
+    let lower = stderr.to_ascii_lowercase();
+    lower.contains("-mmd")
+        || lower.contains("-mf")
+        || lower.contains("unrecognized command-line option")
+        || lower.contains("unrecognized command line option")
+        || lower.contains("unknown argument")
+        || lower.contains("unknown option")
+        || lower.contains("unsupported option")
+}
+
+/// Parses a Make-style `.d` dependency file emitted by `-MMD -MF` / `-MM -MF`.
+///
+/// Handles POSIX paths, Windows drive letters (`C:\...`, `D:/...`), escaped spaces (`\ `),
+/// escaped Make metacharacters (`\#`, `\:`, `\$`, `$$`), and multi-line `\` continuations.
+/// Returns `None` if the depfile is empty or contains no valid `<target>: ...` rule.
+pub(crate) fn parse_depfile(content: &str) -> Option<Vec<String>> {
+    // 1. Normalize CRLF and unfold `\<newline>` continuations into logical lines.
+    let normalized = content.replace("\r\n", "\n");
+    let mut logical_lines: Vec<String> = Vec::new();
+    let mut current = String::new();
+    for line in normalized.split('\n') {
+        if let Some(prefix) = line.strip_suffix('\\') {
+            current.push_str(prefix);
+            current.push(' ');
+        } else {
+            current.push_str(line);
+            logical_lines.push(std::mem::take(&mut current));
+        }
+    }
+    if !current.is_empty() {
+        logical_lines.push(current);
+    }
+
+    let mut deps = Vec::new();
+    let mut saw_rule = false;
+
+    for raw_line in logical_lines {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let colon_idx = find_depfile_rule_colon(&raw_line)?;
+        saw_rule = true;
+        let rhs = &raw_line[colon_idx + 1..];
+        deps.extend(tokenize_depfile_paths(rhs));
+    }
+
+    saw_rule.then_some(deps)
+}
+
+/// Finds the byte index of the Make rule separator `:` in a logical depfile line,
+/// skipping escaped `\:` and Windows drive-letter colons (`C:\...` / `C:/...`).
+fn find_depfile_rule_colon(line: &str) -> Option<usize> {
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' {
+            // Skip escaped metacharacter (`\:`, `\ `, `\\`).
+            if i + 1 < bytes.len() && matches!(bytes[i + 1], b':' | b' ' | b'#' | b'$') {
+                i += 2;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+        if bytes[i] == b':' {
+            let next = bytes.get(i + 1).copied();
+            // A rule separator `:` is followed by whitespace or end of line (not `\` or `/` of a drive letter).
+            if next.is_none() || matches!(next, Some(b' ' | b'\t' | b'\r' | b'\n')) {
+                return Some(i);
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Tokenizes the dependency path list after the rule separator `:`.
+fn tokenize_depfile_paths(rhs: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let chars: Vec<char> = rhs.chars().collect();
+    let mut i = 0;
+    let mut tok = String::new();
+
+    while i < chars.len() {
+        let c = chars[i];
+        if c.is_ascii_whitespace() {
+            if !tok.is_empty() {
+                out.push(std::mem::take(&mut tok));
+            }
+            i += 1;
+            continue;
+        }
+        if c == '\\' && i + 1 < chars.len() {
+            let next = chars[i + 1];
+            match next {
+                ' ' | '#' | ':' | '$' => {
+                    tok.push(next);
+                    i += 2;
+                    continue;
+                }
+                '\\' if i + 2 < chars.len() && chars[i + 2] == ' ' => {
+                    // Escaped backslash immediately preceding an unescaped delimiter space.
+                    tok.push('\\');
+                    i += 2;
+                    continue;
+                }
+                _ => {
+                    // Preserve Windows path separator backslashes (`C:\Users\...`).
+                    tok.push('\\');
+                    i += 1;
+                    continue;
+                }
+            }
+        }
+        if c == '$' && i + 1 < chars.len() && chars[i + 1] == '$' {
+            tok.push('$');
+            i += 2;
+            continue;
+        }
+        tok.push(c);
+        i += 1;
+    }
+    if !tok.is_empty() {
+        out.push(tok);
+    }
+    out
+}
+
+fn canonical_or_self(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+fn find_ancestor_containing(start: &Path, marker: &str) -> Option<PathBuf> {
+    let mut cur = if start.is_dir() {
+        Some(start)
+    } else {
+        start.parent()
+    };
+    while let Some(dir) = cur {
+        if dir.join(marker).is_file() {
+            return Some(canonical_or_self(dir));
+        }
+        cur = dir.parent();
+    }
+    None
+}
+
+fn collect_local_roots(
+    source_disk_path: Option<&Path>,
+    extra_include_dirs: &[PathBuf],
+    testlib: Option<&ResolvedTestlib>,
+    extra_roots: &[&Path],
+) -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    let mut push_root = |p: PathBuf| {
+        let canon = canonical_or_self(&p);
+        if !roots.contains(&canon) {
+            roots.push(canon);
+        }
+    };
+
+    if let Some(src) = source_disk_path {
+        if let Some(ws_root) = find_ancestor_containing(src, "workspace.toml") {
+            push_root(ws_root);
+        }
+        if let Some(prob_root) = find_ancestor_containing(src, "problem.toml") {
+            push_root(prob_root);
+        }
+        if let Some(parent) = src.parent() {
+            push_root(parent.to_path_buf());
+        }
+    }
+    for dir in extra_include_dirs {
+        push_root(dir.clone());
+    }
+    if let Some(ResolvedTestlib::UserFile { include_dir, .. }) = testlib {
+        push_root(include_dir.clone());
+    }
+    for root in extra_roots {
+        if let Some(ws_root) = find_ancestor_containing(root, "workspace.toml") {
+            push_root(ws_root);
+        }
+        push_root((*root).to_path_buf());
+    }
+    roots
+}
+
+fn build_deps_manifest(
+    raw_dep_paths: &[String],
+    cwd: Option<&Path>,
+    local_roots: &[PathBuf],
+    cache_root: &Path,
+    exclude_primary: &[PathBuf],
+) -> Option<CompiledDepsManifest> {
+    let canon_cache_root = canonical_or_self(cache_root);
+    let canon_primary: HashSet<PathBuf> = exclude_primary
+        .iter()
+        .map(|p| canonical_or_self(p))
+        .collect();
+
+    let mut by_path: BTreeMap<String, String> = BTreeMap::new();
+    for raw in raw_dep_paths {
+        let candidate = Path::new(raw);
+        let resolved = if candidate.is_absolute() {
+            candidate.to_path_buf()
+        } else if let Some(base) = cwd {
+            base.join(candidate)
+        } else {
+            candidate.to_path_buf()
+        };
+        let Ok(canon) = fs::canonicalize(&resolved) else {
+            return None;
+        };
+        if canon_primary.contains(&canon) || canon.starts_with(&canon_cache_root) {
+            continue;
+        }
+        if !local_roots.iter().any(|root| canon.starts_with(root)) {
+            // Exclude system headers outside the workspace/problem directory.
+            continue;
+        }
+        let (_, sha256) = file_sha256_hex_cached(&canon).ok()?;
+        let key_str = xcpc_storage::strip_verbatim_prefix(&canon)
+            .to_string_lossy()
+            .into_owned();
+        by_path.insert(key_str, sha256);
+    }
+
+    let deps = by_path
+        .into_iter()
+        .map(|(path, sha256)| CompiledDepEntry { path, sha256 })
+        .collect();
+    Some(CompiledDepsManifest {
+        version: CompiledDepsManifest::VERSION,
+        deps,
+    })
+}
+
+fn validate_deps_manifest(manifest: &CompiledDepsManifest) -> bool {
+    if manifest.version != CompiledDepsManifest::VERSION {
+        return false;
+    }
+    for dep in &manifest.deps {
+        let Ok((_, current_sha)) = file_sha256_hex_cached(Path::new(&dep.path)) else {
+            return false;
+        };
+        if current_sha != dep.sha256 {
+            return false;
+        }
+    }
+    true
+}
+
+fn effective_binary_hash(base_key: &str, manifest: &CompiledDepsManifest) -> String {
+    if manifest.deps.is_empty() {
+        return base_key.to_owned();
+    }
+    let mut hasher = Sha256::new();
+    hasher.update(b"xcpc-judge-bin-deps-v1\0");
+    hasher.update(base_key.as_bytes());
+    hasher.update(b"\0");
+    for dep in &manifest.deps {
+        hasher.update(dep.path.as_bytes());
+        hasher.update(b"\0");
+        hasher.update(dep.sha256.as_bytes());
+        hasher.update(b"\0");
+    }
+    format!("{:x}", hasher.finalize())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn compile_cached_inner(
     cache: &JudgeCache,
@@ -798,12 +1146,24 @@ fn compile_cached_inner(
     hasher.update(b"\0");
     hasher.update(compiler.version.as_bytes());
     hasher.update(b"\0");
+    hasher.update(compiler.target.as_bytes());
+    hasher.update(b"\0");
     for f in flags {
         hasher.update(f.as_bytes());
         hasher.update(b"\0");
     }
     hasher.update(testlib.content_hash().as_bytes());
     hasher.update(b"\0");
+    if let Some(p) = source_disk_path {
+        let canon = canonical_or_self(p);
+        hasher.update(canon.to_string_lossy().as_bytes());
+    }
+    hasher.update(b"\0");
+    for dir in extra_include_dirs {
+        let canon = canonical_or_self(dir);
+        hasher.update(canon.to_string_lossy().as_bytes());
+        hasher.update(b"\0");
+    }
     if !extra_hash_salt.is_empty() {
         hasher.update(extra_hash_salt);
         hasher.update(b"\0");
@@ -816,10 +1176,13 @@ fn compile_cached_inner(
     } else {
         cache.binary_path(&key)
     };
-    if bin_path.is_file() {
+    if bin_path.is_file()
+        && let Some(manifest) = cache.get_binary_deps(&key, use_sanitizer_dir)
+        && validate_deps_manifest(&manifest)
+    {
         return Ok(CompileResult {
             binary_path: bin_path,
-            binary_hash: key,
+            binary_hash: effective_binary_hash(&key, &manifest),
             cache_hit: true,
             stderr: String::new(),
         });
@@ -862,34 +1225,51 @@ fn compile_cached_inner(
 
     let src_to_compile = xcpc_storage::strip_verbatim_prefix(&src_to_compile);
     let inc_dir = xcpc_storage::strip_verbatim_prefix(&inc_dir);
-    let tmp_ext = if cfg!(windows) {
-        format!("{}.tmp.exe", std::process::id())
-    } else {
-        format!("{}.tmp", std::process::id())
-    };
-    let tmp_out = xcpc_storage::strip_verbatim_prefix(&bin_path.with_extension(tmp_ext));
-    let mut cmd = Command::new(&compiler.path);
-    crate::runner::configure_no_window(&mut cmd);
-    for f in flags {
-        cmd.arg(f);
-    }
-    cmd.arg("-I").arg(&inc_dir);
-    for dir in extra_include_dirs {
-        cmd.arg("-I").arg(xcpc_storage::strip_verbatim_prefix(dir));
-    }
-    if let Some(parent) = src_to_compile.parent() {
-        cmd.arg("-I").arg(parent);
-    }
-    cmd.arg(&src_to_compile).arg("-o").arg(&tmp_out);
+    let tmp_out = xcpc_storage::strip_verbatim_prefix(&bin_path.with_extension(unique_tmp_ext()));
+    let dep_file = xcpc_storage::strip_verbatim_prefix(&tmp_dir.path().join("deps.d"));
 
-    let output = cmd.output().map_err(|e| CompileFailure {
+    let build_cmd = |with_depfile: bool| {
+        let mut cmd = Command::new(&compiler.path);
+        crate::runner::configure_no_window(&mut cmd);
+        for f in flags {
+            cmd.arg(f);
+        }
+        if with_depfile {
+            cmd.arg("-MMD").arg("-MF").arg(&dep_file);
+        }
+        cmd.arg("-I").arg(&inc_dir);
+        for dir in extra_include_dirs {
+            cmd.arg("-I").arg(xcpc_storage::strip_verbatim_prefix(dir));
+        }
+        if let Some(parent) = src_to_compile.parent() {
+            cmd.arg("-I").arg(parent);
+        }
+        cmd.arg(&src_to_compile).arg("-o").arg(&tmp_out);
+        cmd
+    };
+
+    let mut used_depfile = true;
+    let mut output = build_cmd(true).output().map_err(|e| CompileFailure {
         target: target_label.to_owned(),
         source_path: source_path_for_display.to_owned(),
         stderr: io_err(format!("spawn compiler {}", compiler.path), e).to_string(),
         diagnostics: vec![],
     })?;
 
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let mut stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    if !output.status.success() && stderr_suggests_depfile_unsupported(&stderr) {
+        let _ = fs::remove_file(&tmp_out);
+        let _ = fs::remove_file(&dep_file);
+        used_depfile = false;
+        output = build_cmd(false).output().map_err(|e| CompileFailure {
+            target: target_label.to_owned(),
+            source_path: source_path_for_display.to_owned(),
+            stderr: io_err(format!("spawn compiler {}", compiler.path), e).to_string(),
+            diagnostics: vec![],
+        })?;
+        stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    }
+
     if !output.status.success() {
         let _ = fs::remove_file(&tmp_out);
         let diagnostics = parse_compiler_diagnostics(&stderr);
@@ -901,23 +1281,50 @@ fn compile_cached_inner(
         });
     }
 
-    if let Err(e) = fs::rename(&tmp_out, &bin_path) {
-        // Another thread may have compiled the exact same hash concurrently.
-        if !bin_path.is_file() {
-            let _ = fs::remove_file(&tmp_out);
-            return Err(CompileFailure {
-                target: target_label.to_owned(),
-                source_path: source_path_for_display.to_owned(),
-                stderr: format!("cache binary rename failed: {e}"),
-                diagnostics: vec![],
-            });
-        }
+    let manifest = if used_depfile {
+        let local_roots =
+            collect_local_roots(source_disk_path, extra_include_dirs, Some(testlib), &[]);
+        fs::read_to_string(&dep_file)
+            .ok()
+            .and_then(|raw| parse_depfile(&raw))
+            .and_then(|tokens| {
+                build_deps_manifest(
+                    &tokens,
+                    None,
+                    &local_roots,
+                    cache.root(),
+                    std::slice::from_ref(&src_to_compile),
+                )
+            })
+    } else {
+        None
+    };
+
+    if let Err(e) = replace_binary_atomic(&tmp_out, &bin_path) {
         let _ = fs::remove_file(&tmp_out);
+        return Err(CompileFailure {
+            target: target_label.to_owned(),
+            source_path: source_path_for_display.to_owned(),
+            stderr: format!("cache binary rename failed: {e}"),
+            diagnostics: vec![],
+        });
     }
+
+    let binary_hash = if let Some(ref m) = manifest
+        && cache.put_binary_deps(&key, use_sanitizer_dir, m).is_ok()
+    {
+        effective_binary_hash(&key, m)
+    } else {
+        // Uncached fallback: ensure no stale manifest can cause a false hit on future lookups.
+        cache.remove_binary_deps(&key, use_sanitizer_dir);
+        file_sha256_hex_cached(&bin_path)
+            .map(|(_, h)| h)
+            .unwrap_or_else(|_| key.clone())
+    };
 
     Ok(CompileResult {
         binary_path: bin_path,
-        binary_hash: key,
+        binary_hash,
         cache_hit: false,
         stderr,
     })
@@ -1119,10 +1526,18 @@ fn compile_linked_cached_inner(
     hasher.update(b"\0");
     hasher.update(compiler.version.as_bytes());
     hasher.update(b"\0");
+    hasher.update(compiler.target.as_bytes());
+    hasher.update(b"\0");
     for f in flags {
         hasher.update(f.as_bytes());
         hasher.update(b"\0");
     }
+    hasher.update(
+        canonical_or_self(&grader.problem_dir)
+            .to_string_lossy()
+            .as_bytes(),
+    );
+    hasher.update(b"\0");
     hasher.update(grader.grader_rel.as_bytes());
     hasher.update(b"\0");
     hasher.update((grader.grader_bytes.len() as u64).to_le_bytes());
@@ -1135,6 +1550,12 @@ fn compile_linked_cached_inner(
         hasher.update(hdr_bytes);
         hasher.update(b"\0");
     }
+    hasher.update(
+        canonical_or_self(solution_disk_path)
+            .to_string_lossy()
+            .as_bytes(),
+    );
+    hasher.update(b"\0");
     hasher.update((solution_bytes.len() as u64).to_le_bytes());
     hasher.update(solution_bytes);
     let key = format!("{:x}", hasher.finalize());
@@ -1144,27 +1565,27 @@ fn compile_linked_cached_inner(
     } else {
         cache.binary_path(&key)
     };
-    if bin_path.is_file() {
+    if bin_path.is_file()
+        && let Some(manifest) = cache.get_binary_deps(&key, use_sanitizer_dir)
+        && validate_deps_manifest(&manifest)
+    {
         return Ok(CompileResult {
             binary_path: bin_path,
-            binary_hash: key,
+            binary_hash: effective_binary_hash(&key, &manifest),
             cache_hit: true,
             stderr: String::new(),
         });
     }
 
-    let tmp_ext = if cfg!(windows) {
-        format!("{}.tmp.exe", std::process::id())
-    } else {
-        format!("{}.tmp", std::process::id())
-    };
-    let tmp_out = xcpc_storage::strip_verbatim_prefix(&bin_path.with_extension(tmp_ext));
-
-    let mut cmd = Command::new(&compiler.path);
-    crate::runner::configure_no_window(&mut cmd);
-    for f in flags {
-        cmd.arg(f);
-    }
+    let tmp_dir = tempfile::tempdir().map_err(|e| CompileFailure {
+        target: target_label.to_owned(),
+        source_path: solution_display_path.to_owned(),
+        stderr: format!("create temp dir: {e}"),
+        diagnostics: vec![],
+    })?;
+    let tmp_out = xcpc_storage::strip_verbatim_prefix(&bin_path.with_extension(unique_tmp_ext()));
+    let sol_dep_file = xcpc_storage::strip_verbatim_prefix(&tmp_dir.path().join("sol.d"));
+    let grader_dep_file = xcpc_storage::strip_verbatim_prefix(&tmp_dir.path().join("grader.d"));
 
     // Run inside `problem_dir` with relative source paths whenever `solution_disk_path` is
     // inside `problem_dir`, so compiler diagnostics preserve clean relative paths like
@@ -1173,34 +1594,63 @@ fn compile_linked_cached_inner(
         .strip_prefix(&grader.problem_dir)
         .ok()
         .map(|p| p.to_path_buf());
-    if let Some(rel_sol) = rel_sol {
-        cmd.current_dir(xcpc_storage::strip_verbatim_prefix(&grader.problem_dir));
-        cmd.arg("-I")
-            .arg("grader")
-            .arg(&grader.grader_rel)
-            .arg(&rel_sol)
-            .arg("-o")
-            .arg(&tmp_out);
-    } else {
-        let grader_dir_arg = xcpc_storage::strip_verbatim_prefix(&grader.grader_dir);
-        let grader_src_arg = xcpc_storage::strip_verbatim_prefix(&grader.grader_path);
-        let sol_src_arg = xcpc_storage::strip_verbatim_prefix(solution_disk_path);
-        cmd.arg("-I")
-            .arg(&grader_dir_arg)
-            .arg(&grader_src_arg)
-            .arg(&sol_src_arg)
-            .arg("-o")
-            .arg(&tmp_out);
-    }
+    let run_cwd = rel_sol
+        .as_ref()
+        .map(|_| xcpc_storage::strip_verbatim_prefix(&grader.problem_dir));
 
-    let output = cmd.output().map_err(|e| CompileFailure {
+    let build_cmd = |with_depfile: bool| {
+        let mut cmd = Command::new(&compiler.path);
+        crate::runner::configure_no_window(&mut cmd);
+        for f in flags {
+            cmd.arg(f);
+        }
+        if with_depfile {
+            cmd.arg("-MMD").arg("-MF").arg(&sol_dep_file);
+        }
+        if let Some(ref rel_sol) = rel_sol {
+            cmd.current_dir(xcpc_storage::strip_verbatim_prefix(&grader.problem_dir));
+            cmd.arg("-I")
+                .arg("grader")
+                .arg(&grader.grader_rel)
+                .arg(rel_sol)
+                .arg("-o")
+                .arg(&tmp_out);
+        } else {
+            let grader_dir_arg = xcpc_storage::strip_verbatim_prefix(&grader.grader_dir);
+            let grader_src_arg = xcpc_storage::strip_verbatim_prefix(&grader.grader_path);
+            let sol_src_arg = xcpc_storage::strip_verbatim_prefix(solution_disk_path);
+            cmd.arg("-I")
+                .arg(&grader_dir_arg)
+                .arg(&grader_src_arg)
+                .arg(&sol_src_arg)
+                .arg("-o")
+                .arg(&tmp_out);
+        }
+        cmd
+    };
+
+    let mut used_depfile = true;
+    let mut output = build_cmd(true).output().map_err(|e| CompileFailure {
         target: target_label.to_owned(),
         source_path: solution_display_path.to_owned(),
         stderr: io_err(format!("spawn compiler {}", compiler.path), e).to_string(),
         diagnostics: vec![],
     })?;
 
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let mut stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    if !output.status.success() && stderr_suggests_depfile_unsupported(&stderr) {
+        let _ = fs::remove_file(&tmp_out);
+        let _ = fs::remove_file(&sol_dep_file);
+        used_depfile = false;
+        output = build_cmd(false).output().map_err(|e| CompileFailure {
+            target: target_label.to_owned(),
+            source_path: solution_display_path.to_owned(),
+            stderr: io_err(format!("spawn compiler {}", compiler.path), e).to_string(),
+            diagnostics: vec![],
+        })?;
+        stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    }
+
     if !output.status.success() {
         let _ = fs::remove_file(&tmp_out);
         let diagnostics = parse_compiler_diagnostics(&stderr);
@@ -1212,22 +1662,87 @@ fn compile_linked_cached_inner(
         });
     }
 
-    if let Err(e) = fs::rename(&tmp_out, &bin_path) {
-        if !bin_path.is_file() {
-            let _ = fs::remove_file(&tmp_out);
-            return Err(CompileFailure {
-                target: target_label.to_owned(),
-                source_path: solution_display_path.to_owned(),
-                stderr: format!("cache binary rename failed: {e}"),
-                diagnostics: vec![],
-            });
+    let manifest = if used_depfile {
+        // Because GCC/Clang overwrite `-MF` with the last translation unit (`solution`),
+        // also run preprocessor-only `-MM -MF` on `grader` so headers included only by
+        // `grader.cpp` are tracked too.
+        let mut grader_cmd = Command::new(&compiler.path);
+        crate::runner::configure_no_window(&mut grader_cmd);
+        for f in flags {
+            grader_cmd.arg(f);
         }
+        grader_cmd.arg("-MM").arg("-MF").arg(&grader_dep_file);
+        if let Some(ref cwd) = run_cwd {
+            grader_cmd.current_dir(cwd);
+            grader_cmd.arg("-I").arg("grader").arg(&grader.grader_rel);
+        } else {
+            let grader_dir_arg = xcpc_storage::strip_verbatim_prefix(&grader.grader_dir);
+            let grader_src_arg = xcpc_storage::strip_verbatim_prefix(&grader.grader_path);
+            grader_cmd
+                .arg("-I")
+                .arg(&grader_dir_arg)
+                .arg(&grader_src_arg);
+        }
+        let grader_ok = grader_cmd.output().is_ok_and(|o| o.status.success());
+
+        let local_roots = collect_local_roots(
+            Some(solution_disk_path),
+            &[],
+            None,
+            &[grader.problem_dir.as_path(), grader.grader_dir.as_path()],
+        );
+        let sol_tokens = fs::read_to_string(&sol_dep_file)
+            .ok()
+            .and_then(|raw| parse_depfile(&raw));
+        let grader_tokens = if grader_ok {
+            fs::read_to_string(&grader_dep_file)
+                .ok()
+                .and_then(|raw| parse_depfile(&raw))
+        } else {
+            None
+        };
+        if let (Some(mut tokens), Some(g_tokens)) = (sol_tokens, grader_tokens) {
+            tokens.extend(g_tokens);
+            let exclude_primary =
+                vec![grader.grader_path.clone(), solution_disk_path.to_path_buf()];
+            build_deps_manifest(
+                &tokens,
+                run_cwd.as_deref(),
+                &local_roots,
+                cache.root(),
+                &exclude_primary,
+            )
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    if let Err(e) = replace_binary_atomic(&tmp_out, &bin_path) {
         let _ = fs::remove_file(&tmp_out);
+        return Err(CompileFailure {
+            target: target_label.to_owned(),
+            source_path: solution_display_path.to_owned(),
+            stderr: format!("cache binary rename failed: {e}"),
+            diagnostics: vec![],
+        });
     }
+
+    let binary_hash = if let Some(ref m) = manifest
+        && cache.put_binary_deps(&key, use_sanitizer_dir, m).is_ok()
+    {
+        effective_binary_hash(&key, m)
+    } else {
+        cache.remove_binary_deps(&key, use_sanitizer_dir);
+        file_sha256_hex_cached(&bin_path)
+            .map(|(_, h)| h)
+            .unwrap_or_else(|_| key.clone())
+    };
 
     Ok(CompileResult {
         binary_path: bin_path,
-        binary_hash: key,
+        binary_hash,
         cache_hit: false,
         stderr,
     })
@@ -1318,5 +1833,125 @@ mod install_command_tests {
             .filter_map(|p| p.file_name().and_then(|n| n.to_str()).map(str::to_owned))
             .collect();
         assert_eq!(found, ["g++-15", "g++-14", "g++-12"]);
+    }
+}
+
+#[cfg(test)]
+mod depfile_tests {
+    use super::*;
+
+    #[test]
+    fn parse_depfile_handles_posix_paths_and_multiline_continuations() {
+        let dep = "/tmp/cache/bin/abc.tmp: /work/prob/solutions/std.cpp \\\n  /work/prob/solutions/helper.h \\\n  /work/prob/resources/defs.h\n";
+        let parsed = parse_depfile(dep).expect("valid posix depfile");
+        assert_eq!(
+            parsed,
+            vec![
+                "/work/prob/solutions/std.cpp",
+                "/work/prob/solutions/helper.h",
+                "/work/prob/resources/defs.h",
+            ]
+        );
+    }
+
+    #[test]
+    fn parse_depfile_handles_windows_drive_letters_and_crlf() {
+        let dep = "C:\\Users\\Alice\\cache\\abc.exe: C:\\Users\\Alice\\prob\\std.cpp \\\r\n  C:\\Users\\Alice\\prob\\helper.h \\\r\n  D:/shared/inc/defs.h\r\n";
+        let parsed = parse_depfile(dep).expect("valid windows depfile");
+        assert_eq!(
+            parsed,
+            vec![
+                "C:\\Users\\Alice\\prob\\std.cpp",
+                "C:\\Users\\Alice\\prob\\helper.h",
+                "D:/shared/inc/defs.h",
+            ]
+        );
+    }
+
+    #[test]
+    fn parse_depfile_handles_escaped_spaces_and_special_chars() {
+        let dep = "/tmp/my\\ dir/out: /tmp/my\\ dir/std.cpp /tmp/my\\ dir/my\\ helper.h C:\\My\\ Project\\inc\\a\\#1.h /tmp/$$var.h\n";
+        let parsed = parse_depfile(dep).expect("valid escaped-space depfile");
+        assert_eq!(
+            parsed,
+            vec![
+                "/tmp/my dir/std.cpp",
+                "/tmp/my dir/my helper.h",
+                "C:\\My Project\\inc\\a#1.h",
+                "/tmp/$var.h",
+            ]
+        );
+    }
+
+    #[test]
+    fn parse_depfile_rejects_malformed_or_empty_input() {
+        assert_eq!(parse_depfile(""), None);
+        assert_eq!(parse_depfile("   \n# comment only\n"), None);
+        assert_eq!(parse_depfile("no colon anywhere on this line"), None);
+        assert_eq!(parse_depfile("C:\\drive\\only\\without\\rule"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn compile_cached_falls_back_to_uncached_when_mmd_unsupported() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let Some(real_cc) = detect_toolchain(None).active else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let cache = JudgeCache::open(dir.path().join("cache")).unwrap();
+
+        // Create a wrapper compiler script that rejects `-MMD` and delegates everything else.
+        let wrapper = dir.path().join("no-mmd-cxx");
+        let script = format!(
+            "#!/bin/sh\nfor arg in \"$@\"; do\n  if [ \"$arg\" = \"-MMD\" ]; then\n    echo \"error: unrecognized command-line option '-MMD'\" >&2\n    exit 1\n  fi\ndone\nexec \"{}\" \"$@\"\n",
+            real_cc.path
+        );
+        fs::write(&wrapper, script).unwrap();
+        let mut perms = fs::metadata(&wrapper).unwrap().permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&wrapper, perms).unwrap();
+
+        let fake_compiler = DetectedCompiler {
+            name: "no-mmd-cxx".to_owned(),
+            path: wrapper.to_string_lossy().into_owned(),
+            version: format!("wrapper({})", real_cc.version),
+            target: real_cc.target.clone(),
+            kind: CompilerKind::Other,
+        };
+
+        let src_path = dir.path().join("main.cpp");
+        let src_bytes = b"int main() { return 0; }\n";
+        fs::write(&src_path, src_bytes).unwrap();
+        let testlib = crate::assets::resolve_testlib(dir.path(), dir.path());
+
+        let r1 = compile_cached(
+            &cache,
+            &fake_compiler,
+            SourceLanguage::Cpp { std: CppStd::Cpp20 },
+            "main",
+            "main.cpp",
+            src_bytes,
+            Some(&src_path),
+            &testlib,
+        )
+        .expect("fallback compile without -MMD should succeed");
+        assert!(!r1.cache_hit);
+        assert!(r1.binary_path.is_file());
+
+        // Second call must NOT claim cache hit because no depfile manifest was written.
+        let r2 = compile_cached(
+            &cache,
+            &fake_compiler,
+            SourceLanguage::Cpp { std: CppStd::Cpp20 },
+            "main",
+            "main.cpp",
+            src_bytes,
+            Some(&src_path),
+            &testlib,
+        )
+        .expect("second fallback compile should also succeed");
+        assert!(!r2.cache_hit);
     }
 }

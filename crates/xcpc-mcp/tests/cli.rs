@@ -919,7 +919,10 @@ fn seed_verified_report(ws_root: &std::path::Path, slug: &str) {
     let ws = xcpc_storage::Workspace::open(ws_root, false).unwrap();
     let hash = xcpc_judge::compute_package_hash(&ws, slug).unwrap();
     let path = xcpc_judge::verified_report_path_for(&ws, slug);
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let tests_dir = path.parent().unwrap().join("tests");
+    fs::create_dir_all(&tests_dir).unwrap();
+    let sample = b"1 2\n";
+    fs::write(tests_dir.join("001.in"), sample).unwrap();
     let report = xcpc_judge::BuildReport {
         problem_id: slug.to_owned(),
         package_hash: hash,
@@ -941,6 +944,11 @@ fn seed_verified_report(ws_root: &std::path::Path, slug: &str) {
         dirty_inputs: Vec::new(),
         self_tests: Vec::new(),
         tests: Vec::new(),
+        test_outputs: vec![xcpc_judge::TestOutputEntry {
+            relative_name: "001.in".to_owned(),
+            size_bytes: sample.len() as u64,
+            sha256: xcpc_storage::content_hash(sample),
+        }],
         solutions: Vec::new(),
         matrix: Vec::new(),
         gates: Vec::new(),

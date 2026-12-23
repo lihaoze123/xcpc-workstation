@@ -5,7 +5,6 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
@@ -504,10 +503,6 @@ fn contest_audit_aggregates_statuses_warnings_lint_and_markdown() {
     // Mutate prob-stale to make it Stale.
     fs::write(ws.root().join("problems/prob-stale/samples/01.in"), "2 3\n").unwrap();
 
-    // Create a large test file (> 1 KiB threshold in custom AuditOptions) in prob-fresh build dir.
-    let big_in = ws.root().join("build/problems/prob-fresh/tests/099.in");
-    fs::write(&big_in, vec![b'a'; 2048]).unwrap();
-
     // Inject mock xcpc-lint findings for prob-stmt.
     let mut lint_map = BTreeMap::new();
     lint_map.insert(
@@ -525,7 +520,7 @@ fn contest_audit_aggregates_statuses_warnings_lint_and_markdown() {
     );
 
     let audit_opts = AuditOptions {
-        max_single_file_bytes: 1024, // trigger large_test_file warning on 2048-byte file
+        max_single_file_bytes: 1, // trigger large_test_file warning on built test files without tampering tests/
         max_cumulative_std_ms: 30_000,
         lint_by_problem: lint_map,
     };
@@ -546,7 +541,7 @@ fn contest_audit_aggregates_statuses_warnings_lint_and_markdown() {
     assert_eq!(row_a.independent_ac_count, 1);
     assert_eq!(row_a.wrong_solution_count, 1);
     assert_eq!(row_a.validator_self_test, SelfTestAuditStatus::Passed);
-    assert!(row_a.max_test_file_bytes >= 2048);
+    assert!(row_a.max_test_file_bytes > 1);
     assert!(
         row_a
             .risk_flags
@@ -578,11 +573,8 @@ fn contest_audit_aggregates_statuses_warnings_lint_and_markdown() {
     assert!(md.contains("比赛检查报告"));
     assert!(md.contains("prob-fresh"));
     assert!(md.contains("prob-stale"));
-    assert!(md.contains("099.in"), "{md}");
+    assert!(md.contains(".in"), "{md}");
     assert!(!md.contains("large_test_file"), "{md}");
-
-    // Clean up temporary big file check.
-    assert!(Path::new(&big_in).exists());
 }
 
 #[test]

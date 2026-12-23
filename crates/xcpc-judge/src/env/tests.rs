@@ -18,6 +18,7 @@ fn fake_compiler(path: &str, version: &str) -> DetectedCompiler {
         name: "g++".to_owned(),
         path: path.to_owned(),
         version: version.to_owned(),
+        target: "x86_64-linux-gnu".to_owned(),
         kind: CompilerKind::Gpp,
     }
 }

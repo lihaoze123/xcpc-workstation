@@ -748,7 +748,11 @@ fn freeze_contest_succeeds_with_warnings_outputs_pdfs_excludes_package_files_and
     // Seed a fresh strict-verified report matching `a`'s package hash, then freeze succeeds.
     let pkg_hash = xcpc_judge::compute_package_hash(&ws, "a").unwrap();
     let verified_path = xcpc_judge::verified_report_path_for(&ws, "a");
-    fs::create_dir_all(verified_path.parent().unwrap()).unwrap();
+    let build_dir = verified_path.parent().unwrap();
+    let tests_dir = build_dir.join("tests");
+    fs::create_dir_all(&tests_dir).unwrap();
+    let sample = b"1 2\n";
+    fs::write(tests_dir.join("001.in"), sample).unwrap();
     let verified_report = xcpc_judge::BuildReport {
         problem_id: "a".to_owned(),
         package_hash: pkg_hash,
@@ -770,6 +774,11 @@ fn freeze_contest_succeeds_with_warnings_outputs_pdfs_excludes_package_files_and
         dirty_inputs: Vec::new(),
         self_tests: Vec::new(),
         tests: Vec::new(),
+        test_outputs: vec![xcpc_judge::TestOutputEntry {
+            relative_name: "001.in".to_owned(),
+            size_bytes: sample.len() as u64,
+            sha256: xcpc_storage::content_hash(sample),
+        }],
         solutions: Vec::new(),
         matrix: Vec::new(),
         gates: Vec::new(),

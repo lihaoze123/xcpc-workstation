@@ -225,6 +225,14 @@ pub struct DirtyInputIssue {
     pub missing_trailing_newline: bool,
 }
 
+/// One materialized test artifact (`.in` or `.ans`) recorded in [`BuildReport::test_outputs`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TestOutputEntry {
+    pub relative_name: String,
+    pub size_bytes: u64,
+    pub sha256: String,
+}
+
 /// Full structured report written atomically to `build/problems/<slug>/report.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BuildReport {
@@ -270,6 +278,9 @@ pub struct BuildReport {
     pub self_tests: Vec<SelfTestResult>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tests: Vec<TestSummary>,
+    /// Sorted manifest of materialized `.in` / `.ans` files under `build/problems/<slug>/tests/`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub test_outputs: Vec<TestOutputEntry>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub solutions: Vec<SolutionSummary>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

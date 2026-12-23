@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use rayon::prelude::*;
@@ -17,14 +17,15 @@ use crate::cache::{JudgeCache, write_atomic};
 use crate::error::{JudgeError, Result, io_err};
 use crate::package::{
     CheckerSpec, DiscoveredSolution, ExpandedTest, TestSource, build_dir_for, check_dirty_inputs,
-    compute_package_hash_in, contest_limits_key, discover_solutions, effective_run_limits,
-    expand_tests, find_generator_source, find_grader_headers, find_grader_source,
-    find_interactor_source, find_validator_source, has_explicit_checker, load_latest_report,
-    report_path_for, resolve_checker_spec, verified_report_path_in,
+    collect_test_outputs_manifest, compute_package_hash_in_with_compiler, contest_limits_key,
+    discover_solutions, effective_run_limits, expand_tests, find_generator_source,
+    find_grader_headers, find_grader_source, find_interactor_source, find_validator_source,
+    has_explicit_checker, load_latest_report, report_path_for, resolve_checker_spec,
+    verified_report_path_in,
 };
 use crate::report::{
     BuildMode, BuildReport, GateResult, GateStatus, InteractionTranscript, MatrixCell,
-    ProgressEvent, SafetyMargin, SelfTestResult, SolutionSummary, TestSummary,
+    ProgressEvent, SafetyMargin, SelfTestResult, SolutionSummary, TestOutputEntry, TestSummary,
 };
 use crate::runner::{
     RunLimits, RunOutcome, Verdict, run_checker_with_score, run_multi_run_interactive,
@@ -502,9 +503,16 @@ pub fn build_package(
 
     let problem = ws.load_problem(slug)?;
     let prob_dir = ws.resolve(&problem.dir)?;
+    let build_root = build_dir_for(ws, slug);
+    fs::create_dir_all(&build_root)
+        .map_err(|e| io_err(format!("create build dir {}", build_root.display()), e))?;
+    let lock_path = build_root.join(".build.lock");
+    let _build_lock = acquire_problem_build_lock(&lock_path)?;
+
     let limits_key = contest_limits_key(ws, slug, opts.contest.as_deref())?;
-    let mut package_hash = compute_package_hash_in(ws, slug, limits_key.as_deref())?;
     let compiler = resolve_active_compiler(opts.cxx_override.as_deref())?;
+    let mut package_hash =
+        compute_package_hash_in_with_compiler(ws, slug, limits_key.as_deref(), Some(&compiler))?;
     let cache = match &opts.cache_dir {
         Some(dir) => JudgeCache::open(dir)?,
         None => JudgeCache::open_default()?,
@@ -792,6 +800,7 @@ pub fn build_package(
             dirty_inputs,
             self_tests: vec![],
             tests: vec![],
+            test_outputs: vec![],
             solutions: vec![],
             matrix: vec![],
             gates,
@@ -855,14 +864,20 @@ pub fn build_package(
 
     check_cancel()?;
 
-    // Phase 4: Materialize test inputs into `build/problems/<slug>/tests/` in parallel.
-    let build_tests_dir = build_dir_for(ws, slug).join("tests");
-    fs::create_dir_all(&build_tests_dir).map_err(|e| {
-        io_err(
-            format!("create build tests dir {}", build_tests_dir.display()),
-            e,
-        )
-    })?;
+    // Phase 4: Materialize test inputs into a temporary staging directory under
+    // `build/problems/<slug>/` in parallel, swapping into `tests/` atomically only after
+    // full builds succeed so interrupted or subset runs never mutate `tests/` in place.
+    let build_tests_dir = build_root.join("tests");
+    let staging_dir = tempfile::Builder::new()
+        .prefix(".tests-staging-")
+        .tempdir_in(&build_root)
+        .map_err(|e| {
+            io_err(
+                format!("create staging tests dir in {}", build_root.display()),
+                e,
+            )
+        })?;
+    let staging_tests_dir = staging_dir.path().to_path_buf();
 
     let total_gen = selected_tests.len();
     let done_gen = AtomicUsize::new(0);
@@ -872,7 +887,7 @@ pub fn build_package(
             .map(|t| {
                 let res = materialize_test(
                     &prob_dir,
-                    &build_tests_dir,
+                    &staging_tests_dir,
                     t,
                     &compiled,
                     &cache,
@@ -990,10 +1005,11 @@ pub fn build_package(
     let mut existing_sample_in_hashes = collect_existing_sample_input_hashes(&prob_dir);
     let mut next_sample_num = next_available_sample_number(&prob_dir);
     let mut wrote_back_sample = false;
+    let mut main_all_ac = true;
 
     for (idx, mt) in mat_tests.iter().enumerate() {
         check_cancel()?;
-        let out_path = build_tests_dir.join(format!("{:03}.ans", mt.spec.index));
+        let out_path = staging_tests_dir.join(format!("{:03}.ans", mt.spec.index));
 
         let (
             cell_verdict,
@@ -1158,6 +1174,9 @@ pub fn build_package(
             )
         };
 
+        if cell_verdict != Verdict::AC {
+            main_all_ac = false;
+        }
         let repro = (!cell_verdict.is_ok()).then(|| {
             format!(
                 "xcpc package build {slug} --tests {} --solutions {}",
@@ -1954,8 +1973,30 @@ pub fn build_package(
     // If `sample = true` wrote new files into `samples/`, recompute `package_hash` so the
     // persisted report matches the post-writeback package contents on disk.
     if wrote_back_sample {
-        package_hash = compute_package_hash_in(ws, slug, limits_key.as_deref())?;
+        package_hash = compute_package_hash_in_with_compiler(
+            ws,
+            slug,
+            limits_key.as_deref(),
+            Some(&compiler),
+        )?;
     }
+
+    // Atomically publish staged `.in` / `.ans` outputs to `build/problems/<slug>/tests/`
+    // only on full builds where all selected tests succeeded (and all gates passed in Verify).
+    // Subset debug runs and failed builds leave any existing `tests/` directory untouched.
+    let should_publish_tests =
+        !is_subset && all_validator_ok && main_all_ac && (opts.mode == BuildMode::Debug || ok);
+    let test_outputs: Vec<TestOutputEntry> = if should_publish_tests {
+        let manifest = collect_test_outputs_manifest(staging_dir.path())?;
+        let staging_path = staging_dir.keep();
+        if let Err(e) = swap_dir_atomic(&staging_path, &build_tests_dir) {
+            let _ = fs::remove_dir_all(&staging_path);
+            return Err(e);
+        }
+        manifest
+    } else {
+        Vec::new()
+    };
 
     // P0-2: During subset runs, preserve untouched `(test_index, solution)` cells from the
     // previous report with `stale = true` so subset runs never wipe out the matrix overview.
@@ -1998,6 +2039,7 @@ pub fn build_package(
         dirty_inputs,
         self_tests,
         tests: test_summaries,
+        test_outputs,
         solutions: solution_summaries,
         matrix: matrix_cells,
         gates,
@@ -2010,6 +2052,65 @@ pub fn build_package(
     persist_report(ws, slug, limits_key.as_deref(), &report)?;
     emit(ProgressEvent::Finished { ok, verified });
     Ok(report)
+}
+
+static SWAP_COUNTER: AtomicU64 = AtomicU64::new(1);
+
+fn acquire_problem_build_lock(lock_path: &Path) -> Result<fs::File> {
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(lock_path)
+        .map_err(|e| io_err(format!("open build lock {}", lock_path.display()), e))?;
+    file.lock()
+        .map_err(|e| io_err(format!("lock build lock {}", lock_path.display()), e))?;
+    Ok(file)
+}
+
+/// Atomically replaces `target` directory with `staging` directory (both on the same filesystem).
+/// Moves any existing `target` aside first (required on Windows and for non-empty dirs on Unix),
+/// then moves `staging` into `target` and removes the old backup.
+fn swap_dir_atomic(staging: &Path, target: &Path) -> Result<()> {
+    if !target.exists() {
+        return fs::rename(staging, target).map_err(|e| {
+            io_err(
+                format!("move staging {} to {}", staging.display(), target.display()),
+                e,
+            )
+        });
+    }
+
+    let parent = target.parent().ok_or_else(|| {
+        JudgeError::Internal(format!(
+            "target tests dir has no parent: {}",
+            target.display()
+        ))
+    })?;
+    let seq = SWAP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let backup = parent.join(format!(".tests-old-{}-{seq}", std::process::id()));
+    fs::rename(target, &backup).map_err(|e| {
+        io_err(
+            format!(
+                "move old tests {} aside to {}",
+                target.display(),
+                backup.display()
+            ),
+            e,
+        )
+    })?;
+
+    if let Err(e) = fs::rename(staging, target) {
+        let _ = fs::rename(&backup, target);
+        return Err(io_err(
+            format!("move staging {} to {}", staging.display(), target.display()),
+            e,
+        ));
+    }
+
+    let _ = fs::remove_dir_all(&backup);
+    Ok(())
 }
 
 fn persist_report(

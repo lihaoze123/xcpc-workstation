@@ -64,12 +64,13 @@ pub use ops::{
 };
 pub use package::{
     CheckerSpec, DiscoveredSolution, ExpandedTest, PackageFreshness, TestSource, build_dir_for,
-    check_dirty_inputs, check_package_freshness, check_package_freshness_in, compute_package_hash,
-    compute_package_hash_in, contest_limits_key, discover_solutions, effective_run_limits,
-    expand_tests, find_grader_headers, find_grader_source, find_interactor_source,
-    find_sample_grader_source, has_explicit_checker, load_latest_report, load_verified_report,
-    load_verified_report_in, report_path_for, resolve_checker_spec, sanitizer_report_path_for,
-    verified_report_path_for, verified_report_path_in,
+    check_dirty_inputs, check_package_freshness, check_package_freshness_in,
+    check_package_freshness_in_with_cxx, compute_package_hash, compute_package_hash_in,
+    compute_package_hash_in_with_compiler, contest_limits_key, discover_solutions,
+    effective_run_limits, expand_tests, find_grader_headers, find_grader_source,
+    find_interactor_source, find_sample_grader_source, has_explicit_checker, load_latest_report,
+    load_verified_report, load_verified_report_in, report_path_for, resolve_checker_spec,
+    sanitizer_report_path_for, verified_report_path_for, verified_report_path_in,
 };
 pub use practice::{
     DEFAULT_PRACTICE_CHECKER, DEFAULT_PRACTICE_MEMORY_LIMIT_MB, DEFAULT_PRACTICE_TIME_LIMIT_MS,
@@ -84,7 +85,7 @@ pub use practice_bundle::{SnippetsBundle, bundle_snippets_solution, replace_snip
 pub use report::{
     BuildMode, BuildReport, DirtyInputIssue, GateResult, GateStatus, InteractionTranscript,
     MatrixCell, ProgressEvent, SafetyMargin, SelfTestResult, SolutionSubtaskScore, SolutionSummary,
-    SubtaskSummary, TestSummary, TranscriptDirection, TranscriptEntry,
+    SubtaskSummary, TestOutputEntry, TestSummary, TranscriptDirection, TranscriptEntry,
 };
 pub use runner::{
     CheckerOutcome, InteractiveOutcome, RunLimits, RunOutcome, Verdict, parse_memory_limit_kib,
