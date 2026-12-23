@@ -39,7 +39,7 @@ import {
   type ParsedBindContestReport,
 } from "../training/BindUrlModal";
 import { openProblemInPractice } from "../training/openInPractice";
-import type { PracticeBoardProblem, PracticeView } from "../training/types";
+import type { PracticeBoardProblem } from "../training/types";
 import { runningVpRemaining, runningVpSession } from "../training/vpSessionStore";
 import {
   boardGroupPath,
@@ -61,7 +61,7 @@ import {
   type BoardSection,
 } from "./infoLogic";
 import { isPodiumMedal, medalAccentStyle, medalLabel, StandingsTable, standingsCellPalette } from "./StandingsTable";
-import type { BoardContestSummary, BoardRow, BoardRuleSet, BoardStandings, TeamTimelineEntry, VpSession } from "./types";
+import type { BoardContestSummary, BoardRow, BoardRuleSet, BoardStandings, ContestBindingView, TeamTimelineEntry, VpSession } from "./types";
 import { VpView } from "./VpView";
 
 const TIMELINE_DRAWER_W = 280;
@@ -306,7 +306,10 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
     }
   });
 
+  let bindingRequestSeq = 0;
+
   function loadBoundContestData(cid: string | undefined, immediateReport?: ParsedBindContestReport | null) {
+    const seq = ++bindingRequestSeq;
     if (!cid) {
       boundProblems.set({});
       boundContestUrl.set(null);
@@ -336,29 +339,55 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
       boundProblems.set(map);
       boundContestUrl.set(payload.url?.trim() || null);
     };
-    try {
-      const res = preview.trainingPractice();
-      if (res.ok && res.reportJson) {
-        const view = JSON.parse(res.reportJson) as PracticeView;
-        const group = view.vp_groups.find((g) => g.contest_id === cid);
-        if (group) {
-          const map: Record<string, PracticeBoardProblem> = {};
-          for (const p of [...group.problems, ...(group.in_contest_ac ?? []), ...group.removed]) {
-            if (p.label) map[p.label] = p;
-          }
-          boundProblems.set(map);
-          boundContestUrl.set(group.binding_url?.trim() || null);
-          return;
-        }
-      }
-    } catch {
-      // Headless tests or no workspace open: fall through to local binding cache.
-    }
     if (immediateReport !== undefined) {
       applyBindingPayload(immediateReport?.binding);
+    } else if (sessionBindings.has(cid)) {
+      applyBindingPayload(sessionBindings.get(cid));
+    }
+    if (typeof preview.trainingContestBindingAsync !== "function") {
+      if (immediateReport === undefined && !sessionBindings.has(cid)) {
+        applyBindingPayload(undefined);
+      }
       return;
     }
-    applyBindingPayload(sessionBindings.get(cid));
+    void preview
+      .trainingContestBindingAsync(cid)
+      .then((res) => {
+        if (seq !== bindingRequestSeq) return;
+        if (res.ok && res.reportJson) {
+          const view = JSON.parse(res.reportJson) as ContestBindingView | null;
+          if (view) {
+            const map: Record<string, PracticeBoardProblem> = {};
+            view.problems.forEach((p, idx) => {
+              if (!p.label) return;
+              map[p.label] = {
+                key: p.key,
+                label: p.label,
+                index: idx,
+                status: "none",
+                url: p.url ?? null,
+                platform: p.platform ?? null,
+                problem_key: p.problem_key ?? null,
+                title: p.title ?? null,
+                manual_binding: Boolean(p.manual_binding),
+                vp_status: "none",
+              };
+            });
+            boundProblems.set(map);
+            boundContestUrl.set(view.binding_url?.trim() || null);
+            return;
+          }
+        }
+        if (immediateReport === undefined) {
+          applyBindingPayload(sessionBindings.get(cid));
+        }
+      })
+      .catch(() => {
+        if (seq !== bindingRequestSeq) return;
+        if (immediateReport === undefined) {
+          applyBindingPayload(sessionBindings.get(cid));
+        }
+      });
   }
 
   // Load any bound OJ titles/URLs for the open contest's spoiler-free problem list (S12).

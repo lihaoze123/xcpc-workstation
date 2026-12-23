@@ -41,7 +41,10 @@ pub mod wiki_service;
 pub mod wiki_sync;
 
 pub use board_cache::{BOARD_CACHE_DIRNAME, BoardCache};
-pub use board_engine::{StandingsOptions, VIRTUAL_TEAM_ID, compute_standings, team_timeline};
+pub use board_engine::{
+    StandingsOptions, VIRTUAL_TEAM_ID, compute_problem_solved_counts, compute_standings,
+    team_timeline,
+};
 pub use board_model::{
     BoardContestData, BoardContestMeta, BoardContestQuery, BoardContestSummary, BoardMedal,
     BoardMedalConfig, BoardMedalLine, BoardMedalLines, BoardProblemCell, BoardProblemCellStatus,

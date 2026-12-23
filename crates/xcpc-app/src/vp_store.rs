@@ -159,6 +159,36 @@ pub fn vp_to_workspace_file(
     }
 }
 
+/// Lists VP sessions along with their sorted runs in a single read per file
+/// (workspace `training/vp/*.json` when `ws` is `Some`, else `info.db`).
+pub fn list_vp_sessions_with_runs(
+    ws: Option<&Workspace>,
+    svc: &InfoService,
+    contest_id: Option<&str>,
+    limit: Option<usize>,
+) -> VpStoreResult<Vec<(VpSession, Vec<VpRun>)>> {
+    if let Some(ws) = ws {
+        let mut sessions: Vec<(VpSession, Vec<VpRun>)> = ws
+            .list_vp_sessions()
+            .map_err(storage_err)?
+            .into_iter()
+            .map(|f| workspace_file_to_vp(&f))
+            .filter(|(s, _)| contest_id.is_none_or(|cid| s.contest_id == cid))
+            .collect();
+        if let Some(lim) = limit {
+            sessions.truncate(lim);
+        }
+        return Ok(sessions);
+    }
+    let sessions = svc.list_vp_sessions(contest_id, limit).map_err(info_err)?;
+    let mut out = Vec::with_capacity(sessions.len());
+    for session in sessions {
+        let runs = svc.list_vp_runs(&session.id).map_err(info_err)?;
+        out.push((session, runs));
+    }
+    Ok(out)
+}
+
 /// Lists VP sessions (workspace `training/vp/*.json` when `ws` is `Some`, else `info.db`).
 pub fn list_vp_sessions(
     ws: Option<&Workspace>,

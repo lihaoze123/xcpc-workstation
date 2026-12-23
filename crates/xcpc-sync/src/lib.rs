@@ -13,17 +13,18 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub use analytics::{
     ContestCalendarItem, ContestsQuery, HeatmapCell, PlatformAccountMetric, PlatformRatingSeries,
-    PracticeLogItem, RatingPoint, RecentContestProblem, RecentOfficialContest, SubmissionViewRow,
-    SubmissionsPage, SubmissionsQuery, TagStat, TimeWindow, TrainingDashboard,
-    TrainingDashboardQuery, TrainingKpi, WorkspaceBacklogItem, compute_training_dashboard,
-    compute_training_dashboard_with_resolver, list_recent_official_contests,
-    parse_rfc3339_to_unix_secs, practice_log_items, query_contests, query_submissions,
+    PracticeLogItem, PracticeSyncSnapshot, RatingPoint, RecentContestProblem,
+    RecentOfficialContest, SubmissionViewRow, SubmissionsPage, SubmissionsQuery, TagStat,
+    TimeWindow, TrainingDashboard, TrainingDashboardQuery, TrainingKpi, WorkspaceBacklogItem,
+    compute_training_dashboard, compute_training_dashboard_with_resolver,
+    list_recent_official_contests, parse_rfc3339_to_unix_secs, practice_log_items,
+    practice_log_items_with_snapshot, query_contests, query_submissions,
     query_submissions_with_resolver, set_practice_status,
 };
 pub use config::{CONFIG_FILENAME, SyncConfig};
 pub use db::{
     CachedAccount, CachedContest, CachedProblemMeta, CachedRatingChange, CachedSubmission,
-    CachedSummary, DB_FILENAME, SeenAchievementRow, SyncDb,
+    CachedSummary, DB_FILENAME, SeenAchievementRow, SyncDb, SyncStatusSnapshot,
 };
 pub use difficulty::{DifficultyBook, DifficultyResolver, NativeDifficultyDisplay};
 pub use error::{ConfigFileIssue, Result, SyncError};
