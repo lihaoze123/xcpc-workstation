@@ -397,6 +397,13 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
     mathEnterPlugin.capturing = type === "inlineMath" || type === "blockMath";
   };
 
+  const editorWidth = signal(0);
+  const availableContentWidth = () => {
+    const w = editorWidth();
+    const pad = props.mode === "block" ? 2 * PAPER_MARGIN : 2 * SPACE[4];
+    return w > pad + 48 ? Math.floor(w - pad) : 0;
+  };
+
   const parseOpts = () => (props.enableTags ? { parseInlineTags: true } : undefined);
   const initialDoc = markdownToRichDoc(lastMarkdown, parseOpts());
   const submitExtension = defineExtension({
@@ -409,6 +416,7 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
       submitExtension,
       ...buildEditorExtensions({
         getResolveImageSrc: () => props.resolveImageSrc,
+        getContentWidth: availableContentWidth,
         mode: props.mode,
         enableMention: props.enableMention,
       }),
@@ -1135,7 +1143,13 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
           />
         }
       >
-        <View style={{ flex: 1, minHeight: 0, width: "100%" }}>
+        <View
+          style={{ flex: 1, minHeight: 0, width: "100%" }}
+          onLayout={(e) => {
+            const w = e.bounds.size.width;
+            if (w > 0 && Math.abs(w - untracked(editorWidth)) > 1) editorWidth.set(w);
+          }}
+        >
           <If when={findOpen()}>
             <FindReplaceBar
               query={findQuery}
