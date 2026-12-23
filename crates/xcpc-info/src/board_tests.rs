@@ -1346,3 +1346,498 @@ fn shared_board_cache_reuses_disk_blobs_and_invalidates_on_edit_reimport_clear_a
     svc4.clear_board_cache().unwrap();
     assert!(shared.is_empty());
 }
+
+#[test]
+fn remote_xcpcio_and_clics_fetches_run_in_bounded_parallel_waves_and_reuse_pool() {
+    use std::io::{BufRead, BufReader};
+    use std::net::{TcpListener, TcpStream};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    use crate::board_parsers::{fetch_clics_contest_remote, fetch_xcpcio_contest_remote};
+    use crate::fetch::HttpFetcher;
+
+    struct DelayedBoardServer {
+        base_url: String,
+        accepted: Arc<AtomicUsize>,
+        stop: Arc<AtomicBool>,
+        addr: std::net::SocketAddr,
+        accept_handle: Option<std::thread::JoinHandle<()>>,
+    }
+
+    impl DelayedBoardServer {
+        fn start(routes: HashMap<String, String>, delay: Duration) -> Self {
+            let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+            let addr = listener.local_addr().expect("local addr");
+            let accepted = Arc::new(AtomicUsize::new(0));
+            let stop = Arc::new(AtomicBool::new(false));
+            let routes = Arc::new(routes);
+
+            let accepted_clone = Arc::clone(&accepted);
+            let stop_clone = Arc::clone(&stop);
+            let routes_clone = Arc::clone(&routes);
+
+            let accept_handle = std::thread::spawn(move || {
+                let mut workers = Vec::new();
+                while !stop_clone.load(Ordering::Relaxed) {
+                    let Ok((stream, _)) = listener.accept() else {
+                        break;
+                    };
+                    if stop_clone.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    accepted_clone.fetch_add(1, Ordering::SeqCst);
+                    let worker_stop = Arc::clone(&stop_clone);
+                    let worker_routes = Arc::clone(&routes_clone);
+                    workers.push(std::thread::spawn(move || {
+                        let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
+                        let mut writer = match stream.try_clone() {
+                            Ok(s) => s,
+                            Err(_) => return,
+                        };
+                        let mut reader = BufReader::new(stream);
+                        loop {
+                            if worker_stop.load(Ordering::Relaxed) {
+                                break;
+                            }
+                            let mut request_line = String::new();
+                            match reader.read_line(&mut request_line) {
+                                Ok(0) => break,
+                                Ok(_) => {}
+                                Err(e)
+                                    if matches!(
+                                        e.kind(),
+                                        std::io::ErrorKind::WouldBlock
+                                            | std::io::ErrorKind::TimedOut
+                                    ) =>
+                                {
+                                    continue;
+                                }
+                                Err(_) => break,
+                            }
+                            let path = request_line
+                                .split_whitespace()
+                                .nth(1)
+                                .unwrap_or("/")
+                                .to_string();
+                            let mut close_requested = false;
+                            loop {
+                                let mut header = String::new();
+                                match reader.read_line(&mut header) {
+                                    Ok(0) => {
+                                        close_requested = true;
+                                        break;
+                                    }
+                                    Ok(_) => {
+                                        if header == "\r\n" || header == "\n" {
+                                            break;
+                                        }
+                                        if header
+                                            .to_ascii_lowercase()
+                                            .starts_with("connection: close")
+                                        {
+                                            close_requested = true;
+                                        }
+                                    }
+                                    Err(_) => {
+                                        close_requested = true;
+                                        break;
+                                    }
+                                }
+                            }
+
+                            std::thread::sleep(delay);
+
+                            let (status_line, body) = match worker_routes.get(&path) {
+                                Some(payload) => ("HTTP/1.1 200 OK", payload.as_bytes()),
+                                None => ("HTTP/1.1 404 Not Found", b"not found".as_slice()),
+                            };
+                            let conn_header = if close_requested {
+                                "close"
+                            } else {
+                                "keep-alive"
+                            };
+                            let headers = format!(
+                                "{status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: {conn_header}\r\n\r\n",
+                                body.len()
+                            );
+                            if writer.write_all(headers.as_bytes()).is_err()
+                                || writer.write_all(body).is_err()
+                                || writer.flush().is_err()
+                            {
+                                break;
+                            }
+                            if close_requested {
+                                break;
+                            }
+                        }
+                    }));
+                }
+                for worker in workers {
+                    let _ = worker.join();
+                }
+            });
+
+            Self {
+                base_url: format!("http://127.0.0.1:{}", addr.port()),
+                accepted,
+                stop,
+                addr,
+                accept_handle: Some(accept_handle),
+            }
+        }
+
+        fn accepted_count(&self) -> usize {
+            self.accepted.load(Ordering::SeqCst)
+        }
+    }
+
+    impl Drop for DelayedBoardServer {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::SeqCst);
+            let _ = TcpStream::connect(self.addr);
+            if let Some(handle) = self.accept_handle.take() {
+                let _ = handle.join();
+            }
+        }
+    }
+
+    let per_req_delay = Duration::from_millis(80);
+
+    // 1. XCPCIO: 3 endpoints fetched in 1 concurrent wave (well under 3 * 80 ms = 240 ms serial).
+    let xcpcio_routes = HashMap::from([
+        (
+            "/xcpcio/config.json".to_string(),
+            r#"{"contest_name":"Parallel XCPCIO","start_time":1700000000,"end_time":1700018000,"frozen_time":3600,"problem_id":["A","B"]}"#.to_string(),
+        ),
+        (
+            "/xcpcio/team.json".to_string(),
+            r#"{"t1":{"name":"Alpha","organization":"PKU","official":true}}"#.to_string(),
+        ),
+        (
+            "/xcpcio/run.json".to_string(),
+            r#"[{"submission_id":"1","team_id":"t1","problem_id":0,"timestamp":600,"status":"ACCEPTED"}]"#.to_string(),
+        ),
+    ]);
+    let xcpcio_server = DelayedBoardServer::start(xcpcio_routes, per_req_delay);
+    let fetcher = HttpFetcher::with_fresh_pool();
+    let start = Instant::now();
+    let xcpcio_data = fetch_xcpcio_contest_remote(
+        &fetcher,
+        &format!("{}/xcpcio", xcpcio_server.base_url),
+        "xcpcio:bench",
+        "parallel-demo",
+    )
+    .expect("parallel xcpcio fetch");
+    let xcpcio_elapsed = start.elapsed();
+    assert_eq!(xcpcio_data.meta.title, "Parallel XCPCIO");
+    assert_eq!(xcpcio_data.teams.len(), 1);
+    assert_eq!(xcpcio_data.runs.len(), 1);
+    assert!(
+        xcpcio_elapsed < per_req_delay * 3,
+        "expected XCPCIO 3-endpoint fetch to finish in ~1 wave (< {:?}), took {:?}",
+        per_req_delay * 3,
+        xcpcio_elapsed
+    );
+
+    // 2. CLICS: 7 endpoints fetched in 2 bounded waves of <= 4 (well under 7 * 80 ms = 560 ms serial)
+    // and wave 2 reuses wave 1's pooled keep-alive connections (<= 4 total TCP connections).
+    let clics_routes = HashMap::from([
+        (
+            "/api/v4/contests/c1".to_string(),
+            r#"{"id":"c1","name":"Parallel CLICS","duration":"5:00:00","scoreboard_freeze_duration":"1:00:00"}"#.to_string(),
+        ),
+        (
+            "/api/v4/contests/c1/problems".to_string(),
+            r#"[{"id":"p1","label":"A","ordinal":0}]"#.to_string(),
+        ),
+        (
+            "/api/v4/contests/c1/groups".to_string(),
+            r#"[{"id":"g1","name":"Official"}]"#.to_string(),
+        ),
+        (
+            "/api/v4/contests/c1/organizations".to_string(),
+            r#"[{"id":"o1","name":"THU"}]"#.to_string(),
+        ),
+        (
+            "/api/v4/contests/c1/teams".to_string(),
+            r#"[{"id":"t1","name":"Team One","organization_id":"o1","group_ids":["g1"]}]"#.to_string(),
+        ),
+        (
+            "/api/v4/contests/c1/submissions".to_string(),
+            r#"[{"id":"s1","team_id":"t1","problem_id":"p1","contest_time":"0:15:00.000"}]"#.to_string(),
+        ),
+        (
+            "/api/v4/contests/c1/judgements".to_string(),
+            r#"[{"id":"j1","submission_id":"s1","judgement_type_id":"AC"}]"#.to_string(),
+        ),
+    ]);
+    let clics_server = DelayedBoardServer::start(clics_routes, per_req_delay);
+    let clics_fetcher = HttpFetcher::with_fresh_pool();
+    let start = Instant::now();
+    let clics_data = fetch_clics_contest_remote(
+        &clics_fetcher,
+        &format!("{}/api/v4/contests/c1", clics_server.base_url),
+        "clics:bench",
+    )
+    .expect("parallel clics fetch");
+    let clics_elapsed = start.elapsed();
+    assert_eq!(clics_data.meta.title, "Parallel CLICS");
+    assert_eq!(clics_data.teams.len(), 1);
+    assert_eq!(clics_data.teams[0].organization.as_deref(), Some("THU"));
+    assert_eq!(clics_data.runs.len(), 1);
+    assert_eq!(clics_data.runs[0].status, BoardRunStatus::Ac);
+    assert!(
+        clics_elapsed < per_req_delay * 5,
+        "expected CLICS 7-endpoint fetch to finish in ~2 waves (< {:?}, serial = {:?}), took {:?}",
+        per_req_delay * 5,
+        per_req_delay * 7,
+        clics_elapsed
+    );
+    assert!(
+        clics_server.accepted_count() <= 4,
+        "expected CLICS 7 requests across 2 waves to open at most 4 pooled TCP connections, got {}",
+        clics_server.accepted_count()
+    );
+}
+
+#[test]
+fn remote_board_fetches_preserve_deterministic_error_order_and_optional_degradation() {
+    use std::time::Duration;
+
+    use crate::board_parsers::{fetch_clics_contest_remote, fetch_xcpcio_contest_remote};
+
+    enum MockReply {
+        Ok(Vec<u8>),
+        Err(String),
+    }
+
+    struct DelayedOutcomeFetcher {
+        routes: HashMap<String, (Duration, MockReply)>,
+    }
+
+    impl Fetcher for DelayedOutcomeFetcher {
+        fn fetch(&self, url: &str, _opts: &FetchOptions) -> Result<FetchOutcome> {
+            let Some((delay, reply)) = self.routes.get(url) else {
+                return Err(InfoError::Http(format!("404 missing: {url}")));
+            };
+            if !delay.is_zero() {
+                std::thread::sleep(*delay);
+            }
+            match reply {
+                MockReply::Ok(body) => Ok(FetchOutcome::Ok {
+                    body: body.clone(),
+                    body_hash: sha256_hex(body),
+                    content_type: Some("application/json".to_string()),
+                    etag: None,
+                    last_modified: None,
+                    final_url: url.to_string(),
+                }),
+                MockReply::Err(msg) => Err(InfoError::Http(msg.clone())),
+            }
+        }
+    }
+
+    // 1. XCPCIO: config.json error takes precedence over faster team.json error.
+    let xcpcio_base = "https://board.example.test/xcpcio";
+    let xcpcio_config_first = DelayedOutcomeFetcher {
+        routes: HashMap::from([
+            (
+                format!("{xcpcio_base}/config.json"),
+                (
+                    Duration::from_millis(40),
+                    MockReply::Err("config-failed".to_string()),
+                ),
+            ),
+            (
+                format!("{xcpcio_base}/team.json"),
+                (Duration::ZERO, MockReply::Err("team-failed".to_string())),
+            ),
+            (
+                format!("{xcpcio_base}/run.json"),
+                (Duration::ZERO, MockReply::Ok(b"[]".to_vec())),
+            ),
+        ]),
+    };
+    let err = fetch_xcpcio_contest_remote(&xcpcio_config_first, xcpcio_base, "xcpcio:t", "k")
+        .expect_err("config failure");
+    assert!(
+        err.to_string().contains("config-failed"),
+        "expected config.json error first, got: {err}"
+    );
+
+    // 2. XCPCIO: team.json error takes precedence over faster run.json error.
+    let xcpcio_team_first = DelayedOutcomeFetcher {
+        routes: HashMap::from([
+            (
+                format!("{xcpcio_base}/config.json"),
+                (
+                    Duration::ZERO,
+                    MockReply::Ok(br#"{"contest_name":"Demo","problem_id":["A"]}"#.to_vec()),
+                ),
+            ),
+            (
+                format!("{xcpcio_base}/team.json"),
+                (
+                    Duration::from_millis(40),
+                    MockReply::Err("team-failed".to_string()),
+                ),
+            ),
+            (
+                format!("{xcpcio_base}/run.json"),
+                (Duration::ZERO, MockReply::Err("run-failed".to_string())),
+            ),
+        ]),
+    };
+    let err = fetch_xcpcio_contest_remote(&xcpcio_team_first, xcpcio_base, "xcpcio:t", "k")
+        .expect_err("team failure");
+    assert!(
+        err.to_string().contains("team-failed"),
+        "expected team.json error before run.json, got: {err}"
+    );
+
+    // 3. CLICS: wave-1 base_str error takes precedence over faster /problems error.
+    let clics_base = "https://clics.example.test/api/v4/contests/c1";
+    let clics_wave1_err = DelayedOutcomeFetcher {
+        routes: HashMap::from([
+            (
+                clics_base.to_string(),
+                (
+                    Duration::from_millis(40),
+                    MockReply::Err("contest-failed".to_string()),
+                ),
+            ),
+            (
+                format!("{clics_base}/problems"),
+                (
+                    Duration::ZERO,
+                    MockReply::Err("problems-failed".to_string()),
+                ),
+            ),
+            (
+                format!("{clics_base}/groups"),
+                (Duration::ZERO, MockReply::Err("groups-failed".to_string())),
+            ),
+            (
+                format!("{clics_base}/organizations"),
+                (Duration::ZERO, MockReply::Err("orgs-failed".to_string())),
+            ),
+        ]),
+    };
+    let err =
+        fetch_clics_contest_remote(&clics_wave1_err, clics_base, "clics:t").expect_err("wave1 err");
+    assert!(
+        err.to_string().contains("contest-failed"),
+        "expected base_str error first, got: {err}"
+    );
+
+    // 4. CLICS: wave-2 /teams error takes precedence over faster /submissions error.
+    let clics_wave2_err = DelayedOutcomeFetcher {
+        routes: HashMap::from([
+            (
+                clics_base.to_string(),
+                (
+                    Duration::ZERO,
+                    MockReply::Ok(br#"{"id":"c1","name":"Demo","duration":"5:00:00"}"#.to_vec()),
+                ),
+            ),
+            (
+                format!("{clics_base}/problems"),
+                (
+                    Duration::ZERO,
+                    MockReply::Ok(br#"[{"id":"p1","label":"A","ordinal":0}]"#.to_vec()),
+                ),
+            ),
+            (
+                format!("{clics_base}/groups"),
+                (Duration::ZERO, MockReply::Err("groups-500".to_string())),
+            ),
+            (
+                format!("{clics_base}/organizations"),
+                (Duration::ZERO, MockReply::Err("orgs-500".to_string())),
+            ),
+            (
+                format!("{clics_base}/teams"),
+                (
+                    Duration::from_millis(40),
+                    MockReply::Err("teams-failed".to_string()),
+                ),
+            ),
+            (
+                format!("{clics_base}/submissions"),
+                (
+                    Duration::ZERO,
+                    MockReply::Err("submissions-failed".to_string()),
+                ),
+            ),
+            (
+                format!("{clics_base}/judgements"),
+                (Duration::ZERO, MockReply::Err("judgements-500".to_string())),
+            ),
+        ]),
+    };
+    let err =
+        fetch_clics_contest_remote(&clics_wave2_err, clics_base, "clics:t").expect_err("wave2 err");
+    assert!(
+        err.to_string().contains("teams-failed"),
+        "expected /teams error before /submissions, got: {err}"
+    );
+
+    // 5. CLICS: all 3 optional endpoints failing (/groups, /organizations, /judgements) still succeeds.
+    let clics_optional_fail = DelayedOutcomeFetcher {
+        routes: HashMap::from([
+            (
+                clics_base.to_string(),
+                (
+                    Duration::ZERO,
+                    MockReply::Ok(
+                        br#"{"id":"c1","name":"Optional Degrade","duration":"5:00:00"}"#.to_vec(),
+                    ),
+                ),
+            ),
+            (
+                format!("{clics_base}/problems"),
+                (
+                    Duration::ZERO,
+                    MockReply::Ok(br#"[{"id":"p1","label":"A","ordinal":0}]"#.to_vec()),
+                ),
+            ),
+            (
+                format!("{clics_base}/groups"),
+                (Duration::ZERO, MockReply::Err("HTTP 500".to_string())),
+            ),
+            (
+                format!("{clics_base}/organizations"),
+                (Duration::ZERO, MockReply::Err("HTTP 404".to_string())),
+            ),
+            (
+                format!("{clics_base}/teams"),
+                (
+                    Duration::ZERO,
+                    MockReply::Ok(br#"[{"id":"t1","name":"Team Solo"}]"#.to_vec()),
+                ),
+            ),
+            (
+                format!("{clics_base}/submissions"),
+                (
+                    Duration::ZERO,
+                    MockReply::Ok(
+                        br#"[{"id":"s1","team_id":"t1","problem_id":"p1","contest_time":"0:10:00.000"}]"#
+                            .to_vec(),
+                    ),
+                ),
+            ),
+            (
+                format!("{clics_base}/judgements"),
+                (Duration::ZERO, MockReply::Err("HTTP 503".to_string())),
+            ),
+        ]),
+    };
+    let data = fetch_clics_contest_remote(&clics_optional_fail, clics_base, "clics:t")
+        .expect("optional endpoint errors should degrade to None");
+    assert_eq!(data.meta.title, "Optional Degrade");
+    assert_eq!(data.teams.len(), 1);
+    assert_eq!(data.teams[0].organization, None);
+    assert_eq!(data.runs.len(), 1);
+    assert_eq!(data.runs[0].status, BoardRunStatus::Pending);
+}

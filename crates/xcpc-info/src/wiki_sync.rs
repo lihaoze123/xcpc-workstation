@@ -7,7 +7,7 @@ use crate::date::now_unix_secs;
 use crate::db::InfoDb;
 use crate::error::{InfoError, Result};
 use crate::security::{sha256_hex, short_hash};
-use crate::wiki_db::WikiIndexDb;
+use crate::wiki_db::{WikiDocumentUpsert, WikiIndexDb};
 use crate::wiki_model::{
     KpackManifest, SkillWikiLink, WikiDocRegistryEntry, WikiDocStatus, WikiNavNode, WikiPack,
     WikiRedirectSource, WikiSyncReport, normalize_rel_path,
@@ -175,6 +175,8 @@ pub const BUILTIN_SKILL_WIKI_PATHS: &[(&str, &str)] = &[
     ("misc/mo-algo.md", "mo"),
 ];
 
+const WIKI_SYNC_BATCH_SIZE: usize = 128;
+
 #[derive(Debug, Clone)]
 struct DiskMdFile {
     rel_path: String,
@@ -270,10 +272,8 @@ pub fn sync_wiki_pack(
         reg_by_path.insert(entry.current_rel_path.clone(), entry);
     }
 
-    // Remove deleted files from wiki_index.db
-    for del_path in &deleted_paths {
-        index_db.remove_document_atomic(&pack.pack_id, del_path)?;
-    }
+    // Remove deleted files from wiki_index.db in a single transaction
+    index_db.remove_documents_batch(&pack.pack_id, &deleted_paths)?;
 
     // Collect redirects: start with config redirects, then gather frontmatter & CP stubs during parse
     let mut all_redirects = cfg.redirects.clone();
@@ -305,8 +305,11 @@ pub fn sync_wiki_pack(
         }
     }
 
-    // Step 1 + 3: Process each file on disk
+    // Step 1 + 3: Process each file on disk, buffering DB writes in bounded batches outside SQLite transactions
     let total_files = disk_files.len();
+    let mut pending_stat_touches: Vec<(String, i64, i64)> = Vec::new();
+    let mut pending_reg_entries: Vec<WikiDocRegistryEntry> = Vec::new();
+    let mut pending_doc_upserts: Vec<WikiDocumentUpsert> = Vec::new();
     for (done, file) in disk_files.iter().enumerate() {
         if let Some(report_progress) = progress.as_deref_mut() {
             report_progress(done, total_files);
@@ -342,13 +345,12 @@ pub fn sync_wiki_pack(
             && let Some(prev_meta) = prev
             && prev_meta.content_sha256 == content_sha256
         {
-            index_db.touch_file_stat(
-                &pack.pack_id,
-                &file.rel_path,
-                file.mtime_ns,
-                file.byte_size,
-            )?;
+            pending_stat_touches.push((file.rel_path.clone(), file.mtime_ns, file.byte_size));
             report.files_skipped_hash += 1;
+            if pending_stat_touches.len() >= WIKI_SYNC_BATCH_SIZE {
+                index_db.touch_file_stats_batch(&pack.pack_id, &pending_stat_touches)?;
+                pending_stat_touches.clear();
+            }
             continue;
         }
 
@@ -448,50 +450,67 @@ pub fn sync_wiki_pack(
             deps_with_hash.push((dep_rel.clone(), dep_hash));
         }
 
-        // Upsert registry entry in info.db
+        // Buffer registry entry for info.db and keep in-memory `reg_by_uid` up to date
         let reg_entry = WikiDocRegistryEntry {
             doc_uid: doc_uid.clone(),
             pack_id: pack.pack_id.clone(),
             current_rel_path: file.rel_path.clone(),
             title_norm,
-            first_h1: parsed.first_h1.clone(),
+            first_h1: parsed.first_h1,
             content_fingerprint: content_fp,
             status: WikiDocStatus::Active,
         };
-        info_db.upsert_wiki_doc_registry(&reg_entry)?;
-        reg_by_uid.insert(doc_uid.clone(), reg_entry);
+        reg_by_uid.insert(doc_uid.clone(), reg_entry.clone());
+        pending_reg_entries.push(reg_entry);
 
-        // Replace document + chunks + FTS5 atomically in wiki_index.db
-        let chunk_count = index_db.replace_document_atomic(
-            &pack.pack_id,
-            &file.rel_path,
-            file.mtime_ns,
-            file.byte_size,
-            &content_sha256,
-            &doc_uid,
-            &parsed.title,
-            &parsed.frontmatter.tags,
-            &parsed.frontmatter.prerequisites,
-            &parsed.body_md,
-            &parsed.code_blocks,
-            &parsed.math_formulas,
-            &parsed.math_diagnostics,
-            &parsed.chunks,
-            &deps_with_hash,
-        )?;
-        report.chunks_indexed += chunk_count;
+        // Buffer document + chunks + FTS5 update for wiki_index.db
+        pending_doc_upserts.push(WikiDocumentUpsert {
+            rel_path: file.rel_path.clone(),
+            mtime_ns: file.mtime_ns,
+            byte_size: file.byte_size,
+            content_sha256,
+            doc_uid: doc_uid.clone(),
+            title: parsed.title,
+            tags: parsed.frontmatter.tags,
+            prerequisites: parsed.frontmatter.prerequisites,
+            rendered_md: parsed.body_md,
+            code_blocks: parsed.code_blocks,
+            math_formulas: parsed.math_formulas,
+            math_diagnostics: parsed.math_diagnostics,
+            chunks: parsed.chunks,
+            snippet_deps: deps_with_hash,
+        });
         active_path_to_uid.insert(file.rel_path.clone(), doc_uid);
-    }
 
-    // Mark truly deleted (uninherited) docs as `orphaned` in info.db so their identities (and skill links) survive
-    for del_path in &deleted_paths {
-        if let Some(reg) = reg_by_path.get(del_path)
-            && !inherited_uids.contains(&reg.doc_uid)
-        {
-            info_db.mark_wiki_doc_orphaned(&reg.doc_uid)?;
-            report.docs_removed_or_orphaned += 1;
+        if pending_doc_upserts.len() >= WIKI_SYNC_BATCH_SIZE {
+            info_db.upsert_wiki_doc_registry_batch(&pending_reg_entries)?;
+            pending_reg_entries.clear();
+            report.chunks_indexed +=
+                index_db.replace_documents_batch(&pack.pack_id, &pending_doc_upserts)?;
+            pending_doc_upserts.clear();
         }
     }
+
+    // Flush remaining buffered stat touches, registry entries, and parsed documents
+    index_db.touch_file_stats_batch(&pack.pack_id, &pending_stat_touches)?;
+    info_db.upsert_wiki_doc_registry_batch(&pending_reg_entries)?;
+    report.chunks_indexed +=
+        index_db.replace_documents_batch(&pack.pack_id, &pending_doc_upserts)?;
+
+    // Mark truly deleted (uninherited) docs as `orphaned` in info.db so their identities (and skill links) survive
+    let orphaned_uids: Vec<String> = deleted_paths
+        .iter()
+        .filter_map(|del_path| {
+            let reg = reg_by_path.get(del_path)?;
+            if inherited_uids.contains(&reg.doc_uid) {
+                None
+            } else {
+                Some(reg.doc_uid.clone())
+            }
+        })
+        .collect();
+    info_db.mark_wiki_docs_orphaned_batch(&orphaned_uids)?;
+    report.docs_removed_or_orphaned += orphaned_uids.len();
 
     // Persist collected redirects
     report.redirects_loaded = info_db.replace_pack_redirects(&pack.pack_id, &all_redirects)?;
@@ -715,10 +734,11 @@ fn hydrate_nav_uids(nodes: &mut [WikiNavNode], path_to_uid: &HashMap<String, Str
 }
 
 fn seed_builtin_skill_links(
-    info_db: &InfoDb,
+    info_db: &mut InfoDb,
     pack_id: &str,
     active_path_to_uid: &HashMap<String, String>,
 ) -> Result<()> {
+    let mut links = Vec::new();
     for &(raw_path, skill_node_id) in BUILTIN_SKILL_WIKI_PATHS {
         let (path_only, anchor_hint) = match raw_path.split_once('#') {
             Some((p, a)) => (p, Some(a.to_string())),
@@ -726,7 +746,7 @@ fn seed_builtin_skill_links(
         };
         let norm_path = normalize_rel_path(path_only);
         if let Some(doc_uid) = active_path_to_uid.get(&norm_path) {
-            info_db.upsert_skill_wiki_link(&SkillWikiLink {
+            links.push(SkillWikiLink {
                 skill_node_id: skill_node_id.to_string(),
                 pack_id: pack_id.to_string(),
                 target_doc_uid: doc_uid.clone(),
@@ -734,9 +754,10 @@ fn seed_builtin_skill_links(
                 anchor_hint,
                 link_kind: "primary".to_string(),
                 origin: "builtin".to_string(),
-            })?;
+            });
         }
     }
+    info_db.upsert_skill_wiki_links_batch(&links)?;
     Ok(())
 }
 
@@ -779,14 +800,11 @@ fn resolve_safe_pack_file(pack_root: &Path, rel: &str) -> Option<PathBuf> {
 }
 
 fn sync_pack_skill_map(
-    info_db: &InfoDb,
+    info_db: &mut InfoDb,
     pack_id: &str,
     pack_root: &Path,
     active_path_to_uid: &HashMap<String, String>,
 ) -> Result<()> {
-    // Always clear previous pack-declared links for this pack; `origin = 'user'` and `'builtin'` are untouched.
-    info_db.delete_skill_wiki_links_by_origin(pack_id, "pack")?;
-
     let mut skill_map_rel: Option<String> = None;
     let pack_toml_path = pack_root.join("pack.toml");
     if pack_toml_path.is_file()
@@ -805,50 +823,50 @@ fn sync_pack_skill_map(
         resolve_safe_pack_file(pack_root, "xcpc-skills.toml")
     };
 
-    let Some(map_path) = map_path else {
-        return Ok(());
-    };
-    let Ok(raw) = fs::read_to_string(&map_path) else {
-        return Ok(());
-    };
-    let Ok(parsed) = toml::from_str::<SkillMapFile>(&raw) else {
-        return Ok(());
-    };
-
-    for entry in parsed.links {
-        let skill_node_id = entry.skill.trim();
-        let raw_path = entry.path.trim();
-        if skill_node_id.is_empty() || raw_path.is_empty() {
-            continue;
+    let mut links = Vec::new();
+    if let Some(map_path) = map_path
+        && let Ok(raw) = fs::read_to_string(&map_path)
+        && let Ok(parsed) = toml::from_str::<SkillMapFile>(&raw)
+    {
+        for entry in parsed.links {
+            let skill_node_id = entry.skill.trim();
+            let raw_path = entry.path.trim();
+            if skill_node_id.is_empty() || raw_path.is_empty() {
+                continue;
+            }
+            let (path_only, path_anchor) = match raw_path.split_once('#') {
+                Some((p, a)) => (p, Some(a.trim().to_string()).filter(|s| !s.is_empty())),
+                None => (raw_path, None),
+            };
+            let norm_path = normalize_rel_path(path_only);
+            let Some(doc_uid) = active_path_to_uid.get(&norm_path) else {
+                continue;
+            };
+            let anchor_hint = entry
+                .anchor
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned)
+                .or(path_anchor);
+            let link_kind = match entry.kind.as_deref().map(str::trim) {
+                Some(k) if k.eq_ignore_ascii_case("reference") => "reference",
+                _ => "primary",
+            };
+            links.push(SkillWikiLink {
+                skill_node_id: skill_node_id.to_string(),
+                pack_id: pack_id.to_string(),
+                target_doc_uid: doc_uid.clone(),
+                fallback_path: Some(norm_path),
+                anchor_hint,
+                link_kind: link_kind.to_string(),
+                origin: "pack".to_string(),
+            });
         }
-        let (path_only, path_anchor) = match raw_path.split_once('#') {
-            Some((p, a)) => (p, Some(a.trim().to_string()).filter(|s| !s.is_empty())),
-            None => (raw_path, None),
-        };
-        let norm_path = normalize_rel_path(path_only);
-        let Some(doc_uid) = active_path_to_uid.get(&norm_path) else {
-            continue;
-        };
-        let anchor_hint = entry
-            .anchor
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(ToOwned::to_owned)
-            .or(path_anchor);
-        let link_kind = match entry.kind.as_deref().map(str::trim) {
-            Some(k) if k.eq_ignore_ascii_case("reference") => "reference",
-            _ => "primary",
-        };
-        info_db.upsert_skill_wiki_link(&SkillWikiLink {
-            skill_node_id: skill_node_id.to_string(),
-            pack_id: pack_id.to_string(),
-            target_doc_uid: doc_uid.clone(),
-            fallback_path: Some(norm_path),
-            anchor_hint,
-            link_kind: link_kind.to_string(),
-            origin: "pack".to_string(),
-        })?;
     }
+
+    // Always clear previous pack-declared links for this pack and insert new ones in one transaction;
+    // `origin = 'user'` and `'builtin'` are untouched.
+    info_db.replace_pack_skill_wiki_links(pack_id, &links)?;
     Ok(())
 }

@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use xcpc_storage::Workspace;
 
@@ -47,7 +48,7 @@ pub struct ExternalRunOptions {
     pub cxx_override: Option<PathBuf>,
     /// Optional explicit cache directory override.
     pub cache_dir: Option<PathBuf>,
-    /// Parallelism for auto-building if triggered.
+    /// Parallelism for external submission compilation, testcase execution, and auto-building if triggered.
     pub jobs: Option<usize>,
 }
 
@@ -709,11 +710,36 @@ fn run_external_batch_for_problem(
         .map(|r| r.safety_margin.std_max_time_ms)
         .filter(|&ms| ms > 0);
 
+    let parallel_jobs = opts.jobs.filter(|&n| n > 0).unwrap_or_else(|| {
+        std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4)
+    });
+    let pool = if parallel_jobs > 1 && !files.is_empty() {
+        Some(
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(parallel_jobs)
+                .build()
+                .map_err(|e| JudgeError::Internal(format!("create thread pool: {e}")))?,
+        )
+    } else {
+        None
+    };
+
     // Compile and run each external file inside an isolated temporary directory.
     let tmp_dir = tempfile::tempdir().map_err(|e| io_err("create external run temp dir", e))?;
-    let mut results = Vec::with_capacity(files.len());
 
-    for (idx, (tester, src_path)) in files.iter().enumerate() {
+    enum CompiledSubmission {
+        Ready {
+            tester: Option<String>,
+            file_path_str: String,
+            file_name: String,
+            bin_path: PathBuf,
+        },
+        Failed(Box<ExternalSubmissionResult>),
+    }
+
+    let compile_one = |(idx, (tester, src_path)): (usize, &(Option<String>, PathBuf))| -> Result<CompiledSubmission> {
         if let Some(ref c) = cancel
             && c.load(Ordering::Relaxed)
         {
@@ -730,28 +756,29 @@ fn run_external_batch_for_problem(
         let lang = match SourceLanguage::from_path(src_path) {
             Some(l) => l,
             None => {
-                results.push(ExternalSubmissionResult {
-                    tester: tester.clone(),
-                    problem_id: slug.to_owned(),
-                    problem_label: problem_label.map(str::to_owned),
-                    file_path: file_path_str,
-                    file_name,
-                    verdict: Verdict::CE,
-                    passed_tests: 0,
-                    total_tests: prepared_tests.len(),
-                    total_score: has_subtasks.then_some(0.0),
-                    max_score: has_subtasks.then_some(subtask_val.total_score),
-                    max_time_ms: 0,
-                    max_memory_kib: 0,
-                    std_max_time_ms,
-                    ratio_vs_std: None,
-                    first_failure: None,
-                    compile_error: Some(
-                        "unsupported file extension (expected .cpp/.cc/.cxx)".to_owned(),
-                    ),
-                    cells: vec![],
-                });
-                continue;
+                return Ok(CompiledSubmission::Failed(Box::new(
+                    ExternalSubmissionResult {
+                        tester: tester.clone(),
+                        problem_id: slug.to_owned(),
+                        problem_label: problem_label.map(str::to_owned),
+                        file_path: file_path_str,
+                        file_name,
+                        verdict: Verdict::CE,
+                        passed_tests: 0,
+                        total_tests: prepared_tests.len(),
+                        total_score: has_subtasks.then_some(0.0),
+                        max_score: has_subtasks.then_some(subtask_val.total_score),
+                        max_time_ms: 0,
+                        max_memory_kib: 0,
+                        std_max_time_ms,
+                        ratio_vs_std: None,
+                        first_failure: None,
+                        compile_error: Some(
+                            "unsupported file extension (expected .cpp/.cc/.cxx)".to_owned(),
+                        ),
+                        cells: vec![],
+                    },
+                )));
             }
         };
 
@@ -769,183 +796,267 @@ fn run_external_batch_for_problem(
             )
         };
         if let Err(fail) = compile_res {
-            results.push(ExternalSubmissionResult {
-                tester: tester.clone(),
-                problem_id: slug.to_owned(),
-                problem_label: problem_label.map(str::to_owned),
-                file_path: file_path_str,
+            return Ok(CompiledSubmission::Failed(Box::new(
+                ExternalSubmissionResult {
+                    tester: tester.clone(),
+                    problem_id: slug.to_owned(),
+                    problem_label: problem_label.map(str::to_owned),
+                    file_path: file_path_str,
+                    file_name,
+                    verdict: Verdict::CE,
+                    passed_tests: 0,
+                    total_tests: prepared_tests.len(),
+                    total_score: has_subtasks.then_some(0.0),
+                    max_score: has_subtasks.then_some(subtask_val.total_score),
+                    max_time_ms: 0,
+                    max_memory_kib: 0,
+                    std_max_time_ms,
+                    ratio_vs_std: None,
+                    first_failure: None,
+                    compile_error: Some(fail.stderr),
+                    cells: vec![],
+                },
+            )));
+        }
+
+        Ok(CompiledSubmission::Ready {
+            tester: tester.clone(),
+            file_path_str,
+            file_name,
+            bin_path,
+        })
+    };
+
+    let compiled: Vec<CompiledSubmission> = if let Some(ref pool) = pool {
+        pool.install(|| {
+            files
+                .par_iter()
+                .enumerate()
+                .map(compile_one)
+                .collect::<Result<Vec<_>>>()
+        })?
+    } else {
+        files
+            .iter()
+            .enumerate()
+            .map(compile_one)
+            .collect::<Result<Vec<_>>>()?
+    };
+
+    let mut run_tasks: Vec<(usize, usize)> = Vec::new();
+    for (sub_idx, sub) in compiled.iter().enumerate() {
+        if matches!(sub, CompiledSubmission::Ready { .. }) {
+            for test_idx in 0..prepared_tests.len() {
+                run_tasks.push((sub_idx, test_idx));
+            }
+        }
+    }
+
+    let exec_one = |&(sub_idx, test_idx): &(usize, usize)| -> Result<(usize, usize, MatrixCell)> {
+        if let Some(ref c) = cancel
+            && c.load(Ordering::Relaxed)
+        {
+            return Err(JudgeError::Cancelled);
+        }
+
+        let (bin_path, file_name) = match &compiled[sub_idx] {
+            CompiledSubmission::Ready {
+                bin_path,
                 file_name,
-                verdict: Verdict::CE,
-                passed_tests: 0,
-                total_tests: prepared_tests.len(),
-                total_score: has_subtasks.then_some(0.0),
-                max_score: has_subtasks.then_some(subtask_val.total_score),
-                max_time_ms: 0,
-                max_memory_kib: 0,
-                std_max_time_ms,
-                ratio_vs_std: None,
-                first_failure: None,
-                compile_error: Some(fail.stderr),
-                cells: vec![],
-            });
-            continue;
-        }
+                ..
+            } => (bin_path, file_name),
+            CompiledSubmission::Failed(_) => unreachable!("only Ready submissions are scheduled"),
+        };
+        let pt = &prepared_tests[test_idx];
 
-        let mut cells: Vec<MatrixCell> = Vec::with_capacity(prepared_tests.len());
-        for pt in &prepared_tests {
-            if let Some(ref c) = cancel
-                && c.load(Ordering::Relaxed)
+        let out_tmp = tempfile::NamedTempFile::new()
+            .map_err(|e| io_err("create temp external output", e))?
+            .into_temp_path();
+
+        let cell = if let Some(ref inter_bin) = interactor_bin {
+            let inter_out = run_multi_run_interactive(
+                inter_bin,
+                bin_path,
+                &pt.input_path,
+                &out_tmp,
+                runs,
+                limits,
+                cancel.as_ref(),
+            )?;
+            let mut verdict = inter_out.verdict;
+            let mut ratio = inter_out.score_ratio;
+            let mut msg = inter_out.checker_message;
+            if verdict == Verdict::AC
+                && let Some(ref chk_bin) = checker_bin
             {
-                return Err(JudgeError::Cancelled);
-            }
-            let out_tmp = tempfile::NamedTempFile::new()
-                .map_err(|e| io_err("create temp external output", e))?
-                .into_temp_path();
-
-            let cell = if let Some(ref inter_bin) = interactor_bin {
-                let inter_out = run_multi_run_interactive(
-                    inter_bin,
-                    &bin_path,
+                let ans_p = pt.ans_path.as_deref().unwrap_or(&out_tmp);
+                let chk_res = run_checker_with_score(
+                    chk_bin,
                     &pt.input_path,
                     &out_tmp,
-                    runs,
-                    limits,
+                    ans_p,
                     cancel.as_ref(),
                 )?;
-                let mut verdict = inter_out.verdict;
-                let mut ratio = inter_out.score_ratio;
-                let mut msg = inter_out.checker_message;
-                if verdict == Verdict::AC
-                    && let Some(ref chk_bin) = checker_bin
-                {
-                    let ans_p = pt.ans_path.as_deref().unwrap_or(&out_tmp);
-                    let chk_res = run_checker_with_score(
-                        chk_bin,
-                        &pt.input_path,
-                        &out_tmp,
-                        ans_p,
-                        cancel.as_ref(),
-                    )?;
-                    verdict = chk_res.verdict;
-                    ratio = ratio.min(chk_res.score_ratio);
-                    msg = chk_res.message;
-                }
-                MatrixCell {
-                    test_index: pt.spec.index,
-                    test_name: pt.spec.name.clone(),
-                    solution: file_name.clone(),
-                    verdict,
-                    cpu_time_ms: inter_out.cpu_time_ms,
-                    wall_time_ms: inter_out.wall_time_ms,
-                    peak_memory_kib: inter_out.peak_memory_kib,
-                    cache_hit: false,
-                    checker_message: msg,
-                    stderr: inter_out.stderr,
-                    output_preview: None,
-                    stale: false,
-                    repro_cmd: None,
-                    score_ratio: Some(ratio),
-                    transcript: Some(inter_out.transcript),
-                }
-            } else {
-                let chk_bin = checker_bin
-                    .as_deref()
-                    .expect("non-interactive problem requires checker");
-                let ans_p = pt
-                    .ans_path
-                    .as_deref()
-                    .expect("non-interactive prepared test has ans");
-                let outcome = run_multi_run_process(
-                    &bin_path,
-                    &pt.input_path,
-                    &out_tmp,
-                    runs,
-                    limits,
-                    cancel.as_ref(),
-                )?;
-                let (verdict, ratio, msg) = if outcome.verdict == Verdict::AC {
-                    let chk_res = run_checker_with_score(
-                        chk_bin,
-                        &pt.input_path,
-                        &out_tmp,
-                        ans_p,
-                        cancel.as_ref(),
-                    )?;
-                    (chk_res.verdict, chk_res.score_ratio, chk_res.message)
-                } else {
-                    (outcome.verdict, 0.0, String::new())
-                };
-                MatrixCell {
-                    test_index: pt.spec.index,
-                    test_name: pt.spec.name.clone(),
-                    solution: file_name.clone(),
-                    verdict,
-                    cpu_time_ms: outcome.cpu_time_ms,
-                    wall_time_ms: outcome.wall_time_ms,
-                    peak_memory_kib: outcome.peak_memory_kib,
-                    cache_hit: false,
-                    checker_message: msg,
-                    stderr: outcome.stderr,
-                    output_preview: None,
-                    stale: false,
-                    repro_cmd: None,
-                    score_ratio: Some(ratio),
-                    transcript: None,
-                }
-            };
-            cells.push(cell);
-        }
-
-        let passed_tests = cells.iter().filter(|c| c.verdict == Verdict::AC).count();
-        let total_tests = cells.len();
-        let max_time_ms = cells.iter().map(|c| c.cpu_time_ms).max().unwrap_or(0);
-        let max_memory_kib = cells.iter().map(|c| c.peak_memory_kib).max().unwrap_or(0);
-        let first_bad = cells.iter().find(|c| c.verdict != Verdict::AC);
-        let overall_verdict = first_bad.map(|c| c.verdict).unwrap_or(Verdict::AC);
-        let first_failure = first_bad.map(|c| {
-            let msg = if !c.checker_message.is_empty() {
-                c.checker_message.clone()
-            } else {
-                c.stderr.trim().to_owned()
-            };
-            ExternalFirstFailure {
-                test_index: c.test_index,
-                test_name: c.test_name.clone(),
-                verdict: c.verdict,
-                message: msg,
+                verdict = chk_res.verdict;
+                ratio = ratio.min(chk_res.score_ratio);
+                msg = chk_res.message;
             }
-        });
-
-        let (total_score, max_score) = if has_subtasks {
-            let by_test: HashMap<usize, &MatrixCell> =
-                cells.iter().map(|c| (c.test_index, c)).collect();
-            let score = compute_external_subtask_score(&subtask_val.summaries, &by_test);
-            (Some(score), Some(subtask_val.total_score))
+            MatrixCell {
+                test_index: pt.spec.index,
+                test_name: pt.spec.name.clone(),
+                solution: file_name.clone(),
+                verdict,
+                cpu_time_ms: inter_out.cpu_time_ms,
+                wall_time_ms: inter_out.wall_time_ms,
+                peak_memory_kib: inter_out.peak_memory_kib,
+                cache_hit: false,
+                checker_message: msg,
+                stderr: inter_out.stderr,
+                output_preview: None,
+                stale: false,
+                repro_cmd: None,
+                score_ratio: Some(ratio),
+                transcript: Some(inter_out.transcript),
+            }
         } else {
-            (None, None)
+            let chk_bin = checker_bin
+                .as_deref()
+                .expect("non-interactive problem requires checker");
+            let ans_p = pt
+                .ans_path
+                .as_deref()
+                .expect("non-interactive prepared test has ans");
+            let outcome = run_multi_run_process(
+                bin_path,
+                &pt.input_path,
+                &out_tmp,
+                runs,
+                limits,
+                cancel.as_ref(),
+            )?;
+            let (verdict, ratio, msg) = if outcome.verdict == Verdict::AC {
+                let chk_res = run_checker_with_score(
+                    chk_bin,
+                    &pt.input_path,
+                    &out_tmp,
+                    ans_p,
+                    cancel.as_ref(),
+                )?;
+                (chk_res.verdict, chk_res.score_ratio, chk_res.message)
+            } else {
+                (outcome.verdict, 0.0, String::new())
+            };
+            MatrixCell {
+                test_index: pt.spec.index,
+                test_name: pt.spec.name.clone(),
+                solution: file_name.clone(),
+                verdict,
+                cpu_time_ms: outcome.cpu_time_ms,
+                wall_time_ms: outcome.wall_time_ms,
+                peak_memory_kib: outcome.peak_memory_kib,
+                cache_hit: false,
+                checker_message: msg,
+                stderr: outcome.stderr,
+                output_preview: None,
+                stale: false,
+                repro_cmd: None,
+                score_ratio: Some(ratio),
+                transcript: None,
+            }
         };
 
-        let ratio_vs_std = std_max_time_ms.map(|std_ms| max_time_ms as f64 / std_ms as f64);
+        Ok((sub_idx, test_idx, cell))
+    };
 
-        results.push(ExternalSubmissionResult {
-            tester: tester.clone(),
-            problem_id: slug.to_owned(),
-            problem_label: problem_label.map(str::to_owned),
-            file_path: file_path_str,
-            file_name,
-            verdict: overall_verdict,
-            passed_tests,
-            total_tests,
-            total_score,
-            max_score,
-            max_time_ms,
-            max_memory_kib,
-            std_max_time_ms,
-            ratio_vs_std,
-            first_failure,
-            compile_error: None,
-            cells,
-        });
+    let task_cells: Vec<(usize, usize, MatrixCell)> = if let Some(ref pool) = pool {
+        pool.install(|| {
+            run_tasks
+                .par_iter()
+                .map(exec_one)
+                .collect::<Result<Vec<_>>>()
+        })?
+    } else {
+        run_tasks.iter().map(exec_one).collect::<Result<Vec<_>>>()?
+    };
+
+    let mut cells_by_sub: Vec<Vec<Option<MatrixCell>>> = compiled
+        .iter()
+        .map(|sub| match sub {
+            CompiledSubmission::Ready { .. } => vec![None; prepared_tests.len()],
+            CompiledSubmission::Failed(_) => Vec::new(),
+        })
+        .collect();
+    for (sub_idx, test_idx, cell) in task_cells {
+        cells_by_sub[sub_idx][test_idx] = Some(cell);
+    }
+
+    let mut results = Vec::with_capacity(compiled.len());
+    for (sub, maybe_cells) in compiled.into_iter().zip(cells_by_sub) {
+        match sub {
+            CompiledSubmission::Failed(res) => results.push(*res),
+            CompiledSubmission::Ready {
+                tester,
+                file_path_str,
+                file_name,
+                ..
+            } => {
+                let cells: Vec<MatrixCell> = maybe_cells
+                    .into_iter()
+                    .map(|c| c.expect("all scheduled testcases produced a cell"))
+                    .collect();
+
+                let passed_tests = cells.iter().filter(|c| c.verdict == Verdict::AC).count();
+                let total_tests = cells.len();
+                let max_time_ms = cells.iter().map(|c| c.cpu_time_ms).max().unwrap_or(0);
+                let max_memory_kib = cells.iter().map(|c| c.peak_memory_kib).max().unwrap_or(0);
+                let first_bad = cells.iter().find(|c| c.verdict != Verdict::AC);
+                let overall_verdict = first_bad.map(|c| c.verdict).unwrap_or(Verdict::AC);
+                let first_failure = first_bad.map(|c| {
+                    let msg = if !c.checker_message.is_empty() {
+                        c.checker_message.clone()
+                    } else {
+                        c.stderr.trim().to_owned()
+                    };
+                    ExternalFirstFailure {
+                        test_index: c.test_index,
+                        test_name: c.test_name.clone(),
+                        verdict: c.verdict,
+                        message: msg,
+                    }
+                });
+
+                let (total_score, max_score) = if has_subtasks {
+                    let by_test: HashMap<usize, &MatrixCell> =
+                        cells.iter().map(|c| (c.test_index, c)).collect();
+                    let score = compute_external_subtask_score(&subtask_val.summaries, &by_test);
+                    (Some(score), Some(subtask_val.total_score))
+                } else {
+                    (None, None)
+                };
+
+                let ratio_vs_std = std_max_time_ms.map(|std_ms| max_time_ms as f64 / std_ms as f64);
+
+                results.push(ExternalSubmissionResult {
+                    tester,
+                    problem_id: slug.to_owned(),
+                    problem_label: problem_label.map(str::to_owned),
+                    file_path: file_path_str,
+                    file_name,
+                    verdict: overall_verdict,
+                    passed_tests,
+                    total_tests,
+                    total_score,
+                    max_score,
+                    max_time_ms,
+                    max_memory_kib,
+                    std_max_time_ms,
+                    ratio_vs_std,
+                    first_failure,
+                    compile_error: None,
+                    cells,
+                });
+            }
+        }
     }
 
     Ok(results)

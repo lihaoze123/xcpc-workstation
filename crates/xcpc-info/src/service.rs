@@ -66,6 +66,11 @@ impl InfoService {
         self.wiki_progress = Some(progress);
     }
 
+    /// Returns the shared HTTP fetcher backing this service instance.
+    pub fn fetcher(&self) -> &dyn Fetcher {
+        self.fetcher.as_ref()
+    }
+
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
         let db = InfoDb::open(path)?;

@@ -6170,3 +6170,295 @@ fn official_repo_mirror_fallback_and_preference_order() {
     );
     assert!(after.prefer_mirror);
 }
+
+#[test]
+fn safe_fs_read_plugin_text_file_safe_security_and_limits() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let root = dir.path();
+
+    // Create valid files with mixed-case extensions and a subdirectory named like a `.toml` file.
+    std::fs::write(root.join("ok.TOML"), "hello = \"world\"\n").unwrap();
+    std::fs::write(root.join("ok.JSON"), "{\"ok\":true}\n").unwrap();
+    std::fs::write(root.join("notes.txt"), "plain text").unwrap();
+    std::fs::create_dir_all(root.join("not_a_file.toml")).unwrap();
+
+    // 1. Path traversal / ZipSlip rejection.
+    for bad in ["", "   ", "/etc/passwd", "sub\\file.toml", "../escape.toml"] {
+        let err = crate::safe_fs::read_plugin_text_file_safe(root, bad, "entry", &[".toml"], None)
+            .unwrap_err();
+        assert!(
+            matches!(err, PluginError::ZipSlip(_)),
+            "expected ZipSlip for {bad:?}, got {err:?}"
+        );
+    }
+
+    // 2. Case-insensitive extension acceptance and exact single/dual error wording.
+    assert_eq!(
+        crate::safe_fs::read_plugin_text_file_safe(root, "ok.TOML", "entry", &[".toml"], None)
+            .unwrap(),
+        "hello = \"world\"\n"
+    );
+    assert_eq!(
+        crate::safe_fs::read_plugin_text_file_safe(
+            root,
+            "ok.JSON",
+            "entry",
+            &[".toml", ".json"],
+            None,
+        )
+        .unwrap(),
+        "{\"ok\":true}\n"
+    );
+
+    let err_single = crate::safe_fs::read_plugin_text_file_safe(
+        root,
+        "notes.txt",
+        "skill_trees[].entry",
+        &[".toml"],
+        None,
+    )
+    .unwrap_err();
+    match err_single {
+        PluginError::InvalidPackage(msg) => {
+            assert_eq!(msg, "skill_trees[].entry 'notes.txt' must be a .toml file");
+        }
+        other => panic!("expected InvalidPackage, got {other:?}"),
+    }
+
+    let err_dual = crate::safe_fs::read_plugin_text_file_safe(
+        root,
+        "notes.txt",
+        "nav_packs[].entry",
+        &[".toml", ".json"],
+        None,
+    )
+    .unwrap_err();
+    match err_dual {
+        PluginError::InvalidPackage(msg) => {
+            assert_eq!(
+                msg,
+                "nav_packs[].entry 'notes.txt' must be a .toml or .json file"
+            );
+        }
+        other => panic!("expected InvalidPackage, got {other:?}"),
+    }
+
+    // 3. Non-regular file (directory) rejection.
+    let err_dir = crate::safe_fs::read_plugin_text_file_safe(
+        root,
+        "not_a_file.toml",
+        "entry",
+        &[".toml"],
+        None,
+    )
+    .unwrap_err();
+    match err_dir {
+        PluginError::InvalidPackage(msg) => {
+            assert!(msg.contains("is not a regular file"), "unexpected: {msg}");
+        }
+        other => panic!("expected InvalidPackage for directory, got {other:?}"),
+    }
+
+    // 4. Optional max_bytes enforcement: Some(limit) vs None.
+    let payload = "a".repeat(64);
+    std::fs::write(root.join("sized.toml"), &payload).unwrap();
+    assert_eq!(
+        crate::safe_fs::read_plugin_text_file_safe(
+            root,
+            "sized.toml",
+            "entry",
+            &[".toml"],
+            Some(64),
+        )
+        .unwrap(),
+        payload
+    );
+    let err_size = crate::safe_fs::read_plugin_text_file_safe(
+        root,
+        "sized.toml",
+        "entry",
+        &[".toml"],
+        Some(63),
+    )
+    .unwrap_err();
+    match err_size {
+        PluginError::InvalidPackage(msg) => {
+            assert!(
+                msg.contains("size (64 bytes) exceeds limit (63 bytes)"),
+                "unexpected: {msg}"
+            );
+        }
+        other => panic!("expected InvalidPackage for size limit, got {other:?}"),
+    }
+    assert_eq!(
+        crate::safe_fs::read_plugin_text_file_safe(root, "sized.toml", "entry", &[".toml"], None)
+            .unwrap(),
+        payload
+    );
+
+    // 5. Component-wise symlink rejection (both leaf file and parent directory).
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+
+        let outside = tempfile::TempDir::new().unwrap();
+        let outside_file = outside.path().join("secret.toml");
+        std::fs::write(&outside_file, "secret = true\n").unwrap();
+
+        symlink(&outside_file, root.join("link_file.toml")).unwrap();
+        let err_leaf = crate::safe_fs::read_plugin_text_file_safe(
+            root,
+            "link_file.toml",
+            "entry",
+            &[".toml"],
+            None,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err_leaf, PluginError::SymlinkEscape(_)),
+            "expected SymlinkEscape for symlinked file, got {err_leaf:?}"
+        );
+
+        symlink(outside.path(), root.join("link_dir")).unwrap();
+        let err_parent = crate::safe_fs::read_plugin_text_file_safe(
+            root,
+            "link_dir/secret.toml",
+            "entry",
+            &[".toml"],
+            None,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err_parent, PluginError::SymlinkEscape(_)),
+            "expected SymlinkEscape for symlinked parent dir, got {err_parent:?}"
+        );
+    }
+}
+
+#[test]
+fn safe_fs_callers_in_info_and_manager_preserve_security_and_limits() {
+    use crate::{
+        MAX_DECLARATIVE_FEED_BYTES, load_declarative_feed_file, load_nav_pack_file,
+        load_training_pack_from_dir, validate_plugin_package_limits,
+    };
+
+    let dir = tempfile::TempDir::new().unwrap();
+    let root = dir.path();
+
+    // --- info.rs callers: load_nav_pack_file & load_declarative_feed_file ---
+    std::fs::write(root.join("bad.txt"), "nope").unwrap();
+    std::fs::create_dir_all(root.join("dir.toml")).unwrap();
+
+    assert!(matches!(
+        load_nav_pack_file(root, "../escape.toml"),
+        Err(PluginError::ZipSlip(_))
+    ));
+    match load_nav_pack_file(root, "bad.txt") {
+        Err(PluginError::InvalidPackage(msg)) => {
+            assert_eq!(
+                msg,
+                "nav_packs[].entry 'bad.txt' must be a .toml or .json file"
+            );
+        }
+        other => panic!("expected InvalidPackage, got {other:?}"),
+    }
+    match load_nav_pack_file(root, "dir.toml") {
+        Err(PluginError::InvalidPackage(msg)) => {
+            assert!(msg.contains("is not a regular file"), "unexpected: {msg}");
+        }
+        other => panic!("expected InvalidPackage for directory, got {other:?}"),
+    }
+
+    let oversized_feed = " ".repeat(MAX_DECLARATIVE_FEED_BYTES + 1);
+    std::fs::write(root.join("huge_feed.json"), oversized_feed).unwrap();
+    match load_declarative_feed_file(root, "huge_feed.json") {
+        Err(PluginError::InvalidPackage(msg)) => {
+            assert!(msg.contains("exceeds limit"), "unexpected: {msg}");
+        }
+        other => panic!("expected InvalidPackage for oversized feed, got {other:?}"),
+    }
+
+    // --- manager.rs callers: load_training_pack_from_dir & validate_plugin_package_limits ---
+    let make_manifest = |entry: &str| -> PluginManifest {
+        toml::from_str(&format!(
+            r#"
+id = "tp-safe-fs"
+name = "TP Safe FS"
+version = "0.1.0"
+capabilities = ["training_pack"]
+
+[[skill_trees]]
+id = "tree-1"
+name = "Tree 1"
+mode = "preset"
+entry = "{entry}"
+"#
+        ))
+        .unwrap()
+    };
+
+    // Traversal rejected by both manager callers.
+    let traversal_manifest = make_manifest("../escape.toml");
+    assert!(matches!(
+        load_training_pack_from_dir(root, &traversal_manifest),
+        Err(PluginError::ZipSlip(_))
+    ));
+    assert!(matches!(
+        validate_plugin_package_limits(root, &traversal_manifest),
+        Err(PluginError::ZipSlip(_))
+    ));
+
+    // Disallowed extension (.json) rejected with exact `.toml` wording by both manager callers.
+    std::fs::write(root.join("tree.json"), "{}").unwrap();
+    let json_manifest = make_manifest("tree.json");
+    for res in [
+        load_training_pack_from_dir(root, &json_manifest).map(|_| ()),
+        validate_plugin_package_limits(root, &json_manifest),
+    ] {
+        match res {
+            Err(PluginError::InvalidPackage(msg)) => {
+                assert_eq!(msg, "skill_trees[].entry 'tree.json' must be a .toml file");
+            }
+            other => panic!("expected InvalidPackage, got {other:?}"),
+        }
+    }
+
+    // Non-regular file rejected by both manager callers.
+    let dir_manifest = make_manifest("dir.toml");
+    for res in [
+        load_training_pack_from_dir(root, &dir_manifest).map(|_| ()),
+        validate_plugin_package_limits(root, &dir_manifest),
+    ] {
+        match res {
+            Err(PluginError::InvalidPackage(msg)) => {
+                assert!(msg.contains("is not a regular file"), "unexpected: {msg}");
+            }
+            other => panic!("expected InvalidPackage for directory, got {other:?}"),
+        }
+    }
+
+    // Symlink rejected across both info.rs and manager.rs callers.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+
+        let outside = tempfile::TempDir::new().unwrap();
+        let outside_toml = outside.path().join("ext.toml");
+        std::fs::write(&outside_toml, "id = 'x'\n").unwrap();
+        symlink(&outside_toml, root.join("sym.toml")).unwrap();
+
+        assert!(matches!(
+            load_nav_pack_file(root, "sym.toml"),
+            Err(PluginError::SymlinkEscape(_))
+        ));
+        let sym_manifest = make_manifest("sym.toml");
+        assert!(matches!(
+            load_training_pack_from_dir(root, &sym_manifest),
+            Err(PluginError::SymlinkEscape(_))
+        ));
+        assert!(matches!(
+            validate_plugin_package_limits(root, &sym_manifest),
+            Err(PluginError::SymlinkEscape(_))
+        ));
+    }
+}
