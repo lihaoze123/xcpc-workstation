@@ -8,6 +8,7 @@
 
 import { batch, cleanup, colorScheme, computed, effect, keymap, Scroll, signal, Text, untracked, View, type JSX, type ViewRef } from "nsh";
 import { insertContent } from "nsh/base";
+import { Menu as DesktopMenu } from "nsh/desktop";
 import { RichMarkdownEditor, type RichMarkdownEditorRef } from "../editor";
 import { Icon } from "../Icon";
 import { locale, t } from "../i18n";
@@ -15,7 +16,7 @@ import { formatAbsoluteDateTime, formatRelativeTime } from "../info/infoLogic";
 import { Btn, FOCUS_RING, IconBtn, SearchInput, tip } from "../kit";
 import { FilterEmpty, SectionEmpty, SidebarRow, SidebarToggle, Toolbar, WithSidebar } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
-import { DialogHeader, Modal } from "../Modal";
+import { ConfirmDeleteModal } from "../Modal";
 import {
   activeRevision,
   clearNotesContext,
@@ -496,6 +497,32 @@ function NoteCard(props: {
       style={{ paddingVertical: SPACE[12], gap: SPACE[8] }}
       onPress={(e) => {
         if (e.clickCount === 2 && !props.readOnly) props.onEdit();
+      }}
+      onContextMenu={(e) => {
+        void DesktopMenu.popup(
+          [
+            { label: t("notes.card.edit"), disabled: props.readOnly, onSelect: props.onEdit },
+            {
+              label: props.note.pinned ? t("notes.card.unpin") : t("notes.card.pin"),
+              disabled: props.readOnly,
+              onSelect: props.onTogglePin,
+            },
+            { label: t("notes.fullscreen.open"), onSelect: props.onFullscreen },
+            {
+              label: t("notes.card.promoteSnippet"),
+              disabled: props.readOnly,
+              onSelect: props.onPromoteSnippet,
+            },
+            { type: "separator" },
+            {
+              label: t("notes.card.delete"),
+              disabled: props.readOnly,
+              destructive: true,
+              onSelect: props.onDelete,
+            },
+          ],
+          e.pagePosition,
+        );
       }}
     >
       <View style={{ position: "relative" }}>
@@ -1086,15 +1113,17 @@ export function NotesView(props: { active: boolean }) {
         )}
       </If>
 
-      <Modal open={Boolean(deleting())} onClose={() => deleting.set(undefined)} width={400} testID="notes-delete-modal">
-        <View style={{ padding: SPACE[20], gap: SPACE[16] }}>
-          <DialogHeader icon="trash" tone="destructive" title={t("notes.delete.title")} description={t("notes.delete.desc")} />
-          <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: SPACE[8] }}>
-            <Btn variant="outline" label={t("common.cancel")} onPress={() => deleting.set(undefined)} />
-            <Btn testID="notes-delete-confirm" variant="danger" label={t("notes.card.delete")} onPress={confirmDelete} />
-          </View>
-        </View>
-      </Modal>
+      <ConfirmDeleteModal
+        open={Boolean(deleting())}
+        onClose={() => deleting.set(undefined)}
+        width={400}
+        testID="notes-delete-modal"
+        confirmTestID="notes-delete-confirm"
+        title={t("notes.delete.title")}
+        description={t("notes.delete.desc")}
+        confirmLabel={t("notes.card.delete")}
+        onConfirm={confirmDelete}
+      />
     </View>
   );
 }

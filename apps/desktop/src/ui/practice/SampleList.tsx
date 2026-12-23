@@ -12,6 +12,7 @@ import { Menu as DesktopMenu } from "nsh/desktop";
 import { t } from "../i18n";
 import { Icon } from "../Icon";
 import { Btn, createTransientFlag, FOCUS_RING, IconBtn, tip } from "../kit";
+import { ConfirmDeleteModal } from "../Modal";
 import { MONO } from "../theme";
 import { colorTransition, CONTROL, FONT_SIZE, ICON_SIZE, LINE_HEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
 import { benchDetail, benchReport, caseFor, deleteSample, saveSample, verdictTone, type BenchSample, type CaseResult } from "./benchStore";
@@ -357,7 +358,13 @@ function SampleEditor(props: { initial?: BenchSample; onDone: () => void; testID
   );
 }
 
-function SampleRow(props: { sample: BenchSample; open: boolean; onToggle: () => void; onBeforeLayoutChange?: () => void }) {
+function SampleRow(props: {
+  sample: BenchSample;
+  open: boolean;
+  onToggle: () => void;
+  onRequestDelete: (sample: BenchSample) => void;
+  onBeforeLayoutChange?: () => void;
+}) {
   const editing = signal(false);
   const setEditing = (next: boolean) => {
     props.onBeforeLayoutChange?.();
@@ -388,10 +395,7 @@ function SampleRow(props: { sample: BenchSample; open: boolean; onToggle: () => 
               {
                 label: t("bench.deleteSample"),
                 destructive: true,
-                onSelect: () => {
-                  props.onBeforeLayoutChange?.();
-                  deleteSample(props.sample.name);
-                },
+                onSelect: () => props.onRequestDelete(props.sample),
               },
             ],
             { x: e.pagePosition.x, y: e.pagePosition.y },
@@ -482,10 +486,19 @@ export function SampleList(props: { onBeforeLayoutChange?: () => void } = {}) {
     props.onBeforeLayoutChange?.();
     addState.set({ dir: benchDetail()?.dir, open });
   };
+  const pendingDelete = signal<BenchSample | undefined>(undefined);
   return (
     <View testID="bench-samples">
       <Each of={samples()} key={(s) => s.name}>
-        {(s) => <SampleRow sample={s()} open={isOpen(s().name)} onToggle={() => toggle(s().name)} onBeforeLayoutChange={props.onBeforeLayoutChange} />}
+        {(s) => (
+          <SampleRow
+            sample={s()}
+            open={isOpen(s().name)}
+            onToggle={() => toggle(s().name)}
+            onRequestDelete={(sample) => pendingDelete.set(sample)}
+            onBeforeLayoutChange={props.onBeforeLayoutChange}
+          />
+        )}
       </Each>
       <If
         when={adding()}
@@ -538,6 +551,21 @@ export function SampleList(props: { onBeforeLayoutChange?: () => void } = {}) {
           <SampleEditor testID="bench-new-sample" onDone={() => setAdding(false)} />
         </View>
       </If>
+      <ConfirmDeleteModal
+        open={Boolean(pendingDelete())}
+        onClose={() => pendingDelete.set(undefined)}
+        testID="bench-sample-delete-modal"
+        confirmTestID="bench-sample-delete-confirm"
+        title={pendingDelete() ? t("bench.deleteSampleTitle", { n: sampleLabel(pendingDelete()!.name) }) : ""}
+        description={t("bench.deleteSampleDesc")}
+        onConfirm={() => {
+          const target = pendingDelete();
+          pendingDelete.set(undefined);
+          if (!target) return;
+          props.onBeforeLayoutChange?.();
+          deleteSample(target.name);
+        }}
+      />
     </View>
   );
 }

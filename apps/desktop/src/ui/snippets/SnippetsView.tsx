@@ -4,6 +4,7 @@
 
 import { Clipboard, colorScheme, computed, effect, keymap, openUrl, Scroll, signal, Text, View } from "nsh";
 import { Editor, Popover, ResizablePanel, ResizablePanelGroup, TextView } from "nsh/base";
+import { Menu as DesktopMenu } from "nsh/desktop";
 import type { PreviewRequest } from "xcpc-workstation/native";
 import { Icon } from "../Icon";
 import { t, type MessageKey } from "../i18n";
@@ -26,7 +27,7 @@ import { MissingImage } from "../info/WikiReader";
 import { wikiResolveSkill } from "../info/wikiBridge";
 import { extractWikiRefsFromText, parseWikiUri } from "../info/wikiLogic";
 import { AppMenu, MoreTrigger, type MenuEntry } from "../Menu";
-import { Modal } from "../Modal";
+import { ConfirmDeleteModal } from "../Modal";
 import { PreviewCanvas, type CanvasController } from "../studio/PreviewCanvas";
 import { showToast } from "../Toast";
 import {
@@ -435,6 +436,57 @@ export function SnippetsView(props: { active: boolean }) {
                                 selectedSnippetSlug.set(s().slug);
                                 if (e.clickCount >= 2) openSnippetStudio(s().slug);
                               }}
+                              onContextMenu={(e) => {
+                                const cur = s();
+                                selectedSnippetSlug.set(cur.slug);
+                                const ro = info().readOnly;
+                                void DesktopMenu.popup(
+                                  [
+                                    {
+                                      label: ro ? t("common.view") : t("common.edit"),
+                                      onSelect: () => openSnippetStudio(cur.slug),
+                                    },
+                                    {
+                                      label: t("snippets.action.copySingleFile"),
+                                      disabled: !cur.has_code,
+                                      onSelect: () => {
+                                        const res = preview.bundleSnippetJson(cur.slug, false);
+                                        const parsed = parseJsonPayload<{ code: string }>(res);
+                                        if (parsed?.code) {
+                                          void Clipboard.writeText(parsed.code);
+                                        } else if (res.error) {
+                                          showToast({ tone: "issues", text: res.error });
+                                        }
+                                      },
+                                    },
+                                    {
+                                      label: t("snippets.action.verify"),
+                                      disabled: ro || !cur.has_code,
+                                      onSelect: () => {
+                                        runSnippetVerifyJob({
+                                          mode: "single",
+                                          slug: cur.slug,
+                                          force: true,
+                                          onStart: () => {},
+                                          onFinish: () => bumpSnippetsRevision(),
+                                        });
+                                      },
+                                    },
+                                    {
+                                      label: t("common.revealInFolder"),
+                                      onSelect: () => void preview.revealInFolder(`snippets/${cur.slug}`),
+                                    },
+                                    { type: "separator" },
+                                    {
+                                      label: t("common.delete"),
+                                      disabled: ro,
+                                      destructive: true,
+                                      onSelect: () => deleteSnippetTarget.set(cur),
+                                    },
+                                  ],
+                                  e.pagePosition,
+                                );
+                              }}
                               class={selected() ? `bg-accent ${FOCUS_RING}` : `hover:bg-muted active:bg-accent ${FOCUS_RING}`}
                               style={{
                                 minHeight: ROW.list,
@@ -539,60 +591,26 @@ export function SnippetsView(props: { active: boolean }) {
       </If>
 
       {/* Delete Snippet confirm modal */}
-      <Modal
+      <ConfirmDeleteModal
         open={deleteSnippetTarget() !== undefined}
         onClose={() => deleteSnippetTarget.set(undefined)}
-        width={420}
-      >
-        <View style={{ padding: SPACE[16], gap: SPACE[12] }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
-            <View
-              style={{ width: 32, height: CONTROL.lg, borderRadius: RADIUS.md, alignItems: "center", justifyContent: "center", flexShrink: 0 }}
-              class="bg-muted"
-            >
-              <Icon name="trash" size="md" tone="destructive" />
-            </View>
-            <View style={{ flex: 1, minWidth: 0, gap: SPACE[2] }}>
-              <Text style={{ fontSize: FONT_SIZE.strong, fontWeight: FONT_WEIGHT.semibold }} class="text-foreground">
-                {t("snippets.deleteTitle")}
-              </Text>
-              <Text style={{ fontSize: FONT_SIZE.body }} class="text-secondary-foreground">
-                {deleteSnippetTarget() ? t("snippets.deleteDesc", { title: deleteSnippetTarget()!.title }) : ""}
-              </Text>
-            </View>
-          </View>
-          <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: SPACE[8] }}>
-            <Btn variant="outline" label={t("common.cancel")} onPress={() => deleteSnippetTarget.set(undefined)} />
-            <Btn variant="danger" label={t("common.delete")} onPress={confirmDeleteSnippet} />
-          </View>
-        </View>
-      </Modal>
+        testID="snippet-delete-modal"
+        confirmTestID="snippet-delete-confirm"
+        title={t("snippets.deleteTitle")}
+        description={deleteSnippetTarget() ? t("snippets.deleteDesc", { title: deleteSnippetTarget()!.title }) : ""}
+        onConfirm={confirmDeleteSnippet}
+      />
 
       {/* Delete TRD confirm modal */}
-      <Modal open={deleteTrdTarget() !== undefined} onClose={() => deleteTrdTarget.set(undefined)} width={420}>
-        <View style={{ padding: SPACE[16], gap: SPACE[12] }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
-            <View
-              style={{ width: 32, height: CONTROL.lg, borderRadius: RADIUS.md, alignItems: "center", justifyContent: "center", flexShrink: 0 }}
-              class="bg-muted"
-            >
-              <Icon name="trash" size="md" tone="destructive" />
-            </View>
-            <View style={{ flex: 1, minWidth: 0, gap: SPACE[2] }}>
-              <Text style={{ fontSize: FONT_SIZE.strong, fontWeight: FONT_WEIGHT.semibold }} class="text-foreground">
-                {t("snippets.trd.deleteTitle")}
-              </Text>
-              <Text style={{ fontSize: FONT_SIZE.body }} class="text-secondary-foreground">
-                {deleteTrdTarget() ? t("snippets.trd.deleteDesc", { name: deleteTrdTarget()!.name }) : ""}
-              </Text>
-            </View>
-          </View>
-          <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: SPACE[8] }}>
-            <Btn variant="outline" label={t("common.cancel")} onPress={() => deleteTrdTarget.set(undefined)} />
-            <Btn variant="danger" label={t("common.delete")} onPress={confirmDeleteTrd} />
-          </View>
-        </View>
-      </Modal>
+      <ConfirmDeleteModal
+        open={deleteTrdTarget() !== undefined}
+        onClose={() => deleteTrdTarget.set(undefined)}
+        testID="trd-delete-modal"
+        confirmTestID="trd-delete-confirm"
+        title={t("snippets.trd.deleteTitle")}
+        description={deleteTrdTarget() ? t("snippets.trd.deleteDesc", { name: deleteTrdTarget()!.name }) : ""}
+        onConfirm={confirmDeleteTrd}
+      />
     </View>
   );
 }
@@ -1301,6 +1319,31 @@ function TrdDetailPane(props: {
                           const meta = () => props.allSnippets.find((s) => s.slug === slug());
                           return (
                             <View
+                              testID={`trd-outline-row-${slug()}`}
+                              onContextMenu={(e) => {
+                                const curSlug = slug();
+                                const curMeta = meta();
+                                void DesktopMenu.popup(
+                                  [
+                                    {
+                                      label: t("snippets.trd.openSnippet"),
+                                      disabled: !curMeta,
+                                      onSelect: () => openSnippetStudio(curSlug),
+                                    },
+                                    {
+                                      label: t("snippets.trd.editHandbook"),
+                                      onSelect: () => openTrdStudio(props.id),
+                                    },
+                                    {
+                                      label: t("common.revealInFolder"),
+                                      disabled: !curMeta,
+                                      onSelect: () => void preview.revealInFolder(`snippets/${curSlug}`),
+                                    },
+                                  ],
+                                  e.pagePosition,
+                                );
+                              }}
+                              class="hover:bg-muted"
                               style={{
                                 height: CONTROL.sm,
                                 paddingLeft: SPACE[6],
@@ -1309,6 +1352,7 @@ function TrdDetailPane(props: {
                                 flexDirection: "row",
                                 alignItems: "center",
                                 gap: SPACE[6],
+                                ...colorTransition(),
                               }}
                             >
                               <If
