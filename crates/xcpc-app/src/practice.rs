@@ -2150,16 +2150,10 @@ mod tests {
             for sid in &session_ids {
                 let _ = crate::vp_store::list_vp_runs(Some(&ws), &svc, sid).unwrap();
             }
-            for c in 0..CONTEST_COUNT {
-                let _ = crate::vp_store::compute_vp_standings(
-                    Some(&ws),
-                    &svc,
-                    &session_ids[c],
-                    None,
-                    None,
-                    None,
-                )
-                .unwrap();
+            for sid in session_ids.iter().take(CONTEST_COUNT) {
+                let _ =
+                    crate::vp_store::compute_vp_standings(Some(&ws), &svc, sid, None, None, None)
+                        .unwrap();
             }
             for src in &bound_sources {
                 let _ = db
