@@ -4,8 +4,9 @@
 // 补题 | 提交; on 补题 the topbar adds its search and primary 「+ 添加」. A VP opens over the
 // whole space from 做题.
 
-import { computed, effect, signal, Text, untracked, View } from "nsh";
+import { cleanup, computed, effect, signal, Text, untracked, View } from "nsh";
 import type { ResolvedProblemUrlJs } from "xcpc-workstation/native";
+import { activeTrainingTab } from "./ai/activeObjectStore";
 import { resolveLocalized, t } from "./i18n";
 import { Icon } from "./Icon";
 import { Btn, Chevron, FOCUS_RING, IconBtn, tip, TruncText } from "./kit";
@@ -208,6 +209,13 @@ export interface TrainingViewProps {
 
 export function TrainingView(props: TrainingViewProps) {
   const tab = signal<TrainingTab>("overview");
+  effect(() => {
+    const cur = tab();
+    untracked(() => activeTrainingTab.set(cur));
+  });
+  cleanup(() => {
+    activeTrainingTab.set(undefined);
+  });
   const windowVal = signal<TimeWindow>("all");
 
 

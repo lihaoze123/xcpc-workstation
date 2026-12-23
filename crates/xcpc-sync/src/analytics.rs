@@ -11,7 +11,7 @@ use xcpc_domain::{
 use xcpc_storage::Workspace;
 
 use crate::config::SyncConfig;
-use crate::db::{CachedSubmission, SyncDb};
+use crate::db::{CachedProblemMeta, CachedSubmission, SyncDb};
 use crate::difficulty::{DifficultyBook, DifficultyResolver};
 use crate::error::Result;
 
@@ -1506,6 +1506,137 @@ pub struct PracticeLogItem {
     pub contest_name: Option<String>,
 }
 
+/// Shared batch snapshot of OJ submissions, summaries, and problem metadata loaded in
+/// a constant number of SQLite queries (3 queries) for practice view assembly.
+#[derive(Debug, Default, Clone)]
+pub struct PracticeSyncSnapshot {
+    pub submissions: Vec<CachedSubmission>,
+    pub solved_set: HashSet<(String, String)>,
+    pub latest_ac_at: HashMap<(String, String), i64>,
+    pub latest_sub_at: HashMap<(String, String), i64>,
+    pub oj_known_keys: HashSet<(String, String)>,
+    pub oj_url_to_key: HashMap<String, (String, String)>,
+    pub problem_meta: HashMap<(String, String), CachedProblemMeta>,
+}
+
+impl PracticeSyncSnapshot {
+    /// Loads all submissions, summaries, and problem metadata from `oj_sync.db` in 3 queries.
+    pub fn load(db: &SyncDb) -> Result<Self> {
+        let submissions = db.list_submissions(None)?;
+        let summaries = db.list_summaries()?;
+        let mut problem_meta = db.list_all_problem_meta()?;
+
+        let mut solved_set = build_summary_solved_set(&summaries);
+        let mut latest_ac_at: HashMap<(String, String), i64> = HashMap::new();
+        let mut latest_sub_at: HashMap<(String, String), i64> = HashMap::new();
+        let mut oj_known_keys: HashSet<(String, String)> = solved_set.clone();
+        let mut oj_url_to_key: HashMap<String, (String, String)> = HashMap::new();
+
+        for sub in &submissions {
+            let pk = (
+                sub.platform.trim().to_ascii_lowercase(),
+                sub.problem_key.trim().to_ascii_lowercase(),
+            );
+            if pk.0.is_empty() || pk.1.is_empty() {
+                continue;
+            }
+            oj_known_keys.insert(pk.clone());
+            if sub.submitted_at > 0 {
+                let at = latest_sub_at.entry(pk.clone()).or_insert(sub.submitted_at);
+                *at = (*at).max(sub.submitted_at);
+            }
+            if let Some(ref url) = sub.problem_url {
+                let norm = normalize_url(url);
+                if !norm.is_empty() {
+                    oj_url_to_key.entry(norm).or_insert_with(|| pk.clone());
+                }
+            }
+            if is_ac_verdict(&sub.verdict) {
+                solved_set.insert(pk.clone());
+                if sub.submitted_at > 0 {
+                    latest_ac_at
+                        .entry(pk.clone())
+                        .and_modify(|prev| *prev = (*prev).max(sub.submitted_at))
+                        .or_insert(sub.submitted_at);
+                }
+            }
+            // `list_submissions(None)` is ordered `submitted_at DESC`, so the first row seen
+            // for `(p, k)` is the latest submission, matching `SyncDb::lookup_problem_meta`.
+            problem_meta.entry(pk).or_insert_with(|| CachedProblemMeta {
+                platform: sub.platform.clone(),
+                problem_key: sub.problem_key.clone(),
+                title: sub.problem_title.clone(),
+                url: sub.problem_url.clone(),
+                raw_rating: sub.raw_rating,
+                normalized_rating: sub.normalized_rating,
+                tags: sub.tags.clone(),
+                updated_at: crate::unix_secs_to_rfc3339_utc(sub.submitted_at),
+            });
+        }
+
+        Ok(Self {
+            submissions,
+            solved_set,
+            latest_ac_at,
+            latest_sub_at,
+            oj_known_keys,
+            oj_url_to_key,
+            problem_meta,
+        })
+    }
+
+    /// Constant-time equivalent of [`SyncDb::get_problem_sync_status_with_ac_at`] for one source.
+    pub fn status_with_ac_at(&self, source: &ProblemSource) -> (SyncedProblemStatus, Option<i64>) {
+        let p = source.platform.trim().to_ascii_lowercase();
+        let k = source.id.trim().to_ascii_lowercase();
+        if p.is_empty() || k.is_empty() {
+            return (SyncedProblemStatus::default(), None);
+        }
+        let key = (p, k);
+        let ac = self.solved_set.contains(&key);
+        let attempted = ac || self.oj_known_keys.contains(&key);
+        let ac_at = self.latest_ac_at.get(&key).copied();
+        (SyncedProblemStatus { ac, attempted }, ac_at)
+    }
+
+    /// Constant-time equivalent of [`SyncDb::lookup_problem_meta`].
+    pub fn lookup_problem_meta(
+        &self,
+        platform: &str,
+        problem_key: &str,
+    ) -> Option<&CachedProblemMeta> {
+        let p = platform.trim().to_ascii_lowercase();
+        let k = problem_key.trim().to_ascii_lowercase();
+        if p.is_empty() || k.is_empty() {
+            return None;
+        }
+        self.problem_meta.get(&(p, k))
+    }
+}
+
+/// Lists the non-VP problems currently in 做题 (latest event is not `clear`), newest first,
+/// reusing a preloaded [`PracticeSyncSnapshot`] and `logs` slice.
+pub fn practice_log_items_with_snapshot(
+    snapshot: &PracticeSyncSnapshot,
+    workspace: &Workspace,
+    logs: &[TrainingLogEntry],
+) -> Result<Vec<PracticeLogItem>> {
+    if logs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (problems_by_id, source_map) = load_workspace_problem_maps(workspace)?;
+    Ok(build_practice_log_items(
+        logs,
+        &snapshot.solved_set,
+        &snapshot.latest_ac_at,
+        &snapshot.latest_sub_at,
+        &snapshot.oj_known_keys,
+        &snapshot.oj_url_to_key,
+        &problems_by_id,
+        &source_map,
+    ))
+}
+
 /// Lists the non-VP problems currently in 做题 (latest event is not `clear`), newest first.
 /// `board:` identities are skipped; VP groups are assembled by the caller.
 pub fn practice_log_items(db: &SyncDb, workspace: &Workspace) -> Result<Vec<PracticeLogItem>> {
@@ -1513,21 +1644,36 @@ pub fn practice_log_items(db: &SyncDb, workspace: &Workspace) -> Result<Vec<Prac
     if logs.is_empty() {
         return Ok(Vec::new());
     }
-    let PracticeResolution {
-        solved_set,
-        latest_ac_at,
-        latest_sub_at,
-        oj_known_keys,
-        oj_url_to_key,
+    let r = PracticeResolution::load(db, workspace)?;
+    Ok(build_practice_log_items(
+        &logs,
+        &r.solved_set,
+        &r.latest_ac_at,
+        &r.latest_sub_at,
+        &r.oj_known_keys,
+        &r.oj_url_to_key,
+        &r.problems_by_id,
+        &r.source_map,
+    ))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_practice_log_items(
+    logs: &[TrainingLogEntry],
+    solved_set: &HashSet<(String, String)>,
+    latest_ac_at: &HashMap<(String, String), i64>,
+    latest_sub_at: &HashMap<(String, String), i64>,
+    oj_known_keys: &HashSet<(String, String)>,
+    oj_url_to_key: &HashMap<String, (String, String)>,
+    problems_by_id: &HashMap<String, ProblemMeta>,
+    source_map: &HashMap<(String, String), String>,
+) -> Vec<PracticeLogItem> {
+    let resolved = resolve_manual_log_problems(
+        logs,
         problems_by_id,
         source_map,
-    } = PracticeResolution::load(db, workspace)?;
-    let resolved = resolve_manual_log_problems(
-        &logs,
-        &problems_by_id,
-        &source_map,
-        &oj_known_keys,
-        &oj_url_to_key,
+        oj_known_keys,
+        oj_url_to_key,
     );
 
     let mut items: Vec<PracticeLogItem> = resolved
@@ -1547,7 +1693,7 @@ pub fn practice_log_items(db: &SyncDb, workspace: &Workspace) -> Result<Vec<Prac
                 .map_or(rec.latest_at, |at| at.max(rec.latest_at));
             let manual_at = (rec.latest_at > 0).then_some(rec.latest_at);
             let library_problem_id = rec.problem_id.clone().or_else(|| {
-                lookup_library_problem_id(&source_map, &rec.canonical_key.0, &rec.canonical_key.1)
+                lookup_library_problem_id(source_map, &rec.canonical_key.0, &rec.canonical_key.1)
             });
             let (contest_id, contest_name) = match rec.contest_group {
                 Some((_, cid, cname)) => (Some(cid), (!cname.is_empty()).then_some(cname)),
@@ -1583,7 +1729,7 @@ pub fn practice_log_items(db: &SyncDb, workspace: &Workspace) -> Result<Vec<Prac
         })
         .collect();
     items.sort_by(|a, b| b.added_at.cmp(&a.added_at).then_with(|| a.key.cmp(&b.key)));
-    Ok(items)
+    items
 }
 
 /// What resolving `training/logs.jsonl` entries to canonical problems needs.

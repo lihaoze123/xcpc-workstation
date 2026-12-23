@@ -727,7 +727,7 @@ fn sqlite_migration_v5_to_v6_cache_clear_and_full_vp_lifecycle() {
 
     let mut svc = InfoService::open(&db_path).expect("migrate v5 -> latest");
     assert_eq!(svc.db().schema_version().unwrap(), SCHEMA_VERSION);
-    assert_eq!(SCHEMA_VERSION, 11);
+    assert_eq!(SCHEMA_VERSION, 12);
     assert!(svc.get_source("feed:legacy").unwrap().is_some());
 
     // Register plugin board source and ingest index + full data
@@ -753,6 +753,11 @@ fn sqlite_migration_v5_to_v6_cache_clear_and_full_vp_lifecycle() {
         .ingest_plugin_board_data(&parsed)
         .expect("ingest plugin board data");
     assert!(cached_summary.is_cached);
+    let expected_counts = crate::compute_problem_solved_counts(&parsed);
+    assert_eq!(
+        cached_summary.solved_counts.as_deref(),
+        Some(expected_counts.as_slice())
+    );
     let cache_dir = tmp.path().join(BOARD_CACHE_DIRNAME);
     assert!(cache_dir.is_dir());
 
@@ -813,6 +818,7 @@ fn sqlite_migration_v5_to_v6_cache_clear_and_full_vp_lifecycle() {
         .unwrap();
     assert!(!meta_after.is_cached);
     assert!(meta_after.data_cached_at.is_none());
+    assert!(meta_after.solved_counts.is_none());
 
     let vp_after = svc.get_vp_session(&session.id).unwrap().unwrap();
     assert_eq!(vp_after.final_rank, Some(1));
@@ -1125,6 +1131,65 @@ fn compute_vp_standings_from_session_works_without_db_vp_rows() {
     assert_eq!(finished.session.solved_count, 2);
     assert_eq!(finished.session.penalty_minutes, 30);
     assert!(svc.get_vp_session(&session.id).unwrap().is_none());
+}
+
+#[test]
+fn persisted_solved_counts_match_standings_and_backfill_once() {
+    let tmp = TempDir::new().unwrap();
+    let db_path = tmp.path().join("info.db");
+    let svc = InfoService::open(&db_path).unwrap();
+
+    let srk_path = tmp.path().join("sample.srk.json");
+    std::fs::write(&srk_path, SAMPLE_SRK_JSON).unwrap();
+    let summary = svc.import_local_board(&srk_path).unwrap();
+    assert!(summary.is_cached);
+
+    let full_data = svc.load_board_contest_data(&summary.id, false).unwrap();
+    let standings = compute_standings(&full_data, &StandingsOptions::default());
+    let expected: Vec<usize> = standings
+        .problem_stats
+        .iter()
+        .map(|p| p.solved_count)
+        .collect();
+    assert_eq!(summary.solved_counts.as_deref(), Some(expected.as_slice()));
+
+    // Simulate a legacy v11 cached contest where solved_counts_json was NULL.
+    let conn = rusqlite::Connection::open(&db_path).unwrap();
+    conn.execute(
+        "UPDATE board_contests SET solved_counts_json = NULL WHERE id = ?1",
+        rusqlite::params![&summary.id],
+    )
+    .unwrap();
+    drop(conn);
+
+    let before = svc.get_board_contest_meta(&summary.id).unwrap().unwrap();
+    assert!(before.is_cached);
+    assert!(before.solved_counts.is_none());
+
+    // First ensure_board_solved_counts backfills from the .json.gz cache and persists to info.db.
+    let backfilled = svc
+        .ensure_board_solved_counts(&summary.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        backfilled.solved_counts.as_deref(),
+        Some(expected.as_slice())
+    );
+
+    // Corrupt every .json.gz file on disk so any subsequent decompression attempt would fail.
+    let cache_dir = tmp.path().join(BOARD_CACHE_DIRNAME);
+    for entry in std::fs::read_dir(&cache_dir).unwrap().flatten() {
+        if entry.path().is_file() {
+            std::fs::write(entry.path(), b"not-valid-gzip").unwrap();
+        }
+    }
+
+    // Steady-state call must NOT read or decompress the .json.gz cache.
+    let steady = svc
+        .ensure_board_solved_counts(&summary.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(steady.solved_counts.as_deref(), Some(expected.as_slice()));
 }
 
 #[test]

@@ -175,7 +175,7 @@ int main() {
         Some(1),
         "expected WA exit 1: {wa_val} / {wa_stderr}"
     );
-    assert_eq!(wa_val["ok"], true);
+    assert_eq!(wa_val["ok"], false);
     assert_eq!(wa_val["report"]["ok"], false);
     assert_eq!(wa_val["report"]["verdict"], "WA");
     let wa_cases = wa_val["report"]["cases"].as_array().unwrap();
@@ -343,7 +343,7 @@ int main(int argc, char** argv) {
         Some(1),
         "expected counterexample exit 1: {st_val} / {st_err}"
     );
-    assert_eq!(st_val["ok"], true);
+    assert_eq!(st_val["ok"], false);
     assert_eq!(st_val["report"]["found_counterexample"], true);
     assert_eq!(st_val["report"]["counterexample"]["seed"], 7);
     assert!(hack_target.is_file(), "expected hack.in to be written");

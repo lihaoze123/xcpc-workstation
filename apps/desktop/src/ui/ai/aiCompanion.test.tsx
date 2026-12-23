@@ -1,5 +1,21 @@
 import { describe, expect, open, test } from "nsh/test";
-import { resolveActiveView } from "./activeView";
+import {
+  activeNoteId,
+  activePracticeSelection,
+  activeTrainingTab,
+  activeWikiDocUid,
+} from "./activeObjectStore";
+import { collectActiveView, resolveActiveView } from "./activeView";
+import { clearNoteOpenRequest } from "../notes/notesNav";
+import { benchContext, benchDetail } from "../practice/benchStore";
+import {
+  activeVpSessionId,
+  infoSubTab,
+  space,
+  studio,
+  wikiFocusTarget,
+  wikiRecent,
+} from "../store";
 import {
   applyAtCompletion,
   applyStreamEventToTimeline,
@@ -337,6 +353,192 @@ describe("Phase 12C AI companion pure helpers", () => {
     expect(replayed).toEqual([
       { kind: "user", id: "u-ctx", text: "检查一下这道题", imageUris: [] },
     ]);
+  });
+
+  test("resolveActiveView gates training by active tab and respects live wiki empty-tab state", () => {
+    // Switching TrainingView away from `practice` hides stale practice and VP context.
+    for (const tab of ["overview", "skills", "achievements"] as const) {
+      expect(
+        resolveActiveView({
+          space: "training",
+          trainingTab: tab,
+          vpInTraining: true,
+          activeVpSessionId: "vp-42",
+          practice: { key: "cf:1000a", relPath: "cf/1000A/", title: "Codehorses T-shirts" },
+        }),
+      ).toBeUndefined();
+    }
+
+    // Practice tab returns selected problem even without floating bench relPath.
+    expect(
+      resolveActiveView({
+        space: "training",
+        trainingTab: "practice",
+        practice: { key: "cf:1000a", title: "Codehorses T-shirts" },
+      }),
+    ).toEqual({
+      kind: "practice",
+      id: "cf:1000a",
+      path: undefined,
+      title: "Codehorses T-shirts",
+    });
+
+    // Live WikiView doc overrides wikiRecent, and explicit null (blank tab) returns undefined.
+    expect(
+      resolveActiveView({
+        space: "info",
+        infoSubTab: "wiki",
+        activeWikiDocUid: "oi-wiki:ds/seg.md",
+        wikiRecent: ["oi-wiki:graph/scc.md"],
+      }),
+    ).toEqual({
+      kind: "wiki",
+      id: "oi-wiki:ds/seg.md",
+    });
+
+    expect(
+      resolveActiveView({
+        space: "info",
+        infoSubTab: "wiki",
+        activeWikiDocUid: null,
+        wikiRecent: ["oi-wiki:graph/scc.md"],
+      }),
+    ).toBeUndefined();
+  });
+
+  test("collectActiveView reads shared activeObjectStore across Notes, Training, and Wiki", () => {
+    const prevSpace = space();
+    const prevStudio = studio();
+    const prevInfoSubTab = infoSubTab();
+    const prevVpId = activeVpSessionId();
+    const prevNoteId = activeNoteId();
+    const prevTrainingTab = activeTrainingTab();
+    const prevPracticeSel = activePracticeSelection();
+    const prevWikiUid = activeWikiDocUid();
+    const prevWikiFocus = wikiFocusTarget();
+    const prevWikiRecent = wikiRecent();
+    const prevBenchDetail = benchDetail();
+    const prevBenchContext = benchContext();
+
+    try {
+      studio.set(undefined);
+      activeVpSessionId.set(null);
+      clearNoteOpenRequest();
+      benchDetail.set(undefined);
+      benchContext.set({ upsolve: false });
+
+      // 1. Notes: activeNoteId works even after noteOpenRequest is cleared, and clears on close.
+      space.set("notes");
+      activeNoteId.set("2026-12-22-graph");
+      expect(collectActiveView()).toEqual({
+        kind: "note",
+        id: "2026-12-22-graph",
+        path: "notes/2026-12-22-graph.md",
+      });
+      activeNoteId.set(undefined);
+      expect(collectActiveView()).toBeUndefined();
+
+      // 2. Training Practice: selection works without bench, enriches relPath only when benchKey matches.
+      space.set("training");
+      activeTrainingTab.set("practice");
+      activePracticeSelection.set({ key: "cf:1000a", title: "Codehorses T-shirts" });
+      expect(collectActiveView()).toEqual({
+        kind: "practice",
+        id: "cf:1000a",
+        path: undefined,
+        title: "Codehorses T-shirts",
+      });
+
+      const makeBenchDetail = (logKey: string, relPath: string, title: string) => ({
+        dir: `/tmp/${relPath}`,
+        rel_path: relPath,
+        group: "cf",
+        meta: {
+          title,
+          platform: "codeforces",
+          problem_key: logKey,
+          time_limit_ms: 2000,
+          memory_limit_mb: 256,
+          checker: "lcmp",
+          elapsed_seconds: 0,
+        },
+        sample_count: 1,
+        has_main_cpp: true,
+        has_stress: false,
+        log_key: logKey,
+        samples: [],
+        has_brute: false,
+        has_gen: false,
+        siblings: [],
+      });
+
+      // Matching bench enriches relPath (case-insensitive key match).
+      benchDetail.set(makeBenchDetail("CF:1000A", "cf/1000A/", "Codehorses T-shirts"));
+      expect(collectActiveView()).toEqual({
+        kind: "practice",
+        id: "cf:1000a",
+        path: "@practice/cf/1000A/",
+        title: "Codehorses T-shirts",
+      });
+
+      // Mismatched bench does NOT leak its relPath onto the selected PracticeTab entry.
+      benchDetail.set(makeBenchDetail("cf:999b", "cf/999B/", "Reversing Encryption"));
+      expect(collectActiveView()).toEqual({
+        kind: "practice",
+        id: "cf:1000a",
+        path: undefined,
+        title: "Codehorses T-shirts",
+      });
+
+      // Switching away from practice tab suppresses stale practice & bench context.
+      activeTrainingTab.set("overview");
+      expect(collectActiveView()).toBeUndefined();
+
+      // 3. Wiki: jump target, navigation to another doc, and blank tab (null) vs wikiRecent.
+      space.set("info");
+      infoSubTab.set("wiki");
+      wikiRecent.set(["oi-wiki:ds/seg.md"]);
+      wikiFocusTarget.set({ docUid: "oi-wiki:ds/seg.md", seq: 1 });
+      expect(collectActiveView()).toEqual({
+        kind: "wiki",
+        id: "oi-wiki:ds/seg.md",
+      });
+
+      // After WikiView consumes jump and user navigates to a second article:
+      wikiFocusTarget.set(null);
+      activeWikiDocUid.set("oi-wiki:ds/bit.md");
+      expect(collectActiveView()).toEqual({
+        kind: "wiki",
+        id: "oi-wiki:ds/bit.md",
+      });
+
+      // Opening a blank tab or closing all tabs reports undefined instead of stale wikiRecent.
+      activeWikiDocUid.set(null);
+      expect(collectActiveView()).toBeUndefined();
+
+      // 4. Full-screen studio retains precedence over live store selections.
+      activeWikiDocUid.set("oi-wiki:ds/bit.md");
+      studio.set({ target: "problem", id: "a-plus-b" });
+      expect(collectActiveView()).toEqual({
+        kind: "studio:problem",
+        id: "a-plus-b",
+        path: "problems/a-plus-b/",
+        title: undefined,
+      });
+    } finally {
+      space.set(prevSpace);
+      studio.set(prevStudio);
+      infoSubTab.set(prevInfoSubTab);
+      activeVpSessionId.set(prevVpId);
+      activeNoteId.set(prevNoteId);
+      activeTrainingTab.set(prevTrainingTab);
+      activePracticeSelection.set(prevPracticeSel);
+      activeWikiDocUid.set(prevWikiUid);
+      wikiFocusTarget.set(prevWikiFocus);
+      wikiRecent.set(prevWikiRecent);
+      benchDetail.set(prevBenchDetail);
+      benchContext.set(prevBenchContext);
+    }
   });
 });
 
