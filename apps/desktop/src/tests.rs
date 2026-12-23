@@ -261,6 +261,71 @@ fn static_ui_design_token_guardrail() {
     );
 }
 
+#[test]
+fn static_ui_i18n_no_inline_helper_guardrail() {
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files = Vec::new();
+    let mut stack = vec![manifest.join("src/ui")];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                let dir_name = path.file_name().and_then(|s| s.to_str());
+                if dir_name == Some(".nsh") {
+                    continue;
+                }
+                stack.push(path);
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if !name.ends_with(".tsx") || name.ends_with(".test.tsx") {
+                continue;
+            }
+            files.push(path);
+        }
+    }
+
+    fn is_ident_char(b: u8) -> bool {
+        b.is_ascii_alphanumeric() || b == b'_' || b == b'$'
+    }
+
+    const BANNED_HELPERS: &[&str] = &["zhEn(", "edText("];
+    let mut violations = Vec::new();
+    for path in files {
+        let rel = path.strip_prefix(manifest).unwrap_or(&path).display();
+        let text = std::fs::read_to_string(&path).unwrap();
+        for (i, line) in text.lines().enumerate() {
+            let trimmed = line.trim();
+            if trimmed.starts_with("//") || trimmed.starts_with('*') {
+                continue;
+            }
+            let bytes = line.as_bytes();
+            for &needle in BANNED_HELPERS {
+                let mut offset = 0;
+                while let Some(pos) = line[offset..].find(needle) {
+                    let abs = offset + pos;
+                    offset = abs + needle.len();
+                    if abs > 0 && is_ident_char(bytes[abs - 1]) {
+                        continue;
+                    }
+                    violations.push(format!(
+                        "{rel}:{}: banned inline i18n helper `{needle}` (use centralized `t()` keys in src/ui/i18n/)",
+                        i + 1
+                    ));
+                }
+            }
+        }
+    }
+
+    assert!(
+        violations.is_empty(),
+        "i18n inline copy helper guardrail violations:\n{}",
+        violations.join("\n")
+    );
+}
+
 /// Phase 9D G-6 (7): business UI code may not use the monospace stack for dates, times or
 /// counters (body font + `tabular-nums` instead; monospace is for code, paths and logs), hand-roll a
 /// 52pt page header (`Toolbar` / `DetailHeader` own it), write corner radii as Tailwind arbitrary

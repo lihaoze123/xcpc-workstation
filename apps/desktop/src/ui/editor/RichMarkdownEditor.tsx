@@ -40,6 +40,7 @@ import {
   type RichEditorTableMenu,
   type RichNodeJSON,
 } from "nsh/base";
+import { t } from "../i18n";
 import { Icon } from "../Icon";
 import { FOCUS_RING, tip } from "../kit";
 import { INLINE_CODE_CLASS, MONO, SANS } from "../theme";
@@ -73,7 +74,6 @@ import {
   type RichSlashItem,
 } from "./SlashMenu";
 import {
-  edText,
   rectToBounds,
   type MentionTriggerState,
   type RichMarkdownEditorProps,
@@ -1175,7 +1175,7 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
                   const b = untracked(hoveredBlock);
                   if (b) addBelow(b);
                 }}
-                tooltip={tip(edText("插入块", "Insert block"))}
+                tooltip={tip(t("editor.insertBlock"))}
                 class={`bg-transparent hover:bg-accent ${FOCUS_RING}`}
                 style={{
                   position: "absolute",

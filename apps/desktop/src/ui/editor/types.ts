@@ -1,8 +1,7 @@
-// Shared types and bilingual label helper for `<RichMarkdownEditor>` (Phase 10.6).
+// Shared types for `<RichMarkdownEditor>` (Phase 10.6).
 
 import type { Bounds, JSX, StyleProp, ViewStyle } from "nsh";
 import type { RichEditorSession, RichNodeJSON, RichRange } from "nsh/base";
-import { locale } from "../i18n";
 import type { PublishLanguage } from "./slashTint";
 
 export type RichEditorMode = "stream" | "block";
@@ -81,11 +80,6 @@ export interface RichMarkdownEditorProps {
   testID?: string;
   class?: string;
   style?: StyleProp<ViewStyle>;
-}
-
-/** Lightweight bilingual selector for editor-local UI copy (avoids touching global i18n dicts). */
-export function edText(zh: string, en: string): string {
-  return locale() === "en" ? en : zh;
 }
 
 /** Converts a `{ x, y, width, height }` rect from `RichEditorSession` into NSH `Bounds`. */

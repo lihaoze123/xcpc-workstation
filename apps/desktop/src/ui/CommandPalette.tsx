@@ -6,7 +6,6 @@
 import { cleanup, Clipboard, computed, effect, signal, Text, View } from "nsh";
 import { Command, type CommandEntry, type CommandItem, type CommandRef } from "nsh/base";
 import { t, resolveLocalized } from "./i18n";
-import { zhEn } from "./training/locale";
 import { hasRunningVp, runningVpSession } from "./training/vpSessionStore";
 import { Kbd, TruncText } from "./kit";
 import { Icon, type IconName } from "./Icon";
@@ -693,12 +692,12 @@ function PaletteBody(props: { anchored: boolean; width: number }) {
             const diffMin = Math.max(0, Math.floor((Date.now() - ts) / 60000));
             const rel =
               diffMin < 1
-                ? zhEn("刚刚", "Just now")
+                ? t("time.justNow")
                 : diffMin < 60
-                  ? zhEn(`${diffMin} 分钟前`, `${diffMin}m ago`)
+                  ? t("time.minutesAgo", { count: diffMin })
                   : diffMin < 60 * 24
-                    ? zhEn(`${Math.floor(diffMin / 60)} 小时前`, `${Math.floor(diffMin / 60)}h ago`)
-                    : zhEn(`${Math.floor(diffMin / (60 * 24))} 天前`, `${Math.floor(diffMin / (60 * 24))}d ago`);
+                    ? t("time.hoursAgo", { count: Math.floor(diffMin / 60) })
+                    : t("time.daysAgo", { count: Math.floor(diffMin / (60 * 24)) });
             metaParts.push(rel);
           }
         }
@@ -866,10 +865,10 @@ function PaletteBody(props: { anchored: boolean; width: number }) {
   const noteHitOf = (id: string) => noteHitById().get(id);
   const formatRelMs = (tsMs: number): string => {
     const diffMin = Math.max(0, Math.floor((Date.now() - tsMs) / 60000));
-    if (diffMin < 1) return zhEn("刚刚", "Just now");
-    if (diffMin < 60) return zhEn(`${diffMin} 分钟前`, `${diffMin}m ago`);
-    if (diffMin < 60 * 24) return zhEn(`${Math.floor(diffMin / 60)} 小时前`, `${Math.floor(diffMin / 60)}h ago`);
-    return zhEn(`${Math.floor(diffMin / (60 * 24))} 天前`, `${Math.floor(diffMin / (60 * 24))}d ago`);
+    if (diffMin < 1) return t("time.justNow");
+    if (diffMin < 60) return t("time.minutesAgo", { count: diffMin });
+    if (diffMin < 60 * 24) return t("time.hoursAgo", { count: Math.floor(diffMin / 60) });
+    return t("time.daysAgo", { count: Math.floor(diffMin / (60 * 24)) });
   };
   const meta = (id: string) => {
     const nh = noteHitOf(id);

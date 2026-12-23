@@ -13,7 +13,7 @@ import { EmptyState, FilterEmpty } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
 import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
 import { showToast } from "../Toast";
-import { isEn, zhEn } from "./locale";
+import { isEn } from "./locale";
 import {
   formatContestStartBrief,
   formatCountdown,
@@ -27,15 +27,15 @@ import {
 function groupLabel(group: ContestTimeGroup): string {
   switch (group) {
     case "running":
-      return zhEn("进行中", "Running");
+      return t("training.contests.group.running");
     case "today":
-      return zhEn("今天", "Today");
+      return t("training.contests.group.today");
     case "thisWeek":
-      return zhEn("本周", "This Week");
+      return t("training.contests.group.thisWeek");
     case "later":
-      return zhEn("以后", "Later");
+      return t("training.contests.group.later");
     case "finished":
-      return zhEn("已结束", "Finished");
+      return t("training.contests.group.finished");
   }
 }
 
