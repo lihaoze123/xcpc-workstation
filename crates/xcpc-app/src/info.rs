@@ -1120,7 +1120,8 @@ impl State {
             .effective_data_dir()
             .map_err(|e| ("data_dir".to_owned(), e))?;
         let svc = open_info_service_in_dir(&dir)
-            .map_err(|e| (info_err_code(&e).to_owned(), e.to_string()))?;
+            .map_err(|e| (info_err_code(&e).to_owned(), e.to_string()))?
+            .with_shared_board_cache(Arc::clone(&self.board_mem_cache));
         Ok((dir, svc))
     }
 
@@ -2215,7 +2216,7 @@ impl State {
             Err((code, msg)) => return err_json(code, msg),
         };
         let pm = PluginManager::new(dir);
-        if let Err(e) = ensure_board_contest_data_loaded_with_host(
+        let data = match ensure_board_contest_data_loaded_with_host(
             &pm,
             &svc,
             &session.contest_id,
@@ -2223,12 +2224,14 @@ impl State {
             http_client,
             credentials,
         ) {
-            return err_json(info_err_code(&e), e.to_string());
-        }
-        match crate::vp_store::compute_vp_standings(
+            Ok(d) => d,
+            Err(e) => return err_json(info_err_code(&e), e.to_string()),
+        };
+        match crate::vp_store::compute_vp_standings_with_data(
             ws.as_ref(),
             &svc,
             session_id,
+            &data,
             group_filter.map(str::trim).filter(|s| !s.is_empty()),
             team_query.map(str::trim).filter(|s| !s.is_empty()),
             org_query.map(str::trim).filter(|s| !s.is_empty()),
@@ -2271,7 +2274,7 @@ impl State {
             Err((code, msg)) => return err_json(code, msg),
         };
         let pm = PluginManager::new(dir);
-        if let Err(e) = ensure_board_contest_data_loaded_with_host(
+        let data = match ensure_board_contest_data_loaded_with_host(
             &pm,
             &svc,
             &session.contest_id,
@@ -2279,9 +2282,16 @@ impl State {
             http_client,
             credentials,
         ) {
-            return err_json(info_err_code(&e), e.to_string());
-        }
-        match crate::vp_store::finish_vp(ws.as_ref(), &svc, session_id, elapsed_seconds) {
+            Ok(d) => d,
+            Err(e) => return err_json(info_err_code(&e), e.to_string()),
+        };
+        match crate::vp_store::finish_vp_with_data(
+            ws.as_ref(),
+            &svc,
+            session_id,
+            elapsed_seconds,
+            &data,
+        ) {
             Ok(summary) => {
                 self.record_vp_acs_silently(&svc, session_id);
                 ok_json(&summary)
@@ -2715,7 +2725,7 @@ pub fn ensure_board_contest_data_loaded_with_host(
     force_fetch: bool,
     http_client: Arc<dyn HttpClient>,
     credentials: Arc<dyn CredentialStore>,
-) -> Result<BoardContestData, InfoError> {
+) -> Result<Arc<BoardContestData>, InfoError> {
     let summary = svc
         .get_board_contest_meta(contest_id)?
         .ok_or_else(|| InfoError::NotFound(format!("board contest not found: {contest_id}")))?;
@@ -2791,6 +2801,7 @@ pub fn ensure_board_contest_data_loaded_with_host(
                 .or_insert_with(|| v.clone());
         }
         data.meta.ensure_problem_labels();
+        let data = Arc::new(data);
         svc.ingest_plugin_board_data(&data)?;
         return Ok(data);
     }
@@ -2806,8 +2817,12 @@ pub fn ensure_board_contest_data_loaded_with_host(
     let plugin_data = pm
         .fetch_board_contest_with_host(pid, &ctx, http_client, credentials)
         .map_err(|e| InfoError::Parse(format!("plugin fetchBoardContest failed: {e}")))?;
-    let data =
-        plugin_board_contest_to_data(&source.id, &summary.id, Some(&summary.meta), &plugin_data);
+    let data = Arc::new(plugin_board_contest_to_data(
+        &source.id,
+        &summary.id,
+        Some(&summary.meta),
+        &plugin_data,
+    ));
     svc.ingest_plugin_board_data(&data)?;
     Ok(data)
 }
@@ -4273,6 +4288,155 @@ struct SegTree {
                 .unwrap()
                 .enabled
         );
+
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    #[test]
+    fn state_shared_board_cache_skips_disk_reads_and_avoids_vp_double_load() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let data_dir = std::env::temp_dir().join(format!(
+            "xcpc-board-mem-cache-{}-{nonce}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&data_dir);
+        std::fs::create_dir_all(&data_dir).unwrap();
+
+        let srk_path = data_dir.join("sample.srk.json");
+        let srk_v1 = r#"{
+            "type": "general",
+            "version": "0.3.14",
+            "contest": {
+                "title": { "text": "Cache Regression Contest" },
+                "startAt": "2025-10-01T00:00:00Z",
+                "duration": [5, "h"],
+                "frozenDuration": [1, "h"]
+            },
+            "problems": [{ "alias": "A" }, { "alias": "B" }],
+            "rows": [
+                {
+                    "user": { "id": "t1", "name": { "text": "Alpha Original" }, "organization": { "text": "Uni" } },
+                    "score": { "value": 1, "time": [20, "min"] },
+                    "statuses": [{ "result": "AC", "time": [20, "min"], "tries": 1 }, {}]
+                }
+            ]
+        }"#;
+        std::fs::write(&srk_path, srk_v1).unwrap();
+
+        let state = crate::State::new_with_sources(Some(data_dir.clone()), None, &data_dir);
+        let imported = state.info_import_local_board(srk_path.to_str().unwrap());
+        assert!(imported.ok, "{:?}", imported.error);
+        let summary: Value =
+            serde_json::from_str(imported.report_json.as_deref().unwrap()).unwrap();
+        let contest_id = summary["id"].as_str().unwrap().to_owned();
+
+        let started = state.info_start_vp(
+            &serde_json::json!({
+                "contest_id": contest_id,
+                "team_name": "MyVPTeam",
+                "apply_freeze": false,
+                "rule_set": "original"
+            })
+            .to_string(),
+        );
+        assert!(started.ok, "{:?}", started.error);
+        let vp_session: Value =
+            serde_json::from_str(started.report_json.as_deref().unwrap()).unwrap();
+        let session_id = vp_session["id"].as_str().unwrap().to_owned();
+
+        // Simulate a cold in-memory cache (e.g., fresh app start with existing .json.gz on disk).
+        state.board_mem_cache.clear();
+        assert_eq!(state.board_mem_cache.disk_read_count(), 0);
+
+        // Cold VP standings call must read .json.gz at most once (no double load).
+        let vp_cold = state.info_compute_vp_standings(&session_id, None, None, None);
+        assert!(vp_cold.ok, "{:?}", vp_cold.error);
+        assert_eq!(
+            state.board_mem_cache.disk_read_count(),
+            1,
+            "cold info_compute_vp_standings must perform at most 1 BoardCache::read"
+        );
+
+        // Warm calls to standings, timeline, and VP standings must perform zero disk reads.
+        for _ in 0..5 {
+            let st =
+                state.info_get_board_standings(&contest_id, None, false, None, None, None, None);
+            assert!(st.ok, "{:?}", st.error);
+            let tl = state.info_get_board_team_timeline(&contest_id, "t1", None, false);
+            assert!(tl.ok, "{:?}", tl.error);
+            let vp = state.info_compute_vp_standings(&session_id, None, None, None);
+            assert!(vp.ok, "{:?}", vp.error);
+        }
+        assert_eq!(
+            state.board_mem_cache.disk_read_count(),
+            1,
+            "warm standings, timeline, and VP calls must skip BoardCache::read"
+        );
+
+        // Cold info_finish_vp must also read .json.gz at most once (no double load).
+        state.board_mem_cache.clear();
+        let fin = state.info_finish_vp(&session_id, Some(18_000));
+        assert!(fin.ok, "{:?}", fin.error);
+        assert_eq!(
+            state.board_mem_cache.disk_read_count(),
+            2,
+            "cold info_finish_vp must perform at most 1 BoardCache::read"
+        );
+
+        // External modification of the .json.gz file on disk invalidates the cached entry.
+        let disk_cache = xcpc_info::BoardCache::new(data_dir.join(xcpc_info::BOARD_CACHE_DIRNAME));
+        let blob_path = disk_cache.path_for(&contest_id);
+        let mut edited = disk_cache.read(&blob_path).unwrap();
+        edited.teams[0].name = "Alpha Externally Updated".to_owned();
+        disk_cache.write(&contest_id, &edited).unwrap();
+
+        let st_edited =
+            state.info_get_board_standings(&contest_id, None, false, None, None, None, None);
+        assert!(st_edited.ok, "{:?}", st_edited.error);
+        assert!(
+            st_edited
+                .report_json
+                .as_deref()
+                .unwrap()
+                .contains("Alpha Externally Updated")
+        );
+        assert_eq!(
+            state.board_mem_cache.disk_read_count(),
+            3,
+            "external .json.gz edit must invalidate cache and trigger a fresh read"
+        );
+
+        // Re-importing the contest refreshes the shared cache immediately.
+        let srk_v2 = srk_v1.replace("Alpha Original", "Alpha Reimported");
+        std::fs::write(&srk_path, srk_v2).unwrap();
+        let reimported = state.info_import_local_board(srk_path.to_str().unwrap());
+        assert!(reimported.ok, "{:?}", reimported.error);
+        let st_reimported =
+            state.info_get_board_standings(&contest_id, None, false, None, None, None, None);
+        assert!(st_reimported.ok, "{:?}", st_reimported.error);
+        assert!(
+            st_reimported
+                .report_json
+                .as_deref()
+                .unwrap()
+                .contains("Alpha Reimported")
+        );
+        assert_eq!(
+            state.board_mem_cache.disk_read_count(),
+            3,
+            "re-import should update shared cache without requiring an extra disk read"
+        );
+
+        // Clearing board cache evicts in-memory entries immediately.
+        let cleared = state.info_clear_board_cache();
+        assert!(cleared.ok, "{:?}", cleared.error);
+        assert!(state.board_mem_cache.is_empty());
+        let st_after_clear =
+            state.info_get_board_standings(&contest_id, None, false, None, None, None, None);
+        assert!(!st_after_clear.ok);
 
         let _ = std::fs::remove_dir_all(&data_dir);
     }

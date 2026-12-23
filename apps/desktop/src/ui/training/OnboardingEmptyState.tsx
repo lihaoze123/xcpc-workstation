@@ -5,11 +5,11 @@
 // the panel anchor and keeps one left alignment axis (Phase 9D G-3).
 
 import { Text, View } from "nsh";
+import { t } from "../i18n";
 import { FOCUS_RING } from "../kit";
 import { OjAccountsCard } from "../OjAccountsCard";
 import { info } from "../store";
 import { colorTransition, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE } from "../tokens";
-import { zhEn } from "./locale";
 
 export interface OnboardingOjSource {
   id: string;
@@ -56,13 +56,10 @@ export function OnboardingEmptyState(props: {
       >
         <View style={{ gap: SPACE[4] }}>
           <Text style={{ fontSize: FONT_SIZE.strong, fontWeight: FONT_WEIGHT.semibold }} class="text-foreground">
-            {zhEn("绑定 OJ 账号", "Connect OJ Accounts")}
+            {t("training.onboarding.title")}
           </Text>
           <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.body }} class="text-muted-foreground">
-            {zhEn(
-              "输入账号后回车即可验证并自动同步提交记录。",
-              "Enter your handle and press Enter to verify and sync submissions automatically.",
-            )}
+            {t("training.onboarding.desc")}
           </Text>
         </View>
 
@@ -94,7 +91,7 @@ export function OnboardingEmptyState(props: {
           }}
         >
           <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-muted-foreground">
-            {zhEn("不用 OJ？手动添加题目", "Not using an OJ? Add problems by hand")}
+            {t("training.onboarding.manualLink")}
           </Text>
         </View>
       </View>

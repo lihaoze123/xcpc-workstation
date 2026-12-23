@@ -60,7 +60,7 @@ export function runSnippetVerifyJob(opts: {
       showToast({
         tone: "issues",
         text: t("snippets.verify.unavailable"),
-        action: { label: t("snippets.verify.goSettings"), run: () => goSettings("toolchain", { expandAdvanced: true }) },
+        action: { label: t("snippets.verify.goSettings"), run: () => goSettings("extensions") },
       });
     } else if (reports.length > 0) {
       const passText = t("snippets.studio.verifyDonePass", { count: reports.length });

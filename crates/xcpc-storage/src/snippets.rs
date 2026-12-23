@@ -393,7 +393,7 @@ impl Workspace {
         if !abs.is_dir() {
             return Err(Error::NotFound(format!("snippet {slug:?}")));
         }
-        let meta = fs::symlink_metadata(&abs).map_err(|e| io(&dir_rel, e))?;
+        let meta = fs::symlink_metadata(self.root().join(&dir_rel)).map_err(|e| io(&dir_rel, e))?;
         if meta.file_type().is_symlink() {
             return Err(Error::PathEscape(dir_rel));
         }
@@ -712,7 +712,7 @@ impl Workspace {
         let _ = self.load_trd(id)?;
         let dir_rel = format!("trds/{id}");
         let abs = self.resolve(&dir_rel)?;
-        let meta = fs::symlink_metadata(&abs).map_err(|e| io(&dir_rel, e))?;
+        let meta = fs::symlink_metadata(self.root().join(&dir_rel)).map_err(|e| io(&dir_rel, e))?;
         if meta.file_type().is_symlink() {
             return Err(Error::PathEscape(dir_rel));
         }
@@ -1120,7 +1120,8 @@ impl Workspace {
         let snap_rel = format!("trds/{id}/snapshot");
         let snap_abs = self.resolve(&snap_rel)?;
         if snap_abs.exists() {
-            let meta = fs::symlink_metadata(&snap_abs).map_err(|e| io(&snap_rel, e))?;
+            let meta =
+                fs::symlink_metadata(self.root().join(&snap_rel)).map_err(|e| io(&snap_rel, e))?;
             if meta.file_type().is_symlink() {
                 return Err(Error::PathEscape(snap_rel));
             }

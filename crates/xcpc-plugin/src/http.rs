@@ -87,47 +87,56 @@ impl HttpClient for UreqHttpClient {
             .timeout_ms
             .unwrap_or(DEFAULT_HTTP_TIMEOUT_MS)
             .clamp(500, MAX_HTTP_TIMEOUT_MS);
-        let agent = ureq::AgentBuilder::new()
-            .timeout(Duration::from_millis(timeout_ms))
-            .redirects(0)
-            .user_agent("XCPC-Workstation/0.3")
+        let config = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_millis(timeout_ms)))
+            .max_redirects(0)
+            .http_status_as_error(false)
+            .user_agent(concat!("XCPC-Workstation/", env!("CARGO_PKG_VERSION")))
             .build();
+        let agent = ureq::Agent::new_with_config(config);
 
-        let method = req.method.to_ascii_uppercase();
-        let mut request = agent.request(&method, &req.url);
+        let method = ureq::http::Method::from_bytes(req.method.to_ascii_uppercase().as_bytes())
+            .map_err(|e| PluginError::Http(e.to_string()))?;
+        let mut builder = ureq::http::Request::builder().method(method).uri(&req.url);
         for (k, v) in &req.headers {
-            request = request.set(k, v);
+            builder = builder.header(k.as_str(), v.as_str());
         }
 
         let response = if let Some(ref body) = req.body {
-            request.send_string(body)
+            let request = builder
+                .body(body.as_str())
+                .map_err(|e| PluginError::Http(e.to_string()))?;
+            agent.run(request)
         } else {
-            request.call()
+            let request = builder
+                .body(())
+                .map_err(|e| PluginError::Http(e.to_string()))?;
+            agent.run(request)
         };
 
-        let resp = match response {
-            Ok(resp) => resp,
-            Err(ureq::Error::Status(_, resp)) => resp,
-            Err(ureq::Error::Transport(t)) => return Err(PluginError::Http(t.to_string())),
-        };
+        let resp = response.map_err(|t| PluginError::Http(t.to_string()))?;
 
-        let status = resp.status();
+        let status = resp.status().as_u16();
         let mut headers = BTreeMap::new();
-        for name in resp.headers_names() {
-            if let Some(val) = resp.header(&name) {
-                headers.insert(name.to_ascii_lowercase(), val.to_string());
+        for (name, val) in resp.headers() {
+            if let Ok(val) = val.to_str() {
+                headers
+                    .entry(name.as_str().to_ascii_lowercase())
+                    .or_insert_with(|| val.to_string());
             }
         }
         let (body, body_base64) = match req.response_type {
             HttpResponseType::Text => {
                 let text = resp
-                    .into_string()
+                    .into_body()
+                    .read_to_string()
                     .map_err(|e| PluginError::Http(format!("failed to read response body: {e}")))?;
                 (text, None)
             }
             HttpResponseType::Base64 => {
                 let mut buf = Vec::new();
-                resp.into_reader()
+                resp.into_body()
+                    .into_reader()
                     .take(MAX_BINARY_BODY_BYTES + 1)
                     .read_to_end(&mut buf)
                     .map_err(|e| {
@@ -154,24 +163,30 @@ impl HttpClient for UreqHttpClient {
 
     fn get_bytes(&self, url: &str) -> Result<Vec<u8>> {
         const MAX_REDIRECTS: usize = 5;
-        let agent = ureq::AgentBuilder::new()
-            .timeout(Duration::from_millis(DEFAULT_HTTP_TIMEOUT_MS))
-            .redirects(0)
-            .user_agent("XCPC-Workstation/0.3")
+        let config = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_millis(DEFAULT_HTTP_TIMEOUT_MS)))
+            .max_redirects(0)
+            .http_status_as_error(false)
+            .user_agent(concat!("XCPC-Workstation/", env!("CARGO_PKG_VERSION")))
             .build();
+        let agent = ureq::Agent::new_with_config(config);
 
         let mut current_url = url.to_string();
         for hop in 0..=MAX_REDIRECTS {
             crate::manager::validate_repo_url(&current_url)?;
-            let resp = match agent.get(&current_url).call() {
-                Ok(resp) => resp,
-                Err(ureq::Error::Status(_, resp)) => resp,
-                Err(ureq::Error::Transport(t)) => return Err(PluginError::Http(t.to_string())),
-            };
+            let resp = agent
+                .get(&current_url)
+                .call()
+                .map_err(|t| PluginError::Http(t.to_string()))?;
 
-            let status = resp.status();
+            let status = resp.status().as_u16();
             if matches!(status, 301 | 302 | 303 | 307 | 308) {
-                let Some(loc) = resp.header("location").filter(|s| !s.trim().is_empty()) else {
+                let Some(loc) = resp
+                    .headers()
+                    .get("location")
+                    .and_then(|v| v.to_str().ok())
+                    .filter(|s| !s.trim().is_empty())
+                else {
                     return Err(PluginError::Http(format!(
                         "HTTP {status} redirect without Location downloading {current_url}"
                     )));
@@ -198,7 +213,8 @@ impl HttpClient for UreqHttpClient {
             }
 
             let mut buf = Vec::new();
-            resp.into_reader()
+            resp.into_body()
+                .into_reader()
                 .take(64 * 1024 * 1024)
                 .read_to_end(&mut buf)
                 .map_err(|e| PluginError::Http(format!("failed to read binary body: {e}")))?;

@@ -675,6 +675,186 @@ pub fn canonicalize_clean(path: &Path) -> std::io::Result<PathBuf> {
     path.canonicalize().map(|p| strip_verbatim_prefix(&p))
 }
 
+const MAX_SYMLINK_HOPS: usize = 16;
+
+fn lexical_normalize(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::Prefix(p) => out.push(p.as_os_str()),
+            Component::RootDir => out.push(comp.as_os_str()),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::Normal(part) => out.push(part),
+        }
+    }
+    out
+}
+
+fn resolve_dangling_symlink(
+    canonical_root: &Path,
+    link_path: &Path,
+    original_rel: &str,
+) -> Result<PathBuf> {
+    let escape = || Error::PathEscape(original_rel.to_owned());
+    let mut current = link_path.to_path_buf();
+    let mut trailing: Vec<std::ffi::OsString> = Vec::new();
+
+    for _ in 0..MAX_SYMLINK_HOPS {
+        let target = fs::read_link(&current).map_err(|_| escape())?;
+        let clean_target = strip_verbatim_prefix(&target);
+        let candidate = if clean_target.is_absolute() {
+            clean_target
+        } else {
+            current
+                .parent()
+                .unwrap_or(canonical_root)
+                .join(clean_target)
+        };
+        let normalized = lexical_normalize(&candidate);
+        if !normalized.starts_with(canonical_root) {
+            return Err(escape());
+        }
+
+        let mut probe = normalized;
+        let mut new_tail: Vec<std::ffi::OsString> = Vec::new();
+        loop {
+            if probe == canonical_root {
+                let mut resolved = probe;
+                for part in new_tail.into_iter().rev() {
+                    resolved.push(part);
+                }
+                for part in trailing.into_iter().rev() {
+                    resolved.push(part);
+                }
+                return Ok(resolved);
+            }
+            match fs::symlink_metadata(&probe) {
+                Ok(meta) => {
+                    if meta.file_type().is_symlink() {
+                        match canonicalize_clean(&probe) {
+                            Ok(real) => {
+                                if !real.starts_with(canonical_root) {
+                                    return Err(escape());
+                                }
+                                let mut resolved = real;
+                                for part in new_tail.into_iter().rev() {
+                                    resolved.push(part);
+                                }
+                                for part in trailing.into_iter().rev() {
+                                    resolved.push(part);
+                                }
+                                return Ok(resolved);
+                            }
+                            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                                trailing.extend(new_tail);
+                                current = probe;
+                                break;
+                            }
+                            Err(e) => return Err(io(probe.display(), e)),
+                        }
+                    } else {
+                        let real =
+                            canonicalize_clean(&probe).map_err(|e| io(probe.display(), e))?;
+                        if !real.starts_with(canonical_root) {
+                            return Err(escape());
+                        }
+                        let mut resolved = real;
+                        for part in new_tail.into_iter().rev() {
+                            resolved.push(part);
+                        }
+                        for part in trailing.into_iter().rev() {
+                            resolved.push(part);
+                        }
+                        return Ok(resolved);
+                    }
+                }
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                    ) =>
+                {
+                    let Some(name) = probe.file_name() else {
+                        return Err(escape());
+                    };
+                    new_tail.push(name.to_os_string());
+                    if !probe.pop() {
+                        return Err(escape());
+                    }
+                }
+                Err(e) => return Err(io(probe.display(), e)),
+            }
+        }
+    }
+
+    Err(escape())
+}
+
+/// Resolves a relative path `rel` strictly inside `canonical_root`:
+/// - Rejects absolute paths, `..`, and Windows prefixes with [`Error::PathEscape`].
+/// - Resolves existing symlink prefixes to their canonical targets during traversal,
+///   rejecting any target outside `canonical_root`.
+/// - For dangling symlinks, resolves relative targets against the link parent directory,
+///   lexically normalizes, verifies confinement, and canonicalizes the deepest existing ancestor.
+/// - Returns the canonicalized deepest existing ancestor combined with any trailing
+///   non-existent segments so write guards inspect the true destination.
+pub fn resolve_confined_path(canonical_root: &Path, rel: &str) -> Result<PathBuf> {
+    let escape = || Error::PathEscape(rel.to_owned());
+    let mut path = canonical_root.to_path_buf();
+    let mut checking = true;
+    for c in Path::new(rel).components() {
+        match c {
+            Component::Normal(part) => {
+                path.push(part);
+                if checking {
+                    match fs::symlink_metadata(&path) {
+                        Ok(meta) => {
+                            if meta.file_type().is_symlink() {
+                                match canonicalize_clean(&path) {
+                                    Ok(real) => {
+                                        if !real.starts_with(canonical_root) {
+                                            return Err(escape());
+                                        }
+                                        path = real;
+                                    }
+                                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                                        path =
+                                            resolve_dangling_symlink(canonical_root, &path, rel)?;
+                                        checking = false;
+                                    }
+                                    Err(e) => return Err(io(path.display(), e)),
+                                }
+                            }
+                        }
+                        Err(e)
+                            if matches!(
+                                e.kind(),
+                                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                            ) =>
+                        {
+                            checking = false;
+                        }
+                        Err(e) => return Err(io(path.display(), e)),
+                    }
+                }
+            }
+            Component::CurDir => {}
+            _ => return Err(escape()),
+        }
+    }
+    if checking && path.exists() {
+        let real = canonicalize_clean(&path).map_err(|e| io(path.display(), e))?;
+        if !real.starts_with(canonical_root) {
+            return Err(escape());
+        }
+        return Ok(real);
+    }
+    Ok(path)
+}
+
 type FileStamp = (Option<SystemTime>, u64);
 type TrainingLogsCache = Arc<Mutex<Option<(FileStamp, Arc<[TrainingLogEntry]>)>>>;
 type ProblemMetaCache = Arc<Mutex<HashMap<String, (FileStamp, ProblemMeta)>>>;
@@ -1406,7 +1586,7 @@ impl Workspace {
         let rel = format!("contests/{contest_id}/template.typ");
         self.check_writable(&rel)?;
         let abs = self.resolve(&rel)?;
-        let meta = fs::symlink_metadata(&abs).map_err(|e| match e.kind() {
+        let meta = fs::symlink_metadata(self.root.join(&rel)).map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound => Error::NotFound(rel.clone()),
             _ => io(&rel, e),
         })?;
@@ -1567,56 +1747,7 @@ impl Workspace {
     /// The path on disk of `rel` (relative to the workspace, `/`-separated), if it stays
     /// inside the workspace: no absolute paths, no `..`, and no symbolic link out of it.
     pub fn resolve(&self, rel: &str) -> Result<PathBuf> {
-        let escape = || Error::PathEscape(rel.to_owned());
-        let mut path = self.root.clone();
-        let mut checking = true;
-        for c in Path::new(rel).components() {
-            match c {
-                Component::Normal(part) => {
-                    path.push(part);
-                    if checking {
-                        match fs::symlink_metadata(&path) {
-                            Ok(meta) => {
-                                if meta.file_type().is_symlink() {
-                                    match canonicalize_clean(&path) {
-                                        Ok(real) => {
-                                            if !real.starts_with(&self.root) {
-                                                return Err(escape());
-                                            }
-                                        }
-                                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                                            if let Ok(target) = fs::read_link(&path) {
-                                                let clean_target = strip_verbatim_prefix(&target);
-                                                if clean_target.is_absolute()
-                                                    && !clean_target.starts_with(&self.root)
-                                                {
-                                                    return Err(escape());
-                                                }
-                                            }
-                                            checking = false;
-                                        }
-                                        Err(e) => return Err(io(path.display(), e)),
-                                    }
-                                }
-                            }
-                            Err(e)
-                                if matches!(
-                                    e.kind(),
-                                    std::io::ErrorKind::NotFound
-                                        | std::io::ErrorKind::NotADirectory
-                                ) =>
-                            {
-                                checking = false;
-                            }
-                            Err(e) => return Err(io(path.display(), e)),
-                        }
-                    }
-                }
-                Component::CurDir => {}
-                _ => return Err(escape()),
-            }
-        }
-        Ok(path)
+        resolve_confined_path(&self.root, rel)
     }
 
     /// Reads raw bytes of a workspace file.
@@ -1659,10 +1790,9 @@ impl Workspace {
         }
         let path = self.resolve(rel)?;
         let inside = path.strip_prefix(self.root.join("contests")).ok();
-        if let Some(id) = inside.and_then(|p| p.components().next()) {
-            let id = id.as_os_str().to_string_lossy();
-            if inside.is_some_and(|p| p.components().count() > 1)
-                && check_id(&id).is_ok()
+        if let Some(Component::Normal(id_os)) = inside.and_then(|p| p.components().next()) {
+            let id = id_os.to_string_lossy();
+            if check_id(&id).is_ok()
                 && let Ok(c) = self.load_contest(&id)
             {
                 if c.meta.archived {
@@ -1674,10 +1804,9 @@ impl Workspace {
             }
         }
         let inside_trd = path.strip_prefix(self.root.join("trds")).ok();
-        if let Some(id) = inside_trd.and_then(|p| p.components().next()) {
-            let id = id.as_os_str().to_string_lossy();
-            if inside_trd.is_some_and(|p| p.components().count() > 1)
-                && check_id(&id).is_ok()
+        if let Some(Component::Normal(id_os)) = inside_trd.and_then(|p| p.components().next()) {
+            let id = id_os.to_string_lossy();
+            if check_id(&id).is_ok()
                 && let Ok(trd) = self.load_trd(&id)
             {
                 if trd.meta.archived {
@@ -2347,12 +2476,22 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         let mut file = fs::File::create(&tmp)?;
         file.write_all(bytes)?;
         file.sync_all()?;
+        drop(file);
         fs::rename(&tmp, path)
     })();
     if result.is_err() {
         let _ = fs::remove_file(&tmp);
     }
     result
+}
+
+/// Creates any missing parent directories for `path`, then writes `bytes` atomically via
+/// [`write_atomic`].
+pub fn write_atomic_ensuring_parent(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)?;
+    }
+    write_atomic(path, bytes)
 }
 
 #[cfg(test)]

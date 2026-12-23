@@ -2424,6 +2424,7 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
                           />
                           <IconBtn
                             icon="x"
+                            tooltip={tip(t("common.delete"))}
                             onPress={() =>
                               pendingImages.set(
                                 pendingImages().filter((x) => x.id !== img().id),

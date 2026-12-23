@@ -4,6 +4,8 @@
 
 import { cleanup, effect, Overlay, signal, Text, View, type JSX } from "nsh";
 import { Icon, type IconName, type IconTone } from "./Icon";
+import { t } from "./i18n";
+import { Btn } from "./kit";
 import { TITLE_BAR } from "./TitleBar";
 import { backdropTransition, overlayCloseMs, overlayTransform, overlayTransition } from "./tokens";
 import { modalBackdrop, modalShadow } from "./theme";
@@ -146,5 +148,42 @@ export function DialogHeader(props: { icon: IconName; tone?: IconTone; title: st
         )}
       </View>
     </View>
+  );
+}
+
+/** Shared destructive confirmation dialog (§9.1 rule 4): trash icon, title, consequence, Cancel + solid red Delete. */
+export function ConfirmDeleteModal(props: {
+  open: boolean;
+  onClose: () => void;
+  onConfirm: () => void;
+  title: string;
+  description?: string;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  width?: number;
+  testID?: string;
+  confirmTestID?: string;
+  cancelTestID?: string;
+}) {
+  return (
+    <Modal open={props.open} onClose={props.onClose} width={props.width ?? 420} testID={props.testID}>
+      <View style={{ padding: SPACE[20], gap: SPACE[16] }}>
+        <DialogHeader icon="trash" tone="destructive" title={props.title} description={props.description} />
+        <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: SPACE[8] }}>
+          <Btn
+            testID={props.cancelTestID}
+            variant="outline"
+            label={props.cancelLabel ?? t("common.cancel")}
+            onPress={props.onClose}
+          />
+          <Btn
+            testID={props.confirmTestID}
+            variant="danger"
+            label={props.confirmLabel ?? t("common.delete")}
+            onPress={props.onConfirm}
+          />
+        </View>
+      </View>
+    </Modal>
   );
 }

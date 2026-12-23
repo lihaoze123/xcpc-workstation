@@ -481,7 +481,7 @@ export function CellDiagnosticDrawer(props: {
               )}
             </If>
             <Btn testID="diag-open-test-btn" label={t("build.diag.editTest")} variant="ghost" onPress={() => props.onOpenTest(props.cell.test_index)} />
-            <IconBtn icon="x" size="sm" onPress={props.onClose} />
+            <IconBtn icon="x" size="sm" tooltip={tip(t("common.close"))} onPress={props.onClose} />
           </View>
         </View>
         <TruncText style={{ fontSize: FONT_SIZE.caption, fontVariant: ["tabular-nums"], numberOfLines: 1, textOverflow: "ellipsis" }} class="text-secondary-foreground">

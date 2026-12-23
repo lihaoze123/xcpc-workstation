@@ -71,6 +71,7 @@ export function NoteFullscreenView(props: {
   let dirty = Boolean(props.note && props.initialBody !== undefined && props.initialBody !== props.note.body);
 
   function saveNow(): NoteView | undefined {
+    richRef?.flush();
     if (saveTimer !== undefined) {
       clearTimeout(saveTimer);
       saveTimer = undefined;
@@ -114,6 +115,7 @@ export function NoteFullscreenView(props: {
 
   function publishNew() {
     if (props.readOnly) return;
+    richRef?.flush();
     if (untracked(currentNote)) {
       void saveNow();
       return;

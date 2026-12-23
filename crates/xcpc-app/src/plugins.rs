@@ -1145,6 +1145,30 @@ impl State {
             .map_err(|err| JsonReportResultJs::from_sync_error(&err))
     }
 
+    pub(crate) fn resolve_skill_node_names(
+        &self,
+        ws: Option<&Workspace>,
+    ) -> Result<Vec<(String, LocalizedText)>, JsonReportResultJs> {
+        let dir = self
+            .effective_data_dir()
+            .map_err(|err| JsonReportResultJs::err("data_dir", err))?;
+        let (plugin_presets, plugin_overlays, _) = load_plugin_progression_packs(&dir);
+        let ws_config = match ws {
+            Some(ws) => read_progression_config(ws)
+                .map_err(|err| JsonReportResultJs::from_sync_error(&err))?,
+            None => xcpc_domain::ProgressionConfig::default(),
+        };
+        let resolved =
+            resolve_progression_definitions(None, &plugin_presets, &plugin_overlays, &ws_config)
+                .map_err(|err| JsonReportResultJs::from_sync_error(&err))?;
+        Ok(resolved
+            .tree
+            .nodes
+            .into_iter()
+            .map(|n| (n.id, n.name))
+            .collect())
+    }
+
     pub fn training_progression(&self, preset: Option<String>) -> JsonReportResultJs {
         match self.compute_current_progression(preset) {
             Ok(progression) => match serde_json::to_string(&progression) {
@@ -2790,27 +2814,6 @@ fn build_export_context(ws: &Workspace, kind: &str, id: &str) -> Result<ExportCo
     } else {
         build_problem_export_context(ws, id)
     }
-}
-
-/// Atomically writes `bytes` to `path` via a sibling temporary file + rename.
-pub fn atomic_write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    static TMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    std::fs::create_dir_all(parent)?;
-    let file_name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "output".to_owned());
-    let nonce = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let tmp_name = format!(".{file_name}.tmp.{}.{nonce}", std::process::id());
-    let tmp_path = parent.join(tmp_name);
-    std::fs::write(&tmp_path, bytes)?;
-    if let Err(err) = std::fs::rename(&tmp_path, path) {
-        let _ = std::fs::remove_file(&tmp_path);
-        return Err(err);
-    }
-    Ok(())
 }
 
 // ---- Phase 4D: Synchronous Plugin KV Bridge & `notify` Hot Reload Watcher --------------

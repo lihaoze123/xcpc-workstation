@@ -536,6 +536,33 @@ pub fn delete_vp_run(
     Ok(false)
 }
 
+/// Recomputes live or finished standings for a VP session using already-loaded `BoardContestData`,
+/// avoiding a redundant contest blob reload.
+pub fn compute_vp_standings_with_data(
+    ws: Option<&Workspace>,
+    svc: &InfoService,
+    session_id: &str,
+    data: &xcpc_info::BoardContestData,
+    group_filter: Option<&str>,
+    team_query: Option<&str>,
+    org_query: Option<&str>,
+) -> Result<BoardStandings, (String, String)> {
+    let (session, runs) = get_vp_session_with_runs(ws, svc, session_id)?.ok_or_else(|| {
+        (
+            "not_found".to_owned(),
+            format!("VP session not found: {session_id}"),
+        )
+    })?;
+    Ok(InfoService::compute_vp_standings_from_session_with_data(
+        &session,
+        &runs,
+        data,
+        group_filter,
+        team_query,
+        org_query,
+    ))
+}
+
 /// Recomputes live or finished standings for a VP session using `InfoService::compute_vp_standings_from_session`.
 pub fn compute_vp_standings(
     ws: Option<&Workspace>,
@@ -553,6 +580,47 @@ pub fn compute_vp_standings(
     })?;
     svc.compute_vp_standings_from_session(&session, &runs, group_filter, team_query, org_query)
         .map_err(info_err)
+}
+
+/// Finishes a VP session using already-loaded `BoardContestData`, locks final standings/medal,
+/// and persists the updated session without reloading the contest blob.
+pub fn finish_vp_with_data(
+    ws: Option<&Workspace>,
+    svc: &InfoService,
+    session_id: &str,
+    elapsed_seconds: Option<u64>,
+    data: &xcpc_info::BoardContestData,
+) -> Result<VpFinishSummary, (String, String)> {
+    let Some(ws) = ws else {
+        return svc
+            .finish_vp_with_data(session_id, elapsed_seconds, data)
+            .map_err(info_err);
+    };
+    if ws.is_read_only() {
+        return Err((
+            "read_only".to_owned(),
+            "the workspace is open read-only".to_owned(),
+        ));
+    }
+    let existing = ws
+        .read_vp_session(session_id)
+        .map_err(storage_err)?
+        .ok_or_else(|| {
+            (
+                "not_found".to_owned(),
+                format!("VP session not found: {session_id}"),
+            )
+        })?;
+    let (session, runs) = workspace_file_to_vp(&existing);
+    let summary = InfoService::compute_vp_finish_from_session_with_data(
+        &session,
+        &runs,
+        elapsed_seconds,
+        data,
+    );
+    let updated_file = vp_to_workspace_file(&summary.session, &runs, Some(&existing));
+    ws.write_vp_session(&updated_file).map_err(storage_err)?;
+    Ok(summary)
 }
 
 /// Finishes a VP session, locks final standings/medal, and persists the updated session.

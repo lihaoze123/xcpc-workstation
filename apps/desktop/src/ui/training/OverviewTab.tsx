@@ -15,7 +15,7 @@ import type { VpSession } from "../info/types";
 import { DifficultyCard } from "./DifficultyCard";
 import { TagDistributionCard } from "./DistributionsRow";
 import { HeatmapCard } from "./HeatmapCard";
-import { isEn, zhEn } from "./locale";
+import { isEn } from "./locale";
 import { CompetitorOnboarding } from "./CompetitorOnboarding";
 import {
   competitorOnboardingArmed,
@@ -48,7 +48,7 @@ function NextContestLine(props: { contest: ContestCalendarItem; onPress?: () => 
     <View
       testID="training-next-contest"
       onPress={props.onPress}
-      tooltip={tip(zhEn("查看赛程", "Open schedule"))}
+      tooltip={tip(t("training.overview.openSchedule"))}
       class={`group hover:bg-muted active:bg-accent ${FOCUS_RING}`}
       style={{
         flexDirection: "row",
@@ -64,16 +64,13 @@ function NextContestLine(props: { contest: ContestCalendarItem; onPress?: () => 
       }}
     >
       <Text style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis", flexShrink: 0 }} class="text-secondary-foreground">
-        {zhEn("下一场", "Next")}
+        {t("training.overview.nextContest")}
       </Text>
       <Text style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis", flexShrink: 1 }} class="text-foreground">
         {props.contest.name}
       </Text>
       <Text style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis", flexShrink: 0, fontVariant: ["tabular-nums"] }} class="text-secondary-foreground">
-        {zhEn(
-          `还有 ${formatCountdown(props.contest.start_time, nowSec())}`,
-          `in ${formatCountdown(props.contest.start_time, nowSec(), true)}`,
-        )}
+        {t("training.overview.countdownIn", { countdown: formatCountdown(props.contest.start_time, nowSec(), isEn()) })}
       </Text>
       <View testID="training-next-contest-arrow" class="opacity-0 group-hover:opacity-100" style={{ flexShrink: 0, ...colorTransition() }}>
         <Icon name="externalLink" size="sm" tone="secondary-foreground" />
@@ -377,7 +374,7 @@ function ProgressBand(props: {
 
       <BandSegment
         testID="progression-strip-achievements"
-        label={zhEn("成就", "Achievements")}
+        label={t("training.overview.achievements")}
         onPress={props.onOpenAchievements}
         value={
           <Text style={[TYPE.title, { fontVariant: ["tabular-nums"], numberOfLines: 1 }]} class={BAND_LINK}>
@@ -387,7 +384,7 @@ function ProgressBand(props: {
         sub={
           <If when={latest()}>
             <TruncText style={[TYPE.caption, { numberOfLines: 1, textOverflow: "ellipsis" }]} class="text-secondary-foreground">
-              {zhEn(`最近：${latest()}`, `Latest: ${latest()}`)}
+              {t("training.overview.latest", { title: latest()! })}
             </TruncText>
           </If>
         }
@@ -500,19 +497,19 @@ export function OverviewTab(props: {
                   <View testID="training-overview-band" style={{ flexDirection: "row", gap: SPACE[24] }}>
                     <HeaderMetric
                       testID="training-kpi-total"
-                      label={zhEn("过题", "Solved")}
+                      label={t("training.overview.kpi.solved")}
                       value={String(cur().kpi.total_ac)}
-                      sub={zhEn(`近 30 天 +${cur().kpi.month_ac}`, `+${cur().kpi.month_ac} in 30 days`)}
+                      sub={t("training.overview.kpi.last30Days", { count: cur().kpi.month_ac })}
                     />
                     <HeaderMetric
                       testID="training-kpi-streak"
-                      label={zhEn("连续", "Streak")}
+                      label={t("training.overview.kpi.streak")}
                       value={t("training.kpi.days", { count: cur().kpi.streak_days })}
                       sub={t("training.kpi.longestStreak", { count: cur().kpi.longest_streak_days })}
                     />
                     <HeaderMetric
                       testID="training-kpi-today"
-                      label={zhEn("今日", "Today")}
+                      label={t("training.overview.kpi.today")}
                       value={String(cur().kpi.today_ac)}
                       sub={t("training.kpi.subsCount", { count: cur().kpi.today_submissions })}
                     />
@@ -536,7 +533,7 @@ export function OverviewTab(props: {
 
                 <View testID="training-difficulty-section" style={{ gap: SECTION_HEAD_GAP }}>
                   <SectionTitle
-                    title={zhEn("难度与标签", "Difficulty & Tags")}
+                    title={t("training.overview.difficultyAndTags")}
                     trailing={
                       <Segmented
                         size="sm"
