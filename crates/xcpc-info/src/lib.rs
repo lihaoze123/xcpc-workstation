@@ -45,7 +45,10 @@ pub use board_cache::{
     DEFAULT_BOARD_MEM_CACHE_MAX_BYTES, DEFAULT_BOARD_MEM_CACHE_MAX_ENTRIES,
     estimate_board_contest_bytes,
 };
-pub use board_engine::{StandingsOptions, VIRTUAL_TEAM_ID, compute_standings, team_timeline};
+pub use board_engine::{
+    StandingsOptions, VIRTUAL_TEAM_ID, compute_problem_solved_counts, compute_standings,
+    team_timeline,
+};
 pub use board_model::{
     BoardContestData, BoardContestMeta, BoardContestQuery, BoardContestSummary, BoardMedal,
     BoardMedalConfig, BoardMedalLine, BoardMedalLines, BoardProblemCell, BoardProblemCellStatus,

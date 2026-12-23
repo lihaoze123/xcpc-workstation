@@ -72,15 +72,29 @@ impl SnippetDag {
         Ok(dag)
     }
 
+    /// Builds the snippet DAG by scanning `<snippets_dir>/<slug>/code.hpp` for all snippets
+    /// under `snippets_dir` (e.g., `"snippets"` or `"trds/<id>/snapshot/snippets"`).
+    pub fn build_from_dir(ws: &Workspace, snippets_dir: &str) -> Result<Self> {
+        let (dag, _) = Self::build_with_sources_in(ws, snippets_dir)?;
+        Ok(dag)
+    }
+
     /// Builds the snippet DAG while also returning the raw `code.hpp` text for every snippet
     /// that has one, so batch callers (e.g. verification hashing) can reuse the already-read
     /// sources without scanning `snippets/` a second time.
     pub fn build_with_sources(ws: &Workspace) -> Result<(Self, BTreeMap<String, String>)> {
-        let slugs = ws.list_snippets()?;
+        Self::build_with_sources_in(ws, "snippets")
+    }
+
+    fn build_with_sources_in(
+        ws: &Workspace,
+        snippets_dir: &str,
+    ) -> Result<(Self, BTreeMap<String, String>)> {
+        let slugs = ws.list_dirs(snippets_dir, "snippet.toml")?;
         let mut direct = BTreeMap::new();
         let mut sources = BTreeMap::new();
         for slug in slugs {
-            let code_rel = format!("snippets/{slug}/code.hpp");
+            let code_rel = format!("{snippets_dir}/{slug}/code.hpp");
             let deps = match ws.read_text(&code_rel) {
                 Ok(code) => {
                     let mut seen = HashSet::new();

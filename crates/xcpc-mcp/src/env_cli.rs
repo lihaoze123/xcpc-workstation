@@ -225,50 +225,38 @@ pub(crate) fn run_env(cli: &Cli, action: &EnvCommand) -> Result<ExitCode, Fatal>
                 },
             };
             let report = run_env_doctor(&opts);
-            let exit_code = if report.overall == EnvCheckStatus::Missing {
-                ExitCode::from(1)
-            } else {
-                ExitCode::SUCCESS
-            };
+            let ok = report.overall != EnvCheckStatus::Missing;
 
             if cli.json {
-                let body = json!({
-                    "ok": true,
-                    "report": report,
-                });
+                return Ok(crate::emit_json_outcome(ok, json!({ "report": report })));
+            }
+            println!(
+                "Environment doctor: {} ({} ok, {} warn, {} missing)",
+                status_tag(report.overall),
+                report.ok_count,
+                report.warn_count,
+                report.missing_count,
+            );
+            println!("Target directory: {}", target_dir.display());
+            println!();
+            for item in &report.checks {
                 println!(
-                    "{}",
-                    serde_json::to_string_pretty(&body).unwrap_or_else(|_| body.to_string())
+                    "[{:<7}] {} — {}",
+                    status_tag(item.status),
+                    item.title,
+                    item.summary
                 );
-            } else {
-                println!(
-                    "Environment doctor: {} ({} ok, {} warn, {} missing)",
-                    status_tag(report.overall),
-                    report.ok_count,
-                    report.warn_count,
-                    report.missing_count,
-                );
-                println!("Target directory: {}", target_dir.display());
-                println!();
-                for item in &report.checks {
-                    println!(
-                        "[{:<7}] {} — {}",
-                        status_tag(item.status),
-                        item.title,
-                        item.summary
-                    );
-                    if let Some(detail) = &item.detail {
-                        println!("          {detail}");
-                    }
-                    for cmd in &item.install_commands {
-                        println!("          install ({}): {}", cmd.label, cmd.command);
-                    }
-                    if let Some(action) = item.fix_action {
-                        println!("          fix: {}", fix_hint(action));
-                    }
+                if let Some(detail) = &item.detail {
+                    println!("          {detail}");
+                }
+                for cmd in &item.install_commands {
+                    println!("          install ({}): {}", cmd.label, cmd.command);
+                }
+                if let Some(action) = item.fix_action {
+                    println!("          fix: {}", fix_hint(action));
                 }
             }
-            Ok(exit_code)
+            Ok(crate::exit_code_for_ok(ok))
         }
         EnvCommand::Pch { action } => match action {
             EnvPchCommand::Build {

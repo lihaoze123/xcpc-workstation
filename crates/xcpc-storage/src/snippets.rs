@@ -757,7 +757,12 @@ impl Workspace {
         verify_statuses: &BTreeMap<String, SnippetVerifyStatus>,
     ) -> Result<Vec<TrdPreflightIssue>> {
         let trd = self.load_trd(id)?;
-        let dag = self.snippet_dag()?;
+        let snippets_dir = if trd.meta.frozen {
+            format!("trds/{id}/snapshot/snippets")
+        } else {
+            "snippets".to_owned()
+        };
+        let dag = SnippetDag::build_from_dir(self, &snippets_dir)?;
         let mut issues = Vec::new();
 
         let mut included: HashSet<String> = HashSet::new();
@@ -776,9 +781,11 @@ impl Workspace {
             if let Some(cached) = title_cache.get(s) {
                 return cached.clone();
             }
+            let meta_rel = format!("{snippets_dir}/{s}/snippet.toml");
             let title = self
-                .load_snippet_meta(s)
+                .read_text(&meta_rel)
                 .ok()
+                .and_then(|raw| parse_toml::<SnippetMeta>(&meta_rel, &raw).ok())
                 .map(|m| m.title)
                 .filter(|t| !t.trim().is_empty())
                 .unwrap_or_else(|| s.to_owned());
@@ -832,33 +839,35 @@ impl Workspace {
                 Err(e) => return Err(e),
             }
 
-            // Verification check applies only to snippets with `code.hpp`.
+            // Verification check applies only to unfrozen TRDs and snippets with `code.hpp`.
             // Per review S-2, `Unverified` does not emit a default preflight warning;
             // only `Stale` and `Failed` warn (`freeze_trd(..., strict = true)` still checks unverified).
-            let has_code = self
-                .resolve(&format!("snippets/{slug}/code.hpp"))?
-                .is_file();
-            if has_code {
-                let status = verify_statuses
-                    .get(slug)
-                    .copied()
-                    .unwrap_or(SnippetVerifyStatus::Unverified);
-                match status {
-                    SnippetVerifyStatus::Passed | SnippetVerifyStatus::Unverified => {}
-                    SnippetVerifyStatus::Stale => issues.push(TrdPreflightIssue {
-                        severity: TrdPreflightSeverity::Warning,
-                        kind: TrdPreflightKind::StaleSnippet,
-                        snippet: slug.clone(),
-                        missing_deps: Vec::new(),
-                        message: format!("模板「{title}」的代码或上游依赖已改动，建议重新验板"),
-                    }),
-                    SnippetVerifyStatus::Failed => issues.push(TrdPreflightIssue {
-                        severity: TrdPreflightSeverity::Warning,
-                        kind: TrdPreflightKind::FailedSnippet,
-                        snippet: slug.clone(),
-                        missing_deps: Vec::new(),
-                        message: format!("模板「{title}」上次验板未通过"),
-                    }),
+            if !trd.meta.frozen {
+                let has_code = self
+                    .resolve(&format!("{snippets_dir}/{slug}/code.hpp"))?
+                    .is_file();
+                if has_code {
+                    let status = verify_statuses
+                        .get(slug)
+                        .copied()
+                        .unwrap_or(SnippetVerifyStatus::Unverified);
+                    match status {
+                        SnippetVerifyStatus::Passed | SnippetVerifyStatus::Unverified => {}
+                        SnippetVerifyStatus::Stale => issues.push(TrdPreflightIssue {
+                            severity: TrdPreflightSeverity::Warning,
+                            kind: TrdPreflightKind::StaleSnippet,
+                            snippet: slug.clone(),
+                            missing_deps: Vec::new(),
+                            message: format!("模板「{title}」的代码或上游依赖已改动，建议重新验板"),
+                        }),
+                        SnippetVerifyStatus::Failed => issues.push(TrdPreflightIssue {
+                            severity: TrdPreflightSeverity::Warning,
+                            kind: TrdPreflightKind::FailedSnippet,
+                            snippet: slug.clone(),
+                            missing_deps: Vec::new(),
+                            message: format!("模板「{title}」上次验板未通过"),
+                        }),
+                    }
                 }
             }
         }

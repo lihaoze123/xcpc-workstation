@@ -5,6 +5,13 @@ import { untracked } from "nsh";
 import type { Space } from "../logic";
 import { noteOpenRequest } from "../notes/notesNav";
 import { benchDetail, benchKey } from "../practice/benchStore";
+import type { TrainingTab } from "../training/types";
+import {
+  activeNoteId,
+  activePracticeSelection,
+  activeTrainingTab,
+  activeWikiDocUid,
+} from "./activeObjectStore";
 import {
   activeSnippetStudio,
   activeTrdStudio,
@@ -68,10 +75,12 @@ export interface ActiveViewInputs {
   selectedTrdId?: string;
   activeVpSessionId?: string | null;
   vpInTraining?: boolean;
+  trainingTab?: TrainingTab;
   practice?: PracticeViewHint;
   activeNoteId?: string;
   infoSubTab?: "feed" | "nav" | "schedule" | "board" | "wiki";
   boardOpenContestId?: string | null;
+  activeWikiDocUid?: string | null;
   wikiFocusTarget?: WikiFocusTargetState | null;
   wikiRecent?: readonly string[];
 }
@@ -88,6 +97,7 @@ function formatPracticePath(relPath: string | undefined): string | undefined {
 }
 
 function resolveWikiDocUid(
+  activeDocUid: string | null | undefined,
   focus: WikiFocusTargetState | null | undefined,
   recent: readonly string[] | undefined,
 ): string | undefined {
@@ -96,6 +106,9 @@ function resolveWikiDocUid(
   const packId = clean(focus?.packId);
   const relPath = clean(focus?.relPath);
   if (packId && relPath) return `${packId}:${relPath}`;
+  if (activeDocUid !== undefined) {
+    return clean(activeDocUid);
+  }
   return clean(recent?.[0]);
 }
 
@@ -178,6 +191,9 @@ export function resolveActiveView(inputs: ActiveViewInputs): ActiveViewSnapshot 
     }
 
     case "training": {
+      if (inputs.trainingTab !== undefined && inputs.trainingTab !== "practice") {
+        return undefined;
+      }
       const vpId = clean(inputs.activeVpSessionId);
       if (vpId && inputs.vpInTraining !== false) {
         return { kind: "vp", id: vpId };
@@ -217,7 +233,11 @@ export function resolveActiveView(inputs: ActiveViewInputs): ActiveViewSnapshot 
         return undefined;
       }
       if (inputs.infoSubTab === "wiki") {
-        const docUid = resolveWikiDocUid(inputs.wikiFocusTarget, inputs.wikiRecent);
+        const docUid = resolveWikiDocUid(
+          inputs.activeWikiDocUid,
+          inputs.wikiFocusTarget,
+          inputs.wikiRecent,
+        );
         if (docUid) {
           return { kind: "wiki", id: docUid };
         }
@@ -244,15 +264,25 @@ export function collectActiveView(): ActiveViewSnapshot | undefined {
       if (c.id && c.name) contestTitles.set(c.id, c.name);
     }
 
+    const sel = activePracticeSelection();
     const detail = benchDetail();
-    const key = benchKey();
-    const practice: PracticeViewHint | undefined = key
+    const bKey = benchKey();
+    const benchMatchesSel = Boolean(
+      sel?.key && bKey && sel.key.trim().toLowerCase() === bKey.trim().toLowerCase(),
+    );
+    const practice: PracticeViewHint | undefined = sel?.key
       ? {
-          key,
-          relPath: detail?.rel_path,
-          title: detail?.meta?.title,
+          key: sel.key,
+          relPath: benchMatchesSel ? detail?.rel_path : undefined,
+          title: sel.title ?? (benchMatchesSel ? detail?.meta?.title : undefined),
         }
-      : undefined;
+      : bKey
+        ? {
+            key: bKey,
+            relPath: detail?.rel_path,
+            title: detail?.meta?.title,
+          }
+        : undefined;
 
     return resolveActiveView({
       space: space(),
@@ -269,10 +299,12 @@ export function collectActiveView(): ActiveViewSnapshot | undefined {
       selectedTrdId: selectedTrdId(),
       activeVpSessionId: activeVpSessionId(),
       vpInTraining: vpInTraining(),
+      trainingTab: activeTrainingTab(),
       practice,
-      activeNoteId: noteOpenRequest()?.id,
+      activeNoteId: activeNoteId() ?? noteOpenRequest()?.id,
       infoSubTab: infoSubTab(),
       boardOpenContestId: boardOpenContestId(),
+      activeWikiDocUid: activeWikiDocUid(),
       wikiFocusTarget: wikiFocusTarget(),
       wikiRecent: wikiRecent(),
     });

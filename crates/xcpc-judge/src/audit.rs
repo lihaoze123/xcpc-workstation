@@ -10,14 +10,15 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+use xcpc_domain::{AuditConfig, AuditFailOn, ContestMeta};
 use xcpc_storage::Workspace;
 
 use crate::error::Result;
 use crate::package::{
-    PackageFreshness, build_dir_for, check_package_freshness_in, compute_package_hash,
-    contest_limits_key, discover_solutions, effective_run_limits, expand_tests,
-    find_interactor_source, find_validator_source, has_explicit_checker, load_latest_report,
-    load_verified_report_in, resolve_checker_spec,
+    PackageFreshness, check_package_freshness_in, compute_package_hash_at, contest_limits_key,
+    discover_solutions, effective_run_limits, expand_tests, find_interactor_source,
+    find_validator_source, has_explicit_checker, load_latest_report_in_dir,
+    load_verified_report_in_dir, resolve_checker_spec, resolve_package_scope,
 };
 use crate::report::{BuildReport, GateStatus};
 use crate::sanitize::{SanitizerStatus, load_sanitizer_report};
@@ -26,6 +27,10 @@ use crate::sanitize::{SanitizerStatus, load_sanitizer_report};
 pub const DEFAULT_MAX_SINGLE_FILE_BYTES: u64 = 20 * 1024 * 1024;
 /// Default threshold for cumulative `std` runtime across all tests warning (30 seconds).
 pub const DEFAULT_MAX_CUMULATIVE_STD_MS: u64 = 30_000;
+/// Default threshold for `std_max_time_ms / time_limit_ms` warning ratio (50%).
+pub const DEFAULT_MAX_STD_TIME_RATIO: f64 = 0.50;
+/// Default threshold for `fastest_tle_time_ms / slowest_ac_time_ms` warning ratio (1.5x).
+pub const DEFAULT_MIN_AC_TLE_MARGIN_RATIO: f64 = 1.5;
 
 /// One lint finding summary supplied by `xcpc-lint` (or fallback lightweight checks).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,10 +54,16 @@ pub struct ProblemLintSummary {
 /// Options controlling [`audit_contest`].
 #[derive(Debug, Clone)]
 pub struct AuditOptions {
+    /// Policy threshold for failing the audit (default: `AuditFailOn::None`).
+    pub fail_on: AuditFailOn,
     /// Warn if any single `.in`/`.ans`/`.out` file exceeds this size (default: 20 MiB).
     pub max_single_file_bytes: u64,
     /// Warn if cumulative `std` CPU time across all tests exceeds this threshold (default: 30,000ms).
     pub max_cumulative_std_ms: u64,
+    /// Warn if `std_max_time_ms / time_limit_ms` exceeds this ratio (default: 0.50).
+    pub max_std_time_ratio: f64,
+    /// Warn if `fastest_tle_time_ms / slowest_ac_time_ms` is below this ratio (default: 1.5).
+    pub min_ac_tle_margin_ratio: f64,
     /// Optional precomputed `xcpc-lint` summaries keyed by problem slug.
     /// Callers in CLI/MCP/Desktop that depend on `xcpc-lint` (or `xcpc-convert`) can populate
     /// this map; for any problem not present here, `audit_contest` performs a lightweight
@@ -62,10 +73,139 @@ pub struct AuditOptions {
 
 impl Default for AuditOptions {
     fn default() -> Self {
+        Self::from_config(&AuditConfig::default())
+    }
+}
+
+impl AuditOptions {
+    /// Constructs [`AuditOptions`] from an [`AuditConfig`], falling back to built-in defaults.
+    pub fn from_config(config: &AuditConfig) -> Self {
         Self {
-            max_single_file_bytes: DEFAULT_MAX_SINGLE_FILE_BYTES,
-            max_cumulative_std_ms: DEFAULT_MAX_CUMULATIVE_STD_MS,
+            fail_on: config.fail_on.unwrap_or_default(),
+            max_single_file_bytes: config
+                .max_single_file_bytes
+                .unwrap_or(DEFAULT_MAX_SINGLE_FILE_BYTES),
+            max_cumulative_std_ms: config
+                .max_cumulative_std_ms
+                .unwrap_or(DEFAULT_MAX_CUMULATIVE_STD_MS),
+            max_std_time_ratio: config
+                .max_std_time_ratio
+                .unwrap_or(DEFAULT_MAX_STD_TIME_RATIO),
+            min_ac_tle_margin_ratio: config
+                .min_ac_tle_margin_ratio
+                .unwrap_or(DEFAULT_MIN_AC_TLE_MARGIN_RATIO),
             lint_by_problem: BTreeMap::new(),
+        }
+    }
+
+    /// Resolves effective [`AuditOptions`] by layering:
+    /// built-in defaults -> `workspace.toml` `[audit]` -> `contest.toml` `[audit]` -> optional `fail_on_override`.
+    pub fn resolve(
+        ws: &Workspace,
+        contest: &ContestMeta,
+        fail_on_override: Option<AuditFailOn>,
+    ) -> Self {
+        let ws_cfg = ws.workspace_audit_config();
+        let mut merged = match &contest.audit {
+            Some(c) => ws_cfg.merged(c),
+            None => ws_cfg,
+        };
+        if let Some(fail_on) = fail_on_override {
+            merged.fail_on = Some(fail_on);
+        }
+        Self::from_config(&merged)
+    }
+
+    /// Convenience helper that loads `contest_id` and resolves `[audit]` config from workspace and contest.
+    pub fn for_contest(ws: &Workspace, contest_id: &str) -> Result<Self> {
+        let contest = ws.load_contest(contest_id)?;
+        Ok(Self::resolve(ws, &contest.meta, None))
+    }
+}
+
+/// Policy governing whether a [`ContestAuditReport`] passes CI gating.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuditPolicy {
+    pub fail_on: AuditFailOn,
+}
+
+/// Structured outcome of evaluating [`AuditPolicy`] against a contest audit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuditPolicyResult {
+    pub fail_on: AuditFailOn,
+    pub passed: bool,
+    #[serde(default)]
+    pub violations: Vec<String>,
+}
+
+impl Default for AuditPolicyResult {
+    fn default() -> Self {
+        Self {
+            fail_on: AuditFailOn::None,
+            passed: true,
+            violations: Vec::new(),
+        }
+    }
+}
+
+impl AuditPolicy {
+    pub fn new(fail_on: AuditFailOn) -> Self {
+        Self { fail_on }
+    }
+
+    pub fn evaluate(
+        &self,
+        summary: &ContestAuditSummary,
+        risk_flags: &[AuditRiskFlag],
+    ) -> AuditPolicyResult {
+        match self.fail_on {
+            AuditFailOn::None => AuditPolicyResult {
+                fail_on: AuditFailOn::None,
+                passed: true,
+                violations: Vec::new(),
+            },
+            AuditFailOn::Error => {
+                let mut violations: Vec<String> = risk_flags
+                    .iter()
+                    .filter(|f| f.level == AuditRiskLevel::Error)
+                    .map(|f| format!("[error:{}] {}", f.code, f.message))
+                    .collect();
+                if !summary.ready_for_freeze && violations.is_empty() {
+                    violations.push("contest is not ready for freeze".to_owned());
+                }
+                let passed = summary.error_risk_count == 0
+                    && summary.ready_for_freeze
+                    && violations.is_empty();
+                AuditPolicyResult {
+                    fail_on: AuditFailOn::Error,
+                    passed,
+                    violations,
+                }
+            }
+            AuditFailOn::Warning => {
+                let mut violations: Vec<String> = risk_flags
+                    .iter()
+                    .map(|f| {
+                        let lvl = match f.level {
+                            AuditRiskLevel::Error => "error",
+                            AuditRiskLevel::Warning => "warning",
+                        };
+                        format!("[{lvl}:{}] {}", f.code, f.message)
+                    })
+                    .collect();
+                if !summary.ready_for_freeze && violations.is_empty() {
+                    violations.push("contest is not ready for freeze".to_owned());
+                }
+                let passed = summary.error_risk_count == 0
+                    && summary.warning_risk_count == 0
+                    && summary.ready_for_freeze
+                    && violations.is_empty();
+                AuditPolicyResult {
+                    fail_on: AuditFailOn::Warning,
+                    passed,
+                    violations,
+                }
+            }
         }
     }
 }
@@ -223,6 +363,8 @@ pub struct ContestAuditReport {
     pub frozen: bool,
     pub audited_at_epoch_secs: u64,
     pub summary: ContestAuditSummary,
+    #[serde(default)]
+    pub policy_result: AuditPolicyResult,
     pub problems: Vec<ProblemAuditRow>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub risk_flags: Vec<AuditRiskFlag>,
@@ -244,8 +386,27 @@ pub fn audit_contest(
         ..Default::default()
     };
 
-    for item in &contest.meta.problems {
-        let row = audit_single_problem(ws, &contest.id, &item.label, &item.id, opts);
+    let frozen_loaded: Option<Vec<(xcpc_domain::ContestItem, xcpc_domain::Problem)>> =
+        if contest.meta.frozen {
+            ws.contest_problems(&contest).ok()
+        } else {
+            None
+        };
+
+    for (idx, item) in contest.meta.problems.iter().enumerate() {
+        let preloaded = frozen_loaded
+            .as_ref()
+            .and_then(|list| list.get(idx))
+            .map(|(_, p)| p.clone());
+        let row = audit_single_problem(
+            ws,
+            &contest.id,
+            contest.meta.frozen,
+            &item.label,
+            &item.id,
+            preloaded,
+            opts,
+        );
         match row.verification_status {
             VerificationStatus::Fresh => summary.fresh_count += 1,
             VerificationStatus::Stale => summary.stale_count += 1,
@@ -281,6 +442,7 @@ pub fn audit_contest(
         && summary.failed_count == 0
         && summary.unbuilt_count == 0;
 
+    let policy_result = AuditPolicy::new(opts.fail_on).evaluate(&summary, &all_risks);
     let next_steps = build_next_steps(&contest.id, &rows, &summary);
 
     Ok(ContestAuditReport {
@@ -289,6 +451,7 @@ pub fn audit_contest(
         frozen: contest.meta.frozen,
         audited_at_epoch_secs: now_epoch_secs(),
         summary,
+        policy_result,
         problems: rows,
         risk_flags: all_risks,
         next_steps,
@@ -298,56 +461,81 @@ pub fn audit_contest(
 fn audit_single_problem(
     ws: &Workspace,
     contest_id: &str,
+    is_frozen_contest: bool,
     label: &str,
     slug: &str,
+    preloaded: Option<xcpc_domain::Problem>,
     opts: &AuditOptions,
 ) -> ProblemAuditRow {
     let mut risk_flags = Vec::new();
-    let problem = match ws.load_problem(slug) {
-        Ok(p) => p,
-        Err(e) => {
-            risk_flags.push(AuditRiskFlag {
-                level: AuditRiskLevel::Error,
-                code: "missing_problem".to_owned(),
-                problem_label: Some(label.to_owned()),
-                problem_id: Some(slug.to_owned()),
-                message: format!("题目 {label}（{slug}）无法加载：{e}"),
-            });
-            return ProblemAuditRow {
-                label: label.to_owned(),
-                problem_id: slug.to_owned(),
-                title: slug.to_owned(),
-                verification_status: VerificationStatus::Failed,
-                interactive: false,
-                has_subtasks: false,
-                time_limit_ms: None,
-                std_max_time_ms: None,
-                std_time_ratio: None,
-                slowest_ac_time_ms: None,
-                fastest_tle_time_ms: None,
-                ac_tle_margin_ratio: None,
-                cumulative_std_time_ms: None,
-                test_count: 0,
-                max_test_file_bytes: 0,
-                max_test_file_name: None,
-                total_test_data_bytes: 0,
-                independent_ac_count: 0,
-                wrong_solution_count: 0,
-                validator_self_test: SelfTestAuditStatus::NotApplicable,
-                checker_self_test: SelfTestAuditStatus::NotApplicable,
-                sanitizer_status: SanitizerAuditStatus::NotRun,
-                sanitizer_findings_count: 0,
-                lint_error_count: 1,
-                lint_warning_count: 0,
-                risk_flags,
+    let problem = match preloaded {
+        Some(p) => p,
+        None => {
+            let loaded = if is_frozen_contest {
+                let snap_dir = format!("contests/{contest_id}/snapshot/{label}");
+                ws.load_problem_at(slug, &snap_dir)
+            } else {
+                ws.load_problem(slug)
             };
+            match loaded {
+                Ok(p) => p,
+                Err(e) => {
+                    risk_flags.push(AuditRiskFlag {
+                        level: AuditRiskLevel::Error,
+                        code: "missing_problem".to_owned(),
+                        problem_label: Some(label.to_owned()),
+                        problem_id: Some(slug.to_owned()),
+                        message: format!("题目 {label}（{slug}）无法加载：{e}"),
+                    });
+                    return ProblemAuditRow {
+                        label: label.to_owned(),
+                        problem_id: slug.to_owned(),
+                        title: slug.to_owned(),
+                        verification_status: VerificationStatus::Failed,
+                        interactive: false,
+                        has_subtasks: false,
+                        time_limit_ms: None,
+                        std_max_time_ms: None,
+                        std_time_ratio: None,
+                        slowest_ac_time_ms: None,
+                        fastest_tle_time_ms: None,
+                        ac_tle_margin_ratio: None,
+                        cumulative_std_time_ms: None,
+                        test_count: 0,
+                        max_test_file_bytes: 0,
+                        max_test_file_name: None,
+                        total_test_data_bytes: 0,
+                        independent_ac_count: 0,
+                        wrong_solution_count: 0,
+                        validator_self_test: SelfTestAuditStatus::NotApplicable,
+                        checker_self_test: SelfTestAuditStatus::NotApplicable,
+                        sanitizer_status: SanitizerAuditStatus::NotRun,
+                        sanitizer_findings_count: 0,
+                        lint_error_count: 1,
+                        lint_warning_count: 0,
+                        risk_flags,
+                    };
+                }
+            }
         }
     };
 
-    let prob_dir = match ws.resolve(&problem.dir) {
-        Ok(d) => d,
-        Err(_) => ws.root().join(&problem.dir),
-    };
+    let scope = resolve_package_scope(ws, slug, Some(contest_id)).ok();
+    let prob_dir = scope
+        .as_ref()
+        .map(|s| s.problem_dir.clone())
+        .unwrap_or_else(|| {
+            ws.resolve(&problem.dir)
+                .unwrap_or_else(|_| ws.root().join(&problem.dir))
+        });
+    let build_dir = scope
+        .as_ref()
+        .map(|s| s.build_dir.clone())
+        .unwrap_or_else(|| crate::package::build_dir_for(ws, slug));
+    let testlib_root = scope
+        .as_ref()
+        .map(|s| s.testlib_root.clone())
+        .unwrap_or_else(|| ws.root().to_path_buf());
 
     let interactive = find_interactor_source(&prob_dir).is_some();
     let has_subtasks = !problem.meta.subtask.is_empty();
@@ -377,7 +565,7 @@ fn audit_single_problem(
     } else if matches!(freshness, PackageFreshness::NotAPackage) {
         String::new()
     } else {
-        compute_package_hash(ws, slug).unwrap_or_default()
+        compute_package_hash_at(&prob_dir, &testlib_root, None).unwrap_or_default()
     };
 
     let verification_status = match &freshness {
@@ -421,11 +609,11 @@ fn audit_single_problem(
 
     // Prefer verified report when fresh; otherwise latest report.
     let report: Option<BuildReport> = match verification_status {
-        VerificationStatus::Fresh => {
-            load_verified_report_in(ws, slug, limits_key).or_else(|| load_latest_report(ws, slug))
-        }
+        VerificationStatus::Fresh => load_verified_report_in_dir(&build_dir, limits_key)
+            .or_else(|| load_latest_report_in_dir(&build_dir)),
         VerificationStatus::StatementOnly => None,
-        _ => load_latest_report(ws, slug).or_else(|| load_verified_report_in(ws, slug, limits_key)),
+        _ => load_latest_report_in_dir(&build_dir)
+            .or_else(|| load_verified_report_in_dir(&build_dir, limits_key)),
     };
 
     // Solutions coverage (independent AC & wrong solutions).
@@ -518,22 +706,23 @@ fn audit_single_problem(
                 .sum::<u64>()
         });
 
-        if std_time_ratio > 0.50 {
+        if std_time_ratio > opts.max_std_time_ratio {
             risk_flags.push(AuditRiskFlag {
                 level: AuditRiskLevel::Warning,
                 code: "tight_std_time_margin".to_owned(),
                 problem_label: Some(label.to_owned()),
                 problem_id: Some(slug.to_owned()),
                 message: format!(
-                    "题目 {label}（{slug}）在 {} 时限下，标程最慢 {}（{:.0}%），建议不超过一半",
+                    "题目 {label}（{slug}）在 {} 时限下，标程最慢 {}（{:.0}%），超过阈值 {:.0}%",
                     format_seconds(tl_ms),
                     format_seconds(sm.std_max_time_ms),
-                    std_time_ratio * 100.0
+                    std_time_ratio * 100.0,
+                    opts.max_std_time_ratio * 100.0
                 ),
             });
         }
         if let Some(margin) = ac_tle_ratio
-            && margin < 1.5
+            && margin < opts.min_ac_tle_margin_ratio
         {
             risk_flags.push(AuditRiskFlag {
                 level: AuditRiskLevel::Warning,
@@ -541,7 +730,8 @@ fn audit_single_problem(
                 problem_label: Some(label.to_owned()),
                 problem_id: Some(slug.to_owned()),
                 message: format!(
-                    "题目 {label}（{slug}）最慢的正确解法和最快的超时解法用时太接近（只差 {margin:.2} 倍）"
+                    "题目 {label}（{slug}）最慢的正确解法和最快的超时解法用时太接近（只差 {margin:.2} 倍，低于 {:.2} 倍阈值）",
+                    opts.min_ac_tle_margin_ratio
                 ),
             });
         }
@@ -584,7 +774,7 @@ fn audit_single_problem(
                 .unwrap_or(0)
         });
     let (max_test_file_bytes, max_test_file_name, total_test_data_bytes) =
-        scan_test_data_sizes(ws, slug, &prob_dir);
+        scan_test_data_sizes(&build_dir, &prob_dir);
 
     if max_test_file_bytes > opts.max_single_file_bytes {
         let mb = max_test_file_bytes as f64 / (1024.0 * 1024.0);
@@ -745,12 +935,12 @@ fn evaluate_checker_self_test(report: Option<&BuildReport>) -> SelfTestAuditStat
     SelfTestAuditStatus::Missing
 }
 
-fn scan_test_data_sizes(ws: &Workspace, slug: &str, prob_dir: &Path) -> (u64, Option<String>, u64) {
+fn scan_test_data_sizes(build_dir: &Path, prob_dir: &Path) -> (u64, Option<String>, u64) {
     let mut max_bytes = 0u64;
     let mut max_name: Option<String> = None;
     let mut total_bytes = 0u64;
 
-    let build_tests_dir = build_dir_for(ws, slug).join("tests");
+    let build_tests_dir = build_dir.join("tests");
     let scan_dir = if build_tests_dir.is_dir() {
         build_tests_dir
     } else {

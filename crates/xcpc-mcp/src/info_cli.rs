@@ -742,16 +742,11 @@ pub(crate) fn run_info(cli: &Cli, action: &InfoCommand) -> Result<ExitCode, Fata
                 Arc::new(SystemKeyringStore::new()),
             )
             .map_err(info_fatal)?;
+            let ok = results.iter().all(|r| r.error.is_none());
             if cli.json {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&json!({
-                        "ok": true,
-                        "results": results,
-                    }))
-                    .expect("serializable")
-                );
-            } else if results.is_empty() {
+                return Ok(crate::emit_json_outcome(ok, json!({ "results": results })));
+            }
+            if results.is_empty() {
                 println!("No enabled info sources to sync.");
             } else {
                 for r in &results {
@@ -764,7 +759,7 @@ pub(crate) fn run_info(cli: &Cli, action: &InfoCommand) -> Result<ExitCode, Fata
                     }
                 }
             }
-            Ok(ExitCode::SUCCESS)
+            Ok(crate::exit_code_for_ok(ok))
         }
         InfoCommand::Feed { action } => match action {
             InfoFeedCommand::List {

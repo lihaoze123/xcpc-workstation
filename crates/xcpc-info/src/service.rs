@@ -5,7 +5,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use url::Url;
 
 use crate::board_cache::{BOARD_CACHE_DIRNAME, BoardBlobFingerprint, BoardCache, BoardMemoryCache};
-use crate::board_engine::{StandingsOptions, compute_standings, team_timeline};
+use crate::board_engine::{
+    StandingsOptions, compute_problem_solved_counts, compute_standings, team_timeline,
+};
 use crate::board_model::{
     BoardContestData, BoardContestMeta, BoardContestQuery, BoardContestSummary, BoardRuleSet,
     BoardRunStatus, BoardStandings, TeamTimelineEntry, VpFinishSummary, VpRun, VpSession,
@@ -1133,6 +1135,52 @@ impl InfoService {
         Ok(self.db.get_board_contest(contest_id)?.map(|(s, _)| s))
     }
 
+    /// Fetch indexed metadata for a board contest, lazily backfilling persisted `solved_counts`
+    /// and normalized `problem_labels` once from the cached board archive if missing.
+    /// Steady-state calls perform zero `.json.gz` decompressions.
+    pub fn ensure_board_solved_counts(
+        &self,
+        contest_id: &str,
+    ) -> Result<Option<BoardContestSummary>> {
+        let Some(mut summary) = self.get_board_contest_meta(contest_id)? else {
+            return Ok(None);
+        };
+        if !summary.is_cached {
+            return Ok(Some(summary));
+        }
+        let needs_counts = summary.solved_counts.is_none();
+        let mut meta_check = summary.meta.clone();
+        if meta_check.problem_count == 0 && summary.problem_count > 0 {
+            meta_check.problem_count = summary.problem_count;
+        }
+        meta_check.ensure_problem_labels();
+        let needs_labels = meta_check.problem_labels.is_empty();
+        if !needs_counts && !needs_labels {
+            return Ok(Some(summary));
+        }
+        if let Ok(data) = self.load_board_contest_data(contest_id, false) {
+            let solved_counts = compute_problem_solved_counts(&data);
+            let mut meta = summary.meta.clone();
+            if meta.problem_labels.is_empty() && !data.meta.problem_labels.is_empty() {
+                meta.problem_labels = data.meta.problem_labels.clone();
+            }
+            meta.problem_count = meta
+                .problem_count
+                .max(summary.problem_count)
+                .max(data.meta.problem_count)
+                .max(solved_counts.len());
+            meta.ensure_problem_labels();
+            let _ = self.db.upsert_board_contest(&meta);
+            let _ = self
+                .db
+                .set_board_contest_solved_counts(contest_id, &solved_counts);
+            summary.problem_count = meta.problem_count;
+            summary.meta = meta;
+            summary.solved_counts = Some(solved_counts);
+        }
+        Ok(Some(summary))
+    }
+
     /// Load full `BoardContestData` (`meta + teams + runs`) from cache, or fetch lazily from
     /// native remote sources (`XcpcioBoard`, `ClicsBoard`, `SrkBoard`) if not yet cached.
     pub fn load_board_contest_data(
@@ -1288,7 +1336,11 @@ impl InfoService {
     }
 
     fn store_board_contest_arc(&self, data: Arc<BoardContestData>, now: i64) -> Result<()> {
+        let solved_counts = compute_problem_solved_counts(&data);
         let mut meta = data.meta.clone();
+        if meta.problem_count < solved_counts.len() {
+            meta.problem_count = solved_counts.len();
+        }
         meta.ensure_problem_labels();
         // Full contest data rarely carries the index's browse placement: keep what the index set.
         if let Some((existing, _)) = self.db.get_board_contest(&meta.id)? {
@@ -1322,6 +1374,8 @@ impl InfoService {
         };
 
         self.db.set_board_contest_cache(&meta.id, now, &blob_path)?;
+        self.db
+            .set_board_contest_solved_counts(&meta.id, &solved_counts)?;
         Ok(())
     }
 
