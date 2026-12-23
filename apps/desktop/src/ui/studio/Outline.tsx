@@ -4,7 +4,8 @@
 // `composeContest` lands).
 
 import { computed, effect, Scroll, signal, Text, View } from "nsh";
-import type { ContestDetailJs, PreviewStart } from "xcpc-workstation/native";
+import { Menu as DesktopMenu } from "nsh/desktop";
+import type { ContestDetailJs, ContestItemDetailJs, PreviewStart } from "xcpc-workstation/native";
 import { t } from "../i18n";
 import { Icon } from "../Icon";
 import { FOCUS_RING, tip, TruncText } from "../kit";
@@ -29,6 +30,8 @@ export function Outline(props: {
   onCover: () => void;
   onReorder: (ids: string[]) => boolean;
   onPickProblems?: () => void;
+  onRemoveProblem?: (item: ContestItemDetailJs) => void;
+  onRevealProblem?: (problemId: string) => void;
 }) {
   // The order as dropped, until the contest reads back the same.
   const pending = signal<string[] | undefined>(undefined);
@@ -93,6 +96,29 @@ export function Outline(props: {
                   testID={`outline-${x().label}`}
                   onPressDown={(e) => canDrag() && r.pressDown(index(), e, items().length)}
                   onPress={() => r.clicked() && props.onSelect(x().label)}
+                  onContextMenu={(e) => {
+                    if (!props.onRemoveProblem && !props.onRevealProblem) return;
+                    const cur = x().item;
+                    const entries: Parameters<typeof DesktopMenu.popup>[0][number][] = [];
+                    if (!cur.missing && props.onRevealProblem) {
+                      entries.push({
+                        label: t("common.revealInFolder"),
+                        onSelect: () => props.onRevealProblem?.(cur.id),
+                      });
+                    }
+                    if (props.onRemoveProblem) {
+                      if (entries.length > 0) entries.push({ type: "separator" });
+                      entries.push({
+                        label: t("contests.removeProblem"),
+                        disabled: locked(),
+                        destructive: true,
+                        onSelect: () => props.onRemoveProblem?.(cur),
+                      });
+                    }
+                    if (entries.length > 0) {
+                      void DesktopMenu.popup(entries, e.pagePosition);
+                    }
+                  }}
                   tooltip={tip(x().item.title)}
                   style={{
                     zIndex: r.isElevated(index()) ? 2 : 0,

@@ -449,6 +449,11 @@ struct PreparedTest {
     answer_bytes: Vec<u8>,
 }
 
+struct PreparedAttachment {
+    export_name: String,
+    bytes: Vec<u8>,
+}
+
 struct PreparedExport {
     problem: Problem,
     effective_meta: ProblemMeta,
@@ -461,6 +466,7 @@ struct PreparedExport {
     grader_path: Option<PathBuf>,
     sample_grader_path: Option<PathBuf>,
     grader_headers: Vec<(PathBuf, String)>,
+    attachments: Vec<PreparedAttachment>,
     subtasks: Vec<SubtaskSpec>,
     limits: RunLimits,
     tests: Vec<PreparedTest>,
@@ -649,6 +655,19 @@ fn prepare_export_item(
         }
     }
 
+    let attachments = if opts.format == OjFormat::Hydro {
+        prepare_hydro_attachments(
+            ws,
+            problem,
+            &prob_dir,
+            grader_path.is_some(),
+            &grader_headers,
+            sample_grader_path.is_some(),
+        )?
+    } else {
+        Vec::new()
+    };
+
     let checker_spec = resolve_checker_spec(&prob_dir, &effective_meta)?;
     let limits = RunLimits::from_problem_limits(
         effective_meta.limits.time.as_deref(),
@@ -668,12 +687,90 @@ fn prepare_export_item(
         grader_path,
         sample_grader_path,
         grader_headers,
+        attachments,
         subtasks,
         limits,
         tests,
         verified,
         forced,
     })
+}
+
+fn prepare_hydro_attachments(
+    ws: &Workspace,
+    problem: &Problem,
+    prob_dir: &Path,
+    has_grader: bool,
+    grader_headers: &[(PathBuf, String)],
+    has_sample_grader: bool,
+) -> Result<Vec<PreparedAttachment>> {
+    if problem.meta.attachment.is_empty() {
+        return Ok(Vec::new());
+    }
+    let slug = &problem.id;
+    let mut reserved: HashSet<String> = HashSet::new();
+    reserved.insert("problem.pdf".to_owned());
+    if has_grader {
+        for (_, hdr_name) in grader_headers {
+            reserved.insert(hdr_name.clone());
+        }
+        if has_sample_grader {
+            reserved.insert("sample_grader.cpp".to_owned());
+        }
+    }
+
+    let mut seen_names: HashSet<String> = HashSet::new();
+    let mut out = Vec::with_capacity(problem.meta.attachment.len());
+
+    for spec in &problem.meta.attachment {
+        let norm_file = spec.normalized_file().map_err(|e| {
+            PackageError::InvalidFormat(format!("problem `{slug}` attachment: {e}"))
+        })?;
+        let export_name = spec.resolved_export_name().map_err(|e| {
+            PackageError::InvalidFormat(format!("problem `{slug}` attachment: {e}"))
+        })?;
+
+        if reserved.contains(&export_name) {
+            return Err(PackageError::InvalidFormat(format!(
+                "problem `{slug}` attachment `{export_name}` collides with auto-generated additional_file/{export_name}"
+            )));
+        }
+        if !seen_names.insert(export_name.clone()) {
+            return Err(PackageError::InvalidFormat(format!(
+                "problem `{slug}` has duplicate attachment target name `{export_name}`"
+            )));
+        }
+
+        // Enforce workspace + problem-directory confinement and reject symlinks/directories.
+        let _ = ws.resolve(&format!("{}/{norm_file}", problem.dir))?;
+        let mut cur = prob_dir.to_path_buf();
+        for seg in norm_file.split('/') {
+            cur.push(seg);
+            let meta = fs::symlink_metadata(&cur).map_err(|e| match e.kind() {
+                std::io::ErrorKind::NotFound => PackageError::InvalidFormat(format!(
+                    "problem `{slug}` attachment file `{norm_file}` not found"
+                )),
+                _ => io_err(format!("stat attachment {}", cur.display()), e),
+            })?;
+            if meta.file_type().is_symlink() {
+                return Err(PackageError::InvalidFormat(format!(
+                    "problem `{slug}` attachment file `{norm_file}` must not be a symlink"
+                )));
+            }
+        }
+        let final_meta = fs::symlink_metadata(&cur)
+            .map_err(|e| io_err(format!("stat attachment {}", cur.display()), e))?;
+        if !final_meta.file_type().is_file() {
+            return Err(PackageError::InvalidFormat(format!(
+                "problem `{slug}` attachment `{norm_file}` is not a regular file"
+            )));
+        }
+        let bytes =
+            fs::read(&cur).map_err(|e| io_err(format!("read attachment {}", cur.display()), e))?;
+        out.push(PreparedAttachment { export_name, bytes });
+    }
+
+    Ok(out)
 }
 
 fn write_oj_zip(
@@ -1078,6 +1175,11 @@ fn write_hydro_zip(
             })?;
             zip.add_file("additional_file/sample_grader.cpp", &sg_bytes)?;
         }
+    }
+
+    // 3c. Configured contestant attachments (`[[attachment]]` in `problem.toml`).
+    for att in &prep.attachments {
+        zip.add_file(&format!("additional_file/{}", att.export_name), &att.bytes)?;
     }
 
     let width = prep.tests.len().to_string().len().max(2);

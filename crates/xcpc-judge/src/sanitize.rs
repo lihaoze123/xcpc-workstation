@@ -13,7 +13,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -21,15 +21,15 @@ use xcpc_storage::Workspace;
 
 use crate::assets::{resolve_testlib, standard_checker_source};
 use crate::build::{
-    BatchBuildEvent, BatchBuildItemResult, BatchBuildItemStatus, BatchBuildReport, ProgressCallback,
+    BatchBuildEvent, BatchBuildItemResult, BatchBuildItemStatus, BatchBuildReport,
+    ProgressCallback, run_packages_batch,
 };
 use crate::cache::{JudgeCache, write_atomic};
 use crate::error::{JudgeError, Result, io_err};
 use crate::package::{
     CheckerSpec, DiscoveredSolution, ExpandedTest, TestSource, compute_package_hash,
-    discover_solutions, expand_tests, find_generator_source, find_grader_source,
-    find_interactor_source, find_validator_source, has_explicit_checker, resolve_checker_spec,
-    sanitizer_report_path_for,
+    discover_solutions, expand_tests, find_generator_source, find_interactor_source,
+    find_validator_source, has_explicit_checker, resolve_checker_spec, sanitizer_report_path_for,
 };
 use crate::report::ProgressEvent;
 use crate::runner::{
@@ -1112,249 +1112,53 @@ pub fn sanitize_packages_batch(
     cancel: Option<Arc<AtomicBool>>,
     progress: Option<&(dyn Fn(BatchBuildEvent) + Send + Sync)>,
 ) -> Result<BatchBuildReport> {
-    if ws.is_read_only() {
-        return Err(JudgeError::Storage(xcpc_storage::Error::ReadOnly));
-    }
-    resolve_active_compiler(opts.cxx_override.as_deref())?;
-
-    let mut seen = HashSet::with_capacity(slugs.len());
-    let unique_slugs: Vec<String> = slugs
-        .iter()
-        .filter(|s| seen.insert((*s).as_str()))
-        .cloned()
-        .collect();
-
-    let total = unique_slugs.len();
-    let batch_start = Instant::now();
-    let is_cancelled = || cancel.as_ref().is_some_and(|c| c.load(Ordering::Relaxed));
-    let emit = |ev: BatchBuildEvent| {
-        if let Some(cb) = progress {
-            cb(ev);
-        }
-    };
-
-    let mut items = Vec::with_capacity(total);
-    let mut passed = 0usize;
-    let mut failed = 0usize;
-    let mut skipped = 0usize;
-    let mut cancelled_count = 0usize;
-    let mut was_cancelled = false;
-
-    for (index, slug) in unique_slugs.iter().enumerate() {
-        if is_cancelled() {
-            was_cancelled = true;
-            for rem_slug in &unique_slugs[index..] {
-                cancelled_count += 1;
-                items.push(BatchBuildItemResult {
-                    problem_id: rem_slug.clone(),
-                    status: BatchBuildItemStatus::Cancelled,
+    run_packages_batch(
+        ws,
+        slugs,
+        opts.cxx_override.as_deref(),
+        cancel,
+        progress,
+        |slug| format!("题目「{slug}」为纯出版题，已跳过 UB 体检。"),
+        false,
+        |slug, item_cancel, inner_progress| {
+            let report = sanitize_package(ws, slug, opts, item_cancel, inner_progress)?;
+            let item = match report.status {
+                SanitizerStatus::Passed => BatchBuildItemResult {
+                    problem_id: slug.to_owned(),
+                    status: BatchBuildItemStatus::Passed,
                     verified: false,
                     elapsed_ms: 0,
-                    code: Some(JudgeError::Cancelled.code().to_owned()),
-                    message: Some(JudgeError::Cancelled.human_message()),
-                });
-            }
-            emit(BatchBuildEvent::Cancelled {
-                completed: index,
-                total,
-            });
-            break;
-        }
-
-        let item_start = Instant::now();
-        let problem = match ws.load_problem(slug) {
-            Ok(p) => p,
-            Err(e) => {
-                let je = JudgeError::Storage(e);
-                let item = BatchBuildItemResult {
-                    problem_id: slug.clone(),
-                    status: BatchBuildItemStatus::Error,
+                    code: None,
+                    message: None,
+                },
+                SanitizerStatus::Unsupported => BatchBuildItemResult {
+                    problem_id: slug.to_owned(),
+                    status: BatchBuildItemStatus::Skipped,
                     verified: false,
-                    elapsed_ms: item_start.elapsed().as_millis() as u64,
-                    code: Some(je.code().to_owned()),
-                    message: Some(je.human_message()),
-                };
-                failed += 1;
-                emit(BatchBuildEvent::ProblemFinished {
-                    item: item.clone(),
-                    index,
-                    total,
-                });
-                items.push(item);
-                continue;
-            }
-        };
-        let prob_dir = match ws.resolve(&problem.dir) {
-            Ok(d) => d,
-            Err(e) => {
-                let je = JudgeError::Storage(e);
-                let item = BatchBuildItemResult {
-                    problem_id: slug.clone(),
-                    status: BatchBuildItemStatus::Error,
-                    verified: false,
-                    elapsed_ms: item_start.elapsed().as_millis() as u64,
-                    code: Some(je.code().to_owned()),
-                    message: Some(je.human_message()),
-                };
-                failed += 1;
-                emit(BatchBuildEvent::ProblemFinished {
-                    item: item.clone(),
-                    index,
-                    total,
-                });
-                items.push(item);
-                continue;
-            }
-        };
-        if !problem.meta.has_package_in_dir(&prob_dir) && find_grader_source(&prob_dir).is_none() {
-            let item = BatchBuildItemResult {
-                problem_id: slug.clone(),
-                status: BatchBuildItemStatus::Skipped,
-                verified: false,
-                elapsed_ms: item_start.elapsed().as_millis() as u64,
-                code: Some("not_a_package".to_owned()),
-                message: Some(format!("题目「{slug}」为纯出版题，已跳过 UB 体检。")),
-            };
-            skipped += 1;
-            emit(BatchBuildEvent::ProblemFinished {
-                item: item.clone(),
-                index,
-                total,
-            });
-            items.push(item);
-            continue;
-        }
-
-        emit(BatchBuildEvent::ProblemStarted {
-            problem_id: slug.clone(),
-            index,
-            total,
-        });
-
-        let wrapped_cb = |ev: ProgressEvent| {
-            if let Some(cb) = progress {
-                cb(BatchBuildEvent::ProblemProgress {
-                    problem_id: slug.clone(),
-                    index,
-                    total,
-                    event: ev,
-                });
-            }
-        };
-        let inner_progress: Option<ProgressCallback<'_>> =
-            progress.map(|_| &wrapped_cb as ProgressCallback<'_>);
-
-        match sanitize_package(ws, slug, opts, cancel.clone(), inner_progress) {
-            Ok(report) => {
-                let elapsed_ms = item_start.elapsed().as_millis() as u64;
-                let item = match report.status {
-                    SanitizerStatus::Passed => {
-                        passed += 1;
-                        BatchBuildItemResult {
-                            problem_id: slug.clone(),
-                            status: BatchBuildItemStatus::Passed,
-                            verified: false,
-                            elapsed_ms,
-                            code: None,
-                            message: None,
-                        }
-                    }
-                    SanitizerStatus::Unsupported => {
-                        skipped += 1;
-                        BatchBuildItemResult {
-                            problem_id: slug.clone(),
-                            status: BatchBuildItemStatus::Skipped,
-                            verified: false,
-                            elapsed_ms,
-                            code: Some("sanitizer_unsupported".to_owned()),
-                            message: report.unsupported_reason,
-                        }
-                    }
-                    SanitizerStatus::Failed => {
-                        failed += 1;
-                        let msg = report
-                            .findings
-                            .first()
-                            .map(|f| format!("[{}] {}", f.target, f.summary))
-                            .or_else(|| report.diagnostics.first().cloned())
-                            .unwrap_or_else(|| "ASan/UBSan 检测到未定义行为。".to_owned());
-                        BatchBuildItemResult {
-                            problem_id: slug.clone(),
-                            status: BatchBuildItemStatus::Failed,
-                            verified: false,
-                            elapsed_ms,
-                            code: Some("sanitizer_failed".to_owned()),
-                            message: Some(msg),
-                        }
-                    }
-                };
-                emit(BatchBuildEvent::ProblemFinished {
-                    item: item.clone(),
-                    index,
-                    total,
-                });
-                items.push(item);
-            }
-            Err(JudgeError::Cancelled) => {
-                was_cancelled = true;
-                for rem_slug in &unique_slugs[index..] {
-                    cancelled_count += 1;
-                    items.push(BatchBuildItemResult {
-                        problem_id: rem_slug.clone(),
-                        status: BatchBuildItemStatus::Cancelled,
+                    elapsed_ms: 0,
+                    code: Some("sanitizer_unsupported".to_owned()),
+                    message: report.unsupported_reason,
+                },
+                SanitizerStatus::Failed => {
+                    let msg = report
+                        .findings
+                        .first()
+                        .map(|f| format!("[{}] {}", f.target, f.summary))
+                        .or_else(|| report.diagnostics.first().cloned())
+                        .unwrap_or_else(|| "ASan/UBSan 检测到未定义行为。".to_owned());
+                    BatchBuildItemResult {
+                        problem_id: slug.to_owned(),
+                        status: BatchBuildItemStatus::Failed,
                         verified: false,
                         elapsed_ms: 0,
-                        code: Some(JudgeError::Cancelled.code().to_owned()),
-                        message: Some(JudgeError::Cancelled.human_message()),
-                    });
+                        code: Some("sanitizer_failed".to_owned()),
+                        message: Some(msg),
+                    }
                 }
-                emit(BatchBuildEvent::Cancelled {
-                    completed: index,
-                    total,
-                });
-                break;
-            }
-            Err(e) => {
-                failed += 1;
-                let item = BatchBuildItemResult {
-                    problem_id: slug.clone(),
-                    status: BatchBuildItemStatus::Error,
-                    verified: false,
-                    elapsed_ms: item_start.elapsed().as_millis() as u64,
-                    code: Some(e.code().to_owned()),
-                    message: Some(e.human_message()),
-                };
-                emit(BatchBuildEvent::ProblemFinished {
-                    item: item.clone(),
-                    index,
-                    total,
-                });
-                items.push(item);
-            }
-        }
-    }
-
-    let elapsed_ms = batch_start.elapsed().as_millis() as u64;
-    emit(BatchBuildEvent::AllFinished {
-        passed,
-        failed,
-        skipped,
-        cancelled: cancelled_count,
-        total,
-        elapsed_ms,
-    });
-
-    Ok(BatchBuildReport {
-        ok: failed == 0 && !was_cancelled,
-        cancelled: was_cancelled,
-        total,
-        passed,
-        failed,
-        skipped,
-        cancelled_count,
-        elapsed_ms,
-        items,
-    })
+            };
+            Ok(item)
+        },
+    )
 }
 
 fn persist_sanitizer_report(ws: &Workspace, slug: &str, report: &SanitizerReport) -> Result<()> {
