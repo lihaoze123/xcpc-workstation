@@ -376,6 +376,9 @@ fn verify_snippet_inner(
     opts: &SnippetVerifyOptions,
     mut hash_ctx: Option<&mut VerifyHashCtx<'_>>,
 ) -> Result<SnippetVerifyReport> {
+    if ws.is_read_only() {
+        return Err(JudgeError::Storage(xcpc_storage::Error::ReadOnly));
+    }
     check_id(slug).map_err(|e| JudgeError::Storage(e.into()))?;
     let meta = ws.load_snippet_meta(slug)?;
     let content_hash = match hash_ctx.as_deref_mut() {
@@ -527,6 +530,9 @@ pub fn verify_snippet_cascade(
     slug: &str,
     opts: &SnippetVerifyOptions,
 ) -> Result<Vec<SnippetVerifyReport>> {
+    if ws.is_read_only() {
+        return Err(JudgeError::Storage(xcpc_storage::Error::ReadOnly));
+    }
     check_id(slug).map_err(|e| JudgeError::Storage(e.into()))?;
     let mut ctx = VerifyHashCtx::build(ws)?;
     if !ctx.dag.direct.contains_key(slug) {
@@ -547,6 +553,9 @@ pub fn verify_all_snippets(
     ws: &Workspace,
     opts: &SnippetVerifyOptions,
 ) -> Result<Vec<SnippetVerifyReport>> {
+    if ws.is_read_only() {
+        return Err(JudgeError::Storage(xcpc_storage::Error::ReadOnly));
+    }
     let mut ctx = VerifyHashCtx::build(ws)?;
     let slugs: Vec<String> = ctx.dag.direct.keys().cloned().collect();
     // Topological sort of all snippets.
@@ -572,6 +581,9 @@ pub fn verify_all_snippets(
 }
 
 fn save_snippet_verify_report(ws: &Workspace, report: &SnippetVerifyReport) -> Result<()> {
+    if ws.is_read_only() {
+        return Err(JudgeError::Storage(xcpc_storage::Error::ReadOnly));
+    }
     let path = snippet_verify_report_path(ws, &report.slug);
     let bytes = serde_json::to_vec_pretty(report)
         .map_err(|e| JudgeError::Internal(format!("serialize snippet verify report: {e}")))?;
@@ -2223,5 +2235,48 @@ int main(int argc, char** argv) {
         assert_eq!(issues.len(), 2);
         assert!(issues.iter().any(|i| i.snippet == "snip-004"));
         assert!(issues.iter().any(|i| i.snippet == "snip-005"));
+    }
+
+    #[test]
+    fn verify_snippet_and_save_report_refuse_read_only_workspace() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws_rw = xcpc_storage::init_workspace(dir.path()).unwrap();
+        let meta = xcpc_domain::SnippetMeta {
+            title: "Add".into(),
+            ..Default::default()
+        };
+        ws_rw
+            .create_snippet(
+                "add",
+                &meta,
+                Some("#pragma once\nint add(int a, int b) { return a + b; }\n"),
+                None,
+            )
+            .unwrap();
+
+        let ws_ro = Workspace::open(dir.path(), true).unwrap();
+        let opts = SnippetVerifyOptions::default();
+
+        let err = verify_snippet(&ws_ro, "add", &opts).unwrap_err();
+        assert_eq!(err.code(), "read_only");
+
+        let err_cascade = verify_snippet_cascade(&ws_ro, "add", &opts).unwrap_err();
+        assert_eq!(err_cascade.code(), "read_only");
+
+        let err_all = verify_all_snippets(&ws_ro, &opts).unwrap_err();
+        assert_eq!(err_all.code(), "read_only");
+
+        let dummy_report = SnippetVerifyReport {
+            slug: "add".into(),
+            content_hash: "abc".into(),
+            status: SnippetVerifyStatus::Passed,
+            verified_at_epoch_secs: 1,
+            total_time_ms: 0,
+            max_memory_kib: 0,
+            cases: Vec::new(),
+        };
+        let err_save = save_snippet_verify_report(&ws_ro, &dummy_report).unwrap_err();
+        assert_eq!(err_save.code(), "read_only");
+        assert!(!dir.path().join(".xcpc/snippet-verify").exists());
     }
 }

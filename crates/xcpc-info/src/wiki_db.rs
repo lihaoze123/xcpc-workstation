@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 
 use crate::error::Result;
 use crate::wiki_model::{
@@ -232,6 +232,19 @@ impl WikiIndexDb {
         let mut db = Self { conn };
         db.init()?;
         Ok(db)
+    }
+
+    /// Opens an existing `wiki_index.db` in SQLite read-only mode without creating directories or files.
+    /// Returns `Ok(None)` when `path` does not exist.
+    pub fn open_read_only(path: impl AsRef<Path>) -> Result<Option<Self>> {
+        let path = path.as_ref();
+        if !path.is_file() {
+            return Ok(None);
+        }
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let conn = Connection::open_with_flags(path, flags)?;
+        conn.execute_batch("PRAGMA busy_timeout = 5000;")?;
+        Ok(Some(Self { conn }))
     }
 
     pub fn open_in_memory() -> Result<Self> {

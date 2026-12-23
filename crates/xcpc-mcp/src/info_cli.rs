@@ -528,15 +528,49 @@ fn format_nav_entry_line(e: &NavEntry) -> String {
     parts.join("\t")
 }
 
+fn info_command_is_mutating(action: &InfoCommand) -> bool {
+    match action {
+        InfoCommand::Sources { action } => !matches!(action, InfoSourcesCommand::List { .. }),
+        InfoCommand::Sync { .. } => true,
+        InfoCommand::Feed { action } => !matches!(
+            action,
+            InfoFeedCommand::List { .. } | InfoFeedCommand::Read { .. }
+        ),
+        InfoCommand::Nav { action } => !matches!(action, InfoNavCommand::List { .. }),
+        InfoCommand::Opml { action } => !matches!(action, InfoOpmlCommand::Export { .. }),
+        InfoCommand::Board { action } => !matches!(
+            action,
+            InfoBoardCommand::List { .. } | InfoBoardCommand::Show { .. }
+        ),
+        InfoCommand::Vp { action } => !matches!(action, InfoVpCommand::List { .. }),
+        InfoCommand::Wiki { action } => !matches!(
+            action,
+            InfoWikiCommand::ListPacks
+                | InfoWikiCommand::Search { .. }
+                | InfoWikiCommand::Toc { .. }
+                | InfoWikiCommand::Section { .. }
+        ),
+    }
+}
+
 pub(crate) fn run_info(cli: &Cli, action: &InfoCommand) -> Result<ExitCode, Fatal> {
+    if cli.read_only && info_command_is_mutating(action) {
+        return Err(xcpc_storage::Error::ReadOnly.into());
+    }
     let data_dir = resolve_data_dir()?;
-    let mut svc = InfoService::open(data_dir.join(DB_FILENAME)).map_err(info_fatal)?;
+    let mut svc = if cli.read_only {
+        InfoService::open_read_only_or_empty(data_dir.join(DB_FILENAME)).map_err(info_fatal)?
+    } else {
+        InfoService::open(data_dir.join(DB_FILENAME)).map_err(info_fatal)?
+    };
     let pm = PluginManager::new(&data_dir);
 
     match action {
         InfoCommand::Sources { action } => match action {
             InfoSourcesCommand::List { kind, enabled_only } => {
-                let _ = xcpc_app::info::sync_plugins_into_info_service(&pm, &mut svc);
+                if !cli.read_only {
+                    let _ = xcpc_app::info::sync_plugins_into_info_service(&pm, &mut svc);
+                }
                 let parsed_kind = match kind.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
                     Some(raw) => Some(SourceKind::from_str(raw).map_err(info_fatal)?),
                     None => None,
@@ -930,7 +964,9 @@ pub(crate) fn run_info(cli: &Cli, action: &InfoCommand) -> Result<ExitCode, Fata
                 query,
                 pinned,
             } => {
-                let _ = xcpc_app::info::sync_plugins_into_info_service(&pm, &mut svc);
+                if !cli.read_only {
+                    let _ = xcpc_app::info::sync_plugins_into_info_service(&pm, &mut svc);
+                }
                 let nav = svc
                     .list_nav(&NavQuery {
                         category: category.clone(),
@@ -1110,6 +1146,11 @@ pub(crate) fn run_info(cli: &Cli, action: &InfoCommand) -> Result<ExitCode, Fata
                 Ok(ExitCode::SUCCESS)
             }
             InfoOpmlCommand::Export { file } => {
+                if cli.read_only
+                    && let Some(ws) = open_workspace_optional(cli)?
+                {
+                    crate::reject_if_inside_read_only_workspace(&ws, file)?;
+                }
                 let xml = svc.export_opml_string(None).map_err(info_fatal)?;
                 if let Some(parent) = file.parent()
                     && !parent.as_os_str().is_empty()
@@ -1147,7 +1188,9 @@ pub(crate) fn run_info(cli: &Cli, action: &InfoCommand) -> Result<ExitCode, Fata
                 cached_only,
                 limit,
             } => {
-                let _ = xcpc_app::info::sync_plugins_into_info_service(&pm, &mut svc);
+                if !cli.read_only {
+                    let _ = xcpc_app::info::sync_plugins_into_info_service(&pm, &mut svc);
+                }
                 let contests = svc
                     .list_board_contests(&BoardContestQuery {
                         source_id: source.clone(),
@@ -1204,15 +1247,39 @@ pub(crate) fn run_info(cli: &Cli, action: &InfoCommand) -> Result<ExitCode, Fata
                     Some(raw) => BoardRuleSet::from_str(raw).map_err(info_fatal)?,
                     None => BoardRuleSet::Original,
                 };
-                let data = xcpc_app::info::ensure_board_contest_data_loaded_with_host(
-                    &pm,
-                    &svc,
-                    contest_id,
-                    false,
-                    Arc::new(UreqHttpClient::new()),
-                    Arc::new(SystemKeyringStore::new()),
-                )
-                .map_err(info_fatal)?;
+                let data = if cli.read_only {
+                    match svc
+                        .load_cached_board_contest_data(contest_id)
+                        .map_err(info_fatal)?
+                    {
+                        Some(cached) => cached,
+                        None => {
+                            if svc
+                                .get_board_contest_meta(contest_id)
+                                .map_err(info_fatal)?
+                                .is_some()
+                            {
+                                return Err(xcpc_storage::Error::ReadOnly.into());
+                            }
+                            return Err(Fatal {
+                                code: "not_found",
+                                message: format!("board contest not found: {contest_id}"),
+                                human: None,
+                                exit_code: 2,
+                            });
+                        }
+                    }
+                } else {
+                    xcpc_app::info::ensure_board_contest_data_loaded_with_host(
+                        &pm,
+                        &svc,
+                        contest_id,
+                        false,
+                        Arc::new(UreqHttpClient::new()),
+                        Arc::new(SystemKeyringStore::new()),
+                    )
+                    .map_err(info_fatal)?
+                };
                 let cutoff_seconds = at.map(|m| m.saturating_mul(60));
                 let apply_freeze = !*no_freeze && cutoff_seconds.is_some();
                 let standings = compute_standings(
@@ -1580,7 +1647,9 @@ pub(crate) fn run_info(cli: &Cli, action: &InfoCommand) -> Result<ExitCode, Fata
                 Ok(ExitCode::SUCCESS)
             }
             InfoWikiCommand::ListPacks => {
-                let _ = xcpc_app::info::sync_knowledge_packs_into_info_service(&pm, &mut svc);
+                if !cli.read_only {
+                    let _ = xcpc_app::info::sync_knowledge_packs_into_info_service(&pm, &mut svc);
+                }
                 let packs = svc.wiki_list_packs().map_err(info_fatal)?;
                 if cli.json {
                     println!(

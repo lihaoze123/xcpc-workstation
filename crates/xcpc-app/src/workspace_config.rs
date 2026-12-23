@@ -311,7 +311,8 @@ pub fn export_info_db_to_workspace(ws: &Workspace, svc: &InfoService) -> Result<
         .into_iter()
         .filter(is_portable_info_source)
         .filter_map(|s| {
-            let url = s.url?;
+            let url = xcpc_domain::redact_url(&s.url?);
+            let config_json = s.config_json.as_deref().map(xcpc_domain::redact_json_str);
             let filter =
                 if s.filter.exclude_keywords.is_empty() && s.filter.include_keywords.is_empty() {
                     None
@@ -329,7 +330,7 @@ pub fn export_info_db_to_workspace(ws: &Workspace, svc: &InfoService) -> Result<
                 enabled: s.enabled,
                 ttl_seconds: Some(s.ttl_seconds),
                 filter,
-                config_json: s.config_json,
+                config_json,
             })
         })
         .collect();
@@ -339,7 +340,7 @@ pub fn export_info_db_to_workspace(ws: &Workspace, svc: &InfoService) -> Result<
         .map_err(|e| e.to_string())?
         .into_iter()
         .filter_map(|n| {
-            let url = n.url?;
+            let url = xcpc_domain::redact_url(&n.url?);
             Some(WorkspaceCustomNavEntry {
                 id: n.id,
                 category: n.category,
@@ -747,5 +748,125 @@ impl State {
             return;
         };
         let _ = export_info_db_to_workspace(&ws, svc);
+    }
+}
+
+#[cfg(test)]
+mod redaction_tests {
+    use super::*;
+    use xcpc_info::{CustomNavInput, InfoSource, LocalizedText, SourceFilter, SourceKind};
+
+    #[test]
+    fn export_info_db_to_workspace_redacts_secrets_and_preserves_non_secret_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = xcpc_storage::init_workspace(dir.path()).unwrap();
+        let svc = InfoService::open_in_memory().unwrap();
+
+        let source = InfoSource {
+            id: "feed:secret-test".to_owned(),
+            kind: SourceKind::FeedUrl,
+            name: LocalizedText::Plain("Secret Feed".to_owned()),
+            url: Some(
+                "https://alice:s3cr3t@feeds.example.com/rss?category=icpc&token=tok_123&page=1&api_key=k_456"
+                    .to_owned(),
+            ),
+            plugin_id: None,
+            enabled: true,
+            ttl_seconds: 1800,
+            etag: None,
+            last_modified: None,
+            body_hash: None,
+            last_synced_at: None,
+            last_error: None,
+            consecutive_failures: 0,
+            next_retry_at: None,
+            config_json: Some(
+                serde_json::json!({
+                    "selector": ".entry",
+                    "limit": 25,
+                    "headers": {
+                        "Authorization": "Bearer super-secret-jwt",
+                        "X-API-Key": "header-secret",
+                        "User-Agent": "xcpc-workstation/1.0"
+                    },
+                    "proxy": "http://bob:hunter2@127.0.0.1:7890",
+                    "cookie": "session=xyz",
+                    "webhook_secret": "whsec_999"
+                })
+                .to_string(),
+            ),
+            filter: SourceFilter {
+                exclude_keywords: vec!["spam".to_owned()],
+                include_keywords: vec!["icpc".to_owned()],
+            },
+            created_at: 1,
+        };
+        svc.db().upsert_source(&source).unwrap();
+
+        svc.add_custom_nav(&CustomNavInput {
+            category: Some("tools".to_owned()),
+            title: "Private Portal".to_owned(),
+            url: Some(
+                "https://user:pw123@portal.example.com/home?tab=contests&access_token=at_789"
+                    .to_owned(),
+            ),
+            description: Some("Team portal".to_owned()),
+            tags: vec!["team".to_owned()],
+            copy_value: None,
+            copy_label: None,
+            meta: None,
+            note: None,
+            detail: None,
+        })
+        .unwrap();
+
+        export_info_db_to_workspace(&ws, &svc).unwrap();
+
+        let raw_toml = std::fs::read_to_string(dir.path().join(".xcpc/info.toml")).unwrap();
+        for forbidden in [
+            "alice",
+            "s3cr3t",
+            "tok_123",
+            "k_456",
+            "super-secret-jwt",
+            "header-secret",
+            "bob",
+            "hunter2",
+            "session=xyz",
+            "whsec_999",
+            "pw123",
+            "at_789",
+        ] {
+            assert!(
+                !raw_toml.contains(forbidden),
+                "exported .xcpc/info.toml leaked secret {forbidden:?}:\n{raw_toml}"
+            );
+        }
+
+        let exported = ws
+            .read_workspace_info_config()
+            .unwrap()
+            .expect("info.toml should be written");
+        assert_eq!(exported.sources.len(), 1);
+        assert_eq!(
+            exported.sources[0].url,
+            "https://[REDACTED]@feeds.example.com/rss?category=icpc&token=[REDACTED]&page=1&api_key=[REDACTED]"
+        );
+        let cfg_val: serde_json::Value =
+            serde_json::from_str(exported.sources[0].config_json.as_deref().unwrap()).unwrap();
+        assert_eq!(cfg_val["selector"], ".entry");
+        assert_eq!(cfg_val["limit"], 25);
+        assert_eq!(cfg_val["headers"]["User-Agent"], "xcpc-workstation/1.0");
+        assert_eq!(cfg_val["headers"]["Authorization"], "[REDACTED]");
+        assert_eq!(cfg_val["headers"]["X-API-Key"], "[REDACTED]");
+        assert_eq!(cfg_val["proxy"], "http://[REDACTED]@127.0.0.1:7890");
+        assert_eq!(cfg_val["cookie"], "[REDACTED]");
+        assert_eq!(cfg_val["webhook_secret"], "[REDACTED]");
+
+        assert_eq!(exported.custom_nav.len(), 1);
+        assert_eq!(
+            exported.custom_nav[0].url,
+            "https://[REDACTED]@portal.example.com/home?tab=contests&access_token=[REDACTED]"
+        );
     }
 }

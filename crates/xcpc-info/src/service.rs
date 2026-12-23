@@ -90,6 +90,37 @@ impl InfoService {
         })
     }
 
+    /// Opens `info.db` (and sibling `wiki_index.db`) in SQLite read-only mode when present,
+    /// or falls back to empty in-memory databases without creating any directories or files on disk.
+    pub fn open_read_only_or_empty(path: impl AsRef<Path>) -> Result<Self> {
+        let path = path.as_ref();
+        let db = match InfoDb::open_read_only(path)? {
+            Some(db) => db,
+            None => InfoDb::open_in_memory()?,
+        };
+        let data_dir = path.parent().unwrap_or_else(|| Path::new("."));
+        let cache_dir = data_dir.join(BOARD_CACHE_DIRNAME);
+        let board_cache = cache_dir.is_dir().then(|| BoardCache::new(cache_dir));
+        let wiki_index = match WikiIndexDb::open_read_only(data_dir.join(WIKI_INDEX_DB_FILENAME))? {
+            Some(idx) => idx,
+            None => WikiIndexDb::open_in_memory()?,
+        };
+        let wiki_packs_dir = {
+            let dir = data_dir.join("wiki_packs");
+            dir.is_dir().then_some(dir)
+        };
+        Ok(Self {
+            db,
+            fetcher: Arc::new(HttpFetcher::new()),
+            retention_limit: DEFAULT_RETENTION_LIMIT,
+            board_cache,
+            mem_board_cache: Arc::new(BoardMemoryCache::new()),
+            wiki_index,
+            wiki_packs_dir,
+            wiki_progress: None,
+        })
+    }
+
     pub fn open_in_memory() -> Result<Self> {
         let db = InfoDb::open_in_memory()?;
         let wiki_index = WikiIndexDb::open_in_memory()?;
@@ -1131,6 +1162,41 @@ impl InfoService {
     /// Fetch indexed metadata for a single board contest.
     pub fn get_board_contest_meta(&self, contest_id: &str) -> Result<Option<BoardContestSummary>> {
         Ok(self.db.get_board_contest(contest_id)?.map(|(s, _)| s))
+    }
+
+    /// Load full `BoardContestData` (`meta + teams + runs`) from local memory or disk cache only,
+    /// without fetching remote sources or mutating `info.db`. Returns `Ok(None)` if not cached.
+    pub fn load_cached_board_contest_data(
+        &self,
+        contest_id: &str,
+    ) -> Result<Option<Arc<BoardContestData>>> {
+        let Some((_, blob_path)) = self.db.get_board_contest(contest_id)? else {
+            return Ok(None);
+        };
+        let Some(ref bp) = blob_path else {
+            return Ok(None);
+        };
+        if bp.starts_with("mem://") {
+            return Ok(self.mem_board_cache.get_mem(contest_id));
+        }
+        if let Some(ref cache) = self.board_cache {
+            let path = Path::new(bp);
+            if let Some(fp) = BoardBlobFingerprint::from_path(path)? {
+                if let Some(cached) = self.mem_board_cache.get_disk(contest_id, &fp) {
+                    return Ok(Some(cached));
+                }
+                let data = Arc::new(cache.read(path)?);
+                self.mem_board_cache.record_disk_read();
+                self.mem_board_cache.insert(
+                    contest_id.to_string(),
+                    bp.clone(),
+                    Arc::clone(&data),
+                    Some(fp),
+                );
+                return Ok(Some(data));
+            }
+        }
+        Ok(None)
     }
 
     /// Load full `BoardContestData` (`meta + teams + runs`) from cache, or fetch lazily from

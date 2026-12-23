@@ -1513,6 +1513,14 @@ fn run(cli: &Cli) -> Result<ExitCode, Fatal> {
             emit_typst,
         } => {
             let ws = open_workspace(cli)?;
+            match out {
+                Some(path) => reject_if_inside_read_only_workspace(&ws, path)?,
+                None if ws.is_read_only() => return Err(xcpc_storage::Error::ReadOnly.into()),
+                None => {}
+            }
+            if let Some(path) = emit_typst {
+                reject_if_inside_read_only_workspace(&ws, path)?;
+            }
             let doc_kind = if *editorial {
                 Kind::Editorial
             } else {
@@ -1547,12 +1555,7 @@ fn run(cli: &Cli) -> Result<ExitCode, Fatal> {
                         template.as_deref(),
                     )?;
                     if let (Some(path), Some(doc)) = (emit_typst, doc.as_ref()) {
-                        if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-                            std::fs::create_dir_all(dir)
-                                .with_context(|| format!("creating {}", dir.display()))?;
-                        }
-                        xcpc_storage::write_atomic(path, doc.source.as_bytes())
-                            .with_context(|| format!("writing {}", path.display()))?;
+                        write_explicit_file(&ws, path, doc.source.as_bytes())?;
                     }
                     let mut outputs = Vec::new();
                     if let (Some(compiled), true) = (compiled, report.ok) {
@@ -1587,12 +1590,7 @@ fn run(cli: &Cli) -> Result<ExitCode, Fatal> {
                     let doc =
                         publish::document_problems_with_engine(&ws, Some(&engine), ids, &opts)?;
                     if let Some(path) = emit_typst {
-                        if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-                            std::fs::create_dir_all(dir)
-                                .with_context(|| format!("creating {}", dir.display()))?;
-                        }
-                        xcpc_storage::write_atomic(path, doc.source.as_bytes())
-                            .with_context(|| format!("writing {}", path.display()))?;
+                        write_explicit_file(&ws, path, doc.source.as_bytes())?;
                     }
                     engine.reset_files();
                     let (compiled, report) = publish::compile(&mut engine, &doc);
@@ -1635,6 +1633,11 @@ fn run(cli: &Cli) -> Result<ExitCode, Fatal> {
             template,
         } => {
             let ws = open_workspace(cli)?;
+            match out {
+                Some(path) => reject_if_inside_read_only_workspace(&ws, path)?,
+                None if ws.is_read_only() => return Err(xcpc_storage::Error::ReadOnly.into()),
+                None => {}
+            }
             let target = what.target();
             let mut engine = engine_with_plugins(&ws, &fonts(cli));
             let (compiled, _, report) = publish::check_with_template(
@@ -2104,8 +2107,10 @@ fn run_export(
 ) -> Result<ExitCode, Fatal> {
     if format.eq_ignore_ascii_case("xcpc") {
         let ws = open_workspace(cli)?;
-        if out.is_none() && ws.is_read_only() {
-            return Err(xcpc_storage::Error::ReadOnly.into());
+        match out {
+            Some(path) => reject_if_inside_read_only_workspace(&ws, path)?,
+            None if ws.is_read_only() => return Err(xcpc_storage::Error::ReadOnly.into()),
+            None => {}
         }
         return match kind {
             ExportKind::Problem | ExportKind::Contest => {
@@ -2175,8 +2180,10 @@ fn run_export(
 
     if let Some(oj_fmt) = ExportFormat::parse(format) {
         let ws = open_workspace(cli)?;
-        if ws.is_read_only() {
-            return Err(xcpc_storage::Error::ReadOnly.into());
+        match out {
+            Some(path) => reject_if_inside_read_only_workspace(&ws, path)?,
+            None if ws.is_read_only() => return Err(xcpc_storage::Error::ReadOnly.into()),
+            None => {}
         }
         let oj_format = oj_fmt.into_oj_format();
         return match kind {
@@ -2274,6 +2281,7 @@ fn run_export(
     let out_dir = out
         .cloned()
         .unwrap_or_else(|| ws.root().join("build").join("exports"));
+    reject_if_inside_read_only_workspace(&ws, &out_dir)?;
 
     let pdf_base64 = if with_pdf {
         let target = match kind {
@@ -3124,7 +3132,7 @@ fn run_package(cli: &Cli, action: &PackageCommand) -> Result<ExitCode, Fatal> {
                 xcpc_judge::run_external_solutions_for_problem(&ws, id, files, &opts, None)?;
             let md_written = if let Some(path) = markdown {
                 let md = xcpc_judge::render_external_problem_markdown(&report);
-                Some(write_explicit_file(path, md.as_bytes())?)
+                Some(write_explicit_file(&ws, path, md.as_bytes())?)
             } else {
                 None
             };
@@ -4350,7 +4358,31 @@ fn format_plugin_capability(cap: xcpc_plugin::PluginCapability) -> &'static str 
     }
 }
 
+fn plugin_command_is_mutating(action: &PluginCommand) -> bool {
+    match action {
+        PluginCommand::List | PluginCommand::Check { .. } | PluginCommand::Test { .. } => false,
+        PluginCommand::Repo { action } => matches!(
+            action,
+            PluginRepoCommand::Add { .. } | PluginRepoCommand::Remove { .. }
+        ),
+        PluginCommand::Install { .. }
+        | PluginCommand::Uninstall { .. }
+        | PluginCommand::Enable { .. }
+        | PluginCommand::Disable { .. }
+        | PluginCommand::Trust { .. }
+        | PluginCommand::Export { .. }
+        | PluginCommand::Init { .. }
+        | PluginCommand::Link { .. }
+        | PluginCommand::Unlink { .. }
+        | PluginCommand::Pack { .. }
+        | PluginCommand::SyncWorkspace { .. } => true,
+    }
+}
+
 fn run_plugin(cli: &Cli, action: &PluginCommand) -> Result<ExitCode, Fatal> {
+    if cli.read_only && plugin_command_is_mutating(action) {
+        return Err(xcpc_storage::Error::ReadOnly.into());
+    }
     match action {
         PluginCommand::List => {
             let pm = xcpc_plugin::PluginManager::new(resolve_data_dir()?);
@@ -4800,9 +4832,13 @@ fn run_plugin(cli: &Cli, action: &PluginCommand) -> Result<ExitCode, Fatal> {
             let ws_reader: Option<Arc<dyn xcpc_plugin::WorkspaceReader>> = ws_bridge
                 .as_ref()
                 .map(|b| Arc::clone(b) as Arc<dyn xcpc_plugin::WorkspaceReader>);
-            let ws_writer: Option<Arc<dyn xcpc_plugin::WorkspaceWriter>> = ws_bridge
-                .as_ref()
-                .map(|b| Arc::clone(b) as Arc<dyn xcpc_plugin::WorkspaceWriter>);
+            let ws_writer: Option<Arc<dyn xcpc_plugin::WorkspaceWriter>> = if cli.read_only {
+                None
+            } else {
+                ws_bridge
+                    .as_ref()
+                    .map(|b| Arc::clone(b) as Arc<dyn xcpc_plugin::WorkspaceWriter>)
+            };
             let report = xcpc_plugin::test_plugin_dir_with_writer(
                 dir,
                 &resolved_action,
@@ -5082,6 +5118,15 @@ fn run_sync(
     platform: Option<&str>,
     full: bool,
 ) -> Result<ExitCode, Fatal> {
+    if cli.read_only {
+        let is_mutating = match action {
+            None => true,
+            Some(SyncCommand::Handle { handle, clear, .. }) => *clear || handle.is_some(),
+        };
+        if is_mutating {
+            return Err(xcpc_storage::Error::ReadOnly.into());
+        }
+    }
     let data_dir = resolve_data_dir()?;
     match action {
         Some(SyncCommand::Handle {
@@ -5254,10 +5299,10 @@ fn run_training(cli: &Cli, action: &TrainingCommand) -> Result<ExitCode, Fatal> 
             ws.append_training_log(&entry)?;
 
             let synced = match resolve_data_dir() {
-                Ok(data_dir) if data_dir.join(xcpc_sync::DB_FILENAME).is_file() => {
-                    xcpc_sync::SyncDb::open(&data_dir)?
-                        .get_problem_sync_status(&problem.meta.sources)?
-                }
+                Ok(data_dir) => match xcpc_sync::SyncDb::open_read_only(&data_dir)? {
+                    Some(db) => db.get_problem_sync_status(&problem.meta.sources)?,
+                    None => SyncedProblemStatus::default(),
+                },
                 _ => SyncedProblemStatus::default(),
             };
             let derived =
@@ -5293,7 +5338,7 @@ fn run_training(cli: &Cli, action: &TrainingCommand) -> Result<ExitCode, Fatal> 
             min_difficulty,
         } => {
             let data_dir = resolve_data_dir()?;
-            let db = xcpc_sync::SyncDb::open(&data_dir)?;
+            let db = xcpc_sync::SyncDb::open_read_only_or_empty(&data_dir)?;
             let config = xcpc_sync::SyncConfig::load(&data_dir)?;
             let ws = open_workspace_optional(cli)?;
             let query = xcpc_sync::TrainingDashboardQuery {
@@ -5326,7 +5371,7 @@ fn run_training(cli: &Cli, action: &TrainingCommand) -> Result<ExitCode, Fatal> 
         }
         TrainingCommand::Contests { platform, all } => {
             let data_dir = resolve_data_dir()?;
-            let db = xcpc_sync::SyncDb::open(&data_dir)?;
+            let db = xcpc_sync::SyncDb::open_read_only_or_empty(&data_dir)?;
             let query = xcpc_sync::ContestsQuery {
                 platform: platform.clone(),
                 include_finished: *all,
@@ -5362,7 +5407,7 @@ fn run_training(cli: &Cli, action: &TrainingCommand) -> Result<ExitCode, Fatal> 
             offset,
         } => {
             let data_dir = resolve_data_dir()?;
-            let db = xcpc_sync::SyncDb::open(&data_dir)?;
+            let db = xcpc_sync::SyncDb::open_read_only_or_empty(&data_dir)?;
             let resolver = xcpc_sync::DifficultyResolver::from_data_dir(&data_dir);
             let ws = open_workspace_optional(cli)?;
             let query = xcpc_sync::SubmissionsQuery {
@@ -5456,7 +5501,7 @@ fn run_training(cli: &Cli, action: &TrainingCommand) -> Result<ExitCode, Fatal> 
         }
         TrainingCommand::Progression { preset } => {
             let data_dir = resolve_data_dir()?;
-            let db = xcpc_sync::SyncDb::open(&data_dir)?;
+            let db = xcpc_sync::SyncDb::open_read_only_or_empty(&data_dir)?;
             let ws = open_workspace_optional(cli)?;
             let (plugin_presets, plugin_overlays, plugin_sheets) =
                 xcpc_sync::load_plugin_progression_packs(&data_dir);
@@ -5530,7 +5575,7 @@ fn run_training(cli: &Cli, action: &TrainingCommand) -> Result<ExitCode, Fatal> 
             let manual_status = status.into_manual_status();
             xcpc_sync::set_skill_node_manual_status(&ws, node_id, manual_status)?;
 
-            let db = xcpc_sync::SyncDb::open(&data_dir)?;
+            let db = xcpc_sync::SyncDb::open_read_only_or_empty(&data_dir)?;
             let difficulty_resolver = Some(xcpc_sync::DifficultyResolver::from_data_dir(&data_dir));
             let opts = xcpc_sync::ProgressionOptions {
                 preset_override: None,
@@ -5606,7 +5651,7 @@ fn run_training(cli: &Cli, action: &TrainingCommand) -> Result<ExitCode, Fatal> 
                     exit_code: 2,
                 });
             }
-            let db = xcpc_sync::SyncDb::open(&data_dir)?;
+            let db = xcpc_sync::SyncDb::open_read_only_or_empty(&data_dir)?;
             let difficulty_resolver = Some(xcpc_sync::DifficultyResolver::from_data_dir(&data_dir));
             let opts = xcpc_sync::ProgressionOptions {
                 preset_override: None,
@@ -5709,7 +5754,7 @@ fn run_training_sheets(cli: &Cli, action: &TrainingSheetsCommand) -> Result<Exit
     match action {
         TrainingSheetsCommand::List => {
             let data_dir = resolve_data_dir()?;
-            let db = xcpc_sync::SyncDb::open(&data_dir)?;
+            let db = xcpc_sync::SyncDb::open_read_only_or_empty(&data_dir)?;
             let ws = open_workspace_optional(cli)?;
             let (plugin_presets, plugin_overlays, plugin_sheets) =
                 xcpc_sync::load_plugin_progression_packs(&data_dir);
@@ -5743,7 +5788,7 @@ fn run_training_sheets(cli: &Cli, action: &TrainingSheetsCommand) -> Result<Exit
         }
         TrainingSheetsCommand::Show { sheet_id } => {
             let data_dir = resolve_data_dir()?;
-            let db = xcpc_sync::SyncDb::open(&data_dir)?;
+            let db = xcpc_sync::SyncDb::open_read_only_or_empty(&data_dir)?;
             let ws = open_workspace_optional(cli)?;
             let (plugin_presets, plugin_overlays, plugin_sheets) =
                 xcpc_sync::load_plugin_progression_packs(&data_dir);
@@ -6673,7 +6718,7 @@ fn run_contest(cli: &Cli, action: &ContestCommand) -> Result<ExitCode, Fatal> {
             let report = views::audit_contest_with_lint(&ws, id)?;
             let md_written = if let Some(path) = markdown {
                 let md = xcpc_judge::render_contest_audit_markdown(&report);
-                Some(write_explicit_file(path, md.as_bytes())?)
+                Some(write_explicit_file(&ws, path, md.as_bytes())?)
             } else {
                 None
             };
@@ -6711,7 +6756,7 @@ fn run_contest(cli: &Cli, action: &ContestCommand) -> Result<ExitCode, Fatal> {
                 xcpc_judge::run_external_solutions_for_contest(&ws, id, path, &opts, None)?;
             let md_written = if let Some(md_path) = markdown {
                 let md = xcpc_judge::render_external_contest_markdown(&report);
-                Some(write_explicit_file(md_path, md.as_bytes())?)
+                Some(write_explicit_file(&ws, md_path, md.as_bytes())?)
             } else {
                 None
             };
@@ -6733,8 +6778,92 @@ fn run_contest(cli: &Cli, action: &ContestCommand) -> Result<ExitCode, Fatal> {
     }
 }
 
+/// Resolves `path` to an absolute canonicalized path, handling relative paths, `..` traversal,
+/// symlinks (including dangling symlinks), and non-existent trailing components.
+fn resolve_path_for_containment(path: &std::path::Path) -> PathBuf {
+    resolve_path_for_containment_depth(path, 0)
+}
+
+fn resolve_path_for_containment_depth(path: &std::path::Path, depth: u8) -> PathBuf {
+    let abs = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .unwrap_or_else(|_| PathBuf::from("."))
+            .join(path)
+    };
+
+    if depth < 40
+        && let Ok(meta) = std::fs::symlink_metadata(&abs)
+        && meta.file_type().is_symlink()
+        && let Ok(target) = std::fs::read_link(&abs)
+    {
+        let next = if target.is_absolute() {
+            target
+        } else {
+            abs.parent()
+                .unwrap_or_else(|| std::path::Path::new("."))
+                .join(target)
+        };
+        return resolve_path_for_containment_depth(&next, depth + 1);
+    }
+
+    if let Ok(canon) = std::fs::canonicalize(&abs) {
+        return canon;
+    }
+
+    let mut cur = abs.as_path();
+    let mut tail: Vec<std::path::Component<'_>> = Vec::new();
+    while let Some(parent) = cur.parent() {
+        if let Some(comp) = cur.components().next_back() {
+            tail.push(comp);
+        }
+        cur = parent;
+        if let Ok(mut base) = std::fs::canonicalize(cur) {
+            for comp in tail.into_iter().rev() {
+                match comp {
+                    std::path::Component::CurDir => {}
+                    std::path::Component::ParentDir => {
+                        base.pop();
+                    }
+                    std::path::Component::Normal(seg) => {
+                        base.push(seg);
+                    }
+                    std::path::Component::RootDir | std::path::Component::Prefix(_) => {}
+                }
+            }
+            return base;
+        }
+    }
+
+    abs
+}
+
+/// Refuses writes targeting any path inside a read-only workspace (including via relative
+/// traversal or symlinks), while allowing explicit paths outside the workspace.
+pub(crate) fn reject_if_inside_read_only_workspace(
+    ws: &Workspace,
+    path: &std::path::Path,
+) -> Result<(), Fatal> {
+    if !ws.is_read_only() {
+        return Ok(());
+    }
+    let canon_root = std::fs::canonicalize(ws.root()).unwrap_or_else(|_| ws.root().to_path_buf());
+    let resolved = resolve_path_for_containment(path);
+    if resolved == canon_root || resolved.starts_with(&canon_root) {
+        return Err(xcpc_storage::Error::ReadOnly.into());
+    }
+    Ok(())
+}
+
 /// Atomically writes bytes to an explicit user-specified path, creating parent directories if needed.
-fn write_explicit_file(path: &std::path::Path, bytes: &[u8]) -> Result<String, Fatal> {
+/// Refused when `ws` is read-only and `path` resolves inside the workspace root.
+fn write_explicit_file(
+    ws: &Workspace,
+    path: &std::path::Path,
+    bytes: &[u8],
+) -> Result<String, Fatal> {
+    reject_if_inside_read_only_workspace(ws, path)?;
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     }
@@ -6743,8 +6872,8 @@ fn write_explicit_file(path: &std::path::Path, bytes: &[u8]) -> Result<String, F
     Ok(path.display().to_string())
 }
 
-/// Writes to `explicit` (a path the user gave, anywhere), else to `default` in the
-/// workspace (atomic, sandboxed, refused when read-only).
+/// Writes to `explicit` (refused if inside a read-only workspace, allowed outside), else to
+/// `default` in the workspace (atomic, sandboxed, refused when read-only).
 fn write_output(
     ws: &Workspace,
     explicit: Option<&PathBuf>,
@@ -6752,15 +6881,7 @@ fn write_output(
     bytes: &[u8],
 ) -> Result<String, Fatal> {
     match explicit {
-        Some(path) => {
-            if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-                std::fs::create_dir_all(dir)
-                    .with_context(|| format!("creating {}", dir.display()))?;
-            }
-            xcpc_storage::write_atomic(path, bytes)
-                .with_context(|| format!("writing {}", path.display()))?;
-            Ok(path.display().to_string())
-        }
+        Some(path) => write_explicit_file(ws, path, bytes),
         None => {
             ws.write(default, bytes)?;
             Ok(ws.root().join(default).display().to_string())
