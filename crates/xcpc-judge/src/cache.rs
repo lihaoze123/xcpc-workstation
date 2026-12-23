@@ -23,6 +23,25 @@ pub struct JudgeCache {
     root: PathBuf,
 }
 
+/// One project-local header dependency recorded alongside a cached binary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct CompiledDepEntry {
+    pub path: String,
+    pub sha256: String,
+}
+
+/// Compact dependency manifest stored next to a Level 1 cached binary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct CompiledDepsManifest {
+    pub version: u32,
+    #[serde(default)]
+    pub deps: Vec<CompiledDepEntry>,
+}
+
+impl CompiledDepsManifest {
+    pub const VERSION: u32 = 1;
+}
+
 impl JudgeCache {
     /// Opens the default cache directory (`XCPC_CACHE_DIR` if set, otherwise `~/.cache/xcpc`).
     pub fn open_default() -> Result<Self> {
@@ -67,6 +86,11 @@ impl JudgeCache {
         self.root.join("bin").join(format!("{key}{ext}"))
     }
 
+    /// Path for the dependency manifest stored next to a cached compiled executable (Level 1).
+    pub fn binary_deps_path(&self, key: &str) -> PathBuf {
+        self.root.join("bin").join(format!("{key}.deps.json"))
+    }
+
     /// Path for an isolated sanitizer-compiled executable (never touches normal `bin/` cache).
     pub fn sanitizer_binary_path(&self, key: &str) -> PathBuf {
         let ext = if cfg!(windows) { ".exe" } else { "" };
@@ -74,6 +98,57 @@ impl JudgeCache {
             .join("sanitize")
             .join("bin")
             .join(format!("{key}{ext}"))
+    }
+
+    /// Path for the dependency manifest stored next to an isolated sanitizer executable.
+    pub fn sanitizer_binary_deps_path(&self, key: &str) -> PathBuf {
+        self.root
+            .join("sanitize")
+            .join("bin")
+            .join(format!("{key}.deps.json"))
+    }
+
+    /// Reads a cached dependency manifest, returning `None` on miss or corrupt JSON.
+    pub fn get_binary_deps(
+        &self,
+        key: &str,
+        use_sanitizer_dir: bool,
+    ) -> Option<CompiledDepsManifest> {
+        let path = if use_sanitizer_dir {
+            self.sanitizer_binary_deps_path(key)
+        } else {
+            self.binary_deps_path(key)
+        };
+        let bytes = fs::read(path).ok()?;
+        serde_json::from_slice(&bytes).ok()
+    }
+
+    /// Stores a dependency manifest atomically next to the cached binary.
+    pub fn put_binary_deps(
+        &self,
+        key: &str,
+        use_sanitizer_dir: bool,
+        manifest: &CompiledDepsManifest,
+    ) -> Result<()> {
+        let path = if use_sanitizer_dir {
+            self.sanitizer_binary_deps_path(key)
+        } else {
+            self.binary_deps_path(key)
+        };
+        let bytes = serde_json::to_vec(manifest).map_err(|e| {
+            crate::error::JudgeError::Internal(format!("serialize deps cache: {e}"))
+        })?;
+        write_atomic(&path, &bytes)
+    }
+
+    /// Removes any existing dependency manifest for `key` (used on uncached fallback).
+    pub fn remove_binary_deps(&self, key: &str, use_sanitizer_dir: bool) {
+        let path = if use_sanitizer_dir {
+            self.sanitizer_binary_deps_path(key)
+        } else {
+            self.binary_deps_path(key)
+        };
+        let _ = fs::remove_file(path);
     }
 
     /// Path for a cached generated test input (Level 2).
