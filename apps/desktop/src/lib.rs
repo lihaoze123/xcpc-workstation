@@ -32,12 +32,12 @@ pub use crate::types::{
     CreateProblemFromUrlResultJs, DetectedCompilerJs, DialogLabelsJs, ExportBookStatusJs,
     ExportOjResultJs, ExportPluginResultJs, FreezeResultJs, FuzzyHitJs, GroupSummaryJs,
     IngestProblemRequestJs, IngestProblemResultJs, InstallPluginResultJs, JsonReportResultJs,
-    LimitsJs, ManualLogResultJs, MarkdownSpanJs, MathPreviewJs, NormalizeDirtyResultJs,
-    OverridePatchJs, PackageBuildStatusJs, PackageCreateResultJs, PackageFileContentJs,
-    PackageInitResultJs, PackageInspectionResultJs, PackageWarningJs, PdfFreshnessJs, PickedFolder,
-    PickedPathsJs, PlatformSyncReportJs, PluginCredentialFieldJs, PluginKvResultJs,
-    PluginPickFileResultJs, PluginPickFilesResultJs, PluginPickedFileJs, PluginRenderPngResultJs,
-    PluginRepoCatalogJs, PluginRepoConfigJs, PluginSummaryJs, PluginUiHtmlJs, PluginWatchEventJs,
+    LimitsJs, ManualLogResultJs, MarkdownSpanJs, NormalizeDirtyResultJs, OverridePatchJs,
+    PackageBuildStatusJs, PackageCreateResultJs, PackageFileContentJs, PackageInitResultJs,
+    PackageInspectionResultJs, PackageWarningJs, PdfFreshnessJs, PickedFolder, PickedPathsJs,
+    PlatformSyncReportJs, PluginCredentialFieldJs, PluginKvResultJs, PluginPickFileResultJs,
+    PluginPickFilesResultJs, PluginPickedFileJs, PluginRenderPngResultJs, PluginRepoCatalogJs,
+    PluginRepoConfigJs, PluginSummaryJs, PluginUiHtmlJs, PluginWatchEventJs,
     PluginWorkspaceResultJs, PluginsOverviewJs, PolygonImportResultJs, PreviewDiagnostic,
     PreviewLayer, PreviewPage, PreviewRequest, PreviewResult, PreviewStart, PreviewView,
     ProblemAssetJs, ProblemDetailJs, ProblemMetaPatchJs, ProblemSearchQuery, ProblemSourceJs,
@@ -660,28 +660,6 @@ impl Preview {
         })
         .await
         .unwrap_or(0)
-    }
-
-    /// Compiles and rasterizes a single LaTeX math expression off the UI thread for the
-    /// editor's floating mini math preview (`PageImage` reads its pixels by `key`).
-    pub async fn render_math_preview(
-        this: Instance<Self>,
-        latex: String,
-        display: bool,
-        dark: bool,
-        scale: f64,
-    ) -> MathPreviewJs {
-        if this.is_disposed() {
-            return MathPreviewJs::default();
-        }
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || {
-            state
-                .render_math_preview(&latex, display, dark, scale as f32)
-                .into()
-        })
-        .await
-        .unwrap_or_default()
     }
 
     /// Where `text`'s Markdown structure lies (headings, emphasis, math, code, markup), as
@@ -3504,6 +3482,28 @@ impl Preview {
         self.app.notes_link_candidates(query).into()
     }
 
+    /// 笔记: async variant of `notes_link_candidates` so `@` mention lookup never blocks the UI thread.
+    pub async fn notes_link_candidates_async(
+        this: Instance<Self>,
+        query: String,
+    ) -> JsonReportResultJs {
+        if this.is_disposed() {
+            return JsonReportResultJs {
+                ok: false,
+                error: Some("Preview disposed".to_owned()),
+                ..Default::default()
+            };
+        }
+        let state = this.with(|p| p.app.state.clone());
+        blocking(move || state.notes_link_candidates(&query).into())
+            .await
+            .unwrap_or_else(|e| JsonReportResultJs {
+                ok: false,
+                error: Some(format!("notes_link_candidates_async task failed: {e}")),
+                ..Default::default()
+            })
+    }
+
     /// 笔记: saves a pasted image under `notes/assets/`, returning `assets/<name>`.
     pub fn notes_import_image(&self, ext: String, bytes: Vec<u8>) -> Result<String, JsError> {
         self.app
@@ -3769,7 +3769,7 @@ impl Preview {
         self.app.practice_open_editor(dir, file).into()
     }
 
-    /// Records the problem as `ac` / `upsolved` in 做题.
+    /// Records the problem status (`todo` / `attempted` / `ac`) in 做题.
     pub fn practice_mark(&self, dir: String, status: String) -> JsonReportResultJs {
         self.app.practice_mark(dir, status).into()
     }
@@ -4047,7 +4047,7 @@ impl Preview {
             }
         };
         let path_str = picked.display().to_string();
-        match blocking(move || xcpc_app::atomic_write_file(&picked, &bytes)).await {
+        match blocking(move || xcpc_storage::write_atomic_ensuring_parent(&picked, &bytes)).await {
             Ok(Ok(())) => SaveReportResultJs {
                 ok: true,
                 cancelled: false,
@@ -4126,7 +4126,7 @@ impl Preview {
             }
         };
         let path_str = picked.display().to_string();
-        match blocking(move || xcpc_app::atomic_write_file(&picked, &bytes)).await {
+        match blocking(move || xcpc_storage::write_atomic_ensuring_parent(&picked, &bytes)).await {
             Ok(Ok(())) => SaveReportResultJs {
                 ok: true,
                 cancelled: false,
@@ -4211,7 +4211,7 @@ impl Preview {
         };
         let path_str = picked.display().to_string();
         let bytes = text.into_bytes();
-        match blocking(move || xcpc_app::atomic_write_file(&picked, &bytes)).await {
+        match blocking(move || xcpc_storage::write_atomic_ensuring_parent(&picked, &bytes)).await {
             Ok(Ok(())) => SaveReportResultJs {
                 ok: true,
                 cancelled: false,

@@ -6,7 +6,7 @@ import { computed, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { t, type MessageKey } from "./i18n";
 import { Icon } from "./Icon";
-import { FOCUS_RING, IconBtn, Kbd, keyLabel, TruncText } from "./kit";
+import { FOCUS_RING, IconBtn, Kbd, keyLabel, tip, TruncText } from "./kit";
 import { FilterEmpty } from "./layout";
 import { shortcutForSpace, type NavOpts, type Space } from "./logic";
 import { Modal } from "./Modal";
@@ -377,7 +377,7 @@ export function ShortcutsList(props: {
           onChange={(e) => setQuery(e.value)}
         />
         <If when={query().length > 0}>
-          <IconBtn icon="x" size="sm" tone="muted-foreground" onPress={() => setQuery("")} />
+          <IconBtn icon="x" size="sm" tone="muted-foreground" tooltip={tip(t("common.clear"))} onPress={() => setQuery("")} />
         </If>
       </View>
 
@@ -410,7 +410,7 @@ export function ShortcutsModal(props?: { open?: boolean; onClose?: () => void })
             </Text>
             <Kbd keys="mod+/" faint />
           </View>
-          <IconBtn icon="x" size="sm" tone="muted-foreground" onPress={close} />
+          <IconBtn icon="x" size="sm" tone="muted-foreground" tooltip={tip(t("common.close"), "escape")} onPress={close} />
         </View>
         <ShortcutsList autoFocus maxHeight={460} />
       </View>

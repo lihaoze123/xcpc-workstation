@@ -1631,14 +1631,13 @@ impl TrainingStatus {
         }
     }
 
-    /// Parses a training status string (case-insensitive, trimmed).
-    /// Legacy `"upsolved"` normalizes to [`TrainingStatus::Ac`].
+    /// Parses a canonical training status string (case-insensitive, trimmed).
     pub fn parse(s: &str) -> Option<Self> {
         match s.trim().to_ascii_lowercase().as_str() {
             "none" => Some(TrainingStatus::None),
             "todo" => Some(TrainingStatus::Todo),
             "attempted" => Some(TrainingStatus::Attempted),
-            "ac" | "upsolved" => Some(TrainingStatus::Ac),
+            "ac" => Some(TrainingStatus::Ac),
             _ => None,
         }
     }
@@ -1680,13 +1679,12 @@ impl TrainingLogStatus {
         }
     }
 
-    /// Parses a training log status string (case-insensitive, trimmed).
-    /// Legacy `"upsolved"` normalizes to [`TrainingLogStatus::Ac`].
+    /// Parses a canonical training log status string (case-insensitive, trimmed).
     pub fn parse(s: &str) -> Option<Self> {
         match s.trim().to_ascii_lowercase().as_str() {
             "todo" => Some(TrainingLogStatus::Todo),
             "attempted" => Some(TrainingLogStatus::Attempted),
-            "ac" | "upsolved" => Some(TrainingLogStatus::Ac),
+            "ac" => Some(TrainingLogStatus::Ac),
             "clear" => Some(TrainingLogStatus::Clear),
             _ => None,
         }
@@ -2559,8 +2557,9 @@ score = [20, 40]
                 status
             );
         }
-        // Legacy "upsolved" normalizes to Ac.
-        assert_eq!(TrainingStatus::parse("upsolved"), Some(TrainingStatus::Ac));
+        // Active write parser rejects legacy "upsolved"; serde still deserializes it to Ac.
+        assert_eq!(TrainingStatus::parse("upsolved"), None);
+        assert!("upsolved".parse::<TrainingStatus>().is_err());
         assert_eq!(
             serde_json::from_str::<TrainingStatus>("\"upsolved\"").unwrap(),
             TrainingStatus::Ac
@@ -2590,10 +2589,8 @@ score = [20, 40]
                 status
             );
         }
-        assert_eq!(
-            TrainingLogStatus::parse("upsolved"),
-            Some(TrainingLogStatus::Ac)
-        );
+        assert_eq!(TrainingLogStatus::parse("upsolved"), None);
+        assert!("upsolved".parse::<TrainingLogStatus>().is_err());
         assert_eq!(
             serde_json::from_str::<TrainingLogStatus>("\"upsolved\"").unwrap(),
             TrainingLogStatus::Ac

@@ -92,7 +92,6 @@ import {
   formatSyncTimestamp,
   formatTagLabel,
   type ContestCalendarItem,
-  type HeatmapCell,
   type PracticeStatus,
   type PracticeView,
   type RecentOfficialContest,
@@ -192,13 +191,19 @@ export interface TrainingViewProps {
     contestName: string,
   ) => { ok: boolean; reportJson?: string | null; error?: string | null };
   resolveProblemUrl?: (url: string) => Promise<ResolvedProblemUrlJs>;
-}
-
-function mergeHeatmapCells(prev: readonly HeatmapCell[], current: readonly HeatmapCell[]): HeatmapCell[] {
-  const byDate = new Map<string, HeatmapCell>();
-  for (const c of prev) byDate.set(c.date, c);
-  for (const c of current) byDate.set(c.date, c);
-  return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
+  /** Test seam for the native dashboard bridge (`trainingDashboardAsync` / `trainingDashboard`). */
+  dashboardBridge?: {
+    trainingDashboard: (
+      window?: string | null,
+      heatmapYear?: number | null,
+      tagMinDifficulty?: number | null,
+    ) => { ok: boolean; reportJson?: string | null; error?: string | null };
+    trainingDashboardAsync?: (
+      window?: string | null,
+      heatmapYear?: number | null,
+      tagMinDifficulty?: number | null,
+    ) => Promise<{ ok: boolean; reportJson?: string | null; error?: string | null }>;
+  };
 }
 
 export function TrainingView(props: TrainingViewProps) {
@@ -293,9 +298,10 @@ export function TrainingView(props: TrainingViewProps) {
       if (cached && untracked(dashboard) !== cached) {
         dashboard.set(cached);
       }
-      if (typeof preview.trainingDashboardAsync === "function") {
+      const bridge = props.dashboardBridge ?? preview;
+      if (typeof bridge.trainingDashboardAsync === "function") {
         const seq = ++dashboardReqSeq;
-        void preview
+        void bridge
           .trainingDashboardAsync(win, null, tagMinDifficulty)
           .then((res) => {
             if (seq !== dashboardReqSeq) return;
@@ -304,25 +310,6 @@ export function TrainingView(props: TrainingViewProps) {
               dashboardCache.set(cacheKey, next);
               dashboard.set(next);
               setGlobalLastSyncedAt(next.last_synced_at);
-              // Merge previous year's heatmap cells so the rolling 12-month window spans year boundaries.
-              const prevYear = next.heatmap_year - 1;
-              if (next.available_years.includes(prevYear)) {
-                void preview
-                  .trainingDashboardAsync(win, prevYear, tagMinDifficulty)
-                  .then((prevRes) => {
-                    if (seq !== dashboardReqSeq) return;
-                    if (prevRes.ok && prevRes.reportJson) {
-                      const prevData = JSON.parse(prevRes.reportJson) as TrainingDashboardData;
-                      const merged: TrainingDashboardData = {
-                        ...next,
-                        heatmap: mergeHeatmapCells(prevData.heatmap, next.heatmap),
-                      };
-                      dashboardCache.set(cacheKey, merged);
-                      dashboard.set(merged);
-                    }
-                  })
-                  .catch(() => {});
-              }
             }
           })
           .catch(() => {
@@ -330,20 +317,9 @@ export function TrainingView(props: TrainingViewProps) {
           });
         return;
       }
-      const res = preview.trainingDashboard(win, null, tagMinDifficulty);
+      const res = bridge.trainingDashboard(win, null, tagMinDifficulty);
       if (res.ok && res.reportJson) {
-        let next = JSON.parse(res.reportJson) as TrainingDashboardData;
-        const prevYear = next.heatmap_year - 1;
-        if (next.available_years.includes(prevYear)) {
-          const prevRes = preview.trainingDashboard(win, prevYear, tagMinDifficulty);
-          if (prevRes.ok && prevRes.reportJson) {
-            const prevData = JSON.parse(prevRes.reportJson) as TrainingDashboardData;
-            next = {
-              ...next,
-              heatmap: mergeHeatmapCells(prevData.heatmap, next.heatmap),
-            };
-          }
-        }
+        const next = JSON.parse(res.reportJson) as TrainingDashboardData;
         dashboardCache.set(cacheKey, next);
         dashboard.set(next);
         setGlobalLastSyncedAt(next.last_synced_at);

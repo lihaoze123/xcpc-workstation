@@ -501,7 +501,7 @@ function ContestPanel(props: { id: string; active: boolean }) {
     [detail().date?.trim() ?? "", detail().location?.trim() ?? "", detail().language === "english" ? "English" : ""].filter(Boolean),
   );
 
-  const reorder = createReorder((from, to) => {
+  const commitReorder = (from: number, to: number) => {
     const ids = moveItem(
       items().map((x) => x.item.id),
       from,
@@ -516,7 +516,9 @@ function ContestPanel(props: { id: string; active: boolean }) {
     }
     actionError.set(undefined);
     refresh();
-  });
+  };
+
+  const reorder = createReorder(commitReorder);
 
   effect(() => {
     reorder.prune(items().length);
@@ -795,7 +797,9 @@ function ContestPanel(props: { id: string; active: boolean }) {
                           onContextMenu={(e) => {
                             const cur = x().item;
                             const curLabel = x().label;
+                            const idx = index();
                             const locked = viewOnly();
+                            const total = items().length;
                             const entries: Parameters<typeof DesktopMenu.popup>[0][number][] = [];
                             if (!cur.missing) {
                               entries.push(
@@ -810,12 +814,25 @@ function ContestPanel(props: { id: string; active: boolean }) {
                                 { type: "separator" },
                               );
                             }
-                            entries.push({
-                              label: t("contests.removeProblem"),
-                              disabled: locked,
-                              destructive: true,
-                              onSelect: () => requestRemoveProblem(cur),
-                            });
+                            entries.push(
+                              {
+                                label: t("contests.problem.moveUp"),
+                                disabled: locked || idx <= 0,
+                                onSelect: () => commitReorder(idx, idx - 1),
+                              },
+                              {
+                                label: t("contests.problem.moveDown"),
+                                disabled: locked || idx >= total - 1,
+                                onSelect: () => commitReorder(idx, idx + 1),
+                              },
+                              { type: "separator" },
+                              {
+                                label: t("contests.removeProblem"),
+                                disabled: locked,
+                                destructive: true,
+                                onSelect: () => requestRemoveProblem(cur),
+                              },
+                            );
                             void DesktopMenu.popup(entries, e.pagePosition);
                           }}
                           tooltip={x().item.missing ? tip(t("contests.missingProblemTooltip")) : undefined}

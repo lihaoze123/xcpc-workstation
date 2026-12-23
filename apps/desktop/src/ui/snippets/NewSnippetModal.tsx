@@ -5,7 +5,7 @@ import { effect, signal, Text, View } from "nsh";
 import { Input, Switch } from "nsh/base";
 import { Icon } from "../Icon";
 import { t } from "../i18n";
-import { Btn, IconBtn } from "../kit";
+import { Btn, IconBtn, tip } from "../kit";
 import { Modal } from "../Modal";
 import {
   bumpSnippetsRevision,
@@ -117,7 +117,7 @@ export function NewSnippetModal() {
               {t("snippets.newModal.desc")}
             </Text>
           </View>
-          <IconBtn icon="x" size="sm" tone="muted-foreground" onPress={close} />
+          <IconBtn icon="x" size="sm" tone="muted-foreground" tooltip={tip(t("common.close"), "escape")} onPress={close} />
         </View>
 
         <View style={{ gap: SPACE[12] }}>
@@ -282,7 +282,7 @@ export function NewTrdModal() {
               {t("snippets.trd.newDesc")}
             </Text>
           </View>
-          <IconBtn icon="x" size="sm" tone="muted-foreground" onPress={close} />
+          <IconBtn icon="x" size="sm" tone="muted-foreground" tooltip={tip(t("common.close"), "escape")} onPress={close} />
         </View>
 
         <View style={{ gap: SPACE[12] }}>

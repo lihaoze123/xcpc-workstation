@@ -32,7 +32,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use xcpc_storage::Workspace;
 
 pub use crate::cache::{CancelToken, LayerKind, PIXELS, PixelCache, RgbaPixels};
-pub use crate::plugins::atomic_write_file;
 pub use crate::state::{State, WatchSession};
 pub use crate::theme_config::{
     ALLOWED_THEME_PRESETS, STARTER_THEME_TOML, ThemeColorEntryJs, ThemeOverridesJs,

@@ -7,12 +7,12 @@ use serde::{Deserialize, Serialize};
 use xcpc_domain::{
     ContestMetaPatch, LimitsPatch, Patch, ProblemMetaPatch, ProblemSource, check_id,
 };
-use xcpc_storage::{CreateProblemOptions, Workspace};
+use xcpc_storage::{CreateProblemOptions, Workspace, write_atomic_ensuring_parent};
 
 use crate::credentials::MemoryCredentialStore;
 use crate::error::{PluginError, Result};
 use crate::http::UreqHttpClient;
-use crate::kv::{KvStore, write_atomic};
+use crate::kv::KvStore;
 use crate::manager::PluginManager;
 use crate::manifest::{ExporterSpec, ImporterSpec, PluginCapability};
 use crate::runtime::{HostContext, PluginRuntime, SandboxLimits};
@@ -440,7 +440,7 @@ pub fn write_export_output(
         } else {
             Vec::new()
         };
-        write_atomic(&target, &bytes)?;
+        write_atomic_ensuring_parent(&target, &bytes)?;
         written.push(target);
     }
 

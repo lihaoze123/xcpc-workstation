@@ -280,6 +280,7 @@ function Stepper(props: {
         testID={props.testIDPrefix ? `${props.testIDPrefix}-dec` : undefined}
         icon="minus"
         size="sm"
+        tooltip={tip(t("common.decrease"))}
         disabled={!props.canDec}
         onPress={props.onDec}
       />
@@ -299,6 +300,7 @@ function Stepper(props: {
         testID={props.testIDPrefix ? `${props.testIDPrefix}-inc` : undefined}
         icon="plus"
         size="sm"
+        tooltip={tip(t("common.increase"))}
         disabled={!props.canInc}
         onPress={props.onInc}
       />

@@ -11,7 +11,7 @@ import { Icon } from "../Icon";
 import { Btn, Chevron, FOCUS_RING, IconBtn, tip } from "../kit";
 import { Section, SectionRow } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
-import { DialogHeader, Modal } from "../Modal";
+import { ConfirmDeleteModal, DialogHeader, Modal } from "../Modal";
 import { SWITCH_THUMB, SWITCH_TRACK } from "../practice/companionStore";
 import {
   aiEnabled as globalAiEnabled,
@@ -155,6 +155,11 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
   const fetchModal = signal<FetchModalState | undefined>(undefined);
   const fetchFilter = signal("");
   const fetchSelected = signal<Set<string>>(new Set());
+  const pendingDelete = signal<
+    | { kind: "provider"; providerId: string; name: string; isDefault: boolean }
+    | { kind: "model"; providerId: string; modelId: string; name: string; isDefault: boolean }
+    | undefined
+  >(undefined);
 
   async function loadSettings() {
     loadError.set(undefined);
@@ -850,7 +855,14 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
                         testID={`ai-provider-remove-${pid}`}
                         icon="trash"
                         tooltip={tip(t("settings.ai.removeProvider"))}
-                        onPress={() => removeProvider(pid)}
+                        onPress={() =>
+                          pendingDelete.set({
+                            kind: "provider",
+                            providerId: pid,
+                            name: p().name || pid,
+                            isDefault: config().default_provider === pid,
+                          })
+                        }
                       />
                     </View>
 
@@ -1175,7 +1187,17 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
                                     testID={`ai-model-remove-${pid}-${mid}`}
                                     icon="x"
                                     tooltip={tip(t("settings.ai.removeModel"))}
-                                    onPress={() => removeModel(pid, mid)}
+                                    onPress={() =>
+                                      pendingDelete.set({
+                                        kind: "model",
+                                        providerId: pid,
+                                        modelId: mid,
+                                        name: mid,
+                                        isDefault:
+                                          config().default_provider === pid &&
+                                          config().default_model === mid,
+                                      })
+                                    }
                                   />
                                 </View>
                               );
@@ -1369,6 +1391,39 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
           </View>
         </View>
       </Modal>
+
+      <ConfirmDeleteModal
+        open={Boolean(pendingDelete())}
+        onClose={() => pendingDelete.set(undefined)}
+        testID="ai-delete-confirm-modal"
+        confirmTestID="ai-delete-confirm-btn"
+        cancelTestID="ai-delete-confirm-cancel"
+        title={
+          pendingDelete()?.kind === "provider"
+            ? t("settings.ai.removeProviderTitle", { name: pendingDelete()!.name })
+            : pendingDelete()?.kind === "model"
+              ? t("settings.ai.removeModelTitle", { name: pendingDelete()!.name })
+              : ""
+        }
+        description={
+          pendingDelete()?.kind === "provider"
+            ? pendingDelete()!.isDefault
+              ? t("settings.ai.removeProviderDefaultDesc")
+              : t("settings.ai.removeProviderDesc")
+            : pendingDelete()?.kind === "model"
+              ? pendingDelete()!.isDefault
+                ? t("settings.ai.removeModelDefaultDesc")
+                : t("settings.ai.removeModelDesc")
+              : undefined
+        }
+        onConfirm={() => {
+          const target = pendingDelete();
+          pendingDelete.set(undefined);
+          if (!target) return;
+          if (target.kind === "provider") removeProvider(target.providerId);
+          else removeModel(target.providerId, target.modelId);
+        }}
+      />
     </View>
   );
 }

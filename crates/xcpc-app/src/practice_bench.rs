@@ -1284,14 +1284,13 @@ impl State {
     }
 
     /// Records the directory's problem status (`todo` / `attempted` / `ac`) in 做题.
-    /// Legacy `"upsolved"` normalizes to `"ac"`.
     pub fn practice_mark(&self, dir: &str, status: &str) -> JsonReportResultJs {
         let (_, dir) = match self.practice_dir(dir) {
             Ok(p) => p,
             Err(e) => return e,
         };
         let normalized = match status.trim().to_ascii_lowercase().as_str() {
-            "ac" | "upsolved" => "ac",
+            "ac" => "ac",
             "attempted" => "attempted",
             "todo" => "todo",
             _ => return err_json("invalid_status", format!("不支持的状态：{status}")),

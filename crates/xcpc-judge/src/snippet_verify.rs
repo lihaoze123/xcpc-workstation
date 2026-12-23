@@ -1747,19 +1747,23 @@ fn populate_lc_from_remote(
 }
 
 fn http_get_bytes(url: &str) -> std::result::Result<Vec<u8>, LcFetchError> {
-    let resp = ureq::get(url)
-        .timeout(std::time::Duration::from_secs(10))
+    let config = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(10)))
+        .user_agent(concat!("XCPC-Workstation/", env!("CARGO_PKG_VERSION")))
+        .build();
+    let resp = ureq::Agent::new_with_config(config)
+        .get(url)
         .call()
         .map_err(|e| match e {
-            ureq::Error::Status(404, _) => LcFetchError::NotFound(format!("HTTP 404: {url}")),
-            ureq::Error::Status(code, _) => LcFetchError::Network(format!(
+            ureq::Error::StatusCode(404) => LcFetchError::NotFound(format!("HTTP 404: {url}")),
+            ureq::Error::StatusCode(code) => LcFetchError::Network(format!(
                 "连不上 Library Checker（HTTP {code}），可以在设置里配置镜像或本地目录"
             )),
-            ureq::Error::Transport(_) => LcFetchError::Network(
+            _ => LcFetchError::Network(
                 "连不上 Library Checker，可以在设置里配置镜像或本地目录".to_owned(),
             ),
         })?;
-    let mut reader = resp.into_reader();
+    let mut reader = resp.into_body().into_reader();
     let mut buf = Vec::new();
     std::io::Read::read_to_end(&mut reader, &mut buf).map_err(|_| {
         LcFetchError::Network(

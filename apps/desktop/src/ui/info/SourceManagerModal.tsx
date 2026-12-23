@@ -195,7 +195,7 @@ function SourceRow(props: {
                   props.onRemove();
                 }
               }}
-              trigger={<IconBtn testID={`info-source-more-${src().id}`} size="sm" icon="ellipsis" tone="muted-foreground" disabled={!native()} />}
+              trigger={<IconBtn testID={`info-source-more-${src().id}`} size="sm" icon="ellipsis" tone="muted-foreground" tooltip={tip(t("common.more"))} disabled={!native()} />}
             />
           </View>
           <Switch

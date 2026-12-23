@@ -2429,18 +2429,7 @@ impl InfoDb {
 
     pub fn upsert_wiki_doc_registry(&self, entry: &WikiDocRegistryEntry) -> Result<()> {
         self.conn.execute(
-            r#"
-            INSERT INTO wiki_doc_registry (
-                doc_uid, pack_id, current_rel_path, title_norm, first_h1, content_fingerprint, status
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-            ON CONFLICT(doc_uid) DO UPDATE SET
-                pack_id = excluded.pack_id,
-                current_rel_path = excluded.current_rel_path,
-                title_norm = excluded.title_norm,
-                first_h1 = excluded.first_h1,
-                content_fingerprint = excluded.content_fingerprint,
-                status = excluded.status
-            "#,
+            UPSERT_WIKI_DOC_REGISTRY_SQL,
             params![
                 entry.doc_uid,
                 entry.pack_id,
@@ -2451,6 +2440,32 @@ impl InfoDb {
                 entry.status.as_str(),
             ],
         )?;
+        Ok(())
+    }
+
+    pub fn upsert_wiki_doc_registry_batch(
+        &mut self,
+        entries: &[WikiDocRegistryEntry],
+    ) -> Result<()> {
+        if entries.is_empty() {
+            return Ok(());
+        }
+        let tx = self.conn.transaction()?;
+        {
+            let mut stmt = tx.prepare(UPSERT_WIKI_DOC_REGISTRY_SQL)?;
+            for entry in entries {
+                stmt.execute(params![
+                    entry.doc_uid,
+                    entry.pack_id,
+                    entry.current_rel_path,
+                    entry.title_norm,
+                    entry.first_h1,
+                    entry.content_fingerprint,
+                    entry.status.as_str(),
+                ])?;
+            }
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -2516,6 +2531,22 @@ impl InfoDb {
             "UPDATE wiki_doc_registry SET status = 'orphaned' WHERE doc_uid = ?1",
             params![doc_uid],
         )?;
+        Ok(())
+    }
+
+    pub fn mark_wiki_docs_orphaned_batch(&mut self, doc_uids: &[String]) -> Result<()> {
+        if doc_uids.is_empty() {
+            return Ok(());
+        }
+        let tx = self.conn.transaction()?;
+        {
+            let mut stmt =
+                tx.prepare("UPDATE wiki_doc_registry SET status = 'orphaned' WHERE doc_uid = ?1")?;
+            for doc_uid in doc_uids {
+                stmt.execute(params![doc_uid])?;
+            }
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -2608,25 +2639,7 @@ impl InfoDb {
 
     pub fn upsert_skill_wiki_link(&self, link: &SkillWikiLink) -> Result<()> {
         self.conn.execute(
-            r#"
-            INSERT INTO skill_wiki_links (
-                skill_node_id, pack_id, target_doc_uid, fallback_path, anchor_hint, link_kind, origin
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-            ON CONFLICT(skill_node_id, target_doc_uid) DO UPDATE SET
-                pack_id = excluded.pack_id,
-                fallback_path = COALESCE(excluded.fallback_path, skill_wiki_links.fallback_path),
-                anchor_hint = CASE
-                    WHEN excluded.origin = 'user' THEN excluded.anchor_hint
-                    ELSE COALESCE(excluded.anchor_hint, skill_wiki_links.anchor_hint)
-                END,
-                link_kind = excluded.link_kind,
-                origin = excluded.origin
-            WHERE (
-                CASE excluded.origin WHEN 'user' THEN 3 WHEN 'pack' THEN 2 ELSE 1 END
-            ) >= (
-                CASE skill_wiki_links.origin WHEN 'user' THEN 3 WHEN 'pack' THEN 2 ELSE 1 END
-            )
-            "#,
+            UPSERT_SKILL_WIKI_LINK_SQL,
             params![
                 link.skill_node_id,
                 link.pack_id,
@@ -2637,6 +2650,57 @@ impl InfoDb {
                 link.origin,
             ],
         )?;
+        Ok(())
+    }
+
+    pub fn upsert_skill_wiki_links_batch(&mut self, links: &[SkillWikiLink]) -> Result<()> {
+        if links.is_empty() {
+            return Ok(());
+        }
+        let tx = self.conn.transaction()?;
+        {
+            let mut stmt = tx.prepare(UPSERT_SKILL_WIKI_LINK_SQL)?;
+            for link in links {
+                stmt.execute(params![
+                    link.skill_node_id,
+                    link.pack_id,
+                    link.target_doc_uid,
+                    link.fallback_path,
+                    link.anchor_hint,
+                    link.link_kind,
+                    link.origin,
+                ])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn replace_pack_skill_wiki_links(
+        &mut self,
+        pack_id: &str,
+        links: &[SkillWikiLink],
+    ) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "DELETE FROM skill_wiki_links WHERE pack_id = ?1 AND origin = 'pack'",
+            params![pack_id],
+        )?;
+        if !links.is_empty() {
+            let mut stmt = tx.prepare(UPSERT_SKILL_WIKI_LINK_SQL)?;
+            for link in links {
+                stmt.execute(params![
+                    link.skill_node_id,
+                    link.pack_id,
+                    link.target_doc_uid,
+                    link.fallback_path,
+                    link.anchor_hint,
+                    link.link_kind,
+                    link.origin,
+                ])?;
+            }
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -2871,3 +2935,36 @@ pub fn build_fts5_query(raw: &str) -> String {
         .collect();
     tokens.join(" AND ")
 }
+
+const UPSERT_WIKI_DOC_REGISTRY_SQL: &str = r#"
+INSERT INTO wiki_doc_registry (
+    doc_uid, pack_id, current_rel_path, title_norm, first_h1, content_fingerprint, status
+) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+ON CONFLICT(doc_uid) DO UPDATE SET
+    pack_id = excluded.pack_id,
+    current_rel_path = excluded.current_rel_path,
+    title_norm = excluded.title_norm,
+    first_h1 = excluded.first_h1,
+    content_fingerprint = excluded.content_fingerprint,
+    status = excluded.status
+"#;
+
+const UPSERT_SKILL_WIKI_LINK_SQL: &str = r#"
+INSERT INTO skill_wiki_links (
+    skill_node_id, pack_id, target_doc_uid, fallback_path, anchor_hint, link_kind, origin
+) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+ON CONFLICT(skill_node_id, target_doc_uid) DO UPDATE SET
+    pack_id = excluded.pack_id,
+    fallback_path = COALESCE(excluded.fallback_path, skill_wiki_links.fallback_path),
+    anchor_hint = CASE
+        WHEN excluded.origin = 'user' THEN excluded.anchor_hint
+        ELSE COALESCE(excluded.anchor_hint, skill_wiki_links.anchor_hint)
+    END,
+    link_kind = excluded.link_kind,
+    origin = excluded.origin
+WHERE (
+    CASE excluded.origin WHEN 'user' THEN 3 WHEN 'pack' THEN 2 ELSE 1 END
+) >= (
+    CASE skill_wiki_links.origin WHEN 'user' THEN 3 WHEN 'pack' THEN 2 ELSE 1 END
+)
+"#;
