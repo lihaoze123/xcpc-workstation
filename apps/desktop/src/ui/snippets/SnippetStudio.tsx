@@ -160,6 +160,7 @@ export function SnippetStudio(props: { active: boolean }) {
   }
 
   function flushSave(targetSlug?: string) {
+    notesEditorRef?.flush();
     clearTimeout(autoSaveTimer);
     autoSaveTimer = undefined;
     const s = targetSlug ?? slug();

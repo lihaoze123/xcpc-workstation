@@ -30,6 +30,8 @@ export interface RichMarkdownEditorRef {
   insertCodeBlock(lang?: string): void;
   triggerMention(): void;
   isFocused(): boolean;
+  /** Flushes any pending debounced Markdown serialization and `onChange` emit synchronously. */
+  flush(): void;
   session(): RichEditorSession | null;
   /** Closes the source mode's find bar: whether it was open. */
   closeFind(): boolean;

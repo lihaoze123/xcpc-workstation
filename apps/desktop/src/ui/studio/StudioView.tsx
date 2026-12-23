@@ -568,6 +568,7 @@ export function StudioView(props: { active: boolean }) {
   }
 
   function save(): boolean {
+    editor?.flush();
     clearTimeout(saveTimer);
     saveTimer = undefined;
     const f = untracked(file);

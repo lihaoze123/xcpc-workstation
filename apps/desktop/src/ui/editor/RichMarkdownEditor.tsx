@@ -20,6 +20,7 @@ import {
 import {
   chain,
   createRichEditor,
+  defineExtension,
   exitSuggestion,
   findNext,
   findPrev,
@@ -263,9 +264,15 @@ function blockEnd(session: ReturnType<typeof createRichEditor>, start: number): 
   return (session.resolve(start + 1) as ResolvedPos).end + 1;
 }
 
+/** Serialization waits this long after the last keystroke (matches `RESTYLE_AFTER` in `SourceEditor`). */
+const EMIT_DEBOUNCE_MS = 120;
+
 export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
   let lastMarkdown = props.value ?? props.defaultValue ?? "";
   let suppressEmit = false;
+  let emitTimer: ReturnType<typeof setTimeout> | undefined;
+  let emitDirty = false;
+  let loadedRevision = -1;
   let prevSourceMode = Boolean(props.sourceMode);
   let richRef: RichEditorRef | undefined;
   let sourceEditorRef: SourceEditorRef | undefined;
@@ -302,7 +309,8 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
   // Keyboard plugins for `Mod+Enter` submit and `Escape` cancel (only active when handlers exist).
   const submitPlugin = new RichEditorPlugin("xcpc-submit");
   submitPlugin.captureKeys(["Mod-Enter"], () => {
-    flushPendingInline(true);
+    flushPendingInline();
+    flushEmit();
     props.onSubmit?.();
   });
   submitPlugin.capturing = Boolean(props.onSubmit);
@@ -323,6 +331,7 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
       closeRichFind();
       return;
     }
+    flushEmit();
     props.onCancel?.();
   });
   const syncCancelCapture = () => {
@@ -342,6 +351,37 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
     return md && loaded.text.endsWith("\n") ? `${md}\n` : md;
   };
 
+  function cancelPendingEmit() {
+    if (emitTimer !== undefined) {
+      clearTimeout(emitTimer);
+      emitTimer = undefined;
+    }
+    emitDirty = false;
+  }
+
+  function flushEmit() {
+    if (emitTimer !== undefined) {
+      clearTimeout(emitTimer);
+      emitTimer = undefined;
+    }
+    if (disposed || !emitDirty) return;
+    emitDirty = false;
+    const md = currentMarkdown();
+    if (md !== lastMarkdown) {
+      lastMarkdown = md;
+      props.onChange?.(md);
+    }
+  }
+
+  function scheduleEmit() {
+    emitDirty = true;
+    if (emitTimer !== undefined) clearTimeout(emitTimer);
+    emitTimer = setTimeout(() => {
+      emitTimer = undefined;
+      flushEmit();
+    }, EMIT_DEBOUNCE_MS);
+  }
+
   // Enter on a selected formula opens it (the arrows only select it, see `MathNodeViews`).
   let mathSeq = 0;
   const mathEnterPlugin = new RichEditorPlugin("xcpc-math-enter");
@@ -359,19 +399,26 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
 
   const parseOpts = () => (props.enableTags ? { parseInlineTags: true } : undefined);
   const initialDoc = markdownToRichDoc(lastMarkdown, parseOpts());
+  const submitExtension = defineExtension({
+    name: "xcpcSubmit",
+    priority: 1000,
+    addProseMirrorPlugins: () => [submitPlugin],
+  });
   const session = createRichEditor({
-    extensions: buildEditorExtensions({
-      getResolveImageSrc: () => props.resolveImageSrc,
-      mode: props.mode,
-      enableMention: props.enableMention,
-    }),
+    extensions: [
+      submitExtension,
+      ...buildEditorExtensions({
+        getResolveImageSrc: () => props.resolveImageSrc,
+        mode: props.mode,
+        enableMention: props.enableMention,
+      }),
+    ],
     plugins: buildEditorPlugins({
       extraPlugins: [
         search({
           matchClass: "bg-amber-400/30",
           activeMatchClass: "bg-amber-400/65",
         }),
-        submitPlugin,
         cancelPlugin,
         mathEnterPlugin,
       ],
@@ -383,10 +430,12 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
 
   /** Puts `md` into the rich session as the new loaded text (no change is emitted). */
   function loadRich(md: string) {
+    cancelPendingEmit();
     pendingInlineMath = null;
     pendingInlineCode = null;
     suppressEmit = true;
     session.setContent(markdownToRichDoc(md, parseOpts()), "json");
+    loadedRevision = session.revision;
     suppressEmit = false;
     loaded = { text: md, canonical: richDocToMarkdown(session.getJSON()) };
     rev.set(untracked(rev) + 1);
@@ -607,11 +656,8 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
     }
     convertingMath = false;
     if (applied && syncEmit) {
-      const md = currentMarkdown();
-      if (md !== lastMarkdown) {
-        lastMarkdown = md;
-        props.onChange?.(md);
-      }
+      emitDirty = true;
+      flushEmit();
     }
     return applied;
   }
@@ -671,12 +717,8 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
     if (untracked(hoveredBlock) !== null) hoveredBlock.set(null);
     rev.set(untracked(rev) + 1);
     syncSuggestions();
-    if (suppressEmit) return;
-    const md = currentMarkdown();
-    if (md !== lastMarkdown) {
-      lastMarkdown = md;
-      props.onChange?.(md);
-    }
+    if (suppressEmit || session.revision === loadedRevision) return;
+    scheduleEmit();
   });
 
   const offSelection = session.on("selectionUpdate", () => {
@@ -735,6 +777,7 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
 
   const offBlur = session.on("blur", () => {
     flushPendingInline();
+    flushEmit();
   });
 
   const offTransaction = session.on("transaction", () => {
@@ -784,7 +827,7 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
         if (untracked(mentionOpen)) mentionOpen.set(false);
         props.onMentionState?.(null);
       }
-      lastMarkdown = currentMarkdown();
+      flushEmit();
     } else {
       // Source -> Rich: the source's text is the loaded one.
       loadRich(lastMarkdown);
@@ -816,6 +859,7 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
       return currentMarkdown();
     },
     setMarkdown(md: string) {
+      cancelPendingEmit();
       lastMarkdown = md;
       if (disposed) return;
       if (props.sourceMode) sourceEditorRef?.setValue(md);
@@ -877,6 +921,9 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
       if (props.sourceMode) return sourceEditorRef?.isFocused() ?? false;
       return session.isFocused;
     },
+    flush() {
+      flushEmit();
+    },
     session() {
       return disposed || props.sourceMode ? null : session;
     },
@@ -890,6 +937,7 @@ export function RichMarkdownEditor(props: RichMarkdownEditorProps) {
   props.onRef?.(handle);
 
   cleanup(() => {
+    flushEmit();
     disposed = true;
     offUpdate();
     offSelection();

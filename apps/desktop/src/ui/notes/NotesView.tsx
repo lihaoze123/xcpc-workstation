@@ -160,6 +160,7 @@ function NoteComposer(props: {
   });
 
   function save(): NoteView | undefined {
+    editorRef?.flush();
     if (saveTimer !== undefined) {
       clearTimeout(saveTimer);
       saveTimer = undefined;
@@ -200,6 +201,7 @@ function NoteComposer(props: {
   }
 
   function publish() {
+    editorRef?.flush();
     if (editing) {
       finish();
       return;
