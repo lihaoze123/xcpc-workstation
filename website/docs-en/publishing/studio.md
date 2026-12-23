@@ -78,7 +78,7 @@ Open **Assets** from the image item of the `/` menu or the Properties panel to m
 ## Focus Mode, Split Export & Bilingual Writing
 
 - **Focus Mode**: Collapse both the left outline and right preview with one click to leave a centered editing paper. Outside **Focus Mode**, you can also toggle the right preview pane independently.
-- **Split Export Button**: The studio top bar provides a split export button—click the primary action to export the current view as PDF (`Ctrl+E`), or open the dropdown arrow to export statement PDF, editorial PDF, per-page PNGs, or inspect the generated Typst source.
+- **Split Export Button**: The studio top bar provides a split export button—click the primary action to export the current view as PDF (`Ctrl+Shift+E`), or open the dropdown arrow to export statement PDF, editorial PDF, per-page PNGs, or inspect the generated Typst source.
 - **Bilingual Writing**: A single problem directory can hold both `statement.zh.md` and `statement.en.md` (or a single `statement.md`) while sharing one set of `samples/`, limits, and `assets/`. Switch contest language in **Properties → Info** (or the `language` field in `contest.toml`), or pass `--language` when building a single problem via CLI; the engine selects the corresponding statement file and adapts template headings and limit labels automatically.
 
 ## Live Diagnostics & Preflight Checks

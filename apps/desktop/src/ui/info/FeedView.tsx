@@ -7,8 +7,9 @@
 //   tables and footnotes are its own; images stay placeholder cards (zero remote fetches).
 // - Keyboard shortcuts: j/k/Up/Down, m, s, o, r.
 
-import { batch, computed, effect, keymap, List, openUrl, Scroll, signal, Text, View, type ScrollRef } from "nsh";
+import { batch, Clipboard, computed, effect, keymap, List, openUrl, Scroll, signal, Text, View, type ScrollRef } from "nsh";
 import { TextView } from "nsh/base";
+import { Menu as DesktopMenu } from "nsh/desktop";
 import { locale, resolveLocalized, t } from "../i18n";
 import { Icon } from "../Icon";
 import {
@@ -494,6 +495,35 @@ export function FeedView(props: {
                       <View
                         testID={`info-feed-row-${row().id}`}
                         onPress={() => selectItem(row())}
+                        onContextMenu={(e) => {
+                          const cur = row();
+                          void DesktopMenu.popup(
+                            [
+                              {
+                                label: cur.is_read ? t("info.feed.markUnread") : t("info.feed.markRead"),
+                                onSelect: () => toggleRead(cur),
+                              },
+                              {
+                                label: cur.is_starred ? t("info.feed.unstar") : t("info.feed.star"),
+                                onSelect: () => toggleStar(cur),
+                              },
+                              { type: "separator" },
+                              {
+                                label: t("info.action.openInBrowser"),
+                                disabled: !cur.url,
+                                onSelect: () => openExternalSafe(cur.url),
+                              },
+                              {
+                                label: t("info.feed.copyLink"),
+                                disabled: !cur.url,
+                                onSelect: () => {
+                                  if (cur.url) void Clipboard.writeText(cur.url);
+                                },
+                              },
+                            ],
+                            e.pagePosition,
+                          );
+                        }}
                         onMouseEnter={() => hovered.set(true)}
                         onMouseLeave={() => hovered.set(false)}
                         class={isSelected() ? `bg-muted ${FOCUS_RING}` : `hover:bg-muted/60 active:bg-accent/50 ${FOCUS_RING}`}

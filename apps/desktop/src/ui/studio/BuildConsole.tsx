@@ -2080,7 +2080,7 @@ export function BuildConsole(props: {
                         variant="ghost"
                         onPress={handleUndoNormalizeDirty}
                       />
-                      <IconBtn icon="x" size="sm" onPress={() => dirtyUndoNotice.set(undefined)} />
+                      <IconBtn icon="x" size="sm" tooltip={tip(t("common.close"))} onPress={() => dirtyUndoNotice.set(undefined)} />
                     </View>
                   </View>
                 </If>
@@ -3501,6 +3501,7 @@ export function BuildConsole(props: {
                                 testID={`edit-subtask-${sub().id}`}
                                 icon="pencil"
                                 tone="muted-foreground"
+                                tooltip={tip(t("common.edit"))}
                                 onPress={() => {
                                   editingSubtask.set(sub());
                                   subtaskModalOpen.set(true);
@@ -3510,6 +3511,7 @@ export function BuildConsole(props: {
                                 testID={`delete-subtask-${sub().id}`}
                                 icon="trash"
                                 tone="muted-foreground"
+                                tooltip={tip(t("common.delete"))}
                                 onPress={() => pendingDelete.set({ kind: "subtask", id: sub().id })}
                               />
                             </View>

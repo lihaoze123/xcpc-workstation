@@ -580,6 +580,7 @@ export function StudioView(props: { active: boolean }) {
   }
 
   function save(): boolean {
+    editor?.flush();
     clearTimeout(saveTimer);
     saveTimer = undefined;
     const f = untracked(file);
@@ -1295,12 +1296,12 @@ export function StudioView(props: { active: boolean }) {
       "mod+b": on(() => {
         if (isAuthoring()) buildConsole()?.triggerPrimaryRun();
       }),
-      "mod+i": on(toggleInspector),
+      "mod+shift+i": on(toggleInspector),
       "mod+\\": on(() => {
         if (!isFullConsole()) togglePreview();
       }),
       "mod+s": on(save),
-      "mod+e": on(() => void exportBook(book())),
+      "mod+shift+e": on(() => void exportBook(book())),
       "mod+plus": on(() => canvas?.zoomBy(1.25)),
       "mod+minus": on(() => canvas?.zoomBy(1 / 1.25)),
       "mod+0": on(() => canvas?.fitWidth()),
@@ -1531,7 +1532,7 @@ export function StudioView(props: { active: boolean }) {
                 icon="panelRight"
                 tone={inspectorOpen() ? "foreground" : "secondary-foreground"}
                 testID="toggle-inspector"
-                tooltip={tip(t("studio.properties"), "mod+i")}
+                tooltip={tip(t("studio.properties"), "mod+shift+i")}
                 onPress={toggleInspector}
                 style={inspectorOpen() ? { backgroundColor: token("accent") } : undefined}
               />

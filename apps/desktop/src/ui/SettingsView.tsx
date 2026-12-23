@@ -21,15 +21,20 @@ import {
   type ToolchainStatusJs,
 } from "xcpc-workstation/native";
 import { BrandIcon } from "./BrandIcon";
-import { WorkspaceSkillsRow } from "./WorkspaceSkillsRow";
 import { AiSettingsPane } from "./ai/AiSettingsPane";
 import { ErrorDisplay } from "./ErrorDisplay";
 import { ExtensionsPane } from "./ExtensionsPane";
-import { languagePref, locale, resolveLocalized, t, type LanguagePref, type MessageKey } from "./i18n";
+import { en, languagePref, locale, resolveLocalized, t, zhCN, type LanguagePref, type MessageKey } from "./i18n";
 import { Icon, type IconName } from "./Icon";
-import { Btn, createTransientFlag, DelayedSpinner, FOCUS_RING, IconBtn, Segmented, tip, TruncText } from "./kit";
+import { Btn, Chevron, createTransientFlag, DelayedSpinner, FOCUS_RING, IconBtn, Segmented, tip, TruncText } from "./kit";
 import { practiceSettings } from "./practice/companionStore";
 import { PracticePane } from "./practice/PracticeSettings";
+import {
+  SCHEDULE_REMINDER_OPTIONS,
+  scheduleReminderMinutes,
+  setScheduleReminderMinutes,
+  type ScheduleReminderMinutes,
+} from "./info/scheduleReminder";
 import { Collapsible, GUTTER, Section, SectionRow } from "./layout";
 import { abbreviateHome, pathBase } from "./logic";
 import { AppMenu, MoreTrigger, type MenuEntry } from "./Menu";
@@ -43,7 +48,7 @@ import {
   type ExtendedPluginSummary,
 } from "./OjAccountsCard";
 import { PluginTrustModal } from "./PluginTrustModal";
-import { chevronTransition, colorTransition, indicatorTransition } from "./tokens";
+import { chevronTransition, colorTransition } from "./tokens";
 import { ShortcutsList } from "./ShortcutsModal";
 import {
   activeRevision,
@@ -55,6 +60,7 @@ import {
   ensureToolchainLoaded,
   errorOf,
   globalLastSyncedAt,
+  goSettings,
   hasWorkspace,
   info,
   notifyPluginsChanged,
@@ -90,7 +96,6 @@ import {
 } from "./store";
 import { showToast } from "./Toast";
 import { formatPluginError } from "./tools/pluginErrors";
-import { zhEn } from "./training/locale";
 import {
   editorialTemplates,
   encodeSingleOptionPatch,
@@ -128,31 +133,145 @@ import {
 import { NavLayoutPane } from "./NavLayoutPane";
 import { workspaceProfileStatus } from "./workspaceProfile";
 import { CONTROL, FONT_SIZE, FONT_WEIGHT, ICON_SIZE, LINE_HEIGHT, RADIUS, ROW, SPACE, TYPE } from "./tokens";
-interface SettingsNavItem {
+export interface SettingsNavItem {
   readonly id: SettingsSection;
   readonly labelKey: MessageKey;
   readonly icon: IconName;
 }
 
-const BASE_NAV_ITEMS: readonly SettingsNavItem[] = [
-  { id: "workspace", labelKey: "settings.nav.workspace", icon: "folder" },
-  { id: "accounts", labelKey: "settings.nav.accounts", icon: "circleUser" },
-  { id: "practice", labelKey: "settings.nav.practice", icon: "flag" },
-  { id: "toolchain", labelKey: "settings.nav.toolchain", icon: "terminal" },
-  { id: "layout", labelKey: "settings.nav.layout", icon: "fileText" },
-  { id: "extensions", labelKey: "settings.nav.extensions", icon: "package" },
-  { id: "ai", labelKey: "settings.nav.ai", icon: "bot" },
-  { id: "appearance", labelKey: "settings.nav.appearance", icon: "palette" },
-  { id: "shortcuts", labelKey: "settings.nav.shortcuts", icon: "keyboard" },
-  { id: "about", labelKey: "settings.nav.about", icon: "info" },
+export type SettingsNavGroupId = "workspace" | "practiceCode" | "accountsTools" | "preferences";
+
+export interface SettingsNavGroup {
+  readonly id: SettingsNavGroupId;
+  readonly labelKey: MessageKey;
+  readonly items: readonly SettingsNavItem[];
+}
+
+export const SETTINGS_NAV_GROUPS: readonly SettingsNavGroup[] = [
+  {
+    id: "workspace",
+    labelKey: "settings.group.workspace",
+    items: [
+      { id: "workspace", labelKey: "settings.nav.workspace", icon: "folder" },
+      { id: "navigation", labelKey: "settings.nav.navigation", icon: "compass" },
+      { id: "layout", labelKey: "settings.nav.layout", icon: "fileText" },
+    ],
+  },
+  {
+    id: "practiceCode",
+    labelKey: "settings.group.practiceCode",
+    items: [
+      { id: "practice", labelKey: "settings.nav.practice", icon: "flag" },
+      { id: "toolchain", labelKey: "settings.nav.toolchain", icon: "terminal" },
+    ],
+  },
+  {
+    id: "accountsTools",
+    labelKey: "settings.group.accountsTools",
+    items: [
+      { id: "accounts", labelKey: "settings.nav.accounts", icon: "circleUser" },
+      { id: "extensions", labelKey: "settings.nav.extensions", icon: "package" },
+      { id: "ai", labelKey: "settings.nav.ai", icon: "bot" },
+    ],
+  },
+  {
+    id: "preferences",
+    labelKey: "settings.group.preferences",
+    items: [
+      { id: "appearance", labelKey: "settings.nav.appearance", icon: "palette" },
+      { id: "shortcuts", labelKey: "settings.nav.shortcuts", icon: "keyboard" },
+      { id: "about", labelKey: "settings.nav.about", icon: "info" },
+    ],
+  },
 ];
 
+export function groupedSettingsNavItems(authoringHidden: boolean): readonly SettingsNavGroup[] {
+  if (!authoringHidden) return SETTINGS_NAV_GROUPS;
+  return SETTINGS_NAV_GROUPS.map((group) => ({
+    ...group,
+    items: group.items.filter((it) => it.id !== "layout"),
+  })).filter((group) => group.items.length > 0);
+}
+
 export function orderedSettingsNavItems(authoringHidden: boolean): readonly SettingsNavItem[] {
-  return authoringHidden ? BASE_NAV_ITEMS.filter((it) => it.id !== "layout") : BASE_NAV_ITEMS;
+  return groupedSettingsNavItems(authoringHidden).flatMap((g) => g.items);
+}
+
+export interface SettingsSearchEntry {
+  readonly id: string;
+  readonly section: SettingsSection;
+  readonly labelKey: MessageKey;
+  readonly keywords: readonly string[];
+}
+
+export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
+  // Workspace
+  { id: "workspace-folder", section: "workspace", labelKey: "settings.workspace.title", keywords: ["workspace", "folder", "recent", "open", "close", "工作区", "文件夹", "目录", "最近"] },
+  { id: "workspace-profile", section: "workspace", labelKey: "settings.workspace.profileLabel", keywords: ["profile", "xcpc", "git", "sync", "portable", "个人配置", "同步"] },
+  // Navigation
+  { id: "navigation-spaces", section: "navigation", labelKey: "settings.nav.navigation", keywords: ["navigation", "sidebar", "authoring", "training", "notes", "info", "snippets", "tools", "spaces", "reorder", "hide", "show", "导航", "侧栏", "出题", "训练", "笔记", "信息", "算法库", "工具", "空间", "排序", "隐藏", "显示"] },
+  // Statement Layout
+  { id: "layout-template", section: "layout", labelKey: "settings.layout.defaultTemplateTitle", keywords: ["statement", "layout", "template", "typst", "pdf", "editorial", "preamble", "题面", "版式", "模板", "题解", "排版"] },
+  // Practice
+  { id: "practice-companion", section: "practice", labelKey: "settings.practice.companionSwitch", keywords: ["competitive companion", "port", "10043", "capture", "browser", "接题", "端口", "监听"] },
+  { id: "practice-root", section: "practice", labelKey: "settings.practice.rootLabel", keywords: ["practice", "root", "folder", "path", "layout", "做题", "目录", "路径"] },
+  { id: "practice-editor", section: "practice", labelKey: "settings.practice.editorLabel", keywords: ["external editor", "vs code", "vscode", "cursor", "clion", "neovim", "nvim", "custom command", "外部编辑器", "编辑器"] },
+  { id: "practice-editor-config", section: "practice", labelKey: "settings.practice.editorConfigLabel", keywords: ["vs code", "vscode", ".vscode", "clangd", "regenerate", "editor config", "编辑器配置", "重新生成"] },
+  { id: "practice-template", section: "practice", labelKey: "settings.practice.templateLabel", keywords: ["main.cpp", "code template", "template", "代码模板", "模板"] },
+  // Toolchain & Environment
+  { id: "toolchain-compiler", section: "toolchain", labelKey: "settings.toolchain.title", keywords: ["compiler", "g++", "clang++", "cxx", "toolchain", "编译器", "工具链"] },
+  { id: "toolchain-doctor", section: "toolchain", labelKey: "settings.env.doctorTitle", keywords: ["doctor", "environment", "pch", "precompiled", "gdb", "sanitizer", "环境检查", "预编译头", "调试"] },
+  { id: "toolchain-mcp", section: "toolchain", labelKey: "settings.mcp.title", keywords: ["mcp", "cli", "xcpc", "command line", "terminal", "命令行", "终端"] },
+  // Accounts
+  { id: "accounts-oj", section: "accounts", labelKey: "settings.nav.accounts", keywords: ["account", "oj", "codeforces", "atcoder", "luogu", "nowcoder", "sync", "handle", "账号", "同步", "洛谷", "牛客"] },
+  { id: "accounts-reminder", section: "accounts", labelKey: "settings.practice.scheduleReminderLabel", keywords: ["reminder", "contest", "schedule", "lead time", "notification", "赛程", "开赛提醒", "提醒", "提前时间", "通知"] },
+  // Extensions
+  { id: "extensions-plugins", section: "extensions", labelKey: "settings.nav.extensions", keywords: ["extension", "plugin", "repository", "mirror", "install", "扩展", "插件", "仓库", "镜像"] },
+  { id: "extensions-lc", section: "extensions", labelKey: "settings.lc.title", keywords: ["library checker", "mirror", "local repo", "snippet", "verify", "算法库", "镜像", "本地仓库"] },
+  // AI
+  { id: "ai-assistant", section: "ai", labelKey: "settings.nav.ai", keywords: ["ai", "assistant", "llm", "model", "provider", "openai", "deepseek", "api key", "proxy", "助手", "模型", "服务商", "代理"] },
+  { id: "ai-skills", section: "ai", labelKey: "settings.ai.skillsTitle", keywords: ["skills", "agent", "claude", "codex", "cursor", "技能"] },
+  // Appearance
+  { id: "appearance-theme", section: "appearance", labelKey: "settings.appearance.themeMode", keywords: ["appearance", "theme", "dark", "light", "color", "preset", "外观", "主题", "深色", "浅色", "配色"] },
+  { id: "appearance-language", section: "appearance", labelKey: "settings.appearance.language", keywords: ["language", "locale", "english", "chinese", "语言", "中文", "英文"] },
+  { id: "appearance-typography", section: "appearance", labelKey: "settings.nav.editor", keywords: ["font", "font size", "line height", "ligatures", "typography", "字体", "字号", "行高", "连字", "编辑器"] },
+  // Shortcuts
+  { id: "shortcuts-keys", section: "shortcuts", labelKey: "settings.nav.shortcuts", keywords: ["shortcut", "keybinding", "hotkey", "keyboard", "快捷键", "热键"] },
+  // About
+  { id: "about-version", section: "about", labelKey: "settings.nav.about", keywords: ["about", "version", "update", "diagnostics", "license", "关于", "版本", "更新", "诊断", "许可"] },
+];
+
+export function searchSettingsEntries(
+  rawQuery: string,
+  authoringHidden: boolean,
+): readonly SettingsSearchEntry[] {
+  const tokens = rawQuery
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (tokens.length === 0) return [];
+  const visibleItems = orderedSettingsNavItems(authoringHidden);
+  const sectionLabelMap = new Map<SettingsSection, MessageKey>(
+    visibleItems.map((it) => [it.id, it.labelKey]),
+  );
+  return SETTINGS_SEARCH_ENTRIES.filter((entry) => {
+    const secLabelKey = sectionLabelMap.get(entry.section);
+    if (!secLabelKey) return false;
+    const haystack = [
+      en[entry.labelKey],
+      zhCN[entry.labelKey],
+      en[secLabelKey],
+      zhCN[secLabelKey],
+      ...entry.keywords,
+    ]
+      .join(" ")
+      .toLowerCase();
+    return tokens.every((tok) => haystack.includes(tok));
+  });
 }
 
 const NAV_ITEM_HEIGHT = CONTROL.lg;
-const NAV_ITEM_GAP = 4;
 const PRESET_SWATCH_SIZE = 18;
 
 // 「跟随系统」 always comes first (P-5).
@@ -280,6 +399,7 @@ function Stepper(props: {
         testID={props.testIDPrefix ? `${props.testIDPrefix}-dec` : undefined}
         icon="minus"
         size="sm"
+        tooltip={tip(t("common.decrease"))}
         disabled={!props.canDec}
         onPress={props.onDec}
       />
@@ -299,6 +419,7 @@ function Stepper(props: {
         testID={props.testIDPrefix ? `${props.testIDPrefix}-inc` : undefined}
         icon="plus"
         size="sm"
+        tooltip={tip(t("common.increase"))}
         disabled={!props.canInc}
         onPress={props.onInc}
       />
@@ -331,33 +452,10 @@ async function installCli() {
 }
 
 function WorkspacePane(props: { active: boolean }) {
-  const copied = createTransientFlag();
-  const pathCopied = createTransientFlag();
-  const cli = signal<CliStatusJs | undefined>(undefined);
-  const showJson = signal(false);
   const revealError = signal<UiError | undefined>(undefined);
   const rev = activeRevision(() => props.active);
   const root = computed(() => info().root);
 
-  const readOnly = computed(() => info().readOnly);
-  const snippet = () => cli()?.snippet ?? "";
-  effect(() => {
-    void root();
-    void readOnly();
-    if (!props.active) return;
-    const installing = installingCli();
-    let cancelled = false;
-    cleanup(() => { cancelled = true; });
-    if (installing) return;
-    cli.set(undefined);
-    copied.clear();
-    pathCopied.clear();
-    void preview.cliStatusAsync().then((status) => {
-      if (!cancelled) cli.set(status);
-    }).catch(() => {
-      if (!cancelled) cli.set({ path: "", snippet: "", needsUpdate: false });
-    });
-  });
   const recent = computed(() => {
     void workspaceVersion();
     const cur = root();
@@ -385,12 +483,6 @@ function WorkspacePane(props: { active: boolean }) {
     });
   };
 
-  const copy = (value: string, flag: typeof copied) => {
-    if (!value) return;
-    void Clipboard.writeText(value).then(() => flag.trigger()).catch(() => {
-      showToast({ tone: "issues", text: t("settings.mcp.copyFailed") });
-    });
-  };
   const reveal = async () => {
     const res = await preview.revealInFolder(info().root);
     revealError.set(res.ok ? undefined : errorOf(res));
@@ -484,9 +576,6 @@ function WorkspacePane(props: { active: boolean }) {
             </Text>
           </View>
         </If>
-        <If when={Boolean(root()) && !info().readOnly}>
-          <WorkspaceSkillsRow />
-        </If>
         <If when={recent().length > 0}>
           <View style={{ gap: SPACE[6] }}>
             <Text style={{ fontSize: FONT_SIZE.caption }} class="text-secondary-foreground">
@@ -578,106 +667,15 @@ function WorkspacePane(props: { active: boolean }) {
           </View>
         </View>
       </Modal>
+    </View>
+  );
+}
 
-      <Section
-        title={t("settings.mcp.title")}
-        description={t("settings.mcp.desc")}
-      >
-        <SectionRow
-          first
-          wrap
-          trailing={
-            <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
-              <DelayedSpinner active={!cli() || installingCli()} />
-              <If when={!!cli()?.path}>
-                <Btn
-                  testID="cli-copy-path"
-                  label={pathCopied.active() ? t("common.copied") : t("settings.mcp.copyPath")}
-                  icon={pathCopied.active() ? "check" : "copy"}
-                  variant="outline"
-                  style={{ minWidth: 104 }}
-                  onPress={() => copy(cli()?.path ?? "", pathCopied)}
-                />
-              </If>
-              <If when={!!cli() && (!cli()?.path || cli()?.needsUpdate)}>
-                <Btn
-                  testID="cli-install"
-                  label={cli()?.needsUpdate ? t("settings.mcp.update") : t("settings.mcp.install")}
-                  icon="download"
-                  variant="primary"
-                  disabled={installingCli()}
-                  onPress={() => void installCli()}
-                />
-              </If>
-            </View>
-          }
-        >
-          <TruncText style={{ fontSize: FONT_SIZE.body, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-foreground">
-            {cli()?.path || (cli() ? t("settings.mcp.missing") : "xcpc")}
-          </TruncText>
-        </SectionRow>
-        <If when={!installingCli() && !!cli()?.path && !!root() && !!snippet()}>
-          <SectionRow
-            first
-            trailing={
-              <Btn
-                label={copied.active() ? t("common.copied") : t("settings.mcp.copyConfig")}
-                icon={copied.active() ? "check" : "copy"}
-                variant="outline"
-                onPress={() => copy(snippet(), copied)}
-                style={{ minWidth: 104 }}
-              />
-            }
-          >
-            <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
-              <Icon name="bot" size="lg" />
-              <Text style={{ flex: 1, minWidth: 0, fontSize: FONT_SIZE.body, lineHeight: LINE_HEIGHT.body }} class="text-foreground">
-                {info().readOnly ? t("settings.mcp.descReadOnly") : t("settings.mcp.hint")}
-              </Text>
-            </View>
-          </SectionRow>
-          <View style={{ gap: SPACE[8] }}>
-            <View
-              onPress={() => showJson.set(!showJson())}
-              class={`hover:bg-muted active:bg-accent ${FOCUS_RING}`}
-              style={{
-                height: ROW.menu,
-                alignSelf: "flex-start",
-                paddingLeft: SPACE[6],
-                paddingRight: SPACE[8],
-                borderRadius: RADIUS.sm,
-                flexDirection: "row",
-                alignItems: "center",
-                gap: SPACE[6],
-                ...colorTransition(),
-              }}
-            >
-              <Icon
-                name="chevronDown"
-                size="sm"
-                tone="muted-foreground"
-                style={{
-                  transform: showJson() ? "rotate(0deg)" : "rotate(-90deg)",
-                  ...chevronTransition(),
-                }}
-              />
-              <Text style={{ fontSize: FONT_SIZE.caption, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-secondary-foreground">
-                {showJson() ? t("settings.mcp.hideConfig") : t("settings.mcp.showConfig")}
-              </Text>
-            </View>
-            <Collapsible open={showJson()}>
-              <View style={{ borderRadius: RADIUS.md }} class="bg-muted/50">
-                <Scroll horizontal style={{ maxWidth: "100%" }}>
-                  <View style={{ padding: SPACE[12] }}>
-                    <Text style={{ fontSize: FONT_SIZE.caption, fontFamily: MONO, lineHeight: LINE_HEIGHT.body }} class="text-secondary-foreground">
-                      {snippet()}
-                    </Text>
-                  </View>
-                </Scroll>
-              </View>
-            </Collapsible>
-          </View>
-        </If>
+export function NavigationPane() {
+  return (
+    <View testID="settings-navigation-pane" style={{ gap: SPACE[32] }}>
+      <Section title={t("settings.nav.navigation")} description={t("settings.navLayout.desc")}>
+        <NavLayoutPane />
       </Section>
     </View>
   );
@@ -1148,6 +1146,7 @@ export interface ToolchainPaneEnvService {
 }
 
 export interface ToolchainPaneProps {
+  active?: boolean;
   envService?: ToolchainPaneEnvService;
   skipAutoLoad?: boolean;
 }
@@ -1207,12 +1206,6 @@ export function ToolchainPane(props: ToolchainPaneProps = {}) {
   const envPchBuildCall = props.envService?.envPchBuild ?? ((force: boolean) => preview.envPchBuildAsync(force));
   const envPchCleanCall =
     props.envService?.envPchClean ?? ((fingerprint?: string | null) => preview.envPchCleanAsync(fingerprint ?? null));
-  const envSetupCall =
-    props.envService?.envSetup ??
-    ((targetDir?: string | null, editor?: string | null) => preview.envSetupAsync(targetDir ?? null, editor ?? null));
-  const pickFolderCall =
-    props.envService?.pickFolder ?? ((labels?: { title?: string }) => preview.pickFolder(labels));
-  // Editor configs live in the practice root (Phase 11C): VS Code opens it as its folder.
   const getWorkspaceRoot = props.envService?.workspaceRoot ?? (() => practiceSettings()?.root ?? info().root);
 
   const doctorReport = signal<EnvDoctorReport | null>(null);
@@ -1226,7 +1219,39 @@ export function ToolchainPane(props: ToolchainPaneProps = {}) {
   const pchCleaning = signal(false);
   const pchBusy = () => pchBuilding() || pchCleaning();
 
-  const editorBusy = signal(false);
+  const copied = createTransientFlag();
+  const pathCopied = createTransientFlag();
+  const cli = signal<CliStatusJs | undefined>(undefined);
+  const showJson = signal(false);
+  const wsRoot = computed(() => info().root);
+  const wsReadOnly = computed(() => info().readOnly);
+  const cliSnippet = () => cli()?.snippet ?? "";
+
+  effect(() => {
+    void wsRoot();
+    void wsReadOnly();
+    if (props.skipAutoLoad || props.active === false) return;
+    if (typeof preview.cliStatusAsync !== "function") return;
+    const installing = installingCli();
+    let cancelled = false;
+    cleanup(() => { cancelled = true; });
+    if (installing) return;
+    cli.set(undefined);
+    copied.clear();
+    pathCopied.clear();
+    void preview.cliStatusAsync().then((st) => {
+      if (!cancelled) cli.set(st);
+    }).catch(() => {
+      if (!cancelled) cli.set({ path: "", snippet: "", needsUpdate: false });
+    });
+  });
+
+  const copyCli = (value: string, flag: typeof copied) => {
+    if (!value) return;
+    void Clipboard.writeText(value).then(() => flag.trigger()).catch(() => {
+      showToast({ tone: "issues", text: t("settings.mcp.copyFailed") });
+    });
+  };
 
   const effectiveTargetDir = (): string | null => getWorkspaceRoot().trim() || null;
 
@@ -1327,82 +1352,9 @@ export function ToolchainPane(props: ToolchainPaneProps = {}) {
     }
   };
 
-  const handleEditorSetup = async (editor: "vscode" | "clangd" | "all") => {
-    const targetDir = effectiveTargetDir();
-    if (editorBusy() || !targetDir) return;
-    editorBusy.set(true);
-    try {
-      const res = await envSetupCall(targetDir, editor);
-      if (!alive) return;
-      const parsed = parseJsonReport<EditorSetupReport>(res);
-      if (parsed.ok) {
-        const created = parsed.data.files.filter((f) => f.status === "created").length;
-        const updated = parsed.data.files.filter((f) => f.status === "updated").length;
-        const unchanged = parsed.data.files.filter((f) => f.status === "unchanged").length;
-        showToast({
-          tone: "success",
-          text: t("settings.env.editorSuccess", {
-            created: String(created),
-            updated: String(updated),
-            unchanged: String(unchanged),
-          }),
-        });
-        void runDoctor(false);
-      } else {
-        showToast({
-          tone: "issues",
-          text: t("settings.env.editorFailed", { error: parsed.error }),
-        });
-      }
-    } catch (err) {
-      if (!alive) return;
-      showToast({
-        tone: "issues",
-        text: t("settings.env.editorFailed", {
-          error: err instanceof Error ? err.message : String(err),
-        }),
-      });
-    } finally {
-      if (alive) editorBusy.set(false);
-    }
-  };
-
   if (!props.skipAutoLoad) {
     void runDoctor(false);
   }
-
-  const initPrefs = preview.loadPrefs();
-  const savedLcMirror = signal(initPrefs.libraryCheckerMirrorUrl ?? "");
-  const savedLcRepo = signal(initPrefs.libraryCheckerLocalRepoPath ?? "");
-  const lcMirror = signal(initPrefs.libraryCheckerMirrorUrl ?? "");
-  const lcLocalRepo = signal(initPrefs.libraryCheckerLocalRepoPath ?? "");
-  const lcSaved = createTransientFlag(1600);
-  const lcDirty = () =>
-    lcMirror().trim() !== savedLcMirror().trim() || lcLocalRepo().trim() !== savedLcRepo().trim();
-
-  const saveLcConfig = () => {
-    const mirror = lcMirror().trim();
-    const repo = lcLocalRepo().trim();
-    const res = preview.setLibraryCheckerConfig(mirror || null, repo || null);
-    if (res.ok) {
-      savedLcMirror.set(mirror);
-      savedLcRepo.set(repo);
-      syncPrefsCache({
-        libraryCheckerMirrorUrl: mirror || null,
-        libraryCheckerLocalRepoPath: repo || null,
-      });
-      lcSaved.trigger();
-    }
-  };
-
-  const pickLcDir = async () => {
-    const picked = await pickFolderCall({
-      title: t("settings.lc.localRepoLabel"),
-    });
-    if (!picked.cancelled && picked.path) {
-      lcLocalRepo.set(picked.path);
-    }
-  };
 
   const syncFromStatus = (next: ToolchainStatusJs) => {
     status.set(next);
@@ -1704,10 +1656,9 @@ export function ToolchainPane(props: ToolchainPaneProps = {}) {
                               </If>
                               <If when={item().id === "editor_config"}>
                                 <Btn
-                                  testID="env-editor-regen-btn"
-                                  label={editorBusy() ? t("settings.env.editorGenerating") : t("settings.env.editorRegenerate")}
-                                  disabled={editorBusy() || !effectiveTargetDir()}
-                                  onPress={() => void handleEditorSetup("all")}
+                                  testID="env-editor-open-practice-btn"
+                                  label={t("settings.env.openPracticeSettings")}
+                                  onPress={() => goSettings("practice")}
                                 />
                               </If>
                               <If when={fixAction() === "configure_compiler"}>
@@ -1774,6 +1725,107 @@ export function ToolchainPane(props: ToolchainPaneProps = {}) {
         </Section>
       </View>
 
+      <Section
+        title={t("settings.mcp.title")}
+        description={t("settings.mcp.desc")}
+      >
+        <SectionRow
+          first
+          wrap
+          trailing={
+            <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
+              <DelayedSpinner active={!cli() || installingCli()} />
+              <If when={!!cli()?.path}>
+                <Btn
+                  testID="cli-copy-path"
+                  label={pathCopied.active() ? t("common.copied") : t("settings.mcp.copyPath")}
+                  icon={pathCopied.active() ? "check" : "copy"}
+                  variant="outline"
+                  style={{ minWidth: 104 }}
+                  onPress={() => copyCli(cli()?.path ?? "", pathCopied)}
+                />
+              </If>
+              <If when={!!cli() && (!cli()?.path || cli()?.needsUpdate)}>
+                <Btn
+                  testID="cli-install"
+                  label={cli()?.needsUpdate ? t("settings.mcp.update") : t("settings.mcp.install")}
+                  icon="download"
+                  variant="primary"
+                  disabled={installingCli()}
+                  onPress={() => void installCli()}
+                />
+              </If>
+            </View>
+          }
+        >
+          <TruncText style={{ fontSize: FONT_SIZE.body, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-foreground">
+            {cli()?.path || (cli() ? t("settings.mcp.missing") : "xcpc")}
+          </TruncText>
+        </SectionRow>
+        <If when={!installingCli() && !!cli()?.path && !!wsRoot() && !!cliSnippet()}>
+          <SectionRow
+            first
+            trailing={
+              <Btn
+                label={copied.active() ? t("common.copied") : t("settings.mcp.copyConfig")}
+                icon={copied.active() ? "check" : "copy"}
+                variant="outline"
+                onPress={() => copyCli(cliSnippet(), copied)}
+                style={{ minWidth: 104 }}
+              />
+            }
+          >
+            <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
+              <Icon name="bot" size="lg" />
+              <Text style={{ flex: 1, minWidth: 0, fontSize: FONT_SIZE.body, lineHeight: LINE_HEIGHT.body }} class="text-foreground">
+                {info().readOnly ? t("settings.mcp.descReadOnly") : t("settings.mcp.hint")}
+              </Text>
+            </View>
+          </SectionRow>
+          <View style={{ gap: SPACE[8] }}>
+            <View
+              onPress={() => showJson.set(!showJson())}
+              class={`hover:bg-muted active:bg-accent ${FOCUS_RING}`}
+              style={{
+                height: ROW.menu,
+                alignSelf: "flex-start",
+                paddingLeft: SPACE[6],
+                paddingRight: SPACE[8],
+                borderRadius: RADIUS.sm,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: SPACE[6],
+                ...colorTransition(),
+              }}
+            >
+              <Icon
+                name="chevronDown"
+                size="sm"
+                tone="muted-foreground"
+                style={{
+                  transform: showJson() ? "rotate(0deg)" : "rotate(-90deg)",
+                  ...chevronTransition(),
+                }}
+              />
+              <Text style={{ fontSize: FONT_SIZE.caption, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-secondary-foreground">
+                {showJson() ? t("settings.mcp.hideConfig") : t("settings.mcp.showConfig")}
+              </Text>
+            </View>
+            <Collapsible open={showJson()}>
+              <View style={{ borderRadius: RADIUS.md }} class="bg-muted/50">
+                <Scroll horizontal style={{ maxWidth: "100%" }}>
+                  <View style={{ padding: SPACE[12] }}>
+                    <Text style={{ fontSize: FONT_SIZE.caption, fontFamily: MONO, lineHeight: LINE_HEIGHT.body }} class="text-secondary-foreground">
+                      {cliSnippet()}
+                    </Text>
+                  </View>
+                </Scroll>
+              </View>
+            </Collapsible>
+          </View>
+        </If>
+      </Section>
+
       <View style={{ gap: SPACE[8] }}>
         <View
           testID="toolchain-advanced-toggle"
@@ -1788,55 +1840,6 @@ export function ToolchainPane(props: ToolchainPaneProps = {}) {
         </View>
         <Collapsible open={toolchainAdvancedOpen()}>
           <View testID="toolchain-advanced" style={{ gap: SPACE[12] }}>
-            <Section separated title={t("settings.lc.title")} description={t("settings.lc.desc")}>
-              <SectionRow first>
-                <View style={{ gap: SPACE[6] }}>
-                  <Text style={{ fontSize: FONT_SIZE.body, fontWeight: FONT_WEIGHT.semibold }} class="text-foreground">
-                    {t("settings.lc.mirrorLabel")}
-                  </Text>
-                  <Input
-                    testID="lc-mirror-input"
-                    value={lcMirror()}
-                    placeholder={t("settings.lc.mirrorPlaceholder")}
-                    onChange={(e) => lcMirror.set(e.value)}
-                    class="bg-card border border-border text-foreground placeholder:text-muted-foreground focus:ring-1 focus:ring-inset focus:ring-ring"
-                    style={{ height: CONTROL.lg, borderRadius: RADIUS.sm, paddingLeft: SPACE[12], paddingRight: SPACE[12], fontSize: FONT_SIZE.caption, fontFamily: MONO }}
-                  />
-                </View>
-              </SectionRow>
-              <SectionRow>
-                <View style={{ gap: SPACE[6] }}>
-                  <Text style={{ fontSize: FONT_SIZE.body, fontWeight: FONT_WEIGHT.semibold }} class="text-foreground">
-                    {t("settings.lc.localRepoLabel")}
-                  </Text>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
-                    <Input
-                      testID="lc-repo-input"
-                      value={lcLocalRepo()}
-                      placeholder={t("settings.lc.localRepoPlaceholder")}
-                      onChange={(e) => lcLocalRepo.set(e.value)}
-                      class="bg-card border border-border text-foreground placeholder:text-muted-foreground focus:ring-1 focus:ring-inset focus:ring-ring"
-                      style={{ flex: 1, height: CONTROL.lg, borderRadius: RADIUS.sm, paddingLeft: SPACE[12], paddingRight: SPACE[12], fontSize: FONT_SIZE.caption, fontFamily: MONO }}
-                    />
-                    <Btn variant="outline" icon="folderOpen" label={t("settings.lc.pickDir")} onPress={() => void pickLcDir()} />
-                  </View>
-                </View>
-              </SectionRow>
-              <SectionRow>
-                <View style={{ flexDirection: "row", justifyContent: "flex-end" }}>
-                  <Btn
-                    testID="lc-save-btn"
-                    variant={lcDirty() && !lcSaved.active() ? "primary" : "outline"}
-                    icon={lcSaved.active() ? "check" : undefined}
-                    label={lcSaved.active() ? t("settings.toolchain.applied") : t("settings.toolchain.saveOverride")}
-                    disabled={!lcDirty() && !lcSaved.active()}
-                    onPress={saveLcConfig}
-                    style={{ minWidth: 78 }}
-                  />
-                </View>
-              </SectionRow>
-            </Section>
-
             <View style={{ paddingLeft: SPACE[16], gap: SPACE[6] }}>
               <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.body }} class="text-secondary-foreground">
                 {t("settings.toolchain.advancedPath")}
@@ -1988,7 +1991,7 @@ function AccountsPane() {
     if (res.ok) {
       showToast({
         tone: "success",
-        text: zhEn(`已信任并启用「${plugin.name}」`, `Trusted and enabled "${plugin.name}"`),
+        text: t("plugin.toast.trustedAndEnabled", { name: plugin.name }),
       });
     } else if (res.error) {
       showToast({ tone: "issues", text: formatPluginError(res.error) });
@@ -2000,7 +2003,7 @@ function AccountsPane() {
     pendingTrustPlugin.set(undefined);
     showToast({
       tone: "info",
-      text: zhEn("插件已安装，待确认信任后可用", "Plugin installed; awaiting trust confirmation"),
+      text: t("plugin.toast.installedAwaitingTrust"),
     });
   };
 
@@ -2010,17 +2013,17 @@ function AccountsPane() {
       if (plugin.isLinked) {
         showToast({
           tone: "info",
-          text: zhEn(`已取消开发链接「${plugin.name}」`, `Unlinked "${plugin.name}"`),
+          text: t("plugin.toast.unlinked", { name: plugin.name }),
         });
       } else if (isOverridesBuiltin(plugin)) {
         showToast({
           tone: "success",
-          text: zhEn(`已恢复内置版本「${plugin.name}」`, `Restored built-in "${plugin.name}"`),
+          text: t("plugin.toast.restoredBuiltin", { name: plugin.name }),
         });
       } else {
         showToast({
           tone: "info",
-          text: zhEn(`已卸载「${plugin.name}」`, `Uninstalled "${plugin.name}"`),
+          text: t("plugin.toast.uninstalled", { name: plugin.name }),
         });
       }
       syncOverviewFromStore(true);
@@ -2037,6 +2040,14 @@ function AccountsPane() {
       disabled: syncing() || !hasConfiguredAccount(),
     },
   ];
+
+  const reminderEntries = computed<MenuEntry[]>(() =>
+    SCHEDULE_REMINDER_OPTIONS.map((mins) => ({
+      id: String(mins),
+      label: t("settings.practice.scheduleReminderOption", { minutes: mins }),
+      checked: scheduleReminderMinutes() === mins,
+    })),
+  );
 
   return (
     <View testID="settings-accounts-pane" style={{ gap: SPACE[32] }}>
@@ -2110,6 +2121,55 @@ function AccountsPane() {
         </OjAccountsCard>
       </Section>
 
+      <Section title={t("settings.accounts.scheduleTitle")}>
+        <SectionRow
+          first
+          trailing={
+            <AppMenu
+              entries={reminderEntries()}
+              align="end"
+              minWidth={160}
+              onSelect={(id) => {
+                const mins = Number(id) as ScheduleReminderMinutes;
+                if ((SCHEDULE_REMINDER_OPTIONS as readonly number[]).includes(mins)) {
+                  setScheduleReminderMinutes(mins);
+                }
+              }}
+              trigger={
+                <View
+                  testID="settings-practice-schedule-reminder"
+                  class={`border border-border bg-card hover:bg-muted active:bg-accent ${FOCUS_RING}`}
+                  style={{
+                    height: CONTROL.md,
+                    minWidth: 140,
+                    paddingHorizontal: SPACE[8],
+                    borderRadius: RADIUS.sm,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: SPACE[6],
+                    ...colorTransition(),
+                  }}
+                >
+                  <Text style={{ ...TYPE.caption, flex: 1, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-foreground">
+                    {t("settings.practice.scheduleReminderOption", { minutes: scheduleReminderMinutes() })}
+                  </Text>
+                  <Chevron />
+                </View>
+              }
+            />
+          }
+        >
+          <View style={{ gap: SPACE[2], minWidth: 0 }}>
+            <Text style={{ fontSize: FONT_SIZE.body, lineHeight: LINE_HEIGHT.body, fontWeight: FONT_WEIGHT.semibold }} class="text-foreground">
+              {t("settings.practice.scheduleReminderLabel")}
+            </Text>
+            <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-secondary-foreground">
+              {t("settings.practice.scheduleReminderHint")}
+            </Text>
+          </View>
+        </SectionRow>
+      </Section>
+
       <PluginTrustModal
         plugin={pendingTrustPlugin()}
         onConfirm={confirmTrustPlugin}
@@ -2128,22 +2188,19 @@ function AccountsPane() {
               <DialogHeader
                 icon="trash"
                 tone="destructive"
-                title={zhEn(`卸载「${plugin().name}」？`, `Uninstall "${plugin().name}"?`)}
-                description={zhEn(
-                  "将从本地扩展目录中移除此 OJ 插件。你随时可以通过「添加 OJ…」重新安装。",
-                  "This removes the OJ plugin from your local directory. You can reinstall it anytime via Add OJ.",
-                )}
+                title={t("plugin.uninstall.title", { name: plugin().name })}
+                description={t("plugin.uninstall.desc")}
               />
               <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: SPACE[8] }}>
                 <Btn
                   testID="plugin-uninstall-cancel"
-                  label={zhEn("取消", "Cancel")}
+                  label={t("common.cancel")}
                   variant="outline"
                   onPress={() => pendingUninstall.set(undefined)}
                 />
                 <Btn
                   testID="plugin-uninstall-confirm"
-                  label={zhEn("卸载", "Uninstall")}
+                  label={t("oj.accounts.uninstall")}
                   variant="danger"
                   onPress={() => {
                     const target = plugin();
@@ -2340,22 +2397,6 @@ export function AppearancePane(props: {
             </View>
           </View>
         </SectionRow>
-      </View>
-
-      <View
-        testID="settings-appearance-sidebar-section"
-        class="border-t border-border"
-        style={{ marginTop: SPACE[8], paddingTop: SPACE[32], gap: SPACE[16] }}
-      >
-        <View style={{ gap: SPACE[4] }}>
-          <Text style={TYPE.heading} class="text-foreground">
-            {t("settings.nav.sidebar")}
-          </Text>
-          <Text style={TYPE.caption} class="text-secondary-foreground">
-            {t("settings.navLayout.desc")}
-          </Text>
-        </View>
-        <NavLayoutPane />
       </View>
 
       <EditorTypographySection />
@@ -2669,7 +2710,26 @@ export function AboutPane(props?: { devShell?: boolean }) {
 
 export function SettingsView(props: { active?: boolean } = {}) {
   const isActive = () => props.active ?? true;
-  const navItems = computed(() => orderedSettingsNavItems(spaceHidden("authoring")));
+  const searchQuery = signal("");
+  const authoringHidden = () => spaceHidden("authoring");
+  const navGroups = computed(() => groupedSettingsNavItems(authoringHidden()));
+  const navItems = computed(() => orderedSettingsNavItems(authoringHidden()));
+
+  const trimmedQuery = computed(() => searchQuery().trim());
+  const isSearching = computed(() => trimmedQuery().length > 0);
+  const searchHits = computed(() => searchSettingsEntries(trimmedQuery(), authoringHidden()));
+  const matchingSectionSet = computed(() => new Set(searchHits().map((h) => h.section)));
+
+  const visibleNavGroups = computed(() => {
+    if (!isSearching()) return navGroups();
+    const matched = matchingSectionSet();
+    return navGroups()
+      .map((group) => ({
+        ...group,
+        items: group.items.filter((it) => matched.has(it.id)),
+      }))
+      .filter((group) => group.items.length > 0);
+  });
 
   effect(() => {
     const items = navItems();
@@ -2678,12 +2738,23 @@ export function SettingsView(props: { active?: boolean } = {}) {
     }
   });
 
+  effect(() => {
+    if (!isSearching()) return;
+    const hits = searchHits();
+    if (hits.length > 0 && !matchingSectionSet().has(settingsSection())) {
+      settingsSection.set(hits[0]!.section);
+    }
+  });
+
   const active = () => settingsSection();
-  const activeIndex = () => Math.max(0, navItems().findIndex((it) => it.id === active()));
+  const selectFirstSearchHit = () => {
+    const first = searchHits()[0];
+    if (first) settingsSection.set(first.section);
+  };
 
   return (
     <View style={{ flex: 1, flexDirection: "row" }} class="bg-card">
-      {/* Left section rail (no redundant "设置" header per D-6 & D-8) */}
+      {/* Left section rail: search input + 4 workflow domain groups */}
       {/* token-exempt: the settings section rail is a fixed narrow nav list, not a collapsible Sidebar */}
       <View
         style={{
@@ -2694,65 +2765,186 @@ export function SettingsView(props: { active?: boolean } = {}) {
         }}
         class="border-border bg-card"
       >
-        <View style={{ flex: 1, paddingTop: SPACE[12], paddingLeft: SPACE[8], paddingRight: SPACE[8], paddingBottom: SPACE[8] }}>
-          <View style={{ gap: NAV_ITEM_GAP }}>
-            <View
-              class="bg-accent"
-              style={{
-                position: "absolute",
-                left: 0,
-                right: 0,
-                top: 0,
-                height: NAV_ITEM_HEIGHT,
-                borderRadius: RADIUS.sm,
-                transform: `translateY(${activeIndex() * (NAV_ITEM_HEIGHT + NAV_ITEM_GAP)}px)`,
-                ...indicatorTransition(),
+        <View
+          style={{
+            paddingTop: SPACE[12],
+            paddingLeft: SPACE[8],
+            paddingRight: SPACE[8],
+            paddingBottom: SPACE[8],
+          }}
+        >
+          <View
+            class="border border-border bg-card focus-within:border-primary"
+            style={{
+              height: CONTROL.lg,
+              borderRadius: RADIUS.md,
+              paddingLeft: SPACE[8],
+              paddingRight: SPACE[4],
+              flexDirection: "row",
+              alignItems: "center",
+              gap: SPACE[6],
+            }}
+          >
+            <Icon name="search" size="sm" tone="muted-foreground" />
+            <Input
+              testID="settings-search-input"
+              value={searchQuery()}
+              placeholder={t("settings.search.placeholder")}
+              autoCapitalize="none"
+              autoCorrect={false}
+              onChange={(e) => searchQuery.set(e.value)}
+              onSubmit={selectFirstSearchHit}
+              onKeyDown={(e) => {
+                if (e.key === "Escape" && searchQuery().length > 0) {
+                  searchQuery.set("");
+                }
               }}
+              class="flex-1 min-w-0 bg-transparent text-foreground placeholder:text-muted-foreground"
+              style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }}
             />
-            <Each of={navItems()} key={(it) => it.id}>
-              {(item) => {
-                const selected = () => active() === item().id;
-                return (
-                  <View
-                    testID={`settings-nav-${item().id}`}
-                    onPress={() => settingsSection.set(item().id)}
-                    class={selected() ? FOCUS_RING : `hover:bg-muted active:bg-accent ${FOCUS_RING}`}
-                    style={{
-                      height: NAV_ITEM_HEIGHT,
-                      paddingLeft: SPACE[12],
-                      paddingRight: SPACE[12],
-                      borderRadius: RADIUS.sm,
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: SPACE[8],
-                      ...colorTransition(),
-                    }}
-                  >
-                    <Icon
-                      name={item().icon}
-                      size="md"
-                      tone={selected() ? "foreground" : "muted-foreground"}
-                    />
+            <If when={searchQuery().length > 0}>
+              <IconBtn
+                testID="settings-search-clear"
+                icon="x"
+                size="sm"
+                tone="muted-foreground"
+                tooltip={tip(t("settings.search.clear"))}
+                onPress={() => searchQuery.set("")}
+              />
+            </If>
+          </View>
+        </View>
+
+        <Scroll smoothWheel style={{ flex: 1 }}>
+          <View
+            testID="settings-nav-list"
+            style={{
+              paddingLeft: SPACE[8],
+              paddingRight: SPACE[8],
+              paddingBottom: SPACE[12],
+              gap: SPACE[16],
+            }}
+          >
+            <If
+              when={!isSearching() || visibleNavGroups().length > 0}
+              else={
+                <View testID="settings-search-empty" style={{ paddingLeft: SPACE[8], paddingRight: SPACE[8], paddingTop: SPACE[8] }}>
+                  <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-muted-foreground">
+                    {t("settings.search.empty")}
+                  </Text>
+                </View>
+              }
+            >
+              <Each of={visibleNavGroups()} key={(g) => g.id}>
+                {(group) => (
+                  <View testID={`settings-nav-group-${group().id}`} style={{ gap: SPACE[4] }}>
                     <Text
                       style={{
-                        flex: 1,
-                        minWidth: 0,
-                        fontSize: FONT_SIZE.body,
-                        lineHeight: LINE_HEIGHT.body,
-                        fontWeight: selected() ? FONT_WEIGHT.semibold : FONT_WEIGHT.regular,
+                        paddingLeft: SPACE[8],
+                        paddingRight: SPACE[8],
+                        fontSize: FONT_SIZE.micro,
+                        lineHeight: LINE_HEIGHT.micro,
+                        fontWeight: FONT_WEIGHT.semibold,
+                        letterSpacing: 0.6,
+                        textTransform: "uppercase",
                         numberOfLines: 1,
                         textOverflow: "ellipsis",
                       }}
-                      class={selected() ? "text-foreground" : "text-secondary-foreground"}
+                      class="text-muted-foreground"
                     >
-                      {t(item().labelKey)}
+                      {t(group().labelKey)}
                     </Text>
+                    <View style={{ gap: SPACE[2] }}>
+                      <Each of={group().items} key={(it) => it.id}>
+                        {(item) => {
+                          const selected = () => active() === item().id;
+                          const sectionHits = () =>
+                            isSearching() ? searchHits().filter((h) => h.section === item().id) : [];
+                          return (
+                            <View style={{ gap: SPACE[2] }}>
+                              <View
+                                testID={`settings-nav-${item().id}`}
+                                onPress={() => settingsSection.set(item().id)}
+                                class={
+                                  selected()
+                                    ? `bg-accent ${FOCUS_RING}`
+                                    : `hover:bg-muted active:bg-accent ${FOCUS_RING}`
+                                }
+                                style={{
+                                  height: NAV_ITEM_HEIGHT,
+                                  paddingLeft: SPACE[8],
+                                  paddingRight: SPACE[8],
+                                  borderRadius: RADIUS.sm,
+                                  flexDirection: "row",
+                                  alignItems: "center",
+                                  gap: SPACE[8],
+                                  ...colorTransition(),
+                                }}
+                              >
+                                <Icon
+                                  name={item().icon}
+                                  size="md"
+                                  tone={selected() ? "foreground" : "muted-foreground"}
+                                />
+                                <Text
+                                  style={{
+                                    flex: 1,
+                                    minWidth: 0,
+                                    fontSize: FONT_SIZE.body,
+                                    lineHeight: LINE_HEIGHT.body,
+                                    fontWeight: selected() ? FONT_WEIGHT.semibold : FONT_WEIGHT.regular,
+                                    numberOfLines: 1,
+                                    textOverflow: "ellipsis",
+                                  }}
+                                  class={selected() ? "text-foreground" : "text-secondary-foreground"}
+                                >
+                                  {t(item().labelKey)}
+                                </Text>
+                              </View>
+                              <If when={sectionHits().length > 0}>
+                                <View style={{ paddingLeft: SPACE[20], gap: SPACE[2] }}>
+                                  <Each of={sectionHits()} key={(h) => h.id}>
+                                    {(hit) => (
+                                      <View
+                                        testID={`settings-search-hit-${hit().id}`}
+                                        onPress={() => settingsSection.set(hit().section)}
+                                        class={`hover:bg-muted ${FOCUS_RING}`}
+                                        style={{
+                                          paddingLeft: SPACE[8],
+                                          paddingRight: SPACE[8],
+                                          paddingTop: SPACE[2],
+                                          paddingBottom: SPACE[2],
+                                          borderRadius: RADIUS.xs,
+                                          ...colorTransition(),
+                                        }}
+                                      >
+                                        <Text
+                                          style={{
+                                            fontSize: FONT_SIZE.micro,
+                                            lineHeight: LINE_HEIGHT.micro,
+                                            numberOfLines: 1,
+                                            textOverflow: "ellipsis",
+                                          }}
+                                          class="text-muted-foreground"
+                                        >
+                                          {t(hit().labelKey)}
+                                        </Text>
+                                      </View>
+                                    )}
+                                  </Each>
+                                </View>
+                              </If>
+                            </View>
+                          );
+                        }}
+                      </Each>
+                    </View>
                   </View>
-                );
-              }}
-            </Each>
+                )}
+              </Each>
+            </If>
           </View>
-        </View>
+        </Scroll>
       </View>
 
       {/* Right detail pane: full-width Scroll (scrollbar flush right) with centered 680px reading column (S4: no redundant page header) */}
@@ -2771,14 +2963,17 @@ export function SettingsView(props: { active?: boolean } = {}) {
             <If when={active() === "workspace"}>
               <WorkspacePane active={isActive()} />
             </If>
+            <If when={active() === "navigation"}>
+              <NavigationPane />
+            </If>
             <If when={active() === "layout"}>
               <LayoutPane active={isActive()} />
             </If>
-            <If when={active() === "toolchain"}>
-              <ToolchainPane />
-            </If>
             <If when={active() === "practice"}>
               <PracticePane />
+            </If>
+            <If when={active() === "toolchain"}>
+              <ToolchainPane active={isActive()} />
             </If>
             <If when={active() === "accounts"}>
               <AccountsPane />
