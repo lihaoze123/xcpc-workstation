@@ -3610,6 +3610,33 @@ impl Preview {
             })
     }
 
+    /// Scoped binding lookup for a single board contest (used by board and VP views).
+    pub fn training_contest_binding(&self, contest_id: String) -> JsonReportResultJs {
+        self.app.training_contest_binding(contest_id).into()
+    }
+
+    /// Async scoped binding lookup for a single board contest so opening a contest never blocks the UI thread.
+    pub async fn training_contest_binding_async(
+        this: Instance<Self>,
+        contest_id: String,
+    ) -> JsonReportResultJs {
+        if this.is_disposed() {
+            return JsonReportResultJs {
+                ok: false,
+                error: Some("Preview disposed".to_owned()),
+                ..Default::default()
+            };
+        }
+        let state = this.with(|p| p.app.state.clone());
+        blocking(move || state.training_contest_binding(&contest_id).into())
+            .await
+            .unwrap_or_else(|e| JsonReportResultJs {
+                ok: false,
+                error: Some(format!("training_contest_binding_async task failed: {e}")),
+                ..Default::default()
+            })
+    }
+
     /// Sets a 做题 problem's status by key (`board:<contest>/<label>` or a loose problem's key).
     pub fn training_practice_set_status(&self, key: String, status: String) -> ActionResult {
         self.app.training_practice_set_status(key, status).into()

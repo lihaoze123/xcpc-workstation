@@ -22,7 +22,6 @@ import { noteCount } from "../notes/notesBridge";
 import { showErrorToast, showToast } from "../Toast";
 import { CONTROL, FONT_SIZE, FONT_WEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
 import { BindUrlModal, type BindTarget, type ParsedBindContestReport } from "../training/BindUrlModal";
-import type { PracticeView } from "../training/types";
 import {
   adjustVpElapsed,
   attachVpSession,
@@ -48,7 +47,7 @@ import {
   vpRemainingSeconds,
 } from "./infoLogic";
 import { isPodiumMedal, medalAccentStyle, medalLabel, StandingsTable, type PinnedRowConfig } from "./StandingsTable";
-import type { BoardRunStatus, BoardStandings, VpFinishSummary, VpRun, VpSession } from "./types";
+import type { BoardRunStatus, BoardStandings, ContestBindingView, VpFinishSummary, VpRun, VpSession } from "./types";
 
 const SPEEDS = [1, 2, 5, 10] as const;
 const PROGRESS_H = 3;
@@ -98,48 +97,64 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
   });
 
   let standingsRequestSeq = 0;
+  let bindingRequestSeq = 0;
 
   function loadBoundProblemUrls(contestId: string | undefined, immediateReport?: ParsedBindContestReport | null) {
+    const seq = ++bindingRequestSeq;
     if (!contestId) {
       problemUrls.set({});
       boundContestUrl.set("");
       return;
-    }
-    try {
-      const res = preview.trainingPractice();
-      if (res.ok && res.reportJson) {
-        const view = JSON.parse(res.reportJson) as PracticeView;
-        const group = view.vp_groups.find((g) => g.contest_id === contestId);
-        if (group) {
-          const map: Record<string, string> = {};
-          for (const p of [...group.problems, ...(group.in_contest_ac ?? []), ...group.removed]) {
-            if (p.label && p.url) map[p.label] = p.url;
-          }
-          problemUrls.set(map);
-          boundContestUrl.set(group.binding_url?.trim() ?? "");
-          return;
-        }
-      }
-    } catch {
-      // Headless tests or no workspace open: fall through.
     }
     if (immediateReport !== undefined) {
       const binding = immediateReport?.binding;
       if (!binding) {
         problemUrls.set({});
         boundContestUrl.set("");
-        return;
+      } else {
+        const map: Record<string, string> = {};
+        for (const [label, entry] of Object.entries(binding.problems ?? {})) {
+          if (entry.url) map[label] = entry.url;
+        }
+        problemUrls.set(map);
+        boundContestUrl.set(binding.url?.trim() ?? "");
       }
-      const map: Record<string, string> = {};
-      for (const [label, entry] of Object.entries(binding.problems ?? {})) {
-        if (entry.url) map[label] = entry.url;
+    }
+    if (typeof preview.trainingContestBindingAsync !== "function") {
+      if (immediateReport === undefined) {
+        problemUrls.set({});
+        boundContestUrl.set("");
       }
-      problemUrls.set(map);
-      boundContestUrl.set(binding.url?.trim() ?? "");
       return;
     }
-    problemUrls.set({});
-    boundContestUrl.set("");
+    void preview
+      .trainingContestBindingAsync(contestId)
+      .then((res) => {
+        if (seq !== bindingRequestSeq) return;
+        if (res.ok && res.reportJson) {
+          const view = JSON.parse(res.reportJson) as ContestBindingView | null;
+          if (view) {
+            const map: Record<string, string> = {};
+            for (const p of view.problems) {
+              if (p.label && p.url) map[p.label] = p.url;
+            }
+            problemUrls.set(map);
+            boundContestUrl.set(view.binding_url?.trim() ?? "");
+            return;
+          }
+        }
+        if (immediateReport === undefined) {
+          problemUrls.set({});
+          boundContestUrl.set("");
+        }
+      })
+      .catch(() => {
+        if (seq !== bindingRequestSeq) return;
+        if (immediateReport === undefined) {
+          problemUrls.set({});
+          boundContestUrl.set("");
+        }
+      });
   }
 
   /** `syncClock` only on first load: later reloads must not pull the running clock back to its last saved value. */

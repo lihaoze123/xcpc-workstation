@@ -162,6 +162,9 @@ pub struct BoardContestSummary {
     pub meta: BoardContestMeta,
     pub data_cached_at: Option<i64>,
     pub is_cached: bool,
+    /// Per-problem on-site solve counts persisted when board data is cached.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub solved_counts: Option<Vec<usize>>,
 }
 
 /// Query parameters for listing indexed board contests.

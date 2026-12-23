@@ -47,6 +47,51 @@ struct TeamScore {
     last_ac_seconds: u64,
 }
 
+/// Computes per-problem on-site solve counts across all real teams within `duration_seconds`,
+/// matching `compute_standings(data, &StandingsOptions::default()).problem_stats[i].solved_count`
+/// without sorting or computing ranks/medals.
+pub fn compute_problem_solved_counts(data: &BoardContestData) -> Vec<usize> {
+    let duration = data.meta.duration_seconds;
+    let problem_count = data
+        .meta
+        .problem_count
+        .max(data.meta.problem_labels.len())
+        .max(
+            data.runs
+                .iter()
+                .map(|r| r.problem_index + 1)
+                .max()
+                .unwrap_or(0),
+        );
+    if problem_count == 0 {
+        return Vec::new();
+    }
+    let team_count = data.teams.len();
+    let mut team_id_to_slot: HashMap<&str, usize> = HashMap::with_capacity(team_count);
+    for (slot, team) in data.teams.iter().enumerate() {
+        team_id_to_slot.insert(team.team_id.as_str(), slot);
+    }
+    let mut solved_cells = vec![false; team_count * problem_count];
+    let mut counts = vec![0usize; problem_count];
+    for run in &data.runs {
+        if run.timestamp_seconds > duration
+            || run.problem_index >= problem_count
+            || !run.status.is_accepted()
+        {
+            continue;
+        }
+        let Some(&slot) = team_id_to_slot.get(run.team_id.as_str()) else {
+            continue;
+        };
+        let cell_idx = slot * problem_count + run.problem_index;
+        if !solved_cells[cell_idx] {
+            solved_cells[cell_idx] = true;
+            counts[run.problem_index] += 1;
+        }
+    }
+    counts
+}
+
 fn resolve_freeze(data: &BoardContestData, apply_freeze: bool) -> (u64, bool) {
     let freeze_start = data
         .meta

@@ -24,7 +24,7 @@ use crate::wiki_model::{
 };
 
 pub const DB_FILENAME: &str = "info.db";
-pub const SCHEMA_VERSION: i32 = 11;
+pub const SCHEMA_VERSION: i32 = 12;
 
 const MIGRATION_V7_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS wiki_doc_registry (
@@ -76,6 +76,10 @@ const MIGRATION_V10_DROPPED_VP_COLUMNS: [&str; 2] = ["oj_bindings_json", "synced
 /// are, without conversion.
 const MIGRATION_V11_SQL: &str = "DROP TABLE IF EXISTS wiki_notes;";
 const MIGRATION_V11_DROPPED_VP_COLUMNS: [&str; 1] = ["notes_md"];
+
+/// Persist per-problem on-site solve counts alongside cached board metadata so practice views
+/// do not need to decompress `.json.gz` board archives on steady-state loads.
+const MIGRATION_V12_SQL: &str = "ALTER TABLE board_contests ADD COLUMN solved_counts_json TEXT;";
 
 const MIGRATION_V5_SQL: &str = "ALTER TABLE info_sources ADD COLUMN filter_json TEXT;";
 
@@ -431,6 +435,20 @@ impl InfoDb {
                 }
             }
             tx.pragma_update(None, "user_version", 11)?;
+            tx.commit()?;
+            version = 11;
+        }
+
+        if version < 12 {
+            let tx = self.conn.transaction()?;
+            let existing: Vec<String> = tx
+                .prepare("SELECT name FROM pragma_table_info('board_contests')")?
+                .query_map([], |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            if !existing.iter().any(|c| c == "solved_counts_json") {
+                tx.execute_batch(MIGRATION_V12_SQL)?;
+            }
+            tx.pragma_update(None, "user_version", 12)?;
             tx.commit()?;
         }
 
@@ -2018,8 +2036,21 @@ impl InfoDb {
         Ok(rows > 0)
     }
 
-    /// Clear `data_cached_at` and `data_blob_path` on all `board_contests` and return
-    /// the previous blob paths for disk cleanup. Never touches `vp_sessions` or `vp_runs`.
+    pub fn set_board_contest_solved_counts(
+        &self,
+        contest_id: &str,
+        solved_counts: &[usize],
+    ) -> Result<bool> {
+        let json = serde_json::to_string(solved_counts)?;
+        let rows = self.conn.execute(
+            "UPDATE board_contests SET solved_counts_json = ?2 WHERE id = ?1",
+            params![contest_id, json],
+        )?;
+        Ok(rows > 0)
+    }
+
+    /// Clear `data_cached_at`, `data_blob_path`, and `solved_counts_json` on all `board_contests`
+    /// and return the previous blob paths for disk cleanup. Never touches `vp_sessions` or `vp_runs`.
     pub fn clear_board_contest_cache_refs(&self) -> Result<Vec<String>> {
         let mut stmt = self.conn.prepare(
             "SELECT data_blob_path FROM board_contests WHERE data_blob_path IS NOT NULL",
@@ -2028,7 +2059,7 @@ impl InfoDb {
             .query_map([], |row| row.get(0))?
             .collect::<std::result::Result<Vec<_>, _>>()?;
         self.conn.execute(
-            "UPDATE board_contests SET data_cached_at = NULL, data_blob_path = NULL",
+            "UPDATE board_contests SET data_cached_at = NULL, data_blob_path = NULL, solved_counts_json = NULL",
             [],
         )?;
         Ok(paths)
@@ -2044,7 +2075,7 @@ impl InfoDb {
                 r#"
                 SELECT id, source_id, title, year, start_time,
                        duration_seconds, frozen_seconds, problem_count,
-                       meta_json, data_cached_at, data_blob_path
+                       meta_json, data_cached_at, data_blob_path, solved_counts_json
                 FROM board_contests
                 WHERE id = ?1
                 "#,
@@ -2067,7 +2098,7 @@ impl InfoDb {
             r#"
             SELECT id, source_id, title, year, start_time,
                    duration_seconds, frozen_seconds, problem_count,
-                   meta_json, data_cached_at, data_blob_path
+                   meta_json, data_cached_at, data_blob_path, solved_counts_json
             FROM board_contests
             ORDER BY COALESCE(year, 0) DESC, COALESCE(start_time, 0) DESC, title ASC
             "#,
@@ -2812,11 +2843,15 @@ fn row_to_board_contest(
     let meta_json: String = row.get(8)?;
     let data_cached_at: Option<i64> = row.get(9)?;
     let data_blob_path: Option<String> = row.get(10)?;
+    let solved_counts_json: Option<String> = row.get(11)?;
 
     let meta: BoardContestMeta = match serde_json::from_str(&meta_json) {
         Ok(m) => m,
         Err(e) => return Ok(Err(InfoError::Json(e))),
     };
+    let solved_counts = solved_counts_json
+        .as_deref()
+        .and_then(|s| serde_json::from_str::<Vec<usize>>(s).ok());
 
     let summary = BoardContestSummary {
         id,
@@ -2830,6 +2865,7 @@ fn row_to_board_contest(
         meta,
         data_cached_at,
         is_cached: data_cached_at.is_some() && data_blob_path.is_some(),
+        solved_counts,
     };
     Ok(Ok((summary, data_blob_path)))
 }

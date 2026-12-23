@@ -225,6 +225,23 @@ export interface BoardContestSummary {
   meta: BoardContestMeta;
   data_cached_at?: number | null;
   is_cached: boolean;
+  solved_counts?: number[] | null;
+}
+
+export interface ContestBindingProblem {
+  key: string;
+  label: string;
+  url?: string | null;
+  platform?: string | null;
+  problem_key?: string | null;
+  title?: string | null;
+  manual_binding: boolean;
+}
+
+export interface ContestBindingView {
+  contest_id: string;
+  binding_url?: string | null;
+  problems: ContestBindingProblem[];
 }
 
 export interface BoardProblemCell {
