@@ -19,6 +19,7 @@ import {
   type InputRef,
 } from "nsh";
 import { Input, TextView, type RichNodeViewProps } from "nsh/base";
+import { t } from "../i18n";
 import { MONO, popoverShadow } from "../theme";
 import {
   anchorOrigin,
@@ -32,7 +33,7 @@ import {
   SPACE,
   type AnchorPlacement,
 } from "../tokens";
-import { edText, rectToBounds } from "./types";
+import { rectToBounds } from "./types";
 
 const INLINE_MATH_CLASSES = {
   root: "text-foreground m-0 p-0",
@@ -265,7 +266,7 @@ export function InlineMathNodeView(props: RichNodeViewProps) {
             }}
             class="text-muted-foreground"
           >
-            {edText("行内公式", "Inline math")}
+            {t("editor.math.inlineLabel")}
           </Text>
         }
       >
@@ -329,7 +330,7 @@ export function InlineMathNodeView(props: RichNodeViewProps) {
                 }}
                 testID="inline-math-input"
                 value={draft()}
-                placeholder={edText("输入公式…", "Formula…")}
+                placeholder={t("editor.math.inlinePlaceholder")}
                 autoCapitalize="none"
                 autoCorrect={false}
                 submitBehavior="submit"
@@ -574,7 +575,7 @@ export function BlockMathNodeView(props: RichNodeViewProps) {
               testID="block-math-input"
               value={draft()}
               multiline
-              placeholder={edText("输入公式…", "Enter formula…")}
+              placeholder={t("editor.math.blockPlaceholder")}
               autoCapitalize="none"
               autoCorrect={false}
               onChange={(e) => draft.set(e.value)}

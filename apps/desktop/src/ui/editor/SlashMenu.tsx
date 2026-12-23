@@ -25,6 +25,7 @@ import {
   type RichNodeJSON,
   type RichRange,
 } from "nsh/base";
+import { en, t, zhCN, type MessageKey } from "../i18n";
 import { Icon, type IconName } from "../Icon";
 import { FOCUS_RING, TruncText } from "../kit";
 import {
@@ -47,15 +48,13 @@ import {
   ROW,
   SPACE,
 } from "../tokens";
-import { edText, type SlashScope } from "./types";
+import type { SlashScope } from "./types";
 
 export interface RichSlashItem {
   readonly id: string;
   readonly scope: SlashScope;
-  readonly labelZh: string;
-  readonly labelEn: string;
-  readonly descZh: string;
-  readonly descEn: string;
+  readonly labelKey: MessageKey;
+  readonly descKey: MessageKey;
   readonly keywords: readonly string[];
   readonly icon?: IconName;
   readonly badge?: string;
@@ -66,10 +65,8 @@ const GENERAL_ITEMS: readonly RichSlashItem[] = [
   {
     id: "h1",
     scope: "general",
-    labelZh: "一级标题",
-    labelEn: "Heading 1",
-    descZh: "大节标题",
-    descEn: "Top-level heading",
+    labelKey: "editor.slash.h1.label",
+    descKey: "editor.slash.h1.desc",
     keywords: ["h1", "heading1", "title", "一级标题", "标题", "biaoti", "bt"],
     badge: "H1",
     tint: "neutral",
@@ -77,10 +74,8 @@ const GENERAL_ITEMS: readonly RichSlashItem[] = [
   {
     id: "h2",
     scope: "general",
-    labelZh: "二级标题",
-    labelEn: "Heading 2",
-    descZh: "章节标题",
-    descEn: "Section heading",
+    labelKey: "editor.slash.h2.label",
+    descKey: "editor.slash.h2.desc",
     keywords: ["h2", "heading2", "section", "二级标题", "章节", "zhangjie", "zj"],
     badge: "H2",
     tint: "neutral",
@@ -88,10 +83,8 @@ const GENERAL_ITEMS: readonly RichSlashItem[] = [
   {
     id: "h3",
     scope: "general",
-    labelZh: "三级标题",
-    labelEn: "Heading 3",
-    descZh: "小节子标题",
-    descEn: "Subsection heading",
+    labelKey: "editor.slash.h3.label",
+    descKey: "editor.slash.h3.desc",
     keywords: ["h3", "heading3", "subheading", "三级标题", "子标题", "zibiaoti", "zbt"],
     badge: "H3",
     tint: "neutral",
@@ -99,10 +92,8 @@ const GENERAL_ITEMS: readonly RichSlashItem[] = [
   {
     id: "ul",
     scope: "general",
-    labelZh: "无序列表",
-    labelEn: "Bullet list",
-    descZh: "项目符号列表",
-    descEn: "Bulleted list",
+    labelKey: "editor.slash.ul.label",
+    descKey: "editor.slash.ul.desc",
     keywords: ["ul", "bullet", "list", "无序列表", "列表", "liebiao", "lb"],
     icon: "list",
     tint: "neutral",
@@ -110,10 +101,8 @@ const GENERAL_ITEMS: readonly RichSlashItem[] = [
   {
     id: "ol",
     scope: "general",
-    labelZh: "有序列表",
-    labelEn: "Ordered list",
-    descZh: "数字编号列表",
-    descEn: "Numbered list",
+    labelKey: "editor.slash.ol.label",
+    descKey: "editor.slash.ol.desc",
     keywords: ["ol", "ordered", "numbered", "list", "有序列表", "有序", "youxu", "yx"],
     icon: "listOrdered",
     tint: "neutral",
@@ -121,10 +110,8 @@ const GENERAL_ITEMS: readonly RichSlashItem[] = [
   {
     id: "taskList",
     scope: "general",
-    labelZh: "任务清单",
-    labelEn: "Task list",
-    descZh: "可勾选待办事项",
-    descEn: "Checkable to-do list",
+    labelKey: "editor.slash.taskList.label",
+    descKey: "editor.slash.taskList.desc",
     keywords: ["task", "todo", "checkbox", "checklist", "任务清单", "待办", "renwu", "daiban"],
     icon: "checkCheck",
     tint: "emerald",
@@ -132,10 +119,8 @@ const GENERAL_ITEMS: readonly RichSlashItem[] = [
   {
     id: "quote",
     scope: "general",
-    labelZh: "引用",
-    labelEn: "Blockquote",
-    descZh: "引用或摘要段落",
-    descEn: "Quoted text block",
+    labelKey: "editor.slash.quote.label",
+    descKey: "editor.slash.quote.desc",
     keywords: ["quote", "blockquote", "引用", "yinyong", "yy"],
     badge: "❝",
     tint: "neutral",
@@ -143,10 +128,8 @@ const GENERAL_ITEMS: readonly RichSlashItem[] = [
   {
     id: "cpp",
     scope: "general",
-    labelZh: "代码块",
-    labelEn: "Code block",
-    descZh: "C++ 语法代码围栏",
-    descEn: "Fenced C++ code block",
+    labelKey: "editor.slash.cpp.label",
+    descKey: "editor.slash.cpp.desc",
     keywords: ["cpp", "c++", "code", "codeblock", "代码块", "代码", "daima", "dm"],
     icon: "squareCode",
     tint: "indigo",
@@ -154,10 +137,8 @@ const GENERAL_ITEMS: readonly RichSlashItem[] = [
   {
     id: "blockMath",
     scope: "general",
-    labelZh: "块级公式",
-    labelEn: "Block math",
-    descZh: "独立行间 LaTeX 公式",
-    descEn: "Centered display LaTeX formula",
+    labelKey: "editor.slash.blockMath.label",
+    descKey: "editor.slash.blockMath.desc",
     keywords: ["math", "formula", "equation", "latex", "$$", "块级公式", "公式", "gongshi", "gs"],
     icon: "sigma",
     tint: "ochre",
@@ -165,10 +146,8 @@ const GENERAL_ITEMS: readonly RichSlashItem[] = [
   {
     id: "cases",
     scope: "general",
-    labelZh: "分段函数",
-    labelEn: "Piecewise (cases)",
-    descZh: "LaTeX cases 分段公式",
-    descEn: "LaTeX cases environment",
+    labelKey: "editor.slash.cases.label",
+    descKey: "editor.slash.cases.desc",
     keywords: ["cases", "piecewise", "分段函数", "分段", "fenduan", "fd", "math"],
     badge: "{",
     tint: "ochre",
@@ -176,10 +155,8 @@ const GENERAL_ITEMS: readonly RichSlashItem[] = [
   {
     id: "matrix",
     scope: "general",
-    labelZh: "矩阵",
-    labelEn: "Matrix (bmatrix)",
-    descZh: "LaTeX bmatrix 矩阵",
-    descEn: "LaTeX bmatrix environment",
+    labelKey: "editor.slash.matrix.label",
+    descKey: "editor.slash.matrix.desc",
     keywords: ["matrix", "bmatrix", "矩阵", "juzhen", "jz", "math"],
     badge: "[ ]",
     tint: "ochre",
@@ -187,10 +164,8 @@ const GENERAL_ITEMS: readonly RichSlashItem[] = [
   {
     id: "table",
     scope: "general",
-    labelZh: "表格",
-    labelEn: "Table",
-    descZh: "可编辑原生表格",
-    descEn: "Editable native table",
+    labelKey: "editor.slash.table.label",
+    descKey: "editor.slash.table.desc",
     keywords: ["table", "grid", "表格", "biaoge", "bg"],
     icon: "table",
     tint: "emerald",
@@ -198,10 +173,8 @@ const GENERAL_ITEMS: readonly RichSlashItem[] = [
   {
     id: "image",
     scope: "general",
-    labelZh: "图片",
-    labelEn: "Image",
-    descZh: "从本地选择并插入图片",
-    descEn: "Pick and insert an image",
+    labelKey: "editor.slash.image.label",
+    descKey: "editor.slash.image.desc",
     keywords: ["image", "img", "pic", "picture", "figure", "图片", "插入图片", "tupian", "tp"],
     icon: "image",
     tint: "amber",
@@ -209,10 +182,8 @@ const GENERAL_ITEMS: readonly RichSlashItem[] = [
   {
     id: "hr",
     scope: "general",
-    labelZh: "分割线",
-    labelEn: "Divider",
-    descZh: "水平分隔线",
-    descEn: "Horizontal rule",
+    labelKey: "editor.slash.hr.label",
+    descKey: "editor.slash.hr.desc",
     keywords: ["hr", "divider", "rule", "line", "---", "分割线", "分隔线", "fengexian", "fgx"],
     icon: "minus",
     tint: "neutral",
@@ -223,10 +194,8 @@ const AUTHORING_ITEMS: readonly RichSlashItem[] = [
   {
     id: "subtasks",
     scope: "authoring",
-    labelZh: "子任务评分表",
-    labelEn: "Subtasks table",
-    descZh: "带分值与限制的子任务表",
-    descEn: "Subtask scoring & constraints table",
+    labelKey: "editor.slash.subtasks.label",
+    descKey: "editor.slash.subtasks.desc",
     keywords: ["subtask", "subtasks", "score", "子任务评分表", "子任务", "zirenwu", "zrw"],
     icon: "listPlus",
     tint: "teal",
@@ -234,10 +203,8 @@ const AUTHORING_ITEMS: readonly RichSlashItem[] = [
   {
     id: "hint",
     scope: "authoring",
-    labelZh: "提示章节",
-    labelEn: "Note section",
-    descZh: "插入提示二级标题与正文",
-    descEn: "Insert Note heading and body",
+    labelKey: "editor.slash.hint.label",
+    descKey: "editor.slash.hint.desc",
     keywords: ["hint", "note", "提示章节", "提示", "tishi", "ts"],
     icon: "info",
     tint: "teal",
@@ -245,10 +212,8 @@ const AUTHORING_ITEMS: readonly RichSlashItem[] = [
   {
     id: "interaction",
     scope: "authoring",
-    labelZh: "交互章节",
-    labelEn: "Interaction section",
-    descZh: "插入交互协议二级标题",
-    descEn: "Insert Interaction heading",
+    labelKey: "editor.slash.interaction.label",
+    descKey: "editor.slash.interaction.desc",
     keywords: ["interaction", "interactive", "protocol", "交互章节", "交互", "jiaohu", "jh"],
     icon: "bot",
     tint: "violet",
@@ -256,10 +221,8 @@ const AUTHORING_ITEMS: readonly RichSlashItem[] = [
   {
     id: "typst",
     scope: "authoring",
-    labelZh: "原始 Typst 块",
-    labelEn: "Raw Typst block",
-    descZh: "嵌入原始 Typst 排版或矢量图",
-    descEn: "Fenced raw Typst code block",
+    labelKey: "editor.slash.customLayout.label",
+    descKey: "editor.slash.customLayout.desc",
     keywords: ["typst", "raw", "vector", "diagram", "原始", "yst"],
     icon: "code",
     tint: "sky",
@@ -277,7 +240,7 @@ export function filterSlashItems(items: readonly RichSlashItem[], query: string)
   if (!q) return [...items];
   return items.filter((item) => {
     if (item.id.toLowerCase().startsWith(q)) return true;
-    if (item.labelZh.toLowerCase().includes(q) || item.labelEn.toLowerCase().includes(q)) return true;
+    if (zhCN[item.labelKey].toLowerCase().includes(q) || en[item.labelKey].toLowerCase().includes(q)) return true;
     return item.keywords.some((kw) => kw.toLowerCase().startsWith(q));
   });
 }
@@ -601,7 +564,7 @@ export function SlashMenu(props: {
                       }}
                       class="text-foreground"
                     >
-                      {edText(item().labelZh, item().labelEn)}
+                      {t(item().labelKey)}
                     </TruncText>
                     <TruncText
                       style={{
@@ -612,7 +575,7 @@ export function SlashMenu(props: {
                       }}
                       class="text-muted-foreground"
                     >
-                      {edText(item().descZh, item().descEn)}
+                      {t(item().descKey)}
                     </TruncText>
                   </View>
                 </View>

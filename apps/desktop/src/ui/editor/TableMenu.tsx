@@ -16,6 +16,7 @@ import {
   type RichEditorSession,
   type RichEditorTableMenu,
 } from "nsh/base";
+import { t, type MessageKey } from "../i18n";
 import { Icon, type IconName } from "../Icon";
 import { FOCUS_RING } from "../kit";
 import { popoverShadow } from "../theme";
@@ -32,13 +33,11 @@ import {
   SPACE,
   type AnchorPlacement,
 } from "../tokens";
-import { edText } from "./types";
 
 type TableMenuAction =
   | {
       id: string;
-      labelZh: string;
-      labelEn: string;
+      labelKey: MessageKey;
       icon: IconName;
       destructive?: boolean;
       command: () => RichCommand;
@@ -46,21 +45,21 @@ type TableMenuAction =
   | { separator: true; id: string };
 
 const ROW_ACTIONS: readonly TableMenuAction[] = [
-  { id: "row-before", labelZh: "在上方插入行", labelEn: "Insert row above", icon: "chevronUp", command: addRowBefore },
-  { id: "row-after", labelZh: "在下方插入行", labelEn: "Insert row below", icon: "chevronDown", command: addRowAfter },
-  { id: "header-row", labelZh: "切换表头行", labelEn: "Toggle header row", icon: "heading", command: toggleHeaderRow },
+  { id: "row-before", labelKey: "editor.table.rowBefore", icon: "chevronUp", command: addRowBefore },
+  { id: "row-after", labelKey: "editor.table.rowAfter", icon: "chevronDown", command: addRowAfter },
+  { id: "header-row", labelKey: "editor.table.headerRow", icon: "heading", command: toggleHeaderRow },
   { separator: true, id: "sep-row" },
-  { id: "delete-row", labelZh: "删除此行", labelEn: "Delete row", icon: "trash", destructive: true, command: deleteRow },
-  { id: "delete-table", labelZh: "删除表格", labelEn: "Delete table", icon: "trash", destructive: true, command: deleteTable },
+  { id: "delete-row", labelKey: "editor.table.deleteRow", icon: "trash", destructive: true, command: deleteRow },
+  { id: "delete-table", labelKey: "editor.table.deleteTable", icon: "trash", destructive: true, command: deleteTable },
 ];
 
 const COL_ACTIONS: readonly TableMenuAction[] = [
-  { id: "col-before", labelZh: "在左侧插入列", labelEn: "Insert column left", icon: "arrowLeft", command: addColumnBefore },
-  { id: "col-after", labelZh: "在右侧插入列", labelEn: "Insert column right", icon: "arrowRight", command: addColumnAfter },
-  { id: "header-col", labelZh: "切换表头列", labelEn: "Toggle header column", icon: "heading", command: toggleHeaderColumn },
+  { id: "col-before", labelKey: "editor.table.colBefore", icon: "arrowLeft", command: addColumnBefore },
+  { id: "col-after", labelKey: "editor.table.colAfter", icon: "arrowRight", command: addColumnAfter },
+  { id: "header-col", labelKey: "editor.table.headerCol", icon: "heading", command: toggleHeaderColumn },
   { separator: true, id: "sep-col" },
-  { id: "delete-col", labelZh: "删除此列", labelEn: "Delete column", icon: "trash", destructive: true, command: deleteColumn },
-  { id: "delete-table", labelZh: "删除表格", labelEn: "Delete table", icon: "trash", destructive: true, command: deleteTable },
+  { id: "delete-col", labelKey: "editor.table.deleteCol", icon: "trash", destructive: true, command: deleteColumn },
+  { id: "delete-table", labelKey: "editor.table.deleteTable", icon: "trash", destructive: true, command: deleteTable },
 ];
 
 const MENU_MIN_WIDTH = 176;
@@ -154,7 +153,7 @@ export function TableMenu(props: {
                   }}
                   class={item().destructive ? "text-destructive" : "text-foreground"}
                 >
-                  {edText(item().labelZh, item().labelEn)}
+                  {t(item().labelKey)}
                 </Text>
               </View>
             );

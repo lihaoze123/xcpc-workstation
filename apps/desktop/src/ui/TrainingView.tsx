@@ -39,7 +39,7 @@ import {
 } from "./store";
 import { showToast } from "./Toast";
 import { AchievementsPane } from "./training/AchievementsPane";
-import { isEn, zhEn } from "./training/locale";
+import { isEn } from "./training/locale";
 import { loadContestCalendar } from "./info/ScheduleView";
 import { ManualLogModal } from "./training/ManualLogModal";
 import { NewProblemModal } from "./training/NewProblemModal";
@@ -811,7 +811,7 @@ export function TrainingView(props: TrainingViewProps) {
     syncing.set(true);
     showToast({
       tone: "info",
-      text: zhEn("正在同步…", "Syncing…"),
+      text: t("training.sync.inProgress"),
       durationMs: 60_000,
     });
     try {
@@ -824,7 +824,7 @@ export function TrainingView(props: TrainingViewProps) {
       const totalSubs = platforms.reduce((acc, p) => acc + p.submissionsSynced, 0);
       const failed = platforms.filter((p) => !p.ok);
       if (platforms.length === 0) {
-        showToast({ tone: "info", text: zhEn("先填写账号", "Configure an account first") });
+        showToast({ tone: "info", text: t("training.sync.configureFirst") });
       } else if (failed.length > 0) {
         showToast({
           tone: "issues",
@@ -835,8 +835,8 @@ export function TrainingView(props: TrainingViewProps) {
       } else {
         const fallbackText =
           totalSubs > 0
-            ? zhEn(`已同步，新增 ${totalSubs} 条提交`, `Synced, ${totalSubs} new submissions`)
-            : zhEn("已是最新", "Already up to date");
+            ? t("training.sync.addedSubmissions", { count: totalSubs })
+            : t("training.sync.upToDate");
         const progRes = await loadProgression({ notifyNew: true });
         if (!progRes.toasted) {
           showToast({ tone: "success", text: fallbackText });

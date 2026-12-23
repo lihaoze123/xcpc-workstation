@@ -5,7 +5,7 @@
 import { cleanup, Clipboard, colorScheme, computed, effect, keymap, Scroll, signal, Text, View } from "nsh";
 import { Editor, Input, ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import type { PreviewRequest } from "xcpc-workstation/native";
-import { edText, RichMarkdownEditor, SourceModeToggle, type RichMarkdownEditorRef } from "../editor";
+import { RichMarkdownEditor, SourceModeToggle, type RichMarkdownEditorRef } from "../editor";
 import { Icon } from "../Icon";
 import { t, type MessageKey } from "../i18n";
 import { Btn, Chip, createTransientFlag, IconBtn, Segmented, tip, TruncText } from "../kit";
@@ -508,10 +508,7 @@ export function SnippetStudio(props: { active: boolean }) {
                     sourceMode={editorSourceMode()}
                     readOnly={info().readOnly || tab() !== "notes"}
                     active={() => props.active && tab() === "notes"}
-                    placeholder={edText(
-                      "输入算法说明、复杂度分析与易错点… 输入 / 插入块",
-                      "Write algorithm notes, complexity, or tips… Type / for blocks",
-                    )}
+                    placeholder={t("snippets.studio.notesPlaceholder")}
                     class="bg-card"
                     style={{ flex: 1 }}
                     onRef={(r) => {

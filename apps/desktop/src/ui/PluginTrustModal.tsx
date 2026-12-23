@@ -4,10 +4,10 @@
 
 import { Text, View } from "nsh";
 import type { PluginSummaryJs } from "xcpc-workstation/native";
+import { t } from "./i18n";
 import { Btn } from "./kit";
 import { DialogHeader, Modal } from "./Modal";
 import { MONO } from "./theme";
-import { zhEn } from "./training/locale";
 import { FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE } from "./tokens";
 
 export function PluginTrustModal(props: {
@@ -78,25 +78,13 @@ export function PluginTrustModal(props: {
             tone="foreground"
             title={
               isBatch()
-                ? zhEn(
-                    `信任并启用这 ${targetList().length} 个扩展？`,
-                    `Trust and enable these ${targetList().length} extensions?`,
-                  )
-                : zhEn(
-                    `信任并启用「${targetList()[0]!.name}」？`,
-                    `Trust and enable "${targetList()[0]!.name}"?`,
-                  )
+                ? t("plugin.trust.batchTitle", { count: targetList().length })
+                : t("plugin.trust.singleTitle", { name: targetList()[0]!.name })
             }
             description={
               isBatch()
-                ? zhEn(
-                    "已合并以下扩展请求的全部权限，确认后将一次性信任并启用：",
-                    "Combined permissions requested by these extensions. Confirm once to trust and enable all:",
-                  )
-                : zhEn(
-                    "该插件在启用前需要你的明确确认，请核对以下权限：",
-                    "Review the permissions requested by this plugin before enabling it:",
-                  )
+                ? t("plugin.trust.batchDesc")
+                : t("plugin.trust.singleDesc")
             }
           />
 
@@ -104,7 +92,7 @@ export function PluginTrustModal(props: {
             <If when={isBatch()}>
               <View testID="plugin-trust-batch-list" style={{ gap: SPACE[6] }}>
                 <Text style={{ fontSize: FONT_SIZE.caption, fontWeight: FONT_WEIGHT.semibold }} class="text-secondary-foreground">
-                  {zhEn("包含的扩展", "Included extensions")}
+                  {t("plugin.trust.includedExtensions")}
                 </Text>
                 <View style={{ flexDirection: "row", flexWrap: "wrap", gap: SPACE[6] }}>
                   <Each of={targetList()} key={(p) => p.id}>
@@ -129,7 +117,7 @@ export function PluginTrustModal(props: {
             <If when={mergedDomains().length > 0}>
               <View testID="plugin-trust-domains" style={{ gap: SPACE[6] }}>
                 <Text style={{ fontSize: FONT_SIZE.caption, fontWeight: FONT_WEIGHT.semibold }} class="text-secondary-foreground">
-                  {zhEn("请求访问的网络域名", "Requested network domains")}
+                  {t("ext.missing.networkDomains")}
                 </Text>
                 <View style={{ flexDirection: "row", flexWrap: "wrap", gap: SPACE[6] }}>
                   <Each of={mergedDomains()} key={(d) => d}>
@@ -150,7 +138,7 @@ export function PluginTrustModal(props: {
 
             <If when={anyWorkspaceRead()}>
               <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-secondary-foreground">
-                {zhEn("请求只读访问当前工作区文件。", "Requests read-only access to the current workspace.")}
+                {t("ext.missing.workspaceRead")}
               </Text>
             </If>
 
@@ -161,20 +149,14 @@ export function PluginTrustModal(props: {
                 style={{ borderRadius: RADIUS.md, padding: SPACE[12] }}
               >
                 <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption, fontWeight: FONT_WEIGHT.semibold }} class="text-destructive">
-                  {zhEn(
-                    "请求向当前工作区写入题目、样例与算法模板（不可删除现有文件或修改冻结比赛）。",
-                    "Requests write access to create or update problems, samples, and snippets in the current workspace (cannot delete files or modify frozen contests).",
-                  )}
+                  {t("ext.missing.workspaceWrite")}
                 </Text>
               </View>
             </If>
 
             <If when={mergedCredentials().length > 0}>
               <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-secondary-foreground">
-                {zhEn(
-                  `请求读写凭据：${mergedCredentials().join("、")}`,
-                  `Requests credential access: ${mergedCredentials().join(", ")}`,
-                )}
+                {t("plugin.trust.credentials", { list: mergedCredentials().join(t("plugin.trust.listSep")) })}
               </Text>
             </If>
           </View>
@@ -182,13 +164,13 @@ export function PluginTrustModal(props: {
           <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: SPACE[8] }}>
             <Btn
               testID="plugin-trust-cancel"
-              label={zhEn("取消", "Cancel")}
+              label={t("common.cancel")}
               variant="outline"
               onPress={props.onCancel}
             />
             <Btn
               testID="plugin-trust-confirm"
-              label={isBatch() ? zhEn("全部信任并启用", "Trust & Enable All") : zhEn("信任并启用", "Trust & Enable")}
+              label={isBatch() ? t("plugin.trust.confirmAll") : t("plugin.trust.confirmSingle")}
               variant="primary"
               onPress={handleConfirm}
             />

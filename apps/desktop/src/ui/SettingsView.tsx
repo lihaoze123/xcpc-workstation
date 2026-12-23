@@ -90,7 +90,6 @@ import {
 } from "./store";
 import { showToast } from "./Toast";
 import { formatPluginError } from "./tools/pluginErrors";
-import { zhEn } from "./training/locale";
 import {
   editorialTemplates,
   encodeSingleOptionPatch,
@@ -1990,7 +1989,7 @@ function AccountsPane() {
     if (res.ok) {
       showToast({
         tone: "success",
-        text: zhEn(`已信任并启用「${plugin.name}」`, `Trusted and enabled "${plugin.name}"`),
+        text: t("plugin.toast.trustedAndEnabled", { name: plugin.name }),
       });
     } else if (res.error) {
       showToast({ tone: "issues", text: formatPluginError(res.error) });
@@ -2002,7 +2001,7 @@ function AccountsPane() {
     pendingTrustPlugin.set(undefined);
     showToast({
       tone: "info",
-      text: zhEn("插件已安装，待确认信任后可用", "Plugin installed; awaiting trust confirmation"),
+      text: t("plugin.toast.installedAwaitingTrust"),
     });
   };
 
@@ -2012,17 +2011,17 @@ function AccountsPane() {
       if (plugin.isLinked) {
         showToast({
           tone: "info",
-          text: zhEn(`已取消开发链接「${plugin.name}」`, `Unlinked "${plugin.name}"`),
+          text: t("plugin.toast.unlinked", { name: plugin.name }),
         });
       } else if (isOverridesBuiltin(plugin)) {
         showToast({
           tone: "success",
-          text: zhEn(`已恢复内置版本「${plugin.name}」`, `Restored built-in "${plugin.name}"`),
+          text: t("plugin.toast.restoredBuiltin", { name: plugin.name }),
         });
       } else {
         showToast({
           tone: "info",
-          text: zhEn(`已卸载「${plugin.name}」`, `Uninstalled "${plugin.name}"`),
+          text: t("plugin.toast.uninstalled", { name: plugin.name }),
         });
       }
       syncOverviewFromStore(true);
@@ -2130,22 +2129,19 @@ function AccountsPane() {
               <DialogHeader
                 icon="trash"
                 tone="destructive"
-                title={zhEn(`卸载「${plugin().name}」？`, `Uninstall "${plugin().name}"?`)}
-                description={zhEn(
-                  "将从本地扩展目录中移除此 OJ 插件。你随时可以通过「添加 OJ…」重新安装。",
-                  "This removes the OJ plugin from your local directory. You can reinstall it anytime via Add OJ.",
-                )}
+                title={t("plugin.uninstall.title", { name: plugin().name })}
+                description={t("plugin.uninstall.desc")}
               />
               <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: SPACE[8] }}>
                 <Btn
                   testID="plugin-uninstall-cancel"
-                  label={zhEn("取消", "Cancel")}
+                  label={t("common.cancel")}
                   variant="outline"
                   onPress={() => pendingUninstall.set(undefined)}
                 />
                 <Btn
                   testID="plugin-uninstall-confirm"
-                  label={zhEn("卸载", "Uninstall")}
+                  label={t("oj.accounts.uninstall")}
                   variant="danger"
                   onPress={() => {
                     const target = plugin();
