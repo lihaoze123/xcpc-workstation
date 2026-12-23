@@ -31,23 +31,22 @@ pub use crate::types::{
     ColdStartSnapshotJs, ContestDetailJs, ContestItemDetailJs, ContestMetaPatchJs, ContestStatsJs,
     CreateProblemFromUrlResultJs, DetectedCompilerJs, DialogLabelsJs, ExportBookStatusJs,
     ExportOjResultJs, ExportPluginResultJs, FreezeResultJs, FuzzyHitJs, GroupSummaryJs,
-    IngestProblemRequestJs, IngestProblemResultJs, InstallPluginResultJs, JsonReportResultJs,
-    LimitsJs, ManualLogResultJs, MarkdownSpanJs, NormalizeDirtyResultJs, OverridePatchJs,
-    PackageBuildStatusJs, PackageCreateResultJs, PackageFileContentJs, PackageInitResultJs,
-    PackageInspectionResultJs, PackageWarningJs, PdfFreshnessJs, PickedFolder, PickedPathsJs,
-    PlatformSyncReportJs, PluginCredentialFieldJs, PluginKvResultJs, PluginPickFileResultJs,
-    PluginPickFilesResultJs, PluginPickedFileJs, PluginRenderPngResultJs, PluginRepoCatalogJs,
-    PluginRepoConfigJs, PluginSummaryJs, PluginUiHtmlJs, PluginWatchEventJs,
-    PluginWorkspaceResultJs, PluginsOverviewJs, PolygonImportResultJs, PreviewDiagnostic,
-    PreviewLayer, PreviewPage, PreviewRequest, PreviewResult, PreviewStart, PreviewView,
-    ProblemAssetJs, ProblemDetailJs, ProblemMetaPatchJs, ProblemSearchQuery, ProblemSourceJs,
-    ProblemSummaryJs, RepoCatalogResultJs, RepoFetchErrorJs, RepoPluginEntryJs,
-    RepoPluginPermissionJs, ResolvedProblemUrlJs, SamplePairJs, SavePackageFileResultJs,
-    SaveReportResultJs, SaveResult, SyncReportJs, TagCountJs, TestCasePreviewJs, ThemeColorEntryJs,
-    ThemeOverridesJs, ToolchainStatusJs, TraceExportResultJs, TraceStatusJs,
-    TrainingSubmissionsQueryJs, UnfreezeDiffResultJs, UnfreezeProblemDiffJs, VerifyPluginResultJs,
-    WatchEventJs, WebFetchRequestJs, WorkspaceContest, WorkspaceFacets, WorkspaceFile,
-    WorkspaceInfo, WorkspaceItem, WorkspaceProblem,
+    InstallPluginResultJs, JsonReportResultJs, LimitsJs, ManualLogResultJs, MarkdownSpanJs,
+    NormalizeDirtyResultJs, OverridePatchJs, PackageBuildStatusJs, PackageCreateResultJs,
+    PackageFileContentJs, PackageInitResultJs, PackageInspectionResultJs, PackageWarningJs,
+    PdfFreshnessJs, PickedFolder, PickedPathsJs, PlatformSyncReportJs, PluginCredentialFieldJs,
+    PluginKvResultJs, PluginPickFileResultJs, PluginPickFilesResultJs, PluginPickedFileJs,
+    PluginRenderPngResultJs, PluginRepoCatalogJs, PluginRepoConfigJs, PluginSummaryJs,
+    PluginUiHtmlJs, PluginWatchEventJs, PluginWorkspaceResultJs, PluginsOverviewJs,
+    PolygonImportResultJs, PreviewDiagnostic, PreviewLayer, PreviewPage, PreviewRequest,
+    PreviewResult, PreviewStart, PreviewView, ProblemAssetJs, ProblemDetailJs, ProblemMetaPatchJs,
+    ProblemSearchQuery, ProblemSourceJs, ProblemSummaryJs, RepoCatalogResultJs, RepoFetchErrorJs,
+    RepoPluginEntryJs, RepoPluginPermissionJs, ResolvedProblemUrlJs, SamplePairJs,
+    SavePackageFileResultJs, SaveReportResultJs, SaveResult, SyncReportJs, TagCountJs,
+    TestCasePreviewJs, ThemeColorEntryJs, ThemeOverridesJs, ToolchainStatusJs, TraceExportResultJs,
+    TraceStatusJs, TrainingSubmissionsQueryJs, UnfreezeDiffResultJs, UnfreezeProblemDiffJs,
+    VerifyPluginResultJs, WatchEventJs, WebFetchRequestJs, WorkspaceContest, WorkspaceFacets,
+    WorkspaceFile, WorkspaceInfo, WorkspaceItem, WorkspaceProblem,
 };
 
 /// The crate's UI set (`nsh.json` `"rust"`).
@@ -3419,12 +3418,6 @@ impl Preview {
         difficulty: Option<u32>,
     ) -> ActionResult {
         self.app.set_training_difficulty(keys, difficulty).into()
-    }
-
-    /// Ingests an external OJ problem (by URL or `(platform, problemKey)`) into the open
-    /// workspace, deduplicating by `[[source]]` and refreshing the workspace index.
-    pub fn training_ingest_problem(&self, req: IngestProblemRequestJs) -> IngestProblemResultJs {
-        self.app.training_ingest_problem(req.into()).into()
     }
 
     /// Records a manual training log entry (workspace check-in or standalone) into

@@ -1599,12 +1599,6 @@ impl AppController {
         self.state.set_training_difficulty(&keys, difficulty)
     }
 
-    /// Ingests an external OJ problem (by URL or `(platform, problemKey)`) into the open
-    /// workspace, deduplicating by `[[source]]` and refreshing the workspace index.
-    pub fn training_ingest_problem(&self, req: IngestProblemRequestJs) -> IngestProblemResultJs {
-        self.state.training_ingest_problem(req)
-    }
-
     /// Records a manual training log entry (workspace check-in or standalone) into
     /// `training/logs.jsonl`, optionally creating a linked library problem.
     /// 训练 → 做题: VP groups (status per problem) and loose problems.
