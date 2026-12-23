@@ -2516,3 +2516,462 @@ fn package_init_inspect_and_build_functional_grader_cli() {
     assert_eq!(bd_j["interactive"], true);
     assert_eq!(bd_j["grader"], "grader/grader.cpp");
 }
+
+#[test]
+fn cli_check_build_and_freeze_stage_profiles() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = xcpc_storage::init_workspace(dir.path()).unwrap();
+    ws.create_problem("stage-cli", "Stage CLI Problem").unwrap();
+    ws.write(
+        "problems/stage-cli/statement.md",
+        b"Compute $a + b$.\n\n## Input\n\nTwo integers.\n\n## Output\n\nOne integer.\n",
+    )
+    .unwrap();
+    ws.write("problems/stage-cli/samples/01.in", b"1 2\n")
+        .unwrap();
+    ws.write("problems/stage-cli/samples/01.ans", b"3\n")
+        .unwrap();
+    ws.write("problems/stage-cli/editorial.md", b"Print $a + b$.\n")
+        .unwrap();
+    ws.write(
+        "problems/stage-cli/solutions/std.cpp",
+        b"int main() { return 0; }\n",
+    )
+    .unwrap();
+    ws.write(
+        "problems/stage-cli/problem.toml",
+        b"title = \"Stage CLI Problem\"\n\n[limits]\ntime = \"1s\"\nmemory = \"256MiB\"\n\n[solutions.std]\nmain = true\nexpect = \"AC\"\n",
+    )
+    .unwrap();
+    ws.write(
+        "problems/stage-cli/validator.cpp",
+        b"int main() { return 0; }\n",
+    )
+    .unwrap();
+    ws.write(
+        "contests/stage-round/contest.toml",
+        b"name = \"Stage Round\"\n[[problem]]\nid = \"stage-cli\"\nlabel = \"A\"\n",
+    )
+    .unwrap();
+
+    // Seed a debug build report (`verified: false`).
+    let debug_hash = xcpc_judge::compute_package_hash(&ws, "stage-cli").unwrap();
+    let latest_path = xcpc_judge::report_path_for(&ws, "stage-cli");
+    fs::create_dir_all(latest_path.parent().unwrap()).unwrap();
+    let debug_report = xcpc_judge::BuildReport {
+        problem_id: "stage-cli".to_owned(),
+        package_hash: debug_hash,
+        mode: xcpc_judge::BuildMode::Debug,
+        verified: false,
+        ok: true,
+        subset: false,
+        built_at_epoch_secs: 1_700_000_000,
+        compiler: None,
+        checker: "wcmp".to_owned(),
+        interactive: false,
+        grader: None,
+        sample_grader: None,
+        grader_headers: Vec::new(),
+        runs: 1,
+        subtasks: Vec::new(),
+        total_score: None,
+        compile_failures: Vec::new(),
+        dirty_inputs: Vec::new(),
+        self_tests: Vec::new(),
+        tests: Vec::new(),
+        solutions: Vec::new(),
+        matrix: Vec::new(),
+        gates: Vec::new(),
+        safety_margin: xcpc_judge::SafetyMargin::default(),
+        diagnostics: Vec::new(),
+        repro_commands: Vec::new(),
+        next_steps: Vec::new(),
+    };
+    fs::write(
+        &latest_path,
+        serde_json::to_vec_pretty(&debug_report).unwrap(),
+    )
+    .unwrap();
+
+    // 1. Draft stage: `check` and `build` exit 0, emit PDF, and record `"stage": "draft"`.
+    let draft_check = run_xcpc(
+        Some(dir.path()),
+        &[
+            "--json",
+            "check",
+            "problem",
+            "stage-cli",
+            "--stage",
+            "draft",
+        ],
+        None,
+    );
+    assert_eq!(
+        draft_check.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&draft_check.stdout),
+        String::from_utf8_lossy(&draft_check.stderr)
+    );
+    let dc_j = parse_json_stdout(&draft_check);
+    assert_eq!(dc_j["ok"], true);
+    assert_eq!(dc_j["stage"], "draft");
+    assert!(
+        dc_j["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["code"] == "package_unverified" && d["severity"] == "warning"),
+        "expected warning package_unverified in draft: {dc_j}"
+    );
+
+    let draft_pdf = dir.path().join("draft.pdf");
+    let draft_build = run_xcpc(
+        Some(dir.path()),
+        &[
+            "--json",
+            "build",
+            "problem",
+            "stage-cli",
+            "--stage",
+            "draft",
+            "-o",
+            draft_pdf.to_str().unwrap(),
+        ],
+        None,
+    );
+    assert_eq!(
+        draft_build.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&draft_build.stdout),
+        String::from_utf8_lossy(&draft_build.stderr)
+    );
+    let db_j = parse_json_stdout(&draft_build);
+    assert_eq!(db_j["ok"], true);
+    assert_eq!(db_j["stage"], "draft");
+    assert!(draft_pdf.is_file());
+    assert!(fs::read(&draft_pdf).unwrap().starts_with(b"%PDF-"));
+
+    // 2. Draft stage still exits 1 on `missing_image` and Typst compile errors.
+    ws.write(
+        "problems/stage-cli/statement.md",
+        b"![missing](ghost.png)\n\n## Input\n\nx\n\n## Output\n\ny\n",
+    )
+    .unwrap();
+    let draft_missing_img = run_xcpc(
+        Some(dir.path()),
+        &[
+            "--json",
+            "check",
+            "problem",
+            "stage-cli",
+            "--stage",
+            "draft",
+        ],
+        None,
+    );
+    assert_eq!(draft_missing_img.status.code(), Some(1));
+    let dmi_j = parse_json_stdout(&draft_missing_img);
+    assert_eq!(dmi_j["ok"], false);
+    assert_eq!(dmi_j["stage"], "draft");
+    assert!(
+        dmi_j["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["code"] == "missing_image" && d["severity"] == "error")
+    );
+
+    // Typst compile error (unclosed math / broken raw Typst in preamble or statement).
+    ws.write(
+        "problems/stage-cli/statement.md",
+        b"Compute $a + b$.\n\n## Input\n\nx\n\n## Output\n\ny\n",
+    )
+    .unwrap();
+    ws.write("templates/preamble.typ", b"#let broken = (\n")
+        .unwrap();
+    let draft_typst_err = run_xcpc(
+        Some(dir.path()),
+        &[
+            "--json",
+            "check",
+            "problem",
+            "stage-cli",
+            "--stage",
+            "draft",
+        ],
+        None,
+    );
+    assert_eq!(draft_typst_err.status.code(), Some(1));
+    let dte_j = parse_json_stdout(&draft_typst_err);
+    assert_eq!(dte_j["ok"], false);
+    assert_eq!(dte_j["stage"], "draft");
+    fs::remove_file(dir.path().join("templates/preamble.typ")).unwrap();
+
+    // 3. Default (`ready`) exits 1 on `package_unverified` and records `"stage": "ready"`.
+    let ready_unverified = run_xcpc(
+        Some(dir.path()),
+        &["--json", "check", "problem", "stage-cli"],
+        None,
+    );
+    assert_eq!(ready_unverified.status.code(), Some(1));
+    let ru_j = parse_json_stdout(&ready_unverified);
+    assert_eq!(ru_j["ok"], false);
+    assert_eq!(ru_j["stage"], "ready");
+    assert!(
+        ru_j["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["code"] == "package_unverified" && d["severity"] == "error")
+    );
+
+    // Seed fresh strict verified report -> default `ready` exits 0.
+    seed_verified_report(dir.path(), "stage-cli");
+    let ready_ok = run_xcpc(
+        Some(dir.path()),
+        &["--json", "check", "problem", "stage-cli"],
+        None,
+    );
+    assert_eq!(ready_ok.status.code(), Some(0));
+    let ro_j = parse_json_stdout(&ready_ok);
+    assert_eq!(ro_j["ok"], true);
+    assert_eq!(ro_j["stage"], "ready");
+
+    // 4. Release stage & `contest freeze --strict`:
+    //    Seed sanitizer failure + tight AC/TLE margin + large test file + missing independent AC.
+    let hash_now = xcpc_judge::compute_package_hash(&ws, "stage-cli").unwrap();
+    let verified_path = xcpc_judge::verified_report_path_for(&ws, "stage-cli");
+    let mut bad_verified = debug_report.clone();
+    bad_verified.package_hash = hash_now.clone();
+    bad_verified.mode = xcpc_judge::BuildMode::Verify;
+    bad_verified.verified = true;
+    bad_verified.safety_margin = xcpc_judge::SafetyMargin {
+        time_limit_ms: 1000,
+        std_max_time_ms: 200,
+        std_time_ratio: 0.20,
+        slowest_ac_time_ms: Some(400),
+        fastest_tle_time_ms: Some(500),
+        ..Default::default()
+    };
+    fs::write(
+        &verified_path,
+        serde_json::to_vec_pretty(&bad_verified).unwrap(),
+    )
+    .unwrap();
+
+    let san_path = xcpc_judge::sanitizer_report_path_for(&ws, "stage-cli");
+    let san_fail = xcpc_judge::SanitizerReport {
+        problem_id: "stage-cli".to_owned(),
+        package_hash: hash_now,
+        status: xcpc_judge::SanitizerStatus::Failed,
+        ok: false,
+        subset: false,
+        checked_at_epoch_secs: 1_700_000_000,
+        compiler: None,
+        unsupported_reason: None,
+        relaxed_time_limit_ms: 5000,
+        compile_failures: Vec::new(),
+        targets: Vec::new(),
+        findings: vec![xcpc_judge::SanitizerFinding {
+            target: "std".to_owned(),
+            kind: xcpc_judge::SanitizerTargetKind::Solution,
+            test_index: Some(1),
+            test_name: Some("01".to_owned()),
+            summary: "UndefinedBehaviorSanitizer: signed-integer-overflow".to_owned(),
+            stack_summary: Vec::new(),
+            raw_stderr: String::new(),
+        }],
+        diagnostics: Vec::new(),
+        next_steps: Vec::new(),
+    };
+    fs::write(&san_path, serde_json::to_vec_pretty(&san_fail).unwrap()).unwrap();
+
+    // Create a large test file (>20 MiB) in build/problems/stage-cli/tests/01.in
+    let build_tests_dir = xcpc_judge::build_dir_for(&ws, "stage-cli").join("tests");
+    fs::create_dir_all(&build_tests_dir).unwrap();
+    let big_file = build_tests_dir.join("01.in");
+    let f = fs::File::create(&big_file).unwrap();
+    f.set_len(21 * 1024 * 1024).unwrap();
+
+    // `xcpc --read-only check contest stage-round --stage release --json` exits 1 with all failing codes.
+    let rel_check = run_xcpc(
+        Some(dir.path()),
+        &[
+            "--read-only",
+            "--json",
+            "check",
+            "contest",
+            "stage-round",
+            "--stage",
+            "release",
+        ],
+        None,
+    );
+    assert_eq!(rel_check.status.code(), Some(1));
+    let rc_j = parse_json_stdout(&rel_check);
+    assert_eq!(rc_j["ok"], false);
+    assert_eq!(rc_j["stage"], "release");
+    for code in [
+        "sanitizer_ub_found",
+        "tight_ac_tle_margin",
+        "large_test_file",
+        "missing_independent_ac",
+        "missing_wrong_solution",
+        "validator_self_test_missing",
+    ] {
+        assert!(
+            rc_j["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| d["code"] == code && d["severity"] == "error"),
+            "expected {code} in release check JSON: {rc_j}"
+        );
+    }
+
+    // `xcpc contest freeze stage-round --strict --json` exits 1 without touching disk.
+    let strict_fail = run_xcpc(
+        Some(dir.path()),
+        &["--json", "contest", "freeze", "stage-round", "--strict"],
+        None,
+    );
+    assert_eq!(strict_fail.status.code(), Some(1));
+    let sf_j = parse_json_stdout(&strict_fail);
+    assert_eq!(sf_j["frozen"], false);
+    assert_eq!(sf_j["stage"], "release");
+    assert!(!dir.path().join("contests/stage-round/snapshot").exists());
+
+    // 5. Resolve all release issues -> release check and `contest freeze --strict` exit 0.
+    fs::remove_file(&big_file).unwrap();
+    ws.write(
+        "problems/stage-cli/solutions/alt.cpp",
+        b"int main() { return 0; }\n",
+    )
+    .unwrap();
+    ws.write(
+        "problems/stage-cli/solutions/wa.cpp",
+        b"int main() { return 1; }\n",
+    )
+    .unwrap();
+    ws.write(
+        "problems/stage-cli/problem.toml",
+        b"title = \"Stage CLI Problem\"\n\n[limits]\ntime = \"1s\"\nmemory = \"256MiB\"\n\n[solutions.std]\nmain = true\nexpect = \"AC\"\n\n[solutions.alt]\nexpect = \"AC\"\n\n[solutions.wa]\nexpect = \"WA\"\n",
+    )
+    .unwrap();
+
+    let clean_hash = xcpc_judge::compute_package_hash(&ws, "stage-cli").unwrap();
+    let mut clean_verified = bad_verified;
+    clean_verified.package_hash = clean_hash.clone();
+    clean_verified.safety_margin = xcpc_judge::SafetyMargin {
+        time_limit_ms: 1000,
+        std_max_time_ms: 100,
+        std_time_ratio: 0.10,
+        slowest_ac_time_ms: Some(150),
+        fastest_tle_time_ms: Some(1000),
+        ..Default::default()
+    };
+    clean_verified.gates = vec![xcpc_judge::GateResult {
+        id: "validator".to_owned(),
+        title: "Validator".to_owned(),
+        status: xcpc_judge::GateStatus::Pass,
+        message: "ok".to_owned(),
+        file: None,
+    }];
+    fs::write(
+        &verified_path,
+        serde_json::to_vec_pretty(&clean_verified).unwrap(),
+    )
+    .unwrap();
+
+    let mut san_ok = san_fail;
+    san_ok.package_hash = clean_hash;
+    san_ok.status = xcpc_judge::SanitizerStatus::Passed;
+    san_ok.ok = true;
+    san_ok.findings.clear();
+    fs::write(&san_path, serde_json::to_vec_pretty(&san_ok).unwrap()).unwrap();
+
+    let rel_ok = run_xcpc(
+        Some(dir.path()),
+        &[
+            "--read-only",
+            "--json",
+            "check",
+            "contest",
+            "stage-round",
+            "--stage",
+            "release",
+        ],
+        None,
+    );
+    assert_eq!(
+        rel_ok.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&rel_ok.stdout),
+        String::from_utf8_lossy(&rel_ok.stderr)
+    );
+    let rok_j = parse_json_stdout(&rel_ok);
+    assert_eq!(rok_j["ok"], true);
+    assert_eq!(rok_j["stage"], "release");
+
+    let strict_ok = run_xcpc(
+        Some(dir.path()),
+        &["--json", "contest", "freeze", "stage-round", "--strict"],
+        None,
+    );
+    assert_eq!(
+        strict_ok.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&strict_ok.stdout),
+        String::from_utf8_lossy(&strict_ok.stderr)
+    );
+    let sok_j = parse_json_stdout(&strict_ok);
+    assert_eq!(sok_j["frozen"], true);
+    assert_eq!(sok_j["stage"], "release");
+
+    // 6. Invalid `--stage` values and missing workspaces exit 2.
+    let bad_stage = run_xcpc(
+        Some(dir.path()),
+        &["check", "problem", "stage-cli", "--stage", "invalid"],
+        None,
+    );
+    assert_eq!(bad_stage.status.code(), Some(2));
+
+    let bad_freeze_stage = run_xcpc(
+        Some(dir.path()),
+        &["contest", "freeze", "stage-round", "--stage", "draft"],
+        None,
+    );
+    assert_eq!(bad_freeze_stage.status.code(), Some(2));
+
+    let conflict_freeze = run_xcpc(
+        Some(dir.path()),
+        &[
+            "contest",
+            "freeze",
+            "stage-round",
+            "--stage",
+            "ready",
+            "--strict",
+        ],
+        None,
+    );
+    assert_eq!(conflict_freeze.status.code(), Some(2));
+
+    let missing_ws = run_xcpc(
+        Some(&dir.path().join("does-not-exist")),
+        &[
+            "--json",
+            "check",
+            "problem",
+            "stage-cli",
+            "--stage",
+            "draft",
+        ],
+        None,
+    );
+    assert_eq!(missing_ws.status.code(), Some(2));
+}

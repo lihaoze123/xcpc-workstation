@@ -583,7 +583,7 @@ impl ToolDispatcher {
         });
         if touches_statement_or_meta {
             let lint_opts = xcpc_lint::LintOptions {
-                skip_package_freshness: true,
+                stage: xcpc_domain::CheckStage::Draft,
                 ..xcpc_lint::LintOptions::default()
             };
             if let Ok(findings) = xcpc_lint::lint_problem(&self.ws, &id, &lint_opts)

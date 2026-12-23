@@ -24,7 +24,7 @@ pub use audit::{
     AuditLintFinding, AuditOptions, AuditRiskFlag, AuditRiskLevel, ContestAuditReport,
     ContestAuditSummary, DEFAULT_MAX_CUMULATIVE_STD_MS, DEFAULT_MAX_SINGLE_FILE_BYTES,
     ProblemAuditRow, ProblemLintSummary, SanitizerAuditStatus, SelfTestAuditStatus,
-    VerificationStatus, audit_contest, render_contest_audit_markdown,
+    VerificationStatus, audit_contest, audit_problem, render_contest_audit_markdown,
 };
 pub use build::{
     BatchBuildEvent, BatchBuildItemResult, BatchBuildItemStatus, BatchBuildReport, BuildOptions,

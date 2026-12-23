@@ -13,11 +13,11 @@ pulldown-cmark.workspace = true
 mitex.workspace = true
 xcpc-storage.workspace = true
 xcpc-lint.workspace = true
+xcpc-judge.workspace = true
 xcpc-engine.workspace = true
 serde.workspace = true
 
 [dev-dependencies]
-xcpc-judge.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 typst.workspace = true

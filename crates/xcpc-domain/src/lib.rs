@@ -53,6 +53,42 @@ impl Language {
     }
 }
 
+/// Composable quality gate stage for problem and contest checks, builds, and freezes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CheckStage {
+    /// Draft authoring stage: statement/media/Typst errors block, while unverified or
+    /// stale package builds are non-blocking warnings.
+    Draft,
+    /// Ready stage (default): requires fresh strict package verification in addition to
+    /// statement and compile checks.
+    #[default]
+    Ready,
+    /// Release stage: combines `Ready` checks with read-only contest/problem readiness
+    /// audit gating (sanitizer findings, timing margins, test sizes, solution coverage,
+    /// and validator/checker self-tests).
+    Release,
+}
+
+impl CheckStage {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CheckStage::Draft => "draft",
+            CheckStage::Ready => "ready",
+            CheckStage::Release => "release",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "draft" => Some(CheckStage::Draft),
+            "ready" => Some(CheckStage::Ready),
+            "release" => Some(CheckStage::Release),
+            _ => None,
+        }
+    }
+}
+
 /// One scalar or list value for a template schema option.
 ///
 /// Serializes naturally in both TOML and JSON (booleans, integers, floats, strings,
@@ -2958,5 +2994,23 @@ name = "grader_helper.py"
                 "expected err for export name {bad:?}"
             );
         }
+    }
+
+    #[test]
+    fn check_stage_serde_and_default() {
+        assert_eq!(CheckStage::default(), CheckStage::Ready);
+        for (stage, expected) in [
+            (CheckStage::Draft, "draft"),
+            (CheckStage::Ready, "ready"),
+            (CheckStage::Release, "release"),
+        ] {
+            assert_eq!(stage.as_str(), expected);
+            assert_eq!(CheckStage::parse(expected), Some(stage));
+            let json = serde_json::to_string(&stage).unwrap();
+            assert_eq!(json, format!("\"{expected}\""));
+            let back: CheckStage = serde_json::from_str(&json).unwrap();
+            assert_eq!(back, stage);
+        }
+        assert_eq!(CheckStage::parse("unknown"), None);
     }
 }

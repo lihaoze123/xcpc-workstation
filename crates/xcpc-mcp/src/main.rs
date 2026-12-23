@@ -100,11 +100,17 @@ enum Command {
         /// Also write the generated Typst source here.
         #[arg(long)]
         emit_typst: Option<PathBuf>,
+        /// Quality gate stage (`draft`, `ready`, or `release`; defaults to `ready`).
+        #[arg(long, value_enum, default_value_t = CliCheckStage::Ready)]
+        stage: CliCheckStage,
     },
     /// Typeset, run preflight lint, and report diagnostics, pages and overflows; write nothing.
     Check {
         #[command(flatten)]
         what: What,
+        /// Quality gate stage (`draft`, `ready`, or `release`; defaults to `ready`).
+        #[arg(long, value_enum, default_value_t = CliCheckStage::Ready)]
+        stage: CliCheckStage,
     },
     /// Typeset and render pages to PNG.
     Render {
@@ -1085,6 +1091,12 @@ enum ContestCommand {
     Freeze {
         /// Contest ID.
         id: String,
+        /// Quality gate stage (`ready` or `release`; defaults to `ready`).
+        #[arg(long, value_enum, conflicts_with = "strict")]
+        stage: Option<FreezeStage>,
+        /// Alias for `--stage release` (blocks freezing on readiness audit failures).
+        #[arg(long)]
+        strict: bool,
     },
     /// List differences between snapshot and library, then unfreeze a contest.
     Unfreeze {
@@ -1146,6 +1158,38 @@ struct What {
 enum TargetKind {
     Problem,
     Contest,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum CliCheckStage {
+    Draft,
+    Ready,
+    Release,
+}
+
+impl CliCheckStage {
+    fn into_stage(self) -> xcpc_domain::CheckStage {
+        match self {
+            CliCheckStage::Draft => xcpc_domain::CheckStage::Draft,
+            CliCheckStage::Ready => xcpc_domain::CheckStage::Ready,
+            CliCheckStage::Release => xcpc_domain::CheckStage::Release,
+        }
+    }
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum FreezeStage {
+    Ready,
+    Release,
+}
+
+impl FreezeStage {
+    fn into_stage(self) -> xcpc_domain::CheckStage {
+        match self {
+            FreezeStage::Ready => xcpc_domain::CheckStage::Ready,
+            FreezeStage::Release => xcpc_domain::CheckStage::Release,
+        }
+    }
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -1511,6 +1555,7 @@ fn run(cli: &Cli) -> Result<ExitCode, Fatal> {
             template,
             out,
             emit_typst,
+            stage,
         } => {
             let ws = open_workspace(cli)?;
             let doc_kind = if *editorial {
@@ -1519,6 +1564,7 @@ fn run(cli: &Cli) -> Result<ExitCode, Fatal> {
                 Kind::Statements
             };
             let doc_lang = language.map(Lang::into_language);
+            let check_stage = stage.into_stage();
             let mut engine = engine_with_plugins(&ws, &fonts(cli));
             match kind {
                 BuildKind::Problem | BuildKind::Contest => {
@@ -1537,13 +1583,14 @@ fn run(cli: &Cli) -> Result<ExitCode, Fatal> {
                         BuildKind::Contest => Target::Contest(id.clone()),
                         BuildKind::Problems => unreachable!(),
                     };
-                    let (compiled, doc, report) = publish::check_with_template(
+                    let (compiled, doc, report) = publish::check_with_stage_and_template(
                         &ws,
                         &mut engine,
                         &target,
                         doc_kind,
                         doc_lang,
                         None,
+                        check_stage,
                         template.as_deref(),
                     )?;
                     if let (Some(path), Some(doc)) = (emit_typst, doc.as_ref()) {
@@ -1595,7 +1642,8 @@ fn run(cli: &Cli) -> Result<ExitCode, Fatal> {
                             .with_context(|| format!("writing {}", path.display()))?;
                     }
                     engine.reset_files();
-                    let (compiled, report) = publish::compile(&mut engine, &doc);
+                    let (compiled, mut report) = publish::compile(&mut engine, &doc);
+                    report.stage = check_stage;
                     let mut outputs = Vec::new();
                     if let (Some(compiled), true) = (compiled, report.ok) {
                         let pdf = compiled
@@ -1607,17 +1655,18 @@ fn run(cli: &Cli) -> Result<ExitCode, Fatal> {
                 }
             }
         }
-        Command::Check { what } => {
+        Command::Check { what, stage } => {
             let ws = open_workspace(cli)?;
             let target = what.target();
             let mut engine = engine_with_plugins(&ws, &fonts(cli));
-            let (_, _, report) = publish::check(
+            let (_, _, report) = publish::check_with_stage(
                 &ws,
                 &mut engine,
                 &target,
                 what.kind(),
                 what.language(),
                 None,
+                stage.into_stage(),
             )?;
             Ok(finish(
                 cli,
@@ -6531,9 +6580,16 @@ fn run_contest(cli: &Cli, action: &ContestCommand) -> Result<ExitCode, Fatal> {
             }
             Ok(ExitCode::SUCCESS)
         }
-        ContestCommand::Freeze { id } => {
+        ContestCommand::Freeze { id, stage, strict } => {
             let mut engine = engine_with_plugins(&ws, &fonts(cli));
-            let outcome = publish::freeze_contest(&ws, &mut engine, id)?;
+            let check_stage = if *strict {
+                xcpc_domain::CheckStage::Release
+            } else {
+                stage
+                    .map(FreezeStage::into_stage)
+                    .unwrap_or(xcpc_domain::CheckStage::Ready)
+            };
+            let outcome = publish::freeze_contest_with_stage(&ws, &mut engine, id, check_stage)?;
             let mut report = outcome.report;
             report.ok = outcome.frozen;
             let out = FreezeOutput {

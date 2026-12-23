@@ -1618,3 +1618,299 @@ fn merged_pdf_over_26_problems_uses_numeric_labels() {
     assert!(bytes.unwrap().starts_with(b"%PDF-"));
     assert!(ws.list_contests().unwrap().is_empty());
 }
+
+#[test]
+fn check_stages_draft_ready_release_and_freeze_gating() {
+    use xcpc_domain::CheckStage;
+
+    let dir = tempfile::tempdir().unwrap();
+    let ws = xcpc_storage::init_workspace(dir.path()).unwrap();
+    ws.create_problem("stage-p", "Stage Problem").unwrap();
+    ws.write(
+        "problems/stage-p/statement.md",
+        b"Solve it.\n\n## Input\n\nOne integer.\n\n## Output\n\nOne integer.\n",
+    )
+    .unwrap();
+    ws.write("problems/stage-p/samples/01.in", b"1\n").unwrap();
+    ws.write("problems/stage-p/samples/01.ans", b"1\n").unwrap();
+    ws.write("problems/stage-p/editorial.md", b"Trivial.\n")
+        .unwrap();
+    ws.write(
+        "problems/stage-p/solutions/std.cpp",
+        b"int main() { return 0; }\n",
+    )
+    .unwrap();
+    ws.write(
+        "problems/stage-p/problem.toml",
+        b"title = \"Stage Problem\"\n\n[limits]\ntime = \"1s\"\nmemory = \"256MiB\"\n\n[solutions.std]\nmain = true\nexpect = \"AC\"\n",
+    )
+    .unwrap();
+    ws.write(
+        "problems/stage-p/validator.cpp",
+        b"int main() { return 0; }\n",
+    )
+    .unwrap();
+
+    // Seed a passing debug build report (`verified: false`) so the package is unverified.
+    let debug_hash = xcpc_judge::compute_package_hash(&ws, "stage-p").unwrap();
+    let latest_path = xcpc_judge::report_path_for(&ws, "stage-p");
+    std::fs::create_dir_all(latest_path.parent().unwrap()).unwrap();
+    let debug_report = xcpc_judge::BuildReport {
+        problem_id: "stage-p".to_owned(),
+        package_hash: debug_hash,
+        mode: xcpc_judge::BuildMode::Debug,
+        verified: false,
+        ok: true,
+        subset: false,
+        built_at_epoch_secs: 1_700_000_000,
+        compiler: None,
+        checker: "wcmp".to_owned(),
+        interactive: false,
+        grader: None,
+        sample_grader: None,
+        grader_headers: Vec::new(),
+        runs: 1,
+        subtasks: Vec::new(),
+        total_score: None,
+        compile_failures: Vec::new(),
+        dirty_inputs: Vec::new(),
+        self_tests: Vec::new(),
+        tests: Vec::new(),
+        solutions: Vec::new(),
+        matrix: Vec::new(),
+        gates: Vec::new(),
+        safety_margin: xcpc_judge::SafetyMargin::default(),
+        diagnostics: Vec::new(),
+        repro_commands: Vec::new(),
+        next_steps: Vec::new(),
+    };
+    std::fs::write(
+        &latest_path,
+        serde_json::to_vec_pretty(&debug_report).unwrap(),
+    )
+    .unwrap();
+
+    ws.write(
+        "contests/stage-c/contest.toml",
+        b"name = \"Stage Contest\"\n[[problem]]\nid = \"stage-p\"\nlabel = \"A\"\n",
+    )
+    .unwrap();
+    let mut engine = publish::engine(&ws, &FontOptions::from_env());
+
+    // 1. Draft stage passes on debug-built unverified package and downgrades package_unverified to warning.
+    let (compiled_draft, _, report_draft) = publish::check_with_stage(
+        &ws,
+        &mut engine,
+        &Target::Problem("stage-p".into()),
+        Kind::Statements,
+        None,
+        None,
+        CheckStage::Draft,
+    )
+    .unwrap();
+    assert_eq!(report_draft.stage, CheckStage::Draft);
+    assert!(
+        report_draft.ok,
+        "draft check should pass on unverified package: {:#?}",
+        report_draft.diagnostics
+    );
+    assert!(compiled_draft.is_some());
+    assert!(report_draft.diagnostics.iter().any(|d| {
+        d.code.as_deref() == Some(xcpc_lint::code::PACKAGE_UNVERIFIED) && d.severity == "warning"
+    }));
+
+    // 2. Ready stage (default) fails on package_unverified.
+    let (_, _, report_ready) = publish::check(
+        &ws,
+        &mut engine,
+        &Target::Problem("stage-p".into()),
+        Kind::Statements,
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(report_ready.stage, CheckStage::Ready);
+    assert!(!report_ready.ok);
+    assert!(report_ready.diagnostics.iter().any(|d| {
+        d.code.as_deref() == Some(xcpc_lint::code::PACKAGE_UNVERIFIED) && d.is_error()
+    }));
+
+    // 3. Seed a fresh strict verified report, but with release audit failures:
+    //    missing_independent_ac, missing_wrong_solution, tight_ac_tle_margin, sanitizer_ub_found,
+    //    and missing validator self-test.
+    let hash_ready = xcpc_judge::compute_package_hash(&ws, "stage-p").unwrap();
+    let verified_path = xcpc_judge::verified_report_path_for(&ws, "stage-p");
+    let mut verified_report = debug_report.clone();
+    verified_report.package_hash = hash_ready.clone();
+    verified_report.mode = xcpc_judge::BuildMode::Verify;
+    verified_report.verified = true;
+    verified_report.safety_margin = xcpc_judge::SafetyMargin {
+        time_limit_ms: 1000,
+        std_max_time_ms: 200,
+        std_time_ratio: 0.20,
+        slowest_ac_time_ms: Some(400),
+        fastest_tle_time_ms: Some(500),
+        ..Default::default()
+    };
+    std::fs::write(
+        &verified_path,
+        serde_json::to_vec_pretty(&verified_report).unwrap(),
+    )
+    .unwrap();
+
+    let san_path = xcpc_judge::sanitizer_report_path_for(&ws, "stage-p");
+    let san_report = xcpc_judge::SanitizerReport {
+        problem_id: "stage-p".to_owned(),
+        package_hash: hash_ready,
+        status: xcpc_judge::SanitizerStatus::Failed,
+        ok: false,
+        subset: false,
+        checked_at_epoch_secs: 1_700_000_000,
+        compiler: None,
+        unsupported_reason: None,
+        relaxed_time_limit_ms: 5000,
+        compile_failures: Vec::new(),
+        targets: Vec::new(),
+        findings: vec![xcpc_judge::SanitizerFinding {
+            target: "std".to_owned(),
+            kind: xcpc_judge::SanitizerTargetKind::Solution,
+            test_index: Some(1),
+            test_name: Some("01".to_owned()),
+            summary: "AddressSanitizer: heap-buffer-overflow".to_owned(),
+            stack_summary: Vec::new(),
+            raw_stderr: String::new(),
+        }],
+        diagnostics: Vec::new(),
+        next_steps: Vec::new(),
+    };
+    std::fs::write(&san_path, serde_json::to_vec_pretty(&san_report).unwrap()).unwrap();
+
+    // Ready passes now, while Release fails with all readiness audit codes!
+    let (_, _, report_ready_ok) = publish::check(
+        &ws,
+        &mut engine,
+        &Target::Contest("stage-c".into()),
+        Kind::Statements,
+        None,
+        None,
+    )
+    .unwrap();
+    assert!(
+        report_ready_ok.ok,
+        "ready should pass: {:#?}",
+        report_ready_ok.diagnostics
+    );
+
+    let (_, _, report_release_fail) = publish::check_with_stage(
+        &ws,
+        &mut engine,
+        &Target::Contest("stage-c".into()),
+        Kind::Statements,
+        None,
+        None,
+        CheckStage::Release,
+    )
+    .unwrap();
+    assert_eq!(report_release_fail.stage, CheckStage::Release);
+    assert!(!report_release_fail.ok);
+    for expected_code in [
+        "sanitizer_ub_found",
+        "tight_ac_tle_margin",
+        "missing_independent_ac",
+        "missing_wrong_solution",
+        "validator_self_test_missing",
+    ] {
+        assert!(
+            report_release_fail
+                .diagnostics
+                .iter()
+                .any(|d| d.code.as_deref() == Some(expected_code) && d.is_error()),
+            "expected error code {expected_code} in release diagnostics: {:#?}",
+            report_release_fail.diagnostics
+        );
+    }
+
+    // Release freeze refuses to freeze without touching disk.
+    let blocked_freeze =
+        publish::freeze_contest_with_stage(&ws, &mut engine, "stage-c", CheckStage::Release)
+            .unwrap();
+    assert!(!blocked_freeze.frozen);
+    assert_eq!(blocked_freeze.report.stage, CheckStage::Release);
+    assert!(!dir.path().join("contests/stage-c/snapshot").exists());
+    assert!(!ws.load_contest("stage-c").unwrap().meta.frozen);
+
+    // 4. Fix all release readiness issues -> Release check and freeze succeed!
+    ws.write(
+        "problems/stage-p/solutions/alt_ac.cpp",
+        b"int main() { return 0; }\n",
+    )
+    .unwrap();
+    ws.write(
+        "problems/stage-p/solutions/wrong_wa.cpp",
+        b"int main() { return 1; }\n",
+    )
+    .unwrap();
+    ws.write(
+        "problems/stage-p/problem.toml",
+        b"title = \"Stage Problem\"\n\n[limits]\ntime = \"1s\"\nmemory = \"256MiB\"\n\n[solutions.std]\nmain = true\nexpect = \"AC\"\n\n[solutions.alt_ac]\nexpect = \"AC\"\n\n[solutions.wrong_wa]\nexpect = \"WA\"\n",
+    )
+    .unwrap();
+
+    let clean_hash = xcpc_judge::compute_package_hash(&ws, "stage-p").unwrap();
+    verified_report.package_hash = clean_hash.clone();
+    verified_report.safety_margin = xcpc_judge::SafetyMargin {
+        time_limit_ms: 1000,
+        std_max_time_ms: 100,
+        std_time_ratio: 0.10,
+        slowest_ac_time_ms: Some(150),
+        fastest_tle_time_ms: Some(1000),
+        ..Default::default()
+    };
+    verified_report.gates = vec![xcpc_judge::GateResult {
+        id: "validator".to_owned(),
+        title: "Validator".to_owned(),
+        status: xcpc_judge::GateStatus::Pass,
+        message: "validator passed".to_owned(),
+        file: None,
+    }];
+    std::fs::write(
+        &verified_path,
+        serde_json::to_vec_pretty(&verified_report).unwrap(),
+    )
+    .unwrap();
+
+    let mut san_ok = san_report;
+    san_ok.package_hash = clean_hash;
+    san_ok.status = xcpc_judge::SanitizerStatus::Passed;
+    san_ok.ok = true;
+    san_ok.findings.clear();
+    std::fs::write(&san_path, serde_json::to_vec_pretty(&san_ok).unwrap()).unwrap();
+
+    let (_, _, report_release_prob_ok) = publish::check_with_stage(
+        &ws,
+        &mut engine,
+        &Target::Problem("stage-p".into()),
+        Kind::Statements,
+        None,
+        None,
+        CheckStage::Release,
+    )
+    .unwrap();
+    assert_eq!(report_release_prob_ok.stage, CheckStage::Release);
+    assert!(
+        report_release_prob_ok.ok,
+        "problem release check should pass: {:#?}",
+        report_release_prob_ok.diagnostics
+    );
+
+    let frozen_release =
+        publish::freeze_contest_with_stage(&ws, &mut engine, "stage-c", CheckStage::Release)
+            .unwrap();
+    assert!(
+        frozen_release.frozen,
+        "release freeze should succeed: {:#?}",
+        frozen_release.report.diagnostics
+    );
+    assert_eq!(frozen_release.report.stage, CheckStage::Release);
+    assert!(ws.load_contest("stage-c").unwrap().meta.frozen);
+}
