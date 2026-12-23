@@ -585,7 +585,7 @@ fn contest_freeze_and_unfreeze_confirmation_and_diffs() {
     );
     assert!(dir.path().join("contests/cup/snapshot").is_dir());
 
-    // 2. Interactive unfreeze with wrong confirmation -> prints diffs, exits 2, stays frozen!
+    // 2. Non-interactive unfreeze without `--yes` (piped stdin) -> prints diffs, exits 2, stays frozen!
     let wrong = run_xcpc(
         Some(dir.path()),
         &["contest", "unfreeze", "cup"],
@@ -595,29 +595,44 @@ fn contest_freeze_and_unfreeze_confirmation_and_diffs() {
     let wrong_stdout = String::from_utf8(wrong.stdout).unwrap();
     assert!(
         wrong_stdout.contains("A (p1)") && wrong_stdout.contains("statement changed"),
-        "expected p1 statement diff before prompt, got: {wrong_stdout}"
+        "expected p1 statement diff before guard, got: {wrong_stdout}"
     );
     assert!(
         wrong_stdout.contains("B (p2)") && wrong_stdout.contains("samples changed"),
-        "expected p2 samples diff before prompt, got: {wrong_stdout}"
+        "expected p2 samples diff before guard, got: {wrong_stdout}"
     );
     assert!(dir.path().join("contests/cup/snapshot").is_dir());
 
-    // 3. Interactive unfreeze with EOF -> exits 2 (`unconfirmed`), stays frozen!
+    // 3. Non-interactive `--json` unfreeze without `--yes` -> exits 2 (`unconfirmed`), empty stderr, stays frozen!
     let eof = run_xcpc(
         Some(dir.path()),
         &["--json", "contest", "unfreeze", "cup"],
         Some(""),
     );
     assert_eq!(eof.status.code(), Some(2));
-    assert_eq!(parse_json_stdout(&eof)["error"]["code"], "unconfirmed");
+    assert!(
+        eof.stderr.is_empty(),
+        "expected empty stderr in --json mode, got: {}",
+        String::from_utf8_lossy(&eof.stderr)
+    );
+    let eof_json = parse_json_stdout(&eof);
+    assert_eq!(eof_json["ok"], false);
+    assert_eq!(eof_json["error"]["code"], "unconfirmed");
     assert!(dir.path().join("contests/cup/snapshot").is_dir());
 
-    // 4. Interactive unfreeze with matching contest ID on stdin -> succeeds (exit 0)!
-    let confirmed = run_xcpc(
+    // 4. Piped stdin without a TTY still refuses even with matching contest ID; `--yes` succeeds (exit 0)!
+    let piped_match = run_xcpc(
         Some(dir.path()),
         &["contest", "unfreeze", "cup"],
         Some("cup\n"),
+    );
+    assert_eq!(piped_match.status.code(), Some(2));
+    assert!(dir.path().join("contests/cup/snapshot").is_dir());
+
+    let confirmed = run_xcpc(
+        Some(dir.path()),
+        &["contest", "unfreeze", "cup", "--yes"],
+        None,
     );
     assert_eq!(confirmed.status.code(), Some(0));
     let conf_stdout = String::from_utf8(confirmed.stdout).unwrap();
@@ -1161,11 +1176,12 @@ fn package_cli_init_build_strict_and_stress_end_to_end() {
     );
     assert_eq!(
         stress_out.status.code(),
-        Some(0),
+        Some(1),
         "stderr={}",
         String::from_utf8_lossy(&stress_out.stderr)
     );
     let sj = parse_json_stdout(&stress_out);
+    assert_eq!(sj["ok"], false);
     assert_eq!(sj["found_counterexample"], true);
     assert_eq!(sj["failing_solution"], "wa");
     assert_eq!(sj["saved_test_path"], "tests/stress-1.in");
@@ -1961,11 +1977,12 @@ fn cli_package_phase_3c_init_inspect_build_and_stress() {
     );
     assert_eq!(
         stress.status.code(),
-        Some(0),
+        Some(1),
         "stderr={}",
         String::from_utf8_lossy(&stress.stderr)
     );
     let stress_json = parse_json_stdout(&stress);
+    assert_eq!(stress_json["ok"], false);
     assert_eq!(stress_json["found_counterexample"], true);
     assert!(stress_json["transcript"].is_object(), "{stress_json}");
 }
@@ -2153,13 +2170,13 @@ fn cli_phase_3d_sanitize_audit_external_and_adopt() {
     );
     assert_eq!(
         cv.status.code(),
-        Some(0),
+        Some(1),
         "stdout={} stderr={}",
         String::from_utf8_lossy(&cv.stdout),
         String::from_utf8_lossy(&cv.stderr)
     );
     let cv_json = parse_json_stdout(&cv);
-    assert_eq!(cv_json["ok"], true);
+    assert_eq!(cv_json["ok"], false);
     assert_eq!(cv_json["mode"], "multi_tester");
     let subs = cv_json["submissions"].as_array().unwrap();
     assert_eq!(subs.len(), 2);

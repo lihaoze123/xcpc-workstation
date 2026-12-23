@@ -61,7 +61,6 @@ fn env_doctor_works_without_workspace_and_reports_structured_checks() {
         matches!(code, Some(0) | Some(1)),
         "unexpected exit code {code:?}: {val} / {stderr}"
     );
-    assert_eq!(val["ok"], true, "expected ok=true: {val}");
     let checks = val["report"]["checks"]
         .as_array()
         .expect("report.checks array");
@@ -70,8 +69,10 @@ fn env_doctor_works_without_workspace_and_reports_structured_checks() {
     let overall = val["report"]["overall"].as_str().unwrap();
     if overall == "missing" {
         assert_eq!(code, Some(1));
+        assert_eq!(val["ok"], false, "expected ok=false when missing: {val}");
     } else {
         assert_eq!(code, Some(0));
+        assert_eq!(val["ok"], true, "expected ok=true when healthy: {val}");
     }
 
     // Human-readable output succeeds cleanly.
