@@ -9,6 +9,7 @@
 import { batch, cleanup, colorScheme, computed, effect, keymap, Scroll, signal, Text, untracked, View, type JSX, type ViewRef } from "nsh";
 import { insertContent } from "nsh/base";
 import { Menu as DesktopMenu } from "nsh/desktop";
+import { activeNoteId } from "../ai/activeObjectStore";
 import { RichMarkdownEditor, type RichMarkdownEditorRef } from "../editor";
 import { Icon } from "../Icon";
 import { locale, t } from "../i18n";
@@ -715,6 +716,12 @@ export function NotesView(props: { active: boolean }) {
     if (searchTimer !== undefined) clearTimeout(searchTimer);
     fetchSeq += 1;
     openNoteSeq += 1;
+    activeNoteId.set(undefined);
+  });
+
+  effect(() => {
+    const id = fullscreen()?.note?.id ?? editingId();
+    untracked(() => activeNoteId.set(id));
   });
 
   // A new context starts from the top of its notes.
@@ -961,6 +968,7 @@ export function NotesView(props: { active: boolean }) {
     if (!res.ok) showErrorToast(res, { fallbackKey: "notes.deleteFailed" });
     else {
       if (untracked(fullscreen)?.note?.id === n.id) fullscreen.set(undefined);
+      if (untracked(editingId) === n.id) editingId.set(undefined);
       refresh();
     }
   }
