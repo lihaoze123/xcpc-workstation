@@ -463,4 +463,56 @@ describe("笔记 space", () => {
     expect(app.texts().some((s) => s.includes("Stale Result Body"))).toBe(false);
     expect(readStats().syncCalls).toBe(0);
   });
+
+  test("unpublished fullscreen note draft and links hand back into NoteComposer on Back and notesContext change", async () => {
+    const app = await open("./notesTestHarness.tsx", { width: 1100, height: 760, platform: "linux" });
+    // Start with a context so the new note also carries a DraftLink chip.
+    await app.press("id:harness-context");
+    await app.waitFor("id:notes-context");
+    await app.press("id:notes-composer-fullscreen");
+    await app.waitFor("id:notes-fullscreen-paper");
+
+    // Switch to source editor for deterministic text entry, then type a draft.
+    await app.press("id:notes-fullscreen-source-toggle");
+    await app.waitFor("id:source-editor");
+    await app.type("id:source-editor", "Draft kept on back");
+
+    // Quit guard blocks quitting while an unpublished non-empty fullscreen draft is open.
+    await app.press("id:harness-quit-flush");
+    await app.waitUntil(() => app.texts().includes("quit:block"));
+
+    // Exiting via Back restores both draft text and linked chip into NoteComposer.
+    await app.press("id:notes-fullscreen-back");
+    await app.waitFor("id:notes-publish");
+    expect(app.enabled("id:notes-publish")).toBe(true);
+    expect(app.texts().some((s) => s.includes("Draft kept on back"))).toBe(true);
+    expect(app.texts().filter((s) => s === "沈阳站").length).toBeGreaterThanOrEqual(2);
+
+    // Re-open fullscreen with the restored draft, edit it, then trigger a notesContext change.
+    await app.press("id:notes-composer-fullscreen");
+    await app.waitFor("id:notes-fullscreen-paper");
+    await app.waitFor("id:source-editor");
+    await app.type("id:source-editor", "ctx2 ");
+
+    await app.press("id:harness-context");
+    await app.waitFor("id:notes-publish");
+    expect(app.enabled("id:notes-publish")).toBe(true);
+    expect(app.texts().some((s) => s.includes("Draft kept on back"))).toBe(true);
+    expect(app.texts().some((s) => s.includes("ctx2"))).toBe(true);
+  });
+
+  test("NoteFullscreenView quit flusher synchronously saves dirty existing notes", async () => {
+    const app = await open("./notesTestHarness.tsx", { width: 1100, height: 760, platform: "linux" });
+    await app.press("id:harness-open-by-id");
+    await app.waitFor("id:notes-fullscreen-paper");
+
+    await app.press("id:notes-fullscreen-source-toggle");
+    await app.waitFor("id:source-editor");
+    await app.type("id:source-editor", " updated-before-quit");
+
+    await app.press("id:harness-quit-flush");
+    await app.waitUntil(() => app.texts().includes("quit:allow"));
+    expect(app.texts()).toContain("writes:1");
+    expect(app.texts().some((s) => s.includes("updated-before-quit"))).toBe(true);
+  });
 });

@@ -146,6 +146,95 @@ const TAB_DEFS: readonly { value: Tab; labelKey: MessageKey; keys: string }[] = 
   { value: "editorial", labelKey: "studio.tab.editorial", keys: "alt+3" },
 ];
 
+export type FileConflict = { text: string; hash: string };
+
+export interface EditorSlotState<Ref = RichMarkdownEditorRef> {
+  path: string;
+  /** What the editor was created with. */
+  first: WorkspaceFile;
+  /** Its text and disk hash when it was last the current file. */
+  text: string;
+  hash: string;
+  dirty: boolean;
+  conflict?: FileConflict;
+  ref?: Ref;
+}
+
+/** Updates an outgoing slot when leaving it, retaining `dirty` and `conflict` if saving failed. */
+export function leaveEditorSlot<Ref>(
+  slot: EditorSlotState<Ref>,
+  snapshot: { text: string; hash: string; dirty: boolean; conflict?: FileConflict; saved: boolean },
+) {
+  slot.text = snapshot.text;
+  slot.hash = snapshot.hash;
+  slot.dirty = !snapshot.saved || snapshot.dirty;
+  slot.conflict = snapshot.saved ? undefined : snapshot.conflict;
+}
+
+/**
+ * Enters an incoming file's slot (reusing an existing slot or creating one, evicting the oldest
+ * clean slot first). Never requests a disk `replaceText` overwrite when `found.dirty` is true.
+ */
+export function enterEditorSlot<Ref>(
+  list: EditorSlotState<Ref>[],
+  f: WorkspaceFile,
+  maxSlots: number,
+): {
+  slots: EditorSlotState<Ref>[];
+  slot: EditorSlotState<Ref>;
+  file: WorkspaceFile;
+  text: string;
+  dirty: boolean;
+  conflict?: FileConflict;
+  shouldReplaceText: boolean;
+  reused: boolean;
+} {
+  const found = list.find((s) => s.path === f.path);
+  if (found) {
+    const nextSlots = [...list.filter((s) => s !== found), found];
+    let nextConflict: FileConflict | undefined;
+    let nextFile = f;
+    if (found.dirty) {
+      nextConflict = f.hash !== found.hash ? { text: f.text, hash: f.hash } : found.conflict;
+      found.conflict = nextConflict;
+      nextFile = { ...f, hash: found.hash };
+    } else {
+      found.conflict = undefined;
+    }
+    return {
+      slots: nextSlots,
+      slot: found,
+      file: nextFile,
+      text: found.text,
+      dirty: found.dirty,
+      conflict: nextConflict,
+      shouldReplaceText: !found.dirty && f.hash !== found.hash,
+      reused: true,
+    };
+  }
+  const slot: EditorSlotState<Ref> = { path: f.path, first: f, text: f.text, hash: f.hash, dirty: false };
+  const next = [...list, slot];
+  while (next.length > maxSlots) {
+    const evictIdx = next.findIndex((s, i) => i < next.length - 1 && !s.dirty);
+    next.splice(evictIdx >= 0 ? evictIdx : 0, 1);
+  }
+  return {
+    slots: next,
+    slot,
+    file: f,
+    text: f.text,
+    dirty: false,
+    conflict: undefined,
+    shouldReplaceText: false,
+    reused: false,
+  };
+}
+
+/** Returns true if any cached slot holds unsaved edits. */
+export function hasDirtyEditorSlot<Ref>(list: readonly EditorSlotState<Ref>[]): boolean {
+  return list.some((s) => s.dirty);
+}
+
 export function StudioView(props: { active: boolean }) {
   // The studio keeps what it showed while hidden, so coming back is instant.
   const target = computed<StudioTarget | undefined>((prev: StudioTarget | undefined) => studio() ?? prev);
@@ -494,7 +583,7 @@ export function StudioView(props: { active: boolean }) {
   // ── The editor's file ──────────────────────────────────────────────────────
   // Its text is kept outside signals: typing must not re-render the studio.
   const file = signal<WorkspaceFile | undefined>(undefined);
-  const conflict = signal<{ text: string; hash: string } | undefined>(undefined);
+  const conflict = signal<FileConflict | undefined>(undefined);
   let text = "";
   let dirty = false;
   let saveTimer: number | undefined;
@@ -505,53 +594,44 @@ export function StudioView(props: { active: boolean }) {
   // display flip instead of rebuilding the editor, and each file keeps its own
   // undo stack, caret and scroll. Hidden ones are inactive.
   const EDITOR_SLOTS = 8;
-  interface EditorSlot {
-    path: string;
-    /** What the editor was created with. */
-    first: WorkspaceFile;
-    /** Its text and disk hash when it was last the current file. */
-    text: string;
-    hash: string;
-    ref?: RichMarkdownEditorRef;
-  }
+  type EditorSlot = EditorSlotState<RichMarkdownEditorRef>;
   const slots = signal<EditorSlot[]>([]);
   /** A new slot's editor takes the focus when it mounts (the outgoing one had it). */
   let focusOnMount = false;
   const isCurrentSlot = (s: EditorSlot) => file()?.path === s.path;
 
   /** Makes `f` the current editor: reuses its slot or adds one, evicting the oldest. */
-  function enterSlot(f: WorkspaceFile, focus: boolean) {
+  function enterSlot(f: WorkspaceFile, focus: boolean): WorkspaceFile {
     focusOnMount = focus;
-    const list = untracked(slots);
-    const found = list.find((s) => s.path === f.path);
-    if (found) {
-      slots.set([...list.filter((s) => s !== found), found]);
-      text = found.text;
-      editor = found.ref;
-      if (focus) found.ref?.focus();
-      // Changed on disk while hidden: bring it up to date as one undoable edit.
-      if (f.hash !== found.hash) replaceText(f.text);
-      return;
-    }
-    const slot: EditorSlot = { path: f.path, first: f, text: f.text, hash: f.hash };
-    const next = [...list, slot];
-    while (next.length > EDITOR_SLOTS) next.shift();
-    slots.set(next);
-    text = f.text;
-    editor = undefined;
+    const res = enterEditorSlot(untracked(slots), f, EDITOR_SLOTS);
+    slots.set(res.slots);
+    text = res.text;
+    dirty = res.dirty;
+    conflict.set(res.conflict);
+    editor = res.reused ? res.slot.ref : undefined;
+    if (res.reused && focus) res.slot.ref?.focus();
+    // Changed on disk while hidden: bring it up to date as one undoable edit,
+    // skipping whenever the slot still holds unsaved edits.
+    if (res.shouldReplaceText) replaceText(f.text);
+    return res.file;
   }
 
   /**
-   * Remembers the outgoing file's text and hash in its slot and takes the focus
-   * from its (now hidden) editor, which would otherwise keep swallowing keys.
+   * Remembers the outgoing file's text, hash, dirty, and conflict state in its slot and takes the
+   * focus from its (now hidden) editor, which would otherwise keep swallowing keys.
    * Returns whether it had the focus, so the incoming editor can take it.
    */
-  function leaveSlot(): boolean {
+  function leaveSlot(saved: boolean): boolean {
     const f = untracked(file);
     const slot = f && untracked(slots).find((s) => s.path === f.path);
     if (!slot) return false;
-    slot.text = text;
-    slot.hash = f.hash;
+    leaveEditorSlot(slot, {
+      text,
+      hash: f.hash,
+      dirty,
+      conflict: untracked(conflict),
+      saved,
+    });
     const focused = !!slot.ref?.isFocused();
     slot.ref?.blur();
     return focused;
@@ -603,7 +683,13 @@ export function StudioView(props: { active: boolean }) {
       return false;
     }
   }
-  cleanup(registerQuitFlusher(save));
+  cleanup(
+    registerQuitFlusher(() => {
+      if (!save()) return false;
+      const curPath = untracked(file)?.path;
+      return !hasDirtyEditorSlot(untracked(slots).filter((s) => s.path !== curPath));
+    }),
+  );
 
   effect(() => {
     const next = path();
@@ -611,19 +697,19 @@ export function StudioView(props: { active: boolean }) {
       if (next === file()?.path) return;
       clearTimeout(compileTimer);
       compileTimer = undefined;
-      save();
-      const hadFocus = leaveSlot();
+      const saved = save();
+      const hadFocus = leaveSlot(saved);
       batch(() => {
-        conflict.set(undefined);
-        dirty = false;
         if (!next) {
+          conflict.set(undefined);
+          dirty = false;
           text = "";
           editor = undefined;
           file.set(undefined);
         } else {
           const f = preview.read(next);
-          enterSlot(f, hadFocus);
-          file.set(f);
+          const nextFile = enterSlot(f, hadFocus);
+          file.set(nextFile);
         }
       });
       scheduleStatus();
@@ -664,6 +750,13 @@ export function StudioView(props: { active: boolean }) {
     clearTimeout(saveTimer);
     dirty = false;
     replaceText(c.text, true);
+    const slot = untracked(slots).find((s) => s.path === f.path);
+    if (slot) {
+      slot.dirty = false;
+      slot.conflict = undefined;
+      slot.text = c.text;
+      slot.hash = c.hash;
+    }
     batch(() => {
       file.set({ ...f, hash: c.hash });
       conflict.set(undefined);
@@ -678,6 +771,13 @@ export function StudioView(props: { active: boolean }) {
     const res = preview.save(f.path, text, c.hash);
     if (res.ok) {
       dirty = false;
+      const slot = untracked(slots).find((s) => s.path === f.path);
+      if (slot) {
+        slot.dirty = false;
+        slot.conflict = undefined;
+        slot.text = text;
+        slot.hash = res.hash;
+      }
       batch(() => {
         file.set({ ...f, hash: res.hash });
         conflict.set(undefined);
