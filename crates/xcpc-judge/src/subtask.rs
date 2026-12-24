@@ -201,12 +201,20 @@ pub struct SolutionSubtaskEval {
     pub failure_reasons: Vec<String>,
 }
 
-pub fn evaluate_solution_subtasks(
+/// Evaluates subtask scores and total score without checking solution-level assertions.
+pub fn score_subtasks(
     validation: &SubtaskValidation,
-    sol: &DiscoveredSolution,
+    cells_by_test: &HashMap<usize, &MatrixCell>,
+) -> (f64, Vec<SolutionSubtaskScore>) {
+    score_subtasks_inner(validation, cells_by_test, &HashSet::new(), false)
+}
+
+fn score_subtasks_inner(
+    validation: &SubtaskValidation,
     cells_by_test: &HashMap<usize, &MatrixCell>,
     invalid_test_indices: &HashSet<usize>,
-) -> SolutionSubtaskEval {
+    ignore_invalid_tests: bool,
+) -> (f64, Vec<SolutionSubtaskScore>) {
     const EPS: f64 = 1e-9;
 
     let summary_by_id: HashMap<&str, &SubtaskSummary> = validation
@@ -216,7 +224,7 @@ pub fn evaluate_solution_subtasks(
         .collect();
 
     let cell_ratio = |test_idx: usize| -> (Verdict, f64) {
-        if !sol.is_main && invalid_test_indices.contains(&test_idx) {
+        if !ignore_invalid_tests && invalid_test_indices.contains(&test_idx) {
             return (Verdict::JE, 0.0);
         }
         match cells_by_test.get(&test_idx) {
@@ -234,8 +242,6 @@ pub fn evaluate_solution_subtasks(
 
     let mut subtask_scores = Vec::with_capacity(validation.summaries.len());
     let mut total_score = 0.0f64;
-    let mut assertions_matched = true;
-    let mut failure_reasons = Vec::new();
 
     for summary in &validation.summaries {
         let deps = validation
@@ -316,20 +322,6 @@ pub fn evaluate_solution_subtasks(
             .or(first_dep_fail_verdict)
             .unwrap_or(Verdict::AC);
 
-        let matched = sol.subtasks.get(&summary.id).map(|exp| {
-            let ok = exp.matches(verdict.as_str());
-            if !ok {
-                assertions_matched = false;
-                failure_reasons.push(format!(
-                    "subtask `{}` expected {:?}, got {}",
-                    summary.id,
-                    exp.normalized(),
-                    verdict
-                ));
-            }
-            ok
-        });
-
         total_score += score;
         subtask_scores.push(SolutionSubtaskScore {
             subtask_id: summary.id.clone(),
@@ -337,15 +329,45 @@ pub fn evaluate_solution_subtasks(
             score,
             verdict,
             full_score,
-            matched,
+            matched: None,
         });
     }
 
-    total_score = round_score(total_score);
+    (round_score(total_score), subtask_scores)
+}
+
+pub fn evaluate_solution_subtasks(
+    validation: &SubtaskValidation,
+    sol: &DiscoveredSolution,
+    cells_by_test: &HashMap<usize, &MatrixCell>,
+    invalid_test_indices: &HashSet<usize>,
+) -> SolutionSubtaskEval {
+    let summary_ids: HashSet<&str> = validation.summaries.iter().map(|s| s.id.as_str()).collect();
+    let (total_score, mut subtask_scores) =
+        score_subtasks_inner(validation, cells_by_test, invalid_test_indices, sol.is_main);
+
+    let mut assertions_matched = true;
+    let mut failure_reasons = Vec::new();
+
+    for st_score in &mut subtask_scores {
+        st_score.matched = sol.subtasks.get(&st_score.subtask_id).map(|exp| {
+            let ok = exp.matches(st_score.verdict.as_str());
+            if !ok {
+                assertions_matched = false;
+                failure_reasons.push(format!(
+                    "subtask `{}` expected {:?}, got {}",
+                    st_score.subtask_id,
+                    exp.normalized(),
+                    st_score.verdict
+                ));
+            }
+            ok
+        });
+    }
 
     // Check for any subtask assertions referencing unknown subtask IDs.
     for req_id in sol.subtasks.keys() {
-        if !summary_by_id.contains_key(req_id.as_str()) {
+        if !summary_ids.contains(req_id.as_str()) {
             assertions_matched = false;
             failure_reasons.push(format!(
                 "subtasks assertion references unknown subtask `{req_id}`"
@@ -381,4 +403,150 @@ pub fn evaluate_solution_subtasks(
 
 fn round_score(v: f64) -> f64 {
     (v * 10000.0).round() / 10000.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::package::TestSource;
+
+    fn make_test(index: usize, subtask: &str) -> ExpandedTest {
+        ExpandedTest {
+            index,
+            name: format!("{index:02}"),
+            tag: None,
+            subtask: Some(subtask.to_owned()),
+            is_sample: false,
+            write_back_sample: false,
+            source: TestSource::File {
+                file_rel: format!("tests/{index:02}.in"),
+            },
+            gen_cmd: None,
+            rule_index: Some(index - 1),
+        }
+    }
+
+    fn make_cell(test_index: usize, verdict: Verdict, score_ratio: Option<f64>) -> MatrixCell {
+        MatrixCell {
+            test_index,
+            test_name: format!("{test_index:02}"),
+            solution: "ext.cpp".to_owned(),
+            verdict,
+            cpu_time_ms: 10,
+            wall_time_ms: 10,
+            peak_memory_kib: 1024,
+            cache_hit: false,
+            checker_message: String::new(),
+            stderr: String::new(),
+            output_preview: None,
+            stale: false,
+            repro_cmd: None,
+            score_ratio,
+            transcript: None,
+        }
+    }
+
+    #[test]
+    fn score_subtasks_handles_forward_declared_dag_and_partial_credit_min() {
+        // s2 is declared BEFORE s1, and s2 depends on s1.
+        let subtasks = vec![
+            SubtaskSpec {
+                id: "s2".to_owned(),
+                score: 60,
+                scoring: SubtaskScoring::Min,
+                depends: vec!["s1".to_owned()],
+            },
+            SubtaskSpec {
+                id: "s1".to_owned(),
+                score: 40,
+                scoring: SubtaskScoring::Min,
+                depends: vec![],
+            },
+        ];
+        let tests = vec![make_test(1, "s1"), make_test(2, "s2")];
+        let val = validate_subtask_config(&subtasks, &tests);
+        assert!(val.errors.is_empty(), "{:?}", val.errors);
+
+        // Partial credit on s1 (0.5) propagates to Min subtask s2 instead of zeroing it.
+        let c1 = make_cell(1, Verdict::AC, Some(0.5));
+        let c2 = make_cell(2, Verdict::AC, Some(1.0));
+        let by_test = HashMap::from([(1, &c1), (2, &c2)]);
+        let (total, scores) = score_subtasks(&val, &by_test);
+        assert_eq!(scores.len(), 2);
+        assert!((scores[0].score - 30.0).abs() < 1e-9, "{scores:?}");
+        assert!((scores[1].score - 20.0).abs() < 1e-9, "{scores:?}");
+        assert!((total - 50.0).abs() < 1e-9, "got {total}");
+    }
+
+    #[test]
+    fn score_subtasks_rejects_failed_or_partial_zero_score_dependency() {
+        let subtasks = vec![
+            SubtaskSpec {
+                id: "s0".to_owned(),
+                score: 0,
+                scoring: SubtaskScoring::Min,
+                depends: vec![],
+            },
+            SubtaskSpec {
+                id: "s_sum".to_owned(),
+                score: 50,
+                scoring: SubtaskScoring::Sum,
+                depends: vec!["s0".to_owned()],
+            },
+            SubtaskSpec {
+                id: "s_min".to_owned(),
+                score: 50,
+                scoring: SubtaskScoring::Min,
+                depends: vec!["s0".to_owned()],
+            },
+        ];
+        let tests = vec![
+            make_test(1, "s0"),
+            make_test(2, "s_sum"),
+            make_test(3, "s_min"),
+        ];
+        let val = validate_subtask_config(&subtasks, &tests);
+        assert!(val.errors.is_empty(), "{:?}", val.errors);
+
+        // Zero-score dependency fails (ratio 0.0) -> both dependents get 0.
+        let c1 = make_cell(1, Verdict::AC, Some(0.0));
+        let c2 = make_cell(2, Verdict::AC, Some(1.0));
+        let c3 = make_cell(3, Verdict::AC, Some(1.0));
+        let by_test = HashMap::from([(1, &c1), (2, &c2), (3, &c3)]);
+        let (total, scores) = score_subtasks(&val, &by_test);
+        assert!((total - 0.0).abs() < 1e-9, "{scores:?}");
+
+        // Zero-score dependency partial (ratio 0.4) -> Sum gets 0, Min propagates 0.4 * 50 = 20.
+        let c1_partial = make_cell(1, Verdict::AC, Some(0.4));
+        let by_test_partial = HashMap::from([(1, &c1_partial), (2, &c2), (3, &c3)]);
+        let (total_p, scores_p) = score_subtasks(&val, &by_test_partial);
+        assert!((scores_p[1].score - 0.0).abs() < 1e-9, "{scores_p:?}");
+        assert!((scores_p[2].score - 20.0).abs() < 1e-9, "{scores_p:?}");
+        assert!((total_p - 20.0).abs() < 1e-9, "got {total_p}");
+    }
+
+    #[test]
+    fn score_subtasks_clamps_ratios_defaults_none_ac_to_one_and_rounds() {
+        let subtasks = vec![SubtaskSpec {
+            id: "s1".to_owned(),
+            score: 100,
+            scoring: SubtaskScoring::Sum,
+            depends: vec![],
+        }];
+        let tests = vec![make_test(1, "s1"), make_test(2, "s1"), make_test(3, "s1")];
+        let val = validate_subtask_config(&subtasks, &tests);
+        assert!(val.errors.is_empty(), "{:?}", val.errors);
+
+        // Test 1: AC with None ratio -> 1.0
+        // Test 2: AC with unclamped >1.0 ratio -> clamped to 1.0
+        // Test 3: AC with unclamped <0.0 ratio -> clamped to 0.0
+        // Expected: (100 / 3) * (1.0 + 1.0 + 0.0) = 66.666666... -> rounded to 66.6667
+        let c1 = make_cell(1, Verdict::AC, None);
+        let c2 = make_cell(2, Verdict::AC, Some(2.5));
+        let c3 = make_cell(3, Verdict::AC, Some(-0.7));
+        let by_test = HashMap::from([(1, &c1), (2, &c2), (3, &c3)]);
+        let (total, scores) = score_subtasks(&val, &by_test);
+        assert!((scores[0].score - 66.6667).abs() < 1e-9, "{scores:?}");
+        assert!((total - 66.6667).abs() < 1e-9, "got {total}");
+    }
 }

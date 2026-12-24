@@ -189,13 +189,82 @@ pub fn collect_contest_audit_lint(
         unsaved: None,
         stage: CheckStage::Draft,
     };
+    let contest_toml = format!("{}/contest.toml", contest.dir);
 
     let mut lint_by_problem: BTreeMap<String, ProblemLintSummary> = BTreeMap::new();
     for item in &contest.meta.problems {
         if lint_by_problem.contains_key(&item.id) {
             continue;
         }
-        if let Ok(findings) = lint_problem(ws, &item.id, &lint_opts) {
+        let mut findings = Vec::new();
+        let lint_ok = if contest.meta.frozen {
+            let snap_dir = format!("{}/snapshot/{}", contest.dir, item.label);
+            let meta_rel = format!("{snap_dir}/problem.toml");
+            if !ws.resolve(&meta_rel).map(|p| p.is_file()).unwrap_or(false) {
+                findings.push(Finding {
+                    severity: Severity::Error,
+                    code: code::MISSING_PROBLEM.to_owned(),
+                    message: format!(
+                        "problem {} ({:?}) not found in snapshot ({snap_dir})",
+                        item.label, item.id
+                    ),
+                    file: Some(contest_toml.clone()),
+                    line: None,
+                    column: None,
+                });
+                true
+            } else {
+                lint_problem_dir(
+                    ws,
+                    Some(&contest.id),
+                    &item.id,
+                    Some(&item.label),
+                    &snap_dir,
+                    true,
+                    false,
+                    &[],
+                    &lint_opts,
+                    &mut findings,
+                )
+                .is_ok()
+            }
+        } else {
+            match ws.load_problem_meta(&item.id) {
+                Ok(meta) => {
+                    let dir = format!("problems/{}", item.id);
+                    lint_problem_dir(
+                        ws,
+                        Some(&contest.id),
+                        &item.id,
+                        Some(&item.label),
+                        &dir,
+                        false,
+                        !meta.subtask.is_empty(),
+                        &meta.attachment,
+                        &lint_opts,
+                        &mut findings,
+                    )
+                    .is_ok()
+                }
+                Err(Error::NotFound(_)) => {
+                    findings.push(Finding {
+                        severity: Severity::Error,
+                        code: code::MISSING_PROBLEM.to_owned(),
+                        message: format!(
+                            "problem {} ({:?}) not found in problems/{}",
+                            item.label, item.id, item.id
+                        ),
+                        file: Some(contest_toml.clone()),
+                        line: None,
+                        column: None,
+                    });
+                    true
+                }
+                Err(_) => false,
+            }
+        };
+
+        if lint_ok {
             let mut summary = ProblemLintSummary::default();
             for f in findings {
                 // Package freshness/status is audited directly by `audit_contest` with richer context.
@@ -1981,6 +2050,90 @@ file = "attachments/subdir"
                 .iter()
                 .any(|m| m.contains("not a regular file")),
             "{invalid_msgs:#?}"
+        );
+    }
+
+    #[test]
+    fn collect_contest_audit_lint_uses_frozen_snapshot_and_reports_missing_problems() {
+        let (dir, ws) = scratch_ws();
+        // Create a frozen contest with snapshot A (clean) and B (missing snapshot).
+        let snap_a = dir.path().join("contests/c-frozen/snapshot/A");
+        fs::create_dir_all(snap_a.join("samples")).unwrap();
+        fs::write(snap_a.join("problem.toml"), "title = \"Snap A\"\n").unwrap();
+        fs::write(
+            snap_a.join("statement.md"),
+            "## Input\n\nx\n\n## Output\n\ny\n",
+        )
+        .unwrap();
+        fs::write(snap_a.join("editorial.md"), "## Editorial\n\nOK.\n").unwrap();
+        fs::write(snap_a.join("samples/01.in"), "1\n").unwrap();
+        fs::write(snap_a.join("samples/01.ans"), "1\n").unwrap();
+
+        fs::write(
+            dir.path().join("contests/c-frozen/contest.toml"),
+            "name = \"Frozen\"\nfrozen = true\n\
+             [[problem]]\nid = \"prob-a\"\nlabel = \"A\"\n\
+             [[problem]]\nid = \"prob-missing\"\nlabel = \"B\"\n",
+        )
+        .unwrap();
+
+        // Live `problems/prob-a` is intentionally broken (missing image + missing output section).
+        write_problem(
+            dir.path(),
+            "prob-a",
+            "## Input\n![broken](assets/missing.png)\n",
+            None,
+        );
+
+        let contest = ws.load_contest("c-frozen").unwrap();
+        let audit_lint = collect_contest_audit_lint(&ws, &contest);
+
+        // Frozen snapshot A must be linted cleanly, unaffected by the broken live problem.
+        let sum_a = audit_lint.get("prob-a").expect("snapshot A must be linted");
+        assert_eq!(sum_a.error_count, 0, "{sum_a:#?}");
+        assert_eq!(sum_a.warning_count, 0, "{sum_a:#?}");
+
+        // Missing snapshot B must record a MISSING_PROBLEM error rather than being ignored.
+        let sum_b = audit_lint
+            .get("prob-missing")
+            .expect("missing snapshot B must produce a lint summary");
+        assert_eq!(sum_b.error_count, 1, "{sum_b:#?}");
+        assert!(
+            sum_b
+                .findings
+                .iter()
+                .any(|f| f.code == code::MISSING_PROBLEM),
+            "{sum_b:#?}"
+        );
+
+        // Removing live `problems/prob-a` completely must still lint frozen snapshot A cleanly.
+        fs::remove_dir_all(dir.path().join("problems/prob-a")).unwrap();
+        let audit_lint_after_delete = collect_contest_audit_lint(&ws, &contest);
+        let sum_a_after = audit_lint_after_delete
+            .get("prob-a")
+            .expect("snapshot A must still be linted after live removal");
+        assert_eq!(sum_a_after.error_count, 0, "{sum_a_after:#?}");
+
+        // Unfrozen contest with a missing live problem must also record MISSING_PROBLEM.
+        let c_live = dir.path().join("contests/c-live");
+        fs::create_dir_all(&c_live).unwrap();
+        fs::write(
+            c_live.join("contest.toml"),
+            "name = \"Live\"\n[[problem]]\nid = \"ghost\"\nlabel = \"A\"\n",
+        )
+        .unwrap();
+        let live_contest = ws.load_contest("c-live").unwrap();
+        let live_lint = collect_contest_audit_lint(&ws, &live_contest);
+        let ghost_sum = live_lint
+            .get("ghost")
+            .expect("missing live problem must produce a lint summary");
+        assert_eq!(ghost_sum.error_count, 1, "{ghost_sum:#?}");
+        assert!(
+            ghost_sum
+                .findings
+                .iter()
+                .any(|f| f.code == code::MISSING_PROBLEM),
+            "{ghost_sum:#?}"
         );
     }
 }

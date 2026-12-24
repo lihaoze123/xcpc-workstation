@@ -21,7 +21,7 @@ use crate::package::{
     load_verified_report_in_dir, resolve_checker_spec, resolve_package_scope,
 };
 use crate::report::{BuildReport, GateStatus};
-use crate::sanitize::{SanitizerStatus, load_sanitizer_report};
+use crate::sanitize::{SanitizerStatus, load_sanitizer_report_in};
 
 /// Default threshold for single test file size warning (20 MiB).
 pub const DEFAULT_MAX_SINGLE_FILE_BYTES: u64 = 20 * 1024 * 1024;
@@ -832,7 +832,7 @@ fn audit_single_problem(
     let (sanitizer_status, sanitizer_findings_count) =
         if verification_status == VerificationStatus::StatementOnly {
             (SanitizerAuditStatus::NotRun, 0)
-        } else if let Some(san) = load_sanitizer_report(ws, slug) {
+        } else if let Some(san) = load_sanitizer_report_in(ws, slug, contest_id) {
             let fc = san.findings.len();
             let st = match san.status {
                 SanitizerStatus::Unsupported => SanitizerAuditStatus::Unsupported,

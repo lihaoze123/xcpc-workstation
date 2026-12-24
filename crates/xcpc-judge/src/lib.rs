@@ -102,14 +102,14 @@ pub use runner::{
 pub use sanitize::{
     SanitizeOptions, SanitizerFinding, SanitizerReport, SanitizerStatus, SanitizerTargetKind,
     SanitizerTargetResult, extract_sanitizer_diagnostic, is_expected_ac_solution,
-    load_sanitizer_report, sanitize_package, sanitize_packages_batch,
+    load_sanitizer_report, load_sanitizer_report_in, sanitize_package, sanitize_packages_batch,
 };
 pub use snippet_verify::{
     SnippetVerifyOptions, all_snippet_verify_statuses, compute_snippet_verify_hash,
     load_snippet_verify_report, snippet_verify_report_path, snippet_verify_status,
     verify_all_snippets, verify_snippet, verify_snippet_cascade,
 };
-pub use subtask::{SubtaskValidation, validate_subtask_config};
+pub use subtask::{SubtaskValidation, score_subtasks, validate_subtask_config};
 pub use toolchain::{
     CompileDiagnostic, CompileFailure, CompilerKind, CppStd, DetectedCompiler, GraderLinkSpec,
     InstallCommand, SourceLanguage, ToolchainStatus, compile_linked_cached,
