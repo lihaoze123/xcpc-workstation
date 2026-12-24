@@ -2825,8 +2825,8 @@ pub fn open_path_in_default_app(path: &Path) -> Result<(), String> {
 fn shell_execute_open(target: &std::ffi::OsStr) -> Result<(), String> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
-    const SW_SHOWNORMAL: i32 = 1;
     let mut wide: Vec<u16> = target.encode_wide().collect();
     if wide.contains(&0) {
         return Err("target contains interior NUL byte".to_owned());
