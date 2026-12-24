@@ -114,6 +114,8 @@ function NoteComposer(props: {
   initialLinks?: DraftLink[];
   /** Text a new note starts with (e.g. 「用时 23:41」 from the practice window). */
   initialBody?: { text: string; seq: number };
+  /** Unpublished draft handed back when exiting fullscreen without publishing. */
+  restoredDraft?: { body: string; links: DraftLink[]; seq: number };
   /** Optional leading control in the toolbar row (e.g. sidebar toggle on the top composer). */
   leading?: JSX.Element;
   /** S7: collapse to a 44pt single line when idle & empty; expand in-place with spring on click / `N`. */
@@ -128,9 +130,9 @@ function NoteComposer(props: {
 }) {
   const editing = Boolean(props.note);
   const collapsible = Boolean(props.collapsible && !editing);
-  let text = props.note?.body ?? "";
+  let text = props.note?.body ?? props.restoredDraft?.body ?? "";
   let editorRef: RichMarkdownEditorRef | undefined;
-  const expanded = signal(!collapsible || text.trim().length > 0);
+  const expanded = signal(!collapsible || text.trim().length > 0 || (!editing && (props.restoredDraft?.links.length ?? 0) > 0));
   const empty = signal(text.trim().length === 0);
   let pointerInside = false;
   let blurTimer: ReturnType<typeof setTimeout> | undefined;
@@ -141,10 +143,12 @@ function NoteComposer(props: {
           target,
           label: props.labels?.[linkKey(kind, target)]?.label ?? target,
         }))
-      : [...(props.initialLinks ?? [])],
+      : [...(props.restoredDraft ? props.restoredDraft.links : (props.initialLinks ?? []))],
   );
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   let dirty = false;
+  let lastRestoredSeq = props.restoredDraft?.seq ?? 0;
+  let skipInitialLinksSync = Boolean(!editing && props.restoredDraft);
 
   function setExpanded(next: boolean) {
     if (!collapsible || untracked(expanded) === next) return;
@@ -165,7 +169,22 @@ function NoteComposer(props: {
   effect(() => {
     const initial = props.initialLinks;
     if (editing) return;
+    if (skipInitialLinksSync) {
+      skipInitialLinksSync = false;
+      return;
+    }
     untracked(() => links.set([...(initial ?? [])]));
+  });
+  // Restore unpublished draft handed back from fullscreen.
+  effect(() => {
+    const draft = props.restoredDraft;
+    if (editing || !draft || draft.seq === lastRestoredSeq) return;
+    lastRestoredSeq = draft.seq;
+    text = draft.body;
+    empty.set(!text.trim());
+    links.set([...draft.links]);
+    if (text.trim() || draft.links.length > 0) setExpanded(true);
+    editorRef?.setMarkdown(text);
   });
   // …and starts with the context's prefilled text, unless something is already typed.
   let lastBodySeq = 0;
@@ -674,6 +693,8 @@ export function NotesView(props: { active: boolean }) {
   const editingId = signal<string | undefined>(undefined);
   const deleting = signal<NoteView | undefined>(undefined);
   const fullscreen = signal<FullscreenState | undefined>(undefined);
+  const restoredDraft = signal<{ body: string; links: DraftLink[]; seq: number } | undefined>(undefined);
+  let restoredDraftSeq = 0;
   const pendingPromote = signal<{ noteId: string; baseRev: number; notesContent: string } | undefined>(undefined);
   const readOnly = () => info().readOnly;
   const context = () => notesContext()?.link;
@@ -1112,6 +1133,7 @@ export function NotesView(props: { active: boolean }) {
                       active={() => props.active && !editingId() && !fullscreen()}
                       initialLinks={initialLinks()}
                       initialBody={notesContext()?.body ? { text: notesContext()!.body!, seq: notesContext()!.seq } : undefined}
+                      restoredDraft={restoredDraft()}
                       leading={
                         <SidebarToggle
                           testID="notes-sidebar-toggle"
@@ -1119,14 +1141,17 @@ export function NotesView(props: { active: boolean }) {
                           onToggle={() => setSidebarOpen("notes", !sidebarOpen("notes"))}
                         />
                       }
-                      onDone={() => {}}
-                      onOpenFullscreen={(draft) =>
+                      onDone={() => {
+                        restoredDraft.set(undefined);
+                      }}
+                      onOpenFullscreen={(draft) => {
+                        restoredDraft.set(undefined);
                         fullscreen.set({
                           note: draft.note,
                           initialBody: draft.body,
                           initialLinks: draft.links,
-                        })
-                      }
+                        });
+                      }}
                     />
                   </If>
 
@@ -1219,6 +1244,13 @@ export function NotesView(props: { active: boolean }) {
             initialLinks={fs().initialLinks}
             readOnly={readOnly()}
             onBack={() => fullscreen.set(undefined)}
+            onDraftHandback={(draft) => {
+              restoredDraft.set({
+                body: draft.body,
+                links: draft.links,
+                seq: ++restoredDraftSeq,
+              });
+            }}
             onTogglePin={togglePin}
             onPromoteSnippet={promoteToSnippet}
             onDelete={(n) => deleting.set(n)}

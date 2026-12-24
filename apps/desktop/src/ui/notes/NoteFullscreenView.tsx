@@ -14,7 +14,7 @@ import { formatAbsoluteDateTime, formatRelativeTime } from "../info/infoLogic";
 import { Btn, IconBtn, tip } from "../kit";
 import { Toolbar } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
-import { refresh } from "../store";
+import { refresh, registerQuitFlusher } from "../store";
 import { editorSourceMode } from "../theme";
 import { showErrorToast, showToast } from "../Toast";
 import { CONTROL, GUTTER, SPACE, TYPE } from "../tokens";
@@ -51,6 +51,7 @@ export function NoteFullscreenView(props: {
   onPromoteSnippet?: (note: NoteView) => void;
   onDelete?: (note: NoteView) => void;
   onNoteSaved?: (note: NoteView) => void;
+  onDraftHandback?: (draft: { body: string; links: DraftLink[] }) => void;
 }) {
   const currentNote = signal<NoteView | undefined>(props.note);
   let draftText = props.initialBody ?? props.note?.body ?? "";
@@ -69,6 +70,7 @@ export function NoteFullscreenView(props: {
   );
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   let dirty = Boolean(props.note && props.initialBody !== undefined && props.initialBody !== props.note.body);
+  let handedBack = false;
 
   function saveNow(): NoteView | undefined {
     richRef?.flush();
@@ -78,7 +80,6 @@ export function NoteFullscreenView(props: {
     }
     const cur = untracked(currentNote);
     if (!dirty || !cur || !draftText.trim()) return undefined;
-    dirty = false;
     const res = notesWrite({
       id: cur.id,
       body: draftText,
@@ -89,12 +90,23 @@ export function NoteFullscreenView(props: {
       showErrorToast(res, { fallbackKey: "notes.saveFailed" });
       return undefined;
     }
+    dirty = false;
     if (res.note) {
       currentNote.set(res.note);
       props.onNoteSaved?.(res.note);
     }
     refresh();
     return res.note;
+  }
+
+  function handBackDraft() {
+    if (handedBack || props.readOnly) return;
+    richRef?.flush();
+    if (untracked(currentNote)) return;
+    const curLinks = untracked(links);
+    if (draftText.trim().length === 0 && curLinks.length === 0) return;
+    handedBack = true;
+    props.onDraftHandback?.({ body: draftText, links: [...curLinks] });
   }
 
   function scheduleSave() {
@@ -104,12 +116,36 @@ export function NoteFullscreenView(props: {
     saveTimer = setTimeout(() => void saveNow(), SAVE_DELAY_MS);
   }
 
+  cleanup(
+    registerQuitFlusher(() => {
+      richRef?.flush();
+      const cur = untracked(currentNote);
+      if (cur) {
+        if (!dirty || !draftText.trim()) return true;
+        return saveNow() !== undefined;
+      }
+      // Unpublished non-empty draft: cancel quit so the user does not lose unsaved text.
+      if (!props.readOnly && draftText.trim().length > 0) {
+        return false;
+      }
+      return true;
+    }),
+  );
+
   cleanup(() => {
-    void saveNow();
+    if (untracked(currentNote)) {
+      void saveNow();
+    } else {
+      handBackDraft();
+    }
   });
 
   function handleBack() {
-    void saveNow();
+    if (untracked(currentNote)) {
+      void saveNow();
+    } else {
+      handBackDraft();
+    }
     props.onBack();
   }
 

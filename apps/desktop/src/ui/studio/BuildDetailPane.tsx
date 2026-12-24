@@ -2,7 +2,7 @@
 // - InlineFileEditor: unified frameless conflict-checked editor (P1-4, Fix A-3, P0-3, P2 no-ligatures)
 // - CellDiagnosticDrawer: conclusion-first right-side overlay drawer with 3-column Input / Expected / Actual diff (P1-3, P1-7)
 
-import { Clipboard, colorScheme, effect, keymap, Scroll, signal, Text, untracked, View, windowSize, type JSX } from "nsh";
+import { cleanup, Clipboard, colorScheme, effect, keymap, Scroll, signal, Text, untracked, View, windowSize, type JSX } from "nsh";
 import { Editor } from "nsh/base";
 import type { TestCasePreviewJs } from "xcpc-workstation/native";
 import { ErrorDisplay } from "../ErrorDisplay";
@@ -10,7 +10,7 @@ import { Icon, type IconName } from "../Icon";
 import { locale, t } from "../i18n";
 import { Btn, createTransientFlag, IconBtn, tip, TruncText } from "../kit";
 import { EmptyState } from "../layout";
-import { errorOf, preview, type UiError } from "../store";
+import { errorOf, preview, registerQuitFlusher, type UiError } from "../store";
 import { editorFontSize, editorLineHeight, editorMono, MONO, popoverShadow } from "../theme";
 import {
   cellTimeMs,
@@ -27,6 +27,36 @@ import { FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE } from "../tokens";
 function codeNoLigatureFont(): string {
   const base = editorMono();
   return base === "monospace" ? base : `'JetBrains Mono NL', ${base}`;
+}
+
+interface PreservedInlineDraft {
+  draftText: string;
+  initialText: string;
+  baseHash: string | undefined;
+  sizeBytes: number;
+  conflict: boolean;
+  err: UiError | undefined;
+}
+
+const preservedInlineDrafts = new Map<string, PreservedInlineDraft>();
+
+function inlineDraftKey(slug: string, rel: string): string {
+  return `${slug}:${rel}`;
+}
+
+/** Clears preserved in-memory drafts (used by tests to isolate runs). */
+export function clearPreservedInlineDrafts() {
+  preservedInlineDrafts.clear();
+}
+
+/** Returns whether a file currently has a preserved dirty draft in memory. */
+export function hasPreservedInlineDraft(slug: string, rel: string): boolean {
+  return preservedInlineDrafts.has(inlineDraftKey(slug, rel));
+}
+
+export interface InlineFileIo {
+  readPackageFile: typeof preview.readPackageFile;
+  savePackageFile: typeof preview.savePackageFile;
 }
 
 /**
@@ -46,9 +76,13 @@ export function InlineFileEditor(props: {
   extraActions?: JSX.Element;
   onSaved: () => void;
   onOpenExternal: (relPath: string) => void;
+  /** Optional I/O override for headless unit/UI tests; defaults to the native `preview` bridge. */
+  fileIo?: InlineFileIo;
 }) {
+  const io = props.fileIo ?? preview;
   const loadSeq = signal(0);
   const initialText = signal("");
+  const editorValue = signal("");
   const baseHash = signal<string | undefined>(undefined);
   const sizeBytes = signal(0);
   const tooLarge = signal(false);
@@ -57,15 +91,37 @@ export function InlineFileEditor(props: {
   const savedFeedback = createTransientFlag(1500);
   const err = signal<UiError | undefined>(undefined);
   let draftText = "";
-  let loadedFor = "";
+  let loadedSlug = "";
+  let loadedRel = "";
 
-  function loadFile(slug: string, rel: string) {
-    const res = preview.readPackageFile(slug, rel);
-    loadedFor = `${slug}:${rel}`;
+  function loadFile(slug: string, rel: string, opts?: { discardDraft?: boolean }) {
+    const key = inlineDraftKey(slug, rel);
+    loadedSlug = slug;
+    loadedRel = rel;
+    if (opts?.discardDraft) {
+      preservedInlineDrafts.delete(key);
+    } else {
+      const preserved = preservedInlineDrafts.get(key);
+      if (preserved) {
+        loadSeq.set(loadSeq() + 1);
+        sizeBytes.set(preserved.sizeBytes);
+        tooLarge.set(false);
+        initialText.set(preserved.initialText);
+        editorValue.set(preserved.draftText);
+        baseHash.set(preserved.baseHash);
+        draftText = preserved.draftText;
+        dirty.set(true);
+        conflict.set(preserved.conflict);
+        err.set(preserved.err);
+        return;
+      }
+    }
+    const res = io.readPackageFile(slug, rel);
     if (!res.ok) {
       loadSeq.set(loadSeq() + 1);
       tooLarge.set(false);
       initialText.set("");
+      editorValue.set("");
       baseHash.set(undefined);
       draftText = "";
       dirty.set(false);
@@ -77,6 +133,7 @@ export function InlineFileEditor(props: {
     sizeBytes.set(res.sizeBytes);
     tooLarge.set(res.tooLarge);
     initialText.set(res.content);
+    editorValue.set(res.content);
     baseHash.set(res.contentHash || undefined);
     draftText = res.content;
     dirty.set(false);
@@ -84,40 +141,102 @@ export function InlineFileEditor(props: {
     err.set(undefined);
   }
 
+  function saveFile(
+    forceOverwrite = false,
+    target?: { slug: string; relPath: string; silent?: boolean },
+  ): boolean {
+    const slug = target?.slug ?? (loadedSlug || props.problemId);
+    const rel = target?.relPath ?? (loadedRel || props.relPath);
+    const silent = target?.silent ?? false;
+    if (!slug || !rel || props.readOnly || untracked(tooLarge)) return true;
+    if (!forceOverwrite && !untracked(dirty)) return true;
+    const key = inlineDraftKey(slug, rel);
+    const isActive = props.problemId === slug && props.relPath === rel;
+    const curInitial = untracked(initialText);
+    const curBaseHash = untracked(baseHash);
+    const curSize = untracked(sizeBytes);
+    const expected = forceOverwrite ? null : (curBaseHash ?? null);
+    const res = io.savePackageFile(slug, rel, draftText, expected);
+    if (res.conflict) {
+      preservedInlineDrafts.set(key, {
+        draftText,
+        initialText: curInitial,
+        baseHash: curBaseHash,
+        sizeBytes: curSize,
+        conflict: true,
+        err: undefined,
+      });
+      if (isActive) {
+        conflict.set(true);
+        err.set(undefined);
+        dirty.set(true);
+      }
+      return false;
+    }
+    if (!res.ok) {
+      const saveErr = errorOf(res, t("ctx.savePackageFile"));
+      preservedInlineDrafts.set(key, {
+        draftText,
+        initialText: curInitial,
+        baseHash: curBaseHash,
+        sizeBytes: curSize,
+        conflict: false,
+        err: saveErr,
+      });
+      if (isActive) {
+        err.set(saveErr);
+        dirty.set(true);
+      }
+      return false;
+    }
+    preservedInlineDrafts.delete(key);
+    dirty.set(false);
+    if (isActive) {
+      err.set(undefined);
+      conflict.set(false);
+      initialText.set(draftText);
+      if (res.contentHash) baseHash.set(res.contentHash);
+      if (!silent) savedFeedback.trigger();
+    }
+    props.onSaved();
+    return true;
+  }
+
   effect(() => {
     const slug = props.problemId;
     const rel = props.relPath;
     void props.refreshKey;
     untracked(() => {
-      if (!rel) return;
-      if (loadedFor === `${slug}:${rel}` && dirty()) return;
+      const sameFile = loadedSlug === slug && loadedRel === rel;
+      if (!sameFile && loadedSlug && loadedRel && dirty()) {
+        saveFile(false, { slug: loadedSlug, relPath: loadedRel, silent: true });
+      }
+      if (!rel) {
+        loadedSlug = "";
+        loadedRel = "";
+        return;
+      }
+      if (sameFile && (dirty() || conflict())) return;
       loadFile(slug, rel);
     });
   });
 
-  function saveFile(forceOverwrite = false) {
-    const slug = props.problemId;
-    const rel = props.relPath;
-    if (!rel || props.readOnly || untracked(tooLarge)) return;
-    const expected = forceOverwrite ? null : (untracked(baseHash) ?? null);
-    const res = preview.savePackageFile(slug, rel, draftText, expected);
-    if (res.conflict) {
-      conflict.set(true);
-      err.set(undefined);
-      return;
+  cleanup(
+    registerQuitFlusher(() => {
+      if (loadedSlug && loadedRel && untracked(dirty)) {
+        if (!saveFile(false, { slug: loadedSlug, relPath: loadedRel, silent: true })) {
+          return false;
+        }
+      }
+      return preservedInlineDrafts.size === 0;
+    }),
+  );
+
+  cleanup(() => {
+    if (loadedSlug && loadedRel && untracked(dirty)) {
+      saveFile(false, { slug: loadedSlug, relPath: loadedRel, silent: true });
     }
-    if (!res.ok) {
-      err.set(errorOf(res, t("ctx.savePackageFile")));
-      return;
-    }
-    err.set(undefined);
-    conflict.set(false);
-    dirty.set(false);
-    initialText.set(draftText);
-    if (res.contentHash) baseHash.set(res.contentHash);
-    savedFeedback.trigger();
-    props.onSaved();
-  }
+  });
 
   keymap.bind(
     "mod+s",
@@ -250,7 +369,7 @@ export function InlineFileEditor(props: {
             <Btn
               label={t("build.quickEdit.loadExternal")}
               variant="outline"
-              onPress={() => loadFile(props.problemId, props.relPath)}
+              onPress={() => loadFile(props.problemId, props.relPath, { discardDraft: true })}
             />
             <Btn
               label={t("build.quickEdit.overwriteSave")}
@@ -289,8 +408,9 @@ export function InlineFileEditor(props: {
           <Each of={[`${props.problemId}:${props.relPath}:${loadSeq()}`]} key={(k) => k}>
             {() => (
               <Editor
+                testID="inline-file-editor-input"
                 style={{ flex: 1 }}
-                defaultValue={initialText()}
+                defaultValue={editorValue()}
                 highlighting={false}
                 folding={false}
                 autoClose
@@ -306,7 +426,7 @@ export function InlineFileEditor(props: {
                 classes={{ content: "pl-6 pr-6 pt-4 pb-6" }}
                 onChange={(e) => {
                   draftText = e.value;
-                  dirty.set(e.value !== initialText());
+                  dirty.set(e.value !== initialText() || untracked(conflict));
                 }}
               />
             )}

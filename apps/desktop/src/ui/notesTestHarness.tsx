@@ -1,13 +1,13 @@
 // Headless harness for 笔记 (`NotesView`, Phase 10 §4 / 10.5 §3): an in-memory notes bridge.
 
-import { mount, Text, View } from "nsh";
+import { mount, signal, Text, View } from "nsh";
 import type { ActionResult } from "xcpc-workstation/native";
 import { languagePref } from "./i18n";
 import { setNotesBridgeOverride } from "./notes/notesBridge";
 import { openNoteById } from "./notes/notesNav";
 import { NotesView } from "./notes/NotesView";
 import type { NoteLinkKind, NoteLinks, NoteView } from "./notes/types";
-import { info, notesContext, revision } from "./store";
+import { flushAllBeforeQuit, info, notesContext, revision } from "./store";
 import { SPACE } from "./tokens";
 
 languagePref.set("zh-CN");
@@ -118,15 +118,24 @@ setNotesBridgeOverride({
 });
 
 export default function NotesHarness() {
+  const quitResult = signal("quit:none");
+  let ctxSeq = 0;
   return (
     <View style={{ flex: 1 }} class="bg-card">
       <View style={{ flexDirection: "row", gap: SPACE[8] }}>
-        <Text testID="harness-context" onPress={() => notesContext.set({ link: "contest:c1", seq: 1 })}>
+        <Text testID="harness-context" onPress={() => notesContext.set({ link: "contest:c1", seq: ++ctxSeq })}>
           Context
         </Text>
         <Text testID="harness-open-by-id" onPress={() => openNoteById("20261203-090000", true)}>
           OpenById
         </Text>
+        <Text
+          testID="harness-quit-flush"
+          onPress={() => quitResult.set(`quit:${flushAllBeforeQuit() ? "allow" : "block"}`)}
+        >
+          QuitFlush
+        </Text>
+        <Text testID="harness-quit-result">{quitResult()}</Text>
         <Text testID="harness-writes">{`writes:${revision() >= 0 ? writes.length : 0}`}</Text>
         <Text testID="harness-last-write">{revision() >= 0 ? (writes[writes.length - 1] ?? "") : ""}</Text>
       </View>
