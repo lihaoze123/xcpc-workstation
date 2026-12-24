@@ -745,10 +745,12 @@ fn freeze_contest_succeeds_with_warnings_outputs_pdfs_excludes_package_files_and
     );
     assert!(!cdir.join("snapshot").exists());
 
-    // Seed a fresh strict-verified report matching `a`'s package hash, then freeze succeeds.
-    let pkg_hash = xcpc_judge::compute_package_hash(&ws, "a").unwrap();
-    let verified_path = xcpc_judge::verified_report_path_for(&ws, "a");
-    let build_dir = verified_path.parent().unwrap();
+    // Seed a fresh strict-verified report matching `a`'s contest-scoped package hash, then freeze succeeds.
+    let pkg_hash = xcpc_judge::inspect_package_in(&ws, "a", Some("with-ed"))
+        .unwrap()
+        .package_hash;
+    let build_dir = ws.root().join("build/contests/with-ed/A");
+    let verified_path = build_dir.join("verified_report.json");
     let tests_dir = build_dir.join("tests");
     fs::create_dir_all(&tests_dir).unwrap();
     let sample = b"1 2\n";
@@ -779,6 +781,7 @@ fn freeze_contest_succeeds_with_warnings_outputs_pdfs_excludes_package_files_and
             size_bytes: sample.len() as u64,
             sha256: xcpc_storage::content_hash(sample),
         }],
+        compiled_deps: Some(Vec::new()),
         solutions: Vec::new(),
         matrix: Vec::new(),
         gates: Vec::new(),
@@ -1686,6 +1689,7 @@ fn check_stages_draft_ready_release_and_freeze_gating() {
         self_tests: Vec::new(),
         tests: Vec::new(),
         test_outputs: Vec::new(),
+        compiled_deps: Some(Vec::new()),
         solutions: Vec::new(),
         matrix: Vec::new(),
         gates: Vec::new(),
@@ -1750,10 +1754,15 @@ fn check_stages_draft_ready_release_and_freeze_gating() {
     //    and missing validator self-test.
     let hash_ready = xcpc_judge::compute_package_hash(&ws, "stage-p").unwrap();
     let verified_path = xcpc_judge::verified_report_path_for(&ws, "stage-p");
+    let contest_bdir = ws.root().join("build/contests/stage-c/A");
+    let contest_verified_path = contest_bdir.join("verified_report.json");
     let tests_dir = verified_path.parent().unwrap().join("tests");
+    let contest_tests_dir = contest_bdir.join("tests");
     std::fs::create_dir_all(&tests_dir).unwrap();
+    std::fs::create_dir_all(&contest_tests_dir).unwrap();
     let sample_in = b"1 2\n";
     std::fs::write(tests_dir.join("001.in"), sample_in).unwrap();
+    std::fs::write(contest_tests_dir.join("001.in"), sample_in).unwrap();
     let mut verified_report = debug_report.clone();
     verified_report.package_hash = hash_ready.clone();
     verified_report.mode = xcpc_judge::BuildMode::Verify;
@@ -1771,11 +1780,9 @@ fn check_stages_draft_ready_release_and_freeze_gating() {
         fastest_tle_time_ms: Some(500),
         ..Default::default()
     };
-    std::fs::write(
-        &verified_path,
-        serde_json::to_vec_pretty(&verified_report).unwrap(),
-    )
-    .unwrap();
+    let verified_bytes = serde_json::to_vec_pretty(&verified_report).unwrap();
+    std::fs::write(&verified_path, &verified_bytes).unwrap();
+    std::fs::write(&contest_verified_path, &verified_bytes).unwrap();
 
     let san_path = xcpc_judge::sanitizer_report_path_for(&ws, "stage-p");
     let san_report = xcpc_judge::SanitizerReport {
@@ -1892,11 +1899,9 @@ fn check_stages_draft_ready_release_and_freeze_gating() {
         message: "validator passed".to_owned(),
         file: None,
     }];
-    std::fs::write(
-        &verified_path,
-        serde_json::to_vec_pretty(&verified_report).unwrap(),
-    )
-    .unwrap();
+    let verified_bytes = serde_json::to_vec_pretty(&verified_report).unwrap();
+    std::fs::write(&verified_path, &verified_bytes).unwrap();
+    std::fs::write(&contest_verified_path, &verified_bytes).unwrap();
 
     let mut san_ok = san_report;
     san_ok.package_hash = clean_hash;
@@ -2044,5 +2049,180 @@ items = ["dsu"]
         recompile_report.ok && compiled.is_some(),
         "frozen TRD recompile failed: {:#?}",
         recompile_report.diagnostics
+    );
+}
+
+#[test]
+fn check_ready_stage_detects_mutated_problem_subdir_and_workspace_headers() {
+    if xcpc_judge::detect_toolchain(None).active.is_none() {
+        return;
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let ws = xcpc_storage::init_workspace(dir.path()).unwrap();
+    ws.create_problem("hdr-ready", "Header Ready Problem")
+        .unwrap();
+    ws.write(
+        "problems/hdr-ready/statement.md",
+        b"Add two integers.\n\n## Input\n\nTwo integers $a, b$.\n\n## Output\n\n$a + b$.\n",
+    )
+    .unwrap();
+    ws.write("problems/hdr-ready/samples/01.in", b"1 2\n")
+        .unwrap();
+    ws.write("problems/hdr-ready/samples/01.ans", b"3\n")
+        .unwrap();
+    ws.write("problems/hdr-ready/tests/01.in", b"10 20\n")
+        .unwrap();
+    ws.write(
+        "problems/hdr-ready/problem.toml",
+        br#"title = "Header Ready Problem"
+
+[limits]
+time = "1s"
+memory = "256MiB"
+
+[package]
+checker = "ncmp"
+
+[[test]]
+file = "tests/01.in"
+
+[solutions.std]
+main = true
+expect = "AC"
+"#,
+    )
+    .unwrap();
+    ws.write(
+        "problems/hdr-ready/validator.cpp",
+        br#"#include "testlib.h"
+int main(int argc, char* argv[]) {
+    registerValidation(argc, argv);
+    inf.readInt(1, 1000, "a");
+    inf.readSpace();
+    inf.readInt(1, 1000, "b");
+    inf.readEoln();
+    inf.readEof();
+}
+"#,
+    )
+    .unwrap();
+    ws.write("problems/hdr-ready/tests/validator/valid/01.in", b"1 2\n")
+        .unwrap();
+    ws.write(
+        "problems/hdr-ready/tests/validator/invalid/01.in",
+        b"-1 2\n",
+    )
+    .unwrap();
+    ws.write(
+        "problems/hdr-ready/include/local.hpp",
+        b"#pragma once\ninline int local_delta() { return 0; }\n",
+    )
+    .unwrap();
+    ws.write(
+        "shared/ws_helper.hpp",
+        b"#pragma once\ninline int ws_delta() { return 0; }\n",
+    )
+    .unwrap();
+    ws.write(
+        "problems/hdr-ready/solutions/std.cpp",
+        br#"#include <iostream>
+#include "../include/local.hpp"
+#include "../../../shared/ws_helper.hpp"
+int main() {
+    int a, b;
+    if (std::cin >> a >> b) {
+        std::cout << (a + b + local_delta() + ws_delta()) << "\n";
+    }
+    return 0;
+}
+"#,
+    )
+    .unwrap();
+
+    let cache = tempfile::tempdir().unwrap();
+    let rep = xcpc_judge::build_package(
+        &ws,
+        "hdr-ready",
+        &xcpc_judge::BuildOptions {
+            mode: xcpc_judge::BuildMode::Verify,
+            cache_dir: Some(cache.path().to_path_buf()),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
+    assert!(rep.verified, "gates: {:?}", rep.gates);
+
+    let mut engine = publish::engine(&ws, &FontOptions::from_env());
+    let (_, _, ready_ok) = publish::check(
+        &ws,
+        &mut engine,
+        &Target::Problem("hdr-ready".into()),
+        Kind::Statements,
+        None,
+        None,
+    )
+    .unwrap();
+    assert!(
+        ready_ok.ok,
+        "ready check should pass after verified build: {:#?}",
+        ready_ok.diagnostics
+    );
+
+    // Mutate problem subdirectory header -> Ready check must fail with PACKAGE_STALE.
+    ws.write(
+        "problems/hdr-ready/include/local.hpp",
+        b"#pragma once\ninline int local_delta() { return 1; }\n",
+    )
+    .unwrap();
+    let (_, _, ready_stale_local) = publish::check(
+        &ws,
+        &mut engine,
+        &Target::Problem("hdr-ready".into()),
+        Kind::Statements,
+        None,
+        None,
+    )
+    .unwrap();
+    assert!(!ready_stale_local.ok);
+    assert!(
+        ready_stale_local
+            .diagnostics
+            .iter()
+            .any(|d| d.code.as_deref() == Some(xcpc_lint::code::PACKAGE_STALE)),
+        "expected package_stale after problem subdir header mutation: {:#?}",
+        ready_stale_local.diagnostics
+    );
+
+    // Restore subdirectory header, then mutate workspace-shared header -> PACKAGE_STALE.
+    ws.write(
+        "problems/hdr-ready/include/local.hpp",
+        b"#pragma once\ninline int local_delta() { return 0; }\n",
+    )
+    .unwrap();
+    ws.write(
+        "shared/ws_helper.hpp",
+        b"#pragma once\ninline int ws_delta() { return 2; }\n",
+    )
+    .unwrap();
+    let (_, _, ready_stale_shared) = publish::check(
+        &ws,
+        &mut engine,
+        &Target::Problem("hdr-ready".into()),
+        Kind::Statements,
+        None,
+        None,
+    )
+    .unwrap();
+    assert!(!ready_stale_shared.ok);
+    assert!(
+        ready_stale_shared
+            .diagnostics
+            .iter()
+            .any(|d| d.code.as_deref() == Some(xcpc_lint::code::PACKAGE_STALE)),
+        "expected package_stale after workspace-shared header mutation: {:#?}",
+        ready_stale_shared.diagnostics
     );
 }

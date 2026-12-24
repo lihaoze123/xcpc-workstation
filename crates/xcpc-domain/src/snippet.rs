@@ -158,12 +158,19 @@ pub struct SnippetVerifyCaseResult {
     pub compile_stderr: Option<String>,
 }
 
+/// One project-local header dependency recorded during snippet verification.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SnippetCompiledDep {
+    pub path: String,
+    pub sha256: String,
+}
+
 /// Cached/live verification report for one snippet.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SnippetVerifyReport {
     pub slug: String,
     /// Combined SHA-256 content hash of own `code.hpp`, all transitive deps' `code.hpp`,
-    /// and all verify files / problem data.
+    /// compiler identity, and all verify files / problem data.
     pub content_hash: String,
     pub status: SnippetVerifyStatus,
     pub verified_at_epoch_secs: u64,
@@ -171,6 +178,10 @@ pub struct SnippetVerifyReport {
     pub max_memory_kib: u64,
     #[serde(default)]
     pub cases: Vec<SnippetVerifyCaseResult>,
+    /// Project-local header dependencies recorded during compilation.
+    /// `None` indicates a legacy report or a compiler without `-MMD -MF` depfile support.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compiled_deps: Option<Vec<SnippetCompiledDep>>,
 }
 
 /// Dependency and reverse-reference graph slice for one snippet.

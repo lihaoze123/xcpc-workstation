@@ -28,10 +28,18 @@ pub enum PackageError {
     TargetExists { kind: &'static str, id: String },
 
     #[error("problem {slug:?} is not strictly verified: {reason}")]
-    NotVerified { slug: String, reason: String },
+    NotVerified {
+        slug: String,
+        reason: String,
+        contest_id: Option<String>,
+    },
 
     #[error("problem {slug:?} is missing built testdata: {detail}")]
-    MissingTestdata { slug: String, detail: String },
+    MissingTestdata {
+        slug: String,
+        detail: String,
+        contest_id: Option<String>,
+    },
 
     #[error("failed to compile PDF for problem {slug:?}: {detail}")]
     PdfCompileFailed { slug: String, detail: String },
@@ -96,14 +104,30 @@ impl PackageError {
                 };
                 format!("{label}「{id}」已存在。请指定其他目标 ID 后重试。")
             }
-            PackageError::NotVerified { slug, reason } => {
+            PackageError::NotVerified {
+                slug,
+                reason,
+                contest_id,
+            } => {
+                let contest_flag = contest_id
+                    .as_deref()
+                    .map(|cid| format!(" --contest {cid}"))
+                    .unwrap_or_default();
                 format!(
-                    "题目「{slug}」尚未通过严格验收（{reason}）。请先运行 `xcpc package build {slug} --strict`，或使用 `--force` 强制导出。"
+                    "题目「{slug}」尚未通过严格验收（{reason}）。请先运行 `xcpc package build {slug} --strict{contest_flag}`，或使用 `--force` 强制导出。"
                 )
             }
-            PackageError::MissingTestdata { slug, detail } => {
+            PackageError::MissingTestdata {
+                slug,
+                detail,
+                contest_id,
+            } => {
+                let contest_flag = contest_id
+                    .as_deref()
+                    .map(|cid| format!(" --contest {cid}"))
+                    .unwrap_or_default();
                 format!(
-                    "题目「{slug}」缺少已构建的测试数据（{detail}）。请先运行 `xcpc package build {slug} --strict` 生成数据后再导出。"
+                    "题目「{slug}」缺少已构建的测试数据（{detail}）。请先运行 `xcpc package build {slug} --strict{contest_flag}` 生成数据后再导出。"
                 )
             }
             PackageError::PdfCompileFailed { slug, detail } => {

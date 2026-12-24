@@ -20,11 +20,10 @@ use xcpc_domain::{
 use xcpc_engine::{Engine, FontOptions};
 use xcpc_judge::{
     CheckerSpec, PackageFreshness, RunLimits, SourceLanguage, TESTLIB_H,
-    check_package_freshness_in, contest_limits_key, find_grader_headers, find_grader_source,
-    find_interactor_source, find_sample_grader_source, has_explicit_checker,
-    is_legacy_frozen_snapshot, load_latest_report_in_dir, load_verified_report,
-    load_verified_report_in_dir, resolve_checker_spec, resolve_package_scope,
-    standard_checker_source,
+    check_package_freshness_in, find_grader_headers, find_grader_source, find_interactor_source,
+    find_sample_grader_source, has_explicit_checker, is_legacy_frozen_snapshot,
+    load_latest_report_in_dir, load_verified_report_in_dir, resolve_checker_spec,
+    resolve_package_scope, standard_checker_source,
 };
 use xcpc_storage::Workspace;
 
@@ -559,6 +558,7 @@ fn prepare_export_item(
                 "frozen contest `{}` snapshot is missing judge/attachment source files (legacy snapshot); please unfreeze and refreeze the contest",
                 contest_id.unwrap_or_default()
             ),
+            contest_id: contest_id.map(str::to_owned),
         });
     }
 
@@ -584,6 +584,7 @@ fn prepare_export_item(
                 return Err(PackageError::NotVerified {
                     slug: slug.clone(),
                     reason,
+                    contest_id: contest_id.map(str::to_owned),
                 });
             }
             warnings.push(PackageWarning::with_path(
@@ -596,29 +597,23 @@ fn prepare_export_item(
     };
 
     // 2. Load built testdata from `scope.build_dir/tests/` (required even with `force`).
-    let limits_key = contest_limits_key(ws, slug, contest_id)?;
     let report = if verified {
-        load_verified_report_in_dir(&scope.build_dir, limits_key.as_deref())
+        load_verified_report_in_dir(&scope.build_dir, None)
     } else {
         load_latest_report_in_dir(&scope.build_dir)
-            .or_else(|| load_verified_report_in_dir(&scope.build_dir, limits_key.as_deref()))
-            .or_else(|| {
-                if !scope.is_frozen_contest {
-                    load_verified_report(ws, slug)
-                } else {
-                    None
-                }
-            })
+            .or_else(|| load_verified_report_in_dir(&scope.build_dir, None))
     }
     .ok_or_else(|| PackageError::MissingTestdata {
         slug: slug.clone(),
         detail: format!("build report not found under {}", scope.build_dir.display()),
+        contest_id: contest_id.map(str::to_owned),
     })?;
 
     if report.tests.is_empty() {
         return Err(PackageError::MissingTestdata {
             slug: slug.clone(),
             detail: "build report contains 0 tests".to_owned(),
+            contest_id: contest_id.map(str::to_owned),
         });
     }
 
@@ -645,6 +640,7 @@ fn prepare_export_item(
         let input_bytes = fs::read(&in_path).map_err(|_| PackageError::MissingTestdata {
             slug: slug.clone(),
             detail: format!("missing built input {}", in_path.display()),
+            contest_id: contest_id.map(str::to_owned),
         })?;
         let answer_bytes = if interactor_path.is_some() {
             fs::read(&ans_path).unwrap_or_default()
@@ -652,6 +648,7 @@ fn prepare_export_item(
             fs::read(&ans_path).map_err(|_| PackageError::MissingTestdata {
                 slug: slug.clone(),
                 detail: format!("missing built answer {}", ans_path.display()),
+                contest_id: contest_id.map(str::to_owned),
             })?
         };
         tests.push(PreparedTest {
@@ -2757,6 +2754,27 @@ int main(int argc, char* argv[]) {
         };
         ws.save_contest_meta(contest_id, &contest_meta).unwrap();
 
+        for slug in [inter_slug, chk_slug] {
+            let report = build_package(
+                &ws,
+                slug,
+                &BuildOptions {
+                    mode: BuildMode::Verify,
+                    contest: Some(contest_id.to_owned()),
+                    cache_dir: Some(tmp.path().join("cache")),
+                    ..Default::default()
+                },
+                None,
+                None,
+            )
+            .unwrap();
+            assert!(
+                report.verified,
+                "contest build failed for {slug}: {:?}",
+                report.gates
+            );
+        }
+
         let contest_dj_dir = tmp.path().join("contest-dj");
         export_oj_package(
             &ws,
@@ -2935,6 +2953,21 @@ int main(int argc, char* argv[]) {
             ..Default::default()
         };
         ws.save_contest_meta(cid, &c_meta).unwrap();
+
+        let contest_report = build_package(
+            &ws,
+            slug,
+            &BuildOptions {
+                mode: BuildMode::Verify,
+                contest: Some(cid.to_owned()),
+                cache_dir: Some(tmp.path().join("cache")),
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(contest_report.verified, "gates: {:?}", contest_report.gates);
 
         let custom_alpha_dir = tmp.path().join("contest-custom-alpha");
         export_oj_package(

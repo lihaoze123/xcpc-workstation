@@ -25,8 +25,8 @@ use crate::cache::JudgeCache;
 use crate::error::{JudgeError, Result, io_err};
 use crate::ops::set_solution_config;
 use crate::package::{
-    CheckerSpec, ExpandedTest, build_dir_for_in, contest_limits_key, effective_run_limits,
-    expand_tests, find_interactor_source, has_explicit_checker, load_latest_report_in_dir,
+    CheckerSpec, ExpandedTest, build_dir_for_in, effective_run_limits, expand_tests,
+    find_interactor_source, has_explicit_checker, load_latest_report_in_dir,
     load_verified_report_in_dir, resolve_checker_spec, resolve_package_scope,
     verify_test_outputs_manifest,
 };
@@ -658,8 +658,12 @@ fn run_external_batch_for_problem(
         }
         if prepared_tests.is_none() {
             let tests_dir_display = scope.build_dir.join("tests");
+            let build_cmd = match contest_id {
+                Some(cid) => format!("xcpc package build {slug} --contest {cid}"),
+                None => format!("xcpc package build {slug}"),
+            };
             return Err(JudgeError::InvalidConfig(format!(
-                "题目「{slug}」尚未构建完整测试数据（{} 缺失）。请先运行 `xcpc package build {slug}` 构建数据，或启用 auto_build。",
+                "题目「{slug}」尚未构建完整测试数据（{} 缺失）。请先运行 `{build_cmd}` 构建数据，或启用 auto_build。",
                 tests_dir_display.display()
             )));
         }
@@ -728,15 +732,7 @@ fn run_external_batch_for_problem(
 
     let grader_spec = GraderLinkSpec::from_problem_dir(&prob_dir)?;
 
-    let limits_key = contest_limits_key(ws, slug, contest_id).ok().flatten();
-    let std_max_time_ms = load_verified_report_in_dir(&scope.build_dir, limits_key.as_deref())
-        .or_else(|| {
-            if limits_key.is_some() {
-                load_verified_report_in_dir(&scope.build_dir, None)
-            } else {
-                None
-            }
-        })
+    let std_max_time_ms = load_verified_report_in_dir(&scope.build_dir, None)
         .or_else(|| load_latest_report_in_dir(&scope.build_dir))
         .map(|r| r.safety_margin.std_max_time_ms)
         .filter(|&ms| ms > 0);
@@ -1109,19 +1105,10 @@ pub(crate) fn resolve_built_tests(
 ) -> Option<Vec<PreparedTest>> {
     let build_dir = build_dir_for_in(ws, slug, contest_id).ok()?;
     let build_tests_dir = build_dir.join("tests");
-    let limits_key = contest_limits_key(ws, slug, contest_id).ok().flatten();
     let manifest_report = load_latest_report_in_dir(&build_dir)
         .filter(|r| !r.test_outputs.is_empty())
         .or_else(|| {
-            load_verified_report_in_dir(&build_dir, limits_key.as_deref())
-                .filter(|r| !r.test_outputs.is_empty())
-        })
-        .or_else(|| {
-            if limits_key.is_some() {
-                load_verified_report_in_dir(&build_dir, None).filter(|r| !r.test_outputs.is_empty())
-            } else {
-                None
-            }
+            load_verified_report_in_dir(&build_dir, None).filter(|r| !r.test_outputs.is_empty())
         })?;
     if !verify_test_outputs_manifest(&build_tests_dir, &manifest_report.test_outputs) {
         return None;
