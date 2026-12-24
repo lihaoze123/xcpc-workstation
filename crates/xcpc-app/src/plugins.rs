@@ -1490,8 +1490,14 @@ impl State {
         if ws.is_read_only() {
             return JsonReportResultJs::err("read_only", "the workspace is open read-only");
         }
-        if let Err(err) = save_workspace_sheet(&ws, &sheet) {
-            return JsonReportResultJs::from_sync_error(&err);
+        {
+            let _lock = match ws.lock_scope(&format!("sheet-{}", sheet.id.trim())) {
+                Ok(lock) => lock,
+                Err(err) => return JsonReportResultJs::err(err.code(), err.to_string()),
+            };
+            if let Err(err) = save_workspace_sheet(&ws, &sheet) {
+                return JsonReportResultJs::from_sync_error(&err);
+            }
         }
         self.revision.fetch_add(1, Ordering::AcqRel);
         self.training_progression(None)

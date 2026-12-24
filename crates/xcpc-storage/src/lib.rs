@@ -1135,16 +1135,43 @@ impl Workspace {
         }
     }
 
-    /// Atomically replaces `training/bindings.json` (refused when read-only).
-    pub fn write_training_bindings(&self, bindings: &TrainingBindings) -> Result<()> {
-        self.check_writable(TRAINING_BINDINGS_REL_PATH)?;
+    fn write_training_bindings_unlocked(&self, bindings: &TrainingBindings) -> Result<()> {
         let mut text = serde_json::to_string_pretty(bindings).map_err(|e| Error::Invalid {
             path: TRAINING_BINDINGS_REL_PATH.to_owned(),
             message: e.to_string(),
         })?;
         text.push('\n');
-        let _lock = self.lock_scope("training-bindings")?;
         self.write(TRAINING_BINDINGS_REL_PATH, text.as_bytes())
+    }
+
+    /// Atomically replaces `training/bindings.json` (refused when read-only).
+    pub fn write_training_bindings(&self, bindings: &TrainingBindings) -> Result<()> {
+        self.check_writable(TRAINING_BINDINGS_REL_PATH)?;
+        let _lock = self.lock_scope("training-bindings")?;
+        self.write_training_bindings_unlocked(bindings)
+    }
+
+    /// Atomically reads, mutates, and writes `training/bindings.json` under the
+    /// `training-bindings` workspace lock (refused when read-only).
+    ///
+    /// If `mutate` returns `Err(err)`, no write occurs and `Ok(Err(err))` is returned.
+    pub fn update_training_bindings<T, E, F>(
+        &self,
+        mutate: F,
+    ) -> Result<std::result::Result<(TrainingBindings, T), E>>
+    where
+        F: FnOnce(&mut TrainingBindings) -> std::result::Result<T, E>,
+    {
+        self.check_writable(TRAINING_BINDINGS_REL_PATH)?;
+        let _lock = self.lock_scope("training-bindings")?;
+        let mut bindings = self.read_training_bindings()?;
+        match mutate(&mut bindings) {
+            Ok(extra) => {
+                self.write_training_bindings_unlocked(&bindings)?;
+                Ok(Ok((bindings, extra)))
+            }
+            Err(err) => Ok(Err(err)),
+        }
     }
 
     /// Reads the self-rated difficulties in `training/difficulty.toml` (Phase 11E), keyed by
@@ -1233,16 +1260,43 @@ impl Workspace {
         }
     }
 
-    /// Atomically replaces `training/practice-groups.json` (refused when read-only).
-    pub fn write_practice_groups(&self, groups: &PracticeGroups) -> Result<()> {
-        self.check_writable(PRACTICE_GROUPS_REL_PATH)?;
+    fn write_practice_groups_unlocked(&self, groups: &PracticeGroups) -> Result<()> {
         let mut text = serde_json::to_string_pretty(groups).map_err(|e| Error::Invalid {
             path: PRACTICE_GROUPS_REL_PATH.to_owned(),
             message: e.to_string(),
         })?;
         text.push('\n');
-        let _lock = self.lock_scope("practice-groups")?;
         self.write(PRACTICE_GROUPS_REL_PATH, text.as_bytes())
+    }
+
+    /// Atomically replaces `training/practice-groups.json` (refused when read-only).
+    pub fn write_practice_groups(&self, groups: &PracticeGroups) -> Result<()> {
+        self.check_writable(PRACTICE_GROUPS_REL_PATH)?;
+        let _lock = self.lock_scope("practice-groups")?;
+        self.write_practice_groups_unlocked(groups)
+    }
+
+    /// Atomically reads, mutates, and writes `training/practice-groups.json` under the
+    /// `practice-groups` workspace lock (refused when read-only).
+    ///
+    /// If `mutate` returns `Err(err)`, no write occurs and `Ok(Err(err))` is returned.
+    pub fn update_practice_groups<T, E, F>(
+        &self,
+        mutate: F,
+    ) -> Result<std::result::Result<(PracticeGroups, T), E>>
+    where
+        F: FnOnce(&mut PracticeGroups) -> std::result::Result<T, E>,
+    {
+        self.check_writable(PRACTICE_GROUPS_REL_PATH)?;
+        let _lock = self.lock_scope("practice-groups")?;
+        let mut groups = self.read_practice_groups()?;
+        match mutate(&mut groups) {
+            Ok(extra) => {
+                self.write_practice_groups_unlocked(&groups)?;
+                Ok(Ok((groups, extra)))
+            }
+            Err(err) => Ok(Err(err)),
+        }
     }
 
     /// Scans workspace problems and returns summaries for every problem whose

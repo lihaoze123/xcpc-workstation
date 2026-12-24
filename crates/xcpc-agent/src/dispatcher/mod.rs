@@ -692,4 +692,126 @@ int main(int argc, char** argv) {
             other => panic!("expected stress_practice success, got {other:?}"),
         }
     }
+
+    #[test]
+    fn concurrent_tool_add_problem_sheet_items_and_sync_add_item_preserve_all_items() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = xcpc_storage::init_workspace(dir.path()).unwrap();
+        let sheet_id = "concurrent-sheet";
+        let section_id = "sec-main";
+        xcpc_sync::create_workspace_sheet(
+            &ws,
+            sheet_id,
+            xcpc_domain::LocalizedText::Plain("Concurrent Sheet".to_owned()),
+            None,
+        )
+        .unwrap();
+        xcpc_sync::upsert_workspace_sheet_section(
+            &ws,
+            sheet_id,
+            xcpc_domain::ProblemSheetSectionDef {
+                id: section_id.to_owned(),
+                name: xcpc_domain::LocalizedText::Plain("Main".to_owned()),
+                description: None,
+                skill_nodes: Vec::new(),
+                items: Vec::new(),
+            },
+        )
+        .unwrap();
+
+        let ws_path = dir.path().to_path_buf();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let agent_count = 12usize;
+        let sync_count = 12usize;
+
+        let p1 = ws_path.clone();
+        let b1 = std::sync::Arc::clone(&barrier);
+        let t1 = std::thread::spawn(move || {
+            let ws = Workspace::open(&p1, false).unwrap();
+            let fonts = FontOptions::from_env();
+            let engine = publish::engine(&ws, &fonts);
+            let mut dispatcher = ToolDispatcher::new(ws, engine);
+            b1.wait();
+            for i in 0..agent_count {
+                let outcome = dispatcher.call_tool(
+                    "add_problem_sheet_item",
+                    &json!({
+                        "sheet_id": sheet_id,
+                        "section_id": section_id,
+                        "items": [{
+                            "platform": "codeforces",
+                            "problem_key": format!("2000A{i}"),
+                            "title": format!("Agent Problem {i}")
+                        }]
+                    }),
+                    false,
+                    None,
+                );
+                match outcome {
+                    ToolCallOutcome::Success {
+                        is_error,
+                        structured,
+                        ..
+                    } => assert!(
+                        !is_error,
+                        "agent add_problem_sheet_items failed: {structured}"
+                    ),
+                    other => panic!("unexpected tool outcome: {other:?}"),
+                }
+            }
+        });
+
+        let p2 = ws_path.clone();
+        let b2 = std::sync::Arc::clone(&barrier);
+        let t2 = std::thread::spawn(move || {
+            let ws = Workspace::open(&p2, false).unwrap();
+            b2.wait();
+            for i in 0..sync_count {
+                xcpc_sync::add_workspace_sheet_item(
+                    &ws,
+                    sheet_id,
+                    section_id,
+                    xcpc_domain::ProblemSheetItemDef {
+                        problem_id: None,
+                        platform: Some("codeforces".to_owned()),
+                        problem_key: Some(format!("2000B{i}")),
+                        title: Some(format!("Sync Problem {i}")),
+                        url: None,
+                        note: None,
+                        rating: None,
+                        required: true,
+                    },
+                )
+                .unwrap();
+            }
+        });
+
+        t1.join().unwrap();
+        t2.join().unwrap();
+
+        let final_sheet = xcpc_sync::read_workspace_sheet(&ws, sheet_id)
+            .unwrap()
+            .unwrap();
+        let sec = final_sheet
+            .sections
+            .iter()
+            .find(|s| s.id == section_id)
+            .unwrap();
+        assert_eq!(
+            sec.items.len(),
+            agent_count + sync_count,
+            "every item from both agent and sync writers must be preserved"
+        );
+        let keys: std::collections::BTreeSet<String> = sec
+            .items
+            .iter()
+            .filter_map(|item| item.problem_key.clone())
+            .collect();
+        for i in 0..agent_count {
+            assert!(keys.contains(&format!("2000A{i}")), "missing 2000A{i}");
+        }
+        for i in 0..sync_count {
+            assert!(keys.contains(&format!("2000B{i}")), "missing 2000B{i}");
+        }
+    }
 }

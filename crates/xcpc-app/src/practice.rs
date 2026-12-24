@@ -1082,11 +1082,14 @@ pub fn bind_contest_with_report(
     url: &str,
 ) -> Result<(TrainingBindings, BindContestResult), (String, String)> {
     let storage = |e: xcpc_storage::Error| (e.code().to_owned(), e.to_string());
-    let mut bindings = ws.read_training_bindings().map_err(storage)?;
+    if ws.is_read_only() {
+        return Err(storage(xcpc_storage::Error::ReadOnly));
+    }
     let url = url.trim().trim_end_matches('/');
-    let (matched, total, unmatched_labels) = if url.is_empty() {
-        bindings.contests.remove(contest_id);
-        (0, 0, Vec::new())
+    // Resolve contest labels and plugin problem URLs outside the lock so we never
+    // hold `training-bindings` during external plugin or info.db lookups.
+    let precomputed: Option<(Vec<String>, BTreeMap<String, BoundProblem>)> = if url.is_empty() {
+        None
     } else {
         let (labels, _) = contest_labels(svc, contest_id).ok_or_else(|| {
             (
@@ -1094,37 +1097,57 @@ pub fn bind_contest_with_report(
                 format!("board contest not found: {contest_id}"),
             )
         })?;
-        let total = labels.len();
-        let previous = bindings.contests.remove(contest_id).unwrap_or_default();
-        let mut problems = BTreeMap::new();
-        let mut unmatched = Vec::new();
-        for label in labels {
-            if let Some(kept) = previous.problems.get(&label).filter(|p| p.manual) {
-                problems.insert(label, kept.clone());
-                continue;
-            }
-            let candidate = build_contest_problem_url_offline(pm, url, &label)
+        let mut auto_bound = BTreeMap::new();
+        for label in &labels {
+            let candidate = build_contest_problem_url_offline(pm, url, label)
                 .ok()
                 .flatten()
                 .unwrap_or_else(|| format!("{url}/problem/{label}"));
             let bound = bound_problem(pm, data_dir, &candidate, false);
             if bound.source().is_some() {
-                problems.insert(label, bound);
-            } else {
-                unmatched.push(label);
+                auto_bound.insert(label.clone(), bound);
             }
         }
-        let matched = problems.len();
-        bindings.contests.insert(
-            contest_id.to_owned(),
-            ContestBinding {
-                url: url.to_owned(),
-                problems,
-            },
-        );
-        (matched, total, unmatched)
+        Some((labels, auto_bound))
     };
-    ws.write_training_bindings(&bindings).map_err(storage)?;
+
+    let (bindings, (matched, total, unmatched_labels)) = ws
+        .update_training_bindings(|bindings| -> std::result::Result<_, (String, String)> {
+            let stats = match precomputed {
+                None => {
+                    bindings.contests.remove(contest_id);
+                    (0, 0, Vec::new())
+                }
+                Some((labels, mut auto_bound)) => {
+                    let total = labels.len();
+                    let previous = bindings.contests.remove(contest_id).unwrap_or_default();
+                    let mut problems = BTreeMap::new();
+                    let mut unmatched = Vec::new();
+                    for label in labels {
+                        if let Some(kept) = previous.problems.get(&label).filter(|p| p.manual) {
+                            problems.insert(label, kept.clone());
+                            continue;
+                        }
+                        if let Some(bound) = auto_bound.remove(&label) {
+                            problems.insert(label, bound);
+                        } else {
+                            unmatched.push(label);
+                        }
+                    }
+                    let matched = problems.len();
+                    bindings.contests.insert(
+                        contest_id.to_owned(),
+                        ContestBinding {
+                            url: url.to_owned(),
+                            problems,
+                        },
+                    );
+                    (matched, total, unmatched)
+                }
+            };
+            Ok(stats)
+        })
+        .map_err(storage)??;
     let report = BindContestResult {
         matched,
         total,
@@ -1254,20 +1277,32 @@ pub fn bind_problem(
     if label.is_empty() {
         return Err(("invalid".to_owned(), "problem label is empty".to_owned()));
     }
-    let mut bindings = ws.read_training_bindings().map_err(storage)?;
+    if ws.is_read_only() {
+        return Err(storage(xcpc_storage::Error::ReadOnly));
+    }
     let url = url.trim();
-    let contest = bindings.contests.entry(contest_id.to_owned()).or_default();
-    if url.is_empty() {
-        contest.problems.remove(label);
+    let resolved = if url.is_empty() {
+        None
     } else {
-        contest
-            .problems
-            .insert(label.to_owned(), bound_problem(pm, data_dir, url, true));
-    }
-    if contest.url.is_empty() && contest.problems.is_empty() {
-        bindings.contests.remove(contest_id);
-    }
-    ws.write_training_bindings(&bindings).map_err(storage)?;
+        Some(bound_problem(pm, data_dir, url, true))
+    };
+    let (bindings, ()) = ws
+        .update_training_bindings(|bindings| -> std::result::Result<(), (String, String)> {
+            let contest = bindings.contests.entry(contest_id.to_owned()).or_default();
+            match resolved {
+                Some(bound) => {
+                    contest.problems.insert(label.to_owned(), bound);
+                }
+                None => {
+                    contest.problems.remove(label);
+                }
+            }
+            if contest.url.is_empty() && contest.problems.is_empty() {
+                bindings.contests.remove(contest_id);
+            }
+            Ok(())
+        })
+        .map_err(storage)??;
     Ok(bindings)
 }
 
@@ -1377,16 +1412,11 @@ impl State {
             Ok(r) => r,
             Err(e) => return err_json("invalid_request", e.to_string()),
         };
-        let mut groups = match ws.read_practice_groups() {
-            Ok(g) => g,
+        let groups = match ws.update_practice_groups(|groups| apply_groups_edit(groups, req)) {
+            Ok(Ok((g, ()))) => g,
+            Ok(Err((code, msg))) => return err_json(code, msg),
             Err(e) => return err_json(e.code(), e.to_string()),
         };
-        if let Err((code, msg)) = apply_groups_edit(&mut groups, req) {
-            return err_json(code, msg);
-        }
-        if let Err(e) = ws.write_practice_groups(&groups) {
-            return err_json(e.code(), e.to_string());
-        }
         self.revision.fetch_add(1, Ordering::AcqRel);
         ok_json(&groups)
     }
@@ -2216,6 +2246,151 @@ mod tests {
              batched: {:?} ({} SQLite queries, 0 .json.gz reads)",
             legacy_elapsed, legacy_queries, CONTEST_COUNT, batch_elapsed, batch_queries
         );
+    }
+
+    #[test]
+    fn concurrent_bind_problem_and_bind_contest_preserve_all_disjoint_keys() {
+        let ws_dir = TestDir::new("concurrent-bind-ws");
+        let data_dir = TestDir::new("concurrent-bind-data");
+        init_workspace(ws_dir.path()).unwrap();
+
+        let srk_file = data_dir.path().join("abc350.srk.json");
+        std::fs::write(&srk_file, TEST_SRK_JSON).unwrap();
+        let svc = InfoService::open(data_dir.path().join("info.db")).unwrap();
+        let board_cid = svc.import_local_board(&srk_file).unwrap().id;
+        drop(svc);
+
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(3));
+
+        // Thread 1: bind_contest_with_report on `board_cid`
+        let ws1_path = ws_dir.path().to_path_buf();
+        let data1_path = data_dir.path().to_path_buf();
+        let b1 = std::sync::Arc::clone(&barrier);
+        let cid1 = board_cid.clone();
+        let t1 = std::thread::spawn(move || {
+            let ws = Workspace::open(&ws1_path, false).unwrap();
+            let svc = InfoService::open(data1_path.join("info.db")).unwrap();
+            let pm = PluginManager::new(&data1_path);
+            b1.wait();
+            bind_contest_with_report(
+                &svc,
+                &ws,
+                &pm,
+                &data1_path,
+                &cid1,
+                "https://atcoder.jp/contests/abc350",
+            )
+            .unwrap();
+        });
+
+        // Thread 2: bind_problem on contest-manual-1 labels A..=F
+        let ws2_path = ws_dir.path().to_path_buf();
+        let data2_path = data_dir.path().to_path_buf();
+        let b2 = std::sync::Arc::clone(&barrier);
+        let t2 = std::thread::spawn(move || {
+            let ws = Workspace::open(&ws2_path, false).unwrap();
+            let pm = PluginManager::new(&data2_path);
+            b2.wait();
+            for label in ["A", "B", "C", "D", "E", "F"] {
+                bind_problem(
+                    &ws,
+                    &pm,
+                    &data2_path,
+                    "contest-manual-1",
+                    label,
+                    &format!("https://codeforces.com/contest/1999/problem/{label}"),
+                )
+                .unwrap();
+            }
+        });
+
+        // Thread 3: bind_problem on contest-manual-2 labels A..=F
+        let ws3_path = ws_dir.path().to_path_buf();
+        let data3_path = data_dir.path().to_path_buf();
+        let b3 = std::sync::Arc::clone(&barrier);
+        let t3 = std::thread::spawn(move || {
+            let ws = Workspace::open(&ws3_path, false).unwrap();
+            let pm = PluginManager::new(&data3_path);
+            b3.wait();
+            for label in ["A", "B", "C", "D", "E", "F"] {
+                bind_problem(
+                    &ws,
+                    &pm,
+                    &data3_path,
+                    "contest-manual-2",
+                    label,
+                    &format!("https://codeforces.com/contest/2000/problem/{label}"),
+                )
+                .unwrap();
+            }
+        });
+
+        t1.join().unwrap();
+        t2.join().unwrap();
+        t3.join().unwrap();
+
+        let ws = Workspace::open(ws_dir.path(), false).unwrap();
+        let final_bindings = ws.read_training_bindings().unwrap();
+        let board_binding = final_bindings
+            .contests
+            .get(&board_cid)
+            .expect("board contest binding must be preserved");
+        assert_eq!(board_binding.problems.len(), 3);
+        let m1 = final_bindings
+            .contests
+            .get("contest-manual-1")
+            .expect("contest-manual-1 must be preserved");
+        assert_eq!(m1.problems.len(), 6);
+        let m2 = final_bindings
+            .contests
+            .get("contest-manual-2")
+            .expect("contest-manual-2 must be preserved");
+        assert_eq!(m2.problems.len(), 6);
+    }
+
+    #[test]
+    fn concurrent_training_practice_groups_edit_preserves_all_groups() {
+        let ws_dir = TestDir::new("concurrent-groups-ws");
+        init_workspace(ws_dir.path()).unwrap();
+        let threads = 6usize;
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(threads));
+        let mut handles = Vec::with_capacity(threads);
+
+        for i in 0..threads {
+            let ws_path = ws_dir.path().to_string_lossy().into_owned();
+            let barrier = std::sync::Arc::clone(&barrier);
+            handles.push(std::thread::spawn(move || {
+                let app = crate::AppController::new(None);
+                let info = app.open_workspace(ws_path, false);
+                assert!(
+                    info.error.is_none(),
+                    "open_workspace failed: {:?}",
+                    info.error
+                );
+                barrier.wait();
+                let req = serde_json::json!({
+                    "op": "create",
+                    "name": format!("ConcurrentGroup-{i}")
+                });
+                let res = app.training_practice_groups_edit(req.to_string());
+                assert!(res.ok, "create group {i} failed: {:?}", res.error);
+            }));
+        }
+
+        for h in handles {
+            h.join().unwrap();
+        }
+
+        let ws = Workspace::open(ws_dir.path(), false).unwrap();
+        let final_groups = ws.read_practice_groups().unwrap();
+        assert_eq!(final_groups.groups.len(), threads);
+        for i in 0..threads {
+            let expected = format!("ConcurrentGroup-{i}");
+            assert!(
+                final_groups.groups.iter().any(|g| g.name == expected),
+                "missing group {expected}"
+            );
+        }
     }
 }
 
