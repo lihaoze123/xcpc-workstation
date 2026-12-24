@@ -559,7 +559,7 @@ impl PluginManager {
             Ok(m) => m,
             Err(_) => return Ok(None),
         };
-        if meta.file_type().is_symlink() {
+        if is_dir_link(&meta) {
             let Some(reg) = links.iter().find(|l| l.id == dir_name) else {
                 // Unregistered symlink is strictly rejected.
                 return Err(PluginError::SymlinkEscape(format!(
@@ -755,7 +755,7 @@ impl PluginManager {
         // Explicit check: if `<plugins_dir>/<id>` exists as an unregistered symlink, return a clear security error.
         let direct_path = self.plugins_dir().join(id);
         if let Ok(meta) = std::fs::symlink_metadata(&direct_path)
-            && meta.file_type().is_symlink()
+            && is_dir_link(&meta)
         {
             let canonical_plugins_dir = std::fs::canonicalize(self.plugins_dir())?;
             let links = self.list_links().unwrap_or_default();
@@ -806,7 +806,7 @@ impl PluginManager {
     pub fn load_plugin_ui_html(&self, id: &str) -> Result<LoadedPluginUiHtml> {
         let direct_path = self.plugins_dir().join(id);
         if let Ok(meta) = std::fs::symlink_metadata(&direct_path)
-            && meta.file_type().is_symlink()
+            && is_dir_link(&meta)
         {
             let canonical_plugins_dir = std::fs::canonicalize(self.plugins_dir())?;
             let links = self.list_links().unwrap_or_default();
@@ -883,7 +883,7 @@ impl PluginManager {
         let link_path = plugins_dir.join(&manifest.id);
 
         if let Ok(meta) = std::fs::symlink_metadata(&link_path) {
-            if meta.file_type().is_symlink() {
+            if is_dir_link(&meta) {
                 remove_symlink_path(&link_path)?;
             } else {
                 return Err(PluginError::InvalidPackage(format!(
@@ -926,7 +926,7 @@ impl PluginManager {
         let link_path = self.plugins_dir().join(id);
         let mut removed_link = false;
         if let Ok(meta) = std::fs::symlink_metadata(&link_path)
-            && meta.file_type().is_symlink()
+            && is_dir_link(&meta)
         {
             remove_symlink_path(&link_path)?;
             removed_link = true;
@@ -944,7 +944,7 @@ impl PluginManager {
         let Ok(meta) = std::fs::symlink_metadata(&path) else {
             return self.unlink_plugin(id);
         };
-        if meta.file_type().is_symlink() {
+        if is_dir_link(&meta) {
             return self.unlink_plugin(id);
         }
         if meta.is_dir() {
@@ -1098,7 +1098,7 @@ impl PluginManager {
         copy_dir_recursive(src, staging.path())?;
 
         let was_symlink = std::fs::symlink_metadata(&dest)
-            .map(|m| m.file_type().is_symlink())
+            .map(|m| is_dir_link(&m))
             .unwrap_or(false);
         if was_symlink {
             let _ = self.unlink_plugin(&manifest.id);
@@ -2866,6 +2866,20 @@ pub fn test_plugin_dir_with_writer(
     })
 }
 
+pub(crate) fn is_dir_link(meta: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        meta.file_type().is_symlink()
+            || (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+    }
+    #[cfg(not(windows))]
+    {
+        meta.file_type().is_symlink()
+    }
+}
+
 fn create_dir_symlink(target: &Path, link_path: &Path) -> Result<()> {
     #[cfg(unix)]
     {
@@ -2874,8 +2888,18 @@ fn create_dir_symlink(target: &Path, link_path: &Path) -> Result<()> {
     }
     #[cfg(windows)]
     {
-        std::os::windows::fs::symlink_dir(target, link_path)?;
-        Ok(())
+        const ERROR_PRIVILEGE_NOT_HELD: i32 = 1314;
+        match std::os::windows::fs::symlink_dir(target, link_path) {
+            Ok(()) => Ok(()),
+            Err(err)
+                if err.raw_os_error() == Some(ERROR_PRIVILEGE_NOT_HELD)
+                    || err.kind() == std::io::ErrorKind::PermissionDenied =>
+            {
+                junction::create(target, link_path)?;
+                Ok(())
+            }
+            Err(err) => Err(err.into()),
+        }
     }
 }
 

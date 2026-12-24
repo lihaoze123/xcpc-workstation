@@ -26,3 +26,6 @@ xcpc-domain.workspace = true
 xcpc-engine.workspace = true
 xcpc-storage.workspace = true
 zip.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+junction = "2"
