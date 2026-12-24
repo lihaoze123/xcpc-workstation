@@ -8,7 +8,7 @@ XCPC Workstation 原生支持无损打包与导入自有 **XCPC 标准题包**�
 
 ## XCPC 原生标准题包（`.xcpc.zip`）
 
-XCPC 原生标准题包是面向跨工作区分享、交接与归档的**纯源码无损 ZIP 包**，根目录包含清单 `xcpc-package.toml`。单题包完整打包 `problems/<slug>/` 下的所有工作区源文件（`problem.toml`、多语言题面与题解、样例、配图、生成器、标程、校验器、检查器、交互器、Grader 与测试文件），不依赖预生成测试数据，也不要求先通过 `--strict` 验收。整场包将 `contest.toml`、比赛专属 `template.typ` / `assets/`、已冻结比赛的 `snapshot/` 以及引用的全部题目目录打包为单个自包含 `.xcpc.zip`。
+XCPC 原生标准题包是面向跨工作区分享、交接与归档的**纯源码无损 ZIP 包**，根目录包含清单 `xcpc-package.toml`。单题包完整打包 `problems/<slug>/` 下的所有工作区源文件（`problem.toml`、多语言题面与题解、样例、配图、生成器、标程、校验器、检查器、交互器、Grader 与测试文件），不依赖预生成测试数据，也不要求先通过 `--strict` 验收。整场包将 `contest.toml`、比赛专属 `template.typ` / `assets/`、已冻结比赛的 `snapshot/` 以及引用的全部题目目录打包为单个自包含 `.xcpc.zip`；对于已冻结的比赛，题目源码直接从 `contests/<id>/snapshot/<label>/` 读取，而不是活引用的 `problems/<slug>/`。
 
 打包会自动排除 `.DS_Store` 等垃圾文件并拒绝符号链接；导入时内置 Zip Slip 与解压体积上限保护，若目标题目 slug 或比赛 ID 已存在则直接拒绝且不留半成品。桌面端「导入题包」入口会自动识别 XCPC 原生包与 Polygon 压缩包。
 
@@ -69,14 +69,14 @@ xcpc import polygon ./regional-contest.zip --no-auto-group
 
 ### 「动静分离」与验收哈希门控
 
-`xcpc export` 严格遵守「动静分离」原则：**导出过程绝不编译或执行任何 C++ 代码**，而是直接打包 `build/problems/<slug>/tests/` 中已构建好的测试数据，并在打包前用 Typst 引擎实时编译题面 PDF 嵌入包内。
+`xcpc export` 严格遵守「动静分离」原则：**导出过程绝不编译或执行任何 C++ 代码**，而是直接打包已构建好的测试数据，并在打包前用 Typst 引擎实时编译题面 PDF 嵌入包内。普通单题与未冻结比赛读取 `problems/<slug>/` 与 `build/problems/<slug>/tests/`；已冻结比赛的导出直接读取 `contests/<id>/snapshot/<label>/` 与 `build/contests/<id>/<label>/tests/`，并将新鲜度校验限定在该比赛快照与有效限制范围内。若已冻结快照缺少评测源码或附件源文件，导出器会将其判定为旧版快照并拒绝导出，需先解冻再重新定稿。
 
-默认情况下，导出器会先执行静态新鲜度检查（`package_hash` 比对 `verified_report.json`）：
+默认情况下，导出器会先执行静态新鲜度检查，比对 `package_hash`、`verified_report.json` 与已落盘的测试数据哈希：
 
-- 仅当题目处于 **`verified_fresh`**（最新严格验收通过且此后文件未改动）时才允许导出。
-- 导出整场比赛（`export <format> contest <id>`）时，会先预检场内**所有题目**，只要有一题未通过检查就整体中止，不会在磁盘留下残缺输出。
-- 批量导出多题（`export <format> problems <id1> <id2> ...`）时，未通过验收或缺少测试数据的题目会被记为跳过并汇总报告，不中断其余题目的导出。
-- 如确需跳过严格验收门控（例如开发期临时测试上传），可传入 `--force` 参数；但即使使用 `--force`，题目仍必须已通过开发态构建产出 `build/problems/<slug>/tests/` 中的测试数据。
+- 仅当题目处于 **`verified_fresh`**，即最新严格验收通过且此后文件与已构建测试数据均未改动时才允许导出。
+- 导出整场比赛 `export <format> contest <id>` 时，会按比赛作用域预检场内**所有题目**，只要有一题未通过检查就整体中止，不会在磁盘留下残缺输出。
+- 批量导出多题 `export <format> problems <id1> <id2> ...` 时，未通过验收或缺少测试数据的题目会被记为跳过并汇总报告，不中断其余题目的导出。
+- 如确需跳过严格验收门控，可传入 `--force` 参数；即使使用 `--force`，对应作用域下仍必须已有构建好的测试数据，即 `build/problems/<slug>/tests/` 或已冻结比赛的 `build/contests/<id>/<label>/tests/`。
 
 ### CLI 用法
 
