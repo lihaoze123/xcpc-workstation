@@ -20,7 +20,7 @@ The following flags may be placed before or after any subcommand:
 | :--- | :--- | :--- |
 | `--workspace <DIR>` | `-w <DIR>` | Specify the workspace root directory. When omitted, reads `XCPC_WORKSPACE` if set, otherwise walks upward from the current directory to locate a workspace |
 | `--json` | — | Print a single machine-readable JSON object to `stdout` for scripting and automation |
-| `--read-only` | — | Open the workspace in read-only mode, rejecting all write operations (also applies to `xcpc mcp`) |
+| `--read-only` | — | Open the workspace in read-only mode (also applies to `xcpc mcp`): rejects writes inside the workspace, blocks mutating `info`, `plugin`, and `sync` commands (`xcpc sync` and mutating `xcpc sync handle`), and blocks uncached `xcpc info board show` network fetches. Explicit output paths outside the workspace (such as `-o`, `--emit-typst`, or `--markdown`) remain allowed, while paths resolving inside the workspace (including via relative traversal or symlinks) are rejected |
 | `--system-fonts` | — | Load operating-system fonts in addition to `XCPC_FONT_DIRS` and embedded fonts |
 
 ### Exit Codes
@@ -28,10 +28,10 @@ The following flags may be placed before or after any subcommand:
 | Exit Code | Meaning | Typical Causes |
 | :---: | :--- | :--- |
 | `0` | Success | Command completed normally; all compilation, validation, and gate checks passed |
-| `1` | Document, check, or judge failure | `xcpc run` compile error or non-AC verdict, `xcpc stress` counterexample captured, `xcpc env doctor` missing checks, `snippet verify` / `package build` verification failure, Typst compile error, `xcpc-lint` error, freeze gate blocked, etc. |
-| `2` | Argument, workspace, I/O, or permission error | Invalid arguments, workspace not found, missing target file, `--read-only` write rejection, frozen contest/TRD, conflict, or unconfirmed destructive action |
+| `1` | Document, check, or judge failure | `xcpc run` compile error or non-AC verdict, `xcpc stress` counterexample captured, `xcpc env doctor` missing checks, `xcpc info sync` failure, `snippet verify` / `package build` verification failure, `contest audit` policy failure, Typst compile error, `xcpc-lint` error, freeze gate blocked, etc. |
+| `2` | Argument, workspace, I/O, or permission error | Invalid arguments, `package build --strict` combined with `--tests`/`--solutions`, workspace not found, missing target file, `--read-only` write rejection, frozen contest/TRD, conflict, or unconfirmed destructive action |
 
-In `--json` mode, fatal errors that exit with code `2` emit a uniform JSON error object on `stdout`:
+In `--json` mode, domain failures that exit with code `1` (such as `env doctor`, `info sync`, `run`, `stress`, `package stress`, `verify-external`, and `contest audit`) also emit a structured JSON object on `stdout` with `"ok": false` alongside the command's report fields. Fatal errors that exit with code `2` emit a uniform JSON error object on `stdout`:
 
 ```json
 {
@@ -42,6 +42,8 @@ In `--json` mode, fatal errors that exit with code `2` emit a uniform JSON error
   }
 }
 ```
+
+In `--json` mode or when `stdin` is not a TTY, `problem delete`, `contest unfreeze`, `snippet delete`, and `trd unfreeze` require `--yes`; otherwise they exit with code `2` and error code `unconfirmed`.
 
 ---
 
@@ -89,7 +91,7 @@ All commands below work globally without a workspace. When invoked inside a work
 | `xcpc snippet show <slug>` | Show snippet details, dependencies, reverse references, cumulative short hash, and latest verification report |
 | `xcpc snippet new <slug>` | Create a new Algorithm Snippet. Supports `--title`, `--tag`, `--time`, `--space`, `--description`, `--formula-only` |
 | `xcpc snippet delete <slug>` | Delete a snippet directory (`--yes` skips confirmation) |
-| `xcpc snippet verify [slug]` | Verify a single snippet, downstream dependents (`--cascade`), or the entire library (`--all`). Supports `-j/--jobs <N>`, `--force` (ignore cache and re-run) |
+| `xcpc snippet verify [slug]` | Verify a single snippet, downstream dependents (`--cascade`), or the entire library (`--all`). Supports `-j/--jobs <N>`, `--force` (ignore cache and re-run); writes verification reports to `.xcpc/snippet-verify/<slug>.json` and is rejected under `--read-only` |
 | `xcpc trd list` | List all Team Reference Documents under `trds/` |
 | `xcpc trd show <id>` | Inspect TRD chapter layout, finalized status, and preflight diagnostics |
 | `xcpc trd compose <id> [SLUG...]` | Compose TRD chapters (`--chapter "Chapter Name:slug1,slug2"`, repeatable) and metadata (`--name`, `--author`, `--date`, `--template <trd-compact\|trd-book\|...>`) |
@@ -124,8 +126,8 @@ All commands below work globally without a workspace. When invoked inside a work
 
 | Command | Purpose & Key Options |
 | :--- | :--- |
-| `xcpc build <problem\|contest\|problems> <ID...>` | Compile and export PDF (writes to `build/` by default). Supports `--editorial` (editorial booklet), `--language <zh\|en>`, `--template <TEMPLATE>`, `-o/--output <PATH>`, `--emit-typst <FILE>`; `build problems` also supports `--title <TITLE>` and `--cover <true\|false>` |
-| `xcpc check <problem\|contest> <id>` | Run Typst typesetting and `xcpc-lint` preflight, reporting diagnostics, page count, and overflow page numbers without writing files. Supports `--editorial`, `--language <zh\|en>` |
+| `xcpc build <problem\|contest\|problems> <ID...>` | Compile and export PDF (writes to `build/` by default). Supports `--editorial` (editorial booklet), `--language <zh\|en>`, `--template <TEMPLATE>`, `-o/--output <PATH>`, `--emit-typst <FILE>`, `--stage <draft\|ready\|release>` (default `ready`); `build problems` also supports `--title <TITLE>` and `--cover <true\|false>` |
+| `xcpc check <problem\|contest> <id>` | Run Typst typesetting and `xcpc-lint` preflight, reporting diagnostics, page count, and overflow page numbers without writing files. Supports `--editorial`, `--language <zh\|en>`, `--stage <draft\|ready\|release>` (default `ready`) |
 | `xcpc render <problem\|contest> <id>` | Render pages to PNG (defaults to `build/<id>/page-<n>.png`). Supports `--editorial`, `--language <zh\|en>`, `--template <TEMPLATE>`, `-o/--out <DIR>`, `--scale <F32>` (default `2.0`), `--page <N>` (1-based) |
 | `xcpc template list` | List workspace templates (`templates/*.typ`) and built-in preset seeds |
 | `xcpc template schema <name>` | Inspect the parsed declarative `#let schema` of a workspace template |
@@ -134,11 +136,11 @@ All commands below work globally without a workspace. When invoked inside a work
 | `xcpc template eject <target> [name]` | Copy a mounted plugin-provided template into `templates/<name>.typ` for local customization |
 | `xcpc contest compose <id> [PROBLEM_ID...]` | Create or update a contest's ordered problem list (`A..Z`, up to 26 problems) and metadata: `--name`, `--location`, `--date`, `--author`, `--language`, `--template`, `--cover`, `--blank-pages`, `--show-metadata` |
 | `xcpc contest override <contest> <label>` | Set or clear per-problem metadata overrides: `--title` / `--clear-title`, `--time` / `--clear-time`, `--memory` / `--clear-memory`, `--input` / `--clear-input`, `--output` / `--clear-output`, `--show-metadata` / `--clear-show-metadata` |
-| `xcpc contest freeze <id>` | Run preflight checks, export statement/editorial PDFs, and finalize the contest into a read-only snapshot at `contests/<id>/snapshot/` |
+| `xcpc contest freeze <id>` | Run preflight checks, export statement/editorial PDFs, and finalize the contest into a read-only snapshot at `contests/<id>/snapshot/`. Supports `--stage <ready\|release>` (default `ready`) and `--strict` (alias for `--stage release`, cannot be combined with `--stage`) |
 | `xcpc contest unfreeze <id>` | Show diffs between the finalized snapshot and the current library, then reopen the contest (requires confirmation or `--yes`) |
 | `xcpc contest archive <id>` | Archive a contest (marks it read-only and moves it to the archived section; orthogonal to frozen status) |
 | `xcpc contest unarchive <id>` | Unarchive a contest, restoring its previous editable/finalized state |
-| `xcpc contest audit <id>` | Run a read-only readiness audit across the entire contest (verification freshness, time-limit margin, data volume, solution coverage, and `xcpc-lint`); supports `--markdown <PATH>` to export a report |
+| `xcpc contest audit <id>` | Run a read-only readiness audit across the entire contest (verification freshness, time-limit margin, data volume, solution coverage, and `xcpc-lint`); supports `--markdown <PATH>` to export a report, `--fail-on <none\|error\|warning>` (overrides contest and workspace `[audit]` config), and `--strict` (alias for `--fail-on warning`, cannot be combined with `--fail-on`), exiting with code `1` when the policy fails |
 | `xcpc contest verify-external <id> <path>` | Trial-run an external tester submission directory without modifying the workspace (flat or `<dir>/<tester>/<prob>.cpp`). Supports `--auto-build`, `-j/--jobs <N>`, `--markdown <PATH>` |
 
 ### 6. Problem Authoring, Import & Export
@@ -147,7 +149,7 @@ All commands below work globally without a workspace. When invoked inside a work
 | :--- | :--- |
 | `xcpc package inspect <id>` | Read-only inspection of a problem package: file inventory (including `grader`, `sample_grader`, `grader_headers`), subtask configuration, expanded test cases, and latest verification freshness |
 | `xcpc package init <id>` | Generate problem authoring scaffolding without overwriting existing files. Supports `--grader` (functional `grader/`), `--sample-grader` (requires `--grader`; generates `grader/sample_grader.cpp`), `--interactive` (stdio `interactor.cpp`; combines with `--grader` for dual-process mode), `--runs <N>` (multi-run communication), `--subtasks` (OI subtasks) |
-| `xcpc package build <ID...>` | Compile components, generate and validate tests, and run the solution matrix (automatically links `grader/grader.cpp` when present). Supports `--strict` (full strict verification, including `sample_grader_compile` gate), `--sanitize` (isolated ASan/UBSan check), `--tests <LIST>`, `--solutions <LIST>`, `-j/--jobs <N>`, `--contest <CONTEST>` (apply contest time/memory overrides) |
+| `xcpc package build <ID...>` | Compile components, generate and validate tests, and run the solution matrix (automatically links `grader/grader.cpp` when present). Supports `--strict` (full strict verification, including `sample_grader_compile` gate; rejects `--tests` and `--solutions` with exit code `2`), `--sanitize` (isolated ASan/UBSan check), `--tests <LIST>`, `--solutions <LIST>`, `-j/--jobs <N>`, `--contest <CONTEST>` (apply contest time/memory overrides) |
 | `xcpc package stress <id> --gen <name>` | Bounded randomized stress testing (supports traditional, interactive, and functional `grader/` problems); saves the first counterexample to `tests/stress-<n>.in`. Supports `--args <TEMPLATE>` (`{i}` / `{seed}`), `--solutions <LIST>`, `--max-iter <N>` (default `100`), `--timeout <S>` (default `30`) |
 | `xcpc package verify-external <id> <FILE...>` | Trial-run external `.cpp` solutions in a temporary directory without modifying the workspace. Supports `--auto-build`, `-j/--jobs <N>`, `--markdown <PATH>` |
 | `xcpc package adopt <id> <file>` | Atomically adopt an external `.cpp` into `solutions/` and register it in `problem.toml`. Supports `--name`, `--expect <V1,V2>`, `--tag <T1,T2>`, `--main` |
