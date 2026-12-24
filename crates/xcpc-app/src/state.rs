@@ -385,14 +385,18 @@ impl State {
         state
     }
 
+    /// Returns enabled template plugin mounts (`/plugins/<plugin_id>/...`) from the active data dir.
+    fn list_plugin_template_mounts(&self) -> Vec<xcpc_engine::PluginMount> {
+        self.effective_data_dir()
+            .ok()
+            .map(|dir| xcpc_plugin::PluginManager::new(dir).list_plugin_template_mounts())
+            .unwrap_or_default()
+    }
+
     /// Synchronizes enabled template plugin mounts (`/plugins/<plugin_id>/...`) into both
     /// `compiler.engine` and `math_engine`, invalidating template & preview caches.
     pub fn sync_engine_plugin_mounts(&self) {
-        let mounts = self
-            .effective_data_dir()
-            .ok()
-            .map(|dir| xcpc_plugin::PluginManager::new(dir).list_plugin_template_mounts())
-            .unwrap_or_default();
+        let mounts = self.list_plugin_template_mounts();
         if let Ok(mut compiler) = self.compiler.lock() {
             compiler.engine.set_plugin_mounts(mounts.clone());
             compiler.cached = None;
@@ -5531,11 +5535,13 @@ impl State {
                 packages_dir.join(format!("{cid}-{}", fmt.as_str()))
             }
         };
+        let plugin_mounts = self.list_plugin_template_mounts();
         let opts = xcpc_packages::ExportOjOptions {
             format: fmt,
             output_path: output_path.clone(),
             force: false,
             language: None,
+            plugin_mounts,
         };
         match xcpc_packages::export_oj_package(&ws, &export_target, &opts) {
             Ok(res) => {
@@ -5998,6 +6004,7 @@ impl State {
         };
         let title = req.title;
         let output_path_req = req.output_path.filter(|s| !s.trim().is_empty());
+        let plugin_mounts = self.list_plugin_template_mounts();
 
         let spawned = std::thread::Builder::new()
             .name("xcpc-batch-export".into())
@@ -6011,6 +6018,7 @@ impl State {
                             output_path: out_path,
                             force: false,
                             language,
+                            plugin_mounts,
                         };
                         let slot_cb = slot_arc.clone();
                         let tx_cb = tx.clone();

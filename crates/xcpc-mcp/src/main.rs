@@ -2375,11 +2375,16 @@ fn run_export(
                         ExportKind::Problems => unreachable!(),
                     },
                 };
+                let plugin_mounts = resolve_data_dir()
+                    .ok()
+                    .map(|dir| xcpc_plugin::PluginManager::new(dir).list_plugin_template_mounts())
+                    .unwrap_or_default();
                 let opts = xcpc_packages::ExportOjOptions {
                     format: oj_format,
                     output_path,
                     force,
                     language: None,
+                    plugin_mounts,
                 };
                 let res = xcpc_packages::export_oj_package(&ws, &target, &opts)?;
                 if cli.json {
@@ -2396,11 +2401,16 @@ fn run_export(
             }
             ExportKind::Problems => {
                 let output_path = out.cloned().unwrap_or_default();
+                let plugin_mounts = resolve_data_dir()
+                    .ok()
+                    .map(|dir| xcpc_plugin::PluginManager::new(dir).list_plugin_template_mounts())
+                    .unwrap_or_default();
                 let opts = xcpc_packages::ExportOjOptions {
                     format: oj_format,
                     output_path,
                     force,
                     language: None,
+                    plugin_mounts,
                 };
                 let res = xcpc_packages::export_oj_packages_batch(&ws, ids, &opts, None, None)?;
                 if cli.json {
