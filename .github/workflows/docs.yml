@@ -28,6 +28,9 @@ concurrency:
   group: ${{ github.event_name == 'pull_request' && format('docs-pr-{0}', github.event.pull_request.number) || 'pages' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  ZENSICAL_VERSION: "0.1.7"
+
 jobs:
   build:
     name: Build Zensical site
@@ -39,9 +42,11 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: .github/workflows/docs.yml
 
       - name: Install Zensical
-        run: pip install --upgrade zensical
+        run: pip install "zensical==${ZENSICAL_VERSION}"
 
       - name: Build site (ZH + EN)
         working-directory: website

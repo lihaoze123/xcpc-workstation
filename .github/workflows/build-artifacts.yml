@@ -46,7 +46,8 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
-      RUSTFLAGS: "-C force-unwind-tables=no"
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: clang
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C force-unwind-tables=no -C link-arg=-fuse-ld=mold"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -54,14 +55,15 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
+      - name: Install mold linker
+        uses: taiki-e/install-action@mold
+
       - name: Install system build & packaging dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libgtk-4-dev \
             libwebkitgtk-6.0-dev \
-            libssl-dev \
-            pkg-config \
             dpkg-dev \
             libfuse2
 
@@ -207,7 +209,7 @@ jobs:
     needs: [build-linux]
     runs-on: ubuntu-24.04
     container:
-      image: archlinux:base-devel
+      image: archlinux:base-devel-20261220.0.641360@sha256:754e5935939a70ad97ee24578ecab61bd0d04575d9d6ad0a4063bda57c825d36
     steps:
       - uses: actions/checkout@v4
         with:
