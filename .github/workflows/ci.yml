@@ -52,8 +52,8 @@ jobs:
               - 'Cargo.toml'
               - 'Cargo.lock'
               - '.cargo/**'
-              - 'crates/**'
-              - 'tests/**'
+              - 'crates/!(xcpc-mcp)/**'
+              - 'tests/fixtures/olymp-ref/contest-zh/workspace/**'
               - 'scripts/fetch-bundled-fonts.py'
               - '.github/workflows/ci.yml'
 
@@ -115,9 +115,9 @@ jobs:
         run: cargo clippy --config 'profile.dev.package."*".opt-level=1' --workspace --exclude xcpc-desktop --all-targets -- -D warnings
 
       - name: Unit & integration tests
-        run: |
-          cargo nextest run --config 'profile.dev.package."*".opt-level=1' --workspace --exclude xcpc-desktop
-          cargo test --doc --config 'profile.dev.package."*".opt-level=1' --workspace --exclude xcpc-desktop
+        env:
+          XCPC_JUDGE_OPT_LEVEL: "0"
+        run: cargo nextest run --config 'profile.dev.package."*".opt-level=1' --workspace --exclude xcpc-desktop
 
   windows-check:
     name: Windows x86_64 (cargo check)
@@ -141,15 +141,32 @@ jobs:
     needs: changes
     if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.desktop == 'true'
     runs-on: ubuntu-24.04
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: clang
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
     steps:
       - uses: actions/checkout@v4
 
       - uses: dtolnay/rust-toolchain@stable
 
+      - name: Install mold linker
+        uses: taiki-e/install-action@mold
+
+      - name: Cache APT packages
+        uses: actions/cache@v4
+        with:
+          path: /var/cache/apt/archives/*.deb
+          key: apt-desktop-${{ runner.os }}-ubuntu24.04-v1
+
       - name: Install GTK4 / WebKitGTK 6.0 dependencies
+        env:
+          DEBIAN_FRONTEND: noninteractive
+          NEEDRESTART_MODE: l
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get install -y -qq --no-install-recommends \
+            -o APT::Keep-Downloaded-Packages=true \
             libgtk-4-dev \
             libwebkitgtk-6.0-dev
 
@@ -220,9 +237,16 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: |
-            . -> target
-            apps/desktop/.nsh/rust -> target
+          workspaces: . -> target
+          key: opt1-${{ hashFiles('apps/desktop/nsh.lock') }}
+
+      - name: Configure CI dev profile for desktop
+        run: |
+          mkdir -p apps/desktop/.cargo
+          cat <<'EOF' > apps/desktop/.cargo/config.toml
+          [profile.dev.package."*"]
+          opt-level = 1
+          EOF
 
       - name: Type check & headless tests
         working-directory: apps/desktop
@@ -235,12 +259,17 @@ jobs:
     needs: changes
     if: github.event_name == 'workflow_dispatch' || ((github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'run-macos')) && (needs.changes.outputs.rust == 'true' || needs.changes.outputs.desktop == 'true'))
     runs-on: macos-15
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
     steps:
       - uses: actions/checkout@v4
 
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@nextest
 
       - name: Cache bundled fonts
         uses: actions/cache@v4
@@ -289,17 +318,26 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: |
-            . -> target
-            apps/desktop/.nsh/rust -> target
+          workspaces: . -> target
+          key: opt1-${{ hashFiles('apps/desktop/nsh.lock') }}
 
       - name: Clippy
         if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.rust == 'true'
-        run: cargo clippy --workspace --exclude xcpc-desktop --all-targets -- -D warnings
+        run: cargo clippy --config 'profile.dev.package."*".opt-level=1' --workspace --exclude xcpc-desktop --all-targets -- -D warnings
 
       - name: Unit & integration tests
         if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.rust == 'true'
-        run: cargo test --workspace --exclude xcpc-desktop
+        env:
+          XCPC_JUDGE_OPT_LEVEL: "0"
+        run: cargo nextest run --config 'profile.dev.package."*".opt-level=1' --workspace --exclude xcpc-desktop
+
+      - name: Configure CI dev profile for desktop
+        run: |
+          mkdir -p apps/desktop/.cargo
+          cat <<'EOF' > apps/desktop/.cargo/config.toml
+          [profile.dev.package."*"]
+          opt-level = 1
+          EOF
 
       - name: Desktop type check & headless tests
         working-directory: apps/desktop

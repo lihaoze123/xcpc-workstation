@@ -10,6 +10,7 @@
 //! - `grader/` CRUD and workspace path validation
 
 use std::fs;
+use std::path::PathBuf;
 
 use tempfile::TempDir;
 use xcpc_judge::{
@@ -25,6 +26,15 @@ use xcpc_storage::{Workspace, init_workspace};
 
 fn has_compiler() -> bool {
     detect_toolchain(None).active.is_some()
+}
+
+fn shared_test_cache_dir() -> PathBuf {
+    let dir = std::env::var_os("XCPC_CACHE_DIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| std::env::temp_dir().join("xcpc-judge-test-cache"));
+    let _ = fs::create_dir_all(&dir);
+    dir
 }
 
 fn setup_problem(slug: &str, problem_toml: &str) -> (TempDir, Workspace) {
@@ -128,7 +138,7 @@ fn header_isolation_cpp_std_negotiation_and_cache_invalidation() {
     if !has_compiler() {
         return;
     }
-    let cache_dir = tempfile::tempdir().unwrap();
+    let cache_dir = shared_test_cache_dir();
     let (_dir, ws) = setup_problem(
         "iso",
         r#"
@@ -174,7 +184,7 @@ int solve(int x) { return x + kOffset; }
 
     let opts = BuildOptions {
         mode: BuildMode::Debug,
-        cache_dir: Some(cache_dir.path().to_path_buf()),
+        cache_dir: Some(cache_dir),
         ..Default::default()
     };
     let r1 = build_package(&ws, "iso", &opts, None, None).unwrap();
@@ -245,7 +255,7 @@ fn single_process_functional_with_subtasks_and_quitp() {
     if !has_compiler() {
         return;
     }
-    let cache_dir = tempfile::tempdir().unwrap();
+    let cache_dir = shared_test_cache_dir();
     let (_dir, ws) = setup_problem(
         "sp-oi",
         r#"
@@ -362,7 +372,7 @@ int main() {
 
     let opts = BuildOptions {
         mode: BuildMode::Verify,
-        cache_dir: Some(cache_dir.path().to_path_buf()),
+        cache_dir: Some(cache_dir),
         ..Default::default()
     };
     let report = build_package(&ws, "sp-oi", &opts, None, None).unwrap();
@@ -384,7 +394,7 @@ fn dual_process_functional_interactive_with_ile_and_transcript() {
     if !has_compiler() {
         return;
     }
-    let cache_dir = tempfile::tempdir().unwrap();
+    let cache_dir = shared_test_cache_dir();
     let (_dir, ws) = setup_problem(
         "dp-func",
         r#"
@@ -501,7 +511,7 @@ int guess(int n) {
 
     let opts = BuildOptions {
         mode: BuildMode::Debug,
-        cache_dir: Some(cache_dir.path().to_path_buf()),
+        cache_dir: Some(cache_dir),
         ..Default::default()
     };
     let report = build_package(&ws, "dp-func", &opts, None, None).unwrap();
@@ -525,7 +535,7 @@ fn dual_process_multi_run_functional_communication() {
     if !has_compiler() {
         return;
     }
-    let cache_dir = tempfile::tempdir().unwrap();
+    let cache_dir = shared_test_cache_dir();
     let (_dir, ws) = setup_problem(
         "dp-comm",
         r#"
@@ -600,7 +610,7 @@ int main(int argc, char* argv[]) {
 
     let opts = BuildOptions {
         mode: BuildMode::Debug,
-        cache_dir: Some(cache_dir.path().to_path_buf()),
+        cache_dir: Some(cache_dir),
         ..Default::default()
     };
     let report = build_package(&ws, "dp-comm", &opts, None, None).unwrap();
@@ -615,7 +625,7 @@ fn sample_grader_compile_gate_blocks_strict_verify() {
     if !has_compiler() {
         return;
     }
-    let cache_dir = tempfile::tempdir().unwrap();
+    let cache_dir = shared_test_cache_dir();
     let (_dir, ws) = setup_problem("sg-gate", "title = \"Sample Grader Gate\"\n");
 
     let init = init_package_with_options(
@@ -638,7 +648,7 @@ fn sample_grader_compile_gate_blocks_strict_verify() {
 
     let opts = BuildOptions {
         mode: BuildMode::Verify,
-        cache_dir: Some(cache_dir.path().to_path_buf()),
+        cache_dir: Some(cache_dir),
         ..Default::default()
     };
     let ok_report = build_package(&ws, "sg-gate", &opts, None, None).unwrap();
@@ -681,7 +691,7 @@ fn scaffold_dual_process_with_sample_grader_verifies_and_rejects_invalid_combo()
     if !has_compiler() {
         return;
     }
-    let cache_dir = tempfile::tempdir().unwrap();
+    let cache_dir = shared_test_cache_dir();
     let (_dir, ws) = setup_problem("dual-scaf", "title = \"Dual Scaffold\"\n");
 
     // `--sample-grader` without `--grader` must fail.
@@ -722,7 +732,7 @@ fn scaffold_dual_process_with_sample_grader_verifies_and_rejects_invalid_combo()
 
     let opts = BuildOptions {
         mode: BuildMode::Verify,
-        cache_dir: Some(cache_dir.path().to_path_buf()),
+        cache_dir: Some(cache_dir),
         ..Default::default()
     };
     let report = build_package(&ws, "dual-scaf", &opts, None, None).unwrap();
@@ -745,7 +755,7 @@ fn functional_stress_sanitize_and_external_tester() {
     if !has_compiler() {
         return;
     }
-    let cache_dir = tempfile::tempdir().unwrap();
+    let cache_dir = shared_test_cache_dir();
     let (_dir, ws) = setup_problem("tools-func", "title = \"Tools Functional\"\n");
 
     init_package_with_options(
@@ -772,7 +782,7 @@ fn functional_stress_sanitize_and_external_tester() {
             max_iter: 10,
             timeout_secs: 15,
             cxx_override: None,
-            cache_dir: Some(cache_dir.path().to_path_buf()),
+            cache_dir: Some(cache_dir.clone()),
         },
         None,
     )
@@ -814,7 +824,7 @@ int guess(int n) {
         &[ext_ac, ext_wa],
         &ExternalRunOptions {
             auto_build: true,
-            cache_dir: Some(cache_dir.path().to_path_buf()),
+            cache_dir: Some(cache_dir.clone()),
             ..Default::default()
         },
         None,
@@ -831,7 +841,7 @@ int guess(int n) {
             &ws,
             "tools-func",
             &SanitizeOptions {
-                cache_dir: Some(cache_dir.path().to_path_buf()),
+                cache_dir: Some(cache_dir.clone()),
                 ..Default::default()
             },
             None,
@@ -864,7 +874,7 @@ int guess(int n) {
             &ws,
             "tools-func",
             &SanitizeOptions {
-                cache_dir: Some(cache_dir.path().to_path_buf()),
+                cache_dir: Some(cache_dir),
                 ..Default::default()
             },
             None,

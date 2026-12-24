@@ -1657,10 +1657,19 @@ mod tests {
         assert_eq!(diff[4].actual.as_deref(), Some("only_act2"));
     }
 
+    fn shared_test_cache_dir() -> PathBuf {
+        let dir = std::env::var_os("XCPC_CACHE_DIR")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| std::env::temp_dir().join("xcpc-judge-test-cache"));
+        let _ = fs::create_dir_all(&dir);
+        dir
+    }
+
     #[test]
     fn run_samples_ac_wa_diff_re_ce_and_no_expected() {
         let tmp = tempfile::tempdir().unwrap();
-        let cache_dir = tmp.path().join("cache");
+        let cache_dir = shared_test_cache_dir();
         let samples_dir = tmp.path().join("samples");
         fs::create_dir_all(&samples_dir).unwrap();
 
@@ -1823,7 +1832,7 @@ int main() {
     #[test]
     fn define_local_and_cerr_isolated_from_stdout_ac() {
         let tmp = tempfile::tempdir().unwrap();
-        let cache_dir = tmp.path().join("cache");
+        let cache_dir = shared_test_cache_dir();
         let src = write_file(
             tmp.path(),
             "local_debug.cpp",
@@ -1880,7 +1889,7 @@ int main() {
             return;
         }
         let tmp = tempfile::tempdir().unwrap();
-        let cache_dir = tmp.path().join("cache");
+        let cache_dir = shared_test_cache_dir();
         let snippets = tmp.path().join("snippets");
         write_file(
             &snippets,
@@ -1953,7 +1962,7 @@ int main() {
         }
         let tmp = tempfile::tempdir().unwrap();
         let ws_root = tmp.path().join("ws");
-        let cache_dir = tmp.path().join("cache");
+        let cache_dir = shared_test_cache_dir();
         fs::create_dir_all(&ws_root).unwrap();
         fs::write(ws_root.join("workspace.toml"), "").unwrap();
         let ws = xcpc_storage::Workspace::open(&ws_root, false).unwrap();
@@ -2142,7 +2151,7 @@ int main() {
     #[test]
     fn stress_catches_buggy_solution_and_saves_hack_atomically() {
         let tmp = tempfile::tempdir().unwrap();
-        let cache_dir = tmp.path().join("cache");
+        let cache_dir = shared_test_cache_dir();
 
         // Buggy solution: fails when a == 3.
         let sol = write_file(

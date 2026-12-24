@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -15,6 +15,15 @@ use xcpc_judge::{
     set_package_checker, set_solution_config, stress_package, update_generator_test,
 };
 use xcpc_storage::{Workspace, init_workspace};
+
+fn shared_test_cache_dir() -> PathBuf {
+    let dir = std::env::var_os("XCPC_CACHE_DIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| std::env::temp_dir().join("xcpc-judge-test-cache"));
+    let _ = fs::create_dir_all(&dir);
+    dir
+}
 
 fn setup_workspace_with_problem(slug: &str, extra_toml: &str) -> (TempDir, Workspace) {
     let dir = tempfile::tempdir().unwrap();
@@ -98,7 +107,7 @@ fn pure_publishing_problem_is_not_a_package() {
 #[test]
 fn init_package_scaffolds_and_passes_strict_verify() {
     let (_dir, ws) = setup_workspace_with_problem("ab", "");
-    let cache_dir = tempfile::tempdir().unwrap();
+    let cache_dir = shared_test_cache_dir();
 
     // First init creates all scaffold files.
     let init1 = init_package(&ws, "ab").unwrap();
@@ -120,7 +129,7 @@ fn init_package_scaffolds_and_passes_strict_verify() {
 
     let opts = BuildOptions {
         mode: BuildMode::Verify,
-        cache_dir: Some(cache_dir.path().to_path_buf()),
+        cache_dir: Some(cache_dir),
         ..Default::default()
     };
     let report = build_package(&ws, "ab", &opts, None, None).unwrap();
@@ -412,7 +421,7 @@ checker = "checker.cpp"
 main = true
 "#;
     let (_dir, ws) = setup_workspace_with_problem("custom-chk", extra_toml);
-    let cache_dir = tempfile::tempdir().unwrap();
+    let cache_dir = shared_test_cache_dir();
 
     // Dirty sample: CRLF + missing trailing newline.
     ws.write("problems/custom-chk/samples/01.in", b"1 2\r\n")
@@ -473,7 +482,7 @@ int main(int argc, char* argv[]) {
         "custom-chk",
         &BuildOptions {
             mode: BuildMode::Debug,
-            cache_dir: Some(cache_dir.path().to_path_buf()),
+            cache_dir: Some(cache_dir.clone()),
             ..Default::default()
         },
         None,
@@ -501,7 +510,7 @@ int main() { int a, b; if (std::cin >> a >> b) std::cout << a + b << '\n'; }
         "custom-chk",
         &BuildOptions {
             mode: BuildMode::Verify,
-            cache_dir: Some(cache_dir.path().to_path_buf()),
+            cache_dir: Some(cache_dir.clone()),
             ..Default::default()
         },
         None,
@@ -533,7 +542,7 @@ int main() { int a, b; if (std::cin >> a >> b) std::cout << a + b << '\n'; }
         "custom-chk",
         &BuildOptions {
             mode: BuildMode::Verify,
-            cache_dir: Some(cache_dir.path().to_path_buf()),
+            cache_dir: Some(cache_dir),
             ..Default::default()
         },
         None,
@@ -557,7 +566,7 @@ tag = "small"
 main = true
 "#;
     let (_dir, ws) = setup_workspace_with_problem("wb-sample", extra_toml);
-    let cache_dir = tempfile::tempdir().unwrap();
+    let cache_dir = shared_test_cache_dir();
 
     // Existing manual sample 01 (must never be overwritten).
     ws.write("problems/wb-sample/samples/01.in", b"1 2\n")
@@ -617,7 +626,7 @@ int main() {
 
     let opts = BuildOptions {
         mode: BuildMode::Verify,
-        cache_dir: Some(cache_dir.path().to_path_buf()),
+        cache_dir: Some(cache_dir),
         ..Default::default()
     };
 
@@ -1209,7 +1218,7 @@ expect = "WA"
 expect = "MLE"
 "#;
     let (_d8, ws8) = setup_workspace_with_problem("a810", a8_toml);
-    let cache_dir = tempfile::tempdir().unwrap();
+    let cache_dir = shared_test_cache_dir();
 
     ws8.write("problems/a810/samples/01.in", b"-5 6\n").unwrap();
     ws8.write("problems/a810/samples/01.ans", b"1\n").unwrap();
@@ -1281,7 +1290,7 @@ int main() {
         "a810",
         &BuildOptions {
             mode: BuildMode::Debug,
-            cache_dir: Some(cache_dir.path().to_path_buf()),
+            cache_dir: Some(cache_dir),
             ..Default::default()
         },
         None,
@@ -1443,10 +1452,10 @@ fn build_packages_batch_sequential_skip_dedup_and_events() {
     init_package(&ws, "pkg-a").unwrap();
     init_package(&ws, "pkg-b").unwrap();
 
-    let cache_dir = tempfile::tempdir().unwrap();
+    let cache_dir = shared_test_cache_dir();
     let opts = BuildOptions {
         mode: BuildMode::Verify,
-        cache_dir: Some(cache_dir.path().to_path_buf()),
+        cache_dir: Some(cache_dir),
         ..Default::default()
     };
 
@@ -1559,10 +1568,10 @@ fn build_packages_batch_cancellation_and_read_only() {
     init_package(&ws, "pkg-a").unwrap();
     init_package(&ws, "pkg-b").unwrap();
 
-    let cache_dir = tempfile::tempdir().unwrap();
+    let cache_dir = shared_test_cache_dir();
     let opts = BuildOptions {
         mode: BuildMode::Debug,
-        cache_dir: Some(cache_dir.path().to_path_buf()),
+        cache_dir: Some(cache_dir),
         ..Default::default()
     };
 
@@ -1669,9 +1678,9 @@ fn sanitize_packages_batch_dedup_skip_text_and_events() {
     init_package(&ws, "pkg-a").unwrap();
     init_package(&ws, "pkg-b").unwrap();
 
-    let cache_dir = tempfile::tempdir().unwrap();
+    let cache_dir = shared_test_cache_dir();
     let opts = SanitizeOptions {
-        cache_dir: Some(cache_dir.path().to_path_buf()),
+        cache_dir: Some(cache_dir),
         ..Default::default()
     };
 
@@ -1776,9 +1785,9 @@ fn sanitize_packages_batch_cancellation_and_read_only() {
     init_package(&ws, "pkg-a").unwrap();
     init_package(&ws, "pkg-b").unwrap();
 
-    let cache_dir = tempfile::tempdir().unwrap();
+    let cache_dir = shared_test_cache_dir();
     let opts = SanitizeOptions {
-        cache_dir: Some(cache_dir.path().to_path_buf()),
+        cache_dir: Some(cache_dir),
         ..Default::default()
     };
 

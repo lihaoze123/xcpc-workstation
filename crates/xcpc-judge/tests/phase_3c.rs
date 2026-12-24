@@ -8,6 +8,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::path::PathBuf;
 use tempfile::TempDir;
 use xcpc_domain::{ExpectVerdict, ScoreExpect, SubtaskScoring, SubtaskSpec};
 use xcpc_judge::{
@@ -18,6 +19,15 @@ use xcpc_judge::{
     stress_package, upsert_subtask, validate_subtask_config,
 };
 use xcpc_storage::Workspace;
+
+fn shared_test_cache_dir() -> PathBuf {
+    let dir = std::env::var_os("XCPC_CACHE_DIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| std::env::temp_dir().join("xcpc-judge-test-cache"));
+    let _ = fs::create_dir_all(&dir);
+    dir
+}
 
 fn setup_problem(slug: &str, problem_toml: &str) -> (TempDir, Workspace) {
     let dir = TempDir::new().unwrap();
@@ -93,7 +103,7 @@ expect = "TLE"
 expect = "AC"
 "#;
     let (_dir, ws) = setup_problem("guess", toml);
-    let cache_dir = TempDir::new().unwrap();
+    let cache_dir = shared_test_cache_dir();
 
     // Put a sample in samples/ that should NOT be auto-included for interactive problems.
     ws.write("problems/guess/samples/01.in", b"not-a-valid-input\n")
@@ -263,7 +273,7 @@ int main() {
         "guess",
         &BuildOptions {
             mode: BuildMode::Verify,
-            cache_dir: Some(cache_dir.path().to_path_buf()),
+            cache_dir: Some(cache_dir.clone()),
             ..Default::default()
         },
         None,
@@ -342,7 +352,7 @@ int main(int argc, char* argv[]) {
             max_iter: 10,
             timeout_secs: 15,
             cxx_override: None,
-            cache_dir: Some(cache_dir.path().to_path_buf()),
+            cache_dir: Some(cache_dir),
         },
         None,
     )
@@ -377,7 +387,7 @@ main = true
 expect = "WA"
 "#;
     let (_dir, ws) = setup_problem("two-stage", toml);
-    let cache_dir = TempDir::new().unwrap();
+    let cache_dir = shared_test_cache_dir();
 
     ws.write("problems/two-stage/tests/t1.in", b"10\n").unwrap();
     ws.write(
@@ -461,7 +471,7 @@ int main() { int x; if (std::cin >> x) std::cout << (x + 1) << std::endl; }
         "two-stage",
         &BuildOptions {
             mode: BuildMode::Verify,
-            cache_dir: Some(cache_dir.path().to_path_buf()),
+            cache_dir: Some(cache_dir),
             ..Default::default()
         },
         None,
@@ -501,7 +511,7 @@ expect = "WA"
 expect = "TLE"
 "#;
     let (_dir, ws) = setup_problem("run2-stdio", toml);
-    let cache_dir = TempDir::new().unwrap();
+    let cache_dir = shared_test_cache_dir();
 
     ws.write("problems/run2-stdio/tests/t1.in", b"1 5\n")
         .unwrap();
@@ -554,7 +564,7 @@ int main() {
         "run2-stdio",
         &BuildOptions {
             mode: BuildMode::Debug,
-            cache_dir: Some(cache_dir.path().to_path_buf()),
+            cache_dir: Some(cache_dir),
             ..Default::default()
         },
         None,
@@ -620,7 +630,7 @@ main = true
 expect = "WA"
 "#;
     let (_dir, ws) = setup_problem("run2-inter", toml);
-    let cache_dir = TempDir::new().unwrap();
+    let cache_dir = shared_test_cache_dir();
 
     ws.write("problems/run2-inter/tests/t1.in", b"1 7\n")
         .unwrap();
@@ -682,7 +692,7 @@ int main() {
         "run2-inter",
         &BuildOptions {
             mode: BuildMode::Debug,
-            cache_dir: Some(cache_dir.path().to_path_buf()),
+            cache_dir: Some(cache_dir),
             ..Default::default()
         },
         None,
@@ -755,7 +765,7 @@ subtasks = { "1" = "AC", "2" = "WA", "3" = "WA" }
 score = [60, 70]
 "#;
     let (_dir, ws) = setup_problem("oi-sub", toml);
-    let cache_dir = TempDir::new().unwrap();
+    let cache_dir = shared_test_cache_dir();
 
     // Test inputs: subtask 1 requires n <= 10, subtask 2 requires n <= 100, subtask 3 requires n <= 1000.
     ws.write("problems/oi-sub/tests/s1_a.in", b"5\n").unwrap();
@@ -856,7 +866,7 @@ int main() {
         "oi-sub",
         &BuildOptions {
             mode: BuildMode::Verify,
-            cache_dir: Some(cache_dir.path().to_path_buf()),
+            cache_dir: Some(cache_dir),
             ..Default::default()
         },
         None,

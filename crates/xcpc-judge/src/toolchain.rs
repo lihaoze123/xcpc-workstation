@@ -147,7 +147,10 @@ impl SourceLanguage {
         (!stem.is_empty()).then(|| stem.to_owned())
     }
 
-    /// Returns fixed compiler flags for this language (`-O2`, `-std=...`).
+    /// Returns compiler flags for this language (`-O2`, `-std=...`).
+    ///
+    /// Tests and CI may override the optimization level via `XCPC_JUDGE_OPT_LEVEL` (e.g. `0` ->
+    /// `-O0`); production runs without that env var default to `-O2`.
     ///
     /// On Windows, also passes `-DFOR_LINUX` so `testlib.h` validators/checkers accept
     /// canonical Unix LF (`\n`) line endings used across XCPC Workstation test data.
@@ -155,7 +158,7 @@ impl SourceLanguage {
         match self {
             SourceLanguage::Cpp { std } => {
                 #[allow(unused_mut)]
-                let mut flags = vec!["-O2".to_owned(), std.flag().to_owned()];
+                let mut flags = vec![resolved_opt_flag().to_owned(), std.flag().to_owned()];
                 #[cfg(windows)]
                 flags.push("-DFOR_LINUX".to_owned());
                 flags
@@ -826,6 +829,106 @@ pub fn compile_cached_with_includes(
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(1);
 
+fn opt_flag_from_env_value(val: Option<&str>) -> &'static str {
+    match val.map(str::trim) {
+        Some("0") => "-O0",
+        Some("1") => "-O1",
+        Some("2") => "-O2",
+        Some("3") => "-O3",
+        Some("s") => "-Os",
+        Some("z") => "-Oz",
+        _ => "-O2",
+    }
+}
+
+fn resolved_opt_flag() -> &'static str {
+    let val = std::env::var("XCPC_JUDGE_OPT_LEVEL").ok();
+    opt_flag_from_env_value(val.as_deref())
+}
+
+fn source_mentions_testlib(source_bytes: &[u8]) -> bool {
+    source_bytes
+        .windows(b"testlib.h".len())
+        .any(|w| w == b"testlib.h")
+}
+
+/// Ensures a GCC precompiled header (`testlib.h.gch`) exists in `<cache>/pch-testlib/<fp>/`
+/// for the bundled `testlib.h` matching `(compiler, flags, testlib_hash)`.
+///
+/// Uses atomic temp-file renames so concurrent `nextest` processes never observe partial PCH
+/// artifacts. Returns `None` on non-GCC compilers or if PCH compilation fails (callers fall
+/// back cleanly to normal `testlib.h`).
+fn ensure_bundled_testlib_pch(
+    cache: &JudgeCache,
+    compiler: &DetectedCompiler,
+    flags: &[String],
+    testlib_hash: &str,
+    inc_dir: &Path,
+) -> Option<PathBuf> {
+    if compiler.kind != CompilerKind::Gpp {
+        return None;
+    }
+    let header_path = inc_dir.join("testlib.h");
+    if !header_path.is_file() {
+        return None;
+    }
+
+    let canon_compiler = canonical_or_self(Path::new(&compiler.path));
+    let mut hasher = Sha256::new();
+    hasher.update(b"xcpc-testlib-pch-v1\0");
+    hasher.update(
+        xcpc_storage::strip_verbatim_prefix(&canon_compiler)
+            .to_string_lossy()
+            .as_bytes(),
+    );
+    hasher.update(b"\0");
+    hasher.update(compiler.version.as_bytes());
+    hasher.update(b"\0");
+    hasher.update(compiler.target.as_bytes());
+    hasher.update(b"\0");
+    for f in flags {
+        hasher.update(f.as_bytes());
+        hasher.update(b"\0");
+    }
+    hasher.update(testlib_hash.as_bytes());
+    let fp = format!("{:x}", hasher.finalize())[..16].to_owned();
+
+    let pch_dir = cache.root().join("pch-testlib").join(fp);
+    let gch_path = pch_dir.join("testlib.h.gch");
+    if gch_path.is_file() {
+        return Some(pch_dir);
+    }
+    let failed_marker = pch_dir.join("failed");
+    if failed_marker.is_file() {
+        return None;
+    }
+
+    fs::create_dir_all(&pch_dir).ok()?;
+    let tmp_gch = pch_dir.join(format!(".testlib.h.{}.gch", unique_tmp_ext()));
+
+    let mut cmd = Command::new(&compiler.path);
+    crate::runner::configure_no_window(&mut cmd);
+    cmd.arg("-x").arg("c++-header");
+    for f in flags {
+        cmd.arg(f);
+    }
+    cmd.arg(xcpc_storage::strip_verbatim_prefix(&header_path))
+        .arg("-o")
+        .arg(xcpc_storage::strip_verbatim_prefix(&tmp_gch));
+
+    let ok = cmd.output().is_ok_and(|o| o.status.success());
+    if !ok {
+        let _ = fs::remove_file(&tmp_gch);
+        let _ = crate::cache::write_atomic(&failed_marker, b"");
+        return None;
+    }
+    if replace_binary_atomic(&tmp_gch, &gch_path).is_err() {
+        let _ = fs::remove_file(&tmp_gch);
+        return gch_path.is_file().then_some(pch_dir);
+    }
+    Some(pch_dir)
+}
+
 fn unique_tmp_ext() -> String {
     let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     if cfg!(windows) {
@@ -1225,6 +1328,14 @@ fn compile_cached_inner(
 
     let src_to_compile = xcpc_storage::strip_verbatim_prefix(&src_to_compile);
     let inc_dir = xcpc_storage::strip_verbatim_prefix(&inc_dir);
+    let testlib_pch_dir = if matches!(testlib, ResolvedTestlib::Bundled { .. })
+        && source_mentions_testlib(source_bytes)
+    {
+        ensure_bundled_testlib_pch(cache, compiler, flags, testlib.content_hash(), &inc_dir)
+            .map(|p| xcpc_storage::strip_verbatim_prefix(&p))
+    } else {
+        None
+    };
     let tmp_out = xcpc_storage::strip_verbatim_prefix(&bin_path.with_extension(unique_tmp_ext()));
     let dep_file = xcpc_storage::strip_verbatim_prefix(&tmp_dir.path().join("deps.d"));
 
@@ -1236,6 +1347,9 @@ fn compile_cached_inner(
         }
         if with_depfile {
             cmd.arg("-MMD").arg("-MF").arg(&dep_file);
+        }
+        if let Some(ref pch_dir) = testlib_pch_dir {
+            cmd.arg("-I").arg(pch_dir);
         }
         cmd.arg("-I").arg(&inc_dir);
         for dir in extra_include_dirs {
@@ -1953,5 +2067,114 @@ mod depfile_tests {
         )
         .expect("second fallback compile should also succeed");
         assert!(!r2.cache_hit);
+    }
+
+    #[test]
+    fn opt_flag_defaults_to_o2_and_honors_allowlisted_overrides() {
+        assert_eq!(opt_flag_from_env_value(None), "-O2");
+        assert_eq!(opt_flag_from_env_value(Some("")), "-O2");
+        assert_eq!(opt_flag_from_env_value(Some("  ")), "-O2");
+        assert_eq!(opt_flag_from_env_value(Some("invalid")), "-O2");
+        assert_eq!(opt_flag_from_env_value(Some("0")), "-O0");
+        assert_eq!(opt_flag_from_env_value(Some(" 0 ")), "-O0");
+        assert_eq!(opt_flag_from_env_value(Some("1")), "-O1");
+        assert_eq!(opt_flag_from_env_value(Some("2")), "-O2");
+        assert_eq!(opt_flag_from_env_value(Some("3")), "-O3");
+        assert_eq!(opt_flag_from_env_value(Some("s")), "-Os");
+        assert_eq!(opt_flag_from_env_value(Some("z")), "-Oz");
+    }
+
+    #[test]
+    fn compile_cached_inner_separates_o0_and_o2_cache_entries_and_reuses_testlib_pch() {
+        let Some(compiler) = detect_toolchain(None).active else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let cache = JudgeCache::open(dir.path().join("cache")).unwrap();
+        let testlib = crate::assets::resolve_testlib(dir.path(), dir.path());
+
+        let src = br#"#include "testlib.h"
+int main(int argc, char* argv[]) {
+    registerTestlibCmd(argc, argv);
+    quitf(_ok, "ok");
+}
+"#;
+        let flags_o0 = vec!["-O0".to_owned(), "-std=c++20".to_owned()];
+        let flags_o2 = vec!["-O2".to_owned(), "-std=c++20".to_owned()];
+
+        let r0 = compile_cached_inner(
+            &cache,
+            &compiler,
+            &flags_o0,
+            b"xcpc-judge-compile-v1\0",
+            false,
+            "chk",
+            "chk.cpp",
+            src,
+            None,
+            &testlib,
+            &[],
+            &[],
+        )
+        .expect("O0 testlib compile should succeed");
+        let r2 = compile_cached_inner(
+            &cache,
+            &compiler,
+            &flags_o2,
+            b"xcpc-judge-compile-v1\0",
+            false,
+            "chk",
+            "chk.cpp",
+            src,
+            None,
+            &testlib,
+            &[],
+            &[],
+        )
+        .expect("O2 testlib compile should succeed");
+
+        assert_ne!(
+            r0.binary_path, r2.binary_path,
+            "-O0 and -O2 binaries must never collide in cache"
+        );
+        assert_ne!(r0.binary_hash, r2.binary_hash);
+
+        if compiler.kind == CompilerKind::Gpp {
+            let pch_root = cache.root().join("pch-testlib");
+            let gch_count = walkdir::WalkDir::new(&pch_root)
+                .into_iter()
+                .flatten()
+                .filter(|e| e.file_name() == "testlib.h.gch")
+                .count();
+            assert_eq!(
+                gch_count, 2,
+                "expected distinct testlib.h.gch entries for -O0 and -O2"
+            );
+        }
+
+        // Also confirm a source with another header before testlib.h still compiles cleanly.
+        let src_late = br#"#include <iostream>
+#include "testlib.h"
+int main(int argc, char* argv[]) {
+    registerTestlibCmd(argc, argv);
+    quitf(_ok, "late");
+}
+"#;
+        let r_late = compile_cached_inner(
+            &cache,
+            &compiler,
+            &flags_o0,
+            b"xcpc-judge-compile-v1\0",
+            false,
+            "chk_late",
+            "chk_late.cpp",
+            src_late,
+            None,
+            &testlib,
+            &[],
+            &[],
+        )
+        .expect("late testlib include should fall back cleanly");
+        assert!(r_late.binary_path.is_file());
     }
 }

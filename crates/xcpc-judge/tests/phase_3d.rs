@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
@@ -22,9 +23,18 @@ use xcpc_judge::{
 };
 use xcpc_storage::Workspace;
 
-fn setup_workspace() -> (TempDir, Workspace, TempDir) {
+fn shared_test_cache_dir() -> PathBuf {
+    let dir = std::env::var_os("XCPC_CACHE_DIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| std::env::temp_dir().join("xcpc-judge-test-cache"));
+    let _ = fs::create_dir_all(&dir);
+    dir
+}
+
+fn setup_workspace() -> (TempDir, Workspace, PathBuf) {
     let dir = TempDir::new().unwrap();
-    let cache = TempDir::new().unwrap();
+    let cache = shared_test_cache_dir();
     fs::write(dir.path().join("workspace.toml"), "name = \"test-3d\"\n").unwrap();
     let ws = Workspace::open(dir.path(), false).unwrap();
     (dir, ws, cache)
@@ -189,7 +199,7 @@ fn sanitizer_detects_ub_and_preserves_normal_report_isolation() {
     // 1. Run strict Verify build first to produce report.json & verified_report.json.
     let build_opts = BuildOptions {
         mode: BuildMode::Verify,
-        cache_dir: Some(cache.path().to_path_buf()),
+        cache_dir: Some(cache.clone()),
         ..Default::default()
     };
     let verify_report = build_package(&ws, "apb-clean", &build_opts, None, None).unwrap();
@@ -199,7 +209,7 @@ fn sanitizer_detects_ub_and_preserves_normal_report_isolation() {
 
     // 2. Run Sanitizer UB check on the clean problem.
     let san_opts = SanitizeOptions {
-        cache_dir: Some(cache.path().to_path_buf()),
+        cache_dir: Some(cache),
         ..Default::default()
     };
     let san_report = sanitize_package(&ws, "apb-clean", &san_opts, None, None).unwrap();
@@ -285,7 +295,7 @@ fn external_trial_run_single_contest_multi_tester_and_adopt() {
 
     let build_opts = BuildOptions {
         mode: BuildMode::Verify,
-        cache_dir: Some(cache.path().to_path_buf()),
+        cache_dir: Some(cache.clone()),
         ..Default::default()
     };
     build_package(&ws, "apb-a", &build_opts, None, None).unwrap();
@@ -318,7 +328,7 @@ fn external_trial_run_single_contest_multi_tester_and_adopt() {
     // 1. Single problem multi-file trial run.
     let ext_opts = ExternalRunOptions {
         auto_build: false,
-        cache_dir: Some(cache.path().to_path_buf()),
+        cache_dir: Some(cache),
         ..Default::default()
     };
     let prob_rep = run_external_solutions_for_problem(
@@ -487,7 +497,7 @@ fn contest_audit_aggregates_statuses_warnings_lint_and_markdown() {
 
     let build_opts = BuildOptions {
         mode: BuildMode::Verify,
-        cache_dir: Some(cache.path().to_path_buf()),
+        cache_dir: Some(cache.clone()),
         ..Default::default()
     };
     build_package(&ws, "prob-fresh", &build_opts, None, None).unwrap();
@@ -495,7 +505,7 @@ fn contest_audit_aggregates_statuses_warnings_lint_and_markdown() {
 
     // Run sanitizer on prob-fresh.
     let san_opts = SanitizeOptions {
-        cache_dir: Some(cache.path().to_path_buf()),
+        cache_dir: Some(cache),
         ..Default::default()
     };
     let san = sanitize_package(&ws, "prob-fresh", &san_opts, None, None).unwrap();
@@ -624,7 +634,7 @@ fn contest_limit_overrides_get_their_own_check() {
         "apb",
         &BuildOptions {
             mode: BuildMode::Verify,
-            cache_dir: Some(cache.path().to_path_buf()),
+            cache_dir: Some(cache.clone()),
             ..Default::default()
         },
         None,
@@ -648,7 +658,7 @@ fn contest_limit_overrides_get_their_own_check() {
         "apb",
         &BuildOptions {
             mode: BuildMode::Verify,
-            cache_dir: Some(cache.path().to_path_buf()),
+            cache_dir: Some(cache),
             contest: Some("loose".to_owned()),
             ..Default::default()
         },
@@ -728,7 +738,7 @@ fn external_parallel_matches_serial_deterministically() {
 
     let build_opts = BuildOptions {
         mode: BuildMode::Verify,
-        cache_dir: Some(cache.path().to_path_buf()),
+        cache_dir: Some(cache.clone()),
         ..Default::default()
     };
     build_package(&ws, "apb-det-a", &build_opts, None, None).unwrap();
@@ -770,17 +780,16 @@ fn external_parallel_matches_serial_deterministically() {
 
     let opts_serial = ExternalRunOptions {
         auto_build: false,
-        cache_dir: Some(cache.path().to_path_buf()),
+        cache_dir: Some(cache.clone()),
         jobs: Some(1),
         ..Default::default()
     };
     let opts_parallel = ExternalRunOptions {
         auto_build: false,
-        cache_dir: Some(cache.path().to_path_buf()),
+        cache_dir: Some(cache),
         jobs: Some(4),
         ..Default::default()
     };
-
     // Single-problem report comparison.
     let rep_serial =
         run_external_solutions_for_problem(&ws, "apb-det-a", &files, &opts_serial, None).unwrap();
@@ -857,7 +866,7 @@ fn external_parallel_cancellation_stops_cleanly() {
 
     let build_opts = BuildOptions {
         mode: BuildMode::Verify,
-        cache_dir: Some(cache.path().to_path_buf()),
+        cache_dir: Some(cache.clone()),
         ..Default::default()
     };
     build_package(&ws, "apb-cancel", &build_opts, None, None).unwrap();
@@ -887,11 +896,10 @@ int main() {
 
     let opts = ExternalRunOptions {
         auto_build: false,
-        cache_dir: Some(cache.path().to_path_buf()),
+        cache_dir: Some(cache),
         jobs: Some(4),
         ..Default::default()
     };
-
     // 1. Pre-cancelled flag stops immediately.
     let pre_cancel = Arc::new(AtomicBool::new(true));
     let pre_err =
@@ -931,7 +939,7 @@ fn external_parallel_benchmark_speedup() {
 
     let build_opts = BuildOptions {
         mode: BuildMode::Verify,
-        cache_dir: Some(cache.path().to_path_buf()),
+        cache_dir: Some(cache.clone()),
         ..Default::default()
     };
     build_package(&ws, "apb-bench", &build_opts, None, None).unwrap();
@@ -963,13 +971,13 @@ int main() {{
 
     let opts_serial = ExternalRunOptions {
         auto_build: false,
-        cache_dir: Some(cache.path().to_path_buf()),
+        cache_dir: Some(cache.clone()),
         jobs: Some(1),
         ..Default::default()
     };
     let opts_parallel = ExternalRunOptions {
         auto_build: false,
-        cache_dir: Some(cache.path().to_path_buf()),
+        cache_dir: Some(cache),
         jobs: Some(4),
         ..Default::default()
     };
