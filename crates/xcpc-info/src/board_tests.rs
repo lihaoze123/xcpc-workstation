@@ -15,8 +15,8 @@ use crate::board_model::{
     BoardProblemCellStatus, BoardRuleSet, BoardRun, BoardRunStatus, BoardTeam, VpRun,
 };
 use crate::board_parsers::{
-    import_local_board_from_path, normalize_run_timestamp_seconds, parse_clics_event_feed,
-    parse_srk_bytes, parse_xcpcio_contest, parse_xcpcio_contest_list,
+    import_local_board_from_path, normalize_run_timestamp_seconds, parse_clics_contest_json,
+    parse_clics_event_feed, parse_srk_bytes, parse_xcpcio_contest, parse_xcpcio_contest_list,
 };
 use crate::db::{InfoDb, SCHEMA_VERSION};
 use crate::error::{InfoError, Result};
@@ -273,8 +273,8 @@ fn xcpcio_contest_list_and_lenient_dialect_parsing() {
     assert_eq!(data.runs[2].status, BoardRunStatus::Ce);
     assert_eq!(data.runs[3].timestamp_seconds, 1800);
     assert_eq!(data.runs[3].status, BoardRunStatus::Ac);
-    // Relative seconds + FROZEN -> Pending
-    assert_eq!(data.runs[4].timestamp_seconds, 15_000);
+    // Contest-wide relative ms inferred from 600_000 -> 15_000 ms normalizes to 15s + FROZEN -> Pending
+    assert_eq!(data.runs[4].timestamp_seconds, 15);
     assert_eq!(data.runs[4].status, BoardRunStatus::Pending);
 
     // Heuristic ns normalization
@@ -2497,4 +2497,289 @@ fn vp_finish_from_session_clears_freeze_and_matches_sqlite_finish() {
         db_finished.session.penalty_minutes,
         mem_finished.session.penalty_minutes
     );
+}
+
+#[test]
+fn xcpcio_millisecond_board_infers_contest_wide_unit_for_early_runs() {
+    let config_json = r#"{
+      "contest_name": "5h Millisecond XCPCIO Board",
+      "start_time": 1730595600,
+      "end_time": 1730613600,
+      "frozen_time": 3600,
+      "penalty": 1200,
+      "problem_id": ["A", "B", "C", "D"]
+    }"#;
+    let team_json = r#"{
+      "t1": { "name": "Fast Team", "organization": "PKU", "official": true }
+    }"#;
+    // All early runs between 5s and 120s in milliseconds, plus one out-of-contest run at 20000s (20_000_000 ms).
+    let run_json = r#"[
+      { "submission_id": 1, "team_id": "t1", "problem_id": "A", "timestamp": 5000, "status": "AC" },
+      { "submission_id": 2, "team_id": "t1", "problem_id": "B", "timestamp": 45000, "status": "AC" },
+      { "submission_id": 3, "team_id": "t1", "problem_id": "C", "timestamp": 120000, "status": "AC" }
+    ]"#;
+
+    let data = parse_xcpcio_contest(
+        config_json.as_bytes(),
+        team_json.as_bytes(),
+        run_json.as_bytes(),
+        "xcpcio:ms",
+        "ms-early",
+    )
+    .expect("parse ms xcpcio board");
+
+    assert_eq!(data.meta.duration_seconds, 18_000);
+    assert_eq!(data.runs.len(), 3);
+    assert_eq!(data.runs[0].timestamp_seconds, 5);
+    assert_eq!(data.runs[1].timestamp_seconds, 45);
+    assert_eq!(data.runs[2].timestamp_seconds, 120);
+
+    let standings = compute_standings(&data, &StandingsOptions::default());
+    assert_eq!(standings.rows.len(), 1);
+    assert_eq!(standings.rows[0].solved, 3);
+    assert_eq!(standings.rows[0].cells[0].ac_time_seconds, Some(5));
+    assert_eq!(standings.rows[0].cells[1].ac_time_seconds, Some(45));
+    assert_eq!(standings.rows[0].cells[2].ac_time_seconds, Some(120));
+
+    // Also verify out-of-contest runs (> duration_seconds) are still dropped by compute_standings.
+    let run_with_overtime = r#"[
+      { "submission_id": 1, "team_id": "t1", "problem_id": "A", "timestamp": 5000, "status": "AC" },
+      { "submission_id": 2, "team_id": "t1", "problem_id": "B", "timestamp": 45000, "status": "AC" },
+      { "submission_id": 3, "team_id": "t1", "problem_id": "C", "timestamp": 120000, "status": "AC" },
+      { "submission_id": 4, "team_id": "t1", "problem_id": "D", "timestamp": 20000000, "status": "AC" }
+    ]"#;
+    let data_overtime = parse_xcpcio_contest(
+        config_json.as_bytes(),
+        team_json.as_bytes(),
+        run_with_overtime.as_bytes(),
+        "xcpcio:ms",
+        "ms-overtime",
+    )
+    .expect("parse ms xcpcio board with overtime");
+    assert_eq!(data_overtime.runs[3].timestamp_seconds, 20_000);
+    let standings_overtime = compute_standings(&data_overtime, &StandingsOptions::default());
+    assert_eq!(standings_overtime.rows[0].solved, 3);
+    assert_eq!(standings_overtime.rows[0].cells[3].ac_time_seconds, None);
+}
+
+#[test]
+fn clics_hidden_and_observer_groups_mark_teams_unofficial() {
+    let contest = br#"{"id":"c1","name":"CLICS Groups Test","duration":"5:00:00"}"#;
+    let problems = br#"[{"id":"p1","label":"A","ordinal":0}]"#;
+    let groups = br#"[
+      {"id":"g_off","name":"Participants","hidden":false},
+      {"id":"g_obs","name":"Observers","hidden":false},
+      {"id":"g_hid","name":"System","hidden":true}
+    ]"#;
+    let teams = br#"[
+      {"id":"t_obs","name":"Observer Team","group_ids":["g_obs"]},
+      {"id":"t_hid_grp","name":"Hidden Group Team","group_ids":["g_hid"]},
+      {"id":"t_hid_team","name":"Hidden Team","group_ids":["g_off"],"hidden":true},
+      {"id":"t_off","name":"Official Team","group_ids":["g_off"]}
+    ]"#;
+    let submissions = br#"[
+      {"id":"s1","team_id":"t_obs","problem_id":"p1","contest_time":"0:05:00"},
+      {"id":"s2","team_id":"t_hid_grp","problem_id":"p1","contest_time":"0:10:00"},
+      {"id":"s3","team_id":"t_hid_team","problem_id":"p1","contest_time":"0:15:00"},
+      {"id":"s4","team_id":"t_off","problem_id":"p1","contest_time":"0:20:00"}
+    ]"#;
+    let judgements = br#"[
+      {"id":"1","submission_id":"s1","judgement_type_id":"AC","valid":true},
+      {"id":"2","submission_id":"s2","judgement_type_id":"AC","valid":true},
+      {"id":"3","submission_id":"s3","judgement_type_id":"AC","valid":true},
+      {"id":"4","submission_id":"s4","judgement_type_id":"AC","valid":true}
+    ]"#;
+
+    let data = parse_clics_contest_json(
+        contest,
+        problems,
+        Some(groups),
+        None,
+        teams,
+        submissions,
+        Some(judgements),
+        "clics:test",
+    )
+    .expect("parse clics contest");
+
+    // Verify group_ids were resolved to group names and unofficial tags were applied.
+    let by_id: HashMap<&str, &BoardTeam> =
+        data.teams.iter().map(|t| (t.team_id.as_str(), t)).collect();
+    assert!(by_id["t_obs"].groups.iter().any(|g| g == "Observers"));
+    assert!(by_id["t_obs"].groups.iter().any(|g| g == "unofficial"));
+    assert!(by_id["t_hid_grp"].groups.iter().any(|g| g == "System"));
+    assert!(by_id["t_hid_grp"].groups.iter().any(|g| g == "unofficial"));
+    assert!(by_id["t_hid_team"].groups.iter().any(|g| g == "unofficial"));
+    assert!(by_id["t_off"].groups.iter().any(|g| g == "Participants"));
+    assert!(!by_id["t_off"].groups.iter().any(|g| g == "unofficial"));
+
+    let standings = compute_standings(&data, &StandingsOptions::default());
+    let row_by_id: HashMap<&str, &crate::board_model::BoardRow> = standings
+        .rows
+        .iter()
+        .map(|r| (r.team_id.as_str(), r))
+        .collect();
+    assert_eq!(row_by_id["t_obs"].official_rank, None);
+    assert_eq!(row_by_id["t_hid_grp"].official_rank, None);
+    assert_eq!(row_by_id["t_hid_team"].official_rank, None);
+    assert_eq!(row_by_id["t_off"].official_rank, Some(1));
+}
+
+#[test]
+fn xcpcio_explicit_official_false_marks_team_unofficial() {
+    let config_json = r#"{
+      "contest_name": "XCPCIO Official False Test",
+      "start_time": 1730595600,
+      "end_time": 1730613600,
+      "problem_id": ["A"]
+    }"#;
+    let team_json = r#"{
+      "t_false": { "name": "Star Bool", "official": false },
+      "t_zero": { "name": "Star Zero", "official": 0 },
+      "t_str_false": { "name": "Star Str", "official": "false" },
+      "t_omitted": { "name": "Default Official" },
+      "t_true": { "name": "Explicit Official", "official": true }
+    }"#;
+    let run_json = r#"[
+      { "team_id": "t_false", "problem_id": "A", "timestamp": 100, "status": "AC" },
+      { "team_id": "t_zero", "problem_id": "A", "timestamp": 200, "status": "AC" },
+      { "team_id": "t_str_false", "problem_id": "A", "timestamp": 300, "status": "AC" },
+      { "team_id": "t_omitted", "problem_id": "A", "timestamp": 400, "status": "AC" },
+      { "team_id": "t_true", "problem_id": "A", "timestamp": 500, "status": "AC" }
+    ]"#;
+
+    let data = parse_xcpcio_contest(
+        config_json.as_bytes(),
+        team_json.as_bytes(),
+        run_json.as_bytes(),
+        "xcpcio:test",
+        "official-false",
+    )
+    .expect("parse xcpcio");
+
+    let standings = compute_standings(&data, &StandingsOptions::default());
+    let row_by_id: HashMap<&str, &crate::board_model::BoardRow> = standings
+        .rows
+        .iter()
+        .map(|r| (r.team_id.as_str(), r))
+        .collect();
+    assert_eq!(row_by_id["t_false"].official_rank, None);
+    assert_eq!(row_by_id["t_zero"].official_rank, None);
+    assert_eq!(row_by_id["t_str_false"].official_rank, None);
+    assert_eq!(row_by_id["t_omitted"].official_rank, Some(1));
+    assert_eq!(row_by_id["t_true"].official_rank, Some(2));
+}
+
+#[test]
+fn clics_event_feed_and_rest_rejudge_ordering() {
+    // Event feed: judgement "2" (WA) arrives before judgement "10" (AC).
+    // Lexicographical BTreeMap ordering would put "10" before "2" and revert to WA.
+    let ndjson = concat!(
+        r#"{"type":"contest","id":"c1","data":{"id":"c1","name":"Rejudge Test","duration":"5:00:00"}}"#,
+        "\n",
+        r#"{"type":"problems","id":"p1","data":{"id":"p1","label":"A","ordinal":0}}"#,
+        "\n",
+        r#"{"type":"teams","id":"t1","data":{"id":"t1","name":"Team 1"}}"#,
+        "\n",
+        r#"{"type":"submissions","id":"s1","data":{"id":"s1","team_id":"t1","problem_id":"p1","contest_time":"0:10:00"}}"#,
+        "\n",
+        r#"{"type":"judgements","id":"2","data":{"id":"2","submission_id":"s1","judgement_type_id":"WA","valid":true}}"#,
+        "\n",
+        r#"{"type":"judgements","id":"10","data":{"id":"10","submission_id":"s1","judgement_type_id":"AC","valid":true}}"#,
+        "\n",
+    );
+    let feed_data =
+        parse_clics_event_feed(ndjson.as_bytes(), "clics:feed").expect("parse event feed");
+    assert_eq!(feed_data.runs.len(), 1);
+    assert_eq!(feed_data.runs[0].status, BoardRunStatus::Ac);
+
+    // REST API: judgements returned in lexicographical order ("10" before "2") or out-of-order timestamps.
+    let contest = br#"{"id":"c1","name":"REST Rejudge","duration":"5:00:00"}"#;
+    let problems = br#"[{"id":"p1","label":"A","ordinal":0},{"id":"p2","label":"B","ordinal":1}]"#;
+    let teams = br#"[{"id":"t1","name":"Team 1"}]"#;
+    let submissions = br#"[
+      {"id":"s1","team_id":"t1","problem_id":"p1","contest_time":"0:10:00"},
+      {"id":"s2","team_id":"t1","problem_id":"p2","contest_time":"0:20:00"}
+    ]"#;
+    let judgements = br#"[
+      {"id":"10","submission_id":"s1","judgement_type_id":"AC","valid":true},
+      {"id":"2","submission_id":"s1","judgement_type_id":"WA","valid":true},
+      {"id":"j_new","submission_id":"s2","judgement_type_id":"AC","valid":true,"start_time":"2025-09-01T08:25:00Z"},
+      {"id":"j_old","submission_id":"s2","judgement_type_id":"TLE","valid":true,"start_time":"2025-09-01T08:21:00Z"}
+    ]"#;
+    let rest_data = parse_clics_contest_json(
+        contest,
+        problems,
+        None,
+        None,
+        teams,
+        submissions,
+        Some(judgements),
+        "clics:rest",
+    )
+    .expect("parse rest clics");
+    assert_eq!(rest_data.runs.len(), 2);
+    assert_eq!(rest_data.runs[0].status, BoardRunStatus::Ac);
+    assert_eq!(rest_data.runs[1].status, BoardRunStatus::Ac);
+}
+
+#[test]
+fn je_and_se_verdicts_add_zero_penalty_while_penalized_verdicts_remain() {
+    for non_penalized in ["JE", "SE", "JUDGE_ERROR", "SYSTEM_ERROR", "CE"] {
+        let status = BoardRunStatus::parse_lenient(non_penalized);
+        assert!(
+            !status.counts_as_penalty(),
+            "{non_penalized} should not count as penalty"
+        );
+        assert!(
+            !status.is_pending(),
+            "{non_penalized} should not be treated as pending"
+        );
+    }
+
+    for penalized in ["WA", "TLE", "MLE", "RE", "PE", "OLE"] {
+        let status = BoardRunStatus::parse_lenient(penalized);
+        assert!(
+            status.counts_as_penalty(),
+            "{penalized} should count as penalty"
+        );
+    }
+
+    let config_json = r#"{
+      "contest_name": "Verdict Penalty Test",
+      "start_time": 1730595600,
+      "end_time": 1730613600,
+      "penalty": 1200,
+      "problem_id": ["A"]
+    }"#;
+    let team_json = r#"{
+      "t_je": { "name": "Judge Error Team" },
+      "t_pe": { "name": "Presentation Error Team" }
+    }"#;
+    let run_json = r#"[
+      { "team_id": "t_je", "problem_id": "A", "timestamp": 300, "status": "JE" },
+      { "team_id": "t_je", "problem_id": "A", "timestamp": 400, "status": "SE" },
+      { "team_id": "t_je", "problem_id": "A", "timestamp": 600, "status": "AC" },
+      { "team_id": "t_pe", "problem_id": "A", "timestamp": 300, "status": "PE" },
+      { "team_id": "t_pe", "problem_id": "A", "timestamp": 400, "status": "OLE" },
+      { "team_id": "t_pe", "problem_id": "A", "timestamp": 600, "status": "AC" }
+    ]"#;
+
+    let data = parse_xcpcio_contest(
+        config_json.as_bytes(),
+        team_json.as_bytes(),
+        run_json.as_bytes(),
+        "xcpcio:verdict",
+        "je-se",
+    )
+    .expect("parse verdict contest");
+
+    let standings = compute_standings(&data, &StandingsOptions::default());
+    assert_eq!(standings.rows[0].team_id, "t_je");
+    assert_eq!(standings.rows[0].cells[0].attempts, 0);
+    assert_eq!(standings.rows[0].penalty_minutes, 10);
+
+    assert_eq!(standings.rows[1].team_id, "t_pe");
+    assert_eq!(standings.rows[1].cells[0].attempts, 2);
+    assert_eq!(standings.rows[1].penalty_minutes, 50);
 }
