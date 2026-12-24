@@ -1734,13 +1734,67 @@ fn run(cli: &Cli) -> Result<ExitCode, Fatal> {
                         template: template.clone(),
                         cover: *cover,
                     };
-                    let unique_count = {
+                    let unique_ids: Vec<&str> = {
                         let mut seen = std::collections::HashSet::with_capacity(ids.len());
-                        ids.iter().filter(|id| seen.insert(id.as_str())).count()
+                        ids.iter()
+                            .filter_map(|id| seen.insert(id.as_str()).then_some(id.as_str()))
+                            .collect()
                     };
-                    let default_rel = publish::default_merged_output(unique_count, &opts);
+                    let default_rel = publish::default_merged_output(unique_ids.len(), &opts);
                     if out.is_none() {
                         ws.check_writable(&default_rel)?;
+                    }
+                    let push_unique_diag =
+                        |existing: &mut Vec<publish::Diagnostic>, diag: publish::Diagnostic| {
+                            if !existing.iter().any(|e| {
+                                e.severity == diag.severity
+                                    && e.code == diag.code
+                                    && e.file == diag.file
+                                    && e.line == diag.line
+                                    && e.column == diag.column
+                                    && e.page == diag.page
+                                    && e.message == diag.message
+                            }) {
+                                existing.push(diag);
+                            }
+                        };
+                    let mut check_diagnostics = Vec::new();
+                    let mut checks_ok = true;
+                    let mut check_compile_ms = 0u64;
+                    for id in &unique_ids {
+                        let target = Target::Problem((*id).to_owned());
+                        let (_, _, check_report) = publish::check_with_stage_and_template(
+                            &ws,
+                            &mut engine,
+                            &target,
+                            doc_kind,
+                            doc_lang,
+                            None,
+                            check_stage,
+                            template.as_deref(),
+                        )?;
+                        checks_ok &= check_report.ok;
+                        check_compile_ms = check_compile_ms.saturating_add(check_report.compile_ms);
+                        for diag in check_report.diagnostics {
+                            push_unique_diag(&mut check_diagnostics, diag);
+                        }
+                    }
+                    if !checks_ok {
+                        let report = publish::Report {
+                            ok: false,
+                            stage: check_stage,
+                            pages: None,
+                            problems: Vec::new(),
+                            diagnostics: check_diagnostics,
+                            compile_ms: check_compile_ms,
+                        };
+                        return Ok(finish(
+                            cli,
+                            Output {
+                                report,
+                                outputs: Vec::new(),
+                            },
+                        ));
                     }
                     let doc =
                         publish::document_problems_with_engine(&ws, Some(&engine), ids, &opts)?;
@@ -1750,6 +1804,9 @@ fn run(cli: &Cli) -> Result<ExitCode, Fatal> {
                     engine.reset_files();
                     let (compiled, mut report) = publish::compile(&mut engine, &doc);
                     report.stage = check_stage;
+                    for diag in check_diagnostics {
+                        push_unique_diag(&mut report.diagnostics, diag);
+                    }
                     let mut outputs = Vec::new();
                     if let (Some(compiled), true) = (compiled, report.ok) {
                         let pdf = compiled

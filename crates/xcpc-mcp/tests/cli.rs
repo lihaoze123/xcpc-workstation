@@ -1776,6 +1776,9 @@ fn cli_batch_build_packages_export_problems_import_group_and_merged_pdf() {
     assert_eq!(parse_json_stdout(&ro_be)["error"]["code"], "read_only");
 
     // 4. `build problems <ID>...` produces merged PDF without creating any contest directory.
+    //    `p1` has `solutions/std.cpp`, so default `--stage ready` requires a verified report
+    //    (while pure-publishing `p2` passes without one).
+    seed_verified_report(dir.path(), "p1");
     let merged = run_xcpc(
         Some(dir.path()),
         &[
@@ -3503,4 +3506,225 @@ fn cli_contest_audit_policy_exit_codes_config_and_cross_surface_parity() {
     assert_eq!(override_j["ok"], true);
     assert_eq!(override_j["policy_result"]["fail_on"], "none");
     assert_eq!(override_j["policy_result"]["passed"], true);
+}
+
+#[test]
+fn cli_build_problems_enforces_stage_checks_and_deduplicates() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = xcpc_storage::init_workspace(dir.path()).unwrap();
+
+    for (id, title) in [("stage-a", "Stage A"), ("stage-b", "Stage B")] {
+        ws.create_problem(id, title).unwrap();
+        ws.write(
+            &format!("problems/{id}/statement.md"),
+            b"Compute $a + b$.\n\n## Input\n\nTwo integers.\n\n## Output\n\nOne integer.\n",
+        )
+        .unwrap();
+        ws.write(&format!("problems/{id}/samples/01.in"), b"1 2\n")
+            .unwrap();
+        ws.write(&format!("problems/{id}/samples/01.ans"), b"3\n")
+            .unwrap();
+        ws.write(&format!("problems/{id}/editorial.md"), b"Print $a + b$.\n")
+            .unwrap();
+        ws.write(
+            &format!("problems/{id}/solutions/std.cpp"),
+            b"int main() { return 0; }\n",
+        )
+        .unwrap();
+        ws.write(
+            &format!("problems/{id}/problem.toml"),
+            format!(
+                "title = \"{title}\"\n\n[limits]\ntime = \"1s\"\nmemory = \"256MiB\"\n\n[solutions.std]\nmain = true\nexpect = \"AC\"\n"
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+        ws.write(
+            &format!("problems/{id}/validator.cpp"),
+            b"int main() { return 0; }\n",
+        )
+        .unwrap();
+    }
+
+    // 1. `--stage draft` exits 0, writes PDF, records `"stage": "draft"`, and merges
+    //    non-blocking `package_unverified` warning into the final report.
+    let draft_pdf = dir.path().join("batch-draft.pdf");
+    let draft = run_xcpc(
+        Some(dir.path()),
+        &[
+            "--json",
+            "build",
+            "problems",
+            "stage-a",
+            "--stage",
+            "draft",
+            "-o",
+            draft_pdf.to_str().unwrap(),
+        ],
+        None,
+    );
+    assert_eq!(
+        draft.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&draft.stdout),
+        String::from_utf8_lossy(&draft.stderr)
+    );
+    let draft_j = parse_json_stdout(&draft);
+    assert_eq!(draft_j["ok"], true);
+    assert_eq!(draft_j["stage"], "draft");
+    assert!(
+        draft_j["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["code"] == "package_unverified" && d["severity"] == "warning"),
+        "expected warning package_unverified in draft batch report: {draft_j}"
+    );
+    assert!(draft_pdf.is_file());
+    assert!(fs::read(&draft_pdf).unwrap().starts_with(b"%PDF-"));
+
+    // 2. `--stage ready` exits 1 on unverified problem and skips PDF export even when
+    //    `--emit-typst` is specified.
+    let ready_pdf = dir.path().join("batch-ready.pdf");
+    let ready_typ = dir.path().join("batch-ready.typ");
+    let ready = run_xcpc(
+        Some(dir.path()),
+        &[
+            "--json",
+            "build",
+            "problems",
+            "stage-a",
+            "--stage",
+            "ready",
+            "--emit-typst",
+            ready_typ.to_str().unwrap(),
+            "-o",
+            ready_pdf.to_str().unwrap(),
+        ],
+        None,
+    );
+    assert_eq!(
+        ready.status.code(),
+        Some(1),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&ready.stdout),
+        String::from_utf8_lossy(&ready.stderr)
+    );
+    let ready_j = parse_json_stdout(&ready);
+    assert_eq!(ready_j["ok"], false);
+    assert_eq!(ready_j["stage"], "ready");
+    assert_eq!(ready_j["outputs"].as_array().unwrap().len(), 0);
+    assert!(
+        !ready_pdf.exists(),
+        "PDF must not be written on ready failure"
+    );
+    assert!(
+        ready_j["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["code"] == "package_unverified" && d["severity"] == "error"),
+        "expected error package_unverified in ready batch report: {ready_j}"
+    );
+
+    // 3. `--stage release` exits 1, reports release-gate diagnostics, and skips PDF export.
+    let release_pdf = dir.path().join("batch-release.pdf");
+    let release = run_xcpc(
+        Some(dir.path()),
+        &[
+            "--json",
+            "build",
+            "problems",
+            "stage-a",
+            "--stage",
+            "release",
+            "-o",
+            release_pdf.to_str().unwrap(),
+        ],
+        None,
+    );
+    assert_eq!(
+        release.status.code(),
+        Some(1),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&release.stdout),
+        String::from_utf8_lossy(&release.stderr)
+    );
+    let release_j = parse_json_stdout(&release);
+    assert_eq!(release_j["ok"], false);
+    assert_eq!(release_j["stage"], "release");
+    assert_eq!(release_j["outputs"].as_array().unwrap().len(), 0);
+    assert!(
+        !release_pdf.exists(),
+        "PDF must not be written on release failure"
+    );
+    let release_diags = release_j["diagnostics"].as_array().unwrap();
+    assert!(
+        release_diags
+            .iter()
+            .any(|d| d["code"] == "package_unverified" && d["severity"] == "error"),
+        "expected package_unverified in release batch report: {release_j}"
+    );
+    assert!(
+        release_diags
+            .iter()
+            .any(|d| d["code"] == "validator_self_test_missing" && d["severity"] == "error"),
+        "expected validator_self_test_missing in release batch report: {release_j}"
+    );
+
+    // 4. Multi-problem batch with duplicate IDs checks ALL unique problems before failing
+    //    and does not duplicate diagnostics for repeated problem IDs.
+    let multi_pdf = dir.path().join("batch-multi.pdf");
+    let multi = run_xcpc(
+        Some(dir.path()),
+        &[
+            "--json",
+            "build",
+            "problems",
+            "stage-a",
+            "stage-a",
+            "stage-b",
+            "--stage",
+            "ready",
+            "-o",
+            multi_pdf.to_str().unwrap(),
+        ],
+        None,
+    );
+    assert_eq!(
+        multi.status.code(),
+        Some(1),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&multi.stdout),
+        String::from_utf8_lossy(&multi.stderr)
+    );
+    let multi_j = parse_json_stdout(&multi);
+    assert_eq!(multi_j["ok"], false);
+    assert_eq!(multi_j["stage"], "ready");
+    assert_eq!(multi_j["outputs"].as_array().unwrap().len(), 0);
+    assert!(
+        !multi_pdf.exists(),
+        "PDF must not be written on multi-problem failure"
+    );
+    let unverified_files: Vec<&str> = multi_j["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["code"] == "package_unverified" && d["severity"] == "error")
+        .filter_map(|d| d["file"].as_str())
+        .collect();
+    assert_eq!(
+        unverified_files.len(),
+        2,
+        "expected exactly 2 deduplicated package_unverified diagnostics, got: {multi_j}"
+    );
+    assert!(
+        unverified_files.iter().any(|f| f.contains("stage-a")),
+        "expected stage-a diagnostic in {unverified_files:?}"
+    );
+    assert!(
+        unverified_files.iter().any(|f| f.contains("stage-b")),
+        "expected stage-b diagnostic in {unverified_files:?}"
+    );
 }
