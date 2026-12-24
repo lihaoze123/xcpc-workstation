@@ -1199,44 +1199,50 @@ const RELEASE_BLOCKING_AUDIT_CODES: &[&str] = &[
 
 fn release_audit_diagnostics(ws: &Workspace, target: &Target) -> Vec<Diagnostic> {
     let mut out = Vec::new();
-    let opts = AuditOptions::default();
     match target {
-        Target::Contest(contest_id) => match xcpc_judge::audit_contest(ws, contest_id, &opts) {
-            Ok(audit) => {
-                for row in &audit.problems {
-                    collect_release_row_diagnostics(row, true, &mut out);
+        Target::Contest(contest_id) => {
+            let audit_res = AuditOptions::for_contest(ws, contest_id)
+                .and_then(|opts| xcpc_judge::audit_contest(ws, contest_id, &opts));
+            match audit_res {
+                Ok(audit) => {
+                    for row in &audit.problems {
+                        collect_release_row_diagnostics(row, true, &mut out);
+                    }
+                }
+                Err(err) => {
+                    out.push(Diagnostic {
+                        severity: "error",
+                        code: Some("audit_failed".to_owned()),
+                        message: format!("比赛「{contest_id}」发布前检查失败：{err}"),
+                        file: Some(format!("contests/{contest_id}/contest.toml")),
+                        line: None,
+                        column: None,
+                        page: None,
+                        hints: Vec::new(),
+                    });
                 }
             }
-            Err(err) => {
-                out.push(Diagnostic {
-                    severity: "error",
-                    code: Some("audit_failed".to_owned()),
-                    message: format!("比赛「{contest_id}」发布前检查失败：{err}"),
-                    file: Some(format!("contests/{contest_id}/contest.toml")),
-                    line: None,
-                    column: None,
-                    page: None,
-                    hints: Vec::new(),
-                });
+        }
+        Target::Problem(problem_id) => {
+            let opts = AuditOptions::from_config(&ws.workspace_audit_config());
+            match xcpc_judge::audit_problem(ws, problem_id, &opts) {
+                Ok(row) => {
+                    collect_release_row_diagnostics(&row, false, &mut out);
+                }
+                Err(err) => {
+                    out.push(Diagnostic {
+                        severity: "error",
+                        code: Some("audit_failed".to_owned()),
+                        message: format!("题目「{problem_id}」发布前检查失败：{err}"),
+                        file: Some(format!("problems/{problem_id}/problem.toml")),
+                        line: None,
+                        column: None,
+                        page: None,
+                        hints: Vec::new(),
+                    });
+                }
             }
-        },
-        Target::Problem(problem_id) => match xcpc_judge::audit_problem(ws, problem_id, &opts) {
-            Ok(row) => {
-                collect_release_row_diagnostics(&row, false, &mut out);
-            }
-            Err(err) => {
-                out.push(Diagnostic {
-                    severity: "error",
-                    code: Some("audit_failed".to_owned()),
-                    message: format!("题目「{problem_id}」发布前检查失败：{err}"),
-                    file: Some(format!("problems/{problem_id}/problem.toml")),
-                    line: None,
-                    column: None,
-                    page: None,
-                    hints: Vec::new(),
-                });
-            }
-        },
+        }
     }
     out
 }
@@ -3079,4 +3085,238 @@ pub fn freeze_trd_with_pdf(
 ) -> Result<(Option<TrdFreezeResult>, Report), Error> {
     let prepared = prepare_freeze_trd(ws, engine, trd_id, strict, verify_statuses)?;
     commit_freeze_trd(ws, prepared, verify_statuses)
+}
+
+#[cfg(test)]
+mod release_audit_tests {
+    use super::*;
+    use std::fs;
+    use xcpc_judge::{
+        BuildMode, BuildReport, MatrixCell, SafetyMargin, SolutionSummary, TestOutputEntry,
+        Verdict, build_dir_for, compute_package_hash,
+    };
+
+    fn write_synthetic_verified_problem(ws: &Workspace, slug: &str) {
+        let prob = ws.root().join("problems").join(slug);
+        fs::create_dir_all(prob.join("samples")).unwrap();
+        fs::create_dir_all(prob.join("solutions")).unwrap();
+        fs::write(
+            prob.join("problem.toml"),
+            format!(
+                r#"title = "{slug}"
+
+[limits]
+time = "1s"
+memory = "256MB"
+
+[solutions.std]
+main = true
+
+[solutions.alt_ac]
+expect = "AC"
+
+[solutions.wa_off]
+expect = "WA"
+"#
+            ),
+        )
+        .unwrap();
+        fs::write(
+            prob.join("statement.md"),
+            "## Input\n\nA\n\n## Output\n\nB\n",
+        )
+        .unwrap();
+        fs::write(prob.join("editorial.md"), "## Editorial\n\nOK\n").unwrap();
+        fs::write(prob.join("samples/01.in"), "1 2\n").unwrap();
+        fs::write(prob.join("samples/01.ans"), "3\n").unwrap();
+        fs::write(prob.join("solutions/std.cpp"), "int main(){}\n").unwrap();
+        fs::write(prob.join("solutions/alt_ac.cpp"), "int main(){}\n").unwrap();
+        fs::write(prob.join("solutions/wa_off.cpp"), "int main(){}\n").unwrap();
+
+        let bdir = build_dir_for(ws, slug);
+        fs::create_dir_all(bdir.join("tests")).unwrap();
+        let input_bytes = vec![b'a'; 4096];
+        fs::write(bdir.join("tests/001.in"), &input_bytes).unwrap();
+
+        let hash = compute_package_hash(ws, slug).unwrap();
+        let report = BuildReport {
+            problem_id: slug.to_owned(),
+            package_hash: hash,
+            mode: BuildMode::Verify,
+            verified: true,
+            ok: true,
+            subset: false,
+            built_at_epoch_secs: 1_700_000_000,
+            compiler: None,
+            checker: "ncmp".to_owned(),
+            interactive: false,
+            grader: None,
+            sample_grader: None,
+            grader_headers: Vec::new(),
+            runs: 1,
+            subtasks: Vec::new(),
+            total_score: None,
+            compile_failures: Vec::new(),
+            dirty_inputs: Vec::new(),
+            self_tests: Vec::new(),
+            tests: Vec::new(),
+            test_outputs: vec![TestOutputEntry {
+                relative_name: "001.in".to_owned(),
+                size_bytes: input_bytes.len() as u64,
+                sha256: xcpc_storage::content_hash(&input_bytes),
+            }],
+            solutions: vec![SolutionSummary {
+                name: "std".to_owned(),
+                is_main: true,
+                expected: vec!["AC".to_owned()],
+                actual_verdict: Verdict::AC,
+                matched: true,
+                max_time_ms: 400,
+                max_memory_kib: 1024,
+                passed_tests: 2,
+                total_tests: 2,
+                tags: None,
+                total_score: None,
+                max_score: None,
+                subtask_scores: Vec::new(),
+            }],
+            matrix: vec![
+                MatrixCell {
+                    test_index: 1,
+                    test_name: "01".to_owned(),
+                    solution: "std".to_owned(),
+                    verdict: Verdict::AC,
+                    cpu_time_ms: 400,
+                    wall_time_ms: 400,
+                    peak_memory_kib: 1024,
+                    cache_hit: false,
+                    checker_message: String::new(),
+                    stderr: String::new(),
+                    output_preview: None,
+                    stale: false,
+                    repro_cmd: None,
+                    score_ratio: Some(1.0),
+                    transcript: None,
+                },
+                MatrixCell {
+                    test_index: 2,
+                    test_name: "02".to_owned(),
+                    solution: "std".to_owned(),
+                    verdict: Verdict::AC,
+                    cpu_time_ms: 400,
+                    wall_time_ms: 400,
+                    peak_memory_kib: 1024,
+                    cache_hit: false,
+                    checker_message: String::new(),
+                    stderr: String::new(),
+                    output_preview: None,
+                    stale: false,
+                    repro_cmd: None,
+                    score_ratio: Some(1.0),
+                    transcript: None,
+                },
+            ],
+            gates: Vec::new(),
+            safety_margin: SafetyMargin {
+                max_input_bytes: 4096,
+                time_limit_ms: 1000,
+                memory_limit_kib: 256 * 1024,
+                std_max_time_ms: 400,
+                std_time_ratio: 0.40,
+                std_max_memory_kib: 1024,
+                slowest_ac_solution: Some("std".to_owned()),
+                slowest_ac_time_ms: Some(400),
+                fastest_tle_solution: Some("tle_sol".to_owned()),
+                fastest_tle_time_ms: Some(720),
+            },
+            diagnostics: Vec::new(),
+            repro_commands: Vec::new(),
+            next_steps: Vec::new(),
+        };
+        let json = serde_json::to_string_pretty(&report).unwrap();
+        fs::write(bdir.join("report.json"), &json).unwrap();
+        fs::write(bdir.join("verified_report.json"), &json).unwrap();
+    }
+
+    #[test]
+    fn release_audit_diagnostics_respects_workspace_and_contest_audit_thresholds() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("workspace.toml"), "name = \"rel-audit\"\n").unwrap();
+        let ws = Workspace::open(dir.path(), false).unwrap();
+
+        write_synthetic_verified_problem(&ws, "p-thresh");
+        let cdir = dir.path().join("contests/c-rel");
+        fs::create_dir_all(&cdir).unwrap();
+        fs::write(
+            cdir.join("contest.toml"),
+            "name = \"Release\"\n[[problem]]\nlabel = \"A\"\nid = \"p-thresh\"\n",
+        )
+        .unwrap();
+
+        let has_code = |diags: &[Diagnostic], code: &str| {
+            diags.iter().any(|d| d.code.as_deref() == Some(code))
+        };
+
+        // 1. Default thresholds: 400/1000=0.40 <= 0.50, 4096 <= 20 MiB -> no threshold errors.
+        let p_default = release_audit_diagnostics(&ws, &Target::Problem("p-thresh".to_owned()));
+        assert!(
+            !has_code(&p_default, "tight_std_time_margin"),
+            "{p_default:#?}"
+        );
+        assert!(!has_code(&p_default, "large_test_file"), "{p_default:#?}");
+
+        let c_default = release_audit_diagnostics(&ws, &Target::Contest("c-rel".to_owned()));
+        assert!(
+            !has_code(&c_default, "tight_std_time_margin"),
+            "{c_default:#?}"
+        );
+        assert!(!has_code(&c_default, "large_test_file"), "{c_default:#?}");
+
+        // 2. Stricter workspace.toml `[audit]` thresholds trigger errors for both Problem and Contest.
+        fs::write(
+            dir.path().join("workspace.toml"),
+            r#"name = "rel-audit"
+
+[audit]
+max-single-file-bytes = 2048
+max-std-time-ratio = 0.30
+"#,
+        )
+        .unwrap();
+        let p_strict = release_audit_diagnostics(&ws, &Target::Problem("p-thresh".to_owned()));
+        assert!(
+            has_code(&p_strict, "tight_std_time_margin"),
+            "{p_strict:#?}"
+        );
+        assert!(has_code(&p_strict, "large_test_file"), "{p_strict:#?}");
+
+        let c_strict = release_audit_diagnostics(&ws, &Target::Contest("c-rel".to_owned()));
+        assert!(
+            has_code(&c_strict, "tight_std_time_margin"),
+            "{c_strict:#?}"
+        );
+        assert!(has_code(&c_strict, "large_test_file"), "{c_strict:#?}");
+
+        // 3. Contest-level `[audit]` overrides workspace.toml and clears the contest release errors.
+        fs::write(
+            cdir.join("contest.toml"),
+            r#"name = "Release"
+
+[audit]
+max-single-file-bytes = 8192
+max-std-time-ratio = 0.60
+
+[[problem]]
+label = "A"
+id = "p-thresh"
+"#,
+        )
+        .unwrap();
+        let c_relaxed = release_audit_diagnostics(&ws, &Target::Contest("c-rel".to_owned()));
+        assert!(
+            !has_code(&c_relaxed, "tight_std_time_margin"),
+            "{c_relaxed:#?}"
+        );
+        assert!(!has_code(&c_relaxed, "large_test_file"), "{c_relaxed:#?}");
+    }
 }
