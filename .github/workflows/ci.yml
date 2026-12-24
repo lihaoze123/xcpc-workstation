@@ -119,6 +119,23 @@ jobs:
           cargo nextest run --config 'profile.dev.package."*".opt-level=1' --workspace --exclude xcpc-desktop
           cargo test --doc --config 'profile.dev.package."*".opt-level=1' --workspace --exclude xcpc-desktop
 
+  windows-check:
+    name: Windows x86_64 (cargo check)
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.rust == 'true'
+    runs-on: windows-latest
+    env:
+      XCPC_SKIP_EMBED_FONTS: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Check Windows targets
+        run: cargo check --config 'profile.dev.package."*".opt-level=1' --workspace --exclude xcpc-desktop --all-targets
+
   desktop:
     name: Desktop (nsh check & test)
     needs: changes
