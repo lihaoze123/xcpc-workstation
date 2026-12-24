@@ -1774,7 +1774,7 @@ fn row_to_chunk(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredWikiChunk> {
 /// On a fresh database (rollback journal mode), concurrent `PRAGMA journal_mode = WAL` calls can
 /// collide on the SHARED->EXCLUSIVE upgrade; SQLite breaks that deadlock by returning `SQLITE_BUSY`
 /// immediately without invoking `busy_timeout`.
-fn enable_wal_mode(conn: &Connection, timeout: Duration) -> Result<()> {
+pub(crate) fn enable_wal_mode(conn: &Connection, timeout: Duration) -> Result<()> {
     let deadline = Instant::now() + timeout;
     let mut backoff = Duration::from_millis(5);
     loop {
