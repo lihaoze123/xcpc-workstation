@@ -776,6 +776,49 @@ pub struct CompileError {
     pub warnings: Vec<Diagnostic>,
 }
 
+/// Confinement scope for frozen contest / TRD snapshot compilations and pre-freeze checks.
+///
+/// When active on [`Engine`], project disk reads first apply `prefix_remaps` in order,
+/// then canonicalize the resolved disk path and reject any path outside `snapshot_dir`
+/// (or `extra_allowed_paths` when validating before a freeze commits) with
+/// [`FileError::AccessDenied`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SnapshotScope {
+    /// Canonical directory on disk that project disk reads must stay inside.
+    pub snapshot_dir: PathBuf,
+    /// Ordered `(virtual_prefix, snapshot_prefix)` pairs applied before disk realization
+    /// (e.g. `("/problems/crc-check/", "/contests/welcome-round/snapshot/A/")`).
+    pub prefix_remaps: Vec<(String, String)>,
+    /// Additional canonical files or directories permitted during pre-freeze validation
+    /// (empty for frozen snapshots).
+    pub extra_allowed_paths: Vec<PathBuf>,
+    /// Optional plugin ID permitted under `/plugins/<id>/...` during pre-freeze validation
+    /// (`None` for frozen snapshots, which bundle plugins inside `snapshot_dir`).
+    pub allowed_plugin_id: Option<String>,
+}
+
+impl SnapshotScope {
+    /// Creates a strict snapshot scope confined to `snapshot_dir` with `prefix_remaps`.
+    pub fn new(snapshot_dir: PathBuf, prefix_remaps: Vec<(String, String)>) -> Self {
+        let snapshot_dir = snapshot_dir.canonicalize().unwrap_or(snapshot_dir);
+        Self {
+            snapshot_dir,
+            prefix_remaps,
+            extra_allowed_paths: Vec::new(),
+            allowed_plugin_id: None,
+        }
+    }
+
+    fn remap_vpath(&self, vpath: &str) -> Option<String> {
+        for (from, to) in &self.prefix_remaps {
+            if let Some(rest) = vpath.strip_prefix(from.as_str()) {
+                return Some(format!("{to}{rest}"));
+            }
+        }
+        None
+    }
+}
+
 /// A long-lived Typst world.
 pub struct Engine {
     library: Arc<LazyHash<Library>>,
@@ -789,6 +832,7 @@ pub struct Engine {
     full_system_fonts_loaded: bool,
     root: Option<PathBuf>,
     canonical_root: Option<PathBuf>,
+    snapshot_scope: Option<SnapshotScope>,
     plugin_mounts: HashMap<String, ResolvedPluginMount>,
     main: Source,
     fonts_source: Source,
@@ -874,6 +918,7 @@ impl Engine {
             full_system_fonts_loaded: false,
             root,
             canonical_root,
+            snapshot_scope: None,
             plugin_mounts: HashMap::new(),
             main: Source::new(main_id(), String::new()),
             fonts_source: empty_fonts_src,
@@ -906,6 +951,7 @@ impl Engine {
             full_system_fonts_loaded: self.full_system_fonts_loaded,
             root,
             canonical_root,
+            snapshot_scope: None,
             plugin_mounts: self.plugin_mounts.clone(),
             main: Source::new(main_id(), String::new()),
             fonts_source: base_fonts_source,
@@ -1121,6 +1167,24 @@ impl Engine {
         self.reset_files();
     }
 
+    /// Sets or clears the active [`SnapshotScope`], invalidating cached disk files
+    /// whenever the scope changes so live and frozen builds never share cached reads.
+    pub fn set_snapshot_scope(&mut self, scope: Option<SnapshotScope>) {
+        let normalized = scope.map(|mut s| {
+            s.snapshot_dir = s.snapshot_dir.canonicalize().unwrap_or(s.snapshot_dir);
+            s.extra_allowed_paths = s
+                .extra_allowed_paths
+                .into_iter()
+                .map(|p| p.canonicalize().unwrap_or(p))
+                .collect();
+            s
+        });
+        if self.snapshot_scope != normalized {
+            self.snapshot_scope = normalized;
+            self.reset_files();
+        }
+    }
+
     /// Forgets cached disk files (call after they change on disk).
     pub fn reset_files(&mut self) {
         self.files.lock().unwrap().clear();
@@ -1257,12 +1321,30 @@ impl Engine {
 
     /// A file of the project, if it is inside the root, or inside a mounted plugin at
     /// `/plugins/<plugin_id>/...` (strictly isolated to that plugin's canonical root).
+    /// When a [`SnapshotScope`] is active, matching virtual prefixes are remapped first
+    /// and every disk path is canonicalized and confined to the snapshot boundary.
     fn read_disk(&self, id: FileId) -> FileResult<Bytes> {
         let vpath = id.vpath().get_with_slash();
+        if self.snapshot_scope.is_some() {
+            // Preserve built-in template aliases and generated fonts module without
+            // touching live workspace files under `/templates/`.
+            if let Some(builtin_text) = builtin_template_alias(vpath) {
+                return Ok(Bytes::from_string(builtin_text));
+            }
+            if vpath == "/templates/fonts.typ" {
+                self.fonts_used.store(true, Ordering::Relaxed);
+                return Ok(Bytes::from_string(self.fonts_source.text().to_owned()));
+            }
+        }
         if let Some(rest) = vpath.strip_prefix("/plugins/") {
             let Some((plugin_id, rel)) = rest.split_once('/') else {
                 return Err(FileError::AccessDenied);
             };
+            if let Some(scope) = &self.snapshot_scope
+                && scope.allowed_plugin_id.as_deref() != Some(plugin_id)
+            {
+                return Err(FileError::AccessDenied);
+            }
             if plugin_id.is_empty() || rel.is_empty() || rel.contains('\\') {
                 return Err(FileError::AccessDenied);
             }
@@ -1293,6 +1375,55 @@ impl Engine {
             return std::fs::read(&real)
                 .map(Bytes::new)
                 .map_err(|e| FileError::from_io(e, &full));
+        }
+
+        if let Some(scope) = &self.snapshot_scope {
+            let root = self.root.as_deref().ok_or_else(|| not_found(id))?;
+            let owned_real_root;
+            let real_root = match self.canonical_root.as_deref() {
+                Some(r) => r,
+                None => {
+                    owned_real_root = root
+                        .canonicalize()
+                        .map_err(|e| FileError::from_io(e, root))?;
+                    &owned_real_root
+                }
+            };
+            let remapped_vpath;
+            let effective_vpath = if let Some(remapped) = scope.remap_vpath(vpath) {
+                remapped_vpath =
+                    VirtualPath::new(&remapped).map_err(|_| FileError::AccessDenied)?;
+                &remapped_vpath
+            } else {
+                id.vpath()
+            };
+            let path = effective_vpath
+                .realize(real_root)
+                .map_err(|_| FileError::AccessDenied)?;
+            let is_allowed = |p: &Path| {
+                p.starts_with(real_root)
+                    && (p.starts_with(&scope.snapshot_dir)
+                        || scope
+                            .extra_allowed_paths
+                            .iter()
+                            .any(|allowed| p.starts_with(allowed)))
+            };
+            let real = match path.canonicalize() {
+                Ok(real) => real,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    if !is_allowed(&path) {
+                        return Err(FileError::AccessDenied);
+                    }
+                    return Err(FileError::from_io(e, &path));
+                }
+                Err(e) => return Err(FileError::from_io(e, &path)),
+            };
+            if !is_allowed(&real) {
+                return Err(FileError::AccessDenied);
+            }
+            return std::fs::read(&real)
+                .map(Bytes::new)
+                .map_err(|e| FileError::from_io(e, &path));
         }
 
         let disk_res = (|| -> FileResult<Bytes> {
@@ -2427,5 +2558,103 @@ $ #pin(1) a + b #pin(2) $
         );
         let compiled_min = engine.compile().unwrap();
         assert_eq!(compiled_min.page_count(), 2);
+    }
+
+    #[test]
+    fn snapshot_scope_remaps_confines_preserves_builtins_and_invalidates_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("problems/a")).unwrap();
+        std::fs::create_dir_all(root.join("problems/unincluded")).unwrap();
+        std::fs::create_dir_all(root.join("contests/c1/snapshot/A")).unwrap();
+        std::fs::create_dir_all(root.join("templates")).unwrap();
+
+        std::fs::write(root.join("problems/a/helper.typ"), "#let val = \"live\"\n").unwrap();
+        std::fs::write(
+            root.join("problems/unincluded/secret.typ"),
+            "#let val = \"secret\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("contests/c1/snapshot/A/helper.typ"),
+            "#import \"sub.typ\": tag\n#let val = \"frozen-\" + tag\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("contests/c1/snapshot/A/sub.typ"),
+            "#let tag = \"ok\"\n",
+        )
+        .unwrap();
+        // Shadow `/templates/defaults.typ` in live workspace to ensure frozen scope uses bundled copy.
+        std::fs::write(
+            root.join("templates/defaults.typ"),
+            "#let broken_live_override = 1\n",
+        )
+        .unwrap();
+
+        let mut engine = Engine::new(&FontOptions::default(), Some(root.to_path_buf()));
+
+        // 1. Live mode reads live `problems/a/helper.typ`.
+        engine.set_main("#import \"/problems/a/helper.typ\": val\n#val");
+        let live_bytes = engine.file(project_id("/problems/a/helper.typ")).unwrap();
+        assert!(std::str::from_utf8(&live_bytes).unwrap().contains("live"));
+
+        // 2. Activating snapshot scope invalidates cache and remaps `/problems/a/` -> snapshot `A`.
+        let scope = SnapshotScope::new(
+            root.join("contests/c1/snapshot"),
+            vec![(
+                "/problems/a/".to_owned(),
+                "/contests/c1/snapshot/A/".to_owned(),
+            )],
+        );
+        engine.set_snapshot_scope(Some(scope.clone()));
+        let frozen_bytes = engine.file(project_id("/problems/a/helper.typ")).unwrap();
+        assert!(
+            std::str::from_utf8(&frozen_bytes)
+                .unwrap()
+                .contains("frozen-")
+        );
+        // Transitive relative import from `/problems/a/helper.typ` -> `/problems/a/sub.typ` resolves in snapshot.
+        let sub_bytes = engine.file(project_id("/problems/a/sub.typ")).unwrap();
+        assert!(std::str::from_utf8(&sub_bytes).unwrap().contains("ok"));
+
+        // 3. Out-of-snapshot imports (existing or missing) fail with AccessDenied.
+        assert!(matches!(
+            engine.file(project_id("/problems/unincluded/secret.typ")),
+            Err(FileError::AccessDenied)
+        ));
+        assert!(matches!(
+            engine.file(project_id("/problems/unincluded/missing.typ")),
+            Err(FileError::AccessDenied)
+        ));
+
+        // 4. Built-in `/xcpc/...`, `/templates/defaults.typ` aliases, and `/templates/fonts.typ` remain accessible.
+        assert!(engine.file(project_id("/xcpc/defaults.typ")).is_ok());
+        let defaults_alias = engine.file(project_id("/templates/defaults.typ")).unwrap();
+        assert!(
+            !std::str::from_utf8(&defaults_alias)
+                .unwrap()
+                .contains("broken_live_override")
+        );
+        assert!(engine.file(project_id("/templates/fonts.typ")).is_ok());
+
+        // 5. Symlink inside snapshot pointing outside snapshot is rejected with AccessDenied.
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(
+                root.join("problems/unincluded/secret.typ"),
+                root.join("contests/c1/snapshot/A/escape.typ"),
+            )
+            .unwrap();
+            assert!(matches!(
+                engine.file(project_id("/problems/a/escape.typ")),
+                Err(FileError::AccessDenied)
+            ));
+        }
+
+        // 6. Clearing snapshot scope invalidates cache and restores live reads.
+        engine.set_snapshot_scope(None);
+        let live_again = engine.file(project_id("/problems/a/helper.typ")).unwrap();
+        assert!(std::str::from_utf8(&live_again).unwrap().contains("live"));
     }
 }

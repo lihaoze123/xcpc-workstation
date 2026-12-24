@@ -116,6 +116,9 @@ pub struct Document {
     /// frozen contest/TRD snapshot) activated on demand during [`publish::compile`].
     pub extra_font_key: Option<String>,
     pub extra_font_dirs: Vec<std::path::PathBuf>,
+    /// Optional snapshot confinement scope applied on [`xcpc_engine::Engine`] during
+    /// [`publish::compile`] for frozen contests/TRDs and pre-freeze isolation checks.
+    pub snapshot_scope: Option<xcpc_engine::SnapshotScope>,
 }
 
 /// The book's running head, cover and switches.
@@ -269,7 +272,6 @@ pub fn statements(book: &Book, entries: &[Entry]) -> Document {
                         file,
                         path: &statement.file.path,
                         dir: &entry.problem.dir,
-                        problem_id: Some(&entry.problem.id),
                         editorial: false,
                         samples,
                     },
@@ -377,7 +379,6 @@ pub fn editorials(book: &Book, entries: &[Entry]) -> Document {
                 file,
                 path: &editorial.path,
                 dir: &entry.problem.dir,
-                problem_id: Some(&entry.problem.id),
                 editorial: true,
                 samples: None,
             },
@@ -801,6 +802,7 @@ impl Out {
             active_plugin_id: None,
             extra_font_key: None,
             extra_font_dirs: Vec::new(),
+            snapshot_scope: None,
         }
     }
 

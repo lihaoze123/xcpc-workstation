@@ -307,7 +307,6 @@ pub fn render_trd(book: &TrdBook, chapters: &[TrdChapterInput]) -> Document {
                             file,
                             path: &notes.path,
                             dir: &snippet.dir,
-                            problem_id: None,
                             editorial: true,
                             samples: None,
                         },

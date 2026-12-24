@@ -18,7 +18,7 @@ use xcpc_domain::{
     TemplateOptionsMap, TemplateSource, TextFile, TrdFreezeResult, TrdPreflightSeverity, check_id,
     format_plugin_template_ref, label_for_index, parse_plugin_template_ref,
 };
-use xcpc_engine::{Compiled, Engine, PluginMount};
+use xcpc_engine::{Compiled, Engine, PluginMount, SnapshotScope};
 use xcpc_judge::{AuditOptions, ProblemAuditRow, SelfTestAuditStatus};
 use xcpc_storage::{Error, SnapshotTemplateArchive, SnapshotTemplateMeta, Workspace};
 
@@ -446,6 +446,31 @@ pub fn document_with_engine(
             doc.active_plugin_id = active_plugin_id;
             doc.extra_font_key = extra_font_key;
             doc.extra_font_dirs = extra_font_dirs;
+            if contest.meta.frozen {
+                let snap_dir = ws.resolve(&format!("contests/{id}/snapshot"))?;
+                let prefix_remaps = problems
+                    .iter()
+                    .map(|(item, problem)| {
+                        (
+                            format!("/problems/{}/", problem.id),
+                            format!("/contests/{id}/snapshot/{}/", item.label),
+                        )
+                    })
+                    .collect();
+                let mut scope = SnapshotScope::new(snap_dir, prefix_remaps);
+                if template_override.is_some() {
+                    scope.allowed_plugin_id = doc.active_plugin_id.clone();
+                    if let Some(import) = book.template_import.as_deref()
+                        && let Some(rel) = import.strip_prefix('/')
+                        && !rel.starts_with("xcpc/")
+                        && !rel.starts_with("plugins/")
+                        && let Ok(abs) = ws.resolve(rel)
+                    {
+                        scope.extra_allowed_paths.push(abs);
+                    }
+                }
+                doc.snapshot_scope = Some(scope);
+            }
             if let Some(d) = err {
                 doc.diagnostics.push(d);
             }
@@ -909,6 +934,7 @@ pub fn compile(engine: &mut Engine, doc: &Document) -> (Option<Compiled>, Report
         engine.activate_plugin_fonts(None);
     }
     engine.set_main(&doc.source);
+    engine.set_snapshot_scope(doc.snapshot_scope.clone());
     let map = |d: &xcpc_engine::Diagnostic| {
         let mut out = Diagnostic {
             severity: if d.error { "error" } else { "warning" },
@@ -945,6 +971,7 @@ pub fn compile(engine: &mut Engine, doc: &Document) -> (Option<Compiled>, Report
         result = engine.compile();
     }
     let compile_ms = start.elapsed().as_millis() as u64;
+    engine.set_snapshot_scope(None);
     match result {
         Ok(compiled) => {
             diagnostics.extend(compiled.warnings.iter().map(map));
@@ -1032,6 +1059,7 @@ pub fn check_with_stage(
         kind == Kind::Editorial,
         stage,
         None,
+        None,
     )
 }
 
@@ -1079,6 +1107,7 @@ pub fn check_with_stage_and_template(
         kind == Kind::Editorial,
         stage,
         template_override,
+        None,
     )
 }
 
@@ -1102,6 +1131,7 @@ pub fn check_preview(
         kind == Kind::Editorial,
         CheckStage::Draft,
         None,
+        None,
     )
 }
 
@@ -1116,6 +1146,7 @@ fn check_inner(
     check_editorial: bool,
     stage: CheckStage,
     template_override: Option<&str>,
+    snapshot_scope_override: Option<SnapshotScope>,
 ) -> Result<(Option<Compiled>, Option<Document>, Report), Error> {
     let lint_opts = xcpc_lint::LintOptions {
         language,
@@ -1162,7 +1193,7 @@ fn check_inner(
         return Ok((None, None, report));
     }
 
-    let doc = document_with_engine(
+    let mut doc = document_with_engine(
         ws,
         Some(engine),
         target,
@@ -1171,6 +1202,9 @@ fn check_inner(
         unsaved,
         template_override,
     )?;
+    if let Some(scope) = snapshot_scope_override {
+        doc.snapshot_scope = Some(scope);
+    }
     // Preserve cached workspace templates & asset bytes during pure in-memory edits
     // (disk/watcher mutations reset via workspace revision or `unsaved.is_none()`).
     if unsaved.is_none() {
@@ -1394,6 +1428,219 @@ pub fn prepare_freeze_contest(
     prepare_freeze_contest_with_stage(ws, engine, contest_id, CheckStage::Ready)
 }
 
+fn collect_book_image_option_paths(
+    ws: &Workspace,
+    engine: &Engine,
+    tpl_import_path: &str,
+    opts: &BTreeMap<String, TemplateOptionValue>,
+    out: &mut Vec<PathBuf>,
+) {
+    let schema = engine.inspect_template_schema(tpl_import_path);
+    for field in &schema.fields {
+        if field.scope == TemplateFieldScope::Book
+            && field.field_type == TemplateFieldType::Image
+            && let Some(TemplateOptionValue::String(rel_path)) = opts.get(&field.key)
+        {
+            let trimmed = rel_path.trim().trim_start_matches('/');
+            if !trimmed.is_empty()
+                && let Ok(abs) = ws.resolve(trimmed)
+                && abs.is_file()
+            {
+                out.push(abs);
+            }
+        }
+    }
+}
+
+fn build_contest_prefreeze_scope(
+    ws: &Workspace,
+    engine: &Engine,
+    contest: &xcpc_storage::Contest,
+    kind: Kind,
+) -> Result<SnapshotScope, Error> {
+    let contest_dir = ws.resolve(&format!("contests/{}", contest.id))?;
+    let mut scope = SnapshotScope::new(contest_dir, Vec::new());
+    for item in &contest.meta.problems {
+        if let Ok(abs) = ws.resolve(&format!("problems/{}", item.id))
+            && abs.is_dir()
+        {
+            scope.extra_allowed_paths.push(abs);
+        }
+    }
+    let has_explicit_ed = kind == Kind::Editorial
+        && (contest
+            .meta
+            .editorial_template
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty())
+            || ws.default_editorial_template().is_some());
+    if !has_explicit_ed && ws.has_contest_template(&contest.id) {
+        let mut opts = contest
+            .meta
+            .template_options
+            .get("local")
+            .cloned()
+            .unwrap_or_default();
+        fold_legacy_contest_options(&contest.meta, &mut opts);
+        collect_book_image_option_paths(
+            ws,
+            engine,
+            &format!("/contests/{}/template.typ", contest.id),
+            &opts,
+            &mut scope.extra_allowed_paths,
+        );
+    } else {
+        let contest_ed = contest
+            .meta
+            .editorial_template
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let contest_tpl = contest
+            .meta
+            .template
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let eff = if kind == Kind::Editorial {
+            contest_ed
+                .map(str::to_owned)
+                .or_else(|| ws.default_editorial_template())
+                .or_else(|| contest_tpl.map(str::to_owned))
+                .or_else(|| ws.default_template())
+                .unwrap_or_else(|| "olymp-classic".into())
+        } else {
+            contest_tpl
+                .map(str::to_owned)
+                .or_else(|| ws.default_template())
+                .unwrap_or_else(|| "olymp-classic".into())
+        };
+        let mut opts = ws
+            .workspace_template_options()
+            .remove(&eff)
+            .unwrap_or_default();
+        if let Some(c_opts) = contest.meta.template_options.get(&eff) {
+            for (k, v) in c_opts {
+                opts.insert(k.clone(), v.clone());
+            }
+        }
+        fold_legacy_contest_options(&contest.meta, &mut opts);
+        if let Some((pid, tid)) = parse_plugin_template_ref(&eff) {
+            if let Some((mount, tpl_entry)) = engine.find_plugin_template(pid, tid) {
+                scope.allowed_plugin_id = Some(mount.plugin_id.clone());
+                let import_path = format!("/plugins/{}/{}", mount.plugin_id, tpl_entry.entry);
+                collect_book_image_option_paths(
+                    ws,
+                    engine,
+                    &import_path,
+                    &opts,
+                    &mut scope.extra_allowed_paths,
+                );
+            }
+        } else if check_id(&eff).is_ok() && ws.has_custom_template(&eff) {
+            let rel = format!("templates/{eff}.typ");
+            if let Ok(abs) = ws.resolve(&rel) {
+                scope.extra_allowed_paths.push(abs);
+            }
+            collect_book_image_option_paths(
+                ws,
+                engine,
+                &format!("/{rel}"),
+                &opts,
+                &mut scope.extra_allowed_paths,
+            );
+        }
+    }
+    Ok(scope)
+}
+
+fn build_trd_prefreeze_scope(
+    ws: &Workspace,
+    engine: &Engine,
+    trd: &xcpc_domain::TrdDetail,
+) -> Result<SnapshotScope, Error> {
+    let trd_dir = ws.resolve(&format!("trds/{}", trd.id))?;
+    let mut scope = SnapshotScope::new(trd_dir, Vec::new());
+    let mut seen = HashSet::new();
+    for ch in &trd.meta.chapters {
+        for slug in &ch.items {
+            if seen.insert(slug.as_str())
+                && let Ok(abs) = ws.resolve(&format!("snippets/{slug}"))
+                && abs.is_dir()
+            {
+                scope.extra_allowed_paths.push(abs);
+            }
+        }
+    }
+    if ws.has_trd_template(&trd.id) {
+        let opts = trd
+            .meta
+            .template_options
+            .get("local")
+            .cloned()
+            .unwrap_or_default();
+        collect_book_image_option_paths(
+            ws,
+            engine,
+            &format!("/trds/{}/template.typ", trd.id),
+            &opts,
+            &mut scope.extra_allowed_paths,
+        );
+    } else {
+        let eff = trd
+            .meta
+            .template
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("trd-compact")
+            .to_owned();
+        let mut opts = ws
+            .workspace_template_options()
+            .remove(&eff)
+            .unwrap_or_default();
+        if let Some(trd_opts) = trd.meta.template_options.get(&eff) {
+            for (k, v) in trd_opts {
+                opts.insert(k.clone(), v.clone());
+            }
+        }
+        if let Some((pid, tid)) = parse_plugin_template_ref(&eff) {
+            if let Some((mount, tpl_entry)) = engine.find_plugin_template(pid, tid) {
+                scope.allowed_plugin_id = Some(mount.plugin_id.clone());
+                let import_path = format!("/plugins/{}/{}", mount.plugin_id, tpl_entry.entry);
+                collect_book_image_option_paths(
+                    ws,
+                    engine,
+                    &import_path,
+                    &opts,
+                    &mut scope.extra_allowed_paths,
+                );
+            }
+        } else if check_id(&eff).is_ok() && ws.has_custom_template(&eff) {
+            let rel = format!("templates/{eff}.typ");
+            if let Ok(abs) = ws.resolve(&rel) {
+                scope.extra_allowed_paths.push(abs);
+            }
+            collect_book_image_option_paths(
+                ws,
+                engine,
+                &format!("/{rel}"),
+                &opts,
+                &mut scope.extra_allowed_paths,
+            );
+        } else if is_builtin_trd_preset(&eff) {
+            collect_book_image_option_paths(
+                ws,
+                engine,
+                &format!("/xcpc/{eff}.typ"),
+                &opts,
+                &mut scope.extra_allowed_paths,
+            );
+        }
+    }
+    Ok(scope)
+}
+
 /// Phase 1 of contest freezing with an explicit [`CheckStage`] (`Ready` or `Release`).
 pub fn prepare_freeze_contest_with_stage(
     ws: &Workspace,
@@ -1414,6 +1661,7 @@ pub fn prepare_freeze_contest_with_stage(
     }
 
     let target = Target::Contest(contest_id.to_owned());
+    let stmts_scope = build_contest_prefreeze_scope(ws, engine, &contest, Kind::Statements)?;
     let (compiled_stmts, _doc_stmts, mut report) = check_inner(
         ws,
         engine,
@@ -1424,6 +1672,7 @@ pub fn prepare_freeze_contest_with_stage(
         true,
         stage,
         None,
+        Some(stmts_scope),
     )?;
 
     let Some(compiled_stmts) = compiled_stmts.filter(|_| report.ok) else {
@@ -1441,8 +1690,14 @@ pub fn prepare_freeze_contest_with_stage(
     let problems = ws.contest_problems(&contest)?;
     let has_any_editorial = problems.iter().any(|(_, p)| p.editorial.is_some());
     let compiled_ed = if has_any_editorial {
-        let ed_doc =
+        let mut ed_doc =
             document_with_engine(ws, Some(engine), &target, Kind::Editorial, None, None, None)?;
+        ed_doc.snapshot_scope = Some(build_contest_prefreeze_scope(
+            ws,
+            engine,
+            &contest,
+            Kind::Editorial,
+        )?);
         engine.reset_files();
         let (compiled_ed, ed_report) = compile(engine, &ed_doc);
         report.compile_ms = report.compile_ms.saturating_add(ed_report.compile_ms);
@@ -2528,6 +2783,34 @@ pub fn document_trd_with_engine(
     doc.active_plugin_id = active_plugin_id;
     doc.extra_font_key = extra_font_key;
     doc.extra_font_dirs = extra_font_dirs;
+    if trd.meta.frozen {
+        let snap_dir = ws.resolve(&format!("trds/{trd_id}/snapshot"))?;
+        let mut seen_slugs = HashSet::new();
+        let mut prefix_remaps = Vec::new();
+        for (_, items) in &chapters_owned {
+            for snippet in items {
+                if seen_slugs.insert(snippet.slug.as_str()) {
+                    prefix_remaps.push((
+                        format!("/snippets/{}/", snippet.slug),
+                        format!("/trds/{trd_id}/snapshot/snippets/{}/", snippet.slug),
+                    ));
+                }
+            }
+        }
+        let mut scope = SnapshotScope::new(snap_dir, prefix_remaps);
+        if template_override.is_some() {
+            scope.allowed_plugin_id = doc.active_plugin_id.clone();
+            if let Some(import) = book.template_import.as_deref()
+                && let Some(rel) = import.strip_prefix('/')
+                && !rel.starts_with("xcpc/")
+                && !rel.starts_with("plugins/")
+                && let Ok(abs) = ws.resolve(rel)
+            {
+                scope.extra_allowed_paths.push(abs);
+            }
+        }
+        doc.snapshot_scope = Some(scope);
+    }
     if let Some(d) = missing_tpl_diag {
         doc.diagnostics.push(d);
     }
@@ -2919,7 +3202,10 @@ pub fn prepare_freeze_trd(
         });
     }
 
-    let (compiled, _doc, mut report) = compile_trd(ws, engine, trd_id)?;
+    let mut doc = document_trd_with_engine(ws, Some(engine), trd_id, None)?;
+    doc.snapshot_scope = Some(build_trd_prefreeze_scope(ws, engine, &trd)?);
+    engine.reset_files();
+    let (compiled, mut report) = compile(engine, &doc);
     let Some(compiled) = compiled.filter(|_| report.ok) else {
         report.ok = false;
         return Ok(PreparedTrdFreeze {
