@@ -492,3 +492,64 @@ fn freeze_trd_rejects_bundle_traversal_and_cleans_staging_dir() {
         );
     }
 }
+
+#[test]
+fn unfreeze_trd_and_set_trd_archived_respect_trd_freeze_lock() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let dir = tempfile::tempdir().unwrap();
+    let ws = init_example_workspace(dir.path()).unwrap();
+    ws.freeze_trd("icpc-regional", false, &BTreeMap::new(), None, None)
+        .unwrap();
+
+    // 1. `set_trd_archived` blocks while `trd-freeze-icpc-regional` lock is held.
+    let guard = ws.lock_scope("trd-freeze-icpc-regional").unwrap();
+    let (tx_start, rx_start) = mpsc::channel();
+    let (tx_done, rx_done) = mpsc::channel();
+    let root = dir.path().to_path_buf();
+    let handle = std::thread::spawn(move || {
+        let ws2 = crate::Workspace::open(&root, false).unwrap();
+        tx_start.send(()).unwrap();
+        let res = ws2.set_trd_archived("icpc-regional", true);
+        tx_done.send(res).unwrap();
+    });
+    rx_start.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(
+        rx_done.recv_timeout(Duration::from_millis(80)).is_err(),
+        "set_trd_archived must wait for trd-freeze-icpc-regional advisory lock"
+    );
+    drop(guard);
+    let archived = rx_done
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap()
+        .unwrap();
+    handle.join().unwrap();
+    assert!(archived.archived);
+
+    ws.set_trd_archived("icpc-regional", false).unwrap();
+
+    // 2. `unfreeze_trd` blocks while `trd-freeze-icpc-regional` lock is held.
+    let guard = ws.lock_scope("trd-freeze-icpc-regional").unwrap();
+    let (tx_start, rx_start) = mpsc::channel();
+    let (tx_done, rx_done) = mpsc::channel();
+    let root = dir.path().to_path_buf();
+    let handle = std::thread::spawn(move || {
+        let ws2 = crate::Workspace::open(&root, false).unwrap();
+        tx_start.send(()).unwrap();
+        let res = ws2.unfreeze_trd("icpc-regional");
+        tx_done.send(res).unwrap();
+    });
+    rx_start.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(
+        rx_done.recv_timeout(Duration::from_millis(80)).is_err(),
+        "unfreeze_trd must wait for trd-freeze-icpc-regional advisory lock"
+    );
+    drop(guard);
+    let unfrozen = rx_done
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap()
+        .unwrap();
+    handle.join().unwrap();
+    assert!(!unfrozen.meta.frozen);
+}

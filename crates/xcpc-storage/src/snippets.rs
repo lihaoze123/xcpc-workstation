@@ -730,6 +730,7 @@ impl Workspace {
         if self.is_read_only() {
             return Err(Error::ReadOnly);
         }
+        let _lock = self.lock_scope(&format!("trd-freeze-{id}"))?;
         let rel = format!("trds/{id}/trd.toml");
         let raw = self.read_text(&rel).map_err(|e| match e {
             Error::NotFound(_) => Error::NotFound(format!("trd {id:?}")),
@@ -1200,6 +1201,7 @@ impl Workspace {
         if self.is_read_only() {
             return Err(Error::ReadOnly);
         }
+        let _lock = self.lock_scope(&format!("trd-freeze-{id}"))?;
         let trd = self.load_trd(id)?;
         if trd.meta.archived {
             return Err(Error::TrdArchived(id.to_owned()));
