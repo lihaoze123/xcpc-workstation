@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use xcpc_domain::Language;
+use xcpc_engine::PluginMount;
 
 /// Structured non-fatal warning emitted during import or export.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -149,6 +150,11 @@ pub struct ExportOjOptions {
     /// Optional statement language override (used for DOMjudge `problem.pdf` and Hydro primary title).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub language: Option<Language>,
+    /// Optional mounted template plugins (`/plugins/<plugin_id>/...`) supplied by callers
+    /// so `xcpc-packages` can resolve `plugin:<plugin_id>/<template_id>` templates without
+    /// depending on `xcpc-plugin`.
+    #[serde(skip)]
+    pub plugin_mounts: Vec<PluginMount>,
 }
 
 /// One exported ZIP artifact.

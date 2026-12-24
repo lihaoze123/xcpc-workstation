@@ -590,6 +590,7 @@ fn export_strict_gate_and_domjudge_hydro_formats() {
             output_path: dj_out.clone(),
             force: false,
             language: None,
+            plugin_mounts: Vec::new(),
         },
     )
     .unwrap_err();
@@ -604,6 +605,7 @@ fn export_strict_gate_and_domjudge_hydro_formats() {
             output_path: tmp.path().join("out/sum-std-hydro.zip"),
             force: true,
             language: None,
+            plugin_mounts: Vec::new(),
         },
     )
     .unwrap_err();
@@ -629,6 +631,7 @@ fn export_strict_gate_and_domjudge_hydro_formats() {
             output_path: dj_out.clone(),
             force: false,
             language: None,
+            plugin_mounts: Vec::new(),
         },
     )
     .unwrap();
@@ -676,6 +679,7 @@ fn export_strict_gate_and_domjudge_hydro_formats() {
             output_path: dj_custom_out.clone(),
             force: false,
             language: None,
+            plugin_mounts: Vec::new(),
         },
     )
     .unwrap();
@@ -716,6 +720,7 @@ fn export_strict_gate_and_domjudge_hydro_formats() {
             output_path: hydro_out.clone(),
             force: false,
             language: None,
+            plugin_mounts: Vec::new(),
         },
     )
     .unwrap();
@@ -787,6 +792,7 @@ fn export_strict_gate_and_domjudge_hydro_formats() {
             output_path: contest_out_dir.clone(),
             force: false,
             language: None,
+            plugin_mounts: Vec::new(),
         },
     )
     .unwrap();
@@ -1199,6 +1205,7 @@ fn batch_export_oj_mixed_gates_cancellation_and_readonly() {
         output_path: out_dir.clone(),
         force: false,
         language: None,
+        plugin_mounts: Vec::new(),
     };
     let report = export_oj_packages_batch(
         &ws,
@@ -1274,6 +1281,7 @@ fn batch_export_oj_mixed_gates_cancellation_and_readonly() {
             output_path: cancel_out,
             force: false,
             language: None,
+            plugin_mounts: Vec::new(),
         },
         Some(cancel_flag),
         Some(&move |ev| {
@@ -1564,6 +1572,7 @@ int main() {
             output_path: hydro_zip.clone(),
             force: false,
             language: None,
+            plugin_mounts: Vec::new(),
         },
     )
     .unwrap();
@@ -1610,6 +1619,7 @@ int main() {
             output_path: dj_zip.clone(),
             force: true,
             language: None,
+            plugin_mounts: Vec::new(),
         },
     )
     .unwrap();
@@ -1701,6 +1711,7 @@ fn export_hydro_and_domjudge_functional_grader_single_and_dual_process() {
             output_path: hydro_zip.clone(),
             force: false,
             language: None,
+            plugin_mounts: Vec::new(),
         },
     )
     .unwrap();
@@ -1772,6 +1783,7 @@ fn export_hydro_and_domjudge_functional_grader_single_and_dual_process() {
             output_path: dj_zip.clone(),
             force: false,
             language: None,
+            plugin_mounts: Vec::new(),
         },
     )
     .unwrap();
@@ -1829,6 +1841,7 @@ fn export_hydro_and_domjudge_functional_grader_single_and_dual_process() {
             output_path: dual_hydro_zip.clone(),
             force: false,
             language: None,
+            plugin_mounts: Vec::new(),
         },
     )
     .unwrap();
@@ -1962,6 +1975,7 @@ fn hydro_export_bundles_configured_attachments_and_enforces_safety() {
             output_path: hydro_zip.clone(),
             force: false,
             language: Some(Language::Chinese),
+            plugin_mounts: Vec::new(),
         },
     )
     .expect("Hydro export with attachments should succeed without --force");
@@ -1993,6 +2007,7 @@ fn hydro_export_bundles_configured_attachments_and_enforces_safety() {
             output_path: dj_zip.clone(),
             force: false,
             language: Some(Language::Chinese),
+            plugin_mounts: Vec::new(),
         },
     )
     .unwrap();
@@ -2019,6 +2034,7 @@ fn hydro_export_bundles_configured_attachments_and_enforces_safety() {
             output_path: tmp.path().join("bad-pdf.zip"),
             force: false,
             language: None,
+            plugin_mounts: Vec::new(),
         },
     )
     .unwrap_err();
@@ -2038,6 +2054,7 @@ fn hydro_export_bundles_configured_attachments_and_enforces_safety() {
             output_path: tmp.path().join("bad-dup.zip"),
             force: false,
             language: None,
+            plugin_mounts: Vec::new(),
         },
     )
     .unwrap_err();
@@ -2058,6 +2075,7 @@ fn hydro_export_bundles_configured_attachments_and_enforces_safety() {
             output_path: tmp.path().join("bad-missing.zip"),
             force: false,
             language: None,
+            plugin_mounts: Vec::new(),
         },
     )
     .unwrap_err();
@@ -2077,6 +2095,7 @@ fn hydro_export_bundles_configured_attachments_and_enforces_safety() {
             output_path: tmp.path().join("bad-escape.zip"),
             force: false,
             language: None,
+            plugin_mounts: Vec::new(),
         },
     )
     .unwrap_err();
@@ -2105,6 +2124,7 @@ fn hydro_export_bundles_configured_attachments_and_enforces_safety() {
                 output_path: tmp.path().join("bad-symlink.zip"),
                 force: false,
                 language: None,
+                plugin_mounts: Vec::new(),
             },
         )
         .unwrap_err();
@@ -2305,6 +2325,7 @@ fn frozen_contest_end_to_end_isolation_after_live_deletion_and_build_wipe() {
             output_path: dj_out.clone(),
             force: false,
             language: Some(Language::English),
+            plugin_mounts: Vec::new(),
         },
     )
     .unwrap();
@@ -2327,6 +2348,7 @@ fn frozen_contest_end_to_end_isolation_after_live_deletion_and_build_wipe() {
             output_path: hydro_out.clone(),
             force: false,
             language: Some(Language::English),
+            plugin_mounts: Vec::new(),
         },
     )
     .unwrap();
@@ -2435,6 +2457,7 @@ fn legacy_frozen_snapshot_without_judge_files_emits_diagnostic_without_live_fall
             output_path: tmp.path().join("legacy-out"),
             force: true,
             language: Some(Language::English),
+            plugin_mounts: Vec::new(),
         },
     )
     .unwrap_err();
@@ -2519,6 +2542,7 @@ int main() {
                 output_path: tmp.path().join(format!("tight-unbuilt-{fmt:?}")),
                 force: false,
                 language: Some(Language::English),
+                plugin_mounts: Vec::new(),
             },
         )
         .unwrap_err();
@@ -2558,6 +2582,7 @@ int main() {
                 output_path: tmp.path().join(format!("tight-failed-{fmt:?}")),
                 force: false,
                 language: Some(Language::English),
+                plugin_mounts: Vec::new(),
             },
         )
         .unwrap_err();
@@ -2578,6 +2603,7 @@ int main() {
                 output_path: tmp.path().join(format!("tight-forced-{fmt:?}")),
                 force: true,
                 language: Some(Language::English),
+                plugin_mounts: Vec::new(),
             },
         )
         .unwrap();
@@ -2602,6 +2628,7 @@ int main() {
             output_path: tmp.path().join("normal-out"),
             force: false,
             language: Some(Language::English),
+            plugin_mounts: Vec::new(),
         },
     )
     .unwrap();

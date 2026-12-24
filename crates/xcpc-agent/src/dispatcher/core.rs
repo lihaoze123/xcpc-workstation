@@ -1457,11 +1457,13 @@ impl ToolDispatcher {
                     ),
                 ));
             }
+            let plugin_mounts = self.engine.plugin_mounts().into_iter().cloned().collect();
             let opts = xcpc_packages::ExportOjOptions {
                 format,
                 output_path,
                 force,
                 language: None,
+                plugin_mounts,
             };
             let res = xcpc_packages::export_oj_packages_batch(&self.ws, &ids, &opts, None, None)
                 .map_err(|e| fail(e.code(), e.to_string()))?;
@@ -1508,11 +1510,13 @@ impl ToolDispatcher {
             .resolve(&output_rel)
             .map_err(|e| fail(e.code(), e.to_string()))?;
 
+        let plugin_mounts = self.engine.plugin_mounts().into_iter().cloned().collect();
         let opts = xcpc_packages::ExportOjOptions {
             format,
             output_path,
             force,
             language: None,
+            plugin_mounts,
         };
         let res = xcpc_packages::export_oj_package(&self.ws, &target, &opts)
             .map_err(|e| fail(e.code(), e.to_string()))?;

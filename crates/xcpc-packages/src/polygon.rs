@@ -2684,6 +2684,7 @@ int main(int argc, char* argv[]) {
                 output_path: hydro_zip.clone(),
                 force: false,
                 language: Some(Language::English),
+                plugin_mounts: Vec::new(),
             },
         )
         .unwrap();
