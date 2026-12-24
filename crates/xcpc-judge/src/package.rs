@@ -149,9 +149,12 @@ pub struct ResolvedPackageScope {
     pub contest_label: Option<String>,
 }
 
-/// Resolves the source directory, build directory, and `testlib.h` root for `slug`,
-/// routing frozen contests strictly to `contests/<cid>/snapshot/<label>/` and
-/// `build/contests/<cid>/<label>/`.
+/// Resolves the source directory, build directory, and `testlib.h` root for `slug`.
+///
+/// Every contest-scoped operation (`contest: Some(cid)`), whether unfrozen or frozen,
+/// routes build artifacts to `build/contests/<cid>/<label>/`. Frozen contests read sources
+/// from `contests/<cid>/snapshot/<label>/` while unfrozen contests read live `problems/<slug>/`.
+/// Standalone operations (`contest: None`) route to `build/problems/<slug>/`.
 pub fn resolve_package_scope(
     ws: &Workspace,
     slug: &str,
@@ -159,26 +162,26 @@ pub fn resolve_package_scope(
 ) -> Result<ResolvedPackageScope> {
     if let Some(cid) = contest {
         let c = ws.load_contest(cid)?;
+        let item = c
+            .meta
+            .problems
+            .iter()
+            .find(|i| i.id == slug)
+            .ok_or_else(|| {
+                JudgeError::Storage(xcpc_storage::Error::NotFound(format!(
+                    "problem {slug:?} in contest {cid:?}"
+                )))
+            })?;
+        let build_dir = ws
+            .root()
+            .join("build")
+            .join("contests")
+            .join(cid)
+            .join(&item.label);
         if c.meta.frozen {
-            let item = c
-                .meta
-                .problems
-                .iter()
-                .find(|i| i.id == slug)
-                .ok_or_else(|| {
-                    JudgeError::Storage(xcpc_storage::Error::NotFound(format!(
-                        "problem {slug:?} in frozen contest {cid:?}"
-                    )))
-                })?;
             let problem_dir_rel = format!("contests/{cid}/snapshot/{}", item.label);
             let problem_dir = ws.resolve(&problem_dir_rel)?;
             let testlib_root = ws.resolve(&format!("contests/{cid}/snapshot"))?;
-            let build_dir = ws
-                .root()
-                .join("build")
-                .join("contests")
-                .join(cid)
-                .join(&item.label);
             return Ok(ResolvedPackageScope {
                 problem_dir_rel,
                 problem_dir,
@@ -188,6 +191,16 @@ pub fn resolve_package_scope(
                 contest_label: Some(item.label.clone()),
             });
         }
+        let problem_dir_rel = format!("problems/{slug}");
+        let problem_dir = ws.resolve(&problem_dir_rel)?;
+        return Ok(ResolvedPackageScope {
+            problem_dir_rel,
+            problem_dir,
+            build_dir,
+            testlib_root: ws.root().to_path_buf(),
+            is_frozen_contest: false,
+            contest_label: Some(item.label.clone()),
+        });
     }
 
     let problem_dir_rel = format!("problems/{slug}");
@@ -375,31 +388,20 @@ pub fn effective_run_limits(
     RunLimits::from_problem_limits(meta.limits.time.as_deref(), meta.limits.memory.as_deref())
 }
 
-/// A stable, filesystem-safe key (`t1000-m262144`) for a contest whose overrides change the
-/// time or memory limit of `slug`; `None` when the check runs under the problem's own limits
-/// or when `contest` is frozen (frozen contests already use isolated `build/contests/<cid>/<label>/`
-/// directories with merged `problem.toml` limits).
+/// Legacy limit-suffix key helper.
+///
+/// Every contest-scoped build now has its own isolated `build/contests/<cid>/<label>/`
+/// directory and hashes its effective merged `problem.toml` directly, so verified reports
+/// are always stored as `verified_report.json` without filename suffixing (`Ok(None)`).
 pub fn contest_limits_key(
     ws: &Workspace,
     slug: &str,
     contest: Option<&str>,
 ) -> Result<Option<String>> {
-    let Some(cid) = contest else {
-        return Ok(None);
-    };
-    let c = ws.load_contest(cid)?;
-    if c.meta.frozen {
-        return Ok(None);
+    if let Some(cid) = contest {
+        let _ = resolve_package_scope(ws, slug, Some(cid))?;
     }
-    let own = effective_run_limits(ws, slug, None)?;
-    let eff = effective_run_limits(ws, slug, Some(cid))?;
-    if own.time_limit_ms == eff.time_limit_ms && own.memory_limit_kib == eff.memory_limit_kib {
-        return Ok(None);
-    }
-    Ok(Some(format!(
-        "t{}-m{}",
-        eff.time_limit_ms, eff.memory_limit_kib
-    )))
+    Ok(None)
 }
 
 /// [`compute_package_hash`] for a limit context: the plain hash when `key` is `None`.
@@ -546,6 +548,58 @@ pub fn compute_package_hash_at_with_compiler(
     key: Option<&str>,
     compiler: Option<&DetectedCompiler>,
 ) -> Result<String> {
+    compute_package_hash_at_with_compiler_and_toml(prob_dir, testlib_root, key, compiler, None)
+}
+
+/// Computes the effective package hash for a resolved standalone or contest scope.
+///
+/// For unfrozen contests, merges the contest item's metadata overrides into `problem.toml`
+/// in memory via [`xcpc_storage::edit::apply_item_overrides_to_toml`] so the hash matches
+/// the post-freeze snapshot identically.
+pub(crate) fn compute_package_hash_for_scope(
+    ws: &Workspace,
+    slug: &str,
+    contest: Option<&str>,
+    scope: &ResolvedPackageScope,
+    compiler: Option<&DetectedCompiler>,
+) -> Result<String> {
+    let merged_toml = if let Some(cid) = contest
+        && !scope.is_frozen_contest
+    {
+        let c = ws.load_contest(cid)?;
+        let item = c
+            .meta
+            .problems
+            .iter()
+            .find(|i| i.id == slug)
+            .ok_or_else(|| {
+                JudgeError::Storage(xcpc_storage::Error::NotFound(format!(
+                    "problem {slug:?} in contest {cid:?}"
+                )))
+            })?;
+        let meta_rel = format!("problems/{slug}/problem.toml");
+        let raw_meta = ws.read_text(&meta_rel)?;
+        let merged = xcpc_storage::edit::apply_item_overrides_to_toml(&raw_meta, item, &meta_rel)?;
+        Some(merged.into_bytes())
+    } else {
+        None
+    };
+    compute_package_hash_at_with_compiler_and_toml(
+        &scope.problem_dir,
+        &scope.testlib_root,
+        None,
+        compiler,
+        merged_toml.as_deref(),
+    )
+}
+
+fn compute_package_hash_at_with_compiler_and_toml(
+    prob_dir: &Path,
+    testlib_root: &Path,
+    key: Option<&str>,
+    compiler: Option<&DetectedCompiler>,
+    problem_toml_override: Option<&[u8]>,
+) -> Result<String> {
     let mut entries: Vec<(String, PathBuf)> = Vec::new();
 
     // Single files at problem root.
@@ -665,7 +719,11 @@ pub fn compute_package_hash_at_with_compiler(
     }
     for (rel, abs) in entries {
         let (len, digest) = if rel == "problem.toml" {
-            problem_toml_sha256_ignoring_attachments(&abs)?
+            if let Some(override_bytes) = problem_toml_override {
+                problem_toml_sha256_ignoring_attachments_bytes(override_bytes)
+            } else {
+                problem_toml_sha256_ignoring_attachments(&abs)?
+            }
         } else {
             file_sha256_cached(&abs)?
         };
@@ -759,7 +817,11 @@ pub(crate) fn verify_test_outputs_manifest(tests_dir: &Path, expected: &[TestOut
 /// editing contestant-facing attachments never invalidates strict judge verification.
 fn problem_toml_sha256_ignoring_attachments(abs: &Path) -> Result<(u64, [u8; 32])> {
     let raw = fs::read(abs).map_err(|e| io_err(format!("read {}", abs.display()), e))?;
-    let effective_bytes = match std::str::from_utf8(&raw)
+    Ok(problem_toml_sha256_ignoring_attachments_bytes(&raw))
+}
+
+fn problem_toml_sha256_ignoring_attachments_bytes(raw: &[u8]) -> (u64, [u8; 32]) {
+    let effective_bytes = match std::str::from_utf8(raw)
         .ok()
         .and_then(|s| s.parse::<toml_edit::DocumentMut>().ok())
     {
@@ -767,11 +829,11 @@ fn problem_toml_sha256_ignoring_attachments(abs: &Path) -> Result<(u64, [u8; 32]
             doc.remove("attachment");
             doc.to_string().trim_end().as_bytes().to_vec()
         }
-        None => raw,
+        None => raw.to_vec(),
     };
     let len = effective_bytes.len() as u64;
     let digest: [u8; 32] = Sha256::digest(&effective_bytes).into();
-    Ok((len, digest))
+    (len, digest)
 }
 
 /// Performs a pure static freshness check for `slug` without compiling or executing anything.
@@ -821,33 +883,15 @@ pub fn check_package_freshness_in_with_cxx(
         });
     }
 
-    let key = contest_limits_key(ws, slug, contest)?;
-    let key = key.as_deref();
     let compiler = crate::toolchain::resolve_active_compiler_optional(cxx_override);
-    let current_hash = compute_package_hash_at_with_compiler(
-        &scope.problem_dir,
-        &scope.testlib_root,
-        key,
-        compiler.as_ref(),
-    )?;
+    let current_hash =
+        compute_package_hash_for_scope(ws, slug, contest, &scope, compiler.as_ref())?;
     Ok(evaluate_package_freshness_in_dir(
         &scope.build_dir,
-        key,
+        None,
         true,
         current_hash,
     ))
-}
-
-/// Evaluates [`PackageFreshness`] from an already-computed `current_hash`, avoiding a
-/// second full-directory SHA-256 pass when the caller already computed the package hash.
-pub(crate) fn evaluate_package_freshness(
-    ws: &Workspace,
-    slug: &str,
-    key: Option<&str>,
-    has_package: bool,
-    current_hash: String,
-) -> PackageFreshness {
-    evaluate_package_freshness_in_dir(&build_dir_for(ws, slug), key, has_package, current_hash)
 }
 
 pub(crate) fn evaluate_package_freshness_in_dir(
@@ -865,7 +909,11 @@ pub(crate) fn evaluate_package_freshness_in_dir(
     {
         if verified.package_hash == current_hash {
             let tests_dir = build_dir.join("tests");
-            if verify_test_outputs_manifest(&tests_dir, &verified.test_outputs) {
+            let deps_ok = verified
+                .compiled_deps
+                .as_deref()
+                .is_some_and(crate::toolchain::validate_compiled_deps);
+            if verify_test_outputs_manifest(&tests_dir, &verified.test_outputs) && deps_ok {
                 return PackageFreshness::VerifiedFresh {
                     package_hash: current_hash,
                     built_at_epoch_secs: verified.built_at_epoch_secs,

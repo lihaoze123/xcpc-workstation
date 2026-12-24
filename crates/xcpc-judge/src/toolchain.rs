@@ -216,6 +216,9 @@ pub struct CompileResult {
     pub binary_hash: String,
     pub cache_hit: bool,
     pub stderr: String,
+    /// Project-local header dependencies recorded via `-MMD -MF` depfiles, or `None`
+    /// when the compiler does not support depfiles or depfile parsing failed.
+    pub compiled_deps: Option<Vec<CompiledDepEntry>>,
 }
 
 /// Structured compile failure for one target.
@@ -1196,19 +1199,29 @@ fn build_deps_manifest(
     })
 }
 
-fn validate_deps_manifest(manifest: &CompiledDepsManifest) -> bool {
-    if manifest.version != CompiledDepsManifest::VERSION {
-        return false;
-    }
-    for dep in &manifest.deps {
-        let Ok((_, current_sha)) = file_sha256_hex_cached(Path::new(&dep.path)) else {
+pub(crate) fn validate_compiled_dep_pairs<'a>(
+    deps: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> bool {
+    for (path, expected_sha) in deps {
+        let Ok((_, current_sha)) = file_sha256_hex_cached(Path::new(path)) else {
             return false;
         };
-        if current_sha != dep.sha256 {
+        if current_sha != expected_sha {
             return false;
         }
     }
     true
+}
+
+pub(crate) fn validate_compiled_deps(deps: &[CompiledDepEntry]) -> bool {
+    validate_compiled_dep_pairs(deps.iter().map(|d| (d.path.as_str(), d.sha256.as_str())))
+}
+
+fn validate_deps_manifest(manifest: &CompiledDepsManifest) -> bool {
+    if manifest.version != CompiledDepsManifest::VERSION {
+        return false;
+    }
+    validate_compiled_deps(&manifest.deps)
 }
 
 fn effective_binary_hash(base_key: &str, manifest: &CompiledDepsManifest) -> String {
@@ -1283,11 +1296,13 @@ fn compile_cached_inner(
         && let Some(manifest) = cache.get_binary_deps(&key, use_sanitizer_dir)
         && validate_deps_manifest(&manifest)
     {
+        let binary_hash = effective_binary_hash(&key, &manifest);
         return Ok(CompileResult {
             binary_path: bin_path,
-            binary_hash: effective_binary_hash(&key, &manifest),
+            binary_hash,
             cache_hit: true,
             stderr: String::new(),
+            compiled_deps: Some(manifest.deps),
         });
     }
 
@@ -1441,6 +1456,7 @@ fn compile_cached_inner(
         binary_hash,
         cache_hit: false,
         stderr,
+        compiled_deps: manifest.map(|m| m.deps),
     })
 }
 
@@ -1683,11 +1699,13 @@ fn compile_linked_cached_inner(
         && let Some(manifest) = cache.get_binary_deps(&key, use_sanitizer_dir)
         && validate_deps_manifest(&manifest)
     {
+        let binary_hash = effective_binary_hash(&key, &manifest);
         return Ok(CompileResult {
             binary_path: bin_path,
-            binary_hash: effective_binary_hash(&key, &manifest),
+            binary_hash,
             cache_hit: true,
             stderr: String::new(),
+            compiled_deps: Some(manifest.deps),
         });
     }
 
@@ -1859,6 +1877,7 @@ fn compile_linked_cached_inner(
         binary_hash,
         cache_hit: false,
         stderr,
+        compiled_deps: manifest.map(|m| m.deps),
     })
 }
 

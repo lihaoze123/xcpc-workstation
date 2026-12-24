@@ -27,10 +27,9 @@ use crate::build::{
 use crate::cache::{JudgeCache, write_atomic};
 use crate::error::{JudgeError, Result, io_err};
 use crate::package::{
-    CheckerSpec, DiscoveredSolution, ExpandedTest, TestSource, build_dir_for_in,
-    compute_package_hash, discover_solutions, expand_tests, find_generator_source,
-    find_interactor_source, find_validator_source, has_explicit_checker, resolve_checker_spec,
-    sanitizer_report_path_for,
+    CheckerSpec, DiscoveredSolution, ExpandedTest, TestSource, compute_package_hash,
+    discover_solutions, expand_tests, find_generator_source, find_interactor_source,
+    find_validator_source, has_explicit_checker, resolve_checker_spec, sanitizer_report_path_for,
 };
 use crate::report::ProgressEvent;
 use crate::runner::{
@@ -139,16 +138,25 @@ pub fn load_sanitizer_report(ws: &Workspace, slug: &str) -> Option<SanitizerRepo
     load_sanitizer_report_in(ws, slug, None)
 }
 
-/// Loads the isolated sanitizer report for `slug` in `contest` (`build/contests/<cid>/<label>/sanitizer-report.json`
-/// for frozen contests, `build/problems/<slug>/sanitizer-report.json` otherwise) if present and valid JSON.
+/// Loads the isolated sanitizer report for `slug` in `contest` (`build/contests/<cid>/<label>/sanitizer-report.json`,
+/// falling back to `build/problems/<slug>/sanitizer-report.json` only for unfrozen contests since
+/// `sanitize_package` writes to the problem build directory) if present and valid JSON.
 pub fn load_sanitizer_report_in(
     ws: &Workspace,
     slug: &str,
     contest: Option<&str>,
 ) -> Option<SanitizerReport> {
-    let build_dir = build_dir_for_in(ws, slug, contest).ok()?;
-    let bytes = fs::read(build_dir.join("sanitizer-report.json")).ok()?;
-    serde_json::from_slice(&bytes).ok()
+    let scope = crate::package::resolve_package_scope(ws, slug, contest).ok()?;
+    if let Ok(bytes) = fs::read(scope.build_dir.join("sanitizer-report.json"))
+        && let Ok(report) = serde_json::from_slice(&bytes)
+    {
+        return Some(report);
+    }
+    if contest.is_some() && !scope.is_frozen_contest {
+        let bytes = fs::read(crate::package::sanitizer_report_path_for(ws, slug)).ok()?;
+        return serde_json::from_slice(&bytes).ok();
+    }
+    None
 }
 
 /// Returns `true` if a solution is expected to pass (AC on full suite or on at least one subtask).

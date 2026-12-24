@@ -748,6 +748,7 @@ fn all_core_achievement_metrics_and_exact_date_backtracking() {
             total_time_ms: 10,
             max_memory_kib: 1024,
             cases: Vec::new(),
+            compiled_deps: Some(Vec::new()),
         };
         std::fs::write(
             report_dir.join(format!("{slug}.json")),

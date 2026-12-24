@@ -3165,6 +3165,7 @@ expect = "WA"
                 size_bytes: input_bytes.len() as u64,
                 sha256: xcpc_storage::content_hash(&input_bytes),
             }],
+            compiled_deps: Some(Vec::new()),
             solutions: vec![SolutionSummary {
                 name: "std".to_owned(),
                 is_main: true,
@@ -3250,6 +3251,17 @@ expect = "WA"
         fs::write(
             cdir.join("contest.toml"),
             "name = \"Release\"\n[[problem]]\nlabel = \"A\"\nid = \"p-thresh\"\n",
+        )
+        .unwrap();
+        // Mirror synthetic verified artifacts into the contest-scoped build directory.
+        let src_bdir = xcpc_judge::package::build_dir_for(&ws, "p-thresh");
+        let dst_bdir = dir.path().join("build/contests/c-rel/A");
+        fs::create_dir_all(dst_bdir.join("tests")).unwrap();
+        fs::copy(src_bdir.join("tests/001.in"), dst_bdir.join("tests/001.in")).unwrap();
+        fs::copy(src_bdir.join("report.json"), dst_bdir.join("report.json")).unwrap();
+        fs::copy(
+            src_bdir.join("verified_report.json"),
+            dst_bdir.join("verified_report.json"),
         )
         .unwrap();
 

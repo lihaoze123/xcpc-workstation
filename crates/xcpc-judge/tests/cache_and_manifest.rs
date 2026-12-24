@@ -485,3 +485,123 @@ fn tampering_tests_dir_or_subset_or_interrupted_build_is_handled_safely() {
         PackageFreshness::Stale { .. }
     ));
 }
+
+#[test]
+fn depfile_header_mutations_invalidate_package_freshness_and_legacy_reports_are_stale() {
+    if detect_toolchain(None).active.is_none() {
+        return;
+    }
+    let (_dir, ws, cache_dir) = setup_workspace();
+    create_ab_problem(&ws, "hdr-guard");
+
+    // 1. Add a problem subdirectory header (`problems/hdr-guard/include/local.hpp`) and a
+    //    workspace-shared header (`shared/common.hpp`) outside `problems/hdr-guard/`.
+    ws.write(
+        "problems/hdr-guard/include/local.hpp",
+        b"#pragma once\ninline int local_offset() { return 0; }\n",
+    )
+    .unwrap();
+    ws.write(
+        "shared/common.hpp",
+        b"#pragma once\ninline int shared_offset() { return 0; }\n",
+    )
+    .unwrap();
+    ws.write(
+        "problems/hdr-guard/solutions/std.cpp",
+        br#"#include <iostream>
+#include "../include/local.hpp"
+#include "../../../shared/common.hpp"
+int main() {
+    int a, b;
+    if (std::cin >> a >> b) {
+        std::cout << (a + b + local_offset() + shared_offset()) << "\n";
+    }
+    return 0;
+}
+"#,
+    )
+    .unwrap();
+
+    let verify_opts = BuildOptions {
+        mode: BuildMode::Verify,
+        cache_dir: Some(cache_dir.path().to_path_buf()),
+        ..Default::default()
+    };
+    let report = build_package(&ws, "hdr-guard", &verify_opts, None, None).unwrap();
+    assert!(report.verified, "gates: {:?}", report.gates);
+    let deps = report
+        .compiled_deps
+        .as_ref()
+        .expect("verified build must persist compiled_deps manifest");
+    assert!(
+        deps.iter().any(|d| d.path.ends_with("include/local.hpp")),
+        "compiled_deps should include problem subdirectory header: {deps:#?}"
+    );
+    assert!(
+        deps.iter().any(|d| d.path.ends_with("shared/common.hpp")),
+        "compiled_deps should include workspace-shared header: {deps:#?}"
+    );
+    assert!(matches!(
+        check_package_freshness(&ws, "hdr-guard").unwrap(),
+        PackageFreshness::VerifiedFresh { .. }
+    ));
+
+    // 2. Mutating the problem subdirectory header must invalidate freshness to Stale.
+    ws.write(
+        "problems/hdr-guard/include/local.hpp",
+        b"#pragma once\ninline int local_offset() { return 1; }\n",
+    )
+    .unwrap();
+    assert!(matches!(
+        check_package_freshness(&ws, "hdr-guard").unwrap(),
+        PackageFreshness::Stale { .. }
+    ));
+    // Restore subdirectory header -> VerifiedFresh again.
+    ws.write(
+        "problems/hdr-guard/include/local.hpp",
+        b"#pragma once\ninline int local_offset() { return 0; }\n",
+    )
+    .unwrap();
+    assert!(matches!(
+        check_package_freshness(&ws, "hdr-guard").unwrap(),
+        PackageFreshness::VerifiedFresh { .. }
+    ));
+
+    // 3. Mutating the workspace-shared header must invalidate freshness to Stale.
+    ws.write(
+        "shared/common.hpp",
+        b"#pragma once\ninline int shared_offset() { return 7; }\n",
+    )
+    .unwrap();
+    assert!(matches!(
+        check_package_freshness(&ws, "hdr-guard").unwrap(),
+        PackageFreshness::Stale { .. }
+    ));
+    // Restore workspace-shared header -> VerifiedFresh again.
+    ws.write(
+        "shared/common.hpp",
+        b"#pragma once\ninline int shared_offset() { return 0; }\n",
+    )
+    .unwrap();
+    assert!(matches!(
+        check_package_freshness(&ws, "hdr-guard").unwrap(),
+        PackageFreshness::VerifiedFresh { .. }
+    ));
+
+    // 4. Legacy `verified_report.json` without `compiled_deps` deserializes cleanly and is Stale.
+    let verified_path = verified_report_path_for(&ws, "hdr-guard");
+    let mut json_val: serde_json::Value =
+        serde_json::from_slice(&fs::read(&verified_path).unwrap()).unwrap();
+    json_val.as_object_mut().unwrap().remove("compiled_deps");
+    fs::write(
+        &verified_path,
+        serde_json::to_vec_pretty(&json_val).unwrap(),
+    )
+    .unwrap();
+    let legacy = load_verified_report(&ws, "hdr-guard").expect("legacy report must deserialize");
+    assert!(legacy.compiled_deps.is_none());
+    assert!(matches!(
+        check_package_freshness(&ws, "hdr-guard").unwrap(),
+        PackageFreshness::Stale { .. }
+    ));
+}

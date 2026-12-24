@@ -2541,7 +2541,7 @@ fn set_position_recursive(table: &mut Table, pos: usize) {
     }
 }
 
-fn apply_item_overrides_to_toml(raw: &str, item: &ContestItem, path: &str) -> Result<String> {
+pub fn apply_item_overrides_to_toml(raw: &str, item: &ContestItem, path: &str) -> Result<String> {
     if item.title.is_none() && item.limits.is_none() && item.options.is_empty() {
         return Ok(raw.to_owned());
     }
