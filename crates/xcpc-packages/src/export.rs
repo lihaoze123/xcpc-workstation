@@ -17,7 +17,7 @@ use xcpc_domain::{
     ContestItem, ContestMeta, Language, Problem, ProblemMeta, SubtaskScoring, SubtaskSpec,
     check_id, parse_plugin_template_ref,
 };
-use xcpc_engine::{Engine, FontOptions};
+use xcpc_engine::{Engine, FontOptions, SnapshotScope};
 use xcpc_judge::{
     CheckerSpec, PackageFreshness, RunLimits, SourceLanguage, TESTLIB_H,
     check_package_freshness_in, contest_limits_key, find_grader_headers, find_grader_source,
@@ -1128,10 +1128,23 @@ fn compile_problem_pdf(
     let mut active_plugin_id: Option<String> = None;
     let mut extra_font_key: Option<String> = None;
     let mut extra_font_dirs: Vec<PathBuf> = Vec::new();
+    let mut snapshot_scope: Option<SnapshotScope> = None;
 
     if prep.is_frozen_contest
         && let Some(cid) = prep.contest_id.as_deref()
     {
+        let snap_dir = ws.resolve(&format!("contests/{cid}/snapshot"))?;
+        let prefix_remaps = prep
+            .contest_item
+            .iter()
+            .map(|item| {
+                (
+                    format!("/problems/{}/", prep.problem.id),
+                    format!("/contests/{cid}/snapshot/{}/", item.label),
+                )
+            })
+            .collect();
+        let mut scope = SnapshotScope::new(snap_dir, prefix_remaps);
         let snap = ws.load_snapshot_template(cid);
         let snap_bundle_entry =
             snap.as_ref()
@@ -1172,7 +1185,13 @@ fn compile_problem_pdf(
         } else {
             book.template_name = "olymp-classic".to_owned();
             book.template_import = None;
+            if let Ok(abs) = ws.resolve("templates/olymp-classic.typ") {
+                scope
+                    .extra_allowed_paths
+                    .push(abs.canonicalize().unwrap_or(abs));
+            }
         }
+        snapshot_scope = Some(scope);
         book.preamble = ws.load_snapshot_preamble(cid);
     } else if let Some(cid) = prep.contest_id.as_deref()
         && ws.has_contest_template(cid)
@@ -1252,6 +1271,7 @@ fn compile_problem_pdf(
     doc.active_plugin_id = active_plugin_id;
     doc.extra_font_key = extra_font_key;
     doc.extra_font_dirs = extra_font_dirs;
+    doc.snapshot_scope = snapshot_scope;
     engine.reset_files();
     let (compiled, report) = publish::compile(engine, &doc);
     let Some(compiled) = compiled else {
