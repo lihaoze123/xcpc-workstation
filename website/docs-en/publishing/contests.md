@@ -30,7 +30,7 @@ label = "B"
 title = "Matrix Walk"             # Overrides title in this contest only
 
 [problem.limits]
-time = "2s"                       # Overrides time limit in this contest's statement only
+time = "2s"                       # Overrides time limit in this contest
 
 [problem.options.olymp-classic]
 sample-layout = "wide"            # Per-problem template option override
@@ -45,7 +45,7 @@ sample-layout = "wide"            # Per-problem template option override
   - Metadata: `title`, `limits` (`time` / `memory` / `input` / `output`)
   - Per-problem template options: `[problem.options.<template>]` (e.g., `show-metadata`, `sample-layout`, `prob-type`)
 - **Disallowed Overrides**: **Statement prose, samples, and images cannot be overridden at the contest layer.** If a contest needs a modified statement or sample variant, duplicate the problem in the library first (**Duplicate Problem…** in the desktop app or `xcpc problem duplicate <src> <new>`), then reference the new problem in the contest.
-- **Scope of Limit Overrides**: `limits` overrides in `contest.toml` affect statement publishing only. Problem authoring verification uses `problem.toml` limits by default (pass `--contest <id>` when building if you want to verify against contest-overridden limits).
+- **Scope of Limit Overrides**: `limits` overrides in `contest.toml` apply to statement publishing, contest-scoped builds (`--contest <id>`), contest readiness audit, finalization, and OJ export. Contest audit, finalization, and OJ export require `xcpc package build <slug> --strict --contest <id>` so verification artifacts exist under `build/contests/<id>/<label>/`.
 
 ### CLI Composition & Override Commands
 
@@ -94,7 +94,7 @@ xcpc contest freeze spring-2026 --strict
 
 `--stage` accepts `ready` or `release` and defaults to `ready`. `--strict` is an alias for `--stage release` that blocks finalization on readiness audit failures, and cannot be combined with `--stage`. The Core executes finalization atomically in three steps:
 
-1. **Integrity Preflight**: Compiles both statement and editorial booklets in full and runs `xcpc-lint`. Any `error`-level diagnostic blocks finalization, while warnings do not. For problems with authoring packages, it also verifies that the latest strict verification report's content hash and built test outputs remain valid without compiling or running code. When `--stage release` or `--strict` is set, the contest readiness audit must also pass.
+1. **Integrity Preflight**: Compiles both statement and editorial booklets in full and runs `xcpc-lint`. Any `error`-level diagnostic blocks finalization, while warnings do not. For problems with authoring packages, it also verifies the contest-scoped strict verification report, content hash, and built test outputs under `build/contests/<id>/<label>/` without compiling or running code. When `--stage release` or `--strict` is set, the contest readiness audit must also pass.
 2. **Read-Only Snapshot Creation**: Writes `frozen = true` and saves the following into `contests/<id>/snapshot/`:
    - Per-problem archives under `contests/<id>/snapshot/<label>/` containing `problem.toml` with contest overrides merged, `statement*.md`, `editorial.md`, root `*.typ` helper files, judge sources (`checker*.cpp`, `validator*.cpp`, `interactor*.cpp`, and problem-local `testlib.h`), and the `samples/`, `assets/`, `attachments/`, `generators/`, `solutions/`, `tests/`, and `grader/` directories
    - Workspace-root `testlib.h` archived at `contests/<id>/snapshot/testlib.h` when present

@@ -149,7 +149,7 @@ All commands below work globally without a workspace. When invoked inside a work
 | :--- | :--- |
 | `xcpc package inspect <id>` | Read-only inspection of a problem package: file inventory (including `grader`, `sample_grader`, `grader_headers`), subtask configuration, expanded test cases, and latest verification freshness |
 | `xcpc package init <id>` | Generate problem authoring scaffolding without overwriting existing files. Supports `--grader` (functional `grader/`), `--sample-grader` (requires `--grader`; generates `grader/sample_grader.cpp`), `--interactive` (stdio `interactor.cpp`; combines with `--grader` for dual-process mode), `--runs <N>` (multi-run communication), `--subtasks` (OI subtasks) |
-| `xcpc package build <ID...>` | Compile components, generate and validate tests, and run the solution matrix (automatically links `grader/grader.cpp` when present). Supports `--strict` (full strict verification, including `sample_grader_compile` gate; rejects `--tests` and `--solutions` with exit code `2`), `--sanitize` (isolated ASan/UBSan check), `--tests <LIST>`, `--solutions <LIST>`, `-j/--jobs <N>`, `--contest <CONTEST>` (apply contest time/memory overrides) |
+| `xcpc package build <ID...>` | Compile components, generate and validate tests, and run the solution matrix (automatically links `grader/grader.cpp` when present). Supports `--strict` (full strict verification, including `sample_grader_compile` gate; rejects `--tests` and `--solutions` with exit code `2`), `--sanitize` (isolated ASan/UBSan check), `--tests <LIST>`, `--solutions <LIST>`, `-j/--jobs <N>`, `--contest <CONTEST>` (apply contest limit overrides and write `build/contests/<CONTEST>/<label>/` required for contest audit, finalization, and OJ export) |
 | `xcpc package stress <id> --gen <name>` | Bounded randomized stress testing (supports traditional, interactive, and functional `grader/` problems); saves the first counterexample to `tests/stress-<n>.in`. Supports `--args <TEMPLATE>` (`{i}` / `{seed}`), `--solutions <LIST>`, `--max-iter <N>` (default `100`), `--timeout <S>` (default `30`) |
 | `xcpc package verify-external <id> <FILE...>` | Trial-run external `.cpp` solutions in a temporary directory without modifying the workspace. Supports `--auto-build`, `-j/--jobs <N>`, `--markdown <PATH>` |
 | `xcpc package adopt <id> <file>` | Atomically adopt an external `.cpp` into `solutions/` and register it in `problem.toml`. Supports `--name`, `--expect <V1,V2>`, `--tag <T1,T2>`, `--main` |
@@ -226,8 +226,8 @@ xcpc trd freeze regional-2026 --strict
 ### 5. CI Pre-Contest Verification & Export Pipeline
 
 ```bash
-# 1. Run strict verification and memory checks on all contest problems
-xcpc -w ./contest-ws package build prob-a prob-b prob-c --strict
+# 1. Run contest-scoped strict verification and standalone sanitizer checks on all contest problems
+xcpc -w ./contest-ws package build prob-a prob-b prob-c --strict --contest icpc-2026
 xcpc -w ./contest-ws package build prob-a prob-b prob-c --sanitize
 
 # 2. Verify statement and editorial typesetting with zero errors

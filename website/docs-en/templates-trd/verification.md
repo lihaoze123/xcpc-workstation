@@ -71,6 +71,7 @@ After each verification run, results are written atomically as JSON to `.xcpc/sn
 
 The engine computes a deterministic SHA-256 verification key (`content_hash`) covering all of the following inputs:
 
+- Active C++ compiler identity (`path`, `version`, `target`)
 - The snippet's own `snippet.toml` and `code.hpp`
 - `code.hpp` of **every transitive dependency**
 - Every test/adapter source file referenced in `[[verify]]`
@@ -78,12 +79,12 @@ The engine computes a deterministic SHA-256 verification key (`content_hash`) co
 
 ### Four Derived Statuses
 
-Reading snippet status requires zero compilation or execution—the engine statically compares the current `content_hash` against `.xcpc/snippet-verify/<slug>.json`:
+Reading snippet status requires zero compilation or execution. The engine statically compares the current `content_hash` against `.xcpc/snippet-verify/<slug>.json` and validates the persisted `compiled_deps` local `#include` header manifest; when an included local header or the active compiler changes without `--force`, cached `passed` or `failed` reports become `stale`:
 
 | Status | Meaning |
 | :--- | :--- |
-| `passed` | All `[[verify]]` cases passed and the current content hash matches the cache |
-| `stale` | Previously verified, but the snippet, any upstream dependency, a verification script, or linked problem data has changed |
+| `passed` | All `[[verify]]` cases passed, the current `content_hash` matches the cache, and all local headers in `compiled_deps` remain unchanged |
+| `stale` | Previously cached as `passed` or `failed`, but the snippet, any upstream dependency, an included local header, a verification script, linked problem data, or the active C++ compiler has changed |
 | `failed` | The most recent run for the current content hash had at least one failing case (`WA` / `TLE` / `MLE` / `RE` / `CE` / `JE`) |
 | `unverified` | Never verified, or no `[[verify]]` entries declared |
 
