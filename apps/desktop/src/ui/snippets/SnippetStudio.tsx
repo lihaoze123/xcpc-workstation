@@ -2,7 +2,7 @@
 // center live Typst preview (`PreviewCanvas` inheriting referencing TRD template & options),
 // and right collapsible 320pt Info drawer (`Cmd+I`) for title/tags/complexity/verify specs.
 
-import { cleanup, Clipboard, colorScheme, computed, effect, keymap, Scroll, signal, Text, View } from "nsh";
+import { cleanup, Clipboard, colorScheme, computed, effect, keymap, Scroll, signal, Text, untracked, View } from "nsh";
 import { Editor, Input, ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import type { PreviewRequest } from "xcpc-workstation/native";
 import { RichMarkdownEditor, SourceModeToggle, type RichMarkdownEditorRef } from "../editor";
@@ -29,6 +29,7 @@ import {
   revision,
   snippetsRevision,
   spaceEnabled,
+  workspaceVersion,
 } from "../store";
 import { editorFontSize, editorLineHeight, editorSourceMode, MONO, monoFont } from "../theme";
 import {
@@ -74,6 +75,8 @@ export function SnippetStudio(props: { active: boolean }) {
   let canvasCtrl: CanvasController | undefined;
   let notesEditorRef: RichMarkdownEditorRef | undefined;
   let syncingNotes = false;
+  let loadedWorkspaceVersion = untracked(workspaceVersion);
+  let lastWorkspaceVersion = loadedWorkspaceVersion;
 
   const copiedFlag = createTransientFlag(1500);
 
@@ -84,6 +87,7 @@ export function SnippetStudio(props: { active: boolean }) {
 
   function loadDetail(targetSlug: string, resetTab = false) {
     if (!targetSlug) return;
+    loadedWorkspaceVersion = untracked(workspaceVersion);
     const res = preview.loadSnippetJson(targetSlug);
     const parsed = parseJsonPayload<SnippetDetailPayload>(res);
     if (!parsed) return;
@@ -159,30 +163,38 @@ export function SnippetStudio(props: { active: boolean }) {
     saveSnippetMeta({ verify: existing.filter((_, i) => i !== idx) });
   }
 
-  function flushSave(targetSlug?: string) {
+  function flushSave(targetSlug?: string): boolean {
+    if (untracked(workspaceVersion) !== loadedWorkspaceVersion) {
+      clearTimeout(autoSaveTimer);
+      autoSaveTimer = undefined;
+      return true;
+    }
     notesEditorRef?.flush();
     clearTimeout(autoSaveTimer);
     autoSaveTimer = undefined;
-    const s = targetSlug ?? slug();
-    if (!s || info().readOnly) return;
-    if (!dirtyCode() && !dirtyNotes()) return;
+    const s = targetSlug ?? untracked(slug);
+    if (!s || untracked(info).readOnly) return true;
+    if (!untracked(dirtyCode) && !untracked(dirtyNotes)) return true;
     let wrote = false;
-    if (dirtyCode()) {
-      const r = preview.writeSnippetFile(s, "code.hpp", codeText());
+    let ok = true;
+    if (untracked(dirtyCode)) {
+      const r = preview.writeSnippetFile(s, "code.hpp", untracked(codeText));
       if (r.ok) {
         dirtyCode.set(false);
         wrote = true;
-      } else if (r.error) {
-        showErrorToast(r);
+      } else {
+        ok = false;
+        if (r.error) showErrorToast(r);
       }
     }
-    if (dirtyNotes()) {
-      const r = preview.writeSnippetFile(s, "notes.md", notesText());
+    if (untracked(dirtyNotes)) {
+      const r = preview.writeSnippetFile(s, "notes.md", untracked(notesText));
       if (r.ok) {
         dirtyNotes.set(false);
         wrote = true;
-      } else if (r.error) {
-        showErrorToast(r);
+      } else {
+        ok = false;
+        if (r.error) showErrorToast(r);
       }
     }
     if (wrote) {
@@ -190,11 +202,9 @@ export function SnippetStudio(props: { active: boolean }) {
       loadDetail(s, false);
       canvasCtrl?.compile();
     }
+    return ok;
   }
-  cleanup(registerQuitFlusher(() => {
-    flushSave();
-    return true;
-  }));
+  cleanup(registerQuitFlusher(() => flushSave()));
 
   function scheduleAutoSaveAndCompile() {
     clearTimeout(compileTimer);
@@ -214,15 +224,31 @@ export function SnippetStudio(props: { active: boolean }) {
 
   let lastSlug = "";
   effect(() => {
+    const wv = workspaceVersion();
+    const activeSlug = activeSnippetStudio();
     const s = slug();
     void revision();
     void snippetsRevision();
+    if (wv !== lastWorkspaceVersion) {
+      lastWorkspaceVersion = wv;
+      loadedWorkspaceVersion = wv;
+      clearTimeout(autoSaveTimer);
+      autoSaveTimer = undefined;
+      clearTimeout(compileTimer);
+      compileTimer = undefined;
+      lastSlug = "";
+      dirtyCode.set(false);
+      dirtyNotes.set(false);
+      payload.set(undefined);
+    }
+    if (!activeSlug && !lastSlug) return;
     if (!s) return;
     const changed = s !== lastSlug;
     if (changed && lastSlug) {
       flushSave(lastSlug);
     }
     lastSlug = s;
+    loadedWorkspaceVersion = wv;
     if (changed) {
       dirtyCode.set(false);
       dirtyNotes.set(false);
@@ -234,13 +260,19 @@ export function SnippetStudio(props: { active: boolean }) {
   });
 
   effect(() => {
-    if (!props.active) flushSave();
+    if (!props.active && untracked(workspaceVersion) === loadedWorkspaceVersion) {
+      flushSave();
+    }
   });
 
   cleanup(() => {
-    flushSave();
+    if (untracked(workspaceVersion) === loadedWorkspaceVersion) {
+      flushSave();
+    }
     clearTimeout(autoSaveTimer);
+    autoSaveTimer = undefined;
     clearTimeout(compileTimer);
+    compileTimer = undefined;
   });
 
   function copySingleFile() {
@@ -471,6 +503,7 @@ export function SnippetStudio(props: { active: boolean }) {
                     }}
                   >
                     <Editor
+                      testID="snippet-code-editor"
                       class="bg-card"
                       style={{ flex: 1 }}
                       value={codeText()}

@@ -526,26 +526,6 @@ export function StudioView(props: { active: boolean }) {
     return p ? (tab() === "editorial" ? p.editorial : p.statement) : undefined;
   });
 
-  // Clear transient notices and stale freeze errors when switching target or workspace.
-  let lastFreezeOwner = "";
-  effect(() => {
-    const t = target();
-    const wv = workspaceVersion();
-    const owner = `${wv}:${t?.target ?? ""}:${t?.id ?? ""}`;
-    untracked(() => {
-      notice.set(undefined);
-      lastOjRevealPath.set(undefined);
-      assetsOpen.set(false);
-      if (owner !== lastFreezeOwner) {
-        lastFreezeOwner = owner;
-        freeze.reset();
-        statusSeq++;
-        status.set(undefined);
-      }
-      if (t?.target !== "contest") coverActive.set(false);
-    });
-  });
-
   // Apply optional `initialTab` when navigating directly to Authoring or a Statement tab.
   // Switching problems inside the same contest keeps the user's current 「题面 | 出题」 mode.
   let lastContestId: string | undefined;
@@ -599,6 +579,43 @@ export function StudioView(props: { active: boolean }) {
   /** A new slot's editor takes the focus when it mounts (the outgoing one had it). */
   let focusOnMount = false;
   const isCurrentSlot = (s: EditorSlot) => file()?.path === s.path;
+
+  // Clear transient notices, stale freeze errors, and workspace-scoped editor state when switching workspace.
+  let lastFreezeOwner = "";
+  let lastWorkspaceVersion = untracked(workspaceVersion);
+  effect(() => {
+    const t = target();
+    const wv = workspaceVersion();
+    const owner = `${wv}:${t?.target ?? ""}:${t?.id ?? ""}`;
+    untracked(() => {
+      if (wv !== lastWorkspaceVersion) {
+        lastWorkspaceVersion = wv;
+        clearTimeout(saveTimer);
+        saveTimer = undefined;
+        clearTimeout(compileTimer);
+        compileTimer = undefined;
+        dirty = false;
+        text = "";
+        editor = undefined;
+        lastStudioModeByProblem.clear();
+        batch(() => {
+          slots.set([]);
+          file.set(undefined);
+          conflict.set(undefined);
+        });
+      }
+      notice.set(undefined);
+      lastOjRevealPath.set(undefined);
+      assetsOpen.set(false);
+      if (owner !== lastFreezeOwner) {
+        lastFreezeOwner = owner;
+        freeze.reset();
+        statusSeq++;
+        status.set(undefined);
+      }
+      if (t?.target !== "contest") coverActive.set(false);
+    });
+  });
 
   /** Makes `f` the current editor: reuses its slot or adds one, evicting the oldest. */
   function enterSlot(f: WorkspaceFile, focus: boolean): WorkspaceFile {
@@ -660,6 +677,11 @@ export function StudioView(props: { active: boolean }) {
   }
 
   function save(): boolean {
+    if (untracked(workspaceVersion) !== lastWorkspaceVersion) {
+      clearTimeout(saveTimer);
+      saveTimer = undefined;
+      return true;
+    }
     editor?.flush();
     clearTimeout(saveTimer);
     saveTimer = undefined;
@@ -685,20 +707,51 @@ export function StudioView(props: { active: boolean }) {
   }
   cleanup(
     registerQuitFlusher(() => {
+      if (untracked(workspaceVersion) !== lastWorkspaceVersion) return true;
       if (!save()) return false;
       const curPath = untracked(file)?.path;
       return !hasDirtyEditorSlot(untracked(slots).filter((s) => s.path !== curPath));
     }),
   );
+  cleanup(() => {
+    clearTimeout(saveTimer);
+    saveTimer = undefined;
+    clearTimeout(compileTimer);
+    compileTimer = undefined;
+  });
 
+  let lastPathWorkspaceVersion = untracked(workspaceVersion);
   effect(() => {
+    const wv = workspaceVersion();
+    const activeStudio = studio();
     const next = path();
     untracked(() => {
-      if (next === file()?.path) return;
+      const wsChanged = wv !== lastPathWorkspaceVersion;
+      if (wsChanged) {
+        lastPathWorkspaceVersion = wv;
+      }
+      if (!wsChanged && next === file()?.path) return;
       clearTimeout(compileTimer);
       compileTimer = undefined;
-      const saved = save();
-      const hadFocus = leaveSlot(saved);
+      if (wsChanged) {
+        clearTimeout(saveTimer);
+        saveTimer = undefined;
+        dirty = false;
+        text = "";
+        editor = undefined;
+        batch(() => {
+          slots.set([]);
+          conflict.set(undefined);
+          file.set(undefined);
+        });
+        if (!activeStudio || !next) {
+          scheduleStatus();
+          return;
+        }
+      }
+      if (!activeStudio && !file()) return;
+      const saved = wsChanged ? true : save();
+      const hadFocus = wsChanged ? false : leaveSlot(saved);
       batch(() => {
         if (!next) {
           conflict.set(undefined);

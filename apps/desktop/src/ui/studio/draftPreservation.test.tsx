@@ -2,6 +2,7 @@
 
 import { describe, expect, open, test } from "nsh/test";
 import type { WorkspaceFile } from "xcpc-workstation/native";
+import { en, zhCN } from "../i18n";
 import {
   enterEditorSlot,
   hasDirtyEditorSlot,
@@ -146,5 +147,175 @@ describe("InlineFileEditor draft preservation", () => {
 
     await app.press("id:toggle-mount");
     await app.waitUntil(() => app.texts().some((s) => s.startsWith("disk-checker:") && s.includes("// unmount-flush")));
+  });
+});
+
+describe("Workspace transition flush guard and cache resets", () => {
+  test("flushes cleanly before switch/close, aborts on conflict with feedback, and blocks NewWorkspaceModal submit", async () => {
+    const app = await open("./workspaceTransitionTestHarness.tsx", { width: 1100, height: 760, platform: "linux" });
+    await app.waitFor("id:active-ws");
+    expect(app.texts()).toContain("ws:A");
+    expect(app.texts()).toContain("toast:none");
+
+    // 1. Clean flusher runs before openRecent(wsB) and stays silent (no toast).
+    await app.press("id:btn-clean-spy");
+    await app.press("id:btn-switch-b");
+    await app.waitUntil(() => app.texts().includes("ws:B"));
+    expect(app.texts()).toContain("order:clean-1");
+    expect(app.texts()).toContain("toast:none");
+
+    // Switch back to wsA cleanly.
+    await app.press("id:btn-switch-a");
+    await app.waitUntil(() => app.texts().includes("ws:A"));
+
+    // 2. Blocking flusher aborts openRecent, closeWorkspace, and confirmInitPendingFolder,
+    //    leaving active workspace untouched and showing a plain-language single-slot toast.
+    await app.press("id:btn-block-on");
+    await app.press("id:btn-switch-b");
+    await app.waitUntil(() => app.texts().some((s) => s.startsWith("toast:issues:")));
+    expect(app.texts()).toContain("ws:A");
+    const toastLine = app.texts().find((s) => s.startsWith("toast:issues:")) ?? "";
+    const expectedBlockedCopy = [zhCN["workspace.transitionBlocked"], en["workspace.transitionBlocked"]];
+    expect(expectedBlockedCopy.some((copy) => toastLine.includes(copy))).toBe(true);
+    expect(toastLine.includes("!")).toBe(false);
+
+    await app.press("id:btn-dismiss-toast");
+    await app.waitUntil(() => app.texts().includes("toast:none"));
+
+    await app.press("id:btn-close-ws");
+    await app.waitUntil(() => app.texts().some((s) => s.startsWith("toast:issues:")));
+    expect(app.texts()).toContain("ws:A");
+
+    await app.press("id:btn-dismiss-toast");
+    await app.waitUntil(() => app.texts().includes("toast:none"));
+
+    await app.press("id:btn-confirm-pending");
+    await app.waitUntil(() => app.texts().some((s) => s.startsWith("toast:issues:")));
+    expect(app.texts()).toContain("ws:A");
+
+    // 3. NewWorkspaceModal submit aborts when flusher blocks, showing inline modal error without toast.
+    await app.press("id:btn-dismiss-toast");
+    await app.waitUntil(() => app.texts().includes("toast:none"));
+    await app.press("id:btn-open-modal");
+    await app.waitFor("id:new-workspace-submit");
+    await app.press("id:new-workspace-submit");
+    await app.waitFor("id:new-workspace-error");
+    expect(app.texts()).toContain("ws:A");
+    expect(app.texts()).toContain("toast:none");
+    expect(app.texts().some((s) => expectedBlockedCopy.some((copy) => s.includes(copy)))).toBe(true);
+    await app.press("id:new-workspace-cancel");
+
+    // 4. Releasing the blocker allows closeWorkspace to succeed silently.
+    await app.press("id:btn-block-off");
+    await app.press("id:btn-close-ws");
+    await app.waitUntil(() => app.texts().includes("ws:none"));
+    expect(app.texts()).toContain("toast:none");
+  });
+
+  test("InlineFileEditor clears preservedInlineDrafts on workspaceVersion change and skips post-switch unmount write", async () => {
+    const app = await open("./workspaceTransitionTestHarness.tsx", { width: 1100, height: 760, platform: "linux" });
+    await app.waitFor("id:mode-inline");
+    await app.press("id:mode-inline");
+    await app.waitFor("id:inline-file-editor-input");
+
+    // Create a preserved conflict draft on p1:std.cpp in Workspace A.
+    await app.type("id:inline-file-editor-input", " // wsA-conflict");
+    await app.waitFor("id:inline-file-save-btn");
+    await app.press("id:inline-ext-std-a");
+    await app.press("id:inline-checker");
+    await app.waitUntil(() => app.texts().includes("preserved-std:true"));
+
+    // Quit guard blocks while Workspace A's conflict is preserved.
+    await app.press("id:btn-quit-flush");
+    await app.waitUntil(() => app.texts().includes("quit:block"));
+
+    // Swap workspaceVersion to Workspace B: preservedInlineDrafts clears and quit guard releases.
+    await app.press("id:inline-swap-b");
+    await app.waitUntil(() => app.texts().includes("preserved-std:false"));
+    await app.press("id:btn-quit-flush");
+    await app.waitUntil(() => app.texts().includes("quit:allow"));
+
+    // Opening same-named p1:std.cpp in Workspace B loads fresh disk contents with no conflict bar.
+    await app.press("id:inline-std");
+    await app.waitUntil(() => app.texts().some((s) => !s.startsWith("inline-disk-") && s.includes("// wsB-std")));
+    expect(app.shows("id:inline-editor-conflict-bar")).toBe(false);
+    expect(app.texts().some((s) => !s.startsWith("inline-disk-") && s.includes("// wsA-conflict"))).toBe(false);
+
+    // Dirty edit in Workspace B followed by workspaceVersion swap to C + unmount must NOT write to Workspace C.
+    await app.type("id:inline-file-editor-input", " // leaked-from-B");
+    await app.waitFor("id:inline-file-save-btn");
+    await app.press("id:inline-swap-c-unmount");
+    await app.waitUntil(() => !app.shows("id:inline-file-editor-input"));
+    expect(app.texts()).toContain("inline-disk-c:// wsC-std");
+  });
+
+  test("SnippetStudio flushes to outgoing workspace and never writes to incoming workspace on switch/unmount", async () => {
+    const app = await open("./workspaceTransitionTestHarness.tsx", { width: 1100, height: 760, platform: "linux" });
+    await app.waitFor("id:mode-snippet");
+    await app.press("id:mode-snippet");
+    await app.waitFor("id:snippet-code-editor");
+
+    await app.type("id:snippet-code-editor", " // edited-in-A");
+    await app.press("id:snippet-switch-b-unmount");
+    await app.waitUntil(() => app.texts().includes("ws:B"));
+
+    await app.press("id:btn-quit-flush");
+    await app.waitUntil(() => app.texts().includes("quit:allow"));
+
+    await app.press("id:snippet-verify-disks");
+    await app.waitUntil(() => app.texts().some((s) => s.startsWith("snippet-check:A=")));
+    const check = app.texts().find((s) => s.startsWith("snippet-check:A=")) ?? "";
+    expect(check).toContain("// edited-in-A");
+    expect(check).toContain("|B=// wsB-snippet|");
+  });
+
+  test("StudioView flushes outgoing workspace, clears cached slots, and loads same-named problem freshly in Workspace B", async () => {
+    const app = await open("./workspaceTransitionTestHarness.tsx", { width: 1100, height: 760, platform: "linux" });
+    await app.waitFor("id:mode-studio");
+    await app.press("id:mode-studio");
+    await app.waitFor("id:studio-source-toggle");
+
+    // Switch to source mode and edit Workspace A's p1 statement.
+    await app.press("id:studio-source-toggle");
+    await app.waitFor("id:source-editor");
+    await app.type("id:source-editor", " edited-A");
+
+    // Switch to Workspace B: pre-switch flush writes Workspace A, and StudioView resets cached slots.
+    await app.press("id:btn-switch-b");
+    await app.waitUntil(() => app.texts().includes("ws:B"));
+    await app.press("id:btn-quit-flush");
+    await app.waitUntil(() => app.texts().includes("quit:allow"));
+
+    // Opening same-named problem p1 in Workspace B loads fresh Workspace B content.
+    await app.press("id:studio-open-p1-b");
+    await app.waitUntil(() => app.texts().some((s) => s.includes("# WS-B statement")));
+    expect(app.texts().some((s) => !s.startsWith("studio-check:") && s.includes("edited-A"))).toBe(false);
+
+    // Verify Workspace A received the flushed edit and Workspace B stayed intact.
+    await app.press("id:studio-verify-disks");
+    await app.waitUntil(() => app.texts().some((s) => s.startsWith("studio-check:A=")));
+    const check = app.texts().find((s) => s.startsWith("studio-check:A=")) ?? "";
+    expect(check).toContain("edited-A");
+    expect(check).toContain("|B=# WS-B statement");
+  });
+
+  test("NoteFullscreenView releases quit guard and skips unmount write/handback after workspaceVersion change", async () => {
+    const app = await open("./workspaceTransitionTestHarness.tsx", { width: 1100, height: 760, platform: "linux" });
+    await app.waitFor("id:mode-note");
+    await app.press("id:mode-note");
+    await app.waitFor("id:notes-fullscreen-paper");
+
+    // Unpublished fullscreen draft blocks quit in Workspace A.
+    await app.press("id:btn-quit-flush");
+    await app.waitUntil(() => app.texts().includes("quit:block"));
+
+    // After workspaceVersion increments, stale draft no longer blocks quit and unmount skips write/handback.
+    await app.press("id:note-bump-wv");
+    await app.press("id:btn-quit-flush");
+    await app.waitUntil(() => app.texts().includes("quit:allow"));
+
+    await app.press("id:note-unmount");
+    await app.waitUntil(() => !app.shows("id:notes-fullscreen-paper"));
+    expect(app.texts()).toContain("note-writes:0|handbacks:0");
   });
 });
