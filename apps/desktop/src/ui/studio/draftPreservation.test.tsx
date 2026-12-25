@@ -204,6 +204,7 @@ describe("Workspace transition flush guard and cache resets", () => {
     expect(app.texts()).toContain("toast:none");
     expect(app.texts().some((s) => expectedBlockedCopy.some((copy) => s.includes(copy)))).toBe(true);
     await app.press("id:new-workspace-cancel");
+    await app.waitUntil(() => !app.shows("id:new-workspace-modal") && !app.shows("id:new-workspace-cancel"));
 
     // 4. Releasing the blocker allows closeWorkspace to succeed silently.
     await app.press("id:btn-block-off");
