@@ -363,8 +363,8 @@ impl InfoDb {
 
     fn init(&mut self) -> Result<()> {
         self.conn.busy_timeout(Duration::from_millis(5000))?;
-        self.conn
-            .execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")?;
+        crate::wiki_db::enable_wal_mode(&self.conn, Duration::from_millis(5000))?;
+        self.conn.execute_batch("PRAGMA foreign_keys = ON;")?;
 
         let mut version: i32 = self
             .conn

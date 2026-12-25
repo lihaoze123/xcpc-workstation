@@ -88,16 +88,19 @@ Once pre-contest review is complete, **Finalize** (freeze) the contest to lock i
 
 ```bash
 xcpc contest freeze spring-2026
+xcpc contest freeze spring-2026 --stage release
+xcpc contest freeze spring-2026 --strict
 ```
 
-The Core executes finalization atomically in three steps:
+`--stage` accepts `ready` or `release` and defaults to `ready`. `--strict` is an alias for `--stage release` that blocks finalization on readiness audit failures, and cannot be combined with `--stage`. The Core executes finalization atomically in three steps:
 
-1. **Integrity Preflight**: Compiles both statement and editorial booklets in full and runs `xcpc-lint`. Any `error`-level diagnostic blocks finalization (warnings do not block). For problems with authoring packages, it also verifies that the latest strict verification report's content hash is still valid (without silently recompiling or running tests).
+1. **Integrity Preflight**: Compiles both statement and editorial booklets in full and runs `xcpc-lint`. Any `error`-level diagnostic blocks finalization, while warnings do not. For problems with authoring packages, it also verifies that the latest strict verification report's content hash and built test outputs remain valid without compiling or running code. When `--stage release` or `--strict` is set, the contest readiness audit must also pass.
 2. **Read-Only Snapshot Creation**: Writes `frozen = true` and saves the following into `contests/<id>/snapshot/`:
-   - Resolved source copies for each problem with contest overrides merged (`problem.toml`, `statement*.md`, `editorial.md`, `samples/`, `assets/`, excluding package source code and test data)
-   - Active `template.typ`, `templates/preamble.typ` (if present), and resolved template options
+   - Per-problem archives under `contests/<id>/snapshot/<label>/` containing `problem.toml` with contest overrides merged, `statement*.md`, `editorial.md`, root `*.typ` helper files, judge sources (`checker*.cpp`, `validator*.cpp`, `interactor*.cpp`, and problem-local `testlib.h`), and the `samples/`, `assets/`, `attachments/`, `generators/`, `solutions/`, `tests/`, and `grader/` directories
+   - Workspace-root `testlib.h` archived at `contests/<id>/snapshot/testlib.h` when present
+   - Active `template.typ`, `templates/preamble.typ` (when present), template assets, and resolved template metadata in `template.toml`
    - Exported statement booklet PDF and editorial booklet PDF (omitted if no editorials exist)
-3. **Read-Only Guard**: Once finalized, the Core enforces strict read-only protection on the entire contest (including `snapshot/`), rejecting any edits to metadata, problem ordering, or overrides. Subsequent previews and exports read directly from `snapshot/`, unaffected by later edits in the library or workspace templates.
+3. **Read-Only Guard**: Once finalized, the Core enforces strict read-only protection on the entire contest and `snapshot/`, rejecting any edits to metadata, problem ordering, or overrides. Subsequent previews, renders, and exports read directly from `snapshot/`, unaffected by later edits in the library or workspace templates.
 
 !!! tip "Commit `snapshot/` to Git"
     `contests/<id>/snapshot/` is a formal contest archive and should be committed to Git alongside `contest.toml` so the exact booklet can be viewed or reprinted years later.
@@ -110,7 +113,7 @@ If errata must be applied after finalization, a human operator must explicitly *
 xcpc contest unfreeze spring-2026
 ```
 
-Before reopening, the Core performs a file-by-file byte comparison between `snapshot/` and the current problem library, listing every problem whose statement, samples, or assets have changed or been deleted, and requires typing the contest ID as confirmation (scripts may pass `--yes` explicitly to skip interactive confirmation). Upon confirmation, `snapshot/` is deleted and the contest resumes live references and editing.
+Before reopening, the Core performs a file-by-file byte comparison between `snapshot/` and the current problem library, reporting changes by category (`MetaChanged`, `StatementChanged`, `EditorialChanged`, `SamplesChanged`, `AssetsChanged`, `AttachmentsChanged`, `TypstHelpersChanged`, `PackageChanged`) as well as deleted problems, and requires typing the contest ID as confirmation. Scripts may pass `--yes` explicitly to skip interactive confirmation. Upon confirmation, `snapshot/` is deleted and the contest resumes live references and editing.
 
 ## Archiving Contests
 

@@ -352,6 +352,7 @@ fn write_atomic_secret(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         let mut file = opts.open(&tmp_path)?;
         file.write_all(bytes)?;
         file.sync_all()?;
+        drop(file);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -501,6 +502,80 @@ mod tests {
         // Deleting removes the key and cleans up the empty file.
         store.delete_api_key("deepseek").unwrap();
         assert!(!fb_path.exists());
+    }
+
+    #[test]
+    fn fallback_file_save_overwrite_and_partial_delete() {
+        let dir = tempfile::tempdir().unwrap();
+        let store =
+            AiCredentialStore::with_backend(dir.path(), Box::new(MockKeyring::unavailable()));
+        let fb_path = store.fallback_path();
+
+        // Save initial key, overwrite it, and save a second provider.
+        assert_eq!(
+            store.set_api_key("deepseek", "sk-first").unwrap(),
+            CredentialBackend::FallbackFile
+        );
+        assert_eq!(
+            store.set_api_key("deepseek", "sk-updated").unwrap(),
+            CredentialBackend::FallbackFile
+        );
+        assert_eq!(
+            store.set_api_key("openai", "sk-openai-fallback").unwrap(),
+            CredentialBackend::FallbackFile
+        );
+
+        let deepseek = store
+            .resolve_api_key_with_env("deepseek", None, |_| None)
+            .unwrap();
+        assert_eq!(deepseek.api_key.as_deref(), Some("sk-updated"));
+        assert_eq!(deepseek.source, CredentialSource::FallbackFile);
+
+        let openai = store
+            .resolve_api_key_with_env("openai", None, |_| None)
+            .unwrap();
+        assert_eq!(openai.api_key.as_deref(), Some("sk-openai-fallback"));
+        assert_eq!(openai.source, CredentialSource::FallbackFile);
+
+        // Partial delete rewrites credentials.json atomically and preserves the remaining provider.
+        store.delete_api_key("deepseek").unwrap();
+        assert!(fb_path.is_file());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&fb_path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(
+                mode, 0o600,
+                "rewritten credentials.json must keep 0600 permissions"
+            );
+        }
+        assert!(
+            store
+                .resolve_api_key_with_env("deepseek", None, |_| None)
+                .unwrap()
+                .api_key
+                .is_none()
+        );
+        assert_eq!(
+            store
+                .resolve_api_key_with_env("openai", None, |_| None)
+                .unwrap()
+                .api_key
+                .as_deref(),
+            Some("sk-openai-fallback")
+        );
+
+        // Deleting the last key removes credentials.json and leaves no stray temp files.
+        store.delete_api_key("openai").unwrap();
+        assert!(!fb_path.exists());
+        let remaining: Vec<_> = fs::read_dir(fb_path.parent().unwrap())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .collect();
+        assert!(
+            remaining.is_empty(),
+            "expected no stray temp files in ai/, found: {remaining:?}"
+        );
     }
 
     #[test]

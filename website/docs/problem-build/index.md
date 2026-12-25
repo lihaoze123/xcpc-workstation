@@ -31,11 +31,11 @@ XCPC Workstation 内置完整的题目构建、数据校验与多平台导出管
 
 | 缓存层级 | 缓存目录 | 缓存内容 | 哈希键组成 |
 | :--- | :--- | :--- | :--- |
-| Level 1（编译） | `bin/` | 编译后的可执行文件 | 编译器信息 + 编译标志 + 源码内容 + `testlib.h` 哈希 |
+| Level 1（编译） | `bin/` | 编译后的可执行文件与伴生 `<key>.deps.json` 依赖清单 | 编译器信息 + 编译标志 + 源码内容 + `testlib.h` 哈希，并校验 `<key>.deps.json` 中记录的传递本地 `#include` 头文件 SHA-256 |
 | Level 2（生成） | `gen/` | 生成器产出的测试输入 `.in` | 生成器二进制哈希 + 展开后的命令行参数 |
 | Level 3（运行） | `run/` | 解法执行与 Checker 判定 JSON | 解法二进制 + 输入数据 + 时空限制 + Checker + 答案哈希 |
 
-此外，`sanitize/bin/` 为 ASan/UBSan 体检保留完全独立的编译缓存目录，绝不与正常 `-O2` 产物混用。
+此外，`sanitize/bin/` 为 ASan/UBSan 体检保留完全独立的编译缓存目录（同样伴生 `<key>.deps.json`），绝不与正常 `-O2` 产物混用。
 
 ### 开发态调试 vs 严格验收门禁
 
@@ -52,7 +52,7 @@ XCPC Workstation 内置完整的题目构建、数据校验与多平台导出管
 XCPC Workstation 严格区分**静态检查/出版/导出**与**动态编译/执行**：
 
 - **静态操作零执行**：`xcpc check`、`xcpc package inspect`、比赛定稿（`freeze`）以及 OJ 数据包导出（`xcpc export`）**绝不**编译或执行任何 C++ 代码。
-- **基于内容哈希的新鲜度判定**：系统对 `problem.toml`、校验器、评测器、交互器、交互库 `grader/`（含头文件与样例交互库）、`generators/`、`solutions/`、`samples/`、`tests/` 及自定义 `testlib.h` 计算确定性 SHA-256 哈希（`package_hash`），并与 `verified_report.json` 比对，即时得出五种状态：
+- **基于内容哈希的新鲜度判定**：系统对 `problem.toml`、校验器、评测器、交互器、交互库 `grader/`（含头文件与样例交互库）、`generators/`、`solutions/`、`samples/`、`tests/` 及自定义 `testlib.h` 计算确定性 SHA-256 哈希 `package_hash`，并与 `verified_report.json` 比对；同时校验磁盘上已构建的 `tests/` 文件是否与 `verified_report.json` 中记录的 `test_outputs` SHA-256 清单一致（缺失或被改动时判定为 `stale`），即时得出五种状态：
   - `not_a_package`：纯题面条目（无构建包内容）
   - `verified_fresh`：最新严格验收通过，且与当前文件哈希完全一致
   - `stale`：曾通过严格验收，但此后包内文件发生变更

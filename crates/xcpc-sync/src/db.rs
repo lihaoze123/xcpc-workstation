@@ -1,7 +1,11 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
-use rusqlite::{Connection, OpenFlags, OptionalExtension, params, params_from_iter, types::Value};
+use rusqlite::{
+    Connection, ErrorCode, OpenFlags, OptionalExtension, TransactionBehavior, params,
+    params_from_iter, types::Value,
+};
 use serde::{Deserialize, Serialize};
 use xcpc_domain::{ProblemSource, SyncedProblemStatus};
 use xcpc_plugin::{OjAccountSync, OjContest, OjSubmission, OjSummarySync};
@@ -9,6 +13,7 @@ use xcpc_plugin::{OjAccountSync, OjContest, OjSubmission, OjSummarySync};
 use crate::error::Result;
 
 pub const DB_FILENAME: &str = "oj_sync.db";
+pub const SYNC_SCHEMA_VERSION: i32 = 1;
 
 const SCHEMA_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS oj_accounts (
@@ -346,7 +351,7 @@ impl SyncDb {
             std::fs::create_dir_all(parent)?;
         }
         let conn = Connection::open(path)?;
-        let db = Self {
+        let mut db = Self {
             conn,
             read_only: false,
             query_count: std::sync::atomic::AtomicU64::new(0),
@@ -393,7 +398,7 @@ impl SyncDb {
     /// Opens an in-memory SQLite cache (useful for tests).
     pub fn open_in_memory() -> Result<Self> {
         let conn = Connection::open_in_memory()?;
-        let db = Self {
+        let mut db = Self {
             conn,
             read_only: false,
             query_count: std::sync::atomic::AtomicU64::new(0),
@@ -412,14 +417,30 @@ impl SyncDb {
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 
-    fn init(&self) -> Result<()> {
+    fn init(&mut self) -> Result<()> {
+        self.conn.busy_timeout(Duration::from_millis(5000))?;
+        enable_wal_mode(&self.conn, Duration::from_millis(5000))?;
         self.conn.execute_batch(
-            "PRAGMA journal_mode = WAL;
-             PRAGMA synchronous = NORMAL;
-             PRAGMA foreign_keys = OFF;
-             PRAGMA busy_timeout = 5000;",
+            "PRAGMA synchronous = NORMAL;
+             PRAGMA foreign_keys = OFF;",
         )?;
-        self.conn.execute_batch(SCHEMA_SQL)?;
+
+        let version: i32 = self
+            .conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))?;
+
+        if version < SYNC_SCHEMA_VERSION {
+            let tx = self
+                .conn
+                .transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let current: i32 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+            if current < SYNC_SCHEMA_VERSION {
+                tx.execute_batch(SCHEMA_SQL)?;
+                tx.pragma_update(None, "user_version", SYNC_SCHEMA_VERSION)?;
+                tx.commit()?;
+            }
+        }
+
         Ok(())
     }
 
@@ -1479,6 +1500,31 @@ fn build_submissions_select_sql(
     (sql, params)
 }
 
+/// Switches `conn` to WAL mode, retrying on immediate `SQLITE_BUSY`/`SQLITE_LOCKED` errors.
+///
+/// On a fresh database (rollback journal mode), concurrent `PRAGMA journal_mode = WAL` calls can
+/// collide on the SHARED->EXCLUSIVE upgrade; SQLite breaks that deadlock by returning `SQLITE_BUSY`
+/// immediately without invoking `busy_timeout`.
+fn enable_wal_mode(conn: &Connection, timeout: Duration) -> Result<()> {
+    let deadline = Instant::now() + timeout;
+    let mut backoff = Duration::from_millis(5);
+    loop {
+        match conn.execute_batch("PRAGMA journal_mode = WAL;") {
+            Ok(()) => return Ok(()),
+            Err(rusqlite::Error::SqliteFailure(err, _))
+                if matches!(
+                    err.code,
+                    ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked
+                ) && Instant::now() < deadline =>
+            {
+                std::thread::sleep(backoff);
+                backoff = (backoff * 2).min(Duration::from_millis(50));
+            }
+            Err(err) => return Err(err.into()),
+        }
+    }
+}
+
 #[cfg(test)]
 mod read_only_tests {
     use super::*;
@@ -1508,5 +1554,43 @@ mod read_only_tests {
             .unwrap()
             .expect("existing db should open read-only");
         assert!(ro.list_accounts().unwrap().is_empty());
+    }
+
+    #[test]
+    fn concurrent_sync_db_open_at_on_fresh_db_succeeds() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join(DB_FILENAME);
+
+        let threads = 12usize;
+        let barrier = std::sync::Barrier::new(threads);
+
+        std::thread::scope(|s| {
+            let mut handles = Vec::with_capacity(threads);
+            for _ in 0..threads {
+                let b = &barrier;
+                let path = &db_path;
+                handles.push(s.spawn(move || {
+                    b.wait();
+                    let db =
+                        SyncDb::open_at(path).expect("concurrent SyncDb::open_at should succeed");
+                    let version: i32 = db
+                        .conn
+                        .query_row("PRAGMA user_version", [], |row| row.get(0))
+                        .unwrap();
+                    assert_eq!(version, SYNC_SCHEMA_VERSION);
+                    assert!(db.list_accounts().unwrap().is_empty());
+                }));
+            }
+            for h in handles {
+                h.join().unwrap();
+            }
+        });
+
+        let db = SyncDb::open_at(&db_path).unwrap();
+        let version: i32 = db
+            .conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, SYNC_SCHEMA_VERSION);
     }
 }
