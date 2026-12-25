@@ -299,7 +299,14 @@ fn external_trial_run_single_contest_multi_tester_and_adopt() {
         ..Default::default()
     };
     build_package(&ws, "apb-a", &build_opts, None, None).unwrap();
-    build_package(&ws, "sum-b", &build_opts, None, None).unwrap();
+    let contest_build_opts = BuildOptions {
+        mode: BuildMode::Verify,
+        cache_dir: Some(cache.clone()),
+        contest: Some("round1".to_owned()),
+        ..Default::default()
+    };
+    build_package(&ws, "apb-a", &contest_build_opts, None, None).unwrap();
+    build_package(&ws, "sum-b", &contest_build_opts, None, None).unwrap();
 
     let ext_dir = TempDir::new().unwrap();
     let ac_file = ext_dir.path().join("tester_ac.cpp");
@@ -498,6 +505,7 @@ fn contest_audit_aggregates_statuses_warnings_lint_and_markdown() {
     let build_opts = BuildOptions {
         mode: BuildMode::Verify,
         cache_dir: Some(cache.clone()),
+        contest: Some("finals".to_owned()),
         ..Default::default()
     };
     build_package(&ws, "prob-fresh", &build_opts, None, None).unwrap();
@@ -628,7 +636,7 @@ fn contest_limit_overrides_get_their_own_check() {
 
     let fresh = |f: PackageFreshness| matches!(f, PackageFreshness::VerifiedFresh { .. });
 
-    // A library check covers contests that keep the problem's own limits only.
+    // A library check covers standalone only; every contest uses its own isolated scope.
     let lib = build_package(
         &ws,
         "apb",
@@ -644,6 +652,30 @@ fn contest_limit_overrides_get_their_own_check() {
     assert!(lib.verified, "{lib:#?}");
     assert_eq!(lib.safety_margin.time_limit_ms, 1000);
     assert!(fresh(check_package_freshness(&ws, "apb").unwrap()));
+    assert!(matches!(
+        check_package_freshness_in(&ws, "apb", Some("same")).unwrap(),
+        PackageFreshness::Unverified { .. }
+    ));
+    assert!(matches!(
+        check_package_freshness_in(&ws, "apb", Some("loose")).unwrap(),
+        PackageFreshness::Unverified { .. }
+    ));
+
+    // Checking inside `same` verifies only `same` without affecting `loose`.
+    let in_same = build_package(
+        &ws,
+        "apb",
+        &BuildOptions {
+            mode: BuildMode::Verify,
+            cache_dir: Some(cache.clone()),
+            contest: Some("same".to_owned()),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
+    assert!(in_same.verified, "{in_same:#?}");
     assert!(fresh(
         check_package_freshness_in(&ws, "apb", Some("same")).unwrap()
     ));
@@ -742,7 +774,14 @@ fn external_parallel_matches_serial_deterministically() {
         ..Default::default()
     };
     build_package(&ws, "apb-det-a", &build_opts, None, None).unwrap();
-    build_package(&ws, "apb-det-b", &build_opts, None, None).unwrap();
+    let contest_build_opts = BuildOptions {
+        mode: BuildMode::Verify,
+        cache_dir: Some(cache.clone()),
+        contest: Some("det-round".to_owned()),
+        ..Default::default()
+    };
+    build_package(&ws, "apb-det-a", &contest_build_opts, None, None).unwrap();
+    build_package(&ws, "apb-det-b", &contest_build_opts, None, None).unwrap();
 
     let ext_dir = TempDir::new().unwrap();
     let ac_file = ext_dir.path().join("01_ac.cpp");
@@ -1023,7 +1062,7 @@ int main() {{
 #[test]
 fn audit_config_overrides_thresholds_and_policy_in_workspace_and_contest() {
     use xcpc_domain::AuditFailOn;
-    use xcpc_judge::package::{build_dir_for, compute_package_hash};
+    use xcpc_judge::package::compute_package_hash;
     use xcpc_judge::report::{BuildReport, MatrixCell, SafetyMargin, SolutionSummary};
 
     let (_dir, ws, _cache) = setup_workspace();
@@ -1033,7 +1072,7 @@ fn audit_config_overrides_thresholds_and_policy_in_workspace_and_contest() {
     // Write a deterministic verified report and a 4096-byte test file so threshold checks
     // are independent of host CPU speed.
     let hash = compute_package_hash(&ws, "apb-thresh").unwrap();
-    let bdir = build_dir_for(&ws, "apb-thresh");
+    let bdir = ws.root().join("build/contests/c-thresh/A");
     fs::create_dir_all(bdir.join("tests")).unwrap();
     let input_bytes = vec![b'x'; 4096];
     fs::write(bdir.join("tests/01.in"), &input_bytes).unwrap();
@@ -1064,6 +1103,7 @@ fn audit_config_overrides_thresholds_and_policy_in_workspace_and_contest() {
             size_bytes: input_bytes.len() as u64,
             sha256: xcpc_storage::content_hash(&input_bytes),
         }],
+        compiled_deps: Some(Vec::new()),
         solutions: vec![SolutionSummary {
             name: "std".to_owned(),
             is_main: true,

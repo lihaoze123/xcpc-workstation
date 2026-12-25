@@ -20,7 +20,7 @@ title: 命令行手册（CLI）
 | :--- | :--- | :--- |
 | `--workspace <DIR>` | `-w <DIR>` | 指定工作区根目录。未提供时优先读取环境变量 `XCPC_WORKSPACE`，否则从当前目录向上自动探测工作区 |
 | `--json` | — | 在标准输出（`stdout`）打印单个机器可读的 JSON 对象，便于脚本与自动化解析 |
-| `--read-only` | — | 以只读模式打开工作区，拒绝一切写入操作（同时适用于 `xcpc mcp`） |
+| `--read-only` | — | 以只读模式打开工作区（同时适用于 `xcpc mcp`）：拒绝写入工作区内的文件，拦截修改型 `info`、`plugin` 与 `sync` 命令（`xcpc sync` 及写入型 `xcpc sync handle`），并拦截未命中本地缓存的 `xcpc info board show` 网络拉取；指向工作区之外的显式输出路径（如 `-o`、`--emit-typst`、`--markdown`）仍允许写入，解析到工作区内部的路径与符号链接会被拒绝 |
 | `--system-fonts` | — | 在 `XCPC_FONT_DIRS` 与内嵌字体之外，额外加载操作系统已安装的字体 |
 
 ### 退出码约定
@@ -28,10 +28,10 @@ title: 命令行手册（CLI）
 | 退出码 | 含义 | 典型场景 |
 | :---: | :--- | :--- |
 | `0` | 执行成功 | 命令正常完成，所有编译、校验与门禁通过 |
-| `1` | 文档、校验或评测失败 | `xcpc run` 编译错误或非 AC、`xcpc stress` 抓到反例、`xcpc env doctor` 存在缺失项、`snippet verify` / `package build` 验收未通过、Typst 编译报错、`xcpc-lint` 存在 Error、冻结阻断等 |
-| `2` | 参数、工作区、I/O 或权限错误 | 参数不合法、找不到工作区、目标文件不存在、工作区处于 `--read-only`、比赛或 TRD 已冻结、冲突或未确认危险操作 |
+| `1` | 文档、校验或评测失败 | `xcpc run` 编译错误或非 AC、`xcpc stress` 抓到反例、`xcpc env doctor` 存在缺失项、`xcpc info sync` 同步失败、`snippet verify` / `package build` 验收未通过、`contest audit` 未通过策略门禁、Typst 编译报错、`xcpc-lint` 存在 Error、冻结阻断等 |
+| `2` | 参数、工作区、I/O 或权限错误 | 参数不合法、`package build --strict` 与 `--tests`/`--solutions` 混用、找不到工作区、目标文件不存在、工作区处于 `--read-only`、比赛或 TRD 已冻结、冲突或未确认危险操作 |
 
-在 `--json` 模式下，发生退出码为 `2` 的致命错误时，`stdout` 会返回统一格式的错误对象：
+在 `--json` 模式下，退出码为 `1` 的业务校验失败（如 `env doctor`、`info sync`、`run`、`stress`、`package stress`、`verify-external` 与 `contest audit`）同样会在 `stdout` 返回包含 `"ok": false` 与对应报告字段的 JSON 对象；发生退出码为 `2` 的致命错误时，`stdout` 返回统一格式的错误对象：
 
 ```json
 {
@@ -42,6 +42,8 @@ title: 命令行手册（CLI）
   }
 }
 ```
+
+在 `--json` 模式或标准输入非 TTY 的非交互环境中，执行 `problem delete`、`contest unfreeze`、`snippet delete` 或 `trd unfreeze` 时必须显式传入 `--yes`，否则直接以退出码 `2` 与错误码 `unconfirmed` 失败。
 
 ---
 
@@ -89,7 +91,7 @@ title: 命令行手册（CLI）
 | `xcpc snippet show <slug>` | 查看算法模板详情、依赖关系、反向引用、累计短哈希与验证报告 |
 | `xcpc snippet new <slug>` | 创建新算法模板。支持 `--title`、`--tag`、`--time`、`--space`、`--description`、`--formula-only` |
 | `xcpc snippet delete <slug>` | 删除算法模板目录（`--yes` 跳过确认） |
-| `xcpc snippet verify [slug]` | 验证单个算法模板、下游依赖（`--cascade`）或全库（`--all`）。支持 `-j/--jobs <N>`、`--force`（忽略缓存重跑） |
+| `xcpc snippet verify [slug]` | 验证单个算法模板、下游依赖（`--cascade`）或全库（`--all`）。支持 `-j/--jobs <N>`、`--force`（忽略缓存重跑）；会将验证报告写入 `.xcpc/snippet-verify/<slug>.json`，在 `--read-only` 模式下被拒绝 |
 | `xcpc trd list` | 列出 `trds/` 下所有团队参考手册 |
 | `xcpc trd show <id>` | 查看 TRD 章节编排、冻结状态与 preflight 诊断 |
 | `xcpc trd compose <id> [SLUG...]` | 编排 TRD 章节（`--chapter "章节名:slug1,slug2"`，可重复）与元数据（`--name`、`--author`、`--date`、`--template <trd-compact\|trd-book\|...>`） |
@@ -124,8 +126,8 @@ title: 命令行手册（CLI）
 
 | 命令 | 用途与主要参数 |
 | :--- | :--- |
-| `xcpc build <problem\|contest\|problems> <ID...>` | 编译并导出 PDF（默认写入 `build/`）。支持 `--editorial`（题解册）、`--language <zh\|en>`、`--template <TEMPLATE>`、`-o/--output <PATH>`、`--emit-typst <FILE>`；`build problems` 额外支持 `--title <TITLE>` 与 `--cover <true\|false>` |
-| `xcpc check <problem\|contest> <id>` | 执行 Typst 排版与 `xcpc-lint` 预检并输出诊断、页数与溢出页码，不写入任何文件。支持 `--editorial`、`--language <zh\|en>` |
+| `xcpc build <problem\|contest\|problems> <ID...>` | 编译并导出 PDF（默认写入 `build/`）。支持 `--editorial`（题解册）、`--language <zh\|en>`、`--template <TEMPLATE>`、`-o/--output <PATH>`、`--emit-typst <FILE>`、`--stage <draft\|ready\|release>`（默认 `ready`）；`build problems` 额外支持 `--title <TITLE>` 与 `--cover <true\|false>` |
+| `xcpc check <problem\|contest> <id>` | 执行 Typst 排版与 `xcpc-lint` 预检并输出诊断、页数与溢出页码，不写入任何文件。支持 `--editorial`、`--language <zh\|en>`、`--stage <draft\|ready\|release>`（默认 `ready`） |
 | `xcpc render <problem\|contest> <id>` | 渲染页面为 PNG（默认输出至 `build/<id>/page-<n>.png`）。支持 `--editorial`、`--language <zh\|en>`、`--template <TEMPLATE>`、`-o/--out <DIR>`、`--scale <F32>`（默认 `2.0`）、`--page <N>`（1-based） |
 | `xcpc template list` | 列出工作区模板（`templates/*.typ`）与内置预设种子 |
 | `xcpc template schema <name>` | 查看指定工作区模板解析出的声明式 `#let schema` |
@@ -134,11 +136,11 @@ title: 命令行手册（CLI）
 | `xcpc template eject <target> [name]` | 将已挂载插件提供的模板弹出复制到 `templates/<name>.typ` 供本地修改 |
 | `xcpc contest compose <id> [PROBLEM_ID...]` | 创建或更新比赛题目列表（按顺序分配 `A..Z`，最多 26 题）及元数据：`--name`、`--location`、`--date`、`--author`、`--language`、`--template`、`--cover`、`--blank-pages`、`--show-metadata` |
 | `xcpc contest override <contest> <label>` | 设置或清除单题元数据覆写：`--title` / `--clear-title`、`--time` / `--clear-time`、`--memory` / `--clear-memory`、`--input` / `--clear-input`、`--output` / `--clear-output`、`--show-metadata` / `--clear-show-metadata` |
-| `xcpc contest freeze <id>` | 预检、导出试题册/题解册 PDF 并冻结比赛至只读快照 `contests/<id>/snapshot/` |
+| `xcpc contest freeze <id>` | 预检、导出试题册/题解册 PDF 并冻结比赛至只读快照 `contests/<id>/snapshot/`。支持 `--stage <ready\|release>`（默认 `ready`）与 `--strict`（等价于 `--stage release`，不可与 `--stage` 同时传入） |
 | `xcpc contest unfreeze <id>` | 展示快照与当前题库的差异并解冻比赛（需人工确认或传入 `--yes`） |
 | `xcpc contest archive <id>` | 归档比赛（标记为只读并移入归档区，与冻结状态正交） |
 | `xcpc contest unarchive <id>` | 取消归档，恢复比赛原有可编辑/冻结状态 |
-| `xcpc contest audit <id>` | 只读执行整场比赛验题体检（验收新鲜度、时限安全边际、数据体量、解法覆盖与 `xcpc-lint`），支持 `--markdown <PATH>` 导出报告 |
+| `xcpc contest audit <id>` | 只读执行整场比赛验题体检（验收新鲜度、时限安全边际、数据体量、解法覆盖与 `xcpc-lint`），支持 `--markdown <PATH>` 导出报告、`--fail-on <none\|error\|warning>`（覆写比赛与工作区 `[audit]` 配置）与 `--strict`（等价于 `--fail-on warning`，不可与 `--fail-on` 同时传入）；策略未通过时退出码返回 `1` |
 | `xcpc contest verify-external <id> <path>` | 零污染试跑外部验题人提交目录（单层或 `<dir>/<tester>/<prob>.cpp`），支持 `--auto-build`、`-j/--jobs <N>`、`--markdown <PATH>` |
 
 ### 6. 题目构建、导入与导出
@@ -147,7 +149,7 @@ title: 命令行手册（CLI）
 | :--- | :--- |
 | `xcpc package inspect <id>` | 只读查看题目构建包的文件清单（含 `grader`、`sample_grader`、`grader_headers`）、子任务配置、测试点展开与最近验收报告新鲜度 |
 | `xcpc package init <id>` | 生成题目构建脚手架（不覆盖已有文件）。支持 `--grader`（函数式交互库 `grader/`）、`--sample-grader`（配合 `--grader` 生成样例交互库 `grader/sample_grader.cpp`）、`--interactive`（交互题 `interactor.cpp`，与 `--grader` 组合生成双进程模式）、`--runs <N>`（多轮通信）、`--subtasks`（OI 子任务） |
-| `xcpc package build <ID...>` | 编译组件、生成校验数据并运行解法矩阵（存在 `grader/grader.cpp` 时自动联编）。支持 `--strict`（全量严格验收，含 `sample_grader_compile` 门禁）、`--sanitize`（隔离 ASan/UBSan 体检）、`--tests <LIST>`、`--solutions <LIST>`、`-j/--jobs <N>`、`--contest <CONTEST>`（按比赛覆写时限/内存检查） |
+| `xcpc package build <ID...>` | 编译组件、生成校验数据并运行解法矩阵（存在 `grader/grader.cpp` 时自动联编）。支持 `--strict`（全量严格验收，含 `sample_grader_compile` 门禁；与 `--tests` 或 `--solutions` 同时传入时以退出码 `2` 拒绝）、`--sanitize`（隔离 ASan/UBSan 体检）、`--tests <LIST>`、`--solutions <LIST>`、`-j/--jobs <N>`、`--contest <CONTEST>`（按比赛覆写时限/内存检查） |
 | `xcpc package stress <id> --gen <name>` | 有界随机对拍（支持传统题、交互题与函数式 `grader/` 联编）并将首个反例写入 `tests/stress-<n>.in`。支持 `--args <TEMPLATE>`（`{i}` / `{seed}`）、`--solutions <LIST>`、`--max-iter <N>`（默认 `100`）、`--timeout <S>`（默认 `30`） |
 | `xcpc package verify-external <id> <FILE...>` | 在临时目录试跑外部 `.cpp` 解法而不改动工作区。支持 `--auto-build`、`-j/--jobs <N>`、`--markdown <PATH>` |
 | `xcpc package adopt <id> <file>` | 原子化收编外部 `.cpp` 到 `solutions/` 并登记至 `problem.toml`。支持 `--name`、`--expect <V1,V2>`、`--tag <T1,T2>`、`--main` |

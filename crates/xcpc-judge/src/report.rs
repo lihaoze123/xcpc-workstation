@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use xcpc_domain::SubtaskScoring;
 
+use crate::cache::CompiledDepEntry;
 use crate::runner::Verdict;
 use crate::toolchain::{CompileFailure, DetectedCompiler};
 
@@ -281,6 +282,10 @@ pub struct BuildReport {
     /// Sorted manifest of materialized `.in` / `.ans` files under `build/problems/<slug>/tests/`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub test_outputs: Vec<TestOutputEntry>,
+    /// Project-local header dependencies recorded during compilation.
+    /// `None` indicates a legacy report or a compiler without `-MMD -MF` depfile support.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compiled_deps: Option<Vec<CompiledDepEntry>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub solutions: Vec<SolutionSummary>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

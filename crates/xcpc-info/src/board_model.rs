@@ -241,7 +241,15 @@ pub enum BoardRunStatus {
         alias = "Ce",
         alias = "CompilationError",
         alias = "COMPILATION_ERROR",
-        alias = "COMPILE_ERROR"
+        alias = "COMPILE_ERROR",
+        alias = "je",
+        alias = "Je",
+        alias = "JE",
+        alias = "se",
+        alias = "Se",
+        alias = "SE",
+        alias = "JUDGE_ERROR",
+        alias = "SYSTEM_ERROR"
     )]
     Ce,
     #[serde(
@@ -311,7 +319,10 @@ impl BoardRunStatus {
             "TLE" | "TIME_LIMIT_EXCEEDED" | "TIMELIMITEXCEEDED" | "TIMELIMIT" => Self::Tle,
             "MLE" | "MEMORY_LIMIT_EXCEEDED" | "MEMORYLIMITEXCEEDED" | "MEMORYLIMIT" => Self::Mle,
             "RE" | "RTE" | "RUNTIME_ERROR" | "RUNTIMEERROR" | "RUN_ERROR" => Self::Re,
-            "CE" | "COMPILE_ERROR" | "COMPILATION_ERROR" | "COMPILATIONERROR" => Self::Ce,
+            "CE" | "COMPILE_ERROR" | "COMPILATION_ERROR" | "COMPILATIONERROR" | "JE" | "SE"
+            | "JUDGE_ERROR" | "JUDGEERROR" | "JUDGING_ERROR" | "SYSTEM_ERROR" | "SYSTEMERROR" => {
+                Self::Ce
+            }
             "PENDING" | "FROZEN" | "RUNNING" | "JUDGING" | "QUEUED" | "WAIT" | "WAITING"
             | "UNDEFINED" | "?" | "UNKNOWN" => Self::Pending,
             _ => Self::Rejected,
@@ -336,7 +347,8 @@ impl FromStr for BoardRunStatus {
             "TLE" | "TIME_LIMIT_EXCEEDED" => Ok(Self::Tle),
             "MLE" | "MEMORY_LIMIT_EXCEEDED" => Ok(Self::Mle),
             "RE" | "RTE" | "RUNTIME_ERROR" => Ok(Self::Re),
-            "CE" | "COMPILE_ERROR" | "COMPILATION_ERROR" => Ok(Self::Ce),
+            "CE" | "COMPILE_ERROR" | "COMPILATION_ERROR" | "JE" | "SE" | "JUDGE_ERROR"
+            | "SYSTEM_ERROR" => Ok(Self::Ce),
             "PENDING" | "FROZEN" | "RUNNING" | "JUDGING" | "?" => Ok(Self::Pending),
             "REJECTED" | "RJ" | "WRONG" | "INCORRECT" | "PE" | "OLE" => Ok(Self::Rejected),
             other => Err(InfoError::Validation(format!(

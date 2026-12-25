@@ -2165,6 +2165,137 @@ capabilities = ["tool"]
 }
 
 #[test]
+fn link_relink_unlink_and_uninstall_preserve_source_dir() {
+    let data_dir = tempfile::tempdir().unwrap();
+    let dev_root = tempfile::tempdir().unwrap();
+    let dev_dir = dev_root.path().join("dev-link-lifecycle");
+    std::fs::create_dir_all(&dev_dir).unwrap();
+    std::fs::write(
+        dev_dir.join("manifest.toml"),
+        r#"
+id = "dev-link-lifecycle"
+name = "Dev Link Lifecycle"
+version = "0.1.0"
+entry = "index.js"
+capabilities = ["tool"]
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dev_dir.join("index.js"),
+        "module.exports = { runTool() { return { blocks: [{ type: 'text', content: 'ok' }] }; } };",
+    )
+    .unwrap();
+
+    let mgr = PluginManager::new(data_dir.path());
+    let link_path = mgr.plugins_dir().join("dev-link-lifecycle");
+
+    // 1. Initial link succeeds and is recognized as a directory link.
+    let linked = mgr.link_plugin_dir(&dev_dir).unwrap();
+    assert!(linked.is_linked);
+    assert!(linked.link_target.is_some());
+    let meta = std::fs::symlink_metadata(&link_path).unwrap();
+    assert!(crate::manager::is_dir_link(&meta));
+    assert!(mgr.load_plugin("dev-link-lifecycle").is_ok());
+
+    // 2. Re-linking over an existing link succeeds and keeps the source intact.
+    let relinked = mgr.link_plugin_dir(&dev_dir).unwrap();
+    assert!(relinked.is_linked);
+    assert!(dev_dir.join("index.js").is_file());
+
+    // 3. Uninstalling a linked plugin routes to unlink and never deletes the source dir.
+    assert!(mgr.uninstall_plugin("dev-link-lifecycle").unwrap());
+    assert!(!link_path.exists());
+    assert!(mgr.list_links().unwrap().is_empty());
+    assert!(dev_dir.is_dir());
+    assert!(dev_dir.join("manifest.toml").is_file());
+    assert!(dev_dir.join("index.js").is_file());
+
+    // 4. Linking again and unlinking removes the link without touching source files.
+    mgr.link_plugin_dir(&dev_dir).unwrap();
+    assert!(mgr.unlink_plugin("dev-link-lifecycle").unwrap());
+    assert!(!link_path.exists());
+    assert!(mgr.list_links().unwrap().is_empty());
+    assert!(dev_dir.join("manifest.toml").is_file());
+    assert!(dev_dir.join("index.js").is_file());
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_junction_link_unlink_and_uninstall_preserve_source_dir() {
+    let data_dir = tempfile::tempdir().unwrap();
+    let dev_root = tempfile::tempdir().unwrap();
+    let dev_dir = dev_root.path().join("win-junction-plugin");
+    std::fs::create_dir_all(&dev_dir).unwrap();
+    std::fs::write(
+        dev_dir.join("manifest.toml"),
+        r#"
+id = "win-junction-plugin"
+name = "Windows Junction Plugin"
+version = "0.1.0"
+entry = "index.js"
+capabilities = ["tool"]
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dev_dir.join("index.js"),
+        "module.exports = { runTool() { return { blocks: [{ type: 'text', content: 'ok' }] }; } };",
+    )
+    .unwrap();
+
+    let mgr = PluginManager::new(data_dir.path());
+    std::fs::create_dir_all(mgr.plugins_dir()).unwrap();
+    let link_path = mgr.plugins_dir().join("win-junction-plugin");
+
+    // 1. Create an NTFS directory junction directly and verify is_dir_link detects it.
+    junction::create(&dev_dir, &link_path).unwrap();
+    let meta = std::fs::symlink_metadata(&link_path).unwrap();
+    assert!(
+        crate::manager::is_dir_link(&meta),
+        "is_dir_link must detect Windows NTFS directory junctions"
+    );
+
+    // 2. Unregistered junction in plugins/ is rejected with SymlinkEscape.
+    let rogue_err = mgr.load_plugin("win-junction-plugin").unwrap_err();
+    assert!(
+        matches!(rogue_err, PluginError::SymlinkEscape(_)),
+        "expected SymlinkEscape for unregistered junction, got: {rogue_err:?}"
+    );
+    assert!(
+        !mgr.list_plugins()
+            .unwrap()
+            .iter()
+            .any(|p| p.manifest.id == "win-junction-plugin")
+    );
+
+    // 3. link_plugin_dir replaces an existing junction cleanly and registers the plugin.
+    let linked = mgr.link_plugin_dir(&dev_dir).unwrap();
+    assert!(linked.is_linked);
+    assert!(mgr.load_plugin("win-junction-plugin").is_ok());
+
+    // 4. Replace the registered link with a pure NTFS junction and verify uninstall_plugin
+    //    never falls through to remove_dir_all on the source directory.
+    std::fs::remove_dir(&link_path).unwrap();
+    junction::create(&dev_dir, &link_path).unwrap();
+    assert!(mgr.load_plugin("win-junction-plugin").is_ok());
+    assert!(mgr.uninstall_plugin("win-junction-plugin").unwrap());
+    assert!(std::fs::symlink_metadata(&link_path).is_err());
+    assert!(mgr.list_links().unwrap().is_empty());
+    assert!(dev_dir.join("manifest.toml").is_file());
+    assert!(dev_dir.join("index.js").is_file());
+
+    // 5. Register again, swap to a pure NTFS junction, and verify unlink_plugin preserves source.
+    mgr.link_plugin_dir(&dev_dir).unwrap();
+    std::fs::remove_dir(&link_path).unwrap();
+    junction::create(&dev_dir, &link_path).unwrap();
+    assert!(mgr.unlink_plugin("win-junction-plugin").unwrap());
+    assert!(std::fs::symlink_metadata(&link_path).is_err());
+    assert!(dev_dir.join("manifest.toml").is_file());
+    assert!(dev_dir.join("index.js").is_file());
+}
+
+#[test]
 fn quickjs_error_stack_contains_real_plugin_filename() {
     let manifest = PluginManifest::from_toml_str(
         r#"

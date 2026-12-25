@@ -144,7 +144,7 @@ title: MCP 服务接入
 | `init_package` | 否 | 在已有题目目录（须先存在 `problem.toml`）内生成题目构建脚手架，不覆盖已有文件（`id`, 可选 `grader`, `sample_grader`, `interactive`, `runs`, `subtasks`） |
 | `build_package` | 否 | 编译组件并执行测试矩阵（自动联编 `grader/grader.cpp`，`verify` 含 `sample_grader_compile` 门禁；`id`, `mode: "debug" \| "verify" \| "sanitize"`, 可选 `tests`, `solutions`, `jobs`, `contest`） |
 | `stress_package` | 否 | 有界随机对拍（支持传统题、交互题、函数式 `grader/` 联编与多轮通信），首个反例落盘 `tests/stress-<n>.in`（`id`, `gen`, 可选 `args`, `solutions`, `max_iter`, `timeout`） |
-| `audit_contest` | 是 | 只读执行整场比赛验题体检，聚合验收新鲜度、时限余量、数据体量、解法覆盖与 `xcpc-lint` 风险标记（`id`） |
+| `audit_contest` | 是 | 只读执行整场比赛验题体检，聚合验收新鲜度、时限余量、数据体量、解法覆盖与 `xcpc-lint` 风险标记（`id`，可选 `fail_on: "none" \| "error" \| "warning"` 覆写比赛与工作区 `[audit]` 配置、`strict: true` 等价于 `fail_on: "warning"` 且不可与 `fail_on` 同时传入）；返回中的 `ok` 反映策略是否通过 |
 | `run_external_solution` | 是 | 在临时目录零污染试跑外部 `.cpp` 或验题人目录（`target: "problem" \| "contest"`, `id`, `path`/`paths`, 可选 `auto_build`, `jobs`）；`auto_build: true` 在 `--read-only` 下被拒绝 |
 | `import_polygon` | 否 | 导入 Polygon 题目或比赛 `.zip` 归档（`zip_path`, 可选 `id`, `group`, `no_auto_group`） |
 | `export_oj_package` | 否 | 导出 DOMjudge / Hydro 最小集合 `.zip`（`format: "domjudge" \| "hydro"`, `target: "problem" \| "contest" \| "problems"`, `id`/`ids`, 可选 `output`, `force`） |
@@ -182,7 +182,7 @@ title: MCP 服务接入
 | `search_snippets` | 是 | 按关键词、标签、验证状态（`unverified`/`passed`/`failed`/`stale`）或纯公式卡（`formula_only`）检索算法模板 |
 | `get_snippet` | 是 | 读取算法模板完整元数据、`code.hpp`、`notes.md`、测试文件、依赖 DAG、反向引用、累计短哈希与验证报告（`slug`） |
 | `write_snippet` | 否 | 原子创建或更新算法模板元数据与白名单文件（`slug`, 元数据字段及 `files`） |
-| `verify_snippet` | 是 | 编译运行算法模板的三源验证（`self`/`problem`/`library_checker`），支持单条目、`cascade: true` 级联验证或 `all: true` 全库验证（不修改源文件） |
+| `verify_snippet` | 否 | 编译运行算法模板的三源验证（`self`/`problem`/`library_checker`），支持单条目、`cascade: true` 级联验证或 `all: true` 全库验证；不修改模板源文件，但会将验证报告写入 `.xcpc/snippet-verify/<slug>.json`，在 `--read-only` 模式下被拒绝 |
 | `bundle_code` | 是 | 将算法模板 `slug`、工作区相对 `path` 或内联 `source` 展开为单文件自包含 C++（可选 `include_dirs`, `compact`），严格沙箱化在工作区内 |
 | `get_trd` | 是 | 省略 `id` 时列出全部 TRD；提供 `id` 时返回章节编排、冻结状态与 preflight 诊断 |
 | `compose_trd` | 否 | 创建或更新 TRD 章节列表与元数据（`id`, `chapters`, 可选 `name`, `author`, `date`, `template`），拒绝修改已冻结 TRD |

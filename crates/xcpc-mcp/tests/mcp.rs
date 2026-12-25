@@ -696,8 +696,8 @@ fn contest_compose_override_pages_lint_freeze_and_frozen_guard() {
         "expected package_unverified: {unverified_freeze}"
     );
 
-    // Seed a fresh strict-verified report for alpha -> freeze_contest succeeds even though beta lacks editorial (warning only)!
-    seed_verified_report(dir.path(), "alpha");
+    // Seed a fresh strict-verified report for alpha in contest `regional-2026` -> freeze_contest succeeds even though beta lacks editorial (warning only)!
+    seed_verified_report_in(dir.path(), "alpha", Some("regional-2026"));
 
     let frozen = client.call_tool("freeze_contest", json!({ "id": "regional-2026" }));
     assert_ne!(frozen["isError"], true, "freeze failed: {frozen}");
@@ -1014,10 +1014,17 @@ fn duplicate_problem_and_archive_contest_mcp_tools() {
 }
 
 fn seed_verified_report(ws_root: &std::path::Path, slug: &str) {
+    seed_verified_report_in(ws_root, slug, None);
+}
+
+fn seed_verified_report_in(ws_root: &std::path::Path, slug: &str, contest: Option<&str>) {
     let ws = xcpc_storage::Workspace::open(ws_root, false).unwrap();
-    let hash = xcpc_judge::compute_package_hash(&ws, slug).unwrap();
-    let path = xcpc_judge::verified_report_path_for(&ws, slug);
-    let tests_dir = path.parent().unwrap().join("tests");
+    let scope = xcpc_judge::resolve_package_scope(&ws, slug, contest).unwrap();
+    let hash = xcpc_judge::inspect_package_in(&ws, slug, contest)
+        .unwrap()
+        .package_hash;
+    let path = scope.build_dir.join("verified_report.json");
+    let tests_dir = scope.build_dir.join("tests");
     fs::create_dir_all(&tests_dir).unwrap();
     let sample = b"1 2\n";
     fs::write(tests_dir.join("001.in"), sample).unwrap();
@@ -1047,6 +1054,7 @@ fn seed_verified_report(ws_root: &std::path::Path, slug: &str) {
             size_bytes: sample.len() as u64,
             sha256: xcpc_storage::content_hash(sample),
         }],
+        compiled_deps: Some(Vec::new()),
         solutions: Vec::new(),
         matrix: Vec::new(),
         gates: Vec::new(),
@@ -1687,6 +1695,12 @@ fn mcp_phase_3d_sanitize_audit_and_external_solution() {
     let ver = client.call_tool("build_package", json!({ "id": "sum", "mode": "verify" }));
     assert_ne!(ver["isError"], true, "{ver}");
     assert_eq!(ver["structuredContent"]["verified"], true);
+    let ver_contest = client.call_tool(
+        "build_package",
+        json!({ "id": "sum", "mode": "verify", "contest": "c-3d" }),
+    );
+    assert_ne!(ver_contest["isError"], true, "{ver_contest}");
+    assert_eq!(ver_contest["structuredContent"]["verified"], true);
     let report_before = fs::read(dir.path().join("build/problems/sum/report.json")).unwrap();
 
     // 1. `build_package(mode: "sanitize")` runs isolated ASan/UBSan check without touching report.json.

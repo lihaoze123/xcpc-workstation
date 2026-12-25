@@ -64,7 +64,7 @@ XCPC Workstation uses a **global baseline + workspace override** storage model: 
   - `[appearance]`: `theme_preset`, `language`, `nav_order`, `nav_hidden`, `practice_group_by`, `library_group_by`, `ai_enabled`, `ai_mode`;
   - `[accounts]`: Public OJ handles only (never cookies);
   - `[extensions]`: `[[extensions.repos]]` (custom repositories) and `[[extensions.plugins]]` (extension IDs and enabled state).
-- **`.xcpc/info.toml`**: Stores manually configured remote feeds/sources (`[[sources]]`, excluding local-path `local_board` entries and fetch caches) and custom directory entries (`[[custom_nav]]`), synced idempotently by stable `id` into the local search index when the workspace opens.
+- **`.xcpc/info.toml`**: Stores manually configured remote feeds/sources (`[[sources]]`, excluding local-path `local_board` entries and fetch caches) and custom directory entries (`[[custom_nav]]`), synced idempotently by stable `id` into the local search index when the workspace opens. Exporting to `.xcpc/info.toml` automatically scrubs embedded URL credentials, sensitive query parameters, and secret JSON fields in `config_json` with `[REDACTED]`.
 - **`training/vp/<session_id>.json`**: One pretty-printed JSON file per local VP session storing `id`, `contest_id`, `contest_title`, `team_name`, `started_at`, `ended_at`, `elapsed_seconds`, `apply_freeze`, `rule_set`, final summary fields, and `runs` sorted deterministically by `(timestamp_seconds, id)` for clean Git diffs.
 
 ---
@@ -483,6 +483,7 @@ Located at the workspace root. It marks the workspace boundary and stores worksp
 | `editorial-template` | `string` | No | — | Default independent editorial template name (supports `templates/<name>.typ` or `"plugin:<plugin-id>/<template-id>"`); if omitted, editorials inherit the statement template. |
 | `groups` | `string[]` | No | `[]` | Declared persistent problem groups (displayed in declared order). |
 | `[template-options.<tpl>]` | `table` | No | `{}` | Workspace-level default template options, namespaced by template ID (overridden by matching contest or problem keys). |
+| `[audit]` | `table` | No | `{}` | Workspace-level default contest audit policy and thresholds, layered as `workspace.toml` → `contest.toml` → CLI/MCP `--fail-on`/`--strict`. Accepts five kebab-case keys (snake_case aliases also accepted): `fail-on` (`"none"` / `"error"` / `"warning"`, default `"none"`), `max-single-file-bytes` (warning limit for any single test file, default 20 MiB), `max-cumulative-std-ms` (warning limit for cumulative `std` runtime across all tests, default `30000` ms), `max-std-time-ratio` (warning limit for `std_max_time_ms / time_limit_ms`, default `0.50`), and `min-ac-tle-margin-ratio` (warning floor for `fastest_tle_time_ms / slowest_ac_time_ms`, default `1.5`). |
 
 ### Minimal Example
 
@@ -492,6 +493,13 @@ groups = ["Regional Selection", "Warmup"]
 
 [template-options.olymp-classic]
 body-size = "11pt"
+
+[audit]
+fail-on = "error"
+max-single-file-bytes = 20971520
+max-cumulative-std-ms = 30000
+max-std-time-ratio = 0.50
+min-ac-tle-margin-ratio = 1.5
 ```
 
 ---
@@ -581,6 +589,7 @@ Located at `contests/<id>/contest.toml`. Contests reference problems from the li
 | `template` | `string` | No | Inherits workspace default | Statement template name for this contest, supporting workspace `templates/<name>.typ` or plugin templates `"plugin:<plugin-id>/<template-id>"` (if `contests/<id>/template.typ` exists, the contest-specific template takes precedence). |
 | `editorial-template` | `string` | No | Inherits workspace default or statement template | Independent editorial template name for this contest, also supporting `"plugin:<plugin-id>/<template-id>"`; when explicitly set, takes precedence over `contests/<id>/template.typ` and `template`. |
 | `[template-options.<tpl>]` | `table` | No | `{}` | Contest-level template option overrides. |
+| `[audit]` | `table` | No | Inherits `workspace.toml` | Contest-level audit policy and threshold overrides using the same five keys as `workspace.toml`: `fail-on`, `max-single-file-bytes`, `max-cumulative-std-ms`, `max-std-time-ratio`, and `min-ac-tle-margin-ratio` (snake_case aliases also accepted). `fail-on` is overridden by CLI `--fail-on`/`--strict` or MCP `fail_on`/`strict`. |
 | `frozen` | `bool` | No | `false` | Whether the contest is finalized; when `true`, it is read-only and rendered from `snapshot/`. |
 | `archived` | `bool` | No | `false` | Whether the contest is archived (orthogonal to `frozen`; archived contests are read-only and folded under the sidebar's Archived section). |
 | `[[problem]]` | `table[]` | No | `[]` | Ordered list of referenced problems: `id` (problem slug, required), `label` (problem letter such as `"A"`, required), plus optional overrides `title`, `limits`, `show-metadata`, and `options.<tpl>`. |

@@ -9,14 +9,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use xcpc_domain::{
-    LibraryCheckerConfig, SnippetMeta, SnippetVerifyCaseResult, SnippetVerifyReport,
-    SnippetVerifySpec, SnippetVerifyStatus, check_id,
+    LibraryCheckerConfig, SnippetCompiledDep, SnippetMeta, SnippetVerifyCaseResult,
+    SnippetVerifyReport, SnippetVerifySpec, SnippetVerifyStatus, check_id,
 };
 use xcpc_storage::{SnippetDag, Workspace, parse_snippet_deps_from_code};
 
 use crate::assets::{ResolvedTestlib, resolve_testlib, standard_checker_source};
 use crate::build::{BuildOptions, build_package};
-use crate::cache::{JudgeCache, write_atomic};
+use crate::cache::{CompiledDepEntry, JudgeCache, write_atomic};
 use crate::error::{JudgeError, Result, io_err};
 use crate::package::{
     CheckerSpec, build_dir_for, compute_package_hash_in, effective_run_limits, resolve_checker_spec,
@@ -25,7 +25,7 @@ use crate::report::BuildMode;
 use crate::runner::{RunLimits, Verdict, run_checker_with_score, run_process};
 use crate::toolchain::{
     CppStd, DetectedCompiler, SourceLanguage, compile_cached, compile_cached_with_includes,
-    resolve_active_compiler,
+    resolve_active_compiler, resolve_active_compiler_optional, validate_compiled_dep_pairs,
 };
 
 /// Options controlling snippet verification.
@@ -66,16 +66,25 @@ struct VerifyHashCtx<'a> {
     dag: SnippetDag,
     code_by_slug: BTreeMap<String, String>,
     problem_digest_cache: HashMap<String, Vec<u8>>,
+    compiler: Option<DetectedCompiler>,
+    cxx_override: Option<PathBuf>,
 }
 
 impl<'a> VerifyHashCtx<'a> {
     fn build(ws: &'a Workspace) -> Result<Self> {
+        Self::build_with_cxx(ws, None)
+    }
+
+    fn build_with_cxx(ws: &'a Workspace, cxx_override: Option<&Path>) -> Result<Self> {
         let (dag, code_by_slug) = ws.snippet_dag_with_sources()?;
+        let compiler = resolve_active_compiler_optional(cxx_override);
         Ok(Self {
             ws,
             dag,
             code_by_slug,
             problem_digest_cache: HashMap::new(),
+            compiler,
+            cxx_override: cxx_override.map(Path::to_path_buf),
         })
     }
 
@@ -96,7 +105,12 @@ impl<'a> VerifyHashCtx<'a> {
         let transitive = self.dag.transitive_deps(slug)?;
 
         let mut hasher = Sha256::new();
-        hasher.update(b"xcpc-snippet-verify-v1\0");
+        hasher.update(b"xcpc-snippet-verify-v2\0");
+        hash_compiler_identity(
+            &mut hasher,
+            self.compiler.as_ref(),
+            self.cxx_override.as_deref(),
+        );
         hasher.update(slug.as_bytes());
         hasher.update(b"\0");
 
@@ -227,12 +241,100 @@ fn compute_problem_verify_digest(ws: &Workspace, problem: &str) -> Vec<u8> {
     Vec::new()
 }
 
+fn hash_compiler_identity(
+    hasher: &mut Sha256,
+    compiler: Option<&DetectedCompiler>,
+    cxx_override: Option<&Path>,
+) {
+    hasher.update(b"compiler\0");
+    if let Some(c) = compiler {
+        hasher.update(c.path.as_bytes());
+        hasher.update(b"\0");
+        hasher.update(c.version.as_bytes());
+        hasher.update(b"\0");
+        hasher.update(c.target.as_bytes());
+        hasher.update(b"\0");
+    } else {
+        hasher.update(b"<none>\0");
+        if let Some(ov) = cxx_override
+            .map(|p| p.to_string_lossy().trim().to_owned())
+            .filter(|s| !s.is_empty())
+        {
+            hasher.update(ov.as_bytes());
+        } else if let Ok(env_cxx) = std::env::var("XCPC_CXX") {
+            hasher.update(env_cxx.trim().as_bytes());
+        }
+        hasher.update(b"\0");
+    }
+}
+
+fn report_compiled_deps_fresh(report: &SnippetVerifyReport) -> bool {
+    let Some(deps) = report.compiled_deps.as_deref() else {
+        return false;
+    };
+    validate_compiled_dep_pairs(deps.iter().map(|d| (d.path.as_str(), d.sha256.as_str())))
+}
+
+struct SnippetDepsCollector {
+    valid: bool,
+    by_path: BTreeMap<String, String>,
+}
+
+impl SnippetDepsCollector {
+    fn new() -> Self {
+        Self {
+            valid: true,
+            by_path: BTreeMap::new(),
+        }
+    }
+
+    fn record(&mut self, deps: Option<&[CompiledDepEntry]>) {
+        if !self.valid {
+            return;
+        }
+        let Some(deps) = deps else {
+            self.valid = false;
+            return;
+        };
+        for dep in deps {
+            if let Some(prev) = self.by_path.insert(dep.path.clone(), dep.sha256.clone())
+                && prev != dep.sha256
+            {
+                self.valid = false;
+                return;
+            }
+        }
+    }
+
+    fn finish(self) -> Option<Vec<SnippetCompiledDep>> {
+        if !self.valid {
+            return None;
+        }
+        Some(
+            self.by_path
+                .into_iter()
+                .map(|(path, sha256)| SnippetCompiledDep { path, sha256 })
+                .collect(),
+        )
+    }
+}
+
 /// Computes the deterministic SHA-256 verification key for `slug`, incorporating:
+/// - active compiler identity (or `XCPC_CXX` fallback)
 /// - `snippets/<slug>/snippet.toml`
 /// - `snippets/<slug>/code.hpp` (if present)
 /// - every transitive dependency's `code.hpp`
 /// - every `[[verify]]` test/adapter file and referenced workspace problem data hash.
 pub fn compute_snippet_verify_hash(ws: &Workspace, slug: &str) -> Result<String> {
+    compute_snippet_verify_hash_with_cxx(ws, slug, None)
+}
+
+/// [`compute_snippet_verify_hash`] with an optional explicit compiler override path.
+pub fn compute_snippet_verify_hash_with_cxx(
+    ws: &Workspace,
+    slug: &str,
+    cxx_override: Option<&Path>,
+) -> Result<String> {
     check_id(slug).map_err(|e| JudgeError::Storage(e.into()))?;
     let (meta_bytes, meta) = read_snippet_meta_with_bytes(ws, slug)?;
     let code = match ws.read_text(&format!("snippets/{slug}/code.hpp")) {
@@ -247,9 +349,11 @@ pub fn compute_snippet_verify_hash(ws: &Workspace, slug: &str) -> Result<String>
         }
         _ => Vec::new(),
     };
+    let compiler = resolve_active_compiler_optional(cxx_override);
 
     let mut hasher = Sha256::new();
-    hasher.update(b"xcpc-snippet-verify-v1\0");
+    hasher.update(b"xcpc-snippet-verify-v2\0");
+    hash_compiler_identity(&mut hasher, compiler.as_ref(), cxx_override);
     hasher.update(slug.as_bytes());
     hasher.update(b"\0");
 
@@ -315,16 +419,32 @@ pub fn compute_snippet_verify_hash(ws: &Workspace, slug: &str) -> Result<String>
 }
 
 /// Statically resolves the current [`SnippetVerifyStatus`] for `slug` without compiling
-/// or executing anything. Editing an upstream dependency immediately causes downstream
-/// snippets to resolve as [`SnippetVerifyStatus::Stale`].
+/// or executing anything. Editing an upstream dependency, included header, or active
+/// compiler immediately causes downstream snippets to resolve as [`SnippetVerifyStatus::Stale`].
 pub fn snippet_verify_status(ws: &Workspace, slug: &str) -> SnippetVerifyStatus {
+    snippet_verify_status_with_cxx(ws, slug, None)
+}
+
+/// [`snippet_verify_status`] with an optional explicit compiler override path.
+pub fn snippet_verify_status_with_cxx(
+    ws: &Workspace,
+    slug: &str,
+    cxx_override: Option<&Path>,
+) -> SnippetVerifyStatus {
     let Some(report) = load_snippet_verify_report(ws, slug) else {
         return SnippetVerifyStatus::Unverified;
     };
-    let Ok(current_hash) = compute_snippet_verify_hash(ws, slug) else {
+    let Ok(current_hash) = compute_snippet_verify_hash_with_cxx(ws, slug, cxx_override) else {
         return SnippetVerifyStatus::Stale;
     };
     if report.content_hash != current_hash {
+        return SnippetVerifyStatus::Stale;
+    }
+    if matches!(
+        report.status,
+        SnippetVerifyStatus::Passed | SnippetVerifyStatus::Failed
+    ) && !report_compiled_deps_fresh(&report)
+    {
         return SnippetVerifyStatus::Stale;
     }
     report.status
@@ -352,7 +472,17 @@ pub fn all_snippet_verify_statuses(
     let mut ctx = VerifyHashCtx::build(ws)?;
     for (slug, report) in cached_reports {
         let status = match ctx.compute_hash(&slug) {
-            Ok(current_hash) if current_hash == report.content_hash => report.status,
+            Ok(current_hash) if current_hash == report.content_hash => {
+                if matches!(
+                    report.status,
+                    SnippetVerifyStatus::Passed | SnippetVerifyStatus::Failed
+                ) && !report_compiled_deps_fresh(&report)
+                {
+                    SnippetVerifyStatus::Stale
+                } else {
+                    report.status
+                }
+            }
             _ => SnippetVerifyStatus::Stale,
         };
         map.insert(slug, status);
@@ -383,7 +513,7 @@ fn verify_snippet_inner(
     let meta = ws.load_snippet_meta(slug)?;
     let content_hash = match hash_ctx.as_deref_mut() {
         Some(ctx) => ctx.compute_hash(slug)?,
-        None => compute_snippet_verify_hash(ws, slug)?,
+        None => compute_snippet_verify_hash_with_cxx(ws, slug, opts.cxx_override.as_deref())?,
     };
 
     if !opts.force
@@ -393,6 +523,7 @@ fn verify_snippet_inner(
             cached.status,
             SnippetVerifyStatus::Passed | SnippetVerifyStatus::Failed
         )
+        && report_compiled_deps_fresh(&cached)
     {
         return Ok(cached);
     }
@@ -407,6 +538,7 @@ fn verify_snippet_inner(
             total_time_ms: 0,
             max_memory_kib: 0,
             cases: Vec::new(),
+            compiled_deps: None,
         };
         save_snippet_verify_report(ws, &report)?;
         return Ok(report);
@@ -429,6 +561,7 @@ fn verify_snippet_inner(
     };
 
     let mut cases = Vec::with_capacity(meta.verify.len());
+    let mut deps_collector = SnippetDepsCollector::new();
     let mut total_time_ms = 0u64;
     let mut max_memory_kib = 0u64;
     let mut any_real_failure = false;
@@ -445,6 +578,7 @@ fn verify_snippet_inner(
                 &snippets_inc,
                 &dep_salt,
                 &bundled_testlib,
+                &mut deps_collector,
             )?,
             SnippetVerifySpec::Problem { problem, adapter } => run_problem_verify(
                 ws,
@@ -457,6 +591,7 @@ fn verify_snippet_inner(
                 &snippets_inc,
                 &dep_salt,
                 &bundled_testlib,
+                &mut deps_collector,
             )?,
             SnippetVerifySpec::LibraryChecker { problem, adapter } => run_library_checker_verify(
                 ws,
@@ -469,6 +604,7 @@ fn verify_snippet_inner(
                 &snippets_inc,
                 &dep_salt,
                 &bundled_testlib,
+                &mut deps_collector,
             )?,
         };
         if !res.passed {
@@ -485,23 +621,33 @@ fn verify_snippet_inner(
 
     // Per review 1.4: network/fetch unavailability must never downgrade a previously
     // verified snippet to Failed. Preserve previous Passed status (and keep the valid
-    // cached report on disk when content_hash matches).
+    // cached report on disk when content_hash and compiled_deps match).
+    let prev_is_fresh_passed = previous_report.as_ref().is_some_and(|prev| {
+        prev.status == SnippetVerifyStatus::Passed
+            && prev.content_hash == content_hash
+            && report_compiled_deps_fresh(prev)
+    });
     let status = if any_real_failure {
         SnippetVerifyStatus::Failed
     } else if any_unavailable {
-        if let Some(prev) = &previous_report
-            && prev.status == SnippetVerifyStatus::Passed
+        if prev_is_fresh_passed {
+            SnippetVerifyStatus::Passed
+        } else if previous_report
+            .as_ref()
+            .is_some_and(|prev| prev.status == SnippetVerifyStatus::Passed)
         {
-            if prev.content_hash == content_hash {
-                SnippetVerifyStatus::Passed
-            } else {
-                SnippetVerifyStatus::Stale
-            }
+            SnippetVerifyStatus::Stale
         } else {
             SnippetVerifyStatus::Unverified
         }
     } else {
         SnippetVerifyStatus::Passed
+    };
+
+    let compiled_deps = if any_unavailable {
+        None
+    } else {
+        deps_collector.finish()
     };
 
     let report = SnippetVerifyReport {
@@ -512,12 +658,9 @@ fn verify_snippet_inner(
         total_time_ms,
         max_memory_kib,
         cases,
+        compiled_deps,
     };
-    let should_preserve_prev_disk = !any_real_failure
-        && any_unavailable
-        && previous_report.as_ref().is_some_and(|p| {
-            p.status == SnippetVerifyStatus::Passed && p.content_hash == content_hash
-        });
+    let should_preserve_prev_disk = !any_real_failure && any_unavailable && prev_is_fresh_passed;
     if !should_preserve_prev_disk {
         save_snippet_verify_report(ws, &report)?;
     }
@@ -534,7 +677,7 @@ pub fn verify_snippet_cascade(
         return Err(JudgeError::Storage(xcpc_storage::Error::ReadOnly));
     }
     check_id(slug).map_err(|e| JudgeError::Storage(e.into()))?;
-    let mut ctx = VerifyHashCtx::build(ws)?;
+    let mut ctx = VerifyHashCtx::build_with_cxx(ws, opts.cxx_override.as_deref())?;
     if !ctx.dag.direct.contains_key(slug) {
         return Err(JudgeError::Storage(xcpc_storage::Error::NotFound(format!(
             "snippet {slug:?}"
@@ -556,7 +699,7 @@ pub fn verify_all_snippets(
     if ws.is_read_only() {
         return Err(JudgeError::Storage(xcpc_storage::Error::ReadOnly));
     }
-    let mut ctx = VerifyHashCtx::build(ws)?;
+    let mut ctx = VerifyHashCtx::build_with_cxx(ws, opts.cxx_override.as_deref())?;
     let slugs: Vec<String> = ctx.dag.direct.keys().cloned().collect();
     // Topological sort of all snippets.
     let mut ordered = Vec::with_capacity(slugs.len());
@@ -631,6 +774,7 @@ fn run_self_verify(
     snippets_inc: &Path,
     dep_salt: &[u8],
     testlib: &ResolvedTestlib,
+    deps_collector: &mut SnippetDepsCollector,
 ) -> Result<SnippetVerifyCaseResult> {
     let rel = format!("snippets/{slug}/{file}");
     let abs = ws.resolve(&rel)?;
@@ -665,7 +809,10 @@ fn run_self_verify(
         &[snippets_inc.to_path_buf()],
         dep_salt,
     ) {
-        Ok(c) => c,
+        Ok(c) => {
+            deps_collector.record(c.compiled_deps.as_deref());
+            c
+        }
         Err(cf) => {
             return Ok(SnippetVerifyCaseResult {
                 kind: "self".to_owned(),
@@ -729,6 +876,7 @@ fn run_problem_verify(
     snippets_inc: &Path,
     dep_salt: &[u8],
     bundled_testlib: &ResolvedTestlib,
+    deps_collector: &mut SnippetDepsCollector,
 ) -> Result<SnippetVerifyCaseResult> {
     let adapter_rel = format!("snippets/{slug}/{adapter}");
     let adapter_abs = ws.resolve(&adapter_rel)?;
@@ -821,7 +969,10 @@ fn run_problem_verify(
         &[snippets_inc.to_path_buf()],
         dep_salt,
     ) {
-        Ok(c) => c.binary_path,
+        Ok(c) => {
+            deps_collector.record(c.compiled_deps.as_deref());
+            c.binary_path
+        }
         Err(cf) => {
             return Ok(SnippetVerifyCaseResult {
                 kind: "problem".to_owned(),
@@ -841,24 +992,25 @@ fn run_problem_verify(
 
     // Compile checker.
     let checker_spec = resolve_checker_spec(&prob_dir, &problem.meta)?;
-    let checker_bin = match compile_checker(cache, compiler, &checker_spec, &testlib) {
-        Ok(b) => b,
-        Err(msg) => {
-            return Ok(SnippetVerifyCaseResult {
-                kind: "problem".to_owned(),
-                target: problem_slug.to_owned(),
-                adapter: Some(adapter.to_owned()),
-                passed: false,
-                verdict: "JE".to_owned(),
-                time_ms: 0,
-                memory_kib: 0,
-                passed_cases: 0,
-                total_cases: test_pairs.len(),
-                message: Some(msg),
-                compile_stderr: None,
-            });
-        }
-    };
+    let checker_bin =
+        match compile_checker(cache, compiler, &checker_spec, &testlib, deps_collector) {
+            Ok(b) => b,
+            Err(msg) => {
+                return Ok(SnippetVerifyCaseResult {
+                    kind: "problem".to_owned(),
+                    target: problem_slug.to_owned(),
+                    adapter: Some(adapter.to_owned()),
+                    passed: false,
+                    verdict: "JE".to_owned(),
+                    time_ms: 0,
+                    memory_kib: 0,
+                    passed_cases: 0,
+                    total_cases: test_pairs.len(),
+                    message: Some(msg),
+                    compile_stderr: None,
+                });
+            }
+        };
 
     let limits = effective_run_limits(ws, problem_slug, None)?;
     run_adapter_on_cases(
@@ -877,6 +1029,7 @@ fn compile_checker(
     compiler: &DetectedCompiler,
     spec: &CheckerSpec,
     testlib: &ResolvedTestlib,
+    deps_collector: &mut SnippetDepsCollector,
 ) -> std::result::Result<PathBuf, String> {
     match spec {
         CheckerSpec::Builtin(name) => {
@@ -892,7 +1045,10 @@ fn compile_checker(
                 None,
                 testlib,
             )
-            .map(|c| c.binary_path)
+            .map(|c| {
+                deps_collector.record(c.compiled_deps.as_deref());
+                c.binary_path
+            })
             .map_err(|cf| format!("checker compile failed: {}", cf.stderr))
         }
         CheckerSpec::Custom { path, display_name } => {
@@ -909,7 +1065,10 @@ fn compile_checker(
                 Some(path),
                 testlib,
             )
-            .map(|c| c.binary_path)
+            .map(|c| {
+                deps_collector.record(c.compiled_deps.as_deref());
+                c.binary_path
+            })
             .map_err(|cf| format!("checker compile failed: {}", cf.stderr))
         }
     }
@@ -1085,6 +1244,7 @@ fn run_library_checker_verify(
     snippets_inc: &Path,
     dep_salt: &[u8],
     bundled_testlib: &ResolvedTestlib,
+    deps_collector: &mut SnippetDepsCollector,
 ) -> Result<SnippetVerifyCaseResult> {
     let adapter_rel = format!("snippets/{slug}/{adapter}");
     let adapter_abs = ws.resolve(&adapter_rel)?;
@@ -1449,7 +1609,10 @@ fn run_library_checker_verify(
         &[snippets_inc.to_path_buf()],
         dep_salt,
     ) {
-        Ok(c) => c.binary_path,
+        Ok(c) => {
+            deps_collector.record(c.compiled_deps.as_deref());
+            c.binary_path
+        }
         Err(cf) => {
             return Ok(SnippetVerifyCaseResult {
                 kind: "library_checker".to_owned(),
@@ -2139,6 +2302,7 @@ int main(int argc, char** argv) {
             total_time_ms: 10,
             max_memory_kib: 1024,
             cases: Vec::new(),
+            compiled_deps: Some(Vec::new()),
         };
         save_snippet_verify_report(&ws, &seeded).unwrap();
 
@@ -2206,6 +2370,7 @@ int main(int argc, char** argv) {
                 total_time_ms: 1,
                 max_memory_kib: 1024,
                 cases: Vec::new(),
+                compiled_deps: Some(Vec::new()),
             };
             save_snippet_verify_report(&ws, &report).unwrap();
         }
@@ -2274,9 +2439,225 @@ int main(int argc, char** argv) {
             total_time_ms: 0,
             max_memory_kib: 0,
             cases: Vec::new(),
+            compiled_deps: Some(Vec::new()),
         };
         let err_save = save_snippet_verify_report(&ws_ro, &dummy_report).unwrap_err();
         assert_eq!(err_save.code(), "read_only");
         assert!(!dir.path().join(".xcpc/snippet-verify").exists());
+    }
+
+    #[test]
+    fn snippet_local_header_mutation_and_legacy_report_invalidate_freshness() {
+        if crate::toolchain::detect_toolchain(None).active.is_none() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let ws = xcpc_storage::init_workspace(dir.path()).unwrap();
+        let meta = xcpc_domain::SnippetMeta {
+            title: "Header Dep Snippet".into(),
+            verify: vec![SnippetVerifySpec::SelfTest {
+                file: "verify.cpp".into(),
+            }],
+            ..Default::default()
+        };
+        ws.create_snippet(
+            "hdr-snip",
+            &meta,
+            Some("#pragma once\n#include \"helper.hpp\"\ninline int compute_val(int x) { return x + helper_bias(); }\n"),
+            None,
+        )
+        .unwrap();
+        ws.write(
+            "snippets/hdr-snip/helper.hpp",
+            b"#pragma once\ninline int helper_bias() { return 10; }\n",
+        )
+        .unwrap();
+        ws.write(
+            "snippets/hdr-snip/verify.cpp",
+            br#"#include <cassert>
+#include "code.hpp"
+int main() {
+    assert(compute_val(5) == 15);
+    return 0;
+}
+"#,
+        )
+        .unwrap();
+
+        let cache = tempfile::tempdir().unwrap();
+        let opts = SnippetVerifyOptions {
+            cache_dir: Some(cache.path().to_path_buf()),
+            ..Default::default()
+        };
+        let first = verify_snippet(&ws, "hdr-snip", &opts).unwrap();
+        assert_eq!(first.status, SnippetVerifyStatus::Passed);
+        let deps = first
+            .compiled_deps
+            .as_ref()
+            .expect("snippet verify report must record compiled_deps");
+        assert!(
+            deps.iter().any(|d| d.path.ends_with("helper.hpp")),
+            "compiled_deps should include sibling local header: {deps:#?}"
+        );
+        assert_eq!(
+            snippet_verify_status(&ws, "hdr-snip"),
+            SnippetVerifyStatus::Passed
+        );
+        assert_eq!(
+            all_snippet_verify_statuses(&ws).unwrap()["hdr-snip"],
+            SnippetVerifyStatus::Passed
+        );
+
+        // Cache hit when nothing changed.
+        let cached = verify_snippet(&ws, "hdr-snip", &opts).unwrap();
+        assert_eq!(cached.status, SnippetVerifyStatus::Passed);
+        assert_eq!(cached.verified_at_epoch_secs, first.verified_at_epoch_secs);
+
+        // Mutating sibling local header must mark status Stale and force re-run without --force.
+        ws.write(
+            "snippets/hdr-snip/helper.hpp",
+            b"#pragma once\ninline int helper_bias() { return 999; }\n",
+        )
+        .unwrap();
+        assert_eq!(
+            snippet_verify_status(&ws, "hdr-snip"),
+            SnippetVerifyStatus::Stale
+        );
+        assert_eq!(
+            all_snippet_verify_statuses(&ws).unwrap()["hdr-snip"],
+            SnippetVerifyStatus::Stale
+        );
+
+        let rerun = verify_snippet(&ws, "hdr-snip", &opts).unwrap();
+        assert_eq!(
+            rerun.status,
+            SnippetVerifyStatus::Failed,
+            "mutated local header must bypass cache without --force and re-execute"
+        );
+
+        // Restore header and pass again, then strip `compiled_deps` to simulate a legacy report.
+        ws.write(
+            "snippets/hdr-snip/helper.hpp",
+            b"#pragma once\ninline int helper_bias() { return 10; }\n",
+        )
+        .unwrap();
+        let passed_again = verify_snippet(&ws, "hdr-snip", &opts).unwrap();
+        assert_eq!(passed_again.status, SnippetVerifyStatus::Passed);
+
+        let report_path = snippet_verify_report_path(&ws, "hdr-snip");
+        let mut val: serde_json::Value =
+            serde_json::from_slice(&fs::read(&report_path).unwrap()).unwrap();
+        val.as_object_mut().unwrap().remove("compiled_deps");
+        fs::write(&report_path, serde_json::to_vec_pretty(&val).unwrap()).unwrap();
+
+        let legacy = load_snippet_verify_report(&ws, "hdr-snip")
+            .expect("legacy snippet report must deserialize cleanly");
+        assert!(legacy.compiled_deps.is_none());
+        assert_eq!(
+            snippet_verify_status(&ws, "hdr-snip"),
+            SnippetVerifyStatus::Stale
+        );
+        assert_eq!(
+            all_snippet_verify_statuses(&ws).unwrap()["hdr-snip"],
+            SnippetVerifyStatus::Stale
+        );
+    }
+
+    #[test]
+    fn snippet_verify_compiler_switch_invalidates_hash_and_triggers_rerun() {
+        let tc = crate::toolchain::detect_toolchain(None);
+        let Some(compiler_a) = tc.active else {
+            return;
+        };
+        let _wrapper_dir = tempfile::tempdir().unwrap();
+        let compiler_b_path: PathBuf =
+            if let Some(other) = tc.compilers.iter().find(|c| c.path != compiler_a.path) {
+                PathBuf::from(&other.path)
+            } else {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let p = _wrapper_dir.path().join("alt-snippet-cxx");
+                    fs::write(
+                        &p,
+                        format!("#!/bin/sh\nexec \"{}\" \"$@\"\n", compiler_a.path),
+                    )
+                    .unwrap();
+                    let mut perms = fs::metadata(&p).unwrap().permissions();
+                    perms.set_mode(0o755);
+                    fs::set_permissions(&p, perms).unwrap();
+                    p
+                }
+                #[cfg(not(unix))]
+                {
+                    return;
+                }
+            };
+
+        let dir = tempfile::tempdir().unwrap();
+        let ws = xcpc_storage::init_workspace(dir.path()).unwrap();
+        let meta = xcpc_domain::SnippetMeta {
+            title: "Compiler Switch".into(),
+            verify: vec![SnippetVerifySpec::SelfTest {
+                file: "verify.cpp".into(),
+            }],
+            ..Default::default()
+        };
+        ws.create_snippet(
+            "cc-snip",
+            &meta,
+            Some("#pragma once\ninline int double_it(int x) { return x * 2; }\n"),
+            None,
+        )
+        .unwrap();
+        ws.write(
+            "snippets/cc-snip/verify.cpp",
+            b"#include <cassert>\n#include \"code.hpp\"\nint main() { assert(double_it(21) == 42); return 0; }\n",
+        )
+        .unwrap();
+
+        let compiler_a_path = PathBuf::from(&compiler_a.path);
+        let hash_a =
+            compute_snippet_verify_hash_with_cxx(&ws, "cc-snip", Some(&compiler_a_path)).unwrap();
+        let hash_b =
+            compute_snippet_verify_hash_with_cxx(&ws, "cc-snip", Some(&compiler_b_path)).unwrap();
+        assert_ne!(
+            hash_a, hash_b,
+            "switching compiler identity must change snippet verification hash"
+        );
+
+        let cache = tempfile::tempdir().unwrap();
+        let opts_a = SnippetVerifyOptions {
+            cxx_override: Some(compiler_a_path.clone()),
+            cache_dir: Some(cache.path().to_path_buf()),
+            ..Default::default()
+        };
+        let run_a = verify_snippet(&ws, "cc-snip", &opts_a).unwrap();
+        assert_eq!(run_a.status, SnippetVerifyStatus::Passed);
+        assert_eq!(run_a.content_hash, hash_a);
+        assert_eq!(
+            snippet_verify_status_with_cxx(&ws, "cc-snip", Some(&compiler_a_path)),
+            SnippetVerifyStatus::Passed
+        );
+        assert_eq!(
+            snippet_verify_status_with_cxx(&ws, "cc-snip", Some(&compiler_b_path)),
+            SnippetVerifyStatus::Stale
+        );
+
+        let opts_b = SnippetVerifyOptions {
+            cxx_override: Some(compiler_b_path.clone()),
+            cache_dir: Some(cache.path().to_path_buf()),
+            ..Default::default()
+        };
+        let run_b = verify_snippet(&ws, "cc-snip", &opts_b).unwrap();
+        assert_eq!(run_b.status, SnippetVerifyStatus::Passed);
+        assert_eq!(
+            run_b.content_hash, hash_b,
+            "switching compiler must trigger re-verification without --force and record new hash"
+        );
+        assert_eq!(
+            snippet_verify_status_with_cxx(&ws, "cc-snip", Some(&compiler_b_path)),
+            SnippetVerifyStatus::Passed
+        );
     }
 }
