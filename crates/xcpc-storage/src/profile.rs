@@ -31,9 +31,6 @@ pub const WORKSPACE_THEME_REL_PATH: &str = ".xcpc/theme.toml";
 /// Workspace-relative directory for strictly local, gitignored derived caches.
 pub const WORKSPACE_CACHE_DIR: &str = ".xcpc/cache";
 
-/// Workspace-relative path of the idempotent VP migration marker (`.xcpc/cache/vp-migrated.json`).
-pub const WORKSPACE_VP_MIGRATED_REL_PATH: &str = ".xcpc/cache/vp-migrated.json";
-
 /// Current schema version for `.xcpc/profile.toml` and `.xcpc/info.toml`.
 pub const WORKSPACE_CONFIG_SCHEMA_VERSION: u32 = 1;
 

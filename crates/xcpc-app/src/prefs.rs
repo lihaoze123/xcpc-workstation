@@ -236,6 +236,16 @@ fn decayed_frecency(rec: FrecencyRecord, now_secs: u64) -> f64 {
     rec.score * 0.5_f64.powf(elapsed / FRECENCY_HALF_LIFE_SECS)
 }
 
+/// Loads the persisted `cxxOverride` compiler path from `<data_dir>/prefs.json`, if set.
+pub fn load_cxx_override(data_dir: Option<&Path>) -> Option<PathBuf> {
+    StoredPrefs::load(data_dir)
+        .app
+        .cxx_override
+        .map(|raw| raw.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+}
+
 fn prefs_file(data_dir: &Path) -> PathBuf {
     data_dir.join("prefs.json")
 }

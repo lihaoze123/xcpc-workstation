@@ -2191,48 +2191,50 @@ fn phase11d_training_practice_vp_mcp_tools_and_read_only() {
     let info_svc =
         xcpc_info::InfoService::open(data_dir.path().join(xcpc_info::DB_FILENAME)).unwrap();
     let board_summary = info_svc.import_local_board(&srk_path).unwrap();
-    let vp_session = info_svc
-        .start_vp(
-            &board_summary.id,
-            "SoloVP",
-            false,
-            xcpc_info::BoardRuleSet::Icpc,
-        )
-        .unwrap();
+    let ws = xcpc_storage::Workspace::open(ws_dir.path(), false).unwrap();
+    let vp_session = xcpc_app::vp_store::start_vp(
+        &ws,
+        &info_svc,
+        &board_summary.id,
+        "SoloVP",
+        false,
+        xcpc_info::BoardRuleSet::Icpc,
+    )
+    .unwrap();
     // Run 1: A WA at 15 min
-    info_svc
-        .add_vp_run(
-            &vp_session.id,
-            0,
-            15 * 60,
-            xcpc_info::BoardRunStatus::Wa,
-            None,
-            None,
-        )
-        .unwrap();
+    xcpc_app::vp_store::add_vp_run(
+        &ws,
+        &vp_session.id,
+        0,
+        15 * 60,
+        xcpc_info::BoardRunStatus::Wa,
+        None,
+        None,
+    )
+    .unwrap();
     // Run 2: A AC at 25 min
-    info_svc
-        .add_vp_run(
-            &vp_session.id,
-            0,
-            25 * 60,
-            xcpc_info::BoardRunStatus::Ac,
-            None,
-            None,
-        )
-        .unwrap();
+    xcpc_app::vp_store::add_vp_run(
+        &ws,
+        &vp_session.id,
+        0,
+        25 * 60,
+        xcpc_info::BoardRunStatus::Ac,
+        None,
+        None,
+    )
+    .unwrap();
     // Run 3: B WA at 90 min (unsolved)
-    info_svc
-        .add_vp_run(
-            &vp_session.id,
-            1,
-            90 * 60,
-            xcpc_info::BoardRunStatus::Wa,
-            None,
-            None,
-        )
-        .unwrap();
-    info_svc.finish_vp(&vp_session.id, Some(18_000)).unwrap();
+    xcpc_app::vp_store::add_vp_run(
+        &ws,
+        &vp_session.id,
+        1,
+        90 * 60,
+        xcpc_info::BoardRunStatus::Wa,
+        None,
+        None,
+    )
+    .unwrap();
+    xcpc_app::vp_store::finish_vp(&ws, &info_svc, &vp_session.id, Some(18_000)).unwrap();
 
     // Seed `oj_sync.db` with submissions (AC + WA) and contests (upcoming + finished).
     let mut sync_db = xcpc_sync::SyncDb::open(data_dir.path()).unwrap();

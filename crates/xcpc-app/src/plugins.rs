@@ -2574,9 +2574,9 @@ impl State {
             return JsonReportResultJs::err("no_workspace", "no workspace is open");
         };
 
-        let ctx = match build_export_context(&ws, kind, id) {
+        let ctx = match build_export_context(&ws, kind, id, ExportPdfSource::CachedBuildFile) {
             Ok(c) => c,
-            Err(err) => return JsonReportResultJs::err("not_found", err),
+            Err(err) => return JsonReportResultJs::err("not_found", err.to_string()),
         };
 
         let pm = PluginManager::new(&dir);
@@ -2652,15 +2652,44 @@ impl WorkspaceWriter for TrackingWorkspaceWriter {
     }
 }
 
-fn build_problem_export_context(ws: &Workspace, id: &str) -> Result<ExportContext, String> {
-    let problem = ws.load_problem(id).map_err(|e| e.to_string())?;
+/// Policy for attaching PDF data to an [`ExportContext`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExportPdfSource {
+    /// Do not include PDF bytes.
+    None,
+    /// Attach pre-compiled base64-encoded PDF bytes (e.g. live-compiled by CLI `--with-pdf`).
+    Provided(String),
+    /// Look up a cached PDF at `<workspace>/build/<id>.pdf` if present (desktop exporter path).
+    CachedBuildFile,
+}
+
+fn resolve_export_pdf_base64(ws: &Workspace, id: &str, pdf: ExportPdfSource) -> Option<String> {
+    match pdf {
+        ExportPdfSource::None => None,
+        ExportPdfSource::Provided(b64) => Some(b64),
+        ExportPdfSource::CachedBuildFile => {
+            let pdf_path = ws.root().join("build").join(format!("{id}.pdf"));
+            std::fs::read(&pdf_path)
+                .ok()
+                .map(|b| base64::engine::general_purpose::STANDARD.encode(b))
+        }
+    }
+}
+
+/// Builds an [`ExportContext`] for a single workspace problem.
+pub fn build_problem_export_context(
+    ws: &Workspace,
+    id: &str,
+    pdf: ExportPdfSource,
+) -> Result<ExportContext, xcpc_storage::Error> {
+    let problem = ws.load_problem(id)?;
+    let metadata = serde_json::to_value(&problem.meta).unwrap_or_else(|_| serde_json::json!({}));
     let lang = problem.default_language();
-    let stmt_rel = problem
+    let statement_md = problem
         .statement(lang)
-        .map(|s| s.file.path.clone())
-        .unwrap_or_else(|| format!("{}/statement.md", problem.dir));
-    let statement_md = ws.read_text(&stmt_rel).ok();
-    let editorial_md = ws.read_text(&format!("{}/editorial.md", problem.dir)).ok();
+        .or_else(|| problem.statements.first())
+        .map(|s| s.file.text.clone());
+    let editorial_md = problem.editorial.as_ref().map(|e| e.text.clone());
     let samples = problem
         .samples
         .iter()
@@ -2668,21 +2697,11 @@ fn build_problem_export_context(ws: &Workspace, id: &str) -> Result<ExportContex
             input: s.input.clone(),
             output: s.output.clone(),
         })
-        .collect::<Vec<_>>();
-    let pdf_path = ws.root().join("build").join(format!("{id}.pdf"));
-    let pdf_base64 = std::fs::read(&pdf_path)
-        .ok()
-        .map(|b| base64::engine::general_purpose::STANDARD.encode(b));
-    let metadata = serde_json::json!({
-        "tags": problem.meta.tags,
-        "difficulty": problem.meta.difficulty,
-        "author": problem.meta.author,
-        "time_limit": problem.meta.limits.time,
-        "memory_limit": problem.meta.limits.memory,
-    });
+        .collect();
+    let pdf_base64 = resolve_export_pdf_base64(ws, id, pdf);
     Ok(ExportContext {
         kind: "problem".to_owned(),
-        id: id.to_owned(),
+        id: problem.id,
         title: problem.meta.title,
         metadata,
         statement_md,
@@ -2693,39 +2712,258 @@ fn build_problem_export_context(ws: &Workspace, id: &str) -> Result<ExportContex
     })
 }
 
-fn build_export_context(ws: &Workspace, kind: &str, id: &str) -> Result<ExportContext, String> {
+/// Builds an [`ExportContext`] for a workspace contest, propagating any missing child problem error.
+pub fn build_contest_export_context(
+    ws: &Workspace,
+    id: &str,
+    pdf: ExportPdfSource,
+) -> Result<ExportContext, xcpc_storage::Error> {
+    let contest = ws.load_contest(id)?;
+    let metadata = serde_json::to_value(&contest.meta).unwrap_or_else(|_| serde_json::json!({}));
+    let mut problems = Vec::with_capacity(contest.meta.problems.len());
+    for item in &contest.meta.problems {
+        problems.push(build_problem_export_context(
+            ws,
+            &item.id,
+            ExportPdfSource::None,
+        )?);
+    }
+    let pdf_base64 = resolve_export_pdf_base64(ws, id, pdf);
+    Ok(ExportContext {
+        kind: "contest".to_owned(),
+        id: contest.id,
+        title: contest.meta.name,
+        metadata,
+        statement_md: None,
+        editorial_md: None,
+        samples: None,
+        pdf_base64,
+        problems: Some(problems),
+    })
+}
+
+/// Builds an [`ExportContext`] for either `"problem"` or `"contest"`.
+pub fn build_export_context(
+    ws: &Workspace,
+    kind: &str,
+    id: &str,
+    pdf: ExportPdfSource,
+) -> Result<ExportContext, xcpc_storage::Error> {
     if kind.eq_ignore_ascii_case("contest") {
-        let contest = ws.load_contest(id).map_err(|e| e.to_string())?;
-        let mut problems = Vec::with_capacity(contest.meta.problems.len());
-        for item in &contest.meta.problems {
-            if let Ok(p_ctx) = build_problem_export_context(ws, &item.id) {
-                problems.push(p_ctx);
+        build_contest_export_context(ws, id, pdf)
+    } else {
+        build_problem_export_context(ws, id, pdf)
+    }
+}
+
+// ---- Headless Plugin Management Helpers (shared by CLI and app layer) ------------------
+
+/// Classified install target for `xcpc plugin install <target>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PluginInstallTarget {
+    Directory(PathBuf),
+    ZipFile(PathBuf),
+    RepoPluginId(String),
+}
+
+/// Classifies a plugin install target string into a local directory, zip archive, or repo plugin ID.
+pub fn classify_plugin_install_target(target: &str) -> xcpc_plugin::Result<PluginInstallTarget> {
+    let candidate = Path::new(target);
+    if candidate.exists() {
+        if candidate.is_dir() {
+            Ok(PluginInstallTarget::Directory(candidate.to_path_buf()))
+        } else if candidate.is_file() {
+            Ok(PluginInstallTarget::ZipFile(candidate.to_path_buf()))
+        } else {
+            Err(xcpc_plugin::PluginError::InvalidPackage(format!(
+                "plugin path is not a directory or file: {target}"
+            )))
+        }
+    } else if target.contains('/')
+        || target.contains('\\')
+        || target.starts_with('.')
+        || target.ends_with(".zip")
+    {
+        Err(xcpc_plugin::PluginError::InvalidPackage(format!(
+            "plugin path does not exist: {target}"
+        )))
+    } else {
+        Ok(PluginInstallTarget::RepoPluginId(target.to_owned()))
+    }
+}
+
+pub fn list_plugins(data_dir: &Path) -> xcpc_plugin::Result<Vec<xcpc_plugin::InstalledPlugin>> {
+    PluginManager::new(data_dir).list_plugins()
+}
+
+pub fn install_plugin_target(
+    data_dir: &Path,
+    target: &str,
+) -> xcpc_plugin::Result<xcpc_plugin::InstalledPlugin> {
+    let pm = PluginManager::new(data_dir);
+    match classify_plugin_install_target(target)? {
+        PluginInstallTarget::Directory(dir) => pm.install_from_dir(&dir),
+        PluginInstallTarget::ZipFile(zip) => pm.install_from_zip(&zip),
+        PluginInstallTarget::RepoPluginId(id) => pm.install_from_repos(&id, &UreqHttpClient::new()),
+    }
+}
+
+pub fn uninstall_plugin(data_dir: &Path, id: &str) -> xcpc_plugin::Result<bool> {
+    PluginManager::new(data_dir).uninstall_plugin(id)
+}
+
+pub fn set_plugin_enabled(data_dir: &Path, id: &str, enabled: bool) -> xcpc_plugin::Result<()> {
+    PluginManager::new(data_dir).set_enabled(id, enabled)
+}
+
+pub fn trust_plugin(data_dir: &Path, id: &str) -> xcpc_plugin::Result<()> {
+    PluginManager::new(data_dir).trust_plugin(id)
+}
+
+pub fn export_builtin_plugin_copy(data_dir: &Path, id: &str) -> xcpc_plugin::Result<PathBuf> {
+    PluginManager::new(data_dir).export_builtin_copy(id)
+}
+
+pub fn link_plugin_dir(
+    data_dir: &Path,
+    dir: &Path,
+) -> xcpc_plugin::Result<xcpc_plugin::InstalledPlugin> {
+    PluginManager::new(data_dir).link_plugin_dir(dir)
+}
+
+pub fn unlink_plugin(data_dir: &Path, id: &str) -> xcpc_plugin::Result<bool> {
+    PluginManager::new(data_dir).unlink_plugin(id)
+}
+
+pub fn list_plugin_repos(
+    data_dir: &Path,
+) -> xcpc_plugin::Result<Vec<xcpc_plugin::PluginRepoConfig>> {
+    PluginManager::new(data_dir).list_repos()
+}
+
+pub fn fetch_plugin_repo_catalogs(
+    data_dir: &Path,
+) -> xcpc_plugin::Result<xcpc_plugin::AggregatedRepoCatalog> {
+    PluginManager::new(data_dir).fetch_all_repo_catalogs(&UreqHttpClient::new())
+}
+
+pub fn add_plugin_repo(
+    data_dir: &Path,
+    url: &str,
+    name: Option<String>,
+) -> xcpc_plugin::Result<()> {
+    PluginManager::new(data_dir).add_repo(url, name)
+}
+
+pub fn remove_plugin_repo(data_dir: &Path, url: &str) -> xcpc_plugin::Result<bool> {
+    PluginManager::new(data_dir).remove_repo(url)
+}
+
+pub fn list_plugin_template_mounts(data_dir: &Path) -> Vec<xcpc_engine::PluginMount> {
+    PluginManager::new(data_dir).list_plugin_template_mounts()
+}
+
+pub fn run_plugin_exporter(
+    data_dir: &Path,
+    plugin_id: &str,
+    exporter_id: &str,
+    ctx: &ExportContext,
+) -> xcpc_plugin::Result<xcpc_plugin::ExportOutput> {
+    PluginManager::new(data_dir).run_exporter(plugin_id, exporter_id, ctx)
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct WorkspacePluginSyncFailure {
+    pub id: String,
+    pub code: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct WorkspacePluginSyncOutcome {
+    pub active: bool,
+    pub added_repos: Vec<String>,
+    pub installed: Vec<String>,
+    pub trusted: Vec<String>,
+    pub pending_trust: Vec<String>,
+    pub failed: Vec<WorkspacePluginSyncFailure>,
+    pub had_missing_plugins: bool,
+}
+
+#[derive(Debug)]
+pub enum WorkspacePluginSyncError {
+    InvalidProfile(String),
+    Plugin(xcpc_plugin::PluginError),
+}
+
+impl From<xcpc_plugin::PluginError> for WorkspacePluginSyncError {
+    fn from(e: xcpc_plugin::PluginError) -> Self {
+        Self::Plugin(e)
+    }
+}
+
+/// Installs missing repos and plugins declared in `.xcpc/profile.toml`.
+pub fn sync_workspace_plugins(
+    ws: &Workspace,
+    data_dir: &Path,
+    trust: bool,
+) -> Result<WorkspacePluginSyncOutcome, WorkspacePluginSyncError> {
+    let diff = crate::workspace_config::compute_missing_extensions(ws, data_dir)
+        .map_err(WorkspacePluginSyncError::InvalidProfile)?;
+
+    let pm = PluginManager::new(data_dir);
+    let mut added_repos = Vec::new();
+    for repo in &diff.missing_repos {
+        let name = (!repo.name.trim().is_empty()).then(|| repo.name.clone());
+        pm.add_repo(&repo.url, name)?;
+        added_repos.push(repo.url.clone());
+    }
+
+    let http = UreqHttpClient::new();
+    let mut installed = Vec::new();
+    let mut trusted = Vec::new();
+    let mut pending_trust = Vec::new();
+    let mut failed = Vec::new();
+    let had_missing_plugins = !diff.missing_plugins.is_empty();
+
+    for plugin in &diff.missing_plugins {
+        match pm.install_from_repos(&plugin.id, &http) {
+            Ok(item) => {
+                let pid = item.manifest.id.clone();
+                if item.pending_trust {
+                    if trust {
+                        pm.trust_plugin(&pid)?;
+                        trusted.push(pid.clone());
+                        if !plugin.enabled {
+                            let _ = pm.set_enabled(&pid, false);
+                        }
+                    } else {
+                        pending_trust.push(pid.clone());
+                    }
+                } else if !plugin.enabled {
+                    let _ = pm.set_enabled(&pid, false);
+                }
+                installed.push(pid);
+            }
+            Err(e) => {
+                failed.push(WorkspacePluginSyncFailure {
+                    id: plugin.id.clone(),
+                    code: e.code().to_owned(),
+                    message: e.to_string(),
+                });
             }
         }
-        let pdf_path = ws.root().join("build").join(format!("{id}.pdf"));
-        let pdf_base64 = std::fs::read(&pdf_path)
-            .ok()
-            .map(|b| base64::engine::general_purpose::STANDARD.encode(b));
-        let metadata = serde_json::json!({
-            "location": contest.meta.location,
-            "date": contest.meta.date,
-            "author": contest.meta.author,
-            "frozen": contest.meta.frozen,
-        });
-        Ok(ExportContext {
-            kind: "contest".to_owned(),
-            id: id.to_owned(),
-            title: contest.meta.name,
-            metadata,
-            statement_md: None,
-            editorial_md: None,
-            samples: None,
-            pdf_base64,
-            problems: Some(problems),
-        })
-    } else {
-        build_problem_export_context(ws, id)
     }
+
+    Ok(WorkspacePluginSyncOutcome {
+        active: diff.active,
+        added_repos,
+        installed,
+        trusted,
+        pending_trust,
+        failed,
+        had_missing_plugins,
+    })
 }
 
 // ---- Phase 4D: Synchronous Plugin KV Bridge & `notify` Hot Reload Watcher --------------
@@ -3269,5 +3507,126 @@ mod tests {
 
         let ids = extract_changed_plugin_ids(&data_dir, &links, &changed_paths);
         assert_eq!(ids, vec!["dev-tool", "graph-editor", "math-bitwise"]);
+    }
+
+    #[test]
+    fn build_problem_export_context_unifies_metadata_language_and_pdf_modes() {
+        let tmp = tempfile::tempdir().unwrap();
+        xcpc_storage::init_workspace(tmp.path()).unwrap();
+        let ws = Workspace::open(tmp.path(), false).unwrap();
+        let opts = CreateProblemOptions {
+            sources: vec![ProblemSource {
+                platform: "codeforces".to_owned(),
+                id: "1000A".to_owned(),
+                url: Some("https://codeforces.com/problemset/problem/1000/A".to_owned()),
+                difficulty: None,
+            }],
+            tags: vec!["dp".to_owned(), "greedy".to_owned()],
+            difficulty: Some(xcpc_domain::Difficulty::Medium),
+        };
+        ws.create_problem_with_options("p1", "Problem One", &opts)
+            .unwrap();
+        ws.write("problems/p1/editorial.md", b"## Editorial\nUse DP.")
+            .unwrap();
+        ws.write("problems/p1/samples/01.in", b"1 2\n").unwrap();
+        ws.write("problems/p1/samples/01.out", b"3\n").unwrap();
+
+        let ctx_none =
+            build_problem_export_context(&ws, "p1", ExportPdfSource::None).expect("context");
+        assert_eq!(ctx_none.kind, "problem");
+        assert_eq!(ctx_none.id, "p1");
+        assert_eq!(ctx_none.title, "Problem One");
+        assert!(ctx_none.statement_md.is_some());
+        assert_eq!(
+            ctx_none.editorial_md.as_deref(),
+            Some("## Editorial\nUse DP.")
+        );
+        assert_eq!(ctx_none.samples.as_ref().map(Vec::len), Some(1));
+        assert!(ctx_none.pdf_base64.is_none());
+        assert_eq!(
+            ctx_none.metadata["tags"],
+            serde_json::json!(["dp", "greedy"])
+        );
+        assert_eq!(ctx_none.metadata["source"][0]["platform"], "codeforces");
+        assert!(ctx_none.metadata.get("limits").is_some());
+
+        let ctx_provided = build_problem_export_context(
+            &ws,
+            "p1",
+            ExportPdfSource::Provided("JVBERi0=".to_owned()),
+        )
+        .expect("provided pdf");
+        assert_eq!(ctx_provided.pdf_base64.as_deref(), Some("JVBERi0="));
+
+        std::fs::create_dir_all(ws.root().join("build")).unwrap();
+        std::fs::write(ws.root().join("build/p1.pdf"), b"%PDF-1.7").unwrap();
+        let ctx_cached = build_problem_export_context(&ws, "p1", ExportPdfSource::CachedBuildFile)
+            .expect("cached pdf");
+        assert_eq!(
+            ctx_cached.pdf_base64.as_deref(),
+            Some(
+                base64::engine::general_purpose::STANDARD
+                    .encode(b"%PDF-1.7")
+                    .as_str()
+            )
+        );
+    }
+
+    #[test]
+    fn build_contest_export_context_includes_children_and_propagates_missing_problem() {
+        let tmp = tempfile::tempdir().unwrap();
+        xcpc_storage::init_workspace(tmp.path()).unwrap();
+        let ws = Workspace::open(tmp.path(), false).unwrap();
+        ws.create_problem("p1", "Alpha").unwrap();
+        ws.write(
+            "contests/c1/contest.toml",
+            b"name = \"Round 1\"\n\n[[problem]]\nlabel = \"A\"\nid = \"p1\"\n",
+        )
+        .unwrap();
+
+        let ctx = build_export_context(&ws, "contest", "c1", ExportPdfSource::None)
+            .expect("contest context");
+        assert_eq!(ctx.kind, "contest");
+        assert_eq!(ctx.id, "c1");
+        assert_eq!(ctx.title, "Round 1");
+        assert_eq!(ctx.metadata["problem"][0]["id"], "p1");
+        let children = ctx.problems.expect("child problems");
+        assert_eq!(children.len(), 1);
+        assert_eq!(children[0].id, "p1");
+        assert!(children[0].pdf_base64.is_none());
+
+        // Strict contest error policy: a missing child problem must fail rather than be silently skipped.
+        ws.write(
+            "contests/c1/contest.toml",
+            b"name = \"Round 1\"\n\n[[problem]]\nlabel = \"A\"\nid = \"missing-problem\"\n",
+        )
+        .unwrap();
+        let err = build_contest_export_context(&ws, "c1", ExportPdfSource::None)
+            .expect_err("missing child problem should error");
+        assert_eq!(err.code(), "not_found");
+    }
+
+    #[test]
+    fn classify_plugin_install_target_distinguishes_dir_file_missing_path_and_repo_id() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("my-plugin");
+        std::fs::create_dir_all(&dir).unwrap();
+        let zip = tmp.path().join("my-plugin.zip");
+        std::fs::write(&zip, b"PK").unwrap();
+
+        assert_eq!(
+            classify_plugin_install_target(dir.to_str().unwrap()).unwrap(),
+            PluginInstallTarget::Directory(dir)
+        );
+        assert_eq!(
+            classify_plugin_install_target(zip.to_str().unwrap()).unwrap(),
+            PluginInstallTarget::ZipFile(zip)
+        );
+        assert_eq!(
+            classify_plugin_install_target("community-plugin").unwrap(),
+            PluginInstallTarget::RepoPluginId("community-plugin".to_owned())
+        );
+        assert!(classify_plugin_install_target("./nonexistent-plugin").is_err());
+        assert!(classify_plugin_install_target("missing.zip").is_err());
     }
 }

@@ -4,25 +4,15 @@
 use std::collections::HashSet;
 
 use serde_json::{Map, Value, json};
-use xcpc_info::InfoService;
-use xcpc_storage::NoteLinks;
+use xcpc_storage::{NoteLinks, Workspace};
 
 use super::core::{ToolErr, fail, opt_str, reject_unknown_keys, req_str, structured};
-use super::info_mcp::{opt_usize, resolve_info_db_path};
+use super::info_mcp::opt_usize;
 use super::{ToolCallOutcome, ToolDispatcher};
 
-/// The VP sessions of a `contest:<id>` link (empty without `info.db`).
-pub fn link_sessions(link: Option<&str>) -> HashSet<String> {
-    let Ok(path) = resolve_info_db_path() else {
-        return HashSet::new();
-    };
-    if !path.exists() {
-        return HashSet::new();
-    }
-    match InfoService::open(&path) {
-        Ok(svc) => xcpc_app::notes::contest_sessions(&svc, link),
-        Err(_) => HashSet::new(),
-    }
+/// The VP sessions of a `contest:<id>` link from workspace JSON storage.
+pub fn link_sessions(ws: &Workspace, link: Option<&str>) -> HashSet<String> {
+    xcpc_app::notes::contest_sessions(ws, link)
 }
 
 impl ToolDispatcher {
@@ -41,7 +31,7 @@ impl ToolDispatcher {
             .ws
             .notes_index()
             .map_err(|e| fail(e.code(), e.to_string()))?;
-        let sessions = link_sessions(link.as_deref());
+        let sessions = link_sessions(&self.ws, link.as_deref());
         let matched = xcpc_app::notes::select_notes(
             &index,
             &query,

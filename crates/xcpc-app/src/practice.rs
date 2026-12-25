@@ -269,8 +269,8 @@ pub fn record_vp_acs(
     session_id: &str,
 ) -> Result<usize, (String, String)> {
     let storage = |e: xcpc_storage::Error| (e.code().to_owned(), e.to_string());
-    let (session, runs) = crate::vp_store::get_vp_session_with_runs(Some(ws), svc, session_id)?
-        .ok_or_else(|| {
+    let (session, runs) =
+        crate::vp_store::get_vp_session_with_runs(ws, session_id)?.ok_or_else(|| {
             (
                 "not_found".to_owned(),
                 format!("VP session not found: {session_id}"),
@@ -513,7 +513,7 @@ pub fn practice_view_with_resolver(
     // Sessions come newest first; group them by contest keeping that order, retaining runs in memory.
     let mut order: Vec<String> = Vec::new();
     let mut by_contest: HashMap<String, Vec<(VpSession, Vec<VpRun>)>> = HashMap::new();
-    for (session, runs) in crate::vp_store::list_vp_sessions_with_runs(Some(ws), svc, None, None)? {
+    for (session, runs) in crate::vp_store::list_vp_sessions_with_runs(ws, None, None)? {
         if !by_contest.contains_key(&session.contest_id) {
             order.push(session.contest_id.clone());
         }
@@ -959,9 +959,7 @@ pub fn vp_post_contest_ac_keys(
     db: &SyncDb,
 ) -> std::collections::HashSet<(String, String)> {
     let mut keys = std::collections::HashSet::new();
-    let Ok(sessions_with_runs) =
-        crate::vp_store::list_vp_sessions_with_runs(Some(ws), svc, None, None)
-    else {
+    let Ok(sessions_with_runs) = crate::vp_store::list_vp_sessions_with_runs(ws, None, None) else {
         return keys;
     };
     if sessions_with_runs.is_empty() {
@@ -1730,21 +1728,12 @@ mod tests {
         std::fs::write(&srk_file, TEST_SRK_JSON).unwrap();
         let cid = svc.import_local_board(&srk_file).unwrap().id;
         let session =
-            crate::vp_store::start_vp(Some(&ws), &svc, &cid, "Me", false, BoardRuleSet::default())
+            crate::vp_store::start_vp(&ws, &svc, &cid, "Me", false, BoardRuleSet::default())
                 .unwrap();
         // Solve A in-contest; leave B and C unsolved.
-        crate::vp_store::add_vp_run(
-            Some(&ws),
-            &svc,
-            &session.id,
-            0,
-            300,
-            BoardRunStatus::Ac,
-            None,
-            None,
-        )
-        .unwrap();
-        crate::vp_store::finish_vp(Some(&ws), &svc, &session.id, None).unwrap();
+        crate::vp_store::add_vp_run(&ws, &session.id, 0, 300, BoardRunStatus::Ac, None, None)
+            .unwrap();
+        crate::vp_store::finish_vp(&ws, &svc, &session.id, None).unwrap();
 
         // Bind to AtCoder contest URL -> uses atcoder plugin's buildContestProblemUrl!
         let (_, report) = bind_contest_with_report(
@@ -1927,21 +1916,12 @@ mod tests {
         std::fs::write(&srk_file, TEST_SRK_JSON).unwrap();
         let cid = svc.import_local_board(&srk_file).unwrap().id;
         let session =
-            crate::vp_store::start_vp(Some(&ws), &svc, &cid, "Me", false, BoardRuleSet::default())
+            crate::vp_store::start_vp(&ws, &svc, &cid, "Me", false, BoardRuleSet::default())
                 .unwrap();
         // A is solved in-contest; B and C are not solved in-contest.
-        crate::vp_store::add_vp_run(
-            Some(&ws),
-            &svc,
-            &session.id,
-            0,
-            300,
-            BoardRunStatus::Ac,
-            None,
-            None,
-        )
-        .unwrap();
-        crate::vp_store::finish_vp(Some(&ws), &svc, &session.id, None).unwrap();
+        crate::vp_store::add_vp_run(&ws, &session.id, 0, 300, BoardRunStatus::Ac, None, None)
+            .unwrap();
+        crate::vp_store::finish_vp(&ws, &svc, &session.id, None).unwrap();
 
         bind_contest_with_report(
             &svc,
@@ -2147,7 +2127,7 @@ mod tests {
         for s in 0..VP_SESSIONS {
             let cid = &contest_ids[s % CONTEST_COUNT];
             let sess = crate::vp_store::start_vp(
-                Some(&ws),
+                &ws,
                 &svc,
                 cid,
                 "BenchTeam",
@@ -2155,29 +2135,11 @@ mod tests {
                 BoardRuleSet::default(),
             )
             .unwrap();
-            crate::vp_store::add_vp_run(
-                Some(&ws),
-                &svc,
-                &sess.id,
-                0,
-                600,
-                BoardRunStatus::Ac,
-                None,
-                None,
-            )
-            .unwrap();
-            crate::vp_store::add_vp_run(
-                Some(&ws),
-                &svc,
-                &sess.id,
-                1,
-                1200,
-                BoardRunStatus::Wa,
-                None,
-                None,
-            )
-            .unwrap();
-            crate::vp_store::finish_vp(Some(&ws), &svc, &sess.id, None).unwrap();
+            crate::vp_store::add_vp_run(&ws, &sess.id, 0, 600, BoardRunStatus::Ac, None, None)
+                .unwrap();
+            crate::vp_store::add_vp_run(&ws, &sess.id, 1, 1200, BoardRunStatus::Wa, None, None)
+                .unwrap();
+            crate::vp_store::finish_vp(&ws, &svc, &sess.id, None).unwrap();
             session_ids.push(sess.id);
         }
 
@@ -2283,14 +2245,13 @@ mod tests {
         let legacy_q_start = db.query_count();
         let legacy_t0 = std::time::Instant::now();
         {
-            let _ = crate::vp_store::list_vp_sessions(Some(&ws), &svc, None, None).unwrap();
+            let _ = crate::vp_store::list_vp_sessions(&ws, None, None).unwrap();
             for sid in &session_ids {
-                let _ = crate::vp_store::list_vp_runs(Some(&ws), &svc, sid).unwrap();
+                let _ = crate::vp_store::list_vp_runs(&ws, sid).unwrap();
             }
             for sid in session_ids.iter().take(CONTEST_COUNT) {
-                let _ =
-                    crate::vp_store::compute_vp_standings(Some(&ws), &svc, sid, None, None, None)
-                        .unwrap();
+                let _ = crate::vp_store::compute_vp_standings(&ws, &svc, sid, None, None, None)
+                    .unwrap();
             }
             for src in &bound_sources {
                 let _ = db

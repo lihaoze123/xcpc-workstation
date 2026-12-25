@@ -727,7 +727,7 @@ fn sqlite_migration_v5_to_v6_cache_clear_and_full_vp_lifecycle() {
 
     let mut svc = InfoService::open(&db_path).expect("migrate v5 -> latest");
     assert_eq!(svc.db().schema_version().unwrap(), SCHEMA_VERSION);
-    assert_eq!(SCHEMA_VERSION, 12);
+    assert_eq!(SCHEMA_VERSION, 13);
     assert!(svc.get_source("feed:legacy").unwrap().is_some());
 
     // Register plugin board source and ingest index + full data
@@ -761,46 +761,64 @@ fn sqlite_migration_v5_to_v6_cache_clear_and_full_vp_lifecycle() {
     let cache_dir = tmp.path().join(BOARD_CACHE_DIRNAME);
     assert!(cache_dir.is_dir());
 
-    // Start VP session
-    let session = svc
-        .start_vp(&cached_summary.id, "MyTeam", true, BoardRuleSet::Icpc)
-        .expect("start vp");
-    assert!(session.ended_at.is_none());
-    assert_eq!(session.rule_set, BoardRuleSet::Icpc);
-
-    // Update elapsed + manual run + edit + delete
-    let session = svc.update_vp_elapsed(&session.id, 6_000).unwrap();
-    assert_eq!(session.elapsed_seconds, 6_000);
-
-    let r1 = svc
-        .add_vp_run(&session.id, 0, 900, BoardRunStatus::Wa, None, None)
-        .unwrap();
-    let r2 = svc
-        .add_vp_run(&session.id, 0, 1_500, BoardRunStatus::Ac, None, None)
-        .unwrap();
-    let r2_updated = svc.update_vp_run(&r2.id, None, Some(1_200), None).unwrap();
-    assert_eq!(r2_updated.timestamp_seconds, 1_200);
-    let r_temp = svc
-        .add_vp_run(&session.id, 2, 2_000, BoardRunStatus::Ce, None, None)
-        .unwrap();
-    assert!(svc.delete_vp_run(&r_temp.id).unwrap());
-
-    // Add another manual AC on problem 1
-    svc.add_vp_run(&session.id, 1, 5_000, BoardRunStatus::Ac, None, None)
-        .unwrap();
-    assert_eq!(svc.list_vp_runs(&session.id).unwrap().len(), 3);
-    assert_eq!(r1.problem_index, 0);
+    // Pure in-memory VP standings & finish computation against cached board data
+    let session = crate::VpSession {
+        id: "vp-test-1".to_owned(),
+        contest_id: cached_summary.id.clone(),
+        contest_title: cached_summary.title.clone(),
+        team_name: "MyTeam".to_owned(),
+        started_at: 1_700_000_000,
+        ended_at: None,
+        elapsed_seconds: 6_000,
+        apply_freeze: true,
+        rule_set: BoardRuleSet::Icpc,
+        final_rank: None,
+        final_medal: None,
+        solved_count: 0,
+        penalty_minutes: 0,
+    };
+    let runs = vec![
+        VpRun {
+            id: "run-1".to_owned(),
+            session_id: session.id.clone(),
+            problem_index: 0,
+            timestamp_seconds: 900,
+            status: BoardRunStatus::Wa,
+            source: "manual".to_owned(),
+            external_run_id: None,
+        },
+        VpRun {
+            id: "run-2".to_owned(),
+            session_id: session.id.clone(),
+            problem_index: 0,
+            timestamp_seconds: 1_200,
+            status: BoardRunStatus::Ac,
+            source: "manual".to_owned(),
+            external_run_id: None,
+        },
+        VpRun {
+            id: "run-3".to_owned(),
+            session_id: session.id.clone(),
+            problem_index: 1,
+            timestamp_seconds: 5_000,
+            status: BoardRunStatus::Ac,
+            source: "manual".to_owned(),
+            external_run_id: None,
+        },
+    ];
 
     // Live VP standings at elapsed=6000
     let live = svc
-        .compute_vp_standings(&session.id, None, None, None)
+        .compute_vp_standings_from_session(&session, &runs, None, None, None)
         .unwrap();
     assert_eq!(live.cutoff_seconds, 6_000);
     let live_vr = live.virtual_row.as_ref().unwrap();
     assert_eq!(live_vr.solved, 2);
 
     // Finish VP -> unfreezes, locks rank/medal/solved/penalty, returns upsolve recommendations
-    let finished = svc.finish_vp(&session.id, Some(18_000)).unwrap();
+    let finished = svc
+        .compute_vp_finish_from_session(&session, &runs, Some(18_000))
+        .unwrap();
     assert!(finished.session.ended_at.is_some());
     assert!(!finished.session.apply_freeze);
     assert_eq!(finished.session.solved_count, 2);
@@ -809,7 +827,7 @@ fn sqlite_migration_v5_to_v6_cache_clear_and_full_vp_lifecycle() {
     assert_eq!(finished.upsolve_recommendations.len(), 1);
     assert_eq!(finished.upsolve_recommendations[0].problem_label, "C");
 
-    // Clear board cache: removes .json.gz files & resets DB cache flags, but preserves VP history!
+    // Clear board cache: removes .json.gz files & resets DB cache flags
     let cleared = svc.clear_board_cache().unwrap();
     assert!(cleared >= 1);
     let meta_after = svc
@@ -819,15 +837,6 @@ fn sqlite_migration_v5_to_v6_cache_clear_and_full_vp_lifecycle() {
     assert!(!meta_after.is_cached);
     assert!(meta_after.data_cached_at.is_none());
     assert!(meta_after.solved_counts.is_none());
-
-    let vp_after = svc.get_vp_session(&session.id).unwrap().unwrap();
-    assert_eq!(vp_after.final_rank, Some(1));
-    assert_eq!(svc.list_vp_runs(&session.id).unwrap().len(), 3);
-
-    // Delete VP session cascades vp_runs
-    assert!(svc.delete_vp_session(&session.id).unwrap());
-    assert!(svc.list_vp_sessions(None, None).unwrap().is_empty());
-    assert!(svc.list_vp_runs(&session.id).unwrap().is_empty());
 }
 
 #[test]
@@ -960,15 +969,10 @@ fn plugin_board_index_keeps_group_order_and_prunes_dropped_contests() {
     placed.short_title = Some("南京站".into());
     let mut stale = parsed.meta.clone();
     stale.id = format!("{}::old-site-id", src.id);
-    let mut used = parsed.meta.clone();
-    used.id = format!("{}::vp-used", src.id);
-
-    svc.ingest_plugin_board_index(&src.id, &[placed.clone(), stale.clone(), used.clone()])
-        .unwrap();
-    svc.start_vp(&used.id, "Team", true, BoardRuleSet::Original)
+    svc.ingest_plugin_board_index(&src.id, &[placed.clone(), stale.clone()])
         .unwrap();
 
-    // The source's whole catalog shrinks to one contest: the dropped one goes, the one a VP uses stays.
+    // The source's whole catalog shrinks to one contest: the dropped one goes.
     let res = svc
         .ingest_plugin_board_index(&src.id, std::slice::from_ref(&placed))
         .unwrap();
@@ -980,7 +984,6 @@ fn plugin_board_index_keeps_group_order_and_prunes_dropped_contests() {
         .map(|c| c.id)
         .collect();
     assert!(ids.contains(&placed.id));
-    assert!(ids.contains(&used.id));
     assert!(!ids.contains(&stale.id));
 
     // Index position and browse placement survive loading the full data (which carries neither).
@@ -1010,43 +1013,58 @@ fn plugin_board_index_keeps_group_order_and_prunes_dropped_contests() {
 }
 
 #[test]
-fn v9_vp_sessions_drop_dead_columns_on_upgrade() {
+fn v12_legacy_vp_tables_are_dropped_on_upgrade_to_v13() {
     let dir = tempfile::tempdir().unwrap();
     let db_path = dir.path().join("info.db");
     {
-        let db = InfoDb::open(&db_path).unwrap();
-        drop(db);
-        // Rebuild a v9-shaped vp_sessions table carrying the legacy columns.
+        let svc = InfoService::open(&db_path).unwrap();
+        let srk_path = dir.path().join("keep.srk.json");
+        std::fs::write(&srk_path, SAMPLE_SRK_JSON).unwrap();
+        svc.import_local_board(&srk_path).unwrap();
+        drop(svc);
+
+        // Simulate an older v12 database containing legacy vp_sessions & vp_runs tables.
         let conn = rusqlite::Connection::open(&db_path).unwrap();
         conn.execute_batch(
-            "DROP TABLE vp_sessions;
-             CREATE TABLE vp_sessions (
+            "CREATE TABLE IF NOT EXISTS vp_sessions (
                 id TEXT PRIMARY KEY, contest_id TEXT NOT NULL, contest_title TEXT NOT NULL,
-                team_name TEXT NOT NULL, started_at INTEGER NOT NULL, ended_at INTEGER,
-                elapsed_seconds INTEGER NOT NULL DEFAULT 0, apply_freeze INTEGER NOT NULL DEFAULT 1,
-                rule_set TEXT NOT NULL DEFAULT 'original', oj_bindings_json TEXT NOT NULL DEFAULT '[]',
-                final_rank INTEGER, final_medal TEXT, solved_count INTEGER NOT NULL DEFAULT 0,
-                penalty_minutes INTEGER NOT NULL DEFAULT 0, notes_md TEXT NOT NULL DEFAULT '',
-                synced_workspace TEXT);
-             INSERT INTO vp_sessions (id, contest_id, contest_title, team_name, started_at, synced_workspace)
-             VALUES ('vp:old', 'c', 'Old Contest', 'me', 1700000000, '/ws');",
+                team_name TEXT NOT NULL, started_at INTEGER NOT NULL);
+             CREATE TABLE IF NOT EXISTS vp_runs (
+                id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES vp_sessions(id) ON DELETE CASCADE,
+                problem_index INTEGER NOT NULL, timestamp_seconds INTEGER NOT NULL,
+                status TEXT NOT NULL, source TEXT NOT NULL);
+             INSERT INTO vp_sessions (id, contest_id, contest_title, team_name, started_at)
+             VALUES ('vp:old', 'c', 'Old Contest', 'me', 1700000000);
+             INSERT INTO vp_runs (id, session_id, problem_index, timestamp_seconds, status, source)
+             VALUES ('r1', 'vp:old', 0, 600, 'AC', 'manual');",
         )
         .unwrap();
-        conn.pragma_update(None, "user_version", 9).unwrap();
+        conn.pragma_update(None, "user_version", 12).unwrap();
     }
+
     let db = InfoDb::open(&db_path).unwrap();
     assert_eq!(db.schema_version().unwrap(), SCHEMA_VERSION);
-    let session = db.get_vp_session("vp:old").unwrap().unwrap();
-    assert_eq!(session.contest_title, "Old Contest");
+
     let conn = rusqlite::Connection::open(&db_path).unwrap();
-    let columns: Vec<String> = conn
-        .prepare("SELECT name FROM pragma_table_info('vp_sessions')")
+    let tables: Vec<String> = conn
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
         .unwrap()
         .query_map([], |row| row.get(0))
         .unwrap()
         .collect::<rusqlite::Result<_>>()
         .unwrap();
-    assert!(!columns.iter().any(|c| c == "notes_md"));
+    assert!(!tables.iter().any(|t| t == "vp_sessions"));
+    assert!(!tables.iter().any(|t| t == "vp_runs"));
+    assert!(tables.iter().any(|t| t == "board_contests"));
+    assert!(tables.iter().any(|t| t == "info_sources"));
+    assert!(tables.iter().any(|t| t == "wiki_doc_registry"));
+
+    // Existing board contests remain intact after dropping legacy VP tables.
+    let svc = InfoService::open(&db_path).unwrap();
+    let contests = svc
+        .list_board_contests(&BoardContestQuery::default())
+        .unwrap();
+    assert_eq!(contests.len(), 1);
 }
 
 #[test]
@@ -1115,7 +1133,6 @@ fn compute_vp_standings_from_session_works_without_db_vp_rows() {
         },
     ];
 
-    assert!(svc.get_vp_session(&session.id).unwrap().is_none());
     let standings = svc
         .compute_vp_standings_from_session(&session, &runs, None, None, None)
         .unwrap();
@@ -1130,7 +1147,6 @@ fn compute_vp_standings_from_session_works_without_db_vp_rows() {
     assert!(finished.session.ended_at.is_some());
     assert_eq!(finished.session.solved_count, 2);
     assert_eq!(finished.session.penalty_minutes, 30);
-    assert!(svc.get_vp_session(&session.id).unwrap().is_none());
 }
 
 #[test]
@@ -2448,27 +2464,49 @@ fn vp_finish_from_session_clears_freeze_and_matches_sqlite_finish() {
         .unwrap();
     let cached = svc.ingest_plugin_board_data(&data).unwrap();
 
-    // SQLite-backed session with apply_freeze = true
-    let db_session = svc
-        .start_vp(&cached.id, "ParityVP", true, BoardRuleSet::Icpc)
-        .unwrap();
-    svc.add_vp_run(&db_session.id, 0, 900, BoardRunStatus::Ac, None, None)
-        .unwrap();
-    svc.add_vp_run(&db_session.id, 1, 1_800, BoardRunStatus::Ac, None, None)
-        .unwrap();
-    let db_runs = svc.list_vp_runs(&db_session.id).unwrap();
-
-    // Identical in-memory (workspace-style) session with apply_freeze = true
-    let mut mem_session = db_session.clone();
-    mem_session.id = "vp-mem-parity".into();
+    // In-memory session with apply_freeze = true
+    let mem_session = crate::VpSession {
+        id: "vp-mem-parity".into(),
+        contest_id: cached.id.clone(),
+        contest_title: cached.title.clone(),
+        team_name: "ParityVP".into(),
+        started_at: 1_700_000_000,
+        ended_at: None,
+        elapsed_seconds: 0,
+        apply_freeze: true,
+        rule_set: BoardRuleSet::Icpc,
+        final_rank: None,
+        final_medal: None,
+        solved_count: 0,
+        penalty_minutes: 0,
+    };
+    let mem_runs = vec![
+        VpRun {
+            id: "r1".into(),
+            session_id: mem_session.id.clone(),
+            problem_index: 0,
+            timestamp_seconds: 900,
+            status: BoardRunStatus::Ac,
+            source: "manual".into(),
+            external_run_id: None,
+        },
+        VpRun {
+            id: "r2".into(),
+            session_id: mem_session.id.clone(),
+            problem_index: 1,
+            timestamp_seconds: 1_800,
+            status: BoardRunStatus::Ac,
+            source: "manual".into(),
+            external_run_id: None,
+        },
+    ];
     assert!(mem_session.apply_freeze);
 
     let mem_finished = svc
-        .compute_vp_finish_from_session(&mem_session, &db_runs, Some(18_000))
+        .compute_vp_finish_from_session(&mem_session, &mem_runs, Some(18_000))
         .unwrap();
-    let db_finished = svc.finish_vp(&db_session.id, Some(18_000)).unwrap();
 
-    // Both flows clear apply_freeze and persist official rank (#1, Gold) rather than overall rank (#2).
+    // Finishing clears apply_freeze and persists official rank (#1, Gold) rather than overall rank (#2).
     assert!(mem_finished.session.ended_at.is_some());
     assert!(!mem_finished.session.apply_freeze);
     assert!(!mem_finished.standings.is_frozen);
@@ -2476,27 +2514,6 @@ fn vp_finish_from_session_clears_freeze_and_matches_sqlite_finish() {
     assert_eq!(mem_finished.session.final_medal, Some(BoardMedal::Gold));
     assert_eq!(mem_finished.session.solved_count, 2);
     assert_eq!(mem_finished.session.penalty_minutes, 45);
-
-    assert_eq!(
-        db_finished.session.apply_freeze,
-        mem_finished.session.apply_freeze
-    );
-    assert_eq!(
-        db_finished.session.final_rank,
-        mem_finished.session.final_rank
-    );
-    assert_eq!(
-        db_finished.session.final_medal,
-        mem_finished.session.final_medal
-    );
-    assert_eq!(
-        db_finished.session.solved_count,
-        mem_finished.session.solved_count
-    );
-    assert_eq!(
-        db_finished.session.penalty_minutes,
-        mem_finished.session.penalty_minutes
-    );
 }
 
 #[test]

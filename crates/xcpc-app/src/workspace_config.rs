@@ -560,15 +560,13 @@ impl State {
     }
 
     /// Called by `install_workspace`: activates workspace profile if `.xcpc/profile.toml` or
-    /// `.xcpc/info.toml` exists, merges accounts and custom info into `<dataDir>`, and runs
-    /// one-time idempotent legacy VP migration.
+    /// `.xcpc/info.toml` exists, and merges accounts and custom info into `<dataDir>`.
     pub(crate) fn sync_workspace_on_open(&self, ws: &Workspace) {
         let active = ws.has_workspace_profile_files();
-        let nav_hidden = {
+        {
             let mut core = self.core.lock().unwrap();
             core.workspace_profile_active = active;
-            core.prefs.app.nav_hidden.clone()
-        };
+        }
 
         let Some(ref data_dir) = self.data_dir else {
             return;
@@ -582,11 +580,6 @@ impl State {
             if let Ok(svc) = InfoService::open(&db_path) {
                 let _ = sync_workspace_info_into_db(ws, &svc);
             }
-        }
-
-        if !ws.is_read_only() {
-            let db_path = data_dir.join(DB_FILENAME);
-            let _ = crate::vp_store::migrate_legacy_vp_sessions(ws, &db_path, &nav_hidden);
         }
     }
 

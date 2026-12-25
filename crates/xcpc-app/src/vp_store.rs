@@ -1,25 +1,20 @@
-//! Workspace-first Virtual Participation (VP) storage adapter and one-time idempotent
-//! migration from legacy `<dataDir>/info.db` into `<workspace>/training/vp/<session_id>.json`.
+//! Workspace JSON Virtual Participation (VP) storage under `<workspace>/training/vp/<session_id>.json`.
 //!
-//! When a workspace is open, all VP reads and writes target `training/vp/*.json` (enforcing
-//! `--read-only`). When no workspace is open, reads and writes fall back to `info.db`.
+//! All VP reads and writes target workspace JSON files directly (enforcing `--read-only` and
+//! `Workspace::lock_scope` for atomic read-modify-write cycles).
 
-use std::collections::{BTreeMap, HashSet};
-use std::fs;
-use std::path::Path;
+use std::collections::BTreeMap;
 use std::str::FromStr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use serde::{Deserialize, Serialize};
 use xcpc_info::{
     BoardMedal, BoardRuleSet, BoardRunStatus, BoardStandings, InfoError, InfoService,
     VpFinishSummary, VpRun, VpSession,
 };
 use xcpc_storage::{
-    VP_SCHEMA_VERSION, WORKSPACE_VP_MIGRATED_REL_PATH, Workspace, WorkspaceVpRun,
-    WorkspaceVpSessionFile, check_vp_session_id, content_hash, sanitize_vp_session_id,
-    write_atomic,
+    VP_SCHEMA_VERSION, Workspace, WorkspaceVpRun, WorkspaceVpSessionFile, check_vp_session_id,
+    content_hash,
 };
 
 use crate::info::info_err_code;
@@ -159,126 +154,88 @@ pub fn vp_to_workspace_file(
     }
 }
 
-/// Lists VP sessions along with their sorted runs in a single read per file
-/// (workspace `training/vp/*.json` when `ws` is `Some`, else `info.db`).
+/// Result type for workspace VP store operations (`(code, message)` error pair).
+pub type VpStoreResult<T> = Result<T, (String, String)>;
+
+/// Lists VP sessions along with their sorted runs in a single read per file from
+/// `<workspace>/training/vp/*.json`.
 pub fn list_vp_sessions_with_runs(
-    ws: Option<&Workspace>,
-    svc: &InfoService,
+    ws: &Workspace,
     contest_id: Option<&str>,
     limit: Option<usize>,
 ) -> VpStoreResult<Vec<(VpSession, Vec<VpRun>)>> {
-    if let Some(ws) = ws {
-        let mut sessions: Vec<(VpSession, Vec<VpRun>)> = ws
-            .list_vp_sessions()
-            .map_err(storage_err)?
-            .into_iter()
-            .map(|f| workspace_file_to_vp(&f))
-            .filter(|(s, _)| contest_id.is_none_or(|cid| s.contest_id == cid))
-            .collect();
-        if let Some(lim) = limit {
-            sessions.truncate(lim);
-        }
-        return Ok(sessions);
+    let mut sessions: Vec<(VpSession, Vec<VpRun>)> = ws
+        .list_vp_sessions()
+        .map_err(storage_err)?
+        .into_iter()
+        .map(|f| workspace_file_to_vp(&f))
+        .filter(|(s, _)| contest_id.is_none_or(|cid| s.contest_id == cid))
+        .collect();
+    if let Some(lim) = limit {
+        sessions.truncate(lim);
     }
-    let sessions = svc.list_vp_sessions(contest_id, limit).map_err(info_err)?;
-    let mut out = Vec::with_capacity(sessions.len());
-    for session in sessions {
-        let runs = svc.list_vp_runs(&session.id).map_err(info_err)?;
-        out.push((session, runs));
-    }
-    Ok(out)
+    Ok(sessions)
 }
 
-/// Lists VP sessions (workspace `training/vp/*.json` when `ws` is `Some`, else `info.db`).
+/// Lists VP sessions from `<workspace>/training/vp/*.json`.
 pub fn list_vp_sessions(
-    ws: Option<&Workspace>,
-    svc: &InfoService,
+    ws: &Workspace,
     contest_id: Option<&str>,
     limit: Option<usize>,
-) -> Result<Vec<VpSession>, (String, String)> {
-    if let Some(ws) = ws {
-        let mut sessions: Vec<VpSession> = ws
-            .list_vp_sessions()
-            .map_err(storage_err)?
-            .into_iter()
-            .map(|f| workspace_file_to_vp(&f).0)
-            .filter(|s| contest_id.is_none_or(|cid| s.contest_id == cid))
-            .collect();
-        if let Some(lim) = limit {
-            sessions.truncate(lim);
-        }
-        return Ok(sessions);
+) -> VpStoreResult<Vec<VpSession>> {
+    let mut sessions: Vec<VpSession> = ws
+        .list_vp_sessions()
+        .map_err(storage_err)?
+        .into_iter()
+        .map(|f| workspace_file_to_vp(&f).0)
+        .filter(|s| contest_id.is_none_or(|cid| s.contest_id == cid))
+        .collect();
+    if let Some(lim) = limit {
+        sessions.truncate(lim);
     }
-    svc.list_vp_sessions(contest_id, limit).map_err(info_err)
+    Ok(sessions)
 }
 
-/// Result type for workspace-first VP store operations (`(code, message)` error pair).
-pub type VpStoreResult<T> = Result<T, (String, String)>;
-
-/// Reads a single VP session and its sorted runs.
+/// Reads a single VP session and its sorted runs from `<workspace>/training/vp/<session_id>.json`.
 pub fn get_vp_session_with_runs(
-    ws: Option<&Workspace>,
-    svc: &InfoService,
+    ws: &Workspace,
     session_id: &str,
 ) -> VpStoreResult<Option<(VpSession, Vec<VpRun>)>> {
-    if let Some(ws) = ws {
-        if check_vp_session_id(session_id).is_err() {
-            return Ok(None);
-        }
-        return match ws.read_vp_session(session_id).map_err(storage_err)? {
-            Some(file) => Ok(Some(workspace_file_to_vp(&file))),
-            None => Ok(None),
-        };
-    }
-    let Some(session) = svc.get_vp_session(session_id).map_err(info_err)? else {
+    if check_vp_session_id(session_id).is_err() {
         return Ok(None);
-    };
-    let runs = svc.list_vp_runs(session_id).map_err(info_err)?;
-    Ok(Some((session, runs)))
-}
-
-/// Reads a single VP session.
-pub fn get_vp_session(
-    ws: Option<&Workspace>,
-    svc: &InfoService,
-    session_id: &str,
-) -> Result<Option<VpSession>, (String, String)> {
-    Ok(get_vp_session_with_runs(ws, svc, session_id)?.map(|(s, _)| s))
-}
-
-/// Lists runs for a VP session.
-pub fn list_vp_runs(
-    ws: Option<&Workspace>,
-    svc: &InfoService,
-    session_id: &str,
-) -> Result<Vec<VpRun>, (String, String)> {
-    if let Some(ws) = ws {
-        if check_vp_session_id(session_id).is_err() {
-            return Ok(Vec::new());
-        }
-        return Ok(ws
-            .read_vp_session(session_id)
-            .map_err(storage_err)?
-            .map(|f| workspace_file_to_vp(&f).1)
-            .unwrap_or_default());
     }
-    svc.list_vp_runs(session_id).map_err(info_err)
+    match ws.read_vp_session(session_id).map_err(storage_err)? {
+        Some(file) => Ok(Some(workspace_file_to_vp(&file))),
+        None => Ok(None),
+    }
 }
 
-/// Starts a new VP session (workspace-first, enforcing `--read-only`).
+/// Reads a single VP session from `<workspace>/training/vp/<session_id>.json`.
+pub fn get_vp_session(ws: &Workspace, session_id: &str) -> VpStoreResult<Option<VpSession>> {
+    Ok(get_vp_session_with_runs(ws, session_id)?.map(|(s, _)| s))
+}
+
+/// Lists runs for a VP session from `<workspace>/training/vp/<session_id>.json`.
+pub fn list_vp_runs(ws: &Workspace, session_id: &str) -> VpStoreResult<Vec<VpRun>> {
+    if check_vp_session_id(session_id).is_err() {
+        return Ok(Vec::new());
+    }
+    Ok(ws
+        .read_vp_session(session_id)
+        .map_err(storage_err)?
+        .map(|f| workspace_file_to_vp(&f).1)
+        .unwrap_or_default())
+}
+
+/// Starts a new VP session in `<workspace>/training/vp/`, enforcing `--read-only`.
 pub fn start_vp(
-    ws: Option<&Workspace>,
+    ws: &Workspace,
     svc: &InfoService,
     contest_id: &str,
     team_name: &str,
     apply_freeze: bool,
     rule_set: BoardRuleSet,
-) -> Result<VpSession, (String, String)> {
-    let Some(ws) = ws else {
-        return svc
-            .start_vp(contest_id, team_name, apply_freeze, rule_set)
-            .map_err(info_err);
-    };
+) -> VpStoreResult<VpSession> {
     if ws.is_read_only() {
         return Err((
             "read_only".to_owned(),
@@ -328,16 +285,10 @@ pub fn start_vp(
 
 /// Updates `elapsed_seconds` of a VP session.
 pub fn update_vp_elapsed(
-    ws: Option<&Workspace>,
-    svc: &InfoService,
+    ws: &Workspace,
     session_id: &str,
     elapsed_seconds: u64,
-) -> Result<VpSession, (String, String)> {
-    let Some(ws) = ws else {
-        return svc
-            .update_vp_elapsed(session_id, elapsed_seconds)
-            .map_err(info_err);
-    };
+) -> VpStoreResult<VpSession> {
     if ws.is_read_only() {
         return Err((
             "read_only".to_owned(),
@@ -364,18 +315,12 @@ pub fn update_vp_elapsed(
 
 /// Updates settings (`apply_freeze`, `rule_set`, `team_name`) of a VP session.
 pub fn update_vp_settings(
-    ws: Option<&Workspace>,
-    svc: &InfoService,
+    ws: &Workspace,
     session_id: &str,
     apply_freeze: Option<bool>,
     rule_set: Option<BoardRuleSet>,
     team_name: Option<&str>,
-) -> Result<VpSession, (String, String)> {
-    let Some(ws) = ws else {
-        return svc
-            .update_vp_settings(session_id, apply_freeze, rule_set, team_name)
-            .map_err(info_err);
-    };
+) -> VpStoreResult<VpSession> {
     if ws.is_read_only() {
         return Err((
             "read_only".to_owned(),
@@ -418,27 +363,14 @@ pub fn update_vp_settings(
 /// Appends one run to a VP session.
 #[allow(clippy::too_many_arguments)]
 pub fn add_vp_run(
-    ws: Option<&Workspace>,
-    svc: &InfoService,
+    ws: &Workspace,
     session_id: &str,
     problem_index: usize,
     timestamp_seconds: u64,
     status: BoardRunStatus,
     source: Option<&str>,
     external_run_id: Option<&str>,
-) -> Result<VpRun, (String, String)> {
-    let Some(ws) = ws else {
-        return svc
-            .add_vp_run(
-                session_id,
-                problem_index,
-                timestamp_seconds,
-                status,
-                source,
-                external_run_id,
-            )
-            .map_err(info_err);
-    };
+) -> VpStoreResult<VpRun> {
     if ws.is_read_only() {
         return Err((
             "read_only".to_owned(),
@@ -482,20 +414,14 @@ pub fn add_vp_run(
     Ok(run)
 }
 
-/// Updates one run by `run_id` across workspace VP sessions (or `info.db`).
+/// Updates one run by `run_id` across workspace VP sessions.
 pub fn update_vp_run(
-    ws: Option<&Workspace>,
-    svc: &InfoService,
+    ws: &Workspace,
     run_id: &str,
     problem_index: Option<usize>,
     timestamp_seconds: Option<u64>,
     status: Option<BoardRunStatus>,
-) -> Result<VpRun, (String, String)> {
-    let Some(ws) = ws else {
-        return svc
-            .update_vp_run(run_id, problem_index, timestamp_seconds, status)
-            .map_err(info_err);
-    };
+) -> VpStoreResult<VpRun> {
     if ws.is_read_only() {
         return Err((
             "read_only".to_owned(),
@@ -552,21 +478,7 @@ pub fn update_vp_run(
 }
 
 /// Deletes one run from a VP session.
-pub fn delete_vp_run(
-    ws: Option<&Workspace>,
-    svc: &InfoService,
-    session_id: &str,
-    run_id: &str,
-) -> Result<bool, (String, String)> {
-    let Some(ws) = ws else {
-        if !session_id.trim().is_empty() {
-            let runs = svc.list_vp_runs(session_id).map_err(info_err)?;
-            if !runs.iter().any(|r| r.id == run_id) {
-                return Ok(false);
-            }
-        }
-        return svc.delete_vp_run(run_id).map_err(info_err);
-    };
+pub fn delete_vp_run(ws: &Workspace, session_id: &str, run_id: &str) -> VpStoreResult<bool> {
     if ws.is_read_only() {
         return Err((
             "read_only".to_owned(),
@@ -612,15 +524,14 @@ pub fn delete_vp_run(
 /// Recomputes live or finished standings for a VP session using already-loaded `BoardContestData`,
 /// avoiding a redundant contest blob reload.
 pub fn compute_vp_standings_with_data(
-    ws: Option<&Workspace>,
-    svc: &InfoService,
+    ws: &Workspace,
     session_id: &str,
     data: &xcpc_info::BoardContestData,
     group_filter: Option<&str>,
     team_query: Option<&str>,
     org_query: Option<&str>,
-) -> Result<BoardStandings, (String, String)> {
-    let (session, runs) = get_vp_session_with_runs(ws, svc, session_id)?.ok_or_else(|| {
+) -> VpStoreResult<BoardStandings> {
+    let (session, runs) = get_vp_session_with_runs(ws, session_id)?.ok_or_else(|| {
         (
             "not_found".to_owned(),
             format!("VP session not found: {session_id}"),
@@ -638,14 +549,14 @@ pub fn compute_vp_standings_with_data(
 
 /// Recomputes live or finished standings for a VP session using `InfoService::compute_vp_standings_from_session`.
 pub fn compute_vp_standings(
-    ws: Option<&Workspace>,
+    ws: &Workspace,
     svc: &InfoService,
     session_id: &str,
     group_filter: Option<&str>,
     team_query: Option<&str>,
     org_query: Option<&str>,
-) -> Result<BoardStandings, (String, String)> {
-    let (session, runs) = get_vp_session_with_runs(ws, svc, session_id)?.ok_or_else(|| {
+) -> VpStoreResult<BoardStandings> {
+    let (session, runs) = get_vp_session_with_runs(ws, session_id)?.ok_or_else(|| {
         (
             "not_found".to_owned(),
             format!("VP session not found: {session_id}"),
@@ -658,17 +569,11 @@ pub fn compute_vp_standings(
 /// Finishes a VP session using already-loaded `BoardContestData`, locks final standings/medal,
 /// and persists the updated session without reloading the contest blob.
 pub fn finish_vp_with_data(
-    ws: Option<&Workspace>,
-    svc: &InfoService,
+    ws: &Workspace,
     session_id: &str,
     elapsed_seconds: Option<u64>,
     data: &xcpc_info::BoardContestData,
-) -> Result<VpFinishSummary, (String, String)> {
-    let Some(ws) = ws else {
-        return svc
-            .finish_vp_with_data(session_id, elapsed_seconds, data)
-            .map_err(info_err);
-    };
+) -> VpStoreResult<VpFinishSummary> {
     if ws.is_read_only() {
         return Err((
             "read_only".to_owned(),
@@ -702,14 +607,11 @@ pub fn finish_vp_with_data(
 
 /// Finishes a VP session, locks final standings/medal, and persists the updated session.
 pub fn finish_vp(
-    ws: Option<&Workspace>,
+    ws: &Workspace,
     svc: &InfoService,
     session_id: &str,
     elapsed_seconds: Option<u64>,
-) -> Result<VpFinishSummary, (String, String)> {
-    let Some(ws) = ws else {
-        return svc.finish_vp(session_id, elapsed_seconds).map_err(info_err);
-    };
+) -> VpStoreResult<VpFinishSummary> {
     if ws.is_read_only() {
         return Err((
             "read_only".to_owned(),
@@ -738,15 +640,8 @@ pub fn finish_vp(
     Ok(summary)
 }
 
-/// Deletes a VP session (workspace-first, enforcing `--read-only`).
-pub fn delete_vp_session(
-    ws: Option<&Workspace>,
-    svc: &InfoService,
-    session_id: &str,
-) -> Result<bool, (String, String)> {
-    let Some(ws) = ws else {
-        return svc.delete_vp_session(session_id).map_err(info_err);
-    };
+/// Deletes a VP session from `<workspace>/training/vp/`, enforcing `--read-only`.
+pub fn delete_vp_session(ws: &Workspace, session_id: &str) -> VpStoreResult<bool> {
     if ws.is_read_only() {
         return Err((
             "read_only".to_owned(),
@@ -762,171 +657,12 @@ pub fn delete_vp_session(
     ws.delete_vp_session(session_id).map_err(storage_err)
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
-struct VpMigrationMarker {
-    schema_version: u32,
-    completed_dbs: Vec<String>,
-    migrated_ids: Vec<String>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    personal_workspace_eligible_dbs: BTreeMap<String, bool>,
-}
-
-fn persist_vp_migration_marker(
-    marker_abs: &Path,
-    marker: &VpMigrationMarker,
-) -> Result<(), String> {
-    if let Some(parent) = marker_abs.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("create marker dir: {e}"))?;
-    }
-    let mut bytes =
-        serde_json::to_vec_pretty(marker).map_err(|e| format!("serialize VP marker: {e}"))?;
-    bytes.push(b'\n');
-    write_atomic(marker_abs, &bytes).map_err(|e| format!("write VP marker: {e}"))
-}
-
-/// One-time non-destructive idempotent migration of legacy `info.db` `vp_sessions` into
-/// `<workspace>/training/vp/<session_id>.json`, tracked via `.xcpc/cache/vp-migrated.json`
-/// (spec §2.2). Never deletes rows from `info.db` and never overwrites existing workspace files.
-pub fn migrate_legacy_vp_sessions(
-    ws: &Workspace,
-    info_db_path: &Path,
-    nav_hidden: &[String],
-) -> Result<usize, String> {
-    migrate_legacy_vp_sessions_with_hook(ws, info_db_path, nav_hidden, |_| Ok(()))
-}
-
-fn migrate_legacy_vp_sessions_with_hook<F>(
-    ws: &Workspace,
-    info_db_path: &Path,
-    nav_hidden: &[String],
-    mut after_session: F,
-) -> Result<usize, String>
-where
-    F: FnMut(&str) -> Result<(), String>,
-{
-    if ws.is_read_only() || !info_db_path.is_file() {
-        return Ok(0);
-    }
-
-    let _lock = ws.lock_scope("vp-migration").map_err(|e| e.to_string())?;
-
-    let db_key = std::fs::canonicalize(info_db_path)
-        .unwrap_or_else(|_| info_db_path.to_path_buf())
-        .to_string_lossy()
-        .into_owned();
-
-    let marker_abs = ws.root().join(WORKSPACE_VP_MIGRATED_REL_PATH);
-    let mut marker: VpMigrationMarker = fs::read_to_string(&marker_abs)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default();
-
-    if marker.completed_dbs.iter().any(|p| p == &db_key) {
-        return Ok(0);
-    }
-
-    let svc = InfoService::open(info_db_path).map_err(|e| e.to_string())?;
-    let legacy_sessions = svc
-        .list_vp_sessions(None, None)
-        .map_err(|e| e.to_string())?;
-    if legacy_sessions.is_empty() {
-        return Ok(0);
-    }
-
-    // Collect contest IDs explicitly referenced by this workspace's bindings or logs.
-    let mut known_contests: HashSet<String> = HashSet::new();
-    if let Ok(bindings) = ws.read_training_bindings() {
-        for cid in bindings.contests.keys() {
-            known_contests.insert(cid.clone());
-        }
-    }
-    if let Ok(logs) = ws.read_training_logs() {
-        for entry in logs {
-            if let Some(src) = entry.source
-                && src.platform.eq_ignore_ascii_case("board")
-                && let Some((cid, _)) = src.id.split_once('/')
-            {
-                known_contests.insert(cid.to_owned());
-            }
-        }
-    }
-
-    let is_personal_workspace = ws.root().join("training").is_dir()
-        || ws.has_workspace_profile_files()
-        || !nav_hidden.iter().any(|s| s == "training");
-
-    // Record initial personal-workspace eligibility before writing the first session so a crash
-    // mid-migration does not lose eligibility on retry when `training/vp/` is no longer empty.
-    let personal_eligible =
-        if let Some(&saved) = marker.personal_workspace_eligible_dbs.get(&db_key) {
-            saved
-        } else {
-            let eligible = is_personal_workspace && !ws.has_vp_session_files();
-            marker.schema_version = 1;
-            marker
-                .personal_workspace_eligible_dbs
-                .insert(db_key.clone(), eligible);
-            persist_vp_migration_marker(&marker_abs, &marker)?;
-            eligible
-        };
-
-    let mut migrated_set: HashSet<String> = marker.migrated_ids.iter().cloned().collect();
-    let mut migrated_count = 0usize;
-
-    for mut session in legacy_sessions {
-        let orig_id = session.id.clone();
-        if migrated_set.contains(&orig_id) {
-            continue;
-        }
-        let belongs = known_contests.contains(&session.contest_id) || personal_eligible;
-        if !belongs {
-            continue;
-        }
-
-        let safe_id = if check_vp_session_id(&orig_id).is_ok() {
-            orig_id.clone()
-        } else {
-            sanitize_vp_session_id(&orig_id)
-        };
-        session.id = safe_id.clone();
-
-        // Non-destructive: never overwrite an existing workspace VP session file.
-        let already_exists = ws.read_vp_session(&safe_id).ok().flatten().is_some();
-        if !already_exists {
-            let mut runs = svc.list_vp_runs(&orig_id).map_err(|e| e.to_string())?;
-            for r in &mut runs {
-                r.session_id = safe_id.clone();
-            }
-            let file = vp_to_workspace_file(&session, &runs, None);
-            ws.write_vp_session(&file).map_err(|e| e.to_string())?;
-            migrated_count += 1;
-        }
-
-        migrated_set.insert(orig_id.clone());
-        marker.schema_version = 1;
-        marker.migrated_ids.push(orig_id.clone());
-        persist_vp_migration_marker(&marker_abs, &marker)?;
-
-        after_session(&orig_id)?;
-    }
-
-    marker.schema_version = 1;
-    if !marker.completed_dbs.iter().any(|p| p == &db_key) {
-        marker.completed_dbs.push(db_key);
-    }
-    persist_vp_migration_marker(&marker_abs, &marker)?;
-
-    Ok(migrated_count)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use xcpc_info::db::InfoDb;
     use xcpc_storage::init_workspace;
 
-    fn sample_legacy_session(id: &str, contest_id: &str, team_name: &str) -> VpSession {
+    fn sample_session(id: &str, contest_id: &str, team_name: &str) -> VpSession {
         VpSession {
             id: id.to_owned(),
             contest_id: contest_id.to_owned(),
@@ -945,80 +681,14 @@ mod tests {
     }
 
     #[test]
-    fn migrate_legacy_vp_sessions_resumes_after_simulated_mid_migration_crash() {
-        let dir = tempfile::tempdir().unwrap();
-        let ws_dir = dir.path().join("ws");
-        let ws = init_workspace(&ws_dir).unwrap();
-        let db_path = dir.path().join("info.db");
-
-        {
-            let db = InfoDb::open(&db_path).unwrap();
-            db.insert_vp_session(&sample_legacy_session("vp-s1", "c-alpha", "Team A"))
-                .unwrap();
-            db.insert_vp_session(&sample_legacy_session("vp-s2", "c-beta", "Team B"))
-                .unwrap();
-        }
-
-        // First run: simulate a crash immediately after migrating and checkpointing the 1st session.
-        let mut seen_first = false;
-        let err = migrate_legacy_vp_sessions_with_hook(&ws, &db_path, &[], |_id| {
-            if !seen_first {
-                seen_first = true;
-                return Err("simulated crash".to_owned());
-            }
-            Ok(())
-        })
-        .unwrap_err();
-        assert_eq!(err, "simulated crash");
-
-        let marker_abs = ws.root().join(WORKSPACE_VP_MIGRATED_REL_PATH);
-        let partial_marker: VpMigrationMarker =
-            serde_json::from_str(&fs::read_to_string(&marker_abs).unwrap()).unwrap();
-        assert!(
-            partial_marker.completed_dbs.is_empty(),
-            "completed_dbs must remain empty after mid-migration crash"
-        );
-        assert_eq!(partial_marker.migrated_ids.len(), 1);
-        assert!(ws.has_vp_session_files());
-
-        // Capture the first migrated file's bytes to verify retry never overwrites existing files.
-        let first_id = partial_marker.migrated_ids[0].clone();
-        let first_file_path = ws.root().join(format!("training/vp/{first_id}.json"));
-        let first_file_before = fs::read(&first_file_path).unwrap();
-
-        // Retry with normal migration: even though `training/vp/` is no longer empty, the
-        // remaining session must be migrated and `completed_dbs` recorded only now.
-        let migrated_on_retry = migrate_legacy_vp_sessions(&ws, &db_path, &[]).unwrap();
-        assert_eq!(migrated_on_retry, 1);
-
-        assert!(ws.read_vp_session("vp-s1").unwrap().is_some());
-        assert!(ws.read_vp_session("vp-s2").unwrap().is_some());
-        assert_eq!(fs::read(&first_file_path).unwrap(), first_file_before);
-
-        let final_marker: VpMigrationMarker =
-            serde_json::from_str(&fs::read_to_string(&marker_abs).unwrap()).unwrap();
-        assert_eq!(final_marker.completed_dbs.len(), 1);
-        assert_eq!(final_marker.migrated_ids.len(), 2);
-
-        // Legacy `info.db` rows must remain untouched.
-        let svc = InfoService::open(&db_path).unwrap();
-        assert_eq!(svc.list_vp_sessions(None, None).unwrap().len(), 2);
-
-        // Subsequent call is a no-op because `completed_dbs` is populated.
-        assert_eq!(migrate_legacy_vp_sessions(&ws, &db_path, &[]).unwrap(), 0);
-    }
-
-    #[test]
     fn concurrent_update_vp_elapsed_and_add_vp_run_preserve_both_updates() {
         let dir = tempfile::tempdir().unwrap();
         let ws_dir = dir.path().join("ws");
         let ws = std::sync::Arc::new(init_workspace(&ws_dir).unwrap());
-        let db_path = dir.path().join("info.db");
-        let _svc = InfoService::open(&db_path).unwrap();
 
         let session_id = "vp-concurrent-1";
         let seed = vp_to_workspace_file(
-            &sample_legacy_session(session_id, "c-alpha", "Team Alpha"),
+            &sample_session(session_id, "c-alpha", "Team Alpha"),
             &[],
             None,
         );
@@ -1029,26 +699,21 @@ mod tests {
         let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
 
         let ws1 = std::sync::Arc::clone(&ws);
-        let db1 = db_path.clone();
         let b1 = std::sync::Arc::clone(&barrier);
         let t1 = std::thread::spawn(move || {
-            let svc = InfoService::open(&db1).unwrap();
             b1.wait();
             for step in 1..=elapsed_updates {
-                update_vp_elapsed(Some(&ws1), &svc, session_id, step * 60).unwrap();
+                update_vp_elapsed(&ws1, session_id, step * 60).unwrap();
             }
         });
 
         let ws2 = std::sync::Arc::clone(&ws);
-        let db2 = db_path.clone();
         let b2 = std::sync::Arc::clone(&barrier);
         let t2 = std::thread::spawn(move || {
-            let svc = InfoService::open(&db2).unwrap();
             b2.wait();
             for i in 0..runs_to_add {
                 add_vp_run(
-                    Some(&ws2),
-                    &svc,
+                    &ws2,
                     session_id,
                     i % 10,
                     (i as u64 + 1) * 30,
@@ -1077,75 +742,39 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let ws_dir = dir.path().join("ws");
         let ws = std::sync::Arc::new(init_workspace(&ws_dir).unwrap());
-        let db_path = dir.path().join("info.db");
-        let svc = InfoService::open(&db_path).unwrap();
 
         let session_id = "vp-concurrent-2";
         let seed = vp_to_workspace_file(
-            &sample_legacy_session(session_id, "c-beta", "Team Beta"),
+            &sample_session(session_id, "c-beta", "Team Beta"),
             &[],
             None,
         );
         ws.write_vp_session(&seed).unwrap();
-        let run1 = add_vp_run(
-            Some(&ws),
-            &svc,
-            session_id,
-            0,
-            300,
-            BoardRunStatus::Wa,
-            None,
-            None,
-        )
-        .unwrap();
-        let run2 = add_vp_run(
-            Some(&ws),
-            &svc,
-            session_id,
-            1,
-            600,
-            BoardRunStatus::Wa,
-            None,
-            None,
-        )
-        .unwrap();
+        let run1 = add_vp_run(&ws, session_id, 0, 300, BoardRunStatus::Wa, None, None).unwrap();
+        let run2 = add_vp_run(&ws, session_id, 1, 600, BoardRunStatus::Wa, None, None).unwrap();
 
         let barrier = std::sync::Arc::new(std::sync::Barrier::new(3));
         let ws1 = std::sync::Arc::clone(&ws);
-        let db1 = db_path.clone();
         let b1 = std::sync::Arc::clone(&barrier);
         let run1_id = run1.id.clone();
         let t1 = std::thread::spawn(move || {
-            let svc = InfoService::open(&db1).unwrap();
             b1.wait();
-            update_vp_run(
-                Some(&ws1),
-                &svc,
-                &run1_id,
-                None,
-                None,
-                Some(BoardRunStatus::Ac),
-            )
-            .unwrap();
+            update_vp_run(&ws1, &run1_id, None, None, Some(BoardRunStatus::Ac)).unwrap();
         });
 
         let ws2 = std::sync::Arc::clone(&ws);
-        let db2 = db_path.clone();
         let b2 = std::sync::Arc::clone(&barrier);
         let run2_id = run2.id.clone();
         let t2 = std::thread::spawn(move || {
-            let svc = InfoService::open(&db2).unwrap();
             b2.wait();
-            assert!(delete_vp_run(Some(&ws2), &svc, "", &run2_id).unwrap());
+            assert!(delete_vp_run(&ws2, "", &run2_id).unwrap());
         });
 
         let ws3 = std::sync::Arc::clone(&ws);
-        let db3 = db_path.clone();
         let b3 = std::sync::Arc::clone(&barrier);
         let t3 = std::thread::spawn(move || {
-            let svc = InfoService::open(&db3).unwrap();
             b3.wait();
-            update_vp_elapsed(Some(&ws3), &svc, session_id, 999).unwrap();
+            update_vp_elapsed(&ws3, session_id, 999).unwrap();
         });
 
         t1.join().unwrap();

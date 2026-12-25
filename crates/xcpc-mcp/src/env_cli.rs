@@ -136,22 +136,11 @@ pub(crate) enum EnvPchCommand {
     },
 }
 
-fn read_prefs_cxx_override() -> Option<PathBuf> {
-    let data_dir = xcpc_sync::default_data_dir()?;
-    let raw = std::fs::read_to_string(data_dir.join("prefs.json")).ok()?;
-    let parsed: serde_json::Value = serde_json::from_str(&raw).ok()?;
-    let trimmed = parsed.get("cxxOverride")?.as_str()?.trim();
-    if trimmed.is_empty() {
-        None
-    } else {
-        Some(PathBuf::from(trimmed))
-    }
-}
-
 pub(crate) fn resolve_cxx_override(compiler: Option<&Path>) -> Option<PathBuf> {
-    compiler
-        .map(Path::to_path_buf)
-        .or_else(read_prefs_cxx_override)
+    compiler.map(Path::to_path_buf).or_else(|| {
+        let data_dir = xcpc_sync::default_data_dir()?;
+        xcpc_app::prefs::load_cxx_override(Some(&data_dir))
+    })
 }
 
 fn resolve_target_dir(explicit: Option<&Path>, ws_root: Option<&Path>) -> PathBuf {
