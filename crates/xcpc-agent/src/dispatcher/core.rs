@@ -1937,7 +1937,13 @@ impl ToolDispatcher {
         let sheet: xcpc_domain::ProblemSheetDef =
             serde_json::from_value(Value::Object(args.clone()))
                 .map_err(|e| fail("invalid_arguments", format!("invalid problem sheet: {e}")))?;
-        xcpc_sync::save_workspace_sheet(&self.ws, &sheet).map_err(sync_err)?;
+        {
+            let _lock = self
+                .ws
+                .lock_scope(&format!("sheet-{}", sheet.id.trim()))
+                .map_err(|e| fail(e.code(), e.to_string()))?;
+            xcpc_sync::save_workspace_sheet(&self.ws, &sheet).map_err(sync_err)?;
+        }
 
         let data_dir = mcp_data_dir()?;
         let db = xcpc_sync::SyncDb::open_read_only_or_empty(&data_dir).map_err(sync_err)?;
@@ -2571,67 +2577,75 @@ impl ToolDispatcher {
             }
         };
 
-        let mut sheet = xcpc_sync::read_workspace_sheet(&self.ws, &sheet_id)
-            .map_err(sync_err)?
-            .ok_or_else(|| {
-                fail(
-                    "not_found",
-                    format!("workspace problem sheet '{sheet_id}' not found"),
-                )
-            })?;
+        let (saved_sheet_id, added, skipped) = {
+            let _lock = self
+                .ws
+                .lock_scope(&format!("sheet-{}", sheet_id.trim()))
+                .map_err(|e| fail(e.code(), e.to_string()))?;
+            let mut sheet = xcpc_sync::read_workspace_sheet(&self.ws, &sheet_id)
+                .map_err(sync_err)?
+                .ok_or_else(|| {
+                    fail(
+                        "not_found",
+                        format!("workspace problem sheet '{sheet_id}' not found"),
+                    )
+                })?;
 
-        let sec = if let Some(existing) = sheet.sections.iter_mut().find(|s| s.id == section_id) {
-            existing
-        } else if let Some(name) = section_name {
-            sheet.sections.push(xcpc_domain::ProblemSheetSectionDef {
-                id: section_id.clone(),
-                name,
-                description: None,
-                skill_nodes: section_skill_nodes,
-                items: Vec::new(),
-            });
-            sheet.sections.last_mut().expect("section just pushed")
-        } else {
-            return Err(fail(
-                "not_found",
-                format!(
-                    "section '{section_id}' not found in workspace sheet '{sheet_id}' (pass `section_name` to create it)"
-                ),
-            ));
-        };
-
-        let mut added = 0usize;
-        let mut skipped = 0usize;
-        for item in new_items {
-            let duplicate = sec.items.iter().any(|existing| {
-                let same_external = match (
-                    existing.platform.as_deref(),
-                    existing.problem_key.as_deref(),
-                    item.platform.as_deref(),
-                    item.problem_key.as_deref(),
-                ) {
-                    (Some(ep), Some(ek), Some(ip), Some(ik)) => {
-                        ep.trim().eq_ignore_ascii_case(ip.trim())
-                            && ek.trim().eq_ignore_ascii_case(ik.trim())
-                    }
-                    _ => false,
-                };
-                let same_local = match (existing.problem_id.as_deref(), item.problem_id.as_deref())
-                {
-                    (Some(el), Some(il)) => el.trim() == il.trim(),
-                    _ => false,
-                };
-                same_external || same_local
-            });
-            if duplicate {
-                skipped += 1;
+            let sec = if let Some(existing) = sheet.sections.iter_mut().find(|s| s.id == section_id)
+            {
+                existing
+            } else if let Some(name) = section_name {
+                sheet.sections.push(xcpc_domain::ProblemSheetSectionDef {
+                    id: section_id.clone(),
+                    name,
+                    description: None,
+                    skill_nodes: section_skill_nodes,
+                    items: Vec::new(),
+                });
+                sheet.sections.last_mut().expect("section just pushed")
             } else {
-                sec.items.push(item);
-                added += 1;
-            }
-        }
+                return Err(fail(
+                    "not_found",
+                    format!(
+                        "section '{section_id}' not found in workspace sheet '{sheet_id}' (pass `section_name` to create it)"
+                    ),
+                ));
+            };
 
-        xcpc_sync::save_workspace_sheet(&self.ws, &sheet).map_err(sync_err)?;
+            let mut added = 0usize;
+            let mut skipped = 0usize;
+            for item in new_items {
+                let duplicate = sec.items.iter().any(|existing| {
+                    let same_external = match (
+                        existing.platform.as_deref(),
+                        existing.problem_key.as_deref(),
+                        item.platform.as_deref(),
+                        item.problem_key.as_deref(),
+                    ) {
+                        (Some(ep), Some(ek), Some(ip), Some(ik)) => {
+                            ep.trim().eq_ignore_ascii_case(ip.trim())
+                                && ek.trim().eq_ignore_ascii_case(ik.trim())
+                        }
+                        _ => false,
+                    };
+                    let same_local =
+                        match (existing.problem_id.as_deref(), item.problem_id.as_deref()) {
+                            (Some(el), Some(il)) => el.trim() == il.trim(),
+                            _ => false,
+                        };
+                    same_external || same_local
+                });
+                if duplicate {
+                    skipped += 1;
+                } else {
+                    sec.items.push(item);
+                    added += 1;
+                }
+            }
+
+            xcpc_sync::save_workspace_sheet(&self.ws, &sheet).map_err(sync_err)?;
+            (sheet.id, added, skipped)
+        };
 
         let data_dir = mcp_data_dir()?;
         let db = xcpc_sync::SyncDb::open_read_only_or_empty(&data_dir).map_err(sync_err)?;
@@ -2651,11 +2665,13 @@ impl ToolDispatcher {
         };
         let progression =
             xcpc_sync::compute_progression(&db, Some(&self.ws), &opts).map_err(sync_err)?;
-        let derived = progression.sheets.into_iter().find(|s| s.id == sheet.id);
-
+        let derived = progression
+            .sheets
+            .into_iter()
+            .find(|s| s.id == saved_sheet_id);
         Ok(structured(json!({
             "ok": true,
-            "sheet_id": sheet.id,
+            "sheet_id": saved_sheet_id,
             "section_id": section_id,
             "added": added,
             "skipped": skipped,

@@ -578,11 +578,14 @@ impl Workspace {
         pinned: Option<bool>,
     ) -> Result<Note> {
         let body = body.trim_matches(|c| c == '\n' || c == '\r').trim_end();
+        if let Some(id) = id {
+            check_note_id(id)?;
+        }
+        let _lock = self.lock_scope("notes")?;
         let now = Local::now();
         let stamp = now.to_rfc3339_opts(SecondsFormat::Secs, false);
         let (id, mut map) = match id {
             Some(id) => {
-                check_note_id(id)?;
                 let rel = note_rel(id);
                 let raw = self.read_text(&rel)?;
                 let (yaml, _) = split_frontmatter(&raw);
@@ -658,6 +661,7 @@ impl Workspace {
         check_note_id(id)?;
         let rel = note_rel(id);
         self.check_writable(&rel)?;
+        let _lock = self.lock_scope("notes")?;
         let raw = self.read_text(&rel)?;
         let (yaml, body) = split_frontmatter(&raw);
         let mut map = match yaml {
@@ -695,6 +699,7 @@ impl Workspace {
         check_note_id(id)?;
         let rel = note_rel(id);
         self.check_writable(&rel)?;
+        let _lock = self.lock_scope("notes")?;
         let path = self.resolve(&rel)?;
         if !path.is_file() {
             return Err(Error::NotFound(rel));
@@ -797,6 +802,7 @@ impl Workspace {
         bytes: &[u8],
     ) -> Result<NoteAssetImport> {
         self.check_writable(NOTES_ASSETS_DIR)?;
+        let _lock = self.lock_scope("notes-assets")?;
         let is_image = ext.is_some_and(is_note_image_ext);
         for n in 1u32..=10_000 {
             let name = match (n, ext) {
@@ -1484,6 +1490,142 @@ mod tests {
         assert_eq!(
             map.get("meta").and_then(|v| v.get("flags")),
             Some(&serde_json::json!(["a", "b"]))
+        );
+    }
+
+    #[test]
+    fn concurrent_same_second_note_creation_preserves_all_notes() {
+        let (_dir, ws) = ws();
+        let ws = std::sync::Arc::new(ws);
+        let threads = 6;
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(threads));
+        let mut handles = Vec::with_capacity(threads);
+        for i in 0..threads {
+            let ws = std::sync::Arc::clone(&ws);
+            let barrier = std::sync::Arc::clone(&barrier);
+            handles.push(std::thread::spawn(move || {
+                barrier.wait();
+                ws.write_note_with_pinned(None, &format!("concurrent note {i}"), None, None)
+                    .unwrap()
+            }));
+        }
+        let created: Vec<Note> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+        let ids: std::collections::BTreeSet<String> =
+            created.iter().map(|n| n.id.clone()).collect();
+        assert_eq!(
+            ids.len(),
+            threads,
+            "every concurrent creation must receive a distinct note ID"
+        );
+        let listed = ws.notes_index().unwrap().notes;
+        assert_eq!(listed.len(), threads);
+        let bodies: std::collections::BTreeSet<String> =
+            listed.into_iter().map(|n| n.body).collect();
+        for i in 0..threads {
+            assert!(
+                bodies.contains(&format!("concurrent note {i}")),
+                "missing note body {i}"
+            );
+        }
+    }
+
+    #[test]
+    fn concurrent_note_edit_and_pin_preserve_both_updates() {
+        let (_dir, ws) = ws();
+        let ws = std::sync::Arc::new(ws);
+        for round in 0..16 {
+            let note = ws
+                .write_note_with_pinned(None, &format!("initial body {round}"), None, Some(false))
+                .unwrap();
+            let id = note.id.clone();
+            let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+
+            let ws1 = std::sync::Arc::clone(&ws);
+            let b1 = std::sync::Arc::clone(&barrier);
+            let id1 = id.clone();
+            let edited_body = format!("edited body {round}");
+            let expected_body = edited_body.clone();
+            let t1 = std::thread::spawn(move || {
+                b1.wait();
+                ws1.write_note_with_pinned(Some(&id1), &edited_body, None, None)
+                    .unwrap();
+            });
+
+            let ws2 = std::sync::Arc::clone(&ws);
+            let b2 = std::sync::Arc::clone(&barrier);
+            let id2 = id.clone();
+            let t2 = std::thread::spawn(move || {
+                b2.wait();
+                ws2.set_note_pinned(&id2, true).unwrap();
+            });
+
+            t1.join().unwrap();
+            t2.join().unwrap();
+
+            let final_note = ws.read_note(&id).unwrap();
+            assert_eq!(final_note.body, expected_body, "round {round} lost body");
+            assert!(final_note.pinned, "round {round} lost pinned flag");
+        }
+    }
+
+    #[test]
+    fn concurrent_note_asset_imports_with_same_filename_preserve_all_payloads() {
+        let (_dir, ws) = ws();
+        let ws = std::sync::Arc::new(ws);
+        let threads = 8;
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(threads));
+        let mut handles = Vec::with_capacity(threads);
+        for i in 0..threads {
+            let ws = std::sync::Arc::clone(&ws);
+            let barrier = std::sync::Arc::clone(&barrier);
+            handles.push(std::thread::spawn(move || {
+                let payload = format!("png-payload-{i}").into_bytes();
+                barrier.wait();
+                let imported = ws.import_note_asset_bytes("diagram.png", &payload).unwrap();
+                (imported, payload)
+            }));
+        }
+        let mut paths = std::collections::BTreeSet::new();
+        for handle in handles {
+            let (imported, expected_payload) = handle.join().unwrap();
+            assert!(
+                paths.insert(imported.rel_path.clone()),
+                "duplicate asset path allocated: {}",
+                imported.rel_path
+            );
+            let disk_path = ws.root().join("notes").join(&imported.rel_path);
+            let actual = fs::read(&disk_path).unwrap();
+            assert_eq!(actual, expected_payload);
+        }
+        assert_eq!(paths.len(), threads);
+    }
+
+    #[test]
+    fn read_only_note_mutations_fail_without_creating_lock_dir() {
+        let (dir, ws) = ws();
+        let note = ws.write_note(None, "seed", None).unwrap();
+        // Remove any lock dir created during seeding so we can assert read-only never creates it.
+        let locks_dir = dir.path().join(".xcpc/cache/locks");
+        if locks_dir.exists() {
+            fs::remove_dir_all(&locks_dir).unwrap();
+        }
+        let ro = Workspace::open(dir.path(), true).unwrap();
+        assert!(matches!(
+            ro.write_note_with_pinned(None, "new", None, None),
+            Err(Error::ReadOnly)
+        ));
+        assert!(matches!(
+            ro.set_note_pinned(&note.id, true),
+            Err(Error::ReadOnly)
+        ));
+        assert!(matches!(ro.delete_note(&note.id), Err(Error::ReadOnly)));
+        assert!(matches!(
+            ro.import_note_asset_bytes("img.png", b"123"),
+            Err(Error::ReadOnly)
+        ));
+        assert!(
+            !locks_dir.exists(),
+            "read-only workspace must not create .xcpc/cache/locks/"
         );
     }
 }

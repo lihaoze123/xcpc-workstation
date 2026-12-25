@@ -319,6 +319,9 @@ pub fn start_vp(
         penalty_minutes: 0,
     };
     let file = vp_to_workspace_file(&session, &[], None);
+    let _lock = ws
+        .lock_scope(&format!("vp-session-{}", session.id))
+        .map_err(storage_err)?;
     ws.write_vp_session(&file).map_err(storage_err)?;
     Ok(session)
 }
@@ -341,6 +344,10 @@ pub fn update_vp_elapsed(
             "the workspace is open read-only".to_owned(),
         ));
     }
+    check_vp_session_id(session_id).map_err(storage_err)?;
+    let _lock = ws
+        .lock_scope(&format!("vp-session-{session_id}"))
+        .map_err(storage_err)?;
     let mut file = ws
         .read_vp_session(session_id)
         .map_err(storage_err)?
@@ -375,6 +382,10 @@ pub fn update_vp_settings(
             "the workspace is open read-only".to_owned(),
         ));
     }
+    check_vp_session_id(session_id).map_err(storage_err)?;
+    let _lock = ws
+        .lock_scope(&format!("vp-session-{session_id}"))
+        .map_err(storage_err)?;
     let mut file = ws
         .read_vp_session(session_id)
         .map_err(storage_err)?
@@ -434,6 +445,10 @@ pub fn add_vp_run(
             "the workspace is open read-only".to_owned(),
         ));
     }
+    check_vp_session_id(session_id).map_err(storage_err)?;
+    let _lock = ws
+        .lock_scope(&format!("vp-session-{session_id}"))
+        .map_err(storage_err)?;
     let mut file = ws
         .read_vp_session(session_id)
         .map_err(storage_err)?
@@ -487,34 +502,53 @@ pub fn update_vp_run(
             "the workspace is open read-only".to_owned(),
         ));
     }
-    for mut file in ws.list_vp_sessions().map_err(storage_err)? {
-        if let Some(target) = file.runs.iter_mut().find(|r| r.id == run_id) {
-            if let Some(idx) = problem_index {
-                target.problem_index = idx;
-            }
-            if let Some(ts) = timestamp_seconds {
-                target.timestamp_seconds = ts;
-            }
-            if let Some(st) = status {
-                target.status = st.as_str().to_owned();
-            }
-            let updated = VpRun {
-                id: target.id.clone(),
-                session_id: file.id.clone(),
-                problem_index: target.problem_index,
-                timestamp_seconds: target.timestamp_seconds,
-                status: BoardRunStatus::parse_lenient(&target.status),
-                source: target.source.clone(),
-                external_run_id: target.external_run_id.clone(),
-            };
-            ws.write_vp_session(&file).map_err(storage_err)?;
-            return Ok(updated);
-        }
+    let target_session_id = ws
+        .list_vp_sessions()
+        .map_err(storage_err)?
+        .into_iter()
+        .find(|file| file.runs.iter().any(|r| r.id == run_id))
+        .map(|file| file.id);
+    let Some(session_id) = target_session_id else {
+        return Err((
+            "not_found".to_owned(),
+            format!("VP run not found: {run_id}"),
+        ));
+    };
+    let _lock = ws
+        .lock_scope(&format!("vp-session-{session_id}"))
+        .map_err(storage_err)?;
+    let Some(mut file) = ws.read_vp_session(&session_id).map_err(storage_err)? else {
+        return Err((
+            "not_found".to_owned(),
+            format!("VP run not found: {run_id}"),
+        ));
+    };
+    let Some(target) = file.runs.iter_mut().find(|r| r.id == run_id) else {
+        return Err((
+            "not_found".to_owned(),
+            format!("VP run not found: {run_id}"),
+        ));
+    };
+    if let Some(idx) = problem_index {
+        target.problem_index = idx;
     }
-    Err((
-        "not_found".to_owned(),
-        format!("VP run not found: {run_id}"),
-    ))
+    if let Some(ts) = timestamp_seconds {
+        target.timestamp_seconds = ts;
+    }
+    if let Some(st) = status {
+        target.status = st.as_str().to_owned();
+    }
+    let updated = VpRun {
+        id: target.id.clone(),
+        session_id: file.id.clone(),
+        problem_index: target.problem_index,
+        timestamp_seconds: target.timestamp_seconds,
+        status: BoardRunStatus::parse_lenient(&target.status),
+        source: target.source.clone(),
+        external_run_id: target.external_run_id.clone(),
+    };
+    ws.write_vp_session(&file).map_err(storage_err)?;
+    Ok(updated)
 }
 
 /// Deletes one run from a VP session.
@@ -540,30 +574,39 @@ pub fn delete_vp_run(
         ));
     }
     let trimmed_sid = session_id.trim();
-    if !trimmed_sid.is_empty() {
+    let target_session_id = if !trimmed_sid.is_empty() {
         if check_vp_session_id(trimmed_sid).is_err() {
             return Ok(false);
         }
-        let Some(mut file) = ws.read_vp_session(trimmed_sid).map_err(storage_err)? else {
+        trimmed_sid.to_owned()
+    } else {
+        let Some(found) = ws
+            .list_vp_sessions()
+            .map_err(storage_err)?
+            .into_iter()
+            .find(|file| file.runs.iter().any(|r| r.id == run_id))
+            .map(|file| file.id)
+        else {
             return Ok(false);
         };
-        let before = file.runs.len();
-        file.runs.retain(|r| r.id != run_id);
-        if file.runs.len() == before {
-            return Ok(false);
-        }
-        ws.write_vp_session(&file).map_err(storage_err)?;
-        return Ok(true);
+        found
+    };
+    let _lock = ws
+        .lock_scope(&format!("vp-session-{target_session_id}"))
+        .map_err(storage_err)?;
+    let Some(mut file) = ws
+        .read_vp_session(&target_session_id)
+        .map_err(storage_err)?
+    else {
+        return Ok(false);
+    };
+    let before = file.runs.len();
+    file.runs.retain(|r| r.id != run_id);
+    if file.runs.len() == before {
+        return Ok(false);
     }
-    for mut file in ws.list_vp_sessions().map_err(storage_err)? {
-        let before = file.runs.len();
-        file.runs.retain(|r| r.id != run_id);
-        if file.runs.len() != before {
-            ws.write_vp_session(&file).map_err(storage_err)?;
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    ws.write_vp_session(&file).map_err(storage_err)?;
+    Ok(true)
 }
 
 /// Recomputes live or finished standings for a VP session using already-loaded `BoardContestData`,
@@ -632,6 +675,10 @@ pub fn finish_vp_with_data(
             "the workspace is open read-only".to_owned(),
         ));
     }
+    check_vp_session_id(session_id).map_err(storage_err)?;
+    let _lock = ws
+        .lock_scope(&format!("vp-session-{session_id}"))
+        .map_err(storage_err)?;
     let existing = ws
         .read_vp_session(session_id)
         .map_err(storage_err)?
@@ -669,6 +716,10 @@ pub fn finish_vp(
             "the workspace is open read-only".to_owned(),
         ));
     }
+    check_vp_session_id(session_id).map_err(storage_err)?;
+    let _lock = ws
+        .lock_scope(&format!("vp-session-{session_id}"))
+        .map_err(storage_err)?;
     let existing = ws
         .read_vp_session(session_id)
         .map_err(storage_err)?
@@ -705,6 +756,9 @@ pub fn delete_vp_session(
     if check_vp_session_id(session_id).is_err() {
         return Ok(false);
     }
+    let _lock = ws
+        .lock_scope(&format!("vp-session-{session_id}"))
+        .map_err(storage_err)?;
     ws.delete_vp_session(session_id).map_err(storage_err)
 }
 
@@ -952,5 +1006,156 @@ mod tests {
 
         // Subsequent call is a no-op because `completed_dbs` is populated.
         assert_eq!(migrate_legacy_vp_sessions(&ws, &db_path, &[]).unwrap(), 0);
+    }
+
+    #[test]
+    fn concurrent_update_vp_elapsed_and_add_vp_run_preserve_both_updates() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws_dir = dir.path().join("ws");
+        let ws = std::sync::Arc::new(init_workspace(&ws_dir).unwrap());
+        let db_path = dir.path().join("info.db");
+        let _svc = InfoService::open(&db_path).unwrap();
+
+        let session_id = "vp-concurrent-1";
+        let seed = vp_to_workspace_file(
+            &sample_legacy_session(session_id, "c-alpha", "Team Alpha"),
+            &[],
+            None,
+        );
+        ws.write_vp_session(&seed).unwrap();
+
+        let runs_to_add = 20usize;
+        let elapsed_updates = 20u64;
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+
+        let ws1 = std::sync::Arc::clone(&ws);
+        let db1 = db_path.clone();
+        let b1 = std::sync::Arc::clone(&barrier);
+        let t1 = std::thread::spawn(move || {
+            let svc = InfoService::open(&db1).unwrap();
+            b1.wait();
+            for step in 1..=elapsed_updates {
+                update_vp_elapsed(Some(&ws1), &svc, session_id, step * 60).unwrap();
+            }
+        });
+
+        let ws2 = std::sync::Arc::clone(&ws);
+        let db2 = db_path.clone();
+        let b2 = std::sync::Arc::clone(&barrier);
+        let t2 = std::thread::spawn(move || {
+            let svc = InfoService::open(&db2).unwrap();
+            b2.wait();
+            for i in 0..runs_to_add {
+                add_vp_run(
+                    Some(&ws2),
+                    &svc,
+                    session_id,
+                    i % 10,
+                    (i as u64 + 1) * 30,
+                    BoardRunStatus::Ac,
+                    Some("manual"),
+                    None,
+                )
+                .unwrap();
+            }
+        });
+
+        t1.join().unwrap();
+        t2.join().unwrap();
+
+        let final_file = ws.read_vp_session(session_id).unwrap().unwrap();
+        assert_eq!(final_file.elapsed_seconds, elapsed_updates * 60);
+        assert_eq!(
+            final_file.runs.len(),
+            runs_to_add,
+            "every concurrently added VP run must be preserved"
+        );
+    }
+
+    #[test]
+    fn concurrent_update_vp_run_and_update_vp_elapsed_preserve_both_updates() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws_dir = dir.path().join("ws");
+        let ws = std::sync::Arc::new(init_workspace(&ws_dir).unwrap());
+        let db_path = dir.path().join("info.db");
+        let svc = InfoService::open(&db_path).unwrap();
+
+        let session_id = "vp-concurrent-2";
+        let seed = vp_to_workspace_file(
+            &sample_legacy_session(session_id, "c-beta", "Team Beta"),
+            &[],
+            None,
+        );
+        ws.write_vp_session(&seed).unwrap();
+        let run1 = add_vp_run(
+            Some(&ws),
+            &svc,
+            session_id,
+            0,
+            300,
+            BoardRunStatus::Wa,
+            None,
+            None,
+        )
+        .unwrap();
+        let run2 = add_vp_run(
+            Some(&ws),
+            &svc,
+            session_id,
+            1,
+            600,
+            BoardRunStatus::Wa,
+            None,
+            None,
+        )
+        .unwrap();
+
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(3));
+        let ws1 = std::sync::Arc::clone(&ws);
+        let db1 = db_path.clone();
+        let b1 = std::sync::Arc::clone(&barrier);
+        let run1_id = run1.id.clone();
+        let t1 = std::thread::spawn(move || {
+            let svc = InfoService::open(&db1).unwrap();
+            b1.wait();
+            update_vp_run(
+                Some(&ws1),
+                &svc,
+                &run1_id,
+                None,
+                None,
+                Some(BoardRunStatus::Ac),
+            )
+            .unwrap();
+        });
+
+        let ws2 = std::sync::Arc::clone(&ws);
+        let db2 = db_path.clone();
+        let b2 = std::sync::Arc::clone(&barrier);
+        let run2_id = run2.id.clone();
+        let t2 = std::thread::spawn(move || {
+            let svc = InfoService::open(&db2).unwrap();
+            b2.wait();
+            assert!(delete_vp_run(Some(&ws2), &svc, "", &run2_id).unwrap());
+        });
+
+        let ws3 = std::sync::Arc::clone(&ws);
+        let db3 = db_path.clone();
+        let b3 = std::sync::Arc::clone(&barrier);
+        let t3 = std::thread::spawn(move || {
+            let svc = InfoService::open(&db3).unwrap();
+            b3.wait();
+            update_vp_elapsed(Some(&ws3), &svc, session_id, 999).unwrap();
+        });
+
+        t1.join().unwrap();
+        t2.join().unwrap();
+        t3.join().unwrap();
+
+        let final_file = ws.read_vp_session(session_id).unwrap().unwrap();
+        assert_eq!(final_file.elapsed_seconds, 999);
+        assert_eq!(final_file.runs.len(), 1);
+        assert_eq!(final_file.runs[0].id, run1.id);
+        assert_eq!(final_file.runs[0].status, "AC");
     }
 }
