@@ -1511,7 +1511,7 @@ impl Workspace {
             if !self.resolve(&meta_rel)?.is_file() {
                 return Err(Error::NotFound(format!("problem {:?}", item.id)));
             }
-            let mut files = self.collect_snapshot_files(&lib_dir)?;
+            let mut files = self.collect_snapshot_files(&lib_dir)?.files;
             let raw_meta = self.read_text(&meta_rel)?;
             let merged_meta = apply_item_overrides_to_toml(&raw_meta, item, &meta_rel)?;
             files.insert("problem.toml".to_owned(), merged_meta.into_bytes());
@@ -1720,8 +1720,16 @@ impl Workspace {
                 continue;
             }
 
-            let snap_files = self.collect_snapshot_files(&snap_dir)?;
-            let mut lib_files = self.collect_snapshot_files(&lib_dir)?;
+            let snap = self.collect_snapshot_files(&snap_dir)?;
+            let mut lib = self.collect_snapshot_files(&lib_dir)?;
+            let declared_attachments: BTreeSet<&str> = snap
+                .declared_attachments
+                .iter()
+                .chain(lib.declared_attachments.iter())
+                .map(String::as_str)
+                .collect();
+            let snap_files = snap.files;
+            let lib_files = &mut lib.files;
             if let Some(raw_bytes) = lib_files.get("problem.toml")
                 && let Ok(raw_str) = std::str::from_utf8(raw_bytes)
                 && let Ok(merged) = apply_item_overrides_to_toml(raw_str, item, &lib_meta_rel)
@@ -1740,7 +1748,7 @@ impl Workspace {
             for key in all_keys {
                 if snap_files.get(key) != lib_files.get(key) {
                     changed_files.push(key.to_owned());
-                    if let Some(kind) = classify_snapshot_file(key) {
+                    if let Some(kind) = classify_snapshot_file(key, &declared_attachments) {
                         kinds.insert(kind);
                     }
                 }
@@ -1767,6 +1775,7 @@ impl Workspace {
         if self.is_read_only() {
             return Err(Error::ReadOnly);
         }
+        let _lock = self.lock_scope(&format!("contest-freeze-{contest_id}"))?;
 
         let contest = self.load_contest(contest_id)?;
         if contest.meta.archived {
@@ -1811,6 +1820,7 @@ impl Workspace {
         if self.is_read_only() {
             return Err(Error::ReadOnly);
         }
+        let _lock = self.lock_scope(&format!("contest-freeze-{id}"))?;
         let rel = format!("contests/{id}/contest.toml");
         let raw = self.read_text(&rel).map_err(|e| match e {
             Error::NotFound(_) => Error::NotFound(format!("contest {id:?}")),
@@ -1909,24 +1919,36 @@ impl Workspace {
 
     /// Collects all problem source files (`problem.toml`, `statement*.md`, `editorial.md`,
     /// problem-root `*.typ` helpers, `checker*.cpp`, `validator*.cpp`, `interactor*.cpp`,
-    /// problem-local `testlib.h`, and subdirectories `samples/`, `assets/`, `attachments/`,
-    /// `generators/`, `solutions/`, `tests/`, `grader/`) from `dir` as relative path -> exact bytes.
+    /// problem-root C/C++ headers `*.h`/`*.hpp`/`*.hh`/`*.hxx`, subdirectories `samples/`,
+    /// `assets/`, `attachments/`, `generators/`, `solutions/`, `tests/`, `grader/`,
+    /// `resources/`, and any `[[attachment]]` files declared in `problem.toml`) from `dir`.
     ///
     /// Rejects symlinks and validates every relative path through [`Workspace::resolve`].
-    fn collect_snapshot_files(&self, dir: &str) -> Result<BTreeMap<String, Vec<u8>>> {
+    fn collect_snapshot_files(&self, dir: &str) -> Result<CollectedSnapshotFiles> {
         let mut out = BTreeMap::new();
+        let mut declared_attachments = BTreeSet::new();
         let base_path = self.resolve(dir)?;
         match fs::symlink_metadata(self.root().join(dir)) {
             Ok(meta) if meta.file_type().is_symlink() => {
                 return Err(Error::PathEscape(dir.to_owned()));
             }
             Ok(_) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(out),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(CollectedSnapshotFiles {
+                    files: out,
+                    declared_attachments,
+                });
+            }
             Err(e) => return Err(io(dir, e)),
         }
         let entries = match fs::read_dir(&base_path) {
             Ok(entries) => entries,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(out),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(CollectedSnapshotFiles {
+                    files: out,
+                    declared_attachments,
+                });
+            }
             Err(e) => return Err(io(dir, e)),
         };
 
@@ -1949,6 +1971,7 @@ impl Workspace {
                     | "solutions"
                     | "tests"
                     | "grader"
+                    | "resources"
             );
             if !is_root && !is_sub {
                 continue;
@@ -1965,7 +1988,73 @@ impl Workspace {
                 self.collect_subtree_files(dir, &name, &mut out)?;
             }
         }
-        Ok(out)
+
+        if let Some(meta_bytes) = out.get("problem.toml") {
+            let meta_rel = format!("{dir}/problem.toml");
+            let meta_str = std::str::from_utf8(meta_bytes).map_err(|e| Error::Invalid {
+                path: meta_rel.clone(),
+                message: e.to_string(),
+            })?;
+            let meta: ProblemMeta = parse_toml(&meta_rel, meta_str)?;
+            for spec in &meta.attachment {
+                let norm = spec.normalized_file().map_err(|msg| {
+                    let trimmed = spec.file.trim();
+                    let is_escape = trimmed.contains("..")
+                        || trimmed.starts_with('/')
+                        || trimmed.contains('\\')
+                        || trimmed.contains("://")
+                        || trimmed.starts_with("data:")
+                        || (trimmed.len() >= 2
+                            && trimmed.as_bytes()[0].is_ascii_alphabetic()
+                            && trimmed.as_bytes()[1] == b':');
+                    if is_escape {
+                        Error::PathEscape(format!("{dir}/{trimmed}"))
+                    } else {
+                        Error::Invalid {
+                            path: meta_rel.clone(),
+                            message: msg,
+                        }
+                    }
+                })?;
+                declared_attachments.insert(norm.clone());
+                if out.contains_key(&norm) {
+                    continue;
+                }
+                let mut cur_rel = dir.to_owned();
+                let mut missing = false;
+                let mut is_regular_file = false;
+                let segs: Vec<&str> = norm.split('/').collect();
+                for (idx, seg) in segs.iter().enumerate() {
+                    cur_rel.push('/');
+                    cur_rel.push_str(seg);
+                    let meta = match fs::symlink_metadata(self.root().join(&cur_rel)) {
+                        Ok(m) => m,
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                            missing = true;
+                            break;
+                        }
+                        Err(e) => return Err(io(&cur_rel, e)),
+                    };
+                    if meta.file_type().is_symlink() {
+                        return Err(Error::PathEscape(cur_rel));
+                    }
+                    if idx + 1 == segs.len() {
+                        is_regular_file = meta.file_type().is_file();
+                    }
+                }
+                if !missing && is_regular_file {
+                    let full_rel = format!("{dir}/{norm}");
+                    let resolved = self.resolve(&full_rel)?;
+                    let bytes = fs::read(&resolved).map_err(|e| io(&full_rel, e))?;
+                    out.insert(norm, bytes);
+                }
+            }
+        }
+
+        Ok(CollectedSnapshotFiles {
+            files: out,
+            declared_attachments,
+        })
     }
 
     pub(crate) fn collect_subtree_files(
@@ -2017,6 +2106,11 @@ impl Workspace {
 }
 
 // ---- Validation & TOML helpers ---------------------------------------------------------
+
+struct CollectedSnapshotFiles {
+    files: BTreeMap<String, Vec<u8>>,
+    declared_attachments: BTreeSet<String>,
+}
 
 fn dedup_preserve_order(ids: &[String]) -> Vec<String> {
     let mut seen = HashSet::with_capacity(ids.len());
@@ -2143,11 +2237,26 @@ fn pick_hash_check_target(files: &BTreeMap<String, String>) -> Option<&str> {
     files.keys().next().map(String::as_str)
 }
 
+fn is_snapshot_header_file(name: &str) -> bool {
+    !name.contains('/')
+        && !name.starts_with('.')
+        && std::path::Path::new(name)
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|ext| {
+                matches!(
+                    ext.to_ascii_lowercase().as_str(),
+                    "h" | "hpp" | "hh" | "hxx"
+                )
+            })
+}
+
 fn is_snapshot_judge_root_file(name: &str) -> bool {
-    name == "testlib.h"
-        || (name.starts_with("checker") && name.ends_with(".cpp"))
-        || (name.starts_with("validator") && name.ends_with(".cpp"))
-        || (name.starts_with("interactor") && name.ends_with(".cpp"))
+    !name.contains('/')
+        && (is_snapshot_header_file(name)
+            || (name.starts_with("checker") && name.ends_with(".cpp"))
+            || (name.starts_with("validator") && name.ends_with(".cpp"))
+            || (name.starts_with("interactor") && name.ends_with(".cpp")))
 }
 
 fn is_snapshot_root_file(name: &str) -> bool {
@@ -2159,7 +2268,7 @@ fn is_snapshot_root_file(name: &str) -> bool {
         || is_snapshot_judge_root_file(name)
 }
 
-fn classify_snapshot_file(rel: &str) -> Option<DiffKind> {
+fn classify_snapshot_file(rel: &str, declared_attachments: &BTreeSet<&str>) -> Option<DiffKind> {
     if rel == "problem.toml" {
         Some(DiffKind::MetaChanged)
     } else if rel == "editorial.md" {
@@ -2170,7 +2279,7 @@ fn classify_snapshot_file(rel: &str) -> Option<DiffKind> {
         Some(DiffKind::SamplesChanged)
     } else if rel.starts_with("assets/") {
         Some(DiffKind::AssetsChanged)
-    } else if rel.starts_with("attachments/") {
+    } else if rel.starts_with("attachments/") || declared_attachments.contains(rel) {
         Some(DiffKind::AttachmentsChanged)
     } else if !rel.contains('/') && rel.ends_with(".typ") {
         Some(DiffKind::TypstHelpersChanged)
@@ -2179,6 +2288,7 @@ fn classify_snapshot_file(rel: &str) -> Option<DiffKind> {
         || rel.starts_with("solutions/")
         || rel.starts_with("tests/")
         || rel.starts_with("grader/")
+        || rel.starts_with("resources/")
     {
         Some(DiffKind::PackageChanged)
     } else {

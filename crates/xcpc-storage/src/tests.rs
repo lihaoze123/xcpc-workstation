@@ -3573,3 +3573,250 @@ label = "A"
     let err = ws.freeze_commit("c-sym", b"%PDF-1.7", None).unwrap_err();
     assert_eq!(err.code(), "path_escape", "unexpected error: {err:?}");
 }
+
+#[test]
+fn freeze_commit_copies_headers_resources_and_custom_attachments_and_diffs_classify() {
+    let (_dir, ws) = workspace();
+
+    // Problem-root C/C++ headers across all supported extensions.
+    ws.write("problems/two-sum/common.h", b"#pragma once\n// h\n")
+        .unwrap();
+    ws.write("problems/two-sum/common.hpp", b"#pragma once\n// hpp\n")
+        .unwrap();
+    ws.write("problems/two-sum/defs.hh", b"#pragma once\n// hh\n")
+        .unwrap();
+    ws.write("problems/two-sum/util.hxx", b"#pragma once\n// hxx\n")
+        .unwrap();
+
+    // Nested `resources/` files.
+    ws.write("problems/two-sum/resources/dict.txt", b"alpha\nbeta\n")
+        .unwrap();
+    ws.write("problems/two-sum/resources/sub/data.bin", b"\x00\x01\x02")
+        .unwrap();
+
+    // Custom-path `[[attachment]]` files outside `attachments/`.
+    ws.write("problems/two-sum/tools/helper.py", b"print('v1')\n")
+        .unwrap();
+    ws.write("problems/two-sum/handout.txt", b"hint v1\n")
+        .unwrap();
+    let orig_meta = ws.read_text("problems/two-sum/problem.toml").unwrap();
+    let updated_meta = format!(
+        "{orig_meta}\n[[attachment]]\nfile = \"tools/helper.py\"\n\n[[attachment]]\nfile = \"handout.txt\"\n"
+    );
+    ws.write("problems/two-sum/problem.toml", updated_meta.as_bytes())
+        .unwrap();
+
+    // Stray scratch files and binaries must NOT be copied into snapshots.
+    ws.write("problems/two-sum/scratch.tmp", b"ignore me\n")
+        .unwrap();
+    ws.write("problems/two-sum/a.out", b"\x7fELF").unwrap();
+    ws.write("problems/two-sum/stray/junk.txt", b"ignore dir\n")
+        .unwrap();
+
+    ws.freeze_commit("live", b"%PDF-1.7\n", None).unwrap();
+
+    let snap_a = ws.root().join("contests/live/snapshot/A");
+    for (rel, expected) in [
+        ("common.h", b"#pragma once\n// h\n".as_slice()),
+        ("common.hpp", b"#pragma once\n// hpp\n".as_slice()),
+        ("defs.hh", b"#pragma once\n// hh\n".as_slice()),
+        ("util.hxx", b"#pragma once\n// hxx\n".as_slice()),
+        ("resources/dict.txt", b"alpha\nbeta\n".as_slice()),
+        ("resources/sub/data.bin", b"\x00\x01\x02".as_slice()),
+        ("tools/helper.py", b"print('v1')\n".as_slice()),
+        ("handout.txt", b"hint v1\n".as_slice()),
+    ] {
+        assert_eq!(
+            fs::read(snap_a.join(rel)).unwrap(),
+            expected,
+            "snapshot must copy {rel}"
+        );
+    }
+    for excluded in ["scratch.tmp", "a.out", "stray"] {
+        assert!(
+            !snap_a.join(excluded).exists(),
+            "snapshot must exclude stray file/dir {excluded}"
+        );
+    }
+
+    // Immediately after freeze, unfreeze_diff reports no differences.
+    assert!(ws.unfreeze_diff("live").unwrap().is_empty());
+
+    // 1. Modifying a problem-root header -> PackageChanged.
+    ws.write("problems/two-sum/common.hpp", b"#pragma once\n// hpp v2\n")
+        .unwrap();
+    let diffs = ws.unfreeze_diff("live").unwrap();
+    assert_eq!(diffs.len(), 1);
+    assert_eq!(diffs[0].kinds, vec![DiffKind::PackageChanged]);
+    assert_eq!(diffs[0].changed_files, vec!["common.hpp".to_owned()]);
+    ws.write("problems/two-sum/common.hpp", b"#pragma once\n// hpp\n")
+        .unwrap();
+
+    // 2. Modifying a `resources/` file -> PackageChanged.
+    ws.write("problems/two-sum/resources/sub/data.bin", b"\x09\x08")
+        .unwrap();
+    let diffs = ws.unfreeze_diff("live").unwrap();
+    assert_eq!(diffs.len(), 1);
+    assert_eq!(diffs[0].kinds, vec![DiffKind::PackageChanged]);
+    assert_eq!(
+        diffs[0].changed_files,
+        vec!["resources/sub/data.bin".to_owned()]
+    );
+    ws.write("problems/two-sum/resources/sub/data.bin", b"\x00\x01\x02")
+        .unwrap();
+
+    // 3. Modifying custom-path `[[attachment]]` files -> AttachmentsChanged.
+    ws.write("problems/two-sum/tools/helper.py", b"print('v2')\n")
+        .unwrap();
+    ws.write("problems/two-sum/handout.txt", b"hint v2\n")
+        .unwrap();
+    let diffs = ws.unfreeze_diff("live").unwrap();
+    assert_eq!(diffs.len(), 1);
+    assert_eq!(diffs[0].kinds, vec![DiffKind::AttachmentsChanged]);
+    assert_eq!(
+        diffs[0].changed_files,
+        vec!["handout.txt".to_owned(), "tools/helper.py".to_owned()]
+    );
+}
+
+#[test]
+fn freeze_commit_rejects_escaping_custom_attachment_paths() {
+    for bad_path in ["../outside.txt", "/etc/passwd"] {
+        let (_dir, ws) = workspace();
+        let orig_meta = ws.read_text("problems/two-sum/problem.toml").unwrap();
+        let updated_meta = format!("{orig_meta}\n[[attachment]]\nfile = {bad_path:?}\n");
+        ws.write("problems/two-sum/problem.toml", updated_meta.as_bytes())
+            .unwrap();
+
+        let err = ws.freeze_commit("live", b"%PDF-1.7\n", None).unwrap_err();
+        assert_eq!(
+            err.code(),
+            "path_escape",
+            "expected path_escape for {bad_path:?}, got {err:?}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn freeze_commit_rejects_symlinked_custom_attachment_paths() {
+    use std::os::unix::fs::symlink;
+
+    // 1. Leaf symlink custom attachment.
+    {
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = init_workspace(tmp.path().join("ws")).unwrap();
+        ws.create_problem("att-sym", "Symlink Attachment").unwrap();
+        ws.write(
+            "contests/c-att/contest.toml",
+            b"name = \"Att\"\n\n[[problem]]\nid = \"att-sym\"\nlabel = \"A\"\n",
+        )
+        .unwrap();
+        let orig = ws.read_text("problems/att-sym/problem.toml").unwrap();
+        ws.write(
+            "problems/att-sym/problem.toml",
+            format!("{orig}\n[[attachment]]\nfile = \"tools/link.txt\"\n").as_bytes(),
+        )
+        .unwrap();
+
+        let outside = tmp.path().join("secret.txt");
+        fs::write(&outside, b"secret").unwrap();
+        fs::create_dir_all(ws.root().join("problems/att-sym/tools")).unwrap();
+        symlink(&outside, ws.root().join("problems/att-sym/tools/link.txt")).unwrap();
+
+        let err = ws.freeze_commit("c-att", b"%PDF-1.7\n", None).unwrap_err();
+        assert_eq!(err.code(), "path_escape", "unexpected error: {err:?}");
+    }
+
+    // 2. Intermediate directory symlink custom attachment.
+    {
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = init_workspace(tmp.path().join("ws")).unwrap();
+        ws.create_problem("att-dir-sym", "Symlink Dir Attachment")
+            .unwrap();
+        ws.write(
+            "contests/c-att-dir/contest.toml",
+            b"name = \"AttDir\"\n\n[[problem]]\nid = \"att-dir-sym\"\nlabel = \"A\"\n",
+        )
+        .unwrap();
+        let orig = ws.read_text("problems/att-dir-sym/problem.toml").unwrap();
+        ws.write(
+            "problems/att-dir-sym/problem.toml",
+            format!("{orig}\n[[attachment]]\nfile = \"linked_dir/helper.txt\"\n").as_bytes(),
+        )
+        .unwrap();
+
+        let outside_dir = tmp.path().join("outside_dir");
+        fs::create_dir_all(&outside_dir).unwrap();
+        fs::write(outside_dir.join("helper.txt"), b"secret").unwrap();
+        symlink(
+            &outside_dir,
+            ws.root().join("problems/att-dir-sym/linked_dir"),
+        )
+        .unwrap();
+
+        let err = ws
+            .freeze_commit("c-att-dir", b"%PDF-1.7\n", None)
+            .unwrap_err();
+        assert_eq!(err.code(), "path_escape", "unexpected error: {err:?}");
+    }
+}
+
+#[test]
+fn unfreeze_contest_and_set_contest_archived_respect_contest_freeze_lock() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let (dir, ws) = workspace();
+    ws.freeze_commit("live", b"%PDF-1.4\n", None).unwrap();
+
+    // 1. `set_contest_archived` blocks while `contest-freeze-live` lock is held.
+    let guard = ws.lock_scope("contest-freeze-live").unwrap();
+    let (tx_start, rx_start) = mpsc::channel();
+    let (tx_done, rx_done) = mpsc::channel();
+    let root = dir.path().to_path_buf();
+    let handle = std::thread::spawn(move || {
+        let ws2 = Workspace::open(&root, false).unwrap();
+        tx_start.send(()).unwrap();
+        let res = ws2.set_contest_archived("live", true);
+        tx_done.send(res).unwrap();
+    });
+    rx_start.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(
+        rx_done.recv_timeout(Duration::from_millis(80)).is_err(),
+        "set_contest_archived must wait for contest-freeze-live advisory lock"
+    );
+    drop(guard);
+    let archived = rx_done
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap()
+        .unwrap();
+    handle.join().unwrap();
+    assert!(archived.archived);
+
+    ws.set_contest_archived("live", false).unwrap();
+
+    // 2. `unfreeze_contest` blocks while `contest-freeze-live` lock is held.
+    let guard = ws.lock_scope("contest-freeze-live").unwrap();
+    let (tx_start, rx_start) = mpsc::channel();
+    let (tx_done, rx_done) = mpsc::channel();
+    let root = dir.path().to_path_buf();
+    let handle = std::thread::spawn(move || {
+        let ws2 = Workspace::open(&root, false).unwrap();
+        tx_start.send(()).unwrap();
+        let res = ws2.unfreeze_contest("live");
+        tx_done.send(res).unwrap();
+    });
+    rx_start.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(
+        rx_done.recv_timeout(Duration::from_millis(80)).is_err(),
+        "unfreeze_contest must wait for contest-freeze-live advisory lock"
+    );
+    drop(guard);
+    let unfrozen = rx_done
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap()
+        .unwrap();
+    handle.join().unwrap();
+    assert!(!unfrozen.meta.frozen);
+}
