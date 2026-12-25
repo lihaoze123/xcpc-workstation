@@ -40,7 +40,7 @@ import { abbreviateHome, pathBase } from "./logic";
 import { AppMenu, MoreTrigger, type MenuEntry } from "./Menu";
 import { OpenFolderButton } from "./OpenFolderButton";
 import { DialogHeader, Modal } from "./Modal";
-import { checkForUpdatesInteractive, isDevShell, previewUpdates, setPreviewUpdates } from "./updater";
+import { checkForUpdatesInteractive, isDevShell, setUpdateChannel, updateChannel, type UpdateChannel } from "./updater";
 import {
   isOverridesBuiltin,
   OjAccountsCard,
@@ -237,7 +237,7 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
   // Shortcuts
   { id: "shortcuts-keys", section: "shortcuts", labelKey: "settings.nav.shortcuts", keywords: ["shortcut", "keybinding", "hotkey", "keyboard", "快捷键", "热键"] },
   // About
-  { id: "about-version", section: "about", labelKey: "settings.nav.about", keywords: ["about", "version", "update", "diagnostics", "license", "关于", "版本", "更新", "诊断", "许可"] },
+  { id: "about-version", section: "about", labelKey: "settings.nav.about", keywords: ["about", "version", "update", "channel", "stable", "preview", "nightly", "diagnostics", "license", "关于", "版本", "更新", "通道", "稳定版", "预览版", "诊断", "许可"] },
 ];
 
 export function searchSettingsEntries(
@@ -284,6 +284,12 @@ const LANGUAGE_OPTIONS: readonly { value: LanguagePref; label: () => string }[] 
   { value: "system", label: () => t("settings.appearance.system") },
   { value: "zh-CN", label: () => "简体中文" },
   { value: "en", label: () => "English" },
+];
+
+const UPDATE_CHANNEL_OPTIONS: readonly { value: UpdateChannel; labelKey: MessageKey; descKey: MessageKey }[] = [
+  { value: "stable", labelKey: "settings.about.channel.stable", descKey: "settings.about.channelDesc.stable" },
+  { value: "preview", labelKey: "settings.about.channel.preview", descKey: "settings.about.channelDesc.preview" },
+  { value: "nightly", labelKey: "settings.about.channel.nightly", descKey: "settings.about.channelDesc.nightly" },
 ];
 
 const MIN_FONT_SIZE = 12;
@@ -2500,6 +2506,18 @@ export function AboutPane(props?: { devShell?: boolean }) {
   const devShell = props?.devShell ?? isDevShell();
   const copiedDiag = signal(false);
   const checkingUpdate = signal(false);
+  const updateChannelItems = computed(() =>
+    UPDATE_CHANNEL_OPTIONS.map((o) => ({
+      value: o.value,
+      label: t(o.labelKey),
+      testID: `update-channel-${o.value}`,
+    })),
+  );
+  const updateChannelDesc = computed(() => {
+    const current = updateChannel();
+    const match = UPDATE_CHANNEL_OPTIONS.find((o) => o.value === current) ?? UPDATE_CHANNEL_OPTIONS[0];
+    return t(match.descKey);
+  });
 
   let diagTimer: number | undefined;
   cleanup(() => clearTimeout(diagTimer));
@@ -2580,21 +2598,24 @@ export function AboutPane(props?: { devShell?: boolean }) {
         <If when={!devShell}>
           <SectionRow
             trailing={
-              <Switch
-                testID="preview-updates-switch"
-                checked={previewUpdates()}
-                onChange={(e) => setPreviewUpdates(e.checked)}
-                trackClass="w-8 h-[18px] rounded-full bg-input checked:bg-primary transition-colors duration-[120ms]"
-                thumbClass="size-[14px] m-[2px] rounded-full bg-white shadow-sm checked:translate-x-[14px] transition-transform duration-[120ms]"
+              <Segmented
+                items={updateChannelItems()}
+                value={updateChannel()}
+                onChange={(ch) => setUpdateChannel(ch)}
+                itemWidth={76}
               />
             }
           >
             <View style={{ gap: SPACE[2] }}>
               <Text style={{ fontSize: FONT_SIZE.body, lineHeight: LINE_HEIGHT.body, fontWeight: FONT_WEIGHT.semibold }} class="text-foreground">
-                {t("settings.about.previewUpdates")}
+                {t("settings.about.updateChannel")}
               </Text>
-              <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-secondary-foreground">
-                {t("settings.about.previewUpdatesDesc")}
+              <Text
+                testID="update-channel-desc"
+                style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }}
+                class="text-secondary-foreground"
+              >
+                {updateChannelDesc()}
               </Text>
             </View>
           </SectionRow>

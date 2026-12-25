@@ -103,8 +103,8 @@ def generate_nightly_notes(
 
     lines: list[str] = [
         "> [!WARNING]",
-        "> This is an automated daily Nightly build from the `main` branch. "
-        "It may be unstable and does **not** participate in in-app auto-updates.",
+        "> This is an automated daily Nightly build from the `main` branch and may be unstable. "
+        "Select the **Nightly** update channel in **Settings → About** to receive automatic in-app updates.",
         "",
         "## Build Info",
         "",
