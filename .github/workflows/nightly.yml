@@ -15,6 +15,9 @@ on:
 permissions:
   contents: write
 
+env:
+  NSH_VERSION: "0.10.1"
+
 concurrency:
   group: nightly-release
   cancel-in-progress: false
@@ -58,20 +61,21 @@ jobs:
             exit 0
           fi
 
-          BASE_VERSION=$(python3 - <<'PY'
+          NEXT_BASE_VERSION=$(python3 - <<'PY'
           import json, re, sys
           raw = json.load(open("apps/desktop/nsh.json"))["version"]
-          m = re.match(r"^(\d+\.\d+\.\d+)", raw.strip())
+          m = re.match(r"^(\d+)\.(\d+)\.(\d+)", raw.strip())
           if not m:
               sys.exit(f"Failed to parse MAJOR.MINOR.PATCH from nsh.json version: {raw!r}")
-          print(m.group(1))
+          major, minor, patch = int(m.group(1)), int(m.group(2)), int(m.group(3))
+          print(f"{major}.{minor}.{patch + 1}")
           PY
           )
-          BUILD_DATE=$(TZ=Asia/Shanghai date +%Y%m%d)
+          BUILD_STAMP=$(TZ=Asia/Shanghai date +%Y%m%d%H%M)
           BUILD_TIME_CST=$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S CST')
           BUILD_TIME_UTC=$(date -u '+%Y-%m-%d %H:%M:%S UTC')
           BUILD_TIME="${BUILD_TIME_CST} (${BUILD_TIME_UTC})"
-          VERSION="${BASE_VERSION}-nightly.${BUILD_DATE}.${SHORT_SHA}"
+          VERSION="${NEXT_BASE_VERSION}-nightly.${BUILD_STAMP}.${SHORT_SHA}"
 
           echo "Resolved nightly version: ${VERSION}"
           echo "should_build=true" >> "$GITHUB_OUTPUT"
@@ -113,13 +117,6 @@ jobs:
           merge-multiple: true
           path: dist
 
-      - name: Generate SHA256SUMS.txt and artifact size summary
-        working-directory: dist
-        run: |
-          ls -lh
-          sha256sum * > SHA256SUMS.txt
-          cat SHA256SUMS.txt
-
       - name: Generate Nightly release notes
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
@@ -135,6 +132,84 @@ jobs:
             --base-sha "$PREVIOUS_NIGHTLY_SHA" \
             --output release-notes.md
           cat release-notes.md
+
+      - name: Cache NSH CLI
+        id: cache-nsh
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/nsh
+          key: nsh-linux-x86_64-${{ env.NSH_VERSION }}
+
+      - name: Generate signed latest.json for nsh/updater
+        env:
+          NSH_UPDATER_SECRET_KEY: ${{ secrets.NSH_UPDATER_SECRET_KEY }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          NSH_CACHE_HIT: ${{ steps.cache-nsh.outputs.cache-hit }}
+        run: |
+          if [[ -z "${NSH_UPDATER_SECRET_KEY}" ]]; then
+            echo "::notice::NSH_UPDATER_SECRET_KEY is not set; skipping latest.json generation."
+            exit 0
+          fi
+          if [[ "${NSH_CACHE_HIT}" != "true" ]]; then
+            mkdir -p ~/.local/nsh
+            curl -fsSL "https://github.com/longbridge/nsh/releases/download/v${NSH_VERSION}/nsh-linux-x86_64.tar.gz" \
+              | tar -xz -C ~/.local/nsh
+          fi
+          NSH_BIN=$(dirname "$(find "$HOME/.local/nsh" -name nsh -type f | head -n 1)")
+          test -n "$NSH_BIN"
+          export PATH="$NSH_BIN:$PATH"
+
+          KEY_FILE=$(mktemp)
+          MANIFEST_ENTRY=$(mktemp -d)
+          trap 'rm -rf "$KEY_FILE" "$MANIFEST_ENTRY"' EXIT
+          printf '%s\n' "$NSH_UPDATER_SECRET_KEY" > "$KEY_FILE"
+          chmod 600 "$KEY_FILE"
+          touch "$MANIFEST_ENTRY/App.tsx"
+
+          MANIFEST_ENTRY="$MANIFEST_ENTRY" VERSION="$VERSION" python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+
+          cfg = json.loads(Path("apps/desktop/nsh.json").read_text(encoding="utf-8"))
+          cfg["version"] = os.environ["VERSION"]
+          (Path(os.environ["MANIFEST_ENTRY"]) / "nsh.json").write_text(
+              json.dumps(cfg, indent=2) + "\n",
+              encoding="utf-8",
+          )
+          PY
+
+          NOTES_ARGS=()
+          if [[ -s release-notes.md ]]; then
+            NOTES_ARGS=(--notes release-notes.md)
+          fi
+          nsh update-manifest \
+            --entry "$MANIFEST_ENTRY" \
+            --key "$KEY_FILE" \
+            --base-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/nightly" \
+            "${NOTES_ARGS[@]}" \
+            -o dist \
+            dist/xcpc-workstation-*-linux-x86_64.tar.gz \
+            dist/xcpc-workstation-*-windows-x86_64.zip \
+            dist/xcpc-workstation-*-macos-aarch64.tar.gz
+
+          VERSION="$VERSION" python3 - <<'PY'
+          import json, os, sys
+          m = json.load(open("dist/latest.json"))
+          expected_ver = os.environ["VERSION"]
+          if m.get("version") != expected_ver:
+              sys.exit(f"latest.json version mismatch: expected {expected_ver!r}, got {m.get('version')!r}")
+          expected = {"linux-x86_64", "windows-x86_64", "macos-aarch64"}
+          actual = set(m.get("platforms", {}).keys())
+          if not expected.issubset(actual):
+              sys.exit(f"latest.json missing platforms: expected {sorted(expected)}, got {sorted(actual)}")
+          PY
+
+      - name: Generate SHA256SUMS.txt and artifact size summary
+        working-directory: dist
+        run: |
+          ls -lh
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
 
       - name: Move nightly tag and publish rolling Pre-release
         env:
