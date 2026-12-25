@@ -299,7 +299,14 @@ fn external_trial_run_single_contest_multi_tester_and_adopt() {
         ..Default::default()
     };
     build_package(&ws, "apb-a", &build_opts, None, None).unwrap();
-    build_package(&ws, "sum-b", &build_opts, None, None).unwrap();
+    let contest_build_opts = BuildOptions {
+        mode: BuildMode::Verify,
+        cache_dir: Some(cache.clone()),
+        contest: Some("round1".to_owned()),
+        ..Default::default()
+    };
+    build_package(&ws, "apb-a", &contest_build_opts, None, None).unwrap();
+    build_package(&ws, "sum-b", &contest_build_opts, None, None).unwrap();
 
     let ext_dir = TempDir::new().unwrap();
     let ac_file = ext_dir.path().join("tester_ac.cpp");
@@ -498,6 +505,7 @@ fn contest_audit_aggregates_statuses_warnings_lint_and_markdown() {
     let build_opts = BuildOptions {
         mode: BuildMode::Verify,
         cache_dir: Some(cache.clone()),
+        contest: Some("finals".to_owned()),
         ..Default::default()
     };
     build_package(&ws, "prob-fresh", &build_opts, None, None).unwrap();
@@ -628,7 +636,7 @@ fn contest_limit_overrides_get_their_own_check() {
 
     let fresh = |f: PackageFreshness| matches!(f, PackageFreshness::VerifiedFresh { .. });
 
-    // A library check covers contests that keep the problem's own limits only.
+    // A library check covers standalone only; every contest uses its own isolated scope.
     let lib = build_package(
         &ws,
         "apb",
@@ -644,6 +652,30 @@ fn contest_limit_overrides_get_their_own_check() {
     assert!(lib.verified, "{lib:#?}");
     assert_eq!(lib.safety_margin.time_limit_ms, 1000);
     assert!(fresh(check_package_freshness(&ws, "apb").unwrap()));
+    assert!(matches!(
+        check_package_freshness_in(&ws, "apb", Some("same")).unwrap(),
+        PackageFreshness::Unverified { .. }
+    ));
+    assert!(matches!(
+        check_package_freshness_in(&ws, "apb", Some("loose")).unwrap(),
+        PackageFreshness::Unverified { .. }
+    ));
+
+    // Checking inside `same` verifies only `same` without affecting `loose`.
+    let in_same = build_package(
+        &ws,
+        "apb",
+        &BuildOptions {
+            mode: BuildMode::Verify,
+            cache_dir: Some(cache.clone()),
+            contest: Some("same".to_owned()),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
+    assert!(in_same.verified, "{in_same:#?}");
     assert!(fresh(
         check_package_freshness_in(&ws, "apb", Some("same")).unwrap()
     ));
@@ -742,7 +774,14 @@ fn external_parallel_matches_serial_deterministically() {
         ..Default::default()
     };
     build_package(&ws, "apb-det-a", &build_opts, None, None).unwrap();
-    build_package(&ws, "apb-det-b", &build_opts, None, None).unwrap();
+    let contest_build_opts = BuildOptions {
+        mode: BuildMode::Verify,
+        cache_dir: Some(cache.clone()),
+        contest: Some("det-round".to_owned()),
+        ..Default::default()
+    };
+    build_package(&ws, "apb-det-a", &contest_build_opts, None, None).unwrap();
+    build_package(&ws, "apb-det-b", &contest_build_opts, None, None).unwrap();
 
     let ext_dir = TempDir::new().unwrap();
     let ac_file = ext_dir.path().join("01_ac.cpp");
@@ -1023,7 +1062,7 @@ int main() {{
 #[test]
 fn audit_config_overrides_thresholds_and_policy_in_workspace_and_contest() {
     use xcpc_domain::AuditFailOn;
-    use xcpc_judge::package::{build_dir_for, compute_package_hash};
+    use xcpc_judge::package::compute_package_hash;
     use xcpc_judge::report::{BuildReport, MatrixCell, SafetyMargin, SolutionSummary};
 
     let (_dir, ws, _cache) = setup_workspace();
@@ -1033,7 +1072,7 @@ fn audit_config_overrides_thresholds_and_policy_in_workspace_and_contest() {
     // Write a deterministic verified report and a 4096-byte test file so threshold checks
     // are independent of host CPU speed.
     let hash = compute_package_hash(&ws, "apb-thresh").unwrap();
-    let bdir = build_dir_for(&ws, "apb-thresh");
+    let bdir = ws.root().join("build/contests/c-thresh/A");
     fs::create_dir_all(bdir.join("tests")).unwrap();
     let input_bytes = vec![b'x'; 4096];
     fs::write(bdir.join("tests/01.in"), &input_bytes).unwrap();
@@ -1064,6 +1103,7 @@ fn audit_config_overrides_thresholds_and_policy_in_workspace_and_contest() {
             size_bytes: input_bytes.len() as u64,
             sha256: xcpc_storage::content_hash(&input_bytes),
         }],
+        compiled_deps: Some(Vec::new()),
         solutions: vec![SolutionSummary {
             name: "std".to_owned(),
             is_main: true,
@@ -1241,4 +1281,419 @@ id = "apb-thresh"
     assert_eq!(none_audit.policy_result.fail_on, AuditFailOn::None);
     assert!(none_audit.policy_result.passed);
     assert!(none_audit.policy_result.violations.is_empty());
+}
+
+fn copy_dir_recursive(src: &std::path::Path, dst: &std::path::Path) {
+    fs::create_dir_all(dst).unwrap();
+    for entry in fs::read_dir(src).unwrap() {
+        let entry = entry.unwrap();
+        let ty = entry.file_type().unwrap();
+        let to = dst.join(entry.file_name());
+        if ty.is_dir() {
+            copy_dir_recursive(&entry.path(), &to);
+        } else {
+            fs::copy(entry.path(), to).unwrap();
+        }
+    }
+}
+
+#[test]
+fn external_contest_verification_uses_frozen_snapshot_contest_limits_and_scoped_tests() {
+    if detect_toolchain(None).active.is_none() {
+        return;
+    }
+
+    let (_dir, ws, cache) = setup_workspace();
+    create_apb_package(&ws, "apb-frozen", false);
+
+    // Create a frozen contest with a tight 150ms time limit override (raw problem limit is 1s).
+    let cdir = ws.root().join("contests/frozen-ext");
+    let snap_a = cdir.join("snapshot/A");
+    copy_dir_recursive(&ws.root().join("problems/apb-frozen"), &snap_a);
+    fs::write(
+        cdir.join("contest.toml"),
+        r#"name = "Frozen External"
+frozen = true
+
+[[problem]]
+label = "A"
+id = "apb-frozen"
+
+[problem.limits]
+time = "150ms"
+"#,
+    )
+    .unwrap();
+
+    // Remove the live problem directory completely so external verification MUST use the snapshot.
+    fs::remove_dir_all(ws.root().join("problems/apb-frozen")).unwrap();
+
+    let ext_dir = TempDir::new().unwrap();
+    // Fast AC solution.
+    fs::write(
+        ext_dir.path().join("A_fast.cpp"),
+        r#"#include <iostream>
+int main() {
+    long long a, b;
+    if (std::cin >> a >> b) std::cout << (a + b) << "\n";
+    return 0;
+}
+"#,
+    )
+    .unwrap();
+    // Slow CPU-bound solution (~400ms): would pass raw 1s limit, must TLE under 150ms override.
+    fs::write(
+        ext_dir.path().join("A_slow.cpp"),
+        r#"#include <chrono>
+#include <iostream>
+int main() {
+    long long a, b;
+    if (!(std::cin >> a >> b)) return 0;
+    auto start = std::chrono::steady_clock::now();
+    volatile long long sink = 0;
+    while (std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::steady_clock::now() - start)
+               .count() < 450) {
+        sink += 1;
+    }
+    std::cout << (a + b) << "\n";
+    return 0;
+}
+"#,
+    )
+    .unwrap();
+
+    // 1. Run with auto_build=true: must build into `build/contests/frozen-ext/A/`, not `build/problems/apb-frozen/`.
+    let opts = ExternalRunOptions {
+        auto_build: true,
+        cache_dir: Some(cache.clone()),
+        jobs: Some(1),
+        ..Default::default()
+    };
+    let report =
+        run_external_solutions_for_contest(&ws, "frozen-ext", ext_dir.path(), &opts, None).unwrap();
+
+    assert!(
+        ws.root()
+            .join("build/contests/frozen-ext/A/tests/001.in")
+            .is_file(),
+        "contest-scoped built tests must be created under build/contests/frozen-ext/A/tests/"
+    );
+    assert!(
+        !ws.root().join("build/problems/apb-frozen").exists(),
+        "live problem build dir must remain untouched for frozen contest"
+    );
+
+    let fast = report
+        .submissions
+        .iter()
+        .find(|s| s.file_name == "A_fast.cpp")
+        .unwrap();
+    assert_eq!(fast.verdict, Verdict::AC, "{fast:#?}");
+
+    let slow = report
+        .submissions
+        .iter()
+        .find(|s| s.file_name == "A_slow.cpp")
+        .unwrap();
+    assert_eq!(
+        slow.verdict,
+        Verdict::TLE,
+        "contest 150ms override must be enforced instead of raw 1s limit: {slow:#?}"
+    );
+
+    // 2. Subsequent run with auto_build=false must resolve the contest-scoped built tests.
+    let no_build_opts = ExternalRunOptions {
+        auto_build: false,
+        cache_dir: Some(cache),
+        jobs: Some(1),
+        ..Default::default()
+    };
+    let report2 =
+        run_external_solutions_for_contest(&ws, "frozen-ext", ext_dir.path(), &no_build_opts, None)
+            .unwrap();
+    let fast2 = report2
+        .submissions
+        .iter()
+        .find(|s| s.file_name == "A_fast.cpp")
+        .unwrap();
+    assert_eq!(fast2.verdict, Verdict::AC);
+}
+
+#[test]
+fn audit_contest_loads_contest_scoped_sanitizer_report_for_frozen_contest() {
+    use xcpc_judge::{
+        SanitizerFinding, SanitizerReport, SanitizerTargetKind, compute_package_hash_in,
+        load_sanitizer_report_in,
+    };
+
+    let (_dir, ws, _cache) = setup_workspace();
+    create_apb_package(&ws, "apb-san", true);
+
+    let cdir = ws.root().join("contests/frozen-san");
+    let snap_a = cdir.join("snapshot/A");
+    copy_dir_recursive(&ws.root().join("problems/apb-san"), &snap_a);
+    fs::write(
+        cdir.join("contest.toml"),
+        "name = \"Frozen Sanitizer\"\nfrozen = true\n[[problem]]\nlabel = \"A\"\nid = \"apb-san\"\n",
+    )
+    .unwrap();
+
+    // Put a Passed sanitizer report in the LIVE problem build dir.
+    let live_bdir = ws.root().join("build/problems/apb-san");
+    fs::create_dir_all(&live_bdir).unwrap();
+    let live_san = SanitizerReport {
+        problem_id: "apb-san".to_owned(),
+        package_hash: "live-hash".to_owned(),
+        status: SanitizerStatus::Passed,
+        ok: true,
+        subset: false,
+        checked_at_epoch_secs: 1_700_000_000,
+        compiler: None,
+        unsupported_reason: None,
+        relaxed_time_limit_ms: 5000,
+        compile_failures: Vec::new(),
+        targets: Vec::new(),
+        findings: Vec::new(),
+        diagnostics: Vec::new(),
+        next_steps: Vec::new(),
+    };
+    fs::write(
+        live_bdir.join("sanitizer-report.json"),
+        serde_json::to_string_pretty(&live_san).unwrap(),
+    )
+    .unwrap();
+
+    // Put a Failed sanitizer report in the CONTEST-SCOPED build dir.
+    let contest_bdir = ws.root().join("build/contests/frozen-san/A");
+    fs::create_dir_all(&contest_bdir).unwrap();
+    let snap_hash = compute_package_hash_in(&ws, "apb-san", Some("frozen-san")).unwrap();
+    let contest_san_fail = SanitizerReport {
+        problem_id: "apb-san".to_owned(),
+        package_hash: snap_hash.clone(),
+        status: SanitizerStatus::Failed,
+        ok: false,
+        subset: false,
+        checked_at_epoch_secs: 1_700_000_001,
+        compiler: None,
+        unsupported_reason: None,
+        relaxed_time_limit_ms: 5000,
+        compile_failures: Vec::new(),
+        targets: Vec::new(),
+        findings: vec![SanitizerFinding {
+            target: "std".to_owned(),
+            kind: SanitizerTargetKind::Solution,
+            test_index: Some(1),
+            test_name: Some("01".to_owned()),
+            summary: "AddressSanitizer: stack-buffer-overflow".to_owned(),
+            stack_summary: Vec::new(),
+            raw_stderr: String::new(),
+        }],
+        diagnostics: Vec::new(),
+        next_steps: Vec::new(),
+    };
+    fs::write(
+        contest_bdir.join("sanitizer-report.json"),
+        serde_json::to_string_pretty(&contest_san_fail).unwrap(),
+    )
+    .unwrap();
+
+    assert_eq!(
+        load_sanitizer_report_in(&ws, "apb-san", Some("frozen-san"))
+            .unwrap()
+            .status,
+        SanitizerStatus::Failed
+    );
+    assert_eq!(
+        load_sanitizer_report(&ws, "apb-san").unwrap().status,
+        SanitizerStatus::Passed
+    );
+
+    let audit = audit_contest(&ws, "frozen-san", &AuditOptions::default()).unwrap();
+    assert_eq!(audit.problems.len(), 1);
+    assert_eq!(
+        audit.problems[0].sanitizer_status,
+        SanitizerAuditStatus::Failed
+    );
+    assert_eq!(audit.problems[0].sanitizer_findings_count, 1);
+    assert!(
+        audit
+            .risk_flags
+            .iter()
+            .any(|f| f.code == "sanitizer_ub_found"),
+        "{audit:#?}"
+    );
+}
+
+#[test]
+fn external_verification_fails_fast_on_cyclic_subtasks_and_scores_partial_credit_min_dag() {
+    if detect_toolchain(None).active.is_none() {
+        return;
+    }
+
+    let (_dir, ws, cache) = setup_workspace();
+
+    // 1. Cyclic subtask config must fail fast with JudgeError::InvalidConfig.
+    let cyc_prob = ws.root().join("problems/subtask-cycle");
+    fs::create_dir_all(cyc_prob.join("samples")).unwrap();
+    fs::create_dir_all(cyc_prob.join("solutions")).unwrap();
+    fs::write(
+        cyc_prob.join("problem.toml"),
+        r#"title = "Cycle"
+
+[limits]
+time = "1s"
+memory = "256MB"
+
+[solutions.std]
+main = true
+
+[[subtask]]
+id = "s1"
+score = 50
+scoring = "min"
+depends = ["s2"]
+
+[[subtask]]
+id = "s2"
+score = 50
+scoring = "min"
+depends = ["s1"]
+
+[[test]]
+file = "samples/01.in"
+subtask = "s1"
+
+[[test]]
+file = "samples/02.in"
+subtask = "s2"
+"#,
+    )
+    .unwrap();
+    fs::write(cyc_prob.join("samples/01.in"), "1\n").unwrap();
+    fs::write(cyc_prob.join("samples/01.ans"), "1\n").unwrap();
+    fs::write(cyc_prob.join("samples/02.in"), "2\n").unwrap();
+    fs::write(cyc_prob.join("samples/02.ans"), "2\n").unwrap();
+    fs::write(cyc_prob.join("solutions/std.cpp"), "int main(){}\n").unwrap();
+
+    let ext_dir = TempDir::new().unwrap();
+    let ext_sol = ext_dir.path().join("sol.cpp");
+    fs::write(
+        &ext_sol,
+        "#include <iostream>\nint main(){int x; if(std::cin>>x) std::cout<<x<<\"\\n\";}\n",
+    )
+    .unwrap();
+    let opts = ExternalRunOptions {
+        auto_build: false,
+        cache_dir: Some(cache.clone()),
+        ..Default::default()
+    };
+    let err = run_external_solutions_for_problem(
+        &ws,
+        "subtask-cycle",
+        std::slice::from_ref(&ext_sol),
+        &opts,
+        None,
+    );
+    assert!(
+        matches!(err, Err(JudgeError::InvalidConfig(ref msg)) if msg.contains("循环依赖")),
+        "expected cycle InvalidConfig error, got: {err:?}"
+    );
+
+    // 2. Forward-declared DAG + partial-credit `quitp` on `Min` subtasks.
+    let dag_prob = ws.root().join("problems/subtask-dag");
+    fs::create_dir_all(dag_prob.join("samples")).unwrap();
+    fs::create_dir_all(dag_prob.join("solutions")).unwrap();
+    fs::create_dir_all(dag_prob.join("tests/hand")).unwrap();
+    fs::write(
+        dag_prob.join("problem.toml"),
+        r#"title = "DAG Partial"
+
+[limits]
+time = "1s"
+memory = "256MB"
+
+[package]
+checker = "checker.cpp"
+
+[solutions.std]
+main = true
+
+[[subtask]]
+id = "s2"
+score = 60
+scoring = "min"
+depends = ["s1"]
+
+[[subtask]]
+id = "s1"
+score = 40
+scoring = "min"
+
+[[test]]
+file = "tests/hand/t1.in"
+subtask = "s1"
+
+[[test]]
+file = "tests/hand/t2.in"
+subtask = "s2"
+"#,
+    )
+    .unwrap();
+    fs::write(dag_prob.join("samples/01.in"), "1\n").unwrap();
+    fs::write(dag_prob.join("samples/01.ans"), "1\n").unwrap();
+    fs::write(dag_prob.join("tests/hand/t1.in"), "1\n").unwrap();
+    fs::write(dag_prob.join("tests/hand/t2.in"), "2\n").unwrap();
+    // Custom checker: exact match -> AC (1.0); output == -input -> quitp(0.5) partial credit.
+    fs::write(
+        dag_prob.join("checker.cpp"),
+        r#"#include "testlib.h"
+int main(int argc, char* argv[]) {
+    registerTestlibCmd(argc, argv);
+    int x = inf.readInt();
+    int pa = ouf.readInt();
+    int ja = ans.readInt();
+    if (pa == ja) quitf(_ok, "full");
+    if (pa == -x) quitp(0.5, "half");
+    quitf(_wa, "wrong");
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dag_prob.join("solutions/std.cpp"),
+        "#include <iostream>\nint main(){int x; if(std::cin>>x) std::cout<<x<<\"\\n\";}\n",
+    )
+    .unwrap();
+
+    // External solution gets 0.5 on t1 (s1) and 1.0 on t2 (s2).
+    // With reference evaluator: s1 = 40 * 0.5 = 20, s2 = 60 * min(1.0, 0.5) = 30 -> total = 50.
+    let partial_sol = ext_dir.path().join("partial.cpp");
+    fs::write(
+        &partial_sol,
+        "#include <iostream>\nint main(){int x; if(std::cin>>x) std::cout<<(x==1 ? -1 : x)<<\"\\n\";}\n",
+    )
+    .unwrap();
+    let run_opts = ExternalRunOptions {
+        auto_build: true,
+        cache_dir: Some(cache),
+        jobs: Some(1),
+        ..Default::default()
+    };
+    let rep = run_external_solutions_for_problem(
+        &ws,
+        "subtask-dag",
+        std::slice::from_ref(&partial_sol),
+        &run_opts,
+        None,
+    )
+    .unwrap();
+    assert_eq!(rep.submissions.len(), 1);
+    let sub = &rep.submissions[0];
+    assert_eq!(sub.verdict, Verdict::AC, "{sub:#?}");
+    assert_eq!(sub.max_score, Some(100));
+    assert!(
+        (sub.total_score.unwrap_or(-1.0) - 50.0).abs() < 1e-6,
+        "expected partial-credit Min DAG score 50.0, got {sub:#?}"
+    );
 }

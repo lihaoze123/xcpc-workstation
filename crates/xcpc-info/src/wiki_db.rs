@@ -1,7 +1,8 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::time::{Duration, Instant};
 
-use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, TransactionBehavior, params};
 
 use crate::error::Result;
 use crate::wiki_model::{
@@ -255,9 +256,9 @@ impl WikiIndexDb {
     }
 
     fn init(&mut self) -> Result<()> {
-        self.conn.execute_batch(
-            "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;",
-        )?;
+        self.conn.busy_timeout(Duration::from_millis(5000))?;
+        enable_wal_mode(&self.conn, Duration::from_millis(5000))?;
+        self.conn.execute_batch("PRAGMA foreign_keys = ON;")?;
 
         let version: i32 = self
             .conn
@@ -267,22 +268,25 @@ impl WikiIndexDb {
             let tx = self
                 .conn
                 .transaction_with_behavior(TransactionBehavior::Immediate)?;
-            tx.execute_batch(WIKI_INDEX_V1_SQL)?;
-            if version >= 1 {
-                // v2: admonitions/tabs as structural markers, blocked images as placeholders.
-                tx.execute(
-                    "UPDATE pack_files SET mtime_ns = 0, content_sha256 = ''",
-                    [],
-                )?;
+            let current: i32 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+            if current < WIKI_INDEX_SCHEMA_VERSION {
+                tx.execute_batch(WIKI_INDEX_V1_SQL)?;
+                if (1..2).contains(&current) {
+                    // v2: admonitions/tabs as structural markers, blocked images as placeholders.
+                    tx.execute(
+                        "UPDATE pack_files SET mtime_ns = 0, content_sha256 = ''",
+                        [],
+                    )?;
+                }
+                for &(alias, canonical) in BUILTIN_ALGO_ALIASES {
+                    tx.execute(
+                        "INSERT OR IGNORE INTO algo_aliases (alias, canonical, builtin) VALUES (?1, ?2, 1)",
+                        params![alias.to_lowercase(), canonical],
+                    )?;
+                }
+                tx.pragma_update(None, "user_version", WIKI_INDEX_SCHEMA_VERSION)?;
+                tx.commit()?;
             }
-            for &(alias, canonical) in BUILTIN_ALGO_ALIASES {
-                tx.execute(
-                    "INSERT OR IGNORE INTO algo_aliases (alias, canonical, builtin) VALUES (?1, ?2, 1)",
-                    params![alias.to_lowercase(), canonical],
-                )?;
-            }
-            tx.pragma_update(None, "user_version", WIKI_INDEX_SCHEMA_VERSION)?;
-            tx.commit()?;
         }
 
         Ok(())
@@ -1763,4 +1767,195 @@ fn row_to_chunk(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredWikiChunk> {
         code_languages: serde_json::from_str(&langs_raw).unwrap_or_default(),
         est_tokens: row.get::<_, i64>(13)?.max(0) as usize,
     })
+}
+
+/// Switches `conn` to WAL mode, retrying on immediate `SQLITE_BUSY`/`SQLITE_LOCKED` errors.
+///
+/// On a fresh database (rollback journal mode), concurrent `PRAGMA journal_mode = WAL` calls can
+/// collide on the SHARED->EXCLUSIVE upgrade; SQLite breaks that deadlock by returning `SQLITE_BUSY`
+/// immediately without invoking `busy_timeout`.
+pub(crate) fn enable_wal_mode(conn: &Connection, timeout: Duration) -> Result<()> {
+    let deadline = Instant::now() + timeout;
+    let mut backoff = Duration::from_millis(5);
+    loop {
+        match conn.execute_batch("PRAGMA journal_mode = WAL;") {
+            Ok(()) => return Ok(()),
+            Err(rusqlite::Error::SqliteFailure(err, _))
+                if matches!(
+                    err.code,
+                    ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked
+                ) && Instant::now() < deadline =>
+            {
+                std::thread::sleep(backoff);
+                backoff = (backoff * 2).min(Duration::from_millis(50));
+            }
+            Err(err) => return Err(err.into()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn seed_v1_wiki_db(path: &Path, mtime_ns: i64, sha256: &str) {
+        let conn = Connection::open(path).unwrap();
+        conn.busy_timeout(Duration::from_millis(5000)).unwrap();
+        conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")
+            .unwrap();
+        conn.execute_batch(WIKI_INDEX_V1_SQL).unwrap();
+        conn.execute(
+            "INSERT INTO wiki_packs (
+                pack_id, name, kind, layout_flavor, root_path, created_at
+            ) VALUES ('pack-1', 'Test Pack', 'builtin', 'mkdocs', '/tmp/pack', 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO pack_files (
+                pack_id, rel_path, mtime_ns, byte_size, content_sha256, doc_uid, title
+            ) VALUES ('pack-1', 'intro.md', ?1, 42, ?2, 'pack-1:intro.md', 'Intro')",
+            params![mtime_ns, sha256],
+        )
+        .unwrap();
+        conn.pragma_update(None, "user_version", 1).unwrap();
+    }
+
+    #[test]
+    fn concurrent_wiki_index_db_open_on_fresh_db_succeeds() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join(WIKI_INDEX_DB_FILENAME);
+
+        let threads = 12usize;
+        let barrier = std::sync::Barrier::new(threads);
+
+        std::thread::scope(|s| {
+            let mut handles = Vec::with_capacity(threads);
+            for _ in 0..threads {
+                let b = &barrier;
+                let path = &db_path;
+                handles.push(s.spawn(move || {
+                    b.wait();
+                    let db =
+                        WikiIndexDb::open(path).expect("concurrent WikiIndexDb::open should work");
+                    let version: i32 = db
+                        .conn
+                        .query_row("PRAGMA user_version", [], |row| row.get(0))
+                        .unwrap();
+                    assert_eq!(version, WIKI_INDEX_SCHEMA_VERSION);
+                    assert!(!db.expand_aliases("dp").unwrap().is_empty());
+                }));
+            }
+            for h in handles {
+                h.join().unwrap();
+            }
+        });
+
+        let db = WikiIndexDb::open(&db_path).unwrap();
+        let version: i32 = db
+            .conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, WIKI_INDEX_SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn concurrent_v1_to_v2_migration_preserves_post_upgrade_fingerprints() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join(WIKI_INDEX_DB_FILENAME);
+        seed_v1_wiki_db(&db_path, 100_000, "v1-old-sha256");
+
+        // Hold a BEGIN IMMEDIATE lock while the DB is still at v1 so all racing openers read
+        // user_version == 1 outside the transaction and queue on BEGIN IMMEDIATE.
+        let mut upgrader = Connection::open(&db_path).unwrap();
+        upgrader.busy_timeout(Duration::from_millis(5000)).unwrap();
+        let tx = upgrader
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .unwrap();
+
+        let threads = 12usize;
+        let barrier = std::sync::Barrier::new(threads + 1);
+
+        std::thread::scope(|s| {
+            let mut handles = Vec::with_capacity(threads);
+            for _ in 0..threads {
+                let b = &barrier;
+                let path = &db_path;
+                handles.push(s.spawn(move || {
+                    b.wait();
+                    WikiIndexDb::open(path).expect("racing WikiIndexDb::open should succeed")
+                }));
+            }
+
+            // Release all racing openers, then wait briefly so they read user_version == 1
+            // and block on TransactionBehavior::Immediate.
+            barrier.wait();
+            std::thread::sleep(Duration::from_millis(50));
+
+            // Simulate the winning v1 -> v2 upgrade followed by fresh v2 indexing fingerprints.
+            tx.execute(
+                "UPDATE pack_files SET mtime_ns = 999_000, content_sha256 = 'v2-fresh-sha256'
+                 WHERE pack_id = 'pack-1' AND rel_path = 'intro.md'",
+                [],
+            )
+            .unwrap();
+            tx.pragma_update(None, "user_version", WIKI_INDEX_SCHEMA_VERSION)
+                .unwrap();
+            tx.commit().unwrap();
+
+            for h in handles {
+                let db = h.join().unwrap();
+                let version: i32 = db
+                    .conn
+                    .query_row("PRAGMA user_version", [], |row| row.get(0))
+                    .unwrap();
+                assert_eq!(version, WIKI_INDEX_SCHEMA_VERSION);
+            }
+        });
+
+        let db = WikiIndexDb::open(&db_path).unwrap();
+        let files = db.list_pack_files_meta("pack-1").unwrap();
+        let meta = files
+            .get("intro.md")
+            .expect("intro.md should still be present");
+        assert_eq!(meta.mtime_ns, 999_000);
+        assert_eq!(meta.content_sha256, "v2-fresh-sha256");
+    }
+
+    #[test]
+    fn concurrent_v1_to_v2_upgrade_resets_v1_fingerprints_and_reaches_v2() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join(WIKI_INDEX_DB_FILENAME);
+        seed_v1_wiki_db(&db_path, 123_456, "v1-stale-sha256");
+
+        let threads = 12usize;
+        let barrier = std::sync::Barrier::new(threads);
+
+        std::thread::scope(|s| {
+            let mut handles = Vec::with_capacity(threads);
+            for _ in 0..threads {
+                let b = &barrier;
+                let path = &db_path;
+                handles.push(s.spawn(move || {
+                    b.wait();
+                    let db = WikiIndexDb::open(path)
+                        .expect("concurrent v1->v2 WikiIndexDb::open should succeed");
+                    let version: i32 = db
+                        .conn
+                        .query_row("PRAGMA user_version", [], |row| row.get(0))
+                        .unwrap();
+                    assert_eq!(version, WIKI_INDEX_SCHEMA_VERSION);
+                }));
+            }
+            for h in handles {
+                h.join().unwrap();
+            }
+        });
+
+        let db = WikiIndexDb::open(&db_path).unwrap();
+        let files = db.list_pack_files_meta("pack-1").unwrap();
+        let meta = files.get("intro.md").expect("intro.md should exist");
+        assert_eq!(meta.mtime_ns, 0);
+        assert_eq!(meta.content_sha256, "");
+    }
 }

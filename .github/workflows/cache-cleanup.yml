@@ -1,0 +1,188 @@
+name: Cache Cleanup
+
+on:
+  pull_request:
+    types: [closed]
+  schedule:
+    # Daily at 01:00 CST (Asia/Shanghai, UTC+8), one hour before nightly.yml
+    - cron: "0 17 * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.event_name }}
+  cancel-in-progress: false
+
+jobs:
+  cleanup-pr:
+    name: Clean up closed PR caches
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete caches for closed pull request
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const prNumber = context.payload.pull_request?.number;
+            if (!prNumber) {
+              core.info('No pull request number found; skipping cleanup.');
+              return;
+            }
+
+            const ref = `refs/pull/${prNumber}/merge`;
+            let caches;
+            try {
+              caches = await github.paginate(
+                github.rest.actions.getActionsCacheList,
+                { owner, repo, ref, per_page: 100 }
+              );
+            } catch (err) {
+              if (err.status === 403) {
+                core.info(`Skipping cache cleanup for ${ref}: insufficient permissions (fork PR).`);
+                return;
+              }
+              throw err;
+            }
+
+            if (caches.length === 0) {
+              core.info(`No caches found for ${ref}.`);
+              return;
+            }
+
+            let deleted = 0;
+            let freedBytes = 0;
+            for (const cache of caches) {
+              try {
+                await github.rest.actions.deleteActionsCacheById({
+                  owner,
+                  repo,
+                  cache_id: cache.id,
+                });
+                deleted += 1;
+                freedBytes += cache.size_in_bytes || 0;
+                core.info(`Deleted cache #${cache.id} (${cache.key}, ${((cache.size_in_bytes || 0) / (1024 * 1024)).toFixed(1)} MiB)`);
+              } catch (err) {
+                if (err.status === 404) {
+                  core.info(`Cache #${cache.id} (${cache.key}) already deleted.`);
+                  continue;
+                }
+                if (err.status === 403) {
+                  core.info(`Skipping remaining deletions for ${ref}: insufficient permissions (fork PR).`);
+                  return;
+                }
+                throw err;
+              }
+            }
+
+            core.info(`Cleaned up ${deleted} cache(s) for ${ref}, freeing ${(freedBytes / (1024 * 1024)).toFixed(1)} MiB.`);
+
+  prune-rust-caches:
+    name: Prune superseded Rust caches
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Prune older v0-rust-* generations on default branches
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const TARGET_REFS = ['refs/heads/main', 'refs/heads/dev'];
+            const PROTECTED_PREFIXES = [
+              'v0-rust-release-',
+              'release-',
+              'xcpc-bundled-fonts-',
+              'xcpc-ci-cjk-fonts-',
+              'nsh-',
+              'nshms-',
+            ];
+            const KNOWN_JOB_PREFIXES = [
+              'v0-rust-rust-core',
+              'v0-rust-windows-check',
+              'v0-rust-desktop',
+              'v0-rust-macos',
+            ];
+
+            function isProtectedKey(key) {
+              if (!key || !key.startsWith('v0-rust-')) {
+                return true;
+              }
+              if (key.includes('release-')) {
+                return true;
+              }
+              return PROTECTED_PREFIXES.some((prefix) => key.startsWith(prefix));
+            }
+
+            function extractJobPrefix(key) {
+              for (const prefix of KNOWN_JOB_PREFIXES) {
+                if (key === prefix || key.startsWith(`${prefix}-`)) {
+                  return prefix;
+                }
+              }
+              const match = key.match(/^(v0-rust-.+?)-[0-9a-f]{8,}(?:-|$)/i);
+              return match ? match[1] : key;
+            }
+
+            let totalDeleted = 0;
+            let totalFreedBytes = 0;
+
+            for (const ref of TARGET_REFS) {
+              const caches = await github.paginate(
+                github.rest.actions.getActionsCacheList,
+                { owner, repo, ref, per_page: 100 }
+              );
+
+              const groups = new Map();
+              for (const cache of caches) {
+                const key = cache.key || '';
+                if (isProtectedKey(key)) {
+                  core.info(`[${ref}] Skipping protected/non-CI cache #${cache.id}: ${key}`);
+                  continue;
+                }
+                const prefix = extractJobPrefix(key);
+                if (!groups.has(prefix)) {
+                  groups.set(prefix, []);
+                }
+                groups.get(prefix).push(cache);
+              }
+
+              for (const [prefix, entries] of groups.entries()) {
+                entries.sort((a, b) => {
+                  const timeDiff = (Date.parse(b.created_at || '') || 0) - (Date.parse(a.created_at || '') || 0);
+                  return timeDiff !== 0 ? timeDiff : (b.id - a.id);
+                });
+
+                const [newest, ...superseded] = entries;
+                core.info(
+                  `[${ref}] Keeping newest cache for ${prefix}: #${newest.id} (${newest.key}, created ${newest.created_at})`
+                );
+
+                for (const stale of superseded) {
+                  try {
+                    await github.rest.actions.deleteActionsCacheById({
+                      owner,
+                      repo,
+                      cache_id: stale.id,
+                    });
+                    totalDeleted += 1;
+                    totalFreedBytes += stale.size_in_bytes || 0;
+                    core.info(
+                      `[${ref}] Deleted superseded cache for ${prefix}: #${stale.id} (${stale.key}, created ${stale.created_at}, ${((stale.size_in_bytes || 0) / (1024 * 1024)).toFixed(1)} MiB)`
+                    );
+                  } catch (err) {
+                    if (err.status === 404) {
+                      core.info(`[${ref}] Cache #${stale.id} (${stale.key}) already deleted.`);
+                      continue;
+                    }
+                    throw err;
+                  }
+                }
+              }
+            }
+
+            core.info(
+              `Pruned ${totalDeleted} superseded cache(s), freeing ${(totalFreedBytes / (1024 * 1024)).toFixed(1)} MiB.`
+            );

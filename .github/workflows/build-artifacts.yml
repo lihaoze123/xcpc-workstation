@@ -120,6 +120,7 @@ jobs:
         with:
           shared-key: release-${{ runner.os }}
           workspaces: . -> target
+          cache-on-failure: false
 
       - name: Configure Cargo release profile
         if: inputs.prerelease
@@ -313,6 +314,7 @@ jobs:
         with:
           shared-key: release-${{ runner.os }}
           workspaces: . -> target
+          cache-on-failure: false
 
       - name: Configure Cargo release profile
         if: inputs.prerelease
@@ -416,6 +418,7 @@ jobs:
         with:
           shared-key: release-${{ runner.os }}
           workspaces: . -> target
+          cache-on-failure: false
 
       - name: Configure Cargo release profile
         if: inputs.prerelease

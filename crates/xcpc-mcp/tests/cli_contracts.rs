@@ -257,6 +257,15 @@ fn package_stress_and_verify_external_failures_exit_1_with_ok_false() {
     );
     assert_eq!(parse_pure_json(&build).0, Some(0));
 
+    let build_r1 = run_xcpc_null_stdin(
+        tmp.path(),
+        Some(&ws_dir),
+        &data_dir,
+        &cache_dir,
+        &["--json", "package", "build", "sum", "--contest", "r1"],
+    );
+    assert_eq!(parse_pure_json(&build_r1).0, Some(0));
+
     // Add WA solution to package for `package stress`.
     fs::write(
         ws_dir.join("problems/sum/solutions/wa.cpp"),

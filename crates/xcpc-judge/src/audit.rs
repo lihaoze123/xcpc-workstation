@@ -15,13 +15,13 @@ use xcpc_storage::Workspace;
 
 use crate::error::Result;
 use crate::package::{
-    PackageFreshness, check_package_freshness_in, compute_package_hash_at, contest_limits_key,
-    discover_solutions, effective_run_limits, expand_tests, find_interactor_source,
-    find_validator_source, has_explicit_checker, load_latest_report_in_dir,
-    load_verified_report_in_dir, resolve_checker_spec, resolve_package_scope,
+    PackageFreshness, check_package_freshness_in, discover_solutions, effective_run_limits,
+    expand_tests, find_interactor_source, find_validator_source, has_explicit_checker,
+    load_latest_report_in_dir, load_verified_report_in_dir, resolve_checker_spec,
+    resolve_package_scope,
 };
 use crate::report::{BuildReport, GateStatus};
-use crate::sanitize::{SanitizerStatus, load_sanitizer_report};
+use crate::sanitize::{SanitizerStatus, load_sanitizer_report_in};
 
 /// Default threshold for single test file size warning (20 MiB).
 pub const DEFAULT_MAX_SINGLE_FILE_BYTES: u64 = 20 * 1024 * 1024;
@@ -550,10 +550,6 @@ fn audit_single_problem(
         .as_ref()
         .map(|s| s.build_dir.clone())
         .unwrap_or_else(|| crate::package::build_dir_for(ws, slug));
-    let testlib_root = scope
-        .as_ref()
-        .map(|s| s.testlib_root.clone())
-        .unwrap_or_else(|| ws.root().to_path_buf());
 
     let interactive = find_interactor_source(&prob_dir).is_some();
     let has_subtasks = !problem.meta.subtask.is_empty();
@@ -561,26 +557,18 @@ fn audit_single_problem(
     let time_limit_ms = effective_run_limits(ws, slug, contest_id)
         .ok()
         .map(|l| l.time_limit_ms);
-    let limits_key = contest_limits_key(ws, slug, contest_id).ok().flatten();
-    let limits_key = limits_key.as_deref();
 
     let freshness =
         check_package_freshness_in(ws, slug, contest_id).unwrap_or(PackageFreshness::Failed {
             package_hash: String::new(),
             summary: "无法读取检查记录".to_owned(),
         });
-    let current_hash = if limits_key.is_none() {
-        match &freshness {
-            PackageFreshness::NotAPackage => String::new(),
-            PackageFreshness::VerifiedFresh { package_hash, .. }
-            | PackageFreshness::Unverified { package_hash }
-            | PackageFreshness::Failed { package_hash, .. } => package_hash.clone(),
-            PackageFreshness::Stale { current_hash, .. } => current_hash.clone(),
-        }
-    } else if matches!(freshness, PackageFreshness::NotAPackage) {
-        String::new()
-    } else {
-        compute_package_hash_at(&prob_dir, &testlib_root, None).unwrap_or_default()
+    let current_hash = match &freshness {
+        PackageFreshness::NotAPackage => String::new(),
+        PackageFreshness::VerifiedFresh { package_hash, .. }
+        | PackageFreshness::Unverified { package_hash }
+        | PackageFreshness::Failed { package_hash, .. } => package_hash.clone(),
+        PackageFreshness::Stale { current_hash, .. } => current_hash.clone(),
     };
 
     let verification_status = match &freshness {
@@ -624,11 +612,11 @@ fn audit_single_problem(
 
     // Prefer verified report when fresh; otherwise latest report.
     let report: Option<BuildReport> = match verification_status {
-        VerificationStatus::Fresh => load_verified_report_in_dir(&build_dir, limits_key)
+        VerificationStatus::Fresh => load_verified_report_in_dir(&build_dir, None)
             .or_else(|| load_latest_report_in_dir(&build_dir)),
         VerificationStatus::StatementOnly => None,
         _ => load_latest_report_in_dir(&build_dir)
-            .or_else(|| load_verified_report_in_dir(&build_dir, limits_key)),
+            .or_else(|| load_verified_report_in_dir(&build_dir, None)),
     };
 
     // Solutions coverage (independent AC & wrong solutions).
@@ -832,7 +820,7 @@ fn audit_single_problem(
     let (sanitizer_status, sanitizer_findings_count) =
         if verification_status == VerificationStatus::StatementOnly {
             (SanitizerAuditStatus::NotRun, 0)
-        } else if let Some(san) = load_sanitizer_report(ws, slug) {
+        } else if let Some(san) = load_sanitizer_report_in(ws, slug, contest_id) {
             let fc = san.findings.len();
             let st = match san.status {
                 SanitizerStatus::Unsupported => SanitizerAuditStatus::Unsupported,

@@ -88,16 +88,19 @@ XCPC Workstation 支持三种出版形态，桌面端（工作室顶部导出按
 
 ```bash
 xcpc contest freeze spring-2026
+xcpc contest freeze spring-2026 --stage release
+xcpc contest freeze spring-2026 --strict
 ```
 
-冻结流程在 Core 层按以下步骤原子执行：
+`--stage` 可选 `ready` 或 `release`，默认为 `ready`；`--strict` 等价于 `--stage release`，不可与 `--stage` 同时传入，会在定稿前额外执行整场验题体检门禁。冻结流程在 Core 层按以下步骤原子执行：
 
-1. **完整性校验**：完整编译试题册与题解册并执行 `xcpc-lint`；如果存在 `error` 级错误（warning 不拦截），拒绝冻结。如果题目带有题目包，还会校验最近一次严格验收报告的内容哈希是否有效（不暗中编译跑数）。
+1. **完整性校验**：完整编译试题册与题解册并执行 `xcpc-lint`，存在 `error` 级诊断时拒绝冻结。带题目包的题目还会校验最近一次严格验收报告的内容哈希与已构建测试文件是否一致，不暗中编译或跑数；启用 `--stage release` 或 `--strict` 时，还会要求整场验题体检通过。
 2. **生成只读快照**：在 `contests/<id>/snapshot/` 中固化以下内容并写入 `frozen = true`：
-   - 每道题合并覆写后的源文件副本（`problem.toml`、`statement*.md`、`editorial.md`、`samples/`、`assets/`，不含题目包源码与测试数据）
-   - 当前生效的 `template.typ`、`templates/preamble.typ`（若存在）及解析后的模板参数
-   - 当时导出的试题册 PDF 与题解册 PDF（无题解时不生成）
-3. **只读保护**：冻结后，Core 层对整场比赛（含 `snapshot/`）强制只读，任何修改比赛元数据、题目列表或覆写的请求均被拦截；后续渲染与预览始终直接读取 `snapshot/`，不再受题库后续修改或工作区模板变动影响。
+   - 每道题归档到 `contests/<id>/snapshot/<label>/`，包含合并覆写后的 `problem.toml`、`statement*.md`、`editorial.md`、根目录 `*.typ` 辅助文件、评测源码（`checker*.cpp`、`validator*.cpp`、`interactor*.cpp` 与题目目录 `testlib.h`），以及 `samples/`、`assets/`、`attachments/`、`generators/`、`solutions/`、`tests/` 与 `grader/` 目录
+   - 若工作区根目录存在 `testlib.h`，同步归档至 `contests/<id>/snapshot/testlib.h`
+   - 当前生效的 `template.typ`、`templates/preamble.typ`、模板静态资源与解析后的模板配置 `template.toml`
+   - 当时导出的试题册 PDF 与题解册 PDF，无题解时不生成题解册 PDF
+3. **只读保护**：冻结后，Core 层对整场比赛与 `snapshot/` 强制只读，拒绝任何修改比赛元数据、题目列表或覆写的请求；后续渲染、预览与导出始终直接读取 `snapshot/`，不受题库或工作区模板后续改动影响。
 
 !!! tip "将 `snapshot/` 纳入 Git"
     `contests/<id>/snapshot/` 是正式赛事归档物，应随 `contest.toml` 一并提交到 Git 仓库，确保多年后仍可无损查看或重印完全一致的试题册。
@@ -110,7 +113,7 @@ xcpc contest freeze spring-2026
 xcpc contest unfreeze spring-2026
 ```
 
-执行解冻时，Core 会先逐文件比对 `snapshot/` 与当前题库之间的字节差异，明确列出哪些题目的题面、样例已变更或已被删除，随后要求输入比赛 ID 进行二次确认（脚本自动化可显式加 `--yes` 跳过交互输入）。确认后删除 `snapshot/` 目录，比赛恢复活引用与可编辑状态。
+执行解冻时，Core 会逐文件比对 `snapshot/` 与当前题库之间的字节差异，按变更类别报告 `MetaChanged`、`StatementChanged`、`EditorialChanged`、`SamplesChanged`、`AssetsChanged`、`AttachmentsChanged`、`TypstHelpersChanged`、`PackageChanged` 以及已被删除的题目，随后要求输入比赛 ID 进行二次确认；脚本自动化可显式传 `--yes` 跳过交互输入。确认后删除 `snapshot/` 目录，比赛恢复活引用与可编辑状态。
 
 ## 比赛归档（Archive）
 

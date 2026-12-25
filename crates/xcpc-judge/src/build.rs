@@ -13,15 +13,15 @@ use sha2::{Digest, Sha256};
 use xcpc_storage::Workspace;
 
 use crate::assets::{resolve_testlib, standard_checker_source};
-use crate::cache::{JudgeCache, write_atomic};
+use crate::cache::{CompiledDepEntry, JudgeCache, write_atomic};
 use crate::error::{JudgeError, Result, io_err};
 use crate::package::{
     CheckerSpec, DiscoveredSolution, ExpandedTest, TestSource, check_dirty_inputs,
-    collect_test_outputs_manifest, compute_package_hash_at_with_compiler, contest_limits_key,
-    discover_solutions, effective_run_limits, expand_tests, find_generator_source,
-    find_grader_headers, find_grader_source, find_interactor_source, find_validator_source,
-    has_explicit_checker, is_legacy_frozen_snapshot, load_latest_report_in_dir,
-    resolve_checker_spec, resolve_package_scope, verified_report_path_in_dir,
+    collect_test_outputs_manifest, compute_package_hash_for_scope, discover_solutions,
+    effective_run_limits, expand_tests, find_generator_source, find_grader_headers,
+    find_grader_source, find_interactor_source, find_validator_source, has_explicit_checker,
+    is_legacy_frozen_snapshot, load_latest_report_in_dir, resolve_checker_spec,
+    resolve_package_scope, verified_report_path_in_dir,
 };
 use crate::report::{
     BuildMode, BuildReport, GateResult, GateStatus, InteractionTranscript, MatrixCell,
@@ -526,14 +526,9 @@ pub fn build_package(
     let lock_path = scope.build_dir.join(".build.lock");
     let _build_lock = acquire_problem_build_lock(&lock_path)?;
 
-    let limits_key = contest_limits_key(ws, slug, opts.contest.as_deref())?;
     let compiler = resolve_active_compiler(opts.cxx_override.as_deref())?;
-    let mut package_hash = compute_package_hash_at_with_compiler(
-        &prob_dir,
-        &scope.testlib_root,
-        limits_key.as_deref(),
-        Some(&compiler),
-    )?;
+    let mut package_hash =
+        compute_package_hash_for_scope(ws, slug, opts.contest.as_deref(), &scope, Some(&compiler))?;
     let cache = match &opts.cache_dir {
         Some(dir) => JudgeCache::open(dir)?,
         None => JudgeCache::open_default()?,
@@ -822,6 +817,7 @@ pub fn build_package(
             self_tests: vec![],
             tests: vec![],
             test_outputs: vec![],
+            compiled_deps: None,
             solutions: vec![],
             matrix: vec![],
             gates,
@@ -834,7 +830,7 @@ pub fn build_package(
             repro_commands: vec![],
             next_steps: vec!["修复编译错误后重新运行构建。".to_owned()],
         };
-        persist_report(&scope.build_dir, limits_key.as_deref(), &report)?;
+        persist_report(&scope.build_dir, None, &report)?;
         emit(ProgressEvent::Finished {
             ok: false,
             verified: false,
@@ -843,7 +839,7 @@ pub fn build_package(
     }
 
     // Optional sample grader compile check (compile-only, never executed).
-    let sample_grader_compile_result: Option<std::result::Result<(), CompileFailure>> =
+    let sample_grader_compile_result: Option<std::result::Result<CompileResult, CompileFailure>> =
         if let Some(ref sample_grader) = sample_grader_spec {
             let res = compile_linked_cached(
                 &cache,
@@ -855,10 +851,21 @@ pub fn build_package(
                 &main_sol_bytes,
                 &main_sol.source_path,
             );
-            Some(res.map(|_| ()))
+            Some(res)
         } else {
             None
         };
+
+    let compiled_deps = collect_compiled_deps(
+        compiled
+            .values()
+            .map(|cr| cr.compiled_deps.as_deref())
+            .chain(
+                sample_grader_compile_result
+                    .iter()
+                    .filter_map(|res| res.as_ref().ok().map(|cr| cr.compiled_deps.as_deref())),
+            ),
+    );
 
     check_cancel()?;
 
@@ -1637,7 +1644,7 @@ pub fn build_package(
             .clone()
             .unwrap_or_else(|| "grader/sample_grader.cpp".to_owned());
         match sg_res {
-            Ok(()) => {
+            Ok(_) => {
                 gates.push(GateResult {
                     id: "sample_grader_compile".to_owned(),
                     title: "样例交互库编译".to_owned(),
@@ -1983,8 +1990,13 @@ pub fn build_package(
     let verified = opts.mode == BuildMode::Verify && !is_subset && ok;
 
     if opts.mode == BuildMode::Debug && ok && !is_subset {
+        let contest_flag = opts
+            .contest
+            .as_deref()
+            .map(|cid| format!(" --contest {cid}"))
+            .unwrap_or_default();
         next_steps.push(format!(
-            "运行 `xcpc package build {slug} --strict` 完成严格验收。"
+            "运行 `xcpc package build {slug} --strict{contest_flag}` 完成严格验收。"
         ));
     }
 
@@ -1995,10 +2007,11 @@ pub fn build_package(
     // If `sample = true` wrote new files into `samples/`, recompute `package_hash` so the
     // persisted report matches the post-writeback package contents on disk.
     if wrote_back_sample {
-        package_hash = compute_package_hash_at_with_compiler(
-            &prob_dir,
-            &scope.testlib_root,
-            limits_key.as_deref(),
+        package_hash = compute_package_hash_for_scope(
+            ws,
+            slug,
+            opts.contest.as_deref(),
+            &scope,
             Some(&compiler),
         )?;
     }
@@ -2062,6 +2075,7 @@ pub fn build_package(
         self_tests,
         tests: test_summaries,
         test_outputs,
+        compiled_deps,
         solutions: solution_summaries,
         matrix: matrix_cells,
         gates,
@@ -2071,9 +2085,31 @@ pub fn build_package(
         next_steps,
     };
 
-    persist_report(&scope.build_dir, limits_key.as_deref(), &report)?;
+    persist_report(&scope.build_dir, None, &report)?;
     emit(ProgressEvent::Finished { ok, verified });
     Ok(report)
+}
+
+fn collect_compiled_deps<'a>(
+    targets: impl IntoIterator<Item = Option<&'a [CompiledDepEntry]>>,
+) -> Option<Vec<CompiledDepEntry>> {
+    let mut by_path: BTreeMap<String, String> = BTreeMap::new();
+    for deps in targets {
+        let deps = deps?;
+        for dep in deps {
+            if let Some(prev) = by_path.insert(dep.path.clone(), dep.sha256.clone())
+                && prev != dep.sha256
+            {
+                return None;
+            }
+        }
+    }
+    Some(
+        by_path
+            .into_iter()
+            .map(|(path, sha256)| CompiledDepEntry { path, sha256 })
+            .collect(),
+    )
 }
 
 static SWAP_COUNTER: AtomicU64 = AtomicU64::new(1);

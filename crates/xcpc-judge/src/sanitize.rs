@@ -135,8 +135,28 @@ pub struct SanitizerReport {
 
 /// Loads the isolated sanitizer report if present and valid JSON.
 pub fn load_sanitizer_report(ws: &Workspace, slug: &str) -> Option<SanitizerReport> {
-    let bytes = fs::read(sanitizer_report_path_for(ws, slug)).ok()?;
-    serde_json::from_slice(&bytes).ok()
+    load_sanitizer_report_in(ws, slug, None)
+}
+
+/// Loads the isolated sanitizer report for `slug` in `contest` (`build/contests/<cid>/<label>/sanitizer-report.json`,
+/// falling back to `build/problems/<slug>/sanitizer-report.json` only for unfrozen contests since
+/// `sanitize_package` writes to the problem build directory) if present and valid JSON.
+pub fn load_sanitizer_report_in(
+    ws: &Workspace,
+    slug: &str,
+    contest: Option<&str>,
+) -> Option<SanitizerReport> {
+    let scope = crate::package::resolve_package_scope(ws, slug, contest).ok()?;
+    if let Ok(bytes) = fs::read(scope.build_dir.join("sanitizer-report.json"))
+        && let Ok(report) = serde_json::from_slice(&bytes)
+    {
+        return Some(report);
+    }
+    if contest.is_some() && !scope.is_frozen_contest {
+        let bytes = fs::read(crate::package::sanitizer_report_path_for(ws, slug)).ok()?;
+        return serde_json::from_slice(&bytes).ok();
+    }
+    None
 }
 
 /// Returns `true` if a solution is expected to pass (AC on full suite or on at least one subtask).

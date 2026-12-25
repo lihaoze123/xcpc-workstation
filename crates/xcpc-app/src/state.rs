@@ -385,14 +385,18 @@ impl State {
         state
     }
 
+    /// Returns enabled template plugin mounts (`/plugins/<plugin_id>/...`) from the active data dir.
+    fn list_plugin_template_mounts(&self) -> Vec<xcpc_engine::PluginMount> {
+        self.effective_data_dir()
+            .ok()
+            .map(|dir| xcpc_plugin::PluginManager::new(dir).list_plugin_template_mounts())
+            .unwrap_or_default()
+    }
+
     /// Synchronizes enabled template plugin mounts (`/plugins/<plugin_id>/...`) into both
     /// `compiler.engine` and `math_engine`, invalidating template & preview caches.
     pub fn sync_engine_plugin_mounts(&self) {
-        let mounts = self
-            .effective_data_dir()
-            .ok()
-            .map(|dir| xcpc_plugin::PluginManager::new(dir).list_plugin_template_mounts())
-            .unwrap_or_default();
+        let mounts = self.list_plugin_template_mounts();
         if let Ok(mut compiler) = self.compiler.lock() {
             compiler.engine.set_plugin_mounts(mounts.clone());
             compiler.cached = None;
@@ -1338,7 +1342,7 @@ impl State {
             .map(|(p, has_package)| {
                 let package_status = ws
                     .as_ref()
-                    .and_then(|w| package_status_fast(w, &p.id, has_package));
+                    .and_then(|w| package_status_fast(w, &p.id, None, has_package));
                 let contest_ids = contest_map.get(&p.id).cloned().unwrap_or_default();
                 ProblemSummaryJs {
                     id: p.id,
@@ -2063,7 +2067,12 @@ impl State {
                                 options_json,
                                 original_options_json,
                                 override_options_json,
-                                package_status: package_status_fast(&ws, &item.id, has_package),
+                                package_status: package_status_fast(
+                                    &ws,
+                                    &item.id,
+                                    Some(&contest.id),
+                                    has_package,
+                                ),
                             }
                         }
                         Err(_) => {
@@ -5531,11 +5540,13 @@ impl State {
                 packages_dir.join(format!("{cid}-{}", fmt.as_str()))
             }
         };
+        let plugin_mounts = self.list_plugin_template_mounts();
         let opts = xcpc_packages::ExportOjOptions {
             format: fmt,
             output_path: output_path.clone(),
             force: false,
             language: None,
+            plugin_mounts,
         };
         match xcpc_packages::export_oj_package(&ws, &export_target, &opts) {
             Ok(res) => {
@@ -5998,6 +6009,7 @@ impl State {
         };
         let title = req.title;
         let output_path_req = req.output_path.filter(|s| !s.trim().is_empty());
+        let plugin_mounts = self.list_plugin_template_mounts();
 
         let spawned = std::thread::Builder::new()
             .name("xcpc-batch-export".into())
@@ -6011,6 +6023,7 @@ impl State {
                             output_path: out_path,
                             force: false,
                             language,
+                            plugin_mounts,
                         };
                         let slot_cb = slot_arc.clone();
                         let tx_cb = tx.clone();
@@ -6514,10 +6527,16 @@ fn batch_export_item_to_js(item: xcpc_packages::BatchExportItemResult) -> BatchT
 /// relies on `has_package` from `core.index`, reads only `verified.json` / `latest.json`
 /// report JSONs, and compares `verified.built_at_epoch_secs` against O(1) mtimes of
 /// `problem.toml` and `tests/` to surface stale packages.
-fn package_status_fast(ws: &Workspace, slug: &str, has_package: bool) -> Option<String> {
+fn package_status_fast(
+    ws: &Workspace,
+    slug: &str,
+    contest: Option<&str>,
+    has_package: bool,
+) -> Option<String> {
     if !has_package {
         return None;
     }
+    let scope = xcpc_judge::resolve_package_scope(ws, slug, contest).ok()?;
     let report_failed = |r: &xcpc_judge::BuildReport| {
         !r.ok
             || !r.compile_failures.is_empty()
@@ -6525,8 +6544,8 @@ fn package_status_fast(ws: &Workspace, slug: &str, has_package: bool) -> Option<
                 .iter()
                 .any(|g| g.status == xcpc_judge::GateStatus::Fail)
     };
-    let latest = xcpc_judge::load_latest_report(ws, slug);
-    if let Some(verified) = xcpc_judge::load_verified_report(ws, slug)
+    let latest = xcpc_judge::load_latest_report_in_dir(&scope.build_dir);
+    if let Some(verified) = xcpc_judge::load_verified_report_in_dir(&scope.build_dir, None)
         && verified.verified
     {
         if let Some(ref lat) = latest
@@ -6535,17 +6554,15 @@ fn package_status_fast(ws: &Workspace, slug: &str, has_package: bool) -> Option<
         {
             return Some("failed".to_owned());
         }
-        if let Ok(prob_dir) = ws.resolve(&format!("problems/{slug}")) {
-            let is_newer = |rel: &str| {
-                std::fs::metadata(prob_dir.join(rel))
-                    .ok()
-                    .and_then(|m| m.modified().ok())
-                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                    .is_some_and(|d| d.as_secs() > verified.built_at_epoch_secs)
-            };
-            if is_newer("problem.toml") || is_newer("tests") {
-                return Some("stale".to_owned());
-            }
+        let is_newer = |rel: &str| {
+            std::fs::metadata(scope.problem_dir.join(rel))
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .is_some_and(|d| d.as_secs() > verified.built_at_epoch_secs)
+        };
+        if is_newer("problem.toml") || is_newer("tests") {
+            return Some("stale".to_owned());
         }
         return Some("verified_fresh".to_owned());
     }
@@ -7321,4 +7338,96 @@ pub(crate) fn paste_timestamp_stem() -> String {
     let year = y + i64::from(month <= 2);
 
     format!("paste-{year:04}{month:02}{day:02}-{hour:02}{minute:02}{second:02}")
+}
+
+#[cfg(test)]
+mod package_status_fast_tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn package_status_fast_reads_frozen_contest_build_dir_without_standalone_build() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = xcpc_storage::init_workspace(dir.path()).unwrap();
+        ws.create_problem("frozen-p", "Frozen P").unwrap();
+        ws.write("problems/frozen-p/solutions/std.cpp", b"int main(){}\n")
+            .unwrap();
+
+        // Create a frozen contest snapshot for `frozen-p` at label `A`.
+        let snap_dir = dir.path().join("contests/frozen-c/snapshot/A");
+        fs::create_dir_all(snap_dir.join("solutions")).unwrap();
+        fs::copy(
+            dir.path().join("problems/frozen-p/problem.toml"),
+            snap_dir.join("problem.toml"),
+        )
+        .unwrap();
+        fs::copy(
+            dir.path().join("problems/frozen-p/solutions/std.cpp"),
+            snap_dir.join("solutions/std.cpp"),
+        )
+        .unwrap();
+        ws.write(
+            "contests/frozen-c/contest.toml",
+            b"name = \"Frozen Contest\"\nfrozen = true\n[[problem]]\nid = \"frozen-p\"\nlabel = \"A\"\n",
+        )
+        .unwrap();
+
+        // Seed verified_report.json ONLY under `build/contests/frozen-c/A/` (no `build/problems/`).
+        let contest_bdir = dir.path().join("build/contests/frozen-c/A");
+        fs::create_dir_all(&contest_bdir).unwrap();
+        let snap_hash = xcpc_judge::inspect_package_in(&ws, "frozen-p", Some("frozen-c"))
+            .unwrap()
+            .package_hash;
+        let now_secs = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs())
+            + 10;
+        let report = xcpc_judge::BuildReport {
+            problem_id: "frozen-p".to_owned(),
+            package_hash: snap_hash,
+            mode: xcpc_judge::BuildMode::Verify,
+            verified: true,
+            ok: true,
+            subset: false,
+            built_at_epoch_secs: now_secs,
+            compiler: None,
+            checker: "ncmp".to_owned(),
+            interactive: false,
+            grader: None,
+            sample_grader: None,
+            grader_headers: Vec::new(),
+            runs: 1,
+            subtasks: Vec::new(),
+            total_score: None,
+            compile_failures: Vec::new(),
+            dirty_inputs: Vec::new(),
+            self_tests: Vec::new(),
+            tests: Vec::new(),
+            test_outputs: Vec::new(),
+            compiled_deps: Some(Vec::new()),
+            solutions: Vec::new(),
+            matrix: Vec::new(),
+            gates: Vec::new(),
+            safety_margin: xcpc_judge::SafetyMargin::default(),
+            diagnostics: Vec::new(),
+            repro_commands: Vec::new(),
+            next_steps: Vec::new(),
+        };
+        fs::write(
+            contest_bdir.join("verified_report.json"),
+            serde_json::to_vec_pretty(&report).unwrap(),
+        )
+        .unwrap();
+
+        assert!(!dir.path().join("build/problems").exists());
+        assert_eq!(
+            package_status_fast(&ws, "frozen-p", Some("frozen-c"), true).as_deref(),
+            Some("verified_fresh")
+        );
+        // Standalone lookup still sees unverified because `build/problems/frozen-p/` does not exist.
+        assert_eq!(
+            package_status_fast(&ws, "frozen-p", None, true).as_deref(),
+            Some("unverified")
+        );
+    }
 }

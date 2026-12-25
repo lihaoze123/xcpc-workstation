@@ -13,14 +13,17 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use xcpc_convert::publish;
 use xcpc_convert::{Book, Entry};
-use xcpc_domain::{ContestItem, Language, Problem, ProblemMeta, SubtaskScoring, SubtaskSpec};
+use xcpc_domain::{
+    ContestItem, ContestMeta, Language, Problem, ProblemMeta, SubtaskScoring, SubtaskSpec,
+    check_id, parse_plugin_template_ref,
+};
 use xcpc_engine::{Engine, FontOptions};
 use xcpc_judge::{
-    CheckerSpec, PackageFreshness, RunLimits, TESTLIB_H, check_package_freshness_in,
-    contest_limits_key, find_grader_headers, find_grader_source, find_interactor_source,
+    CheckerSpec, PackageFreshness, RunLimits, SourceLanguage, TESTLIB_H,
+    check_package_freshness_in, find_grader_headers, find_grader_source, find_interactor_source,
     find_sample_grader_source, has_explicit_checker, is_legacy_frozen_snapshot,
-    load_latest_report_in_dir, load_verified_report, load_verified_report_in_dir,
-    resolve_checker_spec, resolve_package_scope, standard_checker_source,
+    load_latest_report_in_dir, load_verified_report_in_dir, resolve_checker_spec,
+    resolve_package_scope, standard_checker_source,
 };
 use xcpc_storage::Workspace;
 
@@ -47,13 +50,13 @@ pub fn export_oj_package(
         ExportTarget::Problem(slug) => {
             let problem = ws.load_problem(slug)?;
             let prepared =
-                prepare_export_item(ws, &problem, None, None, None, opts, &mut warnings)?;
+                prepare_export_item(ws, &problem, None, None, None, None, opts, &mut warnings)?;
             let zip_path = if opts.output_path.is_dir() {
                 opts.output_path.join(format!("{}.zip", problem.id))
             } else {
                 opts.output_path.clone()
             };
-            let mut engine = Engine::new(&FontOptions::from_env(), Some(ws.root().to_path_buf()));
+            let mut engine = create_export_engine(ws, opts);
             let artifact = write_oj_zip(ws, &prepared, &zip_path, opts, &mut engine)?;
             Ok(ExportOjResult {
                 format: opts.format,
@@ -80,6 +83,7 @@ pub fn export_oj_package(
                     ws,
                     problem,
                     Some(contest_id.as_str()),
+                    Some(&contest.meta),
                     Some(item.clone()),
                     Some((effective_meta, lang)),
                     opts,
@@ -95,7 +99,7 @@ pub fn export_oj_package(
                 )
             })?;
 
-            let mut engine = Engine::new(&FontOptions::from_env(), Some(ws.root().to_path_buf()));
+            let mut engine = create_export_engine(ws, opts);
             let mut artifacts = Vec::with_capacity(prepared_list.len());
             for prepared in &prepared_list {
                 let label = prepared.label.as_deref().unwrap_or("P");
@@ -197,7 +201,7 @@ pub fn export_oj_packages_batch(
     let mut cancelled = false;
     let mut dir_created = false;
 
-    let mut engine = Engine::new(&FontOptions::from_env(), Some(ws.root().to_path_buf()));
+    let mut engine = create_export_engine(ws, opts);
 
     for (idx, slug) in unique_slugs.iter().enumerate() {
         if cancel.as_ref().is_some_and(|c| c.load(Ordering::Relaxed)) {
@@ -348,7 +352,7 @@ fn export_batch_single_item(
         };
     }
 
-    let prepared = match prepare_export_item(ws, &problem, None, None, None, opts, warnings) {
+    let prepared = match prepare_export_item(ws, &problem, None, None, None, None, opts, warnings) {
         Ok(p) => p,
         Err(e @ PackageError::NotVerified { .. }) => {
             return BatchExportItemResult {
@@ -461,6 +465,7 @@ struct PreparedExport {
     problem: Problem,
     effective_meta: ProblemMeta,
     contest_id: Option<String>,
+    contest_meta: Option<ContestMeta>,
     is_frozen_contest: bool,
     contest_item: Option<ContestItem>,
     label: Option<String>,
@@ -469,6 +474,7 @@ struct PreparedExport {
     testlib_root: PathBuf,
     checker_spec: CheckerSpec,
     interactor_path: Option<PathBuf>,
+    helper_headers: Vec<(PathBuf, String)>,
     grader_path: Option<PathBuf>,
     sample_grader_path: Option<PathBuf>,
     grader_headers: Vec<(PathBuf, String)>,
@@ -480,10 +486,53 @@ struct PreparedExport {
     forced: bool,
 }
 
+fn create_export_engine(ws: &Workspace, opts: &ExportOjOptions) -> Engine {
+    let mut engine = Engine::new(&FontOptions::from_env(), Some(ws.root().to_path_buf()));
+    if !opts.plugin_mounts.is_empty() {
+        engine.set_plugin_mounts(opts.plugin_mounts.clone());
+    }
+    engine
+}
+
+fn is_header_extension(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| {
+            matches!(
+                ext.to_ascii_lowercase().as_str(),
+                "h" | "hpp" | "hh" | "hxx"
+            )
+        })
+}
+
+fn find_problem_helper_headers(prob_dir: &Path) -> Vec<(PathBuf, String)> {
+    let Ok(read_dir) = fs::read_dir(prob_dir) else {
+        return Vec::new();
+    };
+    let mut headers: Vec<(PathBuf, String)> = read_dir
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            if !path.is_file() || !is_header_extension(&path) {
+                return None;
+            }
+            let name = path.file_name()?.to_str()?.to_owned();
+            if name.eq_ignore_ascii_case("testlib.h") {
+                return None;
+            }
+            Some((path, name))
+        })
+        .collect();
+    headers.sort_by(|a, b| a.1.cmp(&b.1));
+    headers
+}
+
+#[allow(clippy::too_many_arguments)]
 fn prepare_export_item(
     ws: &Workspace,
     problem: &Problem,
     contest_id: Option<&str>,
+    contest_meta: Option<&ContestMeta>,
     contest_item: Option<ContestItem>,
     override_meta_lang: Option<(ProblemMeta, Language)>,
     opts: &ExportOjOptions,
@@ -509,6 +558,7 @@ fn prepare_export_item(
                 "frozen contest `{}` snapshot is missing judge/attachment source files (legacy snapshot); please unfreeze and refreeze the contest",
                 contest_id.unwrap_or_default()
             ),
+            contest_id: contest_id.map(str::to_owned),
         });
     }
 
@@ -534,6 +584,7 @@ fn prepare_export_item(
                 return Err(PackageError::NotVerified {
                     slug: slug.clone(),
                     reason,
+                    contest_id: contest_id.map(str::to_owned),
                 });
             }
             warnings.push(PackageWarning::with_path(
@@ -546,33 +597,28 @@ fn prepare_export_item(
     };
 
     // 2. Load built testdata from `scope.build_dir/tests/` (required even with `force`).
-    let limits_key = contest_limits_key(ws, slug, contest_id)?;
     let report = if verified {
-        load_verified_report_in_dir(&scope.build_dir, limits_key.as_deref())
+        load_verified_report_in_dir(&scope.build_dir, None)
     } else {
         load_latest_report_in_dir(&scope.build_dir)
-            .or_else(|| load_verified_report_in_dir(&scope.build_dir, limits_key.as_deref()))
-            .or_else(|| {
-                if !scope.is_frozen_contest {
-                    load_verified_report(ws, slug)
-                } else {
-                    None
-                }
-            })
+            .or_else(|| load_verified_report_in_dir(&scope.build_dir, None))
     }
     .ok_or_else(|| PackageError::MissingTestdata {
         slug: slug.clone(),
         detail: format!("build report not found under {}", scope.build_dir.display()),
+        contest_id: contest_id.map(str::to_owned),
     })?;
 
     if report.tests.is_empty() {
         return Err(PackageError::MissingTestdata {
             slug: slug.clone(),
             detail: "build report contains 0 tests".to_owned(),
+            contest_id: contest_id.map(str::to_owned),
         });
     }
 
     let interactor_path = find_interactor_source(&prob_dir).map(|(p, _, _)| p);
+    let helper_headers = find_problem_helper_headers(&prob_dir);
     let grader_path = find_grader_source(&prob_dir).map(|(p, _, _)| p);
     let sample_grader_path = find_sample_grader_source(&prob_dir).map(|(p, _, _)| p);
     let grader_headers: Vec<(PathBuf, String)> = find_grader_headers(&prob_dir)
@@ -594,6 +640,7 @@ fn prepare_export_item(
         let input_bytes = fs::read(&in_path).map_err(|_| PackageError::MissingTestdata {
             slug: slug.clone(),
             detail: format!("missing built input {}", in_path.display()),
+            contest_id: contest_id.map(str::to_owned),
         })?;
         let answer_bytes = if interactor_path.is_some() {
             fs::read(&ans_path).unwrap_or_default()
@@ -601,6 +648,7 @@ fn prepare_export_item(
             fs::read(&ans_path).map_err(|_| PackageError::MissingTestdata {
                 slug: slug.clone(),
                 detail: format!("missing built answer {}", ans_path.display()),
+                contest_id: contest_id.map(str::to_owned),
             })?
         };
         tests.push(PreparedTest {
@@ -725,6 +773,7 @@ fn prepare_export_item(
         problem: problem.clone(),
         effective_meta,
         contest_id: contest_id.map(str::to_owned),
+        contest_meta: contest_meta.cloned(),
         is_frozen_contest: scope.is_frozen_contest,
         contest_item,
         label,
@@ -733,6 +782,7 @@ fn prepare_export_item(
         testlib_root: scope.testlib_root,
         checker_spec,
         interactor_path,
+        helper_headers,
         grader_path,
         sample_grader_path,
         grader_headers,
@@ -854,12 +904,18 @@ fn write_oj_zip(
 // DOMjudge Export (`cn-xcpc-tools/Polygon2DOMjudge` aligned)
 // ---------------------------------------------------------------------------
 
-const DOMJUDGE_CHECKER_BUILD_SH: &str = "\
-#!/bin/sh
-set -e
-DIR=\"$(cd \"$(dirname \"$0\")\" && pwd)\"
-g++ -O2 -std=c++20 \"$DIR/checker.cpp\" -o \"$DIR/checker_bin\"
-";
+fn domjudge_cpp_std_flag(source_path: &Path) -> &'static str {
+    match SourceLanguage::from_path(source_path) {
+        Some(SourceLanguage::Cpp { std }) => std.flag(),
+        None => "-std=c++20",
+    }
+}
+
+fn domjudge_build_sh(source_name: &str, bin_name: &str, std_flag: &str) -> String {
+    format!(
+        "#!/bin/sh\nset -e\nDIR=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\ng++ -O2 {std_flag} \"$DIR/{source_name}\" -o \"$DIR/{bin_name}\"\n"
+    )
+}
 
 const DOMJUDGE_CHECKER_RUN_SH: &str = "\
 #!/bin/sh
@@ -882,13 +938,6 @@ else
 fi
 ";
 
-const DOMJUDGE_INTERACTOR_BUILD_SH: &str = "\
-#!/bin/sh
-set -e
-DIR=\"$(cd \"$(dirname \"$0\")\" && pwd)\"
-g++ -O2 -std=c++20 \"$DIR/interactor.cpp\" -o \"$DIR/interactor_bin\"
-";
-
 const DOMJUDGE_INTERACTOR_RUN_SH: &str = "\
 #!/bin/sh
 DIR=\"$(cd \"$(dirname \"$0\")\" && pwd)\"
@@ -897,7 +946,7 @@ TEST_ANS=\"$2\"
 FEEDBACK_DIR=\"$3\"
 TEAM_OUT=\"$FEEDBACK_DIR/team_out.tmp\"
 set +e
-\"$DIR/interactor_bin\" \"$TEST_IN\" \"$TEAM_OUT\" 2> \"$FEEDBACK_DIR/judgemessage.txt\"
+\"$DIR/interactor_bin\" \"$TEST_IN\" \"$TEAM_OUT\" \"$TEST_ANS\" 2> \"$FEEDBACK_DIR/judgemessage.txt\"
 RC=$?
 rm -f \"$TEAM_OUT\"
 if [ \"$RC\" -eq 0 ]; then
@@ -983,12 +1032,25 @@ fn write_domjudge_zip(
         let inter_bytes = fs::read(inter_path)
             .map_err(|e| io_err(format!("read interactor {}", inter_path.display()), e))?;
         let testlib_bytes = read_effective_testlib(&prep.testlib_root, &prep.prob_dir);
+        let build_sh = domjudge_build_sh(
+            "interactor.cpp",
+            "interactor_bin",
+            domjudge_cpp_std_flag(inter_path),
+        );
 
         zip.add_file("output_validators/interactor/interactor.cpp", &inter_bytes)?;
         zip.add_file("output_validators/interactor/testlib.h", &testlib_bytes)?;
+        for (hdr_path, hdr_name) in &prep.helper_headers {
+            let hdr_bytes = fs::read(hdr_path)
+                .map_err(|e| io_err(format!("read helper header {}", hdr_path.display()), e))?;
+            zip.add_file(
+                &format!("output_validators/interactor/{hdr_name}"),
+                &hdr_bytes,
+            )?;
+        }
         zip.add_file_with_mode(
             "output_validators/interactor/build",
-            DOMJUDGE_INTERACTOR_BUILD_SH.as_bytes(),
+            build_sh.as_bytes(),
             0o755,
         )?;
         zip.add_file_with_mode(
@@ -1000,12 +1062,18 @@ fn write_domjudge_zip(
         let checker_bytes = fs::read(path)
             .map_err(|e| io_err(format!("read custom checker {}", path.display()), e))?;
         let testlib_bytes = read_effective_testlib(&prep.testlib_root, &prep.prob_dir);
+        let build_sh = domjudge_build_sh("checker.cpp", "checker_bin", domjudge_cpp_std_flag(path));
 
         zip.add_file("output_validators/checker/checker.cpp", &checker_bytes)?;
         zip.add_file("output_validators/checker/testlib.h", &testlib_bytes)?;
+        for (hdr_path, hdr_name) in &prep.helper_headers {
+            let hdr_bytes = fs::read(hdr_path)
+                .map_err(|e| io_err(format!("read helper header {}", hdr_path.display()), e))?;
+            zip.add_file(&format!("output_validators/checker/{hdr_name}"), &hdr_bytes)?;
+        }
         zip.add_file_with_mode(
             "output_validators/checker/build",
-            DOMJUDGE_CHECKER_BUILD_SH.as_bytes(),
+            build_sh.as_bytes(),
             0o755,
         )?;
         zip.add_file_with_mode(
@@ -1054,6 +1122,7 @@ fn compile_problem_pdf(
     prep: &PreparedExport,
 ) -> Result<Vec<u8>> {
     let mut book = Book::single(prep.language);
+    let mut active_plugin_id: Option<String> = None;
     let mut extra_font_key: Option<String> = None;
     let mut extra_font_dirs: Vec<PathBuf> = Vec::new();
 
@@ -1102,17 +1171,64 @@ fn compile_problem_pdf(
             book.template_import = None;
         }
         book.preamble = ws.load_snapshot_preamble(cid);
+    } else if let Some(cid) = prep.contest_id.as_deref()
+        && ws.has_contest_template(cid)
+    {
+        book.template_name = "local".to_owned();
+        book.template_import = Some(format!("/contests/{cid}/template.typ"));
+        if let Some(meta) = &prep.contest_meta {
+            book.show_metadata = meta.show_metadata;
+            book.template_options = meta
+                .template_options
+                .get("local")
+                .cloned()
+                .unwrap_or_default();
+        }
+        book.preamble = ws.load_preamble();
     } else {
-        let tpl_name = ws
-            .default_template()
+        if let Some(meta) = &prep.contest_meta {
+            book.show_metadata = meta.show_metadata;
+        }
+        let contest_template = prep
+            .contest_meta
+            .as_ref()
+            .and_then(|m| m.template.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let tpl_name = contest_template
+            .map(str::to_owned)
+            .or_else(|| ws.default_template())
             .unwrap_or_else(|| "olymp-classic".to_owned());
-        if ws.has_custom_template(&tpl_name) {
+        let mut merged_opts = ws
+            .workspace_template_options()
+            .remove(&tpl_name)
+            .unwrap_or_default();
+        if let Some(c_opts) = prep
+            .contest_meta
+            .as_ref()
+            .and_then(|m| m.template_options.get(&tpl_name))
+        {
+            for (k, v) in c_opts {
+                merged_opts.insert(k.clone(), v.clone());
+            }
+        }
+
+        if let Some((plugin_id, template_id)) = parse_plugin_template_ref(&tpl_name) {
+            if let Some((mount, tpl_entry)) = engine.find_plugin_template(plugin_id, template_id) {
+                book.template_name = tpl_name.clone();
+                book.template_import =
+                    Some(format!("/plugins/{}/{}", mount.plugin_id, tpl_entry.entry));
+                book.template_options = merged_opts;
+                active_plugin_id = Some(mount.plugin_id.clone());
+            } else {
+                // Fallback to bundled `/xcpc/olymp-classic.typ` if the plugin template is unavailable.
+                book.template_name = "olymp-classic".to_owned();
+                book.template_import = None;
+            }
+        } else if check_id(&tpl_name).is_ok() && ws.has_custom_template(&tpl_name) {
             book.template_name = tpl_name.clone();
             book.template_import = Some(format!("/templates/{tpl_name}.typ"));
-            book.template_options = ws
-                .workspace_template_options()
-                .remove(&tpl_name)
-                .unwrap_or_default();
+            book.template_options = merged_opts;
         } else {
             // Fallback to bundled `/xcpc/olymp-classic.typ` if workspace has no custom template file.
             book.template_name = "olymp-classic".to_owned();
@@ -1130,6 +1246,7 @@ fn compile_problem_pdf(
     };
 
     let mut doc = xcpc_convert::statements(&book, &[entry]);
+    doc.active_plugin_id = active_plugin_id;
     doc.extra_font_key = extra_font_key;
     doc.extra_font_dirs = extra_font_dirs;
     engine.reset_files();
@@ -1212,6 +1329,15 @@ fn write_hydro_zip(
     // 3. `testdata/config.yaml` and optional `testdata/interactor.cpp` or `testdata/checker.cpp`
     let memory_mib = prep.limits.memory_limit_kib.div_ceil(1024).max(1);
     let mut cfg = String::new();
+    let grader_header_names: HashSet<&str> = if prep.grader_path.is_some() {
+        prep.grader_headers
+            .iter()
+            .map(|(_, name)| name.as_str())
+            .collect()
+    } else {
+        HashSet::new()
+    };
+    let mut needs_helper_headers = false;
     if let Some(ref inter_path) = prep.interactor_path {
         cfg.push_str(&format!(
             "type: interactive\ntime: {}ms\nmemory: {memory_mib}m\ninteractor: interactor.cpp\n",
@@ -1222,6 +1348,7 @@ fn write_hydro_zip(
         let testlib_bytes = read_effective_testlib(&prep.testlib_root, &prep.prob_dir);
         zip.add_file("testdata/interactor.cpp", &inter_bytes)?;
         zip.add_file("testdata/testlib.h", &testlib_bytes)?;
+        needs_helper_headers = true;
     } else {
         cfg.push_str(&format!(
             "type: default\ntime: {}ms\nmemory: {memory_mib}m\n",
@@ -1243,7 +1370,18 @@ fn write_hydro_zip(
                 let bytes = fs::read(path)
                     .map_err(|e| io_err(format!("read custom checker {}", path.display()), e))?;
                 zip.add_file("testdata/checker.cpp", &bytes)?;
+                needs_helper_headers = true;
             }
+        }
+    }
+    if needs_helper_headers {
+        for (hdr_path, hdr_name) in &prep.helper_headers {
+            if grader_header_names.contains(hdr_name.as_str()) {
+                continue;
+            }
+            let hdr_bytes = fs::read(hdr_path)
+                .map_err(|e| io_err(format!("read helper header {}", hdr_path.display()), e))?;
+            zip.add_file(&format!("testdata/{hdr_name}"), &hdr_bytes)?;
         }
     }
 
@@ -1389,8 +1527,9 @@ mod tests {
     use tempfile::TempDir;
     use xcpc_domain::{
         AttachmentSpec, ContestItem, ContestMeta, ExpectVerdict, Language, Limits, PackageConfig,
-        ProblemMeta, SolutionSpec, TestSpec,
+        ProblemMeta, SolutionSpec, TemplateKind, TemplateOptionValue, TestSpec,
     };
+    use xcpc_engine::{PluginMount, PluginTemplateEntry};
     use xcpc_judge::{BuildMode, BuildOptions, build_package};
     use xcpc_storage::init_workspace;
     use zip::ZipArchive;
@@ -1844,6 +1983,7 @@ int main(int argc, char* argv[]) {
             &ws,
             frozen_chk_prob,
             Some(contest_id),
+            Some(&contest.meta),
             Some(contest_probs[1].0.clone()),
             Some((
                 contest_probs[1].0.apply(&frozen_chk_prob.meta),
@@ -1854,6 +1994,7 @@ int main(int argc, char* argv[]) {
                 output_path: tmp.path().join("unused"),
                 force: false,
                 language: Some(Language::English),
+                plugin_mounts: Vec::new(),
             },
             &mut ref_warnings,
         )
@@ -1872,6 +2013,7 @@ int main(int argc, char* argv[]) {
             &ws,
             &live_chk_prob,
             None,
+            None,
             Some(contest_probs[1].0.clone()),
             Some((
                 contest_probs[1].0.apply(&live_chk_prob.meta),
@@ -1882,6 +2024,7 @@ int main(int argc, char* argv[]) {
                 output_path: tmp.path().join("unused"),
                 force: false,
                 language: Some(Language::English),
+                plugin_mounts: Vec::new(),
             },
             &mut Vec::new(),
         )
@@ -1902,6 +2045,7 @@ int main(int argc, char* argv[]) {
                 output_path: dj_dir.clone(),
                 force: false,
                 language: Some(Language::English),
+                plugin_mounts: Vec::new(),
             },
         )
         .expect("DOMjudge export of frozen contest succeeds");
@@ -1946,6 +2090,7 @@ int main(int argc, char* argv[]) {
                 output_path: hydro_dir.clone(),
                 force: false,
                 language: Some(Language::English),
+                plugin_mounts: Vec::new(),
             },
         )
         .expect("Hydro export of frozen contest succeeds");
@@ -2101,6 +2246,7 @@ int main(int argc, char* argv[]) {
                 output_path: dj_zip,
                 force: false,
                 language: Some(Language::English),
+                plugin_mounts: Vec::new(),
             },
         )
         .unwrap();
@@ -2122,6 +2268,7 @@ int main(int argc, char* argv[]) {
                 output_path: hydro_zip.clone(),
                 force: false,
                 language: Some(Language::English),
+                plugin_mounts: Vec::new(),
             },
         )
         .unwrap();
@@ -2134,5 +2281,890 @@ int main(int argc, char* argv[]) {
         let hydro_entries = read_zip_entries(&hydro_zip);
         assert_eq!(hydro_entries["additional_file/guide.txt"], b"readme\n");
         assert_eq!(hydro_entries["additional_file/runner.py"], b"print(1)\n");
+    }
+
+    fn list_zip_entry_names(path: &Path) -> Vec<String> {
+        let file = File::open(path).expect("open output zip");
+        let mut archive = ZipArchive::new(file).expect("read output zip");
+        (0..archive.len())
+            .map(|i| archive.by_index(i).expect("zip entry").name().to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn domjudge_dynamic_std_flag_interactor_test_ans_and_helper_headers() {
+        // Direct unit assertions on C++ standard flag detection.
+        assert_eq!(
+            domjudge_cpp_std_flag(Path::new("checker.17.cpp")),
+            "-std=c++17"
+        );
+        assert_eq!(
+            domjudge_cpp_std_flag(Path::new("checker.20.cpp")),
+            "-std=c++20"
+        );
+        assert_eq!(
+            domjudge_cpp_std_flag(Path::new("checker.23.cpp")),
+            "-std=c++23"
+        );
+        assert_eq!(
+            domjudge_cpp_std_flag(Path::new("checker.cpp")),
+            "-std=c++20"
+        );
+        assert_eq!(
+            domjudge_cpp_std_flag(Path::new("interactor.23.cpp")),
+            "-std=c++23"
+        );
+        assert_eq!(
+            domjudge_cpp_std_flag(Path::new("unknown.txt")),
+            "-std=c++20"
+        );
+
+        let tmp = TempDir::new().unwrap();
+        let ws = init_workspace(tmp.path().join("ws")).unwrap();
+
+        // Problem A: Interactive problem with `interactor.23.cpp` + problem-root helper headers.
+        let inter_slug = "cpp23-inter";
+        let inter_meta = ProblemMeta {
+            title: "C++23 Interactive".to_owned(),
+            limits: Limits {
+                time: Some("1s".to_owned()),
+                memory: Some("256MB".to_owned()),
+                ..Default::default()
+            },
+            package: Some(PackageConfig {
+                checker: None,
+                runs: None,
+            }),
+            test: vec![TestSpec {
+                file: Some("tests/01.in".to_owned()),
+                ..Default::default()
+            }],
+            solutions: [(
+                "std".to_owned(),
+                SolutionSpec {
+                    main: Some(true),
+                    expect: Some(ExpectVerdict::Single("AC".to_owned())),
+                    ..Default::default()
+                },
+            )]
+            .into_iter()
+            .collect(),
+            ..Default::default()
+        };
+        write_problem_toml(&ws, inter_slug, &inter_meta);
+        ws.write(
+            &format!("problems/{inter_slug}/statement.en.md"),
+            b"## Description\n\nInteractive C++23 problem.\n",
+        )
+        .unwrap();
+        ws.write(&format!("problems/{inter_slug}/samples/01.in"), b"7\n")
+            .unwrap();
+        ws.write(&format!("problems/{inter_slug}/samples/01.ans"), b"7\n")
+            .unwrap();
+        ws.write(&format!("problems/{inter_slug}/tests/01.in"), b"42\n")
+            .unwrap();
+        let inter_testlib = format!("// CUSTOM_INTER_TESTLIB\n{TESTLIB_H}");
+        ws.write(
+            &format!("problems/{inter_slug}/testlib.h"),
+            inter_testlib.as_bytes(),
+        )
+        .unwrap();
+        let helper_h = b"#pragma once\ninline int double_val(int x) { return x * 2; }\n";
+        let extra_hpp = b"#pragma once\ninline int half_val(int x) { return x / 2; }\n";
+        ws.write(&format!("problems/{inter_slug}/helper.h"), helper_h)
+            .unwrap();
+        ws.write(&format!("problems/{inter_slug}/extra.hpp"), extra_hpp)
+            .unwrap();
+        ws.write(
+            &format!("problems/{inter_slug}/interactor.23.cpp"),
+            br#"#include "testlib.h"
+#include "helper.h"
+#include "extra.hpp"
+#include <iostream>
+int main(int argc, char* argv[]) {
+    registerInteraction(argc, argv);
+    int x = inf.readInt();
+    std::cout << half_val(double_val(x)) << std::endl;
+    int y = ouf.readInt();
+    if (x != y) quitf(_wa, "expected %d got %d", x, y);
+    quitf(_ok, "ok");
+}
+"#,
+        )
+        .unwrap();
+        ws.write(
+            &format!("problems/{inter_slug}/solutions/std.cpp"),
+            br#"#include <iostream>
+int main() {
+    int x;
+    if (std::cin >> x) std::cout << x << std::endl;
+    return 0;
+}
+"#,
+        )
+        .unwrap();
+        ws.write(
+            &format!("problems/{inter_slug}/validator.cpp"),
+            br#"#include "testlib.h"
+int main(int argc, char* argv[]) {
+    registerValidation(argc, argv);
+    inf.readInt(1, 100, "x");
+    inf.readEoln();
+    inf.readEof();
+}
+"#,
+        )
+        .unwrap();
+        ws.write(
+            &format!("problems/{inter_slug}/tests/validator/valid/01.in"),
+            b"10\n",
+        )
+        .unwrap();
+        ws.write(
+            &format!("problems/{inter_slug}/tests/validator/invalid/01.in"),
+            b"-1\n",
+        )
+        .unwrap();
+
+        // Problem B: Custom `checker.17.cpp` + problem-root headers (`check_util.hh`, `more.hxx`,
+        // and `solve.h` colliding with `grader/solve.h`) + functional grader.
+        let chk_slug = "cpp17-chk-grader";
+        let chk_meta = ProblemMeta {
+            title: "C++17 Checker Grader".to_owned(),
+            limits: Limits {
+                time: Some("1s".to_owned()),
+                memory: Some("256MB".to_owned()),
+                ..Default::default()
+            },
+            package: Some(PackageConfig {
+                checker: Some("checker.17.cpp".to_owned()),
+                runs: None,
+            }),
+            test: vec![TestSpec {
+                file: Some("tests/01.in".to_owned()),
+                ..Default::default()
+            }],
+            solutions: [(
+                "std".to_owned(),
+                SolutionSpec {
+                    main: Some(true),
+                    expect: Some(ExpectVerdict::Single("AC".to_owned())),
+                    ..Default::default()
+                },
+            )]
+            .into_iter()
+            .collect(),
+            ..Default::default()
+        };
+        write_problem_toml(&ws, chk_slug, &chk_meta);
+        ws.write(
+            &format!("problems/{chk_slug}/statement.en.md"),
+            b"## Description\n\nChecker with helper headers and grader.\n",
+        )
+        .unwrap();
+        ws.write(&format!("problems/{chk_slug}/samples/01.in"), b"3 4\n")
+            .unwrap();
+        ws.write(&format!("problems/{chk_slug}/samples/01.ans"), b"7\n")
+            .unwrap();
+        ws.write(&format!("problems/{chk_slug}/tests/01.in"), b"5 6\n")
+            .unwrap();
+        let check_util_hh = b"#pragma once\ninline bool eq_int(int a, int b) { return a == b; }\n";
+        let more_hxx = b"#pragma once\ninline int id_int(int a) { return a; }\n";
+        let root_solve_h =
+            b"// problem-root solve.h (must not overwrite wrapped Hydro grader header)\n";
+        ws.write(&format!("problems/{chk_slug}/check_util.hh"), check_util_hh)
+            .unwrap();
+        ws.write(&format!("problems/{chk_slug}/more.hxx"), more_hxx)
+            .unwrap();
+        ws.write(&format!("problems/{chk_slug}/solve.h"), root_solve_h)
+            .unwrap();
+        ws.write(
+            &format!("problems/{chk_slug}/checker.17.cpp"),
+            br#"#include "testlib.h"
+#include "check_util.hh"
+#include "more.hxx"
+int main(int argc, char* argv[]) {
+    registerTestlibCmd(argc, argv);
+    int pa = id_int(ouf.readInt());
+    int ja = id_int(ans.readInt());
+    if (!eq_int(pa, ja)) quitf(_wa, "mismatch");
+    quitf(_ok, "ok");
+}
+"#,
+        )
+        .unwrap();
+        ws.write(
+            &format!("problems/{chk_slug}/grader/solve.h"),
+            b"int add_nums(int a, int b);\n",
+        )
+        .unwrap();
+        ws.write(
+            &format!("problems/{chk_slug}/grader/grader.cpp"),
+            br#"#include "solve.h"
+#include <iostream>
+int main() {
+    int a, b;
+    std::cin >> a >> b;
+    std::cout << add_nums(a, b) << "\n";
+    return 0;
+}
+"#,
+        )
+        .unwrap();
+        ws.write(
+            &format!("problems/{chk_slug}/solutions/std.cpp"),
+            br#"#include "solve.h"
+int add_nums(int a, int b) { return a + b; }
+"#,
+        )
+        .unwrap();
+        ws.write(
+            &format!("problems/{chk_slug}/validator.cpp"),
+            br#"#include "testlib.h"
+int main(int argc, char* argv[]) {
+    registerValidation(argc, argv);
+    inf.readInt(1, 100, "a");
+    inf.readSpace();
+    inf.readInt(1, 100, "b");
+    inf.readEoln();
+    inf.readEof();
+}
+"#,
+        )
+        .unwrap();
+        ws.write(
+            &format!("problems/{chk_slug}/tests/validator/valid/01.in"),
+            b"3 4\n",
+        )
+        .unwrap();
+        ws.write(
+            &format!("problems/{chk_slug}/tests/validator/invalid/01.in"),
+            b"-3 4\n",
+        )
+        .unwrap();
+        ws.write(
+            &format!("problems/{chk_slug}/tests/checker/ok-01/in"),
+            b"3 4\n",
+        )
+        .unwrap();
+        ws.write(
+            &format!("problems/{chk_slug}/tests/checker/ok-01/out"),
+            b"7\n",
+        )
+        .unwrap();
+        ws.write(
+            &format!("problems/{chk_slug}/tests/checker/ok-01/ans"),
+            b"7\n",
+        )
+        .unwrap();
+        ws.write(
+            &format!("problems/{chk_slug}/tests/checker/wa-01/in"),
+            b"3 4\n",
+        )
+        .unwrap();
+        ws.write(
+            &format!("problems/{chk_slug}/tests/checker/wa-01/out"),
+            b"8\n",
+        )
+        .unwrap();
+        ws.write(
+            &format!("problems/{chk_slug}/tests/checker/wa-01/ans"),
+            b"7\n",
+        )
+        .unwrap();
+
+        let build_opts = BuildOptions {
+            mode: BuildMode::Verify,
+            cache_dir: Some(tmp.path().join("cache")),
+            ..Default::default()
+        };
+        for slug in [inter_slug, chk_slug] {
+            let report = build_package(&ws, slug, &build_opts, None, None).unwrap();
+            assert!(
+                report.verified,
+                "problem `{slug}` must be verified: {:?}",
+                report.gates
+            );
+        }
+
+        let assert_inter_domjudge = |zip_path: &Path| {
+            let entries = read_zip_entries(zip_path);
+            let build_sh = String::from_utf8_lossy(&entries["output_validators/interactor/build"]);
+            assert!(
+                build_sh.contains("-std=c++23"),
+                "expected -std=c++23 in interactor build script, got:\n{build_sh}"
+            );
+            assert!(!build_sh.contains("-std=c++20"));
+            let run_sh = String::from_utf8_lossy(&entries["output_validators/interactor/run"]);
+            assert!(
+                run_sh.contains("\"$DIR/interactor_bin\" \"$TEST_IN\" \"$TEAM_OUT\" \"$TEST_ANS\""),
+                "expected $TEST_ANS in interactor run script, got:\n{run_sh}"
+            );
+            assert_eq!(entries["output_validators/interactor/helper.h"], helper_h);
+            assert_eq!(entries["output_validators/interactor/extra.hpp"], extra_hpp);
+            assert!(
+                String::from_utf8_lossy(&entries["output_validators/interactor/testlib.h"])
+                    .contains("CUSTOM_INTER_TESTLIB")
+            );
+            let names = list_zip_entry_names(zip_path);
+            assert_eq!(
+                names
+                    .iter()
+                    .filter(|n| n.as_str() == "output_validators/interactor/testlib.h")
+                    .count(),
+                1,
+                "testlib.h must not be duplicated"
+            );
+        };
+
+        let assert_inter_hydro = |zip_path: &Path| {
+            let entries = read_zip_entries(zip_path);
+            assert_eq!(entries["testdata/helper.h"], helper_h);
+            assert_eq!(entries["testdata/extra.hpp"], extra_hpp);
+            assert!(
+                String::from_utf8_lossy(&entries["testdata/testlib.h"])
+                    .contains("CUSTOM_INTER_TESTLIB")
+            );
+            let names = list_zip_entry_names(zip_path);
+            assert_eq!(
+                names
+                    .iter()
+                    .filter(|n| n.as_str() == "testdata/testlib.h")
+                    .count(),
+                1,
+                "testdata/testlib.h must not be duplicated"
+            );
+        };
+
+        let assert_chk_domjudge = |zip_path: &Path| {
+            let entries = read_zip_entries(zip_path);
+            let build_sh = String::from_utf8_lossy(&entries["output_validators/checker/build"]);
+            assert!(
+                build_sh.contains("-std=c++17"),
+                "expected -std=c++17 in checker build script, got:\n{build_sh}"
+            );
+            assert_eq!(
+                entries["output_validators/checker/check_util.hh"],
+                check_util_hh
+            );
+            assert_eq!(entries["output_validators/checker/more.hxx"], more_hxx);
+            assert_eq!(entries["output_validators/checker/solve.h"], root_solve_h);
+        };
+
+        let assert_chk_hydro = |zip_path: &Path| {
+            let entries = read_zip_entries(zip_path);
+            assert_eq!(entries["testdata/check_util.hh"], check_util_hh);
+            assert_eq!(entries["testdata/more.hxx"], more_hxx);
+            let wrapped_solve = String::from_utf8_lossy(&entries["testdata/solve.h"]);
+            assert!(
+                wrapped_solve.contains("#include \"grader.cpp\""),
+                "wrapped Hydro grader header must not be overwritten by problem-root solve.h"
+            );
+            let names = list_zip_entry_names(zip_path);
+            assert_eq!(
+                names
+                    .iter()
+                    .filter(|n| n.as_str() == "testdata/solve.h")
+                    .count(),
+                1,
+                "testdata/solve.h must not be duplicated"
+            );
+        };
+
+        // 1. Single-problem exports (DOMjudge + Hydro).
+        let single_inter_dj = tmp.path().join("single-inter-dj.zip");
+        export_oj_package(
+            &ws,
+            &ExportTarget::Problem(inter_slug.to_owned()),
+            &ExportOjOptions {
+                format: OjFormat::Domjudge,
+                output_path: single_inter_dj.clone(),
+                force: false,
+                language: Some(Language::English),
+                plugin_mounts: Vec::new(),
+            },
+        )
+        .unwrap();
+        assert_inter_domjudge(&single_inter_dj);
+
+        let single_inter_hydro = tmp.path().join("single-inter-hydro.zip");
+        export_oj_package(
+            &ws,
+            &ExportTarget::Problem(inter_slug.to_owned()),
+            &ExportOjOptions {
+                format: OjFormat::Hydro,
+                output_path: single_inter_hydro.clone(),
+                force: false,
+                language: Some(Language::English),
+                plugin_mounts: Vec::new(),
+            },
+        )
+        .unwrap();
+        assert_inter_hydro(&single_inter_hydro);
+
+        let single_chk_dj = tmp.path().join("single-chk-dj.zip");
+        export_oj_package(
+            &ws,
+            &ExportTarget::Problem(chk_slug.to_owned()),
+            &ExportOjOptions {
+                format: OjFormat::Domjudge,
+                output_path: single_chk_dj.clone(),
+                force: false,
+                language: Some(Language::English),
+                plugin_mounts: Vec::new(),
+            },
+        )
+        .unwrap();
+        assert_chk_domjudge(&single_chk_dj);
+
+        let single_chk_hydro = tmp.path().join("single-chk-hydro.zip");
+        export_oj_package(
+            &ws,
+            &ExportTarget::Problem(chk_slug.to_owned()),
+            &ExportOjOptions {
+                format: OjFormat::Hydro,
+                output_path: single_chk_hydro.clone(),
+                force: false,
+                language: Some(Language::English),
+                plugin_mounts: Vec::new(),
+            },
+        )
+        .unwrap();
+        assert_chk_hydro(&single_chk_hydro);
+
+        // 2. Unfrozen contest exports (DOMjudge + Hydro).
+        let contest_id = "unfrozen-validators";
+        let contest_meta = ContestMeta {
+            name: "Unfrozen Validators".to_owned(),
+            language: Language::English,
+            show_metadata: true,
+            problems: vec![
+                ContestItem {
+                    id: inter_slug.to_owned(),
+                    label: "A".to_owned(),
+                    ..Default::default()
+                },
+                ContestItem {
+                    id: chk_slug.to_owned(),
+                    label: "B".to_owned(),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        ws.save_contest_meta(contest_id, &contest_meta).unwrap();
+
+        for slug in [inter_slug, chk_slug] {
+            let report = build_package(
+                &ws,
+                slug,
+                &BuildOptions {
+                    mode: BuildMode::Verify,
+                    contest: Some(contest_id.to_owned()),
+                    cache_dir: Some(tmp.path().join("cache")),
+                    ..Default::default()
+                },
+                None,
+                None,
+            )
+            .unwrap();
+            assert!(
+                report.verified,
+                "contest build failed for {slug}: {:?}",
+                report.gates
+            );
+        }
+
+        let contest_dj_dir = tmp.path().join("contest-dj");
+        export_oj_package(
+            &ws,
+            &ExportTarget::Contest(contest_id.to_owned()),
+            &ExportOjOptions {
+                format: OjFormat::Domjudge,
+                output_path: contest_dj_dir.clone(),
+                force: false,
+                language: Some(Language::English),
+                plugin_mounts: Vec::new(),
+            },
+        )
+        .unwrap();
+        assert_inter_domjudge(&contest_dj_dir.join(format!("A-{inter_slug}.zip")));
+        assert_chk_domjudge(&contest_dj_dir.join(format!("B-{chk_slug}.zip")));
+
+        let contest_hydro_dir = tmp.path().join("contest-hydro");
+        export_oj_package(
+            &ws,
+            &ExportTarget::Contest(contest_id.to_owned()),
+            &ExportOjOptions {
+                format: OjFormat::Hydro,
+                output_path: contest_hydro_dir.clone(),
+                force: false,
+                language: Some(Language::English),
+                plugin_mounts: Vec::new(),
+            },
+        )
+        .unwrap();
+        assert_inter_hydro(&contest_hydro_dir.join(format!("A-{inter_slug}.zip")));
+        assert_chk_hydro(&contest_hydro_dir.join(format!("B-{chk_slug}.zip")));
+    }
+
+    #[test]
+    fn unfrozen_contest_and_plugin_templates_used_for_problem_pdf() {
+        let tmp = TempDir::new().unwrap();
+        let ws = init_workspace(tmp.path().join("ws")).unwrap();
+        let slug = "tpl-prob";
+
+        let meta = ProblemMeta {
+            title: "Template PDF Problem".to_owned(),
+            limits: Limits {
+                time: Some("1s".to_owned()),
+                memory: Some("256MB".to_owned()),
+                ..Default::default()
+            },
+            package: Some(PackageConfig {
+                checker: Some("ncmp".to_owned()),
+                runs: None,
+            }),
+            test: vec![TestSpec {
+                file: Some("tests/01.in".to_owned()),
+                ..Default::default()
+            }],
+            solutions: [(
+                "std".to_owned(),
+                SolutionSpec {
+                    main: Some(true),
+                    expect: Some(ExpectVerdict::Single("AC".to_owned())),
+                    ..Default::default()
+                },
+            )]
+            .into_iter()
+            .collect(),
+            ..Default::default()
+        };
+        write_problem_toml(&ws, slug, &meta);
+        ws.write(
+            &format!("problems/{slug}/statement.en.md"),
+            b"## Description\n\nOutput the input integer.\n",
+        )
+        .unwrap();
+        ws.write(&format!("problems/{slug}/samples/01.in"), b"1\n")
+            .unwrap();
+        ws.write(&format!("problems/{slug}/samples/01.ans"), b"1\n")
+            .unwrap();
+        ws.write(&format!("problems/{slug}/tests/01.in"), b"2\n")
+            .unwrap();
+        ws.write(
+            &format!("problems/{slug}/solutions/std.cpp"),
+            b"#include <iostream>\nint main(){int x;std::cin>>x;std::cout<<x<<\"\\n\";}\n",
+        )
+        .unwrap();
+        ws.write(
+            &format!("problems/{slug}/validator.cpp"),
+            br#"#include "testlib.h"
+int main(int argc, char* argv[]) {
+    registerValidation(argc, argv);
+    inf.readInt(1, 100, "x");
+    inf.readEoln();
+    inf.readEof();
+}
+"#,
+        )
+        .unwrap();
+        ws.write(
+            &format!("problems/{slug}/tests/validator/valid/01.in"),
+            b"5\n",
+        )
+        .unwrap();
+        ws.write(
+            &format!("problems/{slug}/tests/validator/invalid/01.in"),
+            b"-5\n",
+        )
+        .unwrap();
+
+        let report = build_package(
+            &ws,
+            slug,
+            &BuildOptions {
+                mode: BuildMode::Verify,
+                cache_dir: Some(tmp.path().join("cache")),
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(report.verified, "gates: {:?}", report.gates);
+
+        // Baseline single-problem PDF with default `olymp-classic`.
+        let baseline_zip = tmp.path().join("baseline.zip");
+        export_oj_package(
+            &ws,
+            &ExportTarget::Problem(slug.to_owned()),
+            &ExportOjOptions {
+                format: OjFormat::Domjudge,
+                output_path: baseline_zip.clone(),
+                force: false,
+                language: Some(Language::English),
+                plugin_mounts: Vec::new(),
+            },
+        )
+        .unwrap();
+        let baseline_pdf = read_zip_entries(&baseline_zip)["problem.pdf"].clone();
+        assert!(baseline_pdf.starts_with(b"%PDF-"));
+
+        // Install a workspace custom template that renders `doc.options.at("banner")`.
+        ws.write(
+            "templates/custom-tpl.typ",
+            br#"#let render(doc) = {
+  let banner = doc.options.at("banner", default: "NONE")
+  for p in doc.problems {
+    [#metadata((label: p.label)) <xcpc-problem>]
+    [= CUSTOM TEMPLATE (#banner) - #p.title]
+    p.body
+  }
+}
+"#,
+        )
+        .unwrap();
+
+        // 1. Unfrozen contest using `contest.meta.template` + `contest.meta.template_options`.
+        let cid = "tpl-contest";
+        let mut c_meta = ContestMeta {
+            name: "Template Contest".to_owned(),
+            language: Language::English,
+            show_metadata: true,
+            template: Some("custom-tpl".to_owned()),
+            template_options: [(
+                "custom-tpl".to_owned(),
+                [(
+                    "banner".to_owned(),
+                    TemplateOptionValue::String("ALPHA-BANNER".to_owned()),
+                )]
+                .into_iter()
+                .collect(),
+            )]
+            .into_iter()
+            .collect(),
+            problems: vec![ContestItem {
+                id: slug.to_owned(),
+                label: "A".to_owned(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        ws.save_contest_meta(cid, &c_meta).unwrap();
+
+        let contest_report = build_package(
+            &ws,
+            slug,
+            &BuildOptions {
+                mode: BuildMode::Verify,
+                contest: Some(cid.to_owned()),
+                cache_dir: Some(tmp.path().join("cache")),
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(contest_report.verified, "gates: {:?}", contest_report.gates);
+
+        let custom_alpha_dir = tmp.path().join("contest-custom-alpha");
+        export_oj_package(
+            &ws,
+            &ExportTarget::Contest(cid.to_owned()),
+            &ExportOjOptions {
+                format: OjFormat::Domjudge,
+                output_path: custom_alpha_dir.clone(),
+                force: false,
+                language: Some(Language::English),
+                plugin_mounts: Vec::new(),
+            },
+        )
+        .unwrap();
+        let custom_alpha_pdf =
+            read_zip_entries(&custom_alpha_dir.join(format!("A-{slug}.zip")))["problem.pdf"]
+                .clone();
+        assert_ne!(
+            custom_alpha_pdf, baseline_pdf,
+            "unfrozen contest `contest.meta.template` must not fall back to olymp-classic"
+        );
+
+        // Updating `contest.meta.template_options` must change the rendered PDF.
+        c_meta.template_options.insert(
+            "custom-tpl".to_owned(),
+            [(
+                "banner".to_owned(),
+                TemplateOptionValue::String("BETA-BANNER-EXTRA-LONG-OPTION-VALUE".to_owned()),
+            )]
+            .into_iter()
+            .collect(),
+        );
+        ws.save_contest_meta(cid, &c_meta).unwrap();
+
+        let custom_beta_dir = tmp.path().join("contest-custom-beta");
+        export_oj_package(
+            &ws,
+            &ExportTarget::Contest(cid.to_owned()),
+            &ExportOjOptions {
+                format: OjFormat::Hydro,
+                output_path: custom_beta_dir.clone(),
+                force: false,
+                language: Some(Language::English),
+                plugin_mounts: Vec::new(),
+            },
+        )
+        .unwrap();
+        let custom_beta_pdf = read_zip_entries(&custom_beta_dir.join(format!("A-{slug}.zip")))
+            ["additional_file/problem.pdf"]
+            .clone();
+        assert_ne!(
+            custom_beta_pdf, custom_alpha_pdf,
+            "changing `contest.meta.template_options` must affect exported problem.pdf"
+        );
+
+        // 2. Unfrozen contest with detached `contests/<cid>/template.typ` + `local` options.
+        ws.write(
+            &format!("contests/{cid}/template.typ"),
+            br#"#let render(doc) = {
+  let tag = doc.options.at("tag", default: "DETACHED")
+  for p in doc.problems {
+    [#metadata((label: p.label)) <xcpc-problem>]
+    [= DETACHED LOCAL TEMPLATE (#tag) - #p.title]
+    p.body
+  }
+}
+"#,
+        )
+        .unwrap();
+        c_meta.template_options.insert(
+            "local".to_owned(),
+            [(
+                "tag".to_owned(),
+                TemplateOptionValue::String("LOCAL-ONE".to_owned()),
+            )]
+            .into_iter()
+            .collect(),
+        );
+        ws.save_contest_meta(cid, &c_meta).unwrap();
+
+        let detached_dir = tmp.path().join("contest-detached");
+        export_oj_package(
+            &ws,
+            &ExportTarget::Contest(cid.to_owned()),
+            &ExportOjOptions {
+                format: OjFormat::Domjudge,
+                output_path: detached_dir.clone(),
+                force: false,
+                language: Some(Language::English),
+                plugin_mounts: Vec::new(),
+            },
+        )
+        .unwrap();
+        let detached_pdf =
+            read_zip_entries(&detached_dir.join(format!("A-{slug}.zip")))["problem.pdf"].clone();
+        assert_ne!(detached_pdf, baseline_pdf);
+        assert_ne!(
+            detached_pdf, custom_alpha_pdf,
+            "detached `contests/<cid>/template.typ` must take precedence over `contest.meta.template`"
+        );
+
+        // Remove detached template before testing plugin template.
+        fs::remove_file(ws.resolve(&format!("contests/{cid}/template.typ")).unwrap()).unwrap();
+
+        // 3. Plugin template mounted via `ExportOjOptions.plugin_mounts` (contest + single problem).
+        let plugin_root = tmp.path().join("demo-plugin");
+        fs::create_dir_all(plugin_root.join("templates")).unwrap();
+        fs::write(
+            plugin_root.join("templates/modern.typ"),
+            br#"#let render(doc) = {
+  let edition = doc.options.at("edition", default: "PLUGIN-DEFAULT")
+  for p in doc.problems {
+    [#metadata((label: p.label)) <xcpc-problem>]
+    [= PLUGIN MODERN TEMPLATE (#edition) - #p.title]
+    p.body
+  }
+}
+"#,
+        )
+        .unwrap();
+        let mount = PluginMount {
+            plugin_id: "demo-pack".to_owned(),
+            plugin_name: "Demo Pack".to_owned(),
+            version: "1.0.0".to_owned(),
+            root: plugin_root,
+            font_dirs: Vec::new(),
+            templates: vec![PluginTemplateEntry {
+                id: "modern".to_owned(),
+                entry: "templates/modern.typ".to_owned(),
+                kind: Some(TemplateKind::Statement),
+                name: Some("Modern".to_owned()),
+                description: None,
+            }],
+        };
+
+        c_meta.template = Some("plugin:demo-pack/modern".to_owned());
+        c_meta.template_options.insert(
+            "plugin:demo-pack/modern".to_owned(),
+            [(
+                "edition".to_owned(),
+                TemplateOptionValue::String("CONTEST-EDITION".to_owned()),
+            )]
+            .into_iter()
+            .collect(),
+        );
+        ws.save_contest_meta(cid, &c_meta).unwrap();
+
+        let contest_plugin_dir = tmp.path().join("contest-plugin");
+        export_oj_package(
+            &ws,
+            &ExportTarget::Contest(cid.to_owned()),
+            &ExportOjOptions {
+                format: OjFormat::Domjudge,
+                output_path: contest_plugin_dir.clone(),
+                force: false,
+                language: Some(Language::English),
+                plugin_mounts: vec![mount.clone()],
+            },
+        )
+        .unwrap();
+        let contest_plugin_pdf =
+            read_zip_entries(&contest_plugin_dir.join(format!("A-{slug}.zip")))["problem.pdf"]
+                .clone();
+        assert_ne!(
+            contest_plugin_pdf, baseline_pdf,
+            "unfrozen contest `plugin:` template must render using mounted plugin template"
+        );
+        assert_ne!(contest_plugin_pdf, custom_alpha_pdf);
+
+        // Single-problem export using workspace default `plugin:` template.
+        ws.write(
+            "workspace.toml",
+            b"template = \"plugin:demo-pack/modern\"\n",
+        )
+        .unwrap();
+        let single_plugin_zip = tmp.path().join("single-plugin.zip");
+        export_oj_package(
+            &ws,
+            &ExportTarget::Problem(slug.to_owned()),
+            &ExportOjOptions {
+                format: OjFormat::Hydro,
+                output_path: single_plugin_zip.clone(),
+                force: false,
+                language: Some(Language::English),
+                plugin_mounts: vec![mount],
+            },
+        )
+        .unwrap();
+        let single_plugin_pdf =
+            read_zip_entries(&single_plugin_zip)["additional_file/problem.pdf"].clone();
+        assert_ne!(
+            single_plugin_pdf, baseline_pdf,
+            "single-problem export with workspace `plugin:` template must render using mounted plugin template"
+        );
+        assert_ne!(
+            single_plugin_pdf, contest_plugin_pdf,
+            "contest template_options should distinguish contest plugin PDF from single-problem plugin PDF"
+        );
     }
 }

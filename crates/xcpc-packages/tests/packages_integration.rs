@@ -590,6 +590,7 @@ fn export_strict_gate_and_domjudge_hydro_formats() {
             output_path: dj_out.clone(),
             force: false,
             language: None,
+            plugin_mounts: Vec::new(),
         },
     )
     .unwrap_err();
@@ -604,6 +605,7 @@ fn export_strict_gate_and_domjudge_hydro_formats() {
             output_path: tmp.path().join("out/sum-std-hydro.zip"),
             force: true,
             language: None,
+            plugin_mounts: Vec::new(),
         },
     )
     .unwrap_err();
@@ -629,6 +631,7 @@ fn export_strict_gate_and_domjudge_hydro_formats() {
             output_path: dj_out.clone(),
             force: false,
             language: None,
+            plugin_mounts: Vec::new(),
         },
     )
     .unwrap();
@@ -676,6 +679,7 @@ fn export_strict_gate_and_domjudge_hydro_formats() {
             output_path: dj_custom_out.clone(),
             force: false,
             language: None,
+            plugin_mounts: Vec::new(),
         },
     )
     .unwrap();
@@ -716,6 +720,7 @@ fn export_strict_gate_and_domjudge_hydro_formats() {
             output_path: hydro_out.clone(),
             force: false,
             language: None,
+            plugin_mounts: Vec::new(),
         },
     )
     .unwrap();
@@ -778,6 +783,27 @@ fn export_strict_gate_and_domjudge_hydro_formats() {
     };
     ws.save_contest_meta("test-contest", &contest_meta).unwrap();
 
+    for slug in ["sum-std", "sum-custom"] {
+        let rep = build_package(
+            &ws,
+            slug,
+            &BuildOptions {
+                mode: BuildMode::Verify,
+                contest: Some("test-contest".to_owned()),
+                cache_dir: Some(tmp.path().join("cache")),
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(
+            rep.verified,
+            "contest build failed for {slug}: {:?}",
+            rep.gates
+        );
+    }
+
     let contest_out_dir = tmp.path().join("out/contest-dj");
     let res_contest = export_oj_package(
         &ws,
@@ -787,6 +813,7 @@ fn export_strict_gate_and_domjudge_hydro_formats() {
             output_path: contest_out_dir.clone(),
             force: false,
             language: None,
+            plugin_mounts: Vec::new(),
         },
     )
     .unwrap();
@@ -1199,6 +1226,7 @@ fn batch_export_oj_mixed_gates_cancellation_and_readonly() {
         output_path: out_dir.clone(),
         force: false,
         language: None,
+        plugin_mounts: Vec::new(),
     };
     let report = export_oj_packages_batch(
         &ws,
@@ -1274,6 +1302,7 @@ fn batch_export_oj_mixed_gates_cancellation_and_readonly() {
             output_path: cancel_out,
             force: false,
             language: None,
+            plugin_mounts: Vec::new(),
         },
         Some(cancel_flag),
         Some(&move |ev| {
@@ -1564,6 +1593,7 @@ int main() {
             output_path: hydro_zip.clone(),
             force: false,
             language: None,
+            plugin_mounts: Vec::new(),
         },
     )
     .unwrap();
@@ -1610,6 +1640,7 @@ int main() {
             output_path: dj_zip.clone(),
             force: true,
             language: None,
+            plugin_mounts: Vec::new(),
         },
     )
     .unwrap();
@@ -1701,6 +1732,7 @@ fn export_hydro_and_domjudge_functional_grader_single_and_dual_process() {
             output_path: hydro_zip.clone(),
             force: false,
             language: None,
+            plugin_mounts: Vec::new(),
         },
     )
     .unwrap();
@@ -1772,6 +1804,7 @@ fn export_hydro_and_domjudge_functional_grader_single_and_dual_process() {
             output_path: dj_zip.clone(),
             force: false,
             language: None,
+            plugin_mounts: Vec::new(),
         },
     )
     .unwrap();
@@ -1829,6 +1862,7 @@ fn export_hydro_and_domjudge_functional_grader_single_and_dual_process() {
             output_path: dual_hydro_zip.clone(),
             force: false,
             language: None,
+            plugin_mounts: Vec::new(),
         },
     )
     .unwrap();
@@ -1962,6 +1996,7 @@ fn hydro_export_bundles_configured_attachments_and_enforces_safety() {
             output_path: hydro_zip.clone(),
             force: false,
             language: Some(Language::Chinese),
+            plugin_mounts: Vec::new(),
         },
     )
     .expect("Hydro export with attachments should succeed without --force");
@@ -1993,6 +2028,7 @@ fn hydro_export_bundles_configured_attachments_and_enforces_safety() {
             output_path: dj_zip.clone(),
             force: false,
             language: Some(Language::Chinese),
+            plugin_mounts: Vec::new(),
         },
     )
     .unwrap();
@@ -2019,6 +2055,7 @@ fn hydro_export_bundles_configured_attachments_and_enforces_safety() {
             output_path: tmp.path().join("bad-pdf.zip"),
             force: false,
             language: None,
+            plugin_mounts: Vec::new(),
         },
     )
     .unwrap_err();
@@ -2038,6 +2075,7 @@ fn hydro_export_bundles_configured_attachments_and_enforces_safety() {
             output_path: tmp.path().join("bad-dup.zip"),
             force: false,
             language: None,
+            plugin_mounts: Vec::new(),
         },
     )
     .unwrap_err();
@@ -2058,6 +2096,7 @@ fn hydro_export_bundles_configured_attachments_and_enforces_safety() {
             output_path: tmp.path().join("bad-missing.zip"),
             force: false,
             language: None,
+            plugin_mounts: Vec::new(),
         },
     )
     .unwrap_err();
@@ -2077,6 +2116,7 @@ fn hydro_export_bundles_configured_attachments_and_enforces_safety() {
             output_path: tmp.path().join("bad-escape.zip"),
             force: false,
             language: None,
+            plugin_mounts: Vec::new(),
         },
     )
     .unwrap_err();
@@ -2105,6 +2145,7 @@ fn hydro_export_bundles_configured_attachments_and_enforces_safety() {
                 output_path: tmp.path().join("bad-symlink.zip"),
                 force: false,
                 language: None,
+                plugin_mounts: Vec::new(),
             },
         )
         .unwrap_err();
@@ -2305,6 +2346,7 @@ fn frozen_contest_end_to_end_isolation_after_live_deletion_and_build_wipe() {
             output_path: dj_out.clone(),
             force: false,
             language: Some(Language::English),
+            plugin_mounts: Vec::new(),
         },
     )
     .unwrap();
@@ -2327,6 +2369,7 @@ fn frozen_contest_end_to_end_isolation_after_live_deletion_and_build_wipe() {
             output_path: hydro_out.clone(),
             force: false,
             language: Some(Language::English),
+            plugin_mounts: Vec::new(),
         },
     )
     .unwrap();
@@ -2435,6 +2478,7 @@ fn legacy_frozen_snapshot_without_judge_files_emits_diagnostic_without_live_fall
             output_path: tmp.path().join("legacy-out"),
             force: true,
             language: Some(Language::English),
+            plugin_mounts: Vec::new(),
         },
     )
     .unwrap_err();
@@ -2519,6 +2563,7 @@ int main() {
                 output_path: tmp.path().join(format!("tight-unbuilt-{fmt:?}")),
                 force: false,
                 language: Some(Language::English),
+                plugin_mounts: Vec::new(),
             },
         )
         .unwrap_err();
@@ -2558,6 +2603,7 @@ int main() {
                 output_path: tmp.path().join(format!("tight-failed-{fmt:?}")),
                 force: false,
                 language: Some(Language::English),
+                plugin_mounts: Vec::new(),
             },
         )
         .unwrap_err();
@@ -2568,7 +2614,15 @@ int main() {
         );
     }
 
-    // 6. With force = true, both formats export with forced = true and forced_unverified_export warning.
+    // 6. With built testdata present in the contest scope (e.g., from an earlier looser build)
+    //    and force = true, both formats export with forced = true and forced_unverified_export warning.
+    let tight_tests = ws.root().join("build/contests/tight-contest/A/tests");
+    let default_tests = ws.root().join(format!("build/problems/{slug}/tests"));
+    std::fs::create_dir_all(&tight_tests).unwrap();
+    for entry in std::fs::read_dir(&default_tests).unwrap() {
+        let entry = entry.unwrap();
+        std::fs::copy(entry.path(), tight_tests.join(entry.file_name())).unwrap();
+    }
     for fmt in [OjFormat::Domjudge, OjFormat::Hydro] {
         let res = export_oj_package(
             &ws,
@@ -2578,6 +2632,7 @@ int main() {
                 output_path: tmp.path().join(format!("tight-forced-{fmt:?}")),
                 force: true,
                 language: Some(Language::English),
+                plugin_mounts: Vec::new(),
             },
         )
         .unwrap();
@@ -2593,7 +2648,25 @@ int main() {
         );
     }
 
-    // 7. Contest without limit override still exports as verified using default report.
+    // 7. Contest without limit override exports as verified after its own contest-scoped build.
+    let normal_build = build_package(
+        &ws,
+        slug,
+        &BuildOptions {
+            mode: BuildMode::Verify,
+            contest: Some("normal-contest".to_owned()),
+            cache_dir: Some(tmp.path().join("cache")),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
+    assert!(
+        normal_build.verified,
+        "normal-contest build failed: {:?}",
+        normal_build.gates
+    );
     let normal_res = export_oj_package(
         &ws,
         &ExportTarget::Contest("normal-contest".to_owned()),
@@ -2602,10 +2675,226 @@ int main() {
             output_path: tmp.path().join("normal-out"),
             force: false,
             language: Some(Language::English),
+            plugin_mounts: Vec::new(),
         },
     )
     .unwrap();
     assert_eq!(normal_res.artifacts.len(), 1);
     assert!(normal_res.artifacts[0].verified);
     assert!(!normal_res.artifacts[0].forced);
+}
+
+#[test]
+fn contest_build_freeze_audit_release_check_export_without_post_freeze_rebuild() {
+    use xcpc_convert::publish::{self, Kind, Target};
+    use xcpc_domain::{AuditFailOn, CheckStage};
+    use xcpc_engine::FontOptions;
+    use xcpc_judge::{AuditOptions, VerificationStatus, audit_contest};
+
+    let tmp = TempDir::new().unwrap();
+    let ws = init_workspace(tmp.path().join("ws")).unwrap();
+
+    // Seed two verifiable problems with full release-readiness metadata
+    // (statement, editorial, validator self-tests, independent AC, wrong WA).
+    for slug in ["plain-prob", "override-prob"] {
+        seed_verifiable_problem(&ws, slug, false);
+        ws.write(
+            &format!("problems/{slug}/editorial.md"),
+            b"## Editorial\n\nSum the two integers.\n",
+        )
+        .unwrap();
+        ws.write(
+            &format!("problems/{slug}/solutions/alt_ac.cpp"),
+            b"#include <iostream>\nint main(){long long a,b;if(std::cin>>a>>b)std::cout<<(a+b)<<\"\\n\";}\n",
+        )
+        .unwrap();
+        let mut toml =
+            std::fs::read_to_string(ws.root().join(format!("problems/{slug}/problem.toml")))
+                .unwrap();
+        toml.push_str("\n[solutions.alt_ac]\nexpect = \"AC\"\n");
+        ws.write(&format!("problems/{slug}/problem.toml"), toml.as_bytes())
+            .unwrap();
+    }
+
+    let cid = "unified-round";
+    ws.write(
+        &format!("contests/{cid}/contest.toml"),
+        br#"name = "Unified Contest"
+language = "english"
+
+[[problem]]
+label = "A"
+id = "plain-prob"
+
+[[problem]]
+label = "B"
+id = "override-prob"
+title = "Overridden Contest Title B"
+
+[problem.limits]
+time = "2s"
+memory = "512MB"
+"#,
+    )
+    .unwrap();
+
+    let cache = tmp.path().join("cache");
+    for slug in ["plain-prob", "override-prob"] {
+        let rep = build_package(
+            &ws,
+            slug,
+            &BuildOptions {
+                mode: BuildMode::Verify,
+                contest: Some(cid.to_owned()),
+                cache_dir: Some(cache.clone()),
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(
+            rep.verified,
+            "pre-freeze build failed for {slug}: {:?}",
+            rep.gates
+        );
+    }
+
+    // Both unfrozen contest builds must live under `build/contests/<cid>/<label>/`,
+    // with no standalone `build/problems/` artifacts created.
+    assert!(
+        ws.root()
+            .join(format!("build/contests/{cid}/A/verified_report.json"))
+            .is_file()
+    );
+    assert!(
+        ws.root()
+            .join(format!("build/contests/{cid}/B/verified_report.json"))
+            .is_file()
+    );
+    assert!(!ws.root().join("build/problems").exists());
+
+    // Freeze the contest (with CheckStage::Release) — must succeed without rebuilding.
+    let mut engine = publish::engine(&ws, &FontOptions::from_env());
+    let freeze_res =
+        publish::freeze_contest_with_stage(&ws, &mut engine, cid, CheckStage::Release).unwrap();
+    assert!(
+        freeze_res.frozen,
+        "freeze should succeed with pre-freeze contest-scoped builds: {:#?}",
+        freeze_res.report.diagnostics
+    );
+
+    // Zero post-freeze rebuilds: audit_contest (fail_on: Error) must pass with both problems Fresh.
+    let audit = audit_contest(
+        &ws,
+        cid,
+        &AuditOptions {
+            fail_on: AuditFailOn::Error,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        audit.policy_result.passed,
+        "post-freeze audit failed: {:#?}",
+        audit.policy_result.violations
+    );
+    assert_eq!(audit.problems.len(), 2);
+    assert_eq!(
+        audit.problems[0].verification_status,
+        VerificationStatus::Fresh
+    );
+    assert_eq!(
+        audit.problems[1].verification_status,
+        VerificationStatus::Fresh
+    );
+    assert_eq!(audit.problems[1].time_limit_ms, Some(2000));
+
+    // Zero post-freeze rebuilds: check --stage release must pass.
+    let (_, _, release_check) = publish::check_with_stage(
+        &ws,
+        &mut engine,
+        &Target::Contest(cid.to_owned()),
+        Kind::Statements,
+        None,
+        None,
+        CheckStage::Release,
+    )
+    .unwrap();
+    assert!(
+        release_check.ok,
+        "post-freeze release check failed: {:#?}",
+        release_check.diagnostics
+    );
+
+    // Zero post-freeze rebuilds: DOMjudge export (force = false) must succeed for both problems.
+    let out_dir = tmp.path().join("domjudge-frozen");
+    let export_res = export_oj_package(
+        &ws,
+        &ExportTarget::Contest(cid.to_owned()),
+        &ExportOjOptions {
+            format: OjFormat::Domjudge,
+            output_path: out_dir.clone(),
+            force: false,
+            language: Some(Language::English),
+            plugin_mounts: Vec::new(),
+        },
+    )
+    .unwrap();
+    assert_eq!(export_res.artifacts.len(), 2);
+    for art in &export_res.artifacts {
+        assert!(art.verified, "artifact should be verified: {art:?}");
+        assert!(!art.forced, "artifact should not be forced: {art:?}");
+    }
+    let b_entries = read_zip_entries(&out_dir.join("B-override-prob.zip"));
+    let b_yaml = String::from_utf8(b_entries["problem.yaml"].0.clone()).unwrap();
+    assert!(
+        b_yaml.contains("name: Overridden Contest Title B\n"),
+        "overridden title missing from exported problem.yaml:\n{b_yaml}"
+    );
+}
+
+#[test]
+fn package_error_human_message_includes_contest_flag_when_scoped() {
+    use xcpc_packages::PackageError;
+
+    let not_verified_contest = PackageError::NotVerified {
+        slug: "prob-a".to_owned(),
+        reason: "no strict verification report found".to_owned(),
+        contest_id: Some("round-1".to_owned()),
+    };
+    let msg = not_verified_contest.human_message();
+    assert!(
+        msg.contains("xcpc package build prob-a --strict --contest round-1"),
+        "expected --contest flag in NotVerified message: {msg}"
+    );
+
+    let not_verified_standalone = PackageError::NotVerified {
+        slug: "prob-a".to_owned(),
+        reason: "no strict verification report found".to_owned(),
+        contest_id: None,
+    };
+    let msg = not_verified_standalone.human_message();
+    assert!(msg.contains("xcpc package build prob-a"));
+    assert!(!msg.contains("--contest"), "unexpected --contest: {msg}");
+
+    let missing_contest = PackageError::MissingTestdata {
+        slug: "prob-a".to_owned(),
+        detail: "missing 001.in".to_owned(),
+        contest_id: Some("round-1".to_owned()),
+    };
+    let msg = missing_contest.human_message();
+    assert!(
+        msg.contains("xcpc package build prob-a --strict --contest round-1"),
+        "expected --contest flag in MissingTestdata message: {msg}"
+    );
+
+    let missing_standalone = PackageError::MissingTestdata {
+        slug: "prob-a".to_owned(),
+        detail: "missing 001.in".to_owned(),
+        contest_id: None,
+    };
+    let msg = missing_standalone.human_message();
+    assert!(msg.contains("xcpc package build prob-a"));
+    assert!(!msg.contains("--contest"), "unexpected --contest: {msg}");
 }

@@ -25,15 +25,16 @@ use crate::cache::JudgeCache;
 use crate::error::{JudgeError, Result, io_err};
 use crate::ops::set_solution_config;
 use crate::package::{
-    CheckerSpec, ExpandedTest, build_dir_for, expand_tests, find_interactor_source,
-    has_explicit_checker, load_latest_report, load_verified_report, resolve_checker_spec,
+    CheckerSpec, ExpandedTest, build_dir_for_in, effective_run_limits, expand_tests,
+    find_interactor_source, has_explicit_checker, load_latest_report_in_dir,
+    load_verified_report_in_dir, resolve_checker_spec, resolve_package_scope,
     verify_test_outputs_manifest,
 };
 use crate::report::{BuildMode, MatrixCell};
 use crate::runner::{
-    RunLimits, Verdict, run_checker_with_score, run_multi_run_interactive, run_multi_run_process,
+    Verdict, run_checker_with_score, run_multi_run_interactive, run_multi_run_process,
 };
-use crate::subtask::validate_subtask_config;
+use crate::subtask::{score_subtasks, validate_subtask_config};
 use crate::toolchain::{
     CppStd, GraderLinkSpec, SourceLanguage, compile_cached, compile_linked_to_path,
     compile_to_path, resolve_active_compiler,
@@ -183,6 +184,7 @@ pub fn run_external_solutions_for_problem(
         ws,
         slug,
         None,
+        None,
         &files
             .iter()
             .map(|p| (None, p.clone()))
@@ -215,9 +217,14 @@ pub fn run_external_solutions_for_contest(
     let contest = ws.load_contest(contest_id)?;
     let mut problem_refs: Vec<ContestProblemRef> = Vec::with_capacity(contest.meta.problems.len());
     for item in &contest.meta.problems {
-        let title = ws
-            .load_problem(&item.id)
-            .map(|p| p.meta.title)
+        let loaded = if contest.meta.frozen {
+            let snap_rel = format!("contests/{contest_id}/snapshot/{}", item.label);
+            ws.load_problem_at(&item.id, &snap_rel)
+        } else {
+            ws.load_problem(&item.id)
+        };
+        let title = loaded
+            .map(|p| item.apply(&p.meta).title)
             .unwrap_or_else(|_| item.id.clone());
         problem_refs.push(ContestProblemRef {
             label: item.label.clone(),
@@ -337,6 +344,7 @@ pub fn run_external_solutions_for_contest(
         let results = run_external_batch_for_problem(
             ws,
             &pref.problem_id,
+            Some(contest_id),
             Some(&pref.label),
             &group,
             opts,
@@ -589,24 +597,27 @@ pub fn render_external_contest_markdown(report: &ExternalContestReport) -> Strin
 fn run_external_batch_for_problem(
     ws: &Workspace,
     slug: &str,
+    contest_id: Option<&str>,
     problem_label: Option<&str>,
     files: &[(Option<String>, PathBuf)],
     opts: &ExternalRunOptions,
     cancel: Option<Arc<AtomicBool>>,
 ) -> Result<Vec<ExternalSubmissionResult>> {
-    let problem = ws.load_problem(slug)?;
-    let prob_dir = ws.resolve(&problem.dir)?;
+    let scope = resolve_package_scope(ws, slug, contest_id)?;
+    let problem = if scope.is_frozen_contest {
+        ws.load_problem_at(slug, &scope.problem_dir_rel)?
+    } else {
+        ws.load_problem(slug)?
+    };
+    let prob_dir = scope.problem_dir.clone();
     let compiler = resolve_active_compiler(opts.cxx_override.as_deref())?;
     let cache = match &opts.cache_dir {
         Some(dir) => JudgeCache::open(dir)?,
         None => JudgeCache::open_default()?,
     };
-    let testlib = resolve_testlib(ws.root(), &prob_dir);
+    let testlib = resolve_testlib(&scope.testlib_root, &prob_dir);
 
-    let limits = RunLimits::from_problem_limits(
-        problem.meta.limits.time.as_deref(),
-        problem.meta.limits.memory.as_deref(),
-    )?;
+    let limits = effective_run_limits(ws, slug, contest_id)?;
     let interactor_src = find_interactor_source(&prob_dir);
     let is_interactive = interactor_src.is_some();
     let runs = problem.meta.run_count();
@@ -614,6 +625,12 @@ fn run_external_batch_for_problem(
     let checker_spec = resolve_checker_spec(&prob_dir, &problem.meta)?;
     let all_tests = expand_tests(&prob_dir, &problem.meta)?;
     let subtask_val = validate_subtask_config(&problem.meta.subtask, &all_tests);
+    if !subtask_val.errors.is_empty() {
+        return Err(JudgeError::InvalidConfig(format!(
+            "题目「{slug}」子任务配置无效：{}",
+            subtask_val.errors.join("；")
+        )));
+    }
     let has_subtasks = !problem.meta.subtask.is_empty();
 
     if all_tests.is_empty() {
@@ -623,7 +640,8 @@ fn run_external_batch_for_problem(
     }
 
     // Resolve built test inputs & reference answers.
-    let mut prepared_tests = resolve_built_tests(ws, slug, &prob_dir, &all_tests, is_interactive);
+    let mut prepared_tests =
+        resolve_built_tests(ws, slug, contest_id, &prob_dir, &all_tests, is_interactive);
     if prepared_tests.is_none() {
         if opts.auto_build && !ws.is_read_only() {
             let build_opts = BuildOptions {
@@ -631,14 +649,22 @@ fn run_external_batch_for_problem(
                 jobs: opts.jobs,
                 cxx_override: opts.cxx_override.clone(),
                 cache_dir: opts.cache_dir.clone(),
+                contest: contest_id.map(str::to_owned),
                 ..Default::default()
             };
             build_package(ws, slug, &build_opts, cancel.clone(), None)?;
-            prepared_tests = resolve_built_tests(ws, slug, &prob_dir, &all_tests, is_interactive);
+            prepared_tests =
+                resolve_built_tests(ws, slug, contest_id, &prob_dir, &all_tests, is_interactive);
         }
         if prepared_tests.is_none() {
+            let tests_dir_display = scope.build_dir.join("tests");
+            let build_cmd = match contest_id {
+                Some(cid) => format!("xcpc package build {slug} --contest {cid}"),
+                None => format!("xcpc package build {slug}"),
+            };
             return Err(JudgeError::InvalidConfig(format!(
-                "题目「{slug}」尚未构建完整测试数据（build/problems/{slug}/tests/ 缺失）。请先运行 `xcpc package build {slug}` 构建数据，或启用 auto_build。"
+                "题目「{slug}」尚未构建完整测试数据（{} 缺失）。请先运行 `{build_cmd}` 构建数据，或启用 auto_build。",
+                tests_dir_display.display()
             )));
         }
     }
@@ -706,8 +732,8 @@ fn run_external_batch_for_problem(
 
     let grader_spec = GraderLinkSpec::from_problem_dir(&prob_dir)?;
 
-    let std_max_time_ms = load_verified_report(ws, slug)
-        .or_else(|| load_latest_report(ws, slug))
+    let std_max_time_ms = load_verified_report_in_dir(&scope.build_dir, None)
+        .or_else(|| load_latest_report_in_dir(&scope.build_dir))
         .map(|r| r.safety_margin.std_max_time_ms)
         .filter(|&ms| ms > 0);
 
@@ -1029,7 +1055,7 @@ fn run_external_batch_for_problem(
                 let (total_score, max_score) = if has_subtasks {
                     let by_test: HashMap<usize, &MatrixCell> =
                         cells.iter().map(|c| (c.test_index, c)).collect();
-                    let score = compute_external_subtask_score(&subtask_val.summaries, &by_test);
+                    let (score, _) = score_subtasks(&subtask_val, &by_test);
                     (Some(score), Some(subtask_val.total_score))
                 } else {
                     (None, None)
@@ -1072,14 +1098,18 @@ pub(crate) struct PreparedTest {
 pub(crate) fn resolve_built_tests(
     ws: &Workspace,
     slug: &str,
+    contest_id: Option<&str>,
     _prob_dir: &Path,
     all_tests: &[ExpandedTest],
     is_interactive: bool,
 ) -> Option<Vec<PreparedTest>> {
-    let build_tests_dir = build_dir_for(ws, slug).join("tests");
-    let manifest_report = load_latest_report(ws, slug)
+    let build_dir = build_dir_for_in(ws, slug, contest_id).ok()?;
+    let build_tests_dir = build_dir.join("tests");
+    let manifest_report = load_latest_report_in_dir(&build_dir)
         .filter(|r| !r.test_outputs.is_empty())
-        .or_else(|| load_verified_report(ws, slug).filter(|r| !r.test_outputs.is_empty()))?;
+        .or_else(|| {
+            load_verified_report_in_dir(&build_dir, None).filter(|r| !r.test_outputs.is_empty())
+        })?;
     if !verify_test_outputs_manifest(&build_tests_dir, &manifest_report.test_outputs) {
         return None;
     }
@@ -1109,62 +1139,6 @@ pub(crate) fn resolve_built_tests(
         });
     }
     Some(out)
-}
-
-fn compute_external_subtask_score(
-    subtasks: &[crate::report::SubtaskSummary],
-    by_test: &HashMap<usize, &MatrixCell>,
-) -> f64 {
-    let mut passed_full: HashMap<&str, bool> = HashMap::new();
-    let mut total = 0.0f64;
-    for st in subtasks {
-        let deps_ok = st
-            .depends
-            .iter()
-            .all(|dep| passed_full.get(dep.as_str()).copied().unwrap_or(false));
-        if !deps_ok {
-            passed_full.insert(st.id.as_str(), false);
-            continue;
-        }
-        let ratios: Vec<f64> = st
-            .test_indices
-            .iter()
-            .map(|idx| {
-                by_test
-                    .get(idx)
-                    .map(|c| {
-                        if c.verdict == Verdict::AC {
-                            c.score_ratio.unwrap_or(1.0)
-                        } else {
-                            0.0
-                        }
-                    })
-                    .unwrap_or(0.0)
-            })
-            .collect();
-        let score = if ratios.is_empty() {
-            0.0
-        } else {
-            match st.scoring {
-                xcpc_domain::SubtaskScoring::Min => {
-                    let min_r = ratios.iter().copied().fold(1.0f64, f64::min);
-                    min_r * (st.score as f64)
-                }
-                xcpc_domain::SubtaskScoring::Sum => {
-                    let avg_r = ratios.iter().sum::<f64>() / (ratios.len() as f64);
-                    avg_r * (st.score as f64)
-                }
-            }
-        };
-        let is_full = (score - st.score as f64).abs() < 1e-6
-            && st
-                .test_indices
-                .iter()
-                .all(|idx| by_test.get(idx).is_some_and(|c| c.verdict == Verdict::AC));
-        passed_full.insert(st.id.as_str(), is_full);
-        total += score;
-    }
-    total
 }
 
 /// Matches a filename against a contest's problems by:

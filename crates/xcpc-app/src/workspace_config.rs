@@ -217,6 +217,67 @@ fn is_portable_info_source(src: &InfoSource) -> bool {
     )
 }
 
+fn merge_redacted_url(incoming: &str, existing: Option<&str>) -> String {
+    if incoming.contains(xcpc_domain::REDACTED_PLACEHOLDER)
+        && let Some(local) = existing
+        && xcpc_domain::redact_url(local.trim()) == incoming.trim()
+    {
+        return local.to_owned();
+    }
+    incoming.to_owned()
+}
+
+fn merge_redacted_json_value(incoming: &mut serde_json::Value, existing: &serde_json::Value) {
+    match (incoming, existing) {
+        (serde_json::Value::Object(inc_map), serde_json::Value::Object(ext_map)) => {
+            for (k, inc_val) in inc_map.iter_mut() {
+                if let Some(ext_val) = ext_map.get(k) {
+                    merge_redacted_json_value(inc_val, ext_val);
+                }
+            }
+        }
+        (serde_json::Value::Array(inc_arr), serde_json::Value::Array(ext_arr))
+            if inc_arr.len() == ext_arr.len() =>
+        {
+            for (inc_item, ext_item) in inc_arr.iter_mut().zip(ext_arr.iter()) {
+                merge_redacted_json_value(inc_item, ext_item);
+            }
+        }
+        (inc @ serde_json::Value::String(_), ext_val) => {
+            let serde_json::Value::String(inc_str) = inc else {
+                unreachable!();
+            };
+            if inc_str == xcpc_domain::REDACTED_PLACEHOLDER {
+                *inc = ext_val.clone();
+            } else if inc_str.contains(xcpc_domain::REDACTED_PLACEHOLDER)
+                && let serde_json::Value::String(ext_str) = ext_val
+                && xcpc_domain::redact_url(ext_str) == *inc_str
+            {
+                *inc_str = ext_str.clone();
+            }
+        }
+        _ => {}
+    }
+}
+
+fn merge_redacted_config_json(incoming: Option<&str>, existing: Option<&str>) -> Option<String> {
+    let incoming_str = incoming?;
+    if !incoming_str.contains(xcpc_domain::REDACTED_PLACEHOLDER) {
+        return Some(incoming_str.to_owned());
+    }
+    let Some(existing_str) = existing else {
+        return Some(incoming_str.to_owned());
+    };
+    if let (Ok(mut inc_val), Ok(ext_val)) = (
+        serde_json::from_str::<serde_json::Value>(incoming_str),
+        serde_json::from_str::<serde_json::Value>(existing_str),
+    ) {
+        merge_redacted_json_value(&mut inc_val, &ext_val);
+        return Some(serde_json::to_string(&inc_val).unwrap_or_else(|_| incoming_str.to_owned()));
+    }
+    Some(merge_redacted_url(incoming_str, Some(existing_str)))
+}
+
 /// Idempotently imports `.xcpc/info.toml` custom sources and custom nav entries into `info.db`.
 pub fn sync_workspace_info_into_db(ws: &Workspace, svc: &InfoService) -> Result<(), String> {
     let Some(cfg) = ws.read_workspace_info_config().map_err(|e| e.to_string())? else {
@@ -247,6 +308,11 @@ pub fn sync_workspace_info_into_db(ws: &Workspace, svc: &InfoService) -> Result<
             continue;
         }
         let existing = existing_sources.get(&src.id);
+        let merged_url = merge_redacted_url(&src.url, existing.and_then(|e| e.url.as_deref()));
+        let merged_config_json = merge_redacted_config_json(
+            src.config_json.as_deref(),
+            existing.and_then(|e| e.config_json.as_deref()),
+        );
         let filter = src
             .filter
             .as_ref()
@@ -259,7 +325,7 @@ pub fn sync_workspace_info_into_db(ws: &Workspace, svc: &InfoService) -> Result<
             id: src.id.clone(),
             kind,
             name: InfoLocalizedText::Plain(src.name.clone()),
-            url: Some(src.url.clone()),
+            url: Some(merged_url),
             plugin_id: None,
             enabled: src.enabled,
             ttl_seconds: src.ttl_seconds.unwrap_or(DEFAULT_TTL_SECONDS).max(60),
@@ -270,21 +336,34 @@ pub fn sync_workspace_info_into_db(ws: &Workspace, svc: &InfoService) -> Result<
             last_error: existing.and_then(|e| e.last_error.clone()),
             consecutive_failures: existing.map(|e| e.consecutive_failures).unwrap_or(0),
             next_retry_at: existing.and_then(|e| e.next_retry_at),
-            config_json: src.config_json.clone(),
-            filter,
+            config_json: merged_config_json,
+            filter: filter.clone(),
             created_at: existing.map(|e| e.created_at).unwrap_or(0),
         };
-        let _ = svc.upsert_portable_source(&info_source);
+        if svc.upsert_portable_source(&info_source).is_ok() {
+            let _ = svc.set_source_filter(&src.id, &filter);
+        }
     }
+
+    let existing_custom_nav: BTreeMap<String, String> = svc
+        .list_custom_nav()
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .filter_map(|n| Some((n.id, n.url?)))
+        .collect();
 
     for nav in &cfg.custom_nav {
         if nav.id.trim().is_empty() || nav.title.trim().is_empty() || nav.url.trim().is_empty() {
             continue;
         }
+        let merged_url = merge_redacted_url(
+            &nav.url,
+            existing_custom_nav.get(&nav.id).map(String::as_str),
+        );
         let input = CustomNavInput {
             category: Some(nav.category.clone()),
             title: nav.title.clone(),
-            url: Some(nav.url.clone()),
+            url: Some(merged_url),
             description: Some(nav.description.clone()),
             tags: nav.tags.clone(),
             copy_value: None,
@@ -394,7 +473,7 @@ pub fn compute_missing_extensions(
         .list_repos()
         .unwrap_or_default()
         .into_iter()
-        .map(|r| r.url.trim().to_owned())
+        .map(|r| xcpc_domain::redact_url(r.url.trim()))
         .collect();
     let official_url = official_repo_url();
 
@@ -404,10 +483,11 @@ pub fn compute_missing_extensions(
         .into_iter()
         .filter(|r| {
             let url = r.url.trim();
+            let normalized = xcpc_domain::redact_url(url);
             !url.is_empty()
-                && url != official_url
-                && !configured_repo_urls.contains(url)
-                && seen_repos.insert(url.to_owned())
+                && normalized != official_url
+                && !configured_repo_urls.contains(&normalized)
+                && seen_repos.insert(normalized)
         })
         .collect();
 
@@ -441,7 +521,7 @@ pub fn snapshot_extensions_profile(data_dir: &Path) -> WorkspaceExtensionsProfil
         .into_iter()
         .map(|r| WorkspaceExtensionRepo {
             name: r.name.unwrap_or_default(),
-            url: r.url,
+            url: xcpc_domain::redact_url(&r.url),
         })
         .collect();
     let mut plugins: Vec<WorkspaceExtensionPlugin> = pm
@@ -868,5 +948,259 @@ mod redaction_tests {
             exported.custom_nav[0].url,
             "https://[REDACTED]@portal.example.com/home?tab=contests&access_token=[REDACTED]"
         );
+    }
+
+    #[test]
+    fn sync_workspace_info_preserves_local_credentials_and_applies_non_secret_updates() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = xcpc_storage::init_workspace(dir.path()).unwrap();
+        let svc = InfoService::open_in_memory().unwrap();
+
+        let original_url = "https://alice:s3cr3t@feeds.example.com/rss?category=icpc&token=tok_123&page=1&api_key=k_456";
+        let source = InfoSource {
+            id: "feed:roundtrip-secret".to_owned(),
+            kind: SourceKind::FeedUrl,
+            name: LocalizedText::Plain("Original Feed".to_owned()),
+            url: Some(original_url.to_owned()),
+            plugin_id: None,
+            enabled: true,
+            ttl_seconds: 1800,
+            etag: None,
+            last_modified: None,
+            body_hash: None,
+            last_synced_at: None,
+            last_error: None,
+            consecutive_failures: 0,
+            next_retry_at: None,
+            config_json: Some(
+                serde_json::json!({
+                    "selector": ".entry",
+                    "limit": 25,
+                    "headers": {
+                        "Authorization": "Bearer super-secret-jwt",
+                        "X-API-Key": "header-secret",
+                        "User-Agent": "xcpc-workstation/1.0"
+                    },
+                    "proxy": "http://bob:hunter2@127.0.0.1:7890",
+                    "cookie": "session=xyz",
+                    "nested": {
+                        "webhook_secret": "whsec_999",
+                        "timeout_ms": 5000
+                    }
+                })
+                .to_string(),
+            ),
+            filter: SourceFilter {
+                exclude_keywords: vec!["spam".to_owned()],
+                include_keywords: vec!["icpc".to_owned()],
+            },
+            created_at: 1,
+        };
+        svc.db().upsert_source(&source).unwrap();
+
+        export_info_db_to_workspace(&ws, &svc).unwrap();
+
+        // Simulate teammate editing non-secret fields in .xcpc/info.toml while keeping redacted secrets.
+        let mut exported = ws.read_workspace_info_config().unwrap().unwrap();
+        assert_eq!(exported.sources.len(), 1);
+        exported.sources[0].name = "Updated Feed Name".to_owned();
+        exported.sources[0].filter = Some(WorkspaceInfoSourceFilter {
+            exclude_keywords: vec!["ads".to_owned(), "promo".to_owned()],
+            include_keywords: vec!["ccpc".to_owned()],
+        });
+        let mut cfg_val: serde_json::Value =
+            serde_json::from_str(exported.sources[0].config_json.as_deref().unwrap()).unwrap();
+        cfg_val["selector"] = serde_json::json!(".article");
+        cfg_val["limit"] = serde_json::json!(50);
+        cfg_val["headers"]["User-Agent"] = serde_json::json!("xcpc-workstation/2.0");
+        cfg_val["nested"]["timeout_ms"] = serde_json::json!(8000);
+        exported.sources[0].config_json = Some(cfg_val.to_string());
+        ws.write_workspace_info_config(&exported).unwrap();
+
+        // Reopen sync on the same machine must preserve local credentials and apply non-secret edits.
+        sync_workspace_info_into_db(&ws, &svc).unwrap();
+
+        let synced = svc
+            .db()
+            .get_source("feed:roundtrip-secret")
+            .unwrap()
+            .expect("source should exist");
+        assert_eq!(synced.name.resolve("zh"), "Updated Feed Name");
+        assert_eq!(synced.url.as_deref(), Some(original_url));
+        assert_eq!(synced.filter.exclude_keywords, vec!["ads", "promo"]);
+        assert_eq!(synced.filter.include_keywords, vec!["ccpc"]);
+
+        let synced_cfg: serde_json::Value =
+            serde_json::from_str(synced.config_json.as_deref().unwrap()).unwrap();
+        assert_eq!(synced_cfg["selector"], ".article");
+        assert_eq!(synced_cfg["limit"], 50);
+        assert_eq!(
+            synced_cfg["headers"]["Authorization"],
+            "Bearer super-secret-jwt"
+        );
+        assert_eq!(synced_cfg["headers"]["X-API-Key"], "header-secret");
+        assert_eq!(synced_cfg["headers"]["User-Agent"], "xcpc-workstation/2.0");
+        assert_eq!(synced_cfg["proxy"], "http://bob:hunter2@127.0.0.1:7890");
+        assert_eq!(synced_cfg["cookie"], "session=xyz");
+        assert_eq!(synced_cfg["nested"]["webhook_secret"], "whsec_999");
+        assert_eq!(synced_cfg["nested"]["timeout_ms"], 8000);
+
+        // Opening on a new machine with an empty info.db imports the redacted entry as-is.
+        let fresh_svc = InfoService::open_in_memory().unwrap();
+        sync_workspace_info_into_db(&ws, &fresh_svc).unwrap();
+        let imported = fresh_svc
+            .db()
+            .get_source("feed:roundtrip-secret")
+            .unwrap()
+            .expect("source should be imported on a new machine");
+        assert_eq!(
+            imported.url.as_deref(),
+            Some(
+                "https://[REDACTED]@feeds.example.com/rss?category=icpc&token=[REDACTED]&page=1&api_key=[REDACTED]"
+            )
+        );
+        let imported_cfg: serde_json::Value =
+            serde_json::from_str(imported.config_json.as_deref().unwrap()).unwrap();
+        assert_eq!(
+            imported_cfg["headers"]["Authorization"],
+            xcpc_domain::REDACTED_PLACEHOLDER
+        );
+    }
+
+    #[test]
+    fn sync_workspace_info_preserves_custom_nav_secret_query_params() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = xcpc_storage::init_workspace(dir.path()).unwrap();
+        let svc = InfoService::open_in_memory().unwrap();
+
+        let original_nav_url = "https://user:pw123@portal.example.com/home?tab=contests&access_token=at_789&api_key=k_999";
+        let added = svc
+            .add_custom_nav(&CustomNavInput {
+                category: Some("tools".to_owned()),
+                title: "Private Portal".to_owned(),
+                url: Some(original_nav_url.to_owned()),
+                description: Some("Team portal".to_owned()),
+                tags: vec!["team".to_owned()],
+                copy_value: None,
+                copy_label: None,
+                meta: None,
+                note: None,
+                detail: None,
+            })
+            .unwrap();
+
+        export_info_db_to_workspace(&ws, &svc).unwrap();
+
+        // Update non-secret nav metadata in .xcpc/info.toml while URL remains redacted.
+        let mut exported = ws.read_workspace_info_config().unwrap().unwrap();
+        assert_eq!(exported.custom_nav.len(), 1);
+        assert_eq!(
+            exported.custom_nav[0].url,
+            "https://[REDACTED]@portal.example.com/home?tab=contests&access_token=[REDACTED]&api_key=[REDACTED]"
+        );
+        exported.custom_nav[0].title = "Team Portal v2".to_owned();
+        exported.custom_nav[0].description = "Updated description".to_owned();
+        ws.write_workspace_info_config(&exported).unwrap();
+
+        sync_workspace_info_into_db(&ws, &svc).unwrap();
+
+        let navs = svc.list_custom_nav().unwrap();
+        let synced_nav = navs
+            .into_iter()
+            .find(|n| n.id == added.id)
+            .expect("custom nav should exist");
+        assert_eq!(synced_nav.title, "Team Portal v2");
+        assert_eq!(synced_nav.description, "Updated description");
+        assert_eq!(synced_nav.url.as_deref(), Some(original_nav_url));
+    }
+
+    #[test]
+    fn snapshot_extensions_profile_redacts_repo_credentials_and_tokens() {
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = dir.path().join("data");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let ws = xcpc_storage::init_workspace(dir.path()).unwrap();
+
+        let pm = PluginManager::new(data_dir.clone());
+        pm.add_repo(
+            "https://alice:s3cr3t@plugins.example.com/index.json?channel=stable&token=tok_abc&api_key=key_xyz",
+            Some("Private Team Repo".to_owned()),
+        )
+        .unwrap();
+        pm.add_repo(
+            "https://public.example.com/index.json",
+            Some("Public Repo".to_owned()),
+        )
+        .unwrap();
+
+        let ext = snapshot_extensions_profile(&data_dir);
+        let profile = WorkspaceProfile {
+            schema_version: Some(WORKSPACE_CONFIG_SCHEMA_VERSION),
+            practice: None,
+            appearance: None,
+            accounts: BTreeMap::new(),
+            extensions: Some(ext.clone()),
+        };
+        ws.write_workspace_profile(&profile).unwrap();
+
+        let raw_toml = std::fs::read_to_string(dir.path().join(".xcpc/profile.toml")).unwrap();
+        for forbidden in ["alice", "s3cr3t", "tok_abc", "key_xyz"] {
+            assert!(
+                !raw_toml.contains(forbidden),
+                "exported .xcpc/profile.toml leaked secret {forbidden:?}:\n{raw_toml}"
+            );
+        }
+
+        let private_repo = ext
+            .repos
+            .iter()
+            .find(|r| r.name == "Private Team Repo")
+            .expect("private repo should be present");
+        assert_eq!(
+            private_repo.url,
+            "https://[REDACTED]@plugins.example.com/index.json?channel=stable&token=[REDACTED]&api_key=[REDACTED]"
+        );
+
+        let public_repo = ext
+            .repos
+            .iter()
+            .find(|r| r.name == "Public Repo")
+            .expect("public repo should be present");
+        assert_eq!(public_repo.url, "https://public.example.com/index.json");
+    }
+
+    #[test]
+    fn compute_missing_extensions_matches_configured_private_repo_against_redacted_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = dir.path().join("data");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let ws = xcpc_storage::init_workspace(dir.path()).unwrap();
+
+        let pm = PluginManager::new(data_dir.clone());
+        pm.add_repo(
+            "https://alice:s3cr3t@plugins.example.com/index.json?channel=stable&token=tok_abc",
+            Some("Private Team Repo".to_owned()),
+        )
+        .unwrap();
+
+        let mut ext = snapshot_extensions_profile(&data_dir);
+        ext.repos.push(WorkspaceExtensionRepo {
+            name: "Unconfigured Repo".to_owned(),
+            url: "https://[REDACTED]@other.example.com/index.json?token=[REDACTED]".to_owned(),
+        });
+
+        let profile = WorkspaceProfile {
+            schema_version: Some(WORKSPACE_CONFIG_SCHEMA_VERSION),
+            practice: None,
+            appearance: None,
+            accounts: BTreeMap::new(),
+            extensions: Some(ext),
+        };
+        ws.write_workspace_profile(&profile).unwrap();
+
+        let diff = compute_missing_extensions(&ws, &data_dir).unwrap();
+        assert!(diff.active);
+        assert_eq!(diff.missing_repos.len(), 1);
+        assert_eq!(diff.missing_repos[0].name, "Unconfigured Repo");
     }
 }
