@@ -1968,7 +1968,7 @@ impl Workspace {
         Ok(out)
     }
 
-    fn collect_subtree_files(
+    pub(crate) fn collect_subtree_files(
         &self,
         root_rel: &str,
         sub_rel: &str,

@@ -1167,6 +1167,9 @@ impl Workspace {
                         "notes.md" => {
                             kinds.insert(TrdSnippetDiffKind::NotesChanged);
                         }
+                        k if k.ends_with(".typ") || k.starts_with("assets/") => {
+                            kinds.insert(TrdSnippetDiffKind::NotesChanged);
+                        }
                         "snippet.toml" => {
                             kinds.insert(TrdSnippetDiffKind::MetaChanged);
                         }
@@ -1232,12 +1235,46 @@ impl Workspace {
 
     fn collect_snippet_snapshot_files(&self, dir: &str) -> Result<BTreeMap<String, Vec<u8>>> {
         let mut out = BTreeMap::new();
-        for name in ["snippet.toml", "code.hpp", "notes.md"] {
+        let base_path = self.resolve(dir)?;
+        match fs::symlink_metadata(self.root().join(dir)) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(Error::PathEscape(dir.to_owned()));
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(out),
+            Err(e) => return Err(io(dir, e)),
+        }
+        let entries = match fs::read_dir(&base_path) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(out),
+            Err(e) => return Err(io(dir, e)),
+        };
+
+        for entry in entries {
+            let entry = entry.map_err(|e| io(dir, e))?;
+            let Ok(name) = entry.file_name().into_string() else {
+                continue;
+            };
+            if name.starts_with('.') {
+                continue;
+            }
             let rel = format!("{dir}/{name}");
-            let abs = self.resolve(&rel)?;
-            if abs.is_file() {
-                let bytes = fs::read(&abs).map_err(|e| io(&rel, e))?;
-                out.insert(name.to_owned(), bytes);
+            let is_root = matches!(name.as_str(), "snippet.toml" | "code.hpp" | "notes.md")
+                || name.ends_with(".typ");
+            let is_sub = name == "assets";
+            if !is_root && !is_sub {
+                continue;
+            }
+            let raw_meta = fs::symlink_metadata(self.root().join(&rel)).map_err(|e| io(&rel, e))?;
+            if raw_meta.file_type().is_symlink() {
+                return Err(Error::PathEscape(rel));
+            }
+            let resolved = self.resolve(&rel)?;
+            if is_root && raw_meta.file_type().is_file() {
+                let bytes = fs::read(&resolved).map_err(|e| io(&rel, e))?;
+                out.insert(name, bytes);
+            } else if is_sub && raw_meta.file_type().is_dir() {
+                self.collect_subtree_files(dir, &name, &mut out)?;
             }
         }
         Ok(out)

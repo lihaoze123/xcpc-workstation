@@ -23,9 +23,6 @@ pub(crate) struct Body<'a> {
     pub path: &'a str,
     /// The problem's directory, relative to the workspace: pictures resolve against it.
     pub dir: &'a str,
-    /// Optional problem ID, used to isolate `/problems/<id>/` Typst imports when rendering
-    /// from a frozen contest snapshot (`contests/<cid>/snapshot/<label>`).
-    pub problem_id: Option<&'a str>,
     /// An editorial: headings are its own (`##` a subsection, deeper ones run in), not
     /// a statement's sections.
     pub editorial: bool,
@@ -70,13 +67,6 @@ pub(crate) fn options() -> Options {
 
 pub(crate) fn convert(body: Body, out: &mut Out, diagnostics: &mut Vec<Diagnostic>) {
     let options = options();
-    let typst_prefix_rewrite = body
-        .problem_id
-        .filter(|id| {
-            let live = format!("problems/{id}");
-            body.dir != live && body.dir.starts_with("contests/") && body.dir.contains("/snapshot/")
-        })
-        .map(|id| (format!("/problems/{id}/"), format!("/{}/", body.dir)));
     let mut stack: Vec<Open> = Vec::new();
     let mut samples = body.samples.clone();
     // The section we are in: after the input and output sections, the next other
@@ -397,14 +387,7 @@ pub(crate) fn convert(body: Body, out: &mut Out, diagnostics: &mut Vec<Diagnosti
                     let mut offset = 0usize;
                     for chunk in text.split_inclusive('\n') {
                         out.mark(body.file, range.start + offset);
-                        if let Some((from, to)) = &typst_prefix_rewrite
-                            && chunk.contains(from.as_str())
-                        {
-                            let rewritten = chunk.replace(from.as_str(), to.as_str());
-                            out.raw(&rewritten);
-                        } else {
-                            out.raw(chunk);
-                        }
+                        out.raw(chunk);
                         offset += chunk.len();
                     }
                 } else {
@@ -846,7 +829,6 @@ mod tests {
                 file,
                 path: "problems/p/statement.md",
                 dir: "problems/p",
-                problem_id: Some("p"),
                 editorial: false,
                 samples: None,
             },
