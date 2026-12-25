@@ -106,8 +106,9 @@ pub use sanitize::{
 };
 pub use snippet_verify::{
     SnippetVerifyOptions, all_snippet_verify_statuses, compute_snippet_verify_hash,
-    load_snippet_verify_report, snippet_verify_report_path, snippet_verify_status,
-    verify_all_snippets, verify_snippet, verify_snippet_cascade,
+    compute_snippet_verify_hash_with_cxx, load_snippet_verify_report, snippet_verify_report_path,
+    snippet_verify_status, snippet_verify_status_with_cxx, verify_all_snippets, verify_snippet,
+    verify_snippet_cascade,
 };
 pub use subtask::{SubtaskValidation, score_subtasks, validate_subtask_config};
 pub use toolchain::{

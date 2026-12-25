@@ -1551,6 +1551,7 @@ mod tests {
             self_tests: Vec::new(),
             tests: Vec::new(),
             test_outputs,
+            compiled_deps: Some(Vec::new()),
             solutions: Vec::new(),
             matrix: Vec::new(),
             gates: Vec::new(),
@@ -1629,6 +1630,17 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+        // Contest-scoped verification lives under `build/contests/c-pkg/B/`.
+        let src_bdir = xcpc_judge::package::build_dir_for(&ws, "pkg");
+        let dst_bdir = dir.path().join("build/contests/c-pkg/B");
+        fs::create_dir_all(dst_bdir.join("tests")).unwrap();
+        fs::copy(src_bdir.join("tests/001.in"), dst_bdir.join("tests/001.in")).unwrap();
+        fs::copy(
+            src_bdir.join("verified_report.json"),
+            dst_bdir.join("verified_report.json"),
+        )
+        .unwrap();
+        fs::copy(src_bdir.join("report.json"), dst_bdir.join("report.json")).unwrap();
         assert!(
             lint_contest(&ws, "c-pkg", &LintOptions::default())
                 .unwrap()
@@ -1780,6 +1792,7 @@ mod tests {
             self_tests: Vec::new(),
             tests: Vec::new(),
             test_outputs: Vec::new(),
+            compiled_deps: Some(Vec::new()),
             solutions: Vec::new(),
             matrix: Vec::new(),
             gates: Vec::new(),

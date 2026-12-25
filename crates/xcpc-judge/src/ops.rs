@@ -25,10 +25,10 @@ use crate::cache::JudgeCache;
 use crate::error::{JudgeError, Result, io_err};
 use crate::package::{
     CheckerSpec, ExpandedTest, PackageFreshness, TestSource, build_dir_for, check_dirty_inputs,
-    compute_package_hash_in, contest_limits_key, discover_solutions, expand_tests,
-    find_generator_source, find_grader_headers, find_grader_source, find_interactor_source,
-    find_sample_grader_source, find_validator_source, has_explicit_checker, load_latest_report,
-    resolve_checker_spec,
+    compute_package_hash_for_scope, discover_solutions, expand_tests, find_generator_source,
+    find_grader_headers, find_grader_source, find_interactor_source, find_sample_grader_source,
+    find_validator_source, has_explicit_checker, load_latest_report, resolve_checker_spec,
+    resolve_package_scope,
 };
 use crate::report::{
     BuildReport, DirtyInputIssue, GateResult, InteractionTranscript, SubtaskSummary,
@@ -329,22 +329,27 @@ pub fn inspect_package(ws: &Workspace, slug: &str) -> Result<PackageInspection> 
     inspect_package_in(ws, slug, None)
 }
 
-/// [`inspect_package`] inside `contest`: freshness and the package hash follow the contest's
-/// overridden time and memory limits (see [`crate::contest_limits_key`]).
+/// [`inspect_package`] inside `contest`: resolves the contest scope (unfrozen or frozen)
+/// and computes freshness against `build/contests/<cid>/<label>/`.
 pub fn inspect_package_in(
     ws: &Workspace,
     slug: &str,
     contest: Option<&str>,
 ) -> Result<PackageInspection> {
-    let meta = ws.load_problem_meta(slug)?;
-    let prob_dir = ws.resolve(&format!("problems/{slug}"))?;
+    let scope = resolve_package_scope(ws, slug, contest)?;
+    let meta = if scope.is_frozen_contest {
+        ws.load_problem_at(slug, &scope.problem_dir_rel)?.meta
+    } else {
+        ws.load_problem_meta(slug)?
+    };
+    let prob_dir = scope.problem_dir.clone();
     let has_pkg = meta.has_package_in_dir(&prob_dir) || find_grader_source(&prob_dir).is_some();
-    let limits_key = contest_limits_key(ws, slug, contest)?;
-    let package_hash = compute_package_hash_in(ws, slug, limits_key.as_deref())?;
-    let freshness = crate::package::evaluate_package_freshness(
-        ws,
-        slug,
-        limits_key.as_deref(),
+    let compiler = crate::toolchain::resolve_active_compiler_optional(None);
+    let package_hash =
+        compute_package_hash_for_scope(ws, slug, contest, &scope, compiler.as_ref())?;
+    let freshness = crate::package::evaluate_package_freshness_in_dir(
+        &scope.build_dir,
+        None,
         has_pkg,
         package_hash.clone(),
     );

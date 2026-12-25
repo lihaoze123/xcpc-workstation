@@ -64,7 +64,7 @@ XCPC Workstation 采用**开放目录作为单一事实源**，所有做题元�
   - `[appearance]`：`theme_preset`、`language`、`nav_order`、`nav_hidden`、`practice_group_by`、`library_group_by`、`ai_enabled`、`ai_mode`；
   - `[accounts]`：各 OJ 公开 Handle（不含 Cookie）；
   - `[extensions]`：`[[extensions.repos]]`（自定义插件源）与 `[[extensions.plugins]]`（已装扩展 ID 与启用状态）。
-- **`.xcpc/info.toml`**：保存用户手工添加的远程信息源（`[[sources]]`，不含本机绝对路径的 `local_board` 与抓取缓存）与自定义导航条目（`[[custom_nav]]`），打开工作区时按稳定 `id` 同步至本地检索索引。
+- **`.xcpc/info.toml`**：保存用户手工添加的远程信息源（`[[sources]]`，不含本机绝对路径的 `local_board` 与抓取缓存）与自定义导航条目（`[[custom_nav]]`），打开工作区时按稳定 `id` 同步至本地检索索引。导出至 `.xcpc/info.toml` 时会自动将 URL 中的认证凭据、敏感查询参数以及 `config_json` 中的密钥字段替换为 `[REDACTED]`。
 - **`training/vp/<session_id>.json`**：每场本地 VP 独立存为一个 JSON 文件，记录 `id`、`contest_id`、`contest_title`、`team_name`、`started_at`、`ended_at`、`elapsed_seconds`、`apply_freeze`、`rule_set`、终榜汇总及按 `(timestamp_seconds, id)` 升序排列的 `runs` 数组，避免多机合并冲突。
 
 ---
@@ -483,6 +483,7 @@ items = ["dsu", "segtree"]
 | `editorial-template` | `string` | 否 | — | 工作区默认独立题解模板名（支持 `templates/<name>.typ` 或 `"plugin:<plugin-id>/<template-id>"`）；省略时题解沿用题面模板。 |
 | `groups` | `string[]` | 否 | `[]` | 声明的持久化题目分组列表（按声明顺序展示）。 |
 | `[template-options.<tpl>]` | `table` | 否 | `{}` | 工作区级默认模板参数，按模板 ID 命名空间隔离（被比赛/单题同名键覆写）。 |
+| `[audit]` | `table` | 否 | `{}` | 工作区级默认验题体检策略与阈值，按 `workspace.toml` → `contest.toml` → CLI/MCP `--fail-on`/`--strict` 逐层覆写。支持 5 个短横线键（亦兼容下划线别名）：`fail-on`（`"none"` / `"error"` / `"warning"`，默认 `"none"`）、`max-single-file-bytes`（单测试文件体积预警上限，默认 20 MiB）、`max-cumulative-std-ms`（标程累计运行耗时预警上限，默认 `30000` ms）、`max-std-time-ratio`（标程最慢用时与时限比值上限，默认 `0.50`）、`min-ac-tle-margin-ratio`（最快 TLE 与最慢 AC 耗时比值下限，默认 `1.5`）。 |
 
 ### 最小示例
 
@@ -492,6 +493,13 @@ groups = ["区域赛选拔", "热身赛"]
 
 [template-options.olymp-classic]
 body-size = "11pt"
+
+[audit]
+fail-on = "error"
+max-single-file-bytes = 20971520
+max-cumulative-std-ms = 30000
+max-std-time-ratio = 0.50
+min-ac-tle-margin-ratio = 1.5
 ```
 
 ---
@@ -581,6 +589,7 @@ expect = ["TLE", "WA"]
 | `template` | `string` | 否 | 继承工作区默认 | 本场比赛使用的题面模板名，支持工作区 `templates/<name>.typ` 或插件模板 `"plugin:<plugin-id>/<template-id>"`（若存在 `contests/<id>/template.typ` 则优先使用专属模板）。 |
 | `editorial-template` | `string` | 否 | 继承工作区默认或题面模板 | 本场比赛独立使用的题解模板名，同样支持 `"plugin:<plugin-id>/<template-id>"`；显式设置后优先于 `contests/<id>/template.typ` 与题面 `template`。 |
 | `[template-options.<tpl>]` | `table` | 否 | `{}` | 比赛级模板参数覆写。 |
+| `[audit]` | `table` | 否 | 继承 `workspace.toml` | 比赛级验题体检策略与阈值覆写，支持与 `workspace.toml` 相同的 5 个键：`fail-on`、`max-single-file-bytes`、`max-cumulative-std-ms`、`max-std-time-ratio`、`min-ac-tle-margin-ratio`（兼容下划线别名）；其中 `fail-on` 会被 CLI `--fail-on`/`--strict` 或 MCP `fail_on`/`strict` 参数覆写。 |
 | `frozen` | `bool` | 否 | `false` | 是否已定稿冻结；为 `true` 时只读并从 `snapshot/` 渲染。 |
 | `archived` | `bool` | 否 | `false` | 是否已归档（与 `frozen` 正交；归档后只读并收入侧栏「已归档」区）。 |
 | `[[problem]]` | `table[]` | 否 | `[]` | 按序排列的引用题目列表：`id`（题库 slug，必填）、`label`（题号如 `"A"`，必填）、可选覆写 `title`、`limits`、`show-metadata` 与 `options.<tpl>`。 |

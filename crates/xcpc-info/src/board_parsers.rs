@@ -233,57 +233,113 @@ fn parse_hms_seconds(raw: &str) -> Option<u64> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RelativeTimestampUnit {
+    Seconds,
+    Milliseconds,
+    Nanoseconds,
+}
+
+fn try_normalize_absolute_epoch(
+    raw: i64,
+    contest_start_secs: Option<i64>,
+    duration_seconds: u64,
+) -> Option<u64> {
+    if raw <= 0 {
+        return None;
+    }
+    let u = raw as u64;
+    // Absolute epoch nanoseconds (>= 1e18, i.e. 2001+)
+    if u >= 1_000_000_000_000_000_000 {
+        let abs_secs = (u / 1_000_000_000) as i64;
+        return Some(
+            contest_start_secs
+                .map(|st| (abs_secs - st).max(0) as u64)
+                .unwrap_or(0),
+        );
+    }
+    if let Some(st) = contest_start_secs {
+        let window = (duration_seconds as i64).saturating_mul(4).max(86_400);
+        // Absolute epoch milliseconds (e.g. 1_700_000_000_000)
+        if u >= 1_000_000_000_000 {
+            let as_epoch_secs = (u / 1_000) as i64;
+            if (as_epoch_secs - st).abs() <= window {
+                return Some((as_epoch_secs - st).max(0) as u64);
+            }
+        }
+        // Absolute epoch seconds (e.g. 1_700_000_000)
+        if (1_000_000_000..1_000_000_000_000).contains(&u) {
+            let diff = raw - st;
+            if diff >= -86_400 && diff <= window {
+                return Some(diff.max(0) as u64);
+            }
+        }
+    }
+    None
+}
+
+fn infer_relative_timestamp_unit(
+    raw_timestamps: &[i64],
+    contest_start_secs: Option<i64>,
+    duration_seconds: u64,
+) -> RelativeTimestampUnit {
+    let dur = if duration_seconds == 0 {
+        DEFAULT_BOARD_DURATION_SECONDS
+    } else {
+        duration_seconds
+    };
+    let max_rel = raw_timestamps
+        .iter()
+        .copied()
+        .filter(|&raw| {
+            raw > 0 && try_normalize_absolute_epoch(raw, contest_start_secs, dur).is_none()
+        })
+        .map(|raw| raw as u64)
+        .max()
+        .unwrap_or(0);
+
+    if max_rel >= 1_000_000_000 && max_rel > dur.saturating_mul(2_000) {
+        RelativeTimestampUnit::Nanoseconds
+    } else if max_rel > dur.saturating_mul(2) {
+        RelativeTimestampUnit::Milliseconds
+    } else {
+        RelativeTimestampUnit::Seconds
+    }
+}
+
+fn normalize_run_timestamp_with_unit(
+    raw: i64,
+    contest_start_secs: Option<i64>,
+    duration_seconds: u64,
+    unit: RelativeTimestampUnit,
+) -> u64 {
+    if raw <= 0 {
+        return 0;
+    }
+    let dur = if duration_seconds == 0 {
+        DEFAULT_BOARD_DURATION_SECONDS
+    } else {
+        duration_seconds
+    };
+    if let Some(secs) = try_normalize_absolute_epoch(raw, contest_start_secs, dur) {
+        return secs;
+    }
+    let u = raw as u64;
+    match unit {
+        RelativeTimestampUnit::Seconds => u,
+        RelativeTimestampUnit::Milliseconds => u / 1_000,
+        RelativeTimestampUnit::Nanoseconds => u / 1_000_000_000,
+    }
+}
+
 /// Heuristic normalization of an XCPCIO run timestamp to seconds since contest start.
 pub fn normalize_run_timestamp_seconds(
     raw: i64,
     contest_start_secs: Option<i64>,
     duration_seconds: u64,
 ) -> u64 {
-    if raw <= 0 {
-        return 0;
-    }
-    let u = raw as u64;
-    // Absolute epoch timestamps (nanoseconds, milliseconds, or seconds since 2001+)
-    if u >= 1_000_000_000_000_000_000 {
-        let abs_secs = (u / 1_000_000_000) as i64;
-        return contest_start_secs
-            .map(|st| (abs_secs - st).max(0) as u64)
-            .unwrap_or(0);
-    }
-    if u >= 1_000_000_000_000 {
-        // Could be absolute epoch ms (e.g. 1_700_000_000_000) OR relative nanoseconds (e.g. 3_600_000_000_000)
-        if let Some(st) = contest_start_secs {
-            let as_epoch_secs = (u / 1_000) as i64;
-            if (as_epoch_secs - st).abs() <= (duration_seconds as i64).saturating_mul(4).max(86_400)
-            {
-                return (as_epoch_secs - st).max(0) as u64;
-            }
-        }
-        // Treat as relative nanoseconds if very large, else relative ms
-        if u >= 100_000_000_000 {
-            return u / 1_000_000_000;
-        }
-        return u / 1_000;
-    }
-    if u >= 1_000_000_000 {
-        // Could be absolute epoch seconds (e.g. 1_700_000_000) OR relative nanoseconds (e.g. 1s = 1e9 ns)
-        if let Some(st) = contest_start_secs {
-            let diff = raw - st;
-            if diff >= -86_400 && diff <= (duration_seconds as i64).saturating_mul(4).max(86_400) {
-                return diff.max(0) as u64;
-            }
-        }
-        // Relative nanoseconds
-        return u / 1_000_000_000;
-    }
-    // Relative duration: compare against contest duration to distinguish seconds vs milliseconds.
-    let dur = duration_seconds.max(DEFAULT_BOARD_DURATION_SECONDS);
-    if u > dur.saturating_mul(10) {
-        // Relative milliseconds (e.g., 18_000_000 ms for 5h = 18_000 s)
-        u / 1_000
-    } else {
-        u
-    }
+    let unit = infer_relative_timestamp_unit(&[raw], contest_start_secs, duration_seconds);
+    normalize_run_timestamp_with_unit(raw, contest_start_secs, duration_seconds, unit)
 }
 
 fn infer_year(start_time: Option<i64>, title: &str, key_hint: &str) -> Option<i32> {
@@ -1330,24 +1386,32 @@ pub fn parse_xcpcio_contest(
     let raw_runs: Vec<XcpcioRunEntry> = serde_json::from_slice(run_bytes)
         .map_err(|e| InfoError::Parse(format!("invalid XCPCIO run.json: {e}")))?;
 
-    let mut runs = Vec::with_capacity(raw_runs.len());
-    for (idx, r) in raw_runs.into_iter().enumerate() {
-        let Some(team_id) = value_to_id(&r.team_id) else {
-            continue;
-        };
-        let Some(problem_index) = resolve_xcpcio_problem_index(&r.problem_id, &meta) else {
-            continue;
-        };
-        let raw_ts = match &r.timestamp {
+    let extract_raw_ts = |val: &Value| -> i64 {
+        match val {
             Value::Number(n) => n
                 .as_i64()
                 .or_else(|| n.as_f64().map(|f| f as i64))
                 .unwrap_or(0),
             Value::String(s) => s.trim().parse::<i64>().unwrap_or(0),
             _ => 0,
+        }
+    };
+    let raw_timestamps: Vec<i64> = raw_runs
+        .iter()
+        .map(|r| extract_raw_ts(&r.timestamp))
+        .collect();
+    let ts_unit = infer_relative_timestamp_unit(&raw_timestamps, start_time, duration_seconds);
+
+    let mut runs = Vec::with_capacity(raw_runs.len());
+    for (idx, (r, raw_ts)) in raw_runs.into_iter().zip(raw_timestamps).enumerate() {
+        let Some(team_id) = value_to_id(&r.team_id) else {
+            continue;
+        };
+        let Some(problem_index) = resolve_xcpcio_problem_index(&r.problem_id, &meta) else {
+            continue;
         };
         let timestamp_seconds =
-            normalize_run_timestamp_seconds(raw_ts, start_time, duration_seconds);
+            normalize_run_timestamp_with_unit(raw_ts, start_time, duration_seconds, ts_unit);
         let status = parse_xcpcio_status(&r.status);
         let run_id = r
             .submission_id
@@ -1521,10 +1585,22 @@ fn normalize_xcpcio_team(fallback_id: Option<String>, entry: XcpcioTeamEntry) ->
             _ => false,
         }
     };
+    let falsy = |v: &Option<Value>| -> bool {
+        match v {
+            Some(Value::Bool(b)) => !*b,
+            Some(Value::Number(n)) => n.as_i64().is_some_and(|i| i == 0),
+            Some(Value::String(s)) => {
+                matches!(s.trim().to_ascii_lowercase().as_str(), "0" | "false" | "no")
+            }
+            _ => false,
+        }
+    };
     if truthy(&entry.official) && !groups.iter().any(|g| g.eq_ignore_ascii_case("official")) {
         groups.push("official".to_string());
     }
-    if truthy(&entry.unofficial) && !groups.iter().any(|g| g.eq_ignore_ascii_case("unofficial")) {
+    if (truthy(&entry.unofficial) || falsy(&entry.official))
+        && !groups.iter().any(|g| g.eq_ignore_ascii_case("unofficial"))
+    {
         groups.push("unofficial".to_string());
     }
     if truthy(&entry.girl) && !groups.iter().any(|g| g.eq_ignore_ascii_case("girl")) {
@@ -1637,6 +1713,8 @@ struct ClicsGroup {
     id: String,
     #[serde(default)]
     name: Option<String>,
+    #[serde(default)]
+    hidden: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1659,6 +1737,8 @@ struct ClicsTeam {
     organization_id: Option<String>,
     #[serde(default)]
     group_ids: Vec<String>,
+    #[serde(default)]
+    hidden: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1681,6 +1761,14 @@ struct ClicsJudgement {
     judgement_type_id: Option<String>,
     #[serde(default)]
     valid: Option<bool>,
+    #[serde(default)]
+    start_time: Option<Value>,
+    #[serde(default)]
+    start_contest_time: Option<String>,
+    #[serde(default)]
+    end_time: Option<Value>,
+    #[serde(default)]
+    end_contest_time: Option<String>,
 }
 
 /// Parse CLICS `GET /api/v4/contests` JSON list into indexed `BoardContestMeta` entries.
@@ -1752,6 +1840,70 @@ fn clics_contest_to_meta(c: &ClicsContest, source_id: &str) -> BoardContestMeta 
     }
 }
 
+fn is_clics_unofficial_group_name(name: &str) -> bool {
+    let l = name.trim().to_ascii_lowercase();
+    l.contains("observer")
+        || l.contains("unofficial")
+        || l == "star"
+        || l.contains("打星")
+        || l.contains("非正式")
+}
+
+fn clics_judgement_timestamp_ms(j: &ClicsJudgement) -> Option<i64> {
+    let parse_iso_ms = |val: &Value| -> Option<i64> {
+        match val {
+            Value::Number(n) => n.as_i64().map(|v| {
+                if v.abs() >= 1_000_000_000_000 {
+                    v
+                } else {
+                    v.saturating_mul(1_000)
+                }
+            }),
+            Value::String(s) => {
+                let trimmed = s.trim();
+                if let Ok(dt) = DateTime::parse_from_rfc3339(trimmed) {
+                    return Some(dt.timestamp_millis());
+                }
+                parse_iso_or_numeric_epoch(trimmed).map(|sec| sec.saturating_mul(1_000))
+            }
+            _ => None,
+        }
+    };
+    let parse_hms_ms = |raw: &str| -> Option<i64> {
+        let trimmed = raw.trim();
+        let neg = trimmed.starts_with('-');
+        let body = trimmed.strip_prefix('-').unwrap_or(trimmed);
+        let parts: Vec<&str> = body.split(':').collect();
+        let secs = match parts.len() {
+            3 => {
+                let h: f64 = parts[0].trim().parse().ok()?;
+                let m: f64 = parts[1].trim().parse().ok()?;
+                let s: f64 = parts[2].trim().parse().ok()?;
+                h * 3600.0 + m * 60.0 + s
+            }
+            2 => {
+                let m: f64 = parts[0].trim().parse().ok()?;
+                let s: f64 = parts[1].trim().parse().ok()?;
+                m * 60.0 + s
+            }
+            _ => return None,
+        };
+        let ms = (secs * 1000.0).round() as i64;
+        Some(if neg { -ms } else { ms })
+    };
+
+    j.start_time
+        .as_ref()
+        .and_then(parse_iso_ms)
+        .or_else(|| j.end_time.as_ref().and_then(parse_iso_ms))
+        .or_else(|| j.start_contest_time.as_deref().and_then(parse_hms_ms))
+        .or_else(|| j.end_contest_time.as_deref().and_then(parse_hms_ms))
+}
+
+fn clics_judgement_numeric_id(j: &ClicsJudgement) -> Option<u64> {
+    j.id.as_deref().and_then(|s| s.trim().parse::<u64>().ok())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn assemble_clics_contest(
     contest: ClicsContest,
@@ -1762,6 +1914,7 @@ fn assemble_clics_contest(
     submissions: Vec<ClicsSubmission>,
     judgements: Vec<ClicsJudgement>,
     source_id: &str,
+    preserve_judgement_order: bool,
 ) -> BoardContestData {
     let mut meta = clics_contest_to_meta(&contest, source_id);
 
@@ -1783,9 +1936,18 @@ fn assemble_clics_contest(
     meta.problem_labels = labels;
     meta.ensure_problem_labels();
 
+    let mut group_info: HashMap<String, (String, bool)> = HashMap::with_capacity(groups.len());
     for g in groups {
-        let label = g.name.unwrap_or_else(|| g.id.clone());
-        meta.groups.insert(g.id, label);
+        let label = g
+            .name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+            .unwrap_or_else(|| g.id.clone());
+        let is_hidden = g.hidden == Some(true);
+        meta.groups.insert(g.id.clone(), label.clone());
+        group_info.insert(g.id, (label, is_hidden));
     }
 
     let org_map: HashMap<String, String> = organizations
@@ -1808,19 +1970,70 @@ fn assemble_clics_contest(
                 .organization_id
                 .as_ref()
                 .and_then(|oid| org_map.get(oid).cloned());
+            let mut resolved_groups: Vec<String> = Vec::with_capacity(t.group_ids.len() + 1);
+            let mut is_unofficial = t.hidden == Some(true);
+            for gid in t.group_ids {
+                if let Some((label, hidden)) = group_info.get(&gid) {
+                    if *hidden || is_clics_unofficial_group_name(label) {
+                        is_unofficial = true;
+                    }
+                    if !resolved_groups
+                        .iter()
+                        .any(|g| g.eq_ignore_ascii_case(label))
+                    {
+                        resolved_groups.push(label.clone());
+                    }
+                } else {
+                    if is_clics_unofficial_group_name(&gid) {
+                        is_unofficial = true;
+                    }
+                    if !resolved_groups.iter().any(|g| g.eq_ignore_ascii_case(&gid)) {
+                        resolved_groups.push(gid);
+                    }
+                }
+            }
+            if is_unofficial {
+                resolved_groups.retain(|g| {
+                    let l = g.trim().to_ascii_lowercase();
+                    l != "official" && l != "正式" && l != "正式队伍"
+                });
+                if !resolved_groups
+                    .iter()
+                    .any(|g| g.eq_ignore_ascii_case("unofficial"))
+                {
+                    resolved_groups.push("unofficial".to_string());
+                }
+            }
             BoardTeam {
                 team_id: t.id,
                 name,
                 organization,
                 members: Vec::new(),
-                groups: t.group_ids,
+                groups: resolved_groups,
             }
         })
         .collect();
 
-    // Map submission_id -> latest valid judgement status
+    // Map submission_id -> latest valid judgement status.
+    // Event-feed judgements already arrive in chronological order; REST judgements
+    // are ordered by timestamp, then numeric judgement ID, then original slice order.
+    let ordered_judgements: Vec<ClicsJudgement> = if preserve_judgement_order {
+        judgements
+    } else {
+        let mut indexed: Vec<(usize, ClicsJudgement)> =
+            judgements.into_iter().enumerate().collect();
+        indexed.sort_by_key(|(idx, j)| {
+            (
+                clics_judgement_timestamp_ms(j),
+                clics_judgement_numeric_id(j),
+                *idx,
+            )
+        });
+        indexed.into_iter().map(|(_, j)| j).collect()
+    };
+
     let mut judgement_by_sub: HashMap<String, BoardRunStatus> = HashMap::new();
-    for j in judgements {
+    for j in ordered_judgements {
         if j.valid == Some(false) {
             continue;
         }
@@ -1912,6 +2125,7 @@ pub fn parse_clics_contest_json(
         submissions,
         judgements,
         source_id,
+        false,
     ))
 }
 
@@ -1927,7 +2141,8 @@ pub fn parse_clics_event_feed(bytes: &[u8], source_id: &str) -> Result<BoardCont
     let mut orgs: BTreeMap<String, ClicsOrganization> = BTreeMap::new();
     let mut teams: BTreeMap<String, ClicsTeam> = BTreeMap::new();
     let mut submissions: BTreeMap<String, ClicsSubmission> = BTreeMap::new();
-    let mut judgements: BTreeMap<String, ClicsJudgement> = BTreeMap::new();
+    let mut judgements: HashMap<String, (usize, ClicsJudgement)> = HashMap::new();
+    let mut judgement_seq: usize = 0;
 
     for line in text.lines() {
         let trimmed = line.trim();
@@ -2013,8 +2228,13 @@ pub fn parse_clics_event_feed(bytes: &[u8], source_id: &str) -> Result<BoardCont
             }
             "judgements" => {
                 if let Ok(j) = serde_json::from_value::<ClicsJudgement>(data.clone()) {
-                    let key = j.id.clone().unwrap_or_else(|| j.submission_id.clone());
-                    judgements.insert(key, j);
+                    let key =
+                        j.id.clone()
+                            .filter(|s| !s.is_empty())
+                            .or_else(|| (!ev_id.is_empty()).then(|| ev_id.clone()))
+                            .unwrap_or_else(|| j.submission_id.clone());
+                    judgement_seq += 1;
+                    judgements.insert(key, (judgement_seq, j));
                 }
             }
             _ => {}
@@ -2025,6 +2245,10 @@ pub fn parse_clics_event_feed(bytes: &[u8], source_id: &str) -> Result<BoardCont
         InfoError::Parse("CLICS event-feed missing 'contest' / 'contests' event".to_string())
     })?;
 
+    let mut ordered_judgements: Vec<(usize, ClicsJudgement)> = judgements.into_values().collect();
+    ordered_judgements.sort_by_key(|(seq, _)| *seq);
+    let judgements: Vec<ClicsJudgement> = ordered_judgements.into_iter().map(|(_, j)| j).collect();
+
     Ok(assemble_clics_contest(
         contest,
         problems.into_values().collect(),
@@ -2032,8 +2256,9 @@ pub fn parse_clics_event_feed(bytes: &[u8], source_id: &str) -> Result<BoardCont
         orgs.into_values().collect(),
         teams.into_values().collect(),
         submissions.into_values().collect(),
-        judgements.into_values().collect(),
+        judgements,
         source_id,
+        true,
     ))
 }
 

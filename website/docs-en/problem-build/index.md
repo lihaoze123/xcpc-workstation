@@ -31,11 +31,11 @@ Build artifacts are cached under `~/.cache/xcpc/` (overridable via `XCPC_CACHE_D
 
 | Cache Tier | Directory | Cached Artifact | Hash Key Components |
 | :--- | :--- | :--- | :--- |
-| Level 1 (Compile) | `bin/` | Compiled executables | Compiler metadata + flags + source content + `testlib.h` hash |
+| Level 1 (Compile) | `bin/` | Compiled executables and companion `<key>.deps.json` dependency manifests | Compiler metadata + flags + source content + `testlib.h` hash, plus SHA-256 verification of transitive local `#include` headers recorded in `<key>.deps.json` |
 | Level 2 (Generate) | `gen/` | Generated test input `.in` files | Generator binary hash + expanded CLI arguments |
 | Level 3 (Run) | `run/` | Solution execution and checker verdict JSON | Solution binary + input data + time/memory limits + checker + answer hash |
 
-In addition, `sanitize/bin/` maintains a completely separate compilation cache for ASan/UBSan checks so sanitizer builds never mix with standard `-O2` artifacts.
+In addition, `sanitize/bin/` maintains a completely separate compilation cache (with its own `<key>.deps.json` manifests) for ASan/UBSan checks so sanitizer builds never mix with standard `-O2` artifacts.
 
 ### Debug Mode vs. Strict Verification Gates
 
@@ -52,7 +52,7 @@ The build pipeline operates in two modes: **Debug (development)** and **Strict V
 XCPC Workstation strictly separates **static inspection / publishing / export** from **dynamic compilation / execution**:
 
 - **Zero execution in static commands**: `xcpc check`, `xcpc package inspect`, contest finalization (`freeze`), and OJ package export (`xcpc export`) **never** compile or execute any C++ code.
-- **Content-hash freshness detection**: The engine computes a deterministic SHA-256 hash (`package_hash`) over `problem.toml`, validator, checker, interactor, `grader/` (judge grader, headers, and optional sample grader), `generators/`, `solutions/`, `samples/`, `tests/`, and any custom `testlib.h`, then compares it against `verified_report.json` to derive one of five statuses immediately:
+- **Content-hash freshness detection**: The engine computes a deterministic SHA-256 hash (`package_hash`) over `problem.toml`, validator, checker, interactor, `grader/` (judge grader, headers, and optional sample grader), `generators/`, `solutions/`, `samples/`, `tests/`, and any custom `testlib.h`, then compares it against `verified_report.json` and verifies on-disk `tests/` files against the `test_outputs` SHA-256 manifest recorded in `verified_report.json` (marking the package `stale` if built test files were modified or removed) to derive one of five statuses immediately:
   - `not_a_package`: Statement-only problem (no package files)
   - `verified_fresh`: Latest strict verification passed and matches the current file hash
   - `stale`: Previously passed strict verification, but package files have since changed

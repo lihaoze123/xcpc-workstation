@@ -508,8 +508,8 @@ fn contest_freeze_and_unfreeze_confirmation_and_diffs() {
         "expected package_unverified diagnostic: {uf_j}"
     );
 
-    // Seed a fresh strict-verified report for p1 -> freeze succeeds with exit code 0.
-    seed_verified_report(dir.path(), "p1");
+    // Seed a fresh strict-verified report for p1 in contest `cup` -> freeze succeeds with exit code 0.
+    seed_verified_report_in(dir.path(), "p1", Some("cup"));
 
     let ok_freeze = run_xcpc(
         Some(dir.path()),
@@ -931,10 +931,17 @@ fn problem_duplicate_and_contest_archive_cli_and_read_only() {
 }
 
 fn seed_verified_report(ws_root: &std::path::Path, slug: &str) {
+    seed_verified_report_in(ws_root, slug, None);
+}
+
+fn seed_verified_report_in(ws_root: &std::path::Path, slug: &str, contest: Option<&str>) {
     let ws = xcpc_storage::Workspace::open(ws_root, false).unwrap();
-    let hash = xcpc_judge::compute_package_hash(&ws, slug).unwrap();
-    let path = xcpc_judge::verified_report_path_for(&ws, slug);
-    let tests_dir = path.parent().unwrap().join("tests");
+    let scope = xcpc_judge::resolve_package_scope(&ws, slug, contest).unwrap();
+    let hash = xcpc_judge::inspect_package_in(&ws, slug, contest)
+        .unwrap()
+        .package_hash;
+    let path = scope.build_dir.join("verified_report.json");
+    let tests_dir = scope.build_dir.join("tests");
     fs::create_dir_all(&tests_dir).unwrap();
     let sample = b"1 2\n";
     fs::write(tests_dir.join("001.in"), sample).unwrap();
@@ -964,6 +971,7 @@ fn seed_verified_report(ws_root: &std::path::Path, slug: &str) {
             size_bytes: sample.len() as u64,
             sha256: xcpc_storage::content_hash(sample),
         }],
+        compiled_deps: Some(Vec::new()),
         solutions: Vec::new(),
         matrix: Vec::new(),
         gates: Vec::new(),
@@ -1125,6 +1133,19 @@ fn package_cli_init_build_strict_and_stress_end_to_end() {
     // Human-readable `contest freeze` error for unverified/stale package is natural Chinese + CLI hint.
     ws.compose_contest("c-check", &["aplusb".into()], None)
         .unwrap();
+    let contest_build = run_xcpc(
+        Some(dir.path()),
+        &[
+            "package",
+            "build",
+            "aplusb",
+            "--strict",
+            "--contest",
+            "c-check",
+        ],
+        None,
+    );
+    assert_eq!(contest_build.status.code(), Some(0));
     let orig_std =
         fs::read_to_string(dir.path().join("problems/aplusb/solutions/std.cpp")).unwrap();
     fs::write(
@@ -1138,7 +1159,7 @@ fn package_cli_init_build_strict_and_stress_end_to_end() {
     assert!(sf_stderr.contains("题目 A（aplusb）"), "{sf_stderr}");
     assert!(sf_stderr.contains("重新检查"), "{sf_stderr}");
     assert!(
-        sf_stderr.contains("xcpc package build aplusb --strict"),
+        sf_stderr.contains("xcpc package build aplusb --strict --contest c-check"),
         "{sf_stderr}"
     );
     assert!(sf_stderr.contains("未能定稿"), "{sf_stderr}");
@@ -2091,6 +2112,20 @@ fn cli_phase_3d_sanitize_audit_external_and_adopt() {
     assert!(san_stdout.contains("内存检查"), "{san_stdout}");
 
     // 2. `contest audit round-3d` (read-only, JSON + Markdown + human).
+    let contest_ver = run_xcpc(
+        Some(dir.path()),
+        &[
+            "--json",
+            "package",
+            "build",
+            "sum",
+            "--strict",
+            "--contest",
+            "round-3d",
+        ],
+        None,
+    );
+    assert_eq!(contest_ver.status.code(), Some(0));
     let ext_dir = tempfile::tempdir().unwrap();
     let audit_md = ext_dir.path().join("audit.md");
     let audit = run_xcpc(
@@ -2825,6 +2860,7 @@ fn cli_check_build_and_freeze_stage_profiles() {
         self_tests: Vec::new(),
         tests: Vec::new(),
         test_outputs: Vec::new(),
+        compiled_deps: Some(Vec::new()),
         solutions: Vec::new(),
         matrix: Vec::new(),
         gates: Vec::new(),
@@ -3007,6 +3043,13 @@ fn cli_check_build_and_freeze_stage_profiles() {
 
     let hash_now = xcpc_judge::compute_package_hash(&ws, "stage-cli").unwrap();
     let verified_path = xcpc_judge::verified_report_path_for(&ws, "stage-cli");
+    let contest_bdir = dir.path().join("build/contests/stage-round/A");
+    let contest_verified_path = contest_bdir.join("verified_report.json");
+    let contest_tests_dir = contest_bdir.join("tests");
+    fs::create_dir_all(&contest_tests_dir).unwrap();
+    fs::write(contest_tests_dir.join("001.in"), b"1 2\n").unwrap();
+    let contest_big_file = contest_tests_dir.join("01.in");
+    fs::write(&contest_big_file, &big_bytes).unwrap();
     let mut bad_verified = debug_report.clone();
     bad_verified.package_hash = hash_now.clone();
     bad_verified.mode = xcpc_judge::BuildMode::Verify;
@@ -3020,11 +3063,9 @@ fn cli_check_build_and_freeze_stage_profiles() {
         fastest_tle_time_ms: Some(500),
         ..Default::default()
     };
-    fs::write(
-        &verified_path,
-        serde_json::to_vec_pretty(&bad_verified).unwrap(),
-    )
-    .unwrap();
+    let bad_verified_bytes = serde_json::to_vec_pretty(&bad_verified).unwrap();
+    fs::write(&verified_path, &bad_verified_bytes).unwrap();
+    fs::write(&contest_verified_path, &bad_verified_bytes).unwrap();
 
     let san_path = xcpc_judge::sanitizer_report_path_for(&ws, "stage-cli");
     let san_fail = xcpc_judge::SanitizerReport {
@@ -3103,6 +3144,7 @@ fn cli_check_build_and_freeze_stage_profiles() {
 
     // 5. Resolve all release issues -> release check and `contest freeze --strict` exit 0.
     fs::remove_file(&big_file).unwrap();
+    fs::remove_file(&contest_big_file).unwrap();
     ws.write(
         "problems/stage-cli/solutions/alt.cpp",
         b"int main() { return 0; }\n",
@@ -3138,11 +3180,9 @@ fn cli_check_build_and_freeze_stage_profiles() {
         message: "ok".to_owned(),
         file: None,
     }];
-    fs::write(
-        &verified_path,
-        serde_json::to_vec_pretty(&clean_verified).unwrap(),
-    )
-    .unwrap();
+    let clean_verified_bytes = serde_json::to_vec_pretty(&clean_verified).unwrap();
+    fs::write(&verified_path, &clean_verified_bytes).unwrap();
+    fs::write(&contest_verified_path, &clean_verified_bytes).unwrap();
 
     let mut san_ok = san_fail;
     san_ok.package_hash = clean_hash;
