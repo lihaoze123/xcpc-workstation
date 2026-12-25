@@ -44,18 +44,18 @@ XCPC Workstation 内置完整的题目构建、数据校验与多平台导出管
 - **开发态（默认）**：支持通过 `--tests` 与 `--solutions` 仅运行局部测试点或指定解法，快速迭代生成器与代码；部分非阻断项（如尚未补齐自测用例、标程耗时超过时限一半）以警告呈现，且局部运行不会擦除上次全量矩阵的其余单元格（未重跑的单元格自动标记为过期）。
 - **严格验收（`--strict`）**：禁止子集过滤，强制全量执行「所有测试点 × 所有解法」，所有硬门禁（编译、校验器与自测、自定义评测器自测、OI 子任务结构、全部测试点通过校验器、全部解法符合预期、标程最慢用时不超过时限 50%）必须全部通过，才会写入持久化验收报告 `build/problems/<slug>/verified_report.json`。
 
-!!! info "比赛覆写限制的独立验收上下文"
-    若比赛条目在 `contest.toml` 中覆写了题目的时间或内存限制，传入 `--contest <contest_id>` 可在该比赛的有效限制下独立执行严格验收，验收报告单独存为 `verified_report.t<ms>-m<kib>.json`，不会污染题库本身的验收状态。
+!!! info "比赛作用域的独立构建与验收"
+    传入 `--contest <contest_id>` 后，构建引擎会按该比赛在 `contest.toml` 中生效的时间与内存限制执行严格验收，并将 `verified_report.json` 与 `tests/` 写入 `build/contests/<contest_id>/<label>/`，与题库独立构建目录 `build/problems/<slug>/` 隔离。
 
 ### 「动静分离」原则
 
 XCPC Workstation 严格区分**静态检查/出版/导出**与**动态编译/执行**：
 
 - **静态操作零执行**：`xcpc check`、`xcpc package inspect`、比赛定稿（`freeze`）以及 OJ 数据包导出（`xcpc export`）**绝不**编译或执行任何 C++ 代码。
-- **基于内容哈希的新鲜度判定**：系统对 `problem.toml`、校验器、评测器、交互器、交互库 `grader/`（含头文件与样例交互库）、`generators/`、`solutions/`、`samples/`、`tests/` 及自定义 `testlib.h` 计算确定性 SHA-256 哈希 `package_hash`，并与 `verified_report.json` 比对；同时校验磁盘上已构建的 `tests/` 文件是否与 `verified_report.json` 中记录的 `test_outputs` SHA-256 清单一致（缺失或被改动时判定为 `stale`），即时得出五种状态：
+- **基于内容哈希的新鲜度判定**：系统将当前激活的 C++ 编译器路径 `path`、版本 `version` 与目标三元组 `target`，连同 `problem.toml`、校验器、评测器、交互器、`grader/` 交互库与头文件、`generators/`、`solutions/`、`samples/`、`tests/` 及自定义 `testlib.h` 一同计入确定性 SHA-256 哈希 `package_hash`，并与 `verified_report.json` 比对；同时校验磁盘上已构建的 `tests/` 文件是否匹配 `test_outputs` 清单，以及 `compiled_deps` 中记录的本地 `#include` 头文件哈希是否一致，任一项缺失或变更即判定为 `stale`，即时得出五种状态：
   - `not_a_package`：纯题面条目（无构建包内容）
   - `verified_fresh`：最新严格验收通过，且与当前文件哈希完全一致
-  - `stale`：曾通过严格验收，但此后包内文件发生变更
+  - `stale`：曾通过严格验收，但此后包内文件、本地 `#include` 头文件、已构建测试数据或当前 C++ 编译器发生变更
   - `unverified`：尚未通过严格验收（或仅运行过开发态调试）
   - `failed`：当前文件哈希对应的最近一次构建失败
 
@@ -95,12 +95,12 @@ xcpc package build a-plus-b --tests 1,2,edge --solutions std,brute
 # 严格验收（支持一次传入多个题目 ID 顺序执行）
 xcpc package build a-plus-b tree-dp --strict
 
-# 在指定比赛的覆写限制下执行严格验收
+# 在指定比赛作用域下按生效限制执行严格验收，并写入 build/contests/<contest_id>/<label>/
 xcpc package build a-plus-b --strict --contest icpc-2026
 ```
 
 !!! tip "导出与定稿前置条件"
-    在向 DOMjudge 或 Hydro 导出数据包，或对包含构建包的比赛执行定稿前，建议先运行 `xcpc package build <id> --strict` 使题目处于 `verified_fresh` 状态。
+    导出单题 DOMjudge 或 Hydro 数据包前，需先运行 `xcpc package build <id> --strict` 使题目处于 `verified_fresh` 状态；执行比赛体检、定稿或整场 OJ 导出前，需运行 `xcpc package build <id> --strict --contest <contest_id>`。
 
 ## 深入阅读
 

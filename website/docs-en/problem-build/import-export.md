@@ -69,14 +69,14 @@ Once verified, single problems, batches, or full contests can be packaged as rea
 
 ### Static/Dynamic Separation and Verification Hash Gating
 
-`xcpc export` strictly enforces static/dynamic separation: **export never compiles or executes any C++ code**. Instead, it packages already-built test data and compiles the statement PDF on the fly using the Typst engine. Standalone problems and draft contests read from `problems/<slug>/` and `build/problems/<slug>/tests/`. Frozen contest exports read problem sources from `contests/<id>/snapshot/<label>/` and built test data from `build/contests/<id>/<label>/tests/`, scoping freshness checks to that snapshot and the contest's effective limits. Legacy frozen snapshots missing archived judge or attachment source files are rejected and must be unfrozen and refrozen before export.
+`xcpc export` strictly enforces static/dynamic separation: **export never compiles or executes any C++ code**. Instead, it packages already-built test data and compiles the statement PDF on the fly using the Typst engine. Standalone problems read sources from `problems/<slug>/` and built test data from `build/problems/<slug>/tests/`. All contest exports—both draft and frozen—read built test data from `build/contests/<id>/<label>/tests/` and scope freshness checks to that contest and its effective limits; draft contests read problem sources from `problems/<slug>/`, whereas frozen contests read problem sources from `contests/<id>/snapshot/<label>/`. Legacy frozen snapshots missing archived judge or attachment source files are rejected and must be unfrozen and refrozen before export.
 
 By default, the exporter performs a static freshness check comparing `package_hash`, `verified_report.json`, and the on-disk test output hashes:
 
 - Export is allowed only when the problem is **`verified_fresh`** (latest strict verification passed and neither package files nor built test outputs have changed since).
 - Exporting a full contest (`export <format> contest <id>`) pre-checks **every problem** within the contest's scope; if any problem fails the check, the entire export aborts cleanly without leaving partial files on disk.
 - Batch-exporting multiple problems (`export <format> problems <id1> <id2> ...`) skips unverified problems or those missing test data and reports them in the summary without interrupting the rest.
-- To bypass strict verification gating (e.g., for temporary test uploads during development), pass `--force`. Even with `--force`, built test data must already exist in the active scope (`build/problems/<slug>/tests/`, or `build/contests/<id>/<label>/tests/` for a frozen contest).
+- To bypass strict verification gating (e.g., for temporary test uploads during development), pass `--force`. Even with `--force`, built test data must already exist in the active scope: `build/problems/<slug>/tests/` for standalone problems, or `build/contests/<id>/<label>/tests/` for any contest (draft or frozen).
 
 ### CLI Usage
 

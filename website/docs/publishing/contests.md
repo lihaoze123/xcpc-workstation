@@ -30,7 +30,7 @@ label = "B"
 title = "矩阵漫步"                 # 仅覆写本场比赛中的标题
 
 [problem.limits]
-time = "2s"                       # 仅覆写本场比赛题面中的时限
+time = "2s"                       # 覆写本场比赛中的时限
 
 [problem.options.olymp-classic]
 sample-layout = "wide"            # 单题级模板参数覆写
@@ -45,7 +45,7 @@ sample-layout = "wide"            # 单题级模板参数覆写
   - 元数据：`title`、`limits`（`time` / `memory` / `input` / `output`）
   - 单题级模板参数：`[problem.options.<template>]`（如 `show-metadata`、`sample-layout`、`prob-type`）
 - **不允许覆写的范围**：**题面正文、样例与配图不可在比赛层覆写**。如果某场比赛需要修改题面或样例形成独立变体，请先在题库中复制题目（桌面端「复制题目」或 `xcpc problem duplicate <src> <new>`），再在比赛中引用新题。
-- **时限覆写的影响边界**：比赛中的 `limits` 覆写仅影响题面出版；题目构建验收默认以 `problem.toml` 自身的限制为准（也可在构建时显式传 `--contest <id>` 按比赛覆写限值测试）。
+- **时限与内存覆写的作用范围**：比赛中的 `limits` 覆写同时作用于题面出版、比赛作用域构建 `--contest <id>`、比赛验题体检、定稿以及 OJ 导出。执行比赛体检、定稿或整场 OJ 导出前，需运行 `xcpc package build <slug> --strict --contest <id>`，将验收报告与测试数据生成到 `build/contests/<id>/<label>/`。
 
 ### CLI 组卷与覆写命令
 
@@ -94,7 +94,7 @@ xcpc contest freeze spring-2026 --strict
 
 `--stage` 可选 `ready` 或 `release`，默认为 `ready`；`--strict` 等价于 `--stage release`，不可与 `--stage` 同时传入，会在定稿前额外执行整场验题体检门禁。冻结流程在 Core 层按以下步骤原子执行：
 
-1. **完整性校验**：完整编译试题册与题解册并执行 `xcpc-lint`，存在 `error` 级诊断时拒绝冻结。带题目包的题目还会校验最近一次严格验收报告的内容哈希与已构建测试文件是否一致，不暗中编译或跑数；启用 `--stage release` 或 `--strict` 时，还会要求整场验题体检通过。
+1. **完整性校验**：完整编译试题册与题解册并执行 `xcpc-lint`，存在 `error` 级诊断时拒绝冻结。带题目包的题目还会校验 `build/contests/<id>/<label>/` 下该比赛作用域的最近一次严格验收报告、内容哈希与已构建测试文件是否一致，不暗中编译或跑数；启用 `--stage release` 或 `--strict` 时，还会要求整场验题体检通过。
 2. **生成只读快照**：在 `contests/<id>/snapshot/` 中固化以下内容并写入 `frozen = true`：
    - 每道题归档到 `contests/<id>/snapshot/<label>/`，包含合并覆写后的 `problem.toml`、`statement*.md`、`editorial.md`、根目录 `*.typ` 辅助文件、评测源码（`checker*.cpp`、`validator*.cpp`、`interactor*.cpp` 与题目目录 `testlib.h`），以及 `samples/`、`assets/`、`attachments/`、`generators/`、`solutions/`、`tests/` 与 `grader/` 目录
    - 若工作区根目录存在 `testlib.h`，同步归档至 `contests/<id>/snapshot/testlib.h`
