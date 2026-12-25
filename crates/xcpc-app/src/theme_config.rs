@@ -70,12 +70,14 @@ const ALLOWED_COLOR_KEYS: &[&str] = &[
 ];
 
 #[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::JsObject))]
 pub struct ThemeColorEntryJs {
     pub key: String,
     pub value: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::JsObject))]
 pub struct ThemeOverridesJs {
     pub preset: Option<String>,
     pub light_colors: Vec<ThemeColorEntryJs>,

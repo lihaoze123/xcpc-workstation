@@ -16,9 +16,7 @@ use nsh_core::element::ImageSrc;
 use nsh_core::geometry::relative;
 use nsh_core::prelude::*;
 
-use xcpc_app::PIXELS;
-
-use crate::types::PreviewLayer;
+use xcpc_app::{PIXELS, PreviewLayer};
 
 const CROSSFADE_MS: f32 = 90.0;
 const RETIRE_DELAY_MS: u64 = 110;

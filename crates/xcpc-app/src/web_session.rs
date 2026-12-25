@@ -16,12 +16,14 @@ use xcpc_plugin::{
 
 /// Pending WebView fetch request handed off to the desktop UI thread.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::JsObject))]
 pub struct WebFetchRequestJs {
     pub id: String,
     pub plugin_id: String,
     pub url: String,
     pub method: String,
     pub headers_json: String,
+    #[cfg_attr(feature = "nsh", prop(skip_none))]
     pub body: Option<String>,
     pub timeout_ms: u32,
     pub response_type: String,

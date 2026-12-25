@@ -13,7 +13,7 @@ nsh-core.workspace = true
 nsh-base = { workspace = true, features = ["math"] }
 nsh-gpu.workspace = true
 peniko.workspace = true
-xcpc-app = { workspace = true, features = ["vello-preview"] }
+xcpc-app = { workspace = true, features = ["vello-preview", "nsh"] }
 xcpc-engine = { workspace = true, features = ["vello-preview"] }
 xcpc-agent = { workspace = true, features = ["client"] }
 xcpc-domain.workspace = true

@@ -2,7 +2,8 @@
 //!
 //! Contains all NSH-independent business orchestration, workspace/preview/plugin/snippet/TRD
 //! state machines, pixel-buffer LRU cache, cold-start snapshots, user preferences, theme
-//! overrides, and pure-Rust DTOs. Zero dependency on `nsh-core`, `nsh-base`, GTK, or QuickJS.
+//! overrides, and canonical DTOs. Zero default dependency on `nsh-core` (enabled only via
+//! the optional `nsh` feature for desktop bindings), `nsh-base`, GTK, or QuickJS.
 
 pub mod cache;
 pub mod cli_install;

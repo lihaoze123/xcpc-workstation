@@ -7,6 +7,7 @@ publish.workspace = true
 
 [features]
 vello-preview = ["xcpc-engine/vello-preview"]
+nsh = ["dep:nsh-core"]
 
 [[example]]
 name = "vello_bench"
@@ -37,6 +38,7 @@ serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
 notify.workspace = true
+nsh-core = { workspace = true, optional = true }
 
 [dev-dependencies]
 kurbo.workspace = true
