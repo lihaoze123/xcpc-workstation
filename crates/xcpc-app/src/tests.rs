@@ -199,7 +199,7 @@ fn compiled_cache_hits_and_invalidates_on_save_and_switch() {
     let saved_same = preview.save("problems/p1/statement.md".into(), md.into(), None);
     assert!(saved_same.ok, "save failed: {:?}", saved_same.error);
     assert_eq!(preview.state.revision(), rev_before_same_save);
-    assert!(preview.state.snapshot.lock().unwrap().is_some());
+    assert!(preview.state.render.snapshot.lock().unwrap().is_some());
     let after_same_save = preview.state.run(&req, 1.5, &[page_view(0)], token);
     assert!(after_same_save.error.is_none());
     assert_eq!(after_same_save.compile_ms, 0.0);
@@ -220,7 +220,7 @@ fn compiled_cache_hits_and_invalidates_on_save_and_switch() {
     let saved_diff = preview.save("problems/p1/statement.md".into(), md2.clone(), None);
     assert!(saved_diff.ok, "save failed: {:?}", saved_diff.error);
     assert_eq!(preview.state.revision(), rev_before_diff_save + 1);
-    assert!(preview.state.snapshot.lock().unwrap().is_none());
+    assert!(preview.state.render.snapshot.lock().unwrap().is_none());
     let req2 = PreviewRequest {
         text: md2,
         ..req.clone()
@@ -233,7 +233,7 @@ fn compiled_cache_hits_and_invalidates_on_save_and_switch() {
     let switched = preview.open_workspace(dir.0.display().to_string(), false);
     assert!(switched.error.is_none());
     assert_eq!(preview.state.revision(), rev_before_switch + 1);
-    assert!(preview.state.snapshot.lock().unwrap().is_none());
+    assert!(preview.state.render.snapshot.lock().unwrap().is_none());
     let after_switch = preview.state.run(&req2, 1.5, &[page_view(0)], token);
     assert!(after_switch.compile_ms > 0.0);
 }
@@ -260,7 +260,7 @@ fn fingerprints_computed_lazily_only_for_in_view_pages() {
         );
     }
     {
-        let compiler = preview.state.compiler.lock().unwrap();
+        let compiler = preview.state.render.compiler.lock().unwrap();
         let fps = &compiler.cached.as_ref().unwrap().fingerprints;
         assert_eq!(fps.len(), 5);
         assert!(fps[0].get().is_some());
@@ -278,7 +278,7 @@ fn fingerprints_computed_lazily_only_for_in_view_pages() {
     assert!(second.pages[3].layers.is_empty());
     assert!(second.pages[4].layers.is_empty());
     {
-        let compiler = preview.state.compiler.lock().unwrap();
+        let compiler = preview.state.render.compiler.lock().unwrap();
         let fps = &compiler.cached.as_ref().unwrap().fingerprints;
         assert!(fps[0].get().is_some());
         assert!(fps[1].get().is_none());
@@ -316,7 +316,7 @@ fn generation_counter_cancels_stale_run_and_mid_chunk_tiles() {
     let compiled_res = preview.state.run(&req, 1.0, &[page_view(0)], live_token);
     assert_eq!(compiled_res.pages.len(), 5);
 
-    let compiler = preview.state.compiler.lock().unwrap();
+    let compiler = preview.state.render.compiler.lock().unwrap();
     let compiled = &compiler.cached.as_ref().unwrap().compiled;
     let size = compiled.page_size(1).unwrap();
     let regions = tiles(
@@ -1617,7 +1617,7 @@ fn ui_methods_do_not_block_while_compiler_lock_is_held() {
     // Simulate an in-flight background Typst compilation by holding `compiler` lock on the
     // current thread. If ANY UI-thread bridge method attempted to lock `compiler`, it would
     // immediately deadlock here.
-    let _compiler_guard = preview.state.compiler.lock().unwrap();
+    let _compiler_guard = preview.state.render.compiler.lock().unwrap();
 
     // Fast UI queries & mutations must all complete immediately without touching `compiler`.
     let ws_info = preview.workspace();
@@ -2155,7 +2155,7 @@ fn cold_start_snapshot_roundtrips_and_invalidates_on_content_and_asset_change() 
     );
     // When compiler lock is held, save_cold_start_snapshot skips immediately without blocking.
     {
-        let _guard = preview.state.compiler.lock().unwrap();
+        let _guard = preview.state.render.compiler.lock().unwrap();
         assert!(
             !preview
                 .state
@@ -3278,7 +3278,7 @@ fn batch_task_streaming_completion_and_cancellation() {
     let rx_arc = std::sync::Arc::new(std::sync::Mutex::new(manual_rx));
     let cancel_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     {
-        let mut slot = preview.state.batch_task.lock().unwrap();
+        let mut slot = preview.state.jobs.batch_task.lock().unwrap();
         slot.task_id = 999;
         slot.running = true;
         slot.cancel_flag = Some(cancel_flag.clone());
@@ -4060,7 +4060,7 @@ fn list_templates_json_hits_cache_on_problem_edits_and_invalidates_on_template_c
     // If `list_templates_json` attempted to re-evaluate templates via `math_engine`, it would
     // deadlock here.
     {
-        let _math_guard = preview.state.math_engine.lock().unwrap();
+        let _math_guard = preview.state.render.math_engine.lock().unwrap();
         assert!(
             preview
                 .save(
@@ -5099,7 +5099,12 @@ fn companion_receiver_ingests_posted_task_and_lists_it_as_todo() {
     let _ = stream.read_to_string(&mut resp);
     assert!(resp.starts_with("HTTP/1.1 200"), "{resp}");
 
-    match app.state.companion.next_event(Duration::from_secs(5)) {
+    match app
+        .state
+        .services
+        .companion
+        .next_event(Duration::from_secs(5))
+    {
         Some(crate::companion::CompanionEvent::Received {
             problems, batch, ..
         }) => {
@@ -5606,7 +5611,7 @@ fn compiler_mutex_released_during_rasterization_export_and_snapshot() {
         let mut contended = 0u64;
         b_probe.wait();
         while !done_probe.load(Ordering::Acquire) {
-            if let Ok(_guard) = st_probe.compiler.try_lock() {
+            if let Ok(_guard) = st_probe.render.compiler.try_lock() {
                 acquired += 1;
             } else {
                 contended += 1;

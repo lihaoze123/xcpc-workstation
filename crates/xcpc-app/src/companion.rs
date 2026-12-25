@@ -288,12 +288,12 @@ impl State {
     /// become `Failed` events.
     pub(crate) fn companion_receive(&self, task: &CompanionTask) {
         let outcome = self.practice_ingest_companion(task);
-        self.companion.push(task, outcome);
+        self.services.companion.push(task, outcome);
     }
 
     /// Waits up to `timeout` for the receiver's next event, as JSON.
     pub fn companion_next_event_json(&self, timeout: Duration) -> Option<String> {
-        let ev = self.companion.next_event(timeout)?;
+        let ev = self.services.companion.next_event(timeout)?;
         serde_json::to_string(&ev).ok()
     }
 
@@ -301,11 +301,11 @@ impl State {
     pub fn companion_sync(self: &Arc<Self>) -> CompanionStatus {
         let config = self.practice_config();
         if !config.companion_enabled {
-            self.companion.stop();
-            return self.companion.status();
+            self.services.companion.stop();
+            return self.services.companion.status();
         }
         let wanted = config.effective_companion_ports();
-        let current = self.companion.status();
+        let current = self.services.companion.status();
         let same = current.running
             && current.ports.len() == wanted.len()
             && current.ports.iter().all(|p| p.ok)
@@ -313,7 +313,7 @@ impl State {
         if same {
             return current;
         }
-        self.companion.start(Arc::downgrade(self), &wanted)
+        self.services.companion.start(Arc::downgrade(self), &wanted)
     }
 }
 
