@@ -1521,6 +1521,113 @@ impl State {
     }
 }
 
+/// One change to the custom 做题 groups (see [`State::training_practice_groups_edit`]).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum PracticeGroupsEdit {
+    Create {
+        name: String,
+    },
+    Rename {
+        name: String,
+        to: String,
+    },
+    Delete {
+        name: String,
+    },
+    Move {
+        keys: Vec<String>,
+        name: Option<String>,
+    },
+}
+
+fn group_name(raw: &str) -> Result<String, (String, String)> {
+    xcpc_domain::normalize_group_name(raw).map_err(|_| {
+        (
+            "invalid_group_name".to_owned(),
+            "分组名不能为空，也不能太长。".to_owned(),
+        )
+    })
+}
+
+/// Applies one edit; names are unique and a key sits in at most one group. A move drops the
+/// groups it empties.
+pub fn apply_groups_edit(
+    groups: &mut xcpc_domain::PracticeGroups,
+    edit: PracticeGroupsEdit,
+) -> Result<(), (String, String)> {
+    let exists = |groups: &xcpc_domain::PracticeGroups, name: &str| {
+        groups.groups.iter().any(|g| g.name == name)
+    };
+    let duplicate = || ("group_exists".to_owned(), "已有同名分组。".to_owned());
+    let missing = |name: &str| ("not_found".to_owned(), format!("没有分组「{name}」。"));
+    match edit {
+        PracticeGroupsEdit::Create { name } => {
+            let name = group_name(&name)?;
+            if exists(groups, &name) {
+                return Err(duplicate());
+            }
+            groups.groups.push(xcpc_domain::PracticeGroup {
+                name,
+                keys: Vec::new(),
+            });
+        }
+        PracticeGroupsEdit::Rename { name, to } => {
+            let to = group_name(&to)?;
+            if to != name && exists(groups, &to) {
+                return Err(duplicate());
+            }
+            let g = groups
+                .groups
+                .iter_mut()
+                .find(|g| g.name == name)
+                .ok_or_else(|| missing(&name))?;
+            g.name = to;
+        }
+        PracticeGroupsEdit::Delete { name } => {
+            let before = groups.groups.len();
+            groups.groups.retain(|g| g.name != name);
+            if groups.groups.len() == before {
+                return Err(missing(&name));
+            }
+        }
+        PracticeGroupsEdit::Move { keys, name } => {
+            if let Some(name) = name.as_deref()
+                && !exists(groups, name)
+            {
+                return Err(missing(name));
+            }
+            let keys: Vec<String> = keys
+                .iter()
+                .map(|k| k.trim().to_ascii_lowercase())
+                .filter(|k| !k.is_empty())
+                .collect();
+            let mut emptied = Vec::new();
+            for g in &mut groups.groups {
+                let had = !g.keys.is_empty();
+                g.keys.retain(|k| !keys.contains(k));
+                if had && g.keys.is_empty() {
+                    emptied.push(g.name.clone());
+                }
+            }
+            if let Some(name) = name
+                && let Some(g) = groups.groups.iter_mut().find(|g| g.name == name)
+            {
+                for k in keys {
+                    if !g.keys.contains(&k) {
+                        g.keys.push(k);
+                    }
+                }
+            }
+            // A group lives only while it holds problems (Phase 11C 第六轮).
+            groups
+                .groups
+                .retain(|g| !(emptied.contains(&g.name) && g.keys.is_empty()));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2217,111 +2324,4 @@ mod tests {
             legacy_elapsed, legacy_queries, CONTEST_COUNT, batch_elapsed, batch_queries
         );
     }
-}
-
-/// One change to the custom 做题 groups (see [`State::training_practice_groups_edit`]).
-#[derive(Debug, Clone, Deserialize)]
-#[serde(tag = "op", rename_all = "snake_case")]
-pub enum PracticeGroupsEdit {
-    Create {
-        name: String,
-    },
-    Rename {
-        name: String,
-        to: String,
-    },
-    Delete {
-        name: String,
-    },
-    Move {
-        keys: Vec<String>,
-        name: Option<String>,
-    },
-}
-
-fn group_name(raw: &str) -> Result<String, (String, String)> {
-    xcpc_domain::normalize_group_name(raw).map_err(|_| {
-        (
-            "invalid_group_name".to_owned(),
-            "分组名不能为空，也不能太长。".to_owned(),
-        )
-    })
-}
-
-/// Applies one edit; names are unique and a key sits in at most one group. A move drops the
-/// groups it empties.
-pub fn apply_groups_edit(
-    groups: &mut xcpc_domain::PracticeGroups,
-    edit: PracticeGroupsEdit,
-) -> Result<(), (String, String)> {
-    let exists = |groups: &xcpc_domain::PracticeGroups, name: &str| {
-        groups.groups.iter().any(|g| g.name == name)
-    };
-    let duplicate = || ("group_exists".to_owned(), "已有同名分组。".to_owned());
-    let missing = |name: &str| ("not_found".to_owned(), format!("没有分组「{name}」。"));
-    match edit {
-        PracticeGroupsEdit::Create { name } => {
-            let name = group_name(&name)?;
-            if exists(groups, &name) {
-                return Err(duplicate());
-            }
-            groups.groups.push(xcpc_domain::PracticeGroup {
-                name,
-                keys: Vec::new(),
-            });
-        }
-        PracticeGroupsEdit::Rename { name, to } => {
-            let to = group_name(&to)?;
-            if to != name && exists(groups, &to) {
-                return Err(duplicate());
-            }
-            let g = groups
-                .groups
-                .iter_mut()
-                .find(|g| g.name == name)
-                .ok_or_else(|| missing(&name))?;
-            g.name = to;
-        }
-        PracticeGroupsEdit::Delete { name } => {
-            let before = groups.groups.len();
-            groups.groups.retain(|g| g.name != name);
-            if groups.groups.len() == before {
-                return Err(missing(&name));
-            }
-        }
-        PracticeGroupsEdit::Move { keys, name } => {
-            if let Some(name) = name.as_deref()
-                && !exists(groups, name)
-            {
-                return Err(missing(name));
-            }
-            let keys: Vec<String> = keys
-                .iter()
-                .map(|k| k.trim().to_ascii_lowercase())
-                .filter(|k| !k.is_empty())
-                .collect();
-            let mut emptied = Vec::new();
-            for g in &mut groups.groups {
-                let had = !g.keys.is_empty();
-                g.keys.retain(|k| !keys.contains(k));
-                if had && g.keys.is_empty() {
-                    emptied.push(g.name.clone());
-                }
-            }
-            if let Some(name) = name
-                && let Some(g) = groups.groups.iter_mut().find(|g| g.name == name)
-            {
-                for k in keys {
-                    if !g.keys.contains(&k) {
-                        g.keys.push(k);
-                    }
-                }
-            }
-            // A group lives only while it holds problems (Phase 11C 第六轮).
-            groups
-                .groups
-                .retain(|g| !(emptied.contains(&g.name) && g.keys.is_empty()));
-        }
-    }
-    Ok(())
 }
