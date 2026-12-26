@@ -2195,7 +2195,7 @@ capabilities = ["tool"]
     assert!(linked.is_linked);
     assert!(linked.link_target.is_some());
     let meta = std::fs::symlink_metadata(&link_path).unwrap();
-    assert!(crate::manager::is_dir_link(&meta));
+    assert!(crate::safe_fs::is_symlink_or_reparse_point(&meta));
     assert!(mgr.load_plugin("dev-link-lifecycle").is_ok());
 
     // 2. Re-linking over an existing link succeeds and keeps the source intact.
@@ -2248,12 +2248,12 @@ capabilities = ["tool"]
     std::fs::create_dir_all(mgr.plugins_dir()).unwrap();
     let link_path = mgr.plugins_dir().join("win-junction-plugin");
 
-    // 1. Create an NTFS directory junction directly and verify is_dir_link detects it.
+    // 1. Create an NTFS directory junction directly and verify is_symlink_or_reparse_point detects it.
     junction::create(&dev_dir, &link_path).unwrap();
     let meta = std::fs::symlink_metadata(&link_path).unwrap();
     assert!(
-        crate::manager::is_dir_link(&meta),
-        "is_dir_link must detect Windows NTFS directory junctions"
+        crate::safe_fs::is_symlink_or_reparse_point(&meta),
+        "is_symlink_or_reparse_point must detect Windows NTFS directory junctions"
     );
 
     // 2. Unregistered junction in plugins/ is rejected with SymlinkEscape.
@@ -6592,4 +6592,374 @@ entry = "{entry}"
             Err(PluginError::SymlinkEscape(_))
         ));
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn knowledge_pack_docs_dir_canonical_containment_rejects_escaped_parent_symlink() {
+    use std::os::unix::fs::symlink;
+
+    let tmp = tempfile::TempDir::new().unwrap();
+    let outside = tempfile::TempDir::new().unwrap();
+    let outside_docs = outside.path().join("docs");
+    std::fs::create_dir_all(&outside_docs).unwrap();
+    std::fs::write(outside_docs.join("secret.md"), "# Secret\n").unwrap();
+
+    let plugin_dir = tmp.path().join("kp-docs-escape");
+    let pack_dir = plugin_dir.join("pack");
+    std::fs::create_dir_all(&pack_dir).unwrap();
+    std::fs::write(
+        plugin_dir.join("manifest.toml"),
+        r#"id = "kp-docs-escape"
+name = "KP Docs Escape"
+version = "0.1.0"
+capabilities = ["knowledge_pack"]
+
+[[knowledge_packs]]
+id = "pack-1"
+name = "Pack 1"
+path = "pack"
+"#,
+    )
+    .unwrap();
+    // `.git` is skipped by `dir_size_checked`, so `docs_dir = ".git/docs"` exercises the
+    // canonical containment check on `docs_candidate` directly.
+    std::fs::write(
+        pack_dir.join("pack.toml"),
+        r#"pack_id = "pack-1"
+name = "Pack 1"
+version = "0.1.0"
+license = "MIT"
+docs_dir = ".git/docs"
+"#,
+    )
+    .unwrap();
+    symlink(outside.path(), pack_dir.join(".git")).unwrap();
+
+    let manifest = PluginManifest::from_file(&plugin_dir.join("manifest.toml")).unwrap();
+    let err = crate::load_knowledge_pack_from_dir(&plugin_dir, &manifest).unwrap_err();
+    assert!(
+        matches!(err, PluginError::SymlinkEscape(_)),
+        "expected SymlinkEscape when docs_dir canonicalizes outside pack dir, got {err:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_ntfs_junction_rejected_by_copy_dir_recursive() {
+    let data_dir = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("secret.txt"), "host-secret").unwrap();
+
+    // 1. External NTFS junction inside a plugin source directory must be rejected without copying.
+    let src_root = tempfile::tempdir().unwrap();
+    let src_dir = src_root.path().join("junction-copy-plugin");
+    std::fs::create_dir_all(&src_dir).unwrap();
+    std::fs::write(
+        src_dir.join("manifest.toml"),
+        r#"id = "junction-copy-plugin"
+name = "Junction Copy Plugin"
+version = "0.1.0"
+entry = "index.js"
+capabilities = ["tool"]
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        src_dir.join("index.js"),
+        "module.exports = { runTool() { return { blocks: [] }; } };",
+    )
+    .unwrap();
+    junction::create(outside.path(), src_dir.join("ext-link")).unwrap();
+
+    let mgr = PluginManager::new(data_dir.path());
+    let copy_dest = tempfile::tempdir().unwrap();
+    let direct_err = crate::manager::copy_dir_recursive(&src_dir, copy_dest.path()).unwrap_err();
+    assert!(
+        matches!(direct_err, PluginError::SymlinkEscape(_)),
+        "expected SymlinkEscape directly from copy_dir_recursive for external junction, got {direct_err:?}"
+    );
+    assert!(!copy_dest.path().join("ext-link").exists());
+
+    let err = mgr.install_from_dir(&src_dir).unwrap_err();
+    assert!(
+        matches!(err, PluginError::SymlinkEscape(_)),
+        "expected SymlinkEscape for external junction in install_from_dir, got {err:?}"
+    );
+    assert!(!mgr.plugins_dir().join("junction-copy-plugin").exists());
+
+    // 2. Cyclic NTFS junction inside a plugin source directory must fail closed without recursing.
+    let cyclic_root = tempfile::tempdir().unwrap();
+    let cyclic_dir = cyclic_root.path().join("junction-cyclic-plugin");
+    std::fs::create_dir_all(&cyclic_dir).unwrap();
+    std::fs::write(
+        cyclic_dir.join("manifest.toml"),
+        r#"id = "junction-cyclic-plugin"
+name = "Junction Cyclic Plugin"
+version = "0.1.0"
+entry = "index.js"
+capabilities = ["tool"]
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        cyclic_dir.join("index.js"),
+        "module.exports = { runTool() { return { blocks: [] }; } };",
+    )
+    .unwrap();
+    junction::create(&cyclic_dir, cyclic_dir.join("loop-back")).unwrap();
+
+    let cyclic_dest = tempfile::tempdir().unwrap();
+    let cyclic_direct_err =
+        crate::manager::copy_dir_recursive(&cyclic_dir, cyclic_dest.path()).unwrap_err();
+    assert!(
+        matches!(cyclic_direct_err, PluginError::SymlinkEscape(_)),
+        "expected SymlinkEscape directly from copy_dir_recursive for cyclic junction, got {cyclic_direct_err:?}"
+    );
+
+    let cyclic_err = mgr.install_from_dir(&cyclic_dir).unwrap_err();
+    assert!(
+        matches!(cyclic_err, PluginError::SymlinkEscape(_)),
+        "expected SymlinkEscape for cyclic junction in install_from_dir, got {cyclic_err:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_ntfs_junction_rejected_by_validate_plugin_package_limits() {
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("font.ttf"), b"fake-font").unwrap();
+
+    // 1. Junction inside plugin root rejected by walk_dir_size_checked.
+    let plugin_root = tempfile::tempdir().unwrap();
+    let manifest: PluginManifest = toml::from_str(
+        r#"id = "junction-limits-plugin"
+name = "Junction Limits Plugin"
+version = "0.1.0"
+entry = "index.js"
+capabilities = ["tool"]
+"#,
+    )
+    .unwrap();
+    std::fs::write(plugin_root.path().join("index.js"), "module.exports = {};").unwrap();
+    junction::create(outside.path(), plugin_root.path().join("linked-sub")).unwrap();
+
+    let err = crate::validate_plugin_package_limits(plugin_root.path(), &manifest).unwrap_err();
+    assert!(
+        matches!(err, PluginError::SymlinkEscape(_)),
+        "expected SymlinkEscape for inner junction in validate_plugin_package_limits, got {err:?}"
+    );
+
+    // 2. Junction directly at a declared font_dirs entry rejected.
+    let font_plugin_root = tempfile::tempdir().unwrap();
+    let font_manifest: PluginManifest = toml::from_str(
+        r#"id = "junction-font-plugin"
+name = "Junction Font Plugin"
+version = "0.1.0"
+capabilities = ["template"]
+font_dirs = ["fonts"]
+
+[[templates]]
+id = "t1"
+name = "T1"
+entry = "template.typ"
+"#,
+    )
+    .unwrap();
+    std::fs::write(font_plugin_root.path().join("template.typ"), "= Demo\n").unwrap();
+    junction::create(outside.path(), font_plugin_root.path().join("fonts")).unwrap();
+
+    let font_err =
+        crate::validate_plugin_package_limits(font_plugin_root.path(), &font_manifest).unwrap_err();
+    assert!(
+        matches!(font_err, PluginError::SymlinkEscape(_)),
+        "expected SymlinkEscape for font_dirs junction, got {font_err:?}"
+    );
+
+    // 3. Nested junction inside a regular font_dirs directory rejected by check_font_dir_sizes.
+    let nested_font_root = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(nested_font_root.path().join("fonts")).unwrap();
+    std::fs::write(nested_font_root.path().join("template.typ"), "= Demo\n").unwrap();
+    junction::create(
+        outside.path(),
+        nested_font_root.path().join("fonts").join("nested"),
+    )
+    .unwrap();
+
+    let nested_err =
+        crate::validate_plugin_package_limits(nested_font_root.path(), &font_manifest).unwrap_err();
+    assert!(
+        matches!(nested_err, PluginError::SymlinkEscape(_)),
+        "expected SymlinkEscape for nested junction in check_font_dir_sizes, got {nested_err:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_ntfs_junction_rejected_by_collect_template_pack_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("secret.txt"), "host-secret").unwrap();
+
+    let plugin_dir = tmp.path().join("junction-pack-plugin");
+    std::fs::create_dir_all(&plugin_dir).unwrap();
+    std::fs::write(
+        plugin_dir.join("manifest.toml"),
+        r#"id = "junction-pack-plugin"
+name = "Junction Pack Plugin"
+version = "0.1.0"
+capabilities = ["template"]
+
+[[templates]]
+id = "t1"
+name = "T1"
+entry = "template.typ"
+"#,
+    )
+    .unwrap();
+    std::fs::write(plugin_dir.join("template.typ"), "= Demo\n").unwrap();
+    junction::create(outside.path(), plugin_dir.join("assets")).unwrap();
+
+    let mut collected = Vec::new();
+    let direct_err =
+        crate::manager::collect_template_pack_files(&plugin_dir, &plugin_dir, &mut collected)
+            .unwrap_err();
+    assert!(
+        matches!(direct_err, PluginError::SymlinkEscape(_)),
+        "expected SymlinkEscape directly from collect_template_pack_files, got {direct_err:?}"
+    );
+
+    let out_zip = tmp.path().join("out.zip");
+    let err = crate::pack_plugin_dir(&plugin_dir, Some(&out_zip)).unwrap_err();
+    assert!(
+        matches!(err, PluginError::SymlinkEscape(_)),
+        "expected SymlinkEscape from pack_plugin_dir, got {err:?}"
+    );
+    assert!(!out_zip.exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_ntfs_junction_rejected_by_load_knowledge_pack_from_dir() {
+    let outside = tempfile::tempdir().unwrap();
+    let outside_docs = outside.path().join("docs");
+    std::fs::create_dir_all(&outside_docs).unwrap();
+    std::fs::write(outside_docs.join("secret.md"), "# Secret\n").unwrap();
+    std::fs::write(
+        outside.path().join("pack.toml"),
+        r#"pack_id = "ext-pack"
+name = "Ext Pack"
+version = "0.1.0"
+license = "MIT"
+docs_dir = "docs"
+"#,
+    )
+    .unwrap();
+
+    let manifest: PluginManifest = toml::from_str(
+        r#"id = "junction-kp-plugin"
+name = "Junction KP Plugin"
+version = "0.1.0"
+capabilities = ["knowledge_pack"]
+
+[[knowledge_packs]]
+id = "pack-1"
+name = "Pack 1"
+path = "pack"
+"#,
+    )
+    .unwrap();
+
+    // 1. Junction at knowledge_packs[].path.
+    let kp_root_1 = tempfile::tempdir().unwrap();
+    junction::create(outside.path(), kp_root_1.path().join("pack")).unwrap();
+    let err_path = crate::load_knowledge_pack_from_dir(kp_root_1.path(), &manifest).unwrap_err();
+    assert!(
+        matches!(err_path, PluginError::SymlinkEscape(_)),
+        "expected SymlinkEscape for junction at kp.path, got {err_path:?}"
+    );
+
+    // 2. Junction at docs_dir (or nested dir) inside the knowledge pack directory.
+    let kp_root_2 = tempfile::tempdir().unwrap();
+    let pack_dir_2 = kp_root_2.path().join("pack");
+    std::fs::create_dir_all(&pack_dir_2).unwrap();
+    std::fs::write(
+        pack_dir_2.join("pack.toml"),
+        r#"pack_id = "pack-1"
+name = "Pack 1"
+version = "0.1.0"
+license = "MIT"
+docs_dir = "docs"
+"#,
+    )
+    .unwrap();
+    junction::create(&outside_docs, pack_dir_2.join("docs")).unwrap();
+    let err_docs = crate::load_knowledge_pack_from_dir(kp_root_2.path(), &manifest).unwrap_err();
+    assert!(
+        matches!(err_docs, PluginError::SymlinkEscape(_)),
+        "expected SymlinkEscape for junction at docs_dir, got {err_docs:?}"
+    );
+
+    // 3. docs_dir canonicalizing outside pack root via a skipped `.git` junction parent.
+    let kp_root_3 = tempfile::tempdir().unwrap();
+    let pack_dir_3 = kp_root_3.path().join("pack");
+    std::fs::create_dir_all(&pack_dir_3).unwrap();
+    std::fs::write(
+        pack_dir_3.join("pack.toml"),
+        r#"pack_id = "pack-1"
+name = "Pack 1"
+version = "0.1.0"
+license = "MIT"
+docs_dir = ".git/docs"
+"#,
+    )
+    .unwrap();
+    junction::create(outside.path(), pack_dir_3.join(".git")).unwrap();
+    let err_escape = crate::load_knowledge_pack_from_dir(kp_root_3.path(), &manifest).unwrap_err();
+    assert!(
+        matches!(err_escape, PluginError::SymlinkEscape(_)),
+        "expected SymlinkEscape for docs_dir escaping pack dir via junction parent, got {err_escape:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_ntfs_junction_rejected_by_read_plugin_text_file_safe() {
+    let root = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("secret.toml"), "secret = true\n").unwrap();
+
+    // 1. Out-of-tree NTFS junction parent directory.
+    junction::create(outside.path(), root.path().join("ext_dir")).unwrap();
+    let err_ext = crate::safe_fs::read_plugin_text_file_safe(
+        root.path(),
+        "ext_dir/secret.toml",
+        "entry",
+        &[".toml"],
+        None,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(err_ext, PluginError::SymlinkEscape(_)),
+        "expected SymlinkEscape for out-of-tree junction in read_plugin_text_file_safe, got {err_ext:?}"
+    );
+
+    // 2. Intra-tree NTFS junction parent directory (caught by per-component reparse-point check).
+    let inner_target = root.path().join("real_inner");
+    std::fs::create_dir_all(&inner_target).unwrap();
+    std::fs::write(inner_target.join("ok.toml"), "ok = true\n").unwrap();
+    junction::create(&inner_target, root.path().join("inner_junction")).unwrap();
+
+    let err_inner = crate::safe_fs::read_plugin_text_file_safe(
+        root.path(),
+        "inner_junction/ok.toml",
+        "entry",
+        &[".toml"],
+        None,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(err_inner, PluginError::SymlinkEscape(_)),
+        "expected SymlinkEscape for intra-tree junction in read_plugin_text_file_safe, got {err_inner:?}"
+    );
 }

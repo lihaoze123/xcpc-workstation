@@ -335,7 +335,7 @@ fn dir_size_checked(dir: &Path, root: &Path, limit: u64, total: &mut u64) -> Res
         }
         let path = entry.path();
         let meta = std::fs::symlink_metadata(&path)?;
-        if meta.file_type().is_symlink() {
+        if crate::safe_fs::is_symlink_or_reparse_point(&meta) {
             return Err(PluginError::SymlinkEscape(format!(
                 "symlink not permitted in knowledge pack dir: {}",
                 path.display()
@@ -360,7 +360,7 @@ fn has_license_file(pack_dir: &Path) -> Result<bool> {
     for candidate in ["LICENSE", "LICENSE.md", "LICENSE.txt"] {
         let path = pack_dir.join(candidate);
         if let Ok(meta) = std::fs::symlink_metadata(&path) {
-            if meta.file_type().is_symlink() {
+            if crate::safe_fs::is_symlink_or_reparse_point(&meta) {
                 return Err(PluginError::SymlinkEscape(format!(
                     "knowledge pack license file '{candidate}' cannot be a symlink"
                 )));
@@ -406,7 +406,7 @@ pub fn load_knowledge_pack_from_dir(
                 kp.id, kp.path
             ))
         })?;
-        if meta.file_type().is_symlink() {
+        if crate::safe_fs::is_symlink_or_reparse_point(&meta) {
             return Err(PluginError::SymlinkEscape(format!(
                 "knowledge_packs['{}'] path '{}' cannot be a symlink",
                 kp.id, kp.path
@@ -431,7 +431,7 @@ pub fn load_knowledge_pack_from_dir(
                     kp.id, kp.path
                 ))
             })?;
-            if pack_toml_meta.file_type().is_symlink() {
+            if crate::safe_fs::is_symlink_or_reparse_point(&pack_toml_meta) {
                 return Err(PluginError::SymlinkEscape(format!(
                     "knowledge_packs['{}'] pack.toml cannot be a symlink",
                     kp.id
@@ -469,7 +469,7 @@ pub fn load_knowledge_pack_from_dir(
 
             let docs_candidate = canon.join(&pack_meta.docs_dir);
             if let Ok(docs_meta) = std::fs::symlink_metadata(&docs_candidate) {
-                if docs_meta.file_type().is_symlink() {
+                if crate::safe_fs::is_symlink_or_reparse_point(&docs_meta) {
                     return Err(PluginError::SymlinkEscape(format!(
                         "knowledge_packs['{}'] docs_dir '{}' cannot be a symlink",
                         kp.id, pack_meta.docs_dir
@@ -478,6 +478,13 @@ pub fn load_knowledge_pack_from_dir(
                 if !docs_meta.is_dir() {
                     return Err(PluginError::InvalidPackage(format!(
                         "knowledge_packs['{}'] docs_dir '{}' must be a directory",
+                        kp.id, pack_meta.docs_dir
+                    )));
+                }
+                let docs_canon = std::fs::canonicalize(&docs_candidate)?;
+                if !docs_canon.starts_with(&canon) {
+                    return Err(PluginError::SymlinkEscape(format!(
+                        "knowledge_packs['{}'] docs_dir '{}' escapes knowledge pack directory",
                         kp.id, pack_meta.docs_dir
                     )));
                 }

@@ -2,6 +2,22 @@ use std::path::{Component, Path};
 
 use crate::error::{PluginError, Result};
 
+/// Returns `true` if `meta` represents a symlink on any platform or a Windows NTFS reparse point
+/// (such as a directory junction or mount point, where `file_type().is_symlink()` returns `false`).
+pub(crate) fn is_symlink_or_reparse_point(meta: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        meta.file_type().is_symlink()
+            || (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+    }
+    #[cfg(not(windows))]
+    {
+        meta.file_type().is_symlink()
+    }
+}
+
 fn format_allowed_extensions(allowed_extensions: &[&str]) -> String {
     match allowed_extensions {
         [] => String::new(),
@@ -62,7 +78,7 @@ pub(crate) fn read_plugin_text_file_safe(
                         "failed to read {field_name} '{rel_path}': {e}"
                     ))
                 })?;
-                if meta.file_type().is_symlink() {
+                if is_symlink_or_reparse_point(&meta) {
                     return Err(PluginError::SymlinkEscape(format!(
                         "{field_name} '{rel_path}' contains a symlink"
                     )));
