@@ -891,16 +891,16 @@ function CompileFlagsModal() {
   };
 
   const stdItems = computed(() => [
-    { id: "inherit", label: t("bench.compileFlagsInherit") },
-    { id: "c++17", label: "C++17" },
-    { id: "c++20", label: "C++20" },
-    { id: "c++23", label: "C++23" },
+    { value: "inherit", label: t("bench.compileFlagsInherit") },
+    { value: "c++17", label: "C++17" },
+    { value: "c++20", label: "C++20" },
+    { value: "c++23", label: "C++23" },
   ]);
 
   const triItems = computed(() => [
-    { id: "inherit", label: t("bench.compileFlagsInherit") },
-    { id: "on", label: t("bench.compileFlagsOn") },
-    { id: "off", label: t("bench.compileFlagsOff") },
+    { value: "inherit", label: t("bench.compileFlagsInherit") },
+    { value: "on", label: t("bench.compileFlagsOn") },
+    { value: "off", label: t("bench.compileFlagsOff") },
   ]);
 
   const save = () => {

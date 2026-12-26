@@ -63,6 +63,7 @@ import {
   goSettings,
   hasWorkspace,
   info,
+  loadPrefs,
   notifyPluginsChanged,
   openError,
   openGetMore,
@@ -1204,9 +1205,9 @@ export function ToolchainPane(props: ToolchainPaneProps = {}) {
   const compileError = signal<string | null>(null);
 
   const cppStdItems = [
-    { id: "c++17", label: "C++17" },
-    { id: "c++20", label: "C++20" },
-    { id: "c++23", label: "C++23" },
+    { value: "c++17", label: "C++17" },
+    { value: "c++20", label: "C++20" },
+    { value: "c++23", label: "C++23" },
   ];
 
   const dirtyCompileDefaults = () =>
