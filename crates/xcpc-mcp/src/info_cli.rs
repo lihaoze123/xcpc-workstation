@@ -9,11 +9,11 @@ use std::sync::Arc;
 use clap::Subcommand;
 use serde_json::json;
 use xcpc_info::{
-    BoardContestQuery, BoardRuleSet, BoardRunStatus, CustomNavInput, DB_FILENAME, FeedQuery,
-    InfoError, InfoService, LocalizedText as InfoLocalizedText, NavEntry, NavQuery, SourceKind,
-    StandingsOptions, WikiSearchQuery, compute_standings,
+    BoardContestQuery, BoardRuleSet, BoardRunStatus, CustomNavInput, FeedQuery, InfoError,
+    LocalizedText as InfoLocalizedText, NavEntry, NavQuery, SourceKind, StandingsOptions,
+    WikiSearchQuery, compute_standings,
 };
-use xcpc_plugin::{PluginManager, SystemKeyringStore, UreqHttpClient};
+use xcpc_plugin::{SystemKeyringStore, UreqHttpClient};
 
 use crate::{Cli, Fatal, open_workspace_optional, resolve_data_dir};
 
@@ -558,12 +558,8 @@ pub(crate) fn run_info(cli: &Cli, action: &InfoCommand) -> Result<ExitCode, Fata
         return Err(xcpc_storage::Error::ReadOnly.into());
     }
     let data_dir = resolve_data_dir()?;
-    let mut svc = if cli.read_only {
-        InfoService::open_read_only_or_empty(data_dir.join(DB_FILENAME)).map_err(info_fatal)?
-    } else {
-        InfoService::open(data_dir.join(DB_FILENAME)).map_err(info_fatal)?
-    };
-    let pm = PluginManager::new(&data_dir);
+    let (mut svc, pm) =
+        xcpc_app::info::open_info_context(&data_dir, cli.read_only).map_err(info_fatal)?;
 
     match action {
         InfoCommand::Sources { action } => match action {
@@ -1355,18 +1351,18 @@ pub(crate) fn run_info(cli: &Cli, action: &InfoCommand) -> Result<ExitCode, Fata
             }
         },
         InfoCommand::Vp { action } => {
-            let ws = open_workspace_optional(cli)?;
-            if let Some(ref w) = ws
-                && !w.is_read_only()
-            {
-                let info_db_path = data_dir.join(DB_FILENAME);
-                let _ = xcpc_app::vp_store::migrate_legacy_vp_sessions(w, &info_db_path, &[]);
-            }
+            let ws = open_workspace_optional(cli)?.ok_or_else(|| Fatal {
+                code: "no_workspace",
+                message: "VP sessions require an open workspace (pass `-w <dir>` or run inside a workspace)".to_owned(),
+                human: None,
+                exit_code: 2,
+            })?;
             let vp_fatal = |(code, message): (String, String)| -> Fatal {
                 let static_code: &'static str = match code.as_str() {
                     "read_only" => "read_only",
                     "not_found" => "not_found",
                     "validation" => "validation",
+                    "no_workspace" => "no_workspace",
                     _ => "vp_error",
                 };
                 Fatal {
@@ -1389,7 +1385,7 @@ pub(crate) fn run_info(cli: &Cli, action: &InfoCommand) -> Result<ExitCode, Fata
                             None => BoardRuleSet::Original,
                         };
                     let session = xcpc_app::vp_store::start_vp(
-                        ws.as_ref(),
+                        &ws,
                         &svc,
                         contest_id,
                         team,
@@ -1421,7 +1417,7 @@ pub(crate) fn run_info(cli: &Cli, action: &InfoCommand) -> Result<ExitCode, Fata
                     at,
                 } => {
                     let parsed_status = BoardRunStatus::from_str(status).map_err(info_fatal)?;
-                    let session = xcpc_app::vp_store::get_vp_session(ws.as_ref(), &svc, session_id)
+                    let session = xcpc_app::vp_store::get_vp_session(&ws, session_id)
                         .map_err(vp_fatal)?
                         .ok_or_else(|| Fatal {
                             code: "not_found",
@@ -1455,8 +1451,7 @@ pub(crate) fn run_info(cli: &Cli, action: &InfoCommand) -> Result<ExitCode, Fata
                         .map(|m| m.saturating_mul(60))
                         .unwrap_or(session.elapsed_seconds);
                     let run = xcpc_app::vp_store::add_vp_run(
-                        ws.as_ref(),
-                        &svc,
+                        &ws,
                         session_id,
                         problem_index,
                         timestamp_seconds,
@@ -1486,7 +1481,7 @@ pub(crate) fn run_info(cli: &Cli, action: &InfoCommand) -> Result<ExitCode, Fata
                     Ok(ExitCode::SUCCESS)
                 }
                 InfoVpCommand::Finish { session_id } => {
-                    let session = xcpc_app::vp_store::get_vp_session(ws.as_ref(), &svc, session_id)
+                    let session = xcpc_app::vp_store::get_vp_session(&ws, session_id)
                         .map_err(vp_fatal)?
                         .ok_or_else(|| Fatal {
                             code: "not_found",
@@ -1503,13 +1498,10 @@ pub(crate) fn run_info(cli: &Cli, action: &InfoCommand) -> Result<ExitCode, Fata
                         Arc::new(SystemKeyringStore::new()),
                     )
                     .map_err(info_fatal)?;
-                    let summary =
-                        xcpc_app::vp_store::finish_vp(ws.as_ref(), &svc, session_id, None)
-                            .map_err(vp_fatal)?;
-                    if let Some(ref w) = ws
-                        && !w.is_read_only()
-                    {
-                        let _ = xcpc_app::practice::record_vp_acs(&svc, w, session_id);
+                    let summary = xcpc_app::vp_store::finish_vp(&ws, &svc, session_id, None)
+                        .map_err(vp_fatal)?;
+                    if !ws.is_read_only() {
+                        let _ = xcpc_app::practice::record_vp_acs(&svc, &ws, session_id);
                     }
                     if cli.json {
                         println!(
@@ -1544,13 +1536,9 @@ pub(crate) fn run_info(cli: &Cli, action: &InfoCommand) -> Result<ExitCode, Fata
                     Ok(ExitCode::SUCCESS)
                 }
                 InfoVpCommand::List { contest, limit } => {
-                    let sessions = xcpc_app::vp_store::list_vp_sessions(
-                        ws.as_ref(),
-                        &svc,
-                        contest.as_deref(),
-                        *limit,
-                    )
-                    .map_err(vp_fatal)?;
+                    let sessions =
+                        xcpc_app::vp_store::list_vp_sessions(&ws, contest.as_deref(), *limit)
+                            .map_err(vp_fatal)?;
                     if cli.json {
                         println!(
                             "{}",

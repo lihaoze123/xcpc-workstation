@@ -92,8 +92,6 @@ jobs:
             const { owner, repo } = context.repo;
             const TARGET_REFS = ['refs/heads/main', 'refs/heads/dev'];
             const PROTECTED_PREFIXES = [
-              'v0-rust-release-',
-              'release-',
               'xcpc-bundled-fonts-',
               'xcpc-ci-cjk-fonts-',
               'nsh-',
@@ -110,24 +108,43 @@ jobs:
               if (!key || !key.startsWith('v0-rust-')) {
                 return true;
               }
-              if (key.includes('release-')) {
-                return true;
-              }
               return PROTECTED_PREFIXES.some((prefix) => key.startsWith(prefix));
             }
 
             function extractJobPrefix(key) {
+              const normalized = key.replace(/^v0-rust-opt1-[0-9a-f]{8,}-/i, 'v0-rust-');
               for (const prefix of KNOWN_JOB_PREFIXES) {
-                if (key === prefix || key.startsWith(`${prefix}-`)) {
+                if (normalized === prefix || normalized.startsWith(`${prefix}-`)) {
                   return prefix;
                 }
               }
-              const match = key.match(/^(v0-rust-.+?)-[0-9a-f]{8,}(?:-|$)/i);
-              return match ? match[1] : key;
+              const match = normalized.match(/^(v0-rust-.+?)-[0-9a-f]{8,}(?:-|$)/i);
+              return match ? match[1] : normalized;
             }
 
             let totalDeleted = 0;
             let totalFreedBytes = 0;
+
+            async function deleteCache(ref, cache, label) {
+              try {
+                await github.rest.actions.deleteActionsCacheById({
+                  owner,
+                  repo,
+                  cache_id: cache.id,
+                });
+                totalDeleted += 1;
+                totalFreedBytes += cache.size_in_bytes || 0;
+                core.info(
+                  `[${ref}] Deleted ${label}: #${cache.id} (${cache.key}, created ${cache.created_at}, ${((cache.size_in_bytes || 0) / (1024 * 1024)).toFixed(1)} MiB)`
+                );
+              } catch (err) {
+                if (err.status === 404) {
+                  core.info(`[${ref}] Cache #${cache.id} (${cache.key}) already deleted.`);
+                  return;
+                }
+                throw err;
+              }
+            }
 
             for (const ref of TARGET_REFS) {
               const caches = await github.paginate(
@@ -140,6 +157,10 @@ jobs:
                 const key = cache.key || '';
                 if (isProtectedKey(key)) {
                   core.info(`[${ref}] Skipping protected/non-CI cache #${cache.id}: ${key}`);
+                  continue;
+                }
+                if (key.startsWith('v0-rust-release-')) {
+                  await deleteCache(ref, cache, 'legacy release cache');
                   continue;
                 }
                 const prefix = extractJobPrefix(key);
@@ -161,24 +182,7 @@ jobs:
                 );
 
                 for (const stale of superseded) {
-                  try {
-                    await github.rest.actions.deleteActionsCacheById({
-                      owner,
-                      repo,
-                      cache_id: stale.id,
-                    });
-                    totalDeleted += 1;
-                    totalFreedBytes += stale.size_in_bytes || 0;
-                    core.info(
-                      `[${ref}] Deleted superseded cache for ${prefix}: #${stale.id} (${stale.key}, created ${stale.created_at}, ${((stale.size_in_bytes || 0) / (1024 * 1024)).toFixed(1)} MiB)`
-                    );
-                  } catch (err) {
-                    if (err.status === 404) {
-                      core.info(`[${ref}] Cache #${stale.id} (${stale.key}) already deleted.`);
-                      continue;
-                    }
-                    throw err;
-                  }
+                  await deleteCache(ref, stale, `superseded cache for ${prefix}`);
                 }
               }
             }

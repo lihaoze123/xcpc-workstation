@@ -2,7 +2,7 @@ use nsh_core::JsonValue;
 use nsh_core::element::{JsValue, TsTypes};
 use xcpc_domain::Patch;
 
-use crate::types::{ContestMetaPatchJs, OverridePatchJs, ProblemMetaPatchJs};
+use xcpc_app::{ContestMetaPatchJs, OverridePatchJs, ProblemMetaPatchJs};
 
 #[test]
 fn tristate_patch_types_declare_valid_ts_interfaces_and_decode_keep_clear_set() {

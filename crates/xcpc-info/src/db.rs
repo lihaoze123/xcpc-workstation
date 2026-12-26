@@ -8,10 +8,7 @@ use rusqlite::{
 };
 use url::Url;
 
-use crate::board_model::{
-    BoardContestMeta, BoardContestQuery, BoardContestSummary, BoardMedal, BoardRuleSet,
-    BoardRunStatus, VpRun, VpSession,
-};
+use crate::board_model::{BoardContestMeta, BoardContestQuery, BoardContestSummary};
 use crate::date::now_unix_secs;
 use crate::error::{InfoError, Result};
 use crate::model::{
@@ -27,7 +24,7 @@ use crate::wiki_model::{
 };
 
 pub const DB_FILENAME: &str = "info.db";
-pub const SCHEMA_VERSION: i32 = 12;
+pub const SCHEMA_VERSION: i32 = 13;
 
 const MIGRATION_V7_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS wiki_doc_registry (
@@ -71,18 +68,18 @@ const MIGRATION_V8_SQL: &str = "ALTER TABLE board_contests DROP COLUMN category;
 const MIGRATION_V9_SQL: &str =
     "UPDATE info_items SET published_at = NULL WHERE published_at = fetched_at;";
 
-/// Phase 10: OJ bindings moved to the workspace (`training/bindings.json`); VP results go to
-/// training automatically, so the per-session sync marker is gone too.
-const MIGRATION_V10_DROPPED_VP_COLUMNS: [&str; 2] = ["oj_bindings_json", "synced_workspace"];
-
-/// Phase 10 §4.5: notes moved to the workspace (`notes/`); wiki and VP notes are dropped as they
-/// are, without conversion.
+/// Phase 10 §4.5: notes moved to the workspace (`notes/`); wiki notes are dropped as they are.
 const MIGRATION_V11_SQL: &str = "DROP TABLE IF EXISTS wiki_notes;";
-const MIGRATION_V11_DROPPED_VP_COLUMNS: [&str; 1] = ["notes_md"];
 
 /// Persist per-problem on-site solve counts alongside cached board metadata so practice views
 /// do not need to decompress `.json.gz` board archives on steady-state loads.
 const MIGRATION_V12_SQL: &str = "ALTER TABLE board_contests ADD COLUMN solved_counts_json TEXT;";
+
+/// VP sessions and runs are stored exclusively in workspace JSON (`training/vp/*.json`).
+const MIGRATION_V13_SQL: &str = r#"
+DROP TABLE IF EXISTS vp_runs;
+DROP TABLE IF EXISTS vp_sessions;
+"#;
 
 const MIGRATION_V5_SQL: &str = "ALTER TABLE info_sources ADD COLUMN filter_json TEXT;";
 
@@ -102,37 +99,6 @@ CREATE TABLE IF NOT EXISTS board_contests (
     data_blob_path    TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_board_contests_source ON board_contests(source_id, year DESC);
-
-CREATE TABLE IF NOT EXISTS vp_sessions (
-    id                TEXT PRIMARY KEY,
-    contest_id        TEXT NOT NULL,
-    contest_title     TEXT NOT NULL,
-    team_name         TEXT NOT NULL,
-    started_at        INTEGER NOT NULL,
-    ended_at          INTEGER,
-    elapsed_seconds   INTEGER NOT NULL DEFAULT 0,
-    apply_freeze      INTEGER NOT NULL DEFAULT 1,
-    rule_set          TEXT NOT NULL DEFAULT 'original',
-    oj_bindings_json  TEXT NOT NULL DEFAULT '[]',
-    final_rank        INTEGER,
-    final_medal       TEXT,
-    solved_count      INTEGER NOT NULL DEFAULT 0,
-    penalty_minutes   INTEGER NOT NULL DEFAULT 0,
-    notes_md          TEXT NOT NULL DEFAULT '',
-    synced_workspace  TEXT
-);
-CREATE INDEX IF NOT EXISTS idx_vp_sessions_started ON vp_sessions(started_at DESC);
-
-CREATE TABLE IF NOT EXISTS vp_runs (
-    id                TEXT PRIMARY KEY,
-    session_id        TEXT NOT NULL REFERENCES vp_sessions(id) ON DELETE CASCADE,
-    problem_index     INTEGER NOT NULL,
-    timestamp_seconds INTEGER NOT NULL,
-    status            TEXT NOT NULL,
-    source            TEXT NOT NULL,
-    external_run_id   TEXT
-);
-CREATE INDEX IF NOT EXISTS idx_vp_runs_session ON vp_runs(session_id, timestamp_seconds);
 "#;
 
 const MIGRATION_V1_SQL: &str = r#"
@@ -413,29 +379,9 @@ impl InfoDb {
             }
             Ok(())
         })?;
-        self.run_migration_step(&mut version, 10, |tx| {
-            let existing: Vec<String> = tx
-                .prepare("SELECT name FROM pragma_table_info('vp_sessions')")?
-                .query_map([], |row| row.get(0))?
-                .collect::<rusqlite::Result<_>>()?;
-            for column in MIGRATION_V10_DROPPED_VP_COLUMNS {
-                if existing.iter().any(|c| c == column) {
-                    tx.execute_batch(&format!("ALTER TABLE vp_sessions DROP COLUMN {column};"))?;
-                }
-            }
-            Ok(())
-        })?;
+        self.run_migration_step(&mut version, 10, |_tx| Ok(()))?;
         self.run_migration_step(&mut version, 11, |tx| {
             tx.execute_batch(MIGRATION_V11_SQL)?;
-            let existing: Vec<String> = tx
-                .prepare("SELECT name FROM pragma_table_info('vp_sessions')")?
-                .query_map([], |row| row.get(0))?
-                .collect::<rusqlite::Result<_>>()?;
-            for column in MIGRATION_V11_DROPPED_VP_COLUMNS {
-                if existing.iter().any(|c| c == column) {
-                    tx.execute_batch(&format!("ALTER TABLE vp_sessions DROP COLUMN {column};"))?;
-                }
-            }
             Ok(())
         })?;
         self.run_migration_step(&mut version, 12, |tx| {
@@ -446,6 +392,10 @@ impl InfoDb {
             if !existing.iter().any(|c| c == "solved_counts_json") {
                 tx.execute_batch(MIGRATION_V12_SQL)?;
             }
+            Ok(())
+        })?;
+        self.run_migration_step(&mut version, 13, |tx| {
+            tx.execute_batch(MIGRATION_V13_SQL)?;
             Ok(())
         })?;
 
@@ -1986,8 +1936,8 @@ impl InfoDb {
         Ok(count)
     }
 
-    /// Deletes this source's indexed contests that are not in `keep_ids`, except contests a VP
-    /// session still refers to. Returns the cache blob paths of the deleted rows.
+    /// Deletes this source's indexed contests that are not in `keep_ids`.
+    /// Returns the cache blob paths of the deleted rows.
     pub fn prune_board_contests_for_source(
         &mut self,
         source_id: &str,
@@ -2000,7 +1950,6 @@ impl InfoDb {
                 r#"
                 SELECT id, data_blob_path FROM board_contests
                 WHERE source_id = ?1
-                  AND id NOT IN (SELECT contest_id FROM vp_sessions)
                 "#,
             )?;
             stmt.query_map(params![source_id], |row| Ok((row.get(0)?, row.get(1)?)))?
@@ -2047,7 +1996,7 @@ impl InfoDb {
     }
 
     /// Clear `data_cached_at`, `data_blob_path`, and `solved_counts_json` on all `board_contests`
-    /// and return the previous blob paths for disk cleanup. Never touches `vp_sessions` or `vp_runs`.
+    /// and return the previous blob paths for disk cleanup.
     pub fn clear_board_contest_cache_refs(&self) -> Result<Vec<String>> {
         let mut stmt = self.conn.prepare(
             "SELECT data_blob_path FROM board_contests WHERE data_blob_path IS NOT NULL",
@@ -2171,283 +2120,6 @@ impl InfoDb {
             "DELETE FROM board_contests WHERE id = ?1",
             params![contest_id],
         )?;
-        Ok(rows > 0)
-    }
-
-    // -----------------------------------------------------------------------
-    // VP Sessions & Runs Persistence (Phase 9B)
-    // -----------------------------------------------------------------------
-
-    pub fn insert_vp_session(&self, session: &VpSession) -> Result<()> {
-        self.conn.execute(
-            r#"
-            INSERT INTO vp_sessions (
-                id, contest_id, contest_title, team_name, started_at, ended_at,
-                elapsed_seconds, apply_freeze, rule_set,
-                final_rank, final_medal, solved_count, penalty_minutes
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
-            "#,
-            params![
-                session.id,
-                session.contest_id,
-                session.contest_title,
-                session.team_name,
-                session.started_at,
-                session.ended_at,
-                session.elapsed_seconds as i64,
-                i32::from(session.apply_freeze),
-                session.rule_set.as_str(),
-                session.final_rank.map(|r| r as i64),
-                session.final_medal.map(BoardMedal::as_str),
-                i64::from(session.solved_count),
-                session.penalty_minutes as i64,
-            ],
-        )?;
-        Ok(())
-    }
-
-    pub fn get_vp_session(&self, session_id: &str) -> Result<Option<VpSession>> {
-        let row = self
-            .conn
-            .query_row(
-                r#"
-                SELECT id, contest_id, contest_title, team_name, started_at, ended_at,
-                       elapsed_seconds, apply_freeze, rule_set,
-                       final_rank, final_medal, solved_count, penalty_minutes
-                FROM vp_sessions
-                WHERE id = ?1
-                "#,
-                params![session_id],
-                row_to_vp_session,
-            )
-            .optional()?;
-        match row {
-            Some(Ok(s)) => Ok(Some(s)),
-            Some(Err(e)) => Err(e),
-            None => Ok(None),
-        }
-    }
-
-    pub fn list_vp_sessions(
-        &self,
-        contest_id: Option<&str>,
-        limit: Option<usize>,
-    ) -> Result<Vec<VpSession>> {
-        let mut out = Vec::new();
-        if let Some(cid) = contest_id {
-            let mut stmt = self.conn.prepare(
-                r#"
-                SELECT id, contest_id, contest_title, team_name, started_at, ended_at,
-                       elapsed_seconds, apply_freeze, rule_set,
-                       final_rank, final_medal, solved_count, penalty_minutes
-                FROM vp_sessions
-                WHERE contest_id = ?1
-                ORDER BY started_at DESC, id DESC
-                "#,
-            )?;
-            for res in stmt.query_map(params![cid], row_to_vp_session)? {
-                out.push(res??);
-            }
-        } else {
-            let mut stmt = self.conn.prepare(
-                r#"
-                SELECT id, contest_id, contest_title, team_name, started_at, ended_at,
-                       elapsed_seconds, apply_freeze, rule_set,
-                       final_rank, final_medal, solved_count, penalty_minutes
-                FROM vp_sessions
-                ORDER BY started_at DESC, id DESC
-                "#,
-            )?;
-            for res in stmt.query_map([], row_to_vp_session)? {
-                out.push(res??);
-            }
-        }
-        if let Some(l) = limit {
-            out.truncate(l);
-        }
-        Ok(out)
-    }
-
-    pub fn update_vp_elapsed(&self, session_id: &str, elapsed_seconds: u64) -> Result<VpSession> {
-        let rows = self.conn.execute(
-            "UPDATE vp_sessions SET elapsed_seconds = ?2 WHERE id = ?1",
-            params![session_id, elapsed_seconds as i64],
-        )?;
-        if rows == 0 {
-            return Err(InfoError::NotFound(format!(
-                "VP session not found: {session_id}"
-            )));
-        }
-        self.get_vp_session(session_id)?
-            .ok_or_else(|| InfoError::NotFound(format!("VP session not found: {session_id}")))
-    }
-
-    pub fn update_vp_settings(
-        &self,
-        session_id: &str,
-        apply_freeze: Option<bool>,
-        rule_set: Option<BoardRuleSet>,
-        team_name: Option<&str>,
-    ) -> Result<VpSession> {
-        let mut session = self
-            .get_vp_session(session_id)?
-            .ok_or_else(|| InfoError::NotFound(format!("VP session not found: {session_id}")))?;
-        if let Some(af) = apply_freeze {
-            session.apply_freeze = af;
-        }
-        if let Some(rs) = rule_set {
-            session.rule_set = rs;
-        }
-        if let Some(name) = team_name {
-            let name = name.trim();
-            if name.is_empty() {
-                return Err(InfoError::Validation(
-                    "VP team name must not be empty".to_string(),
-                ));
-            }
-            session.team_name = name.to_string();
-        }
-        self.conn.execute(
-            "UPDATE vp_sessions SET apply_freeze = ?2, rule_set = ?3, team_name = ?4 WHERE id = ?1",
-            params![
-                session_id,
-                i32::from(session.apply_freeze),
-                session.rule_set.as_str(),
-                session.team_name,
-            ],
-        )?;
-        Ok(session)
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn finish_vp_session(
-        &self,
-        session_id: &str,
-        ended_at: i64,
-        elapsed_seconds: u64,
-        final_rank: Option<usize>,
-        final_medal: Option<BoardMedal>,
-        solved_count: u32,
-        penalty_minutes: u64,
-    ) -> Result<VpSession> {
-        let rows = self.conn.execute(
-            r#"
-            UPDATE vp_sessions
-            SET ended_at = ?2,
-                elapsed_seconds = ?3,
-                apply_freeze = 0,
-                final_rank = ?4,
-                final_medal = ?5,
-                solved_count = ?6,
-                penalty_minutes = ?7
-            WHERE id = ?1
-            "#,
-            params![
-                session_id,
-                ended_at,
-                elapsed_seconds as i64,
-                final_rank.map(|r| r as i64),
-                final_medal.map(BoardMedal::as_str),
-                i64::from(solved_count),
-                penalty_minutes as i64,
-            ],
-        )?;
-        if rows == 0 {
-            return Err(InfoError::NotFound(format!(
-                "VP session not found: {session_id}"
-            )));
-        }
-        self.get_vp_session(session_id)?
-            .ok_or_else(|| InfoError::NotFound(format!("VP session not found: {session_id}")))
-    }
-
-    pub fn delete_vp_session(&self, session_id: &str) -> Result<bool> {
-        let rows = self
-            .conn
-            .execute("DELETE FROM vp_sessions WHERE id = ?1", params![session_id])?;
-        Ok(rows > 0)
-    }
-
-    pub fn add_vp_run(&self, run: &VpRun) -> Result<VpRun> {
-        self.conn.execute(
-            r#"
-            INSERT INTO vp_runs (
-                id, session_id, problem_index, timestamp_seconds, status, source, external_run_id
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-            "#,
-            params![
-                run.id,
-                run.session_id,
-                run.problem_index as i64,
-                run.timestamp_seconds as i64,
-                run.status.as_str(),
-                run.source,
-                run.external_run_id,
-            ],
-        )?;
-        Ok(run.clone())
-    }
-
-    pub fn list_vp_runs(&self, session_id: &str) -> Result<Vec<VpRun>> {
-        let mut stmt = self.conn.prepare(
-            r#"
-            SELECT id, session_id, problem_index, timestamp_seconds, status, source, external_run_id
-            FROM vp_runs
-            WHERE session_id = ?1
-            ORDER BY timestamp_seconds ASC, rowid ASC
-            "#,
-        )?;
-        let mut out = Vec::new();
-        for res in stmt.query_map(params![session_id], row_to_vp_run)? {
-            out.push(res??);
-        }
-        Ok(out)
-    }
-
-    pub fn update_vp_run(
-        &self,
-        run_id: &str,
-        problem_index: Option<usize>,
-        timestamp_seconds: Option<u64>,
-        status: Option<BoardRunStatus>,
-    ) -> Result<VpRun> {
-        let existing = self
-            .conn
-            .query_row(
-                r#"
-                SELECT id, session_id, problem_index, timestamp_seconds, status, source, external_run_id
-                FROM vp_runs WHERE id = ?1
-                "#,
-                params![run_id],
-                row_to_vp_run,
-            )
-            .optional()?
-            .transpose()?
-            .ok_or_else(|| InfoError::NotFound(format!("VP run not found: {run_id}")))?;
-
-        let updated = VpRun {
-            problem_index: problem_index.unwrap_or(existing.problem_index),
-            timestamp_seconds: timestamp_seconds.unwrap_or(existing.timestamp_seconds),
-            status: status.unwrap_or(existing.status),
-            ..existing
-        };
-
-        self.conn.execute(
-            "UPDATE vp_runs SET problem_index = ?2, timestamp_seconds = ?3, status = ?4 WHERE id = ?1",
-            params![
-                updated.id,
-                updated.problem_index as i64,
-                updated.timestamp_seconds as i64,
-                updated.status.as_str(),
-            ],
-        )?;
-        Ok(updated)
-    }
-
-    pub fn delete_vp_run(&self, run_id: &str) -> Result<bool> {
-        let rows = self
-            .conn
-            .execute("DELETE FROM vp_runs WHERE id = ?1", params![run_id])?;
         Ok(rows > 0)
     }
 
@@ -2865,46 +2537,6 @@ fn row_to_board_contest(
         solved_counts,
     };
     Ok(Ok((summary, data_blob_path)))
-}
-
-fn row_to_vp_session(row: &rusqlite::Row<'_>) -> rusqlite::Result<Result<VpSession>> {
-    let rule_raw: String = row.get(8)?;
-    let rule_set = BoardRuleSet::from_str(&rule_raw).unwrap_or_default();
-    let final_rank: Option<i64> = row.get(9)?;
-    let final_medal_raw: Option<String> = row.get(10)?;
-    let final_medal = final_medal_raw
-        .as_deref()
-        .and_then(|s| BoardMedal::from_str(s).ok());
-
-    Ok(Ok(VpSession {
-        id: row.get(0)?,
-        contest_id: row.get(1)?,
-        contest_title: row.get(2)?,
-        team_name: row.get(3)?,
-        started_at: row.get(4)?,
-        ended_at: row.get(5)?,
-        elapsed_seconds: row.get::<_, i64>(6)?.max(0) as u64,
-        apply_freeze: row.get::<_, i64>(7)? != 0,
-        rule_set,
-        final_rank: final_rank.map(|r| r.max(0) as usize),
-        final_medal,
-        solved_count: row.get::<_, i64>(11)?.max(0) as u32,
-        penalty_minutes: row.get::<_, i64>(12)?.max(0) as u64,
-    }))
-}
-
-fn row_to_vp_run(row: &rusqlite::Row<'_>) -> rusqlite::Result<Result<VpRun>> {
-    let status_raw: String = row.get(4)?;
-    let status = BoardRunStatus::parse_lenient(&status_raw);
-    Ok(Ok(VpRun {
-        id: row.get(0)?,
-        session_id: row.get(1)?,
-        problem_index: row.get::<_, i64>(2)?.max(0) as usize,
-        timestamp_seconds: row.get::<_, i64>(3)?.max(0) as u64,
-        status,
-        source: row.get(5)?,
-        external_run_id: row.get(6)?,
-    }))
 }
 
 fn normalize_opt_str(v: Option<String>) -> Option<String> {

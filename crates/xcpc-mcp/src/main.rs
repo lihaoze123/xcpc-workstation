@@ -26,8 +26,7 @@ use serde_json::json;
 use xcpc_convert::publish::{self, Kind, Report, Target};
 use xcpc_domain::{
     BatchItemStatus, BatchReport, ContestMetaPatch, DiffKind, Difficulty, GroupFilter, Language,
-    LimitsPatch, OverridePatch, Patch, ProblemSource, SearchQuery, SyncedProblemStatus,
-    TrainingLogEntry, TrainingLogStatus,
+    LimitsPatch, OverridePatch, Patch, ProblemSource, SearchQuery, TrainingLogStatus,
 };
 use xcpc_engine::{Engine, FontOptions};
 use xcpc_storage::{CreateProblemOptions, Workspace, WorkspaceIndex};
@@ -2057,7 +2056,7 @@ fn run_notes(cli: &Cli, action: &NotesCommand) -> Result<ExitCode, Fatal> {
     match action {
         NotesCommand::List { tag, link } => {
             let index = ws.notes_index()?;
-            let sessions = notes_mcp::link_sessions(link.as_deref());
+            let sessions = notes_mcp::link_sessions(&ws, link.as_deref());
             let notes = xcpc_app::notes::select_notes(
                 &index,
                 "",
@@ -2237,63 +2236,6 @@ fn run_import(
     Ok(ExitCode::SUCCESS)
 }
 
-fn build_problem_export_context(
-    ws: &Workspace,
-    id: &str,
-    pdf_base64: Option<String>,
-) -> Result<xcpc_plugin::ExportContext, Fatal> {
-    let problem = ws.load_problem(id)?;
-    let metadata = serde_json::to_value(&problem.meta).unwrap_or_else(|_| json!({}));
-    let statement_md = problem
-        .statement(Language::Chinese)
-        .or_else(|| problem.statements.first())
-        .map(|s| s.file.text.clone());
-    let editorial_md = problem.editorial.as_ref().map(|e| e.text.clone());
-    let samples = problem
-        .samples
-        .iter()
-        .map(|s| xcpc_plugin::DraftSample {
-            input: s.input.clone(),
-            output: s.output.clone(),
-        })
-        .collect();
-    Ok(xcpc_plugin::ExportContext {
-        kind: "problem".to_owned(),
-        id: problem.id,
-        title: problem.meta.title,
-        metadata,
-        statement_md,
-        editorial_md,
-        samples: Some(samples),
-        pdf_base64,
-        problems: None,
-    })
-}
-
-fn build_contest_export_context(
-    ws: &Workspace,
-    id: &str,
-    pdf_base64: Option<String>,
-) -> Result<xcpc_plugin::ExportContext, Fatal> {
-    let contest = ws.load_contest(id)?;
-    let metadata = serde_json::to_value(&contest.meta).unwrap_or_else(|_| json!({}));
-    let mut problems = Vec::with_capacity(contest.meta.problems.len());
-    for item in &contest.meta.problems {
-        problems.push(build_problem_export_context(ws, &item.id, None)?);
-    }
-    Ok(xcpc_plugin::ExportContext {
-        kind: "contest".to_owned(),
-        id: contest.id,
-        title: contest.meta.name,
-        metadata,
-        statement_md: None,
-        editorial_md: None,
-        samples: None,
-        pdf_base64,
-        problems: Some(problems),
-    })
-}
-
 fn compile_export_pdf_base64(cli: &Cli, ws: &Workspace, target: &Target) -> Result<String, Fatal> {
     let mut engine = engine_with_plugins(ws, &fonts(cli));
     let (compiled, _, report) =
@@ -2434,7 +2376,7 @@ fn run_export(
                 };
                 let plugin_mounts = resolve_data_dir()
                     .ok()
-                    .map(|dir| xcpc_plugin::PluginManager::new(dir).list_plugin_template_mounts())
+                    .map(|dir| xcpc_app::plugins::list_plugin_template_mounts(&dir))
                     .unwrap_or_default();
                 let opts = xcpc_packages::ExportOjOptions {
                     format: oj_format,
@@ -2460,7 +2402,7 @@ fn run_export(
                 let output_path = out.cloned().unwrap_or_default();
                 let plugin_mounts = resolve_data_dir()
                     .ok()
-                    .map(|dir| xcpc_plugin::PluginManager::new(dir).list_plugin_template_mounts())
+                    .map(|dir| xcpc_app::plugins::list_plugin_template_mounts(&dir))
                     .unwrap_or_default();
                 let opts = xcpc_packages::ExportOjOptions {
                     format: oj_format,
@@ -2507,25 +2449,25 @@ fn run_export(
         .unwrap_or_else(|| ws.root().join("build").join("exports"));
     reject_if_inside_read_only_workspace(&ws, &out_dir)?;
 
-    let pdf_base64 = if with_pdf {
+    let pdf = if with_pdf {
         let target = match kind {
             ExportKind::Problem => Target::Problem(id.clone()),
             ExportKind::Contest => Target::Contest(id.clone()),
             ExportKind::Problems => unreachable!(),
         };
-        Some(compile_export_pdf_base64(cli, &ws, &target)?)
+        xcpc_app::plugins::ExportPdfSource::Provided(compile_export_pdf_base64(cli, &ws, &target)?)
     } else {
-        None
+        xcpc_app::plugins::ExportPdfSource::None
     };
 
     let ctx = match kind {
-        ExportKind::Problem => build_problem_export_context(&ws, id, pdf_base64)?,
-        ExportKind::Contest => build_contest_export_context(&ws, id, pdf_base64)?,
+        ExportKind::Problem => xcpc_app::plugins::build_problem_export_context(&ws, id, pdf)?,
+        ExportKind::Contest => xcpc_app::plugins::build_contest_export_context(&ws, id, pdf)?,
         ExportKind::Problems => unreachable!(),
     };
 
-    let pm = xcpc_plugin::PluginManager::new(resolve_data_dir()?);
-    let output = pm.run_exporter(plugin_id, exporter_id, &ctx)?;
+    let data_dir = resolve_data_dir()?;
+    let output = xcpc_app::plugins::run_plugin_exporter(&data_dir, plugin_id, exporter_id, &ctx)?;
     let written = xcpc_plugin::write_export_output(&ws, &output, &out_dir)?;
 
     if cli.json {
@@ -4590,8 +4532,8 @@ fn run_plugin(cli: &Cli, action: &PluginCommand) -> Result<ExitCode, Fatal> {
     }
     match action {
         PluginCommand::List => {
-            let pm = xcpc_plugin::PluginManager::new(resolve_data_dir()?);
-            let plugins = pm.list_plugins()?;
+            let data_dir = resolve_data_dir()?;
+            let plugins = xcpc_app::plugins::list_plugins(&data_dir)?;
             if cli.json {
                 let items: Vec<_> = plugins.iter().map(plugin_summary_json).collect();
                 println!(
@@ -4644,31 +4586,8 @@ fn run_plugin(cli: &Cli, action: &PluginCommand) -> Result<ExitCode, Fatal> {
             Ok(ExitCode::SUCCESS)
         }
         PluginCommand::Install { target } => {
-            let pm = xcpc_plugin::PluginManager::new(resolve_data_dir()?);
-            let candidate = std::path::Path::new(target);
-            let installed = if candidate.exists() {
-                if candidate.is_dir() {
-                    pm.install_from_dir(candidate)?
-                } else if candidate.is_file() {
-                    pm.install_from_zip(candidate)?
-                } else {
-                    return Err(xcpc_plugin::PluginError::InvalidPackage(format!(
-                        "plugin path is not a directory or file: {target}"
-                    ))
-                    .into());
-                }
-            } else if target.contains('/')
-                || target.contains('\\')
-                || target.starts_with('.')
-                || target.ends_with(".zip")
-            {
-                return Err(xcpc_plugin::PluginError::InvalidPackage(format!(
-                    "plugin path does not exist: {target}"
-                ))
-                .into());
-            } else {
-                pm.install_from_repos(target, &xcpc_plugin::UreqHttpClient::new())?
-            };
+            let data_dir = resolve_data_dir()?;
+            let installed = xcpc_app::plugins::install_plugin_target(&data_dir, target)?;
             if cli.json {
                 println!(
                     "{}",
@@ -4695,8 +4614,8 @@ fn run_plugin(cli: &Cli, action: &PluginCommand) -> Result<ExitCode, Fatal> {
             Ok(ExitCode::SUCCESS)
         }
         PluginCommand::Uninstall { id } => {
-            let pm = xcpc_plugin::PluginManager::new(resolve_data_dir()?);
-            let removed = pm.uninstall_plugin(id)?;
+            let data_dir = resolve_data_dir()?;
+            let removed = xcpc_app::plugins::uninstall_plugin(&data_dir, id)?;
             if !removed {
                 return Err(Fatal {
                     code: "PLUGIN_NOT_REMOVABLE",
@@ -4723,8 +4642,8 @@ fn run_plugin(cli: &Cli, action: &PluginCommand) -> Result<ExitCode, Fatal> {
             Ok(ExitCode::SUCCESS)
         }
         PluginCommand::Enable { id } => {
-            let pm = xcpc_plugin::PluginManager::new(resolve_data_dir()?);
-            pm.set_enabled(id, true)?;
+            let data_dir = resolve_data_dir()?;
+            xcpc_app::plugins::set_plugin_enabled(&data_dir, id, true)?;
             if cli.json {
                 println!(
                     "{}",
@@ -4741,8 +4660,8 @@ fn run_plugin(cli: &Cli, action: &PluginCommand) -> Result<ExitCode, Fatal> {
             Ok(ExitCode::SUCCESS)
         }
         PluginCommand::Disable { id } => {
-            let pm = xcpc_plugin::PluginManager::new(resolve_data_dir()?);
-            pm.set_enabled(id, false)?;
+            let data_dir = resolve_data_dir()?;
+            xcpc_app::plugins::set_plugin_enabled(&data_dir, id, false)?;
             if cli.json {
                 println!(
                     "{}",
@@ -4759,8 +4678,8 @@ fn run_plugin(cli: &Cli, action: &PluginCommand) -> Result<ExitCode, Fatal> {
             Ok(ExitCode::SUCCESS)
         }
         PluginCommand::Trust { id } => {
-            let pm = xcpc_plugin::PluginManager::new(resolve_data_dir()?);
-            pm.trust_plugin(id)?;
+            let data_dir = resolve_data_dir()?;
+            xcpc_app::plugins::trust_plugin(&data_dir, id)?;
             if cli.json {
                 println!(
                     "{}",
@@ -4777,8 +4696,8 @@ fn run_plugin(cli: &Cli, action: &PluginCommand) -> Result<ExitCode, Fatal> {
             Ok(ExitCode::SUCCESS)
         }
         PluginCommand::Export { id } => {
-            let pm = xcpc_plugin::PluginManager::new(resolve_data_dir()?);
-            let dest = pm.export_builtin_copy(id)?;
+            let data_dir = resolve_data_dir()?;
+            let dest = xcpc_app::plugins::export_builtin_plugin_copy(&data_dir, id)?;
             if cli.json {
                 println!(
                     "{}",
@@ -4896,8 +4815,8 @@ fn run_plugin(cli: &Cli, action: &PluginCommand) -> Result<ExitCode, Fatal> {
             Ok(ExitCode::SUCCESS)
         }
         PluginCommand::Link { dir } => {
-            let pm = xcpc_plugin::PluginManager::new(resolve_data_dir()?);
-            let linked = pm.link_plugin_dir(dir)?;
+            let data_dir = resolve_data_dir()?;
+            let linked = xcpc_app::plugins::link_plugin_dir(&data_dir, dir)?;
             if cli.json {
                 println!(
                     "{}",
@@ -4927,8 +4846,8 @@ fn run_plugin(cli: &Cli, action: &PluginCommand) -> Result<ExitCode, Fatal> {
             Ok(ExitCode::SUCCESS)
         }
         PluginCommand::Unlink { id } => {
-            let pm = xcpc_plugin::PluginManager::new(resolve_data_dir()?);
-            let removed = pm.unlink_plugin(id)?;
+            let data_dir = resolve_data_dir()?;
+            let removed = xcpc_app::plugins::unlink_plugin(&data_dir, id)?;
             if cli.json {
                 println!(
                     "{}",
@@ -5076,10 +4995,10 @@ fn run_plugin(cli: &Cli, action: &PluginCommand) -> Result<ExitCode, Fatal> {
             Ok(ExitCode::SUCCESS)
         }
         PluginCommand::Repo { action } => {
-            let pm = xcpc_plugin::PluginManager::new(resolve_data_dir()?);
+            let data_dir = resolve_data_dir()?;
             match action {
                 PluginRepoCommand::List => {
-                    let repos = pm.list_repos()?;
+                    let repos = xcpc_app::plugins::list_plugin_repos(&data_dir)?;
                     if cli.json {
                         println!(
                             "{}",
@@ -5103,7 +5022,7 @@ fn run_plugin(cli: &Cli, action: &PluginCommand) -> Result<ExitCode, Fatal> {
                     Ok(ExitCode::SUCCESS)
                 }
                 PluginRepoCommand::Catalog { query } => {
-                    let catalog = pm.fetch_all_repo_catalogs(&xcpc_plugin::UreqHttpClient::new())?;
+                    let catalog = xcpc_app::plugins::fetch_plugin_repo_catalogs(&data_dir)?;
                     let needle = query
                         .as_deref()
                         .map(str::trim)
@@ -5175,7 +5094,7 @@ fn run_plugin(cli: &Cli, action: &PluginCommand) -> Result<ExitCode, Fatal> {
                     Ok(ExitCode::SUCCESS)
                 }
                 PluginRepoCommand::Add { url, name } => {
-                    pm.add_repo(url, name.clone())?;
+                    xcpc_app::plugins::add_plugin_repo(&data_dir, url, name.clone())?;
                     if cli.json {
                         println!(
                             "{}",
@@ -5192,7 +5111,7 @@ fn run_plugin(cli: &Cli, action: &PluginCommand) -> Result<ExitCode, Fatal> {
                     Ok(ExitCode::SUCCESS)
                 }
                 PluginRepoCommand::Remove { url } => {
-                    let removed = pm.remove_repo(url)?;
+                    let removed = xcpc_app::plugins::remove_plugin_repo(&data_dir, url)?;
                     if cli.json {
                         println!(
                             "{}",
@@ -5215,100 +5134,56 @@ fn run_plugin(cli: &Cli, action: &PluginCommand) -> Result<ExitCode, Fatal> {
         PluginCommand::SyncWorkspace { trust } => {
             let ws = open_workspace(cli)?;
             let data_dir = resolve_data_dir()?;
-            let diff = xcpc_app::workspace_config::compute_missing_extensions(&ws, &data_dir)
-                .map_err(|msg| Fatal {
-                    code: "invalid_profile",
-                    message: msg,
-                    human: None,
-                    exit_code: 2,
+            let outcome = xcpc_app::plugins::sync_workspace_plugins(&ws, &data_dir, *trust)
+                .map_err(|err| match err {
+                    xcpc_app::plugins::WorkspacePluginSyncError::InvalidProfile(msg) => Fatal {
+                        code: "invalid_profile",
+                        message: msg,
+                        human: None,
+                        exit_code: 2,
+                    },
+                    xcpc_app::plugins::WorkspacePluginSyncError::Plugin(e) => e.into(),
                 })?;
-
-            let pm = xcpc_plugin::PluginManager::new(data_dir);
-            let mut added_repos = Vec::new();
-            for repo in &diff.missing_repos {
-                let name = (!repo.name.trim().is_empty()).then(|| repo.name.clone());
-                pm.add_repo(&repo.url, name)?;
-                added_repos.push(repo.url.clone());
-            }
-
-            let http = xcpc_plugin::UreqHttpClient::new();
-            let mut installed = Vec::new();
-            let mut trusted = Vec::new();
-            let mut pending_trust = Vec::new();
-            let mut failed: Vec<serde_json::Value> = Vec::new();
-
-            for plugin in &diff.missing_plugins {
-                match pm.install_from_repos(&plugin.id, &http) {
-                    Ok(item) => {
-                        let pid = item.manifest.id.clone();
-                        if item.pending_trust {
-                            if *trust {
-                                pm.trust_plugin(&pid)?;
-                                trusted.push(pid.clone());
-                                if !plugin.enabled {
-                                    let _ = pm.set_enabled(&pid, false);
-                                }
-                            } else {
-                                pending_trust.push(pid.clone());
-                            }
-                        } else if !plugin.enabled {
-                            let _ = pm.set_enabled(&pid, false);
-                        }
-                        installed.push(pid);
-                    }
-                    Err(e) => {
-                        failed.push(json!({
-                            "id": plugin.id,
-                            "code": e.code(),
-                            "message": e.to_string(),
-                        }));
-                    }
-                }
-            }
 
             if cli.json {
                 println!(
                     "{}",
                     serde_json::to_string_pretty(&json!({
-                        "ok": failed.is_empty(),
-                        "active": diff.active,
-                        "added_repos": added_repos,
-                        "installed": installed,
-                        "trusted": trusted,
-                        "pending_trust": pending_trust,
-                        "failed": failed,
+                        "ok": outcome.failed.is_empty(),
+                        "active": outcome.active,
+                        "added_repos": outcome.added_repos,
+                        "installed": outcome.installed,
+                        "trusted": outcome.trusted,
+                        "pending_trust": outcome.pending_trust,
+                        "failed": outcome.failed,
                     }))
                     .expect("serializable")
                 );
-            } else if !diff.active {
+            } else if !outcome.active {
                 println!("Workspace does not have .xcpc/profile.toml.");
-            } else if added_repos.is_empty() && diff.missing_plugins.is_empty() {
+            } else if outcome.added_repos.is_empty() && !outcome.had_missing_plugins {
                 println!("All workspace-declared extensions are already installed.");
             } else {
-                for url in &added_repos {
+                for url in &outcome.added_repos {
                     println!("added repo: {url}");
                 }
-                for id in &installed {
+                for id in &outcome.installed {
                     println!("installed plugin: {id}");
                 }
-                for id in &trusted {
+                for id in &outcome.trusted {
                     println!("trusted plugin: {id}");
                 }
-                if !pending_trust.is_empty() {
+                if !outcome.pending_trust.is_empty() {
                     println!(
                         "pending trust (re-run with --trust or run `xcpc plugin trust <id>`): {}",
-                        pending_trust.join(", ")
+                        outcome.pending_trust.join(", ")
                     );
                 }
-                for f in &failed {
-                    eprintln!(
-                        "failed to install {}: {}",
-                        f["id"].as_str().unwrap_or(""),
-                        f["message"].as_str().unwrap_or("")
-                    );
+                for f in &outcome.failed {
+                    eprintln!("failed to install {}: {}", f.id, f.message);
                 }
             }
-            if failed.is_empty() {
+            if outcome.failed.is_empty() {
                 Ok(ExitCode::SUCCESS)
             } else {
                 Ok(ExitCode::from(1))
@@ -5456,83 +5331,67 @@ fn run_sync(
     }
 }
 
+fn training_fatal(err: xcpc_app::training::TrainingError) -> Fatal {
+    match err {
+        xcpc_app::training::TrainingError::Storage(e) => e.into(),
+        xcpc_app::training::TrainingError::Sync(e) => e.into(),
+        xcpc_app::training::TrainingError::Invalid(message) => Fatal {
+            code: "invalid",
+            message,
+            human: None,
+            exit_code: 2,
+        },
+        xcpc_app::training::TrainingError::NotFound(message) => Fatal {
+            code: "not_found",
+            message,
+            human: None,
+            exit_code: 2,
+        },
+    }
+}
+
 fn run_training(cli: &Cli, action: &TrainingCommand) -> Result<ExitCode, Fatal> {
     match action {
         TrainingCommand::Status { problem_id, status } => {
             let ws = open_workspace(cli)?;
-            if ws.is_read_only() {
-                return Err(xcpc_storage::Error::ReadOnly.into());
-            }
-            let log_status = status.into_log_status();
-            if let Some(board) = xcpc_domain::parse_board_problem_ref(problem_id) {
-                let entry = TrainingLogEntry::for_problem(
-                    xcpc_sync::now_rfc3339_utc(),
-                    None,
-                    Some(board.clone()),
-                    log_status,
-                );
-                ws.append_training_log(&entry)?;
-                let logs = ws.read_training_logs()?;
-                let derived =
-                    xcpc_domain::resolve_manual_status(&logs, "", std::slice::from_ref(&board))
-                        .unwrap_or_default();
-                let id = format!("board:{}", board.id);
-                if cli.json {
-                    println!(
-                        "{}",
-                        serde_json::to_string_pretty(&json!({
-                            "ok": true,
-                            "problem_id": id,
-                            "recorded": log_status,
-                            "status": derived,
-                            "at": entry.at,
-                        }))
-                        .expect("serializable")
-                    );
-                } else {
-                    println!("{id}\trecorded={log_status}\tstatus={derived}");
-                }
-                return Ok(ExitCode::SUCCESS);
-            }
-            let problem = ws.load_problem(problem_id)?;
-            let entry = TrainingLogEntry::for_problem(
-                xcpc_sync::now_rfc3339_utc(),
-                Some(problem.id.clone()),
-                problem.meta.sources.first().cloned(),
-                log_status,
-            );
-            ws.append_training_log(&entry)?;
-
-            let synced = match resolve_data_dir() {
-                Ok(data_dir) => match xcpc_sync::SyncDb::open_read_only(&data_dir)? {
-                    Some(db) => db.get_problem_sync_status(&problem.meta.sources)?,
-                    None => SyncedProblemStatus::default(),
-                },
-                _ => SyncedProblemStatus::default(),
-            };
-            let derived =
-                ws.derive_problem_training_status(&problem.id, &problem.meta.sources, synced)?;
+            let data_dir = resolve_data_dir().ok();
+            let outcome = xcpc_app::training::record_problem_training_status(
+                &ws,
+                data_dir.as_deref(),
+                problem_id,
+                status.into_log_status(),
+            )
+            .map_err(training_fatal)?;
 
             if cli.json {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&json!({
+                let payload = match outcome.synced {
+                    Some(synced) => json!({
                         "ok": true,
-                        "problem_id": problem.id,
-                        "recorded": log_status,
-                        "status": derived,
+                        "problem_id": outcome.problem_id,
+                        "recorded": outcome.recorded,
+                        "status": outcome.status,
                         "synced": {
                             "ac": synced.ac,
                             "attempted": synced.attempted,
                         },
-                        "at": entry.at,
-                    }))
-                    .expect("serializable")
+                        "at": outcome.at,
+                    }),
+                    None => json!({
+                        "ok": true,
+                        "problem_id": outcome.problem_id,
+                        "recorded": outcome.recorded,
+                        "status": outcome.status,
+                        "at": outcome.at,
+                    }),
+                };
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&payload).expect("serializable")
                 );
             } else {
                 println!(
                     "{}\trecorded={}\tstatus={}",
-                    problem.id, log_status, derived
+                    outcome.problem_id, outcome.recorded, outcome.status
                 );
             }
             Ok(ExitCode::SUCCESS)
@@ -5543,8 +5402,6 @@ fn run_training(cli: &Cli, action: &TrainingCommand) -> Result<ExitCode, Fatal> 
             min_difficulty,
         } => {
             let data_dir = resolve_data_dir()?;
-            let db = xcpc_sync::SyncDb::open_read_only_or_empty(&data_dir)?;
-            let config = xcpc_sync::SyncConfig::load(&data_dir)?;
             let ws = open_workspace_optional(cli)?;
             let query = xcpc_sync::TrainingDashboardQuery {
                 window: window.into_time_window(),
@@ -5553,14 +5410,9 @@ fn run_training(cli: &Cli, action: &TrainingCommand) -> Result<ExitCode, Fatal> 
                 platform: None,
                 now_unix: None,
             };
-            let resolver = xcpc_sync::DifficultyResolver::from_data_dir(&data_dir);
-            let dashboard = xcpc_sync::compute_training_dashboard_with_resolver(
-                &db,
-                &config,
-                ws.as_ref(),
-                &query,
-                &resolver,
-            )?;
+            let dashboard =
+                xcpc_app::training::compute_training_dashboard(&data_dir, ws.as_ref(), &query)
+                    .map_err(training_fatal)?;
 
             if cli.json {
                 let mut value = serde_json::to_value(&dashboard).expect("serializable");
@@ -5576,13 +5428,13 @@ fn run_training(cli: &Cli, action: &TrainingCommand) -> Result<ExitCode, Fatal> 
         }
         TrainingCommand::Contests { platform, all } => {
             let data_dir = resolve_data_dir()?;
-            let db = xcpc_sync::SyncDb::open_read_only_or_empty(&data_dir)?;
             let query = xcpc_sync::ContestsQuery {
                 platform: platform.clone(),
                 include_finished: *all,
                 now_unix: None,
             };
-            let contests = xcpc_sync::query_contests(&db, &query)?;
+            let contests = xcpc_app::training::query_training_contests(&data_dir, &query)
+                .map_err(training_fatal)?;
 
             if cli.json {
                 println!(
@@ -5612,8 +5464,6 @@ fn run_training(cli: &Cli, action: &TrainingCommand) -> Result<ExitCode, Fatal> 
             offset,
         } => {
             let data_dir = resolve_data_dir()?;
-            let db = xcpc_sync::SyncDb::open_read_only_or_empty(&data_dir)?;
-            let resolver = xcpc_sync::DifficultyResolver::from_data_dir(&data_dir);
             let ws = open_workspace_optional(cli)?;
             let query = xcpc_sync::SubmissionsQuery {
                 by_problem: *by_problem,
@@ -5629,7 +5479,8 @@ fn run_training(cli: &Cli, action: &TrainingCommand) -> Result<ExitCode, Fatal> 
                 offset: *offset,
             };
             let page =
-                xcpc_sync::query_submissions_with_resolver(&db, ws.as_ref(), &query, &resolver)?;
+                xcpc_app::training::query_training_submissions(&data_dir, ws.as_ref(), &query)
+                    .map_err(training_fatal)?;
 
             if cli.json {
                 let mut value = serde_json::to_value(&page).expect("serializable");
@@ -5655,9 +5506,6 @@ fn run_training(cli: &Cli, action: &TrainingCommand) -> Result<ExitCode, Fatal> 
             note,
         } => {
             let ws = open_workspace(cli)?;
-            if ws.is_read_only() {
-                return Err(xcpc_storage::Error::ReadOnly.into());
-            }
             let data_dir = resolve_data_dir()?;
             let cleaned_tags: Vec<String> = tags
                 .iter()
@@ -5676,7 +5524,8 @@ fn run_training(cli: &Cli, action: &TrainingCommand) -> Result<ExitCode, Fatal> 
                 note: note.clone(),
                 ..Default::default()
             };
-            let res = xcpc_sync::log_training_record(&ws, &data_dir, None, &req)?;
+            let res = xcpc_app::training::log_training_record(&ws, &data_dir, &req)
+                .map_err(training_fatal)?;
             if cli.json {
                 let mut value = serde_json::to_value(&res).expect("serializable");
                 value["ok"] = json!(true);
@@ -5706,28 +5555,13 @@ fn run_training(cli: &Cli, action: &TrainingCommand) -> Result<ExitCode, Fatal> 
         }
         TrainingCommand::Progression { preset } => {
             let data_dir = resolve_data_dir()?;
-            let db = xcpc_sync::SyncDb::open_read_only_or_empty(&data_dir)?;
             let ws = open_workspace_optional(cli)?;
-            let (plugin_presets, plugin_overlays, plugin_sheets) =
-                xcpc_sync::load_plugin_progression_packs(&data_dir);
-            let difficulty_resolver = Some(xcpc_sync::DifficultyResolver::from_data_dir(&data_dir));
-            let opts = xcpc_sync::ProgressionOptions {
-                preset_override: preset
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned),
-                workspace_key: Some(xcpc_sync::progression_workspace_key(ws.as_ref())),
-                plugin_presets,
-                plugin_overlays,
-                plugin_sheets,
-                tz_offset_secs: Some(xcpc_sync::local_tz_offset_secs()),
-                now_unix: Some(xcpc_sync::current_unix_secs()),
-                verified_snippets_override: None,
-                difficulty_resolver,
-                ..Default::default()
-            };
-            let progression = xcpc_sync::compute_progression(&db, ws.as_ref(), &opts)?;
+            let progression = xcpc_app::training::compute_training_progression(
+                &data_dir,
+                ws.as_ref(),
+                preset.as_deref(),
+            )
+            .map_err(training_fatal)?;
 
             if cli.json {
                 let mut value = serde_json::to_value(&progression).expect("serializable");
@@ -5743,73 +5577,28 @@ fn run_training(cli: &Cli, action: &TrainingCommand) -> Result<ExitCode, Fatal> 
         }
         TrainingCommand::SkillSet { node_id, status } => {
             let ws = open_workspace(cli)?;
-            if ws.is_read_only() {
-                return Err(xcpc_storage::Error::ReadOnly.into());
-            }
-            let node_id = node_id.trim();
-            if node_id.is_empty() {
-                return Err(Fatal {
-                    code: "invalid",
-                    message: "skill node ID cannot be empty".to_owned(),
-                    human: None,
-                    exit_code: 2,
-                });
-            }
             let data_dir = resolve_data_dir()?;
-            let (plugin_presets, plugin_overlays, plugin_sheets) =
-                xcpc_sync::load_plugin_progression_packs(&data_dir);
-            let ws_config = xcpc_sync::read_progression_config(&ws)?;
-            let resolved = xcpc_sync::resolve_progression_definitions(
-                None,
-                &plugin_presets,
-                &plugin_overlays,
-                &ws_config,
-            )?;
-            let known_node = resolved.tree.nodes.iter().any(|n| n.id == node_id)
-                || plugin_presets
-                    .iter()
-                    .any(|p| p.tree.nodes.iter().any(|n| n.id == node_id));
-            if !known_node {
-                return Err(Fatal {
-                    code: "not_found",
-                    message: format!("unknown skill node '{node_id}' in active skill tree"),
-                    human: None,
-                    exit_code: 2,
-                });
-            }
-            let manual_status = status.into_manual_status();
-            xcpc_sync::set_skill_node_manual_status(&ws, node_id, manual_status)?;
-
-            let db = xcpc_sync::SyncDb::open_read_only_or_empty(&data_dir)?;
-            let difficulty_resolver = Some(xcpc_sync::DifficultyResolver::from_data_dir(&data_dir));
-            let opts = xcpc_sync::ProgressionOptions {
-                preset_override: None,
-                workspace_key: Some(xcpc_sync::progression_workspace_key(Some(&ws))),
-                plugin_presets,
-                plugin_overlays,
-                plugin_sheets,
-                tz_offset_secs: Some(xcpc_sync::local_tz_offset_secs()),
-                now_unix: Some(xcpc_sync::current_unix_secs()),
-                verified_snippets_override: None,
-                difficulty_resolver,
-                ..Default::default()
-            };
-            let progression = xcpc_sync::compute_progression(&db, Some(&ws), &opts)?;
-            let updated_node = progression.nodes.iter().find(|n| n.id == node_id).cloned();
+            let outcome = xcpc_app::training::set_skill_node_status(
+                &ws,
+                &data_dir,
+                node_id,
+                status.into_manual_status(),
+            )
+            .map_err(training_fatal)?;
 
             if cli.json {
                 println!(
                     "{}",
                     serde_json::to_string_pretty(&json!({
                         "ok": true,
-                        "node_id": node_id,
-                        "status": manual_status.to_string(),
-                        "node": updated_node,
-                        "progression": progression,
+                        "node_id": outcome.node_id,
+                        "status": outcome.status.to_string(),
+                        "node": outcome.node,
+                        "progression": outcome.progression,
                     }))
                     .expect("serializable")
                 );
-            } else if let Some(node) = updated_node {
+            } else if let Some(node) = outcome.node {
                 let suffix = if node.self_assessed {
                     " (self-assessed)"
                 } else {
@@ -5817,90 +5606,42 @@ fn run_training(cli: &Cli, action: &TrainingCommand) -> Result<ExitCode, Fatal> 
                 };
                 println!(
                     "{}\tmanual={}\tlevel={}{}",
-                    node.id, manual_status, node.level, suffix
+                    node.id, outcome.status, node.level, suffix
                 );
             } else {
-                println!("{node_id}\tmanual={manual_status}");
+                println!("{}\tmanual={}", outcome.node_id, outcome.status);
             }
             Ok(ExitCode::SUCCESS)
         }
         TrainingCommand::DomainSet { domain_id, status } => {
             let ws = open_workspace(cli)?;
-            if ws.is_read_only() {
-                return Err(xcpc_storage::Error::ReadOnly.into());
-            }
-            let domain_id = domain_id.trim();
-            if domain_id.is_empty() {
-                return Err(Fatal {
-                    code: "invalid",
-                    message: "skill domain ID cannot be empty".to_owned(),
-                    human: None,
-                    exit_code: 2,
-                });
-            }
             let data_dir = resolve_data_dir()?;
-            let (plugin_presets, plugin_overlays, plugin_sheets) =
-                xcpc_sync::load_plugin_progression_packs(&data_dir);
-            let ws_config = xcpc_sync::read_progression_config(&ws)?;
-            let resolved = xcpc_sync::resolve_progression_definitions(
-                None,
-                &plugin_presets,
-                &plugin_overlays,
-                &ws_config,
-            )?;
-            if !resolved.tree.domains.iter().any(|d| d.id == domain_id) {
-                return Err(Fatal {
-                    code: "not_found",
-                    message: format!("unknown skill domain '{domain_id}' in active skill tree"),
-                    human: None,
-                    exit_code: 2,
-                });
-            }
-            let db = xcpc_sync::SyncDb::open_read_only_or_empty(&data_dir)?;
-            let difficulty_resolver = Some(xcpc_sync::DifficultyResolver::from_data_dir(&data_dir));
-            let opts = xcpc_sync::ProgressionOptions {
-                preset_override: None,
-                workspace_key: Some(xcpc_sync::progression_workspace_key(Some(&ws))),
-                plugin_presets,
-                plugin_overlays,
-                plugin_sheets,
-                tz_offset_secs: Some(xcpc_sync::local_tz_offset_secs()),
-                now_unix: Some(xcpc_sync::current_unix_secs()),
-                verified_snippets_override: None,
-                difficulty_resolver,
-                ..Default::default()
-            };
-            let manual_status = status.into_manual_status();
-            let current_nodes = if manual_status == xcpc_domain::SkillManualStatus::Proficient {
-                Some(xcpc_sync::compute_progression(&db, Some(&ws), &opts)?.nodes)
-            } else {
-                None
-            };
-            let (_states, affected) = xcpc_sync::set_domain_skill_status(
+            let outcome = xcpc_app::training::set_domain_skill_status(
                 &ws,
-                &resolved.tree,
-                current_nodes.as_deref(),
+                &data_dir,
                 domain_id,
-                manual_status,
-            )?;
-            let progression = xcpc_sync::compute_progression(&db, Some(&ws), &opts)?;
+                status.into_manual_status(),
+            )
+            .map_err(training_fatal)?;
 
             if cli.json {
                 println!(
                     "{}",
                     serde_json::to_string_pretty(&json!({
                         "ok": true,
-                        "domain_id": domain_id,
-                        "status": manual_status.to_string(),
-                        "affected_nodes": affected,
-                        "progression": progression,
+                        "domain_id": outcome.domain_id,
+                        "status": outcome.status.to_string(),
+                        "affected_nodes": outcome.affected_nodes,
+                        "progression": outcome.progression,
                     }))
                     .expect("serializable")
                 );
             } else {
                 println!(
-                    "{domain_id}\tmanual={manual_status}\taffected={}",
-                    affected.len()
+                    "{}\tmanual={}\taffected={}",
+                    outcome.domain_id,
+                    outcome.status,
+                    outcome.affected_nodes.len()
                 );
             }
             Ok(ExitCode::SUCCESS)

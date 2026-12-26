@@ -129,34 +129,38 @@ fn main() {
     contest.meta.id = format!("{}::bench-500t-5000r", source.id);
     let contest_id = contest.meta.id.clone();
     seed_svc.ingest_plugin_board_data(&contest).unwrap();
-    let vp_session = seed_svc
-        .start_vp(
-            &contest_id,
-            "BenchVPTeam",
-            true,
-            xcpc_info::BoardRuleSet::Original,
-        )
-        .unwrap();
-    seed_svc
-        .add_vp_run(
-            &vp_session.id,
-            0,
-            900,
-            BoardRunStatus::Ac,
-            Some("manual"),
-            None,
-        )
-        .unwrap();
-    seed_svc
-        .add_vp_run(
-            &vp_session.id,
-            1,
-            2400,
-            BoardRunStatus::Ac,
-            Some("manual"),
-            None,
-        )
-        .unwrap();
+    let ws_dir = data_dir.join("ws");
+    xcpc_storage::init_workspace(&ws_dir).unwrap();
+    let ws = xcpc_storage::Workspace::open(&ws_dir, false).unwrap();
+    let vp_session = xcpc_app::vp_store::start_vp(
+        &ws,
+        &seed_svc,
+        &contest_id,
+        "BenchVPTeam",
+        true,
+        xcpc_info::BoardRuleSet::Original,
+    )
+    .unwrap();
+    xcpc_app::vp_store::add_vp_run(
+        &ws,
+        &vp_session.id,
+        0,
+        900,
+        BoardRunStatus::Ac,
+        Some("manual"),
+        None,
+    )
+    .unwrap();
+    xcpc_app::vp_store::add_vp_run(
+        &ws,
+        &vp_session.id,
+        1,
+        2400,
+        BoardRunStatus::Ac,
+        Some("manual"),
+        None,
+    )
+    .unwrap();
     drop(seed_svc);
 
     // -------------------------------------------------------------------------
@@ -187,9 +191,9 @@ fn main() {
         let _ = svc1.load_board_contest_data(&contest_id, false).unwrap();
         base_vp_reads += svc1.shared_board_cache().disk_read_count();
         let svc2 = InfoService::open(&db_path).unwrap();
-        let _ = svc2
-            .compute_vp_standings(&vp_session.id, None, None, None)
-            .unwrap();
+        let _ =
+            xcpc_app::vp_store::compute_vp_standings(&ws, &svc2, &vp_session.id, None, None, None)
+                .unwrap();
         base_vp_reads += svc2.shared_board_cache().disk_read_count();
         base_vp_times.push(start.elapsed());
     }
@@ -198,7 +202,7 @@ fn main() {
     // -------------------------------------------------------------------------
     // Post-fix: State with shared bounded BoardMemoryCache + single-load VP.
     // -------------------------------------------------------------------------
-    let state = State::new_with_sources(Some(data_dir.clone()), None, &data_dir);
+    let state = State::new_with_sources(Some(data_dir.clone()), Some(&ws_dir), &data_dir);
     // Warm up the shared cache with a single standings open (first user click).
     let warmup = state.info_get_board_standings(&contest_id, None, false, None, None, None, None);
     assert!(warmup.ok, "{:?}", warmup.error);

@@ -393,10 +393,6 @@ impl ToolDispatcher {
             .unwrap_or(20)
             .clamp(1, 100);
 
-        let db_path = resolve_info_db_path()?;
-        if db_path.exists() && !self.ws.is_read_only() {
-            let _ = xcpc_app::vp_store::migrate_legacy_vp_sessions(&self.ws, &db_path, &[]);
-        }
         let mut sessions = self
             .ws
             .list_vp_sessions()
@@ -428,9 +424,6 @@ impl ToolDispatcher {
             .filter(|s| !s.is_empty());
 
         let db_path = resolve_info_db_path()?;
-        if db_path.exists() && !self.ws.is_read_only() {
-            let _ = xcpc_app::vp_store::migrate_legacy_vp_sessions(&self.ws, &db_path, &[]);
-        }
         let file = if xcpc_storage::check_vp_session_id(&session_id).is_ok() {
             self.ws
                 .read_vp_session(&session_id)

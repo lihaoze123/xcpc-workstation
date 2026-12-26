@@ -99,6 +99,7 @@ export const en: Record<MessageKey, string> = {
   // ── Workspace Operation Error Contexts ─────────────────────────────────────
   "ctx.openWorkspace": "Open workspace",
   "ctx.newWorkspace": "New workspace",
+  "workspace.transitionBlocked": "Resolve unsaved changes or conflicts before switching or closing the workspace",
   "ctx.save": "Save",
   "ctx.saveSamples": "Save samples",
   "ctx.exportStatements": "Export Statements",

@@ -88,12 +88,12 @@ pub use practice::{
 pub use profile::{
     STARTER_WORKSPACE_INFO_TOML, STARTER_WORKSPACE_PROFILE_TOML, WORKSPACE_CACHE_DIR,
     WORKSPACE_CONFIG_SCHEMA_VERSION, WORKSPACE_INFO_REL_PATH, WORKSPACE_PROFILE_REL_PATH,
-    WORKSPACE_THEME_REL_PATH, WORKSPACE_VP_MIGRATED_REL_PATH, WorkspaceAppearanceProfile,
-    WorkspaceCustomNavEntry, WorkspaceExtensionPlugin, WorkspaceExtensionRepo,
-    WorkspaceExtensionsProfile, WorkspaceInfoConfig, WorkspaceInfoSource,
-    WorkspaceInfoSourceFilter, WorkspacePracticeProfile, WorkspaceProfile,
-    gitignore_ignores_whole_xcpc, gitignore_text_ignores_whole_xcpc, parse_workspace_info_config,
-    parse_workspace_profile, write_workspace_info_toml, write_workspace_profile_toml,
+    WORKSPACE_THEME_REL_PATH, WorkspaceAppearanceProfile, WorkspaceCustomNavEntry,
+    WorkspaceExtensionPlugin, WorkspaceExtensionRepo, WorkspaceExtensionsProfile,
+    WorkspaceInfoConfig, WorkspaceInfoSource, WorkspaceInfoSourceFilter, WorkspacePracticeProfile,
+    WorkspaceProfile, gitignore_ignores_whole_xcpc, gitignore_text_ignores_whole_xcpc,
+    parse_workspace_info_config, parse_workspace_profile, write_workspace_info_toml,
+    write_workspace_profile_toml,
 };
 pub use snippets::{
     DEFAULT_HASH_INTERVAL, SNIPPETS_HEADER_REL_PATH, snippets_header_text,

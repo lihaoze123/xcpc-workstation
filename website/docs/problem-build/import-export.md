@@ -69,14 +69,14 @@ xcpc import polygon ./regional-contest.zip --no-auto-group
 
 ### 「动静分离」与验收哈希门控
 
-`xcpc export` 严格遵守「动静分离」原则：**导出过程绝不编译或执行任何 C++ 代码**，而是直接打包已构建好的测试数据，并在打包前用 Typst 引擎实时编译题面 PDF 嵌入包内。普通单题与未冻结比赛读取 `problems/<slug>/` 与 `build/problems/<slug>/tests/`；已冻结比赛的导出直接读取 `contests/<id>/snapshot/<label>/` 与 `build/contests/<id>/<label>/tests/`，并将新鲜度校验限定在该比赛快照与有效限制范围内。若已冻结快照缺少评测源码或附件源文件，导出器会将其判定为旧版快照并拒绝导出，需先解冻再重新定稿。
+`xcpc export` 严格遵守「动静分离」原则：**导出过程绝不编译或执行任何 C++ 代码**，而是直接打包已构建好的测试数据，并在打包前用 Typst 引擎实时编译题面 PDF 嵌入包内。普通单题读取 `problems/<slug>/` 与 `build/problems/<slug>/tests/`；所有比赛导出都从 `build/contests/<id>/<label>/tests/` 读取已构建测试数据，并将新鲜度校验限定在该比赛作用域与有效限制范围内，其中草稿比赛从 `problems/<slug>/` 读取题目源码，已冻结比赛从 `contests/<id>/snapshot/<label>/` 读取题目源码。若已冻结快照缺少评测源码或附件源文件，导出器会将其判定为旧版快照并拒绝导出，需先解冻再重新定稿。
 
 默认情况下，导出器会先执行静态新鲜度检查，比对 `package_hash`、`verified_report.json` 与已落盘的测试数据哈希：
 
 - 仅当题目处于 **`verified_fresh`**，即最新严格验收通过且此后文件与已构建测试数据均未改动时才允许导出。
 - 导出整场比赛 `export <format> contest <id>` 时，会按比赛作用域预检场内**所有题目**，只要有一题未通过检查就整体中止，不会在磁盘留下残缺输出。
 - 批量导出多题 `export <format> problems <id1> <id2> ...` 时，未通过验收或缺少测试数据的题目会被记为跳过并汇总报告，不中断其余题目的导出。
-- 如确需跳过严格验收门控，可传入 `--force` 参数；即使使用 `--force`，对应作用域下仍必须已有构建好的测试数据，即 `build/problems/<slug>/tests/` 或已冻结比赛的 `build/contests/<id>/<label>/tests/`。
+- 如确需跳过严格验收门控，可传入 `--force` 参数；即使使用 `--force`，对应作用域下仍必须已有构建好的测试数据，即单题的 `build/problems/<slug>/tests/`，或草稿与已冻结比赛的 `build/contests/<id>/<label>/tests/`。
 
 ### CLI 用法
 

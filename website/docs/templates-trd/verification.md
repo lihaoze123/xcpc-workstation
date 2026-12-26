@@ -71,19 +71,20 @@ title: 三源自动验证
 
 系统为每个模板计算确定性 SHA-256 验证键（`content_hash`），包含以下全部输入：
 
+- 当前激活的 C++ 编译器路径 `path`、版本 `version` 与目标三元组 `target`
 - 自身的 `snippet.toml` 与 `code.hpp`
 - **所有传递依赖**的 `code.hpp`
 - 每一个 `[[verify]]` 对应的测试/适配器源码文件
-- 若包含 `kind = "problem"`，还包括对应题目的包内容哈希（或样例内容）
+- 若包含 `kind = "problem"`，还包括对应题目的包内容哈希或样例内容
 
 ### 四种派生状态
 
-读取状态时无需编译或执行任何代码，系统静态比对当前 `content_hash` 与 `.xcpc/snippet-verify/<slug>.json` 中记录的哈希即可即时得出：
+读取状态时无需编译或执行任何代码，系统静态比对当前 `content_hash` 与 `.xcpc/snippet-verify/<slug>.json` 中记录的哈希，并校验报告中持久化的本地 `#include` 头文件清单 `compiled_deps`，即时得出四种状态；当引用的本地头文件或当前编译器发生变化时，未传入 `--force` 的已缓存 `passed` 或 `failed` 报告都会转为 `stale`：
 
 | 状态 | 含义 |
 | :--- | :--- |
-| `passed` | 所有 `[[verify]]` 项全部通过，且当前内容哈希与缓存一致 |
-| `stale` | 曾有验证记录，但自身代码、任意上游依赖、验证脚本或关联题目数据已发生变更 |
+| `passed` | 所有 `[[verify]]` 项全部通过，当前 `content_hash` 与缓存一致，且 `compiled_deps` 记录的本地头文件未发生变更 |
+| `stale` | 曾有 `passed` 或 `failed` 验证记录，但自身代码、任意上游依赖、引用的本地头文件、验证脚本、关联题目数据或当前 C++ 编译器已发生变更 |
 | `failed` | 当前内容哈希对应的最近一次验证存在失败项（`WA` / `TLE` / `MLE` / `RE` / `CE` / `JE`） |
 | `unverified` | 从未运行过验证，或未声明任何 `[[verify]]` 条目 |
 

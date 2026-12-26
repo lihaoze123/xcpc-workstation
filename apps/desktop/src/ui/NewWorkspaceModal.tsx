@@ -10,7 +10,7 @@ import { locale, t } from "./i18n";
 import { Btn, FieldLabel, FOCUS_RING, IconBtn, Segmented, tip, TruncText } from "./kit";
 import { abbreviateHome } from "./logic";
 import { Modal } from "./Modal";
-import { adoptNewWorkspace, canHideSpace, goAuthoring, goSpace, openExampleContest, preview, setSpaceHidden, spaceHidden } from "./store";
+import { adoptNewWorkspace, canHideSpace, goAuthoring, goSpace, guardWorkspaceTransition, openExampleContest, preview, setSpaceHidden, spaceHidden } from "./store";
 import { showToast } from "./Toast";
 import { WorkspaceSkillsRow } from "./WorkspaceSkillsRow";
 import { MONO } from "./theme";
@@ -26,7 +26,7 @@ const TEMPLATE_ITEMS: readonly { value: DefaultTemplate; label: string; testID: 
   { value: "minimal", label: "minimal", testID: "new-workspace-tpl-minimal" },
 ];
 
-export function NewWorkspaceModal(props: { open: boolean; onClose: () => void }) {
+export function NewWorkspaceModal(props: { open: boolean; onClose: () => void; initialParentDir?: string }) {
   const dark = () => colorScheme() === "dark";
   const intent = signal<WorkspaceIntent>("training");
   const parentDir = signal("");
@@ -39,7 +39,7 @@ export function NewWorkspaceModal(props: { open: boolean; onClose: () => void })
   effect(() => {
     if (props.open) {
       intent.set("training");
-      parentDir.set("");
+      parentDir.set(props.initialParentDir ?? "");
       workspaceName.set("");
       selectedTemplate.set("olymp-classic");
       includeExample.set(false);
@@ -101,6 +101,10 @@ export function NewWorkspaceModal(props: { open: boolean; onClose: () => void })
     creating.set(true);
     err.set(undefined);
     try {
+      if (!guardWorkspaceTransition({ silent: true })) {
+        err.set(t("workspace.transitionBlocked"));
+        return;
+      }
       const res = example
         ? preview.initExampleWorkspace(targetPath, template, locale())
         : intent() === "training"

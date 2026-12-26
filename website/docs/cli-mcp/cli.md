@@ -149,7 +149,7 @@ title: 命令行手册（CLI）
 | :--- | :--- |
 | `xcpc package inspect <id>` | 只读查看题目构建包的文件清单（含 `grader`、`sample_grader`、`grader_headers`）、子任务配置、测试点展开与最近验收报告新鲜度 |
 | `xcpc package init <id>` | 生成题目构建脚手架（不覆盖已有文件）。支持 `--grader`（函数式交互库 `grader/`）、`--sample-grader`（配合 `--grader` 生成样例交互库 `grader/sample_grader.cpp`）、`--interactive`（交互题 `interactor.cpp`，与 `--grader` 组合生成双进程模式）、`--runs <N>`（多轮通信）、`--subtasks`（OI 子任务） |
-| `xcpc package build <ID...>` | 编译组件、生成校验数据并运行解法矩阵（存在 `grader/grader.cpp` 时自动联编）。支持 `--strict`（全量严格验收，含 `sample_grader_compile` 门禁；与 `--tests` 或 `--solutions` 同时传入时以退出码 `2` 拒绝）、`--sanitize`（隔离 ASan/UBSan 体检）、`--tests <LIST>`、`--solutions <LIST>`、`-j/--jobs <N>`、`--contest <CONTEST>`（按比赛覆写时限/内存检查） |
+| `xcpc package build <ID...>` | 编译组件、生成校验数据并运行解法矩阵（存在 `grader/grader.cpp` 时自动联编）。支持 `--strict`（全量严格验收，含 `sample_grader_compile` 门禁；与 `--tests` 或 `--solutions` 同时传入时以退出码 `2` 拒绝）、`--sanitize`（隔离 ASan/UBSan 体检）、`--tests <LIST>`、`--solutions <LIST>`、`-j/--jobs <N>`、`--contest <CONTEST>`（按比赛覆写时限与内存限制构建，并写入比赛体检、定稿与 OJ 导出所需的 `build/contests/<CONTEST>/<label>/`） |
 | `xcpc package stress <id> --gen <name>` | 有界随机对拍（支持传统题、交互题与函数式 `grader/` 联编）并将首个反例写入 `tests/stress-<n>.in`。支持 `--args <TEMPLATE>`（`{i}` / `{seed}`）、`--solutions <LIST>`、`--max-iter <N>`（默认 `100`）、`--timeout <S>`（默认 `30`） |
 | `xcpc package verify-external <id> <FILE...>` | 在临时目录试跑外部 `.cpp` 解法而不改动工作区。支持 `--auto-build`、`-j/--jobs <N>`、`--markdown <PATH>` |
 | `xcpc package adopt <id> <file>` | 原子化收编外部 `.cpp` 到 `solutions/` 并登记至 `problem.toml`。支持 `--name`、`--expect <V1,V2>`、`--tag <T1,T2>`、`--main` |
@@ -226,8 +226,8 @@ xcpc trd freeze regional-2026 --strict
 ### 5. CI 赛前验题与导出流水线
 
 ```bash
-# 1. 对整场比赛的题目执行严格验收与内存体检
-xcpc -w ./contest-ws package build prob-a prob-b prob-c --strict
+# 1. 在比赛作用域下执行严格验收，并单独运行内存体检
+xcpc -w ./contest-ws package build prob-a prob-b prob-c --strict --contest icpc-2026
 xcpc -w ./contest-ws package build prob-a prob-b prob-c --sanitize
 
 # 2. 校验题面与题解排版无错误

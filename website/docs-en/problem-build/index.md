@@ -44,18 +44,18 @@ The build pipeline operates in two modes: **Debug (development)** and **Strict V
 - **Debug mode (default)**: Supports filtering by `--tests` and `--solutions` to run a subset of tests or solutions for fast generator and code iteration. Non-blocking issues (such as missing self-tests or a reference solution exceeding half the time limit) are reported as warnings. Partial runs preserve the remaining cells from the last full matrix and automatically mark un-rerun cells as stale.
 - **Strict verification (`--strict`)**: Disallows subset filtering and enforces a full execution of all test cases against all solutions. Every hard gate—compilation, validator and its self-tests, custom checker self-tests, OI subtask structure, validator pass on all tests, solution verdict/score expectations, and main solution slowest time ≤ 50% of the time limit—must pass before the persistent verification report is written to `build/problems/<slug>/verified_report.json`.
 
-!!! info "Independent Verification Context for Contest Limit Overrides"
-    When a contest entry overrides a problem's time or memory limit in `contest.toml`, pass `--contest <contest_id>` to run strict verification under that contest's effective limits. The report is stored separately as `verified_report.t<ms>-m<kib>.json` without affecting the problem library's own verification status.
+!!! info "Isolated Build and Verification for Contests"
+    Passing `--contest <contest_id>` runs verification under that contest's effective time and memory limits and writes `verified_report.json` and `tests/` to `build/contests/<contest_id>/<label>/`, isolated from standalone builds under `build/problems/<slug>/`.
 
 ### Separation of Static and Dynamic Operations
 
 XCPC Workstation strictly separates **static inspection / publishing / export** from **dynamic compilation / execution**:
 
 - **Zero execution in static commands**: `xcpc check`, `xcpc package inspect`, contest finalization (`freeze`), and OJ package export (`xcpc export`) **never** compile or execute any C++ code.
-- **Content-hash freshness detection**: The engine computes a deterministic SHA-256 hash (`package_hash`) over `problem.toml`, validator, checker, interactor, `grader/` (judge grader, headers, and optional sample grader), `generators/`, `solutions/`, `samples/`, `tests/`, and any custom `testlib.h`, then compares it against `verified_report.json` and verifies on-disk `tests/` files against the `test_outputs` SHA-256 manifest recorded in `verified_report.json` (marking the package `stale` if built test files were modified or removed) to derive one of five statuses immediately:
+- **Content-hash freshness detection**: The engine computes a deterministic SHA-256 hash (`package_hash`) over the active C++ compiler identity (`path`, `version`, `target`), `problem.toml`, validator, checker, interactor, `grader/` (judge grader, headers, and optional sample grader), `generators/`, `solutions/`, `samples/`, `tests/`, and any custom `testlib.h`, then compares it against `verified_report.json`. It also validates on-disk `tests/` files against the `test_outputs` SHA-256 manifest and checks the recorded `compiled_deps` local `#include` header manifest (marking the package `stale` if any entry is missing or changed) to derive one of five statuses immediately:
   - `not_a_package`: Statement-only problem (no package files)
   - `verified_fresh`: Latest strict verification passed and matches the current file hash
-  - `stale`: Previously passed strict verification, but package files have since changed
+  - `stale`: Previously passed strict verification, but package files, included local headers, built test outputs, or the active C++ compiler have since changed
   - `unverified`: Has not passed strict verification yet (or only ran in Debug mode)
   - `failed`: Most recent build for the current file hash failed
 
@@ -95,12 +95,12 @@ xcpc package build a-plus-b --tests 1,2,edge --solutions std,brute
 # Strict verification (accepts multiple problem IDs to run sequentially)
 xcpc package build a-plus-b tree-dp --strict
 
-# Strict verification under a specific contest's overridden limits
+# Strict verification under a contest's effective limits, writing to build/contests/<contest_id>/<label>/
 xcpc package build a-plus-b --strict --contest icpc-2026
 ```
 
 !!! tip "Prerequisite for Export and Finalization"
-    Before exporting packages to DOMjudge or Hydro, or finalizing a contest that includes problem packages, run `xcpc package build <id> --strict` so each problem reaches the `verified_fresh` state.
+    Before exporting a standalone problem to DOMjudge or Hydro, run `xcpc package build <id> --strict` so it reaches `verified_fresh`. Before running contest audit, finalization, or contest OJ export, run `xcpc package build <id> --strict --contest <contest_id>`.
 
 ## Further Reading
 

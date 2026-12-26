@@ -559,7 +559,7 @@ impl PluginManager {
             Ok(m) => m,
             Err(_) => return Ok(None),
         };
-        if is_dir_link(&meta) {
+        if crate::safe_fs::is_symlink_or_reparse_point(&meta) {
             let Some(reg) = links.iter().find(|l| l.id == dir_name) else {
                 // Unregistered symlink is strictly rejected.
                 return Err(PluginError::SymlinkEscape(format!(
@@ -755,7 +755,7 @@ impl PluginManager {
         // Explicit check: if `<plugins_dir>/<id>` exists as an unregistered symlink, return a clear security error.
         let direct_path = self.plugins_dir().join(id);
         if let Ok(meta) = std::fs::symlink_metadata(&direct_path)
-            && is_dir_link(&meta)
+            && crate::safe_fs::is_symlink_or_reparse_point(&meta)
         {
             let canonical_plugins_dir = std::fs::canonicalize(self.plugins_dir())?;
             let links = self.list_links().unwrap_or_default();
@@ -806,7 +806,7 @@ impl PluginManager {
     pub fn load_plugin_ui_html(&self, id: &str) -> Result<LoadedPluginUiHtml> {
         let direct_path = self.plugins_dir().join(id);
         if let Ok(meta) = std::fs::symlink_metadata(&direct_path)
-            && is_dir_link(&meta)
+            && crate::safe_fs::is_symlink_or_reparse_point(&meta)
         {
             let canonical_plugins_dir = std::fs::canonicalize(self.plugins_dir())?;
             let links = self.list_links().unwrap_or_default();
@@ -883,7 +883,7 @@ impl PluginManager {
         let link_path = plugins_dir.join(&manifest.id);
 
         if let Ok(meta) = std::fs::symlink_metadata(&link_path) {
-            if is_dir_link(&meta) {
+            if crate::safe_fs::is_symlink_or_reparse_point(&meta) {
                 remove_symlink_path(&link_path)?;
             } else {
                 return Err(PluginError::InvalidPackage(format!(
@@ -926,7 +926,7 @@ impl PluginManager {
         let link_path = self.plugins_dir().join(id);
         let mut removed_link = false;
         if let Ok(meta) = std::fs::symlink_metadata(&link_path)
-            && is_dir_link(&meta)
+            && crate::safe_fs::is_symlink_or_reparse_point(&meta)
         {
             remove_symlink_path(&link_path)?;
             removed_link = true;
@@ -944,7 +944,7 @@ impl PluginManager {
         let Ok(meta) = std::fs::symlink_metadata(&path) else {
             return self.unlink_plugin(id);
         };
-        if is_dir_link(&meta) {
+        if crate::safe_fs::is_symlink_or_reparse_point(&meta) {
             return self.unlink_plugin(id);
         }
         if meta.is_dir() {
@@ -1098,7 +1098,7 @@ impl PluginManager {
         copy_dir_recursive(src, staging.path())?;
 
         let was_symlink = std::fs::symlink_metadata(&dest)
-            .map(|m| is_dir_link(&m))
+            .map(|m| crate::safe_fs::is_symlink_or_reparse_point(&m))
             .unwrap_or(false);
         if was_symlink {
             let _ = self.unlink_plugin(&manifest.id);
@@ -2040,7 +2040,7 @@ pub fn validate_plugin_package_limits(dir: &Path, manifest: &PluginManifest) -> 
         let meta = std::fs::symlink_metadata(&candidate).map_err(|e| {
             PluginError::InvalidPackage(format!("missing font_dirs entry '{font_dir}': {e}"))
         })?;
-        if meta.file_type().is_symlink() {
+        if crate::safe_fs::is_symlink_or_reparse_point(&meta) {
             return Err(PluginError::SymlinkEscape(format!(
                 "font_dirs entry '{font_dir}' cannot be a symlink"
             )));
@@ -2083,7 +2083,7 @@ fn check_font_dir_sizes(dir: &Path, plugin_root: &Path) -> Result<()> {
         let entry = entry?;
         let path = entry.path();
         let meta = std::fs::symlink_metadata(&path)?;
-        if meta.file_type().is_symlink() {
+        if crate::safe_fs::is_symlink_or_reparse_point(&meta) {
             return Err(PluginError::SymlinkEscape(format!(
                 "symlink not permitted in font_dirs: {}",
                 path.display()
@@ -2126,7 +2126,7 @@ fn walk_dir_size_checked(dir: &Path, root: &Path, total: &mut u64) -> Result<()>
         }
         let path = entry.path();
         let meta = std::fs::symlink_metadata(&path)?;
-        if meta.file_type().is_symlink() {
+        if crate::safe_fs::is_symlink_or_reparse_point(&meta) {
             return Err(PluginError::SymlinkEscape(format!(
                 "symlink not permitted in plugin dir: {}",
                 path.display()
@@ -2279,22 +2279,23 @@ fn locate_extracted_plugin_root(staging_dir: &Path) -> Result<PathBuf> {
     ))
 }
 
-fn copy_dir_recursive(src: &Path, dest: &Path) -> Result<()> {
+pub(crate) fn copy_dir_recursive(src: &Path, dest: &Path) -> Result<()> {
     std::fs::create_dir_all(dest)?;
     for entry in std::fs::read_dir(src)? {
         let entry = entry?;
-        let file_type = entry.file_type()?;
-        if file_type.is_symlink() {
+        let path = entry.path();
+        let meta = std::fs::symlink_metadata(&path)?;
+        if crate::safe_fs::is_symlink_or_reparse_point(&meta) {
             return Err(PluginError::SymlinkEscape(format!(
                 "symlink not permitted in plugin dir: {}",
-                entry.path().display()
+                path.display()
             )));
         }
         let target = dest.join(entry.file_name());
-        if file_type.is_dir() {
-            copy_dir_recursive(&entry.path(), &target)?;
-        } else if file_type.is_file() {
-            std::fs::copy(entry.path(), target)?;
+        if meta.is_dir() {
+            copy_dir_recursive(&path, &target)?;
+        } else if meta.is_file() {
+            std::fs::copy(&path, target)?;
         }
     }
     Ok(())
@@ -2864,20 +2865,6 @@ pub fn test_plugin_dir_with_writer(
         result: call.value,
         logs: call.logs,
     })
-}
-
-pub(crate) fn is_dir_link(meta: &std::fs::Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-        meta.file_type().is_symlink()
-            || (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
-    }
-    #[cfg(not(windows))]
-    {
-        meta.file_type().is_symlink()
-    }
 }
 
 fn create_dir_symlink(target: &Path, link_path: &Path) -> Result<()> {
@@ -3801,7 +3788,11 @@ pub fn pack_plugin_dir(dir: &Path, out_zip: Option<&Path>) -> Result<PluginPackR
     })
 }
 
-fn collect_template_pack_files(dir: &Path, root: &Path, out: &mut Vec<String>) -> Result<()> {
+pub(crate) fn collect_template_pack_files(
+    dir: &Path,
+    root: &Path,
+    out: &mut Vec<String>,
+) -> Result<()> {
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
         let name = entry.file_name();
@@ -3816,7 +3807,7 @@ fn collect_template_pack_files(dir: &Path, root: &Path, out: &mut Vec<String>) -
         }
         let path = entry.path();
         let meta = std::fs::symlink_metadata(&path)?;
-        if meta.file_type().is_symlink() {
+        if crate::safe_fs::is_symlink_or_reparse_point(&meta) {
             return Err(PluginError::SymlinkEscape(format!(
                 "symlink not permitted in plugin dir: {}",
                 path.display()
