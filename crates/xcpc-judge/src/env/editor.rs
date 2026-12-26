@@ -48,6 +48,8 @@ pub struct EditorSetupOptions {
     pub std: CppStd,
     /// Whether to inject `-DLOCAL` / `LOCAL` define (default true).
     pub define_local: bool,
+    /// Additional user compile flags to mirror in `.clangd` and `compile_flags.txt`.
+    pub extra_flags: Vec<String>,
     /// Optional explicit compiler path override.
     pub cxx_override: Option<PathBuf>,
     /// Optional workspace `snippets/` directory to add to include paths (`-I`).
@@ -61,6 +63,7 @@ impl EditorSetupOptions {
             target: EditorTarget::All,
             std: CppStd::Cpp20,
             define_local: true,
+            extra_flags: Vec::new(),
             cxx_override: None,
             snippets_dir: None,
         }
@@ -162,6 +165,7 @@ pub fn setup_editor_configs(opts: &EditorSetupOptions) -> Result<EditorSetupRepo
         )));
     }
 
+    let extra_flags = crate::toolchain::validate_extra_flags(&opts.extra_flags)?;
     let tc = detect_toolchain(opts.cxx_override.as_deref());
     let compiler = tc.active;
     let gdb = detect_gdb();
@@ -209,12 +213,14 @@ pub fn setup_editor_configs(opts: &EditorSetupOptions) -> Result<EditorSetupRepo
             opts.std,
             opts.define_local,
             snippets_str.as_deref(),
+            &extra_flags,
         )?);
         files.push(write_compile_flags_txt(
             &opts.target_dir,
             opts.std,
             opts.define_local,
             snippets_str.as_deref(),
+            &extra_flags,
         )?);
     }
 
@@ -567,17 +573,18 @@ fn write_dot_clangd(
     std: CppStd,
     define_local: bool,
     snippets_dir: Option<&str>,
+    extra_flags: &[String],
 ) -> Result<EditorFileReport> {
     let rel = ".clangd";
     let path = target_dir.join(rel);
     let existing = fs::read_to_string(&path).ok();
 
-    let desired_flags = clangd_desired_flags(std, define_local, snippets_dir);
+    let desired_flags = clangd_desired_flags(std, define_local, snippets_dir, extra_flags);
     let compiler_path = compiler.map(|c| c.path.as_str());
 
     let content = match existing.as_deref() {
         None => render_fresh_dot_clangd(&desired_flags, compiler_path),
-        Some(prev) => merge_dot_clangd(prev, &desired_flags, compiler_path),
+        Some(prev) => merge_dot_clangd(prev, &desired_flags, define_local, compiler_path),
     };
 
     write_text_report(&path, rel, existing.as_deref().map(str::as_bytes), &content)
@@ -588,19 +595,20 @@ fn write_compile_flags_txt(
     std: CppStd,
     define_local: bool,
     snippets_dir: Option<&str>,
+    extra_flags: &[String],
 ) -> Result<EditorFileReport> {
     let rel = "compile_flags.txt";
     let path = target_dir.join(rel);
     let existing = fs::read_to_string(&path).ok();
 
-    let desired_flags = clangd_desired_flags(std, define_local, snippets_dir);
+    let desired_flags = clangd_desired_flags(std, define_local, snippets_dir, extra_flags);
     let content = match existing.as_deref() {
         None => {
             let mut s = desired_flags.join("\n");
             s.push('\n');
             s
         }
-        Some(prev) => merge_compile_flags_txt(prev, &desired_flags, std),
+        Some(prev) => merge_compile_flags_txt(prev, &desired_flags, std, define_local),
     };
 
     write_text_report(&path, rel, existing.as_deref().map(str::as_bytes), &content)
@@ -610,6 +618,7 @@ fn clangd_desired_flags(
     std: CppStd,
     define_local: bool,
     snippets_dir: Option<&str>,
+    extra_flags: &[String],
 ) -> Vec<String> {
     let mut flags = vec![std.flag().to_owned()];
     if define_local {
@@ -617,8 +626,17 @@ fn clangd_desired_flags(
     }
     flags.push("-Wall".to_owned());
     flags.push("-Wextra".to_owned());
+    for extra in extra_flags {
+        let trimmed = extra.trim();
+        if !trimmed.is_empty() && !flags.iter().any(|f| f == trimmed) {
+            flags.push(trimmed.to_owned());
+        }
+    }
     if let Some(snip) = snippets_dir {
-        flags.push(format!("-I{snip}"));
+        let inc = format!("-I{snip}");
+        if !flags.iter().any(|f| f == &inc) {
+            flags.push(inc);
+        }
     }
     flags
 }
@@ -656,6 +674,7 @@ fn render_fresh_dot_clangd(flags: &[String], compiler_path: Option<&str>) -> Str
 fn merge_dot_clangd(
     existing: &str,
     desired_flags: &[String],
+    define_local: bool,
     compiler_path: Option<&str>,
 ) -> String {
     let lines: Vec<&str> = existing.lines().collect();
@@ -720,6 +739,9 @@ fn merge_dot_clangd(
                 .map(|s| s.trim().trim_matches('"').trim_matches('\'').to_owned())
                 .filter(|s| !s.is_empty())
                 .collect();
+            if !define_local {
+                items.retain(|v| v != "-DLOCAL");
+            }
             merge_flag_list(&mut items, desired_flags);
             let rendered: Vec<String> = items.iter().map(|s| yaml_scalar(s)).collect();
             section_lines[add_idx] = format!("  Add: [{}]", rendered.join(", "));
@@ -743,13 +765,27 @@ fn merge_dot_clangd(
                     existing_items.push((idx, val));
                 }
             }
-            // Replace `-std=...` in place if present, and append missing flags.
+            // Replace `-std=...` in place if present, remove `-DLOCAL` when disabled, and append missing flags.
             let std_flag = desired_flags.iter().find(|f| f.starts_with("-std="));
             if let Some(sf) = std_flag
                 && let Some((line_idx, _)) =
                     existing_items.iter().find(|(_, v)| v.starts_with("-std="))
             {
                 section_lines[*line_idx] = format!("    - {}", yaml_scalar(sf));
+            }
+            if !define_local {
+                let remove_indices: Vec<usize> = existing_items
+                    .iter()
+                    .filter(|(_, v)| v == "-DLOCAL")
+                    .map(|(idx, _)| *idx)
+                    .collect();
+                for idx in remove_indices.into_iter().rev() {
+                    section_lines.remove(idx);
+                    if idx < block_end {
+                        block_end -= 1;
+                    }
+                }
+                existing_items.retain(|(_, v)| v != "-DLOCAL");
             }
             let current_vals: Vec<String> = existing_items.into_iter().map(|(_, v)| v).collect();
             let mut to_append = Vec::new();
@@ -798,8 +834,16 @@ fn merge_flag_list(items: &mut Vec<String>, desired: &[String]) {
     }
 }
 
-fn merge_compile_flags_txt(existing: &str, desired_flags: &[String], std: CppStd) -> String {
+fn merge_compile_flags_txt(
+    existing: &str,
+    desired_flags: &[String],
+    std: CppStd,
+    define_local: bool,
+) -> String {
     let mut lines: Vec<String> = existing.lines().map(str::to_owned).collect();
+    if !define_local {
+        lines.retain(|l| l.trim() != "-DLOCAL");
+    }
     let std_flag = std.flag();
     let mut has_std = false;
     for line in &mut lines {

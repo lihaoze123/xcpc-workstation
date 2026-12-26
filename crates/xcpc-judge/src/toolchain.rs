@@ -80,6 +80,77 @@ impl CppStd {
             CppStd::Cpp23 => "-std=c++23",
         }
     }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CppStd::Cpp17 => "c++17",
+            CppStd::Cpp20 => "c++20",
+            CppStd::Cpp23 => "c++23",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "c++17" | "cpp17" | "17" => Some(Self::Cpp17),
+            "c++20" | "cpp20" | "20" => Some(Self::Cpp20),
+            "c++23" | "cpp23" | "23" => Some(Self::Cpp23),
+            _ => None,
+        }
+    }
+}
+
+/// Shell metacharacters rejected in custom compiler flag tokens.
+const DISALLOWED_FLAG_CHARS: &[char] = &[
+    ';', '|', '&', '`', '$', '(', ')', '<', '>', '\n', '\r', '\0', '*', '?', '{', '}', '~', '!',
+    '\'', '"', '\\',
+];
+
+fn validate_single_flag_token(raw: &str) -> Result<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(JudgeError::InvalidConfig(
+            "compile flag token cannot be empty".to_owned(),
+        ));
+    }
+    if trimmed.chars().any(char::is_whitespace) {
+        return Err(JudgeError::InvalidConfig(format!(
+            "compile flag token must not contain whitespace: {trimmed}"
+        )));
+    }
+    if let Some(ch) = trimmed.chars().find(|c| DISALLOWED_FLAG_CHARS.contains(c)) {
+        return Err(JudgeError::InvalidConfig(format!(
+            "compile flag contains disallowed character '{ch}': {trimmed}"
+        )));
+    }
+    Ok(trimmed.to_owned())
+}
+
+/// Tokenizes a whitespace-separated custom compile flag string and validates every token.
+///
+/// Rejects shell metacharacters and control characters. An empty or whitespace-only string
+/// returns an empty `Vec`.
+pub fn parse_extra_flags(raw: &str) -> Result<Vec<String>> {
+    if raw.contains(['\n', '\r', '\0']) {
+        return Err(JudgeError::InvalidConfig(
+            "compile flags must not contain newlines or null bytes".to_owned(),
+        ));
+    }
+    let mut out = Vec::new();
+    for token in raw.split_whitespace() {
+        out.push(validate_single_flag_token(token)?);
+    }
+    Ok(out)
+}
+
+/// Validates and trims a list of custom compile flag tokens.
+///
+/// Rejects empty tokens, tokens containing internal whitespace, and shell metacharacters.
+pub fn validate_extra_flags(flags: &[String]) -> Result<Vec<String>> {
+    let mut out = Vec::with_capacity(flags.len());
+    for token in flags {
+        out.push(validate_single_flag_token(token)?);
+    }
+    Ok(out)
 }
 
 /// Thin language abstraction layer (Phase 3A focuses on C++).
@@ -2195,5 +2266,53 @@ int main(int argc, char* argv[]) {
         )
         .expect("late testlib include should fall back cleanly");
         assert!(r_late.binary_path.is_file());
+    }
+
+    #[test]
+    fn cpp_std_parse_and_roundtrip() {
+        assert_eq!(CppStd::parse("c++17"), Some(CppStd::Cpp17));
+        assert_eq!(CppStd::parse("CPP20"), Some(CppStd::Cpp20));
+        assert_eq!(CppStd::parse(" 23 "), Some(CppStd::Cpp23));
+        assert_eq!(CppStd::parse("c++14"), None);
+        assert_eq!(CppStd::Cpp20.as_str(), "c++20");
+    }
+
+    #[test]
+    fn extra_flags_tokenizer_and_validator_accepts_valid_and_rejects_metachars() {
+        assert_eq!(
+            parse_extra_flags("  -Wall   -Wextra\t-Wshadow -O0 -DFOO=1 -Wl,--stack,268435456  ")
+                .unwrap(),
+            vec![
+                "-Wall",
+                "-Wextra",
+                "-Wshadow",
+                "-O0",
+                "-DFOO=1",
+                "-Wl,--stack,268435456",
+            ]
+        );
+        assert!(parse_extra_flags("   ").unwrap().is_empty());
+        assert!(validate_extra_flags(&[" -Wall ".into(), "-O0".into()]).is_ok());
+
+        // Reject empty tokens in slice validation and shell metacharacters.
+        assert!(validate_extra_flags(&["".into()]).is_err());
+        assert!(validate_extra_flags(&["   ".into()]).is_err());
+        assert!(validate_extra_flags(&["-Wall -Wextra".into()]).is_err());
+        for bad in [
+            "-Wall;rm -rf /",
+            "-Wall | cat",
+            "-Wall && echo hi",
+            "-DFOO=$(whoami)",
+            "-DFOO=`id`",
+            "-DFOO=\"bar\"",
+            "-DFOO='bar'",
+            "-Wall\n-Wextra",
+            "-Wall > /tmp/x",
+        ] {
+            assert!(
+                parse_extra_flags(bad).is_err(),
+                "expected invalid flag string to be rejected: {bad}"
+            );
+        }
     }
 }

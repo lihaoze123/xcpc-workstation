@@ -130,6 +130,9 @@ impl StoredPrefs {
         // Preserve fields mutated by dedicated Rust-side setters so debounced/stale
         // frontend `savePrefs` snapshots cannot silently reset them.
         next.cxx_override = self.app.cxx_override.clone();
+        next.default_cpp_std = self.app.default_cpp_std.clone();
+        next.define_local = self.app.define_local;
+        next.extra_compile_flags = self.app.extra_compile_flags.clone();
         next.library_checker_mirror_url = self.app.library_checker_mirror_url.clone();
         next.library_checker_local_repo_path = self.app.library_checker_local_repo_path.clone();
         next.recent_workspaces = self.app.recent_workspaces.clone();
@@ -139,6 +142,18 @@ impl StoredPrefs {
     /// Updates the persisted C++ compiler path override (empty string clears it).
     pub(crate) fn set_cxx_override(&mut self, path: Option<&str>) {
         self.app.cxx_override = normalize_cxx_override(path);
+    }
+
+    /// Updates the persisted global C++ compile defaults.
+    pub(crate) fn set_compile_defaults(
+        &mut self,
+        default_cpp_std: Option<&str>,
+        define_local: bool,
+        extra_compile_flags: Vec<String>,
+    ) {
+        self.app.default_cpp_std = normalize_cpp_std_pref(default_cpp_std);
+        self.app.define_local = define_local;
+        self.app.extra_compile_flags = extra_compile_flags;
     }
 
     /// Updates the persisted Library Checker mirror URL and local repo path.
@@ -246,6 +261,126 @@ pub fn load_cxx_override(data_dir: Option<&Path>) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+/// Global C++ compile defaults persisted in `<data_dir>/prefs.json`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CompileDefaults {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_cpp_std: Option<String>,
+    pub define_local: bool,
+    #[serde(default)]
+    pub extra_compile_flags: Vec<String>,
+}
+
+impl Default for CompileDefaults {
+    fn default() -> Self {
+        Self {
+            default_cpp_std: None,
+            define_local: true,
+            extra_compile_flags: Vec::new(),
+        }
+    }
+}
+
+impl CompileDefaults {
+    pub fn from_app_prefs(app: &AppPrefsJs) -> Self {
+        Self {
+            default_cpp_std: normalize_cpp_std_pref(app.default_cpp_std.as_deref()),
+            define_local: app.define_local,
+            extra_compile_flags: app.extra_compile_flags.clone(),
+        }
+    }
+}
+
+/// Explicit per-invocation CLI compile overrides (highest precedence).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CompileCliOverrides {
+    pub cpp_std: Option<xcpc_judge::CppStd>,
+    pub no_local: bool,
+    pub extra_flags: Option<Vec<String>>,
+    pub no_pch: bool,
+}
+
+/// Effective C++ compile settings after applying precedence resolution:
+/// explicit CLI > `PracticeMeta` override > `AppPrefsJs` global default > factory default.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedCompileSettings {
+    pub std: xcpc_judge::CppStd,
+    pub define_local: bool,
+    pub extra_flags: Vec<String>,
+    pub use_pch: bool,
+}
+
+impl ResolvedCompileSettings {
+    pub fn to_pch_spec(&self, sanitize: bool) -> xcpc_judge::PchSpec {
+        xcpc_judge::PchSpec {
+            std: self.std,
+            define_local: self.define_local,
+            sanitize,
+            extra_flags: self.extra_flags.clone(),
+        }
+    }
+}
+
+/// Loads persisted global compile defaults from `<data_dir>/prefs.json`.
+pub fn load_compile_defaults(data_dir: Option<&Path>) -> CompileDefaults {
+    let stored = StoredPrefs::load(data_dir);
+    CompileDefaults::from_app_prefs(&stored.app)
+}
+
+/// Resolves effective compile settings with strict precedence:
+/// 1. Explicit CLI arguments
+/// 2. Per-problem `PracticeMeta` overrides
+/// 3. Global `AppPrefsJs` defaults
+/// 4. Factory defaults (`C++20`, `-DLOCAL`, no extra flags, `use_pch = true`)
+pub fn resolve_compile_settings(
+    cli: Option<&CompileCliOverrides>,
+    meta: Option<&xcpc_storage::PracticeMeta>,
+    global: &CompileDefaults,
+) -> ResolvedCompileSettings {
+    let std = cli
+        .and_then(|c| c.cpp_std)
+        .or_else(|| {
+            meta.and_then(|m| m.cpp_std.as_deref())
+                .and_then(xcpc_judge::CppStd::parse)
+        })
+        .or_else(|| {
+            global
+                .default_cpp_std
+                .as_deref()
+                .and_then(xcpc_judge::CppStd::parse)
+        })
+        .unwrap_or(xcpc_judge::CppStd::Cpp20);
+
+    let define_local = if cli.is_some_and(|c| c.no_local) {
+        false
+    } else if let Some(v) = meta.and_then(|m| m.define_local) {
+        v
+    } else {
+        global.define_local
+    };
+
+    let extra_flags = if let Some(flags) = cli.and_then(|c| c.extra_flags.as_ref()) {
+        flags.clone()
+    } else if let Some(flags) = meta.and_then(|m| m.extra_flags.as_ref()) {
+        flags.clone()
+    } else {
+        global.extra_compile_flags.clone()
+    };
+
+    let use_pch = if cli.is_some_and(|c| c.no_pch) {
+        false
+    } else {
+        meta.and_then(|m| m.use_pch).unwrap_or(true)
+    };
+
+    ResolvedCompileSettings {
+        std,
+        define_local,
+        extra_flags,
+        use_pch,
+    }
+}
+
 fn prefs_file(data_dir: &Path) -> PathBuf {
     data_dir.join("prefs.json")
 }
@@ -274,6 +409,11 @@ fn normalize_cxx_override(raw: Option<&str>) -> Option<String> {
     raw.map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
+}
+
+fn normalize_cpp_std_pref(raw: Option<&str>) -> Option<String> {
+    raw.and_then(xcpc_judge::CppStd::parse)
+        .map(|s| s.as_str().to_owned())
 }
 
 fn normalize_practice_group_by(raw: Option<&str>) -> Option<String> {
@@ -387,6 +527,21 @@ fn parse_prefs_json(text: &str) -> Option<StoredPrefs> {
     }
     app.language = normalize_language_pref(obj.get("language").and_then(JsonValue::as_str));
     app.cxx_override = normalize_cxx_override(obj.get("cxxOverride").and_then(JsonValue::as_str));
+    app.default_cpp_std =
+        normalize_cpp_std_pref(obj.get("defaultCppStd").and_then(JsonValue::as_str));
+    if let Some(define_local) = obj.get("defineLocal").and_then(JsonValue::as_bool) {
+        app.define_local = define_local;
+    }
+    if let Some(arr) = obj.get("extraCompileFlags").and_then(JsonValue::as_array) {
+        let raw_flags: Vec<String> = arr
+            .iter()
+            .filter_map(JsonValue::as_str)
+            .map(str::to_owned)
+            .collect();
+        if let Ok(valid) = xcpc_judge::validate_extra_flags(&raw_flags) {
+            app.extra_compile_flags = valid;
+        }
+    }
     if let Some(arr) = obj.get("collapsedSidebars").and_then(JsonValue::as_array) {
         let mut views: Vec<String> = arr
             .iter()
@@ -512,6 +667,21 @@ fn serialize_prefs_json(prefs: &StoredPrefs) -> String {
     }
     if let Some(ref cxx) = prefs.app.cxx_override {
         root["cxxOverride"] = JsonValue::from(cxx.as_str());
+    }
+    if let Some(ref std_str) = prefs.app.default_cpp_std {
+        root["defaultCppStd"] = JsonValue::from(std_str.as_str());
+    }
+    root["defineLocal"] = JsonValue::from(prefs.app.define_local);
+    if !prefs.app.extra_compile_flags.is_empty() {
+        root["extraCompileFlags"] = JsonValue::Array(
+            prefs
+                .app
+                .extra_compile_flags
+                .iter()
+                .cloned()
+                .map(JsonValue::from)
+                .collect(),
+        );
     }
     if !prefs.app.collapsed_sidebars.is_empty() {
         root["collapsedSidebars"] = JsonValue::Array(

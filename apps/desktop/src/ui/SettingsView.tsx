@@ -1192,6 +1192,57 @@ export function ToolchainPane(props: ToolchainPaneProps = {}) {
   const draft = signal(customOverrideInputValue(status().overridePath, compilers()));
   const redetected = createTransientFlag(1400);
   const overrideApplied = createTransientFlag(1500);
+  const compileSaved = createTransientFlag(1500);
+
+  const initialPrefs = loadPrefs();
+  const savedCppStd = signal<string>(initialPrefs.defaultCppStd ?? "c++20");
+  const savedDefineLocal = signal<boolean>(initialPrefs.defineLocal ?? true);
+  const savedExtraFlags = signal<string>((initialPrefs.extraCompileFlags ?? []).join(" "));
+  const draftCppStd = signal<string>(savedCppStd());
+  const draftDefineLocal = signal<boolean>(savedDefineLocal());
+  const draftExtraFlags = signal<string>(savedExtraFlags());
+  const compileError = signal<string | null>(null);
+
+  const cppStdItems = [
+    { id: "c++17", label: "C++17" },
+    { id: "c++20", label: "C++20" },
+    { id: "c++23", label: "C++23" },
+  ];
+
+  const dirtyCompileDefaults = () =>
+    draftCppStd() !== savedCppStd() ||
+    draftDefineLocal() !== savedDefineLocal() ||
+    draftExtraFlags().trim() !== savedExtraFlags().trim();
+
+  const saveCompileDefaults = () => {
+    compileError.set(null);
+    const res = preview.setCompileDefaults(draftCppStd(), draftDefineLocal(), draftExtraFlags());
+    const parsed = parseJsonReport<{
+      default_cpp_std?: string | null;
+      define_local: boolean;
+      extra_compile_flags: string[];
+    }>(res);
+    if (!parsed.ok) {
+      compileError.set(t("settings.toolchain.compileFlagsInvalid"));
+      return;
+    }
+    const nextStd = parsed.data.default_cpp_std ?? "c++20";
+    const nextLocal = parsed.data.define_local;
+    const nextFlags = parsed.data.extra_compile_flags ?? [];
+    savedCppStd.set(nextStd);
+    savedDefineLocal.set(nextLocal);
+    savedExtraFlags.set(nextFlags.join(" "));
+    draftCppStd.set(nextStd);
+    draftDefineLocal.set(nextLocal);
+    draftExtraFlags.set(nextFlags.join(" "));
+    syncPrefsCache({
+      defaultCppStd: parsed.data.default_cpp_std ?? null,
+      defineLocal: nextLocal,
+      extraCompileFlags: nextFlags,
+    });
+    compileSaved.trigger();
+    void runDoctor(false);
+  };
 
   if (!props.skipAutoLoad) {
     ensureToolchainLoaded();
@@ -1502,6 +1553,86 @@ export function ToolchainPane(props: ToolchainPaneProps = {}) {
             <If when={Boolean(status().error) || invalidOverride()}>
               <Text testID="toolchain-override-invalid" style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-destructive">
                 {status().error ?? t("settings.toolchain.overrideInvalid", { path: status().overridePath ?? "" })}
+              </Text>
+            </If>
+          </View>
+        </SectionRow>
+
+        <SectionRow>
+          <View testID="toolchain-compile-defaults" style={{ gap: SPACE[12] }}>
+            <View style={{ gap: SPACE[2] }}>
+              <Text style={{ fontSize: FONT_SIZE.body, fontWeight: FONT_WEIGHT.semibold }} class="text-foreground">
+                {t("settings.toolchain.compileDefaultsTitle")}
+              </Text>
+              <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-secondary-foreground">
+                {t("settings.toolchain.compileDefaultsDesc")}
+              </Text>
+            </View>
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: SPACE[12] }}>
+              <Text style={{ fontSize: FONT_SIZE.body }} class="text-foreground">
+                {t("settings.toolchain.defaultStdLabel")}
+              </Text>
+              <Segmented
+                items={cppStdItems}
+                value={draftCppStd()}
+                onChange={(v) => {
+                  draftCppStd.set(v);
+                  compileError.set(null);
+                }}
+                itemWidth={68}
+              />
+            </View>
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: SPACE[12] }}>
+              <View style={{ flex: 1, minWidth: 0, gap: SPACE[2] }}>
+                <Text style={{ fontSize: FONT_SIZE.body }} class="text-foreground">
+                  {t("settings.toolchain.defineLocalLabel")}
+                </Text>
+                <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-secondary-foreground">
+                  {t("settings.toolchain.defineLocalDesc")}
+                </Text>
+              </View>
+              <Switch
+                testID="toolchain-define-local-switch"
+                checked={draftDefineLocal()}
+                onChange={(e) => {
+                  draftDefineLocal.set(e.checked);
+                  compileError.set(null);
+                }}
+              />
+            </View>
+            <View style={{ gap: SPACE[6] }}>
+              <Text style={{ fontSize: FONT_SIZE.caption }} class="text-secondary-foreground">
+                {t("settings.toolchain.extraFlagsLabel")}
+              </Text>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
+                <Input
+                  testID="toolchain-extra-flags-input"
+                  value={draftExtraFlags()}
+                  placeholder={t("settings.toolchain.extraFlagsPlaceholder")}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  onChange={(e) => {
+                    draftExtraFlags.set(e.value);
+                    compileError.set(null);
+                  }}
+                  onSubmit={saveCompileDefaults}
+                  class="flex-1 h-8 px-2.5 rounded-md border border-border bg-card text-[13px] text-foreground placeholder:text-muted-foreground focus:border-primary focus:ring-1 focus:ring-inset focus:ring-ring transition-colors"
+                  style={{ fontFamily: MONO }}
+                />
+                <Btn
+                  testID="toolchain-compile-defaults-save"
+                  label={compileSaved.active() ? t("settings.toolchain.compileDefaultsSaved") : t("settings.toolchain.saveCompileDefaults")}
+                  icon={compileSaved.active() ? "check" : undefined}
+                  variant="outline"
+                  disabled={!dirtyCompileDefaults() && !compileSaved.active()}
+                  style={{ minWidth: 72 }}
+                  onPress={saveCompileDefaults}
+                />
+              </View>
+            </View>
+            <If when={Boolean(compileError())}>
+              <Text testID="toolchain-compile-defaults-error" style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-destructive">
+                {compileError() ?? ""}
               </Text>
             </If>
           </View>

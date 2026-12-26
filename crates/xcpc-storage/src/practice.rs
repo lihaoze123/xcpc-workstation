@@ -363,6 +363,18 @@ pub struct PracticeMeta {
     /// Effective source filename inside the problem directory (defaults to `"main.cpp"` when absent).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_file: Option<String>,
+    /// Optional per-problem C++ standard override (`"c++17"`, `"c++20"`, `"c++23"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpp_std: Option<String>,
+    /// Optional per-problem `-DLOCAL` override.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub define_local: Option<bool>,
+    /// Optional per-problem extra compile flags override.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extra_flags: Option<Vec<String>>,
+    /// Optional per-problem precompiled header toggle override.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub use_pch: Option<bool>,
     #[serde(default)]
     pub elapsed_seconds: u64,
     #[serde(default)]
@@ -386,6 +398,10 @@ impl Default for PracticeMeta {
             memory_limit_mb: default_memory_limit_mb(),
             checker: default_checker(),
             source_file: None,
+            cpp_std: None,
+            define_local: None,
+            extra_flags: None,
+            use_pch: None,
             elapsed_seconds: 0,
             created_at: String::new(),
             updated_at: String::new(),

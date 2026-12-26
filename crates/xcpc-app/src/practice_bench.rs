@@ -135,6 +135,14 @@ pub struct PracticeOpenRequest {
     pub url: Option<String>,
 }
 
+fn deserialize_some<'de, T, D>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    T: Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    Deserialize::deserialize(deserializer).map(Some)
+}
+
 /// Fields the workbench changes in `meta.toml`.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
@@ -143,6 +151,17 @@ pub struct PracticeMetaPatch {
     pub time_limit_ms: Option<u32>,
     pub memory_limit_mb: Option<u32>,
     pub elapsed_seconds: Option<u64>,
+    #[serde(default, deserialize_with = "deserialize_some")]
+    pub cpp_std: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_some")]
+    pub define_local: Option<Option<bool>>,
+    #[serde(default, deserialize_with = "deserialize_some")]
+    pub extra_flags: Option<Option<Vec<String>>>,
+    #[serde(default, deserialize_with = "deserialize_some")]
+    pub extra_flags_raw: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_some")]
+    pub use_pch: Option<Option<bool>>,
+    pub clear_compile_overrides: Option<bool>,
 }
 
 const CHECKERS: [&str; 5] = ["wcmp", "rcmp6", "ncmp", "lcmp", "yesno"];
@@ -454,7 +473,12 @@ impl State {
     /// Writes VS Code / clangd configs into the practice root (quietly; failures are ignored,
     /// the editor still opens).
     fn practice_editor_setup(&self, folder: &Path) {
+        let global = self.compile_defaults();
+        let resolved = crate::prefs::resolve_compile_settings(None, None, &global);
         let mut opts = xcpc_judge::EditorSetupOptions::new(folder);
+        opts.std = resolved.std;
+        opts.define_local = resolved.define_local;
+        opts.extra_flags = resolved.extra_flags;
         opts.cxx_override = self.cxx_override();
         opts.snippets_dir = self.practice_include_dirs().into_iter().next();
         let _ = xcpc_judge::setup_editor_configs(&opts);
@@ -1126,6 +1150,47 @@ impl State {
         if let Some(sec) = patch.elapsed_seconds {
             meta.elapsed_seconds = sec;
         }
+        if patch.clear_compile_overrides == Some(true) {
+            meta.cpp_std = None;
+            meta.define_local = None;
+            meta.extra_flags = None;
+            meta.use_pch = None;
+        }
+        if let Some(std_opt) = patch.cpp_std {
+            match std_opt.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                Some(raw) => match xcpc_judge::CppStd::parse(raw) {
+                    Some(std) => meta.cpp_std = Some(std.as_str().to_owned()),
+                    None => {
+                        return err_json("invalid_cpp_std", format!("不支持的 C++ 标准：{raw}"));
+                    }
+                },
+                None => meta.cpp_std = None,
+            }
+        }
+        if let Some(dl_opt) = patch.define_local {
+            meta.define_local = dl_opt;
+        }
+        if let Some(pch_opt) = patch.use_pch {
+            meta.use_pch = pch_opt;
+        }
+        if let Some(flags_opt) = patch.extra_flags {
+            match flags_opt {
+                Some(flags) => match xcpc_judge::validate_extra_flags(&flags) {
+                    Ok(valid) => meta.extra_flags = Some(valid),
+                    Err(e) => return err_json("invalid_compile_flags", e.human_message()),
+                },
+                None => meta.extra_flags = None,
+            }
+        }
+        if let Some(raw_opt) = patch.extra_flags_raw {
+            match raw_opt {
+                Some(raw) => match xcpc_judge::parse_extra_flags(&raw) {
+                    Ok(valid) => meta.extra_flags = Some(valid),
+                    Err(e) => return err_json("invalid_compile_flags", e.human_message()),
+                },
+                None => meta.extra_flags = None,
+            }
+        }
         meta.updated_at = xcpc_sync::now_rfc3339_utc();
         match write_practice_meta(&dir, &meta) {
             Ok(()) => ok_json(&meta),
@@ -1167,6 +1232,11 @@ impl State {
             .map(PathBuf::from)
     }
 
+    fn compile_defaults(&self) -> crate::prefs::CompileDefaults {
+        let core = self.session.core.lock().unwrap();
+        crate::prefs::CompileDefaults::from_app_prefs(&core.prefs.app)
+    }
+
     /// Compiles `main.cpp` and runs every sample (`sanitize` → ASan/UBSan build).
     pub fn practice_run(&self, dir: &str, sanitize: bool) -> JsonReportResultJs {
         let (_, dir) = match self.practice_dir(dir) {
@@ -1177,6 +1247,8 @@ impl State {
             Ok(m) => m,
             Err(e) => return storage_err(e),
         };
+        let global = self.compile_defaults();
+        let resolved = crate::prefs::resolve_compile_settings(None, Some(&meta), &global);
         let samples_dir = dir.join("samples");
         let req = PracticeRunRequest {
             source_file: dir.join(meta.effective_source_file()),
@@ -1185,7 +1257,11 @@ impl State {
             checker: meta.checker.clone(),
             time_limit_ms: u64::from(meta.time_limit_ms),
             memory_limit_mb: u64::from(meta.memory_limit_mb),
+            std: resolved.std,
+            define_local: resolved.define_local,
+            use_pch: resolved.use_pch,
             sanitize,
+            extra_flags: resolved.extra_flags,
             include_dirs: self.practice_include_dirs(),
             cxx_override: self.cxx_override(),
             ..Default::default()

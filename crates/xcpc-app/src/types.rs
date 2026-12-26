@@ -690,6 +690,15 @@ pub struct AppPrefsJs {
     /// Optional explicit C++ compiler path override for local Polygon builds.
     #[cfg_attr(feature = "nsh", prop(skip_none))]
     pub cxx_override: Option<String>,
+    /// Global default C++ standard (`"c++17"`, `"c++20"`, `"c++23"`; defaults to `"c++20"`).
+    #[cfg_attr(feature = "nsh", prop(skip_none))]
+    pub default_cpp_std: Option<String>,
+    /// Global default `-DLOCAL` toggle (defaults to `true`).
+    #[cfg_attr(feature = "nsh", prop(default = true))]
+    pub define_local: bool,
+    /// Global extra C++ compile flags (e.g. `["-Wall", "-Wextra"]`).
+    #[cfg_attr(feature = "nsh", prop(default))]
+    pub extra_compile_flags: Vec<String>,
     /// Views whose left sidebar is collapsed (`"library"`, `"contests"`, …); empty = all open.
     #[cfg_attr(feature = "nsh", prop(default))]
     pub collapsed_sidebars: Vec<String>,
@@ -743,6 +752,9 @@ impl Default for AppPrefsJs {
             props_open: true,
             language: None,
             cxx_override: None,
+            default_cpp_std: None,
+            define_local: true,
+            extra_compile_flags: Vec::new(),
             collapsed_sidebars: Vec::new(),
             wiki_recent: Vec::new(),
             library_group_by: None,

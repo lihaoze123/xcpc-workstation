@@ -410,3 +410,49 @@ fn env_doctor_returns_all_10_checks_and_detects_busy_port_and_editor_sync() {
         .unwrap();
     assert_eq!(editor_after.status, EnvCheckStatus::Ok);
 }
+
+#[test]
+fn editor_setup_mirrors_extra_flags_and_define_local_toggle_while_preserving_sections() {
+    let dir = tempfile::tempdir().unwrap();
+    // Seed an existing .clangd with an unrelated Diagnostics section and an existing -DLOCAL.
+    fs::write(
+        dir.path().join(".clangd"),
+        "CompileFlags:\n  Add:\n    - -std=c++17\n    - -DLOCAL\n    - -DUSER_CUSTOM\n\nDiagnostics:\n  UnusedIncludes: None\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("compile_flags.txt"),
+        "-std=c++17\n-DLOCAL\n-DUSER_CUSTOM\n",
+    )
+    .unwrap();
+
+    let mut opts = EditorSetupOptions::new(dir.path());
+    opts.target = EditorTarget::Clangd;
+    opts.std = CppStd::Cpp23;
+    opts.define_local = false;
+    opts.extra_flags = vec!["-Wshadow".to_owned(), "-O0".to_owned()];
+
+    setup_editor_configs(&opts).unwrap();
+
+    let clangd = fs::read_to_string(dir.path().join(".clangd")).unwrap();
+    assert!(clangd.contains("-std=c++23"), "{clangd}");
+    assert!(
+        !clangd.contains("-DLOCAL"),
+        "should remove -DLOCAL: {clangd}"
+    );
+    assert!(clangd.contains("-Wshadow"), "{clangd}");
+    assert!(clangd.contains("-O0"), "{clangd}");
+    assert!(clangd.contains("-DUSER_CUSTOM"), "{clangd}");
+    assert!(clangd.contains("Diagnostics:"), "{clangd}");
+    assert!(clangd.contains("UnusedIncludes: None"), "{clangd}");
+
+    let cflags = fs::read_to_string(dir.path().join("compile_flags.txt")).unwrap();
+    assert!(cflags.contains("-std=c++23"), "{cflags}");
+    assert!(
+        !cflags.contains("-DLOCAL"),
+        "should remove -DLOCAL: {cflags}"
+    );
+    assert!(cflags.contains("-Wshadow"), "{cflags}");
+    assert!(cflags.contains("-O0"), "{cflags}");
+    assert!(cflags.contains("-DUSER_CUSTOM"), "{cflags}");
+}

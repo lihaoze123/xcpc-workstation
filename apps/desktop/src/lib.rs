@@ -1842,6 +1842,18 @@ impl Preview {
         self.app.set_cxx_override(path)
     }
 
+    /// Validates and persists global C++ compile defaults (`defaultCppStd`, `defineLocal`,
+    /// `extraCompileFlags`) into `prefs.json`.
+    pub fn set_compile_defaults(
+        &self,
+        default_cpp_std: Option<String>,
+        define_local: bool,
+        extra_flags_raw: String,
+    ) -> JsonReportResultJs {
+        self.app
+            .set_compile_defaults(default_cpp_std, define_local, extra_flags_raw)
+    }
+
     // ---- Phase 11A: C++ environment doctor, PCH cache & editor config setup ----------
 
     /// Runs the 10-item C++ competitor environment doctor off the UI thread.

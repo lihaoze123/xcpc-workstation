@@ -5739,3 +5739,165 @@ fn compiler_mutex_released_during_rasterization_export_and_snapshot() {
         }
     }
 }
+
+#[test]
+fn global_compile_defaults_persist_and_survive_stale_save_prefs() {
+    let data = TempDir::new("compile-defaults-prefs");
+    let state = crate::State::new(Some(data.0.clone()));
+
+    // Invalid flag input is rejected without mutating prefs.
+    let bad = state.set_compile_defaults(Some("c++23".into()), false, "-Wall; rm -rf /".into());
+    assert!(!bad.ok);
+    assert_eq!(bad.code.as_deref(), Some("invalid_compile_flags"));
+    assert_eq!(state.load_prefs().default_cpp_std, None);
+    assert!(state.load_prefs().define_local);
+
+    // Valid global compile defaults persist cleanly.
+    let saved = state.set_compile_defaults(
+        Some("c++23".into()),
+        false,
+        "  -Wall -Wextra   -Wshadow ".into(),
+    );
+    assert!(saved.ok, "set_compile_defaults failed: {:?}", saved.error);
+
+    // A stale frontend save_prefs snapshot must not overwrite global compile defaults.
+    let stale = AppPrefsJs {
+        split_ratio: 0.65,
+        default_cpp_std: None,
+        define_local: true,
+        extra_compile_flags: Vec::new(),
+        ..AppPrefsJs::default()
+    };
+    state.save_prefs(stale);
+
+    let after_stale = state.load_prefs();
+    assert_eq!(after_stale.default_cpp_std.as_deref(), Some("c++23"));
+    assert!(!after_stale.define_local);
+    assert_eq!(
+        after_stale.extra_compile_flags,
+        vec!["-Wall", "-Wextra", "-Wshadow"]
+    );
+
+    // Survives app restart (reloading from prefs.json).
+    let reloaded = crate::State::new(Some(data.0.clone()));
+    let loaded = reloaded.load_prefs();
+    assert_eq!(loaded.default_cpp_std.as_deref(), Some("c++23"));
+    assert!(!loaded.define_local);
+    assert_eq!(
+        loaded.extra_compile_flags,
+        vec!["-Wall", "-Wextra", "-Wshadow"]
+    );
+}
+
+#[test]
+fn compile_settings_precedence_cli_over_meta_over_global_over_factory() {
+    use crate::prefs::{CompileCliOverrides, CompileDefaults, resolve_compile_settings};
+    use xcpc_judge::CppStd;
+
+    // 1. Factory defaults
+    let r0 = resolve_compile_settings(None, None, &CompileDefaults::default());
+    assert_eq!(r0.std, CppStd::Cpp20);
+    assert!(r0.define_local);
+    assert!(r0.extra_flags.is_empty());
+    assert!(r0.use_pch);
+
+    // 2. Global defaults override factory
+    let global = CompileDefaults {
+        default_cpp_std: Some("c++17".into()),
+        define_local: false,
+        extra_compile_flags: vec!["-Wall".into()],
+    };
+    let r1 = resolve_compile_settings(None, None, &global);
+    assert_eq!(r1.std, CppStd::Cpp17);
+    assert!(!r1.define_local);
+    assert_eq!(r1.extra_flags, vec!["-Wall"]);
+    assert!(r1.use_pch);
+
+    // 3. PracticeMeta overrides global
+    let meta = xcpc_storage::PracticeMeta {
+        cpp_std: Some("c++23".into()),
+        define_local: Some(true),
+        extra_flags: Some(vec!["-O0".into(), "-DDEBUG_TREE".into()]),
+        use_pch: Some(false),
+        ..Default::default()
+    };
+    let r2 = resolve_compile_settings(None, Some(&meta), &global);
+    assert_eq!(r2.std, CppStd::Cpp23);
+    assert!(r2.define_local);
+    assert_eq!(r2.extra_flags, vec!["-O0", "-DDEBUG_TREE"]);
+    assert!(!r2.use_pch);
+
+    // 4. Explicit CLI overrides PracticeMeta
+    let cli = CompileCliOverrides {
+        cpp_std: Some(CppStd::Cpp20),
+        no_local: true,
+        extra_flags: Some(vec!["-Wshadow".into()]),
+        no_pch: true,
+    };
+    let r3 = resolve_compile_settings(Some(&cli), Some(&meta), &global);
+    assert_eq!(r3.std, CppStd::Cpp20);
+    assert!(!r3.define_local);
+    assert_eq!(r3.extra_flags, vec!["-Wshadow"]);
+    assert!(!r3.use_pch);
+}
+
+#[test]
+fn practice_meta_compile_overrides_and_env_setup_sync() {
+    let (_data, ws, app) = practice_app("compile-overrides-e2e");
+
+    // Configure global defaults and verify env_setup writes matching .clangd & compile_flags.txt.
+    let res =
+        app.set_compile_defaults(Some("c++23".into()), false, "-Wshadow -DGLOBAL_TEST".into());
+    assert!(res.ok, "set_compile_defaults failed: {:?}", res.error);
+
+    let setup = app.env_setup(None, Some("clangd".into()));
+    assert!(setup.ok, "env_setup failed: {:?}", setup.error);
+    let clangd = std::fs::read_to_string(ws.0.join(".clangd")).unwrap();
+    assert!(clangd.contains("-std=c++23"), "{clangd}");
+    assert!(!clangd.contains("-DLOCAL"), "{clangd}");
+    assert!(clangd.contains("-Wshadow"), "{clangd}");
+    assert!(clangd.contains("-DGLOBAL_TEST"), "{clangd}");
+
+    // Open a practice problem, set per-problem overrides, reject invalid flags, then clear cleanly.
+    let opened =
+        report(&app.practice_open(r#"{"target":"cf:1999C","title":"Override Test"}"#.into()));
+    let dir = opened["dir"].as_str().unwrap().to_owned();
+
+    let bad_meta = app.practice_update_meta(
+        dir.clone(),
+        r#"{"extra_flags_raw":"-Wall && echo bad"}"#.into(),
+    );
+    assert!(!bad_meta.ok);
+    assert_eq!(bad_meta.code.as_deref(), Some("invalid_compile_flags"));
+
+    let updated = report(&app.practice_update_meta(
+        dir.clone(),
+        r#"{"cpp_std":"c++17","define_local":true,"use_pch":false,"extra_flags_raw":"-O0 -DPROB_ONLY"}"#.into(),
+    ));
+    assert_eq!(updated["cpp_std"], "c++17");
+    assert_eq!(updated["define_local"], true);
+    assert_eq!(updated["use_pch"], false);
+    assert_eq!(
+        updated["extra_flags"],
+        serde_json::json!(["-O0", "-DPROB_ONLY"])
+    );
+
+    // Verify meta.toml on disk has the overrides.
+    let on_disk = xcpc_storage::read_practice_meta(std::path::Path::new(&dir)).unwrap();
+    assert_eq!(on_disk.cpp_std.as_deref(), Some("c++17"));
+    assert_eq!(on_disk.define_local, Some(true));
+    assert_eq!(on_disk.use_pch, Some(false));
+    assert_eq!(
+        on_disk.extra_flags.as_deref(),
+        Some(&["-O0".to_owned(), "-DPROB_ONLY".to_owned()][..])
+    );
+
+    // Clear cleanly.
+    let cleared = report(
+        &app.practice_update_meta(dir.clone(), r#"{"clear_compile_overrides":true}"#.into()),
+    );
+    assert!(cleared.get("cpp_std").is_none());
+    assert!(cleared.get("define_local").is_none());
+    assert!(cleared.get("extra_flags").is_none());
+    assert!(cleared.get("use_pch").is_none());
+}
