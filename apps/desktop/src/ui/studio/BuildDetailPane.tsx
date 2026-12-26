@@ -10,7 +10,7 @@ import { Icon, type IconName } from "../Icon";
 import { locale, t } from "../i18n";
 import { Btn, createTransientFlag, IconBtn, tip, TruncText } from "../kit";
 import { EmptyState } from "../layout";
-import { errorOf, preview, registerQuitFlusher, type UiError } from "../store";
+import { errorOf, preview, registerQuitFlusher, workspaceVersion, type UiError } from "../store";
 import { editorFontSize, editorLineHeight, editorMono, MONO, popoverShadow } from "../theme";
 import {
   cellTimeMs,
@@ -39,6 +39,14 @@ interface PreservedInlineDraft {
 }
 
 const preservedInlineDrafts = new Map<string, PreservedInlineDraft>();
+let preservedInlineDraftsWorkspaceVersion = untracked(workspaceVersion);
+
+function syncPreservedInlineDraftsWorkspace(wv = untracked(workspaceVersion)) {
+  if (wv !== preservedInlineDraftsWorkspaceVersion) {
+    preservedInlineDrafts.clear();
+    preservedInlineDraftsWorkspaceVersion = wv;
+  }
+}
 
 function inlineDraftKey(slug: string, rel: string): string {
   return `${slug}:${rel}`;
@@ -47,10 +55,12 @@ function inlineDraftKey(slug: string, rel: string): string {
 /** Clears preserved in-memory drafts (used by tests to isolate runs). */
 export function clearPreservedInlineDrafts() {
   preservedInlineDrafts.clear();
+  preservedInlineDraftsWorkspaceVersion = untracked(workspaceVersion);
 }
 
 /** Returns whether a file currently has a preserved dirty draft in memory. */
 export function hasPreservedInlineDraft(slug: string, rel: string): boolean {
+  syncPreservedInlineDraftsWorkspace();
   return preservedInlineDrafts.has(inlineDraftKey(slug, rel));
 }
 
@@ -93,11 +103,15 @@ export function InlineFileEditor(props: {
   let draftText = "";
   let loadedSlug = "";
   let loadedRel = "";
+  let loadedWorkspaceVersion = untracked(workspaceVersion);
 
   function loadFile(slug: string, rel: string, opts?: { discardDraft?: boolean }) {
+    const wv = untracked(workspaceVersion);
+    syncPreservedInlineDraftsWorkspace(wv);
     const key = inlineDraftKey(slug, rel);
     loadedSlug = slug;
     loadedRel = rel;
+    loadedWorkspaceVersion = wv;
     if (opts?.discardDraft) {
       preservedInlineDrafts.delete(key);
     } else {
@@ -145,6 +159,9 @@ export function InlineFileEditor(props: {
     forceOverwrite = false,
     target?: { slug: string; relPath: string; silent?: boolean },
   ): boolean {
+    const curWv = untracked(workspaceVersion);
+    syncPreservedInlineDraftsWorkspace(curWv);
+    if (curWv !== loadedWorkspaceVersion) return true;
     const slug = target?.slug ?? (loadedSlug || props.problemId);
     const rel = target?.relPath ?? (loadedRel || props.relPath);
     const silent = target?.silent ?? false;
@@ -203,12 +220,24 @@ export function InlineFileEditor(props: {
   }
 
   effect(() => {
+    const wv = workspaceVersion();
     const slug = props.problemId;
     const rel = props.relPath;
     void props.refreshKey;
     untracked(() => {
-      const sameFile = loadedSlug === slug && loadedRel === rel;
-      if (!sameFile && loadedSlug && loadedRel && dirty()) {
+      const workspaceChanged = wv !== loadedWorkspaceVersion;
+      if (workspaceChanged) {
+        syncPreservedInlineDraftsWorkspace(wv);
+        loadedSlug = "";
+        loadedRel = "";
+        loadedWorkspaceVersion = wv;
+        draftText = "";
+        dirty.set(false);
+        conflict.set(false);
+        err.set(undefined);
+      }
+      const sameFile = !workspaceChanged && loadedSlug === slug && loadedRel === rel;
+      if (!workspaceChanged && !sameFile && loadedSlug && loadedRel && dirty()) {
         saveFile(false, { slug: loadedSlug, relPath: loadedRel, silent: true });
       }
       if (!rel) {
@@ -223,6 +252,11 @@ export function InlineFileEditor(props: {
 
   cleanup(
     registerQuitFlusher(() => {
+      const curWv = untracked(workspaceVersion);
+      syncPreservedInlineDraftsWorkspace(curWv);
+      if (loadedWorkspaceVersion !== curWv) {
+        return preservedInlineDrafts.size === 0;
+      }
       if (loadedSlug && loadedRel && untracked(dirty)) {
         if (!saveFile(false, { slug: loadedSlug, relPath: loadedRel, silent: true })) {
           return false;
@@ -233,6 +267,7 @@ export function InlineFileEditor(props: {
   );
 
   cleanup(() => {
+    if (untracked(workspaceVersion) !== loadedWorkspaceVersion) return;
     if (loadedSlug && loadedRel && untracked(dirty)) {
       saveFile(false, { slug: loadedSlug, relPath: loadedRel, silent: true });
     }

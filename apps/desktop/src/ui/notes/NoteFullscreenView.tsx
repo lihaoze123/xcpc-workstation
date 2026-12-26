@@ -14,7 +14,7 @@ import { formatAbsoluteDateTime, formatRelativeTime } from "../info/infoLogic";
 import { Btn, IconBtn, tip } from "../kit";
 import { Toolbar } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
-import { refresh, registerQuitFlusher } from "../store";
+import { refresh, registerQuitFlusher, workspaceVersion } from "../store";
 import { editorSourceMode } from "../theme";
 import { showErrorToast, showToast } from "../Toast";
 import { CONTROL, GUTTER, SPACE, TYPE } from "../tokens";
@@ -71,13 +71,15 @@ export function NoteFullscreenView(props: {
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   let dirty = Boolean(props.note && props.initialBody !== undefined && props.initialBody !== props.note.body);
   let handedBack = false;
+  const loadedWorkspaceVersion = untracked(workspaceVersion);
 
   function saveNow(): NoteView | undefined {
-    richRef?.flush();
     if (saveTimer !== undefined) {
       clearTimeout(saveTimer);
       saveTimer = undefined;
     }
+    if (untracked(workspaceVersion) !== loadedWorkspaceVersion) return undefined;
+    richRef?.flush();
     const cur = untracked(currentNote);
     if (!dirty || !cur || !draftText.trim()) return undefined;
     const res = notesWrite({
@@ -118,6 +120,7 @@ export function NoteFullscreenView(props: {
 
   cleanup(
     registerQuitFlusher(() => {
+      if (untracked(workspaceVersion) !== loadedWorkspaceVersion) return true;
       richRef?.flush();
       const cur = untracked(currentNote);
       if (cur) {
@@ -133,6 +136,11 @@ export function NoteFullscreenView(props: {
   );
 
   cleanup(() => {
+    if (saveTimer !== undefined) {
+      clearTimeout(saveTimer);
+      saveTimer = undefined;
+    }
+    if (untracked(workspaceVersion) !== loadedWorkspaceVersion) return;
     if (untracked(currentNote)) {
       void saveNow();
     } else {

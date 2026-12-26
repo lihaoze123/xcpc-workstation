@@ -97,6 +97,7 @@ export const zhCN = {
   // ── Workspace Operation Error Contexts ─────────────────────────────────────
   "ctx.openWorkspace": "打开工作区",
   "ctx.newWorkspace": "新建工作区",
+  "workspace.transitionBlocked": "当前工作区有未解决的更改，请先处理后再切换或关闭工作区",
   "ctx.save": "保存",
   "ctx.saveSamples": "保存样例",
   "ctx.exportStatements": "导出题面册",

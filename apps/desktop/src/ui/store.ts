@@ -63,6 +63,7 @@ import {
   type WorkspaceProfileStatus,
 } from "./workspaceProfile";
 import { disarmCompetitorOnboarding } from "./training/competitorOnboardingState";
+import { showToast } from "./Toast";
 
 const UNTRACED_IPC_METHODS = new Set([
   "o11yEnvEnabled",
@@ -445,6 +446,24 @@ export function flushAllBeforeQuit(): boolean {
     }
   }
   return true;
+}
+
+export interface WorkspaceTransitionGuardOptions {
+  /** Suppresses the single-slot toast when the caller displays the message inline (e.g. a modal). */
+  silent?: boolean;
+}
+
+/**
+ * Flushes all registered editors against the outgoing workspace before any native workspace
+ * root mutation. Returns `false` and surfaces plain-language feedback when an unresolved
+ * conflict, save failure, or unpublished fullscreen draft blocks the transition.
+ */
+export function guardWorkspaceTransition(opts?: WorkspaceTransitionGuardOptions): boolean {
+  if (flushAllBeforeQuit()) return true;
+  if (!opts?.silent) {
+    showToast({ tone: "issues", text: t("workspace.transitionBlocked") });
+  }
+  return false;
 }
 
 /** Merges `patch` into the in-memory preferences immediately and debounces disk persistence
@@ -1255,12 +1274,14 @@ export async function openFolder() {
     return;
   }
   if (picked.isWorkspace && picked.workspaceRoot) {
+    if (!guardWorkspaceTransition()) return;
     adopt(preview.openWorkspace(picked.workspaceRoot, false), t("ctx.openWorkspace"));
     return;
   }
   const inspect = (preview as { inspectFolder?: (path: string) => string }).inspectFolder;
   const kind = typeof inspect === "function" ? inspect.call(preview, picked.path) : "empty";
   if (kind === "workspace") {
+    if (!guardWorkspaceTransition()) return;
     adopt(preview.openWorkspace(picked.path, false), t("ctx.openWorkspace"));
     return;
   }
@@ -1268,6 +1289,7 @@ export async function openFolder() {
     pendingInitFolder.set(picked.path);
     return;
   }
+  if (!guardWorkspaceTransition()) return;
   adopt(preview.initWorkspace(picked.path, null), t("ctx.newWorkspace"));
 }
 
@@ -1276,6 +1298,7 @@ export function confirmInitPendingFolder() {
   const dir = pendingInitFolder();
   pendingInitFolder.set(undefined);
   if (!dir) return;
+  if (!guardWorkspaceTransition()) return;
   adopt(preview.initWorkspace(dir, null), t("ctx.newWorkspace"));
 }
 
@@ -1301,11 +1324,13 @@ export async function newWorkspace(template?: string, opts?: { initialSpace?: Sp
     return;
   }
   if (picked.isWorkspace && picked.workspaceRoot) {
+    if (!guardWorkspaceTransition()) return;
     if (adopt(preview.openWorkspace(picked.workspaceRoot, false), t("ctx.openWorkspace")) && opts?.initialSpace) {
       goSpace(opts.initialSpace);
     }
     return;
   }
+  if (!guardWorkspaceTransition()) return;
   if (adopt(preview.initWorkspace(picked.path, template ?? null), t("ctx.newWorkspace")) && opts?.initialSpace) {
     goSpace(opts.initialSpace);
   }
@@ -1323,6 +1348,9 @@ export function defaultPersonalWorkspaceDir(): string {
 /** Opens or initializes the default personal training workspace (`~/XCPC`) in one click. */
 export function quickStartPersonalWorkspace(): { ok: boolean; hidAuthoring: boolean } {
   if (typeof preview.quickStartPersonalWorkspace !== "function") {
+    return { ok: false, hidAuthoring: false };
+  }
+  if (!guardWorkspaceTransition()) {
     return { ok: false, hidAuthoring: false };
   }
   const next = preview.quickStartPersonalWorkspace();
@@ -1343,6 +1371,7 @@ export function quickStartPersonalWorkspace(): { ok: boolean; hidAuthoring: bool
 /** Opens a workspace from the recent list. */
 export function openRecent(path: string) {
   if (path === info().root) return;
+  if (!guardWorkspaceTransition()) return;
   adopt(preview.openWorkspace(path, false), t("ctx.openWorkspace"));
 }
 
@@ -1359,6 +1388,7 @@ export function removeRecentWorkspace(path: string): string[] {
 /** Closes the currently active workspace, returning to the brand page without deleting files. */
 export function closeWorkspace() {
   if (!info().root) return;
+  if (!guardWorkspaceTransition()) return;
   const next = typeof preview.closeWorkspace === "function"
     ? preview.closeWorkspace()
     : { ...info(), root: "", readOnly: false, problems: [], contests: [], groups: [], error: undefined };
