@@ -23,12 +23,13 @@ use xcpc_app::CancelToken;
 use xcpc_storage::Workspace;
 
 pub use crate::page_image::{PageImage, PageImageProps};
-pub use crate::types::{
+pub use crate::types::CliStatusJs;
+pub use xcpc_app::{
     AboutInfoJs, ActionResult, AddedTestResultJs, AdoptSolutionResultJs, AggregatedRepoPluginJs,
     AppPrefsJs, AssetReferenceJs, BatchDeleteItemJs, BatchDeleteResultJs, BatchExportRequestJs,
     BatchItemResultJs, BatchMutationResultJs, BatchStartResultJs, BatchTaskEventJs,
-    BatchTaskItemJs, BatchTaskSnapshotJs, CleanUnusedAssetsResultJs, CliStatusJs,
-    ColdStartSnapshotJs, ContestDetailJs, ContestItemDetailJs, ContestMetaPatchJs, ContestStatsJs,
+    BatchTaskItemJs, BatchTaskSnapshotJs, CleanUnusedAssetsResultJs, ColdStartSnapshotJs,
+    ContestDetailJs, ContestItemDetailJs, ContestMetaPatchJs, ContestStatsJs,
     CreateProblemFromUrlResultJs, DetectedCompilerJs, DialogLabelsJs, ExportBookStatusJs,
     ExportOjResultJs, ExportPluginResultJs, FreezeResultJs, FuzzyHitJs, GroupSummaryJs,
     InstallPluginResultJs, JsonReportResultJs, LimitsJs, ManualLogResultJs, MarkdownSpanJs,
@@ -174,7 +175,7 @@ impl Preview {
 
     /// Returns build and runtime diagnostic info for the About view.
     pub fn about_info() -> AboutInfoJs {
-        xcpc_app::AppController::about_info().into()
+        xcpc_app::AppController::about_info()
     }
 
     /// Reclaims idle pixel caches, Typst AST/comemo caches, and cold OS working-set pages.
@@ -184,17 +185,17 @@ impl Preview {
 
     /// Returns current offline performance trace status and Rust monotonic clock reading.
     pub fn trace_status() -> TraceStatusJs {
-        xcpc_app::AppController::trace_status().into()
+        xcpc_app::AppController::trace_status()
     }
 
     /// Starts (or restarts) an offline performance trace recording session.
     pub fn trace_start() -> TraceStatusJs {
-        xcpc_app::AppController::trace_start().into()
+        xcpc_app::AppController::trace_start()
     }
 
     /// Stops offline performance trace recording while keeping buffered events for export.
     pub fn trace_stop() -> TraceStatusJs {
-        xcpc_app::AppController::trace_stop().into()
+        xcpc_app::AppController::trace_stop()
     }
 
     /// Returns true when `XCPC_O11Y=1` requested opening the diagnostics window on launch.
@@ -287,7 +288,7 @@ impl Preview {
 
     /// Opens the workspace at `path` instead.
     pub fn open_workspace(&self, path: String, read_only: bool) -> WorkspaceInfo {
-        self.app.open_workspace(path, read_only).into()
+        self.app.open_workspace(path, read_only)
     }
 
     /// Classifies `path` as `"workspace"`, `"empty"`, or `"non_empty"` for the unified
@@ -299,12 +300,12 @@ impl Preview {
     /// Initializes a new XCPC workspace at `path` (creating `workspace.toml`, `problems/`,
     /// `contests/`, `.gitignore`, and a static `AGENTS.md` if absent) and switches to it.
     pub fn init_workspace(&self, path: String, template: Option<String>) -> WorkspaceInfo {
-        self.app.init_workspace(path, template).into()
+        self.app.init_workspace(path, template)
     }
 
     /// Initializes a training-first workspace at `path` (lazy `problems/` and `contests/`).
     pub fn init_training_workspace(&self, path: String, template: Option<String>) -> WorkspaceInfo {
-        self.app.init_training_workspace(path, template).into()
+        self.app.init_training_workspace(path, template)
     }
 
     /// Default path for the one-click personal training workspace (`~/XCPC`).
@@ -314,7 +315,7 @@ impl Preview {
 
     /// Opens or initializes `~/XCPC` as a training-first workspace and switches to it.
     pub fn quick_start_personal_workspace(&self) -> WorkspaceInfo {
-        self.app.quick_start_personal_workspace().into()
+        self.app.quick_start_personal_workspace()
     }
 
     /// Initializes the built-in example workspace at `dir`
@@ -326,9 +327,7 @@ impl Preview {
         template: Option<String>,
         language: Option<String>,
     ) -> WorkspaceInfo {
-        self.app
-            .init_example_workspace(dir, template, language)
-            .into()
+        self.app.init_example_workspace(dir, template, language)
     }
 
     /// Opens the system folder picker and reports whether the selected directory belongs to
@@ -435,7 +434,7 @@ impl Preview {
                 return p.workspace();
             };
             match Workspace::discover(&dir, false) {
-                Ok(ws) => p.app.switch(ws).into(),
+                Ok(ws) => p.app.switch(ws),
                 Err(_) => WorkspaceInfo {
                     error: Some(format!(
                         "{} 不在工作区里（没有 workspace.toml）",
@@ -449,7 +448,7 @@ impl Preview {
 
     /// What the workspace has.
     pub fn workspace(&self) -> WorkspaceInfo {
-        self.app.workspace().into()
+        self.app.workspace()
     }
 
     /// Recently opened workspace directories, most recent first.
@@ -464,7 +463,7 @@ impl Preview {
 
     /// Closes the currently active workspace, returning to the no-workspace state.
     pub fn close_workspace(&self) -> WorkspaceInfo {
-        self.app.close_workspace().into()
+        self.app.close_workspace()
     }
 
     /// PATH can include network drives. Keep filesystem probes off the UI thread.
@@ -503,17 +502,17 @@ impl Preview {
 
     /// Status of workspace portable personal config (`.xcpc/`) for the active workspace.
     pub fn workspace_profile_status(&self) -> JsonReportResultJs {
-        self.app.workspace_profile_status().into()
+        self.app.workspace_profile_status()
     }
 
     /// Enables or disables saving portable personal config in the active workspace's `.xcpc/`.
     pub fn set_workspace_profile_enabled(&self, enabled: bool) -> JsonReportResultJs {
-        self.app.set_workspace_profile_enabled(enabled).into()
+        self.app.set_workspace_profile_enabled(enabled)
     }
 
     /// Compares `.xcpc/profile.toml`'s `[extensions]` against locally installed extensions.
     pub fn workspace_missing_extensions(&self) -> JsonReportResultJs {
-        self.app.workspace_missing_extensions().into()
+        self.app.workspace_missing_extensions()
     }
 
     // ---- File read / save & live watcher -----------------------------------------------
@@ -521,7 +520,7 @@ impl Preview {
     /// Reads a file of the workspace for the editor together with its SHA-256 content hash
     /// (empty string when the file does not exist yet).
     pub fn read(&self, path: String) -> WorkspaceFile {
-        self.app.read(path).into()
+        self.app.read(path)
     }
 
     /// Atomically saves a workspace file, checking `expectedHash` when provided.
@@ -531,7 +530,7 @@ impl Preview {
     /// echoed back by `nextChange()`, incrementally refresh the index, and preserve the
     /// compiled preview cache when the saved Markdown matches the already-compiled state.
     pub fn save(&self, path: String, text: String, expected_hash: Option<String>) -> SaveResult {
-        self.app.save(path, text, expected_hash).into()
+        self.app.save(path, text, expected_hash)
     }
 
     /// Long-polling async notification of external filesystem changes inside the active
@@ -572,7 +571,7 @@ impl Preview {
                     }
                 };
                 match guard.recv() {
-                    Ok(ev) => ev.into(),
+                    Ok(ev) => ev,
                     Err(_) => {
                         return WatchEventJs {
                             kind: "closed".into(),
@@ -587,7 +586,7 @@ impl Preview {
                     paths: Vec::new(),
                 };
             };
-            state.apply_watch_event(session_id, event).into()
+            state.apply_watch_event(session_id, event)
         })
         .await
         .unwrap_or_else(|_| WatchEventJs {
@@ -620,9 +619,7 @@ impl Preview {
             if cancel.is_cancelled() {
                 return PreviewResult::default();
             }
-            let req: xcpc_app::PreviewRequest = request.into();
-            let view: Vec<xcpc_app::PreviewView> = view.into_iter().map(Into::into).collect();
-            state.run(&req, scale as f32, &view, cancel).into()
+            state.run(&request, scale as f32, &view, cancel)
         })
         .await
         .unwrap_or_else(|e| PreviewResult {
@@ -665,9 +662,6 @@ impl Preview {
     /// the conversion reads it, for the editor to style its source.
     pub fn markdown_spans(text: String) -> Vec<MarkdownSpanJs> {
         xcpc_app::AppController::markdown_spans(text)
-            .into_iter()
-            .map(Into::into)
-            .collect()
     }
 
     /// Exports `request`'s PDF to `build/` in the workspace: its path, or why not.
@@ -679,8 +673,7 @@ impl Preview {
             };
         }
         let state = this.with(|p| p.app.state.clone());
-        let req: xcpc_app::PreviewRequest = request.into();
-        blocking(move || state.export(&req).into())
+        blocking(move || state.export(&request))
             .await
             .unwrap_or_else(|e| WorkspaceFile {
                 error: Some(format!("export failed: {e}")),
@@ -691,7 +684,7 @@ impl Preview {
     /// Reports independent PDF freshness (`exists`, `fresh`, `relPath`, `absPath`) for both
     /// the statements book and the editorial book of `request`'s target.
     pub fn export_status(&self, request: PreviewRequest) -> ExportBookStatusJs {
-        self.app.export_status(request.into()).into()
+        self.app.export_status(request)
     }
 
     /// Off-UI-thread async variant of [`Self::export_status`] for Studio's status bar.
@@ -703,8 +696,7 @@ impl Preview {
             return ExportBookStatusJs::default();
         }
         let state = this.with(|p| p.app.state.clone());
-        let req: xcpc_app::PreviewRequest = request.into();
-        blocking(move || state.export_status(&req).into())
+        blocking(move || state.export_status(&request))
             .await
             .unwrap_or_default()
     }
@@ -719,7 +711,7 @@ impl Preview {
         let resolved = this.with(|p| p.app.state.resolve_reveal_path(&path));
         let abs = match resolved {
             Ok(abs) => abs,
-            Err(err) => return err.into(),
+            Err(err) => return err,
         };
         match reveal_path(abs).await {
             Ok(()) => ActionResult::ok(),
@@ -729,7 +721,7 @@ impl Preview {
 
     /// Loads user-global theme overrides from `<dataDir>/theme.toml`.
     pub fn load_theme_overrides(&self) -> ThemeOverridesJs {
-        self.app.load_theme_overrides().into()
+        self.app.load_theme_overrides()
     }
 
     /// Atomically updates the top-level `preset` in `<dataDir>/theme.toml` while preserving
@@ -774,7 +766,7 @@ impl Preview {
             return JsonReportResultJs::err("disposed", "preview disposed");
         }
         let data_dir = this.with(|p| p.app.state.data_dir.clone());
-        blocking(move || xcpc_agent::settings_api::get_settings(data_dir.as_deref()).into())
+        blocking(move || xcpc_agent::settings_api::get_settings(data_dir.as_deref()))
             .await
             .unwrap_or_else(|e| {
                 JsonReportResultJs::err("io", format!("ai settings task failed: {e}"))
@@ -790,11 +782,9 @@ impl Preview {
             return JsonReportResultJs::err("disposed", "preview disposed");
         }
         let data_dir = this.with(|p| p.app.state.data_dir.clone());
-        blocking(move || {
-            xcpc_agent::settings_api::save_settings(data_dir.as_deref(), &config_json).into()
-        })
-        .await
-        .unwrap_or_else(|e| JsonReportResultJs::err("io", format!("ai save task failed: {e}")))
+        blocking(move || xcpc_agent::settings_api::save_settings(data_dir.as_deref(), &config_json))
+            .await
+            .unwrap_or_else(|e| JsonReportResultJs::err("io", format!("ai save task failed: {e}")))
     }
 
     /// Saves or clears a provider API key via OS keyring (with `0600` file fallback) off the UI thread.
@@ -813,7 +803,6 @@ impl Preview {
                 &provider_id,
                 &api_key,
             )
-            .into()
         })
         .await
         .unwrap_or_else(|e| {
@@ -830,9 +819,7 @@ impl Preview {
             return JsonReportResultJs::err("disposed", "preview disposed");
         }
         let data_dir = this.with(|p| p.app.state.data_dir.clone());
-        xcpc_agent::settings_api::test_provider_connection(data_dir, req_json)
-            .await
-            .into()
+        xcpc_agent::settings_api::test_provider_connection(data_dir, req_json).await
     }
 
     /// Fetches `{base_url}/models` asynchronously with vision capability heuristics.
@@ -844,9 +831,7 @@ impl Preview {
             return JsonReportResultJs::err("disposed", "preview disposed");
         }
         let data_dir = this.with(|p| p.app.state.data_dir.clone());
-        xcpc_agent::settings_api::fetch_provider_models(data_dir, req_json)
-            .await
-            .into()
+        xcpc_agent::settings_api::fetch_provider_models(data_dir, req_json).await
     }
 
     /// Ensures `<dataDir>/ai/ai.toml` exists and reveals it in the system file manager.
@@ -885,12 +870,9 @@ impl Preview {
                 p.app.state.workspace_root(),
             )
         });
-        blocking(move || {
-            rt.list_sessions(data_dir.as_deref(), ws_root.as_deref())
-                .into()
-        })
-        .await
-        .unwrap_or_else(|e| JsonReportResultJs::err("io", format!("list sessions failed: {e}")))
+        blocking(move || rt.list_sessions(data_dir.as_deref(), ws_root.as_deref()))
+            .await
+            .unwrap_or_else(|e| JsonReportResultJs::err("io", format!("list sessions failed: {e}")))
     }
 
     /// Creates a new empty AI session in the current workspace bucket.
@@ -920,7 +902,6 @@ impl Preview {
                 provider_id.as_deref(),
                 model_id.as_deref(),
             )
-            .into()
         })
         .await
         .unwrap_or_else(|e| JsonReportResultJs::err("io", format!("create session failed: {e}")))
@@ -945,12 +926,9 @@ impl Preview {
                 p.app.state.workspace_root(),
             )
         });
-        blocking(move || {
-            rt.load_session(data_dir.as_deref(), ws_root.as_deref(), &session_id)
-                .into()
-        })
-        .await
-        .unwrap_or_else(|e| JsonReportResultJs::err("io", format!("load session failed: {e}")))
+        blocking(move || rt.load_session(data_dir.as_deref(), ws_root.as_deref(), &session_id))
+            .await
+            .unwrap_or_else(|e| JsonReportResultJs::err("io", format!("load session failed: {e}")))
     }
 
     /// Deletes a session JSONL file from the current bucket.
@@ -972,12 +950,11 @@ impl Preview {
                 p.app.state.workspace_root(),
             )
         });
-        blocking(move || {
-            rt.delete_session(data_dir.as_deref(), ws_root.as_deref(), &session_id)
-                .into()
-        })
-        .await
-        .unwrap_or_else(|e| JsonReportResultJs::err("io", format!("delete session failed: {e}")))
+        blocking(move || rt.delete_session(data_dir.as_deref(), ws_root.as_deref(), &session_id))
+            .await
+            .unwrap_or_else(|e| {
+                JsonReportResultJs::err("io", format!("delete session failed: {e}"))
+            })
     }
 
     /// Lists available skills (workspace > user global > built-in) for the `/` menu.
@@ -996,12 +973,9 @@ impl Preview {
                 p.app.state.workspace_root(),
             )
         });
-        blocking(move || {
-            rt.list_skills(data_dir.as_deref(), ws_root.as_deref())
-                .into()
-        })
-        .await
-        .unwrap_or_else(|e| JsonReportResultJs::err("io", format!("list skills failed: {e}")))
+        blocking(move || rt.list_skills(data_dir.as_deref(), ws_root.as_deref()))
+            .await
+            .unwrap_or_else(|e| JsonReportResultJs::err("io", format!("list skills failed: {e}")))
     }
 
     /// Lists matching relative file paths in the workspace and practice root for `@` completion.
@@ -1022,7 +996,6 @@ impl Preview {
         });
         blocking(move || {
             rt.list_workspace_files(ws_root.as_deref(), practice_root.as_deref(), &query, 24)
-                .into()
         })
         .await
         .unwrap_or_else(|e| JsonReportResultJs::err("io", e.to_string()))
@@ -1053,7 +1026,6 @@ impl Preview {
             req_json,
         )
         .await
-        .into()
     }
 
     /// Awaits the next JSON-encoded streaming event from the active AI turn (`null` when done).
@@ -1091,7 +1063,7 @@ impl Preview {
                 p.app.state.workspace_root(),
             )
         });
-        rt.compact_session(data_dir, ws_root, req_json).await.into()
+        rt.compact_session(data_dir, ws_root, req_json).await
     }
 
     /// Opens a native image picker (PNG/JPEG/WebP, max 5 MiB) for multimodal composer attachments.
@@ -1125,16 +1097,14 @@ impl Preview {
                     return xcpc_app::JsonReportResultJs::ok(
                         Some(serde_json::json!({ "cancelled": true }).to_string()),
                         None,
-                    )
-                    .into();
+                    );
                 }
             },
             Ok(None) => {
                 return xcpc_app::JsonReportResultJs::ok(
                     Some(serde_json::json!({ "cancelled": true }).to_string()),
                     None,
-                )
-                .into();
+                );
             }
             Err(e) => return JsonReportResultJs::err("io", format!("选择图片失败：{e}")),
         };
@@ -1180,7 +1150,6 @@ impl Preview {
                 ),
                 None,
             )
-            .into()
         })
         .await
         .unwrap_or_else(|e| JsonReportResultJs::err("io", format!("读取图片任务失败：{e}")))
@@ -1190,27 +1159,23 @@ impl Preview {
 
     /// Searches indexed problems using structured filters and normalized text matching.
     pub fn search_problems(&self, query: ProblemSearchQuery) -> Vec<ProblemSummaryJs> {
-        self.app
-            .search_problems(query.into())
-            .into_iter()
-            .map(Into::into)
-            .collect()
+        self.app.search_problems(query)
     }
 
     /// Returns sorted distinct tags and external platforms across all indexed problems.
     pub fn workspace_facets(&self) -> WorkspaceFacets {
-        self.app.workspace_facets().into()
+        self.app.workspace_facets()
     }
 
     /// Loads full problem details: metadata, statements & editorial with hashes, samples,
     /// solution filenames, and referencing contests.
     pub fn problem_detail(&self, id: String) -> ProblemDetailJs {
-        self.app.problem_detail(id).into()
+        self.app.problem_detail(id)
     }
 
     /// Reads one solution file under `problems/<id>/solutions/<name>` read-only.
     pub fn read_solution(&self, id: String, name: String) -> WorkspaceFile {
-        self.app.read_solution(id, name).into()
+        self.app.read_solution(id, name)
     }
 
     /// Assembles a standalone Markdown statement with `samples/` embedded before `## 提示` / `## Note`.
@@ -1227,7 +1192,7 @@ impl Preview {
     /// Creates a new problem directory with `problem.toml`, a `statement.md` skeleton, and
     /// an empty `samples/` directory, refreshing the in-memory index.
     pub fn create_problem(&self, id: String, title: String) -> ActionResult {
-        self.app.create_problem(id, title).into()
+        self.app.create_problem(id, title)
     }
 
     /// Recursively duplicates `problems/<sourceId>/` into `problems/<newId>/`, optionally
@@ -1238,42 +1203,42 @@ impl Preview {
         new_id: String,
         title: Option<String>,
     ) -> ActionResult {
-        self.app.duplicate_problem(source_id, new_id, title).into()
+        self.app.duplicate_problem(source_id, new_id, title)
     }
 
     /// Partially updates `problems/<id>/problem.toml` via `toml_edit`, preserving comments,
     /// key order, and unknown fields.
     pub fn update_problem_meta(&self, id: String, patch: ProblemMetaPatchJs) -> ActionResult {
-        self.app.update_problem_meta(id, patch.into()).into()
+        self.app.update_problem_meta(id, patch)
     }
 
     /// Deletes a problem from the library. Refuses with `code: "problem_referenced"` and
     /// `referencingContests` when any unfrozen contest references it.
     pub fn delete_problem(&self, id: String) -> ActionResult {
-        self.app.delete_problem(id).into()
+        self.app.delete_problem(id)
     }
 
     // ---- Persistent problem groups & batch operations ----------------------------------
 
     /// Creates a new persistent problem group in `workspace.toml`.
     pub fn create_group(&self, name: String) -> ActionResult {
-        self.app.create_group(name).into()
+        self.app.create_group(name)
     }
 
     /// Renames a persistent problem group in `workspace.toml` and all member `problem.toml` files.
     pub fn rename_group(&self, old_name: String, new_name: String) -> ActionResult {
-        self.app.rename_group(old_name, new_name).into()
+        self.app.rename_group(old_name, new_name)
     }
 
     /// Deletes a persistent problem group from `workspace.toml` and ungroups member problems
     /// without deleting any problems.
     pub fn delete_group(&self, name: String) -> ActionResult {
-        self.app.delete_group(name).into()
+        self.app.delete_group(name)
     }
 
     /// Reorders declared persistent problem groups in `workspace.toml`.
     pub fn reorder_groups(&self, names: Vec<String>) -> ActionResult {
-        self.app.reorder_groups(names).into()
+        self.app.reorder_groups(names)
     }
 
     /// Sets or clears the persistent `group` on multiple problems in one batch.
@@ -1282,7 +1247,7 @@ impl Preview {
         ids: Vec<String>,
         group: Option<String>,
     ) -> BatchMutationResultJs {
-        self.app.batch_set_group(ids, group).into()
+        self.app.batch_set_group(ids, group)
     }
 
     /// Adds and/or removes tags across multiple problems in one batch.
@@ -1292,7 +1257,7 @@ impl Preview {
         add: Vec<String>,
         remove: Vec<String>,
     ) -> BatchMutationResultJs {
-        self.app.batch_edit_tags(ids, add, remove).into()
+        self.app.batch_edit_tags(ids, add, remove)
     }
 
     /// Sets or clears the difficulty (`1..=5`) across multiple problems in one batch.
@@ -1301,7 +1266,7 @@ impl Preview {
         ids: Vec<String>,
         difficulty: Option<u32>,
     ) -> BatchMutationResultJs {
-        self.app.batch_set_difficulty(ids, difficulty).into()
+        self.app.batch_set_difficulty(ids, difficulty)
     }
 
     /// Atomically adds multiple problems to an existing contest, refusing if frozen/archived
@@ -1311,15 +1276,13 @@ impl Preview {
         contest_id: String,
         problem_ids: Vec<String>,
     ) -> BatchMutationResultJs {
-        self.app
-            .batch_add_to_contest(contest_id, problem_ids)
-            .into()
+        self.app.batch_add_to_contest(contest_id, problem_ids)
     }
 
     /// Batch-deletes multiple problems, skipping any referenced by unfrozen contests with
     /// `code: "problem_referenced"` and `referencingContests`.
     pub fn batch_delete_problems(&self, ids: Vec<String>) -> BatchDeleteResultJs {
-        self.app.batch_delete_problems(ids).into()
+        self.app.batch_delete_problems(ids)
     }
 
     /// Starts a strictly sequential background batch package build/verification task
@@ -1331,23 +1294,23 @@ impl Preview {
         mode: String,
         contest_id: Option<String>,
     ) -> BatchStartResultJs {
-        self.app.start_batch_build(ids, mode, contest_id).into()
+        self.app.start_batch_build(ids, mode, contest_id)
     }
 
     /// Starts a background batch export task (`format`: `"domjudge"`, `"hydro"`, or
     /// `"merged_pdf"`). Stream progress via `nextBatchEvent(taskId)`.
     pub fn start_batch_export(&self, req: BatchExportRequestJs) -> BatchStartResultJs {
-        self.app.start_batch_export(req.into()).into()
+        self.app.start_batch_export(req)
     }
 
     /// Cooperatively cancels the currently running background batch task, if any.
     pub fn cancel_batch_task(&self) -> ActionResult {
-        self.app.cancel_batch_task().into()
+        self.app.cancel_batch_task()
     }
 
     /// Returns the latest snapshot of the active or most recently completed batch task.
     pub fn batch_task_status(&self) -> BatchTaskSnapshotJs {
-        self.app.batch_task_status().into()
+        self.app.batch_task_status()
     }
 
     /// Polling-free streaming event receiver for `taskId` returned by `startBatchBuild` or
@@ -1358,7 +1321,7 @@ impl Preview {
             return BatchTaskEventJs::closed(task_id, BatchTaskSnapshotJs::default());
         }
         let (rx_opt, fallback_snap) = this.with(|p| p.app.state.batch_event_receiver(task_id));
-        let fallback_snap: BatchTaskSnapshotJs = fallback_snap.into();
+        let fallback_snap: BatchTaskSnapshotJs = fallback_snap;
         let Some(rx) = rx_opt else {
             return BatchTaskEventJs::closed(task_id, fallback_snap);
         };
@@ -1368,7 +1331,7 @@ impl Preview {
                 Err(_) => return BatchTaskEventJs::closed(task_id, fallback_snap),
             };
             match guard.recv() {
-                Ok(ev) => ev.into(),
+                Ok(ev) => ev,
                 Err(_) => BatchTaskEventJs::closed(task_id, fallback_snap),
             }
         })
@@ -1379,9 +1342,7 @@ impl Preview {
     /// Saves `samples` into `problems/<id>/samples/` as `01.in`/`01.ans`..`NN.in`/`NN.ans`,
     /// stripping UTF-8 BOM and `\r` atomically and refreshing cache and index.
     pub fn save_samples(&self, id: String, samples: Vec<SamplePairJs>) -> ActionResult {
-        self.app
-            .save_samples(id, samples.into_iter().map(Into::into).collect())
-            .into()
+        self.app.save_samples(id, samples)
     }
 
     /// Opens the system single-file picker filtered to image formats (`png`, `jpg`, `jpeg`,
@@ -1468,15 +1429,9 @@ impl Preview {
             return Vec::new();
         }
         let state = this.with(|p| p.app.state.clone());
-        blocking(move || {
-            state
-                .list_problem_assets(&target, &id, label.as_deref())
-                .into_iter()
-                .map(Into::into)
-                .collect()
-        })
-        .await
-        .unwrap_or_default()
+        blocking(move || state.list_problem_assets(&target, &id, label.as_deref()))
+            .await
+            .unwrap_or_default()
     }
 
     /// Atomically renames `assets/<oldName>` to `assets/<newName>` and updates matching
@@ -1491,7 +1446,6 @@ impl Preview {
     ) -> ActionResult {
         self.app
             .rename_problem_asset(target, id, label, old_name, new_name)
-            .into()
     }
 
     /// Deletes `assets/<name>` inside the target problem while enforcing workspace sandbox,
@@ -1503,9 +1457,7 @@ impl Preview {
         label: Option<String>,
         name: String,
     ) -> ActionResult {
-        self.app
-            .delete_problem_asset(target, id, label, name)
-            .into()
+        self.app.delete_problem_asset(target, id, label, name)
     }
 
     /// Batch-deletes all unreferenced assets inside the target problem's `assets/` directory.
@@ -1515,7 +1467,7 @@ impl Preview {
         id: String,
         label: Option<String>,
     ) -> CleanUnusedAssetsResultJs {
-        self.app.clean_unused_assets(target, id, label).into()
+        self.app.clean_unused_assets(target, id, label)
     }
 
     /// Sets or clears `{width=NN%}` on Markdown references to `assetName` in `docPath`
@@ -1531,37 +1483,36 @@ impl Preview {
     ) -> ActionResult {
         self.app
             .set_asset_width(target, id, label, asset_name, width_pct, doc_path)
-            .into()
     }
 
     /// Reads an image/asset inside the active workspace as `{ mime_type, base64, width?, height? }`
     /// so `<Image>` renders local files safely as `data:` URIs under NSH's capability sandbox.
     pub fn read_workspace_asset(&self, rel_path: String) -> JsonReportResultJs {
-        self.app.read_workspace_asset(rel_path).into()
+        self.app.read_workspace_asset(rel_path)
     }
 
     // ---- Contest composition, overrides, stats, freeze & unfreeze ----------------------
 
     /// Loads full contest metadata and per-item effective/original values with override flags.
     pub fn contest_detail(&self, id: String) -> ContestDetailJs {
-        self.app.contest_detail(id).into()
+        self.app.contest_detail(id)
     }
 
     /// Computes 8-tier difficulty distribution and tag counts for `id`.
     pub fn contest_stats(&self, id: String) -> ContestStatsJs {
-        self.app.contest_stats(id).into()
+        self.app.contest_stats(id)
     }
 
     /// Creates a new empty contest via `compose_contest(id, [], { name })`, refusing if `id`
     /// already exists.
     pub fn create_contest(&self, id: String, name: String) -> ActionResult {
-        self.app.create_contest(id, name).into()
+        self.app.create_contest(id, name)
     }
 
     /// Sets the ordered problem list for contest `id`, re-labelling `A..Z`, preserving
     /// existing overrides on kept problems, and removing overrides for dropped problems.
     pub fn compose_contest(&self, id: String, problem_ids: Vec<String>) -> ActionResult {
-        self.app.compose_contest(id, problem_ids).into()
+        self.app.compose_contest(id, problem_ids)
     }
 
     /// Removes `problem_id` (and its contest-level overrides) from `contest_id`, re-labelling
@@ -1572,19 +1523,17 @@ impl Preview {
         contest_id: String,
         problem_id: String,
     ) -> ActionResult {
-        self.app
-            .remove_problem_from_contest(contest_id, problem_id)
-            .into()
+        self.app.remove_problem_from_contest(contest_id, problem_id)
     }
 
     /// Partially updates `contests/<id>/contest.toml` metadata via `toml_edit`.
     pub fn update_contest_meta(&self, id: String, patch: ContestMetaPatchJs) -> ActionResult {
-        self.app.update_contest_meta(id, patch.into()).into()
+        self.app.update_contest_meta(id, patch)
     }
 
     /// Archives or unarchives contest `id` (`archived = true` or removes `archived` in `contest.toml`).
     pub fn set_contest_archived(&self, id: String, archived: bool) -> ActionResult {
-        self.app.set_contest_archived(id, archived).into()
+        self.app.set_contest_archived(id, archived)
     }
 
     /// Sets or clears metadata overrides for `label` inside `contestId`. Passing `null`
@@ -1595,9 +1544,7 @@ impl Preview {
         label: String,
         patch: OverridePatchJs,
     ) -> ActionResult {
-        self.app
-            .set_override(contest_id, label, patch.into())
-            .into()
+        self.app.set_override(contest_id, label, patch)
     }
 
     /// Compiles statements (and optional editorial), checks preflight lint, and atomically
@@ -1612,7 +1559,7 @@ impl Preview {
             };
         }
         let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.freeze_contest(&id).into())
+        blocking(move || state.freeze_contest(&id))
             .await
             .unwrap_or_else(|e| FreezeResultJs {
                 ok: false,
@@ -1625,13 +1572,13 @@ impl Preview {
     /// Byte-for-byte diff between a frozen contest's snapshot and the live library, for the
     /// unfreeze confirmation dialog.
     pub fn unfreeze_diff(&self, id: String) -> UnfreezeDiffResultJs {
-        self.app.unfreeze_diff(id).into()
+        self.app.unfreeze_diff(id)
     }
 
     /// Unfreezes a frozen contest (GUI-only, after human confirmation), deleting `snapshot/`
     /// and restoring live references.
     pub fn unfreeze_contest(&self, id: String) -> ActionResult {
-        self.app.unfreeze_contest(id).into()
+        self.app.unfreeze_contest(id)
     }
 
     // ---- Templates & declarative schemas -----------------------------------------------
@@ -1653,7 +1600,6 @@ impl Preview {
     ) -> ActionResult {
         self.app
             .update_workspace_template(template, clear_template, options_json)
-            .into()
     }
 
     /// Updates `workspace.toml`'s default `editorial-template` and/or `[template-options.<tpl>]`.
@@ -1663,18 +1609,16 @@ impl Preview {
         clear_editorial_template: bool,
         options_json: Option<String>,
     ) -> ActionResult {
-        self.app
-            .update_workspace_editorial_template(
-                editorial_template,
-                clear_editorial_template,
-                options_json,
-            )
-            .into()
+        self.app.update_workspace_editorial_template(
+            editorial_template,
+            clear_editorial_template,
+            options_json,
+        )
     }
 
     /// Forks a workspace template `source` into `templates/<newName>.typ`.
     pub fn fork_template(&self, source: String, new_name: String) -> ActionResult {
-        self.app.fork_template(source, new_name).into()
+        self.app.fork_template(source, new_name)
     }
 
     /// Copies a mounted plugin template (`plugin:<pluginId>/<templateId>`) into `templates/`.
@@ -1686,7 +1630,6 @@ impl Preview {
     ) -> JsonReportResultJs {
         self.app
             .eject_plugin_template(plugin_id, template_id, target_name)
-            .into()
     }
 
     /// Synchronizes mounted template plugins and invalidates template caches.
@@ -1701,20 +1644,18 @@ impl Preview {
         preset_id: String,
         target_name: Option<String>,
     ) -> ActionResult {
-        self.app
-            .install_preset_template(preset_id, target_name)
-            .into()
+        self.app.install_preset_template(preset_id, target_name)
     }
 
     /// Copies the contest's currently effective template to `contests/<contestId>/template.typ`
     /// so it can be edited independently for this contest.
     pub fn detach_contest_template(&self, contest_id: String) -> ActionResult {
-        self.app.detach_contest_template(contest_id).into()
+        self.app.detach_contest_template(contest_id)
     }
 
     /// Removes `contests/<contestId>/template.typ`, restoring reference to workspace templates.
     pub fn remove_contest_template(&self, contest_id: String) -> ActionResult {
-        self.app.remove_contest_template(contest_id).into()
+        self.app.remove_contest_template(contest_id)
     }
 
     /// Opens `templates/<name>.typ` with the system's default external editor (falling
@@ -1726,7 +1667,7 @@ impl Preview {
         let resolved = this.with(|p| p.app.state.resolve_template_file(&name));
         let path = match resolved {
             Ok(p) => p,
-            Err(err) => return err.into(),
+            Err(err) => return err,
         };
         match open_in_external_editor(path).await {
             Ok(()) => ActionResult::ok(),
@@ -1746,7 +1687,7 @@ impl Preview {
         let resolved = this.with(|p| p.app.state.resolve_contest_template_file(&contest_id));
         let path = match resolved {
             Ok(p) => p,
-            Err(err) => return err.into(),
+            Err(err) => return err,
         };
         match open_in_external_editor(path).await {
             Ok(()) => ActionResult::ok(),
@@ -1816,7 +1757,7 @@ impl Preview {
         let ensured = this.with(|p| p.app.state.ensure_preamble_file());
         let path = match ensured {
             Ok(p) => p,
-            Err(err) => return err.into(),
+            Err(err) => return err,
         };
         match open_in_external_editor(path).await {
             Ok(()) => ActionResult::ok(),
@@ -1829,11 +1770,7 @@ impl Preview {
     /// Fuzzy-searches problems, contests, and (when `activeContest` is given) the active
     /// contest's problem labels, ranked with persisted Frecency.
     pub fn fuzzy_jump(&self, query: String, active_contest: Option<String>) -> Vec<FuzzyHitJs> {
-        self.app
-            .fuzzy_jump(query, active_contest)
-            .into_iter()
-            .map(Into::into)
-            .collect()
+        self.app.fuzzy_jump(query, active_contest)
     }
 
     /// Records a visit (`"problem:<id>"`, `"contest:<id>"`, or
@@ -1844,13 +1781,13 @@ impl Preview {
 
     /// Loads persisted desktop preferences from `<dataDir>/prefs.json`.
     pub fn load_prefs(&self) -> AppPrefsJs {
-        self.app.load_prefs().into()
+        self.app.load_prefs()
     }
 
     /// Persists desktop preferences atomically to `<dataDir>/prefs.json` (preserving
     /// persisted Frecency history).
     pub fn save_prefs(&self, prefs: AppPrefsJs) {
-        self.app.save_prefs(prefs.into())
+        self.app.save_prefs(prefs)
     }
 
     /// Saves a cold-start preview snapshot (metadata JSON + 1–2 visible pages' pixels)
@@ -1876,7 +1813,7 @@ impl Preview {
     /// Restores the cold-start preview snapshot from `<dataDir>/snapshots/` if it matches
     /// the active workspace and current on-disk content hash; returns `null` otherwise.
     pub fn load_cold_start_snapshot(&self) -> Option<ColdStartSnapshotJs> {
-        self.app.load_cold_start_snapshot().map(Into::into)
+        self.app.load_cold_start_snapshot()
     }
 
     // ---- Phase 3A: Local Polygon toolchain & package build -----------------------------
@@ -1884,7 +1821,7 @@ impl Preview {
     /// Detects host C++ compilers (`g++` / `clang++`) taking persisted `cxxOverride` and
     /// `XCPC_CXX` into account.
     pub fn toolchain_status(&self) -> ToolchainStatusJs {
-        self.app.toolchain_status().into()
+        self.app.toolchain_status()
     }
 
     /// Detects host C++ compilers off the UI thread so cold launch and Build tab entry
@@ -1894,7 +1831,7 @@ impl Preview {
             return ToolchainStatusJs::default();
         }
         let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.toolchain_status().into())
+        blocking(move || state.toolchain_status())
             .await
             .unwrap_or_default()
     }
@@ -1902,7 +1839,7 @@ impl Preview {
     /// Persists an explicit C++ compiler path override (passing `null` or empty clears it)
     /// and returns the refreshed toolchain detection status.
     pub fn set_cxx_override(&self, path: Option<String>) -> ToolchainStatusJs {
-        self.app.set_cxx_override(path).into()
+        self.app.set_cxx_override(path)
     }
 
     // ---- Phase 11A: C++ environment doctor, PCH cache & editor config setup ----------
@@ -1918,7 +1855,7 @@ impl Preview {
         }
         let state = this.with(|p| p.app.state.clone());
         let port = companion_port.and_then(|p| u16::try_from(p).ok());
-        blocking(move || state.env_doctor(target_dir, port).into())
+        blocking(move || state.env_doctor(target_dir, port))
             .await
             .unwrap_or_else(|e| {
                 JsonReportResultJs::err("io", format!("env doctor task failed: {e}"))
@@ -1931,7 +1868,7 @@ impl Preview {
             return JsonReportResultJs::err("disposed", "preview disposed");
         }
         let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.env_pch_status().into())
+        blocking(move || state.env_pch_status())
             .await
             .unwrap_or_else(|e| {
                 JsonReportResultJs::err("io", format!("env pch status task failed: {e}"))
@@ -1944,7 +1881,7 @@ impl Preview {
             return JsonReportResultJs::err("disposed", "preview disposed");
         }
         let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.env_pch_build(force).into())
+        blocking(move || state.env_pch_build(force))
             .await
             .unwrap_or_else(|e| {
                 JsonReportResultJs::err("io", format!("env pch build task failed: {e}"))
@@ -1960,7 +1897,7 @@ impl Preview {
             return JsonReportResultJs::err("disposed", "preview disposed");
         }
         let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.env_pch_clean(fingerprint).into())
+        blocking(move || state.env_pch_clean(fingerprint))
             .await
             .unwrap_or_else(|e| {
                 JsonReportResultJs::err("io", format!("env pch clean task failed: {e}"))
@@ -1977,7 +1914,7 @@ impl Preview {
             return JsonReportResultJs::err("disposed", "preview disposed");
         }
         let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.env_setup(target_dir, editor).into())
+        blocking(move || state.env_setup(target_dir, editor))
             .await
             .unwrap_or_else(|e| {
                 JsonReportResultJs::err("io", format!("env setup task failed: {e}"))
@@ -1997,7 +1934,7 @@ impl Preview {
         slug: String,
         contest_id: Option<String>,
     ) -> PackageInspectionResultJs {
-        self.app.inspect_package(slug, contest_id).into()
+        self.app.inspect_package(slug, contest_id)
     }
 
     /// Off-UI-thread async variant of [`Self::inspect_package`] so Studio never blocks the
@@ -2015,23 +1952,19 @@ impl Preview {
             };
         }
         let state = this.with(|p| p.app.state.clone());
-        blocking(move || {
-            state
-                .inspect_package_in(&slug, contest_id.as_deref())
-                .into()
-        })
-        .await
-        .unwrap_or_else(|e| PackageInspectionResultJs {
-            ok: false,
-            error: Some(format!("inspect_package task failed: {e}")),
-            ..Default::default()
-        })
+        blocking(move || state.inspect_package_in(&slug, contest_id.as_deref()))
+            .await
+            .unwrap_or_else(|e| PackageInspectionResultJs {
+                ok: false,
+                error: Some(format!("inspect_package task failed: {e}")),
+                ..Default::default()
+            })
     }
 
     /// Scaffolds a problem package with `testlib.h` templates without overwriting existing
     /// files, and returns the refreshed inspection JSON.
     pub fn init_package(&self, slug: String) -> PackageInitResultJs {
-        self.app.init_package(slug).into()
+        self.app.init_package(slug)
     }
 
     /// Scaffolds a problem package with optional Phase 3C features (`interactive`, `runs`, `subtasks`).
@@ -2044,7 +1977,6 @@ impl Preview {
     ) -> PackageInitResultJs {
         self.app
             .init_package_with_options(slug, interactive, runs, subtasks)
-            .into()
     }
 
     /// Scaffolds a problem package with full options (`interactive`, `grader`, `sample_grader`, `runs`, `subtasks`).
@@ -2057,16 +1989,14 @@ impl Preview {
         runs: Option<u32>,
         subtasks: bool,
     ) -> PackageInitResultJs {
-        self.app
-            .init_package_with_full_options(
-                slug,
-                interactive,
-                grader,
-                sample_grader,
-                runs,
-                subtasks,
-            )
-            .into()
+        self.app.init_package_with_full_options(
+            slug,
+            interactive,
+            grader,
+            sample_grader,
+            runs,
+            subtasks,
+        )
     }
 
     /// Spawns a background thread to run `xcpc_judge::build_package` (`"debug"` or
@@ -2081,17 +2011,16 @@ impl Preview {
     ) -> ActionResult {
         self.app
             .start_package_build(slug, mode, tests, solutions, contest_id)
-            .into()
     }
 
     /// Signals cancellation to the currently running background package build, if any.
     pub fn cancel_package_build(&self) -> ActionResult {
-        self.app.cancel_package_build().into()
+        self.app.cancel_package_build()
     }
 
     /// Returns the latest progress and completion snapshot of the background package build.
     pub fn package_build_status(&self) -> PackageBuildStatusJs {
-        self.app.package_build_status().into()
+        self.app.package_build_status()
     }
 
     /// Validates that `relPath` (file or directory) stays inside `problems/<slug>/` and opens
@@ -2107,7 +2036,7 @@ impl Preview {
         let resolved = this.with(|p| p.app.state.resolve_package_file(&slug, &rel_path));
         let path = match resolved {
             Ok(p) => p,
-            Err(err) => return err.into(),
+            Err(err) => return err,
         };
         let res = if path.is_dir() {
             reveal_path(path).await
@@ -2131,12 +2060,11 @@ impl Preview {
     ) -> TestCasePreviewJs {
         self.app
             .inspect_test_case(slug, selector, head_lines, tail_lines)
-            .into()
     }
 
     /// Updates `[package].checker` in `problem.toml` (built-in checker name or `"checker.cpp"`).
     pub fn set_package_checker(&self, slug: String, checker: String) -> ActionResult {
-        self.app.set_package_checker(slug, checker).into()
+        self.app.set_package_checker(slug, checker)
     }
 
     /// Updates `[solutions.<name>]` (`main`, `expect`, `tags`) in `problem.toml`.
@@ -2150,7 +2078,6 @@ impl Preview {
     ) -> ActionResult {
         self.app
             .set_solution_config(slug, name, is_main, expect, tags)
-            .into()
     }
 
     /// Creates a new boilerplate package source file (`solution`, `generator`, `validator`,
@@ -2163,7 +2090,7 @@ impl Preview {
         kind: String,
         name: String,
     ) -> PackageCreateResultJs {
-        self.app.create_package_source(slug, kind, name).into()
+        self.app.create_package_source(slug, kind, name)
     }
 
     /// Adds a hand-written test file under `tests/` and appends a `[[test]]` rule.
@@ -2174,7 +2101,7 @@ impl Preview {
         tag: Option<String>,
         content: String,
     ) -> AddedTestResultJs {
-        self.app.add_hand_test(slug, name, tag, content).into()
+        self.app.add_hand_test(slug, name, tag, content)
     }
 
     /// Appends a generator `[[test]]` batch rule to `problem.toml`.
@@ -2189,7 +2116,6 @@ impl Preview {
     ) -> AddedTestResultJs {
         self.app
             .add_generator_test(slug, generator, args, repeat, tag, name)
-            .into()
     }
 
     /// Updates the 0-based generator `[[test]]` rule in `problem.toml` in-place via `toml_edit`.
@@ -2206,17 +2132,16 @@ impl Preview {
     ) -> ActionResult {
         self.app
             .update_generator_test(slug, rule_index, generator, args, repeat, tag, name)
-            .into()
     }
 
     /// Removes the 0-based `[[test]]` rule from `problem.toml`.
     pub fn remove_test_rule(&self, slug: String, rule_index: u32) -> ActionResult {
-        self.app.remove_test_rule(slug, rule_index).into()
+        self.app.remove_test_rule(slug, rule_index)
     }
 
     /// Deletes a solution source file and removes its `[solutions.<name>]` table from `problem.toml`.
     pub fn delete_solution(&self, slug: String, name: String) -> ActionResult {
-        self.app.delete_solution(slug, name).into()
+        self.app.delete_solution(slug, name)
     }
 
     /// Deletes a generator source file and optionally removes referencing `[[test]]` rules.
@@ -2228,33 +2153,32 @@ impl Preview {
     ) -> ActionResult {
         self.app
             .delete_generator(slug, filename, remove_referencing_tests)
-            .into()
     }
 
     /// Deletes a validator or checker self-test file inside `problems/<slug>/tests/{validator,checker}/`.
     pub fn delete_self_test(&self, slug: String, rel_path: String) -> ActionResult {
-        self.app.delete_self_test(slug, rel_path).into()
+        self.app.delete_self_test(slug, rel_path)
     }
 
     /// Deletes `interactor.cpp` (or versioned C++ variants) from `problems/<slug>/`.
     pub fn delete_interactor(&self, slug: String) -> ActionResult {
-        self.app.delete_interactor(slug).into()
+        self.app.delete_interactor(slug)
     }
 
     /// Enables functional grader mode for `slug`, creating `grader/grader.cpp` (stub if
     /// `interactor.cpp` exists) and `grader/<slug_ident>.h` if absent.
     pub fn enable_grader_mode(&self, slug: String) -> PackageInitResultJs {
-        self.app.enable_grader_mode(slug).into()
+        self.app.enable_grader_mode(slug)
     }
 
     /// Safely removes the entire `grader/` directory inside `problems/<slug>/`.
     pub fn delete_grader_dir(&self, slug: String) -> ActionResult {
-        self.app.delete_grader_dir(slug).into()
+        self.app.delete_grader_dir(slug)
     }
 
     /// Reads a validated package source file inside `problems/<slug>/` (including `grader/`).
     pub fn read_package_source(&self, slug: String, rel_path: String) -> PackageFileContentJs {
-        self.app.read_package_source(slug, rel_path).into()
+        self.app.read_package_source(slug, rel_path)
     }
 
     /// Atomically writes a validated package source file inside `problems/<slug>/` (including `grader/`).
@@ -2264,14 +2188,12 @@ impl Preview {
         rel_path: String,
         content: String,
     ) -> ActionResult {
-        self.app
-            .write_package_source(slug, rel_path, content)
-            .into()
+        self.app.write_package_source(slug, rel_path, content)
     }
 
     /// Safely deletes a validated package source file inside `problems/<slug>/` (including `grader/`).
     pub fn delete_package_source(&self, slug: String, rel_path: String) -> ActionResult {
-        self.app.delete_package_source(slug, rel_path).into()
+        self.app.delete_package_source(slug, rel_path)
     }
 
     /// Safely renames a grader header (`grader/<old>.{h,hpp}`) to `grader/<new_name>`.
@@ -2281,14 +2203,12 @@ impl Preview {
         old_rel_path: String,
         new_name: String,
     ) -> PackageCreateResultJs {
-        self.app
-            .rename_grader_header(slug, old_rel_path, new_name)
-            .into()
+        self.app.rename_grader_header(slug, old_rel_path, new_name)
     }
 
     /// Updates `[package].runs` in `problem.toml` (`null` or `1` returns to single-run default).
     pub fn set_package_runs(&self, slug: String, runs: Option<u32>) -> ActionResult {
-        self.app.set_package_runs(slug, runs).into()
+        self.app.set_package_runs(slug, runs)
     }
 
     /// Appends a `[[attachment]]` entry to `problem.toml`.
@@ -2298,7 +2218,7 @@ impl Preview {
         file: String,
         name: Option<String>,
     ) -> ActionResult {
-        self.app.add_package_attachment(slug, file, name).into()
+        self.app.add_package_attachment(slug, file, name)
     }
 
     /// Opens a native file picker, copies the selected file into `problems/<slug>/attachments/`,
@@ -2347,18 +2267,14 @@ impl Preview {
         }
         let src_path = path.to_string_lossy().into_owned();
         let state = this.with(|p| p.app.state.clone());
-        blocking(move || {
-            state
-                .import_package_attachment(&slug, &src_path, None)
-                .into()
-        })
-        .await
-        .unwrap_or_else(|e| ActionResult {
-            ok: false,
-            code: Some("internal".into()),
-            error: Some(e.to_string()),
-            referencing_contests: Vec::new(),
-        })
+        blocking(move || state.import_package_attachment(&slug, &src_path, None))
+            .await
+            .unwrap_or_else(|e| ActionResult {
+                ok: false,
+                code: Some("internal".into()),
+                error: Some(e.to_string()),
+                referencing_contests: Vec::new(),
+            })
     }
 
     /// Updates or clears the optional export filename on the `index`-th `[[attachment]]`.
@@ -2368,14 +2284,12 @@ impl Preview {
         index: u32,
         name: Option<String>,
     ) -> ActionResult {
-        self.app
-            .update_package_attachment_name(slug, index, name)
-            .into()
+        self.app.update_package_attachment_name(slug, index, name)
     }
 
     /// Removes the `index`-th `[[attachment]]` entry from `problem.toml`.
     pub fn remove_package_attachment(&self, slug: String, index: u32) -> ActionResult {
-        self.app.remove_package_attachment(slug, index).into()
+        self.app.remove_package_attachment(slug, index)
     }
 
     /// Adds or updates a `[[subtask]]` entry in `problem.toml` (matched by `id`).
@@ -2387,9 +2301,7 @@ impl Preview {
         depends: Vec<String>,
         scoring: String,
     ) -> ActionResult {
-        self.app
-            .upsert_subtask(slug, id, score, depends, scoring)
-            .into()
+        self.app.upsert_subtask(slug, id, score, depends, scoring)
     }
 
     /// Deletes a `[[subtask]]` entry by `subtaskId` and optionally clears references.
@@ -2399,9 +2311,7 @@ impl Preview {
         subtask_id: String,
         clear_references: bool,
     ) -> ActionResult {
-        self.app
-            .delete_subtask(slug, subtask_id, clear_references)
-            .into()
+        self.app.delete_subtask(slug, subtask_id, clear_references)
     }
 
     /// Sets or clears `[[test]].subtask` on the 0-based `ruleIndex` test rule.
@@ -2411,7 +2321,7 @@ impl Preview {
         rule_index: u32,
         subtask: Option<String>,
     ) -> ActionResult {
-        self.app.set_test_subtask(slug, rule_index, subtask).into()
+        self.app.set_test_subtask(slug, rule_index, subtask)
     }
 
     /// Updates `[solutions.<name>]` OI scoring assertions (`scoreJson`, `subtasksJson`).
@@ -2424,28 +2334,27 @@ impl Preview {
     ) -> ActionResult {
         self.app
             .set_solution_scoring(slug, name, score_json, subtasks_json)
-            .into()
     }
 
     /// Deletes the 1-based sample pair (`samples/NN.{in,ans}`) and renumbers remaining samples contiguously.
     pub fn delete_sample(&self, slug: String, sample_index: u32) -> ActionResult {
-        self.app.delete_sample(slug, sample_index).into()
+        self.app.delete_sample(slug, sample_index)
     }
 
     /// Normalizes CRLF, UTF-8 BOM, and missing trailing newlines across hand-written inputs.
     pub fn normalize_dirty_inputs(&self, slug: String) -> NormalizeDirtyResultJs {
-        self.app.normalize_dirty_inputs(slug).into()
+        self.app.normalize_dirty_inputs(slug)
     }
 
     /// Restores the original bytes from the most recent `normalizeDirtyInputs` call for `slug`.
     pub fn undo_normalize_dirty_inputs(&self, slug: String) -> ActionResult {
-        self.app.undo_normalize_dirty_inputs(slug).into()
+        self.app.undo_normalize_dirty_inputs(slug)
     }
 
     /// Bounded read of a package file inside `problems/<slug>/` for the lightweight quick-editor
     /// (enforces a strict 256 KiB cap).
     pub fn read_package_file(&self, slug: String, rel_path: String) -> PackageFileContentJs {
-        self.app.read_package_file(slug, rel_path).into()
+        self.app.read_package_file(slug, rel_path)
     }
 
     /// Atomically saves a package file inside `problems/<slug>/` (max 256 KiB, sandboxed,
@@ -2459,7 +2368,6 @@ impl Preview {
     ) -> SavePackageFileResultJs {
         self.app
             .save_package_file(slug, rel_path, content, expected_hash)
-            .into()
     }
 
     // ---- Phase 3B: Polygon import & OJ package export ----------------------------------
@@ -2534,7 +2442,7 @@ impl Preview {
             };
         }
         let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.import_polygon(&zip_path, target_id).into())
+        blocking(move || state.import_polygon(&zip_path, target_id))
             .await
             .unwrap_or_else(|e| PolygonImportResultJs {
                 ok: false,
@@ -2562,7 +2470,7 @@ impl Preview {
         }
         let state = this.with(|p| p.app.state.clone());
         let path = PathBuf::from(zip_path);
-        blocking(move || state.import_polygon(&path, target_id).into())
+        blocking(move || state.import_polygon(&path, target_id))
             .await
             .unwrap_or_else(|e| PolygonImportResultJs {
                 ok: false,
@@ -2594,7 +2502,7 @@ impl Preview {
         }
         let state = this.with(|p| p.app.state.clone());
         let fmt_fallback = format.clone();
-        blocking(move || state.export_oj_package(&format, &target, &id).into())
+        blocking(move || state.export_oj_package(&format, &target, &id))
             .await
             .unwrap_or_else(|e| ExportOjResultJs {
                 ok: false,
@@ -2611,7 +2519,7 @@ impl Preview {
     /// Loads the latest isolated sanitizer report (`build/problems/<slug>/sanitizer-report.json`),
     /// returning `ok: true, reportJson: null` when no sanitizer run has been recorded yet.
     pub fn load_sanitizer_report(&self, slug: String) -> JsonReportResultJs {
-        self.app.load_sanitizer_report(slug).into()
+        self.app.load_sanitizer_report(slug)
     }
 
     /// Runs ASan/UBSan check on `slug` off the UI thread and returns the serialized `SanitizerReport`.
@@ -2625,7 +2533,7 @@ impl Preview {
             return JsonReportResultJs::err("disposed", "preview disposed");
         }
         let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.sanitize_problem(&slug, tests, solutions).into())
+        blocking(move || state.sanitize_problem(&slug, tests, solutions))
             .await
             .unwrap_or_else(|e| {
                 JsonReportResultJs::err("io", format!("sanitizer task failed: {e}"))
@@ -2733,13 +2641,11 @@ impl Preview {
         }
         let state = this.with(|p| p.app.state.clone());
         let file_paths: Vec<PathBuf> = files.into_iter().map(PathBuf::from).collect();
-        blocking(move || {
-            state
-                .run_external_problem_solutions(&slug, &file_paths, auto_build)
-                .into()
-        })
-        .await
-        .unwrap_or_else(|e| JsonReportResultJs::err("io", format!("external run task failed: {e}")))
+        blocking(move || state.run_external_problem_solutions(&slug, &file_paths, auto_build))
+            .await
+            .unwrap_or_else(|e| {
+                JsonReportResultJs::err("io", format!("external run task failed: {e}"))
+            })
     }
 
     /// Zero-pollution trial run of a single-directory or multi-tester directory against `contestId`
@@ -2755,15 +2661,11 @@ impl Preview {
         }
         let state = this.with(|p| p.app.state.clone());
         let dir_path = PathBuf::from(dir);
-        blocking(move || {
-            state
-                .run_external_contest_solutions(&contest_id, &dir_path, auto_build)
-                .into()
-        })
-        .await
-        .unwrap_or_else(|e| {
-            JsonReportResultJs::err("io", format!("external contest run task failed: {e}"))
-        })
+        blocking(move || state.run_external_contest_solutions(&contest_id, &dir_path, auto_build))
+            .await
+            .unwrap_or_else(|e| {
+                JsonReportResultJs::err("io", format!("external contest run task failed: {e}"))
+            })
     }
 
     /// Explicitly adopts an external `.cpp` file into `problems/<slug>/solutions/` and registers
@@ -2779,7 +2681,6 @@ impl Preview {
     ) -> AdoptSolutionResultJs {
         self.app
             .adopt_external_solution(slug, source_file, name, expect, tags, is_main)
-            .into()
     }
 
     /// Performs a read-only contest readiness audit across all problems in `contestId` off the
@@ -2790,7 +2691,7 @@ impl Preview {
             return JsonReportResultJs::err("disposed", "preview disposed");
         }
         let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.audit_contest(&contest_id).into())
+        blocking(move || state.audit_contest(&contest_id))
             .await
             .unwrap_or_else(|e| {
                 JsonReportResultJs::err("io", format!("contest audit task failed: {e}"))
@@ -2895,7 +2796,7 @@ impl Preview {
             };
         }
         let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.resolve_problem_url(&url).into())
+        blocking(move || state.resolve_problem_url(&url))
             .await
             .unwrap_or_else(|e| ResolvedProblemUrlJs {
                 ok: false,
@@ -2919,22 +2820,21 @@ impl Preview {
     ) -> CreateProblemFromUrlResultJs {
         self.app
             .create_problem_from_url(id, title, platform, source_id, url, tags, difficulty)
-            .into()
     }
 
     /// Returns all discovered plugins, subscribed repositories, and global sync settings.
     pub fn get_plugins_overview(&self) -> PluginsOverviewJs {
-        self.app.get_plugins_overview().into()
+        self.app.get_plugins_overview()
     }
 
     /// Enables or disables a discovered plugin by ID.
     pub fn set_plugin_enabled(&self, id: String, enabled: bool) -> ActionResult {
-        self.app.set_plugin_enabled(id, enabled).into()
+        self.app.set_plugin_enabled(id, enabled)
     }
 
     /// Marks whether a plugin has an active desktop WebView login session.
     pub fn set_plugin_web_logged_in(&self, id: String, logged_in: bool) -> ActionResult {
-        self.app.set_plugin_web_logged_in(id, logged_in).into()
+        self.app.set_plugin_web_logged_in(id, logged_in)
     }
 
     /// Waits up to 1.5s for the next queued WebView proxy fetch request from a plugin.
@@ -2946,7 +2846,6 @@ impl Preview {
             .await
             .ok()
             .flatten()
-            .map(Into::into)
     }
 
     /// Completes a queued WebView proxy fetch request with the response from `<WebView>.evaluate`.
@@ -2974,22 +2873,22 @@ impl Preview {
 
     /// Explicitly trusts a plugin awaiting permission confirmation (`pendingTrust = false`).
     pub fn trust_plugin(&self, id: String) -> ActionResult {
-        self.app.trust_plugin(id).into()
+        self.app.trust_plugin(id)
     }
 
     /// Trusts multiple installed plugins in a single batch confirmation (Phase 10.5 §4.3).
     pub fn trust_plugins_batch(&self, ids: Vec<String>) -> ActionResult {
-        self.app.trust_plugins_batch(ids).into()
+        self.app.trust_plugins_batch(ids)
     }
 
     /// Re-scans `<dataDir>/plugins/` and returns the refreshed plugins overview.
     pub fn reload_plugins(&self) -> PluginsOverviewJs {
-        self.app.reload_plugins().into()
+        self.app.reload_plugins()
     }
 
     /// Exports an embedded built-in plugin to `<dataDir>/plugins/<id>/` for local customization.
     pub fn export_builtin_plugin(&self, id: String) -> ExportPluginResultJs {
-        self.app.export_builtin_plugin(id).into()
+        self.app.export_builtin_plugin(id)
     }
 
     /// Opens a native folder or `.zip` picker (`kind`: `"dir" | "zip"`) and installs the plugin.
@@ -3069,7 +2968,7 @@ impl Preview {
             };
         }
         let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.install_plugin_from_path(&picked, is_zip).into())
+        blocking(move || state.install_plugin_from_path(&picked, is_zip))
             .await
             .unwrap_or_else(|e| InstallPluginResultJs {
                 ok: false,
@@ -3082,22 +2981,22 @@ impl Preview {
 
     /// Subscribes to a decentralized plugin repository (`index.json` URL).
     pub fn add_plugin_repo(&self, url: String) -> ActionResult {
-        self.app.add_plugin_repo(url).into()
+        self.app.add_plugin_repo(url)
     }
 
     /// Unsubscribes from a decentralized plugin repository URL.
     pub fn remove_plugin_repo(&self, url: String) -> ActionResult {
-        self.app.remove_plugin_repo(url).into()
+        self.app.remove_plugin_repo(url)
     }
 
     /// Restores the official plugin repository subscription if it was removed.
     pub fn restore_official_plugin_repo(&self) -> ActionResult {
-        self.app.restore_official_plugin_repo().into()
+        self.app.restore_official_plugin_repo()
     }
 
     /// Returns the official plugin repository mirror configuration and effective mirror URL.
     pub fn get_official_plugin_repo_mirror(&self) -> JsonReportResultJs {
-        self.app.get_official_plugin_repo_mirror().into()
+        self.app.get_official_plugin_repo_mirror()
     }
 
     /// Configures the official plugin repository mirror URL/prefix and preference order.
@@ -3108,7 +3007,6 @@ impl Preview {
     ) -> JsonReportResultJs {
         self.app
             .set_official_plugin_repo_mirror(mirror_url, prefer_mirror)
-            .into()
     }
 
     /// Fetches a decentralized plugin repository's `index.json` catalog off the UI thread.
@@ -3124,7 +3022,7 @@ impl Preview {
             };
         }
         let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.fetch_plugin_repo_catalog(&url).into())
+        blocking(move || state.fetch_plugin_repo_catalog(&url))
             .await
             .unwrap_or_else(|e| RepoCatalogResultJs {
                 ok: false,
@@ -3144,7 +3042,7 @@ impl Preview {
             };
         }
         let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.fetch_all_plugin_repo_catalogs().into())
+        blocking(move || state.fetch_all_plugin_repo_catalogs())
             .await
             .unwrap_or_else(|e| PluginRepoCatalogJs {
                 ok: false,
@@ -3167,7 +3065,7 @@ impl Preview {
             };
         }
         let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.install_plugin_from_repo(&repo_url, &plugin_id).into())
+        blocking(move || state.install_plugin_from_repo(&repo_url, &plugin_id))
             .await
             .unwrap_or_else(|e| InstallPluginResultJs {
                 ok: false,
@@ -3178,12 +3076,12 @@ impl Preview {
 
     /// Sets (or clears when empty) the single OJ handle for `platform`.
     pub fn set_sync_handle(&self, platform: String, handle: String) -> ActionResult {
-        self.app.set_sync_handle(platform, handle).into()
+        self.app.set_sync_handle(platform, handle)
     }
 
     /// Toggles silent OJ auto-sync on application startup.
     pub fn set_auto_sync_on_startup(&self, enabled: bool) -> ActionResult {
-        self.app.set_auto_sync_on_startup(enabled).into()
+        self.app.set_auto_sync_on_startup(enabled)
     }
 
     /// Stores (or deletes when empty) a plugin credential in the OS keyring.
@@ -3193,7 +3091,7 @@ impl Preview {
         key: String,
         value: String,
     ) -> ActionResult {
-        self.app.set_plugin_credential(plugin_id, key, value).into()
+        self.app.set_plugin_credential(plugin_id, key, value)
     }
 
     /// Runs a plugin's `verify(ctx)` action off the UI thread.
@@ -3214,7 +3112,7 @@ impl Preview {
             };
         }
         let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.verify_plugin(&plugin_id, handle.as_deref()).into())
+        blocking(move || state.verify_plugin(&plugin_id, handle.as_deref()))
             .await
             .unwrap_or_else(|e| VerifyPluginResultJs {
                 ok: false,
@@ -3240,7 +3138,7 @@ impl Preview {
             };
         }
         let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.sync_oj(platform, full).into())
+        blocking(move || state.sync_oj(platform, full))
             .await
             .unwrap_or_else(|e| SyncReportJs {
                 ok: false,
@@ -3272,7 +3170,6 @@ impl Preview {
     ) -> JsonReportResultJs {
         self.app
             .training_dashboard(window, heatmap_year, tag_min_difficulty)
-            .into()
     }
 
     /// Computes the training dashboard analytics payload off the UI thread so switching to
@@ -3291,22 +3188,18 @@ impl Preview {
             };
         }
         let state = this.with(|p| p.app.state.clone());
-        blocking(move || {
-            state
-                .training_dashboard(window, heatmap_year, tag_min_difficulty)
-                .into()
-        })
-        .await
-        .unwrap_or_else(|e| JsonReportResultJs {
-            ok: false,
-            error: Some(format!("training_dashboard_async task failed: {e}")),
-            ..Default::default()
-        })
+        blocking(move || state.training_dashboard(window, heatmap_year, tag_min_difficulty))
+            .await
+            .unwrap_or_else(|e| JsonReportResultJs {
+                ok: false,
+                error: Some(format!("training_dashboard_async task failed: {e}")),
+                ..Default::default()
+            })
     }
 
     /// Computes full-history training progression (skill tree & achievements) as JSON.
     pub fn training_progression(&self, preset: Option<String>) -> JsonReportResultJs {
-        self.app.training_progression(preset).into()
+        self.app.training_progression(preset)
     }
 
     /// Computes full-history training progression off the UI thread so switching to
@@ -3323,7 +3216,7 @@ impl Preview {
             };
         }
         let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.training_progression(preset).into())
+        blocking(move || state.training_progression(preset))
             .await
             .unwrap_or_else(|e| JsonReportResultJs {
                 ok: false,
@@ -3335,7 +3228,7 @@ impl Preview {
     /// Sets or clears a manual status override (`auto | learning | proficient`) for a skill node
     /// in `training/skill-states.toml` and returns the updated `TrainingProgression` JSON.
     pub fn training_skill_set(&self, node_id: String, status: String) -> JsonReportResultJs {
-        self.app.training_skill_set(node_id, status).into()
+        self.app.training_skill_set(node_id, status)
     }
 
     /// Batch-updates manual status overrides (`auto | learning | proficient`) for all nodes in a
@@ -3346,22 +3239,22 @@ impl Preview {
         domain_id: String,
         status: String,
     ) -> JsonReportResultJs {
-        self.app.training_domain_skill_set(domain_id, status).into()
+        self.app.training_domain_skill_set(domain_id, status)
     }
 
     /// Marks all currently unlocked achievements as seen in `oj_sync.db`.
     pub fn training_achievements_mark_seen(&self) -> ActionResult {
-        self.app.training_achievements_mark_seen().into()
+        self.app.training_achievements_mark_seen()
     }
 
     /// Toggles local AC status for a problem sheet item in `training/logs.jsonl` and returns updated progression JSON.
     pub fn training_sheet_toggle_ac(&self, req_json: String) -> JsonReportResultJs {
-        self.app.toggle_sheet_item_ac(req_json).into()
+        self.app.toggle_sheet_item_ac(req_json)
     }
 
     /// Creates a new editable workspace problem sheet (`training/sheets/<id>.toml`) and returns updated progression JSON.
     pub fn training_sheet_create(&self, req_json: String) -> JsonReportResultJs {
-        self.app.create_workspace_problem_sheet(req_json).into()
+        self.app.create_workspace_problem_sheet(req_json)
     }
 
     /// Upserts a section inside a workspace problem sheet and returns updated progression JSON.
@@ -3372,7 +3265,6 @@ impl Preview {
     ) -> JsonReportResultJs {
         self.app
             .upsert_workspace_sheet_section(sheet_id, section_json)
-            .into()
     }
 
     /// Adds a problem item to a section inside a workspace problem sheet and returns updated progression JSON.
@@ -3384,7 +3276,6 @@ impl Preview {
     ) -> JsonReportResultJs {
         self.app
             .add_workspace_sheet_item(sheet_id, section_id, item_json)
-            .into()
     }
 
     /// Queries aggregated upcoming / running (and optional finished) OJ contests as JSON.
@@ -3393,21 +3284,19 @@ impl Preview {
         platform: Option<String>,
         include_finished: bool,
     ) -> JsonReportResultJs {
-        self.app
-            .training_contests(platform, include_finished)
-            .into()
+        self.app.training_contests(platform, include_finished)
     }
 
     /// Queries synced submissions (raw or deduplicated per problem) as JSON, enriched with
     /// `library_problem_id` from the open workspace.
     pub fn training_submissions(&self, query: TrainingSubmissionsQueryJs) -> JsonReportResultJs {
-        self.app.training_submissions(query.into()).into()
+        self.app.training_submissions(query)
     }
 
     /// Returns JSON metadata for all discovered `oj_source` plugins (`[difficulty]`, `[rating]`,
     /// `[oj]`), used to show native difficulty as a reference.
     pub fn oj_platforms_metadata(&self) -> JsonReportResultJs {
-        self.app.oj_platforms_metadata().into()
+        self.app.oj_platforms_metadata()
     }
 
     /// Sets (or clears, with `null`) the self-rated difficulty (`1..=5`) of training keys
@@ -3417,18 +3306,18 @@ impl Preview {
         keys: Vec<String>,
         difficulty: Option<u32>,
     ) -> ActionResult {
-        self.app.set_training_difficulty(keys, difficulty).into()
+        self.app.set_training_difficulty(keys, difficulty)
     }
 
     /// Records a manual training log entry (workspace check-in or standalone) into
     /// `training/logs.jsonl`, optionally creating a linked library problem.
     pub fn training_log_record(&self, req_json: String) -> ManualLogResultJs {
-        self.app.training_log_record(req_json).into()
+        self.app.training_log_record(req_json)
     }
 
     /// 笔记: the timeline (`{ query?, tag?, link?, limit? }` as JSON), tag counts and link names.
     pub fn notes_list(&self, req_json: String) -> JsonReportResultJs {
-        self.app.notes_list(req_json).into()
+        self.app.notes_list(req_json)
     }
 
     /// 笔记: async variant of `notes_list` so inspector panes never block the UI thread.
@@ -3441,7 +3330,7 @@ impl Preview {
             };
         }
         let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.notes_list(&req_json).into())
+        blocking(move || state.notes_list(&req_json))
             .await
             .unwrap_or_else(|e| JsonReportResultJs {
                 ok: false,
@@ -3452,27 +3341,27 @@ impl Preview {
 
     /// 笔记: creates or rewrites a note (`{ id?, body, links?, pinned? }` as JSON).
     pub fn notes_write(&self, req_json: String) -> JsonReportResultJs {
-        self.app.notes_write(req_json).into()
+        self.app.notes_write(req_json)
     }
 
     /// 笔记: pins or unpins a note.
     pub fn notes_set_pinned(&self, id: String, pinned: bool) -> JsonReportResultJs {
-        self.app.notes_set_pinned(id, pinned).into()
+        self.app.notes_set_pinned(id, pinned)
     }
 
     /// 笔记: deletes a note.
     pub fn notes_delete(&self, id: String) -> ActionResult {
-        self.app.notes_delete(id).into()
+        self.app.notes_delete(id)
     }
 
     /// 笔记: how many notes link each object (`{ "<kind>:<target>": n, "contest:<id>": n }`).
     pub fn notes_link_counts(&self) -> JsonReportResultJs {
-        self.app.notes_link_counts().into()
+        self.app.notes_link_counts()
     }
 
     /// 笔记: the `@` picker's candidates for `query`, grouped by kind.
     pub fn notes_link_candidates(&self, query: String) -> JsonReportResultJs {
-        self.app.notes_link_candidates(query).into()
+        self.app.notes_link_candidates(query)
     }
 
     /// 笔记: async variant of `notes_link_candidates` so `@` mention lookup never blocks the UI thread.
@@ -3488,7 +3377,7 @@ impl Preview {
             };
         }
         let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.notes_link_candidates(&query).into())
+        blocking(move || state.notes_link_candidates(&query))
             .await
             .unwrap_or_else(|e| JsonReportResultJs {
                 ok: false,
@@ -3506,7 +3395,7 @@ impl Preview {
 
     /// 笔记: imports a local image or attachment into `notes/assets/`.
     pub fn notes_import_asset_file(&self, source_path: String) -> JsonReportResultJs {
-        self.app.notes_import_asset_file(source_path).into()
+        self.app.notes_import_asset_file(source_path)
     }
 
     /// 笔记: opens a system file picker and imports the selected image/attachment into `notes/assets/`.
@@ -3557,7 +3446,7 @@ impl Preview {
                         code: Some("disposed".into()),
                     };
                 }
-                this.with(|p| p.app.notes_import_asset_file(src).into())
+                this.with(|p| p.app.notes_import_asset_file(src))
             }
             Ok(None) => JsonReportResultJs {
                 ok: true,
@@ -3578,17 +3467,17 @@ impl Preview {
 
     /// 笔记: renders arbitrary markdown (with KaTeX) for live split-pane preview.
     pub fn notes_render_markdown(&self, text: String) -> JsonReportResultJs {
-        self.app.notes_render_markdown(text).into()
+        self.app.notes_render_markdown(text)
     }
 
     /// 笔记: an image a note shows (`assets/<name>`), as base64.
     pub fn notes_read_asset(&self, rel: String) -> JsonReportResultJs {
-        self.app.notes_read_asset(rel).into()
+        self.app.notes_read_asset(rel)
     }
 
     /// 训练 → 做题: VP groups (status per problem) and loose problems.
     pub fn training_practice(&self) -> JsonReportResultJs {
-        self.app.training_practice().into()
+        self.app.training_practice()
     }
 
     /// Async variant of `training_practice` so large problem sets never block the UI thread.
@@ -3601,7 +3490,7 @@ impl Preview {
             };
         }
         let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.training_practice().into())
+        blocking(move || state.training_practice())
             .await
             .unwrap_or_else(|e| JsonReportResultJs {
                 ok: false,
@@ -3612,7 +3501,7 @@ impl Preview {
 
     /// Scoped binding lookup for a single board contest (used by board and VP views).
     pub fn training_contest_binding(&self, contest_id: String) -> JsonReportResultJs {
-        self.app.training_contest_binding(contest_id).into()
+        self.app.training_contest_binding(contest_id)
     }
 
     /// Async scoped binding lookup for a single board contest so opening a contest never blocks the UI thread.
@@ -3628,7 +3517,7 @@ impl Preview {
             };
         }
         let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.training_contest_binding(&contest_id).into())
+        blocking(move || state.training_contest_binding(&contest_id))
             .await
             .unwrap_or_else(|e| JsonReportResultJs {
                 ok: false,
@@ -3639,17 +3528,17 @@ impl Preview {
 
     /// Sets a 做题 problem's status by key (`board:<contest>/<label>` or a loose problem's key).
     pub fn training_practice_set_status(&self, key: String, status: String) -> ActionResult {
-        self.app.training_practice_set_status(key, status).into()
+        self.app.training_practice_set_status(key, status)
     }
 
     /// Edits the custom 做题 groups (`{ op: create|rename|delete|move, … }`) → `{ groups }`.
     pub fn training_practice_groups_edit(&self, req_json: String) -> JsonReportResultJs {
-        self.app.training_practice_groups_edit(req_json).into()
+        self.app.training_practice_groups_edit(req_json)
     }
 
     /// Binds a VP'd contest to an OJ contest URL (empty URL unbinds).
     pub fn training_bind_contest(&self, contest_id: String, url: String) -> JsonReportResultJs {
-        self.app.training_bind_contest(contest_id, url).into()
+        self.app.training_bind_contest(contest_id, url)
     }
 
     /// Binds one VP problem to an OJ problem URL by hand (empty URL drops it).
@@ -3659,27 +3548,25 @@ impl Preview {
         label: String,
         url: String,
     ) -> JsonReportResultJs {
-        self.app
-            .training_bind_problem(contest_id, label, url)
-            .into()
+        self.app.training_bind_problem(contest_id, label, url)
     }
 
     // ---- Phase 11C: practice workbench & Competitive Companion receiver ---------------
 
     /// 设置 → 做题: `{ config, root }`.
     pub fn practice_settings(&self) -> JsonReportResultJs {
-        self.app.practice_settings().into()
+        self.app.practice_settings()
     }
 
     /// Saves the practice settings (`PracticeConfig` JSON) and re-syncs the receiver.
     pub fn set_practice_settings(&self, json: String) -> JsonReportResultJs {
-        self.app.set_practice_settings(json).into()
+        self.app.set_practice_settings(json)
     }
 
     /// Starts / stops the receiver to match the settings; `{ running, ports }`.
     pub fn companion_sync(&self) -> JsonReportResultJs {
         match serde_json::to_string(&self.app.companion_sync()) {
-            Ok(json) => xcpc_app::JsonReportResultJs::ok(Some(json), None).into(),
+            Ok(json) => xcpc_app::JsonReportResultJs::ok(Some(json), None),
             Err(e) => JsonReportResultJs::err("internal", e.to_string()),
         }
     }
@@ -3701,37 +3588,37 @@ impl Preview {
 
     /// 训练 → 做题 → 本地: `{ root, problems }`.
     pub fn practice_local_list(&self) -> JsonReportResultJs {
-        self.app.practice_local_list().into()
+        self.app.practice_local_list()
     }
 
     /// Opens (creating on first use) a practice directory: `{ target, title?, url? }`.
     pub fn practice_open(&self, req_json: String) -> JsonReportResultJs {
-        self.app.practice_open(req_json).into()
+        self.app.practice_open(req_json)
     }
 
     /// The workbench's detail for one directory.
     pub fn practice_detail(&self, dir: String) -> JsonReportResultJs {
-        self.app.practice_detail(dir).into()
+        self.app.practice_detail(dir)
     }
 
     /// Read-only source preview (capped at 128 KiB) for a practice problem directory.
     pub fn practice_read_source(&self, dir: String) -> JsonReportResultJs {
-        self.app.practice_read_source(dir).into()
+        self.app.practice_read_source(dir)
     }
 
     /// 「添加题目」: a problem link or a title → `{ dir, log_key }` (folder made, recorded as 待做).
     pub fn practice_new(&self, input: String) -> JsonReportResultJs {
-        self.app.practice_new(input).into()
+        self.app.practice_new(input)
     }
 
     /// 设置 → 做题: where Codeforces 1999A lands under a contest path template → `{ path }`.
     pub fn practice_path_example(&self, template: String) -> JsonReportResultJs {
-        self.app.practice_path_example(template).into()
+        self.app.practice_path_example(template)
     }
 
     /// Previews contest / single / VP path templates, source filename, and platform aliases.
     pub fn practice_path_preview(&self, req_json: String) -> JsonReportResultJs {
-        self.app.practice_path_preview(req_json).into()
+        self.app.practice_path_preview(req_json)
     }
 
     /// Writes a sample (`name` null → next `NN`); returns the refreshed detail.
@@ -3742,19 +3629,17 @@ impl Preview {
         input: String,
         expected: String,
     ) -> JsonReportResultJs {
-        self.app
-            .practice_save_sample(dir, name, input, expected)
-            .into()
+        self.app.practice_save_sample(dir, name, input, expected)
     }
 
     /// Deletes a sample; returns the refreshed detail.
     pub fn practice_delete_sample(&self, dir: String, name: String) -> JsonReportResultJs {
-        self.app.practice_delete_sample(dir, name).into()
+        self.app.practice_delete_sample(dir, name)
     }
 
     /// Patches `meta.toml` (`checker`, limits, `elapsed_seconds`).
     pub fn practice_update_meta(&self, dir: String, patch_json: String) -> JsonReportResultJs {
-        self.app.practice_update_meta(dir, patch_json).into()
+        self.app.practice_update_meta(dir, patch_json)
     }
 
     /// `main.cpp`'s modification stamp (`""` when missing).
@@ -3779,29 +3664,29 @@ impl Preview {
             return JsonReportResultJs::err("disposed", "preview disposed");
         }
         let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.practice_bundle(&dir).into())
+        blocking(move || state.practice_bundle(&dir))
             .await
             .unwrap_or_else(|e| JsonReportResultJs::err("io", format!("bundle task failed: {e}")))
     }
 
     /// Opens `main.cpp` (or `file`) in the configured external editor.
     pub fn practice_open_editor(&self, dir: String, file: Option<String>) -> JsonReportResultJs {
-        self.app.practice_open_editor(dir, file).into()
+        self.app.practice_open_editor(dir, file)
     }
 
     /// Records the problem status (`todo` / `attempted` / `ac`) in 做题.
     pub fn practice_mark(&self, dir: String, status: String) -> JsonReportResultJs {
-        self.app.practice_mark(dir, status).into()
+        self.app.practice_mark(dir, status)
     }
 
     /// Opens the `main.cpp` template file in the editor (creating it from the current one).
     pub fn practice_template_edit(&self) -> JsonReportResultJs {
-        self.app.practice_template_edit().into()
+        self.app.practice_template_edit()
     }
 
     /// Goes back to the built-in `main.cpp` template; returns the refreshed settings.
     pub fn practice_template_reset(&self) -> JsonReportResultJs {
-        self.app.practice_template_reset().into()
+        self.app.practice_template_reset()
     }
 
     /// Compiles `main.cpp` and runs every sample off the UI thread.
@@ -3814,7 +3699,7 @@ impl Preview {
             return JsonReportResultJs::err("disposed", "preview disposed");
         }
         let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.practice_run(&dir, sanitize).into())
+        blocking(move || state.practice_run(&dir, sanitize))
             .await
             .unwrap_or_else(|e| JsonReportResultJs::err("io", format!("run task failed: {e}")))
     }
@@ -3852,7 +3737,7 @@ impl Preview {
 
     /// Lists recent official OJ contests with unsolved problems (Phase 10.5 §2.2).
     pub fn training_recent_official_contests(&self, limit: Option<u32>) -> JsonReportResultJs {
-        self.app.training_recent_official_contests(limit).into()
+        self.app.training_recent_official_contests(limit)
     }
 
     /// Imports unsolved problems of a recent official OJ contest as an upsolve group (Phase 10.5 §2.2).
@@ -3864,19 +3749,18 @@ impl Preview {
     ) -> JsonReportResultJs {
         self.app
             .training_import_contest_upsolve(platform, contest_id, contest_name)
-            .into()
     }
 
     /// Opens an external `http://` or `https://` URL in the user's default browser.
     pub fn open_external_url(url: String) -> ActionResult {
-        xcpc_app::AppController::open_external_url(url).into()
+        xcpc_app::AppController::open_external_url(url)
     }
 
     // ---- Phase 4C: Toolbox, Plugin UI SDK, Commands & Importer/Exporter ----------------
 
     /// Lists all enabled `tool` plugins and their declared headless tools as JSON.
     pub fn plugin_list_tools(&self) -> JsonReportResultJs {
-        self.app.plugin_list_tools().into()
+        self.app.plugin_list_tools()
     }
 
     /// Executes a headless plugin tool action `runTool(toolId, inputs, ctx)` off the UI thread.
@@ -3890,18 +3774,14 @@ impl Preview {
             return JsonReportResultJs::err("disposed", "preview disposed");
         }
         let state = this.with(|p| p.app.state.clone());
-        blocking(move || {
-            state
-                .plugin_run_tool(&plugin_id, &tool_id, &inputs_json)
-                .into()
-        })
-        .await
-        .unwrap_or_else(|e| JsonReportResultJs::err("task", format!("run tool failed: {e}")))
+        blocking(move || state.plugin_run_tool(&plugin_id, &tool_id, &inputs_json))
+            .await
+            .unwrap_or_else(|e| JsonReportResultJs::err("task", format!("run tool failed: {e}")))
     }
 
     /// Loads the pure-Web HTML entry (`ui.html`) for an enabled, trusted UI plugin.
     pub fn load_plugin_ui_html(&self, plugin_id: String) -> PluginUiHtmlJs {
-        self.app.load_plugin_ui_html(plugin_id).into()
+        self.app.load_plugin_ui_html(plugin_id)
     }
 
     /// Executes a permission-checked read-only workspace query (`listProblems`, `getProblem`,
@@ -3915,18 +3795,17 @@ impl Preview {
     ) -> PluginWorkspaceResultJs {
         self.app
             .plugin_workspace_query(plugin_id, method, args_json)
-            .into()
     }
 
     /// Returns the user's bound OJ accounts (platform, handle, cached rating/rank) for an
     /// enabled, trusted plugin. Exposes no credentials or private submission data.
     pub fn plugin_list_oj_accounts(&self, plugin_id: String) -> PluginWorkspaceResultJs {
-        self.app.plugin_list_oj_accounts(plugin_id).into()
+        self.app.plugin_list_oj_accounts(plugin_id)
     }
 
     /// Renders an SVG string to a PNG image (base64-encoded) via `resvg` + `tiny-skia`.
     pub fn plugin_render_svg_png(svg: String, scale: Option<f64>) -> PluginRenderPngResultJs {
-        xcpc_app::AppController::plugin_render_svg_png(svg, scale).into()
+        xcpc_app::AppController::plugin_render_svg_png(svg, scale)
     }
 
     /// Renders an untrusted Typst snippet off the UI thread for an enabled, trusted plugin.
@@ -3945,18 +3824,14 @@ impl Preview {
             };
         }
         let state = this.with(|p| p.app.state.clone());
-        blocking(move || {
-            state
-                .plugin_render_typst(&plugin_id, &source, opts_json.as_deref())
-                .into()
-        })
-        .await
-        .unwrap_or_else(|e| PluginWorkspaceResultJs {
-            ok: false,
-            data_json: None,
-            error: Some(format!("render typst task failed: {e}")),
-            error_code: Some("RENDER_ERROR".into()),
-        })
+        blocking(move || state.plugin_render_typst(&plugin_id, &source, opts_json.as_deref()))
+            .await
+            .unwrap_or_else(|e| PluginWorkspaceResultJs {
+                ok: false,
+                data_json: None,
+                error: Some(format!("render typst task failed: {e}")),
+                error_code: Some("RENDER_ERROR".into()),
+            })
     }
 
     /// Converts LaTeX math via MiTeX and renders it off the UI thread for an enabled, trusted plugin.
@@ -3975,18 +3850,14 @@ impl Preview {
             };
         }
         let state = this.with(|p| p.app.state.clone());
-        blocking(move || {
-            state
-                .plugin_render_math(&plugin_id, &latex, opts_json.as_deref())
-                .into()
-        })
-        .await
-        .unwrap_or_else(|e| PluginWorkspaceResultJs {
-            ok: false,
-            data_json: None,
-            error: Some(format!("render math task failed: {e}")),
-            error_code: Some("RENDER_ERROR".into()),
-        })
+        blocking(move || state.plugin_render_math(&plugin_id, &latex, opts_json.as_deref()))
+            .await
+            .unwrap_or_else(|e| PluginWorkspaceResultJs {
+                ok: false,
+                data_json: None,
+                error: Some(format!("render math task failed: {e}")),
+                error_code: Some("RENDER_ERROR".into()),
+            })
     }
 
     /// Opens a native save dialog and atomically writes an arbitrary base64-encoded binary file
@@ -4255,12 +4126,12 @@ impl Preview {
 
     /// Lists commands registered by enabled plugins matching `context` (`"global" | "problem" | "contest"`).
     pub fn plugin_list_commands(&self, context: Option<String>) -> JsonReportResultJs {
-        self.app.plugin_list_commands(context).into()
+        self.app.plugin_list_commands(context)
     }
 
     /// Synchronously reads a key from the plugin's persistent KV store (`<dataDir>/plugin_kv/<id>.json`).
     pub fn plugin_kv_get(&self, plugin_id: String, key: String) -> PluginKvResultJs {
-        self.app.plugin_kv_get(plugin_id, key).into()
+        self.app.plugin_kv_get(plugin_id, key)
     }
 
     /// Synchronously writes a JSON-encoded value into the plugin's persistent KV store.
@@ -4270,18 +4141,18 @@ impl Preview {
         key: String,
         value_json: String,
     ) -> ActionResult {
-        self.app.plugin_kv_set(plugin_id, key, value_json).into()
+        self.app.plugin_kv_set(plugin_id, key, value_json)
     }
 
     /// Synchronously removes a key from the plugin's persistent KV store.
     pub fn plugin_kv_remove(&self, plugin_id: String, key: String) -> ActionResult {
-        self.app.plugin_kv_remove(plugin_id, key).into()
+        self.app.plugin_kv_remove(plugin_id, key)
     }
 
     /// Uninstalls a locally installed plugin, unlinks a dev-linked plugin (never deleting source dir),
     /// or reverts a local override back to the built-in version.
     pub fn uninstall_plugin(&self, id: String) -> InstallPluginResultJs {
-        self.app.uninstall_plugin(id).into()
+        self.app.uninstall_plugin(id)
     }
 
     /// Prompts the user to pick a single local file (up to 16 MiB) and returns its UTF-8 text (when valid)
@@ -4496,7 +4367,7 @@ impl Preview {
             match guard.recv() {
                 Ok(ev) => {
                     state.sync_engine_plugin_mounts();
-                    ev.into()
+                    ev
                 }
                 Err(_) => closed(),
             }
@@ -4516,18 +4387,14 @@ impl Preview {
             return JsonReportResultJs::err("disposed", "preview disposed");
         }
         let state = this.with(|p| p.app.state.clone());
-        blocking(move || {
-            state
-                .plugin_run_command(&plugin_id, &command_id, &context_payload_json)
-                .into()
-        })
-        .await
-        .unwrap_or_else(|e| JsonReportResultJs::err("task", format!("run command failed: {e}")))
+        blocking(move || state.plugin_run_command(&plugin_id, &command_id, &context_payload_json))
+            .await
+            .unwrap_or_else(|e| JsonReportResultJs::err("task", format!("run command failed: {e}")))
     }
 
     /// Lists all importers declared by enabled plugins as JSON.
     pub fn plugin_list_importers(&self) -> JsonReportResultJs {
-        self.app.plugin_list_importers().into()
+        self.app.plugin_list_importers()
     }
 
     /// Picks file(s) via the native dialog, runs a plugin importer, and atomically applies the draft.
@@ -4574,18 +4441,16 @@ impl Preview {
             return JsonReportResultJs::err("disposed", "preview disposed");
         }
         let state = this.with(|p| p.app.state.clone());
-        blocking(move || {
-            state
-                .plugin_run_importer_paths(&plugin_id, &importer_id, &picked)
-                .into()
-        })
-        .await
-        .unwrap_or_else(|e| JsonReportResultJs::err("task", format!("run importer failed: {e}")))
+        blocking(move || state.plugin_run_importer_paths(&plugin_id, &importer_id, &picked))
+            .await
+            .unwrap_or_else(|e| {
+                JsonReportResultJs::err("task", format!("run importer failed: {e}"))
+            })
     }
 
     /// Lists all exporters declared by enabled plugins as JSON.
     pub fn plugin_list_exporters(&self) -> JsonReportResultJs {
-        self.app.plugin_list_exporters().into()
+        self.app.plugin_list_exporters()
     }
 
     /// Runs a plugin exporter for a problem or contest and atomically writes output under `build/exports/`.
@@ -4600,25 +4465,23 @@ impl Preview {
             return JsonReportResultJs::err("disposed", "preview disposed");
         }
         let state = this.with(|p| p.app.state.clone());
-        blocking(move || {
-            state
-                .plugin_run_exporter(&plugin_id, &exporter_id, &kind, &id)
-                .into()
-        })
-        .await
-        .unwrap_or_else(|e| JsonReportResultJs::err("task", format!("run exporter failed: {e}")))
+        blocking(move || state.plugin_run_exporter(&plugin_id, &exporter_id, &kind, &id))
+            .await
+            .unwrap_or_else(|e| {
+                JsonReportResultJs::err("task", format!("run exporter failed: {e}"))
+            })
     }
 
     // ---- Phase 5: Algorithm Snippets, Bundler & Living TRDs ----------------------------
 
     /// Lists all workspace snippets with verification status, reverse dependencies, and tags.
     pub fn list_snippets_json(&self) -> JsonReportResultJs {
-        self.app.list_snippets_json().into()
+        self.app.list_snippets_json()
     }
 
     /// Loads one snippet's full detail, verification status, and last cached report.
     pub fn load_snippet_json(&self, slug: String) -> JsonReportResultJs {
-        self.app.load_snippet_json(slug).into()
+        self.app.load_snippet_json(slug)
     }
 
     /// Creates a new snippet under `snippets/<slug>/`.
@@ -4629,7 +4492,7 @@ impl Preview {
         code: Option<String>,
         notes: Option<String>,
     ) -> ActionResult {
-        self.app.create_snippet(slug, meta_json, code, notes).into()
+        self.app.create_snippet(slug, meta_json, code, notes)
     }
 
     /// Suggests a unique ASCII slug for a `"snippet"` or `"problem"` title (Chinese -> pinyin).
@@ -4639,12 +4502,12 @@ impl Preview {
 
     /// Returns the Core platform display table (full & short names) as JSON.
     pub fn platform_display_table_json(&self) -> JsonReportResultJs {
-        self.app.platform_display_table_json().into()
+        self.app.platform_display_table_json()
     }
 
     /// Partially updates `snippets/<slug>/snippet.toml` via `toml_edit`.
     pub fn update_snippet_meta(&self, slug: String, patch_json: String) -> ActionResult {
-        self.app.update_snippet_meta(slug, patch_json).into()
+        self.app.update_snippet_meta(slug, patch_json)
     }
 
     /// Atomically writes a single file inside `snippets/<slug>/` (`code.hpp`, `notes.md`,
@@ -4655,12 +4518,12 @@ impl Preview {
         file_name: String,
         content: String,
     ) -> ActionResult {
-        self.app.write_snippet_file(slug, file_name, content).into()
+        self.app.write_snippet_file(slug, file_name, content)
     }
 
     /// Deletes `snippets/<slug>/`.
     pub fn delete_snippet(&self, slug: String) -> ActionResult {
-        self.app.delete_snippet(slug).into()
+        self.app.delete_snippet(slug)
     }
 
     /// Starts background verification (`mode`: `"single" | "cascade" | "all"`).
@@ -4670,12 +4533,12 @@ impl Preview {
         slug: Option<String>,
         force: bool,
     ) -> ActionResult {
-        self.app.start_snippet_verify(mode, slug, force).into()
+        self.app.start_snippet_verify(mode, slug, force)
     }
 
     /// Returns the current background snippet verification status and reports as JSON.
     pub fn snippet_verify_status_json(&self) -> JsonReportResultJs {
-        self.app.snippet_verify_status_json().into()
+        self.app.snippet_verify_status_json()
     }
 
     /// Persists Library Checker mirror URL and local repository path in `prefs.json`.
@@ -4686,12 +4549,11 @@ impl Preview {
     ) -> ActionResult {
         self.app
             .set_library_checker_config(mirror_url, local_repo_path)
-            .into()
     }
 
     /// Expands a workspace snippet and all its transitive local `#include`s into one C++ file.
     pub fn bundle_snippet_json(&self, slug: String, compact: bool) -> JsonReportResultJs {
-        self.app.bundle_snippet_json(slug, compact).into()
+        self.app.bundle_snippet_json(slug, compact)
     }
 
     /// Opens a native file dialog to pick a local `.cpp` / `.cc` / `.hpp` source file.
@@ -4778,12 +4640,12 @@ impl Preview {
 
     /// Lists all workspace TRD summaries as JSON.
     pub fn list_trds_json(&self) -> JsonReportResultJs {
-        self.app.list_trds_json().into()
+        self.app.list_trds_json()
     }
 
     /// Loads one TRD's detail, preflight issues, and local template schema as JSON.
     pub fn load_trd_json(&self, id: String) -> JsonReportResultJs {
-        self.app.load_trd_json(id).into()
+        self.app.load_trd_json(id)
     }
 
     /// Creates or replaces a TRD's chapters and optional metadata patch.
@@ -4793,29 +4655,27 @@ impl Preview {
         chapters_json: String,
         meta_patch_json: Option<String>,
     ) -> ActionResult {
-        self.app
-            .compose_trd(id, chapters_json, meta_patch_json)
-            .into()
+        self.app.compose_trd(id, chapters_json, meta_patch_json)
     }
 
     /// Partially updates `trds/<id>/trd.toml` metadata via `toml_edit`.
     pub fn update_trd_meta(&self, id: String, patch_json: String) -> ActionResult {
-        self.app.update_trd_meta(id, patch_json).into()
+        self.app.update_trd_meta(id, patch_json)
     }
 
     /// Deletes an unfrozen, unarchived TRD directory.
     pub fn delete_trd(&self, id: String) -> ActionResult {
-        self.app.delete_trd(id).into()
+        self.app.delete_trd(id)
     }
 
     /// Archives or unarchives a TRD.
     pub fn set_trd_archived(&self, id: String, archived: bool) -> ActionResult {
-        self.app.set_trd_archived(id, archived).into()
+        self.app.set_trd_archived(id, archived)
     }
 
     /// Runs TRD preflight checks (missing snippets, missing deps, cycles, verify warnings).
     pub fn preflight_trd_json(&self, id: String) -> JsonReportResultJs {
-        self.app.preflight_trd_json(id).into()
+        self.app.preflight_trd_json(id)
     }
 
     /// Compiles and exports `trds/<id>/` to PDF off the UI thread.
@@ -4827,7 +4687,7 @@ impl Preview {
             };
         }
         let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.export_trd_pdf(&id).into())
+        blocking(move || state.export_trd_pdf(&id))
             .await
             .unwrap_or_else(|e| WorkspaceFile {
                 error: Some(format!("export trd failed: {e}")),
@@ -4837,7 +4697,7 @@ impl Preview {
 
     /// Checks whether the default exported PDF for `trds/<id>/` exists on disk.
     pub fn trd_export_status(&self, id: String) -> PdfFreshnessJs {
-        self.app.trd_export_status(id).into()
+        self.app.trd_export_status(id)
     }
 
     /// Freezes (finalizes) a TRD snapshot with its compiled PDF off the UI thread.
@@ -4846,19 +4706,19 @@ impl Preview {
             return JsonReportResultJs::err("disposed", "preview disposed");
         }
         let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.freeze_trd(&id, strict).into())
+        blocking(move || state.freeze_trd(&id, strict))
             .await
             .unwrap_or_else(|e| JsonReportResultJs::err("task", format!("freeze trd failed: {e}")))
     }
 
     /// Computes the diff between a frozen TRD's snapshot and live workspace snippets.
     pub fn diff_trd_for_unfreeze_json(&self, id: String) -> JsonReportResultJs {
-        self.app.diff_trd_for_unfreeze_json(id).into()
+        self.app.diff_trd_for_unfreeze_json(id)
     }
 
     /// Unfreezes (reopens) a frozen TRD for live editing.
     pub fn unfreeze_trd(&self, id: String) -> ActionResult {
-        self.app.unfreeze_trd(id).into()
+        self.app.unfreeze_trd(id)
     }
 
     /// Lists TRD templates (`TemplateKind::Trd`), TRD presets, and loaded font families.
@@ -4874,7 +4734,7 @@ impl Preview {
         kind: Option<String>,
         enabled_only: bool,
     ) -> JsonReportResultJs {
-        self.app.info_list_sources(kind, enabled_only).into()
+        self.app.info_list_sources(kind, enabled_only)
     }
 
     /// Adds a native RSS/Atom/JSON Feed URL source.
@@ -4886,7 +4746,6 @@ impl Preview {
     ) -> JsonReportResultJs {
         self.app
             .info_add_feed_source(url, name, ttl_seconds.map(i64::from))
-            .into()
     }
 
     /// Adds a remote or local navigation directory manifest source (TOML/JSON).
@@ -4898,7 +4757,6 @@ impl Preview {
     ) -> JsonReportResultJs {
         self.app
             .info_add_nav_source(url_or_path, name, ttl_seconds.map(i64::from))
-            .into()
     }
 
     /// Adds a Tier-2 pure declarative feed descriptor (TOML/JSON).
@@ -4909,7 +4767,6 @@ impl Preview {
     ) -> JsonReportResultJs {
         self.app
             .info_add_declarative_feed_source(descriptor_raw, hint_ext)
-            .into()
     }
 
     /// Updates a source's display name, refresh interval, or enabled flag.
@@ -4922,7 +4779,6 @@ impl Preview {
     ) -> JsonReportResultJs {
         self.app
             .info_update_source(id, name, ttl_seconds.map(i64::from), enabled)
-            .into()
     }
 
     /// Updates a dynamic feed source's query-time keyword filter.
@@ -4934,17 +4790,16 @@ impl Preview {
     ) -> JsonReportResultJs {
         self.app
             .info_set_source_filter(id, exclude_keywords, include_keywords)
-            .into()
     }
 
     /// Removes a native information source by ID.
     pub fn info_remove_source(&self, id: String) -> ActionResult {
-        self.app.info_remove_source(id).into()
+        self.app.info_remove_source(id)
     }
 
     /// Synchronizes one or all information sources synchronously.
     pub fn info_sync(&self, source_id: Option<String>, force: bool) -> JsonReportResultJs {
-        self.app.info_sync(source_id, force).into()
+        self.app.info_sync(source_id, force)
     }
 
     /// Synchronizes one or all information sources on a background thread without blocking UI.
@@ -4963,7 +4818,7 @@ impl Preview {
             };
         }
         let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.info_sync(source_id.as_deref(), force).into())
+        blocking(move || state.info_sync(source_id.as_deref(), force))
             .await
             .unwrap_or_else(|e| JsonReportResultJs {
                 ok: false,
@@ -4986,12 +4841,11 @@ impl Preview {
     ) -> JsonReportResultJs {
         self.app
             .info_list_items(source_id, unread_only, starred_only, query, limit, offset)
-            .into()
     }
 
     /// Loads one full feed item including sanitized Markdown content.
     pub fn info_get_item(&self, id: String) -> JsonReportResultJs {
-        self.app.info_get_item(id).into()
+        self.app.info_get_item(id)
     }
 
     /// Loads one feed item with its body built for the reader (`{ item, render }`), off the UI
@@ -5001,29 +4855,29 @@ impl Preview {
             return JsonReportResultJs::default();
         }
         let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.info_render_item(&id).into())
+        blocking(move || state.info_render_item(&id))
             .await
             .unwrap_or_default()
     }
 
     /// Marks one feed item as read or unread.
     pub fn info_mark_item_read(&self, id: String, is_read: bool) -> ActionResult {
-        self.app.info_mark_item_read(id, is_read).into()
+        self.app.info_mark_item_read(id, is_read)
     }
 
     /// Marks all feed items (optionally scoped to one source) as read.
     pub fn info_mark_all_read(&self, source_id: Option<String>) -> JsonReportResultJs {
-        self.app.info_mark_all_read(source_id).into()
+        self.app.info_mark_all_read(source_id)
     }
 
     /// Toggles the starred state of a feed item.
     pub fn info_toggle_item_star(&self, id: String) -> JsonReportResultJs {
-        self.app.info_toggle_item_star(id).into()
+        self.app.info_toggle_item_star(id)
     }
 
     /// Sets the starred state of a feed item explicitly.
     pub fn info_set_item_star(&self, id: String, is_starred: bool) -> ActionResult {
-        self.app.info_set_item_star(id, is_starred).into()
+        self.app.info_set_item_star(id, is_starred)
     }
 
     /// Lists aggregated navigation categories, entries, and pinned items as JSON.
@@ -5033,13 +4887,13 @@ impl Preview {
         query: Option<String>,
         pinned_only: bool,
     ) -> JsonReportResultJs {
-        self.app.info_list_nav(category, query, pinned_only).into()
+        self.app.info_list_nav(category, query, pinned_only)
     }
 
     /// Cached site icons for navigation entries and feed sources, without network access.
     /// Keys are page URLs, or `img:<url>` for an explicit icon image.
     pub fn info_icons_cached(&self, keys: Vec<String>) -> JsonReportResultJs {
-        self.app.info_icons_cached(keys).into()
+        self.app.info_icons_cached(keys)
     }
 
     /// Fetches missing or stale site icons on a background thread (straight from each site).
@@ -5057,7 +4911,7 @@ impl Preview {
             };
         }
         let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.info_icons_resolve(&keys).into())
+        blocking(move || state.info_icons_resolve(&keys))
             .await
             .unwrap_or_else(|e| JsonReportResultJs {
                 ok: false,
@@ -5070,37 +4924,37 @@ impl Preview {
 
     /// Adds a personal custom navigation link or directory item (`CustomNavInput` JSON).
     pub fn info_add_custom_nav(&self, input_json: String) -> JsonReportResultJs {
-        self.app.info_add_custom_nav(input_json).into()
+        self.app.info_add_custom_nav(input_json)
     }
 
     /// Updates a personal custom navigation link or directory item (`CustomNavPatch` JSON).
     pub fn info_update_custom_nav(&self, id: String, patch_json: String) -> JsonReportResultJs {
-        self.app.info_update_custom_nav(id, patch_json).into()
+        self.app.info_update_custom_nav(id, patch_json)
     }
 
     /// Removes a personal custom navigation link.
     pub fn info_remove_custom_nav(&self, id: String) -> ActionResult {
-        self.app.info_remove_custom_nav(id).into()
+        self.app.info_remove_custom_nav(id)
     }
 
     /// Pins a navigation entry (native, plugin, or custom) to the top section.
     pub fn info_pin_nav(&self, entry_id: String) -> ActionResult {
-        self.app.info_pin_nav(entry_id).into()
+        self.app.info_pin_nav(entry_id)
     }
 
     /// Unpins a navigation entry.
     pub fn info_unpin_nav(&self, entry_id: String) -> ActionResult {
-        self.app.info_unpin_nav(entry_id).into()
+        self.app.info_unpin_nav(entry_id)
     }
 
     /// Imports RSS/Atom subscriptions from an OPML 2.0 XML string.
     pub fn info_import_opml(&self, opml_content: String) -> JsonReportResultJs {
-        self.app.info_import_opml(opml_content).into()
+        self.app.info_import_opml(opml_content)
     }
 
     /// Exports native feed subscriptions as an OPML 2.0 XML string.
     pub fn info_export_opml(&self, title: Option<String>) -> JsonReportResultJs {
-        self.app.info_export_opml(title).into()
+        self.app.info_export_opml(title)
     }
 
     /// Prompts for a local OPML/XML file (up to 2 MiB) and imports its feed sources.
@@ -5191,7 +5045,7 @@ impl Preview {
                     };
                 }
             };
-            state.info_import_opml(&content).into()
+            state.info_import_opml(&content)
         })
         .await
         .unwrap_or_else(|e| JsonReportResultJs {
@@ -5267,12 +5121,11 @@ impl Preview {
     ) -> JsonReportResultJs {
         self.app
             .info_add_board_source(url, kind, name, ttl_seconds.map(i64::from))
-            .into()
     }
 
     /// Imports a local board file (`.srk.json`, `.zip`) or directory (XCPCIO / CLICS).
     pub fn info_import_local_board(&self, path: String) -> JsonReportResultJs {
-        self.app.info_import_local_board(path).into()
+        self.app.info_import_local_board(path)
     }
 
     /// Prompts for a local board file (`.srk.json` / `.json` / `.zip`) or directory and imports it
@@ -5343,7 +5196,7 @@ impl Preview {
         };
         let state = this.with(|p| p.app.state.clone());
         let path_str = path.to_string_lossy().into_owned();
-        blocking(move || state.info_import_local_board(&path_str).into())
+        blocking(move || state.info_import_local_board(&path_str))
             .await
             .unwrap_or_else(|e| JsonReportResultJs {
                 ok: false,
@@ -5356,7 +5209,7 @@ impl Preview {
 
     /// Clears all cached board contest payloads without touching VP session history.
     pub fn info_clear_board_cache(&self) -> JsonReportResultJs {
-        self.app.info_clear_board_cache().into()
+        self.app.info_clear_board_cache()
     }
 
     /// Lists indexed board contests with optional filters.
@@ -5373,7 +5226,6 @@ impl Preview {
     ) -> JsonReportResultJs {
         self.app
             .info_list_boards(source_id, query, year, category, cached_only, limit, offset)
-            .into()
     }
 
     /// Recomputes standings for a contest synchronously.
@@ -5388,17 +5240,15 @@ impl Preview {
         team_query: Option<String>,
         org_query: Option<String>,
     ) -> JsonReportResultJs {
-        self.app
-            .info_get_board_standings(
-                contest_id,
-                cutoff_seconds.map(u64::from),
-                apply_freeze,
-                rule_set,
-                group_filter,
-                team_query,
-                org_query,
-            )
-            .into()
+        self.app.info_get_board_standings(
+            contest_id,
+            cutoff_seconds.map(u64::from),
+            apply_freeze,
+            rule_set,
+            group_filter,
+            team_query,
+            org_query,
+        )
     }
 
     /// Recomputes standings for a contest on a background thread (lazily fetches uncached data).
@@ -5424,17 +5274,15 @@ impl Preview {
         }
         let state = this.with(|p| p.app.state.clone());
         blocking(move || {
-            state
-                .info_get_board_standings(
-                    &contest_id,
-                    cutoff_seconds.map(u64::from),
-                    apply_freeze,
-                    rule_set.as_deref(),
-                    group_filter.as_deref(),
-                    team_query.as_deref(),
-                    org_query.as_deref(),
-                )
-                .into()
+            state.info_get_board_standings(
+                &contest_id,
+                cutoff_seconds.map(u64::from),
+                apply_freeze,
+                rule_set.as_deref(),
+                group_filter.as_deref(),
+                team_query.as_deref(),
+                org_query.as_deref(),
+            )
         })
         .await
         .unwrap_or_else(|e| JsonReportResultJs {
@@ -5454,14 +5302,12 @@ impl Preview {
         cutoff_seconds: Option<u32>,
         apply_freeze: bool,
     ) -> JsonReportResultJs {
-        self.app
-            .info_get_board_team_timeline(
-                contest_id,
-                team_id,
-                cutoff_seconds.map(u64::from),
-                apply_freeze,
-            )
-            .into()
+        self.app.info_get_board_team_timeline(
+            contest_id,
+            team_id,
+            cutoff_seconds.map(u64::from),
+            apply_freeze,
+        )
     }
 
     /// Returns a single team's chronological submission timeline on a background thread.
@@ -5483,14 +5329,12 @@ impl Preview {
         }
         let state = this.with(|p| p.app.state.clone());
         blocking(move || {
-            state
-                .info_get_board_team_timeline(
-                    &contest_id,
-                    &team_id,
-                    cutoff_seconds.map(u64::from),
-                    apply_freeze,
-                )
-                .into()
+            state.info_get_board_team_timeline(
+                &contest_id,
+                &team_id,
+                cutoff_seconds.map(u64::from),
+                apply_freeze,
+            )
         })
         .await
         .unwrap_or_else(|e| JsonReportResultJs {
@@ -5504,12 +5348,12 @@ impl Preview {
 
     /// Starts a new local Virtual Participation (VP) session (`VpStartInput` JSON).
     pub fn info_start_vp(&self, input_json: String) -> JsonReportResultJs {
-        self.app.info_start_vp(input_json).into()
+        self.app.info_start_vp(input_json)
     }
 
     /// Fetches a single VP session by ID.
     pub fn info_get_vp_session(&self, session_id: String) -> JsonReportResultJs {
-        self.app.info_get_vp_session(session_id).into()
+        self.app.info_get_vp_session(session_id)
     }
 
     /// Lists persisted VP sessions, optionally filtered by `contest_id` and `limit`.
@@ -5518,12 +5362,12 @@ impl Preview {
         contest_id: Option<String>,
         limit: Option<u32>,
     ) -> JsonReportResultJs {
-        self.app.info_list_vp_sessions(contest_id, limit).into()
+        self.app.info_list_vp_sessions(contest_id, limit)
     }
 
     /// Lists all recorded runs (manual + OJ-synced) for a VP session.
     pub fn info_list_vp_runs(&self, session_id: String) -> JsonReportResultJs {
-        self.app.info_list_vp_runs(session_id).into()
+        self.app.info_list_vp_runs(session_id)
     }
 
     /// Updates a VP session's accumulated elapsed timer in seconds.
@@ -5534,7 +5378,6 @@ impl Preview {
     ) -> JsonReportResultJs {
         self.app
             .info_update_vp_elapsed(session_id, u64::from(elapsed_seconds))
-            .into()
     }
 
     /// Updates a VP session's settings (`VpSettingsPatch` JSON).
@@ -5543,24 +5386,22 @@ impl Preview {
         session_id: String,
         patch_json: String,
     ) -> JsonReportResultJs {
-        self.app
-            .info_update_vp_settings(session_id, patch_json)
-            .into()
+        self.app.info_update_vp_settings(session_id, patch_json)
     }
 
     /// Adds a manual submission run to a VP session (`VpAddRunInput` JSON).
     pub fn info_add_vp_run(&self, session_id: String, input_json: String) -> JsonReportResultJs {
-        self.app.info_add_vp_run(session_id, input_json).into()
+        self.app.info_add_vp_run(session_id, input_json)
     }
 
     /// Updates an existing VP run (`VpUpdateRunPatch` JSON).
     pub fn info_update_vp_run(&self, run_id: String, patch_json: String) -> JsonReportResultJs {
-        self.app.info_update_vp_run(run_id, patch_json).into()
+        self.app.info_update_vp_run(run_id, patch_json)
     }
 
     /// Deletes a VP run by ID.
     pub fn info_delete_vp_run(&self, session_id: String, run_id: String) -> ActionResult {
-        self.app.info_delete_vp_run(session_id, run_id).into()
+        self.app.info_delete_vp_run(session_id, run_id)
     }
 
     /// Recomputes live (or finished) standings for a VP session synchronously.
@@ -5573,7 +5414,6 @@ impl Preview {
     ) -> JsonReportResultJs {
         self.app
             .info_compute_vp_standings(session_id, group_filter, team_query, org_query)
-            .into()
     }
 
     /// Recomputes live (or finished) standings for a VP session on a background thread.
@@ -5595,14 +5435,12 @@ impl Preview {
         }
         let state = this.with(|p| p.app.state.clone());
         blocking(move || {
-            state
-                .info_compute_vp_standings(
-                    &session_id,
-                    group_filter.as_deref(),
-                    team_query.as_deref(),
-                    org_query.as_deref(),
-                )
-                .into()
+            state.info_compute_vp_standings(
+                &session_id,
+                group_filter.as_deref(),
+                team_query.as_deref(),
+                org_query.as_deref(),
+            )
         })
         .await
         .unwrap_or_else(|e| JsonReportResultJs {
@@ -5622,7 +5460,6 @@ impl Preview {
     ) -> JsonReportResultJs {
         self.app
             .info_finish_vp(session_id, elapsed_seconds.map(u64::from))
-            .into()
     }
 
     /// Finishes a VP session on a background thread, locking final rank/medal and upsolve list.
@@ -5641,36 +5478,32 @@ impl Preview {
             };
         }
         let state = this.with(|p| p.app.state.clone());
-        blocking(move || {
-            state
-                .info_finish_vp(&session_id, elapsed_seconds.map(u64::from))
-                .into()
-        })
-        .await
-        .unwrap_or_else(|e| JsonReportResultJs {
-            ok: false,
-            report_json: None,
-            markdown: None,
-            error: Some(e.to_string()),
-            code: Some("internal".to_owned()),
-        })
+        blocking(move || state.info_finish_vp(&session_id, elapsed_seconds.map(u64::from)))
+            .await
+            .unwrap_or_else(|e| JsonReportResultJs {
+                ok: false,
+                report_json: None,
+                markdown: None,
+                error: Some(e.to_string()),
+                code: Some("internal".to_owned()),
+            })
     }
 
     /// Deletes a VP session and its runs.
     pub fn info_delete_vp_session(&self, session_id: String) -> ActionResult {
-        self.app.info_delete_vp_session(session_id).into()
+        self.app.info_delete_vp_session(session_id)
     }
 
     // ── Phase 9C: Offline Algorithm Wiki & Knowledge Packs ───────────────────
 
     /// Lists all mounted local directories, imported `.kpack.tar.zst` archives, and plugin wiki packs.
     pub fn info_wiki_list_packs(&self) -> JsonReportResultJs {
-        self.app.info_wiki_list_packs().into()
+        self.app.info_wiki_list_packs()
     }
 
     /// Mounts a local Markdown / MkDocs / Git checkout directory directly (zero-copy) and indexes it.
     pub fn info_wiki_mount_local(&self, path: String, name: Option<String>) -> JsonReportResultJs {
-        self.app.info_wiki_mount_local(path, name).into()
+        self.app.info_wiki_mount_local(path, name)
     }
 
     /// Prompts for a local wiki directory (e.g. OI-wiki, CP-Algorithms, or personal notes)
@@ -5721,7 +5554,7 @@ impl Preview {
         };
         let state = this.with(|p| p.app.state.clone());
         let path_str = path.to_string_lossy().into_owned();
-        blocking(move || state.info_wiki_mount_local(&path_str, None).into())
+        blocking(move || state.info_wiki_mount_local(&path_str, None))
             .await
             .unwrap_or_else(|e| JsonReportResultJs {
                 ok: false,
@@ -5734,7 +5567,7 @@ impl Preview {
 
     /// Progress of the wiki sync running now: `{ active, done, total }` (polled by the toast).
     pub fn info_wiki_progress(&self) -> JsonReportResultJs {
-        self.app.info_wiki_progress().into()
+        self.app.info_wiki_progress()
     }
 
     /// Prompts for the new location of a wiki pack whose folder moved, then re-points and syncs it
@@ -5786,7 +5619,7 @@ impl Preview {
         };
         let state = this.with(|p| p.app.state.clone());
         let path_str = path.to_string_lossy().into_owned();
-        blocking(move || state.info_wiki_relocate_pack(&pack_id, &path_str).into())
+        blocking(move || state.info_wiki_relocate_pack(&pack_id, &path_str))
             .await
             .unwrap_or_else(|e| JsonReportResultJs {
                 ok: false,
@@ -5799,7 +5632,7 @@ impl Preview {
 
     /// Imports a `.kpack.tar.zst` archive directly from a filesystem path.
     pub fn info_wiki_import_kpack(&self, path: String) -> JsonReportResultJs {
-        self.app.info_wiki_import_kpack(path).into()
+        self.app.info_wiki_import_kpack(path)
     }
 
     /// Prompts for a `.kpack.tar.zst` archive file and imports/indexes it on a background thread.
@@ -5856,7 +5689,7 @@ impl Preview {
         };
         let state = this.with(|p| p.app.state.clone());
         let path_str = path.to_string_lossy().into_owned();
-        blocking(move || state.info_wiki_import_kpack(&path_str).into())
+        blocking(move || state.info_wiki_import_kpack(&path_str))
             .await
             .unwrap_or_else(|e| JsonReportResultJs {
                 ok: false,
@@ -5869,12 +5702,12 @@ impl Preview {
 
     /// Removes a mounted or imported wiki pack (preserving user notes as `orphaned`).
     pub fn info_wiki_remove_pack(&self, pack_id: String) -> ActionResult {
-        self.app.info_wiki_remove_pack(pack_id).into()
+        self.app.info_wiki_remove_pack(pack_id)
     }
 
     /// Incrementally syncs one wiki pack (or all packs when `pack_id` is `None`) synchronously.
     pub fn info_wiki_sync(&self, pack_id: Option<String>) -> JsonReportResultJs {
-        self.app.info_wiki_sync(pack_id).into()
+        self.app.info_wiki_sync(pack_id)
     }
 
     /// Incrementally syncs one wiki pack (or all packs when `pack_id` is `None`) on a background thread.
@@ -5892,7 +5725,7 @@ impl Preview {
             };
         }
         let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.info_wiki_sync(pack_id.as_deref()).into())
+        blocking(move || state.info_wiki_sync(pack_id.as_deref()))
             .await
             .unwrap_or_else(|e| JsonReportResultJs {
                 ok: false,
@@ -5905,22 +5738,22 @@ impl Preview {
 
     /// Returns the navigation tree for a mounted / installed wiki pack.
     pub fn info_wiki_get_nav(&self, pack_id: String) -> JsonReportResultJs {
-        self.app.info_wiki_get_nav(pack_id).into()
+        self.app.info_wiki_get_nav(pack_id)
     }
 
     /// Returns a full rendered wiki document for the desktop reader.
     pub fn info_wiki_get_doc(&self, doc_uid: String) -> JsonReportResultJs {
-        self.app.info_wiki_get_doc(doc_uid).into()
+        self.app.info_wiki_get_doc(doc_uid)
     }
 
     /// Resolves a `xcpc-wiki://<pack_id>/<rel_path>` target to its `doc_uid`.
     pub fn info_wiki_resolve_path(&self, pack_id: String, rel_path: String) -> JsonReportResultJs {
-        self.app.info_wiki_resolve_path(pack_id, rel_path).into()
+        self.app.info_wiki_resolve_path(pack_id, rel_path)
     }
 
     /// Safely reads a local image/asset inside a mounted wiki pack (`{ mime_type, base64 }`).
     pub fn info_wiki_read_asset(&self, pack_id: String, rel_path: String) -> JsonReportResultJs {
-        self.app.info_wiki_read_asset(pack_id, rel_path).into()
+        self.app.info_wiki_read_asset(pack_id, rel_path)
     }
 
     /// Runs 3-layer hybrid Chinese FTS5 search across mounted wiki packs and notes.
@@ -5933,17 +5766,16 @@ impl Preview {
     ) -> JsonReportResultJs {
         self.app
             .info_wiki_search(query, pack_id, skill_node_id, limit.map(|n| n as usize))
-            .into()
     }
 
     /// Resolves a skill node to its linked wiki docs, workspace proficiency, and snippets.
     pub fn info_wiki_resolve_skill(&self, skill_node_id: String) -> JsonReportResultJs {
-        self.app.info_wiki_resolve_skill(skill_node_id).into()
+        self.app.info_wiki_resolve_skill(skill_node_id)
     }
 
     /// Lists skill links for a wiki document, enriched with workspace proficiency when open.
     pub fn info_wiki_get_skill_links_for_doc(&self, doc_uid: String) -> JsonReportResultJs {
-        self.app.info_wiki_get_skill_links_for_doc(doc_uid).into()
+        self.app.info_wiki_get_skill_links_for_doc(doc_uid)
     }
 
     /// Manually links a skill node ID to a wiki document (`origin = "user"`).
@@ -5956,7 +5788,6 @@ impl Preview {
     ) -> JsonReportResultJs {
         self.app
             .info_wiki_link_skill(skill_node_id, doc_uid, anchor_hint, link_kind)
-            .into()
     }
 
     /// Removes a user-created skill-to-wiki link (`origin = "user"`).
@@ -5965,9 +5796,7 @@ impl Preview {
         skill_node_id: String,
         doc_uid: String,
     ) -> JsonReportResultJs {
-        self.app
-            .info_wiki_unlink_skill(skill_node_id, doc_uid)
-            .into()
+        self.app.info_wiki_unlink_skill(skill_node_id, doc_uid)
     }
 }
 
