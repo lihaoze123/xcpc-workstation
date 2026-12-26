@@ -81,14 +81,66 @@ impl State {
         xcpc_judge::detect_toolchain(override_path.as_deref().map(Path::new)).into()
     }
 
+    /// Validates and persists global C++ compile defaults (`defaultCppStd`, `defineLocal`,
+    /// `extraCompileFlags`) into `prefs.json`.
+    pub fn set_compile_defaults(
+        &self,
+        default_cpp_std: Option<String>,
+        define_local: bool,
+        extra_flags_raw: String,
+    ) -> JsonReportResultJs {
+        let std_normalized = match default_cpp_std
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(raw) => match xcpc_judge::CppStd::parse(raw) {
+                Some(std) => Some(std.as_str().to_owned()),
+                None => {
+                    return JsonReportResultJs::err(
+                        "invalid_cpp_std",
+                        format!("不支持的 C++ 标准：{raw}"),
+                    );
+                }
+            },
+            None => None,
+        };
+        let extra_flags = match xcpc_judge::parse_extra_flags(&extra_flags_raw) {
+            Ok(flags) => flags,
+            Err(e) => {
+                return JsonReportResultJs::err("invalid_compile_flags", e.human_message());
+            }
+        };
+        let saved = {
+            let mut core = self.session.core.lock().unwrap();
+            core.prefs
+                .set_compile_defaults(std_normalized.as_deref(), define_local, extra_flags);
+            core.prefs.persist(self.data_dir.as_deref());
+            crate::prefs::CompileDefaults::from_app_prefs(&core.prefs.app)
+        };
+        match serde_json::to_string(&saved) {
+            Ok(json) => JsonReportResultJs::ok(Some(json), None),
+            Err(e) => JsonReportResultJs::err("internal", format!("序列化编译设置失败：{e}")),
+        }
+    }
+
     // ---- Phase 11A: Competitor C++ environment assistant (`xcpc env`) ------------------
 
-    fn env_context(&self) -> (Option<PathBuf>, Option<PathBuf>, Option<PathBuf>) {
+    fn env_context(
+        &self,
+    ) -> (
+        Option<PathBuf>,
+        Option<PathBuf>,
+        Option<PathBuf>,
+        crate::prefs::ResolvedCompileSettings,
+    ) {
         let core = self.session.core.lock().unwrap();
         let cxx_override = core.prefs.app.cxx_override.clone().map(PathBuf::from);
         let ws_root = core.workspace.as_ref().map(|ws| ws.root().to_path_buf());
         let snippets_dir = ws_root.as_ref().map(|r| r.join("snippets"));
-        (cxx_override, ws_root, snippets_dir)
+        let global = crate::prefs::CompileDefaults::from_app_prefs(&core.prefs.app);
+        let compile = crate::prefs::resolve_compile_settings(None, None, &global);
+        (cxx_override, ws_root, snippets_dir, compile)
     }
 
     pub fn env_doctor(
@@ -96,7 +148,7 @@ impl State {
         target_dir: Option<String>,
         companion_port: Option<u16>,
     ) -> JsonReportResultJs {
-        let (cxx_override, ws_root, _) = self.env_context();
+        let (cxx_override, ws_root, _, compile) = self.env_context();
         let resolved_target = target_dir
             .as_deref()
             .map(str::trim)
@@ -124,7 +176,7 @@ impl State {
             target_dir: resolved_target,
             companion_port: port,
             companion_listening,
-            pch_spec: xcpc_judge::PchSpec::default(),
+            pch_spec: compile.to_pch_spec(false),
         };
         let report = xcpc_judge::run_env_doctor(&opts);
         match serde_json::to_string(&report) {
@@ -134,9 +186,10 @@ impl State {
     }
 
     pub fn env_pch_status(&self) -> JsonReportResultJs {
-        let (cxx_override, _, _) = self.env_context();
+        let (cxx_override, _, _, compile) = self.env_context();
         let opts = xcpc_judge::PchOptions {
             cxx_override,
+            spec: compile.to_pch_spec(false),
             ..Default::default()
         };
         let report = xcpc_judge::pch_status(&opts);
@@ -147,9 +200,10 @@ impl State {
     }
 
     pub fn env_pch_build(&self, force: bool) -> JsonReportResultJs {
-        let (cxx_override, _, _) = self.env_context();
+        let (cxx_override, _, _, compile) = self.env_context();
         let opts = xcpc_judge::PchOptions {
             cxx_override,
+            spec: compile.to_pch_spec(false),
             force,
             ..Default::default()
         };
@@ -183,7 +237,7 @@ impl State {
         target_dir: Option<String>,
         editor: Option<String>,
     ) -> JsonReportResultJs {
-        let (cxx_override, ws_root, snippets_dir) = self.env_context();
+        let (cxx_override, ws_root, snippets_dir, compile) = self.env_context();
         let Some(resolved_target) = target_dir
             .as_deref()
             .map(str::trim)
@@ -205,6 +259,9 @@ impl State {
         };
         let mut opts = xcpc_judge::EditorSetupOptions::new(resolved_target);
         opts.target = target;
+        opts.std = compile.std;
+        opts.define_local = compile.define_local;
+        opts.extra_flags = compile.extra_flags;
         opts.cxx_override = cxx_override;
         opts.snippets_dir = snippets_dir;
         match xcpc_judge::setup_editor_configs(&opts) {

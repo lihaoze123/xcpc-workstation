@@ -932,6 +932,18 @@ impl AppController {
         self.state.set_cxx_override(path)
     }
 
+    /// Validates and persists global C++ compile defaults (`defaultCppStd`, `defineLocal`,
+    /// `extraCompileFlags`) into `prefs.json`.
+    pub fn set_compile_defaults(
+        &self,
+        default_cpp_std: Option<String>,
+        define_local: bool,
+        extra_flags_raw: String,
+    ) -> JsonReportResultJs {
+        self.state
+            .set_compile_defaults(default_cpp_std, define_local, extra_flags_raw)
+    }
+
     // ---- Phase 11A: Competitor C++ environment assistant (`xcpc env`) ------------------
 
     /// Runs the 10-item C++ environment doctor, automatically applying the persisted

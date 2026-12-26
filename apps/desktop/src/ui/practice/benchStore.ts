@@ -20,6 +20,10 @@ export interface PracticeMeta {
   time_limit_ms: number;
   memory_limit_mb: number;
   checker: string;
+  cpp_std?: string | null;
+  define_local?: boolean | null;
+  extra_flags?: string[] | null;
+  use_pch?: boolean | null;
   elapsed_seconds: number;
 }
 
@@ -399,6 +403,38 @@ export function setChecker(checker: string) {
   }
   benchDetail.set({ ...d, meta: { ...d.meta, ...res.data } });
   if (untracked(benchReport)) void runBench(false);
+}
+
+/** Updates per-problem compile overrides (`null` clears an override to inherit global defaults). */
+export function setCompileOverrides(patch: {
+  cpp_std?: string | null;
+  define_local?: boolean | null;
+  extra_flags_raw?: string | null;
+  use_pch?: boolean | null;
+}): { ok: boolean; code?: string } {
+  const d = untracked(benchDetail);
+  if (!d) return { ok: false };
+  const res = parseRes<PracticeMeta>(preview.practiceUpdateMeta(d.dir, JSON.stringify(patch)));
+  if (!res.ok) {
+    return { ok: false, code: res.code ?? "invalid_compile_flags" };
+  }
+  benchDetail.set({ ...d, meta: res.data });
+  return { ok: true };
+}
+
+/** Resets all per-problem compile overrides back to global defaults. */
+export function clearCompileOverrides(): boolean {
+  const d = untracked(benchDetail);
+  if (!d) return false;
+  const res = parseRes<PracticeMeta>(
+    preview.practiceUpdateMeta(d.dir, JSON.stringify({ clear_compile_overrides: true })),
+  );
+  if (!res.ok) {
+    issue(res.error);
+    return false;
+  }
+  benchDetail.set({ ...d, meta: res.data });
+  return true;
 }
 
 /** 复制代码 is running (it compiles the trimmed file once). */

@@ -16,7 +16,7 @@ import { displays, isAvailable as desktopAvailable, Menu as DesktopMenu, Window,
 import { t } from "../i18n";
 import { DIFFICULTY_LEVELS, difficultyLabel } from "../logic";
 import { Icon } from "../Icon";
-import { Btn, Chevron, createTransientFlag, DelayedSpinner, FOCUS_RING, IconBtn, keyLabel, tip, TruncText } from "../kit";
+import { Btn, Chevron, createTransientFlag, DelayedSpinner, FOCUS_RING, IconBtn, keyLabel, Segmented, tip, TruncText } from "../kit";
 import { isSafeExternalUrl } from "../info/infoLogic";
 import { AppMenu, type MenuEntry } from "../Menu";
 import { Modal } from "../Modal";
@@ -48,6 +48,7 @@ import {
   benchDifficulty,
   benchStatus,
   benchStatuses,
+  clearCompileOverrides,
   closeBundledPreview,
   copyBundled,
   copyBundledPreview,
@@ -62,6 +63,7 @@ import {
   setBenchDifficulty,
   setBenchStatus,
   setChecker,
+  setCompileOverrides,
   setLimits,
   startStopwatch,
   stopBench,
@@ -765,6 +767,7 @@ function BottomBar(props: { onCopy: () => void; copied: boolean }) {
     { id: "reveal", label: t("bench.revealDir"), icon: "folderOpen", disabled: !benchDetail()?.dir },
     { separator: true, id: "s1" },
     { id: "preview-bundled", label: t("bench.previewBundled"), icon: "fileCode" },
+    { id: "compile-flags", label: t("bench.compileFlags"), icon: "slidersHorizontal" },
     { id: "asan", label: t("bench.runSanitized"), icon: "shieldCheck", disabled: running() },
     { separator: true, id: "s2" },
     ...CHECKERS.map((c) => ({ id: `checker:${c}`, label: t(`bench.checker.${c}`), checked: benchDetail()?.meta.checker === c })),
@@ -831,6 +834,7 @@ function BottomBar(props: { onCopy: () => void; copied: boolean }) {
         minWidth={220}
         onSelect={(id) => {
           if (id === "preview-bundled") void openBundledPreview();
+          else if (id === "compile-flags") openCompileFlagsModal();
           else if (id === "asan") void runBench(true);
           else if (id === "auto") benchAutoRun.set(!benchAutoRun());
           else if (id === "page") openProblemPage();
@@ -844,6 +848,162 @@ function BottomBar(props: { onCopy: () => void; copied: boolean }) {
         trigger={<IconBtn testID="bench-more" icon="ellipsis" tooltip={tip(t("bench.more"))} />}
       />
     </View>
+  );
+}
+
+const compileFlagsModalOpen = signal(false);
+
+function openCompileFlagsModal() {
+  compileFlagsModalOpen.set(true);
+}
+
+function CompileFlagsModal() {
+  const stdChoice = signal<string>("inherit");
+  const localChoice = signal<string>("inherit");
+  const pchChoice = signal<string>("inherit");
+  const flagsDraft = signal<string>("");
+  const invalid = signal<boolean>(false);
+  const saved = createTransientFlag(1200);
+
+  const syncFromMeta = () => {
+    const m = benchDetail()?.meta;
+    stdChoice.set(m?.cpp_std ?? "inherit");
+    localChoice.set(m?.define_local === true ? "on" : m?.define_local === false ? "off" : "inherit");
+    pchChoice.set(m?.use_pch === true ? "on" : m?.use_pch === false ? "off" : "inherit");
+    flagsDraft.set(m?.extra_flags ? m.extra_flags.join(" ") : "");
+    invalid.set(false);
+  };
+
+  effect(() => {
+    if (compileFlagsModalOpen()) {
+      syncFromMeta();
+    }
+  });
+
+  const hasAnyOverride = () => {
+    const m = benchDetail()?.meta;
+    return Boolean(
+      m?.cpp_std != null ||
+      m?.define_local != null ||
+      m?.use_pch != null ||
+      m?.extra_flags != null,
+    );
+  };
+
+  const stdItems = computed(() => [
+    { value: "inherit", label: t("bench.compileFlagsInherit") },
+    { value: "c++17", label: "C++17" },
+    { value: "c++20", label: "C++20" },
+    { value: "c++23", label: "C++23" },
+  ]);
+
+  const triItems = computed(() => [
+    { value: "inherit", label: t("bench.compileFlagsInherit") },
+    { value: "on", label: t("bench.compileFlagsOn") },
+    { value: "off", label: t("bench.compileFlagsOff") },
+  ]);
+
+  const save = () => {
+    const trimmedFlags = flagsDraft().trim();
+    const res = setCompileOverrides({
+      cpp_std: stdChoice() === "inherit" ? null : stdChoice(),
+      define_local: localChoice() === "inherit" ? null : localChoice() === "on",
+      use_pch: pchChoice() === "inherit" ? null : pchChoice() === "on",
+      extra_flags_raw: trimmedFlags.length === 0 ? null : trimmedFlags,
+    });
+    if (!res.ok) {
+      invalid.set(true);
+      return;
+    }
+    invalid.set(false);
+    saved.trigger();
+    compileFlagsModalOpen.set(false);
+  };
+
+  const resetToGlobal = () => {
+    if (clearCompileOverrides()) {
+      syncFromMeta();
+      compileFlagsModalOpen.set(false);
+    }
+  };
+
+  return (
+    <Modal open={compileFlagsModalOpen()} onClose={() => compileFlagsModalOpen.set(false)} width={320} testID="bench-compile-flags-modal">
+      <View style={{ padding: SPACE[16], gap: SPACE[12] }}>
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: SPACE[8] }}>
+          <Text style={{ ...TYPE.body, fontWeight: FONT_WEIGHT.semibold, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-foreground">
+            {t("bench.compileFlagsTitle")}
+          </Text>
+          <IconBtn
+            testID="bench-compile-flags-close"
+            icon="x"
+            size="sm"
+            tone="muted-foreground"
+            tooltip={tip(t("common.close"), "escape")}
+            onPress={() => compileFlagsModalOpen.set(false)}
+          />
+        </View>
+        <View style={{ gap: SPACE[6] }}>
+          <Text style={{ ...TYPE.caption }} class="text-secondary-foreground">
+            {t("bench.compileFlagsStdLabel")}
+          </Text>
+          <Segmented items={stdItems()} value={stdChoice()} onChange={(v) => stdChoice.set(v)} itemWidth={64} />
+        </View>
+        <View style={{ gap: SPACE[6] }}>
+          <Text style={{ ...TYPE.caption }} class="text-secondary-foreground">
+            {t("bench.compileFlagsLocalLabel")}
+          </Text>
+          <Segmented items={triItems()} value={localChoice()} onChange={(v) => localChoice.set(v)} itemWidth={68} />
+        </View>
+        <View style={{ gap: SPACE[6] }}>
+          <Text style={{ ...TYPE.caption }} class="text-secondary-foreground">
+            {t("bench.compileFlagsPchLabel")}
+          </Text>
+          <Segmented items={triItems()} value={pchChoice()} onChange={(v) => pchChoice.set(v)} itemWidth={68} />
+        </View>
+        <View style={{ gap: SPACE[6] }}>
+          <Text style={{ ...TYPE.caption }} class="text-secondary-foreground">
+            {t("bench.compileFlagsExtraLabel")}
+          </Text>
+          <Input
+            testID="bench-compile-flags-input"
+            value={flagsDraft()}
+            placeholder={t("bench.compileFlagsPlaceholder")}
+            autoCapitalize="none"
+            autoCorrect={false}
+            onChange={(e) => {
+              flagsDraft.set(e.value);
+              invalid.set(false);
+            }}
+            onSubmit={save}
+            class="bg-muted border border-border text-foreground focus:ring-1 focus:ring-inset focus:ring-ring"
+            style={{ height: CONTROL.md, borderRadius: RADIUS.sm, paddingHorizontal: SPACE[8], ...TYPE.caption, fontFamily: MONO }}
+          />
+        </View>
+        <If when={invalid()}>
+          <Text testID="bench-compile-flags-invalid" style={{ ...TYPE.caption }} class="text-destructive">
+            {t("bench.compileFlagsInvalid")}
+          </Text>
+        </If>
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: SPACE[8] }}>
+          <Btn
+            testID="bench-compile-flags-reset"
+            label={t("bench.compileFlagsReset")}
+            variant="ghost"
+            disabled={!hasAnyOverride()}
+            onPress={resetToGlobal}
+          />
+          <Btn
+            testID="bench-compile-flags-save"
+            label={saved.active() ? t("bench.compileFlagsSaved") : t("bench.compileFlagsSave")}
+            icon={saved.active() ? "check" : undefined}
+            variant="outline"
+            style={{ minWidth: 68 }}
+            onPress={save}
+          />
+        </View>
+      </View>
+    </Modal>
   );
 }
 
@@ -1037,6 +1197,7 @@ export function BenchMiniContent() {
           <BottomBar onCopy={copy} copied={copied.active()} />
         </If>
         <BundledCodeModal />
+        <CompileFlagsModal />
       </If>
     </View>
   );

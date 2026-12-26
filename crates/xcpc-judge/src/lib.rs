@@ -115,6 +115,6 @@ pub use toolchain::{
     CompileDiagnostic, CompileFailure, CompilerKind, CppStd, DetectedCompiler, GraderLinkSpec,
     InstallCommand, SourceLanguage, ToolchainStatus, compile_linked_cached,
     compile_linked_cached_sanitized, compile_linked_to_path, detect_toolchain,
-    linux_install_commands, parse_compiler_diagnostics, probe_sanitizer_support,
-    resolve_active_compiler, validate_compiler_path,
+    linux_install_commands, parse_compiler_diagnostics, parse_extra_flags, probe_sanitizer_support,
+    resolve_active_compiler, validate_compiler_path, validate_extra_flags,
 };

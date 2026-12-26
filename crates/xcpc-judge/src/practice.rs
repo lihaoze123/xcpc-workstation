@@ -60,6 +60,7 @@ pub struct PracticeCompileOptions {
     pub define_local: bool,
     pub use_pch: bool,
     pub sanitize: bool,
+    pub extra_flags: Vec<String>,
     pub include_dirs: Vec<PathBuf>,
     pub cxx_override: Option<PathBuf>,
     pub cache_dir: Option<PathBuf>,
@@ -81,6 +82,7 @@ impl PracticeCompileOptions {
             define_local: true,
             use_pch: true,
             sanitize: false,
+            extra_flags: Vec::new(),
             include_dirs: Vec::new(),
             cxx_override: None,
             cache_dir: None,
@@ -126,6 +128,7 @@ pub struct PracticeRunRequest {
     pub define_local: bool,
     pub use_pch: bool,
     pub sanitize: bool,
+    pub extra_flags: Vec<String>,
     pub include_dirs: Vec<PathBuf>,
     pub cxx_override: Option<PathBuf>,
     pub cache_dir: Option<PathBuf>,
@@ -146,6 +149,7 @@ impl Default for PracticeRunRequest {
             define_local: true,
             use_pch: true,
             sanitize: false,
+            extra_flags: Vec::new(),
             include_dirs: Vec::new(),
             cxx_override: None,
             cache_dir: None,
@@ -309,6 +313,7 @@ pub struct PracticeStressRequest {
     pub define_local: bool,
     pub use_pch: bool,
     pub sanitize: bool,
+    pub extra_flags: Vec<String>,
     pub include_dirs: Vec<PathBuf>,
     pub cxx_override: Option<PathBuf>,
     pub cache_dir: Option<PathBuf>,
@@ -332,6 +337,7 @@ impl Default for PracticeStressRequest {
             define_local: true,
             use_pch: true,
             sanitize: false,
+            extra_flags: Vec::new(),
             include_dirs: Vec::new(),
             cxx_override: None,
             cache_dir: None,
@@ -425,11 +431,12 @@ fn compile_practice_cpp_with(
         .map_err(|e| io_err(format!("read {}", opts.source_file.display()), e))?;
     let display_path = opts.source_file.to_string_lossy().into_owned();
 
+    let extra_flags = crate::toolchain::validate_extra_flags(&opts.extra_flags)?;
     let pch_spec = PchSpec {
         std: opts.std,
         define_local: opts.define_local,
         sanitize: opts.sanitize,
-        extra_flags: Vec::new(),
+        extra_flags,
     };
     // `#include "snippets.h"` first: the aggregate snippet header, precompiled as a whole; a
     // stand-in that only includes the standard library when there is no `snippets/`.
@@ -681,6 +688,7 @@ pub fn run_cpp_samples_observed(
         define_local: req.define_local,
         use_pch: req.use_pch,
         sanitize: req.sanitize,
+        extra_flags: req.extra_flags.clone(),
         include_dirs: req.include_dirs.clone(),
         cxx_override: req.cxx_override.clone(),
         cache_dir: req.cache_dir.clone(),
@@ -926,7 +934,7 @@ pub fn run_cpp_stress(
             counterexample: None,
         };
 
-    // Compile solution (with requested sanitize/define_local/use_pch).
+    // Compile solution (with requested sanitize/define_local/use_pch/extra_flags).
     let sol_opts = PracticeCompileOptions {
         source_file: req.solution.clone(),
         target_label: "solution".to_owned(),
@@ -934,6 +942,7 @@ pub fn run_cpp_stress(
         define_local: req.define_local,
         use_pch: req.use_pch,
         sanitize: req.sanitize,
+        extra_flags: req.extra_flags.clone(),
         include_dirs: req.include_dirs.clone(),
         cxx_override: req.cxx_override.clone(),
         cache_dir: req.cache_dir.clone(),
@@ -944,7 +953,15 @@ pub fn run_cpp_stress(
         Err(f) => return Ok(make_ce_report(f, false, false)),
     };
 
-    // Compile brute (always non-sanitized -O2 for speed).
+    // Keep brute and generator non-sanitized while sharing std, define_local, and safe extra_flags.
+    let helper_extra_flags: Vec<String> = req
+        .extra_flags
+        .iter()
+        .filter(|f| !f.trim().starts_with("-fsanitize"))
+        .cloned()
+        .collect();
+
+    // Compile brute (always non-sanitized for speed).
     let brute_opts = PracticeCompileOptions {
         source_file: req.brute.clone(),
         target_label: "brute".to_owned(),
@@ -952,6 +969,7 @@ pub fn run_cpp_stress(
         define_local: req.define_local,
         use_pch: req.use_pch,
         sanitize: false,
+        extra_flags: helper_extra_flags.clone(),
         include_dirs: req.include_dirs.clone(),
         cxx_override: req.cxx_override.clone(),
         cache_dir: req.cache_dir.clone(),
@@ -962,7 +980,7 @@ pub fn run_cpp_stress(
         Err(f) => return Ok(make_ce_report(f, sol_cr.pch_hit, sol_cr.cache_hit)),
     };
 
-    // Compile generator (always non-sanitized -O2 for speed).
+    // Compile generator (always non-sanitized for speed).
     let gen_opts = PracticeCompileOptions {
         source_file: req.generator.clone(),
         target_label: "generator".to_owned(),
@@ -970,6 +988,7 @@ pub fn run_cpp_stress(
         define_local: req.define_local,
         use_pch: req.use_pch,
         sanitize: false,
+        extra_flags: helper_extra_flags,
         include_dirs: req.include_dirs.clone(),
         cxx_override: req.cxx_override.clone(),
         cache_dir: req.cache_dir.clone(),
@@ -2101,6 +2120,7 @@ int main() {
             define_local: true,
             use_pch: true,
             sanitize: false,
+            extra_flags: Vec::new(),
             include_dirs: Vec::new(),
             cxx_override: None,
             cache_dir: Some(cache_dir.clone()),
@@ -2119,6 +2139,7 @@ int main() {
             define_local: true,
             use_pch: true,
             sanitize: false,
+            extra_flags: Vec::new(),
             include_dirs: Vec::new(),
             cxx_override: None,
             cache_dir: Some(cache_dir.clone()),
@@ -2137,6 +2158,7 @@ int main() {
             define_local: true,
             use_pch: false,
             sanitize: false,
+            extra_flags: Vec::new(),
             include_dirs: Vec::new(),
             cxx_override: None,
             cache_dir: Some(cache_dir.clone()),
@@ -2241,5 +2263,88 @@ int main(int argc, char** argv) {
         assert_eq!(saved_ans, &hack_dir.join("hack.ans"));
         assert_eq!(fs::read_to_string(saved_in).unwrap().trim(), "3 30");
         assert_eq!(fs::read_to_string(saved_ans).unwrap().trim(), "33");
+    }
+
+    #[test]
+    fn custom_extra_flags_affect_compile_and_isolate_caches() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache_dir = shared_test_cache_dir();
+        let src = write_file(
+            tmp.path(),
+            "flag_test.cpp",
+            r#"
+#include <iostream>
+int main() {
+#ifdef CUSTOM_MAGIC
+    std::cout << CUSTOM_MAGIC << "\n";
+#else
+    std::cout << "0\n";
+#endif
+    return 0;
+}
+"#,
+        );
+
+        let r_default = compile_practice_cpp(&PracticeCompileOptions {
+            use_pch: false,
+            cache_dir: Some(cache_dir.clone()),
+            pch_cache_root: Some(cache_dir.clone()),
+            ..PracticeCompileOptions::for_source(&src)
+        })
+        .unwrap()
+        .unwrap();
+
+        let r_custom = compile_practice_cpp(&PracticeCompileOptions {
+            use_pch: false,
+            extra_flags: vec!["-DCUSTOM_MAGIC=42".to_owned(), "-O0".to_owned()],
+            cache_dir: Some(cache_dir.clone()),
+            pch_cache_root: Some(cache_dir.clone()),
+            ..PracticeCompileOptions::for_source(&src)
+        })
+        .unwrap()
+        .unwrap();
+
+        assert_ne!(
+            r_default.binary_hash, r_custom.binary_hash,
+            "distinct extra_flags must produce distinct binary cache hashes"
+        );
+
+        // Verify PCH fingerprints also differ for distinct extra_flags.
+        let compiler = resolve_active_compiler(None).unwrap();
+        let fp_default = crate::env::pch_fingerprint(&compiler, &PchSpec::default());
+        let fp_custom = crate::env::pch_fingerprint(
+            &compiler,
+            &PchSpec {
+                extra_flags: vec!["-DCUSTOM_MAGIC=42".to_owned(), "-O0".to_owned()],
+                ..PchSpec::default()
+            },
+        );
+        assert_ne!(
+            fp_default, fp_custom,
+            "distinct extra_flags must produce distinct PCH fingerprints"
+        );
+
+        // Run sample with custom flag and verify output is 42.
+        let run_rep = run_cpp_samples(
+            &PracticeRunRequest {
+                source_file: src,
+                inline_cases: vec![PracticeSampleCase {
+                    name: "01".to_owned(),
+                    input: String::new(),
+                    expected: Some("42\n".to_owned()),
+                }],
+                use_pch: false,
+                extra_flags: vec!["-DCUSTOM_MAGIC=42".to_owned()],
+                cache_dir: Some(cache_dir.clone()),
+                pch_cache_root: Some(cache_dir),
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap();
+        assert!(
+            run_rep.ok,
+            "expected AC with -DCUSTOM_MAGIC=42: {run_rep:?}"
+        );
     }
 }

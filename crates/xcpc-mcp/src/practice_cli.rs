@@ -14,11 +14,10 @@ use clap::{Args, Subcommand};
 use serde_json::json;
 use xcpc_domain::{BundleOptions, BundleResult};
 use xcpc_judge::{
-    CppStd, DEFAULT_PRACTICE_CHECKER, DEFAULT_PRACTICE_MEMORY_LIMIT_MB,
-    DEFAULT_PRACTICE_TIME_LIMIT_MS, DEFAULT_STRESS_MAX_ITERATIONS, DEFAULT_STRESS_TIMEOUT_SECS,
-    DiffKind, DiffLine, PracticeCaseResult, PracticeCaseVerdict, PracticeRunReport,
-    PracticeRunRequest, PracticeStressReport, PracticeStressRequest, run_cpp_samples,
-    run_cpp_stress,
+    DEFAULT_PRACTICE_CHECKER, DEFAULT_PRACTICE_MEMORY_LIMIT_MB, DEFAULT_PRACTICE_TIME_LIMIT_MS,
+    DEFAULT_STRESS_MAX_ITERATIONS, DEFAULT_STRESS_TIMEOUT_SECS, DiffKind, DiffLine,
+    PracticeCaseResult, PracticeCaseVerdict, PracticeRunReport, PracticeRunRequest,
+    PracticeStressReport, PracticeStressRequest, run_cpp_samples, run_cpp_stress,
 };
 use xcpc_storage::{
     CompanionListener, DEFAULT_COMPANION_PORT, PracticeConfig, PracticeMeta, PracticeProblemEntry,
@@ -27,7 +26,9 @@ use xcpc_storage::{
     scan_practice_problems,
 };
 
-use crate::env_cli::{CppStdArg, resolve_cxx_override};
+use crate::env_cli::{
+    CppStdArg, parse_cli_extra_flags, resolve_compile_for_cli, resolve_cxx_override,
+};
 use crate::trd_cli::copy_to_clipboard;
 use crate::{Cli, Fatal, open_workspace_optional};
 
@@ -62,6 +63,12 @@ pub(crate) struct RunArgs {
     /// Skip precompiled header (`bits/stdc++.h.gch`) even if available.
     #[arg(long)]
     pub(crate) no_pch: bool,
+    /// Disable the `-DLOCAL` preprocessor macro (overrides `meta.toml` and global defaults).
+    #[arg(long)]
+    pub(crate) no_local: bool,
+    /// Additional whitespace-separated compiler flags (overrides `meta.toml` and global defaults).
+    #[arg(long, value_name = "FLAGS", allow_hyphen_values = true)]
+    pub(crate) flags: Option<String>,
     /// Additional `#include` search directory (repeatable; workspace `snippets/` added automatically).
     #[arg(short = 'I', long = "include-dir", value_name = "DIR")]
     pub(crate) include_dirs: Vec<PathBuf>,
@@ -111,6 +118,12 @@ pub(crate) struct StressArgs {
     /// Skip precompiled header (`bits/stdc++.h.gch`) even if available.
     #[arg(long)]
     pub(crate) no_pch: bool,
+    /// Disable the `-DLOCAL` preprocessor macro (overrides `meta.toml` and global defaults).
+    #[arg(long)]
+    pub(crate) no_local: bool,
+    /// Additional whitespace-separated compiler flags (overrides `meta.toml` and global defaults).
+    #[arg(long, value_name = "FLAGS", allow_hyphen_values = true)]
+    pub(crate) flags: Option<String>,
     /// Additional `#include` search directory (repeatable; workspace `snippets/` added automatically).
     #[arg(short = 'I', long = "include-dir", value_name = "DIR")]
     pub(crate) include_dirs: Vec<PathBuf>,
@@ -232,10 +245,6 @@ fn collect_include_dirs(user_dirs: &[PathBuf], ws: Option<&Workspace>) -> Vec<Pa
         }
     }
     dirs
-}
-
-fn resolve_cpp_std(explicit: Option<CppStdArg>, _source: &Path) -> CppStd {
-    explicit.map(CppStdArg::into_std).unwrap_or(CppStd::Cpp20)
 }
 
 fn format_memory_kib(kib: u64) -> String {
@@ -623,7 +632,14 @@ pub(crate) fn run_cpp(cli: &Cli, args: &RunArgs) -> Result<ExitCode, Fatal> {
         .unwrap_or(DEFAULT_PRACTICE_MEMORY_LIMIT_MB);
 
     let include_dirs = collect_include_dirs(&args.include_dirs, ws.as_ref());
-    let cpp_std = resolve_cpp_std(args.cpp_std, &source_file);
+    let cli_extra_flags = parse_cli_extra_flags(args.flags.as_deref())?;
+    let resolved = resolve_compile_for_cli(
+        args.cpp_std.map(CppStdArg::into_std),
+        args.no_local,
+        cli_extra_flags,
+        args.no_pch,
+        meta.as_ref(),
+    );
     let cxx_override = resolve_cxx_override(args.compiler.as_deref());
 
     let req = PracticeRunRequest {
@@ -633,10 +649,11 @@ pub(crate) fn run_cpp(cli: &Cli, args: &RunArgs) -> Result<ExitCode, Fatal> {
         checker,
         time_limit_ms,
         memory_limit_mb,
-        std: cpp_std,
-        define_local: true,
-        use_pch: !args.no_pch,
+        std: resolved.std,
+        define_local: resolved.define_local,
+        use_pch: resolved.use_pch,
         sanitize: args.sanitize,
+        extra_flags: resolved.extra_flags,
         include_dirs: include_dirs.clone(),
         cxx_override,
         cache_dir: None,
@@ -841,7 +858,14 @@ pub(crate) fn run_stress(cli: &Cli, args: &StressArgs) -> Result<ExitCode, Fatal
         .unwrap_or_default();
 
     let include_dirs = collect_include_dirs(&args.include_dirs, ws.as_ref());
-    let cpp_std = resolve_cpp_std(args.cpp_std, &solution);
+    let cli_extra_flags = parse_cli_extra_flags(args.flags.as_deref())?;
+    let resolved = resolve_compile_for_cli(
+        args.cpp_std.map(CppStdArg::into_std),
+        args.no_local,
+        cli_extra_flags,
+        args.no_pch,
+        meta.as_ref(),
+    );
     let cxx_override = resolve_cxx_override(args.compiler.as_deref());
 
     // Determine whether to delegate hack saving to `save_hack_to_samples` (numbered `NN.in`/`NN.ans`)
@@ -872,10 +896,11 @@ pub(crate) fn run_stress(cli: &Cli, args: &StressArgs) -> Result<ExitCode, Fatal
         timeout_secs: args.timeout,
         time_limit_ms,
         memory_limit_mb,
-        std: cpp_std,
-        define_local: true,
-        use_pch: !args.no_pch,
+        std: resolved.std,
+        define_local: resolved.define_local,
+        use_pch: resolved.use_pch,
         sanitize: args.sanitize,
+        extra_flags: resolved.extra_flags,
         include_dirs,
         cxx_override,
         cache_dir: None,

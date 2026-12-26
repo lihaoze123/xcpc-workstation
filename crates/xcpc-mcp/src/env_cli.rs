@@ -11,8 +11,8 @@ use clap::{Subcommand, ValueEnum};
 use serde_json::json;
 use xcpc_judge::{
     CppStd, DEFAULT_COMPANION_PORT, EditorFileStatus, EditorSetupOptions, EditorTarget,
-    EnvCheckStatus, EnvDoctorOptions, EnvFixAction, PchOptions, PchSpec, build_pch, clean_pch,
-    pch_status, run_env_doctor, setup_editor_configs,
+    EnvCheckStatus, EnvDoctorOptions, EnvFixAction, PchOptions, build_pch, clean_pch, pch_status,
+    run_env_doctor, setup_editor_configs,
 };
 
 use crate::{Cli, Fatal, open_workspace_optional};
@@ -67,9 +67,15 @@ pub(crate) enum EnvCommand {
         /// Explicit C++ compiler path (overrides `prefs.json` `cxxOverride` and `XCPC_CXX`).
         #[arg(long)]
         compiler: Option<PathBuf>,
-        /// C++ language standard to check PCH readiness against.
-        #[arg(long = "std", value_enum, default_value_t = CppStdArg::Cpp20)]
-        cpp_std: CppStdArg,
+        /// C++ language standard to check PCH readiness against (defaults to `prefs.json` or `c++20`).
+        #[arg(long = "std", value_enum)]
+        cpp_std: Option<CppStdArg>,
+        /// Disable `-DLOCAL` when checking PCH readiness.
+        #[arg(long)]
+        no_local: bool,
+        /// Additional whitespace-separated compiler flags for PCH readiness check.
+        #[arg(long, value_name = "FLAGS", allow_hyphen_values = true)]
+        flags: Option<String>,
         /// Competitive Companion local receiver port to probe.
         #[arg(long, default_value_t = DEFAULT_COMPANION_PORT)]
         port: u16,
@@ -90,9 +96,15 @@ pub(crate) enum EnvCommand {
         /// Explicit C++ compiler path (overrides `prefs.json` `cxxOverride` and `XCPC_CXX`).
         #[arg(long)]
         compiler: Option<PathBuf>,
-        /// C++ language standard to inject into generated configs.
-        #[arg(long = "std", value_enum, default_value_t = CppStdArg::Cpp20)]
-        cpp_std: CppStdArg,
+        /// C++ language standard to inject into generated configs (defaults to `prefs.json` or `c++20`).
+        #[arg(long = "std", value_enum)]
+        cpp_std: Option<CppStdArg>,
+        /// Omit `-DLOCAL` from generated editor configs.
+        #[arg(long)]
+        no_local: bool,
+        /// Additional whitespace-separated compiler flags to mirror in `.clangd` and `compile_flags.txt`.
+        #[arg(long, value_name = "FLAGS", allow_hyphen_values = true)]
+        flags: Option<String>,
     },
 }
 
@@ -103,9 +115,15 @@ pub(crate) enum EnvPchCommand {
         /// Explicit C++ compiler path (overrides `prefs.json` `cxxOverride` and `XCPC_CXX`).
         #[arg(long)]
         compiler: Option<PathBuf>,
-        /// C++ language standard to precompile for.
-        #[arg(long = "std", value_enum, default_value_t = CppStdArg::Cpp20)]
-        cpp_std: CppStdArg,
+        /// C++ language standard to precompile for (defaults to `prefs.json` or `c++20`).
+        #[arg(long = "std", value_enum)]
+        cpp_std: Option<CppStdArg>,
+        /// Build without `-DLOCAL`.
+        #[arg(long)]
+        no_local: bool,
+        /// Additional whitespace-separated compiler flags to include in the PCH fingerprint.
+        #[arg(long, value_name = "FLAGS", allow_hyphen_values = true)]
+        flags: Option<String>,
         /// Build with AddressSanitizer + UndefinedBehaviorSanitizer flags.
         #[arg(long)]
         sanitize: bool,
@@ -127,9 +145,15 @@ pub(crate) enum EnvPchCommand {
         /// Explicit C++ compiler path (overrides `prefs.json` `cxxOverride` and `XCPC_CXX`).
         #[arg(long)]
         compiler: Option<PathBuf>,
-        /// C++ language standard to check readiness for.
-        #[arg(long = "std", value_enum, default_value_t = CppStdArg::Cpp20)]
-        cpp_std: CppStdArg,
+        /// C++ language standard to check readiness for (defaults to `prefs.json` or `c++20`).
+        #[arg(long = "std", value_enum)]
+        cpp_std: Option<CppStdArg>,
+        /// Check readiness without `-DLOCAL`.
+        #[arg(long)]
+        no_local: bool,
+        /// Additional whitespace-separated compiler flags to include in the PCH fingerprint.
+        #[arg(long, value_name = "FLAGS", allow_hyphen_values = true)]
+        flags: Option<String>,
         /// Check the ASan + UBSan PCH variant.
         #[arg(long)]
         sanitize: bool,
@@ -141,6 +165,38 @@ pub(crate) fn resolve_cxx_override(compiler: Option<&Path>) -> Option<PathBuf> {
         let data_dir = xcpc_sync::default_data_dir()?;
         xcpc_app::prefs::load_cxx_override(Some(&data_dir))
     })
+}
+
+pub(crate) fn parse_cli_extra_flags(raw: Option<&str>) -> Result<Option<Vec<String>>, Fatal> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    xcpc_judge::parse_extra_flags(raw)
+        .map(Some)
+        .map_err(|e| Fatal {
+            code: "invalid_compile_flags",
+            message: e.to_string(),
+            human: Some(e.human_message()),
+            exit_code: 2,
+        })
+}
+
+pub(crate) fn resolve_compile_for_cli(
+    cpp_std: Option<CppStd>,
+    no_local: bool,
+    extra_flags: Option<Vec<String>>,
+    no_pch: bool,
+    meta: Option<&xcpc_storage::PracticeMeta>,
+) -> xcpc_app::prefs::ResolvedCompileSettings {
+    let data_dir = xcpc_sync::default_data_dir();
+    let global = xcpc_app::prefs::load_compile_defaults(data_dir.as_deref());
+    let cli_overrides = xcpc_app::prefs::CompileCliOverrides {
+        cpp_std,
+        no_local,
+        extra_flags,
+        no_pch,
+    };
+    xcpc_app::prefs::resolve_compile_settings(Some(&cli_overrides), meta, &global)
 }
 
 fn resolve_target_dir(explicit: Option<&Path>, ws_root: Option<&Path>) -> PathBuf {
@@ -198,20 +254,27 @@ pub(crate) fn run_env(cli: &Cli, action: &EnvCommand) -> Result<ExitCode, Fatal>
             dir,
             compiler,
             cpp_std,
+            no_local,
+            flags,
             port,
         } => {
             let target_dir = resolve_target_dir(dir.as_deref(), ws_root.as_deref());
             let cxx_override = resolve_cxx_override(compiler.as_deref());
+            let cli_extra_flags = parse_cli_extra_flags(flags.as_deref())?;
+            let resolved = resolve_compile_for_cli(
+                cpp_std.map(CppStdArg::into_std),
+                *no_local,
+                cli_extra_flags,
+                false,
+                None,
+            );
             let opts = EnvDoctorOptions {
                 cxx_override,
                 cache_root: None,
                 target_dir: Some(target_dir.clone()),
                 companion_port: *port,
                 companion_listening: false,
-                pch_spec: PchSpec {
-                    std: cpp_std.into_std(),
-                    ..PchSpec::default()
-                },
+                pch_spec: resolved.to_pch_spec(false),
             };
             let report = run_env_doctor(&opts);
             let ok = report.overall != EnvCheckStatus::Missing;
@@ -251,21 +314,26 @@ pub(crate) fn run_env(cli: &Cli, action: &EnvCommand) -> Result<ExitCode, Fatal>
             EnvPchCommand::Build {
                 compiler,
                 cpp_std,
+                no_local,
+                flags,
                 sanitize,
                 force,
             } => {
                 if cli.read_only {
                     return Err(xcpc_storage::Error::ReadOnly.into());
                 }
+                let cli_extra_flags = parse_cli_extra_flags(flags.as_deref())?;
+                let resolved = resolve_compile_for_cli(
+                    cpp_std.map(CppStdArg::into_std),
+                    *no_local,
+                    cli_extra_flags,
+                    false,
+                    None,
+                );
                 let opts = PchOptions {
                     cxx_override: resolve_cxx_override(compiler.as_deref()),
                     cache_root: None,
-                    spec: PchSpec {
-                        std: cpp_std.into_std(),
-                        define_local: true,
-                        sanitize: *sanitize,
-                        extra_flags: Vec::new(),
-                    },
+                    spec: resolved.to_pch_spec(*sanitize),
                     force: *force,
                 };
                 let result = build_pch(&opts)?;
@@ -323,17 +391,22 @@ pub(crate) fn run_env(cli: &Cli, action: &EnvCommand) -> Result<ExitCode, Fatal>
             EnvPchCommand::Status {
                 compiler,
                 cpp_std,
+                no_local,
+                flags,
                 sanitize,
             } => {
+                let cli_extra_flags = parse_cli_extra_flags(flags.as_deref())?;
+                let resolved = resolve_compile_for_cli(
+                    cpp_std.map(CppStdArg::into_std),
+                    *no_local,
+                    cli_extra_flags,
+                    false,
+                    None,
+                );
                 let opts = PchOptions {
                     cxx_override: resolve_cxx_override(compiler.as_deref()),
                     cache_root: None,
-                    spec: PchSpec {
-                        std: cpp_std.into_std(),
-                        define_local: true,
-                        sanitize: *sanitize,
-                        extra_flags: Vec::new(),
-                    },
+                    spec: resolved.to_pch_spec(*sanitize),
                     force: false,
                 };
                 let report = pch_status(&opts);
@@ -353,14 +426,20 @@ pub(crate) fn run_env(cli: &Cli, action: &EnvCommand) -> Result<ExitCode, Fatal>
                     } else {
                         println!("Compiler:  (not detected)");
                     }
+                    let extra_str = if report.spec.extra_flags.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" {}", report.spec.extra_flags.join(" "))
+                    };
                     println!(
-                        "Spec:      {}{}{}",
+                        "Spec:      {}{}{}{}",
                         report.spec.std.flag(),
                         if report.spec.define_local {
                             " -DLOCAL"
                         } else {
                             ""
                         },
+                        extra_str,
                         if report.spec.sanitize {
                             " (sanitize)"
                         } else {
@@ -399,14 +478,26 @@ pub(crate) fn run_env(cli: &Cli, action: &EnvCommand) -> Result<ExitCode, Fatal>
             dir,
             compiler,
             cpp_std,
+            no_local,
+            flags,
         } => {
             if cli.read_only {
                 return Err(xcpc_storage::Error::ReadOnly.into());
             }
             let target_dir = resolve_target_dir(dir.as_deref(), ws_root.as_deref());
+            let cli_extra_flags = parse_cli_extra_flags(flags.as_deref())?;
+            let resolved = resolve_compile_for_cli(
+                cpp_std.map(CppStdArg::into_std),
+                *no_local,
+                cli_extra_flags,
+                false,
+                None,
+            );
             let mut opts = EditorSetupOptions::new(target_dir);
             opts.target = editor.into_target();
-            opts.std = cpp_std.into_std();
+            opts.std = resolved.std;
+            opts.define_local = resolved.define_local;
+            opts.extra_flags = resolved.extra_flags;
             opts.cxx_override = resolve_cxx_override(compiler.as_deref());
             opts.snippets_dir = snippets_dir;
 
