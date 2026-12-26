@@ -427,7 +427,7 @@ impl State {
     /// The effective practice settings (`prefs.json` → `practice`, overlaid with active
     /// `.xcpc/profile.toml` `[practice]` and 3-tier `template.cpp` resolution).
     pub fn practice_config(&self) -> PracticeConfig {
-        let base = self.core.lock().unwrap().prefs.practice.clone();
+        let base = self.session.core.lock().unwrap().prefs.practice.clone();
         let mut config = if let Some(profile) = self.active_workspace_profile() {
             crate::workspace_config::merge_practice_config_with_profile(&base, &profile)
         } else {
@@ -530,7 +530,7 @@ impl State {
     }
 
     fn practice_ws(&self) -> Option<Workspace> {
-        self.core.lock().unwrap().workspace.clone()
+        self.session.core.lock().unwrap().workspace.clone()
     }
 
     /// The effective practice root: `root_dir`, else `<workspace>/practice`, else none.
@@ -774,7 +774,7 @@ impl State {
             })
             .collect();
         {
-            let mut core = self.core.lock().unwrap();
+            let mut core = self.session.core.lock().unwrap();
             core.prefs.set_practice_config(config.clone());
             core.prefs.persist(self.data_dir.as_deref());
         }
@@ -968,7 +968,7 @@ impl State {
                 return err_json("training", res.error.unwrap_or_default());
             }
         }
-        self.revision.fetch_add(1, Ordering::AcqRel);
+        self.session.revision.fetch_add(1, Ordering::AcqRel);
         ok_json(&PracticeNewResult {
             dir: entry.dir,
             log_key,
@@ -1156,7 +1156,8 @@ impl State {
     }
 
     fn cxx_override(&self) -> Option<PathBuf> {
-        self.core
+        self.session
+            .core
             .lock()
             .unwrap()
             .prefs
@@ -1191,10 +1192,10 @@ impl State {
         };
         let cancel = Arc::new(AtomicBool::new(false));
         let done = Arc::new(AtomicUsize::new(0));
-        *self.practice_run.lock().unwrap() = Some((cancel.clone(), done.clone()));
+        *self.jobs.practice_run.lock().unwrap() = Some((cancel.clone(), done.clone()));
         let result = xcpc_judge::run_cpp_samples_observed(&req, Some(cancel.clone()), Some(done));
         {
-            let mut slot = self.practice_run.lock().unwrap();
+            let mut slot = self.jobs.practice_run.lock().unwrap();
             if slot.as_ref().is_some_and(|(c, _)| Arc::ptr_eq(c, &cancel)) {
                 *slot = None;
             }
@@ -1214,14 +1215,15 @@ impl State {
 
     /// Stops the running sample judge, if any; the run then fails with code `cancelled`.
     pub fn practice_run_cancel(&self) {
-        if let Some((cancel, _)) = self.practice_run.lock().unwrap().as_ref() {
+        if let Some((cancel, _)) = self.jobs.practice_run.lock().unwrap().as_ref() {
             cancel.store(true, Ordering::Relaxed);
         }
     }
 
     /// How many sample cases the running judge has finished (0 when nothing runs).
     pub fn practice_run_progress(&self) -> u32 {
-        self.practice_run
+        self.jobs
+            .practice_run
             .lock()
             .unwrap()
             .as_ref()
@@ -1389,7 +1391,7 @@ impl State {
             }
             let _ = self.training_log_record(&req.to_string());
         }
-        self.revision.fetch_add(1, Ordering::AcqRel);
+        self.session.revision.fetch_add(1, Ordering::AcqRel);
         Ok(CompanionProblem::from(&entry))
     }
 }

@@ -1334,7 +1334,7 @@ pub fn set_practice_status(
 
 impl State {
     fn practice_workspace(&self) -> Result<Workspace, JsonReportResultJs> {
-        let ws = self.core.lock().unwrap().workspace.clone();
+        let ws = self.session.core.lock().unwrap().workspace.clone();
         ws.ok_or_else(|| err_json("no_workspace", "no workspace is open"))
     }
 
@@ -1350,7 +1350,7 @@ impl State {
         if let Ok(n) = record_vp_acs(svc, &ws, session_id)
             && n > 0
         {
-            self.revision.fetch_add(1, Ordering::AcqRel);
+            self.session.revision.fetch_add(1, Ordering::AcqRel);
         }
     }
 
@@ -1415,7 +1415,7 @@ impl State {
             Ok(Err((code, msg))) => return err_json(code, msg),
             Err(e) => return err_json(e.code(), e.to_string()),
         };
-        self.revision.fetch_add(1, Ordering::AcqRel);
+        self.session.revision.fetch_add(1, Ordering::AcqRel);
         ok_json(&groups)
     }
 
@@ -1438,7 +1438,7 @@ impl State {
         };
         match set_practice_status(&ws, &db, key, status) {
             Ok(()) => {
-                self.revision.fetch_add(1, Ordering::AcqRel);
+                self.session.revision.fetch_add(1, Ordering::AcqRel);
                 ActionResult::ok()
             }
             Err((code, msg)) => ActionResult::err(code, msg),
@@ -1459,7 +1459,7 @@ impl State {
         let pm = PluginManager::new(&dir);
         match bind_contest_with_report(&svc, &ws, &pm, &dir, contest_id, url) {
             Ok((_, report)) => {
-                self.revision.fetch_add(1, Ordering::AcqRel);
+                self.session.revision.fetch_add(1, Ordering::AcqRel);
                 ok_json(&report)
             }
             Err((code, msg)) => err_json(code, msg),
@@ -1484,7 +1484,7 @@ impl State {
         let pm = PluginManager::new(&dir);
         match bind_problem(&ws, &pm, &dir, contest_id, label, url) {
             Ok(bindings) => {
-                self.revision.fetch_add(1, Ordering::AcqRel);
+                self.session.revision.fetch_add(1, Ordering::AcqRel);
                 ok_json(&bindings.contests.get(contest_id))
             }
             Err((code, msg)) => err_json(code, msg),
@@ -1502,7 +1502,7 @@ impl State {
             Err(e) => return err_json("sync", e.to_string()),
         };
         let resolver = DifficultyResolver::from_data_dir(&dir);
-        let ws = self.core.lock().unwrap().workspace.clone();
+        let ws = self.session.core.lock().unwrap().workspace.clone();
         match list_recent_official_contests(&db, ws.as_ref(), &resolver, limit.or(Some(30))) {
             Ok(list) => ok_json(&list),
             Err(e) => err_json("sync", e.to_string()),
@@ -1540,7 +1540,7 @@ impl State {
         ) {
             Ok(res) => {
                 if res.imported > 0 {
-                    self.revision.fetch_add(1, Ordering::AcqRel);
+                    self.session.revision.fetch_add(1, Ordering::AcqRel);
                 }
                 ok_json(&res)
             }

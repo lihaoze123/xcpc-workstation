@@ -118,7 +118,7 @@ impl State {
         Ok(SyncEngine::new(
             dir,
             Arc::new(UreqHttpClient::new()),
-            Arc::clone(&self.credentials),
+            Arc::clone(&self.services.credentials),
         ))
     }
 
@@ -166,7 +166,7 @@ impl State {
         };
 
         let ws = {
-            let core = self.core.lock().unwrap();
+            let core = self.session.core.lock().unwrap();
             core.workspace.clone()
         };
         let existing_problem_id = ws.as_ref().and_then(|w| {
@@ -200,7 +200,7 @@ impl State {
         difficulty: Option<u32>,
     ) -> CreateProblemFromUrlResultJs {
         let ws = {
-            let core = self.core.lock().unwrap();
+            let core = self.session.core.lock().unwrap();
             core.workspace.clone()
         };
         let Some(ws) = ws else {
@@ -269,7 +269,13 @@ impl State {
                         );
                     }
                 }
-                let _ = self.core.lock().unwrap().index.refresh_problem(&ws, pid);
+                let _ = self
+                    .session
+                    .core
+                    .lock()
+                    .unwrap()
+                    .index
+                    .refresh_problem(&ws, pid);
                 self.invalidate_cache();
                 CreateProblemFromUrlResultJs {
                     ok: true,
@@ -342,6 +348,7 @@ impl State {
                     .iter()
                     .map(|spec| {
                         let has_value = self
+                            .services
                             .credentials
                             .get(&id, &spec.key)
                             .ok()
@@ -788,7 +795,7 @@ impl State {
         };
         match engine.set_handle(platform, handle) {
             Ok(()) => {
-                self.revision.fetch_add(1, Ordering::AcqRel);
+                self.session.revision.fetch_add(1, Ordering::AcqRel);
                 self.write_back_workspace_accounts();
                 ActionResult::ok()
             }
@@ -819,9 +826,9 @@ impl State {
             return ActionResult::err("invalid", "plugin ID and credential key are required");
         }
         let res = if value.is_empty() {
-            self.credentials.delete(pid, k)
+            self.services.credentials.delete(pid, k)
         } else {
-            self.credentials.set(pid, k, value)
+            self.services.credentials.set(pid, k, value)
         };
         match res {
             Ok(()) => ActionResult::ok(),
@@ -884,7 +891,7 @@ impl State {
         let host_ctx = HostContext {
             manifest: loaded.info.manifest.clone(),
             http_client: Arc::new(UreqHttpClient::new()),
-            credentials: Arc::clone(&self.credentials),
+            credentials: Arc::clone(&self.services.credentials),
             kv,
             workspace: None,
             workspace_writer: None,
@@ -966,7 +973,7 @@ impl State {
         };
         match engine.sync(&options) {
             Ok(report) => {
-                self.revision.fetch_add(1, Ordering::AcqRel);
+                self.session.revision.fetch_add(1, Ordering::AcqRel);
                 let all_ok = report.platforms.iter().all(|p| p.ok);
                 let platforms = report
                     .platforms
@@ -1005,7 +1012,11 @@ impl State {
     /// enabled and at least one enabled `oj_source` plugin has a configured handle.
     /// Returns `true` if a sync was actually executed (so the UI can silently refresh).
     pub fn startup_sync_if_enabled(&self) -> bool {
-        if self.startup_sync_triggered.swap(true, Ordering::AcqRel) {
+        if self
+            .services
+            .startup_sync_triggered
+            .swap(true, Ordering::AcqRel)
+        {
             return false;
         }
         let Some(ref dir) = self.data_dir else {
@@ -1060,7 +1071,7 @@ impl State {
         };
         let config = SyncConfig::load(&dir).unwrap_or_default();
         let ws = {
-            let core = self.core.lock().unwrap();
+            let core = self.session.core.lock().unwrap();
             core.workspace.clone()
         };
         let query = TrainingDashboardQuery {
@@ -1120,7 +1131,7 @@ impl State {
             .map_err(|err| JsonReportResultJs::err("data_dir", err))?;
         let db = SyncDb::open(&dir).map_err(|err| JsonReportResultJs::from_sync_error(&err))?;
         let ws = {
-            let core = self.core.lock().unwrap();
+            let core = self.session.core.lock().unwrap();
             core.workspace.clone()
         };
         let (plugin_presets, plugin_overlays, plugin_sheets) = load_plugin_progression_packs(&dir);
@@ -1195,7 +1206,7 @@ impl State {
             Err(err) => return JsonReportResultJs::err("invalid", err),
         };
         let ws = {
-            let core = self.core.lock().unwrap();
+            let core = self.session.core.lock().unwrap();
             core.workspace.clone()
         };
         let Some(ws) = ws else {
@@ -1235,7 +1246,7 @@ impl State {
         if let Err(err) = set_skill_node_manual_status(&ws, node_id, parsed_status) {
             return JsonReportResultJs::from_sync_error(&err);
         }
-        self.revision.fetch_add(1, Ordering::AcqRel);
+        self.session.revision.fetch_add(1, Ordering::AcqRel);
 
         let db = match SyncDb::open(&dir) {
             Ok(db) => db,
@@ -1279,7 +1290,7 @@ impl State {
             Err(err) => return JsonReportResultJs::err("invalid", err),
         };
         let ws = {
-            let core = self.core.lock().unwrap();
+            let core = self.session.core.lock().unwrap();
             core.workspace.clone()
         };
         let Some(ws) = ws else {
@@ -1348,7 +1359,7 @@ impl State {
         ) {
             return JsonReportResultJs::from_sync_error(&err);
         }
-        self.revision.fetch_add(1, Ordering::AcqRel);
+        self.session.revision.fetch_add(1, Ordering::AcqRel);
 
         match compute_progression(&db, Some(&ws), &opts) {
             Ok(progression) => match serde_json::to_string(&progression) {
@@ -1375,7 +1386,7 @@ impl State {
             Err(err) => return ActionResult::err("sync_error", err.to_string()),
         };
         let ws = {
-            let core = self.core.lock().unwrap();
+            let core = self.session.core.lock().unwrap();
             core.workspace.clone()
         };
         let workspace_key = progression_workspace_key(ws.as_ref());
@@ -1459,7 +1470,7 @@ impl State {
             Err(err) => return JsonReportResultJs::err("invalid", format!("invalid JSON: {err}")),
         };
         let ws = {
-            let core = self.core.lock().unwrap();
+            let core = self.session.core.lock().unwrap();
             core.workspace.clone()
         };
         let Some(ws) = ws else {
@@ -1471,7 +1482,7 @@ impl State {
         if let Err(err) = create_workspace_sheet(&ws, &req.id, req.name, req.description) {
             return JsonReportResultJs::from_sync_error(&err);
         }
-        self.revision.fetch_add(1, Ordering::AcqRel);
+        self.session.revision.fetch_add(1, Ordering::AcqRel);
         self.training_progression(None)
     }
 
@@ -1481,7 +1492,7 @@ impl State {
             Err(err) => return JsonReportResultJs::err("invalid", format!("invalid JSON: {err}")),
         };
         let ws = {
-            let core = self.core.lock().unwrap();
+            let core = self.session.core.lock().unwrap();
             core.workspace.clone()
         };
         let Some(ws) = ws else {
@@ -1499,7 +1510,7 @@ impl State {
                 return JsonReportResultJs::from_sync_error(&err);
             }
         }
-        self.revision.fetch_add(1, Ordering::AcqRel);
+        self.session.revision.fetch_add(1, Ordering::AcqRel);
         self.training_progression(None)
     }
 
@@ -1513,7 +1524,7 @@ impl State {
             Err(err) => return JsonReportResultJs::err("invalid", format!("invalid JSON: {err}")),
         };
         let ws = {
-            let core = self.core.lock().unwrap();
+            let core = self.session.core.lock().unwrap();
             core.workspace.clone()
         };
         let Some(ws) = ws else {
@@ -1525,7 +1536,7 @@ impl State {
         if let Err(err) = upsert_workspace_sheet_section(&ws, sheet_id.trim(), section) {
             return JsonReportResultJs::from_sync_error(&err);
         }
-        self.revision.fetch_add(1, Ordering::AcqRel);
+        self.session.revision.fetch_add(1, Ordering::AcqRel);
         self.training_progression(None)
     }
 
@@ -1540,7 +1551,7 @@ impl State {
             Err(err) => return JsonReportResultJs::err("invalid", format!("invalid JSON: {err}")),
         };
         let ws = {
-            let core = self.core.lock().unwrap();
+            let core = self.session.core.lock().unwrap();
             core.workspace.clone()
         };
         let Some(ws) = ws else {
@@ -1552,7 +1563,7 @@ impl State {
         if let Err(err) = add_workspace_sheet_item(&ws, sheet_id.trim(), section_id.trim(), item) {
             return JsonReportResultJs::from_sync_error(&err);
         }
-        self.revision.fetch_add(1, Ordering::AcqRel);
+        self.session.revision.fetch_add(1, Ordering::AcqRel);
         self.training_progression(None)
     }
 
@@ -1562,7 +1573,7 @@ impl State {
             Err(err) => return JsonReportResultJs::err("invalid", format!("invalid JSON: {err}")),
         };
         let ws = {
-            let core = self.core.lock().unwrap();
+            let core = self.session.core.lock().unwrap();
             core.workspace.clone()
         };
         let Some(ws) = ws else {
@@ -1574,7 +1585,7 @@ impl State {
         if let Err(err) = toggle_sheet_item_ac(&ws, &req) {
             return JsonReportResultJs::from_sync_error(&err);
         }
-        self.revision.fetch_add(1, Ordering::AcqRel);
+        self.session.revision.fetch_add(1, Ordering::AcqRel);
         self.training_progression(None)
     }
 
@@ -1623,7 +1634,7 @@ impl State {
             Err(err) => return JsonReportResultJs::from_sync_error(&err),
         };
         let ws = {
-            let core = self.core.lock().unwrap();
+            let core = self.session.core.lock().unwrap();
             core.workspace.clone()
         };
         let resolver = DifficultyResolver::from_data_dir(&dir);
@@ -1709,13 +1720,13 @@ impl State {
         if difficulty.is_some() && level.is_none() {
             return ActionResult::err("invalid", "difficulty must be 1..=5");
         }
-        let ws = self.core.lock().unwrap().workspace.clone();
+        let ws = self.session.core.lock().unwrap().workspace.clone();
         let Some(ws) = ws else {
             return ActionResult::err("no_workspace", "no workspace is open");
         };
         match ws.set_training_difficulty(keys, level) {
             Ok(()) => {
-                self.revision.fetch_add(1, Ordering::AcqRel);
+                self.session.revision.fetch_add(1, Ordering::AcqRel);
                 ActionResult::ok()
             }
             Err(err) => ActionResult::err(err.code(), err.to_string()),
@@ -1734,7 +1745,7 @@ impl State {
             }
         };
         let ws = {
-            let core = self.core.lock().unwrap();
+            let core = self.session.core.lock().unwrap();
             core.workspace.clone()
         };
         let Some(ws) = ws else {
@@ -1757,7 +1768,7 @@ impl State {
         let pm = PluginManager::new(&dir);
         match log_training_record(&ws, &dir, Some(&pm), &req) {
             Ok(res) => {
-                self.revision.fetch_add(1, Ordering::AcqRel);
+                self.session.revision.fetch_add(1, Ordering::AcqRel);
                 ManualLogResultJs {
                     ok: true,
                     library_problem_id: res.library_problem_id,
@@ -1794,7 +1805,7 @@ impl State {
             return (None, None, mutated, None);
         }
         let ws = {
-            let core = self.core.lock().unwrap();
+            let core = self.session.core.lock().unwrap();
             core.workspace.clone()
         };
         let Some(ws) = ws else {
@@ -1818,7 +1829,7 @@ impl State {
 
     fn refresh_workspace_after_plugin_write(&self, ws: &Workspace) {
         if let Ok(rebuilt) = xcpc_storage::WorkspaceIndex::scan(ws) {
-            let mut core = self.core.lock().unwrap();
+            let mut core = self.session.core.lock().unwrap();
             if core
                 .workspace
                 .as_ref()
@@ -2074,7 +2085,7 @@ impl State {
         }
 
         let ws = {
-            let core = self.core.lock().unwrap();
+            let core = self.session.core.lock().unwrap();
             core.workspace.clone()
         };
         let Some(ws) = ws else {
@@ -2485,7 +2496,7 @@ impl State {
             Err(err) => return JsonReportResultJs::err("data_dir", err),
         };
         let ws = {
-            let core = self.core.lock().unwrap();
+            let core = self.session.core.lock().unwrap();
             core.workspace.clone()
         };
         let Some(ws) = ws else {
@@ -2523,7 +2534,7 @@ impl State {
         match apply_import_draft(&ws, &draft) {
             Ok(report) => {
                 if let Ok(rebuilt) = xcpc_storage::WorkspaceIndex::scan(&ws) {
-                    let mut core = self.core.lock().unwrap();
+                    let mut core = self.session.core.lock().unwrap();
                     if core
                         .workspace
                         .as_ref()
@@ -2567,7 +2578,7 @@ impl State {
             Err(err) => return JsonReportResultJs::err("data_dir", err),
         };
         let ws = {
-            let core = self.core.lock().unwrap();
+            let core = self.session.core.lock().unwrap();
             core.workspace.clone()
         };
         let Some(ws) = ws else {

@@ -436,7 +436,7 @@ impl<'a> Names<'a> {
 
 impl State {
     fn notes_workspace(&self) -> Result<Workspace, (String, String)> {
-        let ws = self.core.lock().unwrap().workspace.clone();
+        let ws = self.session.core.lock().unwrap().workspace.clone();
         ws.ok_or_else(|| ("no_workspace".to_owned(), "no workspace is open".to_owned()))
     }
 
@@ -590,7 +590,7 @@ impl State {
         let id = req.id.as_deref().map(str::trim).filter(|s| !s.is_empty());
         match ws.write_note_with_pinned(id, &req.body, req.links.as_ref(), req.pinned) {
             Ok(note) => {
-                self.revision.fetch_add(1, Ordering::AcqRel);
+                self.session.revision.fetch_add(1, Ordering::AcqRel);
                 ok_json(&note_view(note))
             }
             Err(e) => err_json(e.code(), e.to_string()),
@@ -605,7 +605,7 @@ impl State {
         };
         match ws.set_note_pinned(id.trim(), pinned) {
             Ok(note) => {
-                self.revision.fetch_add(1, Ordering::AcqRel);
+                self.session.revision.fetch_add(1, Ordering::AcqRel);
                 ok_json(&note_view(note))
             }
             Err(e) => err_json(e.code(), e.to_string()),
@@ -620,7 +620,7 @@ impl State {
         };
         match ws.delete_note(id) {
             Ok(()) => {
-                self.revision.fetch_add(1, Ordering::AcqRel);
+                self.session.revision.fetch_add(1, Ordering::AcqRel);
                 ActionResult::ok()
             }
             Err(e) => ActionResult::err(e.code(), e.to_string()),
@@ -668,7 +668,7 @@ impl State {
         }
         match ws.import_note_asset_file(src) {
             Ok(imported) => {
-                self.revision.fetch_add(1, Ordering::AcqRel);
+                self.session.revision.fetch_add(1, Ordering::AcqRel);
                 let markdown = if imported.is_image {
                     format!("![]({})", imported.rel_path)
                 } else {
@@ -696,7 +696,7 @@ impl State {
         let imported = ws
             .import_note_asset_bytes(file_name, bytes)
             .map_err(|e| e.to_string())?;
-        self.revision.fetch_add(1, Ordering::AcqRel);
+        self.session.revision.fetch_add(1, Ordering::AcqRel);
         Ok(imported)
     }
 

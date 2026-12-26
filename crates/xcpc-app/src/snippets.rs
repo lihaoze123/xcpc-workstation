@@ -78,7 +78,7 @@ fn err_json_storage(err: xcpc_storage::Error) -> JsonReportResultJs {
 impl State {
     pub fn snippet_verify_options(&self, force: bool) -> SnippetVerifyOptions {
         let (cxx_override, mirror_url, local_repo_path) = {
-            let core = self.core.lock().unwrap();
+            let core = self.session.core.lock().unwrap();
             (
                 core.prefs.app.cxx_override.clone().map(PathBuf::from),
                 core.prefs.app.library_checker_mirror_url.clone(),
@@ -102,7 +102,7 @@ impl State {
         mirror_url: Option<String>,
         local_repo_path: Option<String>,
     ) -> ActionResult {
-        let mut core = self.core.lock().unwrap();
+        let mut core = self.session.core.lock().unwrap();
         core.prefs
             .set_library_checker_config(mirror_url.as_deref(), local_repo_path.as_deref());
         core.prefs.persist(self.data_dir.as_deref());
@@ -112,7 +112,7 @@ impl State {
     // ---- Snippets ----------------------------------------------------------------------
 
     pub fn list_snippets_json(&self) -> JsonReportResultJs {
-        let ws = self.core.lock().unwrap().workspace.clone();
+        let ws = self.session.core.lock().unwrap().workspace.clone();
         let Some(ws) = ws else {
             return err_json("no_workspace", "no workspace open");
         };
@@ -151,7 +151,7 @@ impl State {
     }
 
     pub fn load_snippet_json(&self, slug: &str) -> JsonReportResultJs {
-        let ws = self.core.lock().unwrap().workspace.clone();
+        let ws = self.session.core.lock().unwrap().workspace.clone();
         let Some(ws) = ws else {
             return err_json("no_workspace", "no workspace open");
         };
@@ -175,6 +175,7 @@ impl State {
 
     fn spawn_sync_snippets_header(&self, ws: xcpc_storage::Workspace) {
         let cxx = self
+            .session
             .core
             .lock()
             .unwrap()
@@ -191,7 +192,7 @@ impl State {
     }
 
     pub fn suggest_snippet_slug(&self, title: &str) -> String {
-        let ws = self.core.lock().unwrap().workspace.clone();
+        let ws = self.session.core.lock().unwrap().workspace.clone();
         let existing: std::collections::HashSet<String> = ws
             .as_ref()
             .and_then(|w| w.list_snippets().ok())
@@ -207,7 +208,7 @@ impl State {
         code: Option<&str>,
         notes: Option<&str>,
     ) -> ActionResult {
-        let ws = self.core.lock().unwrap().workspace.clone();
+        let ws = self.session.core.lock().unwrap().workspace.clone();
         let Some(ws) = ws else {
             return ActionResult::err("no_workspace", "no workspace open");
         };
@@ -241,7 +242,7 @@ impl State {
     }
 
     pub fn update_snippet_meta(&self, slug: &str, patch_json: &str) -> ActionResult {
-        let ws = self.core.lock().unwrap().workspace.clone();
+        let ws = self.session.core.lock().unwrap().workspace.clone();
         let Some(ws) = ws else {
             return ActionResult::err("no_workspace", "no workspace open");
         };
@@ -259,7 +260,7 @@ impl State {
     }
 
     pub fn write_snippet_file(&self, slug: &str, file_name: &str, content: &str) -> ActionResult {
-        let ws = self.core.lock().unwrap().workspace.clone();
+        let ws = self.session.core.lock().unwrap().workspace.clone();
         let Some(ws) = ws else {
             return ActionResult::err("no_workspace", "no workspace open");
         };
@@ -278,7 +279,7 @@ impl State {
     }
 
     pub fn delete_snippet(&self, slug: &str) -> ActionResult {
-        let ws = self.core.lock().unwrap().workspace.clone();
+        let ws = self.session.core.lock().unwrap().workspace.clone();
         let Some(ws) = ws else {
             return ActionResult::err("no_workspace", "no workspace open");
         };
@@ -298,12 +299,12 @@ impl State {
         slug: Option<String>,
         force: bool,
     ) -> ActionResult {
-        let ws = self.core.lock().unwrap().workspace.clone();
+        let ws = self.session.core.lock().unwrap().workspace.clone();
         let Some(ws) = ws else {
             return ActionResult::err("no_workspace", "no workspace open");
         };
         let opts = self.snippet_verify_options(force);
-        let slot = Arc::clone(&self.snippet_verify);
+        let slot = Arc::clone(&self.jobs.snippet_verify);
         let mode_str = mode.to_owned();
 
         let seq = {
@@ -363,7 +364,7 @@ impl State {
     }
 
     pub fn snippet_verify_status_json(&self) -> JsonReportResultJs {
-        let guard = self.snippet_verify.lock().unwrap();
+        let guard = self.jobs.snippet_verify.lock().unwrap();
         ok_json(&serde_json::json!({
             "seq": guard.seq,
             "running": guard.running,
@@ -380,7 +381,7 @@ impl State {
     // ---- Bundler -----------------------------------------------------------------------
 
     pub fn bundle_snippet_json(&self, slug: &str, compact: bool) -> JsonReportResultJs {
-        let ws = self.core.lock().unwrap().workspace.clone();
+        let ws = self.session.core.lock().unwrap().workspace.clone();
         let Some(ws) = ws else {
             return err_json("no_workspace", "no workspace open");
         };
@@ -401,7 +402,7 @@ impl State {
         include_dirs: Vec<String>,
         compact: bool,
     ) -> JsonReportResultJs {
-        let ws = self.core.lock().unwrap().workspace.clone();
+        let ws = self.session.core.lock().unwrap().workspace.clone();
         let Some(ws) = ws else {
             return err_json("no_workspace", "no workspace open");
         };
@@ -419,7 +420,7 @@ impl State {
     // ---- TRDs --------------------------------------------------------------------------
 
     pub fn list_trds_json(&self) -> JsonReportResultJs {
-        let ws = self.core.lock().unwrap().workspace.clone();
+        let ws = self.session.core.lock().unwrap().workspace.clone();
         let Some(ws) = ws else {
             return err_json("no_workspace", "no workspace open");
         };
@@ -451,7 +452,7 @@ impl State {
     }
 
     pub fn load_trd_json(&self, id: &str) -> JsonReportResultJs {
-        let ws = self.core.lock().unwrap().workspace.clone();
+        let ws = self.session.core.lock().unwrap().workspace.clone();
         let Some(ws) = ws else {
             return err_json("no_workspace", "no workspace open");
         };
@@ -486,7 +487,7 @@ impl State {
         chapters_json: &str,
         meta_patch_json: Option<&str>,
     ) -> ActionResult {
-        let ws = self.core.lock().unwrap().workspace.clone();
+        let ws = self.session.core.lock().unwrap().workspace.clone();
         let Some(ws) = ws else {
             return ActionResult::err("no_workspace", "no workspace open");
         };
@@ -511,7 +512,7 @@ impl State {
     }
 
     pub fn update_trd_meta(&self, id: &str, patch_json: &str) -> ActionResult {
-        let ws = self.core.lock().unwrap().workspace.clone();
+        let ws = self.session.core.lock().unwrap().workspace.clone();
         let Some(ws) = ws else {
             return ActionResult::err("no_workspace", "no workspace open");
         };
@@ -529,7 +530,7 @@ impl State {
     }
 
     pub fn delete_trd(&self, id: &str) -> ActionResult {
-        let ws = self.core.lock().unwrap().workspace.clone();
+        let ws = self.session.core.lock().unwrap().workspace.clone();
         let Some(ws) = ws else {
             return ActionResult::err("no_workspace", "no workspace open");
         };
@@ -543,7 +544,7 @@ impl State {
     }
 
     pub fn set_trd_archived(&self, id: &str, archived: bool) -> ActionResult {
-        let ws = self.core.lock().unwrap().workspace.clone();
+        let ws = self.session.core.lock().unwrap().workspace.clone();
         let Some(ws) = ws else {
             return ActionResult::err("no_workspace", "no workspace open");
         };
@@ -557,7 +558,7 @@ impl State {
     }
 
     pub fn preflight_trd_json(&self, id: &str) -> JsonReportResultJs {
-        let ws = self.core.lock().unwrap().workspace.clone();
+        let ws = self.session.core.lock().unwrap().workspace.clone();
         let Some(ws) = ws else {
             return err_json("no_workspace", "no workspace open");
         };
@@ -569,7 +570,7 @@ impl State {
     }
 
     pub fn export_trd_pdf(&self, id: &str) -> WorkspaceFile {
-        let ws = self.core.lock().unwrap().workspace.clone();
+        let ws = self.session.core.lock().unwrap().workspace.clone();
         let Some(ws) = ws else {
             return WorkspaceFile {
                 error: Some("no workspace open".into()),
@@ -589,7 +590,7 @@ impl State {
             return fail(e.to_string());
         }
         let compiled_res = {
-            let mut compiler = self.compiler.lock().unwrap();
+            let mut compiler = self.render.compiler.lock().unwrap();
             compiler.sync_root(&ws);
             publish::compile_trd(&ws, &mut compiler.engine, id)
         };
@@ -626,7 +627,7 @@ impl State {
     }
 
     pub fn trd_export_status(&self, id: &str) -> PdfFreshnessJs {
-        let ws = self.core.lock().unwrap().workspace.clone();
+        let ws = self.session.core.lock().unwrap().workspace.clone();
         let Some(ws) = ws else {
             return PdfFreshnessJs::default();
         };
@@ -642,13 +643,13 @@ impl State {
     }
 
     pub fn freeze_trd(&self, id: &str, strict: bool) -> JsonReportResultJs {
-        let ws = self.core.lock().unwrap().workspace.clone();
+        let ws = self.session.core.lock().unwrap().workspace.clone();
         let Some(ws) = ws else {
             return err_json("no_workspace", "no workspace open");
         };
         let statuses = all_snippet_verify_statuses(&ws).unwrap_or_default();
         let prepared = {
-            let mut compiler = self.compiler.lock().unwrap();
+            let mut compiler = self.render.compiler.lock().unwrap();
             compiler.sync_root(&ws);
             publish::prepare_freeze_trd(&ws, &mut compiler.engine, id, strict, &statuses)
         };
@@ -671,7 +672,7 @@ impl State {
     }
 
     pub fn diff_trd_for_unfreeze_json(&self, id: &str) -> JsonReportResultJs {
-        let ws = self.core.lock().unwrap().workspace.clone();
+        let ws = self.session.core.lock().unwrap().workspace.clone();
         let Some(ws) = ws else {
             return err_json("no_workspace", "no workspace open");
         };
@@ -682,7 +683,7 @@ impl State {
     }
 
     pub fn unfreeze_trd(&self, id: &str) -> ActionResult {
-        let ws = self.core.lock().unwrap().workspace.clone();
+        let ws = self.session.core.lock().unwrap().workspace.clone();
         let Some(ws) = ws else {
             return ActionResult::err("no_workspace", "no workspace open");
         };
@@ -697,7 +698,7 @@ impl State {
 
     pub fn list_trd_templates_json(&self) -> String {
         let presets = xcpc_engine::list_presets_by_kind(TemplateKind::Trd);
-        let ws = self.core.lock().unwrap().workspace.clone();
+        let ws = self.session.core.lock().unwrap().workspace.clone();
         let Some(ws) = ws else {
             return serde_json::to_string(&serde_json::json!({
                 "default": "trd-compact",
@@ -710,7 +711,7 @@ impl State {
         let root = ws.root().to_path_buf();
         let fingerprint = crate::state::template_files_fingerprint(&root);
         let cached = {
-            let guard = self.trd_templates_cache.lock().unwrap();
+            let guard = self.render.trd_templates_cache.lock().unwrap();
             guard
                 .as_ref()
                 .filter(|c| c.root == root && c.fingerprint == fingerprint)
@@ -720,7 +721,7 @@ impl State {
             Some(hit) => hit,
             None => {
                 let (templates, fonts) = {
-                    let mut engine = self.math_engine.lock().unwrap();
+                    let mut engine = self.render.math_engine.lock().unwrap();
                     engine.set_root(Some(root.clone()));
                     engine.reset_files();
                     let templates =
@@ -734,12 +735,13 @@ impl State {
                     fonts.dedup();
                     (templates, fonts)
                 };
-                *self.trd_templates_cache.lock().unwrap() = Some(crate::state::TemplatesCache {
-                    root,
-                    fingerprint,
-                    templates: templates.clone(),
-                    fonts: fonts.clone(),
-                });
+                *self.render.trd_templates_cache.lock().unwrap() =
+                    Some(crate::state::TemplatesCache {
+                        root,
+                        fingerprint,
+                        templates: templates.clone(),
+                        fonts: fonts.clone(),
+                    });
                 (templates, fonts)
             }
         };

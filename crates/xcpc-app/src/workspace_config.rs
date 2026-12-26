@@ -544,13 +544,13 @@ pub fn snapshot_extensions_profile(data_dir: &Path) -> WorkspaceExtensionsProfil
 impl State {
     /// Returns whether portable `.xcpc/` workspace config is currently active for the open workspace.
     pub fn workspace_profile_active(&self) -> bool {
-        self.core.lock().unwrap().workspace_profile_active
+        self.session.core.lock().unwrap().workspace_profile_active
     }
 
     /// Reads the active workspace's `.xcpc/profile.toml` if workspace profile sync is active.
     pub(crate) fn active_workspace_profile(&self) -> Option<WorkspaceProfile> {
         let (active, ws) = {
-            let core = self.core.lock().unwrap();
+            let core = self.session.core.lock().unwrap();
             (core.workspace_profile_active, core.workspace.clone())
         };
         if !active {
@@ -564,7 +564,7 @@ impl State {
     pub(crate) fn sync_workspace_on_open(&self, ws: &Workspace) {
         let active = ws.has_workspace_profile_files();
         {
-            let mut core = self.core.lock().unwrap();
+            let mut core = self.session.core.lock().unwrap();
             core.workspace_profile_active = active;
         }
 
@@ -586,7 +586,7 @@ impl State {
     /// Status of workspace portable config (`.xcpc/`) for the currently open workspace.
     pub fn workspace_profile_status(&self) -> JsonReportResultJs {
         let (active, ws) = {
-            let core = self.core.lock().unwrap();
+            let core = self.session.core.lock().unwrap();
             (core.workspace_profile_active, core.workspace.clone())
         };
         let Some(ws) = ws else {
@@ -616,14 +616,14 @@ impl State {
     /// - Disabling stops write-back without deleting existing `.xcpc/*` files.
     pub fn set_workspace_profile_enabled(&self, enabled: bool) -> JsonReportResultJs {
         let ws = {
-            let core = self.core.lock().unwrap();
+            let core = self.session.core.lock().unwrap();
             core.workspace.clone()
         };
         let Some(ws) = ws else {
             return err_json("no_workspace", "请先打开工作区。");
         };
         if !enabled {
-            self.core.lock().unwrap().workspace_profile_active = false;
+            self.session.core.lock().unwrap().workspace_profile_active = false;
             return self.workspace_profile_status();
         }
         if ws.is_read_only() {
@@ -631,7 +631,7 @@ impl State {
         }
 
         let (prefs, practice) = {
-            let core = self.core.lock().unwrap();
+            let core = self.session.core.lock().unwrap();
             (core.prefs.app.clone(), core.prefs.practice.clone())
         };
         let theme_preset = theme_config::load_theme_overrides(self.data_dir.as_deref()).preset;
@@ -660,7 +660,7 @@ impl State {
             let _ = export_info_db_to_workspace(&ws, &svc);
         }
 
-        self.core.lock().unwrap().workspace_profile_active = true;
+        self.session.core.lock().unwrap().workspace_profile_active = true;
         self.workspace_profile_status()
     }
 
@@ -668,7 +668,7 @@ impl State {
     /// to the local machine's installed extensions (ignoring built-ins).
     pub fn workspace_missing_extensions(&self) -> JsonReportResultJs {
         let (active, ws) = {
-            let core = self.core.lock().unwrap();
+            let core = self.session.core.lock().unwrap();
             (core.workspace_profile_active, core.workspace.clone())
         };
         let (Some(ws), Some(data_dir)) = (ws, self.data_dir.as_deref()) else {
@@ -690,7 +690,7 @@ impl State {
         theme_preset: Option<String>,
     ) {
         let (active, ws) = {
-            let core = self.core.lock().unwrap();
+            let core = self.session.core.lock().unwrap();
             (core.workspace_profile_active, core.workspace.clone())
         };
         if !active {
@@ -718,7 +718,7 @@ impl State {
     /// Writes `appearance.theme_preset` back to `.xcpc/profile.toml` when active & writable.
     pub(crate) fn write_back_workspace_theme_preset(&self, preset: &str) {
         let (active, ws) = {
-            let core = self.core.lock().unwrap();
+            let core = self.session.core.lock().unwrap();
             (core.workspace_profile_active, core.workspace.clone())
         };
         if !active {
@@ -741,7 +741,7 @@ impl State {
     /// Writes portable `[practice]` changes back to `.xcpc/profile.toml` when active & writable.
     pub(crate) fn write_back_workspace_practice(&self, config: &PracticeConfig) {
         let (active, ws) = {
-            let core = self.core.lock().unwrap();
+            let core = self.session.core.lock().unwrap();
             (core.workspace_profile_active, core.workspace.clone())
         };
         if !active {
@@ -762,7 +762,7 @@ impl State {
     /// Writes public OJ handles back to `.xcpc/profile.toml` `[accounts]` when active & writable.
     pub(crate) fn write_back_workspace_accounts(&self) {
         let (active, ws) = {
-            let core = self.core.lock().unwrap();
+            let core = self.session.core.lock().unwrap();
             (core.workspace_profile_active, core.workspace.clone())
         };
         if !active {
@@ -788,7 +788,7 @@ impl State {
     /// Writes installed external plugins & repos back to `.xcpc/profile.toml` `[extensions]`.
     pub(crate) fn write_back_workspace_extensions(&self) {
         let (active, ws) = {
-            let core = self.core.lock().unwrap();
+            let core = self.session.core.lock().unwrap();
             (core.workspace_profile_active, core.workspace.clone())
         };
         if !active {
@@ -811,7 +811,7 @@ impl State {
     /// Writes custom info sources & custom nav back to `.xcpc/info.toml` when active & writable.
     pub(crate) fn write_back_workspace_info(&self, svc: &InfoService) {
         let (active, ws) = {
-            let core = self.core.lock().unwrap();
+            let core = self.session.core.lock().unwrap();
             (core.workspace_profile_active, core.workspace.clone())
         };
         if !active {

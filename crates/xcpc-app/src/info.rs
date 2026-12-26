@@ -1143,7 +1143,7 @@ impl State {
             .map_err(|e| ("data_dir".to_owned(), e))?;
         let svc = open_info_service_in_dir(&dir)
             .map_err(|e| (info_err_code(&e).to_owned(), e.to_string()))?
-            .with_shared_board_cache(Arc::clone(&self.board_mem_cache));
+            .with_shared_board_cache(Arc::clone(&self.services.board_mem_cache));
         Ok((dir, svc))
     }
 
@@ -1800,7 +1800,7 @@ impl State {
             team_query,
             org_query,
             Arc::new(UreqHttpClient::new()),
-            Arc::clone(&self.credentials),
+            Arc::clone(&self.services.credentials),
         )
     }
 
@@ -1865,7 +1865,7 @@ impl State {
             cutoff_seconds,
             apply_freeze,
             Arc::new(UreqHttpClient::new()),
-            Arc::clone(&self.credentials),
+            Arc::clone(&self.services.credentials),
         )
     }
 
@@ -1911,7 +1911,8 @@ impl State {
     }
 
     fn require_vp_workspace(&self) -> Result<Workspace, (String, String)> {
-        self.core
+        self.session
+            .core
             .lock()
             .unwrap()
             .workspace
@@ -2217,7 +2218,7 @@ impl State {
             team_query,
             org_query,
             Arc::new(UreqHttpClient::new()),
-            Arc::clone(&self.credentials),
+            Arc::clone(&self.services.credentials),
         )
     }
 
@@ -2279,7 +2280,7 @@ impl State {
             session_id,
             elapsed_seconds,
             Arc::new(UreqHttpClient::new()),
-            Arc::clone(&self.credentials),
+            Arc::clone(&self.services.credentials),
         )
     }
 
@@ -2522,7 +2523,7 @@ impl State {
         };
 
         let ws = {
-            let core = self.core.lock().unwrap();
+            let core = self.session.core.lock().unwrap();
             core.workspace.clone()
         };
 
@@ -2572,7 +2573,7 @@ impl State {
             Err(e) => return err_json(info_err_code(&e), e.to_string()),
         };
 
-        let ws_open = self.core.lock().unwrap().workspace.is_some();
+        let ws_open = self.session.core.lock().unwrap().workspace.is_some();
         let prog_nodes: HashMap<String, (u8, String, xcpc_domain::LocalizedText)> = if ws_open
             && !links.is_empty()
             && let Ok(prog) = self.compute_current_progression(None)
@@ -4359,14 +4360,14 @@ struct SegTree {
         let session_id = vp_session["id"].as_str().unwrap().to_owned();
 
         // Simulate a cold in-memory cache (e.g., fresh app start with existing .json.gz on disk).
-        state.board_mem_cache.clear();
-        assert_eq!(state.board_mem_cache.disk_read_count(), 0);
+        state.services.board_mem_cache.clear();
+        assert_eq!(state.services.board_mem_cache.disk_read_count(), 0);
 
         // Cold VP standings call must read .json.gz at most once (no double load).
         let vp_cold = state.info_compute_vp_standings(&session_id, None, None, None);
         assert!(vp_cold.ok, "{:?}", vp_cold.error);
         assert_eq!(
-            state.board_mem_cache.disk_read_count(),
+            state.services.board_mem_cache.disk_read_count(),
             1,
             "cold info_compute_vp_standings must perform at most 1 BoardCache::read"
         );
@@ -4382,17 +4383,17 @@ struct SegTree {
             assert!(vp.ok, "{:?}", vp.error);
         }
         assert_eq!(
-            state.board_mem_cache.disk_read_count(),
+            state.services.board_mem_cache.disk_read_count(),
             1,
             "warm standings, timeline, and VP calls must skip BoardCache::read"
         );
 
         // Cold info_finish_vp must also read .json.gz at most once (no double load).
-        state.board_mem_cache.clear();
+        state.services.board_mem_cache.clear();
         let fin = state.info_finish_vp(&session_id, Some(18_000));
         assert!(fin.ok, "{:?}", fin.error);
         assert_eq!(
-            state.board_mem_cache.disk_read_count(),
+            state.services.board_mem_cache.disk_read_count(),
             2,
             "cold info_finish_vp must perform at most 1 BoardCache::read"
         );
@@ -4415,7 +4416,7 @@ struct SegTree {
                 .contains("Alpha Externally Updated")
         );
         assert_eq!(
-            state.board_mem_cache.disk_read_count(),
+            state.services.board_mem_cache.disk_read_count(),
             3,
             "external .json.gz edit must invalidate cache and trigger a fresh read"
         );
@@ -4436,7 +4437,7 @@ struct SegTree {
                 .contains("Alpha Reimported")
         );
         assert_eq!(
-            state.board_mem_cache.disk_read_count(),
+            state.services.board_mem_cache.disk_read_count(),
             3,
             "re-import should update shared cache without requiring an extra disk read"
         );
@@ -4444,7 +4445,7 @@ struct SegTree {
         // Clearing board cache evicts in-memory entries immediately.
         let cleared = state.info_clear_board_cache();
         assert!(cleared.ok, "{:?}", cleared.error);
-        assert!(state.board_mem_cache.is_empty());
+        assert!(state.services.board_mem_cache.is_empty());
         let st_after_clear =
             state.info_get_board_standings(&contest_id, None, false, None, None, None, None);
         assert!(!st_after_clear.ok);
