@@ -53,7 +53,7 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/setup-rust
 
       - name: Install mold linker
         uses: taiki-e/install-action@mold
@@ -110,17 +110,11 @@ jobs:
 
       - name: Seed NSH Rust Cargo.lock
         run: |
-          # Seed .nsh/rust/Cargo.lock from root Cargo.lock before rust-cache so
+          # Seed .nsh/rust/Cargo.lock from root Cargo.lock so
           # nsh-icon-lucide's unbounded `nsh-core = ">=0.7"` stays pinned to
-          # nsh-core 0.10.1 and rust-cache hashes the lockfile when computing keys.
+          # nsh-core 0.10.1.
           mkdir -p apps/desktop/.nsh/rust
           test -f apps/desktop/.nsh/rust/Cargo.lock || cp Cargo.lock apps/desktop/.nsh/rust/Cargo.lock
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: release-${{ runner.os }}
-          workspaces: . -> target
-          cache-on-failure: false
 
       - name: Configure Cargo release profile
         if: inputs.prerelease
@@ -256,7 +250,7 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/setup-rust
 
       - name: Cache NSH CLI
         id: cache-nsh
@@ -310,12 +304,6 @@ jobs:
             Copy-Item Cargo.lock apps\desktop\.nsh\rust\Cargo.lock
           }
 
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: release-${{ runner.os }}
-          workspaces: . -> target
-          cache-on-failure: false
-
       - name: Configure Cargo release profile
         if: inputs.prerelease
         shell: pwsh
@@ -366,7 +354,7 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/setup-rust
 
       - name: Cache NSH CLI
         id: cache-nsh
@@ -413,12 +401,6 @@ jobs:
         run: |
           mkdir -p apps/desktop/.nsh/rust
           test -f apps/desktop/.nsh/rust/Cargo.lock || cp Cargo.lock apps/desktop/.nsh/rust/Cargo.lock
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: release-${{ runner.os }}
-          workspaces: . -> target
-          cache-on-failure: false
 
       - name: Configure Cargo release profile
         if: inputs.prerelease
