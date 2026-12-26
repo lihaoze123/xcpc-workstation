@@ -1,6 +1,5 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use url::Url;
 
@@ -9,8 +8,8 @@ use crate::board_engine::{
     StandingsOptions, compute_problem_solved_counts, compute_standings, team_timeline,
 };
 use crate::board_model::{
-    BoardContestData, BoardContestMeta, BoardContestQuery, BoardContestSummary, BoardRuleSet,
-    BoardRunStatus, BoardStandings, TeamTimelineEntry, VpFinishSummary, VpRun, VpSession,
+    BoardContestData, BoardContestMeta, BoardContestQuery, BoardContestSummary, BoardStandings,
+    TeamTimelineEntry, VpFinishSummary, VpRun, VpSession,
 };
 use crate::board_parsers::{
     XcpcioHtmlTarget, extract_xcpcio_html_config, fetch_clics_contest_remote,
@@ -34,7 +33,7 @@ use crate::nav::parse_nav_manifest;
 use crate::opml::{export_opml, parse_opml};
 use crate::security::{
     MAX_BOARD_BYTES, MAX_DECLARATIVE_RESPONSE_BYTES, MAX_FEED_BYTES, MAX_NAV_BYTES,
-    native_source_id, plugin_source_id, sha256_hex, short_hash, validate_source_url,
+    native_source_id, plugin_source_id, sha256_hex, validate_source_url,
 };
 use crate::wiki_db::{WIKI_INDEX_DB_FILENAME, WikiIndexDb};
 
@@ -43,8 +42,6 @@ pub const MAX_SYNC_CONCURRENCY: usize = 4;
 
 /// Built-in source ID for locally imported board contests.
 pub const LOCAL_BOARD_SOURCE_ID: &str = "local:boards";
-
-static VP_ID_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 /// High-level facade for `xcpc-app`, `xcpc-mcp`, and CLI consumers.
 pub struct InfoService {
@@ -1363,7 +1360,6 @@ impl InfoService {
     }
 
     /// Clear all cached board contest payloads from disk/memory and reset DB cache columns.
-    /// Does NOT touch `vp_sessions` or `vp_runs`.
     pub fn clear_board_cache(&self) -> Result<usize> {
         let blob_paths = self.db.clear_board_contest_cache_refs()?;
         let mut removed = 0usize;
@@ -1446,134 +1442,8 @@ impl InfoService {
     }
 
     // -----------------------------------------------------------------------
-    // Local VP Lifecycle (Phase 9B)
+    // Pure In-Memory VP Standings & Finish Computation
     // -----------------------------------------------------------------------
-
-    /// Start a new local Virtual Participation (VP) session for an indexed contest.
-    pub fn start_vp(
-        &self,
-        contest_id: &str,
-        team_name: &str,
-        apply_freeze: bool,
-        rule_set: BoardRuleSet,
-    ) -> Result<VpSession> {
-        let trimmed_team = team_name.trim();
-        if trimmed_team.is_empty() {
-            return Err(InfoError::Validation(
-                "VP team_name must not be empty".to_string(),
-            ));
-        }
-
-        let (summary, _) = self
-            .db
-            .get_board_contest(contest_id)?
-            .ok_or_else(|| InfoError::NotFound(format!("board contest not found: {contest_id}")))?;
-
-        let now = now_unix_secs();
-        let seq = VP_ID_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let id = format!(
-            "vp-{}",
-            short_hash(&format!("{contest_id}:{trimmed_team}:{now}:{seq}"))
-        );
-
-        let session = VpSession {
-            id,
-            contest_id: summary.id,
-            contest_title: summary.title,
-            team_name: trimmed_team.to_string(),
-            started_at: now,
-            ended_at: None,
-            elapsed_seconds: 0,
-            apply_freeze,
-            rule_set,
-            final_rank: None,
-            final_medal: None,
-            solved_count: 0,
-            penalty_minutes: 0,
-        };
-        self.db.insert_vp_session(&session)?;
-        Ok(session)
-    }
-
-    pub fn get_vp_session(&self, session_id: &str) -> Result<Option<VpSession>> {
-        self.db.get_vp_session(session_id)
-    }
-
-    pub fn list_vp_sessions(
-        &self,
-        contest_id: Option<&str>,
-        limit: Option<usize>,
-    ) -> Result<Vec<VpSession>> {
-        self.db.list_vp_sessions(contest_id, limit)
-    }
-
-    pub fn list_vp_runs(&self, session_id: &str) -> Result<Vec<VpRun>> {
-        self.db.list_vp_runs(session_id)
-    }
-
-    pub fn update_vp_elapsed(&self, session_id: &str, elapsed_seconds: u64) -> Result<VpSession> {
-        self.db.update_vp_elapsed(session_id, elapsed_seconds)
-    }
-
-    pub fn update_vp_settings(
-        &self,
-        session_id: &str,
-        apply_freeze: Option<bool>,
-        rule_set: Option<BoardRuleSet>,
-        team_name: Option<&str>,
-    ) -> Result<VpSession> {
-        self.db
-            .update_vp_settings(session_id, apply_freeze, rule_set, team_name)
-    }
-
-    pub fn add_vp_run(
-        &self,
-        session_id: &str,
-        problem_index: usize,
-        timestamp_seconds: u64,
-        status: BoardRunStatus,
-        source: Option<&str>,
-        external_run_id: Option<&str>,
-    ) -> Result<VpRun> {
-        if self.db.get_vp_session(session_id)?.is_none() {
-            return Err(InfoError::NotFound(format!(
-                "VP session not found: {session_id}"
-            )));
-        }
-        let seq = VP_ID_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let run_id = format!(
-            "vprun:{}",
-            short_hash(&format!(
-                "{session_id}:{problem_index}:{timestamp_seconds}:{}:{seq}",
-                now_unix_secs()
-            ))
-        );
-        let run = VpRun {
-            id: run_id,
-            session_id: session_id.to_string(),
-            problem_index,
-            timestamp_seconds,
-            status,
-            source: source.unwrap_or("manual").to_string(),
-            external_run_id: external_run_id.map(ToOwned::to_owned),
-        };
-        self.db.add_vp_run(&run)
-    }
-
-    pub fn update_vp_run(
-        &self,
-        run_id: &str,
-        problem_index: Option<usize>,
-        timestamp_seconds: Option<u64>,
-        status: Option<BoardRunStatus>,
-    ) -> Result<VpRun> {
-        self.db
-            .update_vp_run(run_id, problem_index, timestamp_seconds, status)
-    }
-
-    pub fn delete_vp_run(&self, run_id: &str) -> Result<bool> {
-        self.db.delete_vp_run(run_id)
-    }
 
     /// Recompute live (or finished) standings for an in-memory VP session + runs using
     /// already-loaded [`BoardContestData`], performing no disk or DB I/O.
@@ -1602,9 +1472,8 @@ impl InfoService {
         compute_standings(data, &opts)
     }
 
-    /// Recompute live (or finished) standings for an in-memory VP session + runs, decoupled
-    /// from `info.db`'s `vp_sessions` / `vp_runs` tables. Contest board data is still loaded
-    /// from `info.db` + `board_cache/`.
+    /// Recompute live (or finished) standings for an in-memory VP session + runs.
+    /// Contest board data is loaded from `info.db` + `board_cache/`.
     pub fn compute_vp_standings_from_session(
         &self,
         session: &VpSession,
@@ -1690,68 +1559,6 @@ impl InfoService {
             elapsed_seconds,
             &data,
         ))
-    }
-
-    /// Recompute live (or finished) standings for a VP session stored in `info.db`.
-    pub fn compute_vp_standings(
-        &self,
-        session_id: &str,
-        group_filter: Option<&str>,
-        team_query: Option<&str>,
-        org_query: Option<&str>,
-    ) -> Result<BoardStandings> {
-        let session = self
-            .db
-            .get_vp_session(session_id)?
-            .ok_or_else(|| InfoError::NotFound(format!("VP session not found: {session_id}")))?;
-        let runs = self.db.list_vp_runs(session_id)?;
-        self.compute_vp_standings_from_session(&session, &runs, group_filter, team_query, org_query)
-    }
-
-    /// Finish a VP session stored in `info.db` using already-loaded [`BoardContestData`].
-    pub fn finish_vp_with_data(
-        &self,
-        session_id: &str,
-        elapsed_seconds: Option<u64>,
-        data: &BoardContestData,
-    ) -> Result<VpFinishSummary> {
-        let session = self
-            .db
-            .get_vp_session(session_id)?
-            .ok_or_else(|| InfoError::NotFound(format!("VP session not found: {session_id}")))?;
-        let runs = self.db.list_vp_runs(session_id)?;
-        let mut summary =
-            Self::compute_vp_finish_from_session_with_data(&session, &runs, elapsed_seconds, data);
-        let ended_at = summary.session.ended_at.unwrap_or_else(now_unix_secs);
-        summary.session = self.db.finish_vp_session(
-            session_id,
-            ended_at,
-            summary.session.elapsed_seconds,
-            summary.session.final_rank,
-            summary.session.final_medal,
-            summary.session.solved_count,
-            summary.session.penalty_minutes,
-        )?;
-        Ok(summary)
-    }
-
-    /// Finish a VP session: unfreeze standings, lock final rank/medal/solved/penalty,
-    /// and return upsolve recommendations sorted by real contest solve rate descending.
-    pub fn finish_vp(
-        &self,
-        session_id: &str,
-        elapsed_seconds: Option<u64>,
-    ) -> Result<VpFinishSummary> {
-        let session = self
-            .db
-            .get_vp_session(session_id)?
-            .ok_or_else(|| InfoError::NotFound(format!("VP session not found: {session_id}")))?;
-        let data = self.load_board_contest_data(&session.contest_id, false)?;
-        self.finish_vp_with_data(session_id, elapsed_seconds, &data)
-    }
-
-    pub fn delete_vp_session(&self, session_id: &str) -> Result<bool> {
-        self.db.delete_vp_session(session_id)
     }
 }
 

@@ -5170,50 +5170,36 @@ fn workspace_vp_lifecycle_read_only_and_legacy_migration() {
     let srk_path = data.0.join("demo.srk.json");
     std::fs::write(&srk_path, srk_json).unwrap();
 
-    // Seed a legacy VP session directly in info.db before opening the workspace.
     let info_db_path = data.0.join(xcpc_info::DB_FILENAME);
-    let legacy_id = {
+    let contest_id = {
         let svc = xcpc_info::InfoService::open(&info_db_path).unwrap();
-        let contest = svc.import_local_board(&srk_path).unwrap();
-        let sess = svc
-            .start_vp(
-                &contest.id,
-                "LegacyTeam",
-                true,
-                xcpc_info::BoardRuleSet::Original,
-            )
-            .unwrap();
-        svc.add_vp_run(&sess.id, 0, 600, xcpc_info::BoardRunStatus::Ac, None, None)
-            .unwrap();
-        sess.id
+        svc.import_local_board(&srk_path).unwrap().id
     };
 
-    // Opening the writable workspace triggers one-time non-destructive idempotent migration.
+    // Without an open workspace, VP reads and writes return `no_workspace`.
     let app = crate::AppController::new(Some(data.0.display().to_string()));
+    app.close_workspace();
+    let no_ws_list = app.info_list_vp_sessions(None, None);
+    assert!(!no_ws_list.ok);
+    assert_eq!(no_ws_list.code.as_deref(), Some("no_workspace"));
+    let no_ws_start = app.info_start_vp(
+        serde_json::json!({
+            "contest_id": contest_id,
+            "team_name": "NoWsTeam",
+            "apply_freeze": false,
+        })
+        .to_string(),
+    );
+    assert!(!no_ws_start.ok);
+    assert_eq!(no_ws_start.code.as_deref(), Some("no_workspace"));
+
+    // Open the writable workspace and run the full workspace JSON VP lifecycle.
     assert!(
         app.open_workspace(ws_dir.0.display().to_string(), false)
             .error
             .is_none()
     );
-    let migrated_list = report(&app.info_list_vp_sessions(None, None));
-    let arr = migrated_list.as_array().unwrap();
-    assert_eq!(arr.len(), 1);
-    assert_eq!(arr[0]["id"], legacy_id);
-    assert!(
-        ws_dir
-            .0
-            .join(format!("training/vp/{legacy_id}.json"))
-            .is_file()
-    );
-    assert!(ws_dir.0.join(".xcpc/cache/vp-migrated.json").is_file());
-    // info.db still retains the legacy row (non-destructive).
-    {
-        let svc = xcpc_info::InfoService::open(&info_db_path).unwrap();
-        assert!(svc.get_vp_session(&legacy_id).unwrap().is_some());
-    }
 
-    // Start a brand-new VP session -> written into training/vp/<id>.json.
-    let contest_id = arr[0]["contest_id"].as_str().unwrap().to_owned();
     let started = report(
         &app.info_start_vp(
             serde_json::json!({
@@ -5230,6 +5216,53 @@ fn workspace_vp_lifecycle_read_only_and_legacy_migration() {
             .0
             .join(format!("training/vp/{new_id}.json"))
             .is_file()
+    );
+
+    // Notes linked to workspace JSON VP sessions resolve labels, contest filters, link counts,
+    // and `@` link picker candidates.
+    let saved_note = report(
+        &app.notes_write(
+            serde_json::json!({
+                "body": "Post-VP review note",
+                "links": { "vps": [new_id] },
+            })
+            .to_string(),
+        ),
+    );
+    let note_id = saved_note["id"].as_str().unwrap().to_owned();
+
+    let by_contest = report(
+        &app.notes_list(serde_json::json!({ "link": format!("contest:{contest_id}") }).to_string()),
+    );
+    let matched_notes = by_contest["notes"].as_array().unwrap();
+    assert_eq!(matched_notes.len(), 1);
+    assert_eq!(matched_notes[0]["id"], note_id);
+    assert_eq!(
+        by_contest["labels"][format!("vps:{new_id}")]["contest_id"],
+        contest_id
+    );
+    assert_eq!(
+        by_contest["labels"][format!("contest:{contest_id}")]["session_id"],
+        new_id
+    );
+
+    let counts = report(&app.notes_link_counts());
+    assert_eq!(counts[format!("contest:{contest_id}")], 1);
+    assert_eq!(counts[format!("vps:{new_id}")], 1);
+
+    let candidates = report(&app.notes_link_candidates("".to_owned()));
+    let vp_group = candidates["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["kind"] == "vps")
+        .expect("vps group present");
+    assert!(
+        vp_group["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["target"] == new_id)
     );
 
     let run = report(

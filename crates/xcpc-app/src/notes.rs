@@ -168,10 +168,9 @@ fn matches_link(note: &Note, link: &str, sessions: &HashSet<String>) -> bool {
 }
 
 /// The VP sessions of the board contest a `contest:<id>` link names (empty for other links).
-pub fn contest_sessions(svc: &InfoService, link: Option<&str>) -> HashSet<String> {
+pub fn contest_sessions(ws: &Workspace, link: Option<&str>) -> HashSet<String> {
     match link.and_then(split_link) {
-        Some(("contest", cid)) => svc
-            .list_vp_sessions(Some(cid), None)
+        Some(("contest", cid)) => crate::vp_store::list_vp_sessions(ws, Some(cid), None)
             .map(|ss| ss.into_iter().map(|s| s.id).collect())
             .unwrap_or_default(),
         _ => HashSet::new(),
@@ -391,9 +390,9 @@ impl<'a> Names<'a> {
                 }
             }
             "vps" => {
-                let session = self
-                    .svc()
-                    .and_then(|s| s.get_vp_session(target).ok().flatten());
+                let session = crate::vp_store::get_vp_session(self.ws, target)
+                    .ok()
+                    .flatten();
                 match session {
                     Some(s) => LinkLabel {
                         label: Value::String(
@@ -441,12 +440,10 @@ impl State {
         ws.ok_or_else(|| ("no_workspace".to_owned(), "no workspace is open".to_owned()))
     }
 
-    /// The VP session ids of each board contest (empty without `info.db`).
-    fn vp_sessions_by_contest(&self) -> HashMap<String, HashSet<String>> {
+    /// The VP session ids of each board contest from workspace JSON files.
+    fn vp_sessions_by_contest(ws: &Workspace) -> HashMap<String, HashSet<String>> {
         let mut out: HashMap<String, HashSet<String>> = HashMap::new();
-        if let Ok((_, svc)) = self.open_info_service()
-            && let Ok(sessions) = svc.list_vp_sessions(None, None)
-        {
+        if let Ok(sessions) = crate::vp_store::list_vp_sessions(ws, None, None) {
             for s in sessions {
                 out.entry(s.contest_id).or_default().insert(s.id);
             }
@@ -475,13 +472,7 @@ impl State {
             Err(e) => return err_json(e.code(), e.to_string()),
         };
         let mut names = Names::new(self, &ws);
-        let sessions = match req.link.as_deref().and_then(split_link) {
-            Some(("contest", _)) => names
-                .svc()
-                .map(|svc| contest_sessions(svc, req.link.as_deref()))
-                .unwrap_or_default(),
-            _ => HashSet::new(),
-        };
+        let sessions = contest_sessions(&ws, req.link.as_deref());
         let mut matched = select_notes_filtered(
             &index,
             &NotesFilter {
@@ -517,13 +508,9 @@ impl State {
             let label = match split_link(link) {
                 Some(("contest", cid)) => {
                     let title = names.contest_title(cid).unwrap_or_else(|| cid.to_owned());
-                    let session_id = names.svc().and_then(|svc| {
-                        svc.list_vp_sessions(Some(cid), Some(1))
-                            .ok()?
-                            .into_iter()
-                            .next()
-                            .map(|s| s.id)
-                    });
+                    let session_id = crate::vp_store::list_vp_sessions(&ws, Some(cid), Some(1))
+                        .ok()
+                        .and_then(|v| v.into_iter().next().map(|s| s.id));
                     LinkLabel {
                         label: Value::String(title),
                         contest_id: Some(cid.to_owned()),
@@ -650,7 +637,7 @@ impl State {
             Ok(i) => i,
             Err(e) => return err_json(e.code(), e.to_string()),
         };
-        ok_json(&link_counts(&index, &self.vp_sessions_by_contest()))
+        ok_json(&link_counts(&index, &Self::vp_sessions_by_contest(&ws)))
     }
 
     /// Saves a pasted image under `notes/assets/` and returns the body's path for it.
@@ -785,10 +772,7 @@ impl State {
 
         // VP rounds, newest first: one per contest (its latest VP).
         let mut vps = Vec::new();
-        let vp_sessions = names
-            .svc()
-            .and_then(|svc| svc.list_vp_sessions(None, None).ok());
-        if let Some(sessions) = vp_sessions {
+        if let Ok(sessions) = crate::vp_store::list_vp_sessions(&ws, None, None) {
             let mut seen = HashSet::new();
             for s in sessions {
                 if !seen.insert(s.contest_id.clone()) {

@@ -1112,6 +1112,21 @@ pub fn open_info_service_in_dir(data_dir: &Path) -> Result<InfoService, InfoErro
     InfoService::open(data_dir.join(DB_FILENAME))
 }
 
+/// Opens the Info Hub database (read-only or read-write) together with its [`PluginManager`]
+/// for headless callers such as `xcpc info`.
+pub fn open_info_context(
+    data_dir: &Path,
+    read_only: bool,
+) -> Result<(InfoService, PluginManager), InfoError> {
+    let db_path = data_dir.join(DB_FILENAME);
+    let svc = if read_only {
+        InfoService::open_read_only_or_empty(db_path)?
+    } else {
+        InfoService::open(db_path)?
+    };
+    Ok((svc, PluginManager::new(data_dir)))
+}
+
 #[cfg(test)]
 thread_local! {
     pub(crate) static INFO_SERVICE_OPEN_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -1895,6 +1910,15 @@ impl State {
         self.info_start_vp_input(&input)
     }
 
+    fn require_vp_workspace(&self) -> Result<Workspace, (String, String)> {
+        self.core
+            .lock()
+            .unwrap()
+            .workspace
+            .clone()
+            .ok_or_else(|| ("no_workspace".to_owned(), "no workspace is open".to_owned()))
+    }
+
     pub fn info_start_vp_input(&self, input: &VpStartInput) -> JsonReportResultJs {
         let rule_set = match input
             .rule_set
@@ -1908,13 +1932,16 @@ impl State {
             },
             None => BoardRuleSet::Original,
         };
+        let ws = match self.require_vp_workspace() {
+            Ok(w) => w,
+            Err((code, msg)) => return err_json(code, msg),
+        };
         let (_, svc) = match self.open_info_service() {
             Ok(pair) => pair,
             Err((code, msg)) => return err_json(code, msg),
         };
-        let ws = self.core.lock().unwrap().workspace.clone();
         match crate::vp_store::start_vp(
-            ws.as_ref(),
+            &ws,
             &svc,
             &input.contest_id,
             &input.team_name,
@@ -1927,12 +1954,11 @@ impl State {
     }
 
     pub fn info_get_vp_session(&self, session_id: &str) -> JsonReportResultJs {
-        let (_, svc) = match self.open_info_service() {
-            Ok(pair) => pair,
+        let ws = match self.require_vp_workspace() {
+            Ok(w) => w,
             Err((code, msg)) => return err_json(code, msg),
         };
-        let ws = self.core.lock().unwrap().workspace.clone();
-        match crate::vp_store::get_vp_session(ws.as_ref(), &svc, session_id) {
+        match crate::vp_store::get_vp_session(&ws, session_id) {
             Ok(Some(session)) => ok_json(&session),
             Ok(None) => err_json("not_found", format!("VP session not found: {session_id}")),
             Err((code, msg)) => err_json(code, msg),
@@ -1944,25 +1970,23 @@ impl State {
         contest_id: Option<&str>,
         limit: Option<u32>,
     ) -> JsonReportResultJs {
-        let (_, svc) = match self.open_info_service() {
-            Ok(pair) => pair,
+        let ws = match self.require_vp_workspace() {
+            Ok(w) => w,
             Err((code, msg)) => return err_json(code, msg),
         };
-        let ws = self.core.lock().unwrap().workspace.clone();
         let cid = contest_id.map(str::trim).filter(|s| !s.is_empty());
-        match crate::vp_store::list_vp_sessions(ws.as_ref(), &svc, cid, limit.map(|v| v as usize)) {
+        match crate::vp_store::list_vp_sessions(&ws, cid, limit.map(|v| v as usize)) {
             Ok(sessions) => ok_json(&sessions),
             Err((code, msg)) => err_json(code, msg),
         }
     }
 
     pub fn info_list_vp_runs(&self, session_id: &str) -> JsonReportResultJs {
-        let (_, svc) = match self.open_info_service() {
-            Ok(pair) => pair,
+        let ws = match self.require_vp_workspace() {
+            Ok(w) => w,
             Err((code, msg)) => return err_json(code, msg),
         };
-        let ws = self.core.lock().unwrap().workspace.clone();
-        match crate::vp_store::list_vp_runs(ws.as_ref(), &svc, session_id) {
+        match crate::vp_store::list_vp_runs(&ws, session_id) {
             Ok(runs) => ok_json(&runs),
             Err((code, msg)) => err_json(code, msg),
         }
@@ -1973,12 +1997,11 @@ impl State {
         session_id: &str,
         elapsed_seconds: u64,
     ) -> JsonReportResultJs {
-        let (_, svc) = match self.open_info_service() {
-            Ok(pair) => pair,
+        let ws = match self.require_vp_workspace() {
+            Ok(w) => w,
             Err((code, msg)) => return err_json(code, msg),
         };
-        let ws = self.core.lock().unwrap().workspace.clone();
-        match crate::vp_store::update_vp_elapsed(ws.as_ref(), &svc, session_id, elapsed_seconds) {
+        match crate::vp_store::update_vp_elapsed(&ws, session_id, elapsed_seconds) {
             Ok(session) => ok_json(&session),
             Err((code, msg)) => err_json(code, msg),
         }
@@ -2018,14 +2041,12 @@ impl State {
             },
             None => None,
         };
-        let (_, svc) = match self.open_info_service() {
-            Ok(pair) => pair,
+        let ws = match self.require_vp_workspace() {
+            Ok(w) => w,
             Err((code, msg)) => return err_json(code, msg),
         };
-        let ws = self.core.lock().unwrap().workspace.clone();
         match crate::vp_store::update_vp_settings(
-            ws.as_ref(),
-            &svc,
+            &ws,
             session_id,
             patch.apply_freeze,
             rule_set,
@@ -2058,11 +2079,10 @@ impl State {
             Ok(s) => s,
             Err(e) => return err_json(info_err_code(&e), e.to_string()),
         };
-        let (_, svc) = match self.open_info_service() {
-            Ok(pair) => pair,
+        let ws = match self.require_vp_workspace() {
+            Ok(w) => w,
             Err((code, msg)) => return err_json(code, msg),
         };
-        let ws = self.core.lock().unwrap().workspace.clone();
         let problem_index = match input.problem_index {
             Some(idx) => idx,
             None => {
@@ -2077,7 +2097,7 @@ impl State {
                         "either 'problem_index' or 'problem_label' is required",
                     );
                 };
-                let session = match crate::vp_store::get_vp_session(ws.as_ref(), &svc, session_id) {
+                let session = match crate::vp_store::get_vp_session(&ws, session_id) {
                     Ok(Some(s)) => s,
                     Ok(None) => {
                         return err_json(
@@ -2085,6 +2105,10 @@ impl State {
                             format!("VP session not found: {session_id}"),
                         );
                     }
+                    Err((code, msg)) => return err_json(code, msg),
+                };
+                let (_, svc) = match self.open_info_service() {
+                    Ok(pair) => pair,
                     Err((code, msg)) => return err_json(code, msg),
                 };
                 let summary = match svc.get_board_contest_meta(&session.contest_id) {
@@ -2109,8 +2133,7 @@ impl State {
             }
         };
         match crate::vp_store::add_vp_run(
-            ws.as_ref(),
-            &svc,
+            &ws,
             session_id,
             problem_index,
             input.timestamp_seconds,
@@ -2153,14 +2176,12 @@ impl State {
             },
             None => None,
         };
-        let (_, svc) = match self.open_info_service() {
-            Ok(pair) => pair,
+        let ws = match self.require_vp_workspace() {
+            Ok(w) => w,
             Err((code, msg)) => return err_json(code, msg),
         };
-        let ws = self.core.lock().unwrap().workspace.clone();
         match crate::vp_store::update_vp_run(
-            ws.as_ref(),
-            &svc,
+            &ws,
             run_id,
             patch.problem_index,
             patch.timestamp_seconds,
@@ -2172,12 +2193,11 @@ impl State {
     }
 
     pub fn info_delete_vp_run(&self, session_id: &str, run_id: &str) -> ActionResult {
-        let (_, svc) = match self.open_info_service() {
-            Ok(pair) => pair,
+        let ws = match self.require_vp_workspace() {
+            Ok(w) => w,
             Err((code, msg)) => return ActionResult::err(code, msg),
         };
-        let ws = self.core.lock().unwrap().workspace.clone();
-        match crate::vp_store::delete_vp_run(ws.as_ref(), &svc, session_id, run_id) {
+        match crate::vp_store::delete_vp_run(&ws, session_id, run_id) {
             Ok(true) => ActionResult::ok(),
             Ok(false) => ActionResult::err("not_found", format!("VP run not found: {run_id}")),
             Err((code, msg)) => ActionResult::err(code, msg),
@@ -2210,12 +2230,15 @@ impl State {
         http_client: Arc<dyn HttpClient>,
         credentials: Arc<dyn CredentialStore>,
     ) -> JsonReportResultJs {
+        let ws = match self.require_vp_workspace() {
+            Ok(w) => w,
+            Err((code, msg)) => return err_json(code, msg),
+        };
         let (dir, svc) = match self.open_info_service() {
             Ok(pair) => pair,
             Err((code, msg)) => return err_json(code, msg),
         };
-        let ws = self.core.lock().unwrap().workspace.clone();
-        let session = match crate::vp_store::get_vp_session(ws.as_ref(), &svc, session_id) {
+        let session = match crate::vp_store::get_vp_session(&ws, session_id) {
             Ok(Some(s)) => s,
             Ok(None) => {
                 return err_json("not_found", format!("VP session not found: {session_id}"));
@@ -2235,8 +2258,7 @@ impl State {
             Err(e) => return err_json(info_err_code(&e), e.to_string()),
         };
         match crate::vp_store::compute_vp_standings_with_data(
-            ws.as_ref(),
-            &svc,
+            &ws,
             session_id,
             &data,
             group_filter.map(str::trim).filter(|s| !s.is_empty()),
@@ -2268,12 +2290,15 @@ impl State {
         http_client: Arc<dyn HttpClient>,
         credentials: Arc<dyn CredentialStore>,
     ) -> JsonReportResultJs {
+        let ws = match self.require_vp_workspace() {
+            Ok(w) => w,
+            Err((code, msg)) => return err_json(code, msg),
+        };
         let (dir, svc) = match self.open_info_service() {
             Ok(pair) => pair,
             Err((code, msg)) => return err_json(code, msg),
         };
-        let ws = self.core.lock().unwrap().workspace.clone();
-        let session = match crate::vp_store::get_vp_session(ws.as_ref(), &svc, session_id) {
+        let session = match crate::vp_store::get_vp_session(&ws, session_id) {
             Ok(Some(s)) => s,
             Ok(None) => {
                 return err_json("not_found", format!("VP session not found: {session_id}"));
@@ -2292,13 +2317,7 @@ impl State {
             Ok(d) => d,
             Err(e) => return err_json(info_err_code(&e), e.to_string()),
         };
-        match crate::vp_store::finish_vp_with_data(
-            ws.as_ref(),
-            &svc,
-            session_id,
-            elapsed_seconds,
-            &data,
-        ) {
+        match crate::vp_store::finish_vp_with_data(&ws, session_id, elapsed_seconds, &data) {
             Ok(summary) => {
                 self.record_vp_acs_silently(&svc, session_id);
                 ok_json(&summary)
@@ -2308,12 +2327,11 @@ impl State {
     }
 
     pub fn info_delete_vp_session(&self, session_id: &str) -> ActionResult {
-        let (_, svc) = match self.open_info_service() {
-            Ok(pair) => pair,
+        let ws = match self.require_vp_workspace() {
+            Ok(w) => w,
             Err((code, msg)) => return ActionResult::err(code, msg),
         };
-        let ws = self.core.lock().unwrap().workspace.clone();
-        match crate::vp_store::delete_vp_session(ws.as_ref(), &svc, session_id) {
+        match crate::vp_store::delete_vp_session(&ws, session_id) {
             Ok(true) => ActionResult::ok(),
             Ok(false) => {
                 ActionResult::err("not_found", format!("VP session not found: {session_id}"))
@@ -3650,38 +3668,14 @@ module.exports = { parseProblemUrl };
         std::fs::write(&srk_file, SAMPLE_SRK_JSON).unwrap();
         let svc = open_info_service_in_dir(&data_dir).unwrap();
         let contest_id = svc.import_local_board(&srk_file).unwrap().id;
-        let session = crate::vp_store::start_vp(
-            Some(&ws),
-            &svc,
-            &contest_id,
-            "me",
-            false,
-            BoardRuleSet::default(),
-        )
-        .unwrap();
-        crate::vp_store::add_vp_run(
-            Some(&ws),
-            &svc,
-            &session.id,
-            0,
-            600,
-            BoardRunStatus::Ac,
-            None,
-            None,
-        )
-        .unwrap();
-        crate::vp_store::add_vp_run(
-            Some(&ws),
-            &svc,
-            &session.id,
-            1,
-            900,
-            BoardRunStatus::Wa,
-            None,
-            None,
-        )
-        .unwrap();
-        crate::vp_store::finish_vp(Some(&ws), &svc, &session.id, None).unwrap();
+        let session =
+            crate::vp_store::start_vp(&ws, &svc, &contest_id, "me", false, BoardRuleSet::default())
+                .unwrap();
+        crate::vp_store::add_vp_run(&ws, &session.id, 0, 600, BoardRunStatus::Ac, None, None)
+            .unwrap();
+        crate::vp_store::add_vp_run(&ws, &session.id, 1, 900, BoardRunStatus::Wa, None, None)
+            .unwrap();
+        crate::vp_store::finish_vp(&ws, &svc, &session.id, None).unwrap();
 
         // Only A is written, once.
         assert_eq!(
@@ -3902,7 +3896,14 @@ module.exports = {{ syncSummary, syncSubmissions }};
         )
         .unwrap();
 
+        let ws_dir = data_dir.join("ws");
+        xcpc_storage::init_workspace(&ws_dir).unwrap();
         let ctrl = AppController::new(Some(data_dir.display().to_string()));
+        assert!(
+            ctrl.open_workspace(ws_dir.display().to_string(), false)
+                .error
+                .is_none()
+        );
         assert!(
             ctrl.state
                 .install_plugin_from_path(&oj_plugin_src, false)
@@ -4333,7 +4334,10 @@ struct SegTree {
         }"#;
         std::fs::write(&srk_path, srk_v1).unwrap();
 
-        let state = crate::State::new_with_sources(Some(data_dir.clone()), None, &data_dir);
+        let ws_dir = data_dir.join("ws");
+        xcpc_storage::init_workspace(&ws_dir).unwrap();
+        let state =
+            crate::State::new_with_sources(Some(data_dir.clone()), Some(&ws_dir), &data_dir);
         let imported = state.info_import_local_board(srk_path.to_str().unwrap());
         assert!(imported.ok, "{:?}", imported.error);
         let summary: Value =

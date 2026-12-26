@@ -218,9 +218,16 @@ fn board_and_vp_cli_and_readonly_mcp_end_to_end() {
     );
     assert_eq!(show_b_json["standings"]["rows"][0]["team_name"], "Alpha");
 
-    // 4. VP lifecycle via CLI: start -> submit -> finish (records ACs into the workspace) -> list.
+    // 4. VP lifecycle via CLI: without a workspace, VP commands fail with `no_workspace`.
+    let vp_no_ws = run_xcpc(None, &data_dir, &["info", "vp", "list", "--json"]);
+    assert!(!vp_no_ws.status.success());
+    let vp_no_ws_json = parse_json_stdout(&vp_no_ws);
+    assert_eq!(vp_no_ws_json["ok"], false);
+    assert_eq!(vp_no_ws_json["error"]["code"], "no_workspace");
+
+    // With an open workspace: start -> submit -> finish (records ACs into the workspace) -> list.
     let vp_start = run_xcpc(
-        None,
+        Some(&ws_dir),
         &data_dir,
         &[
             "info",
@@ -243,7 +250,7 @@ fn board_and_vp_cli_and_readonly_mcp_end_to_end() {
     let session_id = vp_start_json["session"]["id"].as_str().unwrap().to_owned();
 
     let vp_sub1 = run_xcpc(
-        None,
+        Some(&ws_dir),
         &data_dir,
         &[
             "info",
@@ -260,7 +267,7 @@ fn board_and_vp_cli_and_readonly_mcp_end_to_end() {
     assert!(vp_sub1.status.success());
 
     let vp_sub2 = run_xcpc(
-        None,
+        Some(&ws_dir),
         &data_dir,
         &[
             "info",
@@ -290,10 +297,19 @@ fn board_and_vp_cli_and_readonly_mcp_end_to_end() {
     assert_eq!(vp_fin_json["summary"]["session"]["solved_count"], 1);
     assert!(vp_fin_json["summary"]["session"]["final_rank"].is_u64());
 
-    let vp_list = run_xcpc(None, &data_dir, &["info", "vp", "list", "--json"]);
+    let vp_list = run_xcpc(Some(&ws_dir), &data_dir, &["info", "vp", "list", "--json"]);
     assert!(vp_list.status.success());
     let vp_list_json = parse_json_stdout(&vp_list);
     assert_eq!(vp_list_json["sessions"].as_array().unwrap().len(), 1);
+
+    // Link a note to the VP session so MCP `list_notes` with `contest:<id>` resolves workspace JSON VP sessions.
+    let ws = xcpc_storage::Workspace::open(&ws_dir, false).unwrap();
+    let note_links = xcpc_storage::NoteLinks {
+        vps: vec![session_id.clone()],
+        ..Default::default()
+    };
+    ws.write_note(None, "VP contest reflection #vp", Some(&note_links))
+        .unwrap();
 
     // Finishing recorded the VP's AC (A) under its stable board identity.
     let logs = std::fs::read_to_string(ws_dir.join("training/logs.jsonl")).unwrap();
@@ -339,9 +355,18 @@ fn board_and_vp_cli_and_readonly_mcp_end_to_end() {
                     "arguments": { "limit": 10 }
                 }
             }),
+            json!({
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": {
+                    "name": "list_notes",
+                    "arguments": { "link": format!("contest:{contest_id}") }
+                }
+            }),
         ],
     );
-    assert_eq!(responses.len(), 3);
+    assert_eq!(responses.len(), 4);
 
     // 5a. info_list_boards
     let r1 = &responses[0]["result"]["structuredContent"];
@@ -362,6 +387,11 @@ fn board_and_vp_cli_and_readonly_mcp_end_to_end() {
     assert_eq!(r3["sessions"].as_array().unwrap().len(), 1);
     assert_eq!(r3["sessions"][0]["id"], session_id);
     assert_eq!(r3["sessions"][0]["solved_count"], 1);
+
+    // 5d. list_notes with contest:<id> resolves workspace JSON VP sessions
+    let r4 = &responses[3]["result"]["structuredContent"];
+    assert_eq!(r4["total"], 1);
+    assert_eq!(r4["notes"][0]["body"], "VP contest reflection #vp");
 
     // 6. clear-cache clears cached board payloads without deleting VP sessions.
     let clr = run_xcpc(None, &data_dir, &["info", "board", "clear-cache", "--json"]);
