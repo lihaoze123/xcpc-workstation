@@ -215,7 +215,6 @@ fn tools_list_has_all_ten_tools_and_no_unfreeze() {
         "get_snippet",
         "get_trd",
         "bundle_code",
-        "verify_snippet",
         "info_list_sources",
         "info_list_items",
         "info_get_item",
@@ -269,6 +268,7 @@ fn tools_list_has_all_ten_tools_and_no_unfreeze() {
         "ingest_problem",
         "log_training_record",
         "set_training_difficulty",
+        "verify_snippet",
         "write_snippet",
         "compose_trd",
         "freeze_trd",
@@ -2829,5 +2829,107 @@ fn mcp_contest_audit_policy_flags_and_validation() {
     assert_eq!(
         res_default["structuredContent"]["policy_result"],
         desktop_j["policy_result"]
+    );
+}
+
+#[test]
+fn read_only_info_and_notes_mcp_succeed_without_mutating_info_db() {
+    let ws_dir = setup_workspace();
+    let ws = xcpc_storage::Workspace::open(ws_dir.path(), false).unwrap();
+    ws.write_note(None, "Read-only audit note #audit", None)
+        .unwrap();
+
+    let data_dir = tempfile::tempdir().unwrap();
+    let info_db_path = data_dir.path().join(xcpc_info::DB_FILENAME);
+    let wiki_db_path = data_dir.path().join(xcpc_info::WIKI_INDEX_DB_FILENAME);
+    {
+        let svc = xcpc_info::InfoService::open(&info_db_path).unwrap();
+        svc.add_feed_source("https://example.com/feed.xml", Some("Audit Feed"), None)
+            .unwrap();
+    }
+    // Checkpoint and switch info.db to DELETE journal mode so SQLite does not need -wal/-shm.
+    {
+        let conn = rusqlite::Connection::open(&info_db_path).unwrap();
+        let mode: String = conn
+            .query_row("PRAGMA journal_mode = DELETE;", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(mode.to_lowercase(), "delete");
+    }
+    // Remove sibling wiki_index.db and any leftover journal files before locking down permissions.
+    for extra in [
+        wiki_db_path.clone(),
+        data_dir.path().join("info.db-wal"),
+        data_dir.path().join("info.db-shm"),
+        data_dir.path().join("wiki_index.db-wal"),
+        data_dir.path().join("wiki_index.db-shm"),
+    ] {
+        let _ = fs::remove_file(extra);
+    }
+
+    let original_bytes = fs::read(&info_db_path).unwrap();
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&info_db_path, fs::Permissions::from_mode(0o444)).unwrap();
+        fs::set_permissions(data_dir.path(), fs::Permissions::from_mode(0o555)).unwrap();
+    }
+
+    let run_result = std::panic::catch_unwind(|| {
+        let mut ro = McpClient::spawn_with_data_dir(ws_dir.path(), data_dir.path(), true);
+
+        let sources = ro.call_tool("info_list_sources", json!({}));
+        assert_ne!(
+            sources["isError"], true,
+            "info_list_sources failed: {sources}"
+        );
+        let src_list = sources["structuredContent"]["sources"].as_array().unwrap();
+        assert_eq!(src_list.len(), 1);
+        assert_eq!(src_list[0]["name"], "Audit Feed");
+
+        let items = ro.call_tool("info_list_items", json!({}));
+        assert_ne!(items["isError"], true, "info_list_items failed: {items}");
+
+        let nav = ro.call_tool("info_list_nav", json!({}));
+        assert_ne!(nav["isError"], true, "info_list_nav failed: {nav}");
+
+        let boards = ro.call_tool("info_list_boards", json!({}));
+        assert_ne!(boards["isError"], true, "info_list_boards failed: {boards}");
+
+        let wiki = ro.call_tool("wiki_search", json!({ "query": "segment" }));
+        assert_ne!(wiki["isError"], true, "wiki_search failed: {wiki}");
+
+        let notes = ro.call_tool("list_notes", json!({ "tag": "audit" }));
+        assert_ne!(notes["isError"], true, "list_notes failed: {notes}");
+        assert_eq!(notes["structuredContent"]["total"], 1);
+    });
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(data_dir.path(), fs::Permissions::from_mode(0o755));
+        let _ = fs::set_permissions(&info_db_path, fs::Permissions::from_mode(0o644));
+    }
+
+    if let Err(payload) = run_result {
+        std::panic::resume_unwind(payload);
+    }
+
+    assert_eq!(
+        fs::read(&info_db_path).unwrap(),
+        original_bytes,
+        "info.db bytes must not be modified by read-only MCP queries"
+    );
+    assert!(
+        !data_dir.path().join("info.db-wal").exists(),
+        "read-only MCP queries must not create info.db-wal"
+    );
+    assert!(
+        !data_dir.path().join("info.db-shm").exists(),
+        "read-only MCP queries must not create info.db-shm"
+    );
+    assert!(
+        !wiki_db_path.exists(),
+        "read-only MCP queries must not create wiki_index.db on disk"
     );
 }

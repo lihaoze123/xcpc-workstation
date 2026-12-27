@@ -814,4 +814,47 @@ int main(int argc, char** argv) {
             assert!(keys.contains(&format!("2000B{i}")), "missing 2000B{i}");
         }
     }
+
+    #[test]
+    fn ask_mode_and_read_only_workspace_block_verify_snippet() {
+        let dir = tempfile::tempdir().unwrap();
+        xcpc_storage::init_example_workspace(dir.path()).unwrap();
+
+        assert!(
+            !is_tool_read_only("verify_snippet"),
+            "verify_snippet must not be marked read-only"
+        );
+
+        // 1. Ask mode (`read_only = true` on a writable workspace) rejects verify_snippet upfront.
+        let ws_rw = Workspace::open(dir.path(), false).unwrap();
+        let fonts = FontOptions::from_env();
+        let engine = publish::engine(&ws_rw, &fonts);
+        let mut dispatcher_rw = ToolDispatcher::new(ws_rw, engine);
+        let outcome =
+            dispatcher_rw.call_tool("verify_snippet", &json!({ "slug": "modint" }), true, None);
+        match outcome {
+            ToolCallOutcome::ToolError { code, .. } => assert_eq!(code, "read_only"),
+            other => panic!("expected read_only error in Ask mode, got {other:?}"),
+        }
+        assert!(
+            !dir.path().join(".xcpc/snippet-verify").exists(),
+            "Ask mode must not persist snippet-verify reports"
+        );
+
+        // 2. Read-only workspace (`ws.is_read_only() == true`) rejects verify_snippet even when
+        //    dispatcher `read_only` flag is false.
+        let ws_ro = Workspace::open(dir.path(), true).unwrap();
+        let engine_ro = publish::engine(&ws_ro, &fonts);
+        let mut dispatcher_ro = ToolDispatcher::new(ws_ro, engine_ro);
+        let outcome_ro =
+            dispatcher_ro.call_tool("verify_snippet", &json!({ "slug": "modint" }), false, None);
+        match outcome_ro {
+            ToolCallOutcome::ToolError { code, .. } => assert_eq!(code, "read_only"),
+            other => panic!("expected read_only error on read-only workspace, got {other:?}"),
+        }
+        assert!(
+            !dir.path().join(".xcpc/snippet-verify").exists(),
+            "read-only workspace must not persist snippet-verify reports"
+        );
+    }
 }
