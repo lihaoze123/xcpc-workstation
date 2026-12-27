@@ -1755,3 +1755,162 @@ fn manual_logs_union_workspace_tags_and_match_normalized_oj_urls() {
     assert_eq!(find_node(&prog, "dp-tree").solves, 1);
     assert_eq!(find_ach(&prog, "ac-volume").current_value, 2);
 }
+
+#[test]
+fn compute_progression_preloads_sheet_metadata_with_constant_query_count() {
+    use crate::db::CachedProblemMeta;
+    use crate::sheets::PluginProblemSheet;
+    use xcpc_domain::{ProblemSheetDef, ProblemSheetItemDef, ProblemSheetSectionDef};
+
+    let mut db = SyncDb::open_in_memory().unwrap();
+
+    // Seed an oj_problem_meta row (takes precedence over submissions) and two submissions for
+    // an unsolved (WA) problem to verify latest-timestamp fallback in preloaded metadata.
+    db.upsert_problem_meta(&CachedProblemMeta {
+        platform: "luogu".into(),
+        problem_key: "P1001".into(),
+        title: Some("A+B Problem".into()),
+        url: None,
+        raw_rating: Some(2),
+        normalized_rating: Some(900),
+        tags: vec![],
+        updated_at: "2026-06-10T00:00:00Z".into(),
+    })
+    .unwrap();
+    db.upsert_submissions(
+        "codeforces",
+        &[
+            make_sub(
+                "codeforces",
+                "sub-old",
+                "1900C",
+                "WA",
+                Some(1200),
+                &[],
+                None,
+                1_780_000_100,
+                None,
+            ),
+            make_sub(
+                "codeforces",
+                "sub-new",
+                "1900C",
+                "WA",
+                Some(1500),
+                &[],
+                None,
+                1_780_000_900,
+                None,
+            ),
+        ],
+        "2026-06-10T00:00:00Z",
+    )
+    .unwrap();
+
+    // 1. Run with built-in sheets (includes the 726-item sfoi-luogu-sheet.toml).
+    let q0 = db.query_count();
+    let prog_builtin = compute_progression(&db, None, &ProgressionOptions::default()).unwrap();
+    let q_builtin = db.query_count() - q0;
+
+    let builtin_item_count: usize = prog_builtin
+        .sheets
+        .iter()
+        .flat_map(|s| s.sections.iter())
+        .map(|sec| sec.items.len())
+        .sum();
+    assert!(
+        builtin_item_count >= 726,
+        "expected built-in sfoi-luogu-sheet.toml (>=726 items), got {builtin_item_count}"
+    );
+
+    // 2. Add an extra 300-item plugin sheet (including items hitting meta, latest submission,
+    //    and static item_def.rating fallback). Query count must remain identical!
+    let mut extra_items = vec![
+        ProblemSheetItemDef {
+            platform: Some("Luogu".into()),
+            problem_key: Some("p1001".into()),
+            problem_id: None,
+            title: None,
+            url: None,
+            rating: Some(99),
+            required: true,
+            note: None,
+        },
+        ProblemSheetItemDef {
+            platform: Some("Codeforces".into()),
+            problem_key: Some("1900c".into()),
+            problem_id: None,
+            title: None,
+            url: None,
+            rating: Some(800),
+            required: true,
+            note: None,
+        },
+        ProblemSheetItemDef {
+            platform: Some("codeforces".into()),
+            problem_key: Some("9999Z".into()),
+            problem_id: None,
+            title: None,
+            url: None,
+            rating: Some(2100),
+            required: true,
+            note: None,
+        },
+    ];
+    for i in 0..300 {
+        extra_items.push(ProblemSheetItemDef {
+            platform: Some("codeforces".into()),
+            problem_key: Some(format!("2000{i}")),
+            problem_id: None,
+            title: None,
+            url: None,
+            rating: None,
+            required: false,
+            note: None,
+        });
+    }
+    let extra_sheet = PluginProblemSheet {
+        plugin_id: "bench-plugin".into(),
+        sheet: ProblemSheetDef {
+            id: "extra-300".into(),
+            name: LocalizedText::Plain("Extra 300".into()),
+            description: None,
+            attribution: None,
+            sections: vec![ProblemSheetSectionDef {
+                id: "sec-1".into(),
+                name: LocalizedText::Plain("Section 1".into()),
+                description: None,
+                skill_nodes: vec![],
+                items: extra_items,
+            }],
+        },
+    };
+    let opts_with_extra = ProgressionOptions {
+        plugin_sheets: vec![extra_sheet],
+        ..Default::default()
+    };
+
+    let q1 = db.query_count();
+    let prog_extra = compute_progression(&db, None, &opts_with_extra).unwrap();
+    let q_extra = db.query_count() - q1;
+
+    assert_eq!(
+        q_builtin, q_extra,
+        "compute_progression query count must be constant regardless of sheet item count"
+    );
+    assert!(
+        q_builtin <= 5,
+        "expected constant O(1) SQLite queries for compute_progression, got {q_builtin}"
+    );
+
+    // Verify rating fallback precedence: oj_problem_meta > latest oj_submissions > item_def.rating.
+    let sheet = prog_extra
+        .sheets
+        .iter()
+        .find(|s| s.id == "extra-300")
+        .unwrap();
+    let items = &sheet.sections[0].items;
+    assert_eq!(items[0].rating, Some(2));
+    assert_eq!(items[1].rating, Some(1500));
+    assert_eq!(items[2].rating, Some(2100));
+}

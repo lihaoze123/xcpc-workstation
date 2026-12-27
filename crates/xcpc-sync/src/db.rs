@@ -932,20 +932,7 @@ impl SyncDb {
                  WHERE LOWER(platform) = ?1 AND LOWER(problem_key) = ?2
                  LIMIT 1",
                 params![&p, &k],
-                |row| {
-                    let tags_json: String = row.get(6)?;
-                    let tags = serde_json::from_str(&tags_json).unwrap_or_default();
-                    Ok(CachedProblemMeta {
-                        platform: row.get(0)?,
-                        problem_key: row.get(1)?,
-                        title: row.get(2)?,
-                        url: row.get(3)?,
-                        raw_rating: row.get(4)?,
-                        normalized_rating: row.get(5)?,
-                        tags,
-                        updated_at: row.get(7)?,
-                    })
-                },
+                map_problem_meta_row,
             )
             .optional()?;
 
@@ -963,25 +950,94 @@ impl SyncDb {
                  ORDER BY submitted_at DESC
                  LIMIT 1",
                 params![&p, &k],
-                |row| {
-                    let tags_json: String = row.get(6)?;
-                    let tags = serde_json::from_str(&tags_json).unwrap_or_default();
-                    let submitted_at: i64 = row.get(7)?;
-                    Ok(CachedProblemMeta {
-                        platform: row.get(0)?,
-                        problem_key: row.get(1)?,
-                        title: row.get(2)?,
-                        url: row.get(3)?,
-                        raw_rating: row.get(4)?,
-                        normalized_rating: row.get(5)?,
-                        tags,
-                        updated_at: crate::unix_secs_to_rfc3339_utc(submitted_at),
-                    })
-                },
+                map_submission_meta_row,
             )
             .optional()?;
 
         Ok(sub_row)
+    }
+
+    /// Batch equivalent of [`SyncDb::lookup_problem_meta`] for a slice of
+    /// `(platform, problem_key)` pairs.
+    ///
+    /// Normalizes (trims + lowercases) and deduplicates input keys, returns an empty map
+    /// with zero SQLite queries when no valid keys remain, queries `oj_problem_meta` in
+    /// bounded chunks, and falls back to the latest `oj_submissions` row (`submitted_at DESC`)
+    /// only for keys missing from `oj_problem_meta`.
+    pub fn lookup_problem_meta_batch(
+        &self,
+        keys: &[(&str, &str)],
+    ) -> Result<HashMap<(String, String), CachedProblemMeta>> {
+        const BATCH_META_CHUNK_SIZE: usize = 200;
+
+        let mut seen: HashSet<(String, String)> = HashSet::with_capacity(keys.len());
+        let mut unique_keys: Vec<(String, String)> = Vec::with_capacity(keys.len());
+        for (platform, problem_key) in keys {
+            let p = platform.trim().to_ascii_lowercase();
+            let k = problem_key.trim().to_ascii_lowercase();
+            if p.is_empty() || k.is_empty() {
+                continue;
+            }
+            if seen.insert((p.clone(), k.clone())) {
+                unique_keys.push((p, k));
+            }
+        }
+
+        let mut out: HashMap<(String, String), CachedProblemMeta> =
+            HashMap::with_capacity(unique_keys.len());
+        if unique_keys.is_empty() {
+            return Ok(out);
+        }
+
+        for chunk in unique_keys.chunks(BATCH_META_CHUNK_SIZE) {
+            self.record_query();
+            let (values_sql, params) = build_pair_values_clause(chunk);
+            let sql = format!(
+                "SELECT platform, problem_key, title, url, raw_rating, normalized_rating, tags_json, updated_at
+                 FROM oj_problem_meta
+                 WHERE (LOWER(platform), LOWER(problem_key)) IN (VALUES {values_sql})"
+            );
+            let mut stmt = self.conn.prepare(&sql)?;
+            let rows = stmt.query_map(params_from_iter(params), map_problem_meta_row)?;
+            for row in rows {
+                let meta = row?;
+                let p = meta.platform.trim().to_ascii_lowercase();
+                let k = meta.problem_key.trim().to_ascii_lowercase();
+                if !p.is_empty() && !k.is_empty() {
+                    out.entry((p, k)).or_insert(meta);
+                }
+            }
+        }
+
+        let missing_keys: Vec<(String, String)> = unique_keys
+            .into_iter()
+            .filter(|key| !out.contains_key(key))
+            .collect();
+
+        for chunk in missing_keys.chunks(BATCH_META_CHUNK_SIZE) {
+            self.record_query();
+            let (values_sql, params) = build_pair_values_clause(chunk);
+            // Disqualify `idx_oj_submissions_submitted_at` / `idx_oj_submissions_platform_time`
+            // from satisfying `ORDER BY` so SQLite seeks `idx_oj_submissions_lower_pk` directly.
+            let sql = format!(
+                "SELECT platform, problem_key, problem_title, problem_url, raw_rating, normalized_rating, tags_json, submitted_at
+                 FROM oj_submissions
+                 WHERE (LOWER(platform), LOWER(problem_key)) IN (VALUES {values_sql})
+                 ORDER BY +submitted_at DESC, submission_id DESC"
+            );
+            let mut stmt = self.conn.prepare(&sql)?;
+            let rows = stmt.query_map(params_from_iter(params), map_submission_meta_row)?;
+            for row in rows {
+                let meta = row?;
+                let p = meta.platform.trim().to_ascii_lowercase();
+                let k = meta.problem_key.trim().to_ascii_lowercase();
+                if !p.is_empty() && !k.is_empty() {
+                    out.entry((p, k)).or_insert(meta);
+                }
+            }
+        }
+
+        Ok(out)
     }
 
     /// Loads all rows from `oj_problem_meta` in a single query, keyed by
@@ -992,20 +1048,7 @@ impl SyncDb {
             "SELECT platform, problem_key, title, url, raw_rating, normalized_rating, tags_json, updated_at
              FROM oj_problem_meta",
         )?;
-        let rows = stmt.query_map([], |row| {
-            let tags_json: String = row.get(6)?;
-            let tags = serde_json::from_str(&tags_json).unwrap_or_default();
-            Ok(CachedProblemMeta {
-                platform: row.get(0)?,
-                problem_key: row.get(1)?,
-                title: row.get(2)?,
-                url: row.get(3)?,
-                raw_rating: row.get(4)?,
-                normalized_rating: row.get(5)?,
-                tags,
-                updated_at: row.get(7)?,
-            })
-        })?;
+        let rows = stmt.query_map([], map_problem_meta_row)?;
         let mut out = HashMap::new();
         for row in rows {
             let meta = row?;
@@ -1419,6 +1462,50 @@ fn map_submission_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CachedSubmiss
     })
 }
 
+fn map_problem_meta_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CachedProblemMeta> {
+    let tags_json: String = row.get(6)?;
+    let tags = serde_json::from_str(&tags_json).unwrap_or_default();
+    Ok(CachedProblemMeta {
+        platform: row.get(0)?,
+        problem_key: row.get(1)?,
+        title: row.get(2)?,
+        url: row.get(3)?,
+        raw_rating: row.get(4)?,
+        normalized_rating: row.get(5)?,
+        tags,
+        updated_at: row.get(7)?,
+    })
+}
+
+fn map_submission_meta_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CachedProblemMeta> {
+    let tags_json: String = row.get(6)?;
+    let tags = serde_json::from_str(&tags_json).unwrap_or_default();
+    let submitted_at: i64 = row.get(7)?;
+    Ok(CachedProblemMeta {
+        platform: row.get(0)?,
+        problem_key: row.get(1)?,
+        title: row.get(2)?,
+        url: row.get(3)?,
+        raw_rating: row.get(4)?,
+        normalized_rating: row.get(5)?,
+        tags,
+        updated_at: crate::unix_secs_to_rfc3339_utc(submitted_at),
+    })
+}
+
+fn build_pair_values_clause(pairs: &[(String, String)]) -> (String, Vec<Value>) {
+    let mut placeholders = Vec::with_capacity(pairs.len());
+    let mut params = Vec::with_capacity(pairs.len() * 2);
+    for (idx, (p, k)) in pairs.iter().enumerate() {
+        let p_idx = idx * 2 + 1;
+        let k_idx = idx * 2 + 2;
+        placeholders.push(format!("(?{p_idx}, ?{k_idx})"));
+        params.push(Value::Text(p.clone()));
+        params.push(Value::Text(k.clone()));
+    }
+    (placeholders.join(", "), params)
+}
+
 fn build_submissions_where_clause(
     platform: Option<&str>,
     problem_key: Option<&str>,
@@ -1592,5 +1679,254 @@ mod read_only_tests {
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
         assert_eq!(version, SYNC_SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn lookup_problem_meta_batch_matches_single_lookup_and_handles_edge_cases() {
+        let mut db = SyncDb::open_in_memory().unwrap();
+
+        // Seed oj_submissions:
+        // - cf/1900A has a submission, then we upsert oj_problem_meta to verify meta wins.
+        // - atcoder/abc350_b has two submissions with different timestamps; we clear its
+        //   oj_problem_meta row to exercise the oj_submissions latest-timestamp fallback.
+        // - luogu/P1001 has a single submission (also cleared from oj_problem_meta).
+        db.upsert_submissions(
+            "codeforces",
+            &[OjSubmission {
+                submission_id: "10".into(),
+                handle: "alice".into(),
+                contest_id: Some("1900".into()),
+                problem_index: Some("A".into()),
+                problem_key: "1900A".into(),
+                problem_title: "Cover in Water (Sub)".into(),
+                problem_url: Some("https://codeforces.com/problemset/problem/1900/A".into()),
+                raw_rating: Some(900.0),
+                normalized_rating: Some(900),
+                tags: vec!["sub-tag".into()],
+                verdict: "AC".into(),
+                language: Some("C++".into()),
+                submitted_at: 5_000,
+            }],
+            "2026-06-10T01:00:00Z",
+        )
+        .unwrap();
+        db.upsert_submissions(
+            "atcoder",
+            &[
+                OjSubmission {
+                    submission_id: "20".into(),
+                    handle: "alice".into(),
+                    contest_id: Some("abc350".into()),
+                    problem_index: Some("B".into()),
+                    problem_key: "ABC350_B".into(),
+                    problem_title: "Dentist Aoki (Old)".into(),
+                    problem_url: Some("https://atcoder.jp/contests/abc350/tasks/abc350_b".into()),
+                    raw_rating: Some(400.0),
+                    normalized_rating: Some(400),
+                    tags: vec!["old".into()],
+                    verdict: "WA".into(),
+                    language: Some("C++".into()),
+                    submitted_at: 1_000,
+                },
+                OjSubmission {
+                    submission_id: "21".into(),
+                    handle: "alice".into(),
+                    contest_id: Some("abc350".into()),
+                    problem_index: Some("B".into()),
+                    problem_key: "abc350_b".into(),
+                    problem_title: "Dentist Aoki (Latest)".into(),
+                    problem_url: Some("https://atcoder.jp/contests/abc350/tasks/abc350_b".into()),
+                    raw_rating: Some(450.0),
+                    normalized_rating: Some(450),
+                    tags: vec!["latest".into()],
+                    verdict: "AC".into(),
+                    language: Some("C++".into()),
+                    submitted_at: 3_000,
+                },
+            ],
+            "2026-06-10T01:00:00Z",
+        )
+        .unwrap();
+        db.upsert_submissions(
+            "luogu",
+            &[OjSubmission {
+                submission_id: "30".into(),
+                handle: "alice".into(),
+                contest_id: None,
+                problem_index: None,
+                problem_key: "P1001".into(),
+                problem_title: "A+B Problem".into(),
+                problem_url: Some("https://www.luogu.com.cn/problem/P1001".into()),
+                raw_rating: Some(1.0),
+                normalized_rating: Some(800),
+                tags: vec!["math".into()],
+                verdict: "AC".into(),
+                language: Some("C++".into()),
+                submitted_at: 2_000,
+            }],
+            "2026-06-10T01:00:00Z",
+        )
+        .unwrap();
+
+        // Remove oj_problem_meta for submission-only fallback keys and seed distinct
+        // oj_problem_meta for cf/1900A so oj_problem_meta precedence is verified.
+        db.conn.execute("DELETE FROM oj_problem_meta", []).unwrap();
+        db.upsert_problem_meta(&CachedProblemMeta {
+            platform: "Codeforces".into(),
+            problem_key: "1900A".into(),
+            title: Some("Cover in Water (Meta)".into()),
+            url: Some("https://codeforces.com/problemset/problem/1900/A".into()),
+            raw_rating: Some(800),
+            normalized_rating: Some(800),
+            tags: vec!["greedy".into(), "implementation".into()],
+            updated_at: "2026-06-10T00:00:00Z".into(),
+        })
+        .unwrap();
+
+        // 1. Empty and whitespace-only inputs issue zero SQLite queries.
+        let q0 = db.query_count();
+        assert!(db.lookup_problem_meta_batch(&[]).unwrap().is_empty());
+        assert!(
+            db.lookup_problem_meta_batch(&[("", "1900A"), ("codeforces", "   ")])
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(db.query_count() - q0, 0);
+
+        // 2. Hit-only batch (all keys present in oj_problem_meta) issues only 1 SQLite query.
+        let q1 = db.query_count();
+        let meta_only = db
+            .lookup_problem_meta_batch(&[(" CODEFORCES ", "1900a"), ("codeforces", "1900A")])
+            .unwrap();
+        assert_eq!(db.query_count() - q1, 1);
+        assert_eq!(meta_only.len(), 1);
+        assert_eq!(
+            meta_only.get(&("codeforces".into(), "1900a".into())),
+            db.lookup_problem_meta("codeforces", "1900A")
+                .unwrap()
+                .as_ref()
+        );
+
+        // 3. Mixed hits, latest-submission fallbacks, mixed-case, duplicates, and misses:
+        //    must issue at most 2 SQLite queries and match single lookup_problem_meta exactly.
+        let probe_keys = [
+            ("CODEFORCES", "1900a"),
+            ("codeforces", "1900A"),
+            (" AtCoder ", "ABC350_B"),
+            ("atcoder", "abc350_b"),
+            ("LuOgU", "p1001"),
+            ("codeforces", "9999Z"),
+            ("", "ignored"),
+        ];
+        let q2 = db.query_count();
+        let batch = db.lookup_problem_meta_batch(&probe_keys).unwrap();
+        assert_eq!(db.query_count() - q2, 2);
+        assert_eq!(batch.len(), 3);
+
+        for (p, k) in [
+            ("codeforces", "1900A"),
+            ("atcoder", "abc350_b"),
+            ("luogu", "P1001"),
+            ("codeforces", "9999Z"),
+        ] {
+            let expected = db.lookup_problem_meta(p, k).unwrap();
+            let actual = batch.get(&(p.to_ascii_lowercase(), k.to_ascii_lowercase()));
+            assert_eq!(
+                actual,
+                expected.as_ref(),
+                "batch result must match single lookup for ({p}, {k})"
+            );
+        }
+        assert_eq!(
+            batch
+                .get(&("codeforces".into(), "1900a".into()))
+                .and_then(|m| m.title.as_deref()),
+            Some("Cover in Water (Meta)")
+        );
+        assert_eq!(
+            batch
+                .get(&("atcoder".into(), "abc350_b".into()))
+                .and_then(|m| m.title.as_deref()),
+            Some("Dentist Aoki (Latest)")
+        );
+    }
+
+    #[test]
+    fn lookup_problem_meta_batch_handles_multi_chunk_inputs() {
+        let mut db = SyncDb::open_in_memory().unwrap();
+        let total = 450usize; // > 2 chunks of 200 pairs
+
+        let mut subs = Vec::new();
+        for i in 0..total {
+            let key = format!("P{:04}", i);
+            if i % 2 == 0 {
+                db.upsert_problem_meta(&CachedProblemMeta {
+                    platform: "codeforces".into(),
+                    problem_key: key.clone(),
+                    title: Some(format!("Meta Title {i}")),
+                    url: None,
+                    raw_rating: Some(1000 + i as i64),
+                    normalized_rating: None,
+                    tags: vec![],
+                    updated_at: "2026-06-10T00:00:00Z".into(),
+                })
+                .unwrap();
+            } else {
+                subs.push(OjSubmission {
+                    submission_id: format!("sub-{i}"),
+                    handle: "alice".into(),
+                    contest_id: None,
+                    problem_index: None,
+                    problem_key: key,
+                    problem_title: format!("Sub Title {i}"),
+                    problem_url: None,
+                    raw_rating: Some((1000 + i) as f64),
+                    normalized_rating: None,
+                    tags: vec![],
+                    verdict: "AC".into(),
+                    language: None,
+                    submitted_at: 10_000 + i as i64,
+                });
+            }
+        }
+        db.upsert_submissions("codeforces", &subs, "2026-06-10T00:00:00Z")
+            .unwrap();
+        // Keep only even keys in oj_problem_meta so odd keys exercise multi-chunk oj_submissions fallback.
+        for i in (1..total).step_by(2) {
+            let key = format!("P{:04}", i);
+            db.conn
+                .execute(
+                    "DELETE FROM oj_problem_meta WHERE LOWER(platform) = 'codeforces' AND LOWER(problem_key) = LOWER(?1)",
+                    params![key],
+                )
+                .unwrap();
+        }
+
+        let owned_keys: Vec<(String, String)> = (0..total)
+            .map(|i| ("Codeforces".to_owned(), format!("p{:04}", i)))
+            .collect();
+        let ref_keys: Vec<(&str, &str)> = owned_keys
+            .iter()
+            .map(|(p, k)| (p.as_str(), k.as_str()))
+            .collect();
+
+        let q0 = db.query_count();
+        let batch = db.lookup_problem_meta_batch(&ref_keys).unwrap();
+        let q_delta = db.query_count() - q0;
+        // 450 unique keys -> 3 chunks on oj_problem_meta + 225 missing keys -> 2 chunks on oj_submissions = 5 queries.
+        assert_eq!(q_delta, 5);
+        assert_eq!(batch.len(), total);
+
+        for i in [0usize, 1, 199, 200, 201, 448, 449] {
+            let key = format!("p{:04}", i);
+            let meta = batch.get(&("codeforces".into(), key)).unwrap();
+            let expected_title = if i % 2 == 0 {
+                format!("Meta Title {i}")
+            } else {
+                format!("Sub Title {i}")
+            };
+            assert_eq!(meta.title.as_deref(), Some(expected_title.as_str()));
+            assert_eq!(meta.raw_rating, Some(1000 + i as i64));
+        }
     }
 }
