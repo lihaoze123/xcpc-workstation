@@ -229,18 +229,35 @@ impl AppController {
 
     /// Opens the workspace at `path` instead.
     pub fn open_workspace(&self, path: String, read_only: bool) -> WorkspaceInfo {
+        let token = self.state.begin_workspace_transition();
+        Self::open_workspace_with_token(&self.state, &self.generation, path, read_only, token)
+    }
+
+    /// Token-guarded variant of [`Self::open_workspace`] for worker-thread offloading.
+    pub fn open_workspace_with_token(
+        state: &State,
+        generation: &AtomicU64,
+        path: String,
+        read_only: bool,
+        token: u64,
+    ) -> WorkspaceInfo {
+        if !state.is_workspace_transition_current(token) {
+            return state.info();
+        }
         match Workspace::open(&path, read_only) {
             Ok(ws) => {
-                let info = self.switch(ws);
-                xcpc_trace::log_info(
-                    "desktop",
-                    format!("Opened workspace: {}", info.root),
-                    Some(serde_json::json!({
-                        "problems": info.problems.len(),
-                        "contests": info.contests.len(),
-                        "readOnly": info.read_only,
-                    })),
-                );
+                let info = Self::switch_with_token(state, generation, ws, token);
+                if state.is_workspace_transition_current(token) {
+                    xcpc_trace::log_info(
+                        "desktop",
+                        format!("Opened workspace: {}", info.root),
+                        Some(serde_json::json!({
+                            "problems": info.problems.len(),
+                            "contests": info.contests.len(),
+                            "readOnly": info.read_only,
+                        })),
+                    );
+                }
                 info
             }
             Err(e) => {
@@ -269,11 +286,26 @@ impl AppController {
     /// Initializes a new XCPC workspace at `path` (creating `workspace.toml`, `problems/`,
     /// `contests/`, `.gitignore`, and a static `AGENTS.md` if absent) and switches to it.
     pub fn init_workspace(&self, path: String, template: Option<String>) -> WorkspaceInfo {
+        let token = self.state.begin_workspace_transition();
+        Self::init_workspace_with_token(&self.state, &self.generation, path, template, token)
+    }
+
+    /// Token-guarded variant of [`Self::init_workspace`] for worker-thread offloading.
+    pub fn init_workspace_with_token(
+        state: &State,
+        generation: &AtomicU64,
+        path: String,
+        template: Option<String>,
+        token: u64,
+    ) -> WorkspaceInfo {
+        if !state.is_workspace_transition_current(token) {
+            return state.info();
+        }
         match xcpc_storage::init_workspace_with_template(&path, template.as_deref()) {
-            Ok(ws) => self.switch(ws),
+            Ok(ws) => Self::switch_with_token(state, generation, ws, token),
             Err(e) => WorkspaceInfo {
                 error: Some(e.human_message()),
-                ..self.workspace()
+                ..state.info()
             },
         }
     }
@@ -281,17 +313,42 @@ impl AppController {
     /// Initializes a training-first workspace at `path` without pre-creating empty
     /// `problems/` or `contests/` directories, and switches to it.
     pub fn init_training_workspace(&self, path: String, template: Option<String>) -> WorkspaceInfo {
+        let token = self.state.begin_workspace_transition();
+        Self::init_training_workspace_with_token(
+            &self.state,
+            &self.generation,
+            path,
+            template,
+            token,
+        )
+    }
+
+    /// Token-guarded variant of [`Self::init_training_workspace`] for worker-thread offloading.
+    pub fn init_training_workspace_with_token(
+        state: &State,
+        generation: &AtomicU64,
+        path: String,
+        template: Option<String>,
+        token: u64,
+    ) -> WorkspaceInfo {
+        if !state.is_workspace_transition_current(token) {
+            return state.info();
+        }
         match xcpc_storage::init_training_workspace(&path, template.as_deref()) {
-            Ok(ws) => self.switch(ws),
+            Ok(ws) => Self::switch_with_token(state, generation, ws, token),
             Err(e) => WorkspaceInfo {
                 error: Some(e.human_message()),
-                ..self.workspace()
+                ..state.info()
             },
         }
     }
 
     /// Default path for the one-click personal training workspace (`~/XCPC`).
     pub fn default_personal_workspace_dir(&self) -> String {
+        Self::default_personal_workspace_dir_path()
+    }
+
+    fn default_personal_workspace_dir_path() -> String {
         let base = std::env::var_os("HOME")
             .or_else(|| std::env::var_os("USERPROFILE"))
             .map(std::path::PathBuf::from)
@@ -302,12 +359,25 @@ impl AppController {
     /// Opens `~/XCPC` if it is already an XCPC workspace, or initializes it as a
     /// training-first workspace and switches to it.
     pub fn quick_start_personal_workspace(&self) -> WorkspaceInfo {
-        let dir = self.default_personal_workspace_dir();
+        let token = self.state.begin_workspace_transition();
+        Self::quick_start_personal_workspace_with_token(&self.state, &self.generation, token)
+    }
+
+    /// Token-guarded variant of [`Self::quick_start_personal_workspace`] for worker-thread offloading.
+    pub fn quick_start_personal_workspace_with_token(
+        state: &State,
+        generation: &AtomicU64,
+        token: u64,
+    ) -> WorkspaceInfo {
+        if !state.is_workspace_transition_current(token) {
+            return state.info();
+        }
+        let dir = Self::default_personal_workspace_dir_path();
         let p = std::path::Path::new(&dir);
         if p.join("workspace.toml").is_file() {
-            return self.open_workspace(dir, false);
+            return Self::open_workspace_with_token(state, generation, dir, false, token);
         }
-        self.init_training_workspace(dir, None)
+        Self::init_training_workspace_with_token(state, generation, dir, None, token)
     }
 
     /// Initializes the built-in example workspace in a new or empty directory
@@ -319,6 +389,29 @@ impl AppController {
         template: Option<String>,
         language: Option<String>,
     ) -> WorkspaceInfo {
+        let token = self.state.begin_workspace_transition();
+        Self::init_example_workspace_with_token(
+            &self.state,
+            &self.generation,
+            dir,
+            template,
+            language,
+            token,
+        )
+    }
+
+    /// Token-guarded variant of [`Self::init_example_workspace`] for worker-thread offloading.
+    pub fn init_example_workspace_with_token(
+        state: &State,
+        generation: &AtomicU64,
+        dir: String,
+        template: Option<String>,
+        language: Option<String>,
+        token: u64,
+    ) -> WorkspaceInfo {
+        if !state.is_workspace_transition_current(token) {
+            return state.info();
+        }
         let lang = parse_example_language(language.as_deref());
         // A failed check must leave the current workspace and target untouched.
         let error = match std::fs::read_dir(&dir) {
@@ -338,14 +431,14 @@ impl AppController {
         if error.is_some() {
             return WorkspaceInfo {
                 error,
-                ..self.workspace()
+                ..state.info()
             };
         }
         match xcpc_storage::init_example_workspace_with_options(&dir, template.as_deref(), lang) {
-            Ok(ws) => self.switch(ws),
+            Ok(ws) => Self::switch_with_token(state, generation, ws, token),
             Err(e) => WorkspaceInfo {
                 error: Some(e.human_message()),
-                ..self.workspace()
+                ..state.info()
             },
         }
     }
@@ -367,10 +460,22 @@ impl AppController {
 
     /// Closes the currently active workspace and returns the empty [`WorkspaceInfo`].
     pub fn close_workspace(&self) -> WorkspaceInfo {
-        self.generation.fetch_add(1, Ordering::AcqRel);
-        let old_watcher = self.state.close_workspace();
+        let token = self.state.begin_workspace_transition();
+        Self::close_workspace_with_token(&self.state, &self.generation, token)
+    }
+
+    /// Token-guarded variant of [`Self::close_workspace`] for worker-thread offloading.
+    pub fn close_workspace_with_token(
+        state: &State,
+        generation: &AtomicU64,
+        token: u64,
+    ) -> WorkspaceInfo {
+        if state.is_workspace_transition_current(token) {
+            generation.fetch_add(1, Ordering::AcqRel);
+        }
+        let old_watcher = state.close_workspace_with_token(token);
         drop(old_watcher);
-        self.workspace()
+        state.info()
     }
 
     /// Generates the ready-to-paste JSON snippet for configuring `xcpc mcp` against the
@@ -2576,10 +2681,23 @@ impl AppController {
     /// Makes `ws` the active workspace: cancels in-flight renders, swaps watcher outside
     /// the mutex, refreshes the index, and returns the new [`WorkspaceInfo`].
     pub fn switch(&self, ws: Workspace) -> WorkspaceInfo {
-        self.generation.fetch_add(1, Ordering::AcqRel);
-        let old_watcher = self.state.install_workspace(ws);
+        let token = self.state.begin_workspace_transition();
+        Self::switch_with_token(&self.state, &self.generation, ws, token)
+    }
+
+    /// Token-guarded variant of [`Self::switch`] for worker-thread offloading.
+    pub fn switch_with_token(
+        state: &State,
+        generation: &AtomicU64,
+        ws: Workspace,
+        token: u64,
+    ) -> WorkspaceInfo {
+        if state.is_workspace_transition_current(token) {
+            generation.fetch_add(1, Ordering::AcqRel);
+        }
+        let old_watcher = state.install_workspace_with_token(ws, token);
         drop(old_watcher);
-        self.workspace()
+        state.info()
     }
 }
 

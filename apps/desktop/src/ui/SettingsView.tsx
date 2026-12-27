@@ -513,8 +513,8 @@ function WorkspacePane(props: { active: boolean }) {
                   label={t("brand.quickStart")}
                   variant="primary"
                   size="sm"
-                  onPress={() => {
-                    const res = quickStartPersonalWorkspace();
+                  onPress={async () => {
+                    const res = await quickStartPersonalWorkspace();
                     if (res.ok && res.hidAuthoring) {
                       showToast({ tone: "info", text: t("newWorkspace.authoringHiddenHint") });
                     }
@@ -533,7 +533,7 @@ function WorkspacePane(props: { active: boolean }) {
             trailing={
               <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
                 <Btn label={t("common.revealInFolder")} icon="folderOpen" onPress={() => void reveal()} />
-                <Btn testID="settings-close-workspace" label={t("settings.workspace.close")} onPress={() => closeWorkspace()} />
+                <Btn testID="settings-close-workspace" label={t("settings.workspace.close")} onPress={() => void closeWorkspace()} />
               </View>
             }
           >
@@ -604,7 +604,7 @@ function WorkspacePane(props: { active: boolean }) {
                     }}
                   >
                     <View
-                      onPress={() => openRecent(path())}
+                      onPress={() => void openRecent(path())}
                       class={`active:bg-accent ${FOCUS_RING}`}
                       style={{
                         flex: 1,
@@ -668,7 +668,7 @@ function WorkspacePane(props: { active: boolean }) {
               testID="settings-init-non-empty-folder-confirm"
               variant="primary"
               label={t("dialog.initNonEmptyFolder.confirm")}
-              onPress={confirmInitPendingFolder}
+              onPress={() => void confirmInitPendingFolder()}
             />
           </View>
         </View>

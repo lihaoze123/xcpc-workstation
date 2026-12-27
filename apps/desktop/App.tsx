@@ -325,11 +325,11 @@ function App() {
   });
 
   const onWorkspaceAction = (id: string) => {
-    if (id.startsWith("recent:")) openRecent(id.slice("recent:".length));
+    if (id.startsWith("recent:")) void openRecent(id.slice("recent:".length));
     else if (id === "open") void pickWorkspace();
     else if (id === "new") requestNewWorkspace();
     else if (id === "reveal" && info().root) void preview.revealInFolder(info().root);
-    else if (id === "close") closeWorkspace();
+    else if (id === "close") void closeWorkspace();
   };
 
   const shell = (

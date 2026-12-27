@@ -10,7 +10,20 @@ import { locale, t } from "./i18n";
 import { Btn, FieldLabel, FOCUS_RING, IconBtn, Segmented, tip, TruncText } from "./kit";
 import { abbreviateHome } from "./logic";
 import { Modal } from "./Modal";
-import { adoptNewWorkspace, canHideSpace, goAuthoring, goSpace, guardWorkspaceTransition, openExampleContest, preview, setSpaceHidden, spaceHidden } from "./store";
+import {
+  adoptNewWorkspace,
+  beginWorkspaceTransition,
+  canHideSpace,
+  finishWorkspaceTransition,
+  goAuthoring,
+  goSpace,
+  guardWorkspaceTransition,
+  isLatestWorkspaceTransition,
+  openExampleContest,
+  preview,
+  setSpaceHidden,
+  spaceHidden,
+} from "./store";
 import { showToast } from "./Toast";
 import { WorkspaceSkillsRow } from "./WorkspaceSkillsRow";
 import { MONO } from "./theme";
@@ -84,7 +97,7 @@ export function NewWorkspaceModal(props: { open: boolean; onClose: () => void; i
     }
   };
 
-  const submit = () => {
+  const submit = async () => {
     if (!canSubmit()) return;
     const base = parentDir().trim();
     const rawName = workspaceName().trim();
@@ -105,13 +118,20 @@ export function NewWorkspaceModal(props: { open: boolean; onClose: () => void; i
         err.set(t("workspace.transitionBlocked"));
         return;
       }
-      const res = example
-        ? preview.initExampleWorkspace(targetPath, template, locale())
-        : intent() === "training"
-          ? preview.initTrainingWorkspace(targetPath, null)
-          : preview.initWorkspace(targetPath, template);
+      const seq = beginWorkspaceTransition();
+      let res;
+      try {
+        res = example
+          ? await preview.initExampleWorkspace(targetPath, template, locale())
+          : intent() === "training"
+            ? await preview.initTrainingWorkspace(targetPath, null)
+            : await preview.initWorkspace(targetPath, template);
+      } finally {
+        finishWorkspaceTransition();
+      }
+      if (!isLatestWorkspaceTransition(seq)) return;
       // Initialization failures can carry the previous workspace's non-empty root.
-      if (res.error || !res.root || !adoptNewWorkspace(res)) {
+      if (res.error || !res.root || !adoptNewWorkspace(res, seq)) {
         err.set(res.error || t("ctx.newWorkspace"));
         return;
       }

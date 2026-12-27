@@ -1258,6 +1258,26 @@ function adopt(next: WorkspaceInfo, failContext: string) {
 /** Non-empty non-workspace folder awaiting user confirmation before initialization (D6). */
 export const pendingInitFolder = signal<string | undefined>(undefined);
 
+let workspaceTransitionSeq = 0;
+let workspaceTransitionInFlight = 0;
+
+/** Allocates a monotonic sequence token for an async workspace lifecycle request so latest wins. */
+export function beginWorkspaceTransition(): number {
+  workspaceTransitionSeq += 1;
+  workspaceTransitionInFlight += 1;
+  return workspaceTransitionSeq;
+}
+
+/** Marks an in-flight workspace lifecycle request as settled. */
+export function finishWorkspaceTransition(): void {
+  workspaceTransitionInFlight = Math.max(0, workspaceTransitionInFlight - 1);
+}
+
+/** Returns true when `seq` is still the latest workspace lifecycle request. */
+export function isLatestWorkspaceTransition(seq: number): boolean {
+  return seq === workspaceTransitionSeq;
+}
+
 /** Unified "Open Folder…" flow (D6):
  *  - Existing workspace (`workspace.toml` present) → open directly.
  *  - Empty directory → initialize silently & open.
@@ -1275,14 +1295,28 @@ export async function openFolder() {
   }
   if (picked.isWorkspace && picked.workspaceRoot) {
     if (!guardWorkspaceTransition()) return;
-    adopt(preview.openWorkspace(picked.workspaceRoot, false), t("ctx.openWorkspace"));
+    const seq = beginWorkspaceTransition();
+    try {
+      const next = await preview.openWorkspace(picked.workspaceRoot, false);
+      if (!isLatestWorkspaceTransition(seq)) return;
+      adopt(next, t("ctx.openWorkspace"));
+    } finally {
+      finishWorkspaceTransition();
+    }
     return;
   }
   const inspect = (preview as { inspectFolder?: (path: string) => string }).inspectFolder;
   const kind = typeof inspect === "function" ? inspect.call(preview, picked.path) : "empty";
   if (kind === "workspace") {
     if (!guardWorkspaceTransition()) return;
-    adopt(preview.openWorkspace(picked.path, false), t("ctx.openWorkspace"));
+    const seq = beginWorkspaceTransition();
+    try {
+      const next = await preview.openWorkspace(picked.path, false);
+      if (!isLatestWorkspaceTransition(seq)) return;
+      adopt(next, t("ctx.openWorkspace"));
+    } finally {
+      finishWorkspaceTransition();
+    }
     return;
   }
   if (kind === "non_empty") {
@@ -1290,16 +1324,30 @@ export async function openFolder() {
     return;
   }
   if (!guardWorkspaceTransition()) return;
-  adopt(preview.initWorkspace(picked.path, null), t("ctx.newWorkspace"));
+  const seq = beginWorkspaceTransition();
+  try {
+    const next = await preview.initWorkspace(picked.path, null);
+    if (!isLatestWorkspaceTransition(seq)) return;
+    adopt(next, t("ctx.newWorkspace"));
+  } finally {
+    finishWorkspaceTransition();
+  }
 }
 
 /** Confirms initializing the pending non-empty directory as a new workspace (D6). */
-export function confirmInitPendingFolder() {
+export async function confirmInitPendingFolder() {
   const dir = pendingInitFolder();
   pendingInitFolder.set(undefined);
   if (!dir) return;
   if (!guardWorkspaceTransition()) return;
-  adopt(preview.initWorkspace(dir, null), t("ctx.newWorkspace"));
+  const seq = beginWorkspaceTransition();
+  try {
+    const next = await preview.initWorkspace(dir, null);
+    if (!isLatestWorkspaceTransition(seq)) return;
+    adopt(next, t("ctx.newWorkspace"));
+  } finally {
+    finishWorkspaceTransition();
+  }
 }
 
 /** Dismisses the non-empty folder initialization confirmation dialog (D6). */
@@ -1325,14 +1373,28 @@ export async function newWorkspace(template?: string, opts?: { initialSpace?: Sp
   }
   if (picked.isWorkspace && picked.workspaceRoot) {
     if (!guardWorkspaceTransition()) return;
-    if (adopt(preview.openWorkspace(picked.workspaceRoot, false), t("ctx.openWorkspace")) && opts?.initialSpace) {
-      goSpace(opts.initialSpace);
+    const seq = beginWorkspaceTransition();
+    try {
+      const next = await preview.openWorkspace(picked.workspaceRoot, false);
+      if (!isLatestWorkspaceTransition(seq)) return;
+      if (adopt(next, t("ctx.openWorkspace")) && opts?.initialSpace) {
+        goSpace(opts.initialSpace);
+      }
+    } finally {
+      finishWorkspaceTransition();
     }
     return;
   }
   if (!guardWorkspaceTransition()) return;
-  if (adopt(preview.initWorkspace(picked.path, template ?? null), t("ctx.newWorkspace")) && opts?.initialSpace) {
-    goSpace(opts.initialSpace);
+  const seq = beginWorkspaceTransition();
+  try {
+    const next = await preview.initWorkspace(picked.path, template ?? null);
+    if (!isLatestWorkspaceTransition(seq)) return;
+    if (adopt(next, t("ctx.newWorkspace")) && opts?.initialSpace) {
+      goSpace(opts.initialSpace);
+    }
+  } finally {
+    finishWorkspaceTransition();
   }
 }
 
@@ -1346,14 +1408,23 @@ export function defaultPersonalWorkspaceDir(): string {
 }
 
 /** Opens or initializes the default personal training workspace (`~/XCPC`) in one click. */
-export function quickStartPersonalWorkspace(): { ok: boolean; hidAuthoring: boolean } {
+export async function quickStartPersonalWorkspace(): Promise<{ ok: boolean; hidAuthoring: boolean }> {
   if (typeof preview.quickStartPersonalWorkspace !== "function") {
     return { ok: false, hidAuthoring: false };
   }
   if (!guardWorkspaceTransition()) {
     return { ok: false, hidAuthoring: false };
   }
-  const next = preview.quickStartPersonalWorkspace();
+  const seq = beginWorkspaceTransition();
+  let next: WorkspaceInfo;
+  try {
+    next = await preview.quickStartPersonalWorkspace();
+  } finally {
+    finishWorkspaceTransition();
+  }
+  if (!isLatestWorkspaceTransition(seq)) {
+    return { ok: false, hidAuthoring: false };
+  }
   if (!adopt(next, t("ctx.newWorkspace"))) {
     return { ok: false, hidAuthoring: false };
   }
@@ -1369,10 +1440,17 @@ export function quickStartPersonalWorkspace(): { ok: boolean; hidAuthoring: bool
 }
 
 /** Opens a workspace from the recent list. */
-export function openRecent(path: string) {
-  if (path === info().root) return;
+export async function openRecent(path: string) {
+  if (path === info().root && workspaceTransitionInFlight === 0) return;
   if (!guardWorkspaceTransition()) return;
-  adopt(preview.openWorkspace(path, false), t("ctx.openWorkspace"));
+  const seq = beginWorkspaceTransition();
+  try {
+    const next = await preview.openWorkspace(path, false);
+    if (!isLatestWorkspaceTransition(seq)) return;
+    adopt(next, t("ctx.openWorkspace"));
+  } finally {
+    finishWorkspaceTransition();
+  }
 }
 
 /** Removes a workspace from the recent list without touching any files on disk. */
@@ -1386,12 +1464,19 @@ export function removeRecentWorkspace(path: string): string[] {
 }
 
 /** Closes the currently active workspace, returning to the brand page without deleting files. */
-export function closeWorkspace() {
-  if (!info().root) return;
+export async function closeWorkspace() {
+  if (!info().root && workspaceTransitionInFlight === 0) return;
   if (!guardWorkspaceTransition()) return;
-  const next = typeof preview.closeWorkspace === "function"
-    ? preview.closeWorkspace()
-    : { ...info(), root: "", readOnly: false, problems: [], contests: [], groups: [], error: undefined };
+  const seq = beginWorkspaceTransition();
+  let next: WorkspaceInfo;
+  try {
+    next = typeof preview.closeWorkspace === "function"
+      ? await preview.closeWorkspace()
+      : { ...info(), root: "", readOnly: false, problems: [], contests: [], error: undefined };
+  } finally {
+    finishWorkspaceTransition();
+  }
+  if (!isLatestWorkspaceTransition(seq)) return;
   batch(() => {
     openError.set(undefined);
     importWarnings.set(undefined);
@@ -1419,7 +1504,8 @@ export function closeWorkspace() {
 }
 
 /** The native initializer has already switched workspaces. Adopt its snapshot once. */
-export function adoptNewWorkspace(next: WorkspaceInfo) {
+export function adoptNewWorkspace(next: WorkspaceInfo, seq?: number) {
+  if (seq !== undefined && !isLatestWorkspaceTransition(seq)) return false;
   return adopt(next, t("ctx.newWorkspace"));
 }
 

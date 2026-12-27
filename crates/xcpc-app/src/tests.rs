@@ -6023,3 +6023,153 @@ fn desktop_snippet_status_and_strict_trd_freeze_use_cxx_override() {
     );
     assert_eq!(blocked.code.as_deref(), Some("trd_freeze_blocked"));
 }
+
+#[test]
+fn workspace_transition_token_prevents_stale_install_and_close_overwrites() {
+    let data = TempDir::new("ws-transition-token-data");
+    let ws_a_dir = TempDir::new("ws-transition-token-a");
+    let ws_b_dir = TempDir::new("ws-transition-token-b");
+    let ws_a = xcpc_storage::init_workspace_with_template(&ws_a_dir.0, None).unwrap();
+    let ws_b = xcpc_storage::init_workspace_with_template(&ws_b_dir.0, None).unwrap();
+    let root_a = ws_a.root().to_path_buf();
+    let root_b = ws_b.root().to_path_buf();
+
+    let app = Preview::new(Some(data.0.display().to_string()));
+
+    // Allocate token 1 (ws_a) then token 2 (ws_b) before either installs.
+    let token_a = app.state.begin_workspace_transition();
+    let token_b = app.state.begin_workspace_transition();
+    assert!(token_b > token_a);
+
+    // Token 2 (ws_b) installs first.
+    let old_b = app.state.install_workspace_with_token(ws_b, token_b);
+    drop(old_b);
+    assert_eq!(
+        app.state.workspace_root().as_deref(),
+        Some(root_b.as_path())
+    );
+    let session_b = app.state.watch_session().expect("ws_b watch session");
+
+    // Stale token 1 (ws_a) arrives late: must NOT overwrite ws_b or its watch session,
+    // and must return None (dropping any newly created watcher cleanly outside the lock).
+    let old_a = app.state.install_workspace_with_token(ws_a, token_a);
+    assert!(
+        old_a.is_none(),
+        "stale install must not displace active watcher"
+    );
+    assert_eq!(
+        app.state.workspace_root().as_deref(),
+        Some(root_b.as_path())
+    );
+    let session_after_stale = app
+        .state
+        .watch_session()
+        .expect("ws_b watch session preserved");
+    assert_eq!(session_after_stale.id, session_b.id);
+    assert_eq!(
+        app.state.recent_workspaces().first().map(String::as_str),
+        Some(root_b.to_string_lossy().as_ref())
+    );
+
+    // Stale close with token_a must NOT close ws_b.
+    let stale_close = app.state.close_workspace_with_token(token_a);
+    assert!(stale_close.is_none());
+    assert_eq!(
+        app.state.workspace_root().as_deref(),
+        Some(root_b.as_path())
+    );
+
+    // Newer close with token 3 closes ws_b cleanly.
+    let token_close = app.state.begin_workspace_transition();
+    let closed_watcher = app.state.close_workspace_with_token(token_close);
+    assert!(closed_watcher.is_some());
+    drop(closed_watcher);
+    assert!(app.state.workspace_root().is_none());
+    assert!(app.state.watch_session().is_none());
+
+    // Opening ws_a with a newer token 4 succeeds even after a close.
+    let token_a2 = app.state.begin_workspace_transition();
+    let info_a2 = Preview::open_workspace_with_token(
+        &app.state,
+        &app.generation,
+        root_a.display().to_string(),
+        false,
+        token_a2,
+    );
+    assert!(info_a2.error.is_none());
+    assert_eq!(
+        app.state.workspace_root().as_deref(),
+        Some(root_a.as_path())
+    );
+}
+
+#[test]
+fn concurrent_workspace_transitions_always_converge_to_latest_token() {
+    use std::sync::Arc;
+    let data = TempDir::new("ws-transition-race-data");
+    let ws_a_dir = TempDir::new("ws-transition-race-a");
+    let ws_b_dir = TempDir::new("ws-transition-race-b");
+    let ws_a = xcpc_storage::init_workspace_with_template(&ws_a_dir.0, None).unwrap();
+    let ws_b = xcpc_storage::init_workspace_with_template(&ws_b_dir.0, None).unwrap();
+    let root_a = ws_a.root().to_path_buf();
+    let root_b = ws_b.root().to_path_buf();
+    drop(ws_a);
+    drop(ws_b);
+
+    let app = Preview::new(Some(data.0.display().to_string()));
+
+    // Run multiple overlapping open/open and open/close races across worker threads.
+    for round in 0..8 {
+        let barrier = Arc::new(std::sync::Barrier::new(2));
+        let token_first = app.state.begin_workspace_transition();
+        let token_second = app.state.begin_workspace_transition();
+
+        let state1 = Arc::clone(&app.state);
+        let gen1 = Arc::clone(&app.generation);
+        let b1 = Arc::clone(&barrier);
+        let path_a = root_a.display().to_string();
+
+        let state2 = Arc::clone(&app.state);
+        let gen2 = Arc::clone(&app.generation);
+        let b2 = Arc::clone(&barrier);
+        let path_b = root_b.display().to_string();
+
+        let expect_close = round % 2 == 1;
+        let t1 = std::thread::spawn(move || {
+            b1.wait();
+            Preview::open_workspace_with_token(&state1, &gen1, path_a, false, token_first)
+        });
+        let t2 = std::thread::spawn(move || {
+            b2.wait();
+            if expect_close {
+                Preview::close_workspace_with_token(&state2, &gen2, token_second)
+            } else {
+                Preview::open_workspace_with_token(&state2, &gen2, path_b, false, token_second)
+            }
+        });
+
+        let _ = t1.join().unwrap();
+        let _ = t2.join().unwrap();
+
+        if expect_close {
+            assert!(
+                app.state.workspace_root().is_none(),
+                "round {round}: latest close must win"
+            );
+            assert!(
+                app.state.watch_session().is_none(),
+                "round {round}: no watcher session should remain after close"
+            );
+        } else {
+            assert_eq!(
+                app.state.workspace_root().as_deref(),
+                Some(root_b.as_path()),
+                "round {round}: latest open (ws_b) must win"
+            );
+            assert!(
+                app.state.watch_session().is_some(),
+                "round {round}: winning open must have an active watcher session"
+            );
+        }
+    }
+}
