@@ -1486,3 +1486,243 @@ fn sync_500_files_on_disk_performance_check() {
         initial.elapsed_ms, force_resync.elapsed_ms
     );
 }
+
+#[test]
+fn concurrent_kpack_imports_succeed_without_race() {
+    use std::path::PathBuf;
+    use std::sync::{Arc, Barrier};
+    use std::thread;
+
+    let dir = TempDir::new().unwrap();
+    let src_dir = dir.path().join("src_pack");
+    let out_dir = dir.path().join("out");
+    let target_packs_dir = dir.path().join("wiki_packs");
+    fs::create_dir_all(src_dir.join("docs/ds/images")).unwrap();
+    fs::write(
+        src_dir.join("pack.toml"),
+        r#"
+pack_id = "concurrent-pack"
+name = "Concurrent Pack"
+version = "1.0.0"
+license = "MIT"
+docs_dir = "docs"
+"#,
+    )
+    .unwrap();
+    fs::write(src_dir.join("docs/ds/seg.md"), "# Segment Tree\n\nBody.\n").unwrap();
+
+    // Incompressible bitmap to trigger companion media split so auto-overlay is also exercised.
+    let mut big_png = Vec::with_capacity(10_000);
+    let mut x: u32 = 0xCAFE_BABE;
+    for _ in 0..10_000 {
+        x = x.wrapping_mul(1664525).wrapping_add(1013904223);
+        big_png.push((x >> 24) as u8);
+    }
+    fs::write(src_dir.join("docs/ds/images/big.png"), &big_png).unwrap();
+
+    let rep = build_kpack_with_limit(&src_dir, &out_dir, 4096).unwrap();
+    assert!(rep.media_archive.is_some());
+
+    let main_archive = PathBuf::from(&rep.main_archive);
+    let workers = 6usize;
+    let barrier = Arc::new(Barrier::new(workers));
+    let mut handles = Vec::with_capacity(workers);
+
+    for _ in 0..workers {
+        let b = Arc::clone(&barrier);
+        let archive = main_archive.clone();
+        let target = target_packs_dir.clone();
+        handles.push(thread::spawn(move || {
+            b.wait();
+            import_kpack(&archive, &target)
+        }));
+    }
+
+    for h in handles {
+        let (manifest, dest_dir) = h.join().unwrap().unwrap();
+        assert_eq!(manifest.pack_id, "concurrent-pack");
+        assert_eq!(dest_dir, target_packs_dir.join("concurrent-pack"));
+    }
+
+    let installed = target_packs_dir.join("concurrent-pack");
+    assert_eq!(
+        fs::read_to_string(installed.join("docs/ds/seg.md")).unwrap(),
+        "# Segment Tree\n\nBody.\n"
+    );
+    assert_eq!(
+        fs::read(installed.join("docs/ds/images/big.png")).unwrap(),
+        big_png
+    );
+
+    // No staging or backup directories should remain; only the pack dir and its lock file.
+    let entries: Vec<String> = fs::read_dir(&target_packs_dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+        .collect();
+    for name in &entries {
+        assert!(
+            name == "concurrent-pack" || name == ".concurrent-pack.lock",
+            "unexpected leftover entry in target_packs_dir: {name}"
+        );
+    }
+}
+
+#[test]
+fn kpack_swap_failure_restores_existing_pack() {
+    use crate::wiki_kpack::swap_staged_dir_with_rename;
+
+    let dir = TempDir::new().unwrap();
+    let target_packs_dir = dir.path().join("wiki_packs");
+    let dest_dir = target_packs_dir.join("rollback-pack");
+    fs::create_dir_all(dest_dir.join("docs")).unwrap();
+    fs::write(dest_dir.join("docs/page.md"), "v1 content").unwrap();
+
+    let stage_dir = tempfile::Builder::new()
+        .prefix(".kpack-stage-")
+        .tempdir_in(&target_packs_dir)
+        .unwrap();
+    fs::create_dir_all(stage_dir.path().join("docs")).unwrap();
+    fs::write(stage_dir.path().join("docs/page.md"), "v2 content").unwrap();
+
+    let err = swap_staged_dir_with_rename(
+        stage_dir,
+        &dest_dir,
+        &target_packs_dir,
+        "rollback-pack",
+        |_src, _dst| Err(std::io::Error::other("injected rename failure")),
+    );
+    assert!(err.is_err());
+
+    // Original v1 installation must be completely restored.
+    assert_eq!(
+        fs::read_to_string(dest_dir.join("docs/page.md")).unwrap(),
+        "v1 content"
+    );
+
+    // No staging or backup directories may be left behind.
+    let entries: Vec<String> = fs::read_dir(&target_packs_dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+        .collect();
+    assert_eq!(entries, vec!["rollback-pack"]);
+}
+
+#[test]
+fn concurrent_media_overlay_and_failed_overlay_rollback() {
+    use std::path::PathBuf;
+    use std::sync::{Arc, Barrier};
+    use std::thread;
+
+    use crate::wiki_kpack::overlay_media_archive_into;
+
+    let dir = TempDir::new().unwrap();
+    let src_dir = dir.path().join("src_media");
+    let out_dir = dir.path().join("out_media");
+    fs::create_dir_all(src_dir.join("docs/ds/images")).unwrap();
+    fs::write(
+        src_dir.join("pack.toml"),
+        r#"
+pack_id = "media-pack"
+name = "Media Pack"
+version = "1.0.0"
+license = "MIT"
+docs_dir = "docs"
+"#,
+    )
+    .unwrap();
+    fs::write(src_dir.join("docs/ds/page.md"), "# Page\n").unwrap();
+
+    let make_bytes = |mut seed: u32, len: usize| -> Vec<u8> {
+        let mut out = Vec::with_capacity(len);
+        for _ in 0..len {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            out.push((seed >> 24) as u8);
+        }
+        out
+    };
+    let a_bytes = make_bytes(0x1111_2222, 4096);
+    let m_bytes = make_bytes(0x3333_4444, 4096);
+    let z_bytes = make_bytes(0x5555_6666, 4096);
+
+    fs::write(src_dir.join("docs/ds/images/a_existing.png"), &a_bytes).unwrap();
+    fs::write(src_dir.join("docs/ds/images/m_added.png"), &m_bytes).unwrap();
+    fs::write(src_dir.join("docs/ds/images/z_conflict.png"), &z_bytes).unwrap();
+
+    let rep = build_kpack_with_limit(&src_dir, &out_dir, 4096).unwrap();
+    let media_archive = PathBuf::from(rep.media_archive.expect("expected companion media split"));
+
+    // 1. Concurrent overlays into the same target directory must all succeed cleanly.
+    let conc_parent = dir.path().join("concurrent");
+    let conc_target = conc_parent.join("media-pack");
+    let workers = 6usize;
+    let barrier = Arc::new(Barrier::new(workers));
+    let mut handles = Vec::with_capacity(workers);
+    for _ in 0..workers {
+        let b = Arc::clone(&barrier);
+        let archive = media_archive.clone();
+        let target = conc_target.clone();
+        handles.push(thread::spawn(move || {
+            b.wait();
+            overlay_media_archive_into(&archive, &target, Some("media-pack"), None)
+        }));
+    }
+    for h in handles {
+        let (manifest, count) = h.join().unwrap().unwrap();
+        assert_eq!(manifest.pack_id, "media-pack");
+        assert_eq!(count, 3);
+    }
+    assert_eq!(
+        fs::read(conc_target.join("docs/ds/images/a_existing.png")).unwrap(),
+        a_bytes
+    );
+    assert_eq!(
+        fs::read(conc_target.join("docs/ds/images/m_added.png")).unwrap(),
+        m_bytes
+    );
+    assert_eq!(
+        fs::read(conc_target.join("docs/ds/images/z_conflict.png")).unwrap(),
+        z_bytes
+    );
+    for entry in fs::read_dir(&conc_parent).unwrap() {
+        let name = entry.unwrap().file_name().to_string_lossy().to_string();
+        assert!(
+            name == "media-pack" || name == ".media-pack.lock",
+            "unexpected leftover entry in concurrent parent: {name}"
+        );
+    }
+
+    // 2. Mid-overlay failure must restore overwritten files and remove newly added files.
+    let rb_parent = dir.path().join("rollback");
+    let rb_target = rb_parent.join("media-pack");
+    fs::create_dir_all(rb_target.join("docs/ds/images/z_conflict.png")).unwrap();
+    fs::write(
+        rb_target.join("docs/ds/images/a_existing.png"),
+        b"ORIGINAL_A",
+    )
+    .unwrap();
+    fs::write(
+        rb_target.join("docs/ds/images/z_conflict.png/blocker.txt"),
+        b"KEEP",
+    )
+    .unwrap();
+
+    let err = overlay_media_archive_into(&media_archive, &rb_target, Some("media-pack"), None);
+    assert!(err.is_err());
+
+    assert_eq!(
+        fs::read(rb_target.join("docs/ds/images/a_existing.png")).unwrap(),
+        b"ORIGINAL_A"
+    );
+    assert!(!rb_target.join("docs/ds/images/m_added.png").exists());
+    assert_eq!(
+        fs::read(rb_target.join("docs/ds/images/z_conflict.png/blocker.txt")).unwrap(),
+        b"KEEP"
+    );
+    for entry in fs::read_dir(&rb_parent).unwrap() {
+        let name = entry.unwrap().file_name().to_string_lossy().to_string();
+        assert!(
+            name == "media-pack" || name == ".media-pack.lock",
+            "unexpected leftover entry in rollback parent: {name}"
+        );
+    }
+}
