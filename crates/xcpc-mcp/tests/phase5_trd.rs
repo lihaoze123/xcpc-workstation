@@ -411,3 +411,299 @@ fn mcp_phase5_tools_sandbox_read_only_and_no_unfreeze() {
         true
     );
 }
+
+fn find_distinct_custom_compiler(
+    wrapper_dir: &Path,
+) -> Option<(std::path::PathBuf, std::path::PathBuf)> {
+    let tc = xcpc_judge::detect_toolchain(None);
+    let compiler_a = tc.active?;
+    let compiler_a_path = std::path::PathBuf::from(&compiler_a.path);
+    let compiler_b_path =
+        if let Some(other) = tc.compilers.iter().find(|c| c.path != compiler_a.path) {
+            std::path::PathBuf::from(&other.path)
+        } else {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let p = wrapper_dir.join("alt-cli-mcp-cxx");
+                fs::write(
+                    &p,
+                    format!("#!/bin/sh\nexec \"{}\" \"$@\"\n", compiler_a.path),
+                )
+                .unwrap();
+                let mut perms = fs::metadata(&p).unwrap().permissions();
+                perms.set_mode(0o755);
+                fs::set_permissions(&p, perms).unwrap();
+                p
+            }
+            #[cfg(not(unix))]
+            {
+                return None;
+            }
+        };
+    Some((compiler_a_path, compiler_b_path))
+}
+
+fn run_json_with_data_dir(ws: &Path, data_dir: &Path, args: &[&str]) -> (i32, Value) {
+    let out = xcpc_bin()
+        .env("XCPC_DATA_DIR", data_dir)
+        .arg("-w")
+        .arg(ws)
+        .arg("--json")
+        .args(args)
+        .output()
+        .expect("run xcpc");
+    let code = out.status.code().unwrap_or(-1);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let val: Value = serde_json::from_str(&stdout).unwrap_or_else(|e| {
+        panic!("invalid JSON (exit {code}): {e}\nstdout:\n{stdout}\nstderr:\n{stderr}")
+    });
+    (code, val)
+}
+
+fn spawn_mcp_with_data_dir(ws: &Path, data_dir: &Path) -> McpClient {
+    let mut cmd = xcpc_bin();
+    cmd.env("XCPC_DATA_DIR", data_dir)
+        .arg("-w")
+        .arg(ws)
+        .arg("mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut child = cmd.spawn().expect("spawn xcpc mcp");
+    let stdin = child.stdin.take().unwrap();
+    let stdout = BufReader::new(child.stdout.take().unwrap());
+    let mut client = McpClient {
+        child,
+        stdin,
+        stdout,
+        next_id: 1,
+    };
+    let init = client.request(
+        "initialize",
+        json!({ "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": { "name": "test", "version": "0" } }),
+    );
+    assert!(init.get("result").is_some(), "init failed: {init}");
+    client
+}
+
+fn setup_custom_cxx_workspace(dir: &Path) {
+    let ws = xcpc_storage::init_workspace(dir).unwrap();
+    let meta = xcpc_domain::SnippetMeta {
+        title: "Inc".into(),
+        verify: vec![xcpc_domain::SnippetVerifySpec::SelfTest {
+            file: "verify.cpp".into(),
+        }],
+        ..Default::default()
+    };
+    ws.create_snippet(
+        "inc",
+        &meta,
+        Some("#pragma once\ninline int inc(int x) { return x + 1; }\n"),
+        None,
+    )
+    .unwrap();
+    ws.write(
+        "snippets/inc/verify.cpp",
+        b"#include <cassert>\n#include \"code.hpp\"\nint main() { assert(inc(41) == 42); return 0; }\n",
+    )
+    .unwrap();
+    ws.compose_trd(
+        "strict-trd",
+        &[xcpc_domain::TrdChapter {
+            title: "Core".into(),
+            items: vec!["inc".into()],
+        }],
+        None,
+    )
+    .unwrap();
+}
+
+#[test]
+fn cli_snippet_verify_and_trd_status_use_cxx_override() {
+    let wrapper_dir = tempfile::tempdir().unwrap();
+    let Some((compiler_a, compiler_b)) = find_distinct_custom_compiler(wrapper_dir.path()) else {
+        return;
+    };
+
+    let ws_dir = tempfile::tempdir().unwrap();
+    setup_custom_cxx_workspace(ws_dir.path());
+    let data_dir = tempfile::tempdir().unwrap();
+
+    // 1. Explicit `--compiler` on `snippet verify` overrides prefs/default.
+    let compiler_b_str = compiler_b.display().to_string();
+    let (code, verified) = run_json_with_data_dir(
+        ws_dir.path(),
+        data_dir.path(),
+        &["snippet", "verify", "inc", "--compiler", &compiler_b_str],
+    );
+    assert_eq!(code, 0, "snippet verify --compiler failed: {verified}");
+    assert_eq!(verified["reports"][0]["status"], "passed");
+
+    // Without prefs.json cxxOverride, default compiler sees Stale.
+    let (code, show_default) =
+        run_json_with_data_dir(ws_dir.path(), data_dir.path(), &["snippet", "show", "inc"]);
+    assert_eq!(code, 0);
+    assert_eq!(show_default["verify_status"], "stale");
+
+    // 2. With prefs.json cxxOverride set to compiler_b, all CLI status readers report Passed.
+    fs::write(
+        data_dir.path().join("prefs.json"),
+        json!({ "cxxOverride": compiler_b_str }).to_string(),
+    )
+    .unwrap();
+
+    let (code, list) = run_json_with_data_dir(ws_dir.path(), data_dir.path(), &["snippet", "list"]);
+    assert_eq!(code, 0);
+    assert_eq!(list["snippets"][0]["verify_status"], "passed");
+
+    let (code, show) =
+        run_json_with_data_dir(ws_dir.path(), data_dir.path(), &["snippet", "show", "inc"]);
+    assert_eq!(code, 0);
+    assert_eq!(show["verify_status"], "passed");
+
+    let (code, trd_show) = run_json_with_data_dir(
+        ws_dir.path(),
+        data_dir.path(),
+        &["trd", "show", "strict-trd"],
+    );
+    assert_eq!(code, 0);
+    assert_eq!(trd_show["preflight"].as_array().unwrap().len(), 0);
+
+    let (code, trd_check) = run_json_with_data_dir(
+        ws_dir.path(),
+        data_dir.path(),
+        &["trd", "check", "strict-trd"],
+    );
+    assert_eq!(code, 0, "trd check failed: {trd_check}");
+    assert_eq!(trd_check["ok"], true);
+    assert!(
+        trd_check["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|d| !d["message"].as_str().unwrap_or("").contains("inc")),
+        "expected no snippet verification warning for `inc` in trd check: {trd_check}"
+    );
+
+    let (code, trd_freeze) = run_json_with_data_dir(
+        ws_dir.path(),
+        data_dir.path(),
+        &["trd", "freeze", "strict-trd", "--strict"],
+    );
+    assert_eq!(code, 0, "strict trd freeze failed: {trd_freeze}");
+    assert_eq!(trd_freeze["frozen"], true);
+
+    // 3. Switching prefs.json cxxOverride to compiler_a marks snippet Stale again.
+    fs::write(
+        data_dir.path().join("prefs.json"),
+        json!({ "cxxOverride": compiler_a.display().to_string() }).to_string(),
+    )
+    .unwrap();
+    let (code, show_switched) =
+        run_json_with_data_dir(ws_dir.path(), data_dir.path(), &["snippet", "show", "inc"]);
+    assert_eq!(code, 0);
+    assert_eq!(show_switched["verify_status"], "stale");
+}
+
+#[test]
+fn mcp_snippet_and_trd_tools_use_cxx_override() {
+    let wrapper_dir = tempfile::tempdir().unwrap();
+    let Some((compiler_a, compiler_b)) = find_distinct_custom_compiler(wrapper_dir.path()) else {
+        return;
+    };
+
+    let ws_dir = tempfile::tempdir().unwrap();
+    setup_custom_cxx_workspace(ws_dir.path());
+    let data_dir = tempfile::tempdir().unwrap();
+    fs::write(
+        data_dir.path().join("prefs.json"),
+        json!({ "cxxOverride": compiler_b.display().to_string() }).to_string(),
+    )
+    .unwrap();
+
+    let mut mcp = spawn_mcp_with_data_dir(ws_dir.path(), data_dir.path());
+
+    // 1. verify_snippet must use prefs.json cxxOverride.
+    let verified = mcp.call_tool("verify_snippet", json!({ "slug": "inc" }));
+    assert_ne!(
+        verified["result"]["isError"], true,
+        "verify_snippet failed: {verified}"
+    );
+    assert_eq!(
+        verified["result"]["structuredContent"]["reports"][0]["status"],
+        "passed"
+    );
+
+    // 2. search_snippets, get_snippet, get_trd, compose_trd, compile_and_diagnose, freeze_trd.
+    let searched = mcp.call_tool("search_snippets", json!({ "status": "passed" }));
+    assert_eq!(searched["result"]["structuredContent"]["total"], 1);
+    assert_eq!(
+        searched["result"]["structuredContent"]["snippets"][0]["verify_status"],
+        "passed"
+    );
+
+    let got = mcp.call_tool("get_snippet", json!({ "slug": "inc" }));
+    assert_eq!(
+        got["result"]["structuredContent"]["verify_status"],
+        "passed"
+    );
+
+    let trd = mcp.call_tool("get_trd", json!({ "id": "strict-trd" }));
+    assert_eq!(
+        trd["result"]["structuredContent"]["preflight"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+
+    let composed = mcp.call_tool(
+        "compose_trd",
+        json!({
+            "id": "strict-trd",
+            "chapters": [{ "title": "Core", "items": ["inc"] }]
+        }),
+    );
+    assert_eq!(
+        composed["result"]["structuredContent"]["preflight"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+
+    let diag = mcp.call_tool(
+        "compile_and_diagnose",
+        json!({ "target": "trd", "id": "strict-trd" }),
+    );
+    assert_eq!(diag["result"]["structuredContent"]["ok"], true);
+    assert!(
+        diag["result"]["structuredContent"]["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|d| !d["message"].as_str().unwrap_or("").contains("inc")),
+        "expected no snippet verification warning for `inc` in compile_and_diagnose: {diag}"
+    );
+
+    let frozen = mcp.call_tool("freeze_trd", json!({ "id": "strict-trd", "strict": true }));
+    assert_ne!(
+        frozen["result"]["isError"], true,
+        "strict freeze_trd failed: {frozen}"
+    );
+    assert_eq!(frozen["result"]["structuredContent"]["frozen"], true);
+
+    // 3. Switching prefs.json cxxOverride to compiler_a marks snippet Stale in MCP.
+    fs::write(
+        data_dir.path().join("prefs.json"),
+        json!({ "cxxOverride": compiler_a.display().to_string() }).to_string(),
+    )
+    .unwrap();
+    let got_stale = mcp.call_tool("get_snippet", json!({ "slug": "inc" }));
+    assert_eq!(
+        got_stale["result"]["structuredContent"]["verify_status"],
+        "stale"
+    );
+}

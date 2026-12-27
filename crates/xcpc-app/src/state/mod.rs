@@ -93,6 +93,7 @@ impl CompilerState {
         &mut self,
         ws: &Workspace,
         request: &PreviewRequest,
+        cxx_override: Option<&Path>,
     ) -> Result<
         (
             Option<Compiled>,
@@ -104,7 +105,8 @@ impl CompilerState {
         self.sync_root(ws);
         match request.target.as_str() {
             "trd" => {
-                let statuses = xcpc_judge::all_snippet_verify_statuses(ws).unwrap_or_default();
+                let statuses = xcpc_judge::all_snippet_verify_statuses_with_cxx(ws, cxx_override)
+                    .unwrap_or_default();
                 publish::check_trd(ws, &mut self.engine, &request.id, &statuses)
                     .map_err(|e| e.to_string())
             }

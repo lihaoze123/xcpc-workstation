@@ -173,8 +173,12 @@ impl ToolDispatcher {
         let what = What::parse(args).map_err(|m| fail("invalid_arguments", m))?;
         let report = match what.target {
             McpTarget::Trd(id) => {
-                let statuses = xcpc_judge::all_snippet_verify_statuses(&self.ws)
-                    .map_err(|e| fail(e.code(), e.to_string()))?;
+                let cxx_override = super::practice::read_prefs_cxx_override();
+                let statuses = xcpc_judge::all_snippet_verify_statuses_with_cxx(
+                    &self.ws,
+                    cxx_override.as_deref(),
+                )
+                .map_err(|e| fail(e.code(), e.to_string()))?;
                 let (_, _, report) = publish::check_trd(&self.ws, &mut self.engine, &id, &statuses)
                     .map_err(|e| fail(e.code(), e.to_string()))?;
                 report

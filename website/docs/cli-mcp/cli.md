@@ -91,7 +91,7 @@ title: 命令行手册（CLI）
 | `xcpc snippet show <slug>` | 查看算法模板详情、依赖关系、反向引用、累计短哈希与验证报告 |
 | `xcpc snippet new <slug>` | 创建新算法模板。支持 `--title`、`--tag`、`--time`、`--space`、`--description`、`--formula-only` |
 | `xcpc snippet delete <slug>` | 删除算法模板目录（`--yes` 跳过确认） |
-| `xcpc snippet verify [slug]` | 验证单个算法模板、下游依赖（`--cascade`）或全库（`--all`）。支持 `-j/--jobs <N>`、`--force`（忽略缓存重跑）；会将验证报告写入 `.xcpc/snippet-verify/<slug>.json`，在 `--read-only` 模式下被拒绝 |
+| `xcpc snippet verify [slug]` | 验证单个算法模板、下游依赖（`--cascade`）或全库（`--all`）。支持 `--compiler <PATH>`、`-j/--jobs <N>`、`--force`（忽略缓存重跑）；会将验证报告写入 `.xcpc/snippet-verify/<slug>.json`，在 `--read-only` 模式下被拒绝 |
 | `xcpc trd list` | 列出 `trds/` 下所有团队参考手册 |
 | `xcpc trd show <id>` | 查看 TRD 章节编排、冻结状态与 preflight 诊断 |
 | `xcpc trd compose <id> [SLUG...]` | 编排 TRD 章节（`--chapter "章节名:slug1,slug2"`，可重复）与元数据（`--name`、`--author`、`--date`、`--template <trd-compact\|trd-book\|...>`） |

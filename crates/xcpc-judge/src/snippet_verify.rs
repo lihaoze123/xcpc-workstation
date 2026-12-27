@@ -71,6 +71,7 @@ struct VerifyHashCtx<'a> {
 }
 
 impl<'a> VerifyHashCtx<'a> {
+    #[cfg(test)]
     fn build(ws: &'a Workspace) -> Result<Self> {
         Self::build_with_cxx(ws, None)
     }
@@ -454,6 +455,14 @@ pub fn snippet_verify_status_with_cxx(
 pub fn all_snippet_verify_statuses(
     ws: &Workspace,
 ) -> Result<BTreeMap<String, SnippetVerifyStatus>> {
+    all_snippet_verify_statuses_with_cxx(ws, None)
+}
+
+/// [`all_snippet_verify_statuses`] with an optional explicit compiler override path.
+pub fn all_snippet_verify_statuses_with_cxx(
+    ws: &Workspace,
+    cxx_override: Option<&Path>,
+) -> Result<BTreeMap<String, SnippetVerifyStatus>> {
     let slugs = ws.list_snippets()?;
     let mut map = BTreeMap::new();
     let mut cached_reports = Vec::new();
@@ -469,7 +478,7 @@ pub fn all_snippet_verify_statuses(
         return Ok(map);
     }
 
-    let mut ctx = VerifyHashCtx::build(ws)?;
+    let mut ctx = VerifyHashCtx::build_with_cxx(ws, cxx_override)?;
     for (slug, report) in cached_reports {
         let status = match ctx.compute_hash(&slug) {
             Ok(current_hash) if current_hash == report.content_hash => {
@@ -2659,5 +2668,80 @@ int main() {
             snippet_verify_status_with_cxx(&ws, "cc-snip", Some(&compiler_b_path)),
             SnippetVerifyStatus::Passed
         );
+    }
+
+    #[test]
+    fn all_snippet_verify_statuses_with_cxx_respects_custom_compiler() {
+        let tc = crate::toolchain::detect_toolchain(None);
+        let Some(compiler_a) = tc.active else {
+            return;
+        };
+        let _wrapper_dir = tempfile::tempdir().unwrap();
+        let compiler_b_path: PathBuf =
+            if let Some(other) = tc.compilers.iter().find(|c| c.path != compiler_a.path) {
+                PathBuf::from(&other.path)
+            } else {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let p = _wrapper_dir.path().join("alt-batch-cxx");
+                    fs::write(
+                        &p,
+                        format!("#!/bin/sh\nexec \"{}\" \"$@\"\n", compiler_a.path),
+                    )
+                    .unwrap();
+                    let mut perms = fs::metadata(&p).unwrap().permissions();
+                    perms.set_mode(0o755);
+                    fs::set_permissions(&p, perms).unwrap();
+                    p
+                }
+                #[cfg(not(unix))]
+                {
+                    return;
+                }
+            };
+
+        let dir = tempfile::tempdir().unwrap();
+        let ws = xcpc_storage::init_workspace(dir.path()).unwrap();
+        let meta = xcpc_domain::SnippetMeta {
+            title: "Batch Custom CXX".into(),
+            verify: vec![SnippetVerifySpec::SelfTest {
+                file: "verify.cpp".into(),
+            }],
+            ..Default::default()
+        };
+        ws.create_snippet(
+            "custom-cc",
+            &meta,
+            Some("#pragma once\ninline int triple_it(int x) { return x * 3; }\n"),
+            None,
+        )
+        .unwrap();
+        ws.write(
+            "snippets/custom-cc/verify.cpp",
+            b"#include <cassert>\n#include \"code.hpp\"\nint main() { assert(triple_it(7) == 21); return 0; }\n",
+        )
+        .unwrap();
+
+        let cache = tempfile::tempdir().unwrap();
+        let opts_b = SnippetVerifyOptions {
+            cxx_override: Some(compiler_b_path.clone()),
+            cache_dir: Some(cache.path().to_path_buf()),
+            ..Default::default()
+        };
+        let run_b = verify_snippet(&ws, "custom-cc", &opts_b).unwrap();
+        assert_eq!(run_b.status, SnippetVerifyStatus::Passed);
+
+        let statuses_matching =
+            all_snippet_verify_statuses_with_cxx(&ws, Some(&compiler_b_path)).unwrap();
+        assert_eq!(statuses_matching["custom-cc"], SnippetVerifyStatus::Passed);
+
+        let compiler_a_path = PathBuf::from(&compiler_a.path);
+        let statuses_different =
+            all_snippet_verify_statuses_with_cxx(&ws, Some(&compiler_a_path)).unwrap();
+        assert_eq!(statuses_different["custom-cc"], SnippetVerifyStatus::Stale);
+
+        let statuses_default = all_snippet_verify_statuses(&ws).unwrap();
+        assert_eq!(statuses_default["custom-cc"], SnippetVerifyStatus::Stale);
     }
 }

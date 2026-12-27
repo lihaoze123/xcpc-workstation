@@ -14,8 +14,9 @@ use xcpc_domain::{
     TemplateKind, TrdChapter, TrdMetaPatch,
 };
 use xcpc_judge::{
-    JudgeError, SnippetVerifyOptions, all_snippet_verify_statuses, load_snippet_verify_report,
-    snippet_verify_status, verify_all_snippets, verify_snippet, verify_snippet_cascade,
+    JudgeError, SnippetVerifyOptions, all_snippet_verify_statuses_with_cxx,
+    load_snippet_verify_report, snippet_verify_status_with_cxx, verify_all_snippets,
+    verify_snippet, verify_snippet_cascade,
 };
 
 use crate::state::State;
@@ -80,7 +81,13 @@ impl State {
         let (cxx_override, mirror_url, local_repo_path) = {
             let core = self.session.core.lock().unwrap();
             (
-                core.prefs.app.cxx_override.clone().map(PathBuf::from),
+                core.prefs
+                    .app
+                    .cxx_override
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(PathBuf::from),
                 core.prefs.app.library_checker_mirror_url.clone(),
                 core.prefs.app.library_checker_local_repo_path.clone(),
             )
@@ -120,7 +127,9 @@ impl State {
             Ok(list) => list,
             Err(e) => return err_json_storage(e),
         };
-        let statuses = all_snippet_verify_statuses(&ws).unwrap_or_default();
+        let cxx_override = self.cxx_override();
+        let statuses =
+            all_snippet_verify_statuses_with_cxx(&ws, cxx_override.as_deref()).unwrap_or_default();
         let reverse_refs = ws.all_snippet_reverse_refs().unwrap_or_default();
 
         let mut tags = std::collections::BTreeSet::new();
@@ -159,7 +168,8 @@ impl State {
             Ok(d) => d,
             Err(e) => return err_json_storage(e),
         };
-        let status = snippet_verify_status(&ws, slug);
+        let cxx_override = self.cxx_override();
+        let status = snippet_verify_status_with_cxx(&ws, slug, cxx_override.as_deref());
         let report = load_snippet_verify_report(&ws, slug);
         let notes_render = detail
             .notes
@@ -463,7 +473,8 @@ impl State {
         let statuses = if detail.meta.frozen {
             std::collections::BTreeMap::new()
         } else {
-            all_snippet_verify_statuses(&ws).unwrap_or_default()
+            let cxx_override = self.cxx_override();
+            all_snippet_verify_statuses_with_cxx(&ws, cxx_override.as_deref()).unwrap_or_default()
         };
         let preflight = ws.preflight_trd(id, &statuses).unwrap_or_default();
         let local_template = if detail.has_local_template {
@@ -562,7 +573,9 @@ impl State {
         let Some(ws) = ws else {
             return err_json("no_workspace", "no workspace open");
         };
-        let statuses = all_snippet_verify_statuses(&ws).unwrap_or_default();
+        let cxx_override = self.cxx_override();
+        let statuses =
+            all_snippet_verify_statuses_with_cxx(&ws, cxx_override.as_deref()).unwrap_or_default();
         match ws.preflight_trd(id, &statuses) {
             Ok(issues) => ok_json(&serde_json::json!({ "issues": issues })),
             Err(e) => err_json_storage(e),
@@ -647,7 +660,9 @@ impl State {
         let Some(ws) = ws else {
             return err_json("no_workspace", "no workspace open");
         };
-        let statuses = all_snippet_verify_statuses(&ws).unwrap_or_default();
+        let cxx_override = self.cxx_override();
+        let statuses =
+            all_snippet_verify_statuses_with_cxx(&ws, cxx_override.as_deref()).unwrap_or_default();
         let prepared = {
             let mut compiler = self.render.compiler.lock().unwrap();
             compiler.sync_root(&ws);

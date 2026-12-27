@@ -1220,7 +1220,7 @@ impl State {
             .collect()
     }
 
-    fn cxx_override(&self) -> Option<PathBuf> {
+    pub(crate) fn cxx_override(&self) -> Option<PathBuf> {
         self.session
             .core
             .lock()
@@ -1228,7 +1228,9 @@ impl State {
             .prefs
             .app
             .cxx_override
-            .clone()
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
             .map(PathBuf::from)
     }
 

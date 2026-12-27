@@ -83,6 +83,9 @@ pub(crate) enum SnippetCommand {
         /// Ignore cached verification reports and re-run.
         #[arg(long)]
         force: bool,
+        /// Explicit C++ compiler path (overrides `prefs.json` `cxxOverride` and `XCPC_CXX`).
+        #[arg(long)]
+        compiler: Option<PathBuf>,
     },
 }
 
@@ -175,7 +178,10 @@ pub(crate) fn run_snippet(cli: &Cli, action: &SnippetCommand) -> Result<ExitCode
             formula_only,
         } => {
             let summaries = ws.list_snippet_summaries()?;
-            let statuses = xcpc_judge::all_snippet_verify_statuses(&ws).unwrap_or_default();
+            let cxx_override = crate::env_cli::resolve_cxx_override(None);
+            let statuses =
+                xcpc_judge::all_snippet_verify_statuses_with_cxx(&ws, cxx_override.as_deref())
+                    .unwrap_or_default();
             let want_status = match status.as_deref() {
                 None => None,
                 Some(s) => Some(parse_verify_status(s)?),
@@ -249,7 +255,9 @@ pub(crate) fn run_snippet(cli: &Cli, action: &SnippetCommand) -> Result<ExitCode
         }
         SnippetCommand::Show { slug } => {
             let detail = ws.load_snippet(slug)?;
-            let status = xcpc_judge::snippet_verify_status(&ws, slug);
+            let cxx_override = crate::env_cli::resolve_cxx_override(None);
+            let status =
+                xcpc_judge::snippet_verify_status_with_cxx(&ws, slug, cxx_override.as_deref());
             let report = xcpc_judge::load_snippet_verify_report(&ws, slug);
             if cli.json {
                 println!(
@@ -365,11 +373,13 @@ pub(crate) fn run_snippet(cli: &Cli, action: &SnippetCommand) -> Result<ExitCode
             all,
             jobs,
             force,
+            compiler,
         } => {
             if ws.is_read_only() {
                 return Err(xcpc_storage::Error::ReadOnly.into());
             }
             let opts = SnippetVerifyOptions {
+                cxx_override: crate::env_cli::resolve_cxx_override(compiler.as_deref()),
                 jobs: *jobs,
                 force: *force,
                 ..Default::default()
@@ -555,7 +565,9 @@ pub(crate) fn run_trd(cli: &Cli, action: &TrdCommand) -> Result<ExitCode, Fatal>
             let statuses = if trd.meta.frozen {
                 std::collections::BTreeMap::new()
             } else {
-                xcpc_judge::all_snippet_verify_statuses(&ws).unwrap_or_default()
+                let cxx_override = crate::env_cli::resolve_cxx_override(None);
+                xcpc_judge::all_snippet_verify_statuses_with_cxx(&ws, cxx_override.as_deref())
+                    .unwrap_or_default()
             };
             let preflight = ws.preflight_trd(id, &statuses)?;
             if cli.json {
@@ -620,7 +632,10 @@ pub(crate) fn run_trd(cli: &Cli, action: &TrdCommand) -> Result<ExitCode, Fatal>
         }
         TrdCommand::Freeze { id, strict } => {
             let mut engine = engine_with_plugins(&ws, &fonts(cli));
-            let statuses = xcpc_judge::all_snippet_verify_statuses(&ws).unwrap_or_default();
+            let cxx_override = crate::env_cli::resolve_cxx_override(None);
+            let statuses =
+                xcpc_judge::all_snippet_verify_statuses_with_cxx(&ws, cxx_override.as_deref())
+                    .unwrap_or_default();
             let (result, report) =
                 publish::freeze_trd_with_pdf(&ws, &mut engine, id, *strict, &statuses)?;
             let frozen = result.is_some();
@@ -683,7 +698,10 @@ pub(crate) fn run_trd(cli: &Cli, action: &TrdCommand) -> Result<ExitCode, Fatal>
         }
         TrdCommand::Check { id } => {
             let mut engine = engine_with_plugins(&ws, &fonts(cli));
-            let statuses = xcpc_judge::all_snippet_verify_statuses(&ws).unwrap_or_default();
+            let cxx_override = crate::env_cli::resolve_cxx_override(None);
+            let statuses =
+                xcpc_judge::all_snippet_verify_statuses_with_cxx(&ws, cxx_override.as_deref())
+                    .unwrap_or_default();
             let (_, _, report) = publish::check_trd(&ws, &mut engine, id, &statuses)?;
             if cli.json {
                 println!(

@@ -105,10 +105,10 @@ pub use sanitize::{
     load_sanitizer_report, load_sanitizer_report_in, sanitize_package, sanitize_packages_batch,
 };
 pub use snippet_verify::{
-    SnippetVerifyOptions, all_snippet_verify_statuses, compute_snippet_verify_hash,
-    compute_snippet_verify_hash_with_cxx, load_snippet_verify_report, snippet_verify_report_path,
-    snippet_verify_status, snippet_verify_status_with_cxx, verify_all_snippets, verify_snippet,
-    verify_snippet_cascade,
+    SnippetVerifyOptions, all_snippet_verify_statuses, all_snippet_verify_statuses_with_cxx,
+    compute_snippet_verify_hash, compute_snippet_verify_hash_with_cxx, load_snippet_verify_report,
+    snippet_verify_report_path, snippet_verify_status, snippet_verify_status_with_cxx,
+    verify_all_snippets, verify_snippet, verify_snippet_cascade,
 };
 pub use subtask::{SubtaskValidation, score_subtasks, validate_subtask_config};
 pub use toolchain::{
