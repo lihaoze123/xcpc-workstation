@@ -138,11 +138,11 @@ export function DialogHeader(props: { icon: IconName; tone?: IconTone; title: st
         <Icon name={props.icon} size="md" tone={props.tone ?? "foreground"} />
       </View>
       <View style={{ flex: 1, minWidth: 0, gap: SPACE[2], paddingTop: props.description ? SPACE[2] : SPACE[0] }}>
-        <Text style={{ fontSize: FONT_SIZE.strong, lineHeight: LINE_HEIGHT.strong, fontWeight: FONT_WEIGHT.semibold }} class="text-foreground">
+        <Text style={{ fontSize: FONT_SIZE.strong, lineHeight: LINE_HEIGHT.strong, fontWeight: FONT_WEIGHT.semibold, fontVariant: ["tabular-nums"] }} class="text-foreground">
           {props.title}
         </Text>
         {props.description && (
-          <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.body }} class="text-secondary-foreground">
+          <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.body, fontVariant: ["tabular-nums"] }} class="text-secondary-foreground">
             {props.description}
           </Text>
         )}

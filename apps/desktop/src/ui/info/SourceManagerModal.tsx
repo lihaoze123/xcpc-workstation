@@ -10,7 +10,7 @@ import { Input, Switch } from "nsh/base";
 import { locale, resolveLocalized, t } from "../i18n";
 import { Btn, FOCUS_RING, IconBtn, Segmented, tip, TruncText } from "../kit";
 import { AppMenu, type MenuEntry } from "../Menu";
-import { DialogHeader, Modal } from "../Modal";
+import { ConfirmDeleteModal, DialogHeader, Modal } from "../Modal";
 import { boardFocusContestId, preview } from "../store";
 import { cardFadeImage } from "../theme";
 import { showErrorToast, showToast } from "../Toast";
@@ -299,6 +299,7 @@ export function SourceManagerModal(props: {
   const urlInput = signal("");
   const formError = signal<string | undefined>(undefined);
   const busyIds = signal<ReadonlySet<string>>(new Set());
+  const pendingRemove = signal<InfoSource | null>(null);
 
   effect(() => {
     if (props.open) {
@@ -308,6 +309,7 @@ export function SourceManagerModal(props: {
     } else {
       formError.set(undefined);
       urlInput.set("");
+      pendingRemove.set(null);
     }
   });
 
@@ -479,7 +481,16 @@ export function SourceManagerModal(props: {
   ]);
 
   return (
-    <Modal open={props.open} onClose={props.onClose} width={600} testID="info-source-manager-modal">
+    <>
+      <Modal
+        open={props.open}
+        onClose={() => {
+          if (pendingRemove()) return;
+          props.onClose();
+        }}
+        width={600}
+        testID="info-source-manager-modal"
+      >
       <View style={{ padding: SPACE[20], gap: SPACE[16] }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[12] }}>
           <View style={{ flex: 1 }}>
@@ -581,7 +592,7 @@ export function SourceManagerModal(props: {
                     onToggle={(next) => handleToggleEnabled(s(), next)}
                     onRename={(name) => handleRename(s(), name)}
                     onSaveFilter={(exc, inc) => handleSaveFilter(s(), exc, inc)}
-                    onRemove={() => handleRemove(s())}
+                    onRemove={() => pendingRemove.set(s())}
                   />
                 )}
               </Each>
@@ -626,5 +637,20 @@ export function SourceManagerModal(props: {
         </View>
       </View>
     </Modal>
+    <ConfirmDeleteModal
+      open={props.open && Boolean(pendingRemove())}
+      onClose={() => pendingRemove.set(null)}
+      testID="info-source-remove-modal"
+      confirmTestID="info-source-remove-confirm"
+      cancelTestID="info-source-remove-cancel"
+      title={pendingRemove() ? t("info.sources.removeTitle", { name: resolveLocalized(pendingRemove()!.name, locale()) }) : ""}
+      description={t("info.sources.removeDesc")}
+      onConfirm={() => {
+        const target = pendingRemove();
+        pendingRemove.set(null);
+        if (target) handleRemove(target);
+      }}
+    />
+    </>
   );
 }
