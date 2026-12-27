@@ -82,9 +82,38 @@ impl State {
         next
     }
 
+    /// Allocates a new monotonic workspace transition token.
+    ///
+    /// Callers offloading workspace open/init/switch/close onto worker threads should call
+    /// this on the initiating thread before spawning work so request ordering is deterministic
+    /// regardless of worker thread scheduling.
+    pub fn begin_workspace_transition(&self) -> u64 {
+        self.session
+            .transition_seq
+            .fetch_add(1, Ordering::AcqRel)
+            .wrapping_add(1)
+    }
+
+    /// Returns `true` if `token` is still the latest workspace transition.
+    pub fn is_workspace_transition_current(&self, token: u64) -> bool {
+        self.session.transition_seq.load(Ordering::Acquire) == token
+    }
+
     /// Closes the currently open workspace, stopping background tasks and the file watcher,
     /// and returns the previous watcher to be dropped outside the mutex.
     pub fn close_workspace(&self) -> Option<WorkspaceWatcher> {
+        let token = self.begin_workspace_transition();
+        self.close_workspace_with_token(token)
+    }
+
+    /// Closes the currently open workspace only if `token` is still the latest transition.
+    ///
+    /// If a newer workspace transition has already started, skips mutating `core` and
+    /// returns `None`.
+    pub fn close_workspace_with_token(&self, token: u64) -> Option<WorkspaceWatcher> {
+        if !self.is_workspace_transition_current(token) {
+            return None;
+        }
         if let Ok(mut build) = self.jobs.package_build.lock() {
             if let Some(ref flag) = build.cancel_flag {
                 flag.store(true, Ordering::Relaxed);
@@ -96,19 +125,25 @@ impl State {
         }
         self.stop_batch_task();
         xcpc_trace::flush_if_env_configured();
-        let old_watcher = {
+        let (applied, old_watcher) = {
             let mut core = self.session.core.lock().unwrap();
-            core.prefs.mark_workspace_closed();
-            core.prefs.persist(self.data_dir.as_deref());
-            core.index = WorkspaceIndex::default();
-            core.workspace = None;
-            core.workspace_profile_active = false;
-            core.last_workspace_missing = false;
-            core.watch_session = None;
-            core.exports.clear();
-            core.watcher.take()
+            if !self.is_workspace_transition_current(token) {
+                (false, None)
+            } else {
+                core.prefs.mark_workspace_closed();
+                core.prefs.persist(self.data_dir.as_deref());
+                core.index = WorkspaceIndex::default();
+                core.workspace = None;
+                core.workspace_profile_active = false;
+                core.last_workspace_missing = false;
+                core.watch_session = None;
+                core.exports.clear();
+                (true, core.watcher.take())
+            }
         };
-        self.invalidate_cache();
+        if applied {
+            self.invalidate_cache();
+        }
         old_watcher
     }
 
@@ -120,47 +155,92 @@ impl State {
     /// and scanning a fresh [`WorkspaceIndex`]. Returns the previous watcher so the caller
     /// can drop it outside `core`'s mutex. Never blocks on `compiler`.
     pub fn install_workspace(&self, ws: Workspace) -> Option<WorkspaceWatcher> {
+        let token = self.begin_workspace_transition();
+        self.install_workspace_with_token(ws, token)
+    }
+
+    /// Switches to `ws` only if `token` is still the latest workspace transition.
+    ///
+    /// If a newer transition started before `core` is updated, any newly created watcher is
+    /// dropped outside `core`'s mutex and `core` is left untouched.
+    pub fn install_workspace_with_token(
+        &self,
+        ws: Workspace,
+        token: u64,
+    ) -> Option<WorkspaceWatcher> {
+        if !self.is_workspace_transition_current(token) {
+            return None;
+        }
+
         let (tracked_ws, new_watcher, new_session_rx) = match ws.watch() {
             Ok((tracked, watcher, rx)) => (tracked, Some(watcher), Some(rx)),
             Err(_) => (ws, None, None),
         };
 
+        if !self.is_workspace_transition_current(token) {
+            drop(new_watcher);
+            drop(new_session_rx);
+            return None;
+        }
+
         let root = tracked_ws.root().to_path_buf();
         let new_index = WorkspaceIndex::scan(&tracked_ws).unwrap_or_default();
 
-        let old_watcher = {
-            if let Ok(mut build) = self.jobs.package_build.lock() {
-                if let Some(ref flag) = build.cancel_flag {
-                    flag.store(true, Ordering::Relaxed);
-                }
-                *build = PackageBuildSlot {
-                    seq: build.seq.wrapping_add(1),
-                    ..Default::default()
-                };
+        if !self.is_workspace_transition_current(token) {
+            drop(new_watcher);
+            drop(new_session_rx);
+            return None;
+        }
+
+        if let Ok(mut build) = self.jobs.package_build.lock() {
+            if let Some(ref flag) = build.cancel_flag {
+                flag.store(true, Ordering::Relaxed);
             }
-            self.stop_batch_task();
-            xcpc_trace::flush_if_env_configured();
+            *build = PackageBuildSlot {
+                seq: build.seq.wrapping_add(1),
+                ..Default::default()
+            };
+        }
+        self.stop_batch_task();
+        xcpc_trace::flush_if_env_configured();
+
+        let install_result = {
             let mut core = self.session.core.lock().unwrap();
-            let new_session = new_session_rx.map(|rx| {
-                core.watch_seq = core.watch_seq.wrapping_add(1);
-                WatchSession {
-                    id: core.watch_seq,
-                    rx: Arc::new(Mutex::new(rx)),
-                }
-            });
-            core.prefs.remember_workspace(&root);
-            core.prefs.persist(self.data_dir.as_deref());
-            core.index = new_index;
-            let installed_ws = tracked_ws.clone();
-            core.workspace = Some(tracked_ws);
-            core.last_workspace_missing = false;
-            core.watch_session = new_session;
-            core.exports.clear();
-            let prev = std::mem::replace(&mut core.watcher, new_watcher);
-            (prev, installed_ws)
+            if !self.is_workspace_transition_current(token) {
+                Err((new_watcher, new_session_rx))
+            } else {
+                let new_session = new_session_rx.map(|rx| {
+                    core.watch_seq = core.watch_seq.wrapping_add(1);
+                    WatchSession {
+                        id: core.watch_seq,
+                        rx: Arc::new(Mutex::new(rx)),
+                    }
+                });
+                core.prefs.remember_workspace(&root);
+                core.prefs.persist(self.data_dir.as_deref());
+                core.index = new_index;
+                let installed_ws = tracked_ws.clone();
+                core.workspace = Some(tracked_ws);
+                core.last_workspace_missing = false;
+                core.watch_session = new_session;
+                core.exports.clear();
+                let prev = std::mem::replace(&mut core.watcher, new_watcher);
+                Ok((prev, installed_ws))
+            }
         };
-        let (old_watcher, installed_ws) = old_watcher;
-        self.sync_workspace_on_open(&installed_ws);
+
+        let (old_watcher, installed_ws) = match install_result {
+            Ok(installed) => installed,
+            Err((stale_watcher, stale_rx)) => {
+                drop(stale_watcher);
+                drop(stale_rx);
+                return None;
+            }
+        };
+
+        if self.is_workspace_transition_current(token) {
+            self.sync_workspace_on_open(&installed_ws);
+        }
         self.invalidate_cache();
         old_watcher
     }

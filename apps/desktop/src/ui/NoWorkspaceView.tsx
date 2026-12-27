@@ -174,13 +174,13 @@ export function NoWorkspaceView(props: NoWorkspaceViewProps) {
 
   cleanup(stopUi);
 
-  const handleQuickStart = () => {
+  const handleQuickStart = async () => {
     if (props.replayOnly || visibleStage() < 1) {
       snapToFinal();
       return;
     }
     snapToFinal();
-    const res = quickStartPersonalWorkspace();
+    const res = await quickStartPersonalWorkspace();
     if (res.ok) {
       if (info().problems.length === 0 && info().contests.length === 0) {
         armCompetitorOnboarding();
@@ -344,7 +344,7 @@ export function NoWorkspaceView(props: NoWorkspaceViewProps) {
                         return;
                       }
                       snapToFinal();
-                      openRecent(path());
+                      void openRecent(path());
                     }}
                     tooltip={tip(path())}
                     class={`active:bg-accent ${FOCUS_RING}`}
@@ -479,7 +479,7 @@ export function NoWorkspaceView(props: NoWorkspaceViewProps) {
               testID="init-non-empty-folder-confirm"
               variant="primary"
               label={t("dialog.initNonEmptyFolder.confirm")}
-              onPress={confirmInitPendingFolder}
+              onPress={() => void confirmInitPendingFolder()}
             />
           </View>
         </View>

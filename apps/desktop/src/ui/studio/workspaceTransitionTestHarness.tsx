@@ -40,8 +40,10 @@ let wsADir = `${baseDir}/ws-a`;
 let wsBDir = `${baseDir}/ws-b`;
 const wsCDir = `${baseDir}/ws-c`;
 
-function seedWorkspaces() {
-  const resA = preview.initWorkspace(wsADir, null);
+const workspacesReady = signal(false);
+
+async function seedWorkspaces() {
+  const resA = await preview.initWorkspace(wsADir, null);
   wsADir = resA.root || wsADir;
   adoptNewWorkspace(resA);
   preview.createProblem("p1", "Problem A");
@@ -49,7 +51,7 @@ function seedWorkspaces() {
   preview.save("problems/p1/statement.md", "# WS-A statement", p1A.hash);
   preview.createSnippet("seg-tree", JSON.stringify({ title: "SegTree A" }), "// wsA-snippet", "wsA notes");
 
-  const resB = preview.initWorkspace(wsBDir, null);
+  const resB = await preview.initWorkspace(wsBDir, null);
   wsBDir = resB.root || wsBDir;
   adoptNewWorkspace(resB);
   preview.createProblem("p1", "Problem B");
@@ -58,12 +60,13 @@ function seedWorkspaces() {
   preview.createSnippet("seg-tree", JSON.stringify({ title: "SegTree B" }), "// wsB-snippet", "wsB notes");
 
   // Start on Workspace A.
-  openRecent(wsADir);
+  await openRecent(wsADir);
   languagePref.set("zh-CN");
   dismissToast();
+  workspacesReady.set(true);
 }
 
-seedWorkspaces();
+void seedWorkspaces();
 
 // Mock in-memory disks per workspace for InlineFileEditor isolation tests.
 interface DiskFile {
@@ -184,21 +187,22 @@ export default function WorkspaceTransitionHarness() {
   };
 
   return (
-    <View style={{ flex: 1, gap: SPACE[6], padding: SPACE[8] }} class="bg-card">
-      {/* Control bar */}
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: SPACE[6] }}>
-        <Text testID="btn-switch-a" onPress={() => openRecent(wsADir)}>SwitchA</Text>
-        <Text testID="btn-switch-b" onPress={() => openRecent(wsBDir)}>SwitchB</Text>
-        <Text testID="btn-close-ws" onPress={() => closeWorkspace()}>CloseWS</Text>
-        <Text
-          testID="btn-confirm-pending"
-          onPress={() => {
-            pendingInitFolder.set(wsCDir);
-            confirmInitPendingFolder();
-          }}
-        >
-          ConfirmPending
-        </Text>
+    <If when={workspacesReady()}>
+      <View style={{ flex: 1, gap: SPACE[6], padding: SPACE[8] }} class="bg-card">
+        {/* Control bar */}
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: SPACE[6] }}>
+          <Text testID="btn-switch-a" onPress={() => void openRecent(wsADir)}>SwitchA</Text>
+          <Text testID="btn-switch-b" onPress={() => void openRecent(wsBDir)}>SwitchB</Text>
+          <Text testID="btn-close-ws" onPress={() => void closeWorkspace()}>CloseWS</Text>
+          <Text
+            testID="btn-confirm-pending"
+            onPress={() => {
+              pendingInitFolder.set(wsCDir);
+              void confirmInitPendingFolder();
+            }}
+          >
+            ConfirmPending
+          </Text>
         <Text testID="btn-block-on" onPress={() => setSyntheticBlocker(true)}>BlockOn</Text>
         <Text testID="btn-block-off" onPress={() => setSyntheticBlocker(false)}>BlockOff</Text>
         <Text testID="btn-clean-spy" onPress={() => registerCleanSpyFlusher()}>CleanSpy</Text>
@@ -250,8 +254,8 @@ export default function WorkspaceTransitionHarness() {
 
         <Text
           testID="mode-snippet"
-          onPress={() => {
-            openRecent(wsADir);
+          onPress={async () => {
+            await openRecent(wsADir);
             snippetActive.set(true);
             openSnippetStudio("seg-tree");
             mode.set("snippet");
@@ -261,8 +265,8 @@ export default function WorkspaceTransitionHarness() {
         </Text>
         <Text
           testID="snippet-switch-b-unmount"
-          onPress={() => {
-            openRecent(wsBDir);
+          onPress={async () => {
+            await openRecent(wsBDir);
             snippetActive.set(false);
             mode.set("none");
           }}
@@ -271,10 +275,10 @@ export default function WorkspaceTransitionHarness() {
         </Text>
         <Text
           testID="snippet-verify-disks"
-          onPress={() => {
-            const resA = preview.openWorkspace(wsADir, false);
+          onPress={async () => {
+            const resA = await preview.openWorkspace(wsADir, false);
             const jsonA = preview.loadSnippetJson("seg-tree");
-            const resB = preview.openWorkspace(wsBDir, false);
+            const resB = await preview.openWorkspace(wsBDir, false);
             const jsonB = preview.loadSnippetJson("seg-tree");
             const codeA = JSON.parse(jsonA.reportJson ?? "{}")?.detail?.code?.text ?? "";
             const codeB = JSON.parse(jsonB.reportJson ?? "{}")?.detail?.code?.text ?? "";
@@ -286,8 +290,8 @@ export default function WorkspaceTransitionHarness() {
 
         <Text
           testID="mode-studio"
-          onPress={() => {
-            openRecent(wsADir);
+          onPress={async () => {
+            await openRecent(wsADir);
             studioActive.set(true);
             openStudio({ target: "problem", id: "p1" });
             mode.set("studio");
@@ -305,13 +309,13 @@ export default function WorkspaceTransitionHarness() {
         </Text>
         <Text
           testID="studio-verify-disks"
-          onPress={() => {
+          onPress={async () => {
             const curRoot = info().root;
-            preview.openWorkspace(wsADir, false);
+            await preview.openWorkspace(wsADir, false);
             const textA = preview.read("problems/p1/statement.md").text;
-            preview.openWorkspace(wsBDir, false);
+            await preview.openWorkspace(wsBDir, false);
             const textB = preview.read("problems/p1/statement.md").text;
-            if (curRoot) preview.openWorkspace(curRoot, false);
+            if (curRoot) await preview.openWorkspace(curRoot, false);
             studioDiskCheck.set(`studio-check:A=${textA.trim()}|B=${textB.trim()}`);
           }}
         >
@@ -404,7 +408,8 @@ export default function WorkspaceTransitionHarness() {
       />
 
       <ToastHost />
-    </View>
+      </View>
+    </If>
   );
 }
 
