@@ -1065,6 +1065,209 @@ fn v12_legacy_vp_tables_are_dropped_on_upgrade_to_v13() {
         .list_board_contests(&BoardContestQuery::default())
         .unwrap();
     assert_eq!(contests.len(), 1);
+
+    // Non-empty legacy rows are preserved in <dataDir>/legacy-vp-export.json.
+    let export_path = dir.path().join(crate::LEGACY_VP_EXPORT_FILENAME);
+    assert!(export_path.is_file());
+    let exported: crate::LegacyVpExportFile =
+        serde_json::from_str(&std::fs::read_to_string(&export_path).unwrap()).unwrap();
+    assert_eq!(
+        exported.schema_version,
+        crate::LEGACY_VP_EXPORT_SCHEMA_VERSION
+    );
+    assert_eq!(exported.sessions.len(), 1);
+    assert_eq!(exported.sessions[0].id, "vp:old");
+    assert_eq!(exported.sessions[0].runs.len(), 1);
+    assert_eq!(exported.sessions[0].runs[0].id, "r1");
+}
+
+#[test]
+fn v12_upgrade_exports_legacy_vp_sessions_and_runs_before_drop() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("info.db");
+    {
+        let _svc = InfoService::open(&db_path).unwrap();
+    }
+    {
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE vp_sessions (
+                id TEXT PRIMARY KEY,
+                contest_id TEXT NOT NULL,
+                contest_title TEXT NOT NULL,
+                team_name TEXT NOT NULL,
+                started_at INTEGER NOT NULL,
+                ended_at INTEGER,
+                elapsed_seconds INTEGER NOT NULL DEFAULT 0,
+                apply_freeze INTEGER NOT NULL DEFAULT 1,
+                rule_set TEXT NOT NULL DEFAULT 'original',
+                final_rank INTEGER,
+                final_medal TEXT,
+                solved_count INTEGER NOT NULL DEFAULT 0,
+                penalty_minutes INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE vp_runs (
+                id TEXT PRIMARY KEY,
+                session_id TEXT NOT NULL REFERENCES vp_sessions(id) ON DELETE CASCADE,
+                problem_index INTEGER NOT NULL,
+                timestamp_seconds INTEGER NOT NULL,
+                status TEXT NOT NULL,
+                source TEXT NOT NULL,
+                external_run_id TEXT
+            );
+            INSERT INTO vp_sessions VALUES
+                ('vp:legacy:1', 'c-hz', 'Hangzhou 2025', 'Team A', 1700001000, 1700019000, 18000, 1, 'icpc', 12, 'gold', 7, 650),
+                ('vp-clean-2', 'c-nj', 'Nanjing 2025', 'Team B', 1700000500, NULL, 3600, 0, 'ccpc2026', NULL, NULL, 2, 120);
+            INSERT INTO vp_runs VALUES
+                ('r2', 'vp:legacy:1', 1, 1800, 'AC', 'oj_sync', 'ext-42'),
+                ('r1', 'vp:legacy:1', 0, 600, 'WA', 'manual', NULL),
+                ('r3', 'vp-clean-2', 0, 900, 'AC', 'manual', NULL);",
+        )
+        .unwrap();
+        conn.pragma_update(None, "user_version", 12).unwrap();
+    }
+
+    let db = InfoDb::open(&db_path).unwrap();
+    assert_eq!(db.schema_version().unwrap(), SCHEMA_VERSION);
+
+    let export_path = dir.path().join(crate::LEGACY_VP_EXPORT_FILENAME);
+    assert!(export_path.is_file());
+    let exported: crate::LegacyVpExportFile =
+        serde_json::from_str(&std::fs::read_to_string(&export_path).unwrap()).unwrap();
+    assert_eq!(
+        exported.schema_version,
+        crate::LEGACY_VP_EXPORT_SCHEMA_VERSION
+    );
+    assert_eq!(exported.sessions.len(), 2);
+
+    assert_eq!(exported.sessions[0].id, "vp:legacy:1");
+    assert_eq!(exported.sessions[0].contest_id, "c-hz");
+    assert_eq!(exported.sessions[0].ended_at, Some(1700019000));
+    assert_eq!(exported.sessions[0].elapsed_seconds, 18000);
+    assert!(exported.sessions[0].apply_freeze);
+    assert_eq!(exported.sessions[0].rule_set, "icpc");
+    assert_eq!(exported.sessions[0].final_rank, Some(12));
+    assert_eq!(exported.sessions[0].final_medal.as_deref(), Some("gold"));
+    assert_eq!(exported.sessions[0].solved_count, 7);
+    assert_eq!(exported.sessions[0].penalty_minutes, 650);
+    assert_eq!(exported.sessions[0].runs.len(), 2);
+    assert_eq!(exported.sessions[0].runs[0].id, "r1");
+    assert_eq!(exported.sessions[0].runs[1].id, "r2");
+    assert_eq!(
+        exported.sessions[0].runs[1].external_run_id.as_deref(),
+        Some("ext-42")
+    );
+
+    assert_eq!(exported.sessions[1].id, "vp-clean-2");
+    assert!(!exported.sessions[1].apply_freeze);
+    assert_eq!(exported.sessions[1].runs.len(), 1);
+    assert_eq!(exported.sessions[1].runs[0].id, "r3");
+
+    // Both SQLite tables must be dropped at schema version 13.
+    let conn = rusqlite::Connection::open(&db_path).unwrap();
+    let has_sessions: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'vp_sessions')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let has_runs: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'vp_runs')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(!has_sessions);
+    assert!(!has_runs);
+}
+
+#[test]
+fn v12_upgrade_aborts_when_legacy_vp_export_write_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("info.db");
+    {
+        let _svc = InfoService::open(&db_path).unwrap();
+    }
+    {
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE vp_sessions (
+                id TEXT PRIMARY KEY, contest_id TEXT NOT NULL, contest_title TEXT NOT NULL,
+                team_name TEXT NOT NULL, started_at INTEGER NOT NULL);
+             CREATE TABLE vp_runs (
+                id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES vp_sessions(id) ON DELETE CASCADE,
+                problem_index INTEGER NOT NULL, timestamp_seconds INTEGER NOT NULL,
+                status TEXT NOT NULL, source TEXT NOT NULL);
+             INSERT INTO vp_sessions VALUES ('vp-keep', 'c1', 'Contest 1', 'Team Keep', 1700000000);
+             INSERT INTO vp_runs VALUES ('run-keep', 'vp-keep', 0, 300, 'AC', 'manual');",
+        )
+        .unwrap();
+        conn.pragma_update(None, "user_version", 12).unwrap();
+    }
+
+    // Create a directory at the export target path so atomic rename fails with an I/O error.
+    let blocker = dir.path().join(crate::LEGACY_VP_EXPORT_FILENAME);
+    std::fs::create_dir(&blocker).unwrap();
+
+    let err = InfoDb::open(&db_path)
+        .err()
+        .expect("upgrade should fail when export write fails");
+    assert!(
+        matches!(err, crate::InfoError::Io(_)),
+        "expected I/O error, got: {err:?}"
+    );
+
+    // Transaction must have rolled back: user_version remains 12 and both tables/rows stay intact.
+    let conn = rusqlite::Connection::open(&db_path).unwrap();
+    let version: i32 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, 12);
+    let session_count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM vp_sessions", [], |r| r.get(0))
+        .unwrap();
+    let run_count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM vp_runs", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(session_count, 1);
+    assert_eq!(run_count, 1);
+
+    // No orphaned temporary files left behind.
+    let leftover_temps: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().contains(".tmp-"))
+        .collect();
+    assert!(leftover_temps.is_empty());
+}
+
+#[test]
+fn v12_upgrade_empty_legacy_vp_tables_creates_no_export_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("info.db");
+    {
+        let _svc = InfoService::open(&db_path).unwrap();
+    }
+    {
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE vp_sessions (
+                id TEXT PRIMARY KEY, contest_id TEXT NOT NULL, contest_title TEXT NOT NULL,
+                team_name TEXT NOT NULL, started_at INTEGER NOT NULL);
+             CREATE TABLE vp_runs (
+                id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES vp_sessions(id) ON DELETE CASCADE,
+                problem_index INTEGER NOT NULL, timestamp_seconds INTEGER NOT NULL,
+                status TEXT NOT NULL, source TEXT NOT NULL);",
+        )
+        .unwrap();
+        conn.pragma_update(None, "user_version", 12).unwrap();
+    }
+
+    let db = InfoDb::open(&db_path).unwrap();
+    assert_eq!(db.schema_version().unwrap(), SCHEMA_VERSION);
+    assert!(!dir.path().join(crate::LEGACY_VP_EXPORT_FILENAME).exists());
 }
 
 #[test]

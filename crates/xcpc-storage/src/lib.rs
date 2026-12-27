@@ -212,7 +212,7 @@ snippets/                # Verified algorithm snippet library
 trds/                    # Team Reference Document (TRD) definitions
 build/                   # Generated PDFs & package build reports (gitignored)
 .xcpc/                   # Optional portable personal workspace config (profile.toml, info.toml, theme.toml)
-  cache/                 # Strictly local derived caches (thumbs/, vp-migrated.json; gitignored)
+  cache/                 # Strictly local derived caches (thumbs/; gitignored)
 .agents/skills/          # Optional project skills for external assistants
 ```
 

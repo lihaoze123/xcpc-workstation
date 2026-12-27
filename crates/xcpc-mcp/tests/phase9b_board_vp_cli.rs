@@ -422,3 +422,107 @@ fn board_and_vp_cli_and_readonly_mcp_end_to_end() {
     .unwrap();
     assert_eq!(err_payload["code"], "not_cached");
 }
+
+#[test]
+fn legacy_v12_vp_preserved_without_workspace_and_imported_with_workspace() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data_dir = tmp.path().join("data");
+    let ws_dir = tmp.path().join("ws");
+    fs::create_dir_all(&data_dir).unwrap();
+    xcpc_storage::init_workspace(&ws_dir).unwrap();
+
+    // Seed a v12 info.db with legacy vp_sessions and vp_runs rows.
+    let db_path = data_dir.join(xcpc_info::DB_FILENAME);
+    {
+        let _svc = xcpc_info::InfoService::open(&db_path).unwrap();
+    }
+    {
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE vp_sessions (
+                id TEXT PRIMARY KEY,
+                contest_id TEXT NOT NULL,
+                contest_title TEXT NOT NULL,
+                team_name TEXT NOT NULL,
+                started_at INTEGER NOT NULL,
+                ended_at INTEGER,
+                elapsed_seconds INTEGER NOT NULL DEFAULT 0,
+                apply_freeze INTEGER NOT NULL DEFAULT 1,
+                rule_set TEXT NOT NULL DEFAULT 'original',
+                final_rank INTEGER,
+                final_medal TEXT,
+                solved_count INTEGER NOT NULL DEFAULT 0,
+                penalty_minutes INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE vp_runs (
+                id TEXT PRIMARY KEY,
+                session_id TEXT NOT NULL REFERENCES vp_sessions(id) ON DELETE CASCADE,
+                problem_index INTEGER NOT NULL,
+                timestamp_seconds INTEGER NOT NULL,
+                status TEXT NOT NULL,
+                source TEXT NOT NULL,
+                external_run_id TEXT
+            );
+            INSERT INTO vp_sessions VALUES
+                ('vp:cli:legacy', 'c-cli', 'Legacy CLI Contest', 'CLI Squad', 1700002000, 1700020000, 18000, 1, 'icpc', 3, 'gold', 6, 480);
+            INSERT INTO vp_runs VALUES
+                ('run-cli-1', 'vp:cli:legacy', 0, 1200, 'AC', 'manual', NULL);",
+        )
+        .unwrap();
+        conn.pragma_update(None, "user_version", 12).unwrap();
+    }
+
+    let export_path = data_dir.join(xcpc_info::LEGACY_VP_EXPORT_FILENAME);
+    let imported_path = data_dir.join(xcpc_info::LEGACY_VP_EXPORT_IMPORTED_FILENAME);
+
+    // 1. Running `xcpc info vp list` without a workspace fails with `no_workspace`,
+    //    but v13 migration preserves legacy rows in `<dataDir>/legacy-vp-export.json`.
+    let no_ws = run_xcpc(None, &data_dir, &["info", "vp", "list", "--json"]);
+    assert!(!no_ws.status.success());
+    let no_ws_json = parse_json_stdout(&no_ws);
+    assert_eq!(no_ws_json["ok"], false);
+    assert_eq!(no_ws_json["error"]["code"], "no_workspace");
+    assert!(
+        export_path.is_file(),
+        "legacy-vp-export.json must be created before v13 drops legacy tables"
+    );
+    let exported: xcpc_info::LegacyVpExportFile =
+        serde_json::from_str(&fs::read_to_string(&export_path).unwrap()).unwrap();
+    assert_eq!(exported.sessions.len(), 1);
+    assert_eq!(exported.sessions[0].id, "vp:cli:legacy");
+    assert_eq!(exported.sessions[0].runs.len(), 1);
+
+    // 2. Running with `--read-only -w <dir>` must not mutate training/vp/ or rename the export.
+    let ro_list = run_xcpc(
+        Some(&ws_dir),
+        &data_dir,
+        &["--read-only", "info", "vp", "list", "--json"],
+    );
+    assert!(
+        ro_list.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&ro_list.stderr)
+    );
+    let ro_json = parse_json_stdout(&ro_list);
+    assert_eq!(ro_json["sessions"].as_array().unwrap().len(), 0);
+    assert!(export_path.is_file());
+    assert!(!imported_path.exists());
+
+    // 3. Subsequent run with `-w <dir>` imports the recovery JSON, lists the session,
+    //    and archives the export file to `legacy-vp-export.imported.json`.
+    let with_ws = run_xcpc(Some(&ws_dir), &data_dir, &["info", "vp", "list", "--json"]);
+    assert!(
+        with_ws.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&with_ws.stderr)
+    );
+    let with_ws_json = parse_json_stdout(&with_ws);
+    let sessions = with_ws_json["sessions"].as_array().unwrap();
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0]["id"], "vp-cli-legacy");
+    assert_eq!(sessions[0]["team_name"], "CLI Squad");
+    assert_eq!(sessions[0]["solved_count"], 6);
+    assert!(!export_path.exists());
+    assert!(imported_path.is_file());
+    assert!(ws_dir.join("training/vp/vp-cli-legacy.json").is_file());
+}

@@ -1372,6 +1372,9 @@ pub(crate) fn run_info(cli: &Cli, action: &InfoCommand) -> Result<ExitCode, Fata
                     exit_code: 2,
                 }
             };
+            if !ws.is_read_only() {
+                xcpc_app::vp_store::import_legacy_vp_export(&ws, &data_dir).map_err(vp_fatal)?;
+            }
             match action {
                 InfoVpCommand::Start {
                     contest_id,

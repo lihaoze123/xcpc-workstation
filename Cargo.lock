@@ -7320,6 +7320,7 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "clap",
+ "rusqlite",
  "serde",
  "serde_json",
  "tempfile",
