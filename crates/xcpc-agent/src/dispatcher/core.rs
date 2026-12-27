@@ -2289,9 +2289,7 @@ impl ToolDispatcher {
         reject_unknown_keys(args, &[], "get_practice_view")
             .map_err(|m| fail("invalid_arguments", m))?;
         let data_dir = mcp_data_dir()?;
-        let info_db_path = super::info_mcp::resolve_info_db_path()?;
-        let svc = xcpc_info::InfoService::open_read_only_or_empty(&info_db_path)
-            .map_err(|e| fail("db", e.to_string()))?;
+        let svc = self.open_info_service()?;
         let db = xcpc_sync::SyncDb::open_read_only_or_empty(&data_dir).map_err(sync_err)?;
         let resolver = xcpc_sync::DifficultyResolver::from_data_dir(&data_dir);
         let view = xcpc_app::practice::practice_view_with_resolver(&svc, &self.ws, &db, &resolver)
