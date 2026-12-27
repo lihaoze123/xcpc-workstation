@@ -4,7 +4,7 @@
 // 3. 服务商平铺列表与预设种子（协议切换、掩码 API Key + 钥匙串/本地回退提示、原位连通性测试、
 //    `/models` 拉取勾选导入 + 手动添加模型、vision 开关与思考档位）
 
-import { computed, effect, Scroll, signal, Text, View } from "nsh";
+import { computed, effect, linkedSignal, Scroll, signal, Text, View } from "nsh";
 import { Input, Switch } from "nsh/base";
 import { t, type MessageKey } from "../i18n";
 import { Icon } from "../Icon";
@@ -745,14 +745,10 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
                 const pid = p().id;
                 const isLast = () => idx() === config().providers.length - 1;
                 const editingName = signal(false);
-                const nameDraft = signal(p().name);
-                const baseUrlDraft = signal(p().base_url);
-
-                effect(() => {
-                  const cur = p();
-                  if (!editingName() && nameDraft() !== cur.name) nameDraft.set(cur.name);
-                  if (baseUrlDraft() !== cur.base_url) baseUrlDraft.set(cur.base_url);
-                });
+                const providerName = computed(() => p().name);
+                const providerBaseUrl = computed(() => p().base_url);
+                const nameDraft = linkedSignal(() => providerName());
+                const baseUrlDraft = linkedSignal(() => providerBaseUrl());
 
                 const credStatus = () => snapshot()?.credentials[pid];
                 const probe = () => probeStates()[pid];
@@ -766,11 +762,13 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
                     nameDraft.set(p().name);
                     return;
                   }
+                  if (trimmed !== nameDraft()) nameDraft.set(trimmed);
                   if (trimmed === p().name) return;
                   updateProvider(pid, { name: trimmed });
                 };
                 const commitBaseUrl = () => {
                   const trimmed = baseUrlDraft().trim().replace(/\/+$/, "");
+                  if (trimmed !== baseUrlDraft()) baseUrlDraft.set(trimmed);
                   if (trimmed === p().base_url) return;
                   updateProvider(pid, { base_url: trimmed });
                 };
@@ -806,7 +804,10 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
                       <If when={!editingName()}>
                         <View
                           testID={`ai-provider-name-display-${pid}`}
-                          onPress={() => editingName.set(true)}
+                          onPress={() => {
+                            nameDraft.set(p().name);
+                            editingName.set(true);
+                          }}
                           class={`hover:bg-muted ${FOCUS_RING}`}
                           style={{
                             flex: 1,

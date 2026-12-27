@@ -148,4 +148,62 @@ describe("Phase 12B AiSettingsPane headless UI", () => {
     await app.press("id:ai-delete-confirm-btn");
     await app.waitUntil(() => !app.shows("id:ai-provider-deepseek"));
   });
+
+  test("preserves Base URL draft while typing, commits on submit/blur, and syncs on provider switch or external reload", async () => {
+    const app = await open("./aiSettingsHarness.tsx", {
+      width: 780,
+      height: 1100,
+      platform: "linux",
+    });
+
+    await app.waitFor("id:ai-provider-url-deepseek");
+    expect(app.value("id:ai-provider-url-deepseek")).toBe("https://api.deepseek.com/v1");
+
+    // 1. Add Custom OpenAI-compatible provider (starts with empty base_url).
+    await app.press("id:ai-add-provider-btn");
+    await app.press("text:自定义 OpenAI 兼容接口");
+    await app.waitFor("id:ai-provider-url-custom");
+    await app.waitUntil(() => app.texts().includes("save:1"));
+    expect(app.value("id:ai-provider-url-custom")).toBe("");
+
+    // Typing into the empty Base URL input must preserve the draft (not reset to "").
+    await app.type("id:ai-provider-url-custom", "https://custom.gateway.example/v1/");
+    expect(app.value("id:ai-provider-url-custom")).toBe("https://custom.gateway.example/v1/");
+    expect(app.texts()).toContain("save:1");
+
+    // Submitting commits the normalized URL (trailing slash stripped).
+    await app.submit("id:ai-provider-url-custom");
+    await app.waitUntil(() => app.texts().includes("save:2"));
+    expect(app.value("id:ai-provider-url-custom")).toBe("https://custom.gateway.example/v1");
+    expect(
+      app.texts().some((line) => line.includes("custom=https://custom.gateway.example/v1")),
+    ).toBe(true);
+
+    // 2. Editing an existing provider's Base URL preserves draft and commits on blur.
+    await app.clear("id:ai-provider-url-deepseek");
+    await app.type("id:ai-provider-url-deepseek", "https://proxy.deepseek.example/v1");
+    expect(app.value("id:ai-provider-url-deepseek")).toBe("https://proxy.deepseek.example/v1");
+    expect(app.texts()).toContain("save:2");
+
+    // Blur the Base URL input by focusing another input.
+    await app.type("id:ai-proxy-input", "");
+    await app.waitUntil(() => app.texts().includes("save:3"));
+    expect(
+      app.texts().some((line) => line.includes("deepseek=https://proxy.deepseek.example/v1")),
+    ).toBe(true);
+
+    // 3. Adding/switching to another preset provider initializes its Base URL independently.
+    await app.press("id:ai-add-provider-btn");
+    await app.press("text:OpenAI");
+    await app.waitFor("id:ai-provider-url-openai");
+    await app.waitUntil(() => app.texts().includes("save:4"));
+    expect(app.value("id:ai-provider-url-openai")).toBe("https://api.openai.com/v1");
+    expect(app.value("id:ai-provider-url-custom")).toBe("https://custom.gateway.example/v1");
+
+    // 4. External config update changing cur.base_url syncs baseUrlDraft.
+    await app.press("id:harness-override-next-save-url");
+    await app.press("id:ai-model-vision-deepseek-deepseek-chat");
+    await app.waitUntil(() => app.texts().includes("save:5"));
+    expect(app.value("id:ai-provider-url-deepseek")).toBe("https://reloaded.deepseek.example/v1");
+  });
 });

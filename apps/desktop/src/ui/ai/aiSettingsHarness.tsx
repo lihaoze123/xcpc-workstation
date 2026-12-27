@@ -53,6 +53,7 @@ export default function AiSettingsHarness() {
   const getSettingsCount = signal(0);
   const saveConfigCount = signal(0);
   const openConfigCount = signal(0);
+  const nextSaveUrlOverride = signal<{ providerId: string; baseUrl: string } | undefined>(undefined);
 
   const bridge: AiSettingsBridge = {
     async getSettings() {
@@ -62,6 +63,13 @@ export default function AiSettingsHarness() {
     async saveConfig(configJson: string) {
       saveConfigCount.set(saveConfigCount() + 1);
       const parsed = JSON.parse(configJson) as AiConfig;
+      const override = nextSaveUrlOverride();
+      if (override) {
+        nextSaveUrlOverride.set(undefined);
+        parsed.providers = parsed.providers.map((p) =>
+          p.id === override.providerId ? { ...p, base_url: override.baseUrl } : p,
+        );
+      }
       const next: AiSettingsSnapshot = { ...state(), config: parsed };
       state.set(next);
       return { ok: true, reportJson: JSON.stringify(next) };
@@ -118,7 +126,23 @@ export default function AiSettingsHarness() {
         <Text testID="harness-open-count" style={{ fontSize: FONT_SIZE.micro }}>
           {`open:${openConfigCount()}`}
         </Text>
+        <View
+          testID="harness-override-next-save-url"
+          onPress={() =>
+            nextSaveUrlOverride.set({
+              providerId: "deepseek",
+              baseUrl: "https://reloaded.deepseek.example/v1",
+            })
+          }
+        >
+          <Text style={{ fontSize: FONT_SIZE.micro }}>override-url</Text>
+        </View>
       </View>
+      <Text testID="harness-provider-urls" style={{ fontSize: FONT_SIZE.micro }}>
+        {state()
+          .config.providers.map((p) => `${p.id}=${p.base_url}`)
+          .join("|")}
+      </Text>
       <Scroll style={{ flex: 1 }}>
         <View style={{ padding: SPACE[16] }}>
           <AiSettingsPane
