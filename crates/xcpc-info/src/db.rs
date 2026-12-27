@@ -1,11 +1,15 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs;
+use std::io::Write;
 use std::path::Path;
 use std::str::FromStr;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use rusqlite::{
     Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
 };
+use serde::{Deserialize, Serialize};
 use url::Url;
 
 use crate::board_model::{BoardContestMeta, BoardContestQuery, BoardContestSummary};
@@ -25,6 +29,70 @@ use crate::wiki_model::{
 
 pub const DB_FILENAME: &str = "info.db";
 pub const SCHEMA_VERSION: i32 = 13;
+pub const LEGACY_VP_EXPORT_FILENAME: &str = "legacy-vp-export.json";
+pub const LEGACY_VP_EXPORT_IMPORTED_FILENAME: &str = "legacy-vp-export.imported.json";
+pub const LEGACY_VP_EXPORT_SCHEMA_VERSION: u32 = 1;
+
+fn default_legacy_vp_true() -> bool {
+    true
+}
+
+fn default_legacy_vp_rule_set() -> String {
+    "original".to_owned()
+}
+
+fn default_legacy_vp_run_source() -> String {
+    "manual".to_owned()
+}
+
+/// Recovery JSON exported from legacy SQLite `vp_sessions`/`vp_runs` tables before v13 drops them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LegacyVpExportFile {
+    pub schema_version: u32,
+    pub exported_at: i64,
+    pub sessions: Vec<LegacyVpSessionRecord>,
+}
+
+/// Raw legacy VP session row exported from SQLite `vp_sessions`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LegacyVpSessionRecord {
+    pub id: String,
+    pub contest_id: String,
+    pub contest_title: String,
+    pub team_name: String,
+    pub started_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<i64>,
+    #[serde(default)]
+    pub elapsed_seconds: u64,
+    #[serde(default = "default_legacy_vp_true")]
+    pub apply_freeze: bool,
+    #[serde(default = "default_legacy_vp_rule_set")]
+    pub rule_set: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub final_rank: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub final_medal: Option<String>,
+    #[serde(default)]
+    pub solved_count: u32,
+    #[serde(default)]
+    pub penalty_minutes: u64,
+    #[serde(default)]
+    pub runs: Vec<LegacyVpRunRecord>,
+}
+
+/// Raw legacy VP run row exported from SQLite `vp_runs`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LegacyVpRunRecord {
+    pub id: String,
+    pub problem_index: usize,
+    pub timestamp_seconds: u64,
+    pub status: String,
+    #[serde(default = "default_legacy_vp_run_source")]
+    pub source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external_run_id: Option<String>,
+}
 
 const MIGRATION_V7_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS wiki_doc_registry (
@@ -270,12 +338,16 @@ pub struct InfoDb {
 impl InfoDb {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            fs::create_dir_all(parent)?;
         }
+        let data_dir = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
         let conn = Connection::open(path)?;
         let mut db = Self { conn };
-        db.init()?;
+        db.init(Some(data_dir))?;
         Ok(db)
     }
 
@@ -295,7 +367,7 @@ impl InfoDb {
     pub fn open_in_memory() -> Result<Self> {
         let conn = Connection::open_in_memory()?;
         let mut db = Self { conn };
-        db.init()?;
+        db.init(None)?;
         Ok(db)
     }
 
@@ -327,7 +399,7 @@ impl InfoDb {
         Ok(())
     }
 
-    fn init(&mut self) -> Result<()> {
+    fn init(&mut self, data_dir: Option<&Path>) -> Result<()> {
         self.conn.busy_timeout(Duration::from_millis(5000))?;
         crate::wiki_db::enable_wal_mode(&self.conn, Duration::from_millis(5000))?;
         self.conn.execute_batch("PRAGMA foreign_keys = ON;")?;
@@ -395,6 +467,9 @@ impl InfoDb {
             Ok(())
         })?;
         self.run_migration_step(&mut version, 13, |tx| {
+            if let Some(export_dir) = data_dir {
+                export_legacy_vp_tables_before_drop(tx, export_dir)?;
+            }
             tx.execute_batch(MIGRATION_V13_SQL)?;
             Ok(())
         })?;
@@ -2633,6 +2708,176 @@ WHERE (
     CASE skill_wiki_links.origin WHEN 'user' THEN 3 WHEN 'pack' THEN 2 ELSE 1 END
 )
 "#;
+
+/// Exports non-empty legacy `vp_sessions` (and matching `vp_runs`) rows to
+/// `<export_dir>/legacy-vp-export.json` atomically before v13 drops those tables.
+fn export_legacy_vp_tables_before_drop(tx: &Transaction<'_>, export_dir: &Path) -> Result<()> {
+    let has_vp_sessions: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'vp_sessions')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !has_vp_sessions {
+        return Ok(());
+    }
+
+    let session_cols: HashSet<String> = tx
+        .prepare("SELECT name FROM pragma_table_info('vp_sessions')")?
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+
+    let col_or = |name: &str, fallback: &str| -> String {
+        if session_cols.contains(name) {
+            name.to_owned()
+        } else {
+            fallback.to_owned()
+        }
+    };
+
+    let sessions_sql = format!(
+        "SELECT id, contest_id, contest_title, team_name, started_at, \
+         {ended_at}, {elapsed_seconds}, {apply_freeze}, {rule_set}, \
+         {final_rank}, {final_medal}, {solved_count}, {penalty_minutes} \
+         FROM vp_sessions \
+         ORDER BY started_at DESC, id ASC",
+        ended_at = col_or("ended_at", "NULL"),
+        elapsed_seconds = col_or("elapsed_seconds", "0"),
+        apply_freeze = col_or("apply_freeze", "1"),
+        rule_set = col_or("rule_set", "'original'"),
+        final_rank = col_or("final_rank", "NULL"),
+        final_medal = col_or("final_medal", "NULL"),
+        solved_count = col_or("solved_count", "0"),
+        penalty_minutes = col_or("penalty_minutes", "0"),
+    );
+
+    let mut sessions: Vec<LegacyVpSessionRecord> = {
+        let mut stmt = tx.prepare(&sessions_sql)?;
+        stmt.query_map([], |row| {
+            let final_rank: Option<i64> = row.get(9)?;
+            let rule_set: Option<String> = row.get(8)?;
+            Ok(LegacyVpSessionRecord {
+                id: row.get(0)?,
+                contest_id: row.get(1)?,
+                contest_title: row.get(2)?,
+                team_name: row.get(3)?,
+                started_at: row.get(4)?,
+                ended_at: row.get(5)?,
+                elapsed_seconds: row.get::<_, Option<i64>>(6)?.unwrap_or(0).max(0) as u64,
+                apply_freeze: row.get::<_, Option<i64>>(7)?.unwrap_or(1) != 0,
+                rule_set: rule_set
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or_else(default_legacy_vp_rule_set),
+                final_rank: final_rank.map(|r| r.max(0) as usize),
+                final_medal: row.get(10)?,
+                solved_count: row.get::<_, Option<i64>>(11)?.unwrap_or(0).max(0) as u32,
+                penalty_minutes: row.get::<_, Option<i64>>(12)?.unwrap_or(0).max(0) as u64,
+                runs: Vec::new(),
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?
+    };
+
+    if sessions.is_empty() {
+        return Ok(());
+    }
+
+    let has_vp_runs: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'vp_runs')",
+        [],
+        |row| row.get(0),
+    )?;
+    if has_vp_runs {
+        let run_cols: HashSet<String> = tx
+            .prepare("SELECT name FROM pragma_table_info('vp_runs')")?
+            .query_map([], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        let source_expr = if run_cols.contains("source") {
+            "source"
+        } else {
+            "'manual'"
+        };
+        let ext_expr = if run_cols.contains("external_run_id") {
+            "external_run_id"
+        } else {
+            "NULL"
+        };
+        let runs_sql = format!(
+            "SELECT id, session_id, problem_index, timestamp_seconds, status, \
+             {source_expr}, {ext_expr} \
+             FROM vp_runs \
+             ORDER BY timestamp_seconds ASC, id ASC"
+        );
+        let mut runs_by_session: HashMap<String, Vec<LegacyVpRunRecord>> = HashMap::new();
+        {
+            let mut stmt = tx.prepare(&runs_sql)?;
+            let rows = stmt.query_map([], |row| {
+                let session_id: String = row.get(1)?;
+                let source: Option<String> = row.get(5)?;
+                let record = LegacyVpRunRecord {
+                    id: row.get(0)?,
+                    problem_index: row.get::<_, i64>(2)?.max(0) as usize,
+                    timestamp_seconds: row.get::<_, i64>(3)?.max(0) as u64,
+                    status: row.get(4)?,
+                    source: source
+                        .filter(|s| !s.trim().is_empty())
+                        .unwrap_or_else(default_legacy_vp_run_source),
+                    external_run_id: row.get(6)?,
+                };
+                Ok((session_id, record))
+            })?;
+            for row in rows {
+                let (session_id, record) = row?;
+                runs_by_session.entry(session_id).or_default().push(record);
+            }
+        }
+        for session in &mut sessions {
+            if let Some(runs) = runs_by_session.remove(&session.id) {
+                session.runs = runs;
+            }
+        }
+    }
+
+    let payload = LegacyVpExportFile {
+        schema_version: LEGACY_VP_EXPORT_SCHEMA_VERSION,
+        exported_at: now_unix_secs(),
+        sessions,
+    };
+    let mut bytes = serde_json::to_vec_pretty(&payload)?;
+    bytes.push(b'\n');
+
+    let export_path = export_dir.join(LEGACY_VP_EXPORT_FILENAME);
+    write_atomic_file(&export_path, &bytes)?;
+    Ok(())
+}
+
+/// Atomically writes `bytes` to `path` via a synced temporary file in the same directory.
+fn write_atomic_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let dir = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let name = path
+        .file_name()
+        .ok_or_else(|| std::io::Error::other("export path has no file name"))?;
+    let tmp = dir.join(format!(
+        ".{}.tmp-{}-{}",
+        name.to_string_lossy(),
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    let result = (|| {
+        let mut file = fs::File::create(&tmp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result
+}
 
 #[cfg(test)]
 mod tests {

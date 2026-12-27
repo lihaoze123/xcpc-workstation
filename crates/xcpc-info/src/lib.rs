@@ -63,7 +63,11 @@ pub use board_parsers::{
     parse_clics_contests_list, parse_clics_event_feed, parse_srk_bytes, parse_xcpcio_contest,
     parse_xcpcio_contest_list,
 };
-pub use db::{DB_FILENAME, InfoDb, SCHEMA_VERSION};
+pub use db::{
+    DB_FILENAME, InfoDb, LEGACY_VP_EXPORT_FILENAME, LEGACY_VP_EXPORT_IMPORTED_FILENAME,
+    LEGACY_VP_EXPORT_SCHEMA_VERSION, LegacyVpExportFile, LegacyVpRunRecord, LegacyVpSessionRecord,
+    SCHEMA_VERSION,
+};
 pub use declarative::{
     DeclarativeExtractSpec, DeclarativeFeedSpec, DeclarativeMode, MAX_DECLARATIVE_ITEMS,
     extract_declarative_items, parse_declarative_descriptor, validate_declarative_spec,

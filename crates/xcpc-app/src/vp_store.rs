@@ -3,18 +3,21 @@
 //! All VP reads and writes target workspace JSON files directly (enforcing `--read-only` and
 //! `Workspace::lock_scope` for atomic read-modify-write cycles).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
+use std::fs;
+use std::path::Path;
 use std::str::FromStr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use xcpc_info::{
     BoardMedal, BoardRuleSet, BoardRunStatus, BoardStandings, InfoError, InfoService,
-    VpFinishSummary, VpRun, VpSession,
+    LEGACY_VP_EXPORT_FILENAME, LEGACY_VP_EXPORT_IMPORTED_FILENAME, LegacyVpExportFile,
+    LegacyVpSessionRecord, VpFinishSummary, VpRun, VpSession,
 };
 use xcpc_storage::{
     VP_SCHEMA_VERSION, Workspace, WorkspaceVpRun, WorkspaceVpSessionFile, check_vp_session_id,
-    content_hash,
+    content_hash, sanitize_vp_session_id,
 };
 
 use crate::info::info_err_code;
@@ -156,6 +159,162 @@ pub fn vp_to_workspace_file(
 
 /// Result type for workspace VP store operations (`(code, message)` error pair).
 pub type VpStoreResult<T> = Result<T, (String, String)>;
+
+fn legacy_record_to_workspace_file(
+    record: &LegacyVpSessionRecord,
+    session_id: String,
+) -> WorkspaceVpSessionFile {
+    let rule_set = BoardRuleSet::from_str(&record.rule_set)
+        .unwrap_or(BoardRuleSet::Original)
+        .as_str()
+        .to_owned();
+    let final_medal = record
+        .final_medal
+        .as_deref()
+        .and_then(|s| BoardMedal::from_str(s).ok())
+        .map(|m| m.as_str().to_owned());
+    let mut runs: Vec<WorkspaceVpRun> = record
+        .runs
+        .iter()
+        .map(|r| {
+            let source = if r.source.trim().is_empty() {
+                "manual".to_owned()
+            } else {
+                r.source.clone()
+            };
+            WorkspaceVpRun {
+                id: r.id.clone(),
+                problem_index: r.problem_index,
+                timestamp_seconds: r.timestamp_seconds,
+                status: BoardRunStatus::parse_lenient(&r.status).as_str().to_owned(),
+                source,
+                external_run_id: r.external_run_id.clone(),
+                extra: BTreeMap::new(),
+            }
+        })
+        .collect();
+    runs.sort_by(|a, b| {
+        a.timestamp_seconds
+            .cmp(&b.timestamp_seconds)
+            .then_with(|| a.id.cmp(&b.id))
+    });
+
+    WorkspaceVpSessionFile {
+        schema_version: VP_SCHEMA_VERSION,
+        id: session_id,
+        contest_id: record.contest_id.clone(),
+        contest_title: record.contest_title.clone(),
+        team_name: record.team_name.clone(),
+        started_at: record.started_at,
+        ended_at: record.ended_at,
+        elapsed_seconds: record.elapsed_seconds,
+        apply_freeze: record.apply_freeze,
+        rule_set,
+        final_rank: record.final_rank,
+        final_medal,
+        solved_count: record.solved_count,
+        penalty_minutes: record.penalty_minutes,
+        runs,
+        extra: BTreeMap::new(),
+    }
+}
+
+/// Idempotently imports legacy VP sessions from `<data_dir>/legacy-vp-export.json` into
+/// `<workspace>/training/vp/<session_id>.json`, then archives the export file to
+/// `<data_dir>/legacy-vp-export.imported.json`.
+///
+/// - Never mutates `<workspace>/training/vp/` or renames the export file when `ws` is read-only.
+/// - Never overwrites an existing `training/vp/<session_id>.json` file.
+/// - Returns the number of newly written session files.
+pub fn import_legacy_vp_export(ws: &Workspace, data_dir: &Path) -> VpStoreResult<usize> {
+    if ws.is_read_only() {
+        return Ok(0);
+    }
+    let export_path = data_dir.join(LEGACY_VP_EXPORT_FILENAME);
+    if !export_path.is_file() {
+        return Ok(0);
+    }
+
+    let _import_lock = ws.lock_scope("vp-legacy-import").map_err(storage_err)?;
+    if !export_path.is_file() {
+        return Ok(0);
+    }
+
+    let raw = fs::read_to_string(&export_path).map_err(|e| {
+        (
+            "io".to_owned(),
+            format!("failed to read {}: {e}", export_path.display()),
+        )
+    })?;
+    let export: LegacyVpExportFile = serde_json::from_str(&raw).map_err(|e| {
+        (
+            "invalid".to_owned(),
+            format!(
+                "invalid legacy VP export JSON {}: {e}",
+                export_path.display()
+            ),
+        )
+    })?;
+
+    let mut imported_count = 0usize;
+    let mut used_ids_in_batch = HashSet::new();
+
+    for record in &export.sessions {
+        let base_id = if check_vp_session_id(&record.id).is_ok() {
+            record.id.clone()
+        } else {
+            sanitize_vp_session_id(&record.id)
+        };
+        let session_id = if used_ids_in_batch.insert(base_id.clone()) {
+            base_id
+        } else {
+            let suffix = short_hex(&record.id);
+            let candidate = format!("{base_id}-{}", &suffix[..6]);
+            let disambiguated = if check_vp_session_id(&candidate).is_ok() {
+                candidate
+            } else {
+                sanitize_vp_session_id(&candidate)
+            };
+            used_ids_in_batch.insert(disambiguated.clone());
+            disambiguated
+        };
+
+        let rel = Workspace::vp_session_rel_path(&session_id).map_err(storage_err)?;
+        let abs = ws.resolve(&rel).map_err(storage_err)?;
+        if abs.exists() {
+            continue;
+        }
+
+        let _session_lock = ws
+            .lock_scope(&format!("vp-session-{session_id}"))
+            .map_err(storage_err)?;
+        if abs.exists() {
+            continue;
+        }
+
+        let file = legacy_record_to_workspace_file(record, session_id);
+        ws.write_vp_session(&file).map_err(storage_err)?;
+        imported_count += 1;
+    }
+
+    let imported_path = data_dir.join(LEGACY_VP_EXPORT_IMPORTED_FILENAME);
+    #[cfg(windows)]
+    if imported_path.exists() {
+        let _ = fs::remove_file(&imported_path);
+    }
+    fs::rename(&export_path, &imported_path).map_err(|e| {
+        (
+            "io".to_owned(),
+            format!(
+                "failed to archive {} to {}: {e}",
+                export_path.display(),
+                imported_path.display()
+            ),
+        )
+    })?;
+
+    Ok(imported_count)
+}
 
 /// Lists VP sessions along with their sorted runs in a single read per file from
 /// `<workspace>/training/vp/*.json`.

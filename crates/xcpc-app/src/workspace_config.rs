@@ -581,6 +581,16 @@ impl State {
                 let _ = sync_workspace_info_into_db(ws, &svc);
             }
         }
+
+        if !ws.is_read_only() {
+            if !active {
+                let db_path = data_dir.join(DB_FILENAME);
+                if db_path.is_file() {
+                    let _ = xcpc_info::InfoDb::open(&db_path);
+                }
+            }
+            let _ = crate::vp_store::import_legacy_vp_export(ws, data_dir);
+        }
     }
 
     /// Status of workspace portable config (`.xcpc/`) for the currently open workspace.
@@ -1195,5 +1205,133 @@ mod redaction_tests {
         assert!(diff.active);
         assert_eq!(diff.missing_repos.len(), 1);
         assert_eq!(diff.missing_repos[0].name, "Unconfigured Repo");
+    }
+
+    #[test]
+    fn sync_workspace_on_open_imports_legacy_vp_export_and_respects_read_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = dir.path().join("data");
+        let ws_dir = dir.path().join("ws");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let ws = xcpc_storage::init_workspace(&ws_dir).unwrap();
+
+        // Pre-populate an existing VP session file that must never be overwritten.
+        let existing_session = xcpc_storage::WorkspaceVpSessionFile {
+            schema_version: xcpc_storage::VP_SCHEMA_VERSION,
+            id: "vp-existing".to_owned(),
+            contest_id: "c-keep".to_owned(),
+            contest_title: "Keep Existing Title".to_owned(),
+            team_name: "Original Team".to_owned(),
+            started_at: 1_700_000_001,
+            ended_at: None,
+            elapsed_seconds: 999,
+            apply_freeze: true,
+            rule_set: "original".to_owned(),
+            final_rank: None,
+            final_medal: None,
+            solved_count: 1,
+            penalty_minutes: 20,
+            runs: Vec::new(),
+            extra: BTreeMap::new(),
+        };
+        ws.write_vp_session(&existing_session).unwrap();
+        let existing_path = ws.root().join("training/vp/vp-existing.json");
+        let existing_bytes_before = std::fs::read(&existing_path).unwrap();
+
+        // Write <dataDir>/legacy-vp-export.json containing:
+        // 1) a legacy ID requiring sanitization ("vp:legacy/1"),
+        // 2) a colliding ID matching the existing file ("vp-existing").
+        let export_file = xcpc_info::LegacyVpExportFile {
+            schema_version: xcpc_info::LEGACY_VP_EXPORT_SCHEMA_VERSION,
+            exported_at: 1_700_000_999,
+            sessions: vec![
+                xcpc_info::LegacyVpSessionRecord {
+                    id: "vp:legacy/1".to_owned(),
+                    contest_id: "c-hz".to_owned(),
+                    contest_title: "Hangzhou Regional".to_owned(),
+                    team_name: "Legacy Team".to_owned(),
+                    started_at: 1_700_000_100,
+                    ended_at: Some(1_700_018_100),
+                    elapsed_seconds: 18_000,
+                    apply_freeze: true,
+                    rule_set: "icpc".to_owned(),
+                    final_rank: Some(5),
+                    final_medal: Some("gold".to_owned()),
+                    solved_count: 8,
+                    penalty_minutes: 720,
+                    runs: vec![xcpc_info::LegacyVpRunRecord {
+                        id: "run-1".to_owned(),
+                        problem_index: 0,
+                        timestamp_seconds: 600,
+                        status: "AC".to_owned(),
+                        source: "manual".to_owned(),
+                        external_run_id: None,
+                    }],
+                },
+                xcpc_info::LegacyVpSessionRecord {
+                    id: "vp-existing".to_owned(),
+                    contest_id: "c-overwrite".to_owned(),
+                    contest_title: "Should Not Overwrite".to_owned(),
+                    team_name: "Clobber Team".to_owned(),
+                    started_at: 1_700_000_200,
+                    ended_at: None,
+                    elapsed_seconds: 10,
+                    apply_freeze: false,
+                    rule_set: "original".to_owned(),
+                    final_rank: None,
+                    final_medal: None,
+                    solved_count: 0,
+                    penalty_minutes: 0,
+                    runs: Vec::new(),
+                },
+            ],
+        };
+        let export_path = data_dir.join(xcpc_info::LEGACY_VP_EXPORT_FILENAME);
+        let imported_path = data_dir.join(xcpc_info::LEGACY_VP_EXPORT_IMPORTED_FILENAME);
+        std::fs::write(
+            &export_path,
+            serde_json::to_vec_pretty(&export_file).unwrap(),
+        )
+        .unwrap();
+
+        let state = crate::state::State::new_with_sources(Some(data_dir.clone()), None, dir.path());
+
+        // 1. Read-only workspace open must NOT mutate training/vp/ or rename the export file.
+        let ro_ws = Workspace::open(&ws_dir, true).unwrap();
+        state.sync_workspace_on_open(&ro_ws);
+        assert!(export_path.is_file());
+        assert!(!imported_path.exists());
+        assert!(ro_ws.read_vp_session("vp-legacy-1").unwrap().is_none());
+        assert_eq!(
+            std::fs::read(&existing_path).unwrap(),
+            existing_bytes_before
+        );
+
+        // 2. Writable workspace open imports missing sessions, sanitizes IDs, skips existing files,
+        //    and archives legacy-vp-export.json -> legacy-vp-export.imported.json.
+        state.sync_workspace_on_open(&ws);
+        assert!(!export_path.exists());
+        assert!(imported_path.is_file());
+
+        let imported = ws
+            .read_vp_session("vp-legacy-1")
+            .unwrap()
+            .expect("sanitized legacy session should be imported");
+        assert_eq!(imported.contest_id, "c-hz");
+        assert_eq!(imported.team_name, "Legacy Team");
+        assert_eq!(imported.final_medal.as_deref(), Some("gold"));
+        assert_eq!(imported.runs.len(), 1);
+        assert_eq!(imported.runs[0].id, "run-1");
+
+        // Existing file bytes must remain completely untouched.
+        assert_eq!(
+            std::fs::read(&existing_path).unwrap(),
+            existing_bytes_before
+        );
+
+        // 3. Subsequent sync is an idempotent no-op.
+        state.sync_workspace_on_open(&ws);
+        assert!(imported_path.is_file());
+        assert_eq!(ws.list_vp_sessions().unwrap().len(), 2);
     }
 }

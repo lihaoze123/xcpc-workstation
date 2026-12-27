@@ -1145,7 +1145,6 @@ fn watcher_ignores_internal_paths_and_filters_self_writes() {
         "",
         "build/out.pdf",
         ".xcpc/cache/thumbs/abc.png",
-        ".xcpc/cache/vp-migrated.json",
         ".xcpc/thumbs/legacy.png",
         ".git/HEAD",
         ".jj/working_copy/checkout",
