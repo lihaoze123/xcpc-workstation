@@ -79,7 +79,7 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
     pendingDeleteRun.set(null);
     suppressPopoverTimer = setTimeout(() => {
       suppressPopoverClose = false;
-    }, 0);
+    }, 50);
   };
   cleanup(() => clearTimeout(suppressPopoverTimer));
 

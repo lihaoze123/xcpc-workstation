@@ -898,9 +898,27 @@ export function PracticeTab(props: {
   };
   const pendingDeleteGroup = signal<string | null>(null);
   const pendingRemoveKeys = signal<string[] | null>(null);
+  let suppressConfirmEscape = false;
+  let suppressConfirmEscapeTimer: ReturnType<typeof setTimeout> | undefined;
+  const markConfirmDismissed = () => {
+    suppressConfirmEscape = true;
+    clearTimeout(suppressConfirmEscapeTimer);
+    suppressConfirmEscapeTimer = setTimeout(() => {
+      suppressConfirmEscape = false;
+    }, 50);
+  };
+  const dismissDeleteGroupModal = () => {
+    markConfirmDismissed();
+    pendingDeleteGroup.set(null);
+  };
+  const dismissRemoveKeysModal = () => {
+    markConfirmDismissed();
+    pendingRemoveKeys.set(null);
+  };
+  cleanup(() => clearTimeout(suppressConfirmEscapeTimer));
   keymap.bind({
     escape: () => {
-      if (pendingDeleteGroup() || pendingRemoveKeys()) return;
+      if (pendingDeleteGroup() || pendingRemoveKeys() || suppressConfirmEscape) return;
       if (selected().size > 0) clearSelection();
     },
     enter: () => {
@@ -1783,7 +1801,7 @@ export function PracticeTab(props: {
       />
       <ConfirmDeleteModal
         open={!props.readOnly && Boolean(pendingDeleteGroup())}
-        onClose={() => pendingDeleteGroup.set(null)}
+        onClose={dismissDeleteGroupModal}
         testID="practice-delete-group-modal"
         confirmTestID="practice-delete-group-confirm"
         cancelTestID="practice-delete-group-cancel"
@@ -1791,7 +1809,7 @@ export function PracticeTab(props: {
         description={t("training.practice.deleteGroupDesc")}
         onConfirm={() => {
           const name = pendingDeleteGroup();
-          pendingDeleteGroup.set(null);
+          dismissDeleteGroupModal();
           if (!name) return;
           const err = editGroups({ op: "delete", name });
           if (err) showErrorToast(err);
@@ -1800,7 +1818,7 @@ export function PracticeTab(props: {
       />
       <ConfirmDeleteModal
         open={!props.readOnly && Boolean(pendingRemoveKeys()?.length)}
-        onClose={() => pendingRemoveKeys.set(null)}
+        onClose={dismissRemoveKeysModal}
         testID="practice-remove-confirm-modal"
         confirmTestID="practice-remove-confirm-btn"
         cancelTestID="practice-remove-confirm-cancel"
@@ -1813,7 +1831,7 @@ export function PracticeTab(props: {
         description={t("training.practice.removeDesc")}
         onConfirm={() => {
           const keys = pendingRemoveKeys();
-          pendingRemoveKeys.set(null);
+          dismissRemoveKeysModal();
           if (!keys || keys.length === 0) return;
           props.onSetStatusMany(keys.map((key) => ({ key, status: "clear" as const })));
           clearSelection();

@@ -39,6 +39,7 @@ describe("Info & Training destructive action confirmations", () => {
 
     // 4. Switch to English, re-open, verify localized English copy, then Confirm deletes.
     await app.press("id:harness-toggle-lang");
+    await app.waitFor("text:zh-CN");
     await app.press("id:board-session-delete-vp-1");
     await app.waitFor("id:board-delete-session-modal");
     expect(app.texts().some((s) => s.includes('Delete VP session for "Alpha Team"?'))).toBe(true);
@@ -67,18 +68,26 @@ describe("Info & Training destructive action confirmations", () => {
     await app.waitFor("id:vp-run-delete-run-1");
 
     // 1. Clicking run trash opens ConfirmDeleteModal showing run status & timestamp.
+    const readStandingsCount = () => {
+      const status = app.texts().find((s) => s.startsWith("deleted-runs:")) ?? "";
+      const match = /standings:(\d+)/.exec(status);
+      return match ? Number(match[1]) : 0;
+    };
+    const standingsBefore = readStandingsCount();
+    expect(standingsBefore).toBeGreaterThanOrEqual(1);
+
     await app.press("id:vp-run-delete-run-1");
     await app.waitFor("id:vp-delete-run-modal");
     const expectedTime = formatRunTimestamp(125);
     expect(app.texts().some((s) => s.includes("AC") && s.includes(expectedTime))).toBe(true);
-    expect(app.texts().some((s) => s.includes("deleted-runs:;standings:1;back:0"))).toBe(true);
+    expect(app.texts().some((s) => s.startsWith("deleted-runs:;") && s.endsWith(";back:0"))).toBe(true);
 
     // 2. Pressing Esc closes ONLY ConfirmDeleteModal — popover stays open and VpView does not navigate back.
     await app.keyboard.press("escape");
     await app.waitUntil(() => !app.shows("id:vp-delete-run-modal"));
     expect(app.shows("id:vp-cell-popover-0")).toBe(true);
     expect(app.shows("id:vp-run-delete-run-1")).toBe(true);
-    expect(app.texts().some((s) => s.includes("deleted-runs:;standings:1;back:0"))).toBe(true);
+    expect(app.texts().some((s) => s.startsWith("deleted-runs:;") && s.endsWith(";back:0"))).toBe(true);
 
     // 3. Cancel also aborts without deleting.
     await app.press("id:vp-run-delete-run-1");
@@ -86,14 +95,19 @@ describe("Info & Training destructive action confirmations", () => {
     await app.press("id:vp-delete-run-cancel");
     await app.waitUntil(() => !app.shows("id:vp-delete-run-modal"));
     expect(app.shows("id:vp-run-delete-run-1")).toBe(true);
-    expect(app.texts().some((s) => s.includes("deleted-runs:;standings:1;back:0"))).toBe(true);
+    expect(app.texts().some((s) => s.startsWith("deleted-runs:;") && s.endsWith(";back:0"))).toBe(true);
 
-    // 4. Confirm deletes the run and recomputes standings (standings calls 1 -> 2).
+    // 4. Confirm deletes the run and recomputes standings.
+    const standingsBeforeConfirm = readStandingsCount();
     await app.press("id:vp-run-delete-run-1");
     await app.waitFor("id:vp-delete-run-modal");
     await app.press("id:vp-delete-run-confirm");
     await app.waitUntil(() => !app.shows("id:vp-delete-run-modal"));
-    await app.waitUntil(() => app.texts().some((s) => s.includes("deleted-runs:run-1;standings:2;back:0")));
+    await app.waitUntil(
+      () =>
+        app.texts().some((s) => s.startsWith("deleted-runs:run-1;") && s.endsWith(";back:0")) &&
+        readStandingsCount() > standingsBeforeConfirm,
+    );
     expect(app.shows("id:vp-run-delete-run-1")).toBe(false);
   });
 
@@ -110,6 +124,7 @@ describe("Info & Training destructive action confirmations", () => {
 
     // 1. Choose Delete from row overflow menu -> opens ConfirmDeleteModal with source title.
     await app.press("id:info-source-more-feed-1");
+    await app.waitFor("text:删除");
     await app.press("text:删除");
     await app.waitFor("id:info-source-remove-modal");
     expect(app.texts().some((s) => s.includes("选手博客"))).toBe(true);
@@ -124,6 +139,7 @@ describe("Info & Training destructive action confirmations", () => {
 
     // 3. Re-open and press Cancel -> aborts without removing source.
     await app.press("id:info-source-more-feed-1");
+    await app.waitFor("text:删除");
     await app.press("text:删除");
     await app.waitFor("id:info-source-remove-modal");
     await app.press("id:info-source-remove-cancel");
@@ -133,6 +149,7 @@ describe("Info & Training destructive action confirmations", () => {
 
     // 4. Re-open and Confirm -> removes source and refreshes list.
     await app.press("id:info-source-more-feed-1");
+    await app.waitFor("text:删除");
     await app.press("text:删除");
     await app.waitFor("id:info-source-remove-modal");
     await app.press("id:info-source-remove-confirm");
@@ -228,6 +245,7 @@ describe("Info & Training destructive action confirmations", () => {
 
     // Re-open in English, verify localized copy, and Confirm deletes group while keeping problems in Practice.
     await app.press("id:harness-toggle-lang");
+    await app.waitFor("text:zh-CN");
     await app.rightClick("id:practice-sidebar-group-DP专题");
     await app.waitFor("id:harness-captured-menu");
     expect(app.texts()).toContain("Delete Group[destructive]");

@@ -5,7 +5,7 @@
 // plain-language failure reason). OPML sits in the footer menu next to 「获取更多」. The dialog
 // never changes height as sources come and go or as the kind switches.
 
-import { computed, effect, Scroll, signal, Text, View } from "nsh";
+import { cleanup, computed, effect, Scroll, signal, Text, View } from "nsh";
 import { Input, Switch } from "nsh/base";
 import { locale, resolveLocalized, t } from "../i18n";
 import { Btn, FOCUS_RING, IconBtn, Segmented, tip, TruncText } from "../kit";
@@ -300,6 +300,17 @@ export function SourceManagerModal(props: {
   const formError = signal<string | undefined>(undefined);
   const busyIds = signal<ReadonlySet<string>>(new Set());
   const pendingRemove = signal<InfoSource | null>(null);
+  let suppressModalClose = false;
+  let suppressModalCloseTimer: ReturnType<typeof setTimeout> | undefined;
+  const dismissRemoveModal = () => {
+    suppressModalClose = true;
+    clearTimeout(suppressModalCloseTimer);
+    pendingRemove.set(null);
+    suppressModalCloseTimer = setTimeout(() => {
+      suppressModalClose = false;
+    }, 50);
+  };
+  cleanup(() => clearTimeout(suppressModalCloseTimer));
 
   effect(() => {
     if (props.open) {
@@ -485,7 +496,7 @@ export function SourceManagerModal(props: {
       <Modal
         open={props.open}
         onClose={() => {
-          if (pendingRemove()) return;
+          if (pendingRemove() || suppressModalClose) return;
           props.onClose();
         }}
         width={600}
@@ -639,7 +650,7 @@ export function SourceManagerModal(props: {
     </Modal>
     <ConfirmDeleteModal
       open={props.open && Boolean(pendingRemove())}
-      onClose={() => pendingRemove.set(null)}
+      onClose={dismissRemoveModal}
       testID="info-source-remove-modal"
       confirmTestID="info-source-remove-confirm"
       cancelTestID="info-source-remove-cancel"
@@ -647,7 +658,7 @@ export function SourceManagerModal(props: {
       description={t("info.sources.removeDesc")}
       onConfirm={() => {
         const target = pendingRemove();
-        pendingRemove.set(null);
+        dismissRemoveModal();
         if (target) handleRemove(target);
       }}
     />
