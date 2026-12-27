@@ -5,6 +5,8 @@
 //! No SQLite or FTS5 is used.
 
 use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use xcpc_domain::{
@@ -12,7 +14,7 @@ use xcpc_domain::{
     GroupSummary, Language, ProblemSummary, SearchQuery, check_id, normalize_group_name,
 };
 
-use crate::{Error, Result, Workspace};
+use crate::{Error, Result, Workspace, read_confined_problem_body};
 
 /// Half-life for Frecency decay (7 days in seconds).
 const FRECENCY_HALF_LIFE_SECS: f64 = 7.0 * 24.0 * 3600.0;
@@ -34,8 +36,29 @@ struct IndexedProblem {
     has_package: bool,
     normalized_id: String,
     normalized_title: String,
-    /// Normalized searchable corpus: id, title, author, tags, sources, statements, editorial.
-    normalized_text: String,
+    /// Normalized metadata corpus: id, title, group, author, tags, sources.
+    normalized_meta: String,
+    /// Lazily hydrated normalized body corpus: statements and optional editorial.
+    normalized_body: OnceLock<String>,
+}
+
+impl IndexedProblem {
+    fn normalized_body(&self, root: Option<&Path>) -> &str {
+        self.normalized_body
+            .get_or_init(|| {
+                let Some(canonical_root) = root else {
+                    return String::new();
+                };
+                let raw = read_confined_problem_body(
+                    canonical_root,
+                    &self.summary.id,
+                    &self.statements,
+                    self.summary.has_editorial,
+                );
+                normalize_text(&raw)
+            })
+            .as_str()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -56,8 +79,10 @@ struct FrecencyEntry {
 /// In-memory index of all problems and contests in a workspace.
 #[derive(Debug, Clone, Default)]
 pub struct WorkspaceIndex {
+    root: Option<PathBuf>,
     problems: BTreeMap<String, IndexedProblem>,
     contests: BTreeMap<String, IndexedContest>,
+    problem_contests: HashMap<String, Vec<String>>,
     declared_groups: Vec<String>,
     frecency: HashMap<(FuzzyMatchKind, String), FrecencyEntry>,
 }
@@ -69,6 +94,7 @@ impl WorkspaceIndex {
     /// syntax error in one file does not prevent indexing the rest of the workspace.
     pub fn scan(ws: &Workspace) -> Result<Self> {
         let mut index = Self {
+            root: Some(ws.root().to_path_buf()),
             declared_groups: ws.workspace_groups(),
             ..Self::default()
         };
@@ -107,22 +133,93 @@ impl WorkspaceIndex {
                 }
             }
         }
-        for id in ws.list_contests()? {
-            if let Ok(entry) = load_indexed_contest(ws, &id) {
-                index.contests.insert(id, entry);
+        let contest_ids = ws.list_contests()?;
+        if workers > 1 && contest_ids.len() >= 32 {
+            let chunk_size = contest_ids.len().div_ceil(workers);
+            let loaded: Vec<Vec<(String, IndexedContest)>> = std::thread::scope(|s| {
+                let handles: Vec<_> = contest_ids
+                    .chunks(chunk_size)
+                    .map(|chunk| {
+                        s.spawn(move || {
+                            let mut out = Vec::with_capacity(chunk.len());
+                            for id in chunk {
+                                if let Ok(entry) = load_indexed_contest(ws, id) {
+                                    out.push((id.clone(), entry));
+                                }
+                            }
+                            out
+                        })
+                    })
+                    .collect();
+                handles.into_iter().filter_map(|h| h.join().ok()).collect()
+            });
+            for batch in loaded {
+                for (id, entry) in batch {
+                    index.insert_contest(id, entry);
+                }
+            }
+        } else {
+            for id in contest_ids {
+                if let Ok(entry) = load_indexed_contest(ws, &id) {
+                    index.insert_contest(id, entry);
+                }
             }
         }
         Ok(index)
     }
 
+    fn insert_contest(&mut self, id: String, entry: IndexedContest) {
+        if let Some(old) = self.contests.remove(&id) {
+            self.remove_contest_links(&old);
+        }
+        self.add_contest_links(&entry);
+        self.contests.insert(id, entry);
+    }
+
+    fn remove_contest(&mut self, id: &str) {
+        if let Some(old) = self.contests.remove(id) {
+            self.remove_contest_links(&old);
+        }
+    }
+
+    fn add_contest_links(&mut self, contest: &IndexedContest) {
+        if contest.meta.archived {
+            return;
+        }
+        for item in &contest.meta.problems {
+            let list = self.problem_contests.entry(item.id.clone()).or_default();
+            if let Err(pos) = list.binary_search(&contest.id) {
+                list.insert(pos, contest.id.clone());
+            }
+        }
+    }
+
+    fn remove_contest_links(&mut self, contest: &IndexedContest) {
+        if contest.meta.archived {
+            return;
+        }
+        for item in &contest.meta.problems {
+            if let Some(list) = self.problem_contests.get_mut(&item.id) {
+                if let Ok(pos) = list.binary_search(&contest.id) {
+                    list.remove(pos);
+                }
+                if list.is_empty() {
+                    self.problem_contests.remove(&item.id);
+                }
+            }
+        }
+    }
+
     /// Refreshes workspace-level metadata (declared groups from `workspace.toml`).
     pub fn refresh_workspace_meta(&mut self, ws: &Workspace) {
+        self.root.get_or_insert_with(|| ws.root().to_path_buf());
         self.declared_groups = ws.workspace_groups();
     }
 
     /// Incrementally refreshes one problem from disk (or removes it if deleted).
     pub fn refresh_problem(&mut self, ws: &Workspace, id: &str) -> Result<()> {
         check_id(id)?;
+        self.root.get_or_insert_with(|| ws.root().to_path_buf());
         match load_indexed_problem(ws, id) {
             Ok(entry) => {
                 self.problems.insert(id.to_owned(), entry);
@@ -139,13 +236,14 @@ impl WorkspaceIndex {
     /// Incrementally refreshes one contest from disk (or removes it if deleted).
     pub fn refresh_contest(&mut self, ws: &Workspace, id: &str) -> Result<()> {
         check_id(id)?;
+        self.root.get_or_insert_with(|| ws.root().to_path_buf());
         match load_indexed_contest(ws, id) {
             Ok(entry) => {
-                self.contests.insert(id.to_owned(), entry);
+                self.insert_contest(id.to_owned(), entry);
                 Ok(())
             }
             Err(Error::NotFound(_)) => {
-                self.contests.remove(id);
+                self.remove_contest(id);
                 Ok(())
             }
             Err(e) => Err(e),
@@ -194,20 +292,10 @@ impl WorkspaceIndex {
     /// Resolves the statement file path for `id` in `language` from the in-memory index,
     /// matching [`xcpc_domain::Problem::statement`] fallback order with zero disk I/O.
     pub fn statement_path_for(&self, id: &str, language: Language) -> String {
-        if let Some(entry) = self.problems.get(id) {
-            if let Some((_, path)) = entry
-                .statements
-                .iter()
-                .find(|(lang, _)| *lang == Some(language))
-            {
-                return path.clone();
-            }
-            if let Some((_, path)) = entry.statements.iter().find(|(lang, _)| lang.is_none()) {
-                return path.clone();
-            }
-            if let Some((_, path)) = entry.statements.first() {
-                return path.clone();
-            }
+        if let Some(entry) = self.problems.get(id)
+            && let Some(path) = select_statement_path(&entry.statements, language)
+        {
+            return path;
         }
         format!("problems/{id}/statement.md")
     }
@@ -268,25 +356,15 @@ impl WorkspaceIndex {
 
     /// Returns the sorted IDs of all non-archived contests that include `problem_id`.
     pub fn problem_contest_ids(&self, problem_id: &str) -> Vec<String> {
-        self.contests
-            .values()
-            .filter(|c| !c.meta.archived && c.meta.problems.iter().any(|p| p.id == problem_id))
-            .map(|c| c.id.clone())
-            .collect()
+        self.problem_contests
+            .get(problem_id)
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// Builds a `problem_id -> Vec<contest_id>` map across all non-archived contests.
     pub fn problem_contest_map(&self) -> HashMap<String, Vec<String>> {
-        let mut map: HashMap<String, Vec<String>> = HashMap::new();
-        for c in self.contests.values() {
-            if c.meta.archived {
-                continue;
-            }
-            for item in &c.meta.problems {
-                map.entry(item.id.clone()).or_default().push(c.id.clone());
-            }
-        }
-        map
+        self.problem_contests.clone()
     }
 
     /// Structured filtering + normalized substring search across indexed problems.
@@ -356,9 +434,7 @@ impl WorkspaceIndex {
                 }
             }
             if !text_tokens.is_empty()
-                && !text_tokens
-                    .iter()
-                    .all(|tok| entry.normalized_text.contains(tok.as_str()))
+                && !matches_text_tokens(self.root.as_deref(), entry, &text_tokens)
             {
                 continue;
             }
@@ -512,82 +588,108 @@ impl WorkspaceIndex {
     }
 }
 
-fn load_indexed_problem(ws: &Workspace, id: &str) -> Result<IndexedProblem> {
-    let problem = ws.load_problem_for_index(id)?;
-    let has_solutions = !ws.list_solutions(id)?.is_empty();
-    let statement_path = problem
-        .statement(problem.default_language())
-        .map(|s| s.file.path.clone());
+fn matches_text_tokens(
+    root: Option<&Path>,
+    entry: &IndexedProblem,
+    text_tokens: &[String],
+) -> bool {
+    let mut body: Option<&str> = None;
+    for tok in text_tokens {
+        let needle = tok.as_str();
+        if entry.normalized_meta.contains(needle) {
+            continue;
+        }
+        let corpus = *body.get_or_insert_with(|| entry.normalized_body(root));
+        if !corpus.contains(needle) {
+            return false;
+        }
+    }
+    true
+}
 
-    let mut corpus = String::new();
+fn select_statement_path(
+    statements: &[(Option<Language>, String)],
+    language: Language,
+) -> Option<String> {
+    statements
+        .iter()
+        .find(|(lang, _)| *lang == Some(language))
+        .or_else(|| statements.iter().find(|(lang, _)| lang.is_none()))
+        .or_else(|| statements.first())
+        .map(|(_, path)| path.clone())
+}
+
+fn default_language_for_statements(statements: &[(Option<Language>, String)]) -> Language {
+    if statements.iter().any(|(lang, _)| lang.is_none()) {
+        return Language::Chinese;
+    }
+    statements
+        .first()
+        .and_then(|(lang, _)| *lang)
+        .unwrap_or_default()
+}
+
+fn load_indexed_problem(ws: &Workspace, id: &str) -> Result<IndexedProblem> {
+    check_id(id)?;
+    let dir = format!("problems/{id}");
+    let scanned = ws.scan_problem_dir_meta(&dir, true)?;
+    let default_lang = default_language_for_statements(&scanned.statements);
+    let statement_path = select_statement_path(&scanned.statements, default_lang);
+
+    let mut meta_corpus = String::new();
     let mut push_part = |s: &str| {
         if !s.is_empty() {
-            if !corpus.is_empty() {
-                corpus.push(' ');
+            if !meta_corpus.is_empty() {
+                meta_corpus.push(' ');
             }
-            corpus.push_str(s);
+            meta_corpus.push_str(s);
         }
     };
 
-    let group = problem
+    let group = scanned
         .meta
         .group
         .as_deref()
         .and_then(|g| normalize_group_name(g).ok());
 
-    push_part(&problem.id);
-    push_part(&problem.meta.title);
+    push_part(id);
+    push_part(&scanned.meta.title);
     if let Some(group) = &group {
         push_part(group);
     }
-    if let Some(author) = &problem.meta.author {
+    if let Some(author) = &scanned.meta.author {
         push_part(author);
     }
-    for tag in &problem.meta.tags {
+    for tag in &scanned.meta.tags {
         push_part(tag);
     }
-    for src in &problem.meta.sources {
+    for src in &scanned.meta.sources {
         push_part(&src.platform);
         push_part(&src.id);
         if let Some(url) = &src.url {
             push_part(url);
         }
     }
-    for st in &problem.statements {
-        push_part(&st.file.text);
-    }
-    if let Some(ed) = &problem.editorial {
-        push_part(&ed.text);
-    }
-
-    let statements: Vec<(Option<Language>, String)> = problem
-        .statements
-        .iter()
-        .map(|s| (s.language, s.file.path.clone()))
-        .collect();
-    let has_package = ws
-        .resolve(&problem.dir)
-        .ok()
-        .is_some_and(|dir| problem.meta.has_package_in_dir(&dir));
 
     let summary = ProblemSummary {
-        id: problem.id.clone(),
-        title: problem.meta.title.clone(),
+        id: id.to_owned(),
+        title: scanned.meta.title,
         group,
-        difficulty: problem.meta.difficulty,
-        tags: problem.meta.tags,
-        sources: problem.meta.sources,
-        has_editorial: problem.editorial.is_some(),
-        has_solutions,
+        difficulty: scanned.meta.difficulty,
+        tags: scanned.meta.tags,
+        sources: scanned.meta.sources,
+        has_editorial: scanned.has_editorial,
+        has_solutions: scanned.has_solutions,
         statement_path,
     };
 
     Ok(IndexedProblem {
         normalized_id: normalize_text(&summary.id),
         normalized_title: normalize_text(&summary.title),
-        normalized_text: normalize_text(&corpus),
-        statements,
-        has_package,
+        normalized_meta: normalize_text(&meta_corpus),
+        normalized_body: OnceLock::new(),
+        statements: scanned.statements,
+        has_package: scanned.has_package,
         summary,
     })
 }
@@ -595,23 +697,25 @@ fn load_indexed_problem(ws: &Workspace, id: &str) -> Result<IndexedProblem> {
 fn load_indexed_contest(ws: &Workspace, id: &str) -> Result<IndexedContest> {
     let contest = ws.load_contest(id)?;
     let frozen_items = if contest.meta.frozen {
-        ws.contest_problems(&contest)
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(item, p)| {
-                let statement = p
-                    .statement(contest.meta.language)
-                    .map(|s| s.file.path.clone())
-                    .unwrap_or_else(|| format!("{}/statement.md", p.dir));
-                IndexedFrozenItem {
-                    title: item.apply(&p.meta).title,
+        contest
+            .meta
+            .problems
+            .iter()
+            .map(|item| {
+                let dir = format!("{}/snapshot/{}", contest.dir, item.label);
+                let scanned = ws.scan_problem_dir_meta(&dir, false)?;
+                let statement = select_statement_path(&scanned.statements, contest.meta.language)
+                    .unwrap_or_else(|| format!("{dir}/statement.md"));
+                Ok(IndexedFrozenItem {
+                    title: item.apply(&scanned.meta).title,
                     statement,
-                    editorial: format!("{}/editorial.md", p.dir),
-                    label: item.label,
-                    id: item.id,
-                }
+                    editorial: format!("{dir}/editorial.md"),
+                    label: item.label.clone(),
+                    id: item.id.clone(),
+                })
             })
-            .collect()
+            .collect::<Result<Vec<_>>>()
+            .unwrap_or_default()
     } else {
         Vec::new()
     };
