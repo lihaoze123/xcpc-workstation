@@ -6,6 +6,7 @@
 //! Compilation and runs go through `xcpc-judge`'s pure C++ practice core (PCH, `-DLOCAL`,
 //! `-I <workspace>/snippets`, separate `stderr`, ASan/UBSan, stress).
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -309,7 +310,8 @@ fn judge_err(e: xcpc_judge::JudgeError) -> JsonReportResultJs {
 /// Builds the external editor command for `preset` (`{file}` / `{dir}` substituted).
 /// When `folder` is `Some`, VS Code and Cursor open `folder` (the practice root, so its
 /// `.vscode/` applies to every problem) with `file` focused; when `None`, they open `file`
-/// alone while keeping Windows `.cmd` shim wrapping. Returns `None` when the preset is
+/// alone. On Windows, built-in presets return the bare executable name and `spawn_editor`
+/// resolves the native binary directly without `cmd /C`. Returns `None` when the preset is
 /// unknown or the custom template is empty.
 pub fn editor_command(
     preset: &str,
@@ -321,24 +323,14 @@ pub fn editor_command(
     let f = file.to_string_lossy().into_owned();
     let d = dir.to_string_lossy().into_owned();
     let root = folder.map(|p| p.to_string_lossy().into_owned());
-    let gui = |bin: &str, args: Vec<String>| -> (String, Vec<String>) {
-        if cfg!(windows) {
-            // `code` / `cursor` are `.cmd` shims on Windows.
-            let mut all = vec!["/C".to_owned(), bin.to_owned()];
-            all.extend(args);
-            ("cmd".to_owned(), all)
-        } else {
-            (bin.to_owned(), args)
-        }
-    };
     let workspace_or_file = |f: String| match root {
         Some(r) => vec![r, f],
         None => vec![f],
     };
     match preset.trim() {
-        "vscode" | "" => Some(gui("code", workspace_or_file(f))),
-        "cursor" => Some(gui("cursor", workspace_or_file(f))),
-        "clion" => Some(gui("clion", vec![f])),
+        "vscode" | "" => Some(("code".to_owned(), workspace_or_file(f))),
+        "cursor" => Some(("cursor".to_owned(), workspace_or_file(f))),
+        "clion" => Some(("clion".to_owned(), vec![f])),
         "nvim" => Some(terminal_command(&["nvim".to_owned(), f])),
         "custom" => {
             let parts = split_command_template(custom);
@@ -357,11 +349,14 @@ fn preset_needs_console(preset: &str) -> bool {
 }
 
 /// Wraps a terminal program (Neovim) in the platform's terminal emulator.
+/// On Windows, returns the program and arguments directly so `spawn_editor` can launch it
+/// with `CREATE_NEW_CONSOLE` without invoking `cmd /C start`.
 fn terminal_command(cmd: &[String]) -> (String, Vec<String>) {
     if cfg!(windows) {
-        let mut args = vec!["/C".to_owned(), "start".to_owned(), String::new()];
-        args.extend(cmd.iter().cloned());
-        return ("cmd".to_owned(), args);
+        let Some((program, args)) = cmd.split_first() else {
+            return (String::new(), Vec::new());
+        };
+        return (program.clone(), args.to_vec());
     }
     if cfg!(target_os = "macos") {
         let line = cmd
@@ -411,6 +406,206 @@ fn terminal_command(cmd: &[String]) -> (String, Vec<String>) {
 fn which(bin: &str) -> bool {
     std::env::var_os("PATH")
         .is_some_and(|paths| std::env::split_paths(&paths).any(|p| p.join(bin).is_file()))
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn parse_windows_pathext(pathext_env: Option<&OsStr>) -> Vec<String> {
+    let mut exts: Vec<String> = pathext_env
+        .and_then(|v| v.to_str())
+        .map(|raw| {
+            raw.split(';')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| {
+                    if s.starts_with('.') {
+                        s.to_owned()
+                    } else {
+                        format!(".{s}")
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if exts.is_empty() {
+        exts = [".COM", ".EXE", ".BAT", ".CMD"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+    }
+    exts
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn has_pathext_extension(program: &str, pathext: &[String]) -> bool {
+    let lower = program.to_ascii_lowercase();
+    pathext
+        .iter()
+        .any(|ext| lower.len() > ext.len() && lower.ends_with(&ext.to_ascii_lowercase()))
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn find_file_in_dir(dir: &Path, filename: &str) -> Option<PathBuf> {
+    let direct = dir.join(filename);
+    if direct.is_file() {
+        return Some(direct);
+    }
+    #[cfg(not(windows))]
+    {
+        let lower = filename.to_ascii_lowercase();
+        let lower_path = dir.join(&lower);
+        if lower_path.is_file() {
+            return Some(lower_path);
+        }
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                if entry
+                    .file_name()
+                    .to_string_lossy()
+                    .eq_ignore_ascii_case(filename)
+                    && entry.path().is_file()
+                {
+                    return Some(entry.path());
+                }
+            }
+        }
+    }
+    None
+}
+
+/// When VS Code or Cursor resolves to `<install>/bin/code.cmd` or `<install>/bin/cursor.cmd`,
+/// prefer the sibling native `<install>/Code.exe` or `<install>/Cursor.exe` binary when present.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn prefer_native_editor_binary(resolved: PathBuf) -> PathBuf {
+    let Some(file_name) = resolved.file_name().and_then(|n| n.to_str()) else {
+        return resolved;
+    };
+    let native_name = if file_name.eq_ignore_ascii_case("code.cmd") {
+        "Code.exe"
+    } else if file_name.eq_ignore_ascii_case("cursor.cmd") {
+        "Cursor.exe"
+    } else {
+        return resolved;
+    };
+    let Some(bin_dir) = resolved.parent() else {
+        return resolved;
+    };
+    if !bin_dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.eq_ignore_ascii_case("bin"))
+    {
+        return resolved;
+    }
+    let Some(install_dir) = bin_dir.parent() else {
+        return resolved;
+    };
+    find_file_in_dir(install_dir, native_name).unwrap_or(resolved)
+}
+
+/// Resolves a Windows executable by searching `PATH` with `PATHEXT` extensions (or resolving an
+/// explicit path directly), preferring native `Code.exe`/`Cursor.exe` over `bin/*.cmd` shims.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn resolve_windows_executable(
+    program: &str,
+    path_env: Option<&OsStr>,
+    pathext_env: Option<&OsStr>,
+) -> Option<PathBuf> {
+    let program = program.trim();
+    if program.is_empty() {
+        return None;
+    }
+    let pathext = parse_windows_pathext(pathext_env);
+    let has_path_sep = program.contains('/') || program.contains('\\') || program.contains(':');
+    if has_path_sep {
+        let candidate = Path::new(program);
+        if candidate.is_file()
+            && (candidate.extension().is_some() || has_pathext_extension(program, &pathext))
+        {
+            return Some(prefer_native_editor_binary(candidate.to_path_buf()));
+        }
+        if let (Some(parent), Some(file_name)) = (
+            candidate.parent(),
+            candidate.file_name().and_then(|n| n.to_str()),
+        ) {
+            let dir = if parent.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                parent
+            };
+            if has_pathext_extension(file_name, &pathext) {
+                if let Some(found) = find_file_in_dir(dir, file_name) {
+                    return Some(prefer_native_editor_binary(found));
+                }
+            } else {
+                for ext in &pathext {
+                    if let Some(found) = find_file_in_dir(dir, &format!("{file_name}{ext}")) {
+                        return Some(prefer_native_editor_binary(found));
+                    }
+                }
+            }
+        }
+        return None;
+    }
+
+    let paths = path_env?;
+    let already_has_ext = has_pathext_extension(program, &pathext);
+    for dir in std::env::split_paths(paths) {
+        if dir.as_os_str().is_empty() {
+            continue;
+        }
+        if already_has_ext {
+            if let Some(found) = find_file_in_dir(&dir, program) {
+                return Some(prefer_native_editor_binary(found));
+            }
+        } else {
+            for ext in &pathext {
+                if let Some(found) = find_file_in_dir(&dir, &format!("{program}{ext}")) {
+                    return Some(prefer_native_editor_binary(found));
+                }
+            }
+        }
+    }
+    None
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn is_windows_batch_file(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"))
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn validate_windows_batch_args(args: &[String]) -> Result<(), String> {
+    for arg in args {
+        if arg.contains('%') || arg.contains('\r') || arg.contains('\n') || arg.contains('\0') {
+            return Err(format!(
+                "Windows 批处理脚本不支持包含 %、换行或空字符的参数：{arg}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn prepare_windows_launch(
+    program: &str,
+    args: &[String],
+    path_env: Option<&OsStr>,
+    pathext_env: Option<&OsStr>,
+) -> Result<PathBuf, (&'static str, String)> {
+    let Some(resolved) = resolve_windows_executable(program, path_env, pathext_env) else {
+        return Err((
+            "editor_not_found",
+            format!("找不到编辑器命令 {program}，请在设置里检查。"),
+        ));
+    };
+    if is_windows_batch_file(&resolved)
+        && let Err(msg) = validate_windows_batch_args(args)
+    {
+        return Err(("invalid_editor_arg", msg));
+    }
+    Ok(resolved)
 }
 
 /// Splits a command template on whitespace, keeping `"double"` / `'single'` quoted parts whole.
@@ -512,7 +707,7 @@ impl State {
         let path = xcpc_storage::strip_verbatim_prefix(&path);
         let parent = path.parent().map(Path::to_path_buf).unwrap_or_default();
         // Opening the data folder as a VS Code/Cursor workspace is noise; pass `None` for
-        // `folder` so presets open the template file alone while preserving Windows `.cmd` shims.
+        // `folder` so presets open the template file alone.
         let Some((program, args)) = editor_command(
             &config.editor_preset,
             &config.editor_command,
@@ -1508,20 +1703,44 @@ fn spawn_editor(
     cwd: &Path,
     needs_console: bool,
 ) -> JsonReportResultJs {
-    let mut cmd = Command::new(program);
-    cmd.args(args)
-        .current_dir(cwd)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
     #[cfg(windows)]
-    if !needs_console {
+    let mut cmd = {
         use std::os::windows::process::CommandExt;
+        const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
+
+        let resolved = match prepare_windows_launch(
+            program,
+            args,
+            std::env::var_os("PATH").as_deref(),
+            std::env::var_os("PATHEXT").as_deref(),
+        ) {
+            Ok(path) => path,
+            Err((code, msg)) => return err_json(code, msg),
+        };
+        let mut cmd = Command::new(&resolved);
+        cmd.args(args).current_dir(cwd);
+        if needs_console {
+            cmd.creation_flags(CREATE_NEW_CONSOLE);
+        } else {
+            cmd.stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .creation_flags(CREATE_NO_WINDOW);
+        }
+        cmd
+    };
     #[cfg(not(windows))]
-    let _ = needs_console;
+    let mut cmd = {
+        let _ = needs_console;
+        let mut cmd = Command::new(program);
+        cmd.args(args)
+            .current_dir(cwd)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        cmd
+    };
     let spawned = cmd.spawn();
     match spawned {
         Ok(mut child) => {
@@ -1644,7 +1863,12 @@ mod tests {
 
     #[test]
     fn single_file_preset_mode_omits_folder_and_preserves_preset_shim() {
-        for (preset, expected_bin) in [("vscode", "code"), ("", "code"), ("cursor", "cursor")] {
+        for (preset, expected_bin) in [
+            ("vscode", "code"),
+            ("", "code"),
+            ("cursor", "cursor"),
+            ("clion", "clion"),
+        ] {
             let (prog, args) = editor_command(
                 preset,
                 "",
@@ -1653,20 +1877,203 @@ mod tests {
                 None,
             )
             .unwrap();
-            if cfg!(windows) {
-                assert_eq!(prog, "cmd");
-                assert_eq!(args, ["/C", expected_bin, "/data/practice/template.cpp"]);
-            } else {
-                assert_eq!(prog, expected_bin);
-                assert_eq!(args, ["/data/practice/template.cpp"]);
-            }
+            assert_eq!(prog, expected_bin);
+            assert_eq!(args, ["/data/practice/template.cpp"]);
             assert!(!args.contains(&"/data/practice".to_owned()), "{args:?}");
+        }
+        let (nvim_prog, nvim_args) = editor_command(
+            "nvim",
+            "",
+            Path::new("/data/practice/template.cpp"),
+            Path::new("/data/practice"),
+            None,
+        )
+        .unwrap();
+        if cfg!(windows) {
+            assert_eq!(nvim_prog, "nvim");
+            assert_eq!(nvim_args, ["/data/practice/template.cpp"]);
+        } else {
+            assert_ne!(nvim_prog, "cmd");
         }
         assert!(preset_needs_console("nvim"));
         assert!(!preset_needs_console("vscode"));
         assert!(!preset_needs_console("cursor"));
         assert!(!preset_needs_console("clion"));
         assert!(!preset_needs_console("custom"));
+    }
+
+    #[test]
+    fn windows_resolver_searches_path_with_pathext_and_skips_extensionless_scripts() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir1 = tmp.path().join("first");
+        let dir2 = tmp.path().join("second");
+        std::fs::create_dir_all(&dir1).unwrap();
+        std::fs::create_dir_all(&dir2).unwrap();
+        // Extensionless POSIX script in dir1 must not shadow a PATHEXT executable.
+        std::fs::write(dir1.join("nvim"), "#!/bin/sh\n").unwrap();
+        let nvim_exe = dir2.join("nvim.exe");
+        std::fs::write(&nvim_exe, b"exe").unwrap();
+        let clion_exe = dir1.join("clion.exe");
+        let clion_cmd = dir1.join("clion.cmd");
+        std::fs::write(&clion_exe, b"exe").unwrap();
+        std::fs::write(&clion_cmd, b"@echo off\r\n").unwrap();
+
+        let path_env = std::env::join_paths([&dir1, &dir2]).unwrap();
+        let pathext = OsStr::new(".COM;.EXE;.BAT;.CMD");
+
+        assert_eq!(
+            resolve_windows_executable("nvim", Some(&path_env), Some(pathext)),
+            Some(nvim_exe)
+        );
+        // `.EXE` precedes `.CMD` in PATHEXT.
+        assert_eq!(
+            resolve_windows_executable("clion", Some(&path_env), Some(pathext)),
+            Some(clion_exe)
+        );
+        // Default PATHEXT fallback when PATHEXT is unset.
+        assert!(resolve_windows_executable("nvim", Some(&path_env), None).is_some());
+        // Missing binary returns None.
+        assert_eq!(
+            resolve_windows_executable("missing-editor", Some(&path_env), Some(pathext)),
+            None
+        );
+    }
+
+    #[test]
+    fn windows_resolver_prefers_sibling_native_exe_for_vscode_and_cursor() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vscode_root = tmp.path().join("Microsoft VS Code");
+        let vscode_bin = vscode_root.join("bin");
+        std::fs::create_dir_all(&vscode_bin).unwrap();
+        std::fs::write(vscode_bin.join("code"), "#!/bin/sh\n").unwrap();
+        std::fs::write(vscode_bin.join("code.cmd"), "@echo off\r\n").unwrap();
+        let code_exe = vscode_root.join("Code.exe");
+        std::fs::write(&code_exe, b"exe").unwrap();
+
+        let cursor_root = tmp.path().join("Cursor");
+        let cursor_bin = cursor_root.join("bin");
+        std::fs::create_dir_all(&cursor_bin).unwrap();
+        std::fs::write(cursor_bin.join("cursor.cmd"), "@echo off\r\n").unwrap();
+        let cursor_exe = cursor_root.join("Cursor.exe");
+        std::fs::write(&cursor_exe, b"exe").unwrap();
+
+        let fallback_root = tmp.path().join("ShimOnly");
+        let fallback_bin = fallback_root.join("bin");
+        std::fs::create_dir_all(&fallback_bin).unwrap();
+        let shim_only_cmd = fallback_bin.join("code.cmd");
+        std::fs::write(&shim_only_cmd, "@echo off\r\n").unwrap();
+
+        let path_env = std::env::join_paths([&vscode_bin, &cursor_bin]).unwrap();
+        let pathext = OsStr::new(".COM;.EXE;.BAT;.CMD");
+
+        assert_eq!(
+            resolve_windows_executable("code", Some(&path_env), Some(pathext)),
+            Some(code_exe)
+        );
+        assert_eq!(
+            resolve_windows_executable("cursor", Some(&path_env), Some(pathext)),
+            Some(cursor_exe)
+        );
+
+        let fallback_path = std::env::join_paths([&fallback_bin]).unwrap();
+        assert_eq!(
+            resolve_windows_executable("code", Some(&fallback_path), Some(pathext)),
+            Some(shim_only_cmd)
+        );
+    }
+
+    #[test]
+    fn windows_native_exe_preserves_metacharacter_args_without_shell_wrapping() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vscode_root = tmp.path().join("VSCode");
+        let vscode_bin = vscode_root.join("bin");
+        std::fs::create_dir_all(&vscode_bin).unwrap();
+        std::fs::write(vscode_bin.join("code.cmd"), "@echo off\r\n").unwrap();
+        let code_exe = vscode_root.join("Code.exe");
+        std::fs::write(&code_exe, b"exe").unwrap();
+
+        let weird_dir = Path::new(r"C:\work\a&b|c<d>e^f\%TEMP%");
+        let weird_file = weird_dir.join("main.cpp");
+        let (prog, args) =
+            editor_command("vscode", "", &weird_file, weird_dir, Some(weird_dir)).unwrap();
+        assert_eq!(prog, "code");
+        assert_ne!(prog, "cmd");
+        assert_eq!(
+            args,
+            vec![
+                weird_dir.to_string_lossy().into_owned(),
+                weird_file.to_string_lossy().into_owned(),
+            ]
+        );
+
+        let path_env = std::env::join_paths([&vscode_bin]).unwrap();
+        let resolved = prepare_windows_launch(
+            &prog,
+            &args,
+            Some(&path_env),
+            Some(OsStr::new(".COM;.EXE;.BAT;.CMD")),
+        )
+        .unwrap();
+        assert_eq!(resolved, code_exe);
+    }
+
+    #[test]
+    fn windows_batch_shim_rejects_percent_newline_and_nul_args() {
+        let tmp = tempfile::tempdir().unwrap();
+        let clion_cmd = tmp.path().join("clion.cmd");
+        let custom_bat = tmp.path().join("myedit.bat");
+        std::fs::write(&clion_cmd, "@echo off\r\n").unwrap();
+        std::fs::write(&custom_bat, "@echo off\r\n").unwrap();
+        let path_env = std::env::join_paths([tmp.path()]).unwrap();
+        let pathext = OsStr::new(".COM;.EXE;.BAT;.CMD");
+
+        // Safe arguments (including spaces and non-percent shell metacharacters) are allowed.
+        let safe_args = vec![r"C:\work\a & b\main.cpp".to_owned()];
+        assert_eq!(
+            prepare_windows_launch("clion", &safe_args, Some(&path_env), Some(pathext)).unwrap(),
+            clion_cmd
+        );
+
+        // `%`, `\r`, `\n`, and `\0` must be rejected explicitly for `.cmd` and `.bat` shims.
+        for bad in [
+            r"C:\work\%TEMP%\main.cpp",
+            "C:\\work\\a\nb\\main.cpp",
+            "C:\\work\\a\rb\\main.cpp",
+            "C:\\work\\a\0b\\main.cpp",
+        ] {
+            let err_cmd =
+                prepare_windows_launch("clion", &[bad.to_owned()], Some(&path_env), Some(pathext))
+                    .unwrap_err();
+            assert_eq!(err_cmd.0, "invalid_editor_arg", "bad arg: {bad:?}");
+
+            let err_bat =
+                prepare_windows_launch("myedit", &[bad.to_owned()], Some(&path_env), Some(pathext))
+                    .unwrap_err();
+            assert_eq!(err_bat.0, "invalid_editor_arg", "bad arg: {bad:?}");
+        }
+    }
+
+    #[test]
+    fn missing_editor_returns_editor_not_found() {
+        let tmp = tempfile::tempdir().unwrap();
+        let empty_path = std::env::join_paths([tmp.path()]).unwrap();
+        let (code, _) = prepare_windows_launch(
+            "definitely-not-an-installed-editor",
+            &[r"C:\work\main.cpp".to_owned()],
+            Some(&empty_path),
+            Some(OsStr::new(".COM;.EXE;.BAT;.CMD")),
+        )
+        .unwrap_err();
+        assert_eq!(code, "editor_not_found");
+
+        let res = spawn_editor(
+            "xcpc-definitely-missing-editor-binary-9999",
+            &["main.cpp".to_owned()],
+            tmp.path(),
+            false,
+        );
+        assert!(!res.ok);
+        assert_eq!(res.code.as_deref(), Some("editor_not_found"));
     }
 
     #[test]
