@@ -19,6 +19,7 @@ import { Preview } from "xcpc-workstation/native";
 import { t } from "../i18n";
 import { Icon } from "../Icon";
 import { Btn, DelayedSpinner } from "../kit";
+import { checkWebViewSandbox } from "../ojWebSession";
 import {
   bumpSnippetsRevision,
   openExtensions,
@@ -594,6 +595,20 @@ export function PluginWebView(props: {
       if (typeof preview.loadPluginUiHtml !== "function") {
         htmlDoc.set(null);
         errorInfo.set(classifyPluginUiError("loadPluginUiHtml bridge unavailable", "mount"));
+        return;
+      }
+
+      const sandbox = checkWebViewSandbox();
+      if (!sandbox.available) {
+        htmlDoc.set(null);
+        errorInfo.set({
+          title: t("tools.webview.sandboxUnavailableTitle"),
+          summary:
+            sandbox.reason === "apparmor_userns"
+              ? t("tools.webview.sandboxAppArmorSummary")
+              : t("tools.webview.sandboxRestrictedSummary"),
+          details: sandbox.detail || sandbox.reason || undefined,
+        });
         return;
       }
 
