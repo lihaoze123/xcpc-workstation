@@ -3992,3 +3992,343 @@ fn multi_file_template_bundle_fork_detach_remove_and_security() {
         );
     }
 }
+
+#[test]
+fn workspace_index_scan_skips_markdown_bodies_and_frozen_samples() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = init_workspace(dir.path()).unwrap();
+
+    ws.create_problem("p1", "Metadata Only Problem").unwrap();
+    ws.write("problems/p1/statement.en.md", b"en body").unwrap();
+    ws.write("problems/p1/editorial.md", b"editorial body")
+        .unwrap();
+    ws.write("problems/p1/samples/01.in", b"1\n").unwrap();
+    ws.write("problems/p1/samples/01.ans", b"2\n").unwrap();
+
+    // Build a frozen contest snapshot with problem.toml, statement.en.md, editorial.md, and samples.
+    ws.write(
+        "contests/c-frozen/snapshot/A/problem.toml",
+        b"title = \"Snapshot Title\"\n",
+    )
+    .unwrap();
+    ws.write("contests/c-frozen/snapshot/A/statement.en.md", b"snap en")
+        .unwrap();
+    ws.write("contests/c-frozen/snapshot/A/editorial.md", b"snap ed")
+        .unwrap();
+    ws.write("contests/c-frozen/snapshot/A/samples/01.in", b"1\n")
+        .unwrap();
+    ws.write("contests/c-frozen/snapshot/A/samples/01.ans", b"2\n")
+        .unwrap();
+    ws.write(
+        "contests/c-frozen/contest.toml",
+        b"name = \"Frozen Contest\"\nlanguage = \"english\"\nfrozen = true\n\n[[problem]]\nlabel = \"A\"\nid = \"p1\"\ntitle = \"Overridden Title\"\n",
+    )
+    .unwrap();
+
+    // Overwrite Markdown bodies and frozen samples with invalid UTF-8 bytes.
+    // Any eager `fs::read_to_string` on startup would fail with InvalidData.
+    let invalid_utf8: &[u8] = &[0xff, 0xfe, 0xfd];
+    fs::write(dir.path().join("problems/p1/statement.md"), invalid_utf8).unwrap();
+    fs::write(dir.path().join("problems/p1/statement.en.md"), invalid_utf8).unwrap();
+    fs::write(dir.path().join("problems/p1/editorial.md"), invalid_utf8).unwrap();
+    fs::write(
+        dir.path()
+            .join("contests/c-frozen/snapshot/A/statement.en.md"),
+        invalid_utf8,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("contests/c-frozen/snapshot/A/editorial.md"),
+        invalid_utf8,
+    )
+    .unwrap();
+    fs::write(
+        dir.path()
+            .join("contests/c-frozen/snapshot/A/samples/01.in"),
+        invalid_utf8,
+    )
+    .unwrap();
+    fs::write(
+        dir.path()
+            .join("contests/c-frozen/snapshot/A/samples/01.ans"),
+        invalid_utf8,
+    )
+    .unwrap();
+
+    let idx = WorkspaceIndex::scan(&ws).unwrap();
+    let p1 = idx
+        .problem("p1")
+        .expect("p1 must be indexed without reading Markdown bodies");
+    assert_eq!(p1.title, "Metadata Only Problem");
+    assert!(p1.has_editorial);
+    assert_eq!(
+        p1.statement_path.as_deref(),
+        Some("problems/p1/statement.md")
+    );
+    assert_eq!(
+        idx.statement_path_for("p1", Language::English),
+        "problems/p1/statement.en.md"
+    );
+
+    let frozen = idx
+        .contest_frozen_items("c-frozen")
+        .expect("frozen contest must be indexed");
+    assert_eq!(frozen.len(), 1);
+    assert_eq!(frozen[0].id, "p1");
+    assert_eq!(frozen[0].label, "A");
+    assert_eq!(frozen[0].title, "Overridden Title");
+    assert_eq!(
+        frozen[0].statement,
+        "contests/c-frozen/snapshot/A/statement.en.md"
+    );
+    assert_eq!(
+        frozen[0].editorial,
+        "contests/c-frozen/snapshot/A/editorial.md"
+    );
+
+    // Metadata-only text search hits normalized metadata without reading invalid UTF-8 bodies.
+    let hits = idx.search_problems(&SearchQuery {
+        text: Some("metadata only".into()),
+        ..Default::default()
+    });
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].id, "p1");
+}
+
+#[test]
+fn workspace_index_lazy_body_hydration_search_equivalence_and_invalidation() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = init_workspace(dir.path()).unwrap();
+
+    // Bucket 0: all tokens match ID.
+    ws.create_problem("alpha-beta", "Unrelated Title").unwrap();
+    ws.write("problems/alpha-beta/statement.md", b"plain statement")
+        .unwrap();
+
+    // Bucket 1: all tokens match title (not ID).
+    ws.create_problem("p-title", "Alpha Beta Tree").unwrap();
+    ws.write("problems/p-title/statement.md", b"plain statement")
+        .unwrap();
+
+    // Bucket 2 (metadata only): tokens split across tags and author.
+    ws.create_problem("p-meta", "Graph Task").unwrap();
+    let mut p_meta = ws.load_problem_meta("p-meta").unwrap();
+    p_meta.author = Some("Beta Author".into());
+    p_meta.tags = vec!["alpha".into()];
+    ws.save_problem_meta("p-meta", &p_meta).unwrap();
+    ws.write("problems/p-meta/statement.md", b"plain statement")
+        .unwrap();
+
+    // Bucket 2 (cross-field): token 1 in title, token 2 in statement body.
+    ws.create_problem("p-cross", "Alpha Query").unwrap();
+    ws.write(
+        "problems/p-cross/statement.md",
+        b"Uses BETA decomposition on trees.",
+    )
+    .unwrap();
+
+    // Bucket 2 (editorial only): tokens only in editorial.md.
+    ws.create_problem("p-ed", "Editorial Case").unwrap();
+    ws.write("problems/p-ed/statement.md", b"plain statement")
+        .unwrap();
+    ws.write(
+        "problems/p-ed/editorial.md",
+        b"Combine alpha and beta trick.",
+    )
+    .unwrap();
+
+    let mut idx = WorkspaceIndex::scan(&ws).unwrap();
+
+    // Multi-token query preserves exact bucket ordering:
+    // bucket 0 (alpha-beta), bucket 1 (p-title), bucket 2 sorted by ID (p-cross, p-ed, p-meta).
+    let hits: Vec<String> = idx
+        .search_problems(&SearchQuery {
+            text: Some("alpha   BETA".into()),
+            ..Default::default()
+        })
+        .into_iter()
+        .map(|p| p.id)
+        .collect();
+    assert_eq!(
+        hits,
+        vec!["alpha-beta", "p-title", "p-cross", "p-ed", "p-meta"]
+    );
+
+    // Body-only and editorial-only queries hydrate and match.
+    let body_hits: Vec<String> = idx
+        .search_problems(&SearchQuery {
+            text: Some("decomposition".into()),
+            ..Default::default()
+        })
+        .into_iter()
+        .map(|p| p.id)
+        .collect();
+    assert_eq!(body_hits, vec!["p-cross"]);
+
+    let ed_hits: Vec<String> = idx
+        .search_problems(&SearchQuery {
+            text: Some("trick".into()),
+            ..Default::default()
+        })
+        .into_iter()
+        .map(|p| p.id)
+        .collect();
+    assert_eq!(ed_hits, vec!["p-ed"]);
+
+    // External file edits followed by refresh_path / refresh_problem clear cached body text.
+    fs::write(
+        dir.path().join("problems/p-cross/statement.md"),
+        "Uses gamma centroid technique.",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("problems/p-ed/editorial.md"),
+        "Updated editorial without old keyword.",
+    )
+    .unwrap();
+
+    idx.refresh_path(&ws, "problems/p-cross/statement.md")
+        .unwrap();
+    idx.refresh_problem(&ws, "p-ed").unwrap();
+
+    assert!(
+        idx.search_problems(&SearchQuery {
+            text: Some("decomposition".into()),
+            ..Default::default()
+        })
+        .is_empty()
+    );
+    assert!(
+        idx.search_problems(&SearchQuery {
+            text: Some("trick".into()),
+            ..Default::default()
+        })
+        .is_empty()
+    );
+
+    let updated: Vec<String> = idx
+        .search_problems(&SearchQuery {
+            text: Some("alpha centroid".into()),
+            ..Default::default()
+        })
+        .into_iter()
+        .map(|p| p.id)
+        .collect();
+    assert_eq!(updated, vec!["p-cross"]);
+}
+
+#[test]
+fn workspace_index_parallel_contests_and_reverse_contest_map_lifecycle() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = init_workspace(dir.path()).unwrap();
+
+    ws.create_problem("p1", "Problem 1").unwrap();
+    ws.create_problem("p2", "Problem 2").unwrap();
+    ws.create_problem("p3", "Problem 3").unwrap();
+
+    // Create 36 contests (>= 32 threshold) to exercise parallel contest scanning.
+    for i in 1..=36 {
+        let cid = format!("c{i:02}");
+        let problems = if i % 2 == 0 {
+            vec!["p1".to_owned(), "p2".to_owned()]
+        } else {
+            vec!["p1".to_owned()]
+        };
+        ws.compose_contest(&cid, &problems, None).unwrap();
+    }
+    ws.set_contest_archived("c36", true).unwrap();
+
+    let mut idx = WorkspaceIndex::scan(&ws).unwrap();
+    let expected_p1: Vec<String> = (1..=35).map(|i| format!("c{i:02}")).collect();
+    let expected_p2: Vec<String> = (1..=34)
+        .filter(|i| i % 2 == 0)
+        .map(|i| format!("c{i:02}"))
+        .collect();
+    assert_eq!(idx.problem_contest_ids("p1"), expected_p1);
+    assert_eq!(idx.problem_contest_ids("p2"), expected_p2);
+    assert!(idx.problem_contest_ids("p3").is_empty());
+
+    let map = idx.problem_contest_map();
+    assert_eq!(map.get("p1").unwrap(), &expected_p1);
+    assert_eq!(map.get("p2").unwrap(), &expected_p2);
+    assert!(!map.contains_key("p3"));
+
+    // Edit contest c05: replace p1 with p3.
+    let mut c05 = ws.load_contest("c05").unwrap().meta;
+    c05.problems[0].id = "p3".into();
+    ws.save_contest_meta("c05", &c05).unwrap();
+    idx.refresh_contest(&ws, "c05").unwrap();
+    assert!(!idx.problem_contest_ids("p1").contains(&"c05".to_owned()));
+    assert_eq!(idx.problem_contest_ids("p3"), vec!["c05"]);
+
+    // Archive c02 via refresh_path -> disappears from reverse map.
+    ws.set_contest_archived("c02", true).unwrap();
+    idx.refresh_path(&ws, "contests/c02/contest.toml").unwrap();
+    assert!(!idx.problem_contest_ids("p1").contains(&"c02".to_owned()));
+    assert!(!idx.problem_contest_ids("p2").contains(&"c02".to_owned()));
+
+    // Unarchive c02 -> reappears in sorted order.
+    ws.set_contest_archived("c02", false).unwrap();
+    idx.refresh_contest(&ws, "c02").unwrap();
+    let p2_after = idx.problem_contest_ids("p2");
+    assert_eq!(p2_after[0], "c02");
+    assert!(p2_after.windows(2).all(|w| w[0] < w[1]));
+
+    // Delete c01 -> removed from reverse map.
+    fs::remove_dir_all(dir.path().join("contests/c01")).unwrap();
+    idx.refresh_contest(&ws, "c01").unwrap();
+    assert!(!idx.problem_contest_ids("p1").contains(&"c01".to_owned()));
+    assert!(!idx.problem_contest_map()["p1"].contains(&"c01".to_owned()));
+}
+
+#[cfg(unix)]
+#[test]
+fn workspace_index_symlink_confinement_on_scan_and_lazy_hydration() {
+    use std::os::unix::fs::symlink;
+
+    let dir = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let ws = init_workspace(dir.path()).unwrap();
+
+    let outside_secret = outside.path().join("secret.md");
+    fs::write(&outside_secret, "topsecret_outside_token").unwrap();
+
+    // 1. Escaping statement symlink during metadata scan is rejected/skipped.
+    ws.create_problem("p-escape-stmt", "Escape Stmt").unwrap();
+    fs::remove_file(dir.path().join("problems/p-escape-stmt/statement.md")).unwrap();
+    symlink(
+        &outside_secret,
+        dir.path().join("problems/p-escape-stmt/statement.md"),
+    )
+    .unwrap();
+
+    // 2. Normal problem whose statement.md is swapped to an escaping symlink after scan.
+    ws.create_problem("p-swap", "Swap Problem").unwrap();
+    ws.write("problems/p-swap/statement.md", b"safe_initial_token")
+        .unwrap();
+
+    let mut idx = WorkspaceIndex::scan(&ws).unwrap();
+    assert!(idx.problem("p-escape-stmt").is_none());
+    assert_eq!(
+        idx.refresh_problem(&ws, "p-escape-stmt")
+            .unwrap_err()
+            .code(),
+        "path_escape"
+    );
+    assert!(idx.problem("p-swap").is_some());
+
+    // Replace p-swap/statement.md with a symlink escaping the workspace before hydration.
+    fs::remove_file(dir.path().join("problems/p-swap/statement.md")).unwrap();
+    symlink(
+        &outside_secret,
+        dir.path().join("problems/p-swap/statement.md"),
+    )
+    .unwrap();
+
+    // Lazy body hydration must refuse to read outside the workspace root.
+    let hits = idx.search_problems(&SearchQuery {
+        text: Some("topsecret_outside_token".into()),
+        ..Default::default()
+    });
+    assert!(hits.is_empty());
+}

@@ -44,25 +44,28 @@ impl State {
             platform: query.platform,
             group,
         };
-        let (ws, contest_map, matched, has_pkg_flags) = {
+        let (ws, matched, extras) = {
             let core = self.session.core.lock().unwrap();
             let ws = core.workspace.clone();
-            let contest_map = core.index.problem_contest_map();
             let matched = core.index.search_problems(&core_query);
-            let has_pkg_flags: Vec<bool> = matched
+            let extras: Vec<(bool, Vec<String>)> = matched
                 .iter()
-                .map(|p| core.index.problem_has_package(&p.id).unwrap_or(false))
+                .map(|p| {
+                    (
+                        core.index.problem_has_package(&p.id).unwrap_or(false),
+                        core.index.problem_contest_ids(&p.id),
+                    )
+                })
                 .collect();
-            (ws, contest_map, matched, has_pkg_flags)
+            (ws, matched, extras)
         };
         matched
             .into_iter()
-            .zip(has_pkg_flags)
-            .map(|(p, has_package)| {
+            .zip(extras)
+            .map(|(p, (has_package, contest_ids))| {
                 let package_status = ws
                     .as_ref()
                     .and_then(|w| package_status_fast(w, &p.id, None, has_package));
-                let contest_ids = contest_map.get(&p.id).cloned().unwrap_or_default();
                 ProblemSummaryJs {
                     id: p.id,
                     title: p.title,
