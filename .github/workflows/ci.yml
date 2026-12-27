@@ -163,22 +163,41 @@ jobs:
       - name: Install mold linker
         uses: taiki-e/install-action@mold
 
-      - name: Cache APT packages
-        uses: actions/cache@v4
+      - name: Restore APT packages cache
+        id: apt-cache
+        uses: actions/cache/restore@v4
         with:
-          path: /var/cache/apt/archives/*.deb
-          key: apt-desktop-${{ runner.os }}-ubuntu24.04-v1
+          path: ~/.cache/apt-desktop
+          key: apt-desktop-${{ runner.os }}-ubuntu24.04-v2
 
       - name: Install GTK4 / WebKitGTK 6.0 dependencies
         env:
           DEBIAN_FRONTEND: noninteractive
           NEEDRESTART_MODE: l
         run: |
+          if compgen -G "$HOME/.cache/apt-desktop/*.deb" > /dev/null; then
+            sudo cp -n "$HOME/.cache/apt-desktop/"*.deb /var/cache/apt/archives/
+          fi
           sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get update -qq
           sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get install -y -qq --no-install-recommends \
             -o APT::Keep-Downloaded-Packages=true \
             libgtk-4-dev \
             libwebkitgtk-6.0-dev
+
+      - name: Stage APT packages for cache
+        if: steps.apt-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')
+        run: |
+          mkdir -p "$HOME/.cache/apt-desktop"
+          if compgen -G "/var/cache/apt/archives/*.deb" > /dev/null; then
+            cp -n /var/cache/apt/archives/*.deb "$HOME/.cache/apt-desktop/"
+          fi
+
+      - name: Save APT packages cache
+        if: steps.apt-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/apt-desktop
+          key: apt-desktop-${{ runner.os }}-ubuntu24.04-v2
 
       - name: Cache bundled fonts
         uses: actions/cache@v4
@@ -249,8 +268,23 @@ jobs:
         with:
           workspaces: . -> target
           key: opt1-${{ hashFiles('apps/desktop/nsh.lock') }}
+          cache-targets: "false"
+          cache-all-crates: "true"
           save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') }}
           cache-on-failure: false
+
+      - name: Restore unified target cache
+        id: target-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            target/debug/deps
+            target/debug/build
+            target/debug/.fingerprint
+            target/.rustc_info.json
+          key: ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-target-opt1-v1-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'apps/desktop/nsh.lock', 'apps/desktop/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-target-opt1-v1-
 
       - name: Configure CI dev profile for desktop
         run: |
@@ -266,13 +300,31 @@ jobs:
           nsh check
           nsh test
 
-  macos:
-    name: macOS arm64 (Rust & Desktop)
+      - name: Prune stale target artifacts
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && steps.target-cache.outputs.cache-hit != 'true'
+        run: |
+          rm -rf target/debug/incremental
+          if [ -d target/debug ]; then
+            find target/debug -type f -mtime +7 -delete
+            find target/debug -mindepth 1 -type d -empty -delete
+          fi
+
+      - name: Save unified target cache
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && steps.target-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            target/debug/deps
+            target/debug/build
+            target/debug/.fingerprint
+            target/.rustc_info.json
+          key: ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-target-opt1-v1-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'apps/desktop/nsh.lock', 'apps/desktop/Cargo.toml') }}
+
+  macos-rust:
+    name: macOS arm64 (Rust Core)
     needs: changes
-    if: github.event_name == 'workflow_dispatch' || ((github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'run-macos')) && (needs.changes.outputs.rust == 'true' || needs.changes.outputs.desktop == 'true'))
+    if: github.event_name == 'workflow_dispatch' || ((github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'run-macos')) && needs.changes.outputs.rust == 'true')
     runs-on: macos-15
-    env:
-      CARGO_TARGET_DIR: ${{ github.workspace }}/target
     steps:
       - uses: actions/checkout@v4
 
@@ -282,6 +334,42 @@ jobs:
 
       - name: Install cargo-nextest
         uses: taiki-e/install-action@nextest
+
+      - name: Cache bundled fonts
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/xcpc-bundled-fonts
+          key: xcpc-bundled-fonts-${{ runner.os }}-v3
+
+      - name: Fetch bundled fonts
+        run: |
+          python3 scripts/fetch-bundled-fonts.py "$HOME/.cache/xcpc-bundled-fonts"
+          echo "XCPC_FONT_DIRS=$HOME/.cache/xcpc-bundled-fonts:/System/Library/Fonts:/System/Library/Fonts/Supplemental" >> "$GITHUB_ENV"
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') }}
+          cache-on-failure: false
+
+      - name: Clippy
+        run: cargo clippy --config 'profile.dev.package."*".opt-level=1' --workspace --exclude xcpc-desktop --all-targets -- -D warnings
+
+      - name: Unit & integration tests
+        env:
+          XCPC_JUDGE_OPT_LEVEL: "0"
+        run: cargo nextest run --config 'profile.dev.package."*".opt-level=1' --workspace --exclude xcpc-desktop
+
+  macos-desktop:
+    name: macOS arm64 (Desktop)
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || ((github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'run-macos')) && needs.changes.outputs.desktop == 'true')
+    runs-on: macos-15
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/setup-rust
 
       - name: Cache bundled fonts
         uses: actions/cache@v4
@@ -332,18 +420,23 @@ jobs:
         with:
           workspaces: . -> target
           key: opt1-${{ hashFiles('apps/desktop/nsh.lock') }}
+          cache-targets: "false"
+          cache-all-crates: "true"
           save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') }}
           cache-on-failure: false
 
-      - name: Clippy
-        if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.rust == 'true'
-        run: cargo clippy --config 'profile.dev.package."*".opt-level=1' --workspace --exclude xcpc-desktop --all-targets -- -D warnings
-
-      - name: Unit & integration tests
-        if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.rust == 'true'
-        env:
-          XCPC_JUDGE_OPT_LEVEL: "0"
-        run: cargo nextest run --config 'profile.dev.package."*".opt-level=1' --workspace --exclude xcpc-desktop
+      - name: Restore unified target cache
+        id: target-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            target/debug/deps
+            target/debug/build
+            target/debug/.fingerprint
+            target/.rustc_info.json
+          key: ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-target-opt1-v1-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'apps/desktop/nsh.lock', 'apps/desktop/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-target-opt1-v1-
 
       - name: Configure CI dev profile for desktop
         run: |
@@ -358,3 +451,23 @@ jobs:
         run: |
           nsh check
           nsh test
+
+      - name: Prune stale target artifacts
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && steps.target-cache.outputs.cache-hit != 'true'
+        run: |
+          rm -rf target/debug/incremental
+          if [ -d target/debug ]; then
+            find target/debug -type f -mtime +7 -delete
+            find target/debug -mindepth 1 -type d -empty -delete
+          fi
+
+      - name: Save unified target cache
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && steps.target-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            target/debug/deps
+            target/debug/build
+            target/debug/.fingerprint
+            target/.rustc_info.json
+          key: ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-target-opt1-v1-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'apps/desktop/nsh.lock', 'apps/desktop/Cargo.toml') }}
