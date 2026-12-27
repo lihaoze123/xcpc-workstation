@@ -12,6 +12,7 @@ import type { BoardContestSummary, BoardStandings, InfoSource, VpRun, VpSession 
 import { Btn } from "./kit";
 import { boardOpenContestId, preview } from "./store";
 import { ToastHost } from "./Toast";
+import { SPACE } from "./tokens";
 import { PracticeTab } from "./training/PracticeTab";
 import type { PracticeGroupBy } from "./training/practiceGroups";
 import type { PracticeView } from "./training/types";
@@ -290,7 +291,7 @@ void Promise.all([Storage.getItem("mode"), Storage.getItem("lang")]).then(([m, l
 function DeleteConfirmationHarness() {
   return (
     <View style={{ flex: 1, minHeight: 0, flexDirection: "column" }} class="bg-card" testID="delete-confirm-harness">
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8, padding: 6 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8], padding: SPACE[6] }}>
         <Btn
           testID="harness-toggle-lang"
           size="sm"
@@ -313,7 +314,7 @@ function DeleteConfirmationHarness() {
       </View>
 
       <If when={mode() === "practice" && capturedMenu().length > 0}>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4, paddingHorizontal: 6 }} testID="harness-captured-menu">
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: SPACE[4], paddingHorizontal: SPACE[6] }} testID="harness-captured-menu">
           {capturedMenu().map((it, idx) => (
             <Btn
               testID={`harness-menu-item-${idx}`}
