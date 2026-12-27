@@ -190,7 +190,7 @@ The tables below list all 72 tools exposed by `xcpc mcp`, grouped by functional 
 
 ### 7. Info Hub, Offline Wiki & Notes (15 Tools)
 
-All `info_*`, `wiki_*`, `list_notes`, and `read_note` tools are strictly read-only: they query the local `<dataDir>/info.db`, `<dataDir>/board_cache/`, `<dataDir>/wiki_index.db`, and workspace `notes/` stores without modifying sources or knowledge packs or initiating unauthorized network requests, and remain available under `--read-only`. `write_note` is blocked under `--read-only`.
+All `info_*`, `wiki_*`, `list_notes`, and `read_note` tools are strictly read-only: they query the local `<dataDir>/info.db`, `<dataDir>/board_cache/`, `<dataDir>/wiki_index.db`, `<workspace>/training/vp/`, and workspace `notes/` stores without modifying sources or knowledge packs or initiating unauthorized network requests, and remain available under `--read-only`. `write_note` is blocked under `--read-only`.
 
 | Tool Name | Read-Only | Description & Core Parameters |
 | :--- | :---: | :--- |

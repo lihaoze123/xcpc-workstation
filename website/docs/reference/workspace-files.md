@@ -23,8 +23,7 @@ XCPC Workstation 采用**开放目录作为单一事实源**，所有做题元�
 │   ├── info.toml                   # 自定义信息源（RSS/导航/远程榜单）与自定义导航条目
 │   ├── theme.toml                  # 可选：自定义配色/字号覆写（叠加在全局 theme.toml 之上）
 │   └── cache/                      # 纯本地派生缓存（固定写入 .gitignore，绝不进 Git）
-│       ├── thumbs/                 # 素材缩略图缓存
-│       └── vp-migrated.json        # 从本机旧库迁移存量 VP 记录的幂等标记
+│       └── thumbs/                 # 素材缩略图缓存
 ├── practice/
 │   ├── template.cpp                # 可选：工作区个人 C++ 代码骨架（覆盖全局模板）
 │   └── ...                         # 做题目录（meta.toml、main.cpp、samples/、stress/）
@@ -122,8 +121,14 @@ editor_preset = "vscode"
 | `memory_limit_mb` | `u32` | 否 | `256` | 内存限制（MiB）。 |
 | `checker` | `string` | 否 | `"wcmp"` | 样例比对器（如 `"wcmp"`、`"ncmp"`、`"rcmp6"`、`"yesno"`）。 |
 | `source_file` | `string` | 否 | `"main.cpp"` | 目录内的有效源码文件名。 |
+| `cpp_std` | `string` | 否 | 继承全局默认 | 单题 C++ 标准覆写，可选 `"c++17"`、`"c++20"` 或 `"c++23"`。 |
+| `define_local` | `bool` | 否 | 继承全局默认 | 单题是否定义 `-DLOCAL` 宏。 |
+| `extra_flags` | `array<string>` | 否 | 继承全局默认 | 单题附加编译参数列表，每个参数项均会校验并拒绝 Shell 元字符与控制字符。 |
+| `use_pch` | `bool` | 否 | `true` | 单题是否启用 `bits/stdc++.h.gch` 预编译头缓存。 |
 | `elapsed_seconds` | `u64` | 否 | `0` | 做题小窗停表累计用时（秒）。 |
 | `created_at` / `updated_at` | `string` | 否 | `""` | 创建与最后更新时间（RFC 3339）。 |
+
+省略 `cpp_std`、`define_local`、`extra_flags` 或 `use_pch` 时，系统依次继承 `<dataDir>/prefs.json` 中的全局默认编译参数与出厂默认值，即 `c++20`、开启 `-DLOCAL`、附加参数为空以及 `use_pch = true`。`extra_flags` 中的每个参数项均不允许包含空白、Shell 元字符或控制字符。
 
 ---
 

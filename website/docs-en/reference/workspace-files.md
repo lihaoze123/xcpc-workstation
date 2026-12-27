@@ -23,8 +23,7 @@ XCPC Workstation uses a **global baseline + workspace override** storage model: 
 │   ├── info.toml                   # Custom feeds/sources & custom directory entries
 │   ├── theme.toml                  # Optional: custom color/typography overrides layered over global theme.toml
 │   └── cache/                      # Machine-local derived cache (always ignored by .gitignore)
-│       ├── thumbs/                 # Asset thumbnail cache
-│       └── vp-migrated.json        # Idempotent marker for legacy VP migration from info.db
+│       └── thumbs/                 # Asset thumbnail cache
 ├── practice/
 │   ├── template.cpp                # Optional: workspace C++ skeleton (overrides global template)
 │   └── ...                         # Per-problem practice folders (meta.toml, main.cpp, samples/, stress/)
@@ -122,8 +121,14 @@ Located inside each local practice directory (e.g. `practice/codeforces/1999/A/m
 | `memory_limit_mb` | `u32` | No | `256` | Memory limit in MiB. |
 | `checker` | `string` | No | `"wcmp"` | Sample checker (e.g. `"wcmp"`, `"ncmp"`, `"rcmp6"`, `"yesno"`). |
 | `source_file` | `string` | No | `"main.cpp"` | Effective C++ source filename inside the directory. |
+| `cpp_std` | `string` | No | Inherits global | Per-problem C++ standard override: `"c++17"`, `"c++20"`, or `"c++23"`. |
+| `define_local` | `bool` | No | Inherits global | Per-problem `-DLOCAL` macro toggle. |
+| `extra_flags` | `array<string>` | No | Inherits global | Per-problem extra compile flag tokens; rejects shell metacharacters and control characters. |
+| `use_pch` | `bool` | No | `true` | Per-problem `bits/stdc++.h.gch` precompiled header toggle. |
 | `elapsed_seconds` | `u64` | No | `0` | Accumulated stopwatch time in seconds. |
 | `created_at` / `updated_at` | `string` | No | `""` | Creation and last-updated timestamps (RFC 3339). |
+
+When any of `cpp_std`, `define_local`, `extra_flags`, or `use_pch` is omitted, it inherits from `<dataDir>/prefs.json` and then falls back to factory defaults (`c++20`, `-DLOCAL` enabled, empty extra flags, and `use_pch = true`). Every token in `extra_flags` is validated to reject whitespace, shell metacharacters, and control characters.
 
 ---
 
