@@ -382,8 +382,23 @@ pub fn contest_binding_view(
         }
     }
 
-    let mut problems = Vec::with_capacity(labels.len());
-    for label in labels {
+    let label_sources: Vec<(String, Option<ProblemSource>)> = labels
+        .into_iter()
+        .map(|label| {
+            let oj = binding.problems.get(&label).and_then(BoundProblem::source);
+            (label, oj)
+        })
+        .collect();
+    let lookup_keys: Vec<(&str, &str)> = label_sources
+        .iter()
+        .filter_map(|(_, oj)| oj.as_ref().map(|s| (s.platform.as_str(), s.id.as_str())))
+        .collect();
+    let meta_map = db
+        .lookup_problem_meta_batch(&lookup_keys)
+        .unwrap_or_default();
+
+    let mut problems = Vec::with_capacity(label_sources.len());
+    for (label, oj) in label_sources {
         let bound = binding.problems.get(&label);
         let url = bound
             .map(|b| b.url.clone())
@@ -392,13 +407,18 @@ pub fn contest_binding_view(
         let platform = bound.and_then(|b| b.platform.clone());
         let mut problem_key = None;
         let mut title = None;
-        if let Some(oj) = bound.and_then(BoundProblem::source) {
+        if let Some(oj) = oj {
             problem_key = Some(oj.id.clone());
-            if let Ok(Some(meta)) = db.lookup_problem_meta(&oj.platform, &oj.id) {
+            let key = (
+                oj.platform.trim().to_ascii_lowercase(),
+                oj.id.trim().to_ascii_lowercase(),
+            );
+            if let Some(meta) = meta_map.get(&key) {
                 title = meta
                     .title
+                    .as_deref()
                     .filter(|s| !s.trim().is_empty())
-                    .map(|t| xcpc_domain::strip_problem_id_prefix(&t, &oj.id, Some(&oj.platform)))
+                    .map(|t| xcpc_domain::strip_problem_id_prefix(t, &oj.id, Some(&oj.platform)))
                     .filter(|s| !s.is_empty());
             }
         }
@@ -2039,7 +2059,13 @@ mod tests {
         )
         .unwrap();
 
+        let q1 = db.query_count();
         let view = contest_binding_view(&svc, &ws, &db, &cid).unwrap().unwrap();
+        let q_bound = db.query_count() - q1;
+        assert!(
+            q_bound <= 2,
+            "bound contest_binding_view must issue at most 2 SQLite queries, got {q_bound}"
+        );
         assert_eq!(view.contest_id, cid);
         assert_eq!(
             view.binding_url.as_deref(),
@@ -2053,6 +2079,44 @@ mod tests {
             a.url.as_deref(),
             Some("https://atcoder.jp/contests/abc350/tasks/abc350_a")
         );
+
+        // When all bound problems are cached in oj_problem_meta, only 1 SQLite query is issued.
+        for (key, title) in [
+            ("abc350_a", "A - Past ABCs (Meta)"),
+            ("abc350_b", "B - Dentist Aoki"),
+            ("abc350_c", "C - Sort"),
+        ] {
+            db.upsert_problem_meta(&xcpc_sync::CachedProblemMeta {
+                platform: "atcoder".into(),
+                problem_key: key.into(),
+                title: Some(title.into()),
+                url: None,
+                raw_rating: None,
+                normalized_rating: None,
+                tags: vec![],
+                updated_at: "2026-06-02T00:00:00Z".into(),
+            })
+            .unwrap();
+        }
+        let q2 = db.query_count();
+        let view_cached = contest_binding_view(&svc, &ws, &db, &cid).unwrap().unwrap();
+        assert_eq!(
+            db.query_count() - q2,
+            1,
+            "all-meta-hit contest_binding_view must issue exactly 1 SQLite query"
+        );
+        let a_cached = view_cached
+            .problems
+            .iter()
+            .find(|p| p.label == "A")
+            .unwrap();
+        assert_eq!(a_cached.title.as_deref(), Some("Past ABCs (Meta)"));
+        let c_cached = view_cached
+            .problems
+            .iter()
+            .find(|p| p.label == "C")
+            .unwrap();
+        assert_eq!(c_cached.title.as_deref(), Some("Sort"));
     }
 
     #[test]
