@@ -479,7 +479,11 @@ impl State {
                         false
                     }
                 };
-                if !preserve_cache {
+                if preserve_cache {
+                    self.render
+                        .contest_baseline_rev
+                        .fetch_add(1, Ordering::AcqRel);
+                } else {
                     self.invalidate_cache();
                 }
                 SaveResult {

@@ -86,6 +86,395 @@ pub fn document_with(
     document_with_engine(ws, None, target, kind, language, unsaved, None)
 }
 
+fn overlay_problem(problem: &mut xcpc_domain::Problem, unsaved: Option<(&str, &str)>) {
+    let Some((path, text)) = unsaved else { return };
+    let mut matched = false;
+    for stmt in &mut problem.statements {
+        if stmt.file.path == path {
+            stmt.file.text = text.to_owned();
+            matched = true;
+        }
+    }
+    if let Some(ed) = problem.editorial.as_mut()
+        && ed.path == path
+    {
+        ed.text = text.to_owned();
+        matched = true;
+    }
+    if !matched && !text.is_empty() {
+        let ed_path = format!("{}/editorial.md", problem.dir);
+        if path == ed_path {
+            problem.editorial = Some(TextFile {
+                path: ed_path,
+                text: text.to_owned(),
+            });
+            return;
+        }
+        for (lang, name) in [
+            (None, "statement.md"),
+            (Some(Language::Chinese), "statement.zh.md"),
+            (Some(Language::English), "statement.en.md"),
+        ] {
+            let stmt_path = format!("{}/{name}", problem.dir);
+            if path == stmt_path {
+                problem.statements.push(Statement {
+                    language: lang,
+                    file: TextFile {
+                        path: stmt_path,
+                        text: text.to_owned(),
+                    },
+                });
+                break;
+            }
+        }
+    }
+}
+
+fn matches_problem_markdown(problem_dir: &str, path: &str) -> bool {
+    let Some(rest) = path
+        .strip_prefix(problem_dir)
+        .and_then(|s| s.strip_prefix('/'))
+    else {
+        return false;
+    };
+    matches!(
+        rest,
+        "statement.md" | "statement.zh.md" | "statement.en.md" | "editorial.md"
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn resolve_workspace_template_for(
+    ws: &Workspace,
+    engine: Option<&Engine>,
+    kind: Kind,
+    template_override: Option<&str>,
+    book: &mut Book,
+    contest_meta: Option<&ContestMeta>,
+    diag_file: String,
+) -> (Option<String>, Option<crate::Diagnostic>) {
+    let ws_template_opts = ws.workspace_template_options();
+    let merge_book_options = |tpl_name: &str, contest_opts: Option<&TemplateOptionsMap>| {
+        let mut merged: BTreeMap<String, TemplateOptionValue> =
+            ws_template_opts.get(tpl_name).cloned().unwrap_or_default();
+        if let Some(c_opts) = contest_opts.and_then(|m| m.get(tpl_name)) {
+            for (k, v) in c_opts {
+                merged.insert(k.clone(), v.clone());
+            }
+        }
+        merged
+    };
+    book.preamble = ws.load_preamble();
+    let contest_editorial_template = contest_meta
+        .and_then(|m| m.editorial_template.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let contest_template = contest_meta
+        .and_then(|m| m.template.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let name = if kind == Kind::Editorial {
+        template_override
+            .map(str::to_owned)
+            .or_else(|| contest_editorial_template.map(str::to_owned))
+            .or_else(|| ws.default_editorial_template())
+            .or_else(|| contest_template.map(str::to_owned))
+            .or_else(|| ws.default_template())
+            .unwrap_or_else(|| "olymp-classic".into())
+    } else {
+        template_override
+            .map(str::to_owned)
+            .or_else(|| contest_template.map(str::to_owned))
+            .or_else(|| ws.default_template())
+            .unwrap_or_else(|| "olymp-classic".into())
+    };
+    if let Some((plugin_id, template_id)) = parse_plugin_template_ref(&name) {
+        if let Some((mount, tpl_entry)) =
+            engine.and_then(|e| e.find_plugin_template(plugin_id, template_id))
+        {
+            book.template_name = name.clone();
+            book.template_import =
+                Some(format!("/plugins/{}/{}", mount.plugin_id, tpl_entry.entry));
+            let mut opts = merge_book_options(&name, contest_meta.map(|m| &m.template_options));
+            if let Some(meta) = contest_meta {
+                fold_legacy_contest_options(meta, &mut opts);
+            }
+            book.template_options = opts;
+            (Some(mount.plugin_id.clone()), None)
+        } else {
+            book.template_name = name.clone();
+            book.template_import = None;
+            (
+                None,
+                Some(crate::Diagnostic {
+                    error: true,
+                    code: Some(PLUGIN_TEMPLATE_NOT_FOUND.into()),
+                    message: format!(
+                        "未找到插件模板「{name}」（插件 {plugin_id} 未安装、未启用或不包含模板 {template_id}）"
+                    ),
+                    file: diag_file,
+                    line: 1,
+                    column: 1,
+                }),
+            )
+        }
+    } else if check_id(&name).is_ok() && ws.has_custom_template(&name) {
+        book.template_name = name.clone();
+        book.template_import = Some(format!("/templates/{name}.typ"));
+        let mut opts = merge_book_options(&name, contest_meta.map(|m| &m.template_options));
+        if let Some(meta) = contest_meta {
+            fold_legacy_contest_options(meta, &mut opts);
+        }
+        book.template_options = opts;
+        (None, None)
+    } else {
+        book.template_name = name.clone();
+        book.template_import = None;
+        (
+            None,
+            Some(crate::Diagnostic {
+                error: true,
+                code: Some(MISSING_TEMPLATE.into()),
+                message: format!(
+                    "未找到模板「{name}」（templates/{name}.typ 不存在）；请从预设安装或在 templates/ 中提供该模板"
+                ),
+                file: diag_file,
+                line: 1,
+                column: 1,
+            }),
+        )
+    }
+}
+
+struct ResolvedContestBook {
+    book: Book,
+    active_plugin_id: Option<String>,
+    extra_font_key: Option<String>,
+    extra_font_dirs: Vec<PathBuf>,
+    snapshot_scope: Option<SnapshotScope>,
+    template_err: Option<crate::Diagnostic>,
+}
+
+fn resolve_contest_book(
+    ws: &Workspace,
+    engine: Option<&Engine>,
+    contest: &xcpc_storage::Contest,
+    problems: &[(ContestItem, xcpc_domain::Problem)],
+    kind: Kind,
+    language: Option<Language>,
+    template_override: Option<&str>,
+) -> Result<ResolvedContestBook, Error> {
+    let id = contest.id.as_str();
+    let template_override = template_override.map(str::trim).filter(|s| !s.is_empty());
+    let mut book = Book::contest(&contest.meta);
+    if let Some(language) = language {
+        book.language = language;
+    }
+    let mut active_plugin_id: Option<String> = None;
+    let mut extra_font_key: Option<String> = None;
+    let mut extra_font_dirs: Vec<PathBuf> = Vec::new();
+    let template_err = if contest.meta.frozen && template_override.is_none() {
+        let ed_snap = (kind == Kind::Editorial)
+            .then(|| ws.load_snapshot_editorial_template(id))
+            .flatten();
+        let ed_bundle_entry =
+            ed_snap
+                .as_ref()
+                .and_then(|s| s.entry.as_deref())
+                .and_then(|entry_rel| {
+                    let rel = format!("contests/{id}/snapshot/editorial-template/{entry_rel}");
+                    ws.resolve(&rel).ok().filter(|p| p.is_file()).map(|_| rel)
+                });
+        let ed_tpl_rel = format!("contests/{id}/snapshot/editorial-template.typ");
+        let has_ed_tpl = kind == Kind::Editorial
+            && ed_snap.is_some()
+            && ws.resolve(&ed_tpl_rel).is_ok_and(|p| p.is_file());
+
+        if let Some(bundle_rel) = ed_bundle_entry {
+            book.template_name = ed_snap
+                .as_ref()
+                .map(|s| s.template.clone())
+                .unwrap_or_else(|| "local".into());
+            book.template_options = ed_snap
+                .as_ref()
+                .map(|s| s.options.clone())
+                .unwrap_or_default();
+            book.preamble = ws.load_snapshot_preamble(id);
+            book.template_import = Some(format!("/{bundle_rel}"));
+            if let Some(s) = &ed_snap
+                && !s.font_dirs.is_empty()
+            {
+                extra_font_key = Some(format!("contest-snap-ed:{id}"));
+                for dir in &s.font_dirs {
+                    let rel = format!("contests/{id}/snapshot/editorial-template/{dir}");
+                    if let Ok(abs) = ws.resolve(&rel)
+                        && abs.is_dir()
+                    {
+                        extra_font_dirs.push(abs);
+                    }
+                }
+            }
+            None
+        } else if has_ed_tpl {
+            book.template_name = ed_snap
+                .as_ref()
+                .map(|s| s.template.clone())
+                .unwrap_or_else(|| "local".into());
+            book.template_options = ed_snap
+                .as_ref()
+                .map(|s| s.options.clone())
+                .unwrap_or_default();
+            book.preamble = ws.load_snapshot_preamble(id);
+            book.template_import = Some(format!("/{ed_tpl_rel}"));
+            None
+        } else {
+            let snap = ws.load_snapshot_template(id);
+            let snap_bundle_entry =
+                snap.as_ref()
+                    .and_then(|s| s.entry.as_deref())
+                    .and_then(|entry_rel| {
+                        let rel = format!("contests/{id}/snapshot/template/{entry_rel}");
+                        ws.resolve(&rel).ok().filter(|p| p.is_file()).map(|_| rel)
+                    });
+            let snap_tpl_rel = format!("contests/{id}/snapshot/template.typ");
+            let has_snap_tpl = ws.resolve(&snap_tpl_rel).is_ok_and(|p| p.is_file());
+            if let Some(bundle_rel) = snap_bundle_entry {
+                book.template_name = snap
+                    .as_ref()
+                    .map(|s| s.template.clone())
+                    .unwrap_or_else(|| "local".into());
+                book.template_options =
+                    snap.as_ref().map(|s| s.options.clone()).unwrap_or_default();
+                book.preamble = ws.load_snapshot_preamble(id);
+                book.template_import = Some(format!("/{bundle_rel}"));
+                if let Some(s) = &snap
+                    && !s.font_dirs.is_empty()
+                {
+                    extra_font_key = Some(format!("contest-snap:{id}"));
+                    for dir in &s.font_dirs {
+                        let rel = format!("contests/{id}/snapshot/template/{dir}");
+                        if let Ok(abs) = ws.resolve(&rel)
+                            && abs.is_dir()
+                        {
+                            extra_font_dirs.push(abs);
+                        }
+                    }
+                }
+                None
+            } else if has_snap_tpl {
+                book.template_name = snap
+                    .as_ref()
+                    .map(|s| s.template.clone())
+                    .unwrap_or_else(|| "local".into());
+                book.template_options =
+                    snap.as_ref().map(|s| s.options.clone()).unwrap_or_default();
+                book.preamble = ws.load_snapshot_preamble(id);
+                book.template_import = Some(format!("/{snap_tpl_rel}"));
+                None
+            } else {
+                book.template_import = None;
+                Some(crate::Diagnostic {
+                    error: true,
+                    code: Some(MISSING_TEMPLATE.into()),
+                    message: format!(
+                        "定稿比赛「{id}」缺少快照模板文件 {snap_tpl_rel}，无法复现排版"
+                    ),
+                    file: format!("contests/{id}/contest.toml"),
+                    line: 1,
+                    column: 1,
+                })
+            }
+        }
+    } else if template_override.is_none()
+        && !(kind == Kind::Editorial
+            && (contest
+                .meta
+                .editorial_template
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty())
+                || ws.default_editorial_template().is_some()))
+        && ws.has_contest_template(id)
+    {
+        book.template_name = "local".into();
+        book.template_import = Some(format!("/contests/{id}/template.typ"));
+        let mut opts = contest
+            .meta
+            .template_options
+            .get("local")
+            .cloned()
+            .unwrap_or_default();
+        fold_legacy_contest_options(&contest.meta, &mut opts);
+        book.template_options = opts;
+        book.preamble = ws.load_preamble();
+        None
+    } else {
+        let diag_file = if (kind == Kind::Editorial
+            && contest
+                .meta
+                .editorial_template
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty()))
+            || contest
+                .meta
+                .template
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty())
+        {
+            format!("contests/{id}/contest.toml")
+        } else {
+            "workspace.toml".into()
+        };
+        let (pid, err) = resolve_workspace_template_for(
+            ws,
+            engine,
+            kind,
+            template_override,
+            &mut book,
+            Some(&contest.meta),
+            diag_file,
+        );
+        active_plugin_id = pid;
+        err
+    };
+
+    let snapshot_scope = if contest.meta.frozen {
+        let snap_dir = ws.resolve(&format!("contests/{id}/snapshot"))?;
+        let prefix_remaps = problems
+            .iter()
+            .map(|(item, problem)| {
+                (
+                    format!("/problems/{}/", problem.id),
+                    format!("/contests/{id}/snapshot/{}/", item.label),
+                )
+            })
+            .collect();
+        let mut scope = SnapshotScope::new(snap_dir, prefix_remaps);
+        if template_override.is_some() {
+            scope.allowed_plugin_id = active_plugin_id.clone();
+            if let Some(import) = book.template_import.as_deref()
+                && let Some(rel) = import.strip_prefix('/')
+                && !rel.starts_with("xcpc/")
+                && !rel.starts_with("plugins/")
+                && let Ok(abs) = ws.resolve(rel)
+            {
+                scope.extra_allowed_paths.push(abs);
+            }
+        }
+        Some(scope)
+    } else {
+        None
+    };
+
+    Ok(ResolvedContestBook {
+        book,
+        active_plugin_id,
+        extra_font_key,
+        extra_font_dirs,
+        snapshot_scope,
+        template_err,
+    })
+}
+
 /// [`document_with`] extended with an optional [`Engine`] (for resolving mounted
 /// `plugin:<plugin_id>/<template_id>` templates) and optional `--template` override.
 pub fn document_with_engine(
@@ -104,153 +493,21 @@ pub fn document_with_engine(
             "hasUnsaved": unsaved.is_some(),
         })
     });
-    let overlay = |problem: &mut xcpc_domain::Problem| {
-        let Some((path, text)) = unsaved else { return };
-        let mut matched = false;
-        for stmt in &mut problem.statements {
-            if stmt.file.path == path {
-                stmt.file.text = text.to_owned();
-                matched = true;
-            }
-        }
-        if let Some(ed) = problem.editorial.as_mut()
-            && ed.path == path
-        {
-            ed.text = text.to_owned();
-            matched = true;
-        }
-        if !matched && !text.is_empty() {
-            let ed_path = format!("{}/editorial.md", problem.dir);
-            if path == ed_path {
-                problem.editorial = Some(TextFile {
-                    path: ed_path,
-                    text: text.to_owned(),
-                });
-                return;
-            }
-            for (lang, name) in [
-                (None, "statement.md"),
-                (Some(Language::Chinese), "statement.zh.md"),
-                (Some(Language::English), "statement.en.md"),
-            ] {
-                let stmt_path = format!("{}/{name}", problem.dir);
-                if path == stmt_path {
-                    problem.statements.push(Statement {
-                        language: lang,
-                        file: TextFile {
-                            path: stmt_path,
-                            text: text.to_owned(),
-                        },
-                    });
-                    break;
-                }
-            }
-        }
-    };
-    let ws_template_opts = ws.workspace_template_options();
-    let merge_book_options = |tpl_name: &str, contest_opts: Option<&TemplateOptionsMap>| {
-        let mut merged: BTreeMap<String, TemplateOptionValue> =
-            ws_template_opts.get(tpl_name).cloned().unwrap_or_default();
-        if let Some(c_opts) = contest_opts.and_then(|m| m.get(tpl_name)) {
-            for (k, v) in c_opts {
-                merged.insert(k.clone(), v.clone());
-            }
-        }
-        merged
-    };
     let template_override = template_override.map(str::trim).filter(|s| !s.is_empty());
-    let resolve_workspace_template = |book: &mut Book,
-                                      contest_meta: Option<&ContestMeta>,
-                                      diag_file: String|
-     -> (Option<String>, Option<crate::Diagnostic>) {
-        book.preamble = ws.load_preamble();
-        let contest_editorial_template = contest_meta
-            .and_then(|m| m.editorial_template.as_deref())
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        let contest_template = contest_meta
-            .and_then(|m| m.template.as_deref())
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        let name = if kind == Kind::Editorial {
-            template_override
-                .map(str::to_owned)
-                .or_else(|| contest_editorial_template.map(str::to_owned))
-                .or_else(|| ws.default_editorial_template())
-                .or_else(|| contest_template.map(str::to_owned))
-                .or_else(|| ws.default_template())
-                .unwrap_or_else(|| "olymp-classic".into())
-        } else {
-            template_override
-                .map(str::to_owned)
-                .or_else(|| contest_template.map(str::to_owned))
-                .or_else(|| ws.default_template())
-                .unwrap_or_else(|| "olymp-classic".into())
-        };
-        if let Some((plugin_id, template_id)) = parse_plugin_template_ref(&name) {
-            if let Some((mount, tpl_entry)) =
-                engine.and_then(|e| e.find_plugin_template(plugin_id, template_id))
-            {
-                book.template_name = name.clone();
-                book.template_import =
-                    Some(format!("/plugins/{}/{}", mount.plugin_id, tpl_entry.entry));
-                let mut opts = merge_book_options(&name, contest_meta.map(|m| &m.template_options));
-                if let Some(meta) = contest_meta {
-                    fold_legacy_contest_options(meta, &mut opts);
-                }
-                book.template_options = opts;
-                (Some(mount.plugin_id.clone()), None)
-            } else {
-                book.template_name = name.clone();
-                book.template_import = None;
-                (
-                    None,
-                    Some(crate::Diagnostic {
-                        error: true,
-                        code: Some(PLUGIN_TEMPLATE_NOT_FOUND.into()),
-                        message: format!(
-                            "未找到插件模板「{name}」（插件 {plugin_id} 未安装、未启用或不包含模板 {template_id}）"
-                        ),
-                        file: diag_file,
-                        line: 1,
-                        column: 1,
-                    }),
-                )
-            }
-        } else if check_id(&name).is_ok() && ws.has_custom_template(&name) {
-            book.template_name = name.clone();
-            book.template_import = Some(format!("/templates/{name}.typ"));
-            let mut opts = merge_book_options(&name, contest_meta.map(|m| &m.template_options));
-            if let Some(meta) = contest_meta {
-                fold_legacy_contest_options(meta, &mut opts);
-            }
-            book.template_options = opts;
-            (None, None)
-        } else {
-            book.template_name = name.clone();
-            book.template_import = None;
-            (
-                None,
-                Some(crate::Diagnostic {
-                    error: true,
-                    code: Some(MISSING_TEMPLATE.into()),
-                    message: format!(
-                        "未找到模板「{name}」（templates/{name}.typ 不存在）；请从预设安装或在 templates/ 中提供该模板"
-                    ),
-                    file: diag_file,
-                    line: 1,
-                    column: 1,
-                }),
-            )
-        }
-    };
     match target {
         Target::Problem(id) => {
             let mut problem = ws.load_problem(id)?;
-            overlay(&mut problem);
+            overlay_problem(&mut problem, unsaved);
             let mut book = Book::single(language.unwrap_or_else(|| problem.default_language()));
-            let (active_plugin_id, err) =
-                resolve_workspace_template(&mut book, None, "workspace.toml".into());
+            let (active_plugin_id, err) = resolve_workspace_template_for(
+                ws,
+                engine,
+                kind,
+                template_override,
+                &mut book,
+                None,
+                "workspace.toml".into(),
+            );
             let entries = [Entry::single(&problem)];
             let mut doc = match kind {
                 Kind::Statements => crate::statements(&book, &entries),
@@ -266,172 +523,17 @@ pub fn document_with_engine(
             let contest = ws.load_contest(id)?;
             let mut problems = ws.contest_problems(&contest)?;
             for (_, problem) in &mut problems {
-                overlay(problem);
+                overlay_problem(problem, unsaved);
             }
-            let mut book = Book::contest(&contest.meta);
-            if let Some(language) = language {
-                book.language = language;
-            }
-            let mut active_plugin_id: Option<String> = None;
-            let mut extra_font_key: Option<String> = None;
-            let mut extra_font_dirs: Vec<PathBuf> = Vec::new();
-            let err = if contest.meta.frozen && template_override.is_none() {
-                let ed_snap = (kind == Kind::Editorial)
-                    .then(|| ws.load_snapshot_editorial_template(id))
-                    .flatten();
-                let ed_bundle_entry =
-                    ed_snap
-                        .as_ref()
-                        .and_then(|s| s.entry.as_deref())
-                        .and_then(|entry_rel| {
-                            let rel =
-                                format!("contests/{id}/snapshot/editorial-template/{entry_rel}");
-                            ws.resolve(&rel).ok().filter(|p| p.is_file()).map(|_| rel)
-                        });
-                let ed_tpl_rel = format!("contests/{id}/snapshot/editorial-template.typ");
-                let has_ed_tpl = kind == Kind::Editorial
-                    && ed_snap.is_some()
-                    && ws.resolve(&ed_tpl_rel).is_ok_and(|p| p.is_file());
-
-                if let Some(bundle_rel) = ed_bundle_entry {
-                    book.template_name = ed_snap
-                        .as_ref()
-                        .map(|s| s.template.clone())
-                        .unwrap_or_else(|| "local".into());
-                    book.template_options = ed_snap
-                        .as_ref()
-                        .map(|s| s.options.clone())
-                        .unwrap_or_default();
-                    book.preamble = ws.load_snapshot_preamble(id);
-                    book.template_import = Some(format!("/{bundle_rel}"));
-                    if let Some(s) = &ed_snap
-                        && !s.font_dirs.is_empty()
-                    {
-                        extra_font_key = Some(format!("contest-snap-ed:{id}"));
-                        for dir in &s.font_dirs {
-                            let rel = format!("contests/{id}/snapshot/editorial-template/{dir}");
-                            if let Ok(abs) = ws.resolve(&rel)
-                                && abs.is_dir()
-                            {
-                                extra_font_dirs.push(abs);
-                            }
-                        }
-                    }
-                    None
-                } else if has_ed_tpl {
-                    book.template_name = ed_snap
-                        .as_ref()
-                        .map(|s| s.template.clone())
-                        .unwrap_or_else(|| "local".into());
-                    book.template_options = ed_snap
-                        .as_ref()
-                        .map(|s| s.options.clone())
-                        .unwrap_or_default();
-                    book.preamble = ws.load_snapshot_preamble(id);
-                    book.template_import = Some(format!("/{ed_tpl_rel}"));
-                    None
-                } else {
-                    let snap = ws.load_snapshot_template(id);
-                    let snap_bundle_entry = snap
-                        .as_ref()
-                        .and_then(|s| s.entry.as_deref())
-                        .and_then(|entry_rel| {
-                            let rel = format!("contests/{id}/snapshot/template/{entry_rel}");
-                            ws.resolve(&rel).ok().filter(|p| p.is_file()).map(|_| rel)
-                        });
-                    let snap_tpl_rel = format!("contests/{id}/snapshot/template.typ");
-                    let has_snap_tpl = ws.resolve(&snap_tpl_rel).is_ok_and(|p| p.is_file());
-                    if let Some(bundle_rel) = snap_bundle_entry {
-                        book.template_name = snap
-                            .as_ref()
-                            .map(|s| s.template.clone())
-                            .unwrap_or_else(|| "local".into());
-                        book.template_options =
-                            snap.as_ref().map(|s| s.options.clone()).unwrap_or_default();
-                        book.preamble = ws.load_snapshot_preamble(id);
-                        book.template_import = Some(format!("/{bundle_rel}"));
-                        if let Some(s) = &snap
-                            && !s.font_dirs.is_empty()
-                        {
-                            extra_font_key = Some(format!("contest-snap:{id}"));
-                            for dir in &s.font_dirs {
-                                let rel = format!("contests/{id}/snapshot/template/{dir}");
-                                if let Ok(abs) = ws.resolve(&rel)
-                                    && abs.is_dir()
-                                {
-                                    extra_font_dirs.push(abs);
-                                }
-                            }
-                        }
-                        None
-                    } else if has_snap_tpl {
-                        book.template_name = snap
-                            .as_ref()
-                            .map(|s| s.template.clone())
-                            .unwrap_or_else(|| "local".into());
-                        book.template_options =
-                            snap.as_ref().map(|s| s.options.clone()).unwrap_or_default();
-                        book.preamble = ws.load_snapshot_preamble(id);
-                        book.template_import = Some(format!("/{snap_tpl_rel}"));
-                        None
-                    } else {
-                        book.template_import = None;
-                        Some(crate::Diagnostic {
-                            error: true,
-                            code: Some(MISSING_TEMPLATE.into()),
-                            message: format!(
-                                "定稿比赛「{id}」缺少快照模板文件 {snap_tpl_rel}，无法复现排版"
-                            ),
-                            file: format!("contests/{id}/contest.toml"),
-                            line: 1,
-                            column: 1,
-                        })
-                    }
-                }
-            } else if template_override.is_none()
-                && !(kind == Kind::Editorial
-                    && (contest
-                        .meta
-                        .editorial_template
-                        .as_deref()
-                        .is_some_and(|s| !s.trim().is_empty())
-                        || ws.default_editorial_template().is_some()))
-                && ws.has_contest_template(id)
-            {
-                book.template_name = "local".into();
-                book.template_import = Some(format!("/contests/{id}/template.typ"));
-                let mut opts = contest
-                    .meta
-                    .template_options
-                    .get("local")
-                    .cloned()
-                    .unwrap_or_default();
-                fold_legacy_contest_options(&contest.meta, &mut opts);
-                book.template_options = opts;
-                book.preamble = ws.load_preamble();
-                None
-            } else {
-                let diag_file = if (kind == Kind::Editorial
-                    && contest
-                        .meta
-                        .editorial_template
-                        .as_deref()
-                        .is_some_and(|s| !s.trim().is_empty()))
-                    || contest
-                        .meta
-                        .template
-                        .as_deref()
-                        .is_some_and(|s| !s.trim().is_empty())
-                {
-                    format!("contests/{id}/contest.toml")
-                } else {
-                    "workspace.toml".into()
-                };
-                let (pid, err) =
-                    resolve_workspace_template(&mut book, Some(&contest.meta), diag_file);
-                active_plugin_id = pid;
-                err
-            };
+            let resolved = resolve_contest_book(
+                ws,
+                engine,
+                &contest,
+                &problems,
+                kind,
+                language,
+                template_override,
+            )?;
             let entries: Vec<Entry> = problems
                 .iter()
                 .map(|(item, problem)| Entry {
@@ -440,38 +542,14 @@ pub fn document_with_engine(
                 })
                 .collect();
             let mut doc = match kind {
-                Kind::Statements => crate::statements(&book, &entries),
-                Kind::Editorial => crate::editorials(&book, &entries),
+                Kind::Statements => crate::statements(&resolved.book, &entries),
+                Kind::Editorial => crate::editorials(&resolved.book, &entries),
             };
-            doc.active_plugin_id = active_plugin_id;
-            doc.extra_font_key = extra_font_key;
-            doc.extra_font_dirs = extra_font_dirs;
-            if contest.meta.frozen {
-                let snap_dir = ws.resolve(&format!("contests/{id}/snapshot"))?;
-                let prefix_remaps = problems
-                    .iter()
-                    .map(|(item, problem)| {
-                        (
-                            format!("/problems/{}/", problem.id),
-                            format!("/contests/{id}/snapshot/{}/", item.label),
-                        )
-                    })
-                    .collect();
-                let mut scope = SnapshotScope::new(snap_dir, prefix_remaps);
-                if template_override.is_some() {
-                    scope.allowed_plugin_id = doc.active_plugin_id.clone();
-                    if let Some(import) = book.template_import.as_deref()
-                        && let Some(rel) = import.strip_prefix('/')
-                        && !rel.starts_with("xcpc/")
-                        && !rel.starts_with("plugins/")
-                        && let Ok(abs) = ws.resolve(rel)
-                    {
-                        scope.extra_allowed_paths.push(abs);
-                    }
-                }
-                doc.snapshot_scope = Some(scope);
-            }
-            if let Some(d) = err {
+            doc.active_plugin_id = resolved.active_plugin_id;
+            doc.extra_font_key = resolved.extra_font_key;
+            doc.extra_font_dirs = resolved.extra_font_dirs;
+            doc.snapshot_scope = resolved.snapshot_scope;
+            if let Some(d) = resolved.template_err {
                 doc.diagnostics.push(d);
             }
             Ok(doc)
@@ -1133,6 +1211,206 @@ pub fn check_preview(
         None,
         None,
     )
+}
+
+/// Revision-scoped baseline for incremental single-problem contest previews under
+/// [`CheckStage::Draft`].
+pub struct ContestPreviewBaseline {
+    pub contest: xcpc_storage::Contest,
+    pub kind: Kind,
+    pub language: Option<Language>,
+    problems: Vec<(ContestItem, xcpc_domain::Problem)>,
+    book: Option<Book>,
+    header: Option<crate::DocumentHeader>,
+    fragments: Vec<crate::ProblemFragment>,
+    active_plugin_id: Option<String>,
+    extra_font_key: Option<String>,
+    extra_font_dirs: Vec<PathBuf>,
+    snapshot_scope: Option<SnapshotScope>,
+    template_err: Option<crate::Diagnostic>,
+    lint: xcpc_lint::ContestLintBaseline,
+}
+
+impl ContestPreviewBaseline {
+    /// Returns `true` if any problem referenced by `contest.toml` is missing on disk.
+    pub fn has_missing_problem(&self) -> bool {
+        self.lint.has_missing_problem()
+    }
+
+    fn build_document(&self, unsaved: Option<(&str, &str)>) -> Option<Document> {
+        let book = self.book.as_ref()?;
+        let header = self.header.as_ref()?;
+        let mut overrides = Vec::new();
+        if let Some((path, _)) = unsaved {
+            for (idx, (item, problem)) in self.problems.iter().enumerate() {
+                if matches_problem_markdown(&problem.dir, path) {
+                    let mut edited = problem.clone();
+                    overlay_problem(&mut edited, unsaved);
+                    let entry = Entry {
+                        item: item.clone(),
+                        problem: &edited,
+                    };
+                    let frag = match self.kind {
+                        Kind::Statements => crate::statement_fragment(book, &entry),
+                        Kind::Editorial => crate::editorial_fragment(book, &entry),
+                    };
+                    overrides.push((idx, frag));
+                }
+            }
+            if overrides.is_empty() {
+                return None;
+            }
+        }
+        let mut doc = crate::splice_document_with_overrides(header, &self.fragments, &overrides);
+        doc.active_plugin_id = self.active_plugin_id.clone();
+        doc.extra_font_key = self.extra_font_key.clone();
+        doc.extra_font_dirs = self.extra_font_dirs.clone();
+        doc.snapshot_scope = self.snapshot_scope.clone();
+        if let Some(err) = &self.template_err {
+            doc.diagnostics.push(err.clone());
+        }
+        Some(doc)
+    }
+}
+
+/// Builds a revision-scoped [`ContestPreviewBaseline`] from disk state for `contest_id`.
+pub fn build_contest_preview_baseline(
+    ws: &Workspace,
+    engine: &Engine,
+    contest_id: &str,
+    kind: Kind,
+    language: Option<Language>,
+) -> Result<ContestPreviewBaseline, Error> {
+    let contest = ws.load_contest(contest_id)?;
+    let lint = {
+        let _lint_span = xcpc_trace::span_with(
+            "convert",
+            "lint_baseline",
+            || serde_json::json!({ "stage": CheckStage::Draft.as_str() }),
+        );
+        xcpc_lint::lint_contest_baseline(ws, &contest, kind == Kind::Editorial, CheckStage::Draft)?
+    };
+    if lint.has_missing_problem() {
+        return Ok(ContestPreviewBaseline {
+            contest,
+            kind,
+            language,
+            problems: Vec::new(),
+            book: None,
+            header: None,
+            fragments: Vec::new(),
+            active_plugin_id: None,
+            extra_font_key: None,
+            extra_font_dirs: Vec::new(),
+            snapshot_scope: None,
+            template_err: None,
+            lint,
+        });
+    }
+
+    let problems = ws.contest_problems(&contest)?;
+    let resolved =
+        resolve_contest_book(ws, Some(engine), &contest, &problems, kind, language, None)?;
+    let entries: Vec<Entry> = problems
+        .iter()
+        .map(|(item, problem)| Entry {
+            item: item.clone(),
+            problem,
+        })
+        .collect();
+    let header = match kind {
+        Kind::Statements => crate::statements_header(&resolved.book, &entries),
+        Kind::Editorial => crate::editorials_header(&resolved.book, &entries),
+    };
+    let fragments = entries
+        .iter()
+        .map(|entry| match kind {
+            Kind::Statements => crate::statement_fragment(&resolved.book, entry),
+            Kind::Editorial => crate::editorial_fragment(&resolved.book, entry),
+        })
+        .collect();
+
+    Ok(ContestPreviewBaseline {
+        contest,
+        kind,
+        language,
+        problems,
+        book: Some(resolved.book),
+        header: Some(header),
+        fragments,
+        active_plugin_id: resolved.active_plugin_id,
+        extra_font_key: resolved.extra_font_key,
+        extra_font_dirs: resolved.extra_font_dirs,
+        snapshot_scope: resolved.snapshot_scope,
+        template_err: resolved.template_err,
+        lint,
+    })
+}
+
+/// Compiled preview output, generated Typst document, and diagnostic report.
+pub type PreviewOutcome = (Option<Compiled>, Option<Document>, Report);
+
+/// Runs [`check_preview`] incrementally against a cached [`ContestPreviewBaseline`].
+///
+/// Returns `Ok(None)` when `unsaved` does not map to a single problem's Markdown file in
+/// `baseline`, signaling the caller to fall back to a full [`check_preview`] call.
+pub fn check_preview_with_baseline(
+    ws: &Workspace,
+    engine: &mut Engine,
+    baseline: &ContestPreviewBaseline,
+    unsaved: Option<(&str, &str)>,
+) -> Result<Option<PreviewOutcome>, Error> {
+    let Some(lint_findings) = ({
+        let _lint_span = xcpc_trace::span_with(
+            "convert",
+            "lint_incremental",
+            || serde_json::json!({ "stage": CheckStage::Draft.as_str(), "hasUnsaved": unsaved.is_some() }),
+        );
+        baseline.lint.lint_with_unsaved(ws, unsaved)?
+    }) else {
+        return Ok(None);
+    };
+
+    if baseline.has_missing_problem() {
+        let mut diagnostics = Vec::new();
+        merge_diagnostics(
+            &mut diagnostics,
+            lint_findings.into_iter().map(from_lint).collect(),
+        );
+        let report = Report {
+            ok: !diagnostics.iter().any(Diagnostic::is_error),
+            stage: CheckStage::Draft,
+            pages: None,
+            problems: Vec::new(),
+            diagnostics,
+            compile_ms: 0,
+        };
+        return Ok(Some((None, None, report)));
+    }
+
+    let Some(doc) = ({
+        let _doc_span = xcpc_trace::span_with("convert", "splice_document", || {
+            serde_json::json!({
+                "id": baseline.contest.id,
+                "hasUnsaved": unsaved.is_some(),
+            })
+        });
+        baseline.build_document(unsaved)
+    }) else {
+        return Ok(None);
+    };
+
+    if unsaved.is_none() {
+        engine.reset_files();
+    }
+    let (compiled, mut report) = compile(engine, &doc);
+    report.stage = CheckStage::Draft;
+    merge_diagnostics(
+        &mut report.diagnostics,
+        lint_findings.into_iter().map(from_lint).collect(),
+    );
+    report.ok = compiled.is_some() && !report.diagnostics.iter().any(Diagnostic::is_error);
+    Ok(Some((compiled, Some(doc), report)))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3652,5 +3930,293 @@ id = "p-thresh"
             "{c_relaxed:#?}"
         );
         assert!(!has_code(&c_relaxed, "large_test_file"), "{c_relaxed:#?}");
+    }
+
+    fn make_multi_problem_contest_ws() -> (tempfile::TempDir, Workspace) {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("workspace.toml"), "name = \"inc-test\"\n").unwrap();
+        fs::create_dir_all(dir.path().join("templates")).unwrap();
+        fs::write(
+            dir.path().join("templates/olymp-classic.typ"),
+            xcpc_engine::preset_source("olymp-classic").unwrap(),
+        )
+        .unwrap();
+        let ws = Workspace::open(dir.path(), false).unwrap();
+        let problems = [
+            (
+                "p1",
+                "Alpha",
+                "## 题目描述\n\n给定整数 $n$。\n\n## 输入\n\n一行一个整数 $n$。\n\n## 输出\n\n输出 $n + 1$。\n",
+                Some("## 思路\n\n直接输出 $n + 1$。\n"),
+                true,
+            ),
+            (
+                "p2",
+                "Beta",
+                "## 题目描述\n\n给定两个整数 $a, b$。\n\n## 输入\n\n一行两个整数。\n\n## 输出\n\n输出 $a + b$。\n",
+                Some("## 思路\n\n直接相加。\n"),
+                true,
+            ),
+            (
+                "p3",
+                "Gamma",
+                "## 题目描述\n\n统计数组元素个数。\n\n## 输入\n\n第一行整数 $n$。\n\n## 输出\n\n输出答案。\n",
+                None,
+                true,
+            ),
+        ];
+        for (pid, title, stmt, ed, has_pkg) in problems {
+            let pdir = dir.path().join("problems").join(pid);
+            fs::create_dir_all(pdir.join("samples")).unwrap();
+            let toml =
+                format!("title = \"{title}\"\n\n[limits]\ntime = \"1s\"\nmemory = \"256MB\"\n");
+            fs::write(pdir.join("problem.toml"), toml).unwrap();
+            fs::write(pdir.join("statement.md"), stmt).unwrap();
+            fs::write(pdir.join("samples/01.in"), "1\n").unwrap();
+            fs::write(pdir.join("samples/01.ans"), "2\n").unwrap();
+            if let Some(ed_text) = ed {
+                fs::write(pdir.join("editorial.md"), ed_text).unwrap();
+            }
+            if has_pkg {
+                fs::create_dir_all(pdir.join("solutions")).unwrap();
+                fs::write(pdir.join("solutions/std.cpp"), "int main() { return 0; }\n").unwrap();
+            }
+        }
+        let cdir = dir.path().join("contests/c1");
+        fs::create_dir_all(&cdir).unwrap();
+        fs::write(
+            cdir.join("contest.toml"),
+            r#"name = "Incremental Preview Test"
+language = "chinese"
+
+[[problem]]
+label = "A"
+id = "p1"
+
+[[problem]]
+label = "B"
+id = "p2"
+
+[[problem]]
+label = "C"
+id = "p3"
+"#,
+        )
+        .unwrap();
+        (dir, ws)
+    }
+
+    fn assert_incremental_equals_cold(
+        ws: &Workspace,
+        inc_engine: &mut Engine,
+        baseline: &ContestPreviewBaseline,
+        kind: Kind,
+        unsaved: Option<(&str, &str)>,
+    ) {
+        let (inc_compiled, inc_doc, inc_report) =
+            check_preview_with_baseline(ws, inc_engine, baseline, unsaved)
+                .unwrap()
+                .expect("incremental path should handle problem markdown overlay");
+
+        let mut cold_engine = Engine::new(
+            &xcpc_engine::FontOptions::from_env(),
+            Some(ws.root().to_path_buf()),
+        );
+        let (cold_compiled, cold_doc, cold_report) = check_preview(
+            ws,
+            &mut cold_engine,
+            &Target::Contest("c1".into()),
+            kind,
+            None,
+            unsaved,
+        )
+        .unwrap();
+
+        assert_eq!(inc_report.ok, cold_report.ok);
+        assert_eq!(inc_report.stage, cold_report.stage);
+        assert_eq!(inc_report.pages, cold_report.pages);
+        assert_eq!(inc_report.problems, cold_report.problems);
+        assert_eq!(inc_report.diagnostics, cold_report.diagnostics);
+
+        let inc_doc = inc_doc.expect("incremental doc");
+        let cold_doc = cold_doc.expect("cold doc");
+        assert_eq!(inc_doc.source, cold_doc.source);
+        assert_eq!(inc_doc.problems, cold_doc.problems);
+        assert_eq!(inc_doc.diagnostics, cold_doc.diagnostics);
+
+        // Verify SourceMap lookup parity across the entire document.
+        let mut off = 0;
+        while off <= inc_doc.source.len() {
+            assert_eq!(
+                inc_doc.map.locate(off),
+                cold_doc.map.locate(off),
+                "SourceMap mismatch at byte offset {off}"
+            );
+            off += 16;
+        }
+        assert_eq!(
+            inc_doc.map.locate(inc_doc.source.len()),
+            cold_doc.map.locate(cold_doc.source.len())
+        );
+
+        assert_eq!(inc_compiled.is_some(), cold_compiled.is_some());
+        if let (Some(inc_compiled), Some(cold_compiled)) = (inc_compiled, cold_compiled) {
+            assert_eq!(inc_compiled.page_count(), cold_compiled.page_count());
+            for p in 0..inc_compiled.page_count() {
+                assert_eq!(
+                    inc_compiled.page_fingerprint(p),
+                    cold_compiled.page_fingerprint(p),
+                    "page fingerprint mismatch on page {p}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn incremental_contest_preview_matches_cold_check_preview_exactly() {
+        let (_dir, ws) = make_multi_problem_contest_ws();
+        let mut engine = Engine::new(
+            &xcpc_engine::FontOptions::from_env(),
+            Some(ws.root().to_path_buf()),
+        );
+
+        // Statements book: disk state, compilable single-problem edit with lint warning,
+        // edit with missing image (compile failure), and empty buffer.
+        let stmt_baseline =
+            build_contest_preview_baseline(&ws, &engine, "c1", Kind::Statements, None).unwrap();
+        assert_incremental_equals_cold(&ws, &mut engine, &stmt_baseline, Kind::Statements, None);
+        assert_incremental_equals_cold(
+            &ws,
+            &mut engine,
+            &stmt_baseline,
+            Kind::Statements,
+            Some((
+                "problems/p1/statement.md",
+                "## 题目描述\n\n增量编辑测试 $n \\le 10^5$。\n\n## 输入\n\n仅输入无输出。\n",
+            )),
+        );
+        assert_incremental_equals_cold(
+            &ws,
+            &mut engine,
+            &stmt_baseline,
+            Kind::Statements,
+            Some((
+                "problems/p1/statement.md",
+                "## 题目描述\n\n增量编辑测试 ![missing](nope.png)\n\n## 输入\n\n仅输入无输出。\n",
+            )),
+        );
+        assert_incremental_equals_cold(
+            &ws,
+            &mut engine,
+            &stmt_baseline,
+            Kind::Statements,
+            Some(("problems/p2/statement.md", "")),
+        );
+
+        // Fallback when unsaved path does not map to a problem Markdown file in this contest.
+        assert!(
+            check_preview_with_baseline(
+                &ws,
+                &mut engine,
+                &stmt_baseline,
+                Some(("contests/c1/contest.toml", "name = \"Edited\"\n")),
+            )
+            .unwrap()
+            .is_none()
+        );
+        assert!(
+            check_preview_with_baseline(
+                &ws,
+                &mut engine,
+                &stmt_baseline,
+                Some(("problems/unrelated/statement.md", "## 题目描述\n")),
+            )
+            .unwrap()
+            .is_none()
+        );
+
+        // Editorial book: disk state (p3 missing editorial), editing existing editorial (p1),
+        // and creating a brand-new unsaved editorial on p3.
+        let ed_baseline =
+            build_contest_preview_baseline(&ws, &engine, "c1", Kind::Editorial, None).unwrap();
+        assert_incremental_equals_cold(&ws, &mut engine, &ed_baseline, Kind::Editorial, None);
+        assert_incremental_equals_cold(
+            &ws,
+            &mut engine,
+            &ed_baseline,
+            Kind::Editorial,
+            Some((
+                "problems/p1/editorial.md",
+                "## 思路\n\n更新后的题解内容。\n",
+            )),
+        );
+        assert_incremental_equals_cold(
+            &ws,
+            &mut engine,
+            &ed_baseline,
+            Kind::Editorial,
+            Some((
+                "problems/p3/editorial.md",
+                "## 思路\n\n为第三题新增未保存题解。\n",
+            )),
+        );
+    }
+
+    #[test]
+    fn incremental_contest_preview_skips_package_freshness_for_untouched_problems() {
+        let (_dir, ws) = make_multi_problem_contest_ws();
+        let mut engine = Engine::new(
+            &xcpc_engine::FontOptions::from_env(),
+            Some(ws.root().to_path_buf()),
+        );
+
+        let before_baseline = xcpc_judge::package_freshness_call_count();
+        let baseline =
+            build_contest_preview_baseline(&ws, &engine, "c1", Kind::Statements, None).unwrap();
+        let after_baseline = xcpc_judge::package_freshness_call_count();
+        assert_eq!(
+            after_baseline - before_baseline,
+            3,
+            "building baseline should check package freshness once per problem"
+        );
+
+        // Editing one problem's statement with a cached baseline must perform 0 freshness checks.
+        let before_edit = xcpc_judge::package_freshness_call_count();
+        let res = check_preview_with_baseline(
+            &ws,
+            &mut engine,
+            &baseline,
+            Some((
+                "problems/p1/statement.md",
+                "## 题目描述\n\n已编辑。\n\n## 输入\n\n输入。\n\n## 输出\n\n输出。\n",
+            )),
+        )
+        .unwrap();
+        assert!(res.is_some());
+        let after_edit = xcpc_judge::package_freshness_call_count();
+        assert_eq!(
+            after_edit - before_edit,
+            0,
+            "incremental contest preview must not invoke check_package_freshness_in_with_cxx"
+        );
+
+        // Full Ready/Release checks must still run package freshness for all problems.
+        let before_ready = xcpc_judge::package_freshness_call_count();
+        let _ = check_with_stage(
+            &ws,
+            &mut engine,
+            &Target::Contest("c1".into()),
+            Kind::Statements,
+            None,
+            None,
+            CheckStage::Ready,
+        )
+        .unwrap();
+        let after_ready = xcpc_judge::package_freshness_call_count();
+        assert_eq!(
+            after_ready - before_ready,
+            3,
+            "CheckStage::Ready must never skip package freshness checks"
+        );
     }
 }

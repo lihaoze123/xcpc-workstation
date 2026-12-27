@@ -853,6 +853,17 @@ pub fn check_package_freshness_in(
     check_package_freshness_in_with_cxx(ws, slug, contest, None)
 }
 
+std::thread_local! {
+    static PACKAGE_FRESHNESS_CALLS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Returns the number of times [`check_package_freshness_in_with_cxx`] has been invoked
+/// on the current thread. Intended for regression tests asserting cache hits skip hashing.
+#[doc(hidden)]
+pub fn package_freshness_call_count() -> u64 {
+    PACKAGE_FRESHNESS_CALLS.with(std::cell::Cell::get)
+}
+
 /// [`check_package_freshness_in`] with an optional explicit compiler override path.
 pub fn check_package_freshness_in_with_cxx(
     ws: &Workspace,
@@ -860,6 +871,7 @@ pub fn check_package_freshness_in_with_cxx(
     contest: Option<&str>,
     cxx_override: Option<&Path>,
 ) -> Result<PackageFreshness> {
+    PACKAGE_FRESHNESS_CALLS.with(|c| c.set(c.get().wrapping_add(1)));
     let scope = resolve_package_scope(ws, slug, contest)?;
     let meta = if scope.is_frozen_contest {
         ws.load_problem_at(slug, &scope.problem_dir_rel)?.meta

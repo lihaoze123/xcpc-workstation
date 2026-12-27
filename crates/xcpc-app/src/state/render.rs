@@ -64,6 +64,7 @@ impl State {
         if let Ok(mut compiler) = self.render.compiler.lock() {
             compiler.engine.set_plugin_mounts(mounts.clone());
             compiler.cached = None;
+            compiler.contest_baseline = None;
         }
         if let Ok(mut math) = self.render.math_engine.lock() {
             math.set_plugin_mounts(mounts);
@@ -84,6 +85,7 @@ impl State {
         self.render.reclaim_pixels(self.id, clear_pixels);
         if let Ok(mut compiler) = self.render.compiler.try_lock() {
             compiler.cached = None;
+            compiler.contest_baseline = None;
             if clear_pixels {
                 compiler.engine.release_cached_memory();
             } else {
@@ -206,6 +208,7 @@ impl State {
         let rev = self.revision();
         if compiler.last_files_rev != rev {
             compiler.engine.reset_files();
+            compiler.contest_baseline = None;
             compiler.last_files_rev = rev;
         }
         let cache_hit = compiler
@@ -249,7 +252,8 @@ impl State {
         *self.render.snapshot.lock().unwrap() = None;
 
         let start = Instant::now();
-        let compiled = compiler.compile(ws, request, cxx_override);
+        let baseline_rev = self.render.contest_baseline_rev.load(Ordering::Acquire);
+        let compiled = compiler.compile(ws, request, cxx_override, rev, baseline_rev);
         let elapsed = start.elapsed().as_secs_f64() * 1000.0;
         let (compiled, doc, report) = match compiled {
             Ok(r) => r,

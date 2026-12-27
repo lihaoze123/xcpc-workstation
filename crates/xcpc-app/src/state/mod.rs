@@ -69,6 +69,16 @@ pub(crate) struct CoreState {
     pub(crate) exports: HashMap<(Target, Kind), ExportRecord>,
 }
 
+/// Revision-scoped contest preview baseline cached in [`CompilerState`].
+pub(crate) struct CachedContestBaseline {
+    pub(crate) rev: u64,
+    pub(crate) baseline_rev: u64,
+    pub(crate) contest_id: String,
+    pub(crate) kind: Kind,
+    pub(crate) language: Option<xcpc_domain::Language>,
+    pub(crate) baseline: publish::ContestPreviewBaseline,
+}
+
 /// Heavy compilation and rasterization state, locked exclusively by background
 /// `blocking(...)` tasks (`compile`, `export`, `freeze_contest`) and probed
 /// non-blockingly (`try_lock()`) by `locate_click` and lazy `locate_source`.
@@ -77,6 +87,7 @@ pub(crate) struct CompilerState {
     pub(crate) engine_root: Option<PathBuf>,
     pub(crate) last_files_rev: u64,
     pub(crate) cached: Option<Arc<CachedCompile>>,
+    pub(crate) contest_baseline: Option<CachedContestBaseline>,
 }
 
 impl CompilerState {
@@ -86,6 +97,7 @@ impl CompilerState {
             self.engine.set_root(Some(root.to_path_buf()));
             self.engine_root = Some(root.to_path_buf());
             self.cached = None;
+            self.contest_baseline = None;
         }
     }
 
@@ -94,6 +106,8 @@ impl CompilerState {
         ws: &Workspace,
         request: &PreviewRequest,
         cxx_override: Option<&Path>,
+        rev: u64,
+        baseline_rev: u64,
     ) -> Result<
         (
             Option<Compiled>,
@@ -125,15 +139,79 @@ impl CompilerState {
                 .map_err(|e| e.to_string())?;
                 Ok((compiled, Some(doc), report))
             }
-            _ => publish::check_preview(
-                ws,
-                &mut self.engine,
-                &request.target(),
-                request.kind(),
-                None,
-                request.unsaved(),
-            )
-            .map_err(|e| e.to_string()),
+            _ => {
+                let target = request.target();
+                let kind = request.kind();
+                let language = None;
+                if let Target::Contest(ref contest_id) = target {
+                    let hit = self.contest_baseline.as_ref().is_some_and(|b| {
+                        b.rev == rev
+                            && b.baseline_rev == baseline_rev
+                            && b.contest_id == *contest_id
+                            && b.kind == kind
+                            && b.language == language
+                    });
+                    if !hit {
+                        let built = publish::build_contest_preview_baseline(
+                            ws,
+                            &self.engine,
+                            contest_id,
+                            kind,
+                            language,
+                        )
+                        .map_err(|e| e.to_string())?;
+                        if built.has_missing_problem() {
+                            if let Some(res) = publish::check_preview_with_baseline(
+                                ws,
+                                &mut self.engine,
+                                &built,
+                                request.unsaved(),
+                            )
+                            .map_err(|e| e.to_string())?
+                            {
+                                return Ok(res);
+                            }
+                            return publish::check_preview(
+                                ws,
+                                &mut self.engine,
+                                &target,
+                                kind,
+                                language,
+                                request.unsaved(),
+                            )
+                            .map_err(|e| e.to_string());
+                        }
+                        self.contest_baseline = Some(CachedContestBaseline {
+                            rev,
+                            baseline_rev,
+                            contest_id: contest_id.clone(),
+                            kind,
+                            language,
+                            baseline: built,
+                        });
+                    }
+                    if let Some(cached) = self.contest_baseline.as_ref()
+                        && let Some(res) = publish::check_preview_with_baseline(
+                            ws,
+                            &mut self.engine,
+                            &cached.baseline,
+                            request.unsaved(),
+                        )
+                        .map_err(|e| e.to_string())?
+                    {
+                        return Ok(res);
+                    }
+                }
+                publish::check_preview(
+                    ws,
+                    &mut self.engine,
+                    &target,
+                    kind,
+                    language,
+                    request.unsaved(),
+                )
+                .map_err(|e| e.to_string())
+            }
         }
     }
 }
@@ -221,6 +299,9 @@ pub(crate) struct RenderCache {
     /// Lightweight UI-accessible snapshot of the latest compiled preview.
     pub(crate) snapshot: Mutex<Option<Arc<CachedSnapshot>>>,
     pub(crate) compiler: Mutex<CompilerState>,
+    /// Bumped on disk saves that preserve `cached`/`snapshot` so the contest preview
+    /// baseline is invalidated without forcing a redundant recompile on save.
+    pub(crate) contest_baseline_rev: AtomicU64,
     /// Layer keys of the latest committed preview result, protected from LRU eviction.
     /// Always acquired before `PIXELS` when both locks are needed.
     active: Mutex<HashSet<String>>,
@@ -409,7 +490,9 @@ impl State {
                     engine_root: None,
                     last_files_rev: 0,
                     cached: None,
+                    contest_baseline: None,
                 }),
+                contest_baseline_rev: AtomicU64::new(0),
                 active: Mutex::new(HashSet::new()),
                 math_engine: Mutex::new(math_engine),
                 templates_cache: Mutex::new(None),

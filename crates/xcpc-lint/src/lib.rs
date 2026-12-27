@@ -288,6 +288,383 @@ pub fn collect_contest_audit_lint(
     lint_by_problem
 }
 
+const STATEMENT_FILENAMES: [&str; 3] = ["statement.md", "statement.zh.md", "statement.en.md"];
+
+/// Cached disk-state lint findings for one problem inside a contest at a fixed workspace revision.
+#[derive(Debug, Clone)]
+struct ProblemLintBaseline {
+    dir: String,
+    problem_id: String,
+    label: String,
+    has_interactor: bool,
+    has_grader: bool,
+    has_subtasks: bool,
+    pre_markdown_findings: Vec<Finding>,
+    /// `(workspace_rel_path, exists_on_disk, disk_findings)` for `statement.md`,
+    /// `statement.zh.md`, `statement.en.md` in exact lint order.
+    statement_files: [(String, bool, Vec<Finding>); 3],
+    /// `(workspace_rel_path, exists_on_disk, disk_findings)` for `editorial.md`.
+    editorial_file: (String, bool, Vec<Finding>),
+    package_findings: Vec<Finding>,
+}
+
+#[derive(Debug, Clone)]
+enum ContestLintEntry {
+    Missing(Finding),
+    Problem(Box<ProblemLintBaseline>),
+}
+
+/// Revision-scoped contest lint baseline enabling O(1) re-linting of a single unsaved
+/// problem Markdown file while reusing cached samples, attachments, untouched problems,
+/// and `lint_package_freshness` findings.
+#[derive(Debug, Clone)]
+pub struct ContestLintBaseline {
+    check_editorial: bool,
+    entries: Vec<ContestLintEntry>,
+}
+
+impl ContestLintBaseline {
+    /// Returns `true` if any problem referenced by `contest.toml` was missing on disk.
+    pub fn has_missing_problem(&self) -> bool {
+        self.entries
+            .iter()
+            .any(|e| matches!(e, ContestLintEntry::Missing(_)))
+    }
+
+    /// Computes contest lint findings with an optional unsaved editor buffer overlay.
+    ///
+    /// - When `unsaved` is `None`, returns all cached disk-state findings in exact order.
+    /// - When `unsaved` matches one problem's `statement*.md` or `editorial.md`, re-lints
+    ///   only that single Markdown file and reuses all cached findings for everything else.
+    /// - When `unsaved` does not map to any problem's Markdown file in this contest,
+    ///   returns `Ok(None)` so the caller falls back to full [`lint_contest`].
+    pub fn lint_with_unsaved(
+        &self,
+        ws: &Workspace,
+        unsaved: Option<(&str, &str)>,
+    ) -> Result<Option<Vec<Finding>>, Error> {
+        let target = if let Some((u_path, _)) = unsaved {
+            let mut found = None;
+            for (idx, entry) in self.entries.iter().enumerate() {
+                if let ContestLintEntry::Problem(p) = entry {
+                    if let Some(stmt_idx) = p
+                        .statement_files
+                        .iter()
+                        .position(|(rel, _, _)| rel == u_path)
+                    {
+                        found = Some((idx, stmt_idx));
+                        break;
+                    }
+                    if p.editorial_file.0 == u_path {
+                        found = Some((idx, STATEMENT_FILENAMES.len()));
+                        break;
+                    }
+                }
+            }
+            match found {
+                Some(hit) => Some(hit),
+                None => return Ok(None),
+            }
+        } else {
+            None
+        };
+
+        let mut findings = Vec::new();
+        for (idx, entry) in self.entries.iter().enumerate() {
+            match entry {
+                ContestLintEntry::Missing(f) => findings.push(f.clone()),
+                ContestLintEntry::Problem(p) => {
+                    findings.extend(p.pre_markdown_findings.iter().cloned());
+                    for (stmt_idx, (rel, exists_on_disk, cached)) in
+                        p.statement_files.iter().enumerate()
+                    {
+                        if target == Some((idx, stmt_idx))
+                            && let Some((_, u_text)) = unsaved
+                        {
+                            if !u_text.is_empty() || *exists_on_disk {
+                                lint_markdown_file(
+                                    ws,
+                                    &p.dir,
+                                    rel,
+                                    u_text,
+                                    true,
+                                    p.has_interactor,
+                                    p.has_grader,
+                                    p.has_subtasks,
+                                    &mut findings,
+                                )?;
+                            }
+                        } else {
+                            findings.extend(cached.iter().cloned());
+                        }
+                    }
+                    let (ed_rel, ed_exists_on_disk, ed_cached) = &p.editorial_file;
+                    if target == Some((idx, STATEMENT_FILENAMES.len()))
+                        && let Some((_, u_text)) = unsaved
+                    {
+                        if !u_text.is_empty() || *ed_exists_on_disk {
+                            lint_markdown_file(
+                                ws,
+                                &p.dir,
+                                ed_rel,
+                                u_text,
+                                false,
+                                false,
+                                false,
+                                false,
+                                &mut findings,
+                            )?;
+                        } else if self.check_editorial {
+                            findings.push(Finding {
+                                severity: Severity::Warning,
+                                code: code::MISSING_EDITORIAL.to_owned(),
+                                message: format!(
+                                    "problem {} ({}) has no editorial",
+                                    p.label, p.problem_id
+                                ),
+                                file: Some(ed_rel.clone()),
+                                line: None,
+                                column: None,
+                            });
+                        }
+                    } else {
+                        findings.extend(ed_cached.iter().cloned());
+                    }
+                    findings.extend(p.package_findings.iter().cloned());
+                }
+            }
+        }
+        Ok(Some(findings))
+    }
+}
+
+/// Builds a revision-scoped [`ContestLintBaseline`] from disk state for `contest`.
+///
+/// Mirrors [`lint_contest`] in exact problem ordering, directory deduplication, frozen
+/// snapshot handling, and package freshness checks.
+pub fn lint_contest_baseline(
+    ws: &Workspace,
+    contest: &Contest,
+    check_editorial: bool,
+    stage: CheckStage,
+) -> Result<ContestLintBaseline, Error> {
+    let contest_toml = format!("{}/contest.toml", contest.dir);
+    let mut entries = Vec::new();
+    let mut seen_dirs: HashSet<String> = HashSet::new();
+
+    for item in &contest.meta.problems {
+        if contest.meta.frozen {
+            let snap_dir = format!("{}/snapshot/{}", contest.dir, item.label);
+            let meta_rel = format!("{snap_dir}/problem.toml");
+            if !ws.resolve(&meta_rel)?.is_file() {
+                entries.push(ContestLintEntry::Missing(Finding {
+                    severity: Severity::Error,
+                    code: code::MISSING_PROBLEM.to_owned(),
+                    message: format!(
+                        "problem {} ({:?}) not found in snapshot ({snap_dir})",
+                        item.label, item.id
+                    ),
+                    file: Some(contest_toml.clone()),
+                    line: None,
+                    column: None,
+                }));
+                continue;
+            }
+            if seen_dirs.insert(snap_dir.clone()) {
+                entries.push(ContestLintEntry::Problem(Box::new(
+                    lint_problem_dir_baseline(
+                        ws,
+                        &contest.id,
+                        &item.id,
+                        &item.label,
+                        &snap_dir,
+                        true,
+                        false,
+                        &[],
+                        check_editorial,
+                        stage,
+                    )?,
+                )));
+            }
+        } else {
+            match ws.load_problem_meta(&item.id) {
+                Ok(meta) => {
+                    let dir = format!("problems/{}", item.id);
+                    if seen_dirs.insert(dir.clone()) {
+                        entries.push(ContestLintEntry::Problem(Box::new(
+                            lint_problem_dir_baseline(
+                                ws,
+                                &contest.id,
+                                &item.id,
+                                &item.label,
+                                &dir,
+                                false,
+                                !meta.subtask.is_empty(),
+                                &meta.attachment,
+                                check_editorial,
+                                stage,
+                            )?,
+                        )));
+                    }
+                }
+                Err(Error::NotFound(_)) => {
+                    entries.push(ContestLintEntry::Missing(Finding {
+                        severity: Severity::Error,
+                        code: code::MISSING_PROBLEM.to_owned(),
+                        message: format!(
+                            "problem {} ({:?}) not found in problems/{}",
+                            item.label, item.id, item.id
+                        ),
+                        file: Some(contest_toml.clone()),
+                        line: None,
+                        column: None,
+                    }));
+                }
+                Err(other) => return Err(other),
+            }
+        }
+    }
+
+    Ok(ContestLintBaseline {
+        check_editorial,
+        entries,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn lint_problem_dir_baseline(
+    ws: &Workspace,
+    contest_id: &str,
+    problem_id: &str,
+    label: &str,
+    dir: &str,
+    is_snapshot: bool,
+    has_subtasks: bool,
+    attachments: &[AttachmentSpec],
+    check_editorial: bool,
+    stage: CheckStage,
+) -> Result<ProblemLintBaseline, Error> {
+    let mut pre_markdown_findings = Vec::new();
+    lint_samples(ws, dir, &mut pre_markdown_findings)?;
+
+    let resolved_dir = (!is_snapshot).then(|| ws.resolve(dir).ok()).flatten();
+    let has_interactor = resolved_dir
+        .as_ref()
+        .is_some_and(|p| xcpc_judge::find_interactor_source(p).is_some());
+    let has_grader = resolved_dir
+        .as_ref()
+        .is_some_and(|p| xcpc_judge::find_grader_source(p).is_some());
+    let has_grader_headers = resolved_dir
+        .as_ref()
+        .is_some_and(|p| !xcpc_judge::find_grader_headers(p).is_empty());
+    let has_subtasks = !is_snapshot && has_subtasks;
+
+    if has_grader && !has_grader_headers {
+        pre_markdown_findings.push(Finding {
+            severity: Severity::Warning,
+            code: code::MISSING_GRADER_HEADER.to_owned(),
+            message: "functional grader (grader/grader.cpp) has no header files (*.h / *.hpp) in grader/ for contestants to #include".to_owned(),
+            file: Some(format!("{dir}/grader")),
+            line: None,
+            column: None,
+        });
+    }
+
+    if let Some(ref prob_dir) = resolved_dir
+        && !attachments.is_empty()
+    {
+        lint_attachments(
+            dir,
+            prob_dir,
+            attachments,
+            has_grader,
+            &mut pre_markdown_findings,
+        );
+    }
+
+    let mut stmt_vec = Vec::with_capacity(STATEMENT_FILENAMES.len());
+    for name in STATEMENT_FILENAMES {
+        let rel = format!("{dir}/{name}");
+        let mut file_findings = Vec::new();
+        let on_disk = read_with_unsaved(ws, &rel, None)?;
+        let exists_on_disk = on_disk.is_some();
+        if let Some(text) = on_disk {
+            lint_markdown_file(
+                ws,
+                dir,
+                &rel,
+                &text,
+                true,
+                has_interactor,
+                has_grader,
+                has_subtasks,
+                &mut file_findings,
+            )?;
+        }
+        stmt_vec.push((rel, exists_on_disk, file_findings));
+    }
+    let statement_files: [(String, bool, Vec<Finding>); 3] = stmt_vec
+        .try_into()
+        .expect("STATEMENT_FILENAMES has exactly 3 entries");
+
+    let editorial_rel = format!("{dir}/editorial.md");
+    let mut ed_findings = Vec::new();
+    let ed_on_disk = read_with_unsaved(ws, &editorial_rel, None)?;
+    let ed_exists_on_disk = ed_on_disk.is_some();
+    match ed_on_disk {
+        Some(text) => {
+            lint_markdown_file(
+                ws,
+                dir,
+                &editorial_rel,
+                &text,
+                false,
+                false,
+                false,
+                false,
+                &mut ed_findings,
+            )?;
+        }
+        None if check_editorial => {
+            ed_findings.push(Finding {
+                severity: Severity::Warning,
+                code: code::MISSING_EDITORIAL.to_owned(),
+                message: format!("problem {label} ({problem_id}) has no editorial"),
+                file: Some(editorial_rel.clone()),
+                line: None,
+                column: None,
+            });
+        }
+        None => {}
+    }
+
+    let mut package_findings = Vec::new();
+    if !is_snapshot {
+        lint_package_freshness(
+            ws,
+            Some(contest_id),
+            problem_id,
+            Some(label),
+            dir,
+            stage,
+            &mut package_findings,
+        );
+    }
+
+    Ok(ProblemLintBaseline {
+        dir: dir.to_owned(),
+        problem_id: problem_id.to_owned(),
+        label: label.to_owned(),
+        has_interactor,
+        has_grader,
+        has_subtasks,
+        pre_markdown_findings,
+        statement_files,
+        editorial_file: (editorial_rel, ed_exists_on_disk, ed_findings),
+        package_findings,
+    })
+}
+
 /// Runs all contest-level and per-problem lint rules on `contests/<id>`.
 ///
 /// Returns `Err(Error::NotFound)` if the contest itself does not exist. If one or more

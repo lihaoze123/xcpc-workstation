@@ -56,11 +56,17 @@ impl State {
             } else {
                 compiler.cached = None;
                 *self.render.snapshot.lock().unwrap() = None;
-                let (compiled, doc, report) =
-                    match compiler.compile(&ws, request, cxx_override.as_deref()) {
-                        Ok(r) => r,
-                        Err(e) => return fail(e),
-                    };
+                let baseline_rev = self.render.contest_baseline_rev.load(Ordering::Acquire);
+                let (compiled, doc, report) = match compiler.compile(
+                    &ws,
+                    request,
+                    cxx_override.as_deref(),
+                    rev,
+                    baseline_rev,
+                ) {
+                    Ok(r) => r,
+                    Err(e) => return fail(e),
+                };
                 let (Some(compiled), Some(doc)) = (compiled.filter(|_| report.ok), doc) else {
                     return fail(first_error(&report).unwrap_or_default());
                 };
