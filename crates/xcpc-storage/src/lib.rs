@@ -668,8 +668,61 @@ pub struct SnapshotTemplateArchive {
     pub preamble_bytes: Option<Vec<u8>>,
     /// Archived template `image` option assets copied into `snapshot/assets/<filename>`.
     pub assets: BTreeMap<String, Vec<u8>>,
-    /// Archived plugin template bundle files copied into `snapshot/template/<rel_path>`.
+    /// Archived template bundle files copied into `snapshot/template/<rel_path>`.
     pub plugin_bundle_files: BTreeMap<String, Vec<u8>>,
+}
+
+/// A template entry file (`<dir>/<stem>.typ`) together with its optional companion
+/// directory files (`<dir>/<stem>/<rel_path>`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TemplateBundle {
+    /// Entry filename relative to the bundle root (e.g. `"my-tpl.typ"` or `"template.typ"`).
+    pub entry_name: String,
+    /// Companion directory name relative to the bundle root (e.g. `"my-tpl"` or `"template"`).
+    pub companion_dir_name: String,
+    /// Raw bytes of the entry `.typ` file.
+    pub entry_bytes: Vec<u8>,
+    /// Companion files keyed by `/`-separated path relative to the companion directory.
+    pub companion_files: BTreeMap<String, Vec<u8>>,
+}
+
+/// Snapshot archive payload produced by [`TemplateBundle::into_snapshot_bundle`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SnapshotBundleParts {
+    pub custom_template_bytes: Option<Vec<u8>>,
+    pub entry: Option<String>,
+    pub bundle_files: BTreeMap<String, Vec<u8>>,
+}
+
+impl TemplateBundle {
+    /// Returns `true` when this template has companion files under its companion directory.
+    pub fn is_multi_file(&self) -> bool {
+        !self.companion_files.is_empty()
+    }
+
+    /// Converts this bundle into [`SnapshotBundleParts`] for [`SnapshotTemplateArchive`].
+    /// Single-file templates keep the flat `template.typ` layout; multi-file templates
+    /// archive into `snapshot/<dir>/<entry_name>` + `snapshot/<dir>/<companion_dir_name>/...`
+    /// with `meta.entry = Some(entry_name)`.
+    pub fn into_snapshot_bundle(self) -> SnapshotBundleParts {
+        if self.companion_files.is_empty() {
+            return SnapshotBundleParts {
+                custom_template_bytes: Some(self.entry_bytes),
+                entry: None,
+                bundle_files: BTreeMap::new(),
+            };
+        }
+        let mut files = BTreeMap::new();
+        files.insert(self.entry_name.clone(), self.entry_bytes);
+        for (sub_rel, bytes) in self.companion_files {
+            files.insert(format!("{}/{sub_rel}", self.companion_dir_name), bytes);
+        }
+        SnapshotBundleParts {
+            custom_template_bytes: None,
+            entry: Some(self.entry_name),
+            bundle_files: files,
+        }
+    }
 }
 
 /// Reserved stem under `templates/` used by the workspace preamble (`templates/preamble.typ`).
@@ -1571,37 +1624,70 @@ impl Workspace {
         Ok(path.is_file().then_some(path))
     }
 
+    /// Returns the resolved disk path of the optional companion directory `templates/<name>/`
+    /// if it exists as a regular (non-symlink) directory inside the workspace.
+    /// Rejects symlinks / Windows reparse points with [`Error::PathEscape`].
+    pub fn template_companion_dir(&self, name: &str) -> Result<Option<PathBuf>> {
+        check_id(name)?;
+        if name == RESERVED_PREAMBLE_NAME {
+            return Ok(None);
+        }
+        self.detect_companion_dir(&format!("templates/{name}"))
+    }
+
+    /// Reads `templates/<name>.typ` and its optional companion directory `templates/<name>/`.
+    /// Rejects symlinks / reparse points and path traversal inside the companion directory.
+    pub fn read_workspace_template_bundle(&self, name: &str) -> Result<TemplateBundle> {
+        check_id(name)?;
+        if name == RESERVED_PREAMBLE_NAME {
+            return Err(Error::NotFound(format!("template {name:?}")));
+        }
+        self.read_template_bundle_at("templates", name)
+    }
+
+    /// Reads `contests/<contest_id>/template.typ` and its optional companion directory
+    /// `contests/<contest_id>/template/`.
+    pub fn read_contest_template_bundle(&self, contest_id: &str) -> Result<TemplateBundle> {
+        check_id(contest_id)?;
+        self.read_template_bundle_at(&format!("contests/{contest_id}"), "template")
+    }
+
+    /// Reads `trds/<trd_id>/template.typ` and its optional companion directory
+    /// `trds/<trd_id>/template/`.
+    pub fn read_trd_template_bundle(&self, trd_id: &str) -> Result<TemplateBundle> {
+        check_id(trd_id)?;
+        self.read_template_bundle_at(&format!("trds/{trd_id}"), "template")
+    }
+
     /// Creates a new custom template `templates/<new_name>.typ` from `source_bytes`.
     /// Refuses the reserved name `preamble` and refuses to overwrite an existing template file.
     pub fn fork_template(&self, new_name: &str, source_bytes: &[u8]) -> Result<String> {
+        self.eject_template_bundle(new_name, source_bytes, &BTreeMap::new())
+    }
+
+    /// Forks an existing workspace template bundle (`templates/<source_name>.typ` plus optional
+    /// `templates/<source_name>/`) into `templates/<new_name>.typ` (and `templates/<new_name>/`),
+    /// rewriting `<source_name>/` relative import path prefixes in `templates/<new_name>.typ`
+    /// to `<new_name>/`.
+    pub fn fork_template_bundle(&self, source_name: &str, new_name: &str) -> Result<String> {
+        check_id(source_name)?;
         check_id(new_name)?;
-        if new_name == RESERVED_PREAMBLE_NAME {
-            return Err(Error::Invalid {
-                path: PREAMBLE_REL_PATH.to_owned(),
-                message: format!(
-                    "template name `{RESERVED_PREAMBLE_NAME}` is reserved for the workspace preamble ({PREAMBLE_REL_PATH})"
-                ),
-            });
+        if !self.has_custom_template(source_name) {
+            return Err(Error::NotFound(format!("template {source_name:?}")));
         }
-        let rel = format!("templates/{new_name}.typ");
-        self.check_writable(&rel)?;
-        let path = self.resolve(&rel)?;
-        if path.exists() {
-            let actual = fs::read(&path)
-                .map(|b| content_hash(&b))
-                .unwrap_or_default();
-            return Err(Error::Conflict {
-                path: rel,
-                expected: String::new(),
-                actual,
-            });
-        }
-        self.write(&rel, source_bytes)?;
-        Ok(rel)
+        let bundle = self.read_workspace_template_bundle(source_name)?;
+        let entry_bytes = if bundle.is_multi_file() {
+            rewrite_template_bundle_prefix(&bundle.entry_bytes, source_name, new_name)
+        } else {
+            bundle.entry_bytes
+        };
+        self.eject_template_bundle(new_name, &entry_bytes, &bundle.companion_files)
     }
 
     /// Writes an ejected plugin template into `templates/<target_name>.typ` and, when
-    /// `bundle_files` is non-empty, copies all companion files into `templates/<target_name>/`.
+    /// `bundle_files` is non-empty, atomically stages and commits all companion files into
+    /// `templates/<target_name>/`. Any write failure cleans up staging state and rolls back
+    /// `templates/<target_name>/` so subsequent retries are never blocked.
     /// Refuses the reserved name `preamble` and refuses to overwrite an existing template.
     pub fn eject_template_bundle(
         &self,
@@ -1618,36 +1704,7 @@ impl Workspace {
                 ),
             });
         }
-        let rel = format!("templates/{target_name}.typ");
-        self.check_writable(&rel)?;
-        let path = self.resolve(&rel)?;
-        if path.exists() {
-            let actual = fs::read(&path)
-                .map(|b| content_hash(&b))
-                .unwrap_or_default();
-            return Err(Error::Conflict {
-                path: rel,
-                expected: String::new(),
-                actual,
-            });
-        }
-        if !bundle_files.is_empty() {
-            let dir_rel = format!("templates/{target_name}");
-            let dir_path = self.resolve(&dir_rel)?;
-            if dir_path.exists() {
-                return Err(Error::Conflict {
-                    path: dir_rel,
-                    expected: String::new(),
-                    actual: "exists".into(),
-                });
-            }
-            for (sub_rel, bytes) in bundle_files {
-                let target_rel = format!("{dir_rel}/{sub_rel}");
-                self.write(&target_rel, bytes)?;
-            }
-        }
-        self.write(&rel, entry_typ_bytes)?;
-        Ok(rel)
+        self.write_template_bundle_at("templates", target_name, entry_typ_bytes, bundle_files)
     }
 
     /// Installs a bundled preset seed (`olymp-classic`, `cnoi-classic`, `minimal`) into
@@ -1687,8 +1744,10 @@ impl Workspace {
         Ok(path.is_file().then_some(path))
     }
 
-    /// Copies the contest's currently effective workspace template (`templates/<name>.typ`)
-    /// into `contests/<contest_id>/template.typ` so this contest can be customized independently.
+    /// Copies the contest's currently effective workspace template (`templates/<name>.typ` and
+    /// optional companion directory `templates/<name>/`) into `contests/<contest_id>/template.typ`
+    /// (and `contests/<contest_id>/template/`) so this contest can be customized independently.
+    /// Rewrites `<name>/` relative import path prefixes in `template.typ` to `template/`.
     /// Refuses to overwrite an existing contest-local template.
     pub fn detach_contest_template(&self, contest_id: &str) -> Result<String> {
         check_id(contest_id)?;
@@ -1716,32 +1775,48 @@ impl Workspace {
             .or_else(|| self.default_template())
             .unwrap_or_else(|| "olymp-classic".into());
         check_id(&tpl_name)?;
-        let src_rel = format!("templates/{tpl_name}.typ");
-        let bytes = self.read_bytes(&src_rel).map_err(|e| match e {
-            Error::NotFound(_) => Error::NotFound(format!("template {tpl_name:?}")),
-            other => other,
-        })?;
-        self.write(&rel, &bytes)?;
+        let bundle = self
+            .read_workspace_template_bundle(&tpl_name)
+            .map_err(|e| match e {
+                Error::NotFound(_) => Error::NotFound(format!("template {tpl_name:?}")),
+                other => other,
+            })?;
+        let entry_bytes = if bundle.is_multi_file() {
+            rewrite_template_bundle_prefix(&bundle.entry_bytes, &tpl_name, "template")
+        } else {
+            bundle.entry_bytes
+        };
+        let parent_rel = format!("contests/{contest_id}");
+        self.write_template_bundle_at(
+            &parent_rel,
+            "template",
+            &entry_bytes,
+            &bundle.companion_files,
+        )?;
         self.copy_contest_options_to_local(contest_id, &tpl_name)?;
         Ok(rel)
     }
 
-    /// Removes `contests/<contest_id>/template.typ`, restoring the contest to use workspace templates.
+    /// Removes `contests/<contest_id>/template.typ` and its optional companion directory
+    /// `contests/<contest_id>/template/`, restoring the contest to use workspace templates.
     pub fn remove_contest_template(&self, contest_id: &str) -> Result<()> {
         check_id(contest_id)?;
         let rel = format!("contests/{contest_id}/template.typ");
+        let dir_rel = format!("contests/{contest_id}/template");
         self.check_writable(&rel)?;
         let abs = self.resolve(&rel)?;
         let meta = fs::symlink_metadata(self.root.join(&rel)).map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound => Error::NotFound(rel.clone()),
             _ => io(&rel, e),
         })?;
-        if meta.file_type().is_symlink() {
+        if is_symlink_or_reparse_point(&meta) {
             return Err(Error::PathEscape(rel));
         }
         if !meta.is_file() {
             return Err(Error::NotFound(rel));
         }
+        // Validate companion directory before deleting `template.typ` so a symlink fails cleanly.
+        let companion_dir = self.detect_companion_dir(&dir_rel)?;
         if let Some(tracker) = &self.self_writes {
             tracker.record(&rel, watcher::SELF_DELETE_SENTINEL);
         }
@@ -1750,6 +1825,203 @@ impl Workspace {
                 tracker.unrecord(&rel);
             }
             return Err(io(&rel, e));
+        }
+        if let Some(dir_abs) = companion_dir {
+            self.remove_companion_dir(&dir_rel, &dir_abs)?;
+        }
+        Ok(())
+    }
+
+    fn detect_companion_dir(&self, dir_rel: &str) -> Result<Option<PathBuf>> {
+        let raw_path = self.root.join(dir_rel);
+        let meta = match fs::symlink_metadata(&raw_path) {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(io(dir_rel, e)),
+        };
+        if is_symlink_or_reparse_point(&meta) {
+            return Err(Error::PathEscape(dir_rel.to_owned()));
+        }
+        if !meta.is_dir() {
+            return Ok(None);
+        }
+        let abs = self.resolve(dir_rel)?;
+        Ok(Some(abs))
+    }
+
+    fn read_template_bundle_at(&self, parent_rel: &str, stem: &str) -> Result<TemplateBundle> {
+        let entry_rel = format!("{parent_rel}/{stem}.typ");
+        let dir_rel = format!("{parent_rel}/{stem}");
+        let entry_bytes = self.read_bytes(&entry_rel)?;
+        let mut companion_files = BTreeMap::new();
+        if let Some(dir_abs) = self.detect_companion_dir(&dir_rel)? {
+            self.collect_companion_dir_rec(&dir_rel, &dir_abs, "", &mut companion_files)?;
+        }
+        Ok(TemplateBundle {
+            entry_name: format!("{stem}.typ"),
+            companion_dir_name: stem.to_owned(),
+            entry_bytes,
+            companion_files,
+        })
+    }
+
+    fn collect_companion_dir_rec(
+        &self,
+        root_dir_rel: &str,
+        dir_abs: &Path,
+        prefix: &str,
+        out: &mut BTreeMap<String, Vec<u8>>,
+    ) -> Result<()> {
+        let entries = fs::read_dir(dir_abs).map_err(|e| io(root_dir_rel, e))?;
+        for entry in entries {
+            let entry = entry.map_err(|e| io(root_dir_rel, e))?;
+            let raw_name = entry.file_name();
+            let Some(name_str) = raw_name.to_str() else {
+                return Err(Error::PathEscape(format!(
+                    "{root_dir_rel}/{}",
+                    raw_name.to_string_lossy()
+                )));
+            };
+            let sub_rel = if prefix.is_empty() {
+                name_str.to_owned()
+            } else {
+                format!("{prefix}/{name_str}")
+            };
+            crate::edit::validate_bundle_rel_path(&sub_rel)?;
+            let full_rel = format!("{root_dir_rel}/{sub_rel}");
+            let child_path = entry.path();
+            let meta = fs::symlink_metadata(&child_path).map_err(|e| io(&full_rel, e))?;
+            if is_symlink_or_reparse_point(&meta) {
+                return Err(Error::PathEscape(full_rel));
+            }
+            self.resolve(&full_rel)?;
+            if meta.is_dir() {
+                self.collect_companion_dir_rec(root_dir_rel, &child_path, &sub_rel, out)?;
+            } else if meta.is_file() {
+                let bytes = fs::read(&child_path).map_err(|e| io(&full_rel, e))?;
+                out.insert(sub_rel, bytes);
+            }
+        }
+        Ok(())
+    }
+
+    fn write_template_bundle_at(
+        &self,
+        parent_rel: &str,
+        stem: &str,
+        entry_bytes: &[u8],
+        companion_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<String> {
+        self.write_template_bundle_with_entry_writer(
+            parent_rel,
+            stem,
+            companion_files,
+            |entry_rel| self.write(entry_rel, entry_bytes),
+        )
+    }
+
+    fn write_template_bundle_with_entry_writer<F>(
+        &self,
+        parent_rel: &str,
+        stem: &str,
+        companion_files: &BTreeMap<String, Vec<u8>>,
+        write_entry: F,
+    ) -> Result<String>
+    where
+        F: FnOnce(&str) -> Result<()>,
+    {
+        let entry_rel = format!("{parent_rel}/{stem}.typ");
+        self.check_writable(&entry_rel)?;
+        let entry_raw = self.root.join(&entry_rel);
+        if let Ok(meta) = fs::symlink_metadata(&entry_raw) {
+            if is_symlink_or_reparse_point(&meta) {
+                return Err(Error::PathEscape(entry_rel));
+            }
+            let actual = fs::read(&entry_raw)
+                .map(|b| content_hash(&b))
+                .unwrap_or_default();
+            return Err(Error::Conflict {
+                path: entry_rel,
+                expected: String::new(),
+                actual,
+            });
+        }
+        self.resolve(&entry_rel)?;
+
+        if companion_files.is_empty() {
+            write_entry(&entry_rel)?;
+            return Ok(entry_rel);
+        }
+
+        let dir_rel = format!("{parent_rel}/{stem}");
+        self.check_writable(&format!("{dir_rel}/_probe"))?;
+        let dir_raw = self.root.join(&dir_rel);
+        if let Ok(meta) = fs::symlink_metadata(&dir_raw) {
+            if is_symlink_or_reparse_point(&meta) {
+                return Err(Error::PathEscape(dir_rel));
+            }
+            return Err(Error::Conflict {
+                path: dir_rel,
+                expected: String::new(),
+                actual: "exists".into(),
+            });
+        }
+        let dir_path = self.resolve(&dir_rel)?;
+
+        for sub_rel in companion_files.keys() {
+            crate::edit::validate_bundle_rel_path(sub_rel)?;
+        }
+
+        let parent_abs = self.resolve(parent_rel)?;
+        fs::create_dir_all(&parent_abs).map_err(|e| io(parent_rel, e))?;
+        let parent_abs = self.resolve(parent_rel)?;
+
+        static TPL_STAGE_COUNTER: AtomicU64 = AtomicU64::new(0);
+        let stage_name = format!(
+            ".{stem}.tpl-stage-{}-{}",
+            std::process::id(),
+            TPL_STAGE_COUNTER.fetch_add(1, Ordering::Relaxed)
+        );
+        let stage_dir = parent_abs.join(&stage_name);
+
+        let stage_result: Result<()> = (|| {
+            fs::create_dir_all(&stage_dir).map_err(|e| io(&dir_rel, e))?;
+            for (sub_rel, bytes) in companion_files {
+                let target_rel = format!("{dir_rel}/{sub_rel}");
+                let target = stage_dir.join(sub_rel);
+                if let Some(parent) = target.parent() {
+                    fs::create_dir_all(parent).map_err(|e| io(&target_rel, e))?;
+                }
+                write_atomic(&target, bytes).map_err(|e| io(&target_rel, e))?;
+            }
+            Ok(())
+        })();
+
+        if let Err(err) = stage_result {
+            let _ = fs::remove_dir_all(&stage_dir);
+            return Err(err);
+        }
+
+        if let Err(e) = fs::rename(&stage_dir, &dir_path) {
+            let _ = fs::remove_dir_all(&stage_dir);
+            return Err(io(&dir_rel, e));
+        }
+
+        if let Err(err) = write_entry(&entry_rel) {
+            let _ = fs::remove_dir_all(&dir_path);
+            return Err(err);
+        }
+
+        Ok(entry_rel)
+    }
+
+    fn remove_companion_dir(&self, dir_rel: &str, dir_abs: &Path) -> Result<()> {
+        let meta = fs::symlink_metadata(self.root.join(dir_rel)).map_err(|e| io(dir_rel, e))?;
+        if is_symlink_or_reparse_point(&meta) {
+            return Err(Error::PathEscape(dir_rel.to_owned()));
+        }
+        if meta.is_dir() {
+            fs::remove_dir_all(dir_abs).map_err(|e| io(dir_rel, e))?;
         }
         Ok(())
     }
@@ -2601,6 +2873,130 @@ pub(crate) fn io(path: impl std::fmt::Display, source: std::io::Error) -> Error 
         path: path.to_string(),
         source,
     }
+}
+
+fn is_symlink_or_reparse_point(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        meta.file_type().is_symlink()
+            || (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+    }
+    #[cfg(not(windows))]
+    {
+        meta.file_type().is_symlink()
+    }
+}
+
+/// Rewrites relative `<old_prefix>/` and `./<old_prefix>/` path prefixes inside Typst
+/// double-quoted string literals to `<new_prefix>/` (skipping `//` line comments, nested
+/// `/* ... */` block comments, and backtick raw spans).
+fn rewrite_template_bundle_prefix(bytes: &[u8], old_prefix: &str, new_prefix: &str) -> Vec<u8> {
+    if old_prefix.is_empty() || old_prefix == new_prefix {
+        return bytes.to_vec();
+    }
+    let Ok(src) = std::str::from_utf8(bytes) else {
+        return bytes.to_vec();
+    };
+    let old_slash = format!("{old_prefix}/");
+    let old_dot_slash = format!("./{old_prefix}/");
+    let mut out = String::with_capacity(src.len());
+    let b = src.as_bytes();
+    let mut i = 0usize;
+    while i < b.len() {
+        // Line comment `// ... \n`
+        if b[i] == b'/' && i + 1 < b.len() && b[i + 1] == b'/' {
+            let start = i;
+            i += 2;
+            while i < b.len() && b[i] != b'\n' {
+                i += 1;
+            }
+            out.push_str(&src[start..i]);
+            continue;
+        }
+        // Nested block comment `/* ... */`
+        if b[i] == b'/' && i + 1 < b.len() && b[i + 1] == b'*' {
+            let start = i;
+            i += 2;
+            let mut depth = 1usize;
+            while i < b.len() && depth > 0 {
+                if b[i] == b'/' && i + 1 < b.len() && b[i + 1] == b'*' {
+                    depth += 1;
+                    i += 2;
+                } else if b[i] == b'*' && i + 1 < b.len() && b[i + 1] == b'/' {
+                    depth -= 1;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            out.push_str(&src[start..i]);
+            continue;
+        }
+        // Raw span `` `...` `` or `` ```...``` ``
+        if b[i] == b'`' {
+            let start = i;
+            let mut ticks = 0usize;
+            while i < b.len() && b[i] == b'`' {
+                ticks += 1;
+                i += 1;
+            }
+            while i < b.len() {
+                if b[i] == b'`' {
+                    let mut close = 0usize;
+                    while i < b.len() && b[i] == b'`' {
+                        close += 1;
+                        i += 1;
+                    }
+                    if close == ticks {
+                        break;
+                    }
+                } else {
+                    i += 1;
+                }
+            }
+            out.push_str(&src[start..i]);
+            continue;
+        }
+        // Double-quoted string literal `"..."`
+        if b[i] == b'"' {
+            out.push('"');
+            i += 1;
+            let content_start = i;
+            while i < b.len() {
+                if b[i] == b'\\' {
+                    i = (i + 2).min(b.len());
+                } else if b[i] == b'"' {
+                    break;
+                } else {
+                    i += 1;
+                }
+            }
+            let inner = &src[content_start..i];
+            if let Some(rest) = inner.strip_prefix(&old_slash) {
+                out.push_str(new_prefix);
+                out.push('/');
+                out.push_str(rest);
+            } else if let Some(rest) = inner.strip_prefix(&old_dot_slash) {
+                out.push_str("./");
+                out.push_str(new_prefix);
+                out.push('/');
+                out.push_str(rest);
+            } else {
+                out.push_str(inner);
+            }
+            if i < b.len() && b[i] == b'"' {
+                out.push('"');
+                i += 1;
+            }
+            continue;
+        }
+        let ch = src[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out.into_bytes()
 }
 
 /// Writes `bytes` to `path` through a temporary file in the same directory, flushed to

@@ -3819,3 +3819,176 @@ fn unfreeze_contest_and_set_contest_archived_respect_contest_freeze_lock() {
     handle.join().unwrap();
     assert!(!unfrozen.meta.frozen);
 }
+
+#[test]
+fn eject_template_bundle_rolls_back_on_write_failure_and_allows_retry() {
+    let (dir, ws) = workspace();
+
+    // 1. Mid-stage failure: path collision ("sub" as file + "sub/child.typ" under it)
+    // fails while writing companion files into the staging directory.
+    let mut bad_bundle = BTreeMap::new();
+    bad_bundle.insert("sub".to_owned(), b"file-not-dir".to_vec());
+    bad_bundle.insert("sub/child.typ".to_owned(), b"// unreachable".to_vec());
+    assert!(
+        ws.eject_template_bundle(
+            "custom-pack",
+            b"#import \"custom-pack/entry.typ\": *\n",
+            &bad_bundle
+        )
+        .is_err()
+    );
+    assert!(
+        !dir.path().join("templates/custom-pack").exists(),
+        "failed ejection must not leave companion directory behind"
+    );
+    assert!(
+        !dir.path().join("templates/custom-pack.typ").exists(),
+        "failed ejection must not leave entry file behind"
+    );
+    let leftover_stages: Vec<_> = fs::read_dir(dir.path().join("templates"))
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().contains(".tpl-stage-"))
+        .collect();
+    assert!(
+        leftover_stages.is_empty(),
+        "failed ejection must clean up staging directories: {leftover_stages:?}"
+    );
+
+    // 2. Entry-file write failure after companion directory commit rolls back `templates/<target>/`.
+    let mut valid_bundle = BTreeMap::new();
+    valid_bundle.insert("entry.typ".to_owned(), b"#let badge = \"V1\"\n".to_vec());
+    valid_bundle.insert("sub/part.typ".to_owned(), b"#let p = 1\n".to_vec());
+    let injected_err = ws.write_template_bundle_with_entry_writer(
+        "templates",
+        "custom-pack",
+        &valid_bundle,
+        |entry_rel| {
+            Err(io(
+                entry_rel,
+                std::io::Error::other("injected entry write failure"),
+            ))
+        },
+    );
+    assert!(injected_err.is_err());
+    assert!(
+        !dir.path().join("templates/custom-pack").exists(),
+        "entry write failure must roll back committed companion directory"
+    );
+    assert!(!dir.path().join("templates/custom-pack.typ").exists());
+
+    // 3. Path traversal in bundle keys is rejected before touching disk.
+    let mut traversal_bundle = BTreeMap::new();
+    traversal_bundle.insert("../escape.typ".to_owned(), b"bad".to_vec());
+    assert_eq!(
+        ws.eject_template_bundle("custom-pack", b"// entry", &traversal_bundle)
+            .unwrap_err()
+            .code(),
+        "path_escape"
+    );
+    assert!(!dir.path().join("templates/custom-pack").exists());
+
+    // 4. Subsequent retry with a valid bundle succeeds cleanly.
+    let rel = ws
+        .eject_template_bundle(
+            "custom-pack",
+            b"#import \"custom-pack/entry.typ\": *\n",
+            &valid_bundle,
+        )
+        .unwrap();
+    assert_eq!(rel, "templates/custom-pack.typ");
+    assert!(dir.path().join("templates/custom-pack/entry.typ").is_file());
+    assert!(
+        dir.path()
+            .join("templates/custom-pack/sub/part.typ")
+            .is_file()
+    );
+}
+
+#[test]
+fn multi_file_template_bundle_fork_detach_remove_and_security() {
+    let (dir, ws) = workspace();
+
+    let mut bundle_files = BTreeMap::new();
+    bundle_files.insert(
+        "entry.typ".to_owned(),
+        b"#import \"sub/helper.typ\": tag\n".to_vec(),
+    );
+    bundle_files.insert("sub/helper.typ".to_owned(), b"#let tag = \"OK\"\n".to_vec());
+    let entry_src = concat!(
+        "// #import \"my-pack/entry.typ\": *\n",
+        "/* nested /* #import \"my-pack/entry.typ\": * */ */\n",
+        "#let raw_example = `\"my-pack/entry.typ\"`\n",
+        "#import \"my-pack/entry.typ\": *\n",
+        "#import \"./my-pack/sub/helper.typ\": tag\n",
+        "#let unrelated = \"other-my-pack/entry.typ\"\n",
+    );
+    ws.eject_template_bundle("my-pack", entry_src.as_bytes(), &bundle_files)
+        .unwrap();
+
+    // Fork copies companion directory and rewrites only string-literal prefixes.
+    let forked_rel = ws.fork_template_bundle("my-pack", "my-fork").unwrap();
+    assert_eq!(forked_rel, "templates/my-fork.typ");
+    let forked_entry = ws.read_text("templates/my-fork.typ").unwrap();
+    assert!(forked_entry.contains("// #import \"my-pack/entry.typ\": *"));
+    assert!(forked_entry.contains("`\"my-pack/entry.typ\"`"));
+    assert!(forked_entry.contains("#import \"my-fork/entry.typ\": *"));
+    assert!(forked_entry.contains("#import \"./my-fork/sub/helper.typ\": tag"));
+    assert!(forked_entry.contains("#let unrelated = \"other-my-pack/entry.typ\""));
+    assert!(dir.path().join("templates/my-fork/entry.typ").is_file());
+    assert!(
+        dir.path()
+            .join("templates/my-fork/sub/helper.typ")
+            .is_file()
+    );
+
+    // Detach copies companion directory into `contests/<id>/template/` and rewrites to `template/`.
+    ws.write(
+        "contests/multi-c/contest.toml",
+        b"name = \"Multi\"\ntemplate = \"my-pack\"\n",
+    )
+    .unwrap();
+    let detached_rel = ws.detach_contest_template("multi-c").unwrap();
+    assert_eq!(detached_rel, "contests/multi-c/template.typ");
+    let detached_entry = ws.read_text("contests/multi-c/template.typ").unwrap();
+    assert!(detached_entry.contains("#import \"template/entry.typ\": *"));
+    assert!(detached_entry.contains("#import \"./template/sub/helper.typ\": tag"));
+    assert!(
+        dir.path()
+            .join("contests/multi-c/template/entry.typ")
+            .is_file()
+    );
+    assert!(
+        dir.path()
+            .join("contests/multi-c/template/sub/helper.typ")
+            .is_file()
+    );
+
+    // Removing detached template cleans up both `template.typ` and `template/`.
+    ws.remove_contest_template("multi-c").unwrap();
+    assert!(!dir.path().join("contests/multi-c/template.typ").exists());
+    assert!(!dir.path().join("contests/multi-c/template").exists());
+
+    // Symlink inside companion directory is rejected on read and fork.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        symlink(
+            dir.path().join("templates/my-pack.typ"),
+            dir.path().join("templates/my-pack/link.typ"),
+        )
+        .unwrap();
+        assert_eq!(
+            ws.read_workspace_template_bundle("my-pack")
+                .unwrap_err()
+                .code(),
+            "path_escape"
+        );
+        assert_eq!(
+            ws.fork_template_bundle("my-pack", "blocked-fork")
+                .unwrap_err()
+                .code(),
+            "path_escape"
+        );
+    }
+}
