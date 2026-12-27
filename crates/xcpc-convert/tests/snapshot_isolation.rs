@@ -402,3 +402,357 @@ fn out_of_snapshot_imports_fail_with_access_denied_before_and_after_freeze() {
         escaped_rep.diagnostics
     );
 }
+
+fn seed_multifile_contest_template(ws: &xcpc_storage::Workspace, name: &str, marker: &str) {
+    let base = xcpc_domain::preset_source("olymp-classic").unwrap();
+    let mut files = BTreeMap::new();
+    files.insert("core/base.typ".to_owned(), base.as_bytes().to_vec());
+    files.insert(
+        "banner.typ".to_owned(),
+        format!("#let template_marker = \"{marker}\"\n").into_bytes(),
+    );
+    files.insert(
+        "entry.typ".to_owned(),
+        b"#import \"core/base.typ\": *\n#import \"banner.typ\": template_marker\n".to_vec(),
+    );
+    let wrapper = format!("#import \"{name}/entry.typ\": *\n");
+    ws.eject_template_bundle(name, wrapper.as_bytes(), &files)
+        .unwrap();
+}
+
+fn seed_multifile_trd_template(ws: &xcpc_storage::Workspace, name: &str, marker: &str) {
+    let base = xcpc_engine::preset_source("trd-compact").unwrap();
+    let mut files = BTreeMap::new();
+    files.insert("core/base.typ".to_owned(), base.as_bytes().to_vec());
+    files.insert(
+        "meta.typ".to_owned(),
+        format!("#let trd_marker = \"{marker}\"\n").into_bytes(),
+    );
+    files.insert(
+        "entry.typ".to_owned(),
+        b"#import \"core/base.typ\": *\n#import \"meta.typ\": trd_marker\n".to_vec(),
+    );
+    let wrapper = format!("#import \"{name}/entry.typ\": *\n");
+    ws.eject_template_bundle(name, wrapper.as_bytes(), &files)
+        .unwrap();
+}
+
+#[test]
+fn multifile_contest_statement_and_editorial_freeze_reproduces_after_deleting_workspace_templates()
+{
+    let dir = tempfile::tempdir().unwrap();
+    let ws = init_workspace(dir.path()).unwrap();
+
+    seed_problem(
+        &ws,
+        "p1",
+        "Sum",
+        "## Statement\n\nCompute $a + b$.\n\n## Input\n\nTwo integers.\n\n## Output\n\nOne integer.\n",
+    );
+    ws.write(
+        "problems/p1/editorial.md",
+        b"Add the two integers directly.\n",
+    )
+    .unwrap();
+
+    seed_multifile_contest_template(&ws, "stmt-pack", "STMT_PACK_V1");
+    seed_multifile_contest_template(&ws, "ed-pack", "ED_PACK_V1");
+
+    ws.compose_contest(
+        "multi-round",
+        &["p1".to_owned()],
+        Some(&ContestMetaPatch {
+            name: Some("Multi-file Round".into()),
+            language: Some(Language::English),
+            template: xcpc_domain::Patch::Set("stmt-pack".into()),
+            editorial_template: xcpc_domain::Patch::Set("ed-pack".into()),
+            ..Default::default()
+        }),
+    )
+    .unwrap();
+
+    let mut engine = engine_for(ws.root());
+    let outcome = publish::freeze_contest(&ws, &mut engine, "multi-round").unwrap();
+    assert!(
+        outcome.frozen,
+        "multi-file contest freeze failed: {:?}",
+        outcome.report.diagnostics
+    );
+
+    // Verify full bundles were archived into `snapshot/template/` and `snapshot/editorial-template/`.
+    assert!(
+        ws.root()
+            .join("contests/multi-round/snapshot/template/stmt-pack.typ")
+            .is_file()
+    );
+    assert!(
+        ws.root()
+            .join("contests/multi-round/snapshot/template/stmt-pack/entry.typ")
+            .is_file()
+    );
+    assert!(
+        ws.root()
+            .join("contests/multi-round/snapshot/template/stmt-pack/core/base.typ")
+            .is_file()
+    );
+    assert!(
+        ws.root()
+            .join("contests/multi-round/snapshot/editorial-template/ed-pack.typ")
+            .is_file()
+    );
+    assert!(
+        ws.root()
+            .join("contests/multi-round/snapshot/editorial-template/ed-pack/entry.typ")
+            .is_file()
+    );
+    assert!(
+        ws.root()
+            .join("contests/multi-round/snapshot/editorial-template/ed-pack/core/base.typ")
+            .is_file()
+    );
+
+    let target = Target::Contest("multi-round".into());
+    let (stmt_before, _, stmt_rep_before) =
+        publish::check(&ws, &mut engine, &target, Kind::Statements, None, None).unwrap();
+    assert!(stmt_rep_before.ok, "{:?}", stmt_rep_before.diagnostics);
+    let stmt_pdf_before = stmt_before.unwrap().pdf().unwrap();
+
+    let (ed_before, _, ed_rep_before) =
+        publish::check(&ws, &mut engine, &target, Kind::Editorial, None, None).unwrap();
+    assert!(ed_rep_before.ok, "{:?}", ed_rep_before.diagnostics);
+    let ed_pdf_before = ed_before.unwrap().pdf().unwrap();
+
+    // Delete both original workspace templates completely.
+    fs::remove_file(ws.root().join("templates/stmt-pack.typ")).unwrap();
+    fs::remove_dir_all(ws.root().join("templates/stmt-pack")).unwrap();
+    fs::remove_file(ws.root().join("templates/ed-pack.typ")).unwrap();
+    fs::remove_dir_all(ws.root().join("templates/ed-pack")).unwrap();
+
+    // Re-rendering both frozen statements and frozen editorial must succeed identically.
+    let (stmt_after, _, stmt_rep_after) =
+        publish::check(&ws, &mut engine, &target, Kind::Statements, None, None).unwrap();
+    assert!(
+        stmt_rep_after.ok,
+        "frozen statements re-render failed after deleting stmt-pack: {:?}",
+        stmt_rep_after.diagnostics
+    );
+    assert_eq!(stmt_pdf_before, stmt_after.unwrap().pdf().unwrap());
+
+    let (ed_after, _, ed_rep_after) =
+        publish::check(&ws, &mut engine, &target, Kind::Editorial, None, None).unwrap();
+    assert!(
+        ed_rep_after.ok,
+        "frozen editorial re-render failed after deleting ed-pack: {:?}",
+        ed_rep_after.diagnostics
+    );
+    assert_eq!(ed_pdf_before, ed_after.unwrap().pdf().unwrap());
+}
+
+#[test]
+fn multifile_trd_freeze_reproduces_after_deleting_workspace_template() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = init_workspace(dir.path()).unwrap();
+
+    ws.create_snippet(
+        "dsu",
+        &SnippetMeta {
+            title: "Disjoint Set Union".into(),
+            ..Default::default()
+        },
+        Some("int find(int x) { return x; }\n"),
+        Some("Union-Find structure.\n"),
+    )
+    .unwrap();
+    seed_multifile_trd_template(&ws, "trd-pack", "TRD_PACK_V1");
+    ws.compose_trd(
+        "team-book",
+        &[TrdChapter {
+            title: "Data Structures".into(),
+            items: vec!["dsu".into()],
+        }],
+        Some(&TrdMetaPatch {
+            name: Some("Team Book".into()),
+            template: xcpc_domain::Patch::Set("trd-pack".into()),
+            ..Default::default()
+        }),
+    )
+    .unwrap();
+
+    let mut engine = engine_for(ws.root());
+    let (trd_res, trd_rep) =
+        publish::freeze_trd_with_pdf(&ws, &mut engine, "team-book", false, &BTreeMap::new())
+            .unwrap();
+    assert!(
+        trd_res.is_some() && trd_rep.ok,
+        "multi-file TRD freeze failed: {:?}",
+        trd_rep.diagnostics
+    );
+
+    assert!(
+        ws.root()
+            .join("trds/team-book/snapshot/template/trd-pack.typ")
+            .is_file()
+    );
+    assert!(
+        ws.root()
+            .join("trds/team-book/snapshot/template/trd-pack/core/base.typ")
+            .is_file()
+    );
+
+    let (pdf_before, _, before_rep) =
+        publish::compile_trd_pdf_bytes(&ws, &mut engine, "team-book").unwrap();
+    assert!(before_rep.ok, "{:?}", before_rep.diagnostics);
+    let pdf_before = pdf_before.unwrap();
+
+    // Delete original workspace template completely.
+    fs::remove_file(ws.root().join("templates/trd-pack.typ")).unwrap();
+    fs::remove_dir_all(ws.root().join("templates/trd-pack")).unwrap();
+
+    // Re-rendering frozen TRD must succeed identically.
+    let (pdf_after, _, after_rep) =
+        publish::compile_trd_pdf_bytes(&ws, &mut engine, "team-book").unwrap();
+    assert!(
+        after_rep.ok,
+        "frozen TRD re-render failed after deleting trd-pack: {:?}",
+        after_rep.diagnostics
+    );
+    assert_eq!(pdf_before, pdf_after.unwrap());
+}
+
+#[test]
+fn multifile_fork_template_is_decoupled_from_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = init_workspace(dir.path()).unwrap();
+
+    seed_problem(
+        &ws,
+        "p1",
+        "ForkTest",
+        "## Statement\n\nBody.\n\n## Input\n\nIn.\n\n## Output\n\nOut.\n",
+    );
+    seed_multifile_contest_template(&ws, "src-pack", "SRC_V1");
+
+    let rel = publish::fork_template(&ws, "src-pack", "forked-pack").unwrap();
+    assert_eq!(rel, "templates/forked-pack.typ");
+    assert!(ws.root().join("templates/forked-pack/entry.typ").is_file());
+    assert!(
+        ws.root()
+            .join("templates/forked-pack/core/base.typ")
+            .is_file()
+    );
+
+    // Delete the source template completely.
+    fs::remove_file(ws.root().join("templates/src-pack.typ")).unwrap();
+    fs::remove_dir_all(ws.root().join("templates/src-pack")).unwrap();
+
+    ws.compose_contest(
+        "fork-round",
+        &["p1".to_owned()],
+        Some(&ContestMetaPatch {
+            name: Some("Fork Round".into()),
+            language: Some(Language::English),
+            template: xcpc_domain::Patch::Set("forked-pack".into()),
+            ..Default::default()
+        }),
+    )
+    .unwrap();
+
+    let mut engine = engine_for(ws.root());
+    let target = Target::Contest("fork-round".into());
+    let (compiled, _, report) =
+        publish::check(&ws, &mut engine, &target, Kind::Statements, None, None).unwrap();
+    assert!(
+        compiled.is_some() && report.ok,
+        "compiling with forked multi-file template after deleting source failed: {:?}",
+        report.diagnostics
+    );
+}
+
+#[test]
+fn multifile_detach_build_freeze_and_remove_lifecycle() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = init_workspace(dir.path()).unwrap();
+
+    seed_problem(
+        &ws,
+        "p1",
+        "DetachTest",
+        "## Statement\n\nBody.\n\n## Input\n\nIn.\n\n## Output\n\nOut.\n",
+    );
+    seed_multifile_contest_template(&ws, "detach-pack", "DETACH_V1");
+
+    ws.compose_contest(
+        "detach-round",
+        &["p1".to_owned()],
+        Some(&ContestMetaPatch {
+            name: Some("Detach Round".into()),
+            language: Some(Language::English),
+            template: xcpc_domain::Patch::Set("detach-pack".into()),
+            ..Default::default()
+        }),
+    )
+    .unwrap();
+
+    ws.detach_contest_template("detach-round").unwrap();
+    assert!(
+        ws.root()
+            .join("contests/detach-round/template/entry.typ")
+            .is_file()
+    );
+    assert!(
+        ws.root()
+            .join("contests/detach-round/template/core/base.typ")
+            .is_file()
+    );
+
+    // Delete the original workspace template completely.
+    fs::remove_file(ws.root().join("templates/detach-pack.typ")).unwrap();
+    fs::remove_dir_all(ws.root().join("templates/detach-pack")).unwrap();
+
+    // Live build & freeze must succeed using only `contests/detach-round/template.{typ,/}`.
+    let mut engine = engine_for(ws.root());
+    let target = Target::Contest("detach-round".into());
+    let (live_compiled, _, live_report) =
+        publish::check(&ws, &mut engine, &target, Kind::Statements, None, None).unwrap();
+    assert!(
+        live_compiled.is_some() && live_report.ok,
+        "live check with detached multi-file template failed: {:?}",
+        live_report.diagnostics
+    );
+
+    let outcome = publish::freeze_contest(&ws, &mut engine, "detach-round").unwrap();
+    assert!(
+        outcome.frozen,
+        "freeze with detached multi-file template failed: {:?}",
+        outcome.report.diagnostics
+    );
+    assert!(
+        ws.root()
+            .join("contests/detach-round/snapshot/template/template.typ")
+            .is_file()
+    );
+    assert!(
+        ws.root()
+            .join("contests/detach-round/snapshot/template/template/core/base.typ")
+            .is_file()
+    );
+
+    // Re-render frozen snapshot cleanly.
+    let (frozen_compiled, _, frozen_report) =
+        publish::check(&ws, &mut engine, &target, Kind::Statements, None, None).unwrap();
+    assert!(
+        frozen_compiled.is_some() && frozen_report.ok,
+        "frozen check after detaching multi-file template failed: {:?}",
+        frozen_report.diagnostics
+    );
+
+    // Unfreeze and remove detached template -> both `template.typ` and `template/` are deleted.
+    ws.unfreeze_contest("detach-round").unwrap();
+    ws.remove_contest_template("detach-round").unwrap();
+    assert!(
+        !ws.root()
+            .join("contests/detach-round/template.typ")
+            .exists()
+    );
+    assert!(!ws.root().join("contests/detach-round/template").exists());
+}

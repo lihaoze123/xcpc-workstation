@@ -1542,6 +1542,9 @@ fn build_contest_prefreeze_scope(
             if let Ok(abs) = ws.resolve(&rel) {
                 scope.extra_allowed_paths.push(abs);
             }
+            if let Some(dir_abs) = ws.template_companion_dir(&eff)? {
+                scope.extra_allowed_paths.push(dir_abs);
+            }
             collect_book_image_option_paths(
                 ws,
                 engine,
@@ -1621,6 +1624,9 @@ fn build_trd_prefreeze_scope(
             if let Ok(abs) = ws.resolve(&rel) {
                 scope.extra_allowed_paths.push(abs);
             }
+            if let Some(dir_abs) = ws.template_companion_dir(&eff)? {
+                scope.extra_allowed_paths.push(dir_abs);
+            }
             collect_book_image_option_paths(
                 ws,
                 engine,
@@ -1639,6 +1645,14 @@ fn build_trd_prefreeze_scope(
         }
     }
     Ok(scope)
+}
+
+#[derive(Default)]
+struct ArchivedBundleMeta {
+    plugin_id: Option<String>,
+    plugin_version: Option<String>,
+    entry: Option<String>,
+    font_dirs: Vec<String>,
 }
 
 /// Phase 1 of contest freezing with an explicit [`CheckStage`] (`Ready` or `Release`).
@@ -1720,19 +1734,30 @@ pub fn prepare_freeze_contest_with_stage(
 
     // Build the template archive so frozen snapshots reproduce even if workspace
     // defaults, templates, plugin bundles, assets, or `templates/preamble.typ` later change.
-    let mut plugin_archive_meta: Option<(String, String, String, Vec<String>)> = None;
+    let mut bundle_meta = ArchivedBundleMeta::default();
     let mut plugin_bundle_files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     let (eff_template, tpl_import_path, template_bytes, mut merged_opts) =
         if ws.has_contest_template(contest_id) {
             let rel = format!("contests/{contest_id}/template.typ");
-            let bytes = ws.read_bytes(&rel)?;
+            let parts = ws
+                .read_contest_template_bundle(contest_id)?
+                .into_snapshot_bundle();
+            if parts.entry.is_some() {
+                plugin_bundle_files = parts.bundle_files;
+                bundle_meta.entry = parts.entry;
+            }
             let opts = contest
                 .meta
                 .template_options
                 .get("local")
                 .cloned()
                 .unwrap_or_default();
-            ("local".to_owned(), format!("/{rel}"), Some(bytes), opts)
+            (
+                "local".to_owned(),
+                format!("/{rel}"),
+                parts.custom_template_bytes,
+                opts,
+            )
         } else {
             let eff = contest
                 .meta
@@ -1759,17 +1784,23 @@ pub fn prepare_freeze_contest_with_stage(
                 plugin_bundle_files = collect_plugin_bundle_files(mount)?;
                 let rel_font_dirs = relative_font_dirs(mount);
                 let import_path = format!("/plugins/{}/{}", mount.plugin_id, tpl_entry.entry);
-                plugin_archive_meta = Some((
-                    mount.plugin_id.clone(),
-                    mount.version.clone(),
-                    tpl_entry.entry.clone(),
-                    rel_font_dirs,
-                ));
+                bundle_meta = ArchivedBundleMeta {
+                    plugin_id: Some(mount.plugin_id.clone()),
+                    plugin_version: Some(mount.version.clone()),
+                    entry: Some(tpl_entry.entry.clone()),
+                    font_dirs: rel_font_dirs,
+                };
                 (eff, import_path, None, opts)
             } else {
                 let rel = format!("templates/{eff}.typ");
-                let bytes = ws.read_bytes(&rel)?;
-                (eff, format!("/{rel}"), Some(bytes), opts)
+                let parts = ws
+                    .read_workspace_template_bundle(&eff)?
+                    .into_snapshot_bundle();
+                if parts.entry.is_some() {
+                    plugin_bundle_files = parts.bundle_files;
+                    bundle_meta.entry = parts.entry;
+                }
+                (eff, format!("/{rel}"), parts.custom_template_bytes, opts)
             }
         };
     fold_legacy_contest_options(&contest.meta, &mut merged_opts);
@@ -1787,19 +1818,15 @@ pub fn prepare_freeze_contest_with_stage(
     );
 
     let preamble_bytes = ws.load_preamble().map(String::into_bytes);
-    let (plugin_id, plugin_version, entry, font_dirs) = match plugin_archive_meta {
-        Some((pid, ver, ent, fdirs)) => (Some(pid), Some(ver), Some(ent), fdirs),
-        None => (None, None, None, Vec::new()),
-    };
     let archive = SnapshotTemplateArchive {
         meta: SnapshotTemplateMeta {
             template: eff_template.clone(),
             has_custom_template: true,
             has_preamble: preamble_bytes.is_some(),
-            plugin_id,
-            plugin_version,
-            entry,
-            font_dirs,
+            plugin_id: bundle_meta.plugin_id,
+            plugin_version: bundle_meta.plugin_version,
+            entry: bundle_meta.entry,
+            font_dirs: bundle_meta.font_dirs,
             options: merged_opts,
         },
         custom_template_bytes: template_bytes,
@@ -1822,7 +1849,7 @@ pub fn prepare_freeze_contest_with_stage(
         && let Some(ed_tpl) = eff_editorial_explicit
         && ed_tpl != eff_template
     {
-        let mut ed_plugin_meta: Option<(String, String, String, Vec<String>)> = None;
+        let mut ed_meta = ArchivedBundleMeta::default();
         let mut ed_bundle_files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
         let mut ed_opts = ws
             .workspace_template_options()
@@ -1841,17 +1868,23 @@ pub fn prepare_freeze_contest_with_stage(
                 ed_bundle_files = collect_plugin_bundle_files(mount)?;
                 let rel_font_dirs = relative_font_dirs(mount);
                 let import_path = format!("/plugins/{}/{}", mount.plugin_id, tpl_entry.entry);
-                ed_plugin_meta = Some((
-                    mount.plugin_id.clone(),
-                    mount.version.clone(),
-                    tpl_entry.entry.clone(),
-                    rel_font_dirs,
-                ));
+                ed_meta = ArchivedBundleMeta {
+                    plugin_id: Some(mount.plugin_id.clone()),
+                    plugin_version: Some(mount.version.clone()),
+                    entry: Some(tpl_entry.entry.clone()),
+                    font_dirs: rel_font_dirs,
+                };
                 (import_path, None)
             } else {
                 let rel = format!("templates/{ed_tpl}.typ");
-                let bytes = ws.read_bytes(&rel)?;
-                (format!("/{rel}"), Some(bytes))
+                let parts = ws
+                    .read_workspace_template_bundle(&ed_tpl)?
+                    .into_snapshot_bundle();
+                if parts.entry.is_some() {
+                    ed_bundle_files = parts.bundle_files;
+                    ed_meta.entry = parts.entry;
+                }
+                (format!("/{rel}"), parts.custom_template_bytes)
             };
         fold_legacy_contest_options(&contest.meta, &mut ed_opts);
 
@@ -1864,19 +1897,15 @@ pub fn prepare_freeze_contest_with_stage(
             "ed-",
             &archive.assets,
         );
-        let (ed_pid, ed_pver, ed_entry, ed_fdirs) = match ed_plugin_meta {
-            Some((pid, ver, ent, fdirs)) => (Some(pid), Some(ver), Some(ent), fdirs),
-            None => (None, None, None, Vec::new()),
-        };
         Some(SnapshotTemplateArchive {
             meta: SnapshotTemplateMeta {
                 template: ed_tpl,
                 has_custom_template: true,
                 has_preamble: archive.meta.has_preamble,
-                plugin_id: ed_pid,
-                plugin_version: ed_pver,
-                entry: ed_entry,
-                font_dirs: ed_fdirs,
+                plugin_id: ed_meta.plugin_id,
+                plugin_version: ed_meta.plugin_version,
+                entry: ed_meta.entry,
+                font_dirs: ed_meta.font_dirs,
                 options: ed_opts,
             },
             custom_template_bytes: ed_tpl_bytes,
@@ -2302,16 +2331,11 @@ pub fn list_statement_and_editorial_templates(
         .collect()
 }
 
-/// Forks an existing workspace template `templates/<source_name>.typ` into a new
-/// workspace template `templates/<new_name>.typ`, returning the relative path.
+/// Forks an existing workspace template `templates/<source_name>.typ` (plus its optional
+/// companion directory `templates/<source_name>/`) into a new workspace template
+/// `templates/<new_name>.typ` (and `templates/<new_name>/`), returning the relative path.
 pub fn fork_template(ws: &Workspace, source_name: &str, new_name: &str) -> Result<String, Error> {
-    check_id(source_name)?;
-    check_id(new_name)?;
-    if !ws.has_custom_template(source_name) {
-        return Err(Error::NotFound(format!("template {source_name:?}")));
-    }
-    let bytes = ws.read_bytes(&format!("templates/{source_name}.typ"))?;
-    ws.fork_template(new_name, &bytes)
+    ws.fork_template_bundle(source_name, new_name)
 }
 
 /// Copies a mounted plugin template (`plugin:<plugin_id>/<template_id>`) into the workspace
@@ -3218,19 +3242,28 @@ pub fn prepare_freeze_trd(
     };
 
     // Build template archive so frozen snapshots reproduce even if workspace/plugin templates change.
-    let mut plugin_archive_meta: Option<(String, String, String, Vec<String>)> = None;
+    let mut bundle_meta = ArchivedBundleMeta::default();
     let mut plugin_bundle_files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     let (eff_template, tpl_import_path, template_bytes, mut merged_opts) =
         if ws.has_trd_template(trd_id) {
             let rel = format!("trds/{trd_id}/template.typ");
-            let bytes = ws.read_bytes(&rel)?;
+            let parts = ws.read_trd_template_bundle(trd_id)?.into_snapshot_bundle();
+            if parts.entry.is_some() {
+                plugin_bundle_files = parts.bundle_files;
+                bundle_meta.entry = parts.entry;
+            }
             let opts = trd
                 .meta
                 .template_options
                 .get("local")
                 .cloned()
                 .unwrap_or_default();
-            ("local".to_owned(), format!("/{rel}"), Some(bytes), opts)
+            (
+                "local".to_owned(),
+                format!("/{rel}"),
+                parts.custom_template_bytes,
+                opts,
+            )
         } else {
             let eff = trd
                 .meta
@@ -3256,23 +3289,30 @@ pub fn prepare_freeze_trd(
                 plugin_bundle_files = collect_plugin_bundle_files(mount)?;
                 let rel_font_dirs = relative_font_dirs(mount);
                 let import_path = format!("/plugins/{}/{}", mount.plugin_id, tpl_entry.entry);
-                plugin_archive_meta = Some((
-                    mount.plugin_id.clone(),
-                    mount.version.clone(),
-                    tpl_entry.entry.clone(),
-                    rel_font_dirs,
-                ));
+                bundle_meta = ArchivedBundleMeta {
+                    plugin_id: Some(mount.plugin_id.clone()),
+                    plugin_version: Some(mount.version.clone()),
+                    entry: Some(tpl_entry.entry.clone()),
+                    font_dirs: rel_font_dirs,
+                };
                 (eff, import_path, None, opts)
             } else {
                 let rel = format!("templates/{eff}.typ");
-                let bytes = if ws.has_custom_template(&eff) {
-                    ws.read_bytes(&rel)?
+                let tpl_bytes = if ws.has_custom_template(&eff) {
+                    let parts = ws
+                        .read_workspace_template_bundle(&eff)?
+                        .into_snapshot_bundle();
+                    if parts.entry.is_some() {
+                        plugin_bundle_files = parts.bundle_files;
+                        bundle_meta.entry = parts.entry;
+                    }
+                    parts.custom_template_bytes
                 } else if let Some(src) = xcpc_engine::preset_source(&eff) {
-                    src.as_bytes().to_vec()
+                    Some(src.as_bytes().to_vec())
                 } else {
                     return Err(Error::NotFound(format!("template {eff:?}")));
                 };
-                (eff, format!("/{rel}"), Some(bytes), opts)
+                (eff, format!("/{rel}"), tpl_bytes, opts)
             }
         };
 
@@ -3289,19 +3329,15 @@ pub fn prepare_freeze_trd(
     );
 
     let preamble_bytes = ws.load_preamble().map(String::into_bytes);
-    let (plugin_id, plugin_version, entry, font_dirs) = match plugin_archive_meta {
-        Some((pid, ver, ent, fdirs)) => (Some(pid), Some(ver), Some(ent), fdirs),
-        None => (None, None, None, Vec::new()),
-    };
     let archive = SnapshotTemplateArchive {
         meta: SnapshotTemplateMeta {
             template: eff_template,
             has_custom_template: true,
             has_preamble: preamble_bytes.is_some(),
-            plugin_id,
-            plugin_version,
-            entry,
-            font_dirs,
+            plugin_id: bundle_meta.plugin_id,
+            plugin_version: bundle_meta.plugin_version,
+            entry: bundle_meta.entry,
+            font_dirs: bundle_meta.font_dirs,
             options: merged_opts,
         },
         custom_template_bytes: template_bytes,
