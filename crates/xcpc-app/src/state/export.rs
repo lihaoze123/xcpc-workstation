@@ -41,6 +41,7 @@ impl State {
 
         // Compile (or reuse cached `Arc<Compiled>`) under `compiler` lock, then drop
         // the lock before PDF serialization and disk writes.
+        let cxx_override = self.cxx_override();
         let (compiled, doc_source) = {
             let mut compiler = self.render.compiler.lock().unwrap();
             compiler.sync_root(&ws);
@@ -55,10 +56,11 @@ impl State {
             } else {
                 compiler.cached = None;
                 *self.render.snapshot.lock().unwrap() = None;
-                let (compiled, doc, report) = match compiler.compile(&ws, request) {
-                    Ok(r) => r,
-                    Err(e) => return fail(e),
-                };
+                let (compiled, doc, report) =
+                    match compiler.compile(&ws, request, cxx_override.as_deref()) {
+                        Ok(r) => r,
+                        Err(e) => return fail(e),
+                    };
                 let (Some(compiled), Some(doc)) = (compiled.filter(|_| report.ok), doc) else {
                     return fail(first_error(&report).unwrap_or_default());
                 };

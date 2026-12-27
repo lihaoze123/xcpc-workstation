@@ -196,6 +196,7 @@ impl State {
         scale: f32,
         cancel: CancelToken<'_>,
     ) -> Result<(Arc<CachedCompile>, f64, xcpc_trace::SpanGuard), PreviewResult> {
+        let cxx_override = self.cxx_override();
         let mut compiler = self.render.compiler.lock().unwrap();
         if cancel.is_cancelled() {
             return Err(PreviewResult::default());
@@ -222,7 +223,7 @@ impl State {
         let compile_ms = if cache_hit {
             0.0
         } else {
-            self.compile_fresh_preview(&mut compiler, ws, request, rev)?
+            self.compile_fresh_preview(&mut compiler, ws, request, cxx_override.as_deref(), rev)?
         };
         if cancel.is_cancelled() {
             return Err(PreviewResult {
@@ -239,6 +240,7 @@ impl State {
         compiler: &mut super::CompilerState,
         ws: &Workspace,
         request: &PreviewRequest,
+        cxx_override: Option<&Path>,
         rev: u64,
     ) -> Result<f64, PreviewResult> {
         // Clear stale cache & snapshot before mutating `compiler.engine` so `locate_click`
@@ -247,7 +249,7 @@ impl State {
         *self.render.snapshot.lock().unwrap() = None;
 
         let start = Instant::now();
-        let compiled = compiler.compile(ws, request);
+        let compiled = compiler.compile(ws, request, cxx_override);
         let elapsed = start.elapsed().as_secs_f64() * 1000.0;
         let (compiled, doc, report) = match compiled {
             Ok(r) => r,

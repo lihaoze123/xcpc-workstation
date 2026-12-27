@@ -5901,3 +5901,125 @@ fn practice_meta_compile_overrides_and_env_setup_sync() {
     assert!(cleared.get("extra_flags").is_none());
     assert!(cleared.get("use_pch").is_none());
 }
+
+#[test]
+fn desktop_snippet_status_and_strict_trd_freeze_use_cxx_override() {
+    let tc = xcpc_judge::detect_toolchain(None);
+    let Some(compiler_a) = tc.active else {
+        return;
+    };
+    let wrapper_dir = TempDir::new("desktop-cxx-wrapper");
+    let custom_cxx: std::path::PathBuf =
+        if let Some(other) = tc.compilers.iter().find(|c| c.path != compiler_a.path) {
+            std::path::PathBuf::from(&other.path)
+        } else {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let p = wrapper_dir.0.join("custom-desktop-cxx");
+                std::fs::write(
+                    &p,
+                    format!("#!/bin/sh\nexec \"{}\" \"$@\"\n", compiler_a.path),
+                )
+                .unwrap();
+                let mut perms = std::fs::metadata(&p).unwrap().permissions();
+                perms.set_mode(0o755);
+                std::fs::set_permissions(&p, perms).unwrap();
+                p
+            }
+            #[cfg(not(unix))]
+            {
+                return;
+            }
+        };
+
+    let data = TempDir::new("desktop-trd-cxx-data");
+    let ws_dir = TempDir::new("desktop-trd-cxx-ws");
+    let ws = xcpc_storage::init_workspace(&ws_dir.0).unwrap();
+    let meta = xcpc_domain::SnippetMeta {
+        title: "Custom Compiler Snippet".into(),
+        verify: vec![xcpc_domain::SnippetVerifySpec::SelfTest {
+            file: "verify.cpp".into(),
+        }],
+        ..Default::default()
+    };
+    ws.create_snippet(
+        "add-one",
+        &meta,
+        Some("#pragma once\ninline int add_one(int x) { return x + 1; }\n"),
+        None,
+    )
+    .unwrap();
+    ws.write(
+        "snippets/add-one/verify.cpp",
+        b"#include <cassert>\n#include \"code.hpp\"\nint main() { assert(add_one(41) == 42); return 0; }\n",
+    )
+    .unwrap();
+    ws.compose_trd(
+        "custom-trd",
+        &[xcpc_domain::TrdChapter {
+            title: "Basics".into(),
+            items: vec!["add-one".into()],
+        }],
+        None,
+    )
+    .unwrap();
+
+    let state =
+        crate::state::State::new_with_sources(Some(data.0.clone()), Some(&ws_dir.0), &ws_dir.0);
+    let updated = state.set_cxx_override(Some(custom_cxx.display().to_string()));
+    assert!(
+        updated.error.is_none(),
+        "set_cxx_override failed: {:?}",
+        updated.error
+    );
+
+    let mut opts = state.snippet_verify_options(false);
+    let cache_dir = TempDir::new("desktop-trd-cxx-cache");
+    opts.cache_dir = Some(cache_dir.0.clone());
+    let verified = xcpc_judge::verify_snippet(&ws, "add-one", &opts).unwrap();
+    assert_eq!(verified.status, xcpc_domain::SnippetVerifyStatus::Passed);
+
+    // All Desktop status readers must report Passed and zero preflight warnings.
+    let list = report(&state.list_snippets_json());
+    let snip_entry = list["snippets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["slug"] == "add-one")
+        .expect("add-one in list");
+    assert_eq!(snip_entry["status"], "passed");
+
+    let detail = report(&state.load_snippet_json("add-one"));
+    assert_eq!(detail["status"], "passed");
+
+    let trd_detail = report(&state.load_trd_json("custom-trd"));
+    assert_eq!(trd_detail["preflight"].as_array().unwrap().len(), 0);
+
+    let preflight = report(&state.preflight_trd_json("custom-trd"));
+    assert_eq!(preflight["issues"].as_array().unwrap().len(), 0);
+
+    // Strict freeze must succeed with the matching cxx_override.
+    let frozen = state.freeze_trd("custom-trd", true);
+    assert!(
+        frozen.ok,
+        "strict freeze_trd with matching cxx_override should succeed, got: {:?} ({:?})",
+        frozen.error, frozen.code
+    );
+
+    // Unfreeze and switch cxx_override back to default compiler -> snippet becomes Stale and blocks strict freeze.
+    let unfrozen = state.unfreeze_trd("custom-trd");
+    assert!(unfrozen.ok);
+    let switched = state.set_cxx_override(Some(compiler_a.path.clone()));
+    assert!(switched.error.is_none());
+
+    let stale_detail = report(&state.load_snippet_json("add-one"));
+    assert_eq!(stale_detail["status"], "stale");
+
+    let blocked = state.freeze_trd("custom-trd", true);
+    assert!(
+        !blocked.ok,
+        "strict freeze_trd must be blocked after switching cxx_override"
+    );
+    assert_eq!(blocked.code.as_deref(), Some("trd_freeze_blocked"));
+}

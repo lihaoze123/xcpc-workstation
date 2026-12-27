@@ -91,7 +91,7 @@ All commands below work globally without a workspace. When invoked inside a work
 | `xcpc snippet show <slug>` | Show snippet details, dependencies, reverse references, cumulative short hash, and latest verification report |
 | `xcpc snippet new <slug>` | Create a new Algorithm Snippet. Supports `--title`, `--tag`, `--time`, `--space`, `--description`, `--formula-only` |
 | `xcpc snippet delete <slug>` | Delete a snippet directory (`--yes` skips confirmation) |
-| `xcpc snippet verify [slug]` | Verify a single snippet, downstream dependents (`--cascade`), or the entire library (`--all`). Supports `-j/--jobs <N>`, `--force` (ignore cache and re-run); writes verification reports to `.xcpc/snippet-verify/<slug>.json` and is rejected under `--read-only` |
+| `xcpc snippet verify [slug]` | Verify a single snippet, downstream dependents (`--cascade`), or the entire library (`--all`). Supports `--compiler <PATH>`, `-j/--jobs <N>`, `--force` (ignore cache and re-run); writes verification reports to `.xcpc/snippet-verify/<slug>.json` and is rejected under `--read-only` |
 | `xcpc trd list` | List all Team Reference Documents under `trds/` |
 | `xcpc trd show <id>` | Inspect TRD chapter layout, finalized status, and preflight diagnostics |
 | `xcpc trd compose <id> [SLUG...]` | Compose TRD chapters (`--chapter "Chapter Name:slug1,slug2"`, repeatable) and metadata (`--name`, `--author`, `--date`, `--template <trd-compact\|trd-book\|...>`) |

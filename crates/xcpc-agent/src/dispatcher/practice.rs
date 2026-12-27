@@ -181,16 +181,9 @@ fn parse_cpp_std(raw: Option<&str>) -> Result<CppStd, String> {
     }
 }
 
-fn read_prefs_cxx_override() -> Option<PathBuf> {
+pub(super) fn read_prefs_cxx_override() -> Option<PathBuf> {
     let data_dir = xcpc_sync::default_data_dir()?;
-    let raw = std::fs::read_to_string(data_dir.join("prefs.json")).ok()?;
-    let parsed: Value = serde_json::from_str(&raw).ok()?;
-    let trimmed = parsed.get("cxxOverride")?.as_str()?.trim();
-    if trimmed.is_empty() {
-        None
-    } else {
-        Some(PathBuf::from(trimmed))
-    }
+    xcpc_app::prefs::load_cxx_override(Some(&data_dir))
 }
 
 fn resolve_cxx_override(explicit: Option<&str>) -> Option<PathBuf> {

@@ -59,7 +59,10 @@ impl ToolDispatcher {
             .ws
             .list_snippet_summaries()
             .map_err(|e| fail(e.code(), e.to_string()))?;
-        let statuses = xcpc_judge::all_snippet_verify_statuses(&self.ws).unwrap_or_default();
+        let cxx_override = super::practice::read_prefs_cxx_override();
+        let statuses =
+            xcpc_judge::all_snippet_verify_statuses_with_cxx(&self.ws, cxx_override.as_deref())
+                .unwrap_or_default();
 
         let items: Vec<Value> = summaries
             .into_iter()
@@ -125,7 +128,9 @@ impl ToolDispatcher {
             .ws
             .load_snippet(&slug)
             .map_err(|e| fail(e.code(), e.to_string()))?;
-        let verify_status = xcpc_judge::snippet_verify_status(&self.ws, &slug);
+        let cxx_override = super::practice::read_prefs_cxx_override();
+        let verify_status =
+            xcpc_judge::snippet_verify_status_with_cxx(&self.ws, &slug, cxx_override.as_deref());
         let verify_report = xcpc_judge::load_snippet_verify_report(&self.ws, &slug);
         Ok(structured(json!({
             "ok": true,
@@ -158,7 +163,9 @@ impl ToolDispatcher {
         let statuses = if trd.meta.frozen {
             BTreeMap::new()
         } else {
-            xcpc_judge::all_snippet_verify_statuses(&self.ws).unwrap_or_default()
+            let cxx_override = super::practice::read_prefs_cxx_override();
+            xcpc_judge::all_snippet_verify_statuses_with_cxx(&self.ws, cxx_override.as_deref())
+                .unwrap_or_default()
         };
         let preflight = self
             .ws
@@ -260,6 +267,7 @@ impl ToolDispatcher {
         }
 
         let opts = SnippetVerifyOptions {
+            cxx_override: super::practice::read_prefs_cxx_override(),
             jobs,
             force,
             ..Default::default()
@@ -449,7 +457,10 @@ impl ToolDispatcher {
             .ws
             .compose_trd(&id, &chapters, Some(&patch))
             .map_err(|e| fail(e.code(), e.to_string()))?;
-        let statuses = xcpc_judge::all_snippet_verify_statuses(&self.ws).unwrap_or_default();
+        let cxx_override = super::practice::read_prefs_cxx_override();
+        let statuses =
+            xcpc_judge::all_snippet_verify_statuses_with_cxx(&self.ws, cxx_override.as_deref())
+                .unwrap_or_default();
         let preflight = self
             .ws
             .preflight_trd(&id, &statuses)
@@ -477,7 +488,10 @@ impl ToolDispatcher {
         let strict = opt_bool(args, "strict")
             .map_err(|m| fail("invalid_arguments", m))?
             .unwrap_or(false);
-        let statuses = xcpc_judge::all_snippet_verify_statuses(&self.ws).unwrap_or_default();
+        let cxx_override = super::practice::read_prefs_cxx_override();
+        let statuses =
+            xcpc_judge::all_snippet_verify_statuses_with_cxx(&self.ws, cxx_override.as_deref())
+                .unwrap_or_default();
 
         let (result, report) =
             publish::freeze_trd_with_pdf(&self.ws, &mut self.engine, &id, strict, &statuses)
