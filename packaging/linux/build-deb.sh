@@ -31,6 +31,7 @@ trap 'rm -rf "$stage"' EXIT
 root="$stage/pkg"
 install -dm755 \
   "$root/DEBIAN" \
+  "$root/etc/apparmor.d" \
   "$root/opt/xcpc-workstation" \
   "$root/usr/bin" \
   "$root/usr/share/applications" \
@@ -43,6 +44,29 @@ cat > "$root/usr/bin/xcpc-workstation" <<EOF
 exec "/opt/xcpc-workstation/$runner_name" "\$@"
 EOF
 chmod 755 "$root/usr/bin/xcpc-workstation"
+
+apparmor_template=$(cat "$repo_root/packaging/linux/xcpc-workstation.apparmor")
+printf '%s\n' "${apparmor_template//@RUNNER_NAME@/$runner_name}" \
+  > "$root/etc/apparmor.d/xcpc-workstation"
+chmod 644 "$root/etc/apparmor.d/xcpc-workstation"
+
+cat > "$root/DEBIAN/conffiles" <<'EOF'
+/etc/apparmor.d/xcpc-workstation
+EOF
+
+cat > "$root/DEBIAN/postinst" <<'EOF'
+#!/bin/sh
+set -e
+
+if [ "$1" = "configure" ] && \
+   command -v apparmor_parser >/dev/null 2>&1 && \
+   [ -d /sys/kernel/security/apparmor ] && \
+   [ -e /etc/apparmor.d/abi/4.0 ] && \
+   [ -f /etc/apparmor.d/xcpc-workstation ]; then
+  apparmor_parser -r -T -W /etc/apparmor.d/xcpc-workstation || true
+fi
+EOF
+chmod 755 "$root/DEBIAN/postinst"
 
 install -Dm644 \
   "$repo_root/packaging/linux/dev.xcpc.workstation.desktop" \
@@ -66,7 +90,7 @@ install -Dm644 \
   "$repo_root/LICENSE" \
   "$root/usr/share/doc/xcpc-workstation/copyright"
 
-installed_size=$(du -sk "$root/opt" "$root/usr" | awk '{s+=$1} END {print s}')
+installed_size=$(du -sk "$root/opt" "$root/usr" "$root/etc" | awk '{s+=$1} END {print s}')
 
 cat > "$root/DEBIAN/control" <<EOF
 Package: xcpc-workstation

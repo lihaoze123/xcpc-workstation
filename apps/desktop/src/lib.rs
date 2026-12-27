@@ -7,6 +7,7 @@
 
 mod gpu_preview;
 mod linux_chrome;
+mod linux_webview;
 mod page_image;
 mod types;
 
@@ -23,7 +24,7 @@ use xcpc_app::CancelToken;
 use xcpc_storage::Workspace;
 
 pub use crate::page_image::{PageImage, PageImageProps};
-pub use crate::types::CliStatusJs;
+pub use crate::types::{CliStatusJs, WebviewSandboxStatusJs};
 pub use xcpc_app::{
     AboutInfoJs, ActionResult, AddedTestResultJs, AdoptSolutionResultJs, AggregatedRepoPluginJs,
     AppPrefsJs, AssetReferenceJs, BatchDeleteItemJs, BatchDeleteResultJs, BatchExportRequestJs,
@@ -109,6 +110,12 @@ impl Preview {
     /// Syncs Linux GTK4 overlaid window-control ink color with the active light/dark theme.
     pub fn set_window_chrome_dark(dark: bool) {
         linux_chrome::set_window_chrome_dark(dark);
+    }
+
+    /// Probes whether the platform WebView sandbox (Linux WebKitGTK bubblewrap) can launch
+    /// safely without triggering a fatal `bwrap` / `dbus-proxy` abort.
+    pub fn webview_sandbox_status() -> WebviewSandboxStatusJs {
+        linux_webview::webview_sandbox_status()
     }
 
     /// Returns raw font file bytes for JetBrains Mono (Regular, Medium, Bold, Italic,

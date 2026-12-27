@@ -6,6 +6,11 @@ import { inGetMoreScope, type ExtensionRow } from "./extensionCatalog";
 import { getMoreRowAction, getMoreTitleKey } from "./GetMoreModal";
 import { languagePref } from "./i18n";
 import type { ExtendedPluginSummary } from "./OjAccountsCard";
+import {
+  checkWebViewSandbox,
+  webLoginSandboxMessage,
+  webLoginSandboxMessageKey,
+} from "./ojWebSession";
 import { spaceName, windowTitle } from "./logic";
 import {
   activeToolPayload,
@@ -458,5 +463,40 @@ describe("Phase 9D-3b the shared「获取更多」dialog", () => {
     expect(app.layout("id:get-more-enable-calc-disabled")).not.toBeNull();
     expect(app.layout("id:get-more-row-feed-pack")).toBeNull();
     expect(app.layout("id:get-more-list")!.height).toBe(feedHeight);
+  });
+
+  test("WebView sandbox pre-flight probe and bilingual restriction messages work cleanly", () => {
+    const status = checkWebViewSandbox();
+    expect(typeof status.available).toBe("boolean");
+    expect(typeof status.reason).toBe("string");
+    expect(typeof status.detail).toBe("string");
+
+    const prevLang = languagePref();
+    try {
+      const appArmorStatus = {
+        available: false,
+        reason: "apparmor_userns",
+        detail: "bwrap: setting up uid map: Permission denied",
+      };
+      const genericStatus = {
+        available: false,
+        reason: "userns_restricted",
+        detail: "bwrap exited with code 1",
+      };
+      expect(webLoginSandboxMessageKey(appArmorStatus)).toBe("oj.accounts.webLoginSandboxAppArmor");
+      expect(webLoginSandboxMessageKey(genericStatus)).toBe("oj.accounts.webLoginSandboxRestricted");
+
+      languagePref.set("zh-CN");
+      expect(webLoginSandboxMessage(appArmorStatus)).toContain("AppArmor");
+      expect(webLoginSandboxMessage(appArmorStatus)).toContain("Cookie");
+      expect(webLoginSandboxMessage(genericStatus)).toContain("Cookie");
+
+      languagePref.set("en");
+      expect(webLoginSandboxMessage(appArmorStatus)).toContain("AppArmor");
+      expect(webLoginSandboxMessage(appArmorStatus)).toContain("Cookie");
+      expect(webLoginSandboxMessage(genericStatus)).toContain("Cookie");
+    } finally {
+      languagePref.set(prevLang);
+    }
   });
 });
