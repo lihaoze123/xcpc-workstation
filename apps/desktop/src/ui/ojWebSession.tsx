@@ -16,7 +16,11 @@
 
 import { cleanup, effect, signal, Text, View, WebView, type WebViewRef } from "nsh";
 import { isAvailable as desktopAvailable, Window, type WindowRef } from "nsh/desktop";
-import type { WebFetchRequestJs } from "xcpc-workstation/native";
+import {
+  Preview,
+  type WebFetchRequestJs,
+  type WebviewSandboxStatusJs,
+} from "xcpc-workstation/native";
 import { t } from "./i18n";
 import { Btn } from "./kit";
 import { cachedPluginsOverview, preview } from "./store";
@@ -137,6 +141,35 @@ function normalizeOrigin(rawUrl: string): string | null {
 
 export function effectiveWebLoginOrigin(webLogin: OjWebLoginSpec): string | null {
   return normalizeOrigin(webLogin.origin || webLogin.login_url);
+}
+
+/**
+ * Checks whether the platform WebView sandbox (Linux WebKitGTK bubblewrap) can launch
+ * safely without aborting the process.
+ */
+export function checkWebViewSandbox(): WebviewSandboxStatusJs {
+  try {
+    if (typeof Preview.webviewSandboxStatus === "function") {
+      return Preview.webviewSandboxStatus();
+    }
+  } catch {
+    // Fall through to available when running in a stubbed environment.
+  }
+  return { available: true, reason: "", detail: "" };
+}
+
+/** I18n key explaining why the WebView sandbox is unavailable for OJ web sign-in. */
+export function webLoginSandboxMessageKey(
+  status: WebviewSandboxStatusJs,
+): "oj.accounts.webLoginSandboxAppArmor" | "oj.accounts.webLoginSandboxRestricted" {
+  return status.reason === "apparmor_userns"
+    ? "oj.accounts.webLoginSandboxAppArmor"
+    : "oj.accounts.webLoginSandboxRestricted";
+}
+
+/** Localized explanation when WebView sandbox is unavailable for OJ web sign-in. */
+export function webLoginSandboxMessage(status: WebviewSandboxStatusJs): string {
+  return t(webLoginSandboxMessageKey(status));
 }
 
 // ── Hidden same-origin WebView fetch proxy ───────────────────────────────────
@@ -269,6 +302,19 @@ async function handleWebFetchRequest(req: WebFetchRequestJs): Promise<void> {
     preview.resolveWebFetchRequest(req.id, false, 0, "{}", "", null, `invalid url: ${req.url}`);
     return;
   }
+  const sandbox = checkWebViewSandbox();
+  if (!sandbox.available) {
+    preview.resolveWebFetchRequest(
+      req.id,
+      false,
+      0,
+      "{}",
+      "",
+      null,
+      webLoginSandboxMessage(sandbox),
+    );
+    return;
+  }
   const ref = await waitForOriginWebView(origin, Math.min(12_000, Math.max(4_000, req.timeoutMs)));
   if (!ref) {
     preview.resolveWebFetchRequest(
@@ -341,6 +387,7 @@ export function OjWebFetchProxyHost() {
   }
 
   const activeOrigins = (): string[] => {
+    if (!checkWebViewSandbox().available) return [];
     const set = new Set<string>(extraProxyOrigins());
     const ov = cachedPluginsOverview();
     if (ov) {
@@ -424,6 +471,7 @@ const openLoginWindows = new Map<string, WindowRef>();
 /** Opens (or focuses) an independent desktop WebView login window for an OJ plugin. */
 export function openOjWebLoginWindow(opts: OpenOjWebLoginOptions): boolean {
   if (!desktopAvailable) return false;
+  if (!checkWebViewSandbox().available) return false;
   const rawOrigin = effectiveWebLoginOrigin(opts.webLogin);
   if (!rawOrigin) return false;
   const origin: string = rawOrigin;

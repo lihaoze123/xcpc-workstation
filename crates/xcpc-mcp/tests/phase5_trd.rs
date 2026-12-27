@@ -707,3 +707,106 @@ fn mcp_snippet_and_trd_tools_use_cxx_override() {
         "stale"
     );
 }
+
+#[test]
+fn cli_read_only_bundle_rejects_in_workspace_and_allows_external_output() {
+    let dir = tempfile::tempdir().unwrap();
+    init_example_workspace(dir.path()).unwrap();
+    let ws = dir.path();
+
+    // 1. Direct path inside read-only workspace is rejected with `read_only` and writes no file.
+    let in_ws_out = ws.join("bundled-ro.cpp");
+    let (code, err) = run_json(
+        ws,
+        &[
+            "--read-only",
+            "bundle",
+            "--snippet",
+            "modint",
+            "-o",
+            in_ws_out.to_str().unwrap(),
+        ],
+    );
+    assert_ne!(code, 0, "expected non-zero exit: {err}");
+    assert_eq!(err["ok"], false, "{err}");
+    assert_eq!(err["error"]["code"], "read_only", "{err}");
+    assert!(
+        !in_ws_out.exists(),
+        "must not write output inside read-only workspace"
+    );
+
+    // 2. Non-existent nested path inside read-only workspace must not create parent dirs either.
+    let nested_dir = ws.join("nested-ro-dir");
+    let nested_out = nested_dir.join("bundled.cpp");
+    let (code, err) = run_json(
+        ws,
+        &[
+            "--read-only",
+            "bundle",
+            "--snippet",
+            "modint",
+            "-o",
+            nested_out.to_str().unwrap(),
+        ],
+    );
+    assert_ne!(code, 0, "expected non-zero exit: {err}");
+    assert_eq!(err["error"]["code"], "read_only", "{err}");
+    assert!(
+        !nested_dir.exists(),
+        "must not create parent directory inside read-only workspace"
+    );
+
+    // 3. Explicit external output path outside the read-only workspace succeeds.
+    let external_dir = tempfile::tempdir().unwrap();
+    let external_out = external_dir.path().join("exports/bundled-ext.cpp");
+    let (code, ok) = run_json(
+        ws,
+        &[
+            "--read-only",
+            "bundle",
+            "--snippet",
+            "modint",
+            "-o",
+            external_out.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(code, 0, "expected external bundle export to succeed: {ok}");
+    assert_eq!(ok["ok"], true, "{ok}");
+    assert!(external_out.is_file(), "external output file must exist");
+    let content = fs::read_to_string(&external_out).unwrap();
+    assert!(
+        content.contains("struct ModInt"),
+        "bundled file must contain snippet code: {content}"
+    );
+}
+
+#[test]
+fn mcp_read_only_blocks_verify_snippet_and_advertises_read_only_hint_false() {
+    let dir = tempfile::tempdir().unwrap();
+    init_example_workspace(dir.path()).unwrap();
+    let ws = dir.path();
+
+    let mut ro = McpClient::spawn(ws, true);
+
+    // 1. tools/list reports readOnlyHint: false for verify_snippet.
+    let list = ro.request("tools/list", json!({}));
+    let tools = list["result"]["tools"].as_array().unwrap();
+    let verify_tool = tools
+        .iter()
+        .find(|t| t["name"] == "verify_snippet")
+        .expect("verify_snippet must be listed");
+    assert_eq!(verify_tool["annotations"]["readOnlyHint"], false);
+    assert_eq!(verify_tool["annotations"]["destructiveHint"], false);
+    assert_eq!(verify_tool["annotations"]["idempotentHint"], true);
+
+    // 2. --read-only mcp rejects verify_snippet upfront with `read_only` and writes no report.
+    let reply = ro.call_tool("verify_snippet", json!({ "slug": "modint" }));
+    assert_eq!(reply["result"]["isError"], true, "{reply}");
+    let err_text = reply["result"]["content"][0]["text"].as_str().unwrap();
+    let err_json: Value = serde_json::from_str(err_text).expect("valid error JSON");
+    assert_eq!(err_json["code"], "read_only", "{reply}");
+    assert!(
+        !ws.join(".xcpc/snippet-verify").exists(),
+        "verify_snippet must not create snippet-verify directory under --read-only"
+    );
+}

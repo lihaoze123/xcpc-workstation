@@ -2,8 +2,8 @@
 //!
 //! Security boundary:
 //! - `bundle_code` is strictly sandboxed to workspace paths or snippet slugs (never arbitrary host paths).
-//! - `verify_snippet` runs verification and returns structured results + timings; never edits source files.
-//! - Write tools (`write_snippet`, `compose_trd`, `freeze_trd`) are strictly `--read-only` gated.
+//! - `verify_snippet` runs verification, persists `.xcpc/snippet-verify/<slug>.json`, and is `--read-only` gated; never edits source files.
+//! - Write tools (`verify_snippet`, `write_snippet`, `compose_trd`, `freeze_trd`) are strictly `--read-only` gated.
 //! - Unfreezing a TRD is NEVER exposed over MCP (human-only via GUI or `xcpc trd unfreeze`).
 
 use std::collections::BTreeMap;
@@ -238,6 +238,10 @@ impl ToolDispatcher {
             "verify_snippet",
         )
         .map_err(|m| fail("invalid_arguments", m))?;
+
+        if self.ws.is_read_only() {
+            return Err(fail("read_only", "workspace is read-only"));
+        }
 
         let slug = opt_str(args, "slug").map_err(|m| fail("invalid_arguments", m))?;
         let cascade = opt_bool(args, "cascade")
@@ -583,7 +587,7 @@ pub(crate) fn trd_tools() -> Value {
                 },
                 "additionalProperties": false,
             },
-            "annotations": { "readOnlyHint": true },
+            "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true },
         },
         {
             "name": "write_snippet",

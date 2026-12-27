@@ -64,6 +64,13 @@ fn opt_u64(args: &Map<String, Value>, key: &str) -> Result<Option<u64>, String> 
 }
 
 impl ToolDispatcher {
+    /// Open the local Info Hub database in SQLite read-only mode (or an empty in-memory DB if
+    /// absent) so read-only MCP queries never mutate `info.db` or create WAL/schema files.
+    pub(crate) fn open_info_service(&self) -> Result<InfoService, ToolErr> {
+        let db_path = resolve_info_db_path()?;
+        InfoService::open_read_only_or_empty(&db_path).map_err(|e| fail("db", e.to_string()))
+    }
+
     pub(crate) fn tool_info_list_sources(
         &mut self,
         args: &Map<String, Value>,
@@ -91,7 +98,7 @@ impl ToolDispatcher {
         if !db_path.exists() {
             return Ok(structured(json!({ "sources": [] })));
         }
-        let svc = InfoService::open(&db_path).map_err(|e| fail("db", e.to_string()))?;
+        let svc = self.open_info_service()?;
         let sources = svc
             .list_sources(kind, enabled_only)
             .map_err(|e| fail("db", e.to_string()))?;
@@ -131,7 +138,7 @@ impl ToolDispatcher {
         if !db_path.exists() {
             return Ok(structured(json!({ "items": [] })));
         }
-        let svc = InfoService::open(&db_path).map_err(|e| fail("db", e.to_string()))?;
+        let svc = self.open_info_service()?;
         let items = svc
             .list_items(&FeedQuery {
                 source_id,
@@ -157,7 +164,7 @@ impl ToolDispatcher {
         if !db_path.exists() {
             return Err(fail("not_found", format!("item not found: {id}")));
         }
-        let svc = InfoService::open(&db_path).map_err(|e| fail("db", e.to_string()))?;
+        let svc = self.open_info_service()?;
         let item = svc
             .get_item(&id)
             .map_err(|e| fail("db", e.to_string()))?
@@ -194,7 +201,7 @@ impl ToolDispatcher {
                 "categories": empty.categories,
             })));
         }
-        let svc = InfoService::open(&db_path).map_err(|e| fail("db", e.to_string()))?;
+        let svc = self.open_info_service()?;
         let nav = svc
             .list_nav(&NavQuery {
                 category,
@@ -250,7 +257,7 @@ impl ToolDispatcher {
         if !db_path.exists() {
             return Ok(structured(json!({ "contests": [] })));
         }
-        let svc = InfoService::open(&db_path).map_err(|e| fail("db", e.to_string()))?;
+        let svc = self.open_info_service()?;
         let contests = svc
             .list_board_contests(&BoardContestQuery {
                 source_id,
@@ -325,7 +332,7 @@ impl ToolDispatcher {
                 format!("board contest not found: {contest_id}"),
             ));
         }
-        let svc = InfoService::open(&db_path).map_err(|e| fail("db", e.to_string()))?;
+        let svc = self.open_info_service()?;
         let summary = svc
             .get_board_contest_meta(&contest_id)
             .map_err(|e| fail("db", e.to_string()))?
@@ -440,7 +447,7 @@ impl ToolDispatcher {
         });
 
         let standings = if db_path.exists() {
-            let svc = InfoService::open(&db_path).map_err(|e| fail("db", e.to_string()))?;
+            let svc = self.open_info_service()?;
             match svc.compute_vp_standings_from_session(
                 &session,
                 &runs,
@@ -728,7 +735,7 @@ impl ToolDispatcher {
         if !db_path.exists() {
             return Ok(structured(json!({ "hits": [] })));
         }
-        let svc = InfoService::open(&db_path).map_err(|e| fail("db", e.to_string()))?;
+        let svc = self.open_info_service()?;
         let hits = svc
             .wiki_search(&WikiSearchQuery {
                 query,
@@ -755,7 +762,7 @@ impl ToolDispatcher {
                 format!("wiki document not found: {doc_uid}"),
             ));
         }
-        let svc = InfoService::open(&db_path).map_err(|e| fail("db", e.to_string()))?;
+        let svc = self.open_info_service()?;
         let toc = svc.wiki_get_toc(&doc_uid).map_err(wiki_tool_err)?;
         Ok(structured(
             serde_json::to_value(&toc).expect("serializable"),
@@ -796,7 +803,7 @@ impl ToolDispatcher {
                 format!("wiki document not found: {doc_uid}"),
             ));
         }
-        let svc = InfoService::open(&db_path).map_err(|e| fail("db", e.to_string()))?;
+        let svc = self.open_info_service()?;
         let section = svc
             .wiki_get_section(
                 &doc_uid,
@@ -822,7 +829,7 @@ impl ToolDispatcher {
 
         let db_path = resolve_info_db_path()?;
         let docs = if db_path.exists() {
-            let svc = InfoService::open(&db_path).map_err(|e| fail("db", e.to_string()))?;
+            let svc = self.open_info_service()?;
             let res = svc
                 .wiki_resolve_skill(&skill_node_id)
                 .map_err(wiki_tool_err)?;

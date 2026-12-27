@@ -11,3 +11,10 @@ pub struct CliStatusJs {
     pub needs_update: bool,
     pub snippet: String,
 }
+
+#[derive(Debug, Clone, Default, JsObject)]
+pub struct WebviewSandboxStatusJs {
+    pub available: bool,
+    pub reason: String,
+    pub detail: String,
+}

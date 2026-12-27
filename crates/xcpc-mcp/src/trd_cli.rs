@@ -482,24 +482,10 @@ pub(crate) fn run_bundle(
         unreachable!()
     };
 
-    let mut written_to: Option<String> = None;
-    if let Some(out_path) = out {
-        if let Some(parent) = out_path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            std::fs::create_dir_all(parent).map_err(|e| Fatal {
-                code: "io",
-                message: format!("failed to create directory {}: {e}", parent.display()),
-                human: None,
-                exit_code: 2,
-            })?;
-        }
-        std::fs::write(out_path, result.code.as_bytes()).map_err(|e| Fatal {
-            code: "io",
-            message: format!("failed to write {}: {e}", out_path.display()),
-            human: None,
-            exit_code: 2,
-        })?;
-        written_to = Some(out_path.display().to_string());
-    }
+    let written_to = match out {
+        Some(out_path) => Some(write_explicit_file(&ws, out_path, result.code.as_bytes())?),
+        None => None,
+    };
 
     let mut copied = false;
     if copy {

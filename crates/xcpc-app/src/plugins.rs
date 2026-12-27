@@ -9,8 +9,8 @@ use std::str::FromStr;
 
 use base64::Engine as _;
 use xcpc_domain::{
-    LocalizedText, ProblemSheetDef, ProblemSheetItemDef, ProblemSheetSectionDef, ProblemSource,
-    SkillManualStatus,
+    Language, LocalizedText, Problem, ProblemMeta, ProblemSheetDef, ProblemSheetItemDef,
+    ProblemSheetSectionDef, ProblemSource, SkillManualStatus,
 };
 use xcpc_plugin::{
     CommandContext, CreateProblemInput, DraftSample, ExportContext, HostContext, ImportFileInput,
@@ -2670,20 +2670,49 @@ pub enum ExportPdfSource {
     None,
     /// Attach pre-compiled base64-encoded PDF bytes (e.g. live-compiled by CLI `--with-pdf`).
     Provided(String),
-    /// Look up a cached PDF at `<workspace>/build/<id>.pdf` if present (desktop exporter path).
+    /// Look up a cached PDF if present (desktop exporter path):
+    /// `<workspace>/contests/<id>/snapshot/<id>.pdf` for frozen contests,
+    /// or `<workspace>/build/<id>.pdf` otherwise.
     CachedBuildFile,
 }
 
-fn resolve_export_pdf_base64(ws: &Workspace, id: &str, pdf: ExportPdfSource) -> Option<String> {
+fn resolve_export_pdf_base64(cached_path: &Path, pdf: ExportPdfSource) -> Option<String> {
     match pdf {
         ExportPdfSource::None => None,
         ExportPdfSource::Provided(b64) => Some(b64),
-        ExportPdfSource::CachedBuildFile => {
-            let pdf_path = ws.root().join("build").join(format!("{id}.pdf"));
-            std::fs::read(&pdf_path)
-                .ok()
-                .map(|b| base64::engine::general_purpose::STANDARD.encode(b))
-        }
+        ExportPdfSource::CachedBuildFile => std::fs::read(cached_path)
+            .ok()
+            .map(|b| base64::engine::general_purpose::STANDARD.encode(b)),
+    }
+}
+
+fn problem_to_export_context(
+    problem: Problem,
+    effective_meta: ProblemMeta,
+    language: Language,
+    pdf_base64: Option<String>,
+) -> ExportContext {
+    let metadata = serde_json::to_value(&effective_meta).unwrap_or_else(|_| serde_json::json!({}));
+    let statement_md = problem.statement(language).map(|s| s.file.text.clone());
+    let editorial_md = problem.editorial.map(|e| e.text);
+    let samples = problem
+        .samples
+        .into_iter()
+        .map(|s| DraftSample {
+            input: s.input,
+            output: s.output,
+        })
+        .collect();
+    ExportContext {
+        kind: "problem".to_owned(),
+        id: problem.id,
+        title: effective_meta.title,
+        metadata,
+        statement_md,
+        editorial_md,
+        samples: Some(samples),
+        pdf_base64,
+        problems: None,
     }
 }
 
@@ -2694,33 +2723,16 @@ pub fn build_problem_export_context(
     pdf: ExportPdfSource,
 ) -> Result<ExportContext, xcpc_storage::Error> {
     let problem = ws.load_problem(id)?;
-    let metadata = serde_json::to_value(&problem.meta).unwrap_or_else(|_| serde_json::json!({}));
     let lang = problem.default_language();
-    let statement_md = problem
-        .statement(lang)
-        .or_else(|| problem.statements.first())
-        .map(|s| s.file.text.clone());
-    let editorial_md = problem.editorial.as_ref().map(|e| e.text.clone());
-    let samples = problem
-        .samples
-        .iter()
-        .map(|s| DraftSample {
-            input: s.input.clone(),
-            output: s.output.clone(),
-        })
-        .collect();
-    let pdf_base64 = resolve_export_pdf_base64(ws, id, pdf);
-    Ok(ExportContext {
-        kind: "problem".to_owned(),
-        id: problem.id,
-        title: problem.meta.title,
-        metadata,
-        statement_md,
-        editorial_md,
-        samples: Some(samples),
+    let effective_meta = problem.meta.clone();
+    let pdf_path = ws.root().join("build").join(format!("{id}.pdf"));
+    let pdf_base64 = resolve_export_pdf_base64(&pdf_path, pdf);
+    Ok(problem_to_export_context(
+        problem,
+        effective_meta,
+        lang,
         pdf_base64,
-        problems: None,
-    })
+    ))
 }
 
 /// Builds an [`ExportContext`] for a workspace contest, propagating any missing child problem error.
@@ -2731,15 +2743,26 @@ pub fn build_contest_export_context(
 ) -> Result<ExportContext, xcpc_storage::Error> {
     let contest = ws.load_contest(id)?;
     let metadata = serde_json::to_value(&contest.meta).unwrap_or_else(|_| serde_json::json!({}));
-    let mut problems = Vec::with_capacity(contest.meta.problems.len());
-    for item in &contest.meta.problems {
-        problems.push(build_problem_export_context(
-            ws,
-            &item.id,
-            ExportPdfSource::None,
-        )?);
+    let contest_problems = ws.contest_problems(&contest)?;
+    let mut problems = Vec::with_capacity(contest_problems.len());
+    for (item, problem) in contest_problems {
+        let effective_meta = item.apply(&problem.meta);
+        problems.push(problem_to_export_context(
+            problem,
+            effective_meta,
+            contest.meta.language,
+            None,
+        ));
     }
-    let pdf_base64 = resolve_export_pdf_base64(ws, id, pdf);
+    let pdf_path = if contest.meta.frozen {
+        ws.root()
+            .join(&contest.dir)
+            .join("snapshot")
+            .join(format!("{}.pdf", contest.id))
+    } else {
+        ws.root().join("build").join(format!("{}.pdf", contest.id))
+    };
+    let pdf_base64 = resolve_export_pdf_base64(&pdf_path, pdf);
     Ok(ExportContext {
         kind: "contest".to_owned(),
         id: contest.id,
@@ -3615,6 +3638,206 @@ mod tests {
         let err = build_contest_export_context(&ws, "c1", ExportPdfSource::None)
             .expect_err("missing child problem should error");
         assert_eq!(err.code(), "not_found");
+    }
+
+    #[test]
+    fn build_contest_export_context_applies_overrides_language_and_unfrozen_cached_pdf() {
+        let tmp = tempfile::tempdir().unwrap();
+        xcpc_storage::init_workspace(tmp.path()).unwrap();
+        let ws = Workspace::open(tmp.path(), false).unwrap();
+        ws.create_problem("p1", "Original Title").unwrap();
+        ws.write(
+            "problems/p1/problem.toml",
+            br#"title = "Original Title"
+
+[limits]
+time = "1s"
+memory = "256MB"
+
+[template-options.olymp-classic]
+accent = "blue"
+keep = "yes"
+"#,
+        )
+        .unwrap();
+        ws.write("problems/p1/statement.zh.md", b"Chinese statement.\n")
+            .unwrap();
+        ws.write("problems/p1/statement.en.md", b"English statement.\n")
+            .unwrap();
+        std::fs::remove_file(ws.root().join("problems/p1/statement.md")).unwrap();
+
+        ws.write(
+            "contests/c1/contest.toml",
+            br#"name = "Override Round"
+language = "english"
+
+[[problem]]
+label = "A"
+id = "p1"
+title = "Contest Override Title"
+
+[problem.limits]
+time = "3s"
+
+[problem.options.olymp-classic]
+accent = "red"
+extra = "on"
+"#,
+        )
+        .unwrap();
+
+        std::fs::create_dir_all(ws.root().join("build")).unwrap();
+        std::fs::write(ws.root().join("build/c1.pdf"), b"%PDF-1.7-UNFROZEN").unwrap();
+
+        let ctx = build_contest_export_context(&ws, "c1", ExportPdfSource::CachedBuildFile)
+            .expect("unfrozen contest context");
+        assert_eq!(
+            ctx.pdf_base64.as_deref(),
+            Some(
+                base64::engine::general_purpose::STANDARD
+                    .encode(b"%PDF-1.7-UNFROZEN")
+                    .as_str()
+            )
+        );
+        let children = ctx.problems.expect("child problems");
+        assert_eq!(children.len(), 1);
+        let child = &children[0];
+        assert_eq!(child.id, "p1");
+        assert_eq!(child.title, "Contest Override Title");
+        assert_eq!(child.metadata["title"], "Contest Override Title");
+        assert_eq!(child.metadata["limits"]["time"], "3s");
+        assert_eq!(child.metadata["limits"]["memory"], "256MB");
+        assert_eq!(
+            child.metadata["template-options"]["olymp-classic"]["accent"],
+            "red"
+        );
+        assert_eq!(
+            child.metadata["template-options"]["olymp-classic"]["keep"],
+            "yes"
+        );
+        assert_eq!(
+            child.metadata["template-options"]["olymp-classic"]["extra"],
+            "on"
+        );
+        assert_eq!(child.statement_md.as_deref(), Some("English statement.\n"));
+    }
+
+    #[test]
+    fn build_contest_export_context_frozen_isolates_live_edits_deletions_and_snapshot_pdf() {
+        let tmp = tempfile::tempdir().unwrap();
+        xcpc_storage::init_workspace(tmp.path()).unwrap();
+        let ws = Workspace::open(tmp.path(), false).unwrap();
+        ws.create_problem("p1", "Frozen Base Title").unwrap();
+        ws.write(
+            "problems/p1/problem.toml",
+            br#"title = "Frozen Base Title"
+
+[limits]
+time = "1s"
+memory = "256MB"
+
+[template-options.olymp-classic]
+accent = "blue"
+"#,
+        )
+        .unwrap();
+        ws.write("problems/p1/statement.zh.md", b"Frozen ZH statement.\n")
+            .unwrap();
+        ws.write("problems/p1/statement.en.md", b"Frozen EN statement.\n")
+            .unwrap();
+        std::fs::remove_file(ws.root().join("problems/p1/statement.md")).unwrap();
+        ws.write("problems/p1/editorial.md", b"Frozen editorial.\n")
+            .unwrap();
+        ws.write("problems/p1/samples/01.in", b"1 2\n").unwrap();
+        ws.write("problems/p1/samples/01.ans", b"3\n").unwrap();
+
+        ws.write(
+            "contests/c1/contest.toml",
+            br#"name = "Frozen Round"
+language = "english"
+
+[[problem]]
+label = "A"
+id = "p1"
+title = "Frozen Override Title"
+
+[problem.limits]
+time = "2s"
+
+[problem.options.olymp-classic]
+accent = "gold"
+"#,
+        )
+        .unwrap();
+
+        let snapshot_pdf = b"%PDF-1.7-SNAPSHOT";
+        ws.freeze_commit("c1", snapshot_pdf, None)
+            .expect("freeze contest");
+
+        // Write a stale build PDF to confirm frozen exports never read `build/<id>.pdf`.
+        std::fs::create_dir_all(ws.root().join("build")).unwrap();
+        std::fs::write(ws.root().join("build/c1.pdf"), b"%PDF-1.7-STALE-BUILD").unwrap();
+
+        // Mutate the live problem after freeze; frozen export must remain isolated.
+        ws.write(
+            "problems/p1/problem.toml",
+            b"title = \"Mutated Live Title\"\n\n[limits]\ntime = \"9s\"\nmemory = \"1024MB\"\n",
+        )
+        .unwrap();
+        ws.write("problems/p1/statement.en.md", b"Mutated live EN.\n")
+            .unwrap();
+        ws.write("problems/p1/editorial.md", b"Mutated live editorial.\n")
+            .unwrap();
+        ws.write("problems/p1/samples/01.in", b"99\n").unwrap();
+        ws.write("problems/p1/samples/01.ans", b"100\n").unwrap();
+
+        let after_edit = build_contest_export_context(&ws, "c1", ExportPdfSource::CachedBuildFile)
+            .expect("frozen context after live edit");
+        assert_eq!(
+            after_edit.pdf_base64.as_deref(),
+            Some(
+                base64::engine::general_purpose::STANDARD
+                    .encode(snapshot_pdf)
+                    .as_str()
+            )
+        );
+        let child = &after_edit.problems.as_ref().unwrap()[0];
+        assert_eq!(child.title, "Frozen Override Title");
+        assert_eq!(child.metadata["limits"]["time"], "2s");
+        assert_eq!(child.metadata["limits"]["memory"], "256MB");
+        assert_eq!(
+            child.metadata["template-options"]["olymp-classic"]["accent"],
+            "gold"
+        );
+        assert_eq!(
+            child.statement_md.as_deref(),
+            Some("Frozen EN statement.\n")
+        );
+        assert_eq!(child.editorial_md.as_deref(), Some("Frozen editorial.\n"));
+        assert_eq!(
+            child.samples,
+            Some(vec![DraftSample {
+                input: "1 2\n".to_owned(),
+                output: "3\n".to_owned(),
+            }])
+        );
+
+        // Delete the live problem completely; frozen export must still succeed identically.
+        std::fs::remove_dir_all(ws.root().join("problems/p1")).unwrap();
+        let after_delete =
+            build_contest_export_context(&ws, "c1", ExportPdfSource::CachedBuildFile)
+                .expect("frozen context after live delete");
+        assert_eq!(after_delete, after_edit);
+
+        // Remove the frozen snapshot PDF; CachedBuildFile must omit pdf_base64 rather than falling back to build/c1.pdf.
+        std::fs::remove_file(ws.root().join("contests/c1/snapshot/c1.pdf")).unwrap();
+        let missing_snapshot_pdf =
+            build_contest_export_context(&ws, "c1", ExportPdfSource::CachedBuildFile)
+                .expect("frozen context without snapshot pdf");
+        assert!(
+            missing_snapshot_pdf.pdf_base64.is_none(),
+            "frozen contest must never fall back to build/<id>.pdf"
+        );
     }
 
     #[test]

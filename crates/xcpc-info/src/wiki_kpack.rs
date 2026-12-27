@@ -344,6 +344,101 @@ pub fn inspect_kpack_archive_kind(archive_path: &Path) -> Result<KpackArchiveKin
     ))
 }
 
+/// RAII guard holding an exclusive OS advisory lock on a sibling `.lock` file.
+///
+/// The lock file is intentionally left in place when unlocked to avoid inode-unlink races
+/// between concurrent callers.
+struct PackLockGuard {
+    file: File,
+}
+
+impl Drop for PackLockGuard {
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
+}
+
+fn acquire_pack_lock(lock_path: &Path) -> Result<PackLockGuard> {
+    if let Some(parent) = lock_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)?;
+    }
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(lock_path)?;
+    file.lock()?;
+    Ok(PackLockGuard { file })
+}
+
+fn staging_parent_dir(target_dir: &Path) -> &Path {
+    match target_dir.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        Some(_) => Path::new("."),
+        None => target_dir,
+    }
+}
+
+fn record_and_create_dirs(base: &Path, dir: &Path, created_dirs: &mut Vec<PathBuf>) -> Result<()> {
+    let mut missing = Vec::new();
+    let mut cur = dir;
+    while cur != base && !cur.exists() {
+        missing.push(cur.to_path_buf());
+        match cur.parent() {
+            Some(p) if !p.as_os_str().is_empty() => cur = p,
+            _ => break,
+        }
+    }
+    for d in missing.into_iter().rev() {
+        match fs::create_dir(&d) {
+            Ok(()) => created_dirs.push(d),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(())
+}
+
+/// Atomically replace `dest_dir` with `stage_dir` using a unique sibling backup directory.
+/// If `rename_fn` fails, the previous `dest_dir` is restored from backup and `stage_dir` is
+/// cleaned up so an installed pack is never lost.
+pub(crate) fn swap_staged_dir_with_rename<F>(
+    stage_dir: tempfile::TempDir,
+    dest_dir: &Path,
+    parent_dir: &Path,
+    pack_id: &str,
+    rename_fn: F,
+) -> Result<()>
+where
+    F: FnOnce(&Path, &Path) -> io::Result<()>,
+{
+    let backup_path = if fs::symlink_metadata(dest_dir).is_ok() {
+        let backup_dir = tempfile::Builder::new()
+            .prefix(&format!(".{pack_id}.backup-"))
+            .tempdir_in(parent_dir)?;
+        let backup_path = backup_dir.keep();
+        fs::remove_dir(&backup_path)?;
+        fs::rename(dest_dir, &backup_path)?;
+        Some(backup_path)
+    } else {
+        None
+    };
+
+    let staging_path = stage_dir.keep();
+    if let Err(err) = rename_fn(&staging_path, dest_dir) {
+        if let Some(ref backup_path) = backup_path {
+            let _ = fs::rename(backup_path, dest_dir);
+        }
+        let _ = fs::remove_dir_all(&staging_path);
+        return Err(err.into());
+    }
+    if let Some(backup_path) = backup_path {
+        let _ = fs::remove_dir_all(&backup_path).or_else(|_| fs::remove_file(&backup_path));
+    }
+    Ok(())
+}
+
 /// Safely overlay a companion `*-media.kpack.tar.zst` archive into `target_dir` with Tar Slip
 /// protection, decompression size limits, optional archive SHA-256 verification, and per-file
 /// SHA-256 verification against `media.toml`.
@@ -352,6 +447,22 @@ pub fn overlay_media_archive_into(
     target_dir: &Path,
     expected_pack_id: Option<&str>,
     expected_archive_sha256: Option<&str>,
+) -> Result<(KpackMediaManifest, usize)> {
+    overlay_media_archive_impl(
+        media_archive,
+        target_dir,
+        expected_pack_id,
+        expected_archive_sha256,
+        true,
+    )
+}
+
+fn overlay_media_archive_impl(
+    media_archive: &Path,
+    target_dir: &Path,
+    expected_pack_id: Option<&str>,
+    expected_archive_sha256: Option<&str>,
+    acquire_lock: bool,
 ) -> Result<(KpackMediaManifest, usize)> {
     if !media_archive.is_file() {
         return Err(InfoError::NotFound(format!(
@@ -370,49 +481,28 @@ pub fn overlay_media_archive_into(
         }
     }
 
-    fs::create_dir_all(target_dir)?;
+    let stage_parent = staging_parent_dir(target_dir);
+    fs::create_dir_all(stage_parent)?;
 
-    let stage_parent = target_dir.parent().unwrap_or(target_dir);
-    let stage_name = format!(
-        ".kpack-media-stage-{}",
-        sha256_hex(media_archive.to_string_lossy().as_bytes())
-            .chars()
-            .take(12)
-            .collect::<String>()
-    );
-    let stage_dir = stage_parent.join(stage_name);
-    if stage_dir.exists() {
-        fs::remove_dir_all(&stage_dir)?;
-    }
-    fs::create_dir_all(&stage_dir)?;
+    let stage_dir = tempfile::Builder::new()
+        .prefix(".kpack-media-stage-")
+        .tempdir_in(stage_parent)?;
 
-    let extract_res = extract_tar_zst_safe(media_archive, &stage_dir);
-    if let Err(e) = extract_res {
-        let _ = fs::remove_dir_all(&stage_dir);
-        return Err(e);
-    }
+    extract_tar_zst_safe(media_archive, stage_dir.path())?;
 
-    let manifest_path = stage_dir.join("media.toml");
+    let manifest_path = stage_dir.path().join("media.toml");
     if !manifest_path.is_file() {
-        let _ = fs::remove_dir_all(&stage_dir);
         return Err(InfoError::Validation(
             "companion media archive missing required root 'media.toml'".to_string(),
         ));
     }
 
     let raw_manifest = fs::read_to_string(&manifest_path)?;
-    let manifest = match parse_and_validate_media_manifest(&raw_manifest) {
-        Ok(m) => m,
-        Err(e) => {
-            let _ = fs::remove_dir_all(&stage_dir);
-            return Err(e);
-        }
-    };
+    let manifest = parse_and_validate_media_manifest(&raw_manifest)?;
 
     if let Some(expected_pid) = expected_pack_id
         && manifest.pack_id != expected_pid
     {
-        let _ = fs::remove_dir_all(&stage_dir);
         return Err(InfoError::Validation(format!(
             "companion media pack_id '{}' does not match base pack '{}'",
             manifest.pack_id, expected_pid
@@ -420,20 +510,15 @@ pub fn overlay_media_archive_into(
     }
 
     for (rel, expected_sha) in &manifest.files {
-        if let Err(e) = validate_safe_rel_path(rel, "files") {
-            let _ = fs::remove_dir_all(&stage_dir);
-            return Err(e);
-        }
-        let fpath = stage_dir.join(normalize_rel_path(rel));
+        validate_safe_rel_path(rel, "files")?;
+        let fpath = stage_dir.path().join(normalize_rel_path(rel));
         if !fpath.is_file() {
-            let _ = fs::remove_dir_all(&stage_dir);
             return Err(InfoError::Validation(format!(
                 "companion media archive missing declared file '{rel}'"
             )));
         }
         let actual_sha = sha256_hex(&fs::read(&fpath)?);
         if !actual_sha.eq_ignore_ascii_case(expected_sha) {
-            let _ = fs::remove_dir_all(&stage_dir);
             return Err(InfoError::Validation(format!(
                 "companion media SHA-256 mismatch for '{rel}'"
             )));
@@ -441,24 +526,89 @@ pub fn overlay_media_archive_into(
     }
 
     let mut staged_files = Vec::new();
-    collect_pack_files(&stage_dir, &stage_dir, &mut staged_files)?;
-    let mut overlaid = 0usize;
-    for (rel, abs, _) in staged_files {
-        if rel == "media.toml" || rel == "pack.toml" {
-            continue;
-        }
-        let dest_path = target_dir.join(&rel);
-        if let Some(parent) = dest_path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        if fs::rename(&abs, &dest_path).is_err() {
-            fs::copy(&abs, &dest_path)?;
-        }
-        overlaid += 1;
-    }
+    collect_pack_files(stage_dir.path(), stage_dir.path(), &mut staged_files)?;
 
-    let _ = fs::remove_dir_all(&stage_dir);
-    Ok((manifest, overlaid))
+    let _lock = if acquire_lock {
+        let target_name = target_dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|n| !n.is_empty())
+            .unwrap_or("pack");
+        let lock_path = stage_parent.join(format!(".{target_name}.lock"));
+        Some(acquire_pack_lock(&lock_path)?)
+    } else {
+        None
+    };
+
+    fs::create_dir_all(target_dir)?;
+
+    let backup_dir = tempfile::Builder::new()
+        .prefix(".kpack-media-backup-")
+        .tempdir_in(stage_parent)?;
+
+    let mut backed_up: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let mut added_files: Vec<PathBuf> = Vec::new();
+    let mut created_dirs: Vec<PathBuf> = Vec::new();
+
+    let apply_res: Result<usize> = (|| {
+        let mut overlaid = 0usize;
+        for (rel, abs, _) in &staged_files {
+            if rel == "media.toml" || rel == "pack.toml" {
+                continue;
+            }
+            let dest_path = target_dir.join(rel);
+            if dest_path.is_dir() {
+                return Err(io::Error::new(
+                    io::ErrorKind::IsADirectory,
+                    format!(
+                        "cannot overwrite directory '{}' with media file '{rel}'",
+                        dest_path.display()
+                    ),
+                )
+                .into());
+            }
+            if let Some(parent) = dest_path.parent() {
+                record_and_create_dirs(target_dir, parent, &mut created_dirs)?;
+            }
+            if fs::symlink_metadata(&dest_path).is_ok() {
+                let backup_path = backup_dir.path().join(rel);
+                if let Some(bp) = backup_path.parent() {
+                    fs::create_dir_all(bp)?;
+                }
+                if fs::rename(&dest_path, &backup_path).is_err() {
+                    fs::copy(&dest_path, &backup_path)?;
+                    fs::remove_file(&dest_path)?;
+                }
+                backed_up.push((backup_path, dest_path.clone()));
+            } else {
+                added_files.push(dest_path.clone());
+            }
+            if fs::rename(abs, &dest_path).is_err() {
+                fs::copy(abs, &dest_path)?;
+            }
+            overlaid += 1;
+        }
+        Ok(overlaid)
+    })();
+
+    match apply_res {
+        Ok(overlaid) => Ok((manifest, overlaid)),
+        Err(err) => {
+            for added in added_files.iter().rev() {
+                let _ = fs::remove_file(added);
+            }
+            for (backup_path, dest_path) in backed_up.iter().rev() {
+                let _ = fs::remove_file(dest_path);
+                if fs::rename(backup_path, dest_path).is_err() {
+                    let _ = fs::copy(backup_path, dest_path);
+                }
+            }
+            for dir in created_dirs.iter().rev() {
+                let _ = fs::remove_dir(dir);
+            }
+            Err(err)
+        }
+    }
 }
 
 /// Safely import a `.kpack.tar.zst` archive into `target_packs_dir/<pack_id>` with Tar Slip
@@ -477,87 +627,67 @@ pub fn import_kpack(
     }
     fs::create_dir_all(target_packs_dir)?;
 
-    let stage_name = format!(
-        ".kpack-stage-{}",
-        sha256_hex(archive_path.to_string_lossy().as_bytes())
-            .chars()
-            .take(12)
-            .collect::<String>()
-    );
-    let stage_dir = target_packs_dir.join(stage_name);
-    if stage_dir.exists() {
-        fs::remove_dir_all(&stage_dir)?;
-    }
-    fs::create_dir_all(&stage_dir)?;
+    let stage_dir = tempfile::Builder::new()
+        .prefix(".kpack-stage-")
+        .tempdir_in(target_packs_dir)?;
 
-    let extract_res = extract_tar_zst_safe(archive_path, &stage_dir);
-    if let Err(e) = extract_res {
-        let _ = fs::remove_dir_all(&stage_dir);
-        return Err(e);
-    }
+    extract_tar_zst_safe(archive_path, stage_dir.path())?;
 
-    let manifest_path = stage_dir.join("pack.toml");
+    let manifest_path = stage_dir.path().join("pack.toml");
     if !manifest_path.is_file() {
-        let _ = fs::remove_dir_all(&stage_dir);
         return Err(InfoError::Validation(
             "kpack archive missing required root 'pack.toml'".to_string(),
         ));
     }
 
     let raw_manifest = fs::read_to_string(&manifest_path)?;
-    let manifest = match parse_and_validate_kpack_manifest(&raw_manifest) {
-        Ok(m) => m,
-        Err(e) => {
-            let _ = fs::remove_dir_all(&stage_dir);
-            return Err(e);
-        }
-    };
+    let manifest = parse_and_validate_kpack_manifest(&raw_manifest)?;
 
     // Verify SHA-256 checksums declared in pack.toml
     for (rel, expected_sha) in &manifest.files {
-        if let Err(e) = validate_safe_rel_path(rel, "files") {
-            let _ = fs::remove_dir_all(&stage_dir);
-            return Err(e);
-        }
-        let fpath = stage_dir.join(normalize_rel_path(rel));
+        validate_safe_rel_path(rel, "files")?;
+        let fpath = stage_dir.path().join(normalize_rel_path(rel));
         if !fpath.is_file() {
-            let _ = fs::remove_dir_all(&stage_dir);
             return Err(InfoError::Validation(format!(
                 "kpack missing declared file '{rel}'"
             )));
         }
         let actual_sha = sha256_hex(&fs::read(&fpath)?);
         if !actual_sha.eq_ignore_ascii_case(expected_sha) {
-            let _ = fs::remove_dir_all(&stage_dir);
             return Err(InfoError::Validation(format!(
                 "kpack SHA-256 mismatch for '{rel}'"
             )));
         }
     }
 
-    // Auto-overlay sibling companion media archive when present alongside the main kpack
+    // Auto-overlay sibling companion media archive into our private staging dir before
+    // acquiring the per-pack lock (avoids self-deadlock and orphaned stage lock files).
     if let Some(ref companion_rel) = manifest.companion_media_pack
         && let Some(parent_dir) = archive_path.parent()
     {
         let companion_path = parent_dir.join(normalize_rel_path(companion_rel));
-        if companion_path.is_file()
-            && let Err(e) = overlay_media_archive_into(
+        if companion_path.is_file() {
+            overlay_media_archive_impl(
                 &companion_path,
-                &stage_dir,
+                stage_dir.path(),
                 Some(&manifest.pack_id),
                 manifest.companion_media_sha256.as_deref(),
-            )
-        {
-            let _ = fs::remove_dir_all(&stage_dir);
-            return Err(e);
+                false,
+            )?;
         }
     }
 
+    let lock_path = target_packs_dir.join(format!(".{}.lock", manifest.pack_id));
+    let _lock = acquire_pack_lock(&lock_path)?;
+
     let dest_dir = target_packs_dir.join(&manifest.pack_id);
-    if dest_dir.exists() {
-        fs::remove_dir_all(&dest_dir)?;
-    }
-    fs::rename(&stage_dir, &dest_dir)?;
+    swap_staged_dir_with_rename(
+        stage_dir,
+        &dest_dir,
+        target_packs_dir,
+        &manifest.pack_id,
+        |src, dst| fs::rename(src, dst),
+    )?;
 
     Ok((manifest, dest_dir))
 }

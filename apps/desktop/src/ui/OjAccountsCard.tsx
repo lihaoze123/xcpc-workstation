@@ -15,7 +15,11 @@ import { t, type MessageKey } from "./i18n";
 import { Icon } from "./Icon";
 import { Btn, DelayedSpinner, FOCUS_RING, tip, TruncText } from "./kit";
 import { AppMenu, MoreTrigger, type MenuEntry } from "./Menu";
-import { openOjWebLoginWindow } from "./ojWebSession";
+import {
+  checkWebViewSandbox,
+  openOjWebLoginWindow,
+  webLoginSandboxMessageKey,
+} from "./ojWebSession";
 import { PluginTrustModal } from "./PluginTrustModal";
 import {
   cachedPluginsOverview,
@@ -270,10 +274,21 @@ export function launchOjWebLogin(
     currentHandle?: string;
     onComplete?: (extractedHandle: string | null) => void;
     onReload?: () => void;
+    onSandboxBlocked?: () => void;
   } = {},
 ): void {
   const wl = parseJsonOpt<OjMetaSpec>(plugin.ojJson)?.web_login;
   if (!wl) return;
+  const sandbox = checkWebViewSandbox();
+  if (!sandbox.available) {
+    opts.onSandboxBlocked?.();
+    showToast({
+      tone: "issues",
+      text: t(webLoginSandboxMessageKey(sandbox)),
+      durationMs: 8000,
+    });
+    return;
+  }
   const opened = openOjWebLoginWindow({
     pluginId: plugin.id,
     pluginName: plugin.name,
@@ -622,6 +637,7 @@ function OjAccountRow(props: {
     launchOjWebLogin(p(), {
       currentHandle: handleDraft().trim(),
       onReload: props.onReload,
+      onSandboxBlocked: () => manualCredsOpen.set(true),
       onComplete: (extractedHandle) => {
         const nextHandle = extractedHandle?.trim() || "";
         if (nextHandle && handleDraft().trim().length === 0) {
