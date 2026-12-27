@@ -204,8 +204,30 @@ impl<'a> Entry<'a> {
     }
 }
 
-/// The problem book: each problem's statement with its limits and samples.
-pub fn statements(book: &Book, entries: &[Entry]) -> Document {
+/// Pre-rendered book header (`#import ...`, optional preamble, and `#__xcpc_tpl.render((...`)
+/// with its initial [`SourceMap`] state.
+#[derive(Debug, Clone)]
+pub struct DocumentHeader {
+    source: String,
+    files: Vec<(String, String)>,
+    marks: Vec<(usize, Option<(usize, usize)>)>,
+}
+
+/// Pre-rendered Typst fragment for one problem entry in a statements or editorial book,
+/// carrying local 0-based [`SourceMap`] marks and conversion diagnostics.
+#[derive(Debug, Clone)]
+pub struct ProblemFragment {
+    source: String,
+    files: Vec<(String, String)>,
+    marks: Vec<(usize, Option<(usize, usize)>)>,
+    diagnostics: Vec<Diagnostic>,
+    label: String,
+    problem_id: String,
+    included: bool,
+}
+
+/// Pre-renders the statements book header for incremental contest splicing.
+pub fn statements_header(book: &Book, entries: &[Entry]) -> DocumentHeader {
     let mut out = Out::new();
     let (pdf_title, pdf_author) = pdf_metadata(book, entries, false);
     let mut book_opts = book.template_options.clone();
@@ -229,86 +251,31 @@ pub fn statements(book: &Book, entries: &[Entry]) -> Document {
         pdf_author.as_deref(),
         &book_opts,
     );
-    let mut diagnostics = Vec::new();
-    for entry in entries {
-        let meta = entry.item.apply(&entry.problem.meta);
-        let (time, memory) = limits(&meta.limits, book.language);
-        let mut prob_opts = meta
-            .template_options
-            .get(&book.template_name)
-            .cloned()
-            .unwrap_or_default();
-        if let Some(show) = entry.item.show_metadata {
-            prob_opts
-                .entry("show-metadata".into())
-                .or_insert(TemplateOptionValue::Bool(show));
-        }
-        let samples = (!entry.problem.samples.is_empty()).then(|| {
-            let pairs: Vec<String> = entry
-                .problem
-                .samples
-                .iter()
-                .map(|s| format!("({}, {})", string(&s.input), string(&s.output)))
-                .collect();
-            format!("#samples({},)", pairs.join(", "))
-        });
-        write_problem_entry_head(
-            &mut out,
-            &entry.problem.id,
-            Some(&entry.item.label),
-            &meta,
-            time.as_deref(),
-            memory.as_deref(),
-            &entry.problem.samples,
-            &prob_opts,
-            &about(&meta, book.language),
-        );
-        match entry.problem.statement(book.language) {
-            Some(statement) => {
-                let file = out.file(&statement.file.path, &statement.file.text);
-                markdown::convert(
-                    markdown::Body {
-                        text: &statement.file.text,
-                        file,
-                        path: &statement.file.path,
-                        dir: &entry.problem.dir,
-                        editorial: false,
-                        samples,
-                    },
-                    &mut out,
-                    &mut diagnostics,
-                );
-            }
-            None => {
-                diagnostics.push(Diagnostic {
-                    error: false,
-                    code: None,
-                    message: format!("problem {:?} has no statement", entry.problem.id),
-                    file: format!("{}/statement.md", entry.problem.dir),
-                    line: 1,
-                    column: 1,
-                });
-                if let Some(code) = samples {
-                    out.block(&code);
-                }
-            }
-        }
-        out.trim_end();
-        out.unmark();
-        out.raw("\n],\n),\n");
+    DocumentHeader {
+        source: out.buf,
+        files: out.map.files,
+        marks: out.map.marks,
     }
-    out.raw("),\n))\n");
-    let set = entries
-        .iter()
-        .map(|e| (e.item.label.clone(), e.problem.id.clone()))
-        .collect();
-    out.finish(set, diagnostics)
 }
 
-/// The editorial book: each problem's `editorial.md` from a new page, under its label,
-/// title and what is known about it; a contest's with a title page and contents (when
-/// its statements have a cover). Problems without one are left out, with a warning.
-pub fn editorials(book: &Book, entries: &[Entry]) -> Document {
+/// Pre-renders one problem entry fragment for a statements book.
+pub fn statement_fragment(book: &Book, entry: &Entry) -> ProblemFragment {
+    let mut out = Out::new();
+    let mut diagnostics = Vec::new();
+    render_statement_entry(&mut out, book, entry, &mut diagnostics);
+    ProblemFragment {
+        source: out.buf,
+        files: out.map.files,
+        marks: out.map.marks,
+        diagnostics,
+        label: entry.item.label.clone(),
+        problem_id: entry.problem.id.clone(),
+        included: true,
+    }
+}
+
+/// Pre-renders the editorial book header for incremental contest splicing.
+pub fn editorials_header(book: &Book, entries: &[Entry]) -> DocumentHeader {
     let mut out = Out::new();
     let (pdf_title, pdf_author) = pdf_metadata(book, entries, true);
     // A problem on its own: the running head says "Editorial" and its title.
@@ -335,59 +302,274 @@ pub fn editorials(book: &Book, entries: &[Entry]) -> Document {
         pdf_author.as_deref(),
         &book_opts,
     );
+    DocumentHeader {
+        source: out.buf,
+        files: out.map.files,
+        marks: out.map.marks,
+    }
+}
+
+/// Pre-renders one problem entry fragment for an editorial book.
+pub fn editorial_fragment(book: &Book, entry: &Entry) -> ProblemFragment {
+    let mut out = Out::new();
     let mut diagnostics = Vec::new();
-    let mut set = Vec::new();
-    for entry in entries {
-        let meta = entry.item.apply(&entry.problem.meta);
-        let Some(editorial) = &entry.problem.editorial else {
+    let included = render_editorial_entry(&mut out, book, entry, &mut diagnostics);
+    ProblemFragment {
+        source: out.buf,
+        files: out.map.files,
+        marks: out.map.marks,
+        diagnostics,
+        label: entry.item.label.clone(),
+        problem_id: entry.problem.id.clone(),
+        included,
+    }
+}
+
+/// Splices a [`DocumentHeader`] and per-problem [`ProblemFragment`]s (with optional
+/// per-index overrides for edited problems) into one monolithic [`Document`] with an
+/// exact [`SourceMap`] matching [`statements`] / [`editorials`].
+pub fn splice_document_with_overrides(
+    header: &DocumentHeader,
+    fragments: &[ProblemFragment],
+    overrides: &[(usize, ProblemFragment)],
+) -> Document {
+    let footer = "),\n))\n";
+    let frag_at = |idx: usize| -> &ProblemFragment {
+        overrides
+            .iter()
+            .find_map(|(i, f)| (*i == idx).then_some(f))
+            .unwrap_or(&fragments[idx])
+    };
+    let total_source_len = header.source.len()
+        + (0..fragments.len())
+            .map(|i| frag_at(i).source.len())
+            .sum::<usize>()
+        + footer.len();
+    let total_files = header.files.len()
+        + (0..fragments.len())
+            .map(|i| frag_at(i).files.len())
+            .sum::<usize>();
+    let total_marks = header.marks.len()
+        + (0..fragments.len())
+            .map(|i| frag_at(i).marks.len())
+            .sum::<usize>();
+
+    let mut source = String::with_capacity(total_source_len);
+    let mut files = Vec::with_capacity(total_files);
+    let mut marks = Vec::with_capacity(total_marks);
+    let mut diagnostics = Vec::new();
+    let mut problems = Vec::with_capacity(fragments.len());
+
+    source.push_str(&header.source);
+    files.extend(header.files.iter().cloned());
+    marks.extend(header.marks.iter().copied());
+
+    for idx in 0..fragments.len() {
+        let frag = frag_at(idx);
+        let base_offset = source.len();
+        let base_file = files.len();
+        source.push_str(&frag.source);
+        files.extend(frag.files.iter().cloned());
+        for &(off, target) in &frag.marks {
+            marks.push((
+                base_offset + off,
+                target.map(|(file_idx, at)| (base_file + file_idx, at)),
+            ));
+        }
+        diagnostics.extend(frag.diagnostics.iter().cloned());
+        if frag.included {
+            problems.push((frag.label.clone(), frag.problem_id.clone()));
+        }
+    }
+    source.push_str(footer);
+
+    Document {
+        source,
+        map: SourceMap { files, marks },
+        diagnostics,
+        problems,
+        active_plugin_id: None,
+        extra_font_key: None,
+        extra_font_dirs: Vec::new(),
+        snapshot_scope: None,
+    }
+}
+
+fn render_statement_entry(
+    out: &mut Out,
+    book: &Book,
+    entry: &Entry,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let meta = entry.item.apply(&entry.problem.meta);
+    let (time, memory) = limits(&meta.limits, book.language);
+    let mut prob_opts = meta
+        .template_options
+        .get(&book.template_name)
+        .cloned()
+        .unwrap_or_default();
+    if let Some(show) = entry.item.show_metadata {
+        prob_opts
+            .entry("show-metadata".into())
+            .or_insert(TemplateOptionValue::Bool(show));
+    }
+    let samples = (!entry.problem.samples.is_empty()).then(|| {
+        let pairs: Vec<String> = entry
+            .problem
+            .samples
+            .iter()
+            .map(|s| format!("({}, {})", string(&s.input), string(&s.output)))
+            .collect();
+        format!("#samples({},)", pairs.join(", "))
+    });
+    write_problem_entry_head(
+        out,
+        &entry.problem.id,
+        Some(&entry.item.label),
+        &meta,
+        time.as_deref(),
+        memory.as_deref(),
+        &entry.problem.samples,
+        &prob_opts,
+        &about(&meta, book.language),
+    );
+    match entry.problem.statement(book.language) {
+        Some(statement) => {
+            let file = out.file(&statement.file.path, &statement.file.text);
+            markdown::convert(
+                markdown::Body {
+                    text: &statement.file.text,
+                    file,
+                    path: &statement.file.path,
+                    dir: &entry.problem.dir,
+                    editorial: false,
+                    samples,
+                },
+                out,
+                diagnostics,
+            );
+        }
+        None => {
             diagnostics.push(Diagnostic {
                 error: false,
-                code: Some(xcpc_lint::code::MISSING_EDITORIAL.to_owned()),
-                message: format!(
-                    "problem {} ({}) has no editorial",
-                    entry.item.label, entry.problem.id
-                ),
-                file: format!("{}/editorial.md", entry.problem.dir),
+                code: None,
+                message: format!("problem {:?} has no statement", entry.problem.id),
+                file: format!("{}/statement.md", entry.problem.dir),
                 line: 1,
                 column: 1,
             });
-            continue;
-        };
-        set.push((entry.item.label.clone(), entry.problem.id.clone()));
-        let (time, memory) = limits(&meta.limits, book.language);
-        let prob_opts = meta
-            .template_options
-            .get(&book.template_name)
-            .cloned()
-            .unwrap_or_default();
-        let label = (!book.single).then_some(entry.item.label.as_str());
-        write_problem_entry_head(
-            &mut out,
-            &entry.problem.id,
-            label,
-            &meta,
-            time.as_deref(),
-            memory.as_deref(),
-            &entry.problem.samples,
-            &prob_opts,
-            &about(&meta, book.language),
-        );
-        let file = out.file(&editorial.path, &editorial.text);
-        markdown::convert(
-            markdown::Body {
-                text: &editorial.text,
-                file,
-                path: &editorial.path,
-                dir: &entry.problem.dir,
-                editorial: true,
-                samples: None,
-            },
-            &mut out,
-            &mut diagnostics,
-        );
-        out.trim_end();
-        out.unmark();
-        out.raw("\n],\n),\n");
+            if let Some(code) = samples {
+                out.block(&code);
+            }
+        }
+    }
+    out.trim_end();
+    out.unmark();
+    out.raw("\n],\n),\n");
+}
+
+fn render_editorial_entry(
+    out: &mut Out,
+    book: &Book,
+    entry: &Entry,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> bool {
+    let meta = entry.item.apply(&entry.problem.meta);
+    let Some(editorial) = &entry.problem.editorial else {
+        diagnostics.push(Diagnostic {
+            error: false,
+            code: Some(xcpc_lint::code::MISSING_EDITORIAL.to_owned()),
+            message: format!(
+                "problem {} ({}) has no editorial",
+                entry.item.label, entry.problem.id
+            ),
+            file: format!("{}/editorial.md", entry.problem.dir),
+            line: 1,
+            column: 1,
+        });
+        return false;
+    };
+    let (time, memory) = limits(&meta.limits, book.language);
+    let prob_opts = meta
+        .template_options
+        .get(&book.template_name)
+        .cloned()
+        .unwrap_or_default();
+    let label = (!book.single).then_some(entry.item.label.as_str());
+    write_problem_entry_head(
+        out,
+        &entry.problem.id,
+        label,
+        &meta,
+        time.as_deref(),
+        memory.as_deref(),
+        &entry.problem.samples,
+        &prob_opts,
+        &about(&meta, book.language),
+    );
+    let file = out.file(&editorial.path, &editorial.text);
+    markdown::convert(
+        markdown::Body {
+            text: &editorial.text,
+            file,
+            path: &editorial.path,
+            dir: &entry.problem.dir,
+            editorial: true,
+            samples: None,
+        },
+        out,
+        diagnostics,
+    );
+    out.trim_end();
+    out.unmark();
+    out.raw("\n],\n),\n");
+    true
+}
+
+/// The problem book: each problem's statement with its limits and samples.
+pub fn statements(book: &Book, entries: &[Entry]) -> Document {
+    let header = statements_header(book, entries);
+    let mut out = Out {
+        buf: header.source,
+        map: SourceMap {
+            files: header.files,
+            marks: header.marks,
+        },
+        captures: Vec::new(),
+        soft: false,
+    };
+    let mut diagnostics = Vec::new();
+    for entry in entries {
+        render_statement_entry(&mut out, book, entry, &mut diagnostics);
+    }
+    out.raw("),\n))\n");
+    let set = entries
+        .iter()
+        .map(|e| (e.item.label.clone(), e.problem.id.clone()))
+        .collect();
+    out.finish(set, diagnostics)
+}
+
+/// The editorial book: each problem's `editorial.md` from a new page, under its label,
+/// title and what is known about it; a contest's with a title page and contents (when
+/// its statements have a cover). Problems without one are left out, with a warning.
+pub fn editorials(book: &Book, entries: &[Entry]) -> Document {
+    let header = editorials_header(book, entries);
+    let mut out = Out {
+        buf: header.source,
+        map: SourceMap {
+            files: header.files,
+            marks: header.marks,
+        },
+        captures: Vec::new(),
+        soft: false,
+    };
+    let mut diagnostics = Vec::new();
+    let mut set = Vec::new();
+    for entry in entries {
+        if render_editorial_entry(&mut out, book, entry, &mut diagnostics) {
+            set.push((entry.item.label.clone(), entry.problem.id.clone()));
+        }
     }
     out.raw("),\n))\n");
     out.finish(set, diagnostics)

@@ -73,9 +73,9 @@ pub use package::{
     find_interactor_source, find_sample_grader_source, has_explicit_checker,
     is_legacy_frozen_snapshot, load_latest_report, load_latest_report_for_contest,
     load_latest_report_in_dir, load_verified_report, load_verified_report_for_contest,
-    load_verified_report_in, load_verified_report_in_dir, report_path_for, resolve_checker_spec,
-    resolve_package_scope, sanitizer_report_path_for, verified_report_path_for,
-    verified_report_path_in, verified_report_path_in_dir,
+    load_verified_report_in, load_verified_report_in_dir, package_freshness_call_count,
+    report_path_for, resolve_checker_spec, resolve_package_scope, sanitizer_report_path_for,
+    verified_report_path_for, verified_report_path_in, verified_report_path_in_dir,
 };
 pub use practice::{
     DEFAULT_PRACTICE_CHECKER, DEFAULT_PRACTICE_MEMORY_LIMIT_MB, DEFAULT_PRACTICE_TIME_LIMIT_MS,

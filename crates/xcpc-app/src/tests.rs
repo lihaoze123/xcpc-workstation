@@ -6023,3 +6023,98 @@ fn desktop_snippet_status_and_strict_trd_freeze_use_cxx_override() {
     );
     assert_eq!(blocked.code.as_deref(), Some("trd_freeze_blocked"));
 }
+
+#[test]
+fn contest_preview_baseline_cache_skips_package_freshness_and_invalidates_on_save() {
+    let (dir, app) = init_temp_preview("contest-baseline-cache");
+    for (pid, title) in [("p1", "One"), ("p2", "Two"), ("p3", "Three")] {
+        let pdir = dir.0.join("problems").join(pid);
+        std::fs::create_dir_all(pdir.join("samples")).unwrap();
+        std::fs::create_dir_all(pdir.join("solutions")).unwrap();
+        std::fs::write(
+            pdir.join("problem.toml"),
+            format!("title = \"{title}\"\n\n[limits]\ntime = \"1s\"\nmemory = \"256MB\"\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            pdir.join("statement.md"),
+            "## 题目描述\n\n初始题面。\n\n## 输入\n\n输入。\n\n## 输出\n\n输出。\n",
+        )
+        .unwrap();
+        std::fs::write(pdir.join("samples/01.in"), "1\n").unwrap();
+        std::fs::write(pdir.join("samples/01.ans"), "1\n").unwrap();
+        std::fs::write(pdir.join("solutions/std.cpp"), "int main() { return 0; }\n").unwrap();
+    }
+    let cdir = dir.0.join("contests/c1");
+    std::fs::create_dir_all(&cdir).unwrap();
+    std::fs::write(
+        cdir.join("contest.toml"),
+        "name = \"Baseline Cache\"\nlanguage = \"chinese\"\n\n[[problem]]\nlabel = \"A\"\nid = \"p1\"\n\n[[problem]]\nlabel = \"B\"\nid = \"p2\"\n\n[[problem]]\nlabel = \"C\"\nid = \"p3\"\n",
+    )
+    .unwrap();
+    let reopen = app.open_workspace(dir.0.display().to_string(), false);
+    assert!(reopen.error.is_none(), "{:?}", reopen.error);
+
+    let view = [page_view(0)];
+    let latest = AtomicU64::new(1);
+    let cancel = CancelToken {
+        generation: 1,
+        latest: &latest,
+    };
+
+    // 1. First contest preview builds the baseline (3 freshness checks, one per problem).
+    let req0 = PreviewRequest {
+        target: "contest".into(),
+        id: "c1".into(),
+        book: "statements".into(),
+        path: String::new(),
+        text: String::new(),
+    };
+    let c0 = xcpc_judge::package_freshness_call_count();
+    let res0 = app.state.run(&req0, 1.5, &view, cancel);
+    let c1 = xcpc_judge::package_freshness_call_count();
+    assert!(res0.error.is_none(), "{:?}", res0.error);
+    assert_eq!(c1 - c0, 3);
+
+    // 2. Live unsaved edits at the same workspace revision reuse the cached baseline (0 freshness checks).
+    let edited_p1 = "## 题目描述\n\n已编辑第一题。\n\n## 输入\n\n输入。\n\n## 输出\n\n输出。\n";
+    let req1 = PreviewRequest {
+        target: "contest".into(),
+        id: "c1".into(),
+        book: "statements".into(),
+        path: "problems/p1/statement.md".into(),
+        text: edited_p1.into(),
+    };
+    let res1 = app.state.run(&req1, 1.5, &view, cancel);
+    let c2 = xcpc_judge::package_freshness_call_count();
+    assert!(res1.error.is_none(), "{:?}", res1.error);
+    assert_eq!(c2 - c1, 0, "live edit must skip package freshness hashing");
+
+    // 3. Saving p1 to disk preserves the compiled preview snapshot, but invalidates the
+    //    contest baseline so a subsequent edit to p2 picks up p1's saved text and re-runs
+    //    package freshness checks cleanly.
+    let saved = app.save("problems/p1/statement.md".into(), edited_p1.into(), None);
+    assert!(saved.ok, "{:?}", saved.error);
+
+    let req2 = PreviewRequest {
+        target: "contest".into(),
+        id: "c1".into(),
+        book: "statements".into(),
+        path: "problems/p2/statement.md".into(),
+        text: "## 题目描述\n\n已编辑第二题。\n\n## 输入\n\n输入。\n\n## 输出\n\n输出。\n".into(),
+    };
+    let res2 = app.state.run(&req2, 1.5, &view, cancel);
+    let c3 = xcpc_judge::package_freshness_call_count();
+    assert!(res2.error.is_none(), "{:?}", res2.error);
+    assert_eq!(
+        c3 - c2,
+        3,
+        "disk save must invalidate contest baseline and re-run package freshness checks"
+    );
+
+    // Confirm p1's saved edit is present in the newly compiled contest document alongside p2's edit.
+    let compiler = app.state.render.compiler.lock().unwrap();
+    let doc_src = &compiler.cached.as_ref().unwrap().doc.source;
+    assert!(doc_src.contains("已编辑第一题"));
+    assert!(doc_src.contains("已编辑第二题"));
+}

@@ -624,6 +624,7 @@ pub struct Compiled {
     pub document: PagedDocument,
     pub warnings: Vec<Diagnostic>,
     pub duration: Duration,
+    page_fingerprints: Option<Vec<u128>>,
 }
 
 impl Compiled {
@@ -663,6 +664,9 @@ impl Compiled {
     /// equal fingerprints render the same, so a preview can keep the pages an edit
     /// did not change.
     pub fn page_fingerprint(&self, page: usize) -> Option<u128> {
+        if let Some(fps) = &self.page_fingerprints {
+            return fps.get(page).copied();
+        }
         self.document.pages().get(page).map(fingerprint::page)
     }
 
@@ -842,6 +846,8 @@ pub struct Engine {
     files: Mutex<HashMap<FileId, FileResult<Bytes>>>,
     /// Parsed workspace `.typ` sources cached across compiles until `reset_files()`.
     sources: Mutex<HashMap<FileId, FileResult<Source>>>,
+    /// Cached zero-overflow page fingerprints under the last seen `<xcpc-text-area>`.
+    overflow_cache: Mutex<overflow::OverflowCache>,
 }
 
 fn build_base_font_store(fonts: &FontOptions) -> (Arc<FontStore>, bool) {
@@ -926,6 +932,7 @@ impl Engine {
             font_fallback_warning: None,
             files: Mutex::new(HashMap::new()),
             sources: Mutex::new(HashMap::new()),
+            overflow_cache: Mutex::new(overflow::OverflowCache::default()),
         };
         engine.replace_base_fonts(store, full_system_fonts_loaded);
         engine
@@ -959,6 +966,7 @@ impl Engine {
             font_fallback_warning: self.base_font_fallback_warning.clone(),
             files: Mutex::new(HashMap::new()),
             sources: Mutex::new(HashMap::new()),
+            overflow_cache: Mutex::new(overflow::OverflowCache::default()),
         }
     }
 
@@ -966,6 +974,7 @@ impl Engine {
     /// current main document so idle memory can be returned to the OS.
     pub fn release_cached_memory(&mut self) {
         self.reset_files();
+        self.overflow_cache.lock().unwrap().clear();
         self.main = Source::new(main_id(), String::new());
         self.active_extra_fonts = None;
         self.active_extra_font_key = None;
@@ -1207,9 +1216,13 @@ impl Engine {
             out
         };
         let mut warnings = self.diagnostics(&warned.warnings);
+        let mut page_fingerprints = None;
         if let Ok(document) = &warned.output {
             let _overflow = xcpc_trace::span("engine", "overflow_check");
-            warnings.extend(overflow::check(document).into_iter().map(|o| {
+            let (overflows, fps) =
+                overflow::check_cached(document, &mut self.overflow_cache.lock().unwrap());
+            page_fingerprints = fps;
+            warnings.extend(overflows.into_iter().map(|o| {
                 let mut d = self.locate(o.span);
                 d.message = o.message;
                 d.page = Some(o.page);
@@ -1235,6 +1248,7 @@ impl Engine {
                 document,
                 warnings,
                 duration: start.elapsed(),
+                page_fingerprints,
             }),
             Err(errors) => Err(CompileError {
                 errors: self.diagnostics(&errors),

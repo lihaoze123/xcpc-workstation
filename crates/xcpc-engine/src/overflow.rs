@@ -3,12 +3,14 @@
 //! draw. Running heads and feet sit above and below the area and are not checked
 //! downwards; nothing may stick out sideways or run off the bottom.
 
+use std::collections::HashSet;
+
 use typst::foundations::{Label, Selector, Value};
 use typst::introspection::Introspector;
 use typst::layout::{Abs, Frame, FrameItem, Point, Transform};
 use typst::syntax::Span;
 use typst::utils::PicoStr;
-use typst_layout::PagedDocument;
+use typst_layout::{Page, PagedDocument};
 
 /// How far past an edge counts (points): rules meet the edge exactly.
 const SLACK: f64 = 0.5;
@@ -25,44 +27,114 @@ pub struct Overflow {
     pub span: Span,
 }
 
+/// Revision-local cache of zero-overflow page fingerprints under a given `<xcpc-text-area>`.
+///
+/// Only pages with zero overflows are cached; pages with any overflow warning are never
+/// cached so their reported spans and 1-based page numbers are always recomputed accurately
+/// after byte-offset or pagination shifts.
+#[derive(Default)]
+pub(crate) struct OverflowCache {
+    text_area: [u64; 4],
+    clean_pages: HashSet<u128>,
+    #[cfg(test)]
+    walked_pages: usize,
+}
+
+impl OverflowCache {
+    pub(crate) fn clear(&mut self) {
+        self.text_area = [0; 4];
+        self.clean_pages.clear();
+        #[cfg(test)]
+        {
+            self.walked_pages = 0;
+        }
+    }
+}
+
+#[cfg(test)]
 pub fn check(document: &PagedDocument) -> Vec<Overflow> {
+    let mut cache = OverflowCache::default();
+    check_cached(document, &mut cache).0
+}
+
+/// Checks `document` for overflows, skipping frame walks on pages whose visual fingerprint
+/// matched a zero-overflow page from the previous compile under the same text area.
+///
+/// Also returns the computed per-page visual fingerprints when `<xcpc-text-area>` is present
+/// so [`crate::Compiled::page_fingerprint`] can reuse them without walking frames again.
+pub(crate) fn check_cached(
+    document: &PagedDocument,
+    cache: &mut OverflowCache,
+) -> (Vec<Overflow>, Option<Vec<u128>>) {
+    #[cfg(test)]
+    {
+        cache.walked_pages = 0;
+    }
     let Some(area) = text_area(document) else {
-        return Vec::new();
+        cache.clear();
+        return (Vec::new(), None);
     };
+    let area_bits = area.map(f64::to_bits);
+    if cache.text_area != area_bits {
+        cache.clean_pages.clear();
+        cache.text_area = area_bits;
+    }
+
+    let pages = document.pages();
+    let mut out = Vec::new();
+    let mut fingerprints = Vec::with_capacity(pages.len());
+    let mut next_clean = HashSet::with_capacity(pages.len());
+    for (i, page) in pages.iter().enumerate() {
+        let fp = crate::fingerprint::page(page);
+        fingerprints.push(fp);
+        if cache.clean_pages.contains(&fp) {
+            next_clean.insert(fp);
+            continue;
+        }
+        #[cfg(test)]
+        {
+            cache.walked_pages += 1;
+        }
+        let before = out.len();
+        check_page(page, i + 1, area, &mut out);
+        if out.len() == before {
+            next_clean.insert(fp);
+        }
+    }
+    cache.clean_pages = next_clean;
+    (out, Some(fingerprints))
+}
+
+fn check_page(page: &Page, page_number: usize, area: [f64; 4], out: &mut Vec<Overflow>) {
     let [left, top, width, height] = area;
     let (right, bottom) = (left + width, top + height);
-    let mut out = Vec::new();
-    for (i, page) in document.pages().iter().enumerate() {
-        let mut leaves = Vec::new();
-        walk(&page.frame, Transform::identity(), &mut leaves);
-        let mut worst: [(f64, Span); 3] = [(0.0, Span::detached()); 3];
-        for (b, span, em) in leaves {
-            let over = [
-                left - b[0],
-                b[2] - right,
-                if b[1] < bottom { b[3] - bottom } else { 0.0 },
-            ];
-            let slack = SLACK.max(OVERHANG * em);
-            for (w, o) in worst.iter_mut().zip(over) {
-                if o > slack && o > w.0 {
-                    *w = (o, span);
-                }
-            }
-        }
-        for (side, (by, span)) in ["left", "right", "bottom"].iter().zip(worst) {
-            if by > 0.0 {
-                out.push(Overflow {
-                    page: i + 1,
-                    message: format!(
-                        "content runs {by:.1}pt past the {side} edge of the text on page {}",
-                        i + 1
-                    ),
-                    span,
-                });
+    let mut leaves = Vec::new();
+    walk(&page.frame, Transform::identity(), &mut leaves);
+    let mut worst: [(f64, Span); 3] = [(0.0, Span::detached()); 3];
+    for (b, span, em) in leaves {
+        let over = [
+            left - b[0],
+            b[2] - right,
+            if b[1] < bottom { b[3] - bottom } else { 0.0 },
+        ];
+        let slack = SLACK.max(OVERHANG * em);
+        for (w, o) in worst.iter_mut().zip(over) {
+            if o > slack && o > w.0 {
+                *w = (o, span);
             }
         }
     }
-    out
+    for (side, (by, span)) in ["left", "right", "bottom"].iter().zip(worst) {
+        if by > 0.0 {
+            out.push(Overflow {
+                page: page_number,
+                message: format!(
+                    "content runs {by:.1}pt past the {side} edge of the text on page {page_number}"
+                ),
+                span,
+            });
+        }
+    }
 }
 
 /// `[left, top, width, height]` in points, from the template's metadata.
@@ -260,5 +332,68 @@ mod tests {
         assert!((bounds[1] - (-1.0)).abs() < 1e-6);
         assert!((bounds[2] - 16.0).abs() < 1e-6);
         assert!((bounds[3] - 19.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn check_cached_skips_unchanged_clean_pages_and_rewalks_overflowing_pages() {
+        let mut cache = OverflowCache::default();
+        let doc1 = compile_doc(
+            r#"
+#set page(width: 200pt, height: 200pt, margin: 20pt)
+#metadata((left: 20pt, top: 20pt, width: 160pt, height: 160pt)) <xcpc-text-area>
+#rect(width: 80pt, height: 20pt)
+#pagebreak()
+#rect(width: 100pt, height: 20pt)
+#pagebreak()
+#rect(width: 185pt, height: 20pt)
+"#,
+        );
+        let (overs1, fps1) = check_cached(&doc1, &mut cache);
+        assert_eq!(cache.walked_pages, 3);
+        assert_eq!(overs1.len(), 1);
+        assert_eq!(overs1[0].page, 3);
+        assert_eq!(fps1.as_ref().map(Vec::len), Some(3));
+
+        // Edit only page 1 (inserting comments/text shifts spans of pages 2 and 3,
+        // while page 2 remains visually identical and page 3 still overflows).
+        let doc2 = compile_doc(
+            r#"
+#set page(width: 200pt, height: 200pt, margin: 20pt)
+#metadata((left: 20pt, top: 20pt, width: 160pt, height: 160pt)) <xcpc-text-area>
+// extra comment to shift byte offsets
+#rect(width: 90pt, height: 20pt)
+#pagebreak()
+#rect(width: 100pt, height: 20pt)
+#pagebreak()
+#rect(width: 185pt, height: 20pt)
+"#,
+        );
+        let (overs2, _) = check_cached(&doc2, &mut cache);
+        // Page 1 changed (walked), page 2 was clean & unchanged (skipped!),
+        // page 3 had an overflow previously (always re-walked!).
+        assert_eq!(cache.walked_pages, 2);
+        assert_eq!(overs2.len(), 1);
+        assert_eq!(overs2[0].page, 3);
+        // Span must reflect the shifted byte offset in doc2, not stale doc1.
+        assert_ne!(overs2[0].span, Span::detached());
+
+        // Changing text area invalidates all cached clean pages.
+        let doc3 = compile_doc(
+            r#"
+#set page(width: 200pt, height: 200pt, margin: 20pt)
+#metadata((left: 20pt, top: 20pt, width: 95pt, height: 160pt)) <xcpc-text-area>
+// extra comment to shift byte offsets
+#rect(width: 90pt, height: 20pt)
+#pagebreak()
+#rect(width: 100pt, height: 20pt)
+#pagebreak()
+#rect(width: 185pt, height: 20pt)
+"#,
+        );
+        let (overs3, _) = check_cached(&doc3, &mut cache);
+        assert_eq!(cache.walked_pages, 3);
+        assert_eq!(overs3.len(), 2);
+        assert_eq!(overs3[0].page, 2);
+        assert_eq!(overs3[1].page, 3);
     }
 }
