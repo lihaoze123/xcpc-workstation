@@ -3768,3 +3768,253 @@ fn cli_build_problems_enforces_stage_checks_and_deduplicates() {
         "expected stage-b diagnostic in {unverified_files:?}"
     );
 }
+
+#[test]
+fn cli_plugin_contest_export_respects_overrides_language_and_frozen_snapshot() {
+    let ws_dir = tempfile::tempdir().unwrap();
+    xcpc_storage::init_workspace(ws_dir.path()).unwrap();
+    let data_dir = tempfile::tempdir().unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+
+    // Install a minimal contest exporter plugin that dumps ExportContext JSON.
+    let plugin_dir = tmp.path().join("contest-dump");
+    fs::create_dir_all(&plugin_dir).unwrap();
+    fs::write(
+        plugin_dir.join("manifest.toml"),
+        r#"id = "contest-dump"
+name = "Contest Dump"
+version = "0.1.0"
+description = "Dumps contest ExportContext for CLI regression testing."
+entry = "index.js"
+capabilities = ["exporter"]
+
+[permissions]
+domains = []
+workspace_read = false
+
+[[exporters]]
+id = "json"
+name = "Contest JSON Dump"
+target = "contest"
+extension = ".json"
+"#,
+    )
+    .unwrap();
+    fs::write(
+        plugin_dir.join("index.js"),
+        r#"module.exports = {
+  exportPackage(ctx) {
+    return {
+      files: [{ path: "context.json", text: JSON.stringify(ctx) }],
+      summary: "dumped " + ctx.id
+    };
+  }
+};
+"#,
+    )
+    .unwrap();
+
+    let run_with_data_dir = |ws: Option<&Path>, args: &[&str]| -> Output {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_xcpc"));
+        cmd.env("XCPC_DATA_DIR", data_dir.path());
+        if let Some(w) = ws {
+            cmd.arg("-w").arg(w);
+        }
+        cmd.args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .expect("run xcpc")
+    };
+
+    let inst = run_with_data_dir(
+        None,
+        &["plugin", "install", plugin_dir.to_str().unwrap(), "--json"],
+    );
+    assert!(
+        inst.status.success(),
+        "plugin install failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&inst.stdout),
+        String::from_utf8_lossy(&inst.stderr)
+    );
+
+    // Prepare a bilingual problem and a contest with overrides + language = "en".
+    let ws = xcpc_storage::Workspace::open(ws_dir.path(), false).unwrap();
+    ws.create_problem("p1", "Original Title").unwrap();
+    ws.write(
+        "problems/p1/problem.toml",
+        br#"title = "Original Title"
+
+[limits]
+time = "1s"
+memory = "256MB"
+
+[template-options.olymp-classic]
+accent = "blue"
+"#,
+    )
+    .unwrap();
+    ws.write("problems/p1/statement.zh.md", b"Chinese body.\n")
+        .unwrap();
+    ws.write("problems/p1/statement.en.md", b"Frozen English body.\n")
+        .unwrap();
+    fs::remove_file(ws_dir.path().join("problems/p1/statement.md")).unwrap();
+    ws.write("problems/p1/editorial.md", b"Frozen editorial.\n")
+        .unwrap();
+    ws.write("problems/p1/samples/01.in", b"10\n").unwrap();
+    ws.write("problems/p1/samples/01.ans", b"20\n").unwrap();
+
+    ws.write(
+        "contests/c1/contest.toml",
+        br#"name = "Plugin Contest Round"
+language = "english"
+
+[[problem]]
+label = "A"
+id = "p1"
+title = "Contest Override Title"
+
+[problem.limits]
+time = "3s"
+
+[problem.options.olymp-classic]
+accent = "gold"
+"#,
+    )
+    .unwrap();
+
+    // 1. Export unfrozen contest and verify overrides + English statement selection.
+    let out_unfrozen = tmp.path().join("out-unfrozen");
+    let exp_unfrozen = run_with_data_dir(
+        Some(ws_dir.path()),
+        &[
+            "export",
+            "contest-dump:json",
+            "contest",
+            "c1",
+            "--out",
+            out_unfrozen.to_str().unwrap(),
+            "--json",
+        ],
+    );
+    assert!(
+        exp_unfrozen.status.success(),
+        "unfrozen export failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&exp_unfrozen.stdout),
+        String::from_utf8_lossy(&exp_unfrozen.stderr)
+    );
+    let unfrozen_ctx: Value =
+        serde_json::from_str(&fs::read_to_string(out_unfrozen.join("context.json")).unwrap())
+            .unwrap();
+    assert_eq!(unfrozen_ctx["kind"], "contest");
+    assert_eq!(
+        unfrozen_ctx["problems"][0]["title"],
+        "Contest Override Title"
+    );
+    assert_eq!(
+        unfrozen_ctx["problems"][0]["metadata"]["limits"]["time"],
+        "3s"
+    );
+    assert_eq!(
+        unfrozen_ctx["problems"][0]["metadata"]["limits"]["memory"],
+        "256MB"
+    );
+    assert_eq!(
+        unfrozen_ctx["problems"][0]["metadata"]["template-options"]["olymp-classic"]["accent"],
+        "gold"
+    );
+    assert_eq!(
+        unfrozen_ctx["problems"][0]["statement_md"],
+        "Frozen English body.\n"
+    );
+
+    // 2. Freeze contest, then mutate the live problem; frozen export must stay isolated.
+    ws.freeze_commit("c1", b"%PDF-1.7-SNAPSHOT", None)
+        .expect("freeze contest");
+    ws.write(
+        "problems/p1/problem.toml",
+        b"title = \"Mutated Live Title\"\n\n[limits]\ntime = \"9s\"\nmemory = \"1024MB\"\n",
+    )
+    .unwrap();
+    ws.write("problems/p1/statement.en.md", b"Mutated live English.\n")
+        .unwrap();
+    ws.write("problems/p1/editorial.md", b"Mutated live editorial.\n")
+        .unwrap();
+    ws.write("problems/p1/samples/01.in", b"999\n").unwrap();
+    ws.write("problems/p1/samples/01.ans", b"999\n").unwrap();
+
+    let out_after_edit = tmp.path().join("out-after-edit");
+    let exp_after_edit = run_with_data_dir(
+        Some(ws_dir.path()),
+        &[
+            "export",
+            "contest-dump:json",
+            "contest",
+            "c1",
+            "--out",
+            out_after_edit.to_str().unwrap(),
+            "--json",
+        ],
+    );
+    assert!(
+        exp_after_edit.status.success(),
+        "frozen export after live edit failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&exp_after_edit.stdout),
+        String::from_utf8_lossy(&exp_after_edit.stderr)
+    );
+    let after_edit_ctx: Value =
+        serde_json::from_str(&fs::read_to_string(out_after_edit.join("context.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        after_edit_ctx["problems"][0]["title"],
+        "Contest Override Title"
+    );
+    assert_eq!(
+        after_edit_ctx["problems"][0]["metadata"]["limits"]["time"],
+        "3s"
+    );
+    assert_eq!(
+        after_edit_ctx["problems"][0]["metadata"]["limits"]["memory"],
+        "256MB"
+    );
+    assert_eq!(
+        after_edit_ctx["problems"][0]["statement_md"],
+        "Frozen English body.\n"
+    );
+    assert_eq!(
+        after_edit_ctx["problems"][0]["editorial_md"],
+        "Frozen editorial.\n"
+    );
+    assert_eq!(after_edit_ctx["problems"][0]["samples"][0]["input"], "10\n");
+    assert_eq!(
+        after_edit_ctx["problems"][0]["samples"][0]["output"],
+        "20\n"
+    );
+
+    // 3. Delete the live problem completely; frozen export must still succeed identically.
+    fs::remove_dir_all(ws_dir.path().join("problems/p1")).unwrap();
+    let out_after_delete = tmp.path().join("out-after-delete");
+    let exp_after_delete = run_with_data_dir(
+        Some(ws_dir.path()),
+        &[
+            "export",
+            "contest-dump:json",
+            "contest",
+            "c1",
+            "--out",
+            out_after_delete.to_str().unwrap(),
+            "--json",
+        ],
+    );
+    assert!(
+        exp_after_delete.status.success(),
+        "frozen export after live delete failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&exp_after_delete.stdout),
+        String::from_utf8_lossy(&exp_after_delete.stderr)
+    );
+    let after_delete_ctx: Value =
+        serde_json::from_str(&fs::read_to_string(out_after_delete.join("context.json")).unwrap())
+            .unwrap();
+    assert_eq!(after_delete_ctx, after_edit_ctx);
+}
