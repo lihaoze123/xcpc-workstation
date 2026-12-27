@@ -285,6 +285,9 @@ pub(crate) struct LocalTemplateCacheEntry {
 pub(crate) struct WorkspaceSession {
     /// Bumped on workspace mutations, switches, and external watch events to invalidate `cached`.
     pub(crate) revision: Arc<AtomicU64>,
+    /// Monotonic token incremented whenever a workspace open/init/switch/close begins,
+    /// ensuring overlapping async transitions never let a stale worker overwrite `core`.
+    pub(crate) transition_seq: AtomicU64,
     pub(crate) core: Mutex<CoreState>,
 }
 
@@ -467,6 +470,7 @@ impl State {
             data_dir,
             session: WorkspaceSession {
                 revision: Arc::new(AtomicU64::new(0)),
+                transition_seq: AtomicU64::new(0),
                 core: Mutex::new(CoreState {
                     workspace: None,
                     last_workspace_missing,

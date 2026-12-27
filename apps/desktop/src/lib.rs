@@ -294,8 +294,29 @@ impl Preview {
     // ---- Workspace & settings ----------------------------------------------------------
 
     /// Opens the workspace at `path` instead.
-    pub fn open_workspace(&self, path: String, read_only: bool) -> WorkspaceInfo {
-        self.app.open_workspace(path, read_only)
+    pub async fn open_workspace(
+        this: Instance<Self>,
+        path: String,
+        read_only: bool,
+    ) -> WorkspaceInfo {
+        if this.is_disposed() {
+            return WorkspaceInfo::default();
+        }
+        let (state, generation, token) = this.with(|p| {
+            let token = p.app.state.begin_workspace_transition();
+            (p.app.state.clone(), p.app.generation.clone(), token)
+        });
+        blocking(move || {
+            xcpc_app::AppController::open_workspace_with_token(
+                &state,
+                &generation,
+                path,
+                read_only,
+                token,
+            )
+        })
+        .await
+        .unwrap_or_default()
     }
 
     /// Classifies `path` as `"workspace"`, `"empty"`, or `"non_empty"` for the unified
@@ -306,13 +327,55 @@ impl Preview {
 
     /// Initializes a new XCPC workspace at `path` (creating `workspace.toml`, `problems/`,
     /// `contests/`, `.gitignore`, and a static `AGENTS.md` if absent) and switches to it.
-    pub fn init_workspace(&self, path: String, template: Option<String>) -> WorkspaceInfo {
-        self.app.init_workspace(path, template)
+    pub async fn init_workspace(
+        this: Instance<Self>,
+        path: String,
+        template: Option<String>,
+    ) -> WorkspaceInfo {
+        if this.is_disposed() {
+            return WorkspaceInfo::default();
+        }
+        let (state, generation, token) = this.with(|p| {
+            let token = p.app.state.begin_workspace_transition();
+            (p.app.state.clone(), p.app.generation.clone(), token)
+        });
+        blocking(move || {
+            xcpc_app::AppController::init_workspace_with_token(
+                &state,
+                &generation,
+                path,
+                template,
+                token,
+            )
+        })
+        .await
+        .unwrap_or_default()
     }
 
     /// Initializes a training-first workspace at `path` (lazy `problems/` and `contests/`).
-    pub fn init_training_workspace(&self, path: String, template: Option<String>) -> WorkspaceInfo {
-        self.app.init_training_workspace(path, template)
+    pub async fn init_training_workspace(
+        this: Instance<Self>,
+        path: String,
+        template: Option<String>,
+    ) -> WorkspaceInfo {
+        if this.is_disposed() {
+            return WorkspaceInfo::default();
+        }
+        let (state, generation, token) = this.with(|p| {
+            let token = p.app.state.begin_workspace_transition();
+            (p.app.state.clone(), p.app.generation.clone(), token)
+        });
+        blocking(move || {
+            xcpc_app::AppController::init_training_workspace_with_token(
+                &state,
+                &generation,
+                path,
+                template,
+                token,
+            )
+        })
+        .await
+        .unwrap_or_default()
     }
 
     /// Default path for the one-click personal training workspace (`~/XCPC`).
@@ -321,20 +384,53 @@ impl Preview {
     }
 
     /// Opens or initializes `~/XCPC` as a training-first workspace and switches to it.
-    pub fn quick_start_personal_workspace(&self) -> WorkspaceInfo {
-        self.app.quick_start_personal_workspace()
+    pub async fn quick_start_personal_workspace(this: Instance<Self>) -> WorkspaceInfo {
+        if this.is_disposed() {
+            return WorkspaceInfo::default();
+        }
+        let (state, generation, token) = this.with(|p| {
+            let token = p.app.state.begin_workspace_transition();
+            (p.app.state.clone(), p.app.generation.clone(), token)
+        });
+        blocking(move || {
+            xcpc_app::AppController::quick_start_personal_workspace_with_token(
+                &state,
+                &generation,
+                token,
+            )
+        })
+        .await
+        .unwrap_or_default()
     }
 
     /// Initializes the built-in example workspace at `dir`
     /// in the requested language (`"en"` / `"english"` or `"zh"` / `"chinese"`, default Chinese)
     /// and switches to it.
-    pub fn init_example_workspace(
-        &self,
+    pub async fn init_example_workspace(
+        this: Instance<Self>,
         dir: String,
         template: Option<String>,
         language: Option<String>,
     ) -> WorkspaceInfo {
-        self.app.init_example_workspace(dir, template, language)
+        if this.is_disposed() {
+            return WorkspaceInfo::default();
+        }
+        let (state, generation, token) = this.with(|p| {
+            let token = p.app.state.begin_workspace_transition();
+            (p.app.state.clone(), p.app.generation.clone(), token)
+        });
+        blocking(move || {
+            xcpc_app::AppController::init_example_workspace_with_token(
+                &state,
+                &generation,
+                dir,
+                template,
+                language,
+                token,
+            )
+        })
+        .await
+        .unwrap_or_default()
     }
 
     /// Opens the system folder picker and reports whether the selected directory belongs to
@@ -426,31 +522,35 @@ impl Preview {
         if this.is_disposed() {
             return WorkspaceInfo::default();
         }
-        this.with(|p| {
-            let dir = match picked {
-                Ok(Some(paths)) => paths.into_iter().next(),
-                Ok(None) => None,
-                Err(e) => {
-                    return WorkspaceInfo {
-                        error: Some(e),
-                        ..p.workspace()
-                    };
-                }
-            };
-            let Some(dir) = dir else {
-                return p.workspace();
-            };
-            match Workspace::discover(&dir, false) {
-                Ok(ws) => p.app.switch(ws),
-                Err(_) => WorkspaceInfo {
-                    error: Some(format!(
-                        "{} 不在工作区里（没有 workspace.toml）",
-                        dir.display()
-                    )),
+        let dir = match picked {
+            Ok(Some(paths)) => paths.into_iter().next(),
+            Ok(None) => None,
+            Err(e) => {
+                return this.with(|p| WorkspaceInfo {
+                    error: Some(e),
                     ..p.workspace()
-                },
+                });
             }
+        };
+        let Some(dir) = dir else {
+            return this.with(|p| p.workspace());
+        };
+        let (state, generation, token) = this.with(|p| {
+            let token = p.app.state.begin_workspace_transition();
+            (p.app.state.clone(), p.app.generation.clone(), token)
+        });
+        blocking(move || match Workspace::discover(&dir, false) {
+            Ok(ws) => xcpc_app::AppController::switch_with_token(&state, &generation, ws, token),
+            Err(_) => WorkspaceInfo {
+                error: Some(format!(
+                    "{} 不在工作区里（没有 workspace.toml）",
+                    dir.display()
+                )),
+                ..state.info()
+            },
         })
+        .await
+        .unwrap_or_default()
     }
 
     /// What the workspace has.
@@ -469,8 +569,19 @@ impl Preview {
     }
 
     /// Closes the currently active workspace, returning to the no-workspace state.
-    pub fn close_workspace(&self) -> WorkspaceInfo {
-        self.app.close_workspace()
+    pub async fn close_workspace(this: Instance<Self>) -> WorkspaceInfo {
+        if this.is_disposed() {
+            return WorkspaceInfo::default();
+        }
+        let (state, generation, token) = this.with(|p| {
+            let token = p.app.state.begin_workspace_transition();
+            (p.app.state.clone(), p.app.generation.clone(), token)
+        });
+        blocking(move || {
+            xcpc_app::AppController::close_workspace_with_token(&state, &generation, token)
+        })
+        .await
+        .unwrap_or_default()
     }
 
     /// PATH can include network drives. Keep filesystem probes off the UI thread.

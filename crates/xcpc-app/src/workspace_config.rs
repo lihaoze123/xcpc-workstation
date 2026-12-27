@@ -565,7 +565,13 @@ impl State {
         let active = ws.has_workspace_profile_files();
         {
             let mut core = self.session.core.lock().unwrap();
-            core.workspace_profile_active = active;
+            if core
+                .workspace
+                .as_ref()
+                .is_some_and(|cur| cur.root() == ws.root())
+            {
+                core.workspace_profile_active = active;
+            }
         }
 
         let Some(ref data_dir) = self.data_dir else {

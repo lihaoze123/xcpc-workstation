@@ -158,7 +158,7 @@ describe("UI/UX quantitative gates (Phase 1)", () => {
 
   test("viewport-first compile + speculative prewarmNeighbors warms adjacent page for 0-render scroll hit", async () => {
     const p = new Preview(null);
-    const info = p.openWorkspace("../../tests/fixtures/olymp-ref/contest-zh/workspace", true);
+    const info = await p.openWorkspace("../../tests/fixtures/olymp-ref/contest-zh/workspace", true);
     expect(info.error).toBeUndefined();
     const req = {
       target: "contest",

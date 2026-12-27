@@ -21,7 +21,7 @@ use xcpc_domain::{
 };
 use xcpc_storage::Workspace;
 
-use crate::db::{CachedContest, CachedRatingChange, CachedSubmission, SyncDb};
+use crate::db::{CachedContest, CachedProblemMeta, CachedRatingChange, CachedSubmission, SyncDb};
 use crate::difficulty::{DifficultyBook, DifficultyResolver};
 use crate::error::{ConfigFileIssue, Result, SyncError};
 use crate::sheets::{
@@ -716,6 +716,29 @@ pub fn compute_progression(
     let mut submissions = db.list_submissions(None)?;
     let rating_history = db.list_rating_history(None)?;
     let contests = db.list_contests()?;
+    let mut problem_meta = db.list_all_problem_meta()?;
+
+    // Backfill missing metadata keys from `submissions` while it is still ordered
+    // `submitted_at DESC`, matching `SyncDb::lookup_problem_meta` fallback precedence.
+    for sub in &submissions {
+        let pk = (
+            sub.platform.trim().to_ascii_lowercase(),
+            sub.problem_key.trim().to_ascii_lowercase(),
+        );
+        if pk.0.is_empty() || pk.1.is_empty() {
+            continue;
+        }
+        problem_meta.entry(pk).or_insert_with(|| CachedProblemMeta {
+            platform: sub.platform.clone(),
+            problem_key: sub.problem_key.clone(),
+            title: sub.problem_title.clone(),
+            url: sub.problem_url.clone(),
+            raw_rating: sub.raw_rating,
+            normalized_rating: sub.normalized_rating,
+            tags: sub.tags.clone(),
+            updated_at: crate::unix_secs_to_rfc3339_utc(sub.submitted_at),
+        });
+    }
 
     // Sort submissions chronologically ascending for deterministic backtracking, placing
     // unknown-timestamp records (`submitted_at <= 0`, e.g. OJ solved-list backfill) last so
@@ -774,7 +797,7 @@ pub fn compute_progression(
         &problems_by_id,
         &source_map,
         &editorial_problem_ids,
-        db,
+        &problem_meta,
         difficulty_resolver,
     );
 
@@ -1441,7 +1464,7 @@ fn evaluate_problem_sheets(
     problems_by_id: &HashMap<String, ProblemMeta>,
     source_map: &HashMap<(String, String), String>,
     editorial_problem_ids: &HashSet<String>,
-    db: &SyncDb,
+    problem_meta: &HashMap<(String, String), CachedProblemMeta>,
     resolver: &DifficultyResolver,
 ) -> SheetsEval {
     // Fast AC lookup tables from full-history solved problems.
@@ -1625,10 +1648,8 @@ fn evaluate_problem_sheets(
                 let item_rating = matched
                     .and_then(|m| m.rating)
                     .or_else(|| match (&norm_platform, &clean_key) {
-                        (Some(p), Some(k)) => db
-                            .lookup_problem_meta(p, k)
-                            .ok()
-                            .flatten()
+                        (Some(p), Some(k)) => problem_meta
+                            .get(&(p.clone(), k.to_ascii_lowercase()))
                             .and_then(|m| m.raw_rating),
                         _ => None,
                     })

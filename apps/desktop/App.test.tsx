@@ -41,9 +41,9 @@ import { filterShortcutGroups } from "./src/ui/ShortcutsModal";
 
 const C = "problems/contest-zh-c/statement.md";
 
-function open() {
+async function open() {
   const preview = new Preview(null);
-  preview.openWorkspace(Preview.fixture(), true);
+  await preview.openWorkspace(Preview.fixture(), true);
   return preview;
 }
 
@@ -59,8 +59,8 @@ function inView(pages: number[], part?: Omit<PreviewView, "page">): PreviewView[
   return pages.map((page) => ({ page, x: 0, y: 0, width: 0, height: 0, ...part }));
 }
 
-test("lists the workspace", () => {
-  const info = open().workspace();
+test("lists the workspace", async () => {
+  const info = (await open()).workspace();
   expect(info.readOnly).toBe(true);
   expect(info.problems.map((p) => p.id).join()).toBe("contest-zh-a,contest-zh-b,contest-zh-c");
   const c = info.contests[0];
@@ -69,7 +69,7 @@ test("lists the workspace", () => {
 });
 
 test("compiles a contest to pages", async () => {
-  const result = await open().compile(contest(), 1, inView([0, 1, 2, 3, 4]));
+  const result = await (await open()).compile(contest(), 1, inView([0, 1, 2, 3, 4]));
   expect(result.error ?? undefined).toBe(undefined);
   expect(result.pages.length).toBe(5);
   expect(result.pages[0].layers.length).toBe(1);
@@ -77,7 +77,7 @@ test("compiles a contest to pages", async () => {
 });
 
 test("reports an error in the Markdown with its place, and keeps no pages", async () => {
-  const preview = open();
+  const preview = await open();
   const text = preview.read(C).text + "\n公式 $\\left( x$\n";
   const result = await preview.compile(contest(text), 1, inView([0]));
   expect(result.pages.length).toBe(0);
@@ -85,8 +85,8 @@ test("reports an error in the Markdown with its place, and keeps no pages", asyn
   expect(result.diagnostics[0].file).toBe(C);
 });
 
-test("refuses to save in a read-only workspace", () => {
-  const preview = open();
+test("refuses to save in a read-only workspace", async () => {
+  const preview = await open();
   const file = preview.read(C);
   expect(file.readOnly).toBe(true);
   expect(file.hash.length).toBe(64);
@@ -97,7 +97,7 @@ test("refuses to save in a read-only workspace", () => {
 });
 
 test("rasterizes only the pages an edit changed", async () => {
-  const preview = open();
+  const preview = await open();
   const sample = preview.read(C).text;
   const all = inView([0, 1, 2, 3, 4]);
   const first = await preview.compile(contest(sample), 1.25, all);
@@ -110,7 +110,7 @@ test("rasterizes only the pages an edit changed", async () => {
 });
 
 test("rasterizes the pages in view, and keeps the others' pixels at another scale", async () => {
-  const preview = open();
+  const preview = await open();
   const sample = preview.read(C).text;
   const first = await preview.compile(contest(sample), 0.75, inView([0, 1]));
   expect(first.rendered).toBe(2);
@@ -122,7 +122,7 @@ test("rasterizes the pages in view, and keeps the others' pixels at another scal
 });
 
 test("tiles the part in view when the scale is above the whole page's", async () => {
-  const preview = open();
+  const preview = await open();
   const sample = preview.read(C).text;
   // The top left 100 × 100 points of page 1 at 4.5 px/pt: 450 px and half a tile
   // around it, so the 512 px tiles (0, 0), (1, 0), (0, 1) and (1, 1).
@@ -142,7 +142,7 @@ test("tiles the part in view when the scale is above the whole page's", async ()
 });
 
 test("an edit rasterizes again only the tiles it touches", async () => {
-  const preview = open();
+  const preview = await open();
   const sample = preview.read(A).text;
   // All of page 2 (problem A; page 1 is the cover) at 2.25 px/pt: its whole-page
   // layer at 1.5 and 3 × 4 tiles.
@@ -157,7 +157,7 @@ test("an edit rasterizes again only the tiles it touches", async () => {
 });
 
 test("reuses compiled document when only view or scale changes", async () => {
-  const preview = open();
+  const preview = await open();
   const sample = preview.read(C).text;
   const first = await preview.compile(contest(sample), 0.9, inView([0]));
   expect(first.compileMs > 0).toBe(true);
@@ -184,7 +184,7 @@ test("reuses compiled document when only view or scale changes", async () => {
 });
 
 test("supersedes older in-flight compile calls with the latest generation", async () => {
-  const preview = open();
+  const preview = await open();
   const sample = preview.read(C).text;
   const p1 = preview.compile(contest(sample), 4.0, inView([0, 1, 2], { x: 0, y: 0, width: 600, height: 850 }));
   const p2 = preview.compile(contest(sample), 1.0, inView([0]));
@@ -196,7 +196,7 @@ test("supersedes older in-flight compile calls with the latest generation", asyn
 });
 
 test("exposes Phase 2 search, detail, stats, fuzzy jump and MCP snippet", async () => {
-  const preview = open();
+  const preview = await open();
   const compiled = await preview.compile(contest(), 1, inView([1]));
   expect(compiled.starts[0].id).toBe("contest-zh-a");
   expect(compiled.starts[0].first).toBe(2);
@@ -266,7 +266,7 @@ test("exposes Phase 2 search, detail, stats, fuzzy jump and MCP snippet", async 
 
 test("wakes nextChange cleanly when Preview is disposed", async () => {
   // 1. Disposed immediately before first poll.
-  const immediate = open();
+  const immediate = await open();
   const pendingImmediate = immediate.nextChange();
   immediate.dispose();
   const ev1 = await pendingImmediate;
@@ -274,13 +274,44 @@ test("wakes nextChange cleanly when Preview is disposed", async () => {
   expect(ev1.paths.length).toBe(0);
 
   // 2. Disposed while parked inside blocking mpsc::recv().
-  const parked = open();
+  const parked = await open();
   const pendingParked = parked.nextChange();
   await new Promise((resolve) => setTimeout(resolve, 25));
   parked.dispose();
   const ev2 = await pendingParked;
   expect(ev2.kind).toBe("closed");
   expect(ev2.paths.length).toBe(0);
+});
+
+test("offloads workspace open/close asynchronously and preserves latest-wins ordering", async () => {
+  const preview = new Preview(null);
+  try {
+    // openWorkspace returns a Promise and does not block JS execution before resolution.
+    const openPromise = preview.openWorkspace(Preview.fixture(), true);
+    expect(typeof openPromise.then).toBe("function");
+    let microtaskRan = false;
+    Promise.resolve().then(() => {
+      microtaskRan = true;
+    });
+    const opened = await openPromise;
+    expect(microtaskRan).toBe(true);
+    expect(opened.error ?? undefined).toBe(undefined);
+    expect(opened.root.length > 0).toBe(true);
+
+    // Overlapping open followed immediately by close: latest (close) wins deterministically.
+    const pOpen = preview.openWorkspace(Preview.fixture(), true);
+    const pClose = preview.closeWorkspace();
+    await Promise.all([pOpen, pClose]);
+    expect(preview.workspace().root).toBe("");
+
+    // Overlapping close followed immediately by open: latest (open) wins deterministically.
+    const pClose2 = preview.closeWorkspace();
+    const pOpen2 = preview.openWorkspace(Preview.fixture(), true);
+    await Promise.all([pClose2, pOpen2]);
+    expect(preview.workspace().root.length > 0).toBe(true);
+  } finally {
+    preview.dispose();
+  }
 });
 
 // ── UI state logic (src/ui/logic.ts) ─────────────────────────────────────────

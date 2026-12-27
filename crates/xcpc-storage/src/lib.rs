@@ -955,6 +955,130 @@ pub fn resolve_confined_path(canonical_root: &Path, rel: &str) -> Result<PathBuf
     Ok(path)
 }
 
+pub(crate) struct ScannedProblemDir {
+    pub(crate) meta: ProblemMeta,
+    pub(crate) statements: Vec<(Option<Language>, String)>,
+    pub(crate) has_editorial: bool,
+    pub(crate) has_solutions: bool,
+    pub(crate) has_package: bool,
+}
+
+fn resolve_confined_dir_entry(
+    canonical_root: &Path,
+    confined_dir: &Path,
+    entry: &fs::DirEntry,
+    child_rel: &str,
+    expect_dir: bool,
+) -> Result<Option<PathBuf>> {
+    let ft = entry.file_type().map_err(|e| io(child_rel, e))?;
+    if ft.is_symlink() {
+        let path = entry.path();
+        match canonicalize_clean(&path) {
+            Ok(real) => {
+                if !real.starts_with(canonical_root) {
+                    return Err(Error::PathEscape(child_rel.to_owned()));
+                }
+                let matches = if expect_dir {
+                    real.is_dir()
+                } else {
+                    real.is_file()
+                };
+                Ok(matches.then_some(real))
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                resolve_dangling_symlink(canonical_root, &path, child_rel)?;
+                Ok(None)
+            }
+            Err(e) => Err(io(child_rel, e)),
+        }
+    } else if expect_dir {
+        Ok(ft.is_dir().then(|| confined_dir.join(entry.file_name())))
+    } else {
+        Ok(ft.is_file().then(|| confined_dir.join(entry.file_name())))
+    }
+}
+
+fn resolve_confined_child_file(
+    canonical_root: &Path,
+    confined_dir: &Path,
+    child_rel: &str,
+    child_name: &str,
+) -> Result<Option<PathBuf>> {
+    let candidate = confined_dir.join(child_name);
+    match fs::symlink_metadata(&candidate) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                match canonicalize_clean(&candidate) {
+                    Ok(real) => {
+                        if !real.starts_with(canonical_root) {
+                            return Err(Error::PathEscape(child_rel.to_owned()));
+                        }
+                        Ok(real.is_file().then_some(real))
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                        resolve_dangling_symlink(canonical_root, &candidate, child_rel)?;
+                        Ok(None)
+                    }
+                    Err(e) => Err(io(child_rel, e)),
+                }
+            } else {
+                Ok(meta.is_file().then_some(candidate))
+            }
+        }
+        Err(e)
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(None)
+        }
+        Err(e) => Err(io(child_rel, e)),
+    }
+}
+
+/// Lazily reads statement and optional editorial bodies for an indexed problem while
+/// enforcing symlink confinement inside `canonical_root`.
+pub(crate) fn read_confined_problem_body(
+    canonical_root: &Path,
+    problem_id: &str,
+    statements: &[(Option<Language>, String)],
+    has_editorial: bool,
+) -> String {
+    if statements.is_empty() && !has_editorial {
+        return String::new();
+    }
+    let dir_rel = format!("problems/{problem_id}");
+    let Ok(dir_abs) = resolve_confined_path(canonical_root, &dir_rel) else {
+        return String::new();
+    };
+    let mut body = String::new();
+    let mut push_file = |rel: &str, name: &str| {
+        if let Ok(Some(file_abs)) = resolve_confined_child_file(canonical_root, &dir_abs, rel, name)
+            && let Ok(text) = fs::read_to_string(&file_abs)
+            && !text.is_empty()
+        {
+            if !body.is_empty() {
+                body.push(' ');
+            }
+            body.push_str(&text);
+        }
+    };
+    for (lang, rel) in statements {
+        let name = match lang {
+            None => "statement.md",
+            Some(Language::Chinese) => "statement.zh.md",
+            Some(Language::English) => "statement.en.md",
+        };
+        push_file(rel, name);
+    }
+    if has_editorial {
+        let rel = format!("{dir_rel}/editorial.md");
+        push_file(&rel, "editorial.md");
+    }
+    body
+}
+
 type FileStamp = (Option<SystemTime>, u64);
 type TrainingLogsCache = Arc<Mutex<Option<(FileStamp, Arc<[TrainingLogEntry]>)>>>;
 type ProblemMetaCache = Arc<Mutex<HashMap<String, (FileStamp, ProblemMeta)>>>;
@@ -2323,9 +2447,9 @@ impl Workspace {
         {
             return Ok(cached_meta.clone());
         }
-        let raw = self.read_text(&meta_path).map_err(|e| match e {
-            Error::NotFound(_) => Error::NotFound(format!("problem {id:?}")),
-            other => other,
+        let raw = fs::read_to_string(&abs).map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => Error::NotFound(format!("problem {id:?}")),
+            _ => io(&meta_path, e),
         })?;
         let meta: ProblemMeta = parse_toml(&meta_path, &raw)?;
         if let Some(stamp) = file_stamp(&abs)
@@ -2336,38 +2460,168 @@ impl Workspace {
         Ok(meta)
     }
 
-    /// Lightweight problem loader for [`index::WorkspaceIndex`]: loads `problem.toml`,
-    /// statements, and optional editorial while skipping `samples/*.in|*.ans`.
-    pub(crate) fn load_problem_for_index(&self, id: &str) -> Result<Problem> {
-        check_id(id)?;
-        let dir = format!("problems/{id}");
-        let meta = self.load_problem_meta(id)?;
-        let mut statements = Vec::new();
-        for language in [None, Some(Language::Chinese), Some(Language::English)] {
-            let name = match language {
-                None => "statement.md".to_owned(),
-                Some(l) => format!("statement.{}.md", l.suffix()),
+    /// Single-pass confined metadata scan for a problem or frozen snapshot directory.
+    ///
+    /// Resolves `dir_rel` once with [`resolve_confined_path`], inspects directory entries
+    /// without reading statement/editorial Markdown bodies or `samples/*`, enforces symlink
+    /// confinement on every inspected child, and bypasses `problem_meta_cache` to avoid
+    /// mutex contention during parallel workspace scans.
+    pub(crate) fn scan_problem_dir_meta(
+        &self,
+        dir_rel: &str,
+        include_solutions_and_package: bool,
+    ) -> Result<ScannedProblemDir> {
+        let dir_abs = self.resolve(dir_rel)?;
+        let entries = match fs::read_dir(&dir_abs) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Err(Error::NotFound(format!("{dir_rel}/problem.toml")));
+            }
+            Err(e) => return Err(io(dir_rel, e)),
+        };
+
+        let mut meta_abs: Option<PathBuf> = None;
+        let mut has_stmt_default = false;
+        let mut has_stmt_zh = false;
+        let mut has_stmt_en = false;
+        let mut has_editorial = false;
+        let mut has_interactor = false;
+        let mut solutions_dir_abs: Option<PathBuf> = None;
+
+        for entry in entries {
+            let entry = entry.map_err(|e| io(dir_rel, e))?;
+            let Ok(name) = entry.file_name().into_string() else {
+                continue;
             };
-            let path = format!("{dir}/{name}");
-            if let Some(text) = self.read_optional(&path)? {
-                statements.push(Statement {
-                    language,
-                    file: TextFile { path, text },
-                });
+            match name.as_str() {
+                "problem.toml" => {
+                    let child_rel = format!("{dir_rel}/problem.toml");
+                    meta_abs = resolve_confined_dir_entry(
+                        &self.root, &dir_abs, &entry, &child_rel, false,
+                    )?;
+                }
+                "statement.md" => {
+                    let child_rel = format!("{dir_rel}/statement.md");
+                    has_stmt_default = resolve_confined_dir_entry(
+                        &self.root, &dir_abs, &entry, &child_rel, false,
+                    )?
+                    .is_some();
+                }
+                "statement.zh.md" => {
+                    let child_rel = format!("{dir_rel}/statement.zh.md");
+                    has_stmt_zh = resolve_confined_dir_entry(
+                        &self.root, &dir_abs, &entry, &child_rel, false,
+                    )?
+                    .is_some();
+                }
+                "statement.en.md" => {
+                    let child_rel = format!("{dir_rel}/statement.en.md");
+                    has_stmt_en = resolve_confined_dir_entry(
+                        &self.root, &dir_abs, &entry, &child_rel, false,
+                    )?
+                    .is_some();
+                }
+                "editorial.md" => {
+                    let child_rel = format!("{dir_rel}/editorial.md");
+                    has_editorial = resolve_confined_dir_entry(
+                        &self.root, &dir_abs, &entry, &child_rel, false,
+                    )?
+                    .is_some();
+                }
+                "interactor.cpp" if include_solutions_and_package => {
+                    let child_rel = format!("{dir_rel}/interactor.cpp");
+                    has_interactor = resolve_confined_dir_entry(
+                        &self.root, &dir_abs, &entry, &child_rel, false,
+                    )?
+                    .is_some();
+                }
+                "solutions" if include_solutions_and_package => {
+                    let child_rel = format!("{dir_rel}/solutions");
+                    solutions_dir_abs =
+                        resolve_confined_dir_entry(&self.root, &dir_abs, &entry, &child_rel, true)?;
+                }
+                _ => {}
             }
         }
-        let editorial_path = format!("{dir}/editorial.md");
-        let editorial = self.read_optional(&editorial_path)?.map(|text| TextFile {
-            path: editorial_path,
-            text,
-        });
-        Ok(Problem {
-            id: id.to_owned(),
-            dir,
+
+        let meta_rel = format!("{dir_rel}/problem.toml");
+        let Some(meta_abs) = meta_abs else {
+            return Err(Error::NotFound(meta_rel));
+        };
+        let raw = fs::read_to_string(&meta_abs).map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => Error::NotFound(meta_rel.clone()),
+            _ => io(&meta_rel, e),
+        })?;
+        let meta: ProblemMeta = parse_toml(&meta_rel, &raw)?;
+
+        let mut statements = Vec::with_capacity(
+            usize::from(has_stmt_default) + usize::from(has_stmt_zh) + usize::from(has_stmt_en),
+        );
+        if has_stmt_default {
+            statements.push((None, format!("{dir_rel}/statement.md")));
+        }
+        if has_stmt_zh {
+            statements.push((
+                Some(Language::Chinese),
+                format!("{dir_rel}/statement.zh.md"),
+            ));
+        }
+        if has_stmt_en {
+            statements.push((
+                Some(Language::English),
+                format!("{dir_rel}/statement.en.md"),
+            ));
+        }
+
+        let mut has_solutions = false;
+        let mut has_any_solution_file = false;
+        if let Some(sol_abs) = solutions_dir_abs {
+            let sol_rel = format!("{dir_rel}/solutions");
+            match fs::read_dir(&sol_abs) {
+                Ok(sol_entries) => {
+                    for sol_entry in sol_entries {
+                        let sol_entry = sol_entry.map_err(|e| io(&sol_rel, e))?;
+                        let Ok(sol_name) = sol_entry.file_name().into_string() else {
+                            continue;
+                        };
+                        if sol_name.starts_with('.') {
+                            if sol_entry.file_type().is_ok_and(|ft| ft.is_file()) {
+                                has_any_solution_file = true;
+                            }
+                            continue;
+                        }
+                        let file_rel = format!("{sol_rel}/{sol_name}");
+                        if resolve_confined_dir_entry(
+                            &self.root, &sol_abs, &sol_entry, &file_rel, false,
+                        )?
+                        .is_some()
+                        {
+                            has_solutions = true;
+                            has_any_solution_file = true;
+                        }
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(io(&sol_rel, e)),
+            }
+        }
+
+        let has_package = if include_solutions_and_package {
+            !meta.test.is_empty()
+                || !meta.solutions.is_empty()
+                || !meta.subtask.is_empty()
+                || has_interactor
+                || has_any_solution_file
+        } else {
+            false
+        };
+
+        Ok(ScannedProblemDir {
             meta,
             statements,
-            samples: Vec::new(),
-            editorial,
+            has_editorial,
+            has_solutions,
+            has_package,
         })
     }
 
