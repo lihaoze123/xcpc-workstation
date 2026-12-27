@@ -73,13 +73,20 @@ xcpc env doctor
 常用参数：
 
 ```bash
-# 指定检查目录、编译器路径或 C++ 标准（默认 c++20）
+# 指定检查目录、编译器路径、C++ 标准、关闭 -DLOCAL 或附加编译参数
 xcpc env doctor --dir ~/XCPC --std c++20
 xcpc env doctor --compiler /opt/homebrew/bin/g++-14
+xcpc env doctor --no-local --flags "-Wall -Wextra"
 ```
 
 !!! tip "编译器查找优先级"
     命令行 `--compiler` > 桌面端 **「设置 → 工具链与环境」** 中手动指定的路径 > 环境变量 `XCPC_CXX` > 系统自动探测（macOS 优先 Homebrew `g++-*`）。
+
+### 默认编译参数
+
+在桌面端 **「设置 → 工具链与环境」** 的 **「默认编译参数」** 区块中，可以配置三项全局编译默认值：**「默认 C++ 标准」**支持 `C++17`、`C++20` 与 `C++23`，**「定义 -DLOCAL 宏」**控制本地编译时是否注入 `-DLOCAL`，**「附加编译参数」**接受空格分隔的额外编译器参数如 `-Wall -Wextra -Wshadow`。这三项配置保存于 `<dataDir>/prefs.json`，对应的键依次为 `defaultCppStd`、`defineLocal` 与 `extraCompileFlags`。
+
+本地编译、预编译头构建与编辑器配置严格遵循四级优先级：命令行显式参数 > 单题 `practice/**/meta.toml` 覆写 > `<dataDir>/prefs.json` 全局默认 > 出厂默认。未配置任何覆写时，出厂默认为 `C++20`、开启 `-DLOCAL`、附加编译参数为空以及 `use_pch = true`。所有自定义附加编译参数均按空格拆分并逐项校验，拒绝包含 Shell 元字符或控制字符的参数。
 
 ---
 
@@ -90,8 +97,12 @@ xcpc env doctor --compiler /opt/homebrew/bin/g++-14
 在桌面端 **「设置 → 工具链与环境」** 点击 **「构建预编译头」**，或在终端执行：
 
 ```bash
-# 为当前编译器构建 C++20 预编译头（自动附带 -DLOCAL）
+# 按当前默认编译参数构建预编译头
 xcpc env pch build
+
+# 按指定标准、关闭 -DLOCAL 或附加编译参数构建与查询状态
+xcpc env pch build --std c++23 --no-local --flags "-Wall -Wextra"
+xcpc env pch status --no-local --flags "-Wall -Wextra"
 
 # 如需同时预构建 ASan/UBSan 版本
 xcpc env pch build --sanitize
@@ -104,30 +115,30 @@ xcpc env pch clean --all
 xcpc env pch clean --fingerprint <16位指纹>
 ```
 
-- 预编译头按「编译器路径 + 语言标准 + 编译选项」指纹隔离缓存，切换编译器或开启 `--sanitize` 不会互相干扰。
-- 做题小窗、`xcpc run` 与 `xcpc stress` 会自动命中就绪的预编译头（如排查编译问题需要临时跳过，可在命令行传入 `--no-pch`）。
+- 预编译头按「编译器路径 + 语言标准 + 编译选项」指纹隔离缓存，切换编译器、修改 `-DLOCAL` 或附加编译参数以及开启 `--sanitize` 不会互相干扰。
+- 做题小窗、`xcpc run` 与 `xcpc stress` 会自动命中就绪的预编译头，排查编译问题需要临时跳过时可在命令行传入 `--no-pch`，或在做题小窗的单题编译参数中关闭预编译头。
 
 ---
 
 ## 3. 一键生成 VS Code / Cursor 与 `clangd` 配置
 
-为了让外部编辑器正确识别本地宏 `-DLOCAL`、标准版本与工作区算法模板目录 `snippets/`（使 `#include "snippets.h"` 与各板子头文件拥有完整代码补全和跳转，无红色波浪线报错），可在桌面端 **「设置 → 工具链与环境」** 一键写入，或在工作区目录执行：
+为了让外部编辑器正确识别标准版本、`-DLOCAL` 开关、附加编译参数与工作区算法模板目录 `snippets/`，使 `#include "snippets.h"` 与各模板头文件拥有完整代码补全和跳转，可在桌面端 **「设置 → 工具链与环境」** 一键写入，或在工作区目录执行：
 
 ```bash
-# 同时生成/无损更新 VS Code (Cursor) 与 clangd 配置（默认 c++20）
+# 同时生成/无损更新 VS Code (Cursor) 与 clangd 配置（继承全局默认编译参数）
 xcpc env setup
 
-# 仅生成其中一种，或指定目录与标准
+# 仅生成其中一种，或显式覆盖目录、标准、-DLOCAL 与附加编译参数
 xcpc env setup --editor vscode --std c++20
-xcpc env setup --editor clangd --dir ~/XCPC
+xcpc env setup --editor clangd --dir ~/XCPC --no-local --flags "-Wall -Wextra"
 ```
 
-生成的配置文件一览（重复执行时自动无损合并，保留你原有的无关字段与配置段）：
+`xcpc env setup` 会将生效的附加编译参数与 `-DLOCAL` 开关同步镜像至 `.clangd` 与 `compile_flags.txt`，关闭 `-DLOCAL` 时会自动从这两个文件中移除该宏。重复执行时所有配置均自动无损合并，保留原有的无关字段与配置段：
 
 | 目标生态 | 写入 / 更新的文件 | 主要注入内容 |
 | :--- | :--- | :--- |
-| **VS Code / Cursor** | `.vscode/c_cpp_properties.json`<br/>`.vscode/tasks.json`<br/>`.vscode/launch.json`<br/>`.vscode/settings.json`<br/>`.vscode/extensions.json` | 编译器路径、`-std=c++20`、`-DLOCAL`、`-I <workspace>/snippets`、构建与调试任务配置 |
-| **`clangd`** | `.clangd`<br/>`compile_flags.txt` | 标准版本、`-DLOCAL`、`-I <workspace>/snippets` 与编译器探测参数 |
+| **VS Code / Cursor** | `.vscode/c_cpp_properties.json`<br/>`.vscode/tasks.json`<br/>`.vscode/launch.json`<br/>`.vscode/settings.json`<br/>`.vscode/extensions.json` | 编译器路径、生效 C++ 标准、按配置注入或省略 `-DLOCAL`、`-I <workspace>/snippets`、构建与调试任务配置 |
+| **`clangd`** | `.clangd`<br/>`compile_flags.txt` | 生效 C++ 标准、按配置注入或省略 `-DLOCAL`、镜像写入的附加编译参数、`-I <workspace>/snippets` 与编译器探测参数 |
 
 !!! note "关于 `#include \"snippets.h\"`"
     在工作区内写题时，直接写 `#include "snippets.h"` 即可在本地引用全部算法模板；在悬浮做题小窗点击 **复制** 或运行 `xcpc run --bundle --copy` 时，XCPC Workstation 会自动分析当前代码实际用到的模板，仅按需展开为一份可直接提交到 OJ 的单文件 C++ 代码。详见 [算法模板与单文件展开](../templates-trd/snippets.md)。

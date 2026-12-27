@@ -58,9 +58,9 @@ The expanded window stacks five regions from top to bottom. The **title bar** sh
 
 The **result area** pairs a progress ring (green `✓` passed, red `✗` failed, `</>` compile error, `!` can't judge; fills per completed sample while running) with a two-line verdict summary ("Slowest 12ms  Peak 3MB", "Sample 2 Wrong answer", or the first compile error line) and **Judge** (`Ctrl+Enter`, turning into **Stop** while running). Opening a problem does not auto-judge; judging runs on save or on **Judge**.
 
-The **samples area** shows all samples open before the first run; after judging, passing samples fold while failing ones stay open with a side-by-side **Expected │ Actual** diff highlighting the first differing line (or stderr excerpts on runtime error or timeout). Debug output written to `stderr` folds separately (`LOCAL` is defined automatically at compile time). Long blocks over 12 lines offer **Show all**; hover or right-click to edit or delete, and use **Add sample** at the bottom.
+The **samples area** shows all samples open before the first run; after judging, passing samples fold while failing ones stay open with a side-by-side **Expected │ Actual** diff highlighting the first differing line (or stderr excerpts on runtime error or timeout). Debug output written to `stderr` folds separately; `-DLOCAL` is enabled by default at compile time and can be toggled globally or per problem. Long blocks over 12 lines offer **Show all**; hover or right-click to edit or delete, and use **Add sample** at the bottom.
 
-The **bottom bar** places the **Status & Difficulty menu** (To do / Attempted / Solved; Solved pauses the stopwatch, and the lower half rates 5-tier difficulty, see [Rating Difficulty](./index.md#rating-difficulty)) and **Stopwatch** (click to start or pause, right-click to reset) on the left. On the right sit **Copy** (`Ctrl+Shift+C`, expanding only used snippets, test-compiling once, and copying ready-to-submit code), **Notes** (opens the main window's notes for this problem with elapsed time prefilled), **Open in editor**, and **More** (bounds/UB sanitizer check, 5 built-in checkers, **Judge after saving** toggle, open problem page, reveal in folder, and remove from Practice).
+The **bottom bar** places the **Status & Difficulty menu** (To do / Attempted / Solved; Solved pauses the stopwatch, and the lower half rates 5-tier difficulty, see [Rating Difficulty](./index.md#rating-difficulty)) and **Stopwatch** (click to start or pause, right-click to reset) on the left. On the right sit **Copy** (`Ctrl+Shift+C`, expanding only used snippets, test-compiling once, and copying ready-to-submit code), **Notes** (opens the main window's notes for this problem with elapsed time prefilled), **Open in editor**, and **More** (bounds/UB sanitizer check, **Compile Flags**, 5 built-in checkers, **Judge after saving** toggle, open problem page, reveal in folder, and remove from Practice). Choosing **Compile Flags** opens the **Problem Compile Flags** modal to override **C++ Standard**, **`-DLOCAL`**, **PCH**, and **Extra Flags** for that problem, or **Reset to Global** to clear per-problem overrides.
 
 ### 96pt Compact Capsule Mode (Single-Screen Coding)
 
@@ -90,7 +90,7 @@ Each problem gets its own directory under `<workspace>/practice/` by default, or
 practice/
 ├── template.cpp        # optional: workspace C++ skeleton (overrides global template, Git-tracked)
 ├── cf/1999/A/          # Codeforces 1999 A
-│   ├── meta.toml       # title, link, limits, checker, elapsed time
+│   ├── meta.toml       # title, link, limits, checker, per-problem compile overrides, elapsed time
 │   ├── main.cpp        # generated from template; existing files are never overwritten
 │   ├── samples/        # 01.in / 01.ans ...
 │   └── stress/         # optional: brute.cpp / gen.cpp for stress testing

@@ -190,7 +190,7 @@ title: MCP 服务接入
 
 ### 7. 信息中心、离线百科与笔记（15 个）
 
-其中全部 `info_*` 与 `wiki_*` 工具以及 `list_notes`、`read_note` 均为只读工具，仅查询本地缓存 `<dataDir>/info.db`、`<dataDir>/board_cache/`、`<dataDir>/wiki_index.db` 与工作区 `notes/`，不修改订阅或知识包配置，也不会触发非授权外网请求；`write_note` 在 `--read-only` 模式下被拦截。
+其中全部 `info_*` 与 `wiki_*` 工具以及 `list_notes`、`read_note` 均为只读工具，仅查询本地缓存 `<dataDir>/info.db`、`<dataDir>/board_cache/`、`<dataDir>/wiki_index.db` 与工作区 `<workspace>/training/vp/`、`notes/`，不修改订阅或知识包配置，也不会触发非授权外网请求；`write_note` 在 `--read-only` 模式下被拦截。
 
 | 工具名 | 只读 | 说明与核心参数 |
 | :--- | :---: | :--- |

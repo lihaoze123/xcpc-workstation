@@ -73,13 +73,20 @@ Diagnostics check the following items and provide platform-specific install comm
 Useful flags:
 
 ```bash
-# Specify target directory, compiler path, or C++ standard (default c++20)
+# Specify target directory, compiler path, C++ standard, --no-local, or extra flags
 xcpc env doctor --dir ~/XCPC --std c++20
 xcpc env doctor --compiler /opt/homebrew/bin/g++-14
+xcpc env doctor --no-local --flags "-Wall -Wextra"
 ```
 
 !!! tip "Compiler Resolution Order"
     CLI `--compiler` flag > path configured in **Settings → Toolchain & Environment** > `XCPC_CXX` environment variable > automatic detection (prefers Homebrew `g++-*` on macOS).
+
+### Global Compile Defaults
+
+Under **Settings → Toolchain & Environment**, the **Global Compile Defaults** section configures three machine-wide defaults: **Default C++ Standard** (`C++17`, `C++20`, or `C++23`), **Define `-DLOCAL`**, and **Extra Compile Flags** (space-separated compiler flags such as `-Wall -Wextra -Wshadow`). These settings are stored in `<dataDir>/prefs.json` under `defaultCppStd`, `defineLocal`, and `extraCompileFlags`.
+
+Local compilation, PCH builds, and editor setup follow a four-level precedence order: explicit CLI flags > per-problem overrides in `practice/**/meta.toml` > global defaults in `<dataDir>/prefs.json` > factory defaults (`C++20`, `-DLOCAL` enabled, empty extra flags, and `use_pch = true`). Custom extra compile flags are split on whitespace and validated token by token, rejecting shell metacharacters and control characters.
 
 ---
 
@@ -90,8 +97,12 @@ Competitive programming solutions typically begin with `#include <bits/stdc++.h>
 Click **Build PCH** in **Settings → Toolchain & Environment**, or run:
 
 ```bash
-# Build the C++20 precompiled header for the active compiler (includes -DLOCAL)
+# Build the precompiled header using your active compile defaults
 xcpc env pch build
+
+# Build or inspect readiness with explicit standard, --no-local, or extra flags
+xcpc env pch build --std c++23 --no-local --flags "-Wall -Wextra"
+xcpc env pch status --no-local --flags "-Wall -Wextra"
 
 # Optionally build the ASan/UBSan variant as well
 xcpc env pch build --sanitize
@@ -104,30 +115,30 @@ xcpc env pch clean --all
 xcpc env pch clean --fingerprint <16-char-fingerprint>
 ```
 
-- Cache entries are isolated by a fingerprint of compiler path, C++ standard, and flags, so switching compilers or toggling `--sanitize` never collides.
-- The floating practice window, `xcpc run`, and `xcpc stress` use a ready PCH automatically (pass `--no-pch` in the CLI to bypass it).
+- Cache entries are isolated by a fingerprint of compiler path, C++ standard, and compile flags, so switching compilers, changing `-DLOCAL` or extra flags, or toggling `--sanitize` never collides.
+- The floating practice window, `xcpc run`, and `xcpc stress` use a ready PCH automatically; pass `--no-pch` in the CLI or disable PCH in the problem's compile flags modal to bypass it.
 
 ---
 
 ## 3. Generate VS Code / Cursor & `clangd` Configs
 
-To give your external editor accurate `-DLOCAL`, C++ standard, and `-I <workspace>/snippets` include paths (so `#include "snippets.h"` and individual snippet headers get full completion and jump-to-definition without red squiggles), click **Setup Editor** in **Settings → Toolchain & Environment** or run:
+To give your external editor accurate C++ standard, `-DLOCAL`, extra compile flags, and `-I <workspace>/snippets` include paths so `#include "snippets.h"` and individual snippet headers get full completion and jump-to-definition, click **Setup Editor** in **Settings → Toolchain & Environment** or run:
 
 ```bash
-# Generate or losslessly update both VS Code (Cursor) and clangd configs (default c++20)
+# Generate or losslessly update both VS Code (Cursor) and clangd configs (inherits global defaults)
 xcpc env setup
 
-# Target a single editor ecosystem, directory, or C++ standard
+# Target a single editor ecosystem, or override directory, standard, -DLOCAL, and extra flags
 xcpc env setup --editor vscode --std c++20
-xcpc env setup --editor clangd --dir ~/XCPC
+xcpc env setup --editor clangd --dir ~/XCPC --no-local --flags "-Wall -Wextra"
 ```
 
-Generated files (re-running merges losslessly and preserves unrelated keys and sections):
+`xcpc env setup` mirrors resolved extra compile flags and `-DLOCAL` removal into both `.clangd` and `compile_flags.txt`. Re-running merges losslessly and preserves unrelated keys and sections:
 
 | Target Ecosystem | Files Created / Updated | Key Injected Settings |
 | :--- | :--- | :--- |
-| **VS Code / Cursor** | `.vscode/c_cpp_properties.json`<br/>`.vscode/tasks.json`<br/>`.vscode/launch.json`<br/>`.vscode/settings.json`<br/>`.vscode/extensions.json` | Compiler path, `-std=c++20`, `-DLOCAL`, `-I <workspace>/snippets`, build and debug tasks |
-| **`clangd`** | `.clangd`<br/>`compile_flags.txt` | Language standard, `-DLOCAL`, `-I <workspace>/snippets`, and compiler query flags |
+| **VS Code / Cursor** | `.vscode/c_cpp_properties.json`<br/>`.vscode/tasks.json`<br/>`.vscode/launch.json`<br/>`.vscode/settings.json`<br/>`.vscode/extensions.json` | Compiler path, active C++ standard, `-DLOCAL` when enabled, `-I <workspace>/snippets`, build and debug tasks |
+| **`clangd`** | `.clangd`<br/>`compile_flags.txt` | Active C++ standard, `-DLOCAL` when enabled, mirrored extra compile flags, `-I <workspace>/snippets`, and compiler query flags |
 
 !!! note "Using `#include \"snippets.h\"`"
     Write `#include "snippets.h"` during local practice to access all your workspace snippets. When you click **Copy** in the floating practice window or run `xcpc run --bundle --copy`, XCPC Workstation automatically detects which snippets your solution uses and expands only those into a clean single-file C++ submission. See [Algorithm Snippets & Bundler](../templates-trd/snippets.md).
