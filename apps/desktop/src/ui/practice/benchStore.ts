@@ -393,16 +393,17 @@ export function setLimits(timeLimitMs: number, memoryLimitMb: number): boolean {
 }
 
 /** Changes the checker, then re-runs. */
-export function setChecker(checker: string) {
+export function setChecker(checker: string, opts?: { silent?: boolean }): { ok: boolean; code?: string } {
   const d = untracked(benchDetail);
-  if (!d) return;
+  if (!d) return { ok: false };
   const res = parseRes<PracticeMeta>(preview.practiceUpdateMeta(d.dir, JSON.stringify({ checker })));
   if (!res.ok) {
-    issue(res.error);
-    return;
+    if (!opts?.silent) issue(res.error, res.code);
+    return { ok: false, code: res.code ?? "invalid_checker" };
   }
   benchDetail.set({ ...d, meta: { ...d.meta, ...res.data } });
   if (untracked(benchReport)) void runBench(false);
+  return { ok: true };
 }
 
 /** Updates per-problem compile overrides (`null` clears an override to inherit global defaults). */
