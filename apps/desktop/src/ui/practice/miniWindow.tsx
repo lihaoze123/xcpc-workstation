@@ -48,11 +48,17 @@ import {
   benchDifficulty,
   benchStatus,
   benchStatuses,
+  benchStressMaxIter,
+  benchStressReport,
+  benchStressSaved,
+  benchStressSetupOpen,
   clearCompileOverrides,
   closeBundledPreview,
   copyBundled,
   copyBundledPreview,
+  dismissStressResult,
   formatStopwatch,
+  initStressFiles,
   isToolchainError,
   openBenchNotes,
   openBundledPreview,
@@ -60,6 +66,8 @@ import {
   pauseStopwatch,
   resetStopwatch,
   runBench,
+  runStress,
+  saveStressSample,
   setBenchDifficulty,
   setBenchStatus,
   setChecker,
@@ -72,9 +80,10 @@ import {
   suspendBench,
   verdictTone,
   type BenchSibling,
+  type PracticeStressReport,
   type RunReport,
 } from "./benchStore";
-import { BlockLabel, CodeLines, formatMemoryMb, sampleLabel, SampleList, splitLines, verdictShort } from "./SampleList";
+import { BlockLabel, CodeLines, firstDiffLine, formatMemoryMb, sampleLabel, SampleList, splitLines, verdictShort } from "./SampleList";
 import { ResultRing, type VerdictState } from "./ResultRing";
 
 export const BENCH_MINI_WINDOW_ID = "practice-mini";
@@ -206,10 +215,15 @@ function setPinned(next: boolean) {
   }
 }
 
-/** The result ring's state from the latest run (§5.6 R3). */
-export function verdictState(state: { busy: boolean; runError: boolean; report?: RunReport }): VerdictState {
+/** The result ring's state from the latest run or stress test (§5.6 R3). */
+export function verdictState(state: { busy: boolean; runError: boolean; report?: RunReport; stressReport?: PracticeStressReport }): VerdictState {
   if (state.busy) return "running";
   if (state.runError) return "blocked";
+  const sr = state.stressReport;
+  if (sr) {
+    if (sr.compile_error) return "ce";
+    return sr.found_counterexample ? "bad" : "ok";
+  }
   const r = state.report;
   if (!r) return "idle";
   if (r.compile_error) return "ce";
@@ -218,12 +232,39 @@ export function verdictState(state: { busy: boolean; runError: boolean; report?:
 }
 
 /** The state of the latest run. */
-export const benchVerdict = computed<VerdictState>(() => verdictState({ busy: benchBusy() !== undefined, runError: Boolean(benchError()?.run), report: benchReport() }));
+export const benchVerdict = computed<VerdictState>(() =>
+  verdictState({
+    busy: benchBusy() !== undefined,
+    runError: Boolean(benchError()?.run),
+    report: benchReport(),
+    stressReport: benchStressReport(),
+  }),
+);
 
 /** The result area's main conclusion (M3 / M7), in primary text: the ring carries the color (§5.6 R5). */
-export function headline(state: { busy: boolean; done: number; total: number; runError: boolean; report?: RunReport }): string {
-  if (state.busy) return state.total > 0 ? t("bench.judgingProgress", { done: Math.min(state.done, state.total), total: state.total }) : t("bench.running");
+export function headline(state: {
+  busy: boolean;
+  busyMode?: "run" | "asan" | "stress";
+  done: number;
+  total: number;
+  runError: boolean;
+  report?: RunReport;
+  stressReport?: PracticeStressReport;
+}): string {
+  if (state.busy) {
+    if (state.busyMode === "stress") {
+      return state.total > 0 ? t("bench.stress.runningProgress", { done: Math.min(state.done, state.total), total: state.total }) : t("bench.stress.running");
+    }
+    return state.total > 0 ? t("bench.judgingProgress", { done: Math.min(state.done, state.total), total: state.total }) : t("bench.running");
+  }
   if (state.runError) return t("bench.cannotJudge");
+  const sr = state.stressReport;
+  if (sr) {
+    if (sr.compile_error) return t("bench.compileError");
+    if (sr.found_counterexample && sr.counterexample) return t("bench.stress.foundSeed", { seed: sr.counterexample.seed });
+    if (sr.timed_out) return t("bench.stress.timedOut", { count: sr.iterations_run });
+    return t("bench.stress.passed", { count: sr.iterations_run });
+  }
   const r = state.report;
   if (!r) return state.total === 0 ? t("bench.noSamples") : t("bench.notRun");
   if (r.compile_error) return t("bench.compileError");
@@ -235,7 +276,16 @@ export function headline(state: { busy: boolean; done: number; total: number; ru
  * The capsule's one line: the conclusion, then a muted detail (`error` when it is a reason that
  * could not be done). A failed sample is named straight away (`样例 2 答案错误`).
  */
-export function capsuleLine(state: { busy: boolean; done: number; total: number; runError: boolean; errorText?: string; report?: RunReport }): {
+export function capsuleLine(state: {
+  busy: boolean;
+  busyMode?: "run" | "asan" | "stress";
+  done: number;
+  total: number;
+  runError: boolean;
+  errorText?: string;
+  report?: RunReport;
+  stressReport?: PracticeStressReport;
+}): {
   main: string;
   sub?: string;
   error?: boolean;
@@ -243,6 +293,12 @@ export function capsuleLine(state: { busy: boolean; done: number; total: number;
   const main = headline(state);
   if (state.busy) return { main };
   if (state.errorText) return { main, sub: state.errorText, error: true };
+  const sr = state.stressReport;
+  if (sr) {
+    if (sr.compile_error) return { main, sub: firstCompileError(sr.compile_error.stderr || sr.compile_error.message || "") || undefined };
+    if (sr.found_counterexample && sr.counterexample) return { main, sub: verdictShort(sr.counterexample.verdict) || undefined };
+    return { main, sub: `${sr.elapsed_ms}ms` };
+  }
   const r = state.report;
   if (!r) return state.total > 0 ? { main, sub: t("bench.sampleCount", { count: state.total }) } : { main };
   if (r.compile_error) return { main, sub: firstCompileError(r.compile_error.stderr || r.compile_stderr || r.compile_error.message || "") || undefined };
@@ -269,8 +325,19 @@ export function firstCompileError(stderr: string): string {
 }
 
 /** The result area's summary parts, shown with space between them (M3). */
-export function summaryParts(report: RunReport | undefined, sampleCount: number, busy: boolean): string[] {
+export function summaryParts(report: RunReport | undefined, sampleCount: number, busy: boolean, stressReport?: PracticeStressReport): string[] {
   if (busy) return sampleCount > 0 ? [t("bench.sampleCount", { count: sampleCount })] : [];
+  if (stressReport) {
+    if (stressReport.compile_error) {
+      return [firstCompileError(stressReport.compile_error.stderr || stressReport.compile_error.message || "")];
+    }
+    if (stressReport.found_counterexample && stressReport.counterexample) {
+      const ce = stressReport.counterexample;
+      const v = verdictShort(ce.verdict);
+      return [v, `${ce.cpu_time_ms}ms`].filter(Boolean);
+    }
+    return [`${stressReport.elapsed_ms}ms`];
+  }
   if (sampleCount === 0 && !report?.compile_error) return [];
   if (!report) return [t("bench.sampleCount", { count: sampleCount }), t("bench.idleRunHint", { keys: keyLabel("mod+enter") })];
   if (report.compile_error) return [firstCompileError(report.compile_error.stderr || report.compile_stderr || report.compile_error.message || "")];
@@ -565,13 +632,24 @@ function ErrorSummary() {
 
 /** The fixed-height result area at the top of the panel (M3). */
 function ResultArea() {
-  const busy = () => benchBusy() !== undefined;
-  const total = () => benchDetail()?.samples.length ?? 0;
-  const head = () => headline({ busy: busy(), done: benchProgress(), total: total(), runError: Boolean(benchError()?.run), report: benchReport() });
-  const parts = () => summaryParts(benchReport(), total(), busy());
+  const mode = () => benchBusy();
+  const busy = () => mode() !== undefined;
+  const sampleTotal = () => benchDetail()?.samples.length ?? 0;
+  const total = () => (mode() === "stress" ? benchStressMaxIter() : sampleTotal());
+  const head = () =>
+    headline({
+      busy: busy(),
+      busyMode: mode(),
+      done: benchProgress(),
+      total: total(),
+      runError: Boolean(benchError()?.run),
+      report: benchReport(),
+      stressReport: benchStressReport(),
+    });
+  const parts = () => summaryParts(benchReport(), mode() === "stress" ? 0 : sampleTotal(), busy(), benchStressReport());
   const progress = () => (total() > 0 ? Math.min(1, benchProgress() / total()) : 0);
   /** What the ring shows: a new one of these after a judge plays the arrival. */
-  const token = () => (benchError()?.run ? benchError() : benchReport());
+  const token = () => (benchError()?.run ? benchError() : (benchStressReport() ?? benchReport()));
   return (
     <View
       testID="bench-result"
@@ -628,6 +706,8 @@ export function relativizeCompilePaths(stderr: string, problemDir: string | unde
 /** The compiler's output under the result area (M7): gone as soon as the next judge starts. */
 function CompileErrorArea(props: { onBeforeLayoutChange?: () => void }) {
   const rawText = () => {
+    const sr = benchStressReport();
+    if (sr?.compile_error) return sr.compile_error.stderr || sr.compile_error.message || "";
     const r = benchReport();
     return r?.compile_error?.stderr || r?.compile_stderr || r?.compile_error?.message || "";
   };
@@ -639,6 +719,119 @@ function CompileErrorArea(props: { onBeforeLayoutChange?: () => void }) {
         <CodeLines lines={splitLines(displayText())} testID="bench-compile-error-text" onBeforeLayoutChange={props.onBeforeLayoutChange} />
       </View>
     </View>
+  );
+}
+
+/** Inline prompt to scaffold missing `stress/brute.cpp` and/or `stress/gen.cpp` and open in editor. */
+function StressSetupArea() {
+  const missingFiles = () => {
+    const d = benchDetail();
+    const list: string[] = [];
+    if (!d?.has_brute) list.push("stress/brute.cpp");
+    if (!d?.has_gen) list.push("stress/gen.cpp");
+    return list.join(", ");
+  };
+  return (
+    <View testID="bench-stress-setup" class="border-b border-border" style={{ padding: SPACE[12], gap: SPACE[8] }}>
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: SPACE[8] }}>
+        <Text style={{ ...TYPE.caption, fontWeight: FONT_WEIGHT.semibold, numberOfLines: 1, textOverflow: "ellipsis", flexShrink: 1 }} class="text-foreground">
+          {t("bench.stress.setupTitle")}
+        </Text>
+        <IconBtn testID="bench-stress-setup-close" icon="x" size="sm" tone="muted-foreground" tooltip={tip(t("bench.stress.dismiss"))} onPress={dismissStressResult} />
+      </View>
+      <Text style={{ ...TYPE.caption }} class="text-secondary-foreground">
+        {t("bench.stress.setupDesc", { files: missingFiles() })}
+      </Text>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
+        <Btn testID="bench-stress-init-btn" variant="outline" icon="fileCode" label={t("bench.stress.setupAction")} onPress={() => initStressFiles()} />
+      </View>
+    </View>
+  );
+}
+
+/** Counterexample diff and on-demand sample save panel shown inside the 360pt mini-window. */
+function StressCounterexampleArea(props: { onBeforeLayoutChange?: () => void }) {
+  const ce = () => benchStressReport()?.counterexample;
+  const expected = computed(() => splitLines(ce()?.brute_stdout));
+  const runtime = () => {
+    const c = ce();
+    return Boolean(c && ["RE", "TLE", "MLE"].includes(c.verdict) && (c.solution_stderr ?? "").trim().length > 0);
+  };
+  const actualText = () => {
+    const c = ce();
+    if (!c) return "";
+    return runtime() ? (c.solution_stderr ?? "") : c.solution_stdout;
+  };
+  const actual = computed(() => splitLines(actualText()));
+  const diff = computed(() => {
+    const c = ce();
+    if (!c || runtime()) return undefined;
+    return firstDiffLine(
+      {
+        index: 0,
+        name: "stress",
+        verdict: c.verdict,
+        cpu_time_ms: c.cpu_time_ms,
+        wall_time_ms: c.cpu_time_ms,
+        peak_memory_kib: c.peak_memory_kib,
+        input: c.input,
+        expected: c.brute_stdout,
+        stdout: c.solution_stdout,
+        diff: c.diff,
+      },
+      expected(),
+      actual(),
+    );
+  });
+  return (
+    <If when={ce()}>
+      {(c) => (
+        <View testID="bench-stress-ce" class="border-b border-border" style={{ padding: SPACE[12], gap: SPACE[8] }}>
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: SPACE[6] }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8], flexShrink: 1, minWidth: 0 }}>
+              <Text style={{ ...TYPE.caption, fontWeight: FONT_WEIGHT.semibold, fontVariant: ["tabular-nums"], numberOfLines: 1 }} class="text-destructive">
+                {verdictShort(c().verdict) || c().verdict}
+              </Text>
+              <Text style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], numberOfLines: 1, textOverflow: "ellipsis" }} class="text-secondary-foreground">
+                {t("bench.stress.seed", { seed: c().seed })}
+              </Text>
+            </View>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[4], flexShrink: 0 }}>
+              <Btn
+                testID="bench-stress-save-sample"
+                variant="outline"
+                icon={benchStressSaved() ? "check" : "plus"}
+                label={benchStressSaved() ? t("bench.stress.savedSample") : t("bench.stress.saveSample")}
+                disabled={benchStressSaved()}
+                onPress={() => saveStressSample()}
+              />
+              <IconBtn testID="bench-stress-dismiss" icon="x" size="sm" tone="muted-foreground" tooltip={tip(t("bench.stress.dismiss"))} onPress={dismissStressResult} />
+            </View>
+          </View>
+          <If when={(c().checker_message ?? "").trim().length > 0}>
+            <Text style={{ ...TYPE.caption }} class="text-secondary-foreground">
+              {c().checker_message ?? ""}
+            </Text>
+          </If>
+          <View class="group">
+            <BlockLabel label={t("bench.input")} text={c().input} testID="bench-stress-input" />
+            <View class="bg-muted" style={{ borderRadius: RADIUS.sm, paddingHorizontal: SPACE[8], paddingVertical: SPACE[6] }}>
+              <CodeLines lines={splitLines(c().input)} testID="bench-stress-input" onBeforeLayoutChange={props.onBeforeLayoutChange} />
+            </View>
+          </View>
+          <View testID="bench-stress-compare" class="bg-muted" style={{ flexDirection: "row", borderRadius: RADIUS.sm, overflow: "hidden" }}>
+            <View class="group border-r border-border" style={{ flex: 1, minWidth: 0, paddingHorizontal: SPACE[8], paddingBottom: SPACE[6] }}>
+              <BlockLabel label={t("bench.stress.bruteExpected")} text={c().brute_stdout} testID="bench-stress-expected" />
+              <CodeLines lines={expected()} highlight={diff()?.expected} testID="bench-stress-expected" onBeforeLayoutChange={props.onBeforeLayoutChange} />
+            </View>
+            <View class="group" style={{ flex: 1, minWidth: 0, paddingHorizontal: SPACE[8], paddingBottom: SPACE[6] }}>
+              <BlockLabel label={t("bench.actualShort")} text={actualText()} testID="bench-stress-actual" />
+              <CodeLines lines={actual()} highlight={diff()?.actual} testID="bench-stress-actual" onBeforeLayoutChange={props.onBeforeLayoutChange} />
+            </View>
+          </View>
+        </View>
+      )}
+    </If>
   );
 }
 
@@ -676,19 +869,22 @@ function CopyButton(props: { onPress: () => void; copied: boolean }) {
  * 评测 / 停止 and 复制. It never grows: a failed run only changes the ring and the line.
  */
 function CapsuleRow(props: { onCopy: () => void; copied: boolean }) {
-  const busy = () => benchBusy() !== undefined;
-  const total = () => benchDetail()?.samples.length ?? 0;
+  const mode = () => benchBusy();
+  const busy = () => mode() !== undefined;
+  const total = () => (mode() === "stress" ? benchStressMaxIter() : (benchDetail()?.samples.length ?? 0));
   const line = () =>
     capsuleLine({
       busy: busy(),
+      busyMode: mode(),
       done: benchProgress(),
       total: total(),
       runError: Boolean(benchError()?.run),
       errorText: shortError(benchError()) || undefined,
       report: benchReport(),
+      stressReport: benchStressReport(),
     });
   const progress = () => (total() > 0 ? Math.min(1, benchProgress() / total()) : 0);
-  const token = () => (benchError()?.run ? benchError() : benchReport());
+  const token = () => (benchError()?.run ? benchError() : (benchStressReport() ?? benchReport()));
   /** Inner corners follow the panel's: 12 outer, 5 padding (border included). */
   const pad = (CAPSULE_ROW_H - 2 - CONTROL.lg) / 2;
   return (
@@ -769,6 +965,7 @@ function BottomBar(props: { onCopy: () => void; copied: boolean }) {
     { id: "preview-bundled", label: t("bench.previewBundled"), icon: "fileCode" },
     { id: "compile-flags", label: t("bench.compileFlags"), icon: "slidersHorizontal" },
     { id: "asan", label: t("bench.runSanitized"), icon: "shieldCheck", disabled: running() },
+    { id: "stress", label: t("bench.stress.run"), icon: "scale", disabled: running() },
     { separator: true, id: "s2" },
     ...CHECKERS.map((c) => ({ id: `checker:${c}`, label: t(`bench.checker.${c}`), checked: benchDetail()?.meta.checker === c })),
     { separator: true, id: "s3" },
@@ -836,6 +1033,7 @@ function BottomBar(props: { onCopy: () => void; copied: boolean }) {
           if (id === "preview-bundled") void openBundledPreview();
           else if (id === "compile-flags") openCompileFlagsModal();
           else if (id === "asan") void runBench(true);
+          else if (id === "stress") void runStress();
           else if (id === "auto") benchAutoRun.set(!benchAutoRun());
           else if (id === "page") openProblemPage();
           else if (id === "reveal") {
@@ -1187,8 +1385,14 @@ export function BenchMiniContent() {
             >
               <ResultArea />
               <Scroll smoothWheel testID="bench-scroll" style={{ flexShrink: 1, minHeight: 0 }}>
-                <If when={benchReport()?.compile_error && !benchBusy() && !benchError()?.run}>
+                <If when={(benchStressReport()?.compile_error || benchReport()?.compile_error) && !benchBusy() && !benchError()?.run}>
                   <CompileErrorArea onBeforeLayoutChange={animatePanel} />
+                </If>
+                <If when={benchStressSetupOpen() && !benchBusy()}>
+                  <StressSetupArea />
+                </If>
+                <If when={benchStressReport()?.found_counterexample && !benchBusy() && !benchError()?.run}>
+                  <StressCounterexampleArea onBeforeLayoutChange={animatePanel} />
                 </If>
                 <SampleList onBeforeLayoutChange={animatePanel} />
               </Scroll>

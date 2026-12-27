@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
 use xcpc_domain::check_id;
@@ -383,6 +383,109 @@ impl State {
         ActionResult::ok()
     }
 
+    /// Spawns a background thread to run `xcpc_judge::stress_package_observed` using the shared
+    /// `PackageBuildSlot` with mode `"stress"`. Reuses `cancel_package_build` and
+    /// `package_build_status` for live seed progress and cancellation.
+    pub fn start_package_stress(
+        &self,
+        slug: &str,
+        generator: &str,
+        args: &str,
+        solutions: Option<Vec<String>>,
+        max_iter: Option<u32>,
+        timeout_secs: Option<u64>,
+    ) -> ActionResult {
+        let (ws, cxx_override) = {
+            let core = self.session.core.lock().unwrap();
+            (core.workspace.clone(), core.prefs.app.cxx_override.clone())
+        };
+        let Some(ws) = ws else {
+            return ActionResult::err("no_workspace", "no workspace open");
+        };
+        if ws.is_read_only() {
+            return ActionResult::err("read_only", "workspace is read-only");
+        }
+        if let Err(e) = check_id(slug) {
+            return ActionResult::err("invalid_id", e.to_string());
+        }
+        let gen_name = generator.trim();
+        if gen_name.is_empty() {
+            return ActionResult::err("invalid_config", "stress testing requires a generator");
+        }
+
+        let max_iter_val = max_iter.unwrap_or(100).clamp(1, 100_000);
+        let timeout_val = timeout_secs.unwrap_or(30).clamp(1, 600);
+        let cancel_flag = Arc::new(AtomicBool::new(false));
+        let progress = Arc::new(AtomicUsize::new(0));
+        let my_seq = match self.claim_package_build_slot(slug, "stress", cancel_flag.clone()) {
+            Ok(seq) => seq,
+            Err(err) => return err,
+        };
+        {
+            let mut slot = self.jobs.package_build.lock().unwrap();
+            if slot.seq == my_seq {
+                slot.phase = Some("stress".to_owned());
+                slot.total = max_iter_val;
+                slot.stress_progress = Some(progress.clone());
+            }
+        }
+
+        let opts = xcpc_judge::StressOptions {
+            generator: gen_name.to_owned(),
+            args: args.to_owned(),
+            solutions: solutions.unwrap_or_default(),
+            max_iter: max_iter_val,
+            timeout_secs: timeout_val,
+            cxx_override: cxx_override.map(PathBuf::from),
+            cache_dir: None,
+        };
+        let slot_arc = self.jobs.package_build.clone();
+        let revision_arc = self.session.revision.clone();
+        let slug_owned = slug.to_owned();
+
+        let spawned = std::thread::Builder::new()
+            .name("xcpc-pkg-stress".into())
+            .spawn(move || {
+                let result = xcpc_judge::stress_package_observed(
+                    &ws,
+                    &slug_owned,
+                    &opts,
+                    Some(cancel_flag),
+                    Some(progress),
+                );
+                let final_iterations = result.as_ref().map(|r| r.iterations_run).ok();
+                let serialized_result = result.and_then(|res| {
+                    serde_json::to_string(&res).map_err(|e| {
+                        xcpc_judge::JudgeError::InvalidConfig(format!(
+                            "serialize stress report failed: {e}"
+                        ))
+                    })
+                });
+                if let Ok(mut slot) = slot_arc.lock()
+                    && slot.seq == my_seq
+                {
+                    if let Some(iters) = final_iterations {
+                        slot.completed = iters;
+                    }
+                    finish_package_build_slot(&mut slot, serialized_result);
+                }
+                revision_arc.fetch_add(1, Ordering::AcqRel);
+            });
+
+        if let Err(e) = spawned {
+            let mut slot = self.jobs.package_build.lock().unwrap();
+            if slot.seq == my_seq {
+                slot.running = false;
+                slot.cancel_flag = None;
+                slot.stress_progress = None;
+                slot.error = Some(format!("spawn stress thread failed: {e}"));
+            }
+            return ActionResult::err("io", format!("spawn stress thread failed: {e}"));
+        }
+
+        ActionResult::ok()
+    }
+
     pub fn cancel_package_build(&self) -> ActionResult {
         let mut slot = self.jobs.package_build.lock().unwrap();
         if let Some(ref flag) = slot.cancel_flag {
@@ -402,6 +505,10 @@ impl State {
             }
             slot.live_cells_json_cache.clone()
         };
+        let completed = slot
+            .stress_progress
+            .as_ref()
+            .map_or(slot.completed, |p| p.load(Ordering::Relaxed) as u32);
         PackageBuildStatusJs {
             seq: slot.seq,
             running: slot.running,
@@ -410,7 +517,7 @@ impl State {
             cancelled: slot.cancelled,
             phase: slot.phase.clone(),
             detail: slot.detail.clone(),
-            completed: slot.completed,
+            completed,
             total: slot.total,
             report_json: slot.report_json.clone(),
             live_cells_json,
@@ -536,6 +643,7 @@ impl State {
             detail: None,
             completed: 0,
             total: 0,
+            stress_progress: None,
             live_cells: Vec::new(),
             live_cells_index: HashMap::new(),
             live_cells_json_cache: None,
@@ -981,6 +1089,7 @@ fn finish_package_build_slot(
 ) {
     slot.running = false;
     slot.cancel_flag = None;
+    slot.stress_progress = None;
     match serialized_result {
         Ok(json) => {
             slot.phase = Some("finished".to_owned());
@@ -1460,5 +1569,121 @@ mod package_status_fast_tests {
             package_status_fast(&ws, "frozen-p", None, true).as_deref(),
             Some("unverified")
         );
+    }
+
+    #[test]
+    fn start_package_stress_runs_in_slot_without_mutating_problem_toml() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = xcpc_storage::Workspace::open(dir.path(), false).unwrap();
+        let problem_toml = r#"id = "stress-p"
+title = "Stress Test Problem"
+time_limit_ms = 1000
+memory_limit_mb = 256
+checker = "wcmp"
+
+[generators.gen]
+source = "generators/gen.cpp"
+
+[solutions.std]
+source = "solutions/std.cpp"
+main = true
+
+[solutions.wa]
+source = "solutions/wa.cpp"
+expect = "WA"
+"#;
+        ws.write("problems/stress-p/problem.toml", problem_toml.as_bytes())
+            .unwrap();
+        ws.write(
+            "problems/stress-p/generators/gen.cpp",
+            br#"
+#include <cstdlib>
+#include <iostream>
+int main(int argc, char** argv) {
+    int seed = argc > 1 ? std::atoi(argv[1]) : 1;
+    std::cout << seed << " 5\n";
+    return 0;
+}
+"#,
+        )
+        .unwrap();
+        ws.write(
+            "problems/stress-p/solutions/std.cpp",
+            br#"
+#include <iostream>
+int main() {
+    int a, b;
+    std::cin >> a >> b;
+    std::cout << (a + b) << "\n";
+    return 0;
+}
+"#,
+        )
+        .unwrap();
+        ws.write(
+            "problems/stress-p/solutions/wa.cpp",
+            br#"
+#include <iostream>
+int main() {
+    int a, b;
+    std::cin >> a >> b;
+    std::cout << (a == 2 ? a + b + 1 : a + b) << "\n";
+    return 0;
+}
+"#,
+        )
+        .unwrap();
+
+        let state = State::new(None);
+        {
+            let mut core = state.session.core.lock().unwrap();
+            core.workspace = Some(ws);
+        }
+
+        let start = state.start_package_stress(
+            "stress-p",
+            "gen",
+            "{seed}",
+            Some(vec!["wa".to_owned()]),
+            Some(10),
+            Some(15),
+        );
+        assert!(start.ok, "start_package_stress failed: {:?}", start.error);
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let final_status = loop {
+            let st = state.package_build_status();
+            assert_eq!(st.mode.as_deref(), Some("stress"));
+            assert_eq!(st.slug.as_deref(), Some("stress-p"));
+            if !st.running {
+                break st;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for start_package_stress"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        };
+
+        assert!(
+            final_status.error.is_none(),
+            "stress failed: {:?}",
+            final_status.error
+        );
+        let report_json = final_status
+            .report_json
+            .as_deref()
+            .expect("expected stress report_json");
+        let parsed: serde_json::Value = serde_json::from_str(report_json).unwrap();
+        assert_eq!(parsed["found_counterexample"], true);
+        assert_eq!(parsed["failing_solution"], "wa");
+        assert_eq!(parsed["seed"], 2);
+        assert_eq!(parsed["verdict"], "WA");
+        assert_eq!(parsed["saved_test_path"], "tests/stress-1.in");
+
+        // Verify problem.toml was NOT mutated by stress testing.
+        let toml_after =
+            fs::read_to_string(dir.path().join("problems/stress-p/problem.toml")).unwrap();
+        assert_eq!(toml_after, problem_toml);
     }
 }

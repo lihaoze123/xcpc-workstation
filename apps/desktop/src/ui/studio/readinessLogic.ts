@@ -164,6 +164,47 @@ export interface ContestAuditReportData {
   next_steps?: string[];
 }
 
+export interface StressTranscriptEntryData {
+  run?: number | null;
+  direction: "to_solution" | "from_solution" | string;
+  data: string;
+}
+
+export interface StressTranscriptData {
+  entries: StressTranscriptEntryData[];
+  truncated?: boolean;
+  total_bytes?: number;
+}
+
+export interface StressResultData {
+  problem_id: string;
+  found_counterexample: boolean;
+  iterations_run: number;
+  elapsed_ms: number;
+  seed?: number | null;
+  gen_cmd?: string | null;
+  saved_test_path?: string | null;
+  failing_solution?: string | null;
+  verdict?: string | null;
+  input_preview?: string | null;
+  std_output_preview?: string | null;
+  solution_output_preview?: string | null;
+  checker_message?: string | null;
+  transcript?: StressTranscriptData | null;
+  grader?: string | null;
+  sample_grader?: string | null;
+  grader_headers?: string[];
+}
+
+export function parseStressResult(json: string | null | undefined): StressResultData | undefined {
+  if (!json) return undefined;
+  try {
+    return JSON.parse(json) as StressResultData;
+  } catch {
+    return undefined;
+  }
+}
+
 export function parseSanitizerReport(json: string | null | undefined): SanitizerReportData | undefined {
   if (!json) return undefined;
   try {

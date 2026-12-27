@@ -15,7 +15,7 @@ mod workspace;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::SystemTime;
 
@@ -229,6 +229,7 @@ pub(crate) struct PackageBuildSlot {
     pub(crate) detail: Option<String>,
     pub(crate) completed: u32,
     pub(crate) total: u32,
+    pub(crate) stress_progress: Option<Arc<AtomicUsize>>,
     pub(crate) live_cells: Vec<xcpc_judge::MatrixCell>,
     pub(crate) live_cells_index: HashMap<(u32, String), usize>,
     pub(crate) live_cells_json_cache: Option<String>,
