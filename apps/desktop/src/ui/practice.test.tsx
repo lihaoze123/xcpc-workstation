@@ -95,6 +95,48 @@ describe("Phase 11C practice workbench helpers", () => {
     expect(STANDARD_CHECKERS).toEqual(["wcmp", "ncmp", "fcmp", "lcmp", "rcmp4", "rcmp6", "rcmp9", "yesno", "nyesno"]);
     for (const c of STANDARD_CHECKERS) expect(isStandardChecker(c)).toBe(true);
     expect(isStandardChecker("checker.cpp")).toBe(false);
+
+    // Stress testing states in the mini-window result header & capsule.
+    const stressPass = {
+      solution: "main.cpp",
+      brute: "stress/brute.cpp",
+      generator: "stress/gen.cpp",
+      checker: "wcmp",
+      compiler: "g++",
+      found_counterexample: false,
+      timed_out: false,
+      iterations_run: 100,
+      max_iterations: 100,
+      elapsed_ms: 420,
+    };
+    const stressHack = {
+      ...stressPass,
+      found_counterexample: true,
+      iterations_run: 7,
+      counterexample: {
+        seed: 7,
+        verdict: "WA",
+        cpu_time_ms: 5,
+        peak_memory_kib: 1024,
+        input: "3 4\n",
+        solution_stdout: "8\n",
+        solution_stderr: "",
+        brute_stdout: "7\n",
+        checker_message: "wrong answer",
+        diff: [],
+      },
+    };
+    expect(verdictState({ busy: true, runError: false })).toBe("running");
+    expect(verdictState({ busy: false, runError: false, stressReport: stressPass })).toBe("ok");
+    expect(verdictState({ busy: false, runError: false, stressReport: stressHack })).toBe("bad");
+    expect(verdictState({ busy: false, runError: false, stressReport: { ...stressPass, compile_error: { stderr: "err" } } })).toBe("ce");
+    expect(headline({ busy: true, busyMode: "stress", done: 12, total: 100, runError: false })).toBe("对拍中 12/100");
+    expect(headline({ busy: false, done: 0, total: 2, runError: false, stressReport: stressPass })).toBe("对拍通过 100 组");
+    expect(headline({ busy: false, done: 0, total: 2, runError: false, stressReport: stressHack })).toBe("第 7 组发现反例");
+    expect(summaryParts(undefined, 2, false, stressPass)).toEqual(["420ms"]);
+    expect(summaryParts(undefined, 2, false, stressHack)).toEqual(["答案错误", "5ms"]);
+    expect(capsuleLine({ busy: true, busyMode: "stress", done: 12, total: 100, runError: false })).toEqual({ main: "对拍中 12/100" });
+    expect(capsuleLine({ busy: false, done: 0, total: 2, runError: false, stressReport: stressHack })).toEqual({ main: "第 7 组发现反例", sub: "答案错误" });
   });
 
   test("problemIdentity (D2): platform code, manual/custom without prefix, and duplicate prefix stripping", () => {

@@ -9,7 +9,7 @@ use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -870,6 +870,17 @@ pub fn stress_package(
     opts: &StressOptions,
     cancel: Option<Arc<AtomicBool>>,
 ) -> Result<StressResult> {
+    stress_package_observed(ws, slug, opts, cancel, None)
+}
+
+/// [`stress_package`], storing the current seed iteration into `progress` as each seed runs.
+pub fn stress_package_observed(
+    ws: &Workspace,
+    slug: &str,
+    opts: &StressOptions,
+    cancel: Option<Arc<AtomicBool>>,
+    progress: Option<Arc<AtomicUsize>>,
+) -> Result<StressResult> {
     if opts.generator.trim().is_empty() {
         return Err(JudgeError::InvalidConfig(
             "stress testing requires `--gen <name>`".to_owned(),
@@ -1123,6 +1134,9 @@ pub fn stress_package(
             break;
         }
         iterations_run = seed;
+        if let Some(ref p) = progress {
+            p.store(seed as usize, Ordering::Relaxed);
+        }
 
         let args_raw = expand_stress_args(&opts.args, seed);
         let args = shlex::split(&args_raw).ok_or_else(|| {

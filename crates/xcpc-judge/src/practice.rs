@@ -907,6 +907,15 @@ pub fn run_cpp_stress(
     req: &PracticeStressRequest,
     cancel: Option<Arc<AtomicBool>>,
 ) -> Result<PracticeStressReport> {
+    run_cpp_stress_observed(req, cancel, None)
+}
+
+/// [`run_cpp_stress`], storing the current seed iteration into `progress` as each seed runs.
+pub fn run_cpp_stress_observed(
+    req: &PracticeStressRequest,
+    cancel: Option<Arc<AtomicBool>>,
+    progress: Option<Arc<AtomicUsize>>,
+) -> Result<PracticeStressReport> {
     check_cancelled(cancel.as_ref())?;
 
     let compiler = resolve_active_compiler(req.cxx_override.as_deref())?;
@@ -1035,6 +1044,9 @@ pub fn run_cpp_stress(
             break;
         }
         iterations_run = seed;
+        if let Some(ref p) = progress {
+            p.store(seed as usize, std::sync::atomic::Ordering::Relaxed);
+        }
 
         // 1. Run generator with `gen_args` + `seed`.
         let mut args = Vec::with_capacity(req.gen_args.len() + 1);
@@ -2409,5 +2421,92 @@ int main() {
             assert!(legacy_hit.cache_hit);
             assert!(legacy_hit.stderr.is_empty());
         }
+    }
+
+    #[test]
+    fn stress_observed_reports_progress_and_respects_cancel() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache_dir = shared_test_cache_dir();
+
+        let sol = write_file(
+            tmp.path(),
+            "main.cpp",
+            r#"
+#include <iostream>
+int main() {
+    int a, b;
+    std::cin >> a >> b;
+    std::cout << (a + b) << "\n";
+    return 0;
+}
+"#,
+        );
+        let brute = write_file(
+            tmp.path(),
+            "brute.cpp",
+            r#"
+#include <iostream>
+int main() {
+    int a, b;
+    std::cin >> a >> b;
+    std::cout << (a + b) << "\n";
+    return 0;
+}
+"#,
+        );
+        let generator = write_file(
+            tmp.path(),
+            "gen.cpp",
+            r#"
+#include <cstdlib>
+#include <iostream>
+int main(int argc, char** argv) {
+    int seed = argc > 1 ? std::atoi(argv[1]) : 1;
+    std::cout << seed << " " << (seed * 2) << "\n";
+    return 0;
+}
+"#,
+        );
+
+        let progress = Arc::new(AtomicUsize::new(0));
+        let report = run_cpp_stress_observed(
+            &PracticeStressRequest {
+                solution: sol.clone(),
+                brute: brute.clone(),
+                generator: generator.clone(),
+                max_iterations: 4,
+                timeout_secs: 15,
+                use_pch: false,
+                cache_dir: Some(cache_dir.clone()),
+                pch_cache_root: Some(cache_dir.clone()),
+                ..Default::default()
+            },
+            None,
+            Some(Arc::clone(&progress)),
+        )
+        .unwrap();
+
+        assert!(!report.found_counterexample);
+        assert_eq!(report.iterations_run, 4);
+        assert_eq!(progress.load(std::sync::atomic::Ordering::Relaxed), 4);
+
+        let cancel = Arc::new(AtomicBool::new(true));
+        let err = run_cpp_stress_observed(
+            &PracticeStressRequest {
+                solution: sol,
+                brute,
+                generator,
+                max_iterations: 10,
+                timeout_secs: 15,
+                use_pch: false,
+                cache_dir: Some(cache_dir.clone()),
+                pch_cache_root: Some(cache_dir),
+                ..Default::default()
+            },
+            Some(cancel),
+            None,
+        )
+        .unwrap_err();
+        assert!(matches!(err, JudgeError::Cancelled));
     }
 }
