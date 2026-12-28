@@ -24,6 +24,7 @@ import { EmptyState, FilterEmpty, PageLoading, SectionEmpty, Toolbar, WithSideba
 import { TriCheckbox } from "../library/cells";
 import { headerCheckboxState, sectionDifficulty, type CheckboxTriState } from "../logic";
 import { AppMenu, type MenuEntry } from "../Menu";
+import { ConfirmDeleteModal } from "../Modal";
 import { noteCount } from "../notes/notesBridge";
 import { companionStatus, loadPracticeSettings, practiceSettings, savePracticeConfig } from "../practice/companionStore";
 import { goSettings, notesEnabled, openNotes, preview } from "../store";
@@ -895,9 +896,33 @@ export function PracticeTab(props: {
     else for (const k of keys) next.add(k);
     selected.set(next);
   };
+  const pendingDeleteGroup = signal<string | null>(null);
+  const pendingRemoveKeys = signal<string[] | null>(null);
+  let suppressConfirmEscape = false;
+  let suppressConfirmEscapeTimer: ReturnType<typeof setTimeout> | undefined;
+  const markConfirmDismissed = () => {
+    suppressConfirmEscape = true;
+    clearTimeout(suppressConfirmEscapeTimer);
+    suppressConfirmEscapeTimer = setTimeout(() => {
+      suppressConfirmEscape = false;
+    }, 50);
+  };
+  const dismissDeleteGroupModal = () => {
+    markConfirmDismissed();
+    pendingDeleteGroup.set(null);
+  };
+  const dismissRemoveKeysModal = () => {
+    markConfirmDismissed();
+    pendingRemoveKeys.set(null);
+  };
+  cleanup(() => clearTimeout(suppressConfirmEscapeTimer));
   keymap.bind({
-    escape: () => selected().size > 0 && clearSelection(),
+    escape: () => {
+      if (pendingDeleteGroup() || pendingRemoveKeys() || suppressConfirmEscape) return;
+      if (selected().size > 0) clearSelection();
+    },
     enter: () => {
+      if (pendingDeleteGroup() || pendingRemoveKeys()) return;
       const e = activeEntry();
       if (e && props.onOpenBench) props.onOpenBench(request(e));
     },
@@ -997,8 +1022,7 @@ export function PracticeTab(props: {
         disabled: ro,
         destructive: true,
         onSelect: () => {
-          props.onSetStatusMany(keys.map((key) => ({ key, status: "clear" as const })));
-          clearSelection();
+          if (keys.length > 0) pendingRemoveKeys.set([...keys]);
         },
       },
     ];
@@ -1023,10 +1047,8 @@ export function PracticeTab(props: {
         { label: t("library.sidebar.renameGroup"), onSelect: () => nameTarget.set(name) },
         {
           label: t("training.practice.deleteGroup"),
-          onSelect: () => {
-            const err = editGroups({ op: "delete", name });
-            if (err) showErrorToast(err);
-          },
+          destructive: true,
+          onSelect: () => pendingDeleteGroup.set(name),
         },
       ],
       { x, y },
@@ -1287,11 +1309,7 @@ export function PracticeTab(props: {
                           {
                             label: t("training.practice.deleteGroup"),
                             destructive: true,
-                            onSelect: () => {
-                              const err = editGroups({ op: "delete", name: g().name });
-                              if (err) showErrorToast(err);
-                              else if (isSel()) sidebarScope.set({ kind: "all" });
-                            },
+                            onSelect: () => pendingDeleteGroup.set(g().name),
                           },
                         ],
                         { x: ev.pagePosition.x, y: ev.pagePosition.y },
@@ -1736,8 +1754,8 @@ export function PracticeTab(props: {
                     clearSelection();
                   }}
                   onRemove={() => {
-                    props.onSetStatusMany([...selected()].map((key) => ({ key, status: "clear" as const })));
-                    clearSelection();
+                    const keys = [...selected()];
+                    if (keys.length > 0) pendingRemoveKeys.set(keys);
                   }}
                   onClear={clearSelection}
                 />
@@ -1780,6 +1798,44 @@ export function PracticeTab(props: {
           pendingMove = [];
         }}
         onSubmit={submitName}
+      />
+      <ConfirmDeleteModal
+        open={!props.readOnly && Boolean(pendingDeleteGroup())}
+        onClose={dismissDeleteGroupModal}
+        testID="practice-delete-group-modal"
+        confirmTestID="practice-delete-group-confirm"
+        cancelTestID="practice-delete-group-cancel"
+        title={pendingDeleteGroup() ? t("training.practice.deleteGroupTitle", { name: pendingDeleteGroup()! }) : ""}
+        description={t("training.practice.deleteGroupDesc")}
+        onConfirm={() => {
+          const name = pendingDeleteGroup();
+          dismissDeleteGroupModal();
+          if (!name) return;
+          const err = editGroups({ op: "delete", name });
+          if (err) showErrorToast(err);
+          else if (scopeMatches({ kind: "custom", name })) sidebarScope.set({ kind: "all" });
+        }}
+      />
+      <ConfirmDeleteModal
+        open={!props.readOnly && Boolean(pendingRemoveKeys()?.length)}
+        onClose={dismissRemoveKeysModal}
+        testID="practice-remove-confirm-modal"
+        confirmTestID="practice-remove-confirm-btn"
+        cancelTestID="practice-remove-confirm-cancel"
+        title={(() => {
+          const count = pendingRemoveKeys()?.length ?? 0;
+          return count === 1
+            ? t("training.practice.removeTitleOne", { count })
+            : t("training.practice.removeTitle", { count });
+        })()}
+        description={t("training.practice.removeDesc")}
+        onConfirm={() => {
+          const keys = pendingRemoveKeys();
+          dismissRemoveKeysModal();
+          if (!keys || keys.length === 0) return;
+          props.onSetStatusMany(keys.map((key) => ({ key, status: "clear" as const })));
+          clearSelection();
+        }}
       />
     </View>
   );

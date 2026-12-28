@@ -15,7 +15,7 @@ import { t } from "../i18n";
 import { Btn, DelayedSpinner, FOCUS_RING, IconBtn, tip } from "../kit";
 import { DetailHeader } from "../layout";
 import { AppMenu, MoreTrigger, type MenuEntry } from "../Menu";
-import { DialogHeader, Modal } from "../Modal";
+import { ConfirmDeleteModal, DialogHeader, Modal } from "../Modal";
 import { oklchToHex } from "../oklch";
 import { bumpInfoRevision, hasWorkspace, info as workspaceInfo, notesEnabled, openNotes, preview, refresh } from "../store";
 import { noteCount } from "../notes/notesBridge";
@@ -70,6 +70,18 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
   const openProblemIdx = signal<number | null>(null);
   const editingRunId = signal<string | null>(null);
   const editMinuteDraft = signal("");
+  const pendingDeleteRun = signal<VpRun | null>(null);
+  let suppressPopoverClose = false;
+  let suppressPopoverTimer: ReturnType<typeof setTimeout> | undefined;
+  const dismissDeleteRunModal = () => {
+    suppressPopoverClose = true;
+    clearTimeout(suppressPopoverTimer);
+    pendingDeleteRun.set(null);
+    suppressPopoverTimer = setTimeout(() => {
+      suppressPopoverClose = false;
+    }, 50);
+  };
+  cleanup(() => clearTimeout(suppressPopoverTimer));
 
   const teamQuery = signal("");
   const officialOnly = signal(true);
@@ -333,7 +345,7 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
     }
   });
 
-  const canScoreKeys = () => props.active && !finished() && !finishConfirmOpen() && !bindTarget();
+  const canScoreKeys = () => props.active && !finished() && !finishConfirmOpen() && !bindTarget() && !pendingDeleteRun();
   const letterBindings: Record<string, () => void> = {};
   for (let i = 0; i < 26; i++) {
     const letter = String.fromCharCode(97 + i);
@@ -456,7 +468,17 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
                   </View>
                 </If>
                 <View style={{ flex: 1 }} />
-                <IconBtn size="sm" icon="trash" tone="muted-foreground" tooltip={tip(t("info.vp.deleteRun"))} onPress={() => deleteRun(r)} />
+                <IconBtn
+                  testID={`vp-run-delete-${r.id}`}
+                  size="sm"
+                  icon="trash"
+                  tone="muted-foreground"
+                  tooltip={tip(t("info.vp.deleteRun"))}
+                  onPress={() => {
+                    editingRunId.set(null);
+                    pendingDeleteRun.set(r);
+                  }}
+                />
               </View>
             ))}
           </View>
@@ -473,7 +495,10 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
       subtitle: finished() ? undefined : medalGapText() || undefined,
       onRename: renameTeam,
       openIndex: finished() ? null : openProblemIdx(),
-      onOpenIndexChange: (idx) => openProblemIdx.set(idx),
+      onOpenIndexChange: (idx) => {
+        if ((pendingDeleteRun() || suppressPopoverClose) && idx === null) return;
+        openProblemIdx.set(idx);
+      },
       renderPopover: finished() ? undefined : (idx) => <ProblemPopover index={idx} />,
     };
   });
@@ -652,6 +677,27 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
         onClose={() => bindTarget.set(null)}
         onSuccess={({ report }) => {
           loadBoundProblemUrls(session()?.contest_id, report);
+        }}
+      />
+      <ConfirmDeleteModal
+        open={Boolean(pendingDeleteRun())}
+        onClose={dismissDeleteRunModal}
+        testID="vp-delete-run-modal"
+        confirmTestID="vp-delete-run-confirm"
+        cancelTestID="vp-delete-run-cancel"
+        title={t("info.vp.deleteRunTitle")}
+        description={
+          pendingDeleteRun()
+            ? t("info.vp.deleteRunDesc", {
+                status: pendingDeleteRun()!.status,
+                time: formatRunTimestamp(pendingDeleteRun()!.timestamp_seconds),
+              })
+            : undefined
+        }
+        onConfirm={() => {
+          const target = pendingDeleteRun();
+          dismissDeleteRunModal();
+          if (target) deleteRun(target);
         }}
       />
     </View>

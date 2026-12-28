@@ -18,6 +18,7 @@ import { Icon } from "../Icon";
 import { Btn, DelayedSpinner, FOCUS_RING, IconBtn, SearchInput, Segmented, tip, TruncText } from "../kit";
 import { DetailHeader, EmptyState, FilterEmpty, Toolbar } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
+import { ConfirmDeleteModal } from "../Modal";
 import {
   activeVpSessionId,
   boardFocusContestId,
@@ -165,6 +166,7 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
   const applyFreeze = signal(true);
   const ruleSet = signal<BoardRuleSet>("original");
   const starting = signal(false);
+  const pendingDeleteSession = signal<VpSession | null>(null);
 
   // Standings (only after 「查看终榜」)
   const standingsOpen = signal(false);
@@ -873,7 +875,14 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
                   <Text style={{ ...TYPE.body, fontVariant: ["tabular-nums"], flexShrink: 0, numberOfLines: 1 }} class="text-secondary-foreground">
                     {sessionSummary(s, openContest()?.duration_seconds)}
                   </Text>
-                  <IconBtn size="sm" icon="trash" tone="muted-foreground" tooltip={tip(t("info.vp.deleteSession"))} onPress={() => handleDeleteSession(s.id)} />
+                  <IconBtn
+                    testID={`board-session-delete-${s.id}`}
+                    size="sm"
+                    icon="trash"
+                    tone="muted-foreground"
+                    tooltip={tip(t("info.vp.deleteSession"))}
+                    onPress={() => pendingDeleteSession.set(s)}
+                  />
                 </View>
               ))}
             </View>
@@ -1146,6 +1155,24 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
           if (report?.binding) sessionBindings.set(target.contestId, report.binding);
           else if (!url) sessionBindings.delete(target.contestId);
           loadBoundContestData(openContest()?.id, report);
+        }}
+      />
+      <ConfirmDeleteModal
+        open={Boolean(pendingDeleteSession())}
+        onClose={() => pendingDeleteSession.set(null)}
+        testID="board-delete-session-modal"
+        confirmTestID="board-delete-session-confirm"
+        cancelTestID="board-delete-session-cancel"
+        title={pendingDeleteSession() ? t("info.vp.deleteSessionTitle", { team: pendingDeleteSession()!.team_name }) : ""}
+        description={
+          pendingDeleteSession()
+            ? t("info.vp.deleteSessionDesc", { date: formatContestDate(pendingDeleteSession()!.started_at) })
+            : undefined
+        }
+        onConfirm={() => {
+          const target = pendingDeleteSession();
+          pendingDeleteSession.set(null);
+          if (target) handleDeleteSession(target.id);
         }}
       />
     </View>
