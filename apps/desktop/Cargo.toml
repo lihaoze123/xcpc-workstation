@@ -16,8 +16,10 @@ peniko.workspace = true
 xcpc-app = { workspace = true, features = ["vello-preview", "nsh"] }
 xcpc-engine = { workspace = true, features = ["vello-preview"] }
 xcpc-agent = { workspace = true, features = ["client"] }
-xcpc-domain.workspace = true
 xcpc-storage.workspace = true
 xcpc-trace.workspace = true
 base64.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+xcpc-domain.workspace = true
