@@ -221,6 +221,182 @@ pub struct DesktopAgentRuntime {
     keyring_backend: Option<Arc<dyn KeyringBackend>>,
 }
 
+/// Lazy handle owning [`DesktopAgentRuntime`] lifecycle and unifying settings/session APIs
+/// for thin desktop shells.
+///
+/// Guarantees zero background state or threads until the first AI interaction, and cancels
+/// any active turn immediately when dropped.
+pub struct DesktopAgentHandle {
+    runtime: std::sync::OnceLock<Arc<DesktopAgentRuntime>>,
+}
+
+impl Default for DesktopAgentHandle {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Drop for DesktopAgentHandle {
+    fn drop(&mut self) {
+        self.cancel_active();
+    }
+}
+
+impl DesktopAgentHandle {
+    pub fn new() -> Self {
+        Self {
+            runtime: std::sync::OnceLock::new(),
+        }
+    }
+
+    /// Returns the shared runtime, lazily initializing it on first use.
+    pub fn runtime(&self) -> Arc<DesktopAgentRuntime> {
+        Arc::clone(
+            self.runtime
+                .get_or_init(|| Arc::new(DesktopAgentRuntime::new())),
+        )
+    }
+
+    /// Returns the runtime only if already initialized (never spawns state when AI is unused).
+    pub fn initialized_runtime(&self) -> Option<Arc<DesktopAgentRuntime>> {
+        self.runtime.get().cloned()
+    }
+
+    /// Cancels any active turn immediately. Safe no-op when the runtime was never initialized.
+    pub fn cancel_active(&self) {
+        if let Some(rt) = self.runtime.get() {
+            rt.cancel_active();
+        }
+    }
+
+    /// Loads `<dataDir>/ai/ai.toml` and per-provider credential status (no raw keys returned).
+    pub fn get_settings(data_dir: Option<&Path>) -> JsonReportResultJs {
+        crate::settings_api::get_settings(data_dir)
+    }
+
+    /// Validates and atomically persists `<dataDir>/ai/ai.toml`.
+    pub fn save_settings(data_dir: Option<&Path>, config_json: &str) -> JsonReportResultJs {
+        crate::settings_api::save_settings(data_dir, config_json)
+    }
+
+    /// Stores (or clears, when empty) a provider's API key.
+    pub fn set_provider_api_key(
+        data_dir: Option<&Path>,
+        provider_id: &str,
+        api_key: &str,
+    ) -> JsonReportResultJs {
+        crate::settings_api::set_provider_api_key(data_dir, provider_id, api_key)
+    }
+
+    /// Probes connectivity to `{base_url}/models` asynchronously.
+    pub async fn test_provider_connection(
+        data_dir: Option<PathBuf>,
+        req_json: String,
+    ) -> JsonReportResultJs {
+        crate::settings_api::test_provider_connection(data_dir, req_json).await
+    }
+
+    /// Fetches `{base_url}/models` asynchronously with vision capability heuristics.
+    pub async fn fetch_provider_models(
+        data_dir: Option<PathBuf>,
+        req_json: String,
+    ) -> JsonReportResultJs {
+        crate::settings_api::fetch_provider_models(data_dir, req_json).await
+    }
+
+    /// Ensures `<dataDir>/ai/ai.toml` exists on disk and returns its path.
+    pub fn ensure_config_file(data_dir: Option<&Path>) -> Result<PathBuf, String> {
+        crate::settings_api::ensure_config_file(data_dir)
+    }
+
+    pub fn list_sessions(
+        &self,
+        data_dir: Option<&Path>,
+        workspace_root: Option<&Path>,
+    ) -> JsonReportResultJs {
+        self.runtime().list_sessions(data_dir, workspace_root)
+    }
+
+    pub fn create_session(
+        &self,
+        data_dir: Option<&Path>,
+        workspace_root: Option<&Path>,
+        provider_id: Option<&str>,
+        model_id: Option<&str>,
+    ) -> JsonReportResultJs {
+        self.runtime()
+            .create_session(data_dir, workspace_root, provider_id, model_id)
+    }
+
+    pub fn load_session(
+        &self,
+        data_dir: Option<&Path>,
+        workspace_root: Option<&Path>,
+        session_id: &str,
+    ) -> JsonReportResultJs {
+        self.runtime()
+            .load_session(data_dir, workspace_root, session_id)
+    }
+
+    pub fn delete_session(
+        &self,
+        data_dir: Option<&Path>,
+        workspace_root: Option<&Path>,
+        session_id: &str,
+    ) -> JsonReportResultJs {
+        self.runtime()
+            .delete_session(data_dir, workspace_root, session_id)
+    }
+
+    pub fn list_skills(
+        &self,
+        data_dir: Option<&Path>,
+        workspace_root: Option<&Path>,
+    ) -> JsonReportResultJs {
+        self.runtime().list_skills(data_dir, workspace_root)
+    }
+
+    pub fn list_workspace_files(
+        &self,
+        workspace_root: Option<&Path>,
+        practice_root: Option<&Path>,
+        query: &str,
+        limit: usize,
+    ) -> JsonReportResultJs {
+        self.runtime()
+            .list_workspace_files(workspace_root, practice_root, query, limit)
+    }
+
+    pub async fn start_turn(
+        &self,
+        data_dir: Option<PathBuf>,
+        workspace_root: Option<PathBuf>,
+        practice_root: Option<PathBuf>,
+        fonts: FontOptions,
+        req_json: String,
+    ) -> JsonReportResultJs {
+        self.runtime()
+            .start_turn(data_dir, workspace_root, practice_root, fonts, req_json)
+            .await
+    }
+
+    pub async fn next_event_json(&self) -> Option<String> {
+        let rt = self.initialized_runtime()?;
+        rt.next_event_json().await
+    }
+
+    pub async fn compact_session(
+        &self,
+        data_dir: Option<PathBuf>,
+        workspace_root: Option<PathBuf>,
+        req_json: String,
+    ) -> JsonReportResultJs {
+        self.runtime()
+            .compact_session(data_dir, workspace_root, req_json)
+            .await
+    }
+}
+
 impl Default for DesktopAgentRuntime {
     fn default() -> Self {
         Self::new()
@@ -2225,5 +2401,33 @@ mod tests {
         while runtime3.next_event_json().await.is_some() {}
 
         server_handle.abort();
+    }
+
+    #[test]
+    fn desktop_agent_handle_is_lazy_and_cancels_on_drop() {
+        let handle = DesktopAgentHandle::new();
+        assert!(handle.initialized_runtime().is_none());
+        // Safe no-op before initialization.
+        handle.cancel_active();
+        assert!(handle.initialized_runtime().is_none());
+
+        let rt = handle.runtime();
+        assert!(handle.initialized_runtime().is_some());
+
+        let (_turn_id, cancel, mut reservation) = rt.reserve_active_turn().unwrap();
+        reservation.disarm();
+        assert!(!cancel.is_cancelled());
+        drop(handle);
+        assert!(cancel.is_cancelled());
+        assert!(!rt.is_turn_active());
+    }
+
+    #[test]
+    fn desktop_agent_handle_settings_delegation_works() {
+        let dir = tempfile::tempdir().unwrap();
+        let res = DesktopAgentHandle::get_settings(Some(dir.path()));
+        assert!(res.ok, "{:?}", res.error);
+        let cfg_path = DesktopAgentHandle::ensure_config_file(Some(dir.path())).unwrap();
+        assert!(cfg_path.is_file());
     }
 }

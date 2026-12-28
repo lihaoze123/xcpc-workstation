@@ -45,9 +45,11 @@ fn is_webkit_sandbox_disabled_by_env(value: Option<&str>) -> bool {
 
 #[cfg(target_os = "linux")]
 fn is_apparmor_userns_restricted() -> bool {
-    std::fs::read_to_string(APPARMOR_USERNS_SYSCTL)
-        .ok()
-        .is_some_and(|s| s.trim() == "1")
+    xcpc_app::file_transfer::read_optional_trimmed_file(std::path::Path::new(
+        APPARMOR_USERNS_SYSCTL,
+    ))
+    .as_deref()
+        == Some("1")
 }
 
 #[cfg(target_os = "linux")]

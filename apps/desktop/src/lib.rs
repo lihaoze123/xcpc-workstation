@@ -5,23 +5,19 @@
 //! dispatch, native file dialogs, JS DTO mappings, `PageImage`, and Linux chrome). All
 //! pure-Rust business logic, state machines, and unit tests live in `crates/xcpc-app`.
 
+mod bridge;
 mod gpu_preview;
 mod linux_chrome;
 mod linux_webview;
 mod page_image;
 mod types;
 
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::path::Path;
 
 use nsh_base as _;
 use nsh_core::element::JsError;
-use nsh_core::file_dialog::{FileFilter, OpenDialog, SaveDialog};
 use nsh_core::prelude::*;
 use nsh_gpu::GpuRegistry;
-use xcpc_app::CancelToken;
-use xcpc_storage::Workspace;
 
 pub use crate::page_image::{PageImage, PageImageProps};
 pub use crate::types::{CliStatusJs, WebviewSandboxStatusJs};
@@ -59,21 +55,11 @@ fn native(registry: &mut Registry) {
     registry.gpu_renderer("xcpc/preview", gpu_preview::PreviewGpuRenderer::new);
 }
 
-/// Thin NSH desktop wrapper around [`xcpc_app::AppController`].
+/// Thin NSH desktop wrapper around [`xcpc_app::AppController`] and [`xcpc_agent::DesktopAgentHandle`].
 #[class]
 pub struct Preview {
-    app: xcpc_app::AppController,
-    /// Lazily initialized only when the user actually interacts with the built-in AI assistant,
-    /// guaranteeing zero background state/threads when `aiEnabled === false` (§6.1).
-    ai_runtime: std::sync::OnceLock<Arc<xcpc_agent::desktop_runtime::DesktopAgentRuntime>>,
-}
-
-impl Drop for Preview {
-    fn drop(&mut self) {
-        if let Some(rt) = self.ai_runtime.get() {
-            rt.cancel_active();
-        }
-    }
+    pub(crate) app: xcpc_app::AppController,
+    pub(crate) ai: xcpc_agent::DesktopAgentHandle,
 }
 
 #[class]
@@ -88,7 +74,7 @@ impl Preview {
         app.enable_web_session_bridge();
         Preview {
             app,
-            ai_runtime: std::sync::OnceLock::new(),
+            ai: xcpc_agent::DesktopAgentHandle::new(),
         }
     }
 
@@ -129,55 +115,8 @@ impl Preview {
     /// JetBrains Mono WOFF2 fonts as `data:font/woff2;base64,...` URIs so sandboxed
     /// WebView2/WebKitGTK plugins share the exact same typography as the native shell.
     pub fn webview_font_css() -> String {
-        use base64::Engine as _;
-        use std::sync::OnceLock;
-        static FONT_CSS: OnceLock<String> = OnceLock::new();
-        FONT_CSS
-            .get_or_init(|| {
-                let read_font = |name: &str| -> Option<String> {
-                    let mut candidates: Vec<PathBuf> = Vec::new();
-                    if let Ok(exe) = std::env::current_exe()
-                        && let Some(dir) = exe.parent()
-                    {
-                        candidates.push(dir.join("nsh/assets/src/ui/fonts").join(name));
-                        // macOS .app bundle: Contents/MacOS/<exe> -> Contents/Resources/nsh/assets/...
-                        if let Some(contents) = dir.parent() {
-                            candidates.push(
-                                contents
-                                    .join("Resources/nsh/assets/src/ui/fonts")
-                                    .join(name),
-                            );
-                        }
-                    }
-                    candidates.push(
-                        Path::new(env!("CARGO_MANIFEST_DIR"))
-                            .join("src/ui/fonts")
-                            .join(name),
-                    );
-                    candidates
-                        .into_iter()
-                        .find_map(|p| std::fs::read(p).ok())
-                        .map(|bytes| base64::engine::general_purpose::STANDARD.encode(bytes))
-                };
-                let mut rules = Vec::new();
-                if let Some(inter) = read_font("InterVariable.woff2") {
-                    rules.push(format!(
-                        "@font-face{{font-family:'Inter';font-style:normal;font-weight:100 900;font-display:swap;src:url('data:font/woff2;base64,{inter}') format('woff2');}}"
-                    ));
-                }
-                if let Some(mono_reg) = read_font("JetBrainsMono-Regular.woff2") {
-                    rules.push(format!(
-                        "@font-face{{font-family:'JetBrains Mono';font-style:normal;font-weight:400;font-display:swap;src:url('data:font/woff2;base64,{mono_reg}') format('woff2');}}"
-                    ));
-                }
-                if let Some(mono_sb) = read_font("JetBrainsMono-SemiBold.woff2") {
-                    rules.push(format!(
-                        "@font-face{{font-family:'JetBrains Mono';font-style:normal;font-weight:600;font-display:swap;src:url('data:font/woff2;base64,{mono_sb}') format('woff2');}}"
-                    ));
-                }
-                rules.join("\n")
-            })
-            .clone()
+        let fallback = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui/fonts");
+        xcpc_app::AppController::webview_font_css(Some(&fallback))
     }
 
     /// Returns build and runtime diagnostic info for the About view.
@@ -245,50 +184,8 @@ impl Preview {
         title: String,
         button: String,
     ) -> TraceExportResultJs {
-        let js_events: Vec<xcpc_trace::JsTraceEvent> =
-            serde_json::from_str(&js_events_json).unwrap_or_default();
-        let dialog = SaveDialog::new()
-            .title(title)
-            .button_label(button)
-            .file_name("xcpc-trace.json")
-            .filter(FileFilter::new("Chrome Trace JSON", ["json"]));
-        let picked = match pick_save_path(dialog).await {
-            Ok(Some(path)) => path,
-            Ok(None) => {
-                return TraceExportResultJs {
-                    ok: false,
-                    cancelled: true,
-                    path: None,
-                    bytes: 0,
-                    error: None,
-                };
-            }
-            Err(err) => {
-                return TraceExportResultJs {
-                    ok: false,
-                    cancelled: false,
-                    path: None,
-                    bytes: 0,
-                    error: Some(err),
-                };
-            }
-        };
-        match xcpc_trace::export_to_file(&picked, &js_events, js_clock_offset_us) {
-            Ok(bytes) => TraceExportResultJs {
-                ok: true,
-                cancelled: false,
-                path: Some(picked.display().to_string()),
-                bytes: bytes as u32,
-                error: None,
-            },
-            Err(err) => TraceExportResultJs {
-                ok: false,
-                cancelled: false,
-                path: None,
-                bytes: 0,
-                error: Some(err.to_string()),
-            },
-        }
+        bridge::workspace::trace_export_dialog(js_events_json, js_clock_offset_us, title, button)
+            .await
     }
 
     // ---- Workspace & settings ----------------------------------------------------------
@@ -299,24 +196,7 @@ impl Preview {
         path: String,
         read_only: bool,
     ) -> WorkspaceInfo {
-        if this.is_disposed() {
-            return WorkspaceInfo::default();
-        }
-        let (state, generation, token) = this.with(|p| {
-            let token = p.app.state.begin_workspace_transition();
-            (p.app.state.clone(), p.app.generation.clone(), token)
-        });
-        blocking(move || {
-            xcpc_app::AppController::open_workspace_with_token(
-                &state,
-                &generation,
-                path,
-                read_only,
-                token,
-            )
-        })
-        .await
-        .unwrap_or_default()
+        bridge::workspace::open_workspace(this, path, read_only).await
     }
 
     /// Classifies `path` as `"workspace"`, `"empty"`, or `"non_empty"` for the unified
@@ -332,24 +212,7 @@ impl Preview {
         path: String,
         template: Option<String>,
     ) -> WorkspaceInfo {
-        if this.is_disposed() {
-            return WorkspaceInfo::default();
-        }
-        let (state, generation, token) = this.with(|p| {
-            let token = p.app.state.begin_workspace_transition();
-            (p.app.state.clone(), p.app.generation.clone(), token)
-        });
-        blocking(move || {
-            xcpc_app::AppController::init_workspace_with_token(
-                &state,
-                &generation,
-                path,
-                template,
-                token,
-            )
-        })
-        .await
-        .unwrap_or_default()
+        bridge::workspace::init_workspace(this, path, template).await
     }
 
     /// Initializes a training-first workspace at `path` (lazy `problems/` and `contests/`).
@@ -358,24 +221,7 @@ impl Preview {
         path: String,
         template: Option<String>,
     ) -> WorkspaceInfo {
-        if this.is_disposed() {
-            return WorkspaceInfo::default();
-        }
-        let (state, generation, token) = this.with(|p| {
-            let token = p.app.state.begin_workspace_transition();
-            (p.app.state.clone(), p.app.generation.clone(), token)
-        });
-        blocking(move || {
-            xcpc_app::AppController::init_training_workspace_with_token(
-                &state,
-                &generation,
-                path,
-                template,
-                token,
-            )
-        })
-        .await
-        .unwrap_or_default()
+        bridge::workspace::init_training_workspace(this, path, template).await
     }
 
     /// Default path for the one-click personal training workspace (`~/XCPC`).
@@ -385,22 +231,7 @@ impl Preview {
 
     /// Opens or initializes `~/XCPC` as a training-first workspace and switches to it.
     pub async fn quick_start_personal_workspace(this: Instance<Self>) -> WorkspaceInfo {
-        if this.is_disposed() {
-            return WorkspaceInfo::default();
-        }
-        let (state, generation, token) = this.with(|p| {
-            let token = p.app.state.begin_workspace_transition();
-            (p.app.state.clone(), p.app.generation.clone(), token)
-        });
-        blocking(move || {
-            xcpc_app::AppController::quick_start_personal_workspace_with_token(
-                &state,
-                &generation,
-                token,
-            )
-        })
-        .await
-        .unwrap_or_default()
+        bridge::workspace::quick_start_personal_workspace(this).await
     }
 
     /// Initializes the built-in example workspace at `dir`
@@ -412,86 +243,14 @@ impl Preview {
         template: Option<String>,
         language: Option<String>,
     ) -> WorkspaceInfo {
-        if this.is_disposed() {
-            return WorkspaceInfo::default();
-        }
-        let (state, generation, token) = this.with(|p| {
-            let token = p.app.state.begin_workspace_transition();
-            (p.app.state.clone(), p.app.generation.clone(), token)
-        });
-        blocking(move || {
-            xcpc_app::AppController::init_example_workspace_with_token(
-                &state,
-                &generation,
-                dir,
-                template,
-                language,
-                token,
-            )
-        })
-        .await
-        .unwrap_or_default()
+        bridge::workspace::init_example_workspace(this, dir, template, language).await
     }
 
     /// Opens the system folder picker and reports whether the selected directory belongs to
     /// an existing workspace (`isWorkspace`, `workspaceRoot`), allowing the GUI to offer
     /// initializing a new workspace when `isWorkspace` is false.
     pub async fn pick_folder(this: Instance<Self>, labels: Option<DialogLabelsJs>) -> PickedFolder {
-        if this.is_disposed() {
-            return PickedFolder {
-                cancelled: true,
-                ..Default::default()
-            };
-        }
-        let start = this.with(|p| p.app.state.workspace_root());
-        let title = label_or(
-            labels.as_ref().and_then(|l| l.title.as_deref()),
-            "选择工作区目录",
-        );
-        let button = label_or(
-            labels.as_ref().and_then(|l| l.button_label.as_deref()),
-            "选择",
-        );
-        let mut dialog = OpenDialog::folders().title(title).button_label(button);
-        if let Some(dir) = start.as_ref().and_then(|r| r.parent()) {
-            dialog = dialog.directory(dir);
-        }
-        match pick_paths(dialog).await {
-            Ok(Some(paths)) => {
-                let Some(dir) = paths.into_iter().next() else {
-                    return PickedFolder {
-                        cancelled: true,
-                        ..Default::default()
-                    };
-                };
-                let path = dir.display().to_string();
-                match Workspace::discover(&dir, false) {
-                    Ok(ws) => PickedFolder {
-                        cancelled: false,
-                        path,
-                        workspace_root: Some(ws.root().display().to_string()),
-                        is_workspace: true,
-                        error: None,
-                    },
-                    Err(_) => PickedFolder {
-                        cancelled: false,
-                        path,
-                        workspace_root: None,
-                        is_workspace: false,
-                        error: None,
-                    },
-                }
-            }
-            Ok(None) => PickedFolder {
-                cancelled: true,
-                ..Default::default()
-            },
-            Err(e) => PickedFolder {
-                cancelled: false,
-                error: Some(e),
-                ..Default::default()
-            },
-        }
+        bridge::workspace::pick_folder(this, labels).await
     }
 
     /// Asks for a folder with the system's dialog and opens the workspace it is in
@@ -502,55 +261,7 @@ impl Preview {
         this: Instance<Self>,
         labels: Option<DialogLabelsJs>,
     ) -> WorkspaceInfo {
-        if this.is_disposed() {
-            return WorkspaceInfo::default();
-        }
-        let start = this.with(|p| p.app.state.workspace_root());
-        let title = label_or(
-            labels.as_ref().and_then(|l| l.title.as_deref()),
-            "打开工作区",
-        );
-        let button = label_or(
-            labels.as_ref().and_then(|l| l.button_label.as_deref()),
-            "打开",
-        );
-        let mut dialog = OpenDialog::folders().title(title).button_label(button);
-        if let Some(dir) = start.as_ref().and_then(|r| r.parent()) {
-            dialog = dialog.directory(dir);
-        }
-        let picked = pick_paths(dialog).await;
-        if this.is_disposed() {
-            return WorkspaceInfo::default();
-        }
-        let dir = match picked {
-            Ok(Some(paths)) => paths.into_iter().next(),
-            Ok(None) => None,
-            Err(e) => {
-                return this.with(|p| WorkspaceInfo {
-                    error: Some(e),
-                    ..p.workspace()
-                });
-            }
-        };
-        let Some(dir) = dir else {
-            return this.with(|p| p.workspace());
-        };
-        let (state, generation, token) = this.with(|p| {
-            let token = p.app.state.begin_workspace_transition();
-            (p.app.state.clone(), p.app.generation.clone(), token)
-        });
-        blocking(move || match Workspace::discover(&dir, false) {
-            Ok(ws) => xcpc_app::AppController::switch_with_token(&state, &generation, ws, token),
-            Err(_) => WorkspaceInfo {
-                error: Some(format!(
-                    "{} 不在工作区里（没有 workspace.toml）",
-                    dir.display()
-                )),
-                ..state.info()
-            },
-        })
-        .await
-        .unwrap_or_default()
+        bridge::workspace::pick_workspace(this, labels).await
     }
 
     /// What the workspace has.
@@ -570,52 +281,17 @@ impl Preview {
 
     /// Closes the currently active workspace, returning to the no-workspace state.
     pub async fn close_workspace(this: Instance<Self>) -> WorkspaceInfo {
-        if this.is_disposed() {
-            return WorkspaceInfo::default();
-        }
-        let (state, generation, token) = this.with(|p| {
-            let token = p.app.state.begin_workspace_transition();
-            (p.app.state.clone(), p.app.generation.clone(), token)
-        });
-        blocking(move || {
-            xcpc_app::AppController::close_workspace_with_token(&state, &generation, token)
-        })
-        .await
-        .unwrap_or_default()
+        bridge::workspace::close_workspace(this).await
     }
 
     /// PATH can include network drives. Keep filesystem probes off the UI thread.
     pub async fn cli_status_async(this: Instance<Self>) -> CliStatusJs {
-        if this.is_disposed() {
-            return CliStatusJs::default();
-        }
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || {
-            let status = state.cli_status();
-            CliStatusJs {
-                path: status.path,
-                needs_update: status.needs_update,
-                snippet: status.snippet,
-            }
-        })
-        .await
-        .unwrap_or_default()
+        bridge::workspace::cli_status_async(this).await
     }
 
     /// Installs or updates the optional CLI in the application data directory.
     pub async fn install_cli_async(this: Instance<Self>) -> ActionResult {
-        if this.is_disposed() {
-            return ActionResult::err("disposed", "preview disposed");
-        }
-        let data = this.with(|p| p.app.state.data_dir.clone());
-        blocking(
-            move || match xcpc_app::cli_install::install(data.as_deref()) {
-                Ok(()) => ActionResult::ok(),
-                Err(e) => ActionResult::err("cli_install", e.to_string()),
-            },
-        )
-        .await
-        .unwrap_or_else(|_| ActionResult::err("io", "CLI installation interrupted"))
+        bridge::workspace::install_cli_async(this).await
     }
 
     /// Status of workspace portable personal config (`.xcpc/`) for the active workspace.
@@ -659,58 +335,7 @@ impl Preview {
     /// preview cache have already been updated. When `"closed"` resolves, callers should stop
     /// the watch loop (and start a fresh one after switching workspaces).
     pub async fn next_change(this: Instance<Self>) -> WatchEventJs {
-        if this.is_disposed() {
-            return WatchEventJs {
-                kind: "closed".into(),
-                paths: Vec::new(),
-            };
-        }
-        let (weak_state, session) = this.with(|p| {
-            let session = p.app.state.watch_session();
-            (Arc::downgrade(&p.app.state), session)
-        });
-        let Some(session) = session else {
-            return WatchEventJs {
-                kind: "closed".into(),
-                paths: Vec::new(),
-            };
-        };
-        let session_id = session.id;
-        let rx = session.rx;
-        blocking(move || {
-            let event = {
-                let guard = match rx.lock() {
-                    Ok(g) => g,
-                    Err(_) => {
-                        return WatchEventJs {
-                            kind: "closed".into(),
-                            paths: Vec::new(),
-                        };
-                    }
-                };
-                match guard.recv() {
-                    Ok(ev) => ev,
-                    Err(_) => {
-                        return WatchEventJs {
-                            kind: "closed".into(),
-                            paths: Vec::new(),
-                        };
-                    }
-                }
-            };
-            let Some(state) = weak_state.upgrade() else {
-                return WatchEventJs {
-                    kind: "closed".into(),
-                    paths: Vec::new(),
-                };
-            };
-            state.apply_watch_event(session_id, event)
-        })
-        .await
-        .unwrap_or_else(|_| WatchEventJs {
-            kind: "closed".into(),
-            paths: Vec::new(),
-        })
+        bridge::workspace::next_change(this).await
     }
 
     // ---- Preview compile, bidirectional locate & export --------------------------------
@@ -724,26 +349,7 @@ impl Preview {
         scale: f64,
         view: Vec<PreviewView>,
     ) -> PreviewResult {
-        if this.is_disposed() {
-            return PreviewResult::default();
-        }
-        let (state, generation) = this.with(|p| (p.app.state.clone(), p.app.generation.clone()));
-        let my_gen = generation.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
-        blocking(move || {
-            let cancel = CancelToken {
-                generation: my_gen,
-                latest: &generation,
-            };
-            if cancel.is_cancelled() {
-                return PreviewResult::default();
-            }
-            state.run(&request, scale as f32, &view, cancel)
-        })
-        .await
-        .unwrap_or_else(|e| PreviewResult {
-            error: Some(format!("preview task failed: {e}")),
-            ..Default::default()
-        })
+        bridge::preview::compile(this, request, scale, view).await
     }
 
     /// Returns the configured preview renderer override (`"auto" | "gpu" | "cpu"`).
@@ -760,20 +366,7 @@ impl Preview {
     /// Does not increment `generation` (never cancels an active compile) and yields
     /// immediately whenever any new compile supersedes `expected_gen`.
     pub async fn prewarm_neighbors(this: Instance<Self>, scale: f64, pages: Vec<u32>) -> u32 {
-        if this.is_disposed() || pages.is_empty() {
-            return 0;
-        }
-        let (state, generation) = this.with(|p| (p.app.state.clone(), p.app.generation.clone()));
-        let expected_gen = generation.load(Ordering::Acquire);
-        blocking(move || {
-            let cancel = CancelToken {
-                generation: expected_gen,
-                latest: &generation,
-            };
-            state.prewarm_neighbors(scale as f32, &pages, cancel)
-        })
-        .await
-        .unwrap_or(0)
+        bridge::preview::prewarm_neighbors(this, scale, pages).await
     }
 
     /// Where `text`'s Markdown structure lies (headings, emphasis, math, code, markup), as
@@ -784,19 +377,7 @@ impl Preview {
 
     /// Exports `request`'s PDF to `build/` in the workspace: its path, or why not.
     pub async fn export(this: Instance<Self>, request: PreviewRequest) -> WorkspaceFile {
-        if this.is_disposed() {
-            return WorkspaceFile {
-                error: Some("preview disposed".into()),
-                ..Default::default()
-            };
-        }
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.export(&request))
-            .await
-            .unwrap_or_else(|e| WorkspaceFile {
-                error: Some(format!("export failed: {e}")),
-                ..Default::default()
-            })
+        bridge::preview::export(this, request).await
     }
 
     /// Reports independent PDF freshness (`exists`, `fresh`, `relPath`, `absPath`) for both
@@ -805,31 +386,14 @@ impl Preview {
         this: Instance<Self>,
         request: PreviewRequest,
     ) -> ExportBookStatusJs {
-        if this.is_disposed() {
-            return ExportBookStatusJs::default();
-        }
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.export_status(&request))
-            .await
-            .unwrap_or_default()
+        bridge::preview::export_status_async(this, request).await
     }
 
     /// Reveals a file or directory (absolute or workspace-relative path) inside the open
     /// workspace in the system file manager. Rejects paths outside the workspace or missing
     /// targets.
     pub async fn reveal_in_folder(this: Instance<Self>, path: String) -> ActionResult {
-        if this.is_disposed() {
-            return ActionResult::err("disposed", "preview disposed");
-        }
-        let resolved = this.with(|p| p.app.state.resolve_reveal_path(&path));
-        let abs = match resolved {
-            Ok(abs) => abs,
-            Err(err) => return err,
-        };
-        match reveal_path(abs).await {
-            Ok(()) => ActionResult::ok(),
-            Err(e) => ActionResult::err("io", e),
-        }
+        bridge::preview::reveal_in_folder(this, path).await
     }
 
     /// Loads user-global theme overrides from `<dataDir>/theme.toml`.
@@ -840,14 +404,7 @@ impl Preview {
     /// Atomically updates the top-level `preset` in `<dataDir>/theme.toml` while preserving
     /// existing comments, formatting, and other sections.
     pub fn set_theme_preset(&self, preset: String) -> ActionResult {
-        let is_valid = xcpc_app::theme_config::is_valid_theme_preset(&preset);
-        match self.app.set_theme_preset(&preset) {
-            Ok(_) => ActionResult::ok(),
-            Err(e) => {
-                let code = if !is_valid { "invalid_arg" } else { "io" };
-                ActionResult::err(code, e)
-            }
-        }
+        bridge::preview::set_theme_preset(&self.app, preset)
     }
 
     /// Detects the operating system UI locale and normalizes it to `"zh-CN"` or `"en"`.
@@ -857,33 +414,14 @@ impl Preview {
 
     /// Ensures `<dataDir>/theme.toml` exists and reveals it in the system file manager.
     pub async fn open_theme_file(this: Instance<Self>) -> ActionResult {
-        if this.is_disposed() {
-            return ActionResult::err("disposed", "preview disposed");
-        }
-        let ensured = this.with(|p| xcpc_app::ensure_theme_file(p.app.state.data_dir.as_deref()));
-        let path = match ensured {
-            Ok(p) => p,
-            Err(e) => return ActionResult::err("io", e),
-        };
-        match reveal_path(path).await {
-            Ok(()) => ActionResult::ok(),
-            Err(e) => ActionResult::err("io", e),
-        }
+        bridge::preview::open_theme_file(this).await
     }
 
     // ---- Phase 12B: Built-in AI assistant settings, credentials & provider probes ------
 
     /// Loads `<dataDir>/ai/ai.toml` and per-provider credential status off the UI thread.
     pub async fn ai_get_settings_async(this: Instance<Self>) -> JsonReportResultJs {
-        if this.is_disposed() {
-            return JsonReportResultJs::err("disposed", "preview disposed");
-        }
-        let data_dir = this.with(|p| p.app.state.data_dir.clone());
-        blocking(move || xcpc_agent::settings_api::get_settings(data_dir.as_deref()))
-            .await
-            .unwrap_or_else(|e| {
-                JsonReportResultJs::err("io", format!("ai settings task failed: {e}"))
-            })
+        bridge::ai::ai_get_settings_async(this).await
     }
 
     /// Validates and atomically persists `<dataDir>/ai/ai.toml` off the UI thread.
@@ -891,13 +429,7 @@ impl Preview {
         this: Instance<Self>,
         config_json: String,
     ) -> JsonReportResultJs {
-        if this.is_disposed() {
-            return JsonReportResultJs::err("disposed", "preview disposed");
-        }
-        let data_dir = this.with(|p| p.app.state.data_dir.clone());
-        blocking(move || xcpc_agent::settings_api::save_settings(data_dir.as_deref(), &config_json))
-            .await
-            .unwrap_or_else(|e| JsonReportResultJs::err("io", format!("ai save task failed: {e}")))
+        bridge::ai::ai_save_config_async(this, config_json).await
     }
 
     /// Saves or clears a provider API key via OS keyring (with `0600` file fallback) off the UI thread.
@@ -906,21 +438,7 @@ impl Preview {
         provider_id: String,
         api_key: String,
     ) -> JsonReportResultJs {
-        if this.is_disposed() {
-            return JsonReportResultJs::err("disposed", "preview disposed");
-        }
-        let data_dir = this.with(|p| p.app.state.data_dir.clone());
-        blocking(move || {
-            xcpc_agent::settings_api::set_provider_api_key(
-                data_dir.as_deref(),
-                &provider_id,
-                &api_key,
-            )
-        })
-        .await
-        .unwrap_or_else(|e| {
-            JsonReportResultJs::err("io", format!("ai credential task failed: {e}"))
-        })
+        bridge::ai::ai_set_api_key_async(this, provider_id, api_key).await
     }
 
     /// Tests connectivity to `{base_url}/models` asynchronously and returns latency + status.
@@ -928,11 +446,7 @@ impl Preview {
         this: Instance<Self>,
         req_json: String,
     ) -> JsonReportResultJs {
-        if this.is_disposed() {
-            return JsonReportResultJs::err("disposed", "preview disposed");
-        }
-        let data_dir = this.with(|p| p.app.state.data_dir.clone());
-        xcpc_agent::settings_api::test_provider_connection(data_dir, req_json).await
+        bridge::ai::ai_test_connection_async(this, req_json).await
     }
 
     /// Fetches `{base_url}/models` asynchronously with vision capability heuristics.
@@ -940,52 +454,19 @@ impl Preview {
         this: Instance<Self>,
         req_json: String,
     ) -> JsonReportResultJs {
-        if this.is_disposed() {
-            return JsonReportResultJs::err("disposed", "preview disposed");
-        }
-        let data_dir = this.with(|p| p.app.state.data_dir.clone());
-        xcpc_agent::settings_api::fetch_provider_models(data_dir, req_json).await
+        bridge::ai::ai_fetch_models_async(this, req_json).await
     }
 
     /// Ensures `<dataDir>/ai/ai.toml` exists and reveals it in the system file manager.
     pub async fn open_ai_config_file(this: Instance<Self>) -> ActionResult {
-        if this.is_disposed() {
-            return ActionResult::err("disposed", "preview disposed");
-        }
-        let ensured = this.with(|p| {
-            xcpc_agent::settings_api::ensure_config_file(p.app.state.data_dir.as_deref())
-        });
-        let path = match ensured {
-            Ok(p) => p,
-            Err(e) => return ActionResult::err("io", e),
-        };
-        match reveal_path(path).await {
-            Ok(()) => ActionResult::ok(),
-            Err(e) => ActionResult::err("io", e),
-        }
+        bridge::ai::open_ai_config_file(this).await
     }
 
     // ---- Phase 12C: Built-in AI companion sessions, streaming turns & attachments ------
 
     /// Lists AI sessions for the current workspace bucket (or `_global` when no workspace).
     pub async fn ai_list_sessions_async(this: Instance<Self>) -> JsonReportResultJs {
-        if this.is_disposed() {
-            return JsonReportResultJs::err("disposed", "preview disposed");
-        }
-        let (rt, data_dir, ws_root) = this.with(|p| {
-            let rt =
-                Arc::clone(p.ai_runtime.get_or_init(|| {
-                    Arc::new(xcpc_agent::desktop_runtime::DesktopAgentRuntime::new())
-                }));
-            (
-                rt,
-                p.app.state.data_dir.clone(),
-                p.app.state.workspace_root(),
-            )
-        });
-        blocking(move || rt.list_sessions(data_dir.as_deref(), ws_root.as_deref()))
-            .await
-            .unwrap_or_else(|e| JsonReportResultJs::err("io", format!("list sessions failed: {e}")))
+        bridge::ai::ai_list_sessions_async(this).await
     }
 
     /// Creates a new empty AI session in the current workspace bucket.
@@ -994,30 +475,7 @@ impl Preview {
         provider_id: Option<String>,
         model_id: Option<String>,
     ) -> JsonReportResultJs {
-        if this.is_disposed() {
-            return JsonReportResultJs::err("disposed", "preview disposed");
-        }
-        let (rt, data_dir, ws_root) = this.with(|p| {
-            let rt =
-                Arc::clone(p.ai_runtime.get_or_init(|| {
-                    Arc::new(xcpc_agent::desktop_runtime::DesktopAgentRuntime::new())
-                }));
-            (
-                rt,
-                p.app.state.data_dir.clone(),
-                p.app.state.workspace_root(),
-            )
-        });
-        blocking(move || {
-            rt.create_session(
-                data_dir.as_deref(),
-                ws_root.as_deref(),
-                provider_id.as_deref(),
-                model_id.as_deref(),
-            )
-        })
-        .await
-        .unwrap_or_else(|e| JsonReportResultJs::err("io", format!("create session failed: {e}")))
+        bridge::ai::ai_create_session_async(this, provider_id, model_id).await
     }
 
     /// Loads a session record and resolves its content-hashed image blobs.
@@ -1025,23 +483,7 @@ impl Preview {
         this: Instance<Self>,
         session_id: String,
     ) -> JsonReportResultJs {
-        if this.is_disposed() {
-            return JsonReportResultJs::err("disposed", "preview disposed");
-        }
-        let (rt, data_dir, ws_root) = this.with(|p| {
-            let rt =
-                Arc::clone(p.ai_runtime.get_or_init(|| {
-                    Arc::new(xcpc_agent::desktop_runtime::DesktopAgentRuntime::new())
-                }));
-            (
-                rt,
-                p.app.state.data_dir.clone(),
-                p.app.state.workspace_root(),
-            )
-        });
-        blocking(move || rt.load_session(data_dir.as_deref(), ws_root.as_deref(), &session_id))
-            .await
-            .unwrap_or_else(|e| JsonReportResultJs::err("io", format!("load session failed: {e}")))
+        bridge::ai::ai_load_session_async(this, session_id).await
     }
 
     /// Deletes a session JSONL file from the current bucket.
@@ -1049,112 +491,32 @@ impl Preview {
         this: Instance<Self>,
         session_id: String,
     ) -> JsonReportResultJs {
-        if this.is_disposed() {
-            return JsonReportResultJs::err("disposed", "preview disposed");
-        }
-        let (rt, data_dir, ws_root) = this.with(|p| {
-            let rt =
-                Arc::clone(p.ai_runtime.get_or_init(|| {
-                    Arc::new(xcpc_agent::desktop_runtime::DesktopAgentRuntime::new())
-                }));
-            (
-                rt,
-                p.app.state.data_dir.clone(),
-                p.app.state.workspace_root(),
-            )
-        });
-        blocking(move || rt.delete_session(data_dir.as_deref(), ws_root.as_deref(), &session_id))
-            .await
-            .unwrap_or_else(|e| {
-                JsonReportResultJs::err("io", format!("delete session failed: {e}"))
-            })
+        bridge::ai::ai_delete_session_async(this, session_id).await
     }
 
     /// Lists available skills (workspace > user global > built-in) for the `/` menu.
     pub async fn ai_list_skills_async(this: Instance<Self>) -> JsonReportResultJs {
-        if this.is_disposed() {
-            return JsonReportResultJs::err("disposed", "preview disposed");
-        }
-        let (rt, data_dir, ws_root) = this.with(|p| {
-            let rt =
-                Arc::clone(p.ai_runtime.get_or_init(|| {
-                    Arc::new(xcpc_agent::desktop_runtime::DesktopAgentRuntime::new())
-                }));
-            (
-                rt,
-                p.app.state.data_dir.clone(),
-                p.app.state.workspace_root(),
-            )
-        });
-        blocking(move || rt.list_skills(data_dir.as_deref(), ws_root.as_deref()))
-            .await
-            .unwrap_or_else(|e| JsonReportResultJs::err("io", format!("list skills failed: {e}")))
+        bridge::ai::ai_list_skills_async(this).await
     }
 
     /// Lists matching relative file paths in the workspace and practice root for `@` completion.
     pub async fn ai_list_files_async(this: Instance<Self>, query: String) -> JsonReportResultJs {
-        if this.is_disposed() {
-            return JsonReportResultJs::err("disposed", "preview disposed");
-        }
-        let (rt, ws_root, practice_root) = this.with(|p| {
-            let rt =
-                Arc::clone(p.ai_runtime.get_or_init(|| {
-                    Arc::new(xcpc_agent::desktop_runtime::DesktopAgentRuntime::new())
-                }));
-            (
-                rt,
-                p.app.state.workspace_root(),
-                p.app.state.practice_root(),
-            )
-        });
-        blocking(move || {
-            rt.list_workspace_files(ws_root.as_deref(), practice_root.as_deref(), &query, 24)
-        })
-        .await
-        .unwrap_or_else(|e| JsonReportResultJs::err("io", e.to_string()))
+        bridge::ai::ai_list_files_async(this, query).await
     }
 
     /// Starts (or continues / edits-and-resends) an asynchronous streaming AI turn.
     pub async fn ai_start_turn_async(this: Instance<Self>, req_json: String) -> JsonReportResultJs {
-        if this.is_disposed() {
-            return JsonReportResultJs::err("disposed", "preview disposed");
-        }
-        let (rt, data_dir, ws_root, practice_root) = this.with(|p| {
-            let rt =
-                Arc::clone(p.ai_runtime.get_or_init(|| {
-                    Arc::new(xcpc_agent::desktop_runtime::DesktopAgentRuntime::new())
-                }));
-            (
-                rt,
-                p.app.state.data_dir.clone(),
-                p.app.state.workspace_root(),
-                p.app.state.practice_root(),
-            )
-        });
-        rt.start_turn(
-            data_dir,
-            ws_root,
-            practice_root,
-            Default::default(),
-            req_json,
-        )
-        .await
+        bridge::ai::ai_start_turn_async(this, req_json).await
     }
 
     /// Awaits the next JSON-encoded streaming event from the active AI turn (`null` when done).
     pub async fn ai_next_event_async(this: Instance<Self>) -> Option<String> {
-        if this.is_disposed() {
-            return None;
-        }
-        let rt = this.with(|p| p.ai_runtime.get().cloned())?;
-        rt.next_event_json().await
+        bridge::ai::ai_next_event_async(this).await
     }
 
     /// Cancels any active AI turn immediately (0ms). Safe no-op when runtime was never initialized.
     pub fn ai_cancel_turn(&self) {
-        if let Some(rt) = self.ai_runtime.get() {
-            rt.cancel_active();
-        }
+        self.ai.cancel_active();
     }
 
     /// Compacts the current session history via the active model and appends a checkpoint.
@@ -1162,21 +524,7 @@ impl Preview {
         this: Instance<Self>,
         req_json: String,
     ) -> JsonReportResultJs {
-        if this.is_disposed() {
-            return JsonReportResultJs::err("disposed", "preview disposed");
-        }
-        let (rt, data_dir, ws_root) = this.with(|p| {
-            let rt =
-                Arc::clone(p.ai_runtime.get_or_init(|| {
-                    Arc::new(xcpc_agent::desktop_runtime::DesktopAgentRuntime::new())
-                }));
-            (
-                rt,
-                p.app.state.data_dir.clone(),
-                p.app.state.workspace_root(),
-            )
-        });
-        rt.compact_session(data_dir, ws_root, req_json).await
+        bridge::ai::ai_compact_session_async(this, req_json).await
     }
 
     /// Opens a native image picker (PNG/JPEG/WebP, max 5 MiB) for multimodal composer attachments.
@@ -1184,88 +532,7 @@ impl Preview {
         this: Instance<Self>,
         labels: Option<DialogLabelsJs>,
     ) -> JsonReportResultJs {
-        if this.is_disposed() {
-            return JsonReportResultJs::err("disposed", "preview disposed");
-        }
-        let title = label_or(labels.as_ref().and_then(|l| l.title.as_deref()), "添加图片");
-        let button = label_or(
-            labels.as_ref().and_then(|l| l.button_label.as_deref()),
-            "选择",
-        );
-        let filter_label = label_or(
-            labels.as_ref().and_then(|l| l.filter_label.as_deref()),
-            "Images",
-        );
-        let dialog = OpenDialog::files()
-            .title(title)
-            .button_label(button)
-            .filter(FileFilter::new(
-                filter_label,
-                ["png", "jpg", "jpeg", "webp"],
-            ));
-        let picked = match pick_paths(dialog).await {
-            Ok(Some(paths)) => match paths.into_iter().next() {
-                Some(p) => p,
-                None => {
-                    return xcpc_app::JsonReportResultJs::ok(
-                        Some(serde_json::json!({ "cancelled": true }).to_string()),
-                        None,
-                    );
-                }
-            },
-            Ok(None) => {
-                return xcpc_app::JsonReportResultJs::ok(
-                    Some(serde_json::json!({ "cancelled": true }).to_string()),
-                    None,
-                );
-            }
-            Err(e) => return JsonReportResultJs::err("io", format!("选择图片失败：{e}")),
-        };
-        blocking(move || {
-            use base64::Engine as _;
-            const MAX_ATTACH_BYTES: u64 = 5 * 1024 * 1024;
-            let meta = match std::fs::metadata(&picked) {
-                Ok(m) => m,
-                Err(e) => return JsonReportResultJs::err("io", format!("读取图片失败：{e}")),
-            };
-            if meta.len() > MAX_ATTACH_BYTES {
-                return JsonReportResultJs::err("too_large", "图片超过 5 MiB 上限");
-            }
-            let bytes = match std::fs::read(&picked) {
-                Ok(b) => b,
-                Err(e) => return JsonReportResultJs::err("io", format!("读取图片失败：{e}")),
-            };
-            let ext = picked
-                .extension()
-                .and_then(|e| e.to_str())
-                .unwrap_or("png")
-                .to_ascii_lowercase();
-            let mime = match ext.as_str() {
-                "jpg" | "jpeg" => "image/jpeg",
-                "webp" => "image/webp",
-                _ => "image/png",
-            };
-            let name = picked
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("image.png")
-                .to_owned();
-            let data_base64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
-            xcpc_app::JsonReportResultJs::ok(
-                Some(
-                    serde_json::json!({
-                        "cancelled": false,
-                        "name": name,
-                        "mimeType": mime,
-                        "dataBase64": data_base64,
-                    })
-                    .to_string(),
-                ),
-                None,
-            )
-        })
-        .await
-        .unwrap_or_else(|e| JsonReportResultJs::err("io", format!("读取图片任务失败：{e}")))
+        bridge::ai::ai_pick_image_async(this, labels).await
     }
 
     // ---- Problem library & editing -----------------------------------------------------
@@ -1425,26 +692,7 @@ impl Preview {
     /// `startBatchExport`. Blocks off the UI thread until the next event arrives or the task
     /// stream closes (`kind === "closed"`).
     pub async fn next_batch_event(this: Instance<Self>, task_id: u32) -> BatchTaskEventJs {
-        if this.is_disposed() {
-            return BatchTaskEventJs::closed(task_id, BatchTaskSnapshotJs::default());
-        }
-        let (rx_opt, fallback_snap) = this.with(|p| p.app.state.batch_event_receiver(task_id));
-        let fallback_snap: BatchTaskSnapshotJs = fallback_snap;
-        let Some(rx) = rx_opt else {
-            return BatchTaskEventJs::closed(task_id, fallback_snap);
-        };
-        blocking(move || {
-            let guard = match rx.lock() {
-                Ok(g) => g,
-                Err(_) => return BatchTaskEventJs::closed(task_id, fallback_snap),
-            };
-            match guard.recv() {
-                Ok(ev) => ev,
-                Err(_) => BatchTaskEventJs::closed(task_id, fallback_snap),
-            }
-        })
-        .await
-        .unwrap_or_else(|_| BatchTaskEventJs::closed(task_id, BatchTaskSnapshotJs::default()))
+        bridge::problems::next_batch_event(this, task_id).await
     }
 
     /// Saves `samples` into `problems/<id>/samples/` as `01.in`/`01.ans`..`NN.in`/`NN.ans`,
@@ -1464,48 +712,7 @@ impl Preview {
         label: Option<String>,
         labels: Option<DialogLabelsJs>,
     ) -> Result<Option<String>, JsError> {
-        if this.is_disposed() {
-            return Err(JsError::Error("preview disposed".into()));
-        }
-        // Fail fast before opening the dialog if the workspace is read-only or contest frozen.
-        let check = this.with(|p| {
-            p.app
-                .state
-                .validate_image_target(&target, &id, label.as_deref())
-        });
-        if let Err(err) = check {
-            return Err(JsError::Error(err));
-        }
-        let title = label_or(labels.as_ref().and_then(|l| l.title.as_deref()), "插入图片");
-        let button = label_or(
-            labels.as_ref().and_then(|l| l.button_label.as_deref()),
-            "插入",
-        );
-        let filter = label_or(
-            labels.as_ref().and_then(|l| l.filter_label.as_deref()),
-            "图片文件",
-        );
-        let dialog = OpenDialog::files()
-            .title(title)
-            .button_label(button)
-            .filter(FileFilter::new(
-                filter,
-                ["png", "jpg", "jpeg", "svg", "webp", "pdf"],
-            ));
-        let picked = pick_paths(dialog).await.map_err(JsError::Error)?;
-        let Some(src_path) = picked.and_then(|paths| paths.into_iter().next()) else {
-            return Ok(None);
-        };
-        if this.is_disposed() {
-            return Err(JsError::Error("preview disposed".into()));
-        }
-        let state = this.with(|p| p.app.state.clone());
-        let rel =
-            blocking(move || state.import_image_file(&target, &id, label.as_deref(), &src_path))
-                .await
-                .map_err(|e| JsError::Error(format!("image import task failed: {e}")))?
-                .map_err(JsError::Error)?;
-        Ok(Some(rel))
+        bridge::problems::pick_and_import_image(this, target, id, label, labels).await
     }
 
     /// Atomically writes raw image `bytes` (e.g. from `Clipboard.readImage()`) into the
@@ -1533,13 +740,7 @@ impl Preview {
         id: String,
         label: Option<String>,
     ) -> Vec<ProblemAssetJs> {
-        if this.is_disposed() {
-            return Vec::new();
-        }
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.list_problem_assets(&target, &id, label.as_deref()))
-            .await
-            .unwrap_or_default()
+        bridge::problems::list_problem_assets(this, target, id, label).await
     }
 
     /// Atomically renames `assets/<oldName>` to `assets/<newName>` and updates matching
@@ -1658,23 +859,7 @@ impl Preview {
     /// Compiles statements (and optional editorial), checks preflight lint, and atomically
     /// freezes `id` into `contests/<id>/snapshot/` off the UI thread.
     pub async fn freeze_contest(this: Instance<Self>, id: String) -> FreezeResultJs {
-        if this.is_disposed() {
-            return FreezeResultJs {
-                ok: false,
-                frozen: false,
-                error: Some("preview disposed".into()),
-                ..Default::default()
-            };
-        }
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.freeze_contest(&id))
-            .await
-            .unwrap_or_else(|e| FreezeResultJs {
-                ok: false,
-                frozen: false,
-                error: Some(format!("freeze task failed: {e}")),
-                ..Default::default()
-            })
+        bridge::problems::freeze_contest(this, id).await
     }
 
     /// Byte-for-byte diff between a frozen contest's snapshot and the live library, for the
@@ -1764,18 +949,7 @@ impl Preview {
     /// Opens `templates/<name>.typ` with the system's default external editor (falling
     /// back to revealing it in the file manager if spawning fails).
     pub async fn open_template_file(this: Instance<Self>, name: String) -> ActionResult {
-        if this.is_disposed() {
-            return ActionResult::err("disposed", "preview disposed");
-        }
-        let resolved = this.with(|p| p.app.state.resolve_template_file(&name));
-        let path = match resolved {
-            Ok(p) => p,
-            Err(err) => return err,
-        };
-        match open_in_external_editor(path).await {
-            Ok(()) => ActionResult::ok(),
-            Err(e) => ActionResult::err("io", e),
-        }
+        bridge::problems::open_template_file(this, name).await
     }
 
     /// Opens `contests/<contestId>/template.typ` with the system's default external editor
@@ -1784,18 +958,7 @@ impl Preview {
         this: Instance<Self>,
         contest_id: String,
     ) -> ActionResult {
-        if this.is_disposed() {
-            return ActionResult::err("disposed", "preview disposed");
-        }
-        let resolved = this.with(|p| p.app.state.resolve_contest_template_file(&contest_id));
-        let path = match resolved {
-            Ok(p) => p,
-            Err(err) => return err,
-        };
-        match open_in_external_editor(path).await {
-            Ok(()) => ActionResult::ok(),
-            Err(e) => ActionResult::err("io", e),
-        }
+        bridge::problems::open_contest_template_file(this, contest_id).await
     }
 
     /// Opens the system image picker and atomically copies the chosen file into
@@ -1807,65 +970,12 @@ impl Preview {
         contest_id: Option<String>,
         labels: Option<DialogLabelsJs>,
     ) -> Result<Option<String>, JsError> {
-        if this.is_disposed() {
-            return Err(JsError::Error("preview disposed".into()));
-        }
-        let check = this.with(|p| {
-            p.app
-                .state
-                .validate_template_image_target(contest_id.as_deref())
-        });
-        if let Err(err) = check {
-            return Err(JsError::Error(err));
-        }
-        let title = label_or(
-            labels.as_ref().and_then(|l| l.title.as_deref()),
-            "选择模板图片",
-        );
-        let button = label_or(
-            labels.as_ref().and_then(|l| l.button_label.as_deref()),
-            "选择",
-        );
-        let filter = label_or(
-            labels.as_ref().and_then(|l| l.filter_label.as_deref()),
-            "图片文件",
-        );
-        let dialog = OpenDialog::files()
-            .title(title)
-            .button_label(button)
-            .filter(FileFilter::new(
-                filter,
-                ["png", "jpg", "jpeg", "svg", "webp", "pdf"],
-            ));
-        let picked = pick_paths(dialog).await.map_err(JsError::Error)?;
-        let Some(src_path) = picked.and_then(|paths| paths.into_iter().next()) else {
-            return Ok(None);
-        };
-        if this.is_disposed() {
-            return Err(JsError::Error("preview disposed".into()));
-        }
-        let state = this.with(|p| p.app.state.clone());
-        let rel = blocking(move || state.import_template_image(contest_id.as_deref(), &src_path))
-            .await
-            .map_err(|e| JsError::Error(format!("template image import failed: {e}")))?
-            .map_err(JsError::Error)?;
-        Ok(Some(rel))
+        bridge::problems::pick_and_import_template_image(this, contest_id, labels).await
     }
 
     /// Ensures `templates/preamble.typ` exists and opens it in the external editor.
     pub async fn open_preamble_file(this: Instance<Self>) -> ActionResult {
-        if this.is_disposed() {
-            return ActionResult::err("disposed", "preview disposed");
-        }
-        let ensured = this.with(|p| p.app.state.ensure_preamble_file());
-        let path = match ensured {
-            Ok(p) => p,
-            Err(err) => return err,
-        };
-        match open_in_external_editor(path).await {
-            Ok(()) => ActionResult::ok(),
-            Err(e) => ActionResult::err("io", e),
-        }
+        bridge::problems::open_preamble_file(this).await
     }
 
     // ---- Cmd+K fuzzy jump, Frecency & preferences --------------------------------------
@@ -1903,14 +1013,7 @@ impl Preview {
         pages: Vec<u32>,
         render_scale: Option<f64>,
     ) -> bool {
-        if this.is_disposed() {
-            return false;
-        }
-        let state = this.with(|p| p.app.state.clone());
-        let scale = render_scale.unwrap_or(1.0) as f32;
-        blocking(move || state.save_cold_start_snapshot(&meta_json, &pages, scale))
-            .await
-            .unwrap_or(false)
+        bridge::problems::save_cold_start_snapshot(this, meta_json, pages, render_scale).await
     }
 
     /// Restores the cold-start preview snapshot from `<dataDir>/snapshots/` if it matches
@@ -1930,13 +1033,7 @@ impl Preview {
     /// Detects host C++ compilers off the UI thread so cold launch and Build tab entry
     /// never block a frame on `g++ --version` / `clang++ --version` subprocess probing.
     pub async fn toolchain_status_async(this: Instance<Self>) -> ToolchainStatusJs {
-        if this.is_disposed() {
-            return ToolchainStatusJs::default();
-        }
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.toolchain_status())
-            .await
-            .unwrap_or_default()
+        bridge::polygon::toolchain_status_async(this).await
     }
 
     /// Persists an explicit C++ compiler path override (passing `null` or empty clears it)
@@ -1965,29 +1062,12 @@ impl Preview {
         target_dir: Option<String>,
         companion_port: Option<u32>,
     ) -> JsonReportResultJs {
-        if this.is_disposed() {
-            return JsonReportResultJs::err("disposed", "preview disposed");
-        }
-        let state = this.with(|p| p.app.state.clone());
-        let port = companion_port.and_then(|p| u16::try_from(p).ok());
-        blocking(move || state.env_doctor(target_dir, port))
-            .await
-            .unwrap_or_else(|e| {
-                JsonReportResultJs::err("io", format!("env doctor task failed: {e}"))
-            })
+        bridge::polygon::env_doctor_async(this, target_dir, companion_port).await
     }
 
     /// Builds (or rebuilds when `force` is true) the active compiler's PCH off the UI thread.
     pub async fn env_pch_build_async(this: Instance<Self>, force: bool) -> JsonReportResultJs {
-        if this.is_disposed() {
-            return JsonReportResultJs::err("disposed", "preview disposed");
-        }
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.env_pch_build(force))
-            .await
-            .unwrap_or_else(|e| {
-                JsonReportResultJs::err("io", format!("env pch build task failed: {e}"))
-            })
+        bridge::polygon::env_pch_build_async(this, force).await
     }
 
     /// Cleans cached PCH entries (all when `fingerprint` is omitted) off the UI thread.
@@ -1995,15 +1075,7 @@ impl Preview {
         this: Instance<Self>,
         fingerprint: Option<String>,
     ) -> JsonReportResultJs {
-        if this.is_disposed() {
-            return JsonReportResultJs::err("disposed", "preview disposed");
-        }
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.env_pch_clean(fingerprint))
-            .await
-            .unwrap_or_else(|e| {
-                JsonReportResultJs::err("io", format!("env pch clean task failed: {e}"))
-            })
+        bridge::polygon::env_pch_clean_async(this, fingerprint).await
     }
 
     /// Generates or losslessly merges VS Code / clangd editor configs off the UI thread.
@@ -2012,15 +1084,7 @@ impl Preview {
         target_dir: Option<String>,
         editor: Option<String>,
     ) -> JsonReportResultJs {
-        if this.is_disposed() {
-            return JsonReportResultJs::err("disposed", "preview disposed");
-        }
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.env_setup(target_dir, editor))
-            .await
-            .unwrap_or_else(|e| {
-                JsonReportResultJs::err("io", format!("env setup task failed: {e}"))
-            })
+        bridge::polygon::env_setup_async(this, target_dir, editor).await
     }
 
     /// Fast O(1) check for whether `slug` has a local Polygon package.
@@ -2037,21 +1101,7 @@ impl Preview {
         slug: String,
         contest_id: Option<String>,
     ) -> PackageInspectionResultJs {
-        if this.is_disposed() {
-            return PackageInspectionResultJs {
-                ok: false,
-                error: Some("preview disposed".into()),
-                ..Default::default()
-            };
-        }
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.inspect_package_in(&slug, contest_id.as_deref()))
-            .await
-            .unwrap_or_else(|e| PackageInspectionResultJs {
-                ok: false,
-                error: Some(format!("inspect_package task failed: {e}")),
-                ..Default::default()
-            })
+        bridge::polygon::inspect_package_async(this, slug, contest_id).await
     }
 
     /// Scaffolds a problem package with `testlib.h` templates without overwriting existing
@@ -2118,23 +1168,7 @@ impl Preview {
         slug: String,
         rel_path: String,
     ) -> ActionResult {
-        if this.is_disposed() {
-            return ActionResult::err("disposed", "preview disposed");
-        }
-        let resolved = this.with(|p| p.app.state.resolve_package_file(&slug, &rel_path));
-        let path = match resolved {
-            Ok(p) => p,
-            Err(err) => return err,
-        };
-        let res = if path.is_dir() {
-            reveal_path(path).await
-        } else {
-            open_in_external_editor(path).await
-        };
-        match res {
-            Ok(()) => ActionResult::ok(),
-            Err(e) => ActionResult::err("io", e),
-        }
+        bridge::polygon::open_package_file(this, slug, rel_path).await
     }
 
     /// Safely previews the head and tail lines of a single test case without loading huge
@@ -2301,53 +1335,7 @@ impl Preview {
         slug: String,
         title: Option<String>,
     ) -> ActionResult {
-        if this.is_disposed() {
-            return ActionResult {
-                ok: false,
-                code: Some("cancelled".into()),
-                error: None,
-                referencing_contests: Vec::new(),
-            };
-        }
-        let dialog = OpenDialog::files().title(title.as_deref().unwrap_or("选择选手附件"));
-        let picked = match pick_paths(dialog).await {
-            Ok(Some(paths)) => paths.into_iter().next(),
-            Ok(None) => None,
-            Err(err) => {
-                return ActionResult {
-                    ok: false,
-                    code: Some("dialog_error".into()),
-                    error: Some(err),
-                    referencing_contests: Vec::new(),
-                };
-            }
-        };
-        let Some(path) = picked else {
-            return ActionResult {
-                ok: false,
-                code: Some("cancelled".into()),
-                error: None,
-                referencing_contests: Vec::new(),
-            };
-        };
-        if this.is_disposed() {
-            return ActionResult {
-                ok: false,
-                code: Some("cancelled".into()),
-                error: None,
-                referencing_contests: Vec::new(),
-            };
-        }
-        let src_path = path.to_string_lossy().into_owned();
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.import_package_attachment(&slug, &src_path, None))
-            .await
-            .unwrap_or_else(|e| ActionResult {
-                ok: false,
-                code: Some("internal".into()),
-                error: Some(e.to_string()),
-                referencing_contests: Vec::new(),
-            })
+        bridge::polygon::pick_package_attachment_dialog(this, slug, title).await
     }
 
     /// Updates or clears the optional export filename on the `index`-th `[[attachment]]`.
@@ -2452,79 +1440,7 @@ impl Preview {
         target_id: Option<String>,
         labels: Option<DialogLabelsJs>,
     ) -> PolygonImportResultJs {
-        if this.is_disposed() {
-            return PolygonImportResultJs {
-                ok: false,
-                cancelled: true,
-                ..Default::default()
-            };
-        }
-        let precheck = this.with(|p| p.app.state.validate_polygon_import_writable());
-        if let Err((code, error, detail)) = precheck {
-            return PolygonImportResultJs {
-                ok: false,
-                cancelled: false,
-                code: Some(code),
-                error: Some(error),
-                detail: Some(detail),
-                ..Default::default()
-            };
-        }
-        let title = label_or(
-            labels.as_ref().and_then(|l| l.title.as_deref()),
-            "导入题包（XCPC / Polygon）",
-        );
-        let button = label_or(
-            labels.as_ref().and_then(|l| l.button_label.as_deref()),
-            "导入",
-        );
-        let filter = label_or(
-            labels.as_ref().and_then(|l| l.filter_label.as_deref()),
-            "题目或比赛压缩包",
-        );
-        let dialog = OpenDialog::files()
-            .title(title)
-            .button_label(button)
-            .filter(FileFilter::new(filter, ["zip"]));
-        let picked = match pick_paths(dialog).await {
-            Ok(Some(paths)) => paths.into_iter().next(),
-            Ok(None) => None,
-            Err(e) => {
-                return PolygonImportResultJs {
-                    ok: false,
-                    cancelled: false,
-                    code: Some("io".into()),
-                    error: Some(e.clone()),
-                    detail: Some(e),
-                    ..Default::default()
-                };
-            }
-        };
-        let Some(zip_path) = picked else {
-            return PolygonImportResultJs {
-                ok: false,
-                cancelled: true,
-                ..Default::default()
-            };
-        };
-        if this.is_disposed() {
-            return PolygonImportResultJs {
-                ok: false,
-                cancelled: true,
-                ..Default::default()
-            };
-        }
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.import_polygon(&zip_path, target_id))
-            .await
-            .unwrap_or_else(|e| PolygonImportResultJs {
-                ok: false,
-                cancelled: false,
-                code: Some("io".into()),
-                error: Some(format!("导入任务执行失败：{e}")),
-                detail: Some(format!("polygon import task failed: {e}")),
-                ..Default::default()
-            })
+        bridge::polygon::pick_and_import_polygon(this, target_id, labels).await
     }
 
     /// Imports a Polygon single-problem or contest ZIP at `zipPath` off the UI thread and
@@ -2534,25 +1450,7 @@ impl Preview {
         zip_path: String,
         target_id: Option<String>,
     ) -> PolygonImportResultJs {
-        if this.is_disposed() {
-            return PolygonImportResultJs {
-                ok: false,
-                cancelled: true,
-                ..Default::default()
-            };
-        }
-        let state = this.with(|p| p.app.state.clone());
-        let path = PathBuf::from(zip_path);
-        blocking(move || state.import_polygon(&path, target_id))
-            .await
-            .unwrap_or_else(|e| PolygonImportResultJs {
-                ok: false,
-                cancelled: false,
-                code: Some("io".into()),
-                error: Some(format!("导入任务执行失败：{e}")),
-                detail: Some(format!("polygon import task failed: {e}")),
-                ..Default::default()
-            })
+        bridge::polygon::import_polygon(this, zip_path, target_id).await
     }
 
     /// Exports a DOMjudge (`"domjudge"`) or Hydro (`"hydro"`) minimal-set OJ package off the
@@ -2563,28 +1461,7 @@ impl Preview {
         target: String,
         id: String,
     ) -> ExportOjResultJs {
-        if this.is_disposed() {
-            return ExportOjResultJs {
-                ok: false,
-                format,
-                code: Some("disposed".into()),
-                error: Some("窗口已关闭".into()),
-                detail: Some("preview disposed".into()),
-                ..Default::default()
-            };
-        }
-        let state = this.with(|p| p.app.state.clone());
-        let fmt_fallback = format.clone();
-        blocking(move || state.export_oj_package(&format, &target, &id))
-            .await
-            .unwrap_or_else(|e| ExportOjResultJs {
-                ok: false,
-                format: fmt_fallback,
-                code: Some("io".into()),
-                error: Some(format!("导出任务执行失败：{e}")),
-                detail: Some(format!("oj package export task failed: {e}")),
-                ..Default::default()
-            })
+        bridge::polygon::export_oj_package(this, format, target, id).await
     }
 
     // ---- Phase 3D: Sanitizer, external trial run, adopt & contest readiness audit ------
@@ -2602,15 +1479,7 @@ impl Preview {
         tests: Option<Vec<String>>,
         solutions: Option<Vec<String>>,
     ) -> JsonReportResultJs {
-        if this.is_disposed() {
-            return JsonReportResultJs::err("disposed", "preview disposed");
-        }
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.sanitize_problem(&slug, tests, solutions))
-            .await
-            .unwrap_or_else(|e| {
-                JsonReportResultJs::err("io", format!("sanitizer task failed: {e}"))
-            })
+        bridge::polygon::sanitize_problem(this, slug, tests, solutions).await
     }
 
     /// Opens the native multi-file picker filtered to C++ source files (`.cpp`, `.cc`, `.cxx`).
@@ -2618,50 +1487,7 @@ impl Preview {
         this: Instance<Self>,
         labels: Option<DialogLabelsJs>,
     ) -> PickedPathsJs {
-        if this.is_disposed() {
-            return PickedPathsJs {
-                cancelled: true,
-                paths: Vec::new(),
-                error: None,
-            };
-        }
-        let title = label_or(
-            labels.as_ref().and_then(|l| l.title.as_deref()),
-            "选择外部解法文件",
-        );
-        let button = label_or(
-            labels.as_ref().and_then(|l| l.button_label.as_deref()),
-            "选择",
-        );
-        let filter = label_or(
-            labels.as_ref().and_then(|l| l.filter_label.as_deref()),
-            "C++ 源码",
-        );
-        let dialog = OpenDialog::files()
-            .multiple(true)
-            .title(title)
-            .button_label(button)
-            .filter(FileFilter::new(filter, ["cpp", "cc", "cxx"]));
-        match pick_paths(dialog).await {
-            Ok(Some(paths)) if !paths.is_empty() => PickedPathsJs {
-                cancelled: false,
-                paths: paths
-                    .into_iter()
-                    .map(|p| p.to_string_lossy().into_owned())
-                    .collect(),
-                error: None,
-            },
-            Ok(_) => PickedPathsJs {
-                cancelled: true,
-                paths: Vec::new(),
-                error: None,
-            },
-            Err(e) => PickedPathsJs {
-                cancelled: false,
-                paths: Vec::new(),
-                error: Some(e),
-            },
-        }
+        bridge::polygon::pick_cpp_files(this, labels).await
     }
 
     /// Opens the native folder picker for selecting an external tester directory.
@@ -2669,36 +1495,7 @@ impl Preview {
         this: Instance<Self>,
         labels: Option<DialogLabelsJs>,
     ) -> PickedFolder {
-        if this.is_disposed() {
-            return PickedFolder::default();
-        }
-        let title = label_or(
-            labels.as_ref().and_then(|l| l.title.as_deref()),
-            "选择验题人解法目录",
-        );
-        let button = label_or(
-            labels.as_ref().and_then(|l| l.button_label.as_deref()),
-            "选择",
-        );
-        let dialog = OpenDialog::folders().title(title).button_label(button);
-        match pick_paths(dialog).await {
-            Ok(Some(mut paths)) if !paths.is_empty() => PickedFolder {
-                cancelled: false,
-                path: paths.remove(0).to_string_lossy().into_owned(),
-                error: None,
-                ..Default::default()
-            },
-            Ok(_) => PickedFolder {
-                cancelled: true,
-                ..Default::default()
-            },
-            Err(e) => PickedFolder {
-                cancelled: false,
-                path: String::new(),
-                error: Some(e),
-                ..Default::default()
-            },
-        }
+        bridge::polygon::pick_external_folder(this, labels).await
     }
 
     /// Zero-pollution trial run of external `.cpp` files against `slug` off the UI thread.
@@ -2709,16 +1506,7 @@ impl Preview {
         files: Vec<String>,
         auto_build: bool,
     ) -> JsonReportResultJs {
-        if this.is_disposed() {
-            return JsonReportResultJs::err("disposed", "preview disposed");
-        }
-        let state = this.with(|p| p.app.state.clone());
-        let file_paths: Vec<PathBuf> = files.into_iter().map(PathBuf::from).collect();
-        blocking(move || state.run_external_problem_solutions(&slug, &file_paths, auto_build))
-            .await
-            .unwrap_or_else(|e| {
-                JsonReportResultJs::err("io", format!("external run task failed: {e}"))
-            })
+        bridge::polygon::run_external_problem_solutions(this, slug, files, auto_build).await
     }
 
     /// Zero-pollution trial run of a single-directory or multi-tester directory against `contestId`
@@ -2729,16 +1517,7 @@ impl Preview {
         dir: String,
         auto_build: bool,
     ) -> JsonReportResultJs {
-        if this.is_disposed() {
-            return JsonReportResultJs::err("disposed", "preview disposed");
-        }
-        let state = this.with(|p| p.app.state.clone());
-        let dir_path = PathBuf::from(dir);
-        blocking(move || state.run_external_contest_solutions(&contest_id, &dir_path, auto_build))
-            .await
-            .unwrap_or_else(|e| {
-                JsonReportResultJs::err("io", format!("external contest run task failed: {e}"))
-            })
+        bridge::polygon::run_external_contest_solutions(this, contest_id, dir, auto_build).await
     }
 
     /// Explicitly adopts an external `.cpp` file into `problems/<slug>/solutions/` and registers
@@ -2760,15 +1539,7 @@ impl Preview {
     /// UI thread (populating `xcpc-lint` counts per problem), returning serialized
     /// `ContestAuditReport` + rendered Markdown.
     pub async fn audit_contest(this: Instance<Self>, contest_id: String) -> JsonReportResultJs {
-        if this.is_disposed() {
-            return JsonReportResultJs::err("disposed", "preview disposed");
-        }
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.audit_contest(&contest_id))
-            .await
-            .unwrap_or_else(|e| {
-                JsonReportResultJs::err("io", format!("contest audit task failed: {e}"))
-            })
+        bridge::polygon::audit_contest(this, contest_id).await
     }
 
     /// Opens the native save dialog and writes a Markdown report atomically off the UI thread.
@@ -2778,104 +1549,14 @@ impl Preview {
         content: String,
         labels: Option<DialogLabelsJs>,
     ) -> SaveReportResultJs {
-        if this.is_disposed() {
-            return SaveReportResultJs {
-                ok: false,
-                cancelled: true,
-                path: None,
-                error: None,
-            };
-        }
-        let title = label_or(
-            labels.as_ref().and_then(|l| l.title.as_deref()),
-            "导出 Markdown 报告",
-        );
-        let button = label_or(
-            labels.as_ref().and_then(|l| l.button_label.as_deref()),
-            "导出",
-        );
-        let filter = label_or(
-            labels.as_ref().and_then(|l| l.filter_label.as_deref()),
-            "Markdown 文件",
-        );
-        let dialog = SaveDialog::new()
-            .title(title)
-            .button_label(button)
-            .file_name(suggested_name)
-            .filter(FileFilter::new(filter, ["md"]));
-        let picked = match pick_save_path(dialog).await {
-            Ok(Some(path)) => path,
-            Ok(None) => {
-                return SaveReportResultJs {
-                    ok: false,
-                    cancelled: true,
-                    path: None,
-                    error: None,
-                };
-            }
-            Err(e) => {
-                return SaveReportResultJs {
-                    ok: false,
-                    cancelled: false,
-                    path: None,
-                    error: Some(e),
-                };
-            }
-        };
-        let path_str = picked.to_string_lossy().into_owned();
-        let write_res = blocking(move || -> Result<(), String> {
-            if let Some(parent) = picked.parent() {
-                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-            }
-            let tmp = picked.with_extension(format!("md.tmp.{}", std::process::id()));
-            std::fs::write(&tmp, content.as_bytes()).map_err(|e| e.to_string())?;
-            std::fs::rename(&tmp, &picked).map_err(|e| {
-                let _ = std::fs::remove_file(&tmp);
-                e.to_string()
-            })
-        })
-        .await;
-        match write_res {
-            Ok(Ok(())) => SaveReportResultJs {
-                ok: true,
-                cancelled: false,
-                path: Some(path_str),
-                error: None,
-            },
-            Ok(Err(e)) => SaveReportResultJs {
-                ok: false,
-                cancelled: false,
-                path: None,
-                error: Some(e),
-            },
-            Err(e) => SaveReportResultJs {
-                ok: false,
-                cancelled: false,
-                path: None,
-                error: Some(format!("save markdown task failed: {e}")),
-            },
-        }
+        bridge::polygon::save_markdown_report(this, suggested_name, content, labels).await
     }
 
     // ---- Phase 4A: Training status, URL resolution, Plugins & OJ Sync ------------------
 
     /// Resolves an external OJ problem URL via enabled `oj_source` plugins and `oj_sync.db`.
     pub async fn resolve_problem_url(this: Instance<Self>, url: String) -> ResolvedProblemUrlJs {
-        if this.is_disposed() {
-            return ResolvedProblemUrlJs {
-                ok: false,
-                error: Some("preview disposed".into()),
-                ..Default::default()
-            };
-        }
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.resolve_problem_url(&url))
-            .await
-            .unwrap_or_else(|e| ResolvedProblemUrlJs {
-                ok: false,
-                error: Some(format!("resolve problem URL failed: {e}")),
-                ..Default::default()
-            })
+        bridge::training::resolve_problem_url(this, url).await
     }
 
     /// Creates a problem from a resolved OJ URL (or returns the existing problem ID if a
@@ -2912,13 +1593,7 @@ impl Preview {
 
     /// Waits up to 1.5s for the next queued WebView proxy fetch request from a plugin.
     pub async fn next_web_fetch_request(this: Instance<Self>) -> Option<WebFetchRequestJs> {
-        if this.is_disposed() {
-            return None;
-        }
-        blocking(|| xcpc_app::DesktopWebSessionBridge::global().wait_next_request(1500))
-            .await
-            .ok()
-            .flatten()
+        bridge::training::next_web_fetch_request(this).await
     }
 
     /// Completes a queued WebView proxy fetch request with the response from `<WebView>.evaluate`.
@@ -2970,86 +1645,7 @@ impl Preview {
         kind: String,
         labels: Option<DialogLabelsJs>,
     ) -> InstallPluginResultJs {
-        if this.is_disposed() {
-            return InstallPluginResultJs {
-                ok: false,
-                cancelled: false,
-                plugin_id: None,
-                overview: None,
-                error: Some("preview disposed".into()),
-            };
-        }
-        let is_zip = kind.trim().eq_ignore_ascii_case("zip");
-        let dialog = if is_zip {
-            let title = label_or(
-                labels.as_ref().and_then(|l| l.title.as_deref()),
-                "安装插件（ZIP）",
-            );
-            let button = label_or(
-                labels.as_ref().and_then(|l| l.button_label.as_deref()),
-                "安装",
-            );
-            let filter = label_or(
-                labels.as_ref().and_then(|l| l.filter_label.as_deref()),
-                "插件包 (.zip)",
-            );
-            OpenDialog::files()
-                .title(title)
-                .button_label(button)
-                .filter(FileFilter::new(filter, ["zip"]))
-        } else {
-            let title = label_or(
-                labels.as_ref().and_then(|l| l.title.as_deref()),
-                "安装本地插件目录",
-            );
-            let button = label_or(
-                labels.as_ref().and_then(|l| l.button_label.as_deref()),
-                "安装",
-            );
-            OpenDialog::folders().title(title).button_label(button)
-        };
-
-        let picked = match pick_paths(dialog).await {
-            Ok(Some(mut paths)) if !paths.is_empty() => paths.remove(0),
-            Ok(_) => {
-                return InstallPluginResultJs {
-                    ok: false,
-                    cancelled: true,
-                    plugin_id: None,
-                    overview: None,
-                    error: None,
-                };
-            }
-            Err(err) => {
-                return InstallPluginResultJs {
-                    ok: false,
-                    cancelled: false,
-                    plugin_id: None,
-                    overview: None,
-                    error: Some(err),
-                };
-            }
-        };
-
-        if this.is_disposed() {
-            return InstallPluginResultJs {
-                ok: false,
-                cancelled: false,
-                plugin_id: None,
-                overview: None,
-                error: Some("preview disposed".into()),
-            };
-        }
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.install_plugin_from_path(&picked, is_zip))
-            .await
-            .unwrap_or_else(|e| InstallPluginResultJs {
-                ok: false,
-                cancelled: false,
-                plugin_id: None,
-                overview: None,
-                error: Some(format!("install plugin task failed: {e}")),
-            })
+        bridge::plugins::install_plugin_from_dialog(this, kind, labels).await
     }
 
     /// Subscribes to a decentralized plugin repository (`index.json` URL).
@@ -3087,41 +1683,13 @@ impl Preview {
         this: Instance<Self>,
         url: String,
     ) -> RepoCatalogResultJs {
-        if this.is_disposed() {
-            return RepoCatalogResultJs {
-                ok: false,
-                error: Some("preview disposed".into()),
-                ..Default::default()
-            };
-        }
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.fetch_plugin_repo_catalog(&url))
-            .await
-            .unwrap_or_else(|e| RepoCatalogResultJs {
-                ok: false,
-                error: Some(format!("fetch repo catalog failed: {e}")),
-                ..Default::default()
-            })
+        bridge::plugins::fetch_plugin_repo_catalog(this, url).await
     }
 
     /// Fetches all subscribed plugin repositories' catalogs off the UI thread, returning
     /// aggregated plugin entries alongside per-repository fetch errors.
     pub async fn fetch_all_plugin_repo_catalogs(this: Instance<Self>) -> PluginRepoCatalogJs {
-        if this.is_disposed() {
-            return PluginRepoCatalogJs {
-                ok: false,
-                error: Some("preview disposed".into()),
-                ..Default::default()
-            };
-        }
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.fetch_all_plugin_repo_catalogs())
-            .await
-            .unwrap_or_else(|e| PluginRepoCatalogJs {
-                ok: false,
-                error: Some(format!("fetch all repo catalogs failed: {e}")),
-                ..Default::default()
-            })
+        bridge::plugins::fetch_all_plugin_repo_catalogs(this).await
     }
 
     /// Downloads, verifies SHA-256, and installs a plugin from a decentralized repository.
@@ -3130,21 +1698,7 @@ impl Preview {
         repo_url: String,
         plugin_id: String,
     ) -> InstallPluginResultJs {
-        if this.is_disposed() {
-            return InstallPluginResultJs {
-                ok: false,
-                error: Some("preview disposed".into()),
-                ..Default::default()
-            };
-        }
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.install_plugin_from_repo(&repo_url, &plugin_id))
-            .await
-            .unwrap_or_else(|e| InstallPluginResultJs {
-                ok: false,
-                error: Some(format!("install plugin from repo failed: {e}")),
-                ..Default::default()
-            })
+        bridge::plugins::install_plugin_from_repo(this, repo_url, plugin_id).await
     }
 
     /// Sets (or clears when empty) the single OJ handle for `platform`.
@@ -3174,27 +1728,7 @@ impl Preview {
         plugin_id: String,
         handle: Option<String>,
     ) -> VerifyPluginResultJs {
-        if this.is_disposed() {
-            return VerifyPluginResultJs {
-                ok: false,
-                message: None,
-                handle: None,
-                display_name: None,
-                uid: None,
-                error: Some("preview disposed".into()),
-            };
-        }
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.verify_plugin(&plugin_id, handle.as_deref()))
-            .await
-            .unwrap_or_else(|e| VerifyPluginResultJs {
-                ok: false,
-                message: None,
-                handle: None,
-                display_name: None,
-                uid: None,
-                error: Some(format!("verify plugin failed: {e}")),
-            })
+        bridge::plugins::verify_plugin(this, plugin_id, handle).await
     }
 
     /// Runs OJ sync in a background thread so the UI never blocks.
@@ -3203,33 +1737,13 @@ impl Preview {
         platform: Option<String>,
         full: bool,
     ) -> SyncReportJs {
-        if this.is_disposed() {
-            return SyncReportJs {
-                ok: false,
-                error: Some("preview disposed".into()),
-                ..Default::default()
-            };
-        }
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.sync_oj(platform, full))
-            .await
-            .unwrap_or_else(|e| SyncReportJs {
-                ok: false,
-                error: Some(format!("sync task failed: {e}")),
-                ..Default::default()
-            })
+        bridge::training::sync_oj(this, platform, full).await
     }
 
     /// Triggers silent startup auto-sync once per session in a background thread when
     /// enabled and at least one enabled `oj_source` plugin has a configured handle.
     pub async fn startup_sync_if_enabled(this: Instance<Self>) -> bool {
-        if this.is_disposed() {
-            return false;
-        }
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.startup_sync_if_enabled())
-            .await
-            .unwrap_or(false)
+        bridge::training::startup_sync_if_enabled(this).await
     }
 
     // ---- Phase 4B: Training Dashboard, Contests Calendar, Submissions & Ingest ---------
@@ -3253,21 +1767,8 @@ impl Preview {
         heatmap_year: Option<i32>,
         tag_min_difficulty: Option<u32>,
     ) -> JsonReportResultJs {
-        if this.is_disposed() {
-            return JsonReportResultJs {
-                ok: false,
-                error: Some("Preview disposed".to_owned()),
-                ..Default::default()
-            };
-        }
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.training_dashboard(window, heatmap_year, tag_min_difficulty))
+        bridge::training::training_dashboard_async(this, window, heatmap_year, tag_min_difficulty)
             .await
-            .unwrap_or_else(|e| JsonReportResultJs {
-                ok: false,
-                error: Some(format!("training_dashboard_async task failed: {e}")),
-                ..Default::default()
-            })
     }
 
     /// Computes full-history training progression off the UI thread so switching to
@@ -3276,21 +1777,7 @@ impl Preview {
         this: Instance<Self>,
         preset: Option<String>,
     ) -> JsonReportResultJs {
-        if this.is_disposed() {
-            return JsonReportResultJs {
-                ok: false,
-                error: Some("Preview disposed".to_owned()),
-                ..Default::default()
-            };
-        }
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.training_progression(preset))
-            .await
-            .unwrap_or_else(|e| JsonReportResultJs {
-                ok: false,
-                error: Some(format!("training_progression_async task failed: {e}")),
-                ..Default::default()
-            })
+        bridge::training::training_progression_async(this, preset).await
     }
 
     /// Sets or clears a manual status override (`auto | learning | proficient`) for a skill node
@@ -3390,21 +1877,7 @@ impl Preview {
 
     /// 笔记: async variant of `notes_list` so inspector panes never block the UI thread.
     pub async fn notes_list_async(this: Instance<Self>, req_json: String) -> JsonReportResultJs {
-        if this.is_disposed() {
-            return JsonReportResultJs {
-                ok: false,
-                error: Some("Preview disposed".to_owned()),
-                ..Default::default()
-            };
-        }
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.notes_list(&req_json))
-            .await
-            .unwrap_or_else(|e| JsonReportResultJs {
-                ok: false,
-                error: Some(format!("notes_list_async task failed: {e}")),
-                ..Default::default()
-            })
+        bridge::training::notes_list_async(this, req_json).await
     }
 
     /// 笔记: creates or rewrites a note (`{ id?, body, links?, pinned? }` as JSON).
@@ -3437,21 +1910,7 @@ impl Preview {
         this: Instance<Self>,
         query: String,
     ) -> JsonReportResultJs {
-        if this.is_disposed() {
-            return JsonReportResultJs {
-                ok: false,
-                error: Some("Preview disposed".to_owned()),
-                ..Default::default()
-            };
-        }
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.notes_link_candidates(&query))
-            .await
-            .unwrap_or_else(|e| JsonReportResultJs {
-                ok: false,
-                error: Some(format!("notes_link_candidates_async task failed: {e}")),
-                ..Default::default()
-            })
+        bridge::training::notes_link_candidates_async(this, query).await
     }
 
     /// 笔记: saves a pasted image under `notes/assets/`, returning `assets/<name>`.
@@ -3471,66 +1930,7 @@ impl Preview {
         this: Instance<Self>,
         labels: Option<DialogLabelsJs>,
     ) -> JsonReportResultJs {
-        if this.is_disposed() {
-            return JsonReportResultJs {
-                ok: false,
-                report_json: None,
-                markdown: None,
-                error: Some("disposed".into()),
-                code: Some("disposed".into()),
-            };
-        }
-        let start = this.with(|p| p.app.state.workspace_root());
-        let title = label_or(
-            labels.as_ref().and_then(|l| l.title.as_deref()),
-            "选择图片或附件",
-        );
-        let button = label_or(
-            labels.as_ref().and_then(|l| l.button_label.as_deref()),
-            "插入",
-        );
-        let mut dialog = OpenDialog::files().title(title).button_label(button);
-        if let Some(dir) = start {
-            dialog = dialog.directory(dir);
-        }
-        match pick_paths(dialog).await {
-            Ok(Some(paths)) => {
-                let Some(path) = paths.into_iter().next() else {
-                    return JsonReportResultJs {
-                        ok: true,
-                        report_json: Some(r#"{"cancelled":true}"#.into()),
-                        markdown: None,
-                        error: None,
-                        code: None,
-                    };
-                };
-                let src = path.to_string_lossy().into_owned();
-                if this.is_disposed() {
-                    return JsonReportResultJs {
-                        ok: false,
-                        report_json: None,
-                        markdown: None,
-                        error: Some("disposed".into()),
-                        code: Some("disposed".into()),
-                    };
-                }
-                this.with(|p| p.app.notes_import_asset_file(src))
-            }
-            Ok(None) => JsonReportResultJs {
-                ok: true,
-                report_json: Some(r#"{"cancelled":true}"#.into()),
-                markdown: None,
-                error: None,
-                code: None,
-            },
-            Err(e) => JsonReportResultJs {
-                ok: false,
-                report_json: None,
-                markdown: None,
-                error: Some(e),
-                code: Some("dialog".into()),
-            },
-        }
+        bridge::training::pick_and_import_note_asset(this, labels).await
     }
 
     /// 笔记: renders arbitrary markdown (with KaTeX) for live split-pane preview.
@@ -3550,21 +1950,7 @@ impl Preview {
 
     /// Async variant of `training_practice` so large problem sets never block the UI thread.
     pub async fn training_practice_async(this: Instance<Self>) -> JsonReportResultJs {
-        if this.is_disposed() {
-            return JsonReportResultJs {
-                ok: false,
-                error: Some("Preview disposed".to_owned()),
-                ..Default::default()
-            };
-        }
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.training_practice())
-            .await
-            .unwrap_or_else(|e| JsonReportResultJs {
-                ok: false,
-                error: Some(format!("training_practice_async task failed: {e}")),
-                ..Default::default()
-            })
+        bridge::training::training_practice_async(this).await
     }
 
     /// Async scoped binding lookup for a single board contest so opening a contest never blocks the UI thread.
@@ -3572,21 +1958,7 @@ impl Preview {
         this: Instance<Self>,
         contest_id: String,
     ) -> JsonReportResultJs {
-        if this.is_disposed() {
-            return JsonReportResultJs {
-                ok: false,
-                error: Some("Preview disposed".to_owned()),
-                ..Default::default()
-            };
-        }
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.training_contest_binding(&contest_id))
-            .await
-            .unwrap_or_else(|e| JsonReportResultJs {
-                ok: false,
-                error: Some(format!("training_contest_binding_async task failed: {e}")),
-                ..Default::default()
-            })
+        bridge::training::training_contest_binding_async(this, contest_id).await
     }
 
     /// Sets a 做题 problem's status by key (`board:<contest>/<label>` or a loose problem's key).
@@ -3636,17 +2008,7 @@ impl Preview {
 
     /// Long-polls the receiver's next event (JSON), or `null` after ~25 s of quiet.
     pub async fn next_companion_event(this: Instance<Self>) -> Option<String> {
-        if this.is_disposed() {
-            return None;
-        }
-        let weak = this.with(|p| Arc::downgrade(&p.app.state));
-        blocking(move || {
-            let state = weak.upgrade()?;
-            state.companion_next_event_json(std::time::Duration::from_secs(25))
-        })
-        .await
-        .ok()
-        .flatten()
+        bridge::practice::next_companion_event(this).await
     }
 
     /// 训练 → 做题 → 本地: `{ root, problems }`.
@@ -3736,25 +2098,13 @@ impl Preview {
         dir: String,
         opts_json: Option<String>,
     ) -> JsonReportResultJs {
-        if this.is_disposed() {
-            return JsonReportResultJs::err("disposed", "preview disposed");
-        }
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.practice_stress(&dir, opts_json.as_deref()))
-            .await
-            .unwrap_or_else(|e| JsonReportResultJs::err("io", format!("stress task failed: {e}")))
+        bridge::practice::practice_stress_async(this, dir, opts_json).await
     }
 
     /// 复制代码 off the UI thread: `main.cpp` as one file, expanding the snippets it uses and
     /// compiling once to make sure (`{ code, all_snippets, snippets }`).
     pub async fn practice_bundle_async(this: Instance<Self>, dir: String) -> JsonReportResultJs {
-        if this.is_disposed() {
-            return JsonReportResultJs::err("disposed", "preview disposed");
-        }
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.practice_bundle(&dir))
-            .await
-            .unwrap_or_else(|e| JsonReportResultJs::err("io", format!("bundle task failed: {e}")))
+        bridge::practice::practice_bundle_async(this, dir).await
     }
 
     /// Opens `main.cpp` (or `file`) in the configured external editor.
@@ -3783,13 +2133,7 @@ impl Preview {
         dir: String,
         sanitize: bool,
     ) -> JsonReportResultJs {
-        if this.is_disposed() {
-            return JsonReportResultJs::err("disposed", "preview disposed");
-        }
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.practice_run(&dir, sanitize))
-            .await
-            .unwrap_or_else(|e| JsonReportResultJs::err("io", format!("run task failed: {e}")))
+        bridge::practice::practice_run_async(this, dir, sanitize).await
     }
 
     /// Waits off the UI thread until `main.cpp`'s stamp differs from `stamp` (a save), or
@@ -3800,27 +2144,7 @@ impl Preview {
         stamp: String,
         timeout_ms: u32,
     ) -> String {
-        if this.is_disposed() {
-            return stamp;
-        }
-        let weak = this.with(|p| Arc::downgrade(&p.app.state));
-        blocking(move || {
-            let deadline =
-                std::time::Instant::now() + std::time::Duration::from_millis(u64::from(timeout_ms));
-            loop {
-                let Some(state) = weak.upgrade() else {
-                    return stamp;
-                };
-                let now = state.practice_source_stamp(&dir);
-                drop(state);
-                if now != stamp || std::time::Instant::now() >= deadline {
-                    return now;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(150));
-            }
-        })
-        .await
-        .unwrap_or_default()
+        bridge::practice::practice_wait_source_change(this, dir, stamp, timeout_ms).await
     }
 
     /// Imports unsolved problems of a recent official OJ contest as an upsolve group (Phase 10.5 §2.2).
@@ -3853,13 +2177,7 @@ impl Preview {
         tool_id: String,
         inputs_json: String,
     ) -> JsonReportResultJs {
-        if this.is_disposed() {
-            return JsonReportResultJs::err("disposed", "preview disposed");
-        }
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.plugin_run_tool(&plugin_id, &tool_id, &inputs_json))
-            .await
-            .unwrap_or_else(|e| JsonReportResultJs::err("task", format!("run tool failed: {e}")))
+        bridge::plugins::plugin_run_tool(this, plugin_id, tool_id, inputs_json).await
     }
 
     /// Loads the pure-Web HTML entry (`ui.html`) for an enabled, trusted UI plugin.
@@ -3898,23 +2216,7 @@ impl Preview {
         source: String,
         opts_json: Option<String>,
     ) -> PluginWorkspaceResultJs {
-        if this.is_disposed() {
-            return PluginWorkspaceResultJs {
-                ok: false,
-                data_json: None,
-                error: Some("preview disposed".into()),
-                error_code: Some("DISPOSED".into()),
-            };
-        }
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.plugin_render_typst(&plugin_id, &source, opts_json.as_deref()))
-            .await
-            .unwrap_or_else(|e| PluginWorkspaceResultJs {
-                ok: false,
-                data_json: None,
-                error: Some(format!("render typst task failed: {e}")),
-                error_code: Some("RENDER_ERROR".into()),
-            })
+        bridge::plugins::plugin_render_typst(this, plugin_id, source, opts_json).await
     }
 
     /// Converts LaTeX math via MiTeX and renders it off the UI thread for an enabled, trusted plugin.
@@ -3924,23 +2226,7 @@ impl Preview {
         latex: String,
         opts_json: Option<String>,
     ) -> PluginWorkspaceResultJs {
-        if this.is_disposed() {
-            return PluginWorkspaceResultJs {
-                ok: false,
-                data_json: None,
-                error: Some("preview disposed".into()),
-                error_code: Some("DISPOSED".into()),
-            };
-        }
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.plugin_render_math(&plugin_id, &latex, opts_json.as_deref()))
-            .await
-            .unwrap_or_else(|e| PluginWorkspaceResultJs {
-                ok: false,
-                data_json: None,
-                error: Some(format!("render math task failed: {e}")),
-                error_code: Some("RENDER_ERROR".into()),
-            })
+        bridge::plugins::plugin_render_math(this, plugin_id, latex, opts_json).await
     }
 
     /// Opens a native save dialog and atomically writes an arbitrary base64-encoded binary file
@@ -3951,96 +2237,8 @@ impl Preview {
         title: Option<String>,
         extensions: Option<Vec<String>>,
     ) -> SaveReportResultJs {
-        use base64::Engine as _;
-        const MAX_BINARY_BYTES: usize = 50 * 1024 * 1024;
-
-        let trimmed = base64_data.trim();
-        let bytes = match base64::engine::general_purpose::STANDARD.decode(trimmed) {
-            Ok(b) => b,
-            Err(err) => {
-                return SaveReportResultJs {
-                    ok: false,
-                    cancelled: false,
-                    path: None,
-                    error: Some(format!("invalid base64 payload: {err}")),
-                };
-            }
-        };
-        if bytes.len() > MAX_BINARY_BYTES {
-            return SaveReportResultJs {
-                ok: false,
-                cancelled: false,
-                path: None,
-                error: Some(format!(
-                    "binary payload exceeds 50 MiB limit ({} bytes)",
-                    bytes.len()
-                )),
-            };
-        }
-        let file_name = if default_name.trim().is_empty() {
-            "output.bin"
-        } else {
-            default_name.trim()
-        };
-        let mut dialog = SaveDialog::new()
-            .title(title.as_deref().unwrap_or("保存文件"))
-            .button_label("保存")
-            .file_name(file_name);
-        if let Some(exts) = extensions {
-            let clean: Vec<String> = exts
-                .into_iter()
-                .map(|e| e.trim().trim_start_matches('.').to_ascii_lowercase())
-                .filter(|e| !e.is_empty())
-                .collect();
-            if !clean.is_empty() {
-                let refs: Vec<&str> = clean.iter().map(String::as_str).collect();
-                dialog = dialog.filter(FileFilter::new("Files", refs));
-            }
-        } else if let Some(ext) = Path::new(file_name).extension().and_then(|e| e.to_str())
-            && !ext.is_empty()
-        {
-            dialog = dialog.filter(FileFilter::new(ext, [ext]));
-        }
-        let picked = match pick_save_path(dialog).await {
-            Ok(Some(path)) => path,
-            Ok(None) => {
-                return SaveReportResultJs {
-                    ok: false,
-                    cancelled: true,
-                    path: None,
-                    error: None,
-                };
-            }
-            Err(err) => {
-                return SaveReportResultJs {
-                    ok: false,
-                    cancelled: false,
-                    path: None,
-                    error: Some(err),
-                };
-            }
-        };
-        let path_str = picked.display().to_string();
-        match blocking(move || xcpc_storage::write_atomic_ensuring_parent(&picked, &bytes)).await {
-            Ok(Ok(())) => SaveReportResultJs {
-                ok: true,
-                cancelled: false,
-                path: Some(path_str),
-                error: None,
-            },
-            Ok(Err(err)) => SaveReportResultJs {
-                ok: false,
-                cancelled: false,
-                path: None,
-                error: Some(err.to_string()),
-            },
-            Err(err) => SaveReportResultJs {
-                ok: false,
-                cancelled: false,
-                path: None,
-                error: Some(format!("save binary task failed: {err}")),
-            },
-        }
+        bridge::plugins::plugin_save_binary_dialog(base64_data, default_name, title, extensions)
+            .await
     }
 
     /// Opens a native save dialog and atomically writes a base64-encoded PNG file.
@@ -4049,93 +2247,14 @@ impl Preview {
         default_name: String,
         labels: Option<DialogLabelsJs>,
     ) -> SaveReportResultJs {
-        use base64::Engine as _;
-        let bytes = match base64::engine::general_purpose::STANDARD.decode(png_base64.trim()) {
-            Ok(b) => b,
-            Err(err) => {
-                return SaveReportResultJs {
-                    ok: false,
-                    cancelled: false,
-                    path: None,
-                    error: Some(format!("invalid PNG base64: {err}")),
-                };
-            }
-        };
-        let title = label_or(labels.as_ref().and_then(|l| l.title.as_deref()), "保存图片");
-        let button = label_or(
-            labels.as_ref().and_then(|l| l.button_label.as_deref()),
-            "保存",
-        );
-        let filter = label_or(
-            labels.as_ref().and_then(|l| l.filter_label.as_deref()),
-            "PNG 图片",
-        );
-        let file_name = if default_name.trim().is_empty() {
-            "output.png"
-        } else {
-            default_name.trim()
-        };
-        let dialog = SaveDialog::new()
-            .title(title)
-            .button_label(button)
-            .file_name(file_name)
-            .filter(FileFilter::new(filter, ["png"]));
-        let picked = match pick_save_path(dialog).await {
-            Ok(Some(path)) => path,
-            Ok(None) => {
-                return SaveReportResultJs {
-                    ok: false,
-                    cancelled: true,
-                    path: None,
-                    error: None,
-                };
-            }
-            Err(err) => {
-                return SaveReportResultJs {
-                    ok: false,
-                    cancelled: false,
-                    path: None,
-                    error: Some(err),
-                };
-            }
-        };
-        let path_str = picked.display().to_string();
-        match blocking(move || xcpc_storage::write_atomic_ensuring_parent(&picked, &bytes)).await {
-            Ok(Ok(())) => SaveReportResultJs {
-                ok: true,
-                cancelled: false,
-                path: Some(path_str),
-                error: None,
-            },
-            Ok(Err(err)) => SaveReportResultJs {
-                ok: false,
-                cancelled: false,
-                path: None,
-                error: Some(err.to_string()),
-            },
-            Err(err) => SaveReportResultJs {
-                ok: false,
-                cancelled: false,
-                path: None,
-                error: Some(format!("save png task failed: {err}")),
-            },
-        }
+        bridge::plugins::plugin_save_png_dialog(png_base64, default_name, labels).await
     }
 
     /// Writes a PNG image (raw base64 or `data:image/png;base64,...`) to the native
     /// clipboard as both `CF_DIB` and `"PNG"` on Windows; returns `unsupported_platform`
     /// elsewhere so JS falls back to NSH's built-in `Clipboard.writeImage`.
     pub async fn plugin_write_clipboard_image(png_src: String) -> ActionResult {
-        match blocking(move || xcpc_app::clipboard::write_clipboard_image_png(&png_src)).await {
-            Ok(Ok(true)) => ActionResult::ok(),
-            Ok(Ok(false)) => {
-                ActionResult::err("unsupported_platform", "native image clipboard not used")
-            }
-            Ok(Err(err)) => ActionResult::err("clipboard_failed", err),
-            Err(err) => {
-                ActionResult::err("clipboard_failed", format!("clipboard task failed: {err}"))
-            }
-        }
+        bridge::plugins::plugin_write_clipboard_image(png_src).await
     }
 
     /// Opens a native save dialog and atomically writes a UTF-8 text file (e.g. SVG / Markdown).
@@ -4144,67 +2263,7 @@ impl Preview {
         default_name: String,
         labels: Option<DialogLabelsJs>,
     ) -> SaveReportResultJs {
-        let title = label_or(labels.as_ref().and_then(|l| l.title.as_deref()), "保存文件");
-        let button = label_or(
-            labels.as_ref().and_then(|l| l.button_label.as_deref()),
-            "保存",
-        );
-        let file_name = if default_name.trim().is_empty() {
-            "output.txt"
-        } else {
-            default_name.trim()
-        };
-        let mut dialog = SaveDialog::new()
-            .title(title)
-            .button_label(button)
-            .file_name(file_name);
-        if let Some(ext) = Path::new(file_name).extension().and_then(|e| e.to_str())
-            && !ext.is_empty()
-        {
-            let filter = label_or(labels.as_ref().and_then(|l| l.filter_label.as_deref()), ext);
-            dialog = dialog.filter(FileFilter::new(filter, [ext]));
-        }
-        let picked = match pick_save_path(dialog).await {
-            Ok(Some(path)) => path,
-            Ok(None) => {
-                return SaveReportResultJs {
-                    ok: false,
-                    cancelled: true,
-                    path: None,
-                    error: None,
-                };
-            }
-            Err(err) => {
-                return SaveReportResultJs {
-                    ok: false,
-                    cancelled: false,
-                    path: None,
-                    error: Some(err),
-                };
-            }
-        };
-        let path_str = picked.display().to_string();
-        let bytes = text.into_bytes();
-        match blocking(move || xcpc_storage::write_atomic_ensuring_parent(&picked, &bytes)).await {
-            Ok(Ok(())) => SaveReportResultJs {
-                ok: true,
-                cancelled: false,
-                path: Some(path_str),
-                error: None,
-            },
-            Ok(Err(err)) => SaveReportResultJs {
-                ok: false,
-                cancelled: false,
-                path: None,
-                error: Some(err.to_string()),
-            },
-            Err(err) => SaveReportResultJs {
-                ok: false,
-                cancelled: false,
-                path: None,
-                error: Some(format!("save text task failed: {err}")),
-            },
-        }
+        bridge::plugins::plugin_save_text_dialog(text, default_name, labels).await
     }
 
     /// Lists commands registered by enabled plugins matching `context` (`"global" | "problem" | "contest"`).
@@ -4244,79 +2303,7 @@ impl Preview {
         extensions: Option<Vec<String>>,
         title: Option<String>,
     ) -> PluginPickFileResultJs {
-        use base64::Engine as _;
-        const MAX_BYTES: u64 = 16 * 1024 * 1024;
-
-        let mut dialog = OpenDialog::files().title(title.as_deref().unwrap_or("选择文件"));
-        if let Some(exts) = extensions {
-            let clean: Vec<String> = exts
-                .into_iter()
-                .map(|e| e.trim().trim_start_matches('.').to_ascii_lowercase())
-                .filter(|e| !e.is_empty())
-                .collect();
-            if !clean.is_empty() {
-                let refs: Vec<&str> = clean.iter().map(String::as_str).collect();
-                dialog = dialog.filter(FileFilter::new("Files", refs));
-            }
-        }
-        let picked = match pick_paths(dialog).await {
-            Ok(Some(paths)) => paths.into_iter().next(),
-            Ok(None) => None,
-            Err(err) => {
-                return PluginPickFileResultJs {
-                    ok: false,
-                    cancelled: false,
-                    error: Some(err),
-                    ..Default::default()
-                };
-            }
-        };
-        let Some(path) = picked else {
-            return PluginPickFileResultJs {
-                ok: false,
-                cancelled: true,
-                ..Default::default()
-            };
-        };
-        let name = path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "file".to_owned());
-        match blocking(
-            move || -> Result<(String, Option<String>, String), String> {
-                let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
-                if meta.len() > MAX_BYTES {
-                    return Err(format!("file exceeds 16 MiB limit ({} bytes)", meta.len()));
-                }
-                let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
-                let text = String::from_utf8(bytes.clone()).ok();
-                let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
-                Ok((name, text, b64))
-            },
-        )
-        .await
-        {
-            Ok(Ok((name, text, content_base64))) => PluginPickFileResultJs {
-                ok: true,
-                cancelled: false,
-                name: Some(name),
-                text,
-                content_base64: Some(content_base64),
-                error: None,
-            },
-            Ok(Err(err)) => PluginPickFileResultJs {
-                ok: false,
-                cancelled: false,
-                error: Some(err),
-                ..Default::default()
-            },
-            Err(err) => PluginPickFileResultJs {
-                ok: false,
-                cancelled: false,
-                error: Some(format!("read file task failed: {err}")),
-                ..Default::default()
-            },
-        }
+        bridge::plugins::plugin_pick_file_dialog(extensions, title).await
     }
 
     /// Prompts the user to pick one or more local files (default 10 MiB/file, 30 MiB total)
@@ -4327,136 +2314,13 @@ impl Preview {
         multiple: Option<bool>,
         max_bytes: Option<u32>,
     ) -> PluginPickFilesResultJs {
-        use base64::Engine as _;
-        const DEFAULT_SINGLE_LIMIT: u64 = 10 * 1024 * 1024;
-        const MAX_TOTAL_BYTES: u64 = 30 * 1024 * 1024;
-
-        let single_limit = max_bytes
-            .map(u64::from)
-            .filter(|&v| v > 0)
-            .unwrap_or(DEFAULT_SINGLE_LIMIT)
-            .min(MAX_TOTAL_BYTES);
-
-        let mut dialog = OpenDialog::files()
-            .title(title.as_deref().unwrap_or("选择文件"))
-            .multiple(multiple.unwrap_or(true));
-        if let Some(exts) = extensions {
-            let clean: Vec<String> = exts
-                .into_iter()
-                .map(|e| e.trim().trim_start_matches('.').to_ascii_lowercase())
-                .filter(|e| !e.is_empty())
-                .collect();
-            if !clean.is_empty() {
-                let refs: Vec<&str> = clean.iter().map(String::as_str).collect();
-                dialog = dialog.filter(FileFilter::new("Files", refs));
-            }
-        }
-        let picked = match pick_paths(dialog).await {
-            Ok(Some(paths)) if !paths.is_empty() => paths,
-            Ok(_) => {
-                return PluginPickFilesResultJs {
-                    ok: false,
-                    cancelled: true,
-                    files: Vec::new(),
-                    error: None,
-                };
-            }
-            Err(err) => {
-                return PluginPickFilesResultJs {
-                    ok: false,
-                    cancelled: false,
-                    files: Vec::new(),
-                    error: Some(err),
-                };
-            }
-        };
-
-        match blocking(move || -> Result<Vec<PluginPickedFileJs>, String> {
-            let mut total: u64 = 0;
-            let mut out = Vec::with_capacity(picked.len());
-            for path in picked {
-                let name = path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| "file".to_owned());
-                let meta = std::fs::metadata(&path).map_err(|e| format!("{name}: {e}"))?;
-                if meta.len() > single_limit {
-                    return Err(format!(
-                        "file '{name}' exceeds single-file limit ({} > {single_limit} bytes)",
-                        meta.len()
-                    ));
-                }
-                total = total.saturating_add(meta.len());
-                if total > MAX_TOTAL_BYTES {
-                    return Err(format!(
-                        "selected files exceed 30 MiB total limit ({total} bytes)"
-                    ));
-                }
-                let bytes = std::fs::read(&path).map_err(|e| format!("{name}: {e}"))?;
-                let text = String::from_utf8(bytes.clone()).ok();
-                let content_base64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
-                out.push(PluginPickedFileJs {
-                    name,
-                    text,
-                    content_base64,
-                });
-            }
-            Ok(out)
-        })
-        .await
-        {
-            Ok(Ok(files)) => PluginPickFilesResultJs {
-                ok: true,
-                cancelled: false,
-                files,
-                error: None,
-            },
-            Ok(Err(err)) => PluginPickFilesResultJs {
-                ok: false,
-                cancelled: false,
-                files: Vec::new(),
-                error: Some(err),
-            },
-            Err(err) => PluginPickFilesResultJs {
-                ok: false,
-                cancelled: false,
-                files: Vec::new(),
-                error: Some(format!("read files task failed: {err}")),
-            },
-        }
+        bridge::plugins::plugin_pick_files_dialog(extensions, title, multiple, max_bytes).await
     }
 
     /// Long-polling async notification when plugin files (`manifest.toml`, `index.js`, `ui.html`,
     /// `ui.js`, or `plugin_links.json`) change in `<dataDir>/plugins/` or any registered linked target dir.
     pub async fn next_plugin_change(this: Instance<Self>) -> PluginWatchEventJs {
-        let closed = || PluginWatchEventJs {
-            kind: "closed".into(),
-            paths: Vec::new(),
-            changed_plugin_ids: Vec::new(),
-        };
-        if this.is_disposed() {
-            return closed();
-        }
-        let rx = this.with(|p| p.app.state.ensure_plugin_watcher());
-        let state = this.with(|p| p.app.state.clone());
-        let Some(rx) = rx else {
-            return closed();
-        };
-        blocking(move || {
-            let guard = match rx.lock() {
-                Ok(g) => g,
-                Err(_) => return closed(),
-            };
-            match guard.recv() {
-                Ok(ev) => {
-                    state.sync_engine_plugin_mounts();
-                    ev
-                }
-                Err(_) => closed(),
-            }
-        })
-        .await
-        .unwrap_or_else(|_| closed())
+        bridge::plugins::next_plugin_change(this).await
     }
 
     /// Runs a plugin command `runCommand(commandId, ctx)` off the UI thread.
@@ -4466,13 +2330,7 @@ impl Preview {
         command_id: String,
         context_payload_json: String,
     ) -> JsonReportResultJs {
-        if this.is_disposed() {
-            return JsonReportResultJs::err("disposed", "preview disposed");
-        }
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.plugin_run_command(&plugin_id, &command_id, &context_payload_json))
-            .await
-            .unwrap_or_else(|e| JsonReportResultJs::err("task", format!("run command failed: {e}")))
+        bridge::plugins::plugin_run_command(this, plugin_id, command_id, context_payload_json).await
     }
 
     /// Lists all importers declared by enabled plugins as JSON.
@@ -4487,48 +2345,7 @@ impl Preview {
         importer_id: String,
         labels: Option<DialogLabelsJs>,
     ) -> JsonReportResultJs {
-        if this.is_disposed() {
-            return JsonReportResultJs::err("disposed", "preview disposed");
-        }
-        let exts = this.with(|p| {
-            p.app
-                .state
-                .plugin_importer_extensions(&plugin_id, &importer_id)
-        });
-        let title = label_or(
-            labels.as_ref().and_then(|l| l.title.as_deref()),
-            "选择导入文件",
-        );
-        let button = label_or(
-            labels.as_ref().and_then(|l| l.button_label.as_deref()),
-            "导入",
-        );
-        let mut dialog = OpenDialog::files()
-            .title(title)
-            .button_label(button)
-            .multiple(true);
-        if !exts.is_empty() {
-            let filter = label_or(
-                labels.as_ref().and_then(|l| l.filter_label.as_deref()),
-                "导入文件",
-            );
-            let ext_refs: Vec<&str> = exts.iter().map(String::as_str).collect();
-            dialog = dialog.filter(FileFilter::new(filter, ext_refs));
-        }
-        let picked = match pick_paths(dialog).await {
-            Ok(Some(paths)) if !paths.is_empty() => paths,
-            Ok(_) => return JsonReportResultJs::err("cancelled", "import cancelled"),
-            Err(err) => return JsonReportResultJs::err("io", err),
-        };
-        if this.is_disposed() {
-            return JsonReportResultJs::err("disposed", "preview disposed");
-        }
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.plugin_run_importer_paths(&plugin_id, &importer_id, &picked))
-            .await
-            .unwrap_or_else(|e| {
-                JsonReportResultJs::err("task", format!("run importer failed: {e}"))
-            })
+        bridge::plugins::plugin_run_importer(this, plugin_id, importer_id, labels).await
     }
 
     /// Lists all exporters declared by enabled plugins as JSON.
@@ -4544,15 +2361,7 @@ impl Preview {
         kind: String,
         id: String,
     ) -> JsonReportResultJs {
-        if this.is_disposed() {
-            return JsonReportResultJs::err("disposed", "preview disposed");
-        }
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.plugin_run_exporter(&plugin_id, &exporter_id, &kind, &id))
-            .await
-            .unwrap_or_else(|e| {
-                JsonReportResultJs::err("task", format!("run exporter failed: {e}"))
-            })
+        bridge::plugins::plugin_run_exporter(this, plugin_id, exporter_id, kind, id).await
     }
 
     // ---- Phase 5: Algorithm Snippets, Bundler & Living TRDs ----------------------------
@@ -4676,19 +2485,7 @@ impl Preview {
 
     /// Compiles and exports `trds/<id>/` to PDF off the UI thread.
     pub async fn export_trd_pdf(this: Instance<Self>, id: String) -> WorkspaceFile {
-        if this.is_disposed() {
-            return WorkspaceFile {
-                error: Some("preview disposed".into()),
-                ..Default::default()
-            };
-        }
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.export_trd_pdf(&id))
-            .await
-            .unwrap_or_else(|e| WorkspaceFile {
-                error: Some(format!("export trd failed: {e}")),
-                ..Default::default()
-            })
+        bridge::snippets::export_trd_pdf(this, id).await
     }
 
     /// Checks whether the default exported PDF for `trds/<id>/` exists on disk.
@@ -4698,13 +2495,7 @@ impl Preview {
 
     /// Freezes (finalizes) a TRD snapshot with its compiled PDF off the UI thread.
     pub async fn freeze_trd(this: Instance<Self>, id: String, strict: bool) -> JsonReportResultJs {
-        if this.is_disposed() {
-            return JsonReportResultJs::err("disposed", "preview disposed");
-        }
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.freeze_trd(&id, strict))
-            .await
-            .unwrap_or_else(|e| JsonReportResultJs::err("task", format!("freeze trd failed: {e}")))
+        bridge::snippets::freeze_trd(this, id, strict).await
     }
 
     /// Computes the diff between a frozen TRD's snapshot and live workspace snippets.
@@ -4789,25 +2580,7 @@ impl Preview {
         source_id: Option<String>,
         force: bool,
     ) -> JsonReportResultJs {
-        if this.is_disposed() {
-            return JsonReportResultJs {
-                ok: false,
-                report_json: None,
-                markdown: None,
-                error: Some("disposed".to_owned()),
-                code: Some("disposed".to_owned()),
-            };
-        }
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.info_sync(source_id.as_deref(), force))
-            .await
-            .unwrap_or_else(|e| JsonReportResultJs {
-                ok: false,
-                report_json: None,
-                markdown: None,
-                error: Some(e.to_string()),
-                code: Some("internal".to_owned()),
-            })
+        bridge::info::info_sync_async(this, source_id, force).await
     }
 
     /// Lists cached dynamic feed item summaries matching optional filters.
@@ -4827,13 +2600,7 @@ impl Preview {
     /// Loads one feed item with its body built for the reader (`{ item, render }`), off the UI
     /// thread: the reader keeps the previous article until this one is ready.
     pub async fn info_render_item_async(this: Instance<Self>, id: String) -> JsonReportResultJs {
-        if this.is_disposed() {
-            return JsonReportResultJs::default();
-        }
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.info_render_item(&id))
-            .await
-            .unwrap_or_default()
+        bridge::info::info_render_item_async(this, id).await
     }
 
     /// Marks one feed item as read or unread.
@@ -4872,25 +2639,7 @@ impl Preview {
         this: Instance<Self>,
         keys: Vec<String>,
     ) -> JsonReportResultJs {
-        if this.is_disposed() || keys.is_empty() {
-            return JsonReportResultJs {
-                ok: true,
-                report_json: Some("{\"icons\":{}}".to_owned()),
-                markdown: None,
-                error: None,
-                code: None,
-            };
-        }
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.info_icons_resolve(&keys))
-            .await
-            .unwrap_or_else(|e| JsonReportResultJs {
-                ok: false,
-                report_json: None,
-                markdown: None,
-                error: Some(e.to_string()),
-                code: Some("internal".to_owned()),
-            })
+        bridge::info::info_icons_resolve_async(this, keys).await
     }
 
     /// Adds a personal custom navigation link or directory item (`CustomNavInput` JSON).
@@ -4923,99 +2672,7 @@ impl Preview {
         this: Instance<Self>,
         labels: Option<DialogLabelsJs>,
     ) -> JsonReportResultJs {
-        if this.is_disposed() {
-            return JsonReportResultJs {
-                ok: false,
-                report_json: None,
-                markdown: None,
-                error: Some("disposed".to_owned()),
-                code: Some("disposed".to_owned()),
-            };
-        }
-        const MAX_OPML_BYTES: u64 = 2 * 1024 * 1024;
-        let title = label_or(
-            labels.as_ref().and_then(|l| l.title.as_deref()),
-            "导入 OPML",
-        );
-        let button = label_or(
-            labels.as_ref().and_then(|l| l.button_label.as_deref()),
-            "导入",
-        );
-        let filter_label = label_or(
-            labels.as_ref().and_then(|l| l.filter_label.as_deref()),
-            "OPML 订阅文件",
-        );
-        let dialog = OpenDialog::files()
-            .title(title)
-            .button_label(button)
-            .filter(FileFilter::new(filter_label, ["opml", "xml"]));
-        let picked = match pick_paths(dialog).await {
-            Ok(Some(paths)) => paths.into_iter().next(),
-            Ok(None) => None,
-            Err(err) => {
-                return JsonReportResultJs {
-                    ok: false,
-                    report_json: None,
-                    markdown: None,
-                    error: Some(err),
-                    code: Some("dialog".to_owned()),
-                };
-            }
-        };
-        let Some(path) = picked else {
-            return JsonReportResultJs {
-                ok: false,
-                report_json: None,
-                markdown: None,
-                error: Some("cancelled".to_owned()),
-                code: Some("cancelled".to_owned()),
-            };
-        };
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || {
-            let meta = match std::fs::metadata(&path) {
-                Ok(m) => m,
-                Err(e) => {
-                    return JsonReportResultJs {
-                        ok: false,
-                        report_json: None,
-                        markdown: None,
-                        error: Some(e.to_string()),
-                        code: Some("io".to_owned()),
-                    };
-                }
-            };
-            if meta.len() > MAX_OPML_BYTES {
-                return JsonReportResultJs {
-                    ok: false,
-                    report_json: None,
-                    markdown: None,
-                    error: Some("OPML file exceeds 2 MiB limit".to_owned()),
-                    code: Some("payload_too_large".to_owned()),
-                };
-            }
-            let content = match std::fs::read_to_string(&path) {
-                Ok(c) => c,
-                Err(e) => {
-                    return JsonReportResultJs {
-                        ok: false,
-                        report_json: None,
-                        markdown: None,
-                        error: Some(e.to_string()),
-                        code: Some("io".to_owned()),
-                    };
-                }
-            };
-            state.info_import_opml(&content)
-        })
-        .await
-        .unwrap_or_else(|e| JsonReportResultJs {
-            ok: false,
-            report_json: None,
-            markdown: None,
-            error: Some(e.to_string()),
-            code: Some("internal".to_owned()),
-        })
+        bridge::info::info_import_opml_dialog(this, labels).await
     }
 
     /// Exports native feed subscriptions to an OPML 2.0 file chosen via system save dialog.
@@ -5025,49 +2682,7 @@ impl Preview {
         default_name: Option<String>,
         labels: Option<DialogLabelsJs>,
     ) -> ActionResult {
-        if this.is_disposed() {
-            return ActionResult::err("disposed", "disposed");
-        }
-        let state = this.with(|p| p.app.state.clone());
-        let exported = state.info_export_opml(title.as_deref());
-        let Some(opml) = exported.markdown.filter(|_| exported.ok) else {
-            return ActionResult::err(
-                exported.code.unwrap_or_else(|| "export".to_owned()),
-                exported
-                    .error
-                    .unwrap_or_else(|| "failed to export OPML".to_owned()),
-            );
-        };
-        let dialog_title = label_or(
-            labels.as_ref().and_then(|l| l.title.as_deref()),
-            "导出 OPML",
-        );
-        let button = label_or(
-            labels.as_ref().and_then(|l| l.button_label.as_deref()),
-            "导出",
-        );
-        let filter_label = label_or(
-            labels.as_ref().and_then(|l| l.filter_label.as_deref()),
-            "OPML 订阅文件",
-        );
-        let file_name = default_name
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or("xcpc-feeds.opml");
-        let dialog = SaveDialog::new()
-            .title(dialog_title)
-            .button_label(button)
-            .file_name(file_name)
-            .filter(FileFilter::new(filter_label, ["opml", "xml"]));
-        match pick_save_path(dialog).await {
-            Ok(Some(path)) => match xcpc_storage::write_atomic(&path, opml.as_bytes()) {
-                Ok(()) => ActionResult::ok(),
-                Err(e) => ActionResult::err("io", e.to_string()),
-            },
-            Ok(None) => ActionResult::err("cancelled", "cancelled"),
-            Err(e) => ActionResult::err("dialog", e),
-        }
+        bridge::info::info_export_opml_dialog(this, title, default_name, labels).await
     }
 
     // ── Phase 9B: Boards & Local VP ─────────────────────────────────────────
@@ -5091,76 +2706,7 @@ impl Preview {
         pick_folder: bool,
         labels: Option<DialogLabelsJs>,
     ) -> JsonReportResultJs {
-        if this.is_disposed() {
-            return JsonReportResultJs {
-                ok: false,
-                report_json: None,
-                markdown: None,
-                error: Some("disposed".to_owned()),
-                code: Some("disposed".to_owned()),
-            };
-        }
-        let dialog = if pick_folder {
-            let title = label_or(
-                labels.as_ref().and_then(|l| l.title.as_deref()),
-                "导入本地榜单目录",
-            );
-            let button = label_or(
-                labels.as_ref().and_then(|l| l.button_label.as_deref()),
-                "导入",
-            );
-            OpenDialog::folders().title(title).button_label(button)
-        } else {
-            let title = label_or(
-                labels.as_ref().and_then(|l| l.title.as_deref()),
-                "导入本地榜单文件",
-            );
-            let button = label_or(
-                labels.as_ref().and_then(|l| l.button_label.as_deref()),
-                "导入",
-            );
-            let filter_label = label_or(
-                labels.as_ref().and_then(|l| l.filter_label.as_deref()),
-                "榜单文件 (.srk.json, .zip)",
-            );
-            OpenDialog::files()
-                .title(title)
-                .button_label(button)
-                .filter(FileFilter::new(filter_label, ["json", "zip"]))
-        };
-        let picked = match pick_paths(dialog).await {
-            Ok(Some(paths)) => paths.into_iter().next(),
-            Ok(None) => None,
-            Err(err) => {
-                return JsonReportResultJs {
-                    ok: false,
-                    report_json: None,
-                    markdown: None,
-                    error: Some(err),
-                    code: Some("dialog".to_owned()),
-                };
-            }
-        };
-        let Some(path) = picked else {
-            return JsonReportResultJs {
-                ok: false,
-                report_json: None,
-                markdown: None,
-                error: Some("cancelled".to_owned()),
-                code: Some("cancelled".to_owned()),
-            };
-        };
-        let state = this.with(|p| p.app.state.clone());
-        let path_str = path.to_string_lossy().into_owned();
-        blocking(move || state.info_import_local_board(&path_str))
-            .await
-            .unwrap_or_else(|e| JsonReportResultJs {
-                ok: false,
-                report_json: None,
-                markdown: None,
-                error: Some(e.to_string()),
-                code: Some("internal".to_owned()),
-            })
+        bridge::info::info_import_local_board_dialog(this, pick_folder, labels).await
     }
 
     /// Clears all cached board contest payloads without touching VP session history.
@@ -5196,35 +2742,17 @@ impl Preview {
         team_query: Option<String>,
         org_query: Option<String>,
     ) -> JsonReportResultJs {
-        if this.is_disposed() {
-            return JsonReportResultJs {
-                ok: false,
-                report_json: None,
-                markdown: None,
-                error: Some("disposed".to_owned()),
-                code: Some("disposed".to_owned()),
-            };
-        }
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || {
-            state.info_get_board_standings(
-                &contest_id,
-                cutoff_seconds.map(u64::from),
-                apply_freeze,
-                rule_set.as_deref(),
-                group_filter.as_deref(),
-                team_query.as_deref(),
-                org_query.as_deref(),
-            )
-        })
+        bridge::info::info_get_board_standings_async(
+            this,
+            contest_id,
+            cutoff_seconds,
+            apply_freeze,
+            rule_set,
+            group_filter,
+            team_query,
+            org_query,
+        )
         .await
-        .unwrap_or_else(|e| JsonReportResultJs {
-            ok: false,
-            report_json: None,
-            markdown: None,
-            error: Some(e.to_string()),
-            code: Some("internal".to_owned()),
-        })
     }
 
     /// Returns a single team's chronological submission timeline on a background thread.
@@ -5235,32 +2763,14 @@ impl Preview {
         cutoff_seconds: Option<u32>,
         apply_freeze: bool,
     ) -> JsonReportResultJs {
-        if this.is_disposed() {
-            return JsonReportResultJs {
-                ok: false,
-                report_json: None,
-                markdown: None,
-                error: Some("disposed".to_owned()),
-                code: Some("disposed".to_owned()),
-            };
-        }
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || {
-            state.info_get_board_team_timeline(
-                &contest_id,
-                &team_id,
-                cutoff_seconds.map(u64::from),
-                apply_freeze,
-            )
-        })
+        bridge::info::info_get_board_team_timeline_async(
+            this,
+            contest_id,
+            team_id,
+            cutoff_seconds,
+            apply_freeze,
+        )
         .await
-        .unwrap_or_else(|e| JsonReportResultJs {
-            ok: false,
-            report_json: None,
-            markdown: None,
-            error: Some(e.to_string()),
-            code: Some("internal".to_owned()),
-        })
     }
 
     /// Starts a new local Virtual Participation (VP) session (`VpStartInput` JSON).
@@ -5329,32 +2839,14 @@ impl Preview {
         team_query: Option<String>,
         org_query: Option<String>,
     ) -> JsonReportResultJs {
-        if this.is_disposed() {
-            return JsonReportResultJs {
-                ok: false,
-                report_json: None,
-                markdown: None,
-                error: Some("disposed".to_owned()),
-                code: Some("disposed".to_owned()),
-            };
-        }
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || {
-            state.info_compute_vp_standings(
-                &session_id,
-                group_filter.as_deref(),
-                team_query.as_deref(),
-                org_query.as_deref(),
-            )
-        })
+        bridge::info::info_compute_vp_standings_async(
+            this,
+            session_id,
+            group_filter,
+            team_query,
+            org_query,
+        )
         .await
-        .unwrap_or_else(|e| JsonReportResultJs {
-            ok: false,
-            report_json: None,
-            markdown: None,
-            error: Some(e.to_string()),
-            code: Some("internal".to_owned()),
-        })
     }
 
     /// Finishes a VP session on a background thread, locking final rank/medal and upsolve list.
@@ -5363,25 +2855,7 @@ impl Preview {
         session_id: String,
         elapsed_seconds: Option<u32>,
     ) -> JsonReportResultJs {
-        if this.is_disposed() {
-            return JsonReportResultJs {
-                ok: false,
-                report_json: None,
-                markdown: None,
-                error: Some("disposed".to_owned()),
-                code: Some("disposed".to_owned()),
-            };
-        }
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.info_finish_vp(&session_id, elapsed_seconds.map(u64::from)))
-            .await
-            .unwrap_or_else(|e| JsonReportResultJs {
-                ok: false,
-                report_json: None,
-                markdown: None,
-                error: Some(e.to_string()),
-                code: Some("internal".to_owned()),
-            })
+        bridge::info::info_finish_vp_async(this, session_id, elapsed_seconds).await
     }
 
     /// Deletes a VP session and its runs.
@@ -5407,57 +2881,7 @@ impl Preview {
         this: Instance<Self>,
         labels: Option<DialogLabelsJs>,
     ) -> JsonReportResultJs {
-        if this.is_disposed() {
-            return JsonReportResultJs {
-                ok: false,
-                report_json: None,
-                markdown: None,
-                error: Some("disposed".to_owned()),
-                code: Some("disposed".to_owned()),
-            };
-        }
-        let title = label_or(
-            labels.as_ref().and_then(|l| l.title.as_deref()),
-            "挂载本地百科目录",
-        );
-        let button = label_or(
-            labels.as_ref().and_then(|l| l.button_label.as_deref()),
-            "挂载",
-        );
-        let dialog = OpenDialog::folders().title(title).button_label(button);
-        let picked = match pick_paths(dialog).await {
-            Ok(Some(paths)) => paths.into_iter().next(),
-            Ok(None) => None,
-            Err(err) => {
-                return JsonReportResultJs {
-                    ok: false,
-                    report_json: None,
-                    markdown: None,
-                    error: Some(err),
-                    code: Some("dialog".to_owned()),
-                };
-            }
-        };
-        let Some(path) = picked else {
-            return JsonReportResultJs {
-                ok: true,
-                report_json: Some("{\"cancelled\":true}".to_owned()),
-                markdown: None,
-                error: None,
-                code: None,
-            };
-        };
-        let state = this.with(|p| p.app.state.clone());
-        let path_str = path.to_string_lossy().into_owned();
-        blocking(move || state.info_wiki_mount_local(&path_str, None))
-            .await
-            .unwrap_or_else(|e| JsonReportResultJs {
-                ok: false,
-                report_json: None,
-                markdown: None,
-                error: Some(e.to_string()),
-                code: Some("internal".to_owned()),
-            })
+        bridge::info::info_wiki_mount_local_dialog(this, labels).await
     }
 
     /// Progress of the wiki sync running now: `{ active, done, total }` (polled by the toast).
@@ -5472,57 +2896,7 @@ impl Preview {
         pack_id: String,
         labels: Option<DialogLabelsJs>,
     ) -> JsonReportResultJs {
-        if this.is_disposed() {
-            return JsonReportResultJs {
-                ok: false,
-                report_json: None,
-                markdown: None,
-                error: Some("disposed".to_owned()),
-                code: Some("disposed".to_owned()),
-            };
-        }
-        let title = label_or(
-            labels.as_ref().and_then(|l| l.title.as_deref()),
-            "重新定位知识库",
-        );
-        let button = label_or(
-            labels.as_ref().and_then(|l| l.button_label.as_deref()),
-            "选择",
-        );
-        let dialog = OpenDialog::folders().title(title).button_label(button);
-        let picked = match pick_paths(dialog).await {
-            Ok(Some(paths)) => paths.into_iter().next(),
-            Ok(None) => None,
-            Err(err) => {
-                return JsonReportResultJs {
-                    ok: false,
-                    report_json: None,
-                    markdown: None,
-                    error: Some(err),
-                    code: Some("dialog".to_owned()),
-                };
-            }
-        };
-        let Some(path) = picked else {
-            return JsonReportResultJs {
-                ok: true,
-                report_json: Some("{\"cancelled\":true}".to_owned()),
-                markdown: None,
-                error: None,
-                code: None,
-            };
-        };
-        let state = this.with(|p| p.app.state.clone());
-        let path_str = path.to_string_lossy().into_owned();
-        blocking(move || state.info_wiki_relocate_pack(&pack_id, &path_str))
-            .await
-            .unwrap_or_else(|e| JsonReportResultJs {
-                ok: false,
-                report_json: None,
-                markdown: None,
-                error: Some(e.to_string()),
-                code: Some("internal".to_owned()),
-            })
+        bridge::info::info_wiki_relocate_pack_dialog(this, pack_id, labels).await
     }
 
     /// Prompts for a `.kpack.tar.zst` archive file and imports/indexes it on a background thread.
@@ -5530,64 +2904,7 @@ impl Preview {
         this: Instance<Self>,
         labels: Option<DialogLabelsJs>,
     ) -> JsonReportResultJs {
-        if this.is_disposed() {
-            return JsonReportResultJs {
-                ok: false,
-                report_json: None,
-                markdown: None,
-                error: Some("disposed".to_owned()),
-                code: Some("disposed".to_owned()),
-            };
-        }
-        let title = label_or(
-            labels.as_ref().and_then(|l| l.title.as_deref()),
-            "导入知识包 (.kpack.tar.zst)",
-        );
-        let button = label_or(
-            labels.as_ref().and_then(|l| l.button_label.as_deref()),
-            "导入",
-        );
-        let filter_label = label_or(
-            labels.as_ref().and_then(|l| l.filter_label.as_deref()),
-            "知识包归档 (.kpack.tar.zst)",
-        );
-        let dialog = OpenDialog::files()
-            .title(title)
-            .button_label(button)
-            .filter(FileFilter::new(filter_label, ["zst"]));
-        let picked = match pick_paths(dialog).await {
-            Ok(Some(paths)) => paths.into_iter().next(),
-            Ok(None) => None,
-            Err(err) => {
-                return JsonReportResultJs {
-                    ok: false,
-                    report_json: None,
-                    markdown: None,
-                    error: Some(err),
-                    code: Some("dialog".to_owned()),
-                };
-            }
-        };
-        let Some(path) = picked else {
-            return JsonReportResultJs {
-                ok: true,
-                report_json: Some("{\"cancelled\":true}".to_owned()),
-                markdown: None,
-                error: None,
-                code: None,
-            };
-        };
-        let state = this.with(|p| p.app.state.clone());
-        let path_str = path.to_string_lossy().into_owned();
-        blocking(move || state.info_wiki_import_kpack(&path_str))
-            .await
-            .unwrap_or_else(|e| JsonReportResultJs {
-                ok: false,
-                report_json: None,
-                markdown: None,
-                error: Some(e.to_string()),
-                code: Some("internal".to_owned()),
-            })
+        bridge::info::info_wiki_import_kpack_dialog(this, labels).await
     }
 
     /// Removes a mounted or imported wiki pack (preserving user notes as `orphaned`).
@@ -5605,25 +2922,7 @@ impl Preview {
         this: Instance<Self>,
         pack_id: Option<String>,
     ) -> JsonReportResultJs {
-        if this.is_disposed() {
-            return JsonReportResultJs {
-                ok: false,
-                report_json: None,
-                markdown: None,
-                error: Some("disposed".to_owned()),
-                code: Some("disposed".to_owned()),
-            };
-        }
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.info_wiki_sync(pack_id.as_deref()))
-            .await
-            .unwrap_or_else(|e| JsonReportResultJs {
-                ok: false,
-                report_json: None,
-                markdown: None,
-                error: Some(e.to_string()),
-                code: Some("internal".to_owned()),
-            })
+        bridge::info::info_wiki_sync_async(this, pack_id).await
     }
 
     /// Returns the navigation tree for a mounted / installed wiki pack.
@@ -5690,18 +2989,5 @@ impl Preview {
     }
 }
 
-async fn open_in_external_editor(path: PathBuf) -> Result<(), String> {
-    let clean = xcpc_storage::strip_verbatim_prefix(&path);
-    if xcpc_app::open_path_in_default_app(&clean).is_ok() {
-        return Ok(());
-    }
-    reveal_path(clean).await
-}
-
-fn label_or<'a>(opt: Option<&'a str>, fallback: &'a str) -> &'a str {
-    opt.map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(fallback)
-}
 #[cfg(test)]
 mod tests;
