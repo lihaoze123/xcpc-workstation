@@ -1738,11 +1738,6 @@ impl AppController {
         self.state.training_practice()
     }
 
-    /// Scoped binding lookup for a single board contest (used by board and VP views).
-    pub fn training_contest_binding(&self, contest_id: String) -> JsonReportResultJs {
-        self.state.training_contest_binding(&contest_id)
-    }
-
     /// 笔记: the timeline (`{ query?, tag?, link?, limit? }`), tag counts and link names.
     pub fn notes_list(&self, req_json: String) -> JsonReportResultJs {
         self.state.notes_list(&req_json)
@@ -2621,11 +2616,6 @@ impl AppController {
     /// Progress of the wiki sync running now: `{ active, done, total }`.
     pub fn info_wiki_progress(&self) -> JsonReportResultJs {
         self.state.info_wiki_progress()
-    }
-
-    /// Imports a `.kpack.tar.zst` archive into `<dataDir>/wiki_packs/<pack_id>` and syncs it.
-    pub fn info_wiki_import_kpack(&self, path: String) -> JsonReportResultJs {
-        self.state.info_wiki_import_kpack(&path)
     }
 
     /// Removes a mounted or imported wiki pack (preserving user notes as `orphaned`).
