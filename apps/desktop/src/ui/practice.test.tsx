@@ -1,7 +1,17 @@
 import { describe, expect, open, test } from "nsh/test";
 import { languagePref, systemLocale } from "./i18n";
 import { formatStopwatch, verdictTone, type CaseResult } from "./practice/benchStore";
-import { capsuleLine, firstCompileError, formatLimits, headline, summaryParts, verdictState } from "./practice/miniWindow";
+import {
+  capsuleLine,
+  countCompileWarnings,
+  firstCompileError,
+  formatLimits,
+  headline,
+  isStandardChecker,
+  STANDARD_CHECKERS,
+  summaryParts,
+  verdictState,
+} from "./practice/miniWindow";
 import { firstDiffLine, splitLines } from "./practice/SampleList";
 import { keyLabel } from "./kit";
 import { detectLayoutPreset, LAYOUT_PRESETS, parsePorts } from "./practice/PracticeSettings";
@@ -70,6 +80,21 @@ describe("Phase 11C practice workbench helpers", () => {
       sub: "第 12 行  expected ';'",
     });
     expect(capsuleLine({ busy: false, done: 0, total: 2, runError: true, errorText: "找不到编译器" })).toEqual({ main: "无法评测", sub: "找不到编译器", error: true });
+
+    // Compile-only run (0 samples, ok): clear completion state in ResultArea and CapsuleRow.
+    const compileOnly = { ok: true, verdict: "NO_EXPECTED", sanitize: false, total_cases: 0, passed_cases: 0, max_cpu_time_ms: 0, max_memory_kib: 0, cases: [] };
+    expect(verdictState({ busy: false, runError: false, report: compileOnly })).toBe("ok");
+    expect(headline({ busy: false, done: 0, total: 0, runError: false, report: compileOnly })).toBe("编译通过");
+    expect(summaryParts(compileOnly, 0, false)).toEqual(["无样例"]);
+    expect(capsuleLine({ busy: false, done: 0, total: 0, runError: false, report: compileOnly })).toEqual({ main: "编译通过", sub: "无样例" });
+
+    // Warning counter & 9 standard checkers list.
+    expect(countCompileWarnings("")).toBe(0);
+    expect(countCompileWarnings("main.cpp:4:9: warning: unused variable 'x'\nmain.cpp:7:1: warning: control reaches end\n")).toBe(2);
+    expect(countCompileWarnings("ld: warning: something\n")).toBe(1);
+    expect(STANDARD_CHECKERS).toEqual(["wcmp", "ncmp", "fcmp", "lcmp", "rcmp4", "rcmp6", "rcmp9", "yesno", "nyesno"]);
+    for (const c of STANDARD_CHECKERS) expect(isStandardChecker(c)).toBe(true);
+    expect(isStandardChecker("checker.cpp")).toBe(false);
 
     // Stress testing states in the mini-window result header & capsule.
     const stressPass = {
@@ -366,7 +391,7 @@ describe("Phase 11C practice window (headless)", () => {
     expect(app.texts()).toContain("运行出错");
   });
 
-  test("without samples (D4): shows empty prompt instead of blank editor, and disables 评测 in expanded and capsule modes", async () => {
+  test("without samples: keeps 评测 enabled for compile-only runs and displays compile-only completion", async () => {
     const app = await open("./practiceBenchHarness.tsx", { width: 420, height: 900, platform: "linux" });
     await app.waitFor("id:bench-mini");
     await app.press("id:harness-no-samples");
@@ -375,19 +400,56 @@ describe("Phase 11C practice window (headless)", () => {
     expect(app.texts()).toContain("还没有样例");
     expect(app.texts()).toContain("添加样例");
     expect(app.texts()).toContain("也可以用浏览器接题");
-    expect(app.enabled("id:bench-run")).toBe(false);
+    expect(app.enabled("id:bench-run")).toBe(true);
 
-    // Capsule mode also disables 评测 when no samples exist.
+    // Capsule mode also keeps 评测 enabled when no samples exist.
     await app.press("id:bench-compact");
     await app.waitFor("id:bench-capsule");
     expect(app.texts()).toContain("还没有样例");
-    expect(app.enabled("id:bench-run")).toBe(false);
+    expect(app.enabled("id:bench-run")).toBe(true);
 
-    // Expanding and pressing 添加样例 opens the inline editor on demand.
+    // Compile-only completion state appears in both capsule and expanded modes.
+    await app.press("id:harness-compile-only-ok");
+    await app.waitUntil(() => app.texts().includes("编译通过"));
+    expect(app.texts()).toContain("无样例");
+    expect(app.texts()).toContain("ok");
+
+    // Expanding shows the compile-only completion state and lets users add samples on demand.
     await app.press("id:bench-capsule-expand");
     await app.waitFor("id:bench-samples-empty");
+    expect(app.texts()).toContain("编译通过");
+    expect(app.texts()).toContain("无样例");
     await app.press("id:bench-add-sample");
     await app.waitFor("id:bench-new-sample-input");
+  });
+
+  test("passing build with compiler warnings shows collapsible warning block with relativized paths", async () => {
+    const app = await open("./practiceBenchHarness.tsx", { width: 420, height: 900, platform: "linux" });
+    await app.waitFor("id:bench-mini");
+    // Clean build has no warning block.
+    expect(app.shows("id:bench-compile-warnings")).toBe(false);
+
+    // Passing build with warnings renders collapsed toggle with count.
+    await app.press("id:harness-compile-warnings");
+    await app.waitFor("id:bench-compile-warnings");
+    expect(app.texts()).toContain("编译警告（2）");
+    expect(app.shows("id:bench-compile-warnings-body")).toBe(false);
+
+    // Expanding shows problem-relative warning lines.
+    await app.press("id:bench-compile-warnings-toggle");
+    await app.waitFor("id:bench-compile-warnings-body");
+    const expandedTexts = app.texts();
+    expect(expandedTexts.some((x) => x.includes("main.cpp:4:9: warning: unused variable"))).toBe(true);
+    expect(expandedTexts.some((x) => x.includes("/tmp/practice/cf/1999/A/main.cpp"))).toBe(false);
+
+    // Collapsing hides the body again.
+    await app.press("id:bench-compile-warnings-toggle");
+    await app.waitUntil(() => !app.shows("id:bench-compile-warnings-body"));
+
+    // Compile error replaces warnings with compile error area.
+    await app.press("id:harness-compile-error");
+    await app.waitFor("id:bench-compile-error");
+    expect(app.shows("id:bench-compile-warnings")).toBe(false);
   });
 
   test("the stopwatch counts and pauses in place, and the limits edit in place", async () => {
@@ -422,7 +484,7 @@ describe("Phase 11C practice window (headless)", () => {
     expect(app.texts()).toContain("已复制。没认全用到了哪些板子，所以展开了全部板子。");
   });
 
-  test("the more menu holds sanitize, checkers, auto-run and the problem page", async () => {
+  test("the more menu holds sanitize, all 9 standard checkers, custom checker modal, auto-run and the problem page", async () => {
     const app = await open("./practiceBenchHarness.tsx", { width: 420, height: 900, platform: "linux" });
     await app.waitFor("id:bench-more");
     await app.press("id:bench-more");
@@ -431,6 +493,27 @@ describe("Phase 11C practice window (headless)", () => {
     expect(texts.some((x) => x.includes("查看展开后的代码"))).toBe(true);
     expect(texts.some((x) => x.includes("越界"))).toBe(true);
     expect(texts.some((x) => x.includes("自动"))).toBe(true);
+    for (const checker of ["wcmp", "ncmp", "fcmp", "lcmp", "rcmp4", "rcmp6", "rcmp9", "yesno", "nyesno"]) {
+      expect(texts.some((x) => x.includes(`(${checker})`))).toBe(true);
+    }
+    expect(texts).toContain("自定义评测器…");
+
+    // Selecting Custom checker opens the modal; Reset button reflects whether a custom checker is active.
+    await app.press("text:自定义评测器…");
+    await app.waitFor("id:bench-custom-checker-modal");
+    expect(app.shows("id:bench-custom-checker-input")).toBe(true);
+    expect(app.enabled("id:bench-custom-checker-clear")).toBe(false);
+    await app.press("id:bench-custom-checker-close");
+    await app.waitUntil(() => !app.shows("id:bench-custom-checker-modal"));
+
+    await app.press("id:harness-custom-checker");
+    await app.press("id:bench-more");
+    await app.waitUntil(() => app.texts().includes("自定义评测器…"));
+    await app.press("text:自定义评测器…");
+    await app.waitFor("id:bench-custom-checker-modal");
+    expect(app.enabled("id:bench-custom-checker-clear")).toBe(true);
+    await app.press("id:bench-custom-checker-close");
+    await app.waitUntil(() => !app.shows("id:bench-custom-checker-modal"));
   });
 
   test("previewing expanded code shows lines, snippets and source in a modal", async () => {

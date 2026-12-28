@@ -168,7 +168,56 @@ pub struct PracticeMetaPatch {
     pub clear_compile_overrides: Option<bool>,
 }
 
-const CHECKERS: [&str; 5] = ["wcmp", "rcmp6", "ncmp", "lcmp", "yesno"];
+fn resolve_custom_checker_path(problem_dir: &Path, raw: &str) -> PathBuf {
+    let path = Path::new(raw);
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        problem_dir.join(path)
+    }
+}
+
+fn validate_practice_checker(problem_dir: &Path, raw: &str) -> Result<String, JsonReportResultJs> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(err_json("invalid_checker", "评测器名称或路径不能为空。"));
+    }
+    if xcpc_judge::is_standard_checker(trimmed) {
+        return Ok(trimmed.to_owned());
+    }
+    let resolved = resolve_custom_checker_path(problem_dir, trimmed);
+    let is_regular = std::fs::metadata(&resolved)
+        .map(|m| m.is_file())
+        .unwrap_or(false);
+    if !is_regular {
+        return Err(err_json(
+            "invalid_checker",
+            format!("找不到自定义评测器文件：{trimmed}"),
+        ));
+    }
+    Ok(trimmed.to_owned())
+}
+
+fn resolve_checker_for_run(problem_dir: &Path, raw: &str) -> Result<String, JsonReportResultJs> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok("wcmp".to_owned());
+    }
+    if xcpc_judge::is_standard_checker(trimmed) {
+        return Ok(trimmed.to_owned());
+    }
+    let resolved = resolve_custom_checker_path(problem_dir, trimmed);
+    let is_regular = std::fs::metadata(&resolved)
+        .map(|m| m.is_file())
+        .unwrap_or(false);
+    if !is_regular {
+        return Err(err_json(
+            "invalid_checker",
+            format!("找不到自定义评测器文件：{trimmed}"),
+        ));
+    }
+    Ok(resolved.to_string_lossy().into_owned())
+}
 
 /// The `training/logs.jsonl` key a practice `problem_key` maps to: lowercase, with local VP
 /// problems (`vp:<contest>/<label>`) under their board identity (`board:<contest>/<label>`).
@@ -1333,11 +1382,11 @@ impl State {
             Ok(m) => m,
             Err(e) => return storage_err(e),
         };
-        if let Some(c) = patch.checker.as_deref().map(str::trim) {
-            if !CHECKERS.contains(&c) {
-                return err_json("invalid_checker", format!("不支持的 checker：{c}"));
+        if let Some(c) = patch.checker.as_deref() {
+            match validate_practice_checker(&dir, c) {
+                Ok(valid) => meta.checker = valid,
+                Err(e) => return e,
             }
-            meta.checker = c.to_owned();
         }
         if let Some(tl) = patch.time_limit_ms.filter(|v| (1..=60_000).contains(v)) {
             meta.time_limit_ms = tl;
@@ -1449,12 +1498,16 @@ impl State {
         };
         let global = self.compile_defaults();
         let resolved = crate::prefs::resolve_compile_settings(None, Some(&meta), &global);
+        let checker = match resolve_checker_for_run(&dir, &meta.checker) {
+            Ok(c) => c,
+            Err(e) => return e,
+        };
         let samples_dir = dir.join("samples");
         let req = PracticeRunRequest {
             source_file: dir.join(meta.effective_source_file()),
             samples_dir: samples_dir.is_dir().then_some(samples_dir),
             inline_cases: Vec::<PracticeSampleCase>::new(),
-            checker: meta.checker.clone(),
+            checker,
             time_limit_ms: u64::from(meta.time_limit_ms),
             memory_limit_mb: u64::from(meta.memory_limit_mb),
             std: resolved.std,
@@ -1546,12 +1599,16 @@ impl State {
         };
         let global = self.compile_defaults();
         let resolved = crate::prefs::resolve_compile_settings(None, Some(&meta), &global);
+        let checker = match resolve_checker_for_run(&dir, &meta.checker) {
+            Ok(c) => c,
+            Err(e) => return e,
+        };
         let req = PracticeStressRequest {
             solution: dir.join(meta.effective_source_file()),
             brute: brute_path,
             generator: gen_path,
             gen_args: opts.gen_args.unwrap_or_default(),
-            checker: meta.checker.clone(),
+            checker,
             max_iterations: opts
                 .max_iterations
                 .unwrap_or(DEFAULT_STRESS_MAX_ITERATIONS)
@@ -2225,6 +2282,77 @@ mod tests {
         assert!(valid_sample_name("hack_2"));
         assert!(!valid_sample_name("../x"));
         assert!(!valid_sample_name(""));
+    }
+
+    #[test]
+    fn checker_validation_accepts_all_standard_and_custom_files_and_rejects_invalid() {
+        let tmp = tempfile::tempdir().unwrap();
+        let problem_dir = tmp.path().join("prob");
+        let sub_dir = problem_dir.join("sub");
+        std::fs::create_dir_all(&sub_dir).unwrap();
+        let rel_checker = problem_dir.join("checker.cpp");
+        std::fs::write(&rel_checker, "int main() { return 0; }\n").unwrap();
+        let abs_checker = tmp.path().join("external_checker.cpp");
+        std::fs::write(&abs_checker, "int main() { return 0; }\n").unwrap();
+
+        // All 9 bundled standard checkers are accepted and preserved as names.
+        for &name in xcpc_judge::STANDARD_CHECKERS {
+            assert_eq!(
+                validate_practice_checker(&problem_dir, name).unwrap(),
+                name,
+                "standard checker {name} must be accepted"
+            );
+            assert_eq!(
+                resolve_checker_for_run(&problem_dir, name).unwrap(),
+                name,
+                "standard checker {name} must stay a built-in name for run"
+            );
+        }
+
+        // Valid relative custom checker path is accepted and resolved against problem_dir on run.
+        assert_eq!(
+            validate_practice_checker(&problem_dir, "checker.cpp").unwrap(),
+            "checker.cpp"
+        );
+        assert_eq!(
+            resolve_checker_for_run(&problem_dir, "checker.cpp").unwrap(),
+            rel_checker.to_string_lossy()
+        );
+
+        // Valid absolute custom checker path is accepted and preserved on run.
+        let abs_str = abs_checker.to_string_lossy().into_owned();
+        assert_eq!(
+            validate_practice_checker(&problem_dir, &abs_str).unwrap(),
+            abs_str
+        );
+        assert_eq!(
+            resolve_checker_for_run(&problem_dir, &abs_str).unwrap(),
+            abs_str
+        );
+
+        // Nonexistent, empty, and directory paths are rejected with `invalid_checker`.
+        for bad in [
+            "",
+            "   ",
+            "nonexistent.cpp",
+            "sub",
+            &tmp.path().join("missing.cpp").to_string_lossy(),
+        ] {
+            let err = validate_practice_checker(&problem_dir, bad).unwrap_err();
+            assert!(!err.ok);
+            assert_eq!(
+                err.code.as_deref(),
+                Some("invalid_checker"),
+                "expected invalid_checker for {bad:?}"
+            );
+        }
+
+        // `resolve_checker_for_run` also rejects missing or directory custom checkers.
+        for bad in ["nonexistent.cpp", "sub"] {
+            let err = resolve_checker_for_run(&problem_dir, bad).unwrap_err();
+            assert!(!err.ok);
+            assert_eq!(err.code.as_deref(), Some("invalid_checker"));
+        }
     }
 
     #[test]

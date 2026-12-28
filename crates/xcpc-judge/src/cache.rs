@@ -91,6 +91,11 @@ impl JudgeCache {
         self.root.join("bin").join(format!("{key}.deps.json"))
     }
 
+    /// Path for the compiler stderr sidecar stored next to a cached compiled executable (Level 1).
+    pub fn binary_stderr_path(&self, key: &str) -> PathBuf {
+        self.root.join("bin").join(format!("{key}.stderr"))
+    }
+
     /// Path for an isolated sanitizer-compiled executable (never touches normal `bin/` cache).
     pub fn sanitizer_binary_path(&self, key: &str) -> PathBuf {
         let ext = if cfg!(windows) { ".exe" } else { "" };
@@ -106,6 +111,42 @@ impl JudgeCache {
             .join("sanitize")
             .join("bin")
             .join(format!("{key}.deps.json"))
+    }
+
+    /// Path for the compiler stderr sidecar stored next to an isolated sanitizer executable.
+    pub fn sanitizer_binary_stderr_path(&self, key: &str) -> PathBuf {
+        self.root
+            .join("sanitize")
+            .join("bin")
+            .join(format!("{key}.stderr"))
+    }
+
+    /// Reads a cached compiler stderr sidecar, returning an empty string when absent or unreadable.
+    pub fn get_binary_stderr(&self, key: &str, use_sanitizer_dir: bool) -> String {
+        let path = if use_sanitizer_dir {
+            self.sanitizer_binary_stderr_path(key)
+        } else {
+            self.binary_stderr_path(key)
+        };
+        match fs::read(path) {
+            Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+            Err(_) => String::new(),
+        }
+    }
+
+    /// Stores compiler stderr atomically in a `.stderr` sidecar next to the cached binary.
+    pub fn put_binary_stderr(
+        &self,
+        key: &str,
+        use_sanitizer_dir: bool,
+        stderr: &str,
+    ) -> Result<()> {
+        let path = if use_sanitizer_dir {
+            self.sanitizer_binary_stderr_path(key)
+        } else {
+            self.binary_stderr_path(key)
+        };
+        write_atomic(&path, stderr.as_bytes())
     }
 
     /// Reads a cached dependency manifest, returning `None` on miss or corrupt JSON.

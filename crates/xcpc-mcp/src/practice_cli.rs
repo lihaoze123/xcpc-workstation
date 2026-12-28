@@ -344,6 +344,23 @@ fn print_case_result(case: &PracticeCaseResult) {
     print_stderr_block(&case.stderr);
 }
 
+fn write_compile_stderr_human(err: &mut impl std::io::Write, report: &PracticeRunReport) {
+    if let Some(compile_err) = &report.compile_error {
+        if !compile_err.stderr.trim().is_empty() {
+            let _ = writeln!(err, "{}", compile_err.stderr.trim_end());
+        } else if !compile_err.diagnostics.is_empty() {
+            for d in &compile_err.diagnostics {
+                let _ = writeln!(err, "{}: {}", d.severity, d.message);
+            }
+        }
+        return;
+    }
+
+    if !report.compile_stderr.trim().is_empty() {
+        let _ = writeln!(err, "{}", report.compile_stderr.trim_end());
+    }
+}
+
 fn print_run_report_human(
     report: &PracticeRunReport,
     bundled_copied: bool,
@@ -378,14 +395,11 @@ fn print_run_report_human(
         compile_status,
     );
 
-    if let Some(err) = &report.compile_error {
-        if !err.stderr.trim().is_empty() {
-            eprintln!("{}", err.stderr.trim_end());
-        } else if !err.diagnostics.is_empty() {
-            for d in &err.diagnostics {
-                eprintln!("{}: {}", d.severity, d.message);
-            }
-        }
+    let mut stderr_lock = std::io::stderr().lock();
+    write_compile_stderr_human(&mut stderr_lock, report);
+    drop(stderr_lock);
+
+    if report.compile_error.is_some() {
         return;
     }
 
@@ -1171,5 +1185,61 @@ pub(crate) fn run_practice(cli: &Cli, action: &PracticeCommand) -> Result<ExitCo
 
             Ok(ExitCode::SUCCESS)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use xcpc_judge::{CompilerKind, CppStd, DetectedCompiler};
+
+    fn sample_report(compile_stderr: &str) -> PracticeRunReport {
+        PracticeRunReport {
+            source_file: "main.cpp".to_owned(),
+            compiler: DetectedCompiler {
+                kind: CompilerKind::Gpp,
+                name: "g++".to_owned(),
+                path: "/usr/bin/g++".to_owned(),
+                version: "13.3.0".to_owned(),
+                target: "x86_64-linux-gnu".to_owned(),
+            },
+            std: CppStd::Cpp20,
+            define_local: true,
+            sanitize: false,
+            checker: "wcmp".to_owned(),
+            ok: true,
+            verdict: PracticeCaseVerdict::AC,
+            compile_cache_hit: false,
+            pch_hit: false,
+            compile_time_ms: 120,
+            compile_stderr: compile_stderr.to_owned(),
+            compile_error: None,
+            total_cases: 1,
+            passed_cases: 1,
+            max_cpu_time_ms: 10,
+            max_memory_kib: 1024,
+            cases: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn cli_prints_passing_build_warnings_to_stderr_and_omits_when_clean() {
+        let with_warnings = sample_report("main.cpp:4:9: warning: unused variable 'x'\n");
+        let mut buf = Vec::new();
+        write_compile_stderr_human(&mut buf, &with_warnings);
+        assert_eq!(
+            String::from_utf8(buf).unwrap(),
+            "main.cpp:4:9: warning: unused variable 'x'\n"
+        );
+
+        let clean = sample_report("");
+        let mut clean_buf = Vec::new();
+        write_compile_stderr_human(&mut clean_buf, &clean);
+        assert!(clean_buf.is_empty());
+
+        let whitespace_only = sample_report("   \n\t\n");
+        let mut ws_buf = Vec::new();
+        write_compile_stderr_human(&mut ws_buf, &whitespace_only);
+        assert!(ws_buf.is_empty());
     }
 }

@@ -96,7 +96,11 @@ const MIN_EXPANDED_H = 420;
 const MIN_W = 320;
 /** No width limit while the height is locked in the capsule. */
 const MAX_W = 100000;
-const CHECKERS = ["wcmp", "rcmp6", "ncmp", "lcmp", "yesno"] as const;
+export const STANDARD_CHECKERS = ["wcmp", "ncmp", "fcmp", "lcmp", "rcmp4", "rcmp6", "rcmp9", "yesno", "nyesno"] as const;
+
+export function isStandardChecker(checker: string | undefined): boolean {
+  return Boolean(checker && (STANDARD_CHECKERS as readonly string[]).includes(checker));
+}
 /** The result area's fixed height (M3): two lines, never shifting. */
 const RESULT_H = 56;
 /** The bottom bar's fixed height. */
@@ -227,7 +231,10 @@ export function verdictState(state: { busy: boolean; runError: boolean; report?:
   const r = state.report;
   if (!r) return "idle";
   if (r.compile_error) return "ce";
-  if (r.ok) return r.verdict === "NO_EXPECTED" ? "idle" : "ok";
+  if (r.ok) {
+    if (r.total_cases === 0) return "ok";
+    return r.verdict === "NO_EXPECTED" ? "idle" : "ok";
+  }
   return "bad";
 }
 
@@ -268,7 +275,10 @@ export function headline(state: {
   const r = state.report;
   if (!r) return state.total === 0 ? t("bench.noSamples") : t("bench.notRun");
   if (r.compile_error) return t("bench.compileError");
-  if (r.ok) return r.verdict === "NO_EXPECTED" ? t("bench.ranDone") : t("bench.allPassed");
+  if (r.ok) {
+    if (r.total_cases === 0) return t("bench.compiledOk");
+    return r.verdict === "NO_EXPECTED" ? t("bench.ranDone") : t("bench.allPassed");
+  }
   return t("bench.passed", { passed: r.passed_cases, total: r.total_cases });
 }
 
@@ -302,7 +312,10 @@ export function capsuleLine(state: {
   const r = state.report;
   if (!r) return state.total > 0 ? { main, sub: t("bench.sampleCount", { count: state.total }) } : { main };
   if (r.compile_error) return { main, sub: firstCompileError(r.compile_error.stderr || r.compile_stderr || r.compile_error.message || "") || undefined };
-  if (r.ok) return { main, sub: r.verdict === "NO_EXPECTED" ? undefined : t("bench.slowest", { time: `${r.max_cpu_time_ms}ms` }) };
+  if (r.ok) {
+    if (r.total_cases === 0) return { main, sub: t("bench.compileOnlySummary") };
+    return { main, sub: r.verdict === "NO_EXPECTED" ? undefined : t("bench.slowest", { time: `${r.max_cpu_time_ms}ms` }) };
+  }
   return { main: summaryParts(r, state.total, false)[0] || main };
 }
 
@@ -338,10 +351,13 @@ export function summaryParts(report: RunReport | undefined, sampleCount: number,
     }
     return [`${stressReport.elapsed_ms}ms`];
   }
-  if (sampleCount === 0 && !report?.compile_error) return [];
-  if (!report) return [t("bench.sampleCount", { count: sampleCount }), t("bench.idleRunHint", { keys: keyLabel("mod+enter") })];
+  if (!report) {
+    if (sampleCount === 0) return [];
+    return [t("bench.sampleCount", { count: sampleCount }), t("bench.idleRunHint", { keys: keyLabel("mod+enter") })];
+  }
   if (report.compile_error) return [firstCompileError(report.compile_error.stderr || report.compile_stderr || report.compile_error.message || "")];
   if (report.ok) {
+    if (report.total_cases === 0) return [t("bench.compileOnlySummary")];
     const mem = formatMemoryMb(report.max_memory_kib);
     return [t("bench.slowest", { time: `${report.max_cpu_time_ms}ms` }), ...(mem ? [t("bench.peak", { mem })] : [])];
   }
@@ -569,28 +585,26 @@ function ProblemStrip() {
   );
 }
 
-/** 评测, or 停止 while judging; one width either way. Secondary/disabled when no samples exist (D4) or no compiler can be found. */
+/** 评测, or 停止 while judging; one width either way. Blocked only on toolchain error or an active run. */
 function RunButton() {
   const running = () => benchBusy() !== undefined;
   const noSamples = () => (benchDetail()?.samples.length ?? 0) === 0;
-  const blocked = () => !running() && (noSamples() || isToolchainError(benchError()?.code));
+  const blocked = () => !running() && isToolchainError(benchError()?.code);
   return (
     <If
       when={running()}
       else={
         <Btn
           testID="bench-run"
-          variant={noSamples() ? "outline" : "primary"}
+          variant="primary"
           icon="play"
           label={t("bench.run")}
           disabled={blocked()}
           onPress={() => void runBench(false)}
           tooltip={
-            noSamples()
-              ? tip(t("bench.noSamples"))
-              : blocked()
-                ? tip(benchError()?.text ?? "")
-                : tip(t("bench.run"), "mod+enter")
+            blocked()
+              ? tip(benchError()?.text ?? "")
+              : tip(noSamples() ? t("bench.compileOnlyRun") : t("bench.run"), "mod+enter")
           }
           style={{ width: RUN_W }}
         />
@@ -701,6 +715,46 @@ export function relativizeCompilePaths(stderr: string, problemDir: string | unde
   if (!trimmed) return stderr;
   const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/[\\/]/g, "[\\\\/]");
   return stderr.replace(new RegExp(`${escaped}[\\\\/]`, "g"), "");
+}
+
+/** Counts compiler warning diagnostics in stderr, falling back to non-empty line count. */
+export function countCompileWarnings(stderr: string): number {
+  const lines = splitLines(stderr);
+  if (lines.length === 0) return 0;
+  const diagCount = lines.filter((line) => /:\d+:(?:\d+:)?\s*warning:/i.test(line)).length;
+  return diagCount > 0 ? diagCount : lines.length;
+}
+
+/** Compact collapsible compiler warnings under the result area on passing builds. */
+function CompileWarningsArea(props: { onBeforeLayoutChange?: () => void }) {
+  const open = signal(false);
+  const rawText = () => benchReport()?.compile_stderr ?? "";
+  const displayText = () => relativizeCompilePaths(rawText(), benchDetail()?.dir);
+  const warningCount = () => countCompileWarnings(rawText());
+  return (
+    <View testID="bench-compile-warnings" class="border-b border-border" style={{ paddingHorizontal: SPACE[12], paddingVertical: SPACE[8], gap: SPACE[6] }}>
+      <View
+        testID="bench-compile-warnings-toggle"
+        onPress={() => {
+          props.onBeforeLayoutChange?.();
+          open.set(!open());
+        }}
+        class={`hover:bg-muted ${FOCUS_RING}`}
+        style={{ height: CONTROL.sm, alignSelf: "flex-start", paddingHorizontal: SPACE[4], marginLeft: -SPACE[4], borderRadius: RADIUS.xs, flexDirection: "row", alignItems: "center", gap: SPACE[4], ...colorTransition() }}
+      >
+        <Icon name={open() ? "chevronDown" : "chevronRight"} size="sm" tone="muted-foreground" />
+        <Text style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], numberOfLines: 1 }} class="text-secondary-foreground">
+          {t("bench.compileWarningsCount", { count: warningCount() })}
+        </Text>
+      </View>
+      <If when={open()}>
+        <View testID="bench-compile-warnings-body" class="group bg-muted" style={{ borderRadius: RADIUS.sm, paddingHorizontal: SPACE[8], paddingBottom: SPACE[6] }}>
+          <BlockLabel label={t("bench.compileWarnings")} text={rawText()} testID="bench-compile-warnings" />
+          <CodeLines lines={splitLines(displayText())} testID="bench-compile-warnings-text" onBeforeLayoutChange={props.onBeforeLayoutChange} />
+        </View>
+      </If>
+    </View>
+  );
 }
 
 /** The compiler's output under the result area (M7): gone as soon as the next judge starts. */
@@ -967,7 +1021,12 @@ function BottomBar(props: { onCopy: () => void; copied: boolean }) {
     { id: "asan", label: t("bench.runSanitized"), icon: "shieldCheck", disabled: running() },
     { id: "stress", label: t("bench.stress.run"), icon: "scale", disabled: running() },
     { separator: true, id: "s2" },
-    ...CHECKERS.map((c) => ({ id: `checker:${c}`, label: t(`bench.checker.${c}`), checked: benchDetail()?.meta.checker === c })),
+    ...STANDARD_CHECKERS.map((c) => ({ id: `checker:${c}`, label: t(`bench.checker.${c}`), checked: benchDetail()?.meta.checker === c })),
+    {
+      id: "checker-custom",
+      label: t("bench.checker.custom"),
+      checked: Boolean(benchDetail()?.meta.checker && !isStandardChecker(benchDetail()?.meta.checker)),
+    },
     { separator: true, id: "s3" },
     { id: "auto", label: t("bench.autoRun"), checked: benchAutoRun() },
     { separator: true, id: "s4" },
@@ -1041,6 +1100,8 @@ function BottomBar(props: { onCopy: () => void; copied: boolean }) {
             if (dir) void preview.revealInFolder?.(dir);
           } else if (id === "remove") {
             setBenchStatus("clear");
+          } else if (id === "checker-custom") {
+            openCustomCheckerModal();
           } else if (id.startsWith("checker:")) setChecker(id.slice("checker:".length));
         }}
         trigger={<IconBtn testID="bench-more" icon="ellipsis" tooltip={tip(t("bench.more"))} />}
@@ -1053,6 +1114,104 @@ const compileFlagsModalOpen = signal(false);
 
 function openCompileFlagsModal() {
   compileFlagsModalOpen.set(true);
+}
+
+const customCheckerModalOpen = signal(false);
+const customCheckerDraft = signal<string>("");
+const customCheckerInvalid = signal<boolean>(false);
+
+export function openCustomCheckerModal() {
+  const cur = untracked(benchDetail)?.meta.checker ?? "";
+  customCheckerDraft.set(isStandardChecker(cur) ? "" : cur);
+  customCheckerInvalid.set(false);
+  customCheckerModalOpen.set(true);
+}
+
+function CustomCheckerModal() {
+  const hasCustomChecker = () => {
+    const cur = benchDetail()?.meta.checker ?? "";
+    return cur.length > 0 && !isStandardChecker(cur);
+  };
+
+  const save = () => {
+    const trimmed = customCheckerDraft().trim();
+    const target = trimmed.length === 0 ? "wcmp" : trimmed;
+    const res = setChecker(target, { silent: true });
+    if (!res.ok) {
+      customCheckerInvalid.set(true);
+      return;
+    }
+    customCheckerInvalid.set(false);
+    customCheckerModalOpen.set(false);
+  };
+
+  const clear = () => {
+    const res = setChecker("wcmp", { silent: true });
+    if (res.ok) {
+      customCheckerInvalid.set(false);
+      customCheckerModalOpen.set(false);
+    }
+  };
+
+  return (
+    <Modal open={customCheckerModalOpen()} onClose={() => customCheckerModalOpen.set(false)} width={320} testID="bench-custom-checker-modal">
+      <View style={{ padding: SPACE[16], gap: SPACE[12] }}>
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: SPACE[8] }}>
+          <Text style={{ ...TYPE.body, fontWeight: FONT_WEIGHT.semibold, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-foreground">
+            {t("bench.checker.customTitle")}
+          </Text>
+          <IconBtn
+            testID="bench-custom-checker-close"
+            icon="x"
+            size="sm"
+            tone="muted-foreground"
+            tooltip={tip(t("common.close"), "escape")}
+            onPress={() => customCheckerModalOpen.set(false)}
+          />
+        </View>
+        <View style={{ gap: SPACE[6] }}>
+          <Text style={{ ...TYPE.caption }} class="text-secondary-foreground">
+            {t("bench.checker.customHint")}
+          </Text>
+          <Input
+            testID="bench-custom-checker-input"
+            value={customCheckerDraft()}
+            placeholder={t("bench.checker.customPlaceholder")}
+            autoCapitalize="none"
+            autoCorrect={false}
+            onChange={(e) => {
+              customCheckerDraft.set(e.value);
+              customCheckerInvalid.set(false);
+            }}
+            onSubmit={save}
+            class="bg-muted border border-border text-foreground focus:ring-1 focus:ring-inset focus:ring-ring"
+            style={{ height: CONTROL.md, borderRadius: RADIUS.sm, paddingHorizontal: SPACE[8], ...TYPE.caption, fontFamily: MONO }}
+          />
+        </View>
+        <If when={customCheckerInvalid()}>
+          <Text testID="bench-custom-checker-invalid" style={{ ...TYPE.caption }} class="text-destructive">
+            {t("bench.checker.customInvalid")}
+          </Text>
+        </If>
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: SPACE[8] }}>
+          <Btn
+            testID="bench-custom-checker-clear"
+            label={t("bench.checker.customClear")}
+            variant="ghost"
+            disabled={!hasCustomChecker()}
+            onPress={clear}
+          />
+          <Btn
+            testID="bench-custom-checker-save"
+            label={t("bench.checker.customSave")}
+            variant="outline"
+            style={{ minWidth: 68 }}
+            onPress={save}
+          />
+        </View>
+      </View>
+    </Modal>
+  );
 }
 
 function CompileFlagsModal() {
@@ -1321,7 +1480,9 @@ export function BenchMiniContent() {
   // Bound here so they work in the capsule too.
   keymap.bind({
     "mod+enter": () => {
-      if ((benchDetail()?.samples.length ?? 0) > 0) void runBench(false);
+      if (benchDetail() && benchBusy() === undefined && !isToolchainError(benchError()?.code)) {
+        void runBench(false);
+      }
     },
     "mod+shift+c": copy,
     "ctrl+tab": () => stepProblem(1),
@@ -1388,6 +1549,9 @@ export function BenchMiniContent() {
                 <If when={(benchStressReport()?.compile_error || benchReport()?.compile_error) && !benchBusy() && !benchError()?.run}>
                   <CompileErrorArea onBeforeLayoutChange={animatePanel} />
                 </If>
+                <If when={!benchStressReport() && !benchReport()?.compile_error && !benchBusy() && !benchError()?.run && (benchReport()?.compile_stderr ?? "").trim().length > 0}>
+                  <CompileWarningsArea onBeforeLayoutChange={animatePanel} />
+                </If>
                 <If when={benchStressSetupOpen() && !benchBusy()}>
                   <StressSetupArea />
                 </If>
@@ -1402,6 +1566,7 @@ export function BenchMiniContent() {
         </If>
         <BundledCodeModal />
         <CompileFlagsModal />
+        <CustomCheckerModal />
       </If>
     </View>
   );

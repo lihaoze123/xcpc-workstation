@@ -500,13 +500,14 @@ fn compile_practice_cpp_with(
         cache.binary_path(&key)
     };
     if bin_path.is_file() {
+        let stderr = cache.get_binary_stderr(&key, opts.sanitize);
         return Ok(Ok(PracticeCompileResult {
             binary_path: bin_path,
             binary_hash: key,
             cache_hit: true,
             pch_hit,
             pch_include_dir,
-            stderr: String::new(),
+            stderr,
             compile_time_ms: start.elapsed().as_millis() as u64,
             compiler: compiler.clone(),
         }));
@@ -567,6 +568,8 @@ fn compile_practice_cpp_with(
         }
         let _ = fs::remove_file(&tmp_out);
     }
+
+    let _ = cache.put_binary_stderr(&key, opts.sanitize, &stderr);
 
     Ok(Ok(PracticeCompileResult {
         binary_path: bin_path,
@@ -2358,6 +2361,66 @@ int main() {
             run_rep.ok,
             "expected AC with -DCUSTOM_MAGIC=42: {run_rep:?}"
         );
+    }
+
+    #[test]
+    fn compile_stderr_sidecar_persists_across_cache_hits_and_tolerates_missing_sidecar() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache_dir = tmp.path().join("cache");
+        let src = write_file(
+            tmp.path(),
+            "warn.cpp",
+            r#"
+#include <iostream>
+int main() {
+    int unused_var = 42;
+    std::cout << "ok\n";
+    return 0;
+}
+"#,
+        );
+
+        for sanitize in [false, true] {
+            let opts = PracticeCompileOptions {
+                use_pch: false,
+                sanitize,
+                extra_flags: vec!["-Wall".to_owned()],
+                cache_dir: Some(cache_dir.clone()),
+                pch_cache_root: Some(cache_dir.clone()),
+                ..PracticeCompileOptions::for_source(&src)
+            };
+
+            let fresh = compile_practice_cpp(&opts).unwrap().unwrap();
+            assert!(!fresh.cache_hit);
+            assert!(
+                fresh.stderr.contains("unused_var"),
+                "fresh compile (sanitize={sanitize}) should capture warning stderr, got: {:?}",
+                fresh.stderr
+            );
+
+            let cache = JudgeCache::open(&cache_dir).unwrap();
+            let sidecar = if sanitize {
+                cache.sanitizer_binary_stderr_path(&fresh.binary_hash)
+            } else {
+                cache.binary_stderr_path(&fresh.binary_hash)
+            };
+            assert!(
+                sidecar.is_file(),
+                "expected .stderr sidecar at {}",
+                sidecar.display()
+            );
+
+            // Second compile hits binary cache and returns the persisted warnings.
+            let hit = compile_practice_cpp(&opts).unwrap().unwrap();
+            assert!(hit.cache_hit);
+            assert_eq!(hit.stderr, fresh.stderr);
+
+            // Pre-existing cached binary without a .stderr sidecar falls back to empty stderr.
+            fs::remove_file(&sidecar).unwrap();
+            let legacy_hit = compile_practice_cpp(&opts).unwrap().unwrap();
+            assert!(legacy_hit.cache_hit);
+            assert!(legacy_hit.stderr.is_empty());
+        }
     }
 
     #[test]

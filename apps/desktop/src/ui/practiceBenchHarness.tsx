@@ -23,6 +23,7 @@ import {
 } from "./practice/benchStore";
 import { BenchMiniContent, benchVerdict } from "./practice/miniWindow";
 import { setAppearanceMode } from "./theme";
+import { SPACE } from "./tokens";
 import { ToastHost } from "./Toast";
 
 languagePref.set("zh-CN");
@@ -93,6 +94,7 @@ benchStatuses.set(new Map([["codeforces:1999a", "todo"]]));
 export default function PracticeBenchHarness() {
   return (
     <View style={{ flex: 1 }} class="bg-card">
+      <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: SPACE[6] }}>
       <Text testID="harness-verdict">{benchVerdict()}</Text>
       <View testID="harness-no-compiler" onPress={() => benchError.set({ text: "没有找到 C++ 编译器（g++ 或 clang++）。请安装后重试。", code: "no_compiler", run: true })}>
         <Text>no compiler</Text>
@@ -205,6 +207,53 @@ export default function PracticeBenchHarness() {
         <Text>no samples</Text>
       </View>
       <View
+        testID="harness-compile-only-ok"
+        onPress={() => {
+          const d = benchDetail();
+          if (!d) return;
+          benchDetail.set({ ...d, samples: [], sample_count: 0 });
+          benchReport.set({
+            ok: true,
+            verdict: "NO_EXPECTED",
+            sanitize: false,
+            total_cases: 0,
+            passed_cases: 0,
+            max_cpu_time_ms: 0,
+            max_memory_kib: 0,
+            cases: [],
+          });
+        }}
+      >
+        <Text>compile only ok</Text>
+      </View>
+      <View
+        testID="harness-compile-warnings"
+        onPress={() =>
+          benchReport.set({
+            ...report,
+            ok: true,
+            verdict: "AC",
+            passed_cases: 2,
+            compile_error: null,
+            compile_stderr:
+              "/tmp/practice/cf/1999/A/main.cpp:4:9: warning: unused variable 'x' [-Wunused-variable]\n/tmp/practice/cf/1999/A/main.cpp:6:5: warning: comparison of integer expressions [-Wsign-compare]\n",
+            cases: report.cases.map((c) => ({ ...c, verdict: "AC", stdout: c.expected ?? "" })),
+          })
+        }
+      >
+        <Text>compile warnings</Text>
+      </View>
+      <View
+        testID="harness-custom-checker"
+        onPress={() => {
+          const d = benchDetail();
+          if (!d) return;
+          benchDetail.set({ ...d, meta: { ...d.meta, checker: "checker.cpp" } });
+        }}
+      >
+        <Text>custom checker</Text>
+      </View>
+      <View
         testID="harness-tick"
         onPress={() => {
           startStopwatch();
@@ -212,6 +261,7 @@ export default function PracticeBenchHarness() {
         }}
       >
         <Text>tick</Text>
+      </View>
       </View>
       <View style={{ flex: 1, width: 360 }}>
         <BenchMiniContent />
