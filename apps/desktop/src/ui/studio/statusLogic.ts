@@ -15,6 +15,8 @@ export interface ProblemStatusInput {
   running: boolean;
   /** The running check is a memory check. */
   memoryCheck?: boolean;
+  /** The running check is a package stress test. */
+  stressCheck?: boolean;
   progress?: { done: number; total: number };
   compilerMissing: boolean;
   status: { kind: SingleStatusKind; issueCount: number };
@@ -41,11 +43,15 @@ export function problemStatusModel(input: ProblemStatusInput, actions: ProblemSt
     const p = input.progress;
     return {
       mark: "running",
-      label: input.memoryCheck
-        ? t("status.memoryChecking")
-        : p && p.total > 0
-          ? t("status.checkingProgress", { done: p.done, total: p.total })
-          : t("status.checking"),
+      label: input.stressCheck
+        ? p && p.total > 0
+          ? t("status.stressingProgress", { done: Math.min(p.done, p.total), total: p.total })
+          : t("status.stressing")
+        : input.memoryCheck
+          ? t("status.memoryChecking")
+          : p && p.total > 0
+            ? t("status.checkingProgress", { done: p.done, total: p.total })
+            : t("status.checking"),
       items: [],
       reminders: [],
     };

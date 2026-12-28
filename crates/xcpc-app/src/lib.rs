@@ -1154,6 +1154,19 @@ impl AppController {
             .start_package_build(&slug, &mode, tests, solutions, contest_id)
     }
 
+    pub fn start_package_stress(
+        &self,
+        slug: String,
+        generator: String,
+        args: String,
+        solutions: Option<Vec<String>>,
+        max_iter: Option<u32>,
+        timeout_secs: Option<u64>,
+    ) -> ActionResult {
+        self.state
+            .start_package_stress(&slug, &generator, &args, solutions, max_iter, timeout_secs)
+    }
+
     /// Signals cancellation to the currently running background package build, if any.
     pub fn cancel_package_build(&self) -> ActionResult {
         self.state.cancel_package_build()
@@ -1899,6 +1912,20 @@ impl AppController {
 
     pub fn practice_run_progress(&self) -> u32 {
         self.state.practice_run_progress()
+    }
+
+    pub fn practice_stress_init(&self, dir: String) -> JsonReportResultJs {
+        self.state.practice_stress_init(&dir)
+    }
+
+    pub fn practice_save_stress_sample(
+        &self,
+        dir: String,
+        input: String,
+        expected: String,
+    ) -> JsonReportResultJs {
+        self.state
+            .practice_save_stress_sample(&dir, &input, &expected)
     }
 
     pub fn practice_bundle(&self, dir: String) -> JsonReportResultJs {
