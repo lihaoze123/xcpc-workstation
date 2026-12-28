@@ -70,7 +70,7 @@ pub use db::{
 };
 pub use declarative::{
     DeclarativeExtractSpec, DeclarativeFeedSpec, DeclarativeMode, MAX_DECLARATIVE_ITEMS,
-    extract_declarative_items, parse_declarative_descriptor, validate_declarative_spec,
+    extract_declarative_items, validate_declarative_spec,
 };
 pub use error::{InfoError, Result};
 pub use favicon::{FaviconStore, IconData, IconRequest, load_bundled_icon, normalize_icon};

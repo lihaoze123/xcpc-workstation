@@ -874,35 +874,6 @@ impl State {
         })
     }
 
-    /// 设置 → 做题: where Codeforces 1999 A would land under the contest path `template`
-    /// (`{platform}/{contest}/{index}`), or why the template is not usable.
-    pub fn practice_path_example(&self, template: &str) -> JsonReportResultJs {
-        let mut config = self.practice_config();
-        let trimmed = template.trim();
-        config.path_template_contest = trimmed.to_owned();
-        if let Err(msg) = xcpc_storage::validate_practice_path_template(
-            xcpc_storage::PracticeTargetKind::Contest,
-            trimmed,
-        ) {
-            return err_json("invalid_template", msg);
-        }
-        let target = xcpc_storage::parse_practice_target("cf:1999A");
-        let rel = match xcpc_storage::render_practice_rel_path_titled(
-            &config,
-            &target,
-            Some("A+B Again?"),
-        ) {
-            Ok(r) => r,
-            Err(e) => return err_json("invalid_template", format_template_error(&e)),
-        };
-        let root = self
-            .practice_root()
-            .unwrap_or_else(|| config.resolve_root_dir(None));
-        let mut path = root.join(rel).to_string_lossy().into_owned();
-        path.push(std::path::MAIN_SEPARATOR);
-        ok_json(&serde_json::json!({ "path": path }))
-    }
-
     /// 设置 → 做题: previews all three path templates (`contest`, `single`, `vp`) and the
     /// default source filename template together with draft `platform_aliases`.
     pub fn practice_path_preview(&self, req_json: &str) -> JsonReportResultJs {

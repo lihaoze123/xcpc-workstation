@@ -8,8 +8,8 @@ use crate::encoding::decode_bytes;
 use crate::error::{InfoError, Result};
 use crate::model::{ContentFormat, DEFAULT_TTL_SECONDS, FeedItemInput, LocalizedText};
 use crate::security::{
-    MAX_DECLARATIVE_DESCRIPTOR_BYTES, MAX_DECLARATIVE_RESPONSE_BYTES, check_payload_size,
-    resolve_and_validate_external_url, validate_source_url,
+    MAX_DECLARATIVE_RESPONSE_BYTES, check_payload_size, resolve_and_validate_external_url,
+    validate_source_url,
 };
 
 pub const MAX_DECLARATIVE_ITEMS: usize = 100;
@@ -49,36 +49,6 @@ pub struct DeclarativeFeedSpec {
 
 fn default_ttl() -> i64 {
     DEFAULT_TTL_SECONDS
-}
-
-/// Parse and statically validate a Tier-2 declarative feed descriptor (TOML or JSON, <= 256 KiB).
-pub fn parse_declarative_descriptor(
-    bytes: &[u8],
-    hint_ext: Option<&str>,
-) -> Result<DeclarativeFeedSpec> {
-    check_payload_size(bytes.len(), MAX_DECLARATIVE_DESCRIPTOR_BYTES)?;
-
-    let text = decode_bytes(bytes, None);
-    let trimmed = text.trim_start_matches('\u{feff}').trim();
-    if trimmed.is_empty() {
-        return Err(InfoError::Parse(
-            "empty declarative feed descriptor".to_string(),
-        ));
-    }
-
-    let is_json = hint_ext
-        .map(|e| e.eq_ignore_ascii_case("json"))
-        .unwrap_or(false)
-        || trimmed.starts_with('{');
-
-    let spec: DeclarativeFeedSpec = if is_json {
-        serde_json::from_str(trimmed)?
-    } else {
-        toml::from_str(trimmed)?
-    };
-
-    validate_declarative_spec(&spec)?;
-    Ok(spec)
 }
 
 /// Validate all static guardrails on a declarative feed descriptor.

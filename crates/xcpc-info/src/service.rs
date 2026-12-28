@@ -913,10 +913,6 @@ impl InfoService {
         self.db.set_item_starred(id, is_starred)
     }
 
-    pub fn toggle_starred(&self, id: &str) -> Result<bool> {
-        self.db.toggle_item_starred(id)
-    }
-
     // -----------------------------------------------------------------------
     // Navigation Queries & Actions
     // -----------------------------------------------------------------------

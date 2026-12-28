@@ -4581,15 +4581,12 @@ fn env_assistant_works_without_and_with_workspace() {
     app.close_workspace();
     assert!(app.workspace().root.is_empty());
 
-    // Without workspace: env_doctor and env_pch_status still succeed.
+    // Without workspace: env_doctor still succeeds.
     let doc = app.env_doctor(Some(standalone.0.display().to_string()), None);
     assert!(doc.ok, "env_doctor failed: {:?}", doc.error);
     let parsed_doc: serde_json::Value =
         serde_json::from_str(doc.report_json.as_deref().unwrap()).unwrap();
     assert_eq!(parsed_doc["checks"].as_array().unwrap().len(), 10);
-
-    let pch = app.env_pch_status();
-    assert!(pch.ok, "env_pch_status failed: {:?}", pch.error);
 
     // Without workspace and without target_dir: env_setup returns clear invalid_config error.
     let missing_target = app.env_setup(None, Some("all".into()));
@@ -4849,23 +4846,6 @@ fn practice_detail_lists_contest_siblings_by_index() {
         .map(|s| s["index"].as_str().unwrap())
         .collect();
     assert_eq!(idx, ["A", "B"]);
-}
-
-#[test]
-fn practice_path_example_previews_the_contest_template() {
-    let (_data, ws, app) = practice_app("bench-path");
-    let ex = report(&app.practice_path_example("{platform}/{contest}/{index}".into()));
-    let root = std::fs::canonicalize(&ws.0).unwrap().join("practice");
-    let want = format!(
-        "{}{}",
-        root.join("cf/1999/A").display(),
-        std::path::MAIN_SEPARATOR
-    );
-    assert_eq!(ex["path"], want);
-    let ex = report(&app.practice_path_example("{contest}{index}".into()));
-    assert!(ex["path"].as_str().unwrap().ends_with("1999A/"));
-    assert!(!app.practice_path_example("{platform}/{contest}".into()).ok);
-    assert!(!app.practice_path_example("../{index}".into()).ok);
 }
 
 #[test]
@@ -5995,9 +5975,6 @@ fn desktop_snippet_status_and_strict_trd_freeze_use_cxx_override() {
 
     let trd_detail = report(&state.load_trd_json("custom-trd"));
     assert_eq!(trd_detail["preflight"].as_array().unwrap().len(), 0);
-
-    let preflight = report(&state.preflight_trd_json("custom-trd"));
-    assert_eq!(preflight["issues"].as_array().unwrap().len(), 0);
 
     // Strict freeze must succeed with the matching cxx_override.
     let frozen = state.freeze_trd("custom-trd", true);

@@ -1354,11 +1354,6 @@ impl Preview {
         self.app.delete_group(name)
     }
 
-    /// Reorders declared persistent problem groups in `workspace.toml`.
-    pub fn reorder_groups(&self, names: Vec<String>) -> ActionResult {
-        self.app.reorder_groups(names)
-    }
-
     /// Sets or clears the persistent `group` on multiple problems in one batch.
     pub fn batch_set_group(
         &self,
@@ -1750,11 +1745,6 @@ impl Preview {
             .eject_plugin_template(plugin_id, template_id, target_name)
     }
 
-    /// Synchronizes mounted template plugins and invalidates template caches.
-    pub fn sync_plugin_mounts(&self) {
-        self.app.sync_plugin_mounts();
-    }
-
     /// Installs a bundled preset seed (`olymp-classic`, `cnoi-classic`, `minimal`) into
     /// `templates/<targetName>.typ` (defaulting to `<presetId>`).
     pub fn install_preset_template(
@@ -1992,19 +1982,6 @@ impl Preview {
             })
     }
 
-    /// Queries precompiled header (`bits/stdc++.h.gch`) cache status off the UI thread.
-    pub async fn env_pch_status_async(this: Instance<Self>) -> JsonReportResultJs {
-        if this.is_disposed() {
-            return JsonReportResultJs::err("disposed", "preview disposed");
-        }
-        let state = this.with(|p| p.app.state.clone());
-        blocking(move || state.env_pch_status())
-            .await
-            .unwrap_or_else(|e| {
-                JsonReportResultJs::err("io", format!("env pch status task failed: {e}"))
-            })
-    }
-
     /// Builds (or rebuilds when `force` is true) the active compiler's PCH off the UI thread.
     pub async fn env_pch_build_async(this: Instance<Self>, force: bool) -> JsonReportResultJs {
         if this.is_disposed() {
@@ -2107,26 +2084,6 @@ impl Preview {
     ) -> PackageInitResultJs {
         self.app
             .init_package_with_options(slug, interactive, runs, subtasks)
-    }
-
-    /// Scaffolds a problem package with full options (`interactive`, `grader`, `sample_grader`, `runs`, `subtasks`).
-    pub fn init_package_with_full_options(
-        &self,
-        slug: String,
-        interactive: bool,
-        grader: bool,
-        sample_grader: bool,
-        runs: Option<u32>,
-        subtasks: bool,
-    ) -> PackageInitResultJs {
-        self.app.init_package_with_full_options(
-            slug,
-            interactive,
-            grader,
-            sample_grader,
-            runs,
-            subtasks,
-        )
     }
 
     /// Spawns a background thread to run `xcpc_judge::build_package` (`"debug"` or
@@ -2319,21 +2276,6 @@ impl Preview {
     /// Safely removes the entire `grader/` directory inside `problems/<slug>/`.
     pub fn delete_grader_dir(&self, slug: String) -> ActionResult {
         self.app.delete_grader_dir(slug)
-    }
-
-    /// Reads a validated package source file inside `problems/<slug>/` (including `grader/`).
-    pub fn read_package_source(&self, slug: String, rel_path: String) -> PackageFileContentJs {
-        self.app.read_package_source(slug, rel_path)
-    }
-
-    /// Atomically writes a validated package source file inside `problems/<slug>/` (including `grader/`).
-    pub fn write_package_source(
-        &self,
-        slug: String,
-        rel_path: String,
-        content: String,
-    ) -> ActionResult {
-        self.app.write_package_source(slug, rel_path, content)
     }
 
     /// Safely deletes a validated package source file inside `problems/<slug>/` (including `grader/`).
@@ -3756,11 +3698,6 @@ impl Preview {
         self.app.practice_new(input)
     }
 
-    /// 设置 → 做题: where Codeforces 1999A lands under a contest path template → `{ path }`.
-    pub fn practice_path_example(&self, template: String) -> JsonReportResultJs {
-        self.app.practice_path_example(template)
-    }
-
     /// Previews contest / single / VP path templates, source filename, and platform aliases.
     pub fn practice_path_preview(&self, req_json: String) -> JsonReportResultJs {
         self.app.practice_path_preview(req_json)
@@ -3908,11 +3845,6 @@ impl Preview {
         })
         .await
         .unwrap_or_default()
-    }
-
-    /// Lists recent official OJ contests with unsolved problems (Phase 10.5 §2.2).
-    pub fn training_recent_official_contests(&self, limit: Option<u32>) -> JsonReportResultJs {
-        self.app.training_recent_official_contests(limit)
     }
 
     /// Imports unsolved problems of a recent official OJ contest as an upsolve group (Phase 10.5 §2.2).
@@ -4731,88 +4663,6 @@ impl Preview {
         self.app.bundle_snippet_json(slug, compact)
     }
 
-    /// Opens a native file dialog to pick a local `.cpp` / `.cc` / `.hpp` source file.
-    pub async fn pick_cpp_file(
-        this: Instance<Self>,
-        labels: Option<DialogLabelsJs>,
-    ) -> PickedPathsJs {
-        if this.is_disposed() {
-            return PickedPathsJs {
-                cancelled: true,
-                ..Default::default()
-            };
-        }
-        let start = this.with(|p| p.app.state.workspace_root());
-        let title = label_or(
-            labels.as_ref().and_then(|l| l.title.as_deref()),
-            "选择 C++ 源文件",
-        );
-        let button = label_or(
-            labels.as_ref().and_then(|l| l.button_label.as_deref()),
-            "选择",
-        );
-        let filter_label = label_or(
-            labels.as_ref().and_then(|l| l.filter_label.as_deref()),
-            "C++ 源码",
-        );
-        let mut dialog = OpenDialog::files()
-            .title(title)
-            .button_label(button)
-            .filter(FileFilter::new(
-                filter_label,
-                ["cpp", "cc", "cxx", "c", "hpp", "h"],
-            ));
-        if let Some(dir) = start {
-            dialog = dialog.directory(dir);
-        }
-        match pick_paths(dialog).await {
-            Ok(Some(paths)) => PickedPathsJs {
-                cancelled: paths.is_empty(),
-                paths: paths.into_iter().map(|p| p.display().to_string()).collect(),
-                error: None,
-            },
-            Ok(None) => PickedPathsJs {
-                cancelled: true,
-                ..Default::default()
-            },
-            Err(e) => PickedPathsJs {
-                cancelled: false,
-                paths: Vec::new(),
-                error: Some(e),
-            },
-        }
-    }
-
-    /// Prompts for a save location and writes text content (e.g., bundled C++ output).
-    pub async fn save_text_file_dialog(
-        content: String,
-        default_name: String,
-        labels: Option<DialogLabelsJs>,
-    ) -> ActionResult {
-        let title = label_or(labels.as_ref().and_then(|l| l.title.as_deref()), "另存为");
-        let button = label_or(
-            labels.as_ref().and_then(|l| l.button_label.as_deref()),
-            "保存",
-        );
-        let filter_label = label_or(
-            labels.as_ref().and_then(|l| l.filter_label.as_deref()),
-            "C++ 源码",
-        );
-        let dialog = SaveDialog::new()
-            .title(title)
-            .button_label(button)
-            .file_name(default_name)
-            .filter(FileFilter::new(filter_label, ["cpp", "hpp", "txt"]));
-        match pick_save_path(dialog).await {
-            Ok(Some(path)) => match xcpc_storage::write_atomic(&path, content.as_bytes()) {
-                Ok(()) => ActionResult::ok(),
-                Err(e) => ActionResult::err("io", e.to_string()),
-            },
-            Ok(None) => ActionResult::err("cancelled", "cancelled"),
-            Err(e) => ActionResult::err("dialog", e),
-        }
-    }
-
     /// Lists all workspace TRD summaries as JSON.
     pub fn list_trds_json(&self) -> JsonReportResultJs {
         self.app.list_trds_json()
@@ -4846,11 +4696,6 @@ impl Preview {
     /// Archives or unarchives a TRD.
     pub fn set_trd_archived(&self, id: String, archived: bool) -> ActionResult {
         self.app.set_trd_archived(id, archived)
-    }
-
-    /// Runs TRD preflight checks (missing snippets, missing deps, cycles, verify warnings).
-    pub fn preflight_trd_json(&self, id: String) -> JsonReportResultJs {
-        self.app.preflight_trd_json(id)
     }
 
     /// Compiles and exports `trds/<id>/` to PDF off the UI thread.
@@ -4934,16 +4779,6 @@ impl Preview {
             .info_add_nav_source(url_or_path, name, ttl_seconds.map(i64::from))
     }
 
-    /// Adds a Tier-2 pure declarative feed descriptor (TOML/JSON).
-    pub fn info_add_declarative_feed_source(
-        &self,
-        descriptor_raw: String,
-        hint_ext: Option<String>,
-    ) -> JsonReportResultJs {
-        self.app
-            .info_add_declarative_feed_source(descriptor_raw, hint_ext)
-    }
-
     /// Updates a source's display name, refresh interval, or enabled flag.
     pub fn info_update_source(
         &self,
@@ -5018,11 +4853,6 @@ impl Preview {
             .info_list_items(source_id, unread_only, starred_only, query, limit, offset)
     }
 
-    /// Loads one full feed item including sanitized Markdown content.
-    pub fn info_get_item(&self, id: String) -> JsonReportResultJs {
-        self.app.info_get_item(id)
-    }
-
     /// Loads one feed item with its body built for the reader (`{ item, render }`), off the UI
     /// thread: the reader keeps the previous article until this one is ready.
     pub async fn info_render_item_async(this: Instance<Self>, id: String) -> JsonReportResultJs {
@@ -5043,11 +4873,6 @@ impl Preview {
     /// Marks all feed items (optionally scoped to one source) as read.
     pub fn info_mark_all_read(&self, source_id: Option<String>) -> JsonReportResultJs {
         self.app.info_mark_all_read(source_id)
-    }
-
-    /// Toggles the starred state of a feed item.
-    pub fn info_toggle_item_star(&self, id: String) -> JsonReportResultJs {
-        self.app.info_toggle_item_star(id)
     }
 
     /// Sets the starred state of a feed item explicitly.

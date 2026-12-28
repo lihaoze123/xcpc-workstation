@@ -966,10 +966,6 @@ impl AppController {
             .eject_plugin_template(&plugin_id, &template_id, target_name.as_deref())
     }
 
-    pub fn sync_plugin_mounts(&self) {
-        self.state.sync_engine_plugin_mounts();
-    }
-
     /// Installs a bundled preset seed (`olymp-classic`, `cnoi-classic`, `minimal`) into
     /// `templates/<targetName>.typ` (defaulting to `<presetId>`).
     pub fn install_preset_template(
@@ -1059,11 +1055,6 @@ impl AppController {
         companion_port: Option<u16>,
     ) -> JsonReportResultJs {
         self.state.env_doctor(target_dir, companion_port)
-    }
-
-    /// Inspects the precompiled header (`bits/stdc++.h.gch`) cache for the active compiler.
-    pub fn env_pch_status(&self) -> JsonReportResultJs {
-        self.state.env_pch_status()
     }
 
     /// Builds (or returns cached) `bits/stdc++.h.gch` for the active compiler.
@@ -1875,10 +1866,6 @@ impl AppController {
         self.state.practice_new(&input)
     }
 
-    pub fn practice_path_example(&self, template: String) -> JsonReportResultJs {
-        self.state.practice_path_example(&template)
-    }
-
     pub fn practice_path_preview(&self, req_json: String) -> JsonReportResultJs {
         self.state.practice_path_preview(&req_json)
     }
@@ -1953,11 +1940,6 @@ impl AppController {
     /// Reads the practice problem's source file for read-only inline preview (128 KiB cap, spec §4.1).
     pub fn practice_read_source(&self, dir: String) -> JsonReportResultJs {
         self.state.practice_read_source(&dir)
-    }
-
-    pub fn training_recent_official_contests(&self, limit: Option<u32>) -> JsonReportResultJs {
-        self.state
-            .training_recent_official_contests(limit.map(|n| n as usize))
     }
 
     pub fn training_import_contest_upsolve(
@@ -2226,11 +2208,6 @@ impl AppController {
         self.state.set_trd_archived(&id, archived)
     }
 
-    /// Runs TRD preflight checks (missing snippets, missing deps, cycles, verify warnings).
-    pub fn preflight_trd_json(&self, id: String) -> JsonReportResultJs {
-        self.state.preflight_trd_json(&id)
-    }
-
     /// Checks whether the default exported PDF for `trds/<id>/` exists on disk.
     pub fn trd_export_status(&self, id: String) -> PdfFreshnessJs {
         self.state.trd_export_status(&id)
@@ -2282,16 +2259,6 @@ impl AppController {
     ) -> JsonReportResultJs {
         self.state
             .info_add_nav_source(&url_or_path, name.as_deref(), ttl_seconds)
-    }
-
-    /// Adds a Tier-2 declarative feed source from raw TOML/JSON descriptor text.
-    pub fn info_add_declarative_feed_source(
-        &self,
-        descriptor_raw: String,
-        hint_ext: Option<String>,
-    ) -> JsonReportResultJs {
-        self.state
-            .info_add_declarative_feed_source(&descriptor_raw, hint_ext.as_deref())
     }
 
     /// Updates a source's display name, TTL, and/or enabled flag.
@@ -2348,11 +2315,6 @@ impl AppController {
         )
     }
 
-    /// Fetches a single dynamic feed item with full sanitized Markdown content.
-    pub fn info_get_item(&self, id: String) -> JsonReportResultJs {
-        self.state.info_get_item(&id)
-    }
-
     /// Fetches a single dynamic feed item with its body built for the reader.
     pub fn info_render_item(&self, id: String) -> JsonReportResultJs {
         self.state.info_render_item(&id)
@@ -2366,11 +2328,6 @@ impl AppController {
     /// Marks all dynamic feed items (or all items of one source) as read.
     pub fn info_mark_all_read(&self, source_id: Option<String>) -> JsonReportResultJs {
         self.state.info_mark_all_read(source_id.as_deref())
-    }
-
-    /// Toggles the starred state of a dynamic feed item and returns `{ id, is_starred }`.
-    pub fn info_toggle_item_star(&self, id: String) -> JsonReportResultJs {
-        self.state.info_toggle_item_star(&id)
     }
 
     /// Sets the starred state of a dynamic feed item explicitly.

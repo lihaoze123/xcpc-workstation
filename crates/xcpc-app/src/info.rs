@@ -22,7 +22,7 @@ use xcpc_info::{
     MAX_SYNC_CONCURRENCY, NavCategoryInput, NavColumnLabels as InfoNavColumnLabels, NavEntryInput,
     NavLayout, NavPayloadInput, NavQuery, SourceKind, StandingsOptions, SyncResult, SyncStatus,
     WikiPackKind, WikiSearchQuery, compute_standings, fetch_clics_contest_remote,
-    fetch_xcpcio_contest_remote, parse_declarative_descriptor, parse_srk_bytes, team_timeline,
+    fetch_xcpcio_contest_remote, parse_srk_bytes, team_timeline,
 };
 use xcpc_plugin::{
     CredentialStore, DeclarativeFeedMode as PluginDeclarativeMode, HttpClient,
@@ -1312,28 +1312,6 @@ impl State {
         }
     }
 
-    pub fn info_add_declarative_feed_source(
-        &self,
-        descriptor_raw: &str,
-        hint_ext: Option<&str>,
-    ) -> JsonReportResultJs {
-        let spec = match parse_declarative_descriptor(descriptor_raw.as_bytes(), hint_ext) {
-            Ok(s) => s,
-            Err(e) => return err_json(info_err_code(&e), e.to_string()),
-        };
-        let (_, svc) = match self.open_info_service() {
-            Ok(pair) => pair,
-            Err((code, msg)) => return err_json(code, msg),
-        };
-        match svc.add_declarative_feed(&spec, None) {
-            Ok(source) => {
-                self.write_back_workspace_info(&svc);
-                ok_json(&source)
-            }
-            Err(e) => err_json(info_err_code(&e), e.to_string()),
-        }
-    }
-
     pub fn info_update_source(
         &self,
         id: &str,
@@ -1457,18 +1435,6 @@ impl State {
         }
     }
 
-    pub fn info_get_item(&self, id: &str) -> JsonReportResultJs {
-        let (_, svc) = match self.open_info_service() {
-            Ok(pair) => pair,
-            Err((code, msg)) => return err_json(code, msg),
-        };
-        match svc.get_item(id) {
-            Ok(Some(item)) => ok_json(&item),
-            Ok(None) => err_json("not_found", format!("item not found: {id}")),
-            Err(e) => err_json(info_err_code(&e), e.to_string()),
-        }
-    }
-
     /// One feed item with its body built for the reader (`{ item, render }`, render being
     /// `xcpc_info::FeedRenderDoc`): the reader shows both at once (9D §4.2).
     pub fn info_render_item(&self, id: &str) -> JsonReportResultJs {
@@ -1511,17 +1477,6 @@ impl State {
         let src = source_id.map(str::trim).filter(|s| !s.is_empty());
         match svc.mark_all_read(src) {
             Ok(updated) => ok_json(&json!({ "updated": updated })),
-            Err(e) => err_json(info_err_code(&e), e.to_string()),
-        }
-    }
-
-    pub fn info_toggle_item_star(&self, id: &str) -> JsonReportResultJs {
-        let (_, svc) = match self.open_info_service() {
-            Ok(pair) => pair,
-            Err((code, msg)) => return err_json(code, msg),
-        };
-        match svc.toggle_starred(id) {
-            Ok(is_starred) => ok_json(&json!({ "id": id, "is_starred": is_starred })),
             Err(e) => err_json(info_err_code(&e), e.to_string()),
         }
     }
@@ -3166,24 +3121,8 @@ module.exports = { fetchInfoFeed, fetchInfoNav };
         assert_eq!(items.len(), 1);
         let item_id = items[0]["id"].as_str().unwrap().to_owned();
 
-        // Star item, mark read, read full detail.
-        let star_res = ctrl.info_toggle_item_star(item_id.clone());
-        assert!(star_res.ok);
-        let star_val: Value =
-            serde_json::from_str(star_res.report_json.as_deref().unwrap()).unwrap();
-        assert_eq!(star_val["is_starred"], true);
-
-        assert!(ctrl.info_mark_item_read(item_id.clone(), true).ok);
-        let detail: Value = serde_json::from_str(
-            ctrl.info_get_item(item_id.clone())
-                .report_json
-                .as_deref()
-                .unwrap(),
-        )
-        .unwrap();
-        assert_eq!(detail["is_read"], true);
-        assert_eq!(detail["is_starred"], true);
-        assert!(detail["content_md"].as_str().unwrap().contains("**World**"));
+        // Mark item read.
+        assert!(ctrl.info_mark_item_read(item_id, true).ok);
 
         // Dynamic nav entries should be ingested.
         let nav: Value = serde_json::from_str(

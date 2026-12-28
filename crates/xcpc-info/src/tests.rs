@@ -10,7 +10,7 @@ use url::Url;
 use crate::db::InfoDb;
 use crate::declarative::{
     DeclarativeExtractSpec, DeclarativeFeedSpec, DeclarativeMode, MAX_DECLARATIVE_ITEMS,
-    extract_declarative_items, parse_declarative_descriptor,
+    extract_declarative_items, validate_declarative_spec,
 };
 use crate::encoding::decode_bytes;
 use crate::error::InfoError;
@@ -24,9 +24,8 @@ use crate::nav::{MAX_NAV_CATEGORIES, MAX_NAV_ENTRIES, parse_nav_manifest};
 use crate::opml::{export_opml, parse_opml};
 use crate::sanitize::{SUMMARY_MAX_CHARS, build_summary, sanitize_content};
 use crate::security::{
-    MAX_DECLARATIVE_DESCRIPTOR_BYTES, MAX_DECLARATIVE_RESPONSE_BYTES, MAX_NAV_BYTES,
-    MAX_OPML_BYTES, compute_stable_item_key, normalize_url_for_dedup, sha256_hex,
-    validate_external_url, validate_source_url,
+    MAX_DECLARATIVE_RESPONSE_BYTES, MAX_NAV_BYTES, MAX_OPML_BYTES, compute_stable_item_key,
+    normalize_url_for_dedup, sha256_hex, validate_external_url, validate_source_url,
 };
 use crate::service::InfoService;
 
@@ -390,22 +389,22 @@ url = "https://b.example.com"
 
 #[test]
 fn declarative_html_and_json_extraction_and_guardrails() {
-    let html_desc = r#"
-schema_version = 1
-id = "qoj-announcements"
-name = { zh = "QOJ 公告", en = "QOJ Announcements" }
-url = "https://qoj.ac/"
-mode = "html"
-ttl_seconds = 3600
-
-[extract]
-item_selector = "table.table tbody tr"
-title = "td:nth-child(1) a"
-url = "td:nth-child(1) a@href"
-published_at = "td:nth-child(2)"
-summary = "td:nth-child(3)"
-"#;
-    let spec = parse_declarative_descriptor(html_desc.as_bytes(), Some("toml")).unwrap();
+    let spec = DeclarativeFeedSpec {
+        schema_version: 1,
+        id: "qoj-announcements".to_string(),
+        name: LocalizedText::plain("QOJ 公告"),
+        url: "https://qoj.ac/".to_string(),
+        mode: DeclarativeMode::Html,
+        ttl_seconds: 3600,
+        extract: DeclarativeExtractSpec {
+            item_selector: "table.table tbody tr".to_string(),
+            title: "td:nth-child(1) a".to_string(),
+            url: "td:nth-child(1) a@href".to_string(),
+            published_at: Some("td:nth-child(2)".to_string()),
+            summary: Some("td:nth-child(3)".to_string()),
+        },
+    };
+    validate_declarative_spec(&spec).unwrap();
     assert_eq!(spec.mode, DeclarativeMode::Html);
 
     let html_body = r#"
@@ -465,13 +464,6 @@ summary = "td:nth-child(3)"
     assert_eq!(json_items.len(), MAX_DECLARATIVE_ITEMS);
     assert_eq!(json_items[0].url, "https://xcpc.link/news/0");
 
-    // Guardrails: descriptor > 256 KiB rejected
-    let big_desc = vec![b' '; MAX_DECLARATIVE_DESCRIPTOR_BYTES + 1];
-    assert!(matches!(
-        parse_declarative_descriptor(&big_desc, None),
-        Err(InfoError::PayloadTooLarge { .. })
-    ));
-
     // Guardrails: response > 2 MiB rejected
     let big_resp = vec![b' '; MAX_DECLARATIVE_RESPONSE_BYTES + 1];
     assert!(matches!(
@@ -480,9 +472,10 @@ summary = "td:nth-child(3)"
     ));
 
     // Guardrails: non-HTTPS URL rejected
-    let insecure_desc = html_desc.replace("https://qoj.ac/", "http://qoj.ac/");
+    let mut insecure_spec = spec.clone();
+    insecure_spec.url = "http://qoj.ac/".to_string();
     assert!(matches!(
-        parse_declarative_descriptor(insecure_desc.as_bytes(), None),
+        validate_declarative_spec(&insecure_spec),
         Err(InfoError::InvalidUrl(_))
     ));
 }
@@ -976,7 +969,7 @@ fn retention_preserves_starred_items_and_upsert_preserves_state_and_fts5() {
     // Star the oldest item (id-1) and mark id-2 read
     let oldest_id = format!("{}::id-1", src.id);
     let second_id = format!("{}::id-2", src.id);
-    assert!(svc.toggle_starred(&oldest_id).unwrap());
+    assert!(svc.set_starred(&oldest_id, true).unwrap());
     assert!(svc.mark_read(&second_id, true).unwrap());
 
     // Ingest 10 newer items (including updated id-1 and id-2) -> retention limit 5

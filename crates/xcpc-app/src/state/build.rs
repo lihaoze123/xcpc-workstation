@@ -185,20 +185,6 @@ impl State {
         }
     }
 
-    pub fn env_pch_status(&self) -> JsonReportResultJs {
-        let (cxx_override, _, _, compile) = self.env_context();
-        let opts = xcpc_judge::PchOptions {
-            cxx_override,
-            spec: compile.to_pch_spec(false),
-            ..Default::default()
-        };
-        let report = xcpc_judge::pch_status(&opts);
-        match serde_json::to_string(&report) {
-            Ok(json) => JsonReportResultJs::ok(Some(json), None),
-            Err(e) => JsonReportResultJs::err("internal", format!("序列化 PCH 状态失败：{e}")),
-        }
-    }
-
     pub fn env_pch_build(&self, force: bool) -> JsonReportResultJs {
         let (cxx_override, _, _, compile) = self.env_context();
         let opts = xcpc_judge::PchOptions {
