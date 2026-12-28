@@ -1143,7 +1143,6 @@ export interface EditorSetupReport {
 
 export interface ToolchainPaneEnvService {
   envDoctor?: (targetDir?: string | null, companionPort?: number | null) => Promise<JsonReportResultJs>;
-  envPchStatus?: () => Promise<JsonReportResultJs>;
   envPchBuild?: (force: boolean) => Promise<JsonReportResultJs>;
   envPchClean?: (fingerprint?: string | null) => Promise<JsonReportResultJs>;
   envSetup?: (targetDir?: string | null, editor?: string | null) => Promise<JsonReportResultJs>;

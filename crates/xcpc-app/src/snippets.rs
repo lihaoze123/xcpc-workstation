@@ -568,20 +568,6 @@ impl State {
         }
     }
 
-    pub fn preflight_trd_json(&self, id: &str) -> JsonReportResultJs {
-        let ws = self.session.core.lock().unwrap().workspace.clone();
-        let Some(ws) = ws else {
-            return err_json("no_workspace", "no workspace open");
-        };
-        let cxx_override = self.cxx_override();
-        let statuses =
-            all_snippet_verify_statuses_with_cxx(&ws, cxx_override.as_deref()).unwrap_or_default();
-        match ws.preflight_trd(id, &statuses) {
-            Ok(issues) => ok_json(&serde_json::json!({ "issues": issues })),
-            Err(e) => err_json_storage(e),
-        }
-    }
-
     pub fn export_trd_pdf(&self, id: &str) -> WorkspaceFile {
         let ws = self.session.core.lock().unwrap().workspace.clone();
         let Some(ws) = ws else {

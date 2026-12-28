@@ -1511,24 +1511,6 @@ impl State {
         }
     }
 
-    /// Lists recent official OJ contests with unsolved problems (Phase 10.5 §2.2).
-    pub fn training_recent_official_contests(&self, limit: Option<usize>) -> JsonReportResultJs {
-        let dir = match self.effective_data_dir() {
-            Ok(d) => d,
-            Err(e) => return err_json("data_dir", e),
-        };
-        let db = match SyncDb::open(&dir) {
-            Ok(db) => db,
-            Err(e) => return err_json("sync", e.to_string()),
-        };
-        let resolver = DifficultyResolver::from_data_dir(&dir);
-        let ws = self.session.core.lock().unwrap().workspace.clone();
-        match list_recent_official_contests(&db, ws.as_ref(), &resolver, limit.or(Some(30))) {
-            Ok(list) => ok_json(&list),
-            Err(e) => err_json("sync", e.to_string()),
-        }
-    }
-
     /// Imports unsolved problems of a recent official OJ contest into `training/logs.jsonl`
     /// as an independent official contest upsolve group (Phase 10.5 §2.2).
     pub fn training_import_contest_upsolve(
