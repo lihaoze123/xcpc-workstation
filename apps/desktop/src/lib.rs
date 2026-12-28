@@ -800,12 +800,7 @@ impl Preview {
     }
 
     /// Reports independent PDF freshness (`exists`, `fresh`, `relPath`, `absPath`) for both
-    /// the statements book and the editorial book of `request`'s target.
-    pub fn export_status(&self, request: PreviewRequest) -> ExportBookStatusJs {
-        self.app.export_status(request)
-    }
-
-    /// Off-UI-thread async variant of [`Self::export_status`] for Studio's status bar.
+    /// the statements book and the editorial book of `request`'s target off the UI thread.
     pub async fn export_status_async(
         this: Instance<Self>,
         request: PreviewRequest,
@@ -2057,18 +2052,9 @@ impl Preview {
     }
 
     /// Pure read-only inspection of a problem package (`hasPackage`, freshness, files,
-    /// expanded tests, latest report, gates, and next steps).
+    /// expanded tests, latest report, gates, and next steps) off the UI thread so Studio
+    /// never blocks while hashing package files.
     /// With `contest_id`, freshness follows that contest's overridden limits.
-    pub fn inspect_package(
-        &self,
-        slug: String,
-        contest_id: Option<String>,
-    ) -> PackageInspectionResultJs {
-        self.app.inspect_package(slug, contest_id)
-    }
-
-    /// Off-UI-thread async variant of [`Self::inspect_package`] so Studio never blocks the
-    /// UI thread while hashing package files.
     pub async fn inspect_package_async(
         this: Instance<Self>,
         slug: String,
@@ -3342,11 +3328,6 @@ impl Preview {
             })
     }
 
-    /// Computes full-history training progression (skill tree & achievements) as JSON.
-    pub fn training_progression(&self, preset: Option<String>) -> JsonReportResultJs {
-        self.app.training_progression(preset)
-    }
-
     /// Computes full-history training progression off the UI thread so switching to
     /// the Progression tab never blocks a frame on SQLite / snippet scanning.
     pub async fn training_progression_async(
@@ -3642,11 +3623,6 @@ impl Preview {
                 error: Some(format!("training_practice_async task failed: {e}")),
                 ..Default::default()
             })
-    }
-
-    /// Scoped binding lookup for a single board contest (used by board and VP views).
-    pub fn training_contest_binding(&self, contest_id: String) -> JsonReportResultJs {
-        self.app.training_contest_binding(contest_id)
     }
 
     /// Async scoped binding lookup for a single board contest so opening a contest never blocks the UI thread.
@@ -4972,11 +4948,6 @@ impl Preview {
         self.app.info_remove_source(id)
     }
 
-    /// Synchronizes one or all information sources synchronously.
-    pub fn info_sync(&self, source_id: Option<String>, force: bool) -> JsonReportResultJs {
-        self.app.info_sync(source_id, force)
-    }
-
     /// Synchronizes one or all information sources on a background thread without blocking UI.
     pub async fn info_sync_async(
         this: Instance<Self>,
@@ -5120,16 +5091,6 @@ impl Preview {
     /// Unpins a navigation entry.
     pub fn info_unpin_nav(&self, entry_id: String) -> ActionResult {
         self.app.info_unpin_nav(entry_id)
-    }
-
-    /// Imports RSS/Atom subscriptions from an OPML 2.0 XML string.
-    pub fn info_import_opml(&self, opml_content: String) -> JsonReportResultJs {
-        self.app.info_import_opml(opml_content)
-    }
-
-    /// Exports native feed subscriptions as an OPML 2.0 XML string.
-    pub fn info_export_opml(&self, title: Option<String>) -> JsonReportResultJs {
-        self.app.info_export_opml(title)
     }
 
     /// Prompts for a local OPML/XML file (up to 2 MiB) and imports its feed sources.
@@ -5298,11 +5259,6 @@ impl Preview {
             .info_add_board_source(url, kind, name, ttl_seconds.map(i64::from))
     }
 
-    /// Imports a local board file (`.srk.json`, `.zip`) or directory (XCPCIO / CLICS).
-    pub fn info_import_local_board(&self, path: String) -> JsonReportResultJs {
-        self.app.info_import_local_board(path)
-    }
-
     /// Prompts for a local board file (`.srk.json` / `.json` / `.zip`) or directory and imports it
     /// on a background thread.
     pub async fn info_import_local_board_dialog(
@@ -5403,29 +5359,6 @@ impl Preview {
             .info_list_boards(source_id, query, year, category, cached_only, limit, offset)
     }
 
-    /// Recomputes standings for a contest synchronously.
-    #[allow(clippy::too_many_arguments)]
-    pub fn info_get_board_standings(
-        &self,
-        contest_id: String,
-        cutoff_seconds: Option<u32>,
-        apply_freeze: bool,
-        rule_set: Option<String>,
-        group_filter: Option<String>,
-        team_query: Option<String>,
-        org_query: Option<String>,
-    ) -> JsonReportResultJs {
-        self.app.info_get_board_standings(
-            contest_id,
-            cutoff_seconds.map(u64::from),
-            apply_freeze,
-            rule_set,
-            group_filter,
-            team_query,
-            org_query,
-        )
-    }
-
     /// Recomputes standings for a contest on a background thread (lazily fetches uncached data).
     #[allow(clippy::too_many_arguments)]
     pub async fn info_get_board_standings_async(
@@ -5467,22 +5400,6 @@ impl Preview {
             error: Some(e.to_string()),
             code: Some("internal".to_owned()),
         })
-    }
-
-    /// Returns a single team's chronological submission timeline synchronously.
-    pub fn info_get_board_team_timeline(
-        &self,
-        contest_id: String,
-        team_id: String,
-        cutoff_seconds: Option<u32>,
-        apply_freeze: bool,
-    ) -> JsonReportResultJs {
-        self.app.info_get_board_team_timeline(
-            contest_id,
-            team_id,
-            cutoff_seconds.map(u64::from),
-            apply_freeze,
-        )
     }
 
     /// Returns a single team's chronological submission timeline on a background thread.
@@ -5579,18 +5496,6 @@ impl Preview {
         self.app.info_delete_vp_run(session_id, run_id)
     }
 
-    /// Recomputes live (or finished) standings for a VP session synchronously.
-    pub fn info_compute_vp_standings(
-        &self,
-        session_id: String,
-        group_filter: Option<String>,
-        team_query: Option<String>,
-        org_query: Option<String>,
-    ) -> JsonReportResultJs {
-        self.app
-            .info_compute_vp_standings(session_id, group_filter, team_query, org_query)
-    }
-
     /// Recomputes live (or finished) standings for a VP session on a background thread.
     pub async fn info_compute_vp_standings_async(
         this: Instance<Self>,
@@ -5625,16 +5530,6 @@ impl Preview {
             error: Some(e.to_string()),
             code: Some("internal".to_owned()),
         })
-    }
-
-    /// Finishes a VP session synchronously.
-    pub fn info_finish_vp(
-        &self,
-        session_id: String,
-        elapsed_seconds: Option<u32>,
-    ) -> JsonReportResultJs {
-        self.app
-            .info_finish_vp(session_id, elapsed_seconds.map(u64::from))
     }
 
     /// Finishes a VP session on a background thread, locking final rank/medal and upsolve list.
@@ -5803,11 +5698,6 @@ impl Preview {
                 error: Some(e.to_string()),
                 code: Some("internal".to_owned()),
             })
-    }
-
-    /// Imports a `.kpack.tar.zst` archive directly from a filesystem path.
-    pub fn info_wiki_import_kpack(&self, path: String) -> JsonReportResultJs {
-        self.app.info_wiki_import_kpack(path)
     }
 
     /// Prompts for a `.kpack.tar.zst` archive file and imports/indexes it on a background thread.

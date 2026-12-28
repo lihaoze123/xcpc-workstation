@@ -250,7 +250,7 @@ test("exposes Phase 2 search, detail, stats, fuzzy jump and MCP snippet", async 
 
   // Export status, lastWorkspaceMissing, and revealInFolder sandbox checks.
   expect(preview.workspace().lastWorkspaceMissing).toBe(false);
-  const status = preview.exportStatus(contest());
+  const status = await preview.exportStatusAsync(contest());
   expect(status.statements.relPath).toBe("build/第一届 XCPC 工作站测试赛-试题册.pdf");
   expect(status.editorial.relPath).toBe("build/第一届 XCPC 工作站测试赛-题解.pdf");
   const about = Preview.aboutInfo();

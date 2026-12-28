@@ -51,43 +51,6 @@ fn tristate_patch_types_declare_valid_ts_interfaces_and_decode_keep_clear_set() 
 }
 
 #[test]
-fn static_ui_ipc_ban_no_sync_heavy_calls() {
-    let ui_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui");
-    let banned = ["preview.inspectPackage(", "preview.exportStatus("];
-    let mut violations = Vec::new();
-    let mut stack = vec![ui_dir];
-    while let Some(dir) = stack.pop() {
-        for entry in std::fs::read_dir(&dir).unwrap().flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                stack.push(path);
-                continue;
-            }
-            let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
-                continue;
-            };
-            if (!name.ends_with(".ts") && !name.ends_with(".tsx"))
-                || name.ends_with(".test.ts")
-                || name.ends_with(".test.tsx")
-                || name == "store.ts"
-            {
-                continue;
-            }
-            let text = std::fs::read_to_string(&path).unwrap();
-            for needle in banned {
-                if text.contains(needle) {
-                    violations.push(format!("{}: {needle}", path.display()));
-                }
-            }
-        }
-    }
-    assert!(
-        violations.is_empty(),
-        "banned synchronous heavy IPC calls found in UI code: {violations:#?}"
-    );
-}
-
-#[test]
 fn static_ui_design_token_guardrail() {
     let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = vec![manifest.join("App.tsx")];
