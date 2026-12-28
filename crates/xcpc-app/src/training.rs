@@ -331,3 +331,105 @@ pub fn set_domain_skill_status(
         progression,
     })
 }
+
+/// Sets or clears manual training difficulty overrides for one or more problem keys.
+pub fn set_training_difficulty(
+    ws: &Workspace,
+    keys: &[String],
+    difficulty: Option<xcpc_domain::Difficulty>,
+) -> Result<(), TrainingError> {
+    ws.set_training_difficulty(keys, difficulty)?;
+    Ok(())
+}
+
+/// Lists all problem sheets (built-in, plugin, and workspace) with computed completion state.
+pub fn list_problem_sheets(
+    data_dir: &Path,
+    ws: Option<&Workspace>,
+) -> Result<Vec<xcpc_sync::ProblemSheetState>, TrainingError> {
+    let db = SyncDb::open_read_only_or_empty(data_dir)?;
+    let (plugin_presets, plugin_overlays, plugin_sheets) =
+        xcpc_sync::load_plugin_progression_packs(data_dir);
+    let opts = ProgressionOptions {
+        preset_override: None,
+        workspace_key: Some(xcpc_sync::progression_workspace_key(ws)),
+        plugin_presets,
+        plugin_overlays,
+        plugin_sheets,
+        tz_offset_secs: Some(xcpc_sync::local_tz_offset_secs()),
+        now_unix: Some(xcpc_sync::current_unix_secs()),
+        verified_snippets_override: None,
+        difficulty_resolver: None,
+        ..Default::default()
+    };
+    let progression = xcpc_sync::compute_progression(&db, ws, &opts)?;
+    Ok(progression.sheets)
+}
+
+/// Finds a single problem sheet by ID with computed completion state.
+pub fn show_problem_sheet(
+    data_dir: &Path,
+    ws: Option<&Workspace>,
+    sheet_id: &str,
+) -> Result<xcpc_sync::ProblemSheetState, TrainingError> {
+    let target = sheet_id.trim();
+    list_problem_sheets(data_dir, ws)?
+        .into_iter()
+        .find(|s| s.id == target)
+        .ok_or_else(|| TrainingError::NotFound(format!("problem sheet '{target}' not found")))
+}
+
+/// Creates a new workspace-owned problem sheet under `training/sheets/<id>.toml`.
+pub fn create_workspace_sheet(
+    ws: &Workspace,
+    id: &str,
+    name: &str,
+    name_en: Option<&str>,
+    description: Option<&str>,
+) -> Result<xcpc_domain::ProblemSheetDef, TrainingError> {
+    if ws.is_read_only() {
+        return Err(xcpc_storage::Error::ReadOnly.into());
+    }
+    let localized_name = match name_en.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(en) => xcpc_domain::LocalizedText::bilingual(name.trim(), en),
+        None => xcpc_domain::LocalizedText::Plain(name.trim().to_owned()),
+    };
+    let localized_desc = description
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| xcpc_domain::LocalizedText::Plain(s.to_owned()));
+    let created = xcpc_sync::create_workspace_sheet(ws, id.trim(), localized_name, localized_desc)?;
+    Ok(created)
+}
+
+/// Adds a problem item to a section of a workspace problem sheet, creating the section
+/// automatically if it does not yet exist.
+pub fn add_workspace_sheet_item(
+    ws: &Workspace,
+    sheet_id: &str,
+    section_id: &str,
+    item: xcpc_domain::ProblemSheetItemDef,
+) -> Result<xcpc_domain::ProblemSheetDef, TrainingError> {
+    if ws.is_read_only() {
+        return Err(xcpc_storage::Error::ReadOnly.into());
+    }
+    let sheet_id = sheet_id.trim();
+    let section_id = section_id.trim();
+    if let Some(existing) = xcpc_sync::read_workspace_sheet(ws, sheet_id)?
+        && !existing.sections.iter().any(|s| s.id == section_id)
+    {
+        xcpc_sync::upsert_workspace_sheet_section(
+            ws,
+            sheet_id,
+            xcpc_domain::ProblemSheetSectionDef {
+                id: section_id.to_owned(),
+                name: xcpc_domain::LocalizedText::Plain(section_id.to_owned()),
+                description: None,
+                skill_nodes: Vec::new(),
+                items: Vec::new(),
+            },
+        )?;
+    }
+    let updated = xcpc_sync::add_workspace_sheet_item(ws, sheet_id, section_id, item)?;
+    Ok(updated)
+}

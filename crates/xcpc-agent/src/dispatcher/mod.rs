@@ -8,7 +8,6 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use serde_json::{Value, json};
-use xcpc_convert::publish;
 use xcpc_engine::{Engine, FontOptions};
 use xcpc_storage::Workspace;
 
@@ -90,14 +89,7 @@ impl ToolCallOutcome {
 
 /// Construct a Typst [`Engine`] for `ws` with any installed plugin template mounts attached.
 pub fn engine_with_plugins(ws: &Workspace, font_opts: &FontOptions) -> Engine {
-    let mut engine = publish::engine(ws, font_opts);
-    if let Some(data_dir) = xcpc_sync::default_data_dir() {
-        let mounts = xcpc_plugin::PluginManager::new(data_dir).list_plugin_template_mounts();
-        if !mounts.is_empty() {
-            engine.set_plugin_mounts(mounts);
-        }
-    }
-    engine
+    xcpc_app::publish::engine_with_plugins(ws, font_opts)
 }
 
 /// Shared synchronous tool execution engine bound to an open [`Workspace`] and warm [`Engine`].
@@ -357,6 +349,7 @@ pub fn tool_schemas_for_group(group: &str) -> Vec<Value> {
 mod tests {
     use super::*;
     use std::fs;
+    use xcpc_convert::publish;
 
     fn sample_workspace(read_only: bool) -> (tempfile::TempDir, ToolDispatcher) {
         let dir = tempfile::tempdir().unwrap();

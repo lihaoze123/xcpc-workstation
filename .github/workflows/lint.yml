@@ -51,6 +51,7 @@ jobs:
               - 'README.md'
               - 'README_EN.md'
               - 'crates/xcpc-mcp/src/main.rs'
+              - 'crates/xcpc-mcp/src/plugin_cli.rs'
               - '.github/workflows/lint.yml'
 
   rustfmt:
