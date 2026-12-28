@@ -107,6 +107,36 @@ export interface RunReport {
   cases: CaseResult[];
 }
 
+export interface PracticeCounterexample {
+  seed: number;
+  verdict: CaseVerdict;
+  cpu_time_ms: number;
+  peak_memory_kib: number;
+  input: string;
+  solution_stdout: string;
+  solution_stderr?: string;
+  brute_stdout: string;
+  checker_message?: string;
+  diff?: DiffLine[];
+  saved_input_path?: string | null;
+  saved_answer_path?: string | null;
+}
+
+export interface PracticeStressReport {
+  solution: string;
+  brute: string;
+  generator: string;
+  checker: string;
+  compiler: string;
+  found_counterexample: boolean;
+  timed_out: boolean;
+  iterations_run: number;
+  max_iterations: number;
+  elapsed_ms: number;
+  compile_error?: CompileFailure | null;
+  counterexample?: PracticeCounterexample | null;
+}
+
 type JsonRes = { ok: boolean; reportJson?: string | null; error?: string | null; code?: string | null };
 
 export function parseRes<T>(res: JsonRes): { ok: true; data: T } | { ok: false; error: string; code?: string } {
@@ -131,8 +161,12 @@ function issue(text: string, code?: string, run?: boolean) {
 
 export const benchDetail = signal<BenchDetail | undefined>(undefined);
 export const benchReport = signal<RunReport | undefined>(undefined);
-/** What is running now: a plain run or a sanitizer run. */
-export const benchBusy = signal<"run" | "asan" | undefined>(undefined);
+export const benchStressReport = signal<PracticeStressReport | undefined>(undefined);
+export const benchStressMaxIter = signal(100);
+export const benchStressSaved = signal(false);
+export const benchStressSetupOpen = signal(false);
+/** What is running now: a plain run, a sanitizer run, or a stress test. */
+export const benchBusy = signal<"run" | "asan" | "stress" | undefined>(undefined);
 /** Why the last action could not be done (no compiler, a missing file …), shown in place. */
 export const benchError = signal<{ text: string; code?: string; run?: boolean } | undefined>(undefined);
 /** Samples the running judge has finished (for 「评测中 i/N」 and the progress bar). */
@@ -273,6 +307,9 @@ export function activateBench(dir: string, context?: { key?: string; upsolve: bo
     if (!context) benchContext.set({ upsolve: false });
     benchDetail.set(res.data);
     benchReport.set(undefined);
+    benchStressReport.set(undefined);
+    benchStressSaved.set(false);
+    benchStressSetupOpen.set(false);
     benchError.set(undefined);
     benchNote.set(undefined);
     benchBundlePreview.set(undefined);
@@ -314,6 +351,9 @@ export async function runBench(sanitize: boolean) {
   batch(() => {
     benchBusy.set(sanitize ? "asan" : "run");
     benchProgress.set(0);
+    benchStressReport.set(undefined);
+    benchStressSaved.set(false);
+    benchStressSetupOpen.set(false);
     benchRunSeq.set(untracked(benchRunSeq) + 1);
   });
   // The judge runs off the UI thread; its finished-case count is read a few times a second.
@@ -341,7 +381,7 @@ export async function runBench(sanitize: boolean) {
   }
 }
 
-/** 停止: cancels the running judge; the previous result stays. */
+/** 停止: cancels the running judge or stress test; the previous result stays. */
 export function stopBench() {
   if (!untracked(benchBusy)) return;
   try {
@@ -349,6 +389,86 @@ export function stopBench() {
   } catch {
     // Headless.
   }
+}
+
+/** Runs 3-file practice stress testing (`main.cpp` vs `stress/brute.cpp` with `stress/gen.cpp`). */
+export async function runStress(opts?: { max_iterations?: number; timeout_secs?: number; sanitize?: boolean }) {
+  const d = untracked(benchDetail);
+  if (!d || untracked(benchBusy)) return;
+  if (!d.has_brute || !d.has_gen) {
+    benchStressSetupOpen.set(true);
+    return;
+  }
+  const maxIter = opts?.max_iterations ?? 100;
+  batch(() => {
+    benchBusy.set("stress");
+    benchProgress.set(0);
+    benchStressMaxIter.set(maxIter);
+    benchStressSaved.set(false);
+    benchStressSetupOpen.set(false);
+    benchError.set(undefined);
+    benchRunSeq.set(untracked(benchRunSeq) + 1);
+  });
+  const poll = setInterval(() => {
+    try {
+      benchProgress.set(preview.practiceRunProgress());
+    } catch {
+      // Headless.
+    }
+  }, 100);
+  try {
+    const res = parseRes<PracticeStressReport>(await preview.practiceStressAsync(d.dir, JSON.stringify(opts ?? {})));
+    if (untracked(benchDetail)?.dir !== d.dir) return;
+    if (res.ok) {
+      benchStressReport.set(res.data);
+      benchError.set(undefined);
+      benchNote.set(undefined);
+    } else if (res.code !== "cancelled") {
+      issue(res.error, res.code, true);
+    }
+  } finally {
+    clearInterval(poll);
+    batch(() => {
+      benchBusy.set(undefined);
+      benchProgress.set(0);
+    });
+  }
+}
+
+/** Scaffolds missing `stress/brute.cpp` and `stress/gen.cpp` atomically and opens them in editor. */
+export function initStressFiles(): boolean {
+  const d = untracked(benchDetail);
+  if (!d) return false;
+  const missingBrute = !d.has_brute;
+  const missingGen = !d.has_gen;
+  const ok = applyDetail(preview.practiceStressInit(d.dir));
+  if (!ok) return false;
+  benchStressSetupOpen.set(false);
+  if (missingBrute) openInEditor(d.dir, "stress/brute.cpp");
+  if (missingGen) openInEditor(d.dir, "stress/gen.cpp");
+  if (!missingBrute && !missingGen) {
+    openInEditor(d.dir, "stress/brute.cpp");
+  }
+  return true;
+}
+
+/** Saves the current stress counterexample into `samples/` atomically on demand. */
+export function saveStressSample(): boolean {
+  const d = untracked(benchDetail);
+  const ce = untracked(benchStressReport)?.counterexample;
+  if (!d || !ce) return false;
+  const ok = applyDetail(preview.practiceSaveStressSample(d.dir, ce.input, ce.brute_stdout));
+  if (ok) benchStressSaved.set(true);
+  return ok;
+}
+
+/** Dismisses the stress result panel and returns to sample results. */
+export function dismissStressResult() {
+  batch(() => {
+    benchStressReport.set(undefined);
+    benchStressSaved.set(false);
+    benchStressSetupOpen.set(false);
+  });
 }
 
 function applyDetail(res: JsonRes): boolean {
@@ -520,10 +640,10 @@ export async function copyBundled(): Promise<boolean> {
   }
 }
 
-export function openInEditor(dir?: string) {
+export function openInEditor(dir?: string, file?: string | null) {
   const target = dir ?? untracked(benchDetail)?.dir;
   if (!target) return;
-  const res = preview.practiceOpenEditor(target, null);
+  const res = preview.practiceOpenEditor(target, file ?? null);
   if (!res.ok) issue(res.error || t("bench.failed"));
 }
 

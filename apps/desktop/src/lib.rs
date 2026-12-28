@@ -2143,6 +2143,21 @@ impl Preview {
             .start_package_build(slug, mode, tests, solutions, contest_id)
     }
 
+    /// Spawns a background thread to run `xcpc_judge::stress_package_observed` using the shared
+    /// `PackageBuildSlot` (mode `"stress"`).
+    pub fn start_package_stress(
+        &self,
+        slug: String,
+        generator: String,
+        args: String,
+        solutions: Option<Vec<String>>,
+        max_iter: Option<u32>,
+        timeout_secs: Option<u64>,
+    ) -> ActionResult {
+        self.app
+            .start_package_stress(slug, generator, args, solutions, max_iter, timeout_secs)
+    }
+
     /// Signals cancellation to the currently running background package build, if any.
     pub fn cancel_package_build(&self) -> ActionResult {
         self.app.cancel_package_build()
@@ -3782,9 +3797,39 @@ impl Preview {
         self.app.practice_run_cancel();
     }
 
-    /// Sample cases the running judge has finished (0 when idle).
+    /// Sample cases or stress seeds the running judge has finished (0 when idle).
     pub fn practice_run_progress(&self) -> u32 {
         self.app.practice_run_progress()
+    }
+
+    /// Atomically scaffolds missing `stress/brute.cpp` and `stress/gen.cpp` starter files.
+    pub fn practice_stress_init(&self, dir: String) -> JsonReportResultJs {
+        self.app.practice_stress_init(dir)
+    }
+
+    /// Atomically saves a stress counterexample into `samples/` and returns the refreshed detail.
+    pub fn practice_save_stress_sample(
+        &self,
+        dir: String,
+        input: String,
+        expected: String,
+    ) -> JsonReportResultJs {
+        self.app.practice_save_stress_sample(dir, input, expected)
+    }
+
+    /// Runs 3-file practice stress testing off the UI thread.
+    pub async fn practice_stress_async(
+        this: Instance<Self>,
+        dir: String,
+        opts_json: Option<String>,
+    ) -> JsonReportResultJs {
+        if this.is_disposed() {
+            return JsonReportResultJs::err("disposed", "preview disposed");
+        }
+        let state = this.with(|p| p.app.state.clone());
+        blocking(move || state.practice_stress(&dir, opts_json.as_deref()))
+            .await
+            .unwrap_or_else(|e| JsonReportResultJs::err("io", format!("stress task failed: {e}")))
     }
 
     /// 复制代码 off the UI thread: `main.cpp` as one file, expanding the snippets it uses and

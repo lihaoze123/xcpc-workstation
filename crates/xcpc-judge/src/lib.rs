@@ -60,8 +60,8 @@ pub use ops::{
     inspect_package_in, inspect_test_case, normalize_dirty_inputs, read_package_source,
     remove_package_attachment, remove_test_rule, rename_grader_header, set_package_checker,
     set_package_runs, set_solution_config, set_solution_scoring, set_test_subtask, slug_to_c_ident,
-    stress_package, update_generator_test, update_package_attachment_name, upsert_subtask,
-    validate_package_source_rel_path, write_package_source,
+    stress_package, stress_package_observed, update_generator_test, update_package_attachment_name,
+    upsert_subtask, validate_package_source_rel_path, write_package_source,
 };
 pub use package::{
     CheckerSpec, DiscoveredSolution, ExpandedTest, PackageFreshness, ResolvedPackageScope,
@@ -85,6 +85,7 @@ pub use practice::{
     PracticeStressReport, PracticeStressRequest, WINDOWS_LARGE_STACK_FLAG, compile_practice_cpp,
     compute_line_diff, discover_sample_cases, natural_cmp, practice_compile_flags_for_target,
     resolve_hack_paths, run_cpp_samples, run_cpp_samples_observed, run_cpp_stress,
+    run_cpp_stress_observed,
 };
 pub use practice_bundle::{SnippetsBundle, bundle_snippets_solution, replace_snippets_include};
 pub use report::{

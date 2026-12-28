@@ -14,7 +14,10 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use serde::{Deserialize, Serialize};
 use xcpc_domain::BundleOptions;
-use xcpc_judge::{PracticeRunRequest, PracticeSampleCase, discover_sample_cases};
+use xcpc_judge::{
+    DEFAULT_STRESS_MAX_ITERATIONS, DEFAULT_STRESS_TIMEOUT_SECS, PracticeRunRequest,
+    PracticeSampleCase, PracticeStressRequest, discover_sample_cases,
+};
 use xcpc_storage::{
     CompanionTask, PRACTICE_META_FILE, PracticeConfig, PracticeMeta, PracticeProblemEntry,
     PracticeProblemSpec, Workspace, ingest_companion_task, open_or_create_practice_problem,
@@ -1493,7 +1496,7 @@ impl State {
         }
     }
 
-    /// How many sample cases the running judge has finished (0 when nothing runs).
+    /// How many sample cases or stress seeds the running judge has finished (0 when nothing runs).
     pub fn practice_run_progress(&self) -> u32 {
         self.jobs
             .practice_run
@@ -1501,6 +1504,141 @@ impl State {
             .unwrap()
             .as_ref()
             .map_or(0, |(_, done)| done.load(Ordering::Relaxed) as u32)
+    }
+
+    /// Runs 3-file practice stress testing (`main.cpp` vs `stress/brute.cpp` with `stress/gen.cpp`),
+    /// reusing the `practice_run` slot for live seed progress and cancellation.
+    pub fn practice_stress(&self, dir: &str, opts_json: Option<&str>) -> JsonReportResultJs {
+        #[derive(Debug, Default, Deserialize)]
+        struct PracticeStressOpts {
+            #[serde(default)]
+            max_iterations: Option<u32>,
+            #[serde(default)]
+            timeout_secs: Option<u64>,
+            #[serde(default)]
+            gen_args: Option<Vec<String>>,
+            #[serde(default)]
+            sanitize: Option<bool>,
+        }
+
+        let (_, dir) = match self.practice_dir(dir) {
+            Ok(p) => p,
+            Err(e) => return e,
+        };
+        let opts: PracticeStressOpts = match opts_json.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(raw) => match serde_json::from_str(raw) {
+                Ok(v) => v,
+                Err(e) => return err_json("invalid_request", e.to_string()),
+            },
+            None => PracticeStressOpts::default(),
+        };
+        let brute_path = dir.join("stress").join("brute.cpp");
+        let gen_path = dir.join("stress").join("gen.cpp");
+        if !brute_path.is_file() || !gen_path.is_file() {
+            return err_json(
+                "missing_stress_files",
+                "缺少对拍文件（stress/brute.cpp 或 stress/gen.cpp）。",
+            );
+        }
+        let meta = match read_practice_meta(&dir) {
+            Ok(m) => m,
+            Err(e) => return storage_err(e),
+        };
+        let global = self.compile_defaults();
+        let resolved = crate::prefs::resolve_compile_settings(None, Some(&meta), &global);
+        let req = PracticeStressRequest {
+            solution: dir.join(meta.effective_source_file()),
+            brute: brute_path,
+            generator: gen_path,
+            gen_args: opts.gen_args.unwrap_or_default(),
+            checker: meta.checker.clone(),
+            max_iterations: opts
+                .max_iterations
+                .unwrap_or(DEFAULT_STRESS_MAX_ITERATIONS)
+                .clamp(1, 100_000),
+            timeout_secs: opts
+                .timeout_secs
+                .unwrap_or(DEFAULT_STRESS_TIMEOUT_SECS)
+                .clamp(1, 600),
+            time_limit_ms: u64::from(meta.time_limit_ms),
+            memory_limit_mb: u64::from(meta.memory_limit_mb),
+            std: resolved.std,
+            define_local: resolved.define_local,
+            use_pch: resolved.use_pch,
+            sanitize: opts.sanitize.unwrap_or(false),
+            extra_flags: resolved.extra_flags,
+            include_dirs: self.practice_include_dirs(),
+            cxx_override: self.cxx_override(),
+            save_hack: None,
+            ..Default::default()
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        let done = Arc::new(AtomicUsize::new(0));
+        *self.jobs.practice_run.lock().unwrap() = Some((cancel.clone(), done.clone()));
+        let result = xcpc_judge::run_cpp_stress_observed(&req, Some(cancel.clone()), Some(done));
+        {
+            let mut slot = self.jobs.practice_run.lock().unwrap();
+            if slot.as_ref().is_some_and(|(c, _)| Arc::ptr_eq(c, &cancel)) {
+                *slot = None;
+            }
+        }
+        match result {
+            Ok(report) => ok_json(&report),
+            Err(e) => judge_err(e),
+        }
+    }
+
+    /// Atomically scaffolds missing `stress/brute.cpp` and `stress/gen.cpp` starter files
+    /// (preserving any existing file) and returns the refreshed [`BenchDetail`].
+    pub fn practice_stress_init(&self, dir: &str) -> JsonReportResultJs {
+        const BRUTE_TEMPLATE: &str = "#include <bits/stdc++.h>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n    // Write brute-force reference solution here.\n    return 0;\n}\n";
+        const GEN_TEMPLATE: &str = "#include <bits/stdc++.h>\nusing namespace std;\n\nint main(int argc, char* argv[]) {\n    unsigned long long seed = argc > 1 ? strtoull(argv[1], nullptr, 10) : 1;\n    mt19937_64 rng(seed);\n    // Generate random test input here.\n    return 0;\n}\n";
+
+        let (root, dir) = match self.practice_dir(dir) {
+            Ok(p) => p,
+            Err(e) => return e,
+        };
+        if let Err(e) = self.practice_writable() {
+            return e;
+        }
+        let stress_dir = dir.join("stress");
+        if let Err(e) = std::fs::create_dir_all(&stress_dir) {
+            return err_json("io", format!("无法创建 stress 目录：{e}"));
+        }
+        let brute_path = stress_dir.join("brute.cpp");
+        if !brute_path.is_file()
+            && let Err(e) = write_atomic(&brute_path, BRUTE_TEMPLATE.as_bytes())
+        {
+            return err_json("io", format!("无法写入 stress/brute.cpp：{e}"));
+        }
+        let gen_path = stress_dir.join("gen.cpp");
+        if !gen_path.is_file()
+            && let Err(e) = write_atomic(&gen_path, GEN_TEMPLATE.as_bytes())
+        {
+            return err_json("io", format!("无法写入 stress/gen.cpp：{e}"));
+        }
+        self.practice_detail_at(&root, &dir)
+    }
+
+    /// Atomically saves a stress counterexample into `samples/NN.in` + `samples/NN.ans`
+    /// and returns the refreshed [`BenchDetail`].
+    pub fn practice_save_stress_sample(
+        &self,
+        dir: &str,
+        input: &str,
+        expected: &str,
+    ) -> JsonReportResultJs {
+        let (root, dir) = match self.practice_dir(dir) {
+            Ok(p) => p,
+            Err(e) => return e,
+        };
+        if let Err(e) = self.practice_writable() {
+            return e;
+        }
+        if let Err(e) = save_hack_to_samples(&dir, &sample_text(input), &sample_text(expected)) {
+            return storage_err(e);
+        }
+        self.practice_detail_at(&root, &dir)
     }
 
     /// 复制代码: `main.cpp` as one file to submit. With `#include "snippets.h"` first, only the
@@ -2087,5 +2225,135 @@ mod tests {
         assert!(valid_sample_name("hack_2"));
         assert!(!valid_sample_name("../x"));
         assert!(!valid_sample_name(""));
+    }
+
+    #[test]
+    fn practice_stress_init_and_save_sample_are_atomic_and_non_destructive() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("practice");
+        let dir = root.join("cf").join("1999").join("A");
+        std::fs::create_dir_all(dir.join("samples")).unwrap();
+        std::fs::write(
+            dir.join(PRACTICE_META_FILE),
+            "platform = \"codeforces\"\nid = \"1999A\"\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("main.cpp"), "int main() { return 0; }\n").unwrap();
+
+        let state = State::new(Some(tmp.path().join("data")));
+        {
+            let mut cfg = state.practice_config();
+            cfg.root_dir = Some(root.to_string_lossy().into_owned());
+            let mut core = state.session.core.lock().unwrap();
+            core.prefs.set_practice_config(cfg);
+        }
+
+        let dir_str = dir.to_string_lossy().into_owned();
+        // First init creates both stress/brute.cpp and stress/gen.cpp and returns refreshed BenchDetail.
+        let init1 = state.practice_stress_init(&dir_str);
+        assert!(init1.ok, "init1 failed: {:?}", init1.error);
+        let init1_json: serde_json::Value =
+            serde_json::from_str(init1.report_json.as_deref().unwrap()).unwrap();
+        assert_eq!(init1_json["has_stress"], true);
+        assert_eq!(init1_json["has_brute"], true);
+        assert_eq!(init1_json["has_gen"], true);
+        assert!(dir.join("stress/brute.cpp").is_file());
+        assert!(dir.join("stress/gen.cpp").is_file());
+
+        // Customize brute.cpp, then re-run init: existing file must NOT be overwritten.
+        std::fs::write(dir.join("stress/brute.cpp"), "// custom brute\n").unwrap();
+        let init2 = state.practice_stress_init(&dir_str);
+        assert!(init2.ok);
+        let init2_json: serde_json::Value =
+            serde_json::from_str(init2.report_json.as_deref().unwrap()).unwrap();
+        assert_eq!(init2_json["has_stress"], true);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("stress/brute.cpp")).unwrap(),
+            "// custom brute\n"
+        );
+
+        // Save a counterexample to samples/ atomically and verify refreshed BenchDetail includes it.
+        let save = state.practice_save_stress_sample(&dir_str, "3 4\n", "7\n");
+        assert!(save.ok, "save failed: {:?}", save.error);
+        let save_json: serde_json::Value =
+            serde_json::from_str(save.report_json.as_deref().unwrap()).unwrap();
+        let samples = save_json["samples"].as_array().unwrap();
+        assert_eq!(samples.len(), 1);
+        assert_eq!(samples[0]["input"], "3 4\n");
+        assert_eq!(samples[0]["expected"], "7\n");
+        assert!(dir.join("samples/01.in").is_file());
+        assert!(dir.join("samples/01.ans").is_file());
+    }
+
+    #[test]
+    fn practice_stress_finds_counterexample_and_reports_progress() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("practice");
+        let dir = root.join("cf").join("1999").join("B");
+        std::fs::create_dir_all(dir.join("stress")).unwrap();
+        std::fs::write(
+            dir.join(PRACTICE_META_FILE),
+            "platform = \"codeforces\"\nid = \"1999B\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("main.cpp"),
+            r#"
+#include <iostream>
+int main() {
+    int a, b;
+    std::cin >> a >> b;
+    std::cout << (a == 2 ? a + b + 1 : a + b) << "\n";
+    return 0;
+}
+"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("stress/brute.cpp"),
+            r#"
+#include <iostream>
+int main() {
+    int a, b;
+    std::cin >> a >> b;
+    std::cout << (a + b) << "\n";
+    return 0;
+}
+"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("stress/gen.cpp"),
+            r#"
+#include <cstdlib>
+#include <iostream>
+int main(int argc, char** argv) {
+    int seed = argc > 1 ? std::atoi(argv[1]) : 1;
+    std::cout << seed << " 10\n";
+    return 0;
+}
+"#,
+        )
+        .unwrap();
+
+        let state = State::new(Some(tmp.path().join("data")));
+        {
+            let mut cfg = state.practice_config();
+            cfg.root_dir = Some(root.to_string_lossy().into_owned());
+            let mut core = state.session.core.lock().unwrap();
+            core.prefs.set_practice_config(cfg);
+        }
+
+        let res = state.practice_stress(
+            &dir.to_string_lossy(),
+            Some(r#"{"max_iterations": 10, "timeout_secs": 15}"#),
+        );
+        assert!(res.ok, "practice_stress failed: {:?}", res.error);
+        let json: serde_json::Value =
+            serde_json::from_str(res.report_json.as_deref().unwrap()).unwrap();
+        assert_eq!(json["found_counterexample"], true);
+        assert_eq!(json["iterations_run"], 2);
+        assert_eq!(json["counterexample"]["seed"], 2);
+        assert_eq!(json["counterexample"]["verdict"], "WA");
     }
 }

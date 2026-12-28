@@ -7,7 +7,7 @@
 // - P1-5 State consistency: preserves untouched summaries (`旧`) and full-run safety margin across subset runs
 
 import { batch, cleanup, computed, effect, Scroll, signal, Text, untracked, View, type ContextMenuEvent, type JSX, type ViewRef } from "nsh";
-import { Input } from "nsh/base";
+import { Input, Popover } from "nsh/base";
 import { Menu as DesktopMenu } from "nsh/desktop";
 import type {
   PackageBuildStatusJs,
@@ -79,9 +79,11 @@ import {
   inferAdoptExpect,
   parseExternalProblemReport,
   parseSanitizerReport,
+  parseStressResult,
   type ExternalProblemReportData,
   type ExternalSubmissionResultData,
   type SanitizerReportData,
+  type StressResultData,
 } from "./readinessLogic";
 import {
   AddGeneratorBatchModal,
@@ -101,6 +103,14 @@ export interface BuildConsoleController {
   startRun(mode: "debug" | "verify" | "sanitize"): void;
 }
 
+interface StressLaunchOptions {
+  generator: string;
+  args: string;
+  solutions: string[];
+  maxIter: number;
+  timeoutSecs: number;
+}
+
 interface ToolbarCtrl {
   statusModel(): StatusModel;
   statusOpen(): boolean;
@@ -111,6 +121,11 @@ interface ToolbarCtrl {
   runningExternal(): boolean;
   quickRunDone(): boolean;
   startRun(mode: "debug" | "verify" | "sanitize"): void;
+  stressPopoverOpen(): boolean;
+  setStressPopoverOpen(open: boolean): void;
+  availableGenerators(): string[];
+  nonMainSolutions(): string[];
+  startStress(opts: StressLaunchOptions): void;
   pickAndRunExternal(): void;
   cancelRun(): void;
 }
@@ -129,6 +144,42 @@ function AuthoringToolbar(props: { ctrl: ToolbarCtrl; readOnly: boolean }) {
     return selected() > 0 ? t("build.action.runSelected", { count: selected() }) : t("build.action.check");
   };
   const W = 132;
+  const stressGen = signal("");
+  const stressArgs = signal("");
+  const stressSols = signal<string[]>([]);
+  const stressMaxIter = signal("100");
+  const stressTimeout = signal("30");
+
+  effect(() => {
+    if (props.ctrl.stressPopoverOpen()) {
+      const gens = props.ctrl.availableGenerators();
+      if (!gens.includes(untracked(stressGen))) {
+        stressGen.set(gens[0] ?? "");
+      }
+      const validSols = props.ctrl.nonMainSolutions();
+      stressSols.set(untracked(stressSols).filter((s) => validSols.includes(s)));
+    }
+  });
+
+  const toggleStressSol = (name: string) => {
+    const cur = stressSols();
+    if (cur.includes(name)) stressSols.set(cur.filter((s) => s !== name));
+    else stressSols.set([...cur, name]);
+  };
+
+  const submitStress = () => {
+    const gen = stressGen().trim();
+    if (!gen || props.ctrl.nonMainSolutions().length === 0) return;
+    const maxIter = Math.max(1, Math.min(100_000, Number.parseInt(stressMaxIter(), 10) || 100));
+    const timeoutSecs = Math.max(1, Math.min(600, Number.parseInt(stressTimeout(), 10) || 30));
+    props.ctrl.startStress({
+      generator: gen,
+      args: stressArgs(),
+      solutions: stressSols(),
+      maxIter,
+      timeoutSecs,
+    });
+  };
   return (
     <View
       testID="authoring-toolbar"
@@ -163,79 +214,220 @@ function AuthoringToolbar(props: { ctrl: ToolbarCtrl; readOnly: boolean }) {
             onPress={() => props.ctrl.clearSelection()}
           />
         </If>
-        <View style={{ width: W, flexDirection: "row", justifyContent: "flex-end", alignItems: "center" }}>
-          <If
-            when={!running()}
-            else={
-              <Btn
-                testID="build-cancel-btn"
-                label={t("common.cancel")}
-                icon="x"
-                variant="outline"
-                onPress={() => props.ctrl.cancelRun()}
-                style={{ width: W }}
-              />
-            }
-          >
-            <If
-              when={!props.ctrl.quickRunDone()}
-              else={
-                <Btn
-                  testID="build-quick-run-done-btn"
-                  label={t("build.action.done")}
-                  icon="check"
-                  variant="outline"
-                  onPress={() => props.ctrl.startRun("verify")}
-                  style={{ width: W }}
-                />
-              }
-            >
-              <View style={{ flexDirection: "row", alignItems: "center" }}>
-                <Btn
-                  testID="build-verify-btn"
-                  label={primaryLabel()}
-                  variant="primary"
-                  disabled={props.readOnly || props.ctrl.runningExternal()}
-                  tooltip={selected() > 0 ? undefined : tip(t("build.action.check"), "mod+b")}
-                  onPress={() => props.ctrl.startRun(selected() > 0 ? "debug" : "verify")}
-                  style={{ width: W - 26, borderTopRightRadius: RADIUS.none, borderBottomRightRadius: RADIUS.none }}
-                />
-                <AppMenu
-                  align="end"
-                  minWidth={200}
-                  entries={[
-                    { id: "debug", label: t("build.action.runSelectedOnly"), icon: "play", disabled: selected() === 0 },
-                    { id: "sanitize", label: t("build.action.memoryCheck"), icon: "shieldCheck" },
-                    { separator: true, id: "sep" },
-                    { id: "external", label: t("build.action.tryExternal"), icon: "folderOpen", disabled: props.ctrl.runningExternal() },
-                  ]}
-                  onSelect={(id) => {
-                    if (id === "debug") props.ctrl.startRun("debug");
-                    else if (id === "sanitize") props.ctrl.startRun("sanitize");
-                    else if (id === "external") props.ctrl.pickAndRunExternal();
-                  }}
-                  trigger={
-                    <View
-                      testID="build-verify-menu-trigger"
-                      class={`bg-primary hover:bg-sidebar-primary border-l border-primary-foreground/20 ${FOCUS_RING}`}
-                      style={{
-                        width: 26,
-                        height: CONTROL.md,
-                        borderTopRightRadius: RADIUS.sm,
-                        borderBottomRightRadius: RADIUS.sm,
-                        alignItems: "center",
-                        justifyContent: "center",
-                        opacity: props.readOnly ? 0.5 : 1,
-                      }}
-                    >
-                      <Icon name="chevronDown" size="sm" tone="primary-foreground" />
-                    </View>
+        <Popover
+          open={props.ctrl.stressPopoverOpen() && !running()}
+          onOpenChange={(e) => props.ctrl.setStressPopoverOpen(e.open)}
+          placement="bottom"
+          align="end"
+          offset={6}
+          popupClass="bg-popover border border-border"
+          popupStyle={{ width: 300, padding: SPACE[12], gap: SPACE[8], borderRadius: RADIUS.lg, boxShadow: popoverShadow() }}
+          trigger={
+            <View style={{ width: W, flexDirection: "row", justifyContent: "flex-end", alignItems: "center" }}>
+              <If
+                when={!running()}
+                else={
+                  <Btn
+                    testID="build-cancel-btn"
+                    label={t("common.cancel")}
+                    icon="x"
+                    variant="outline"
+                    onPress={() => props.ctrl.cancelRun()}
+                    style={{ width: W }}
+                  />
+                }
+              >
+                <If
+                  when={!props.ctrl.quickRunDone()}
+                  else={
+                    <Btn
+                      testID="build-quick-run-done-btn"
+                      label={t("build.action.done")}
+                      icon="check"
+                      variant="outline"
+                      onPress={() => props.ctrl.startRun("verify")}
+                      style={{ width: W }}
+                    />
                   }
+                >
+                  <View style={{ flexDirection: "row", alignItems: "center" }}>
+                    <Btn
+                      testID="build-verify-btn"
+                      label={primaryLabel()}
+                      variant="primary"
+                      disabled={props.readOnly || props.ctrl.runningExternal()}
+                      tooltip={selected() > 0 ? undefined : tip(t("build.action.check"), "mod+b")}
+                      onPress={() => props.ctrl.startRun(selected() > 0 ? "debug" : "verify")}
+                      style={{ width: W - 26, borderTopRightRadius: RADIUS.none, borderBottomRightRadius: RADIUS.none }}
+                    />
+                    <AppMenu
+                      align="end"
+                      minWidth={200}
+                      entries={[
+                        { id: "debug", label: t("build.action.runSelectedOnly"), icon: "play", disabled: selected() === 0 },
+                        { id: "sanitize", label: t("build.action.memoryCheck"), icon: "shieldCheck" },
+                        { id: "stress", label: t("build.action.stressTest"), icon: "scale", disabled: props.readOnly },
+                        { separator: true, id: "sep" },
+                        { id: "external", label: t("build.action.tryExternal"), icon: "folderOpen", disabled: props.ctrl.runningExternal() },
+                      ]}
+                      onSelect={(id) => {
+                        if (id === "debug") props.ctrl.startRun("debug");
+                        else if (id === "sanitize") props.ctrl.startRun("sanitize");
+                        else if (id === "stress") props.ctrl.setStressPopoverOpen(true);
+                        else if (id === "external") props.ctrl.pickAndRunExternal();
+                      }}
+                      trigger={
+                        <View
+                          testID="build-verify-menu-trigger"
+                          class={`bg-primary hover:bg-sidebar-primary border-l border-primary-foreground/20 ${FOCUS_RING}`}
+                          style={{
+                            width: 26,
+                            height: CONTROL.md,
+                            borderTopRightRadius: RADIUS.sm,
+                            borderBottomRightRadius: RADIUS.sm,
+                            alignItems: "center",
+                            justifyContent: "center",
+                            opacity: props.readOnly ? 0.5 : 1,
+                          }}
+                        >
+                          <Icon name="chevronDown" size="sm" tone="primary-foreground" />
+                        </View>
+                      }
+                    />
+                  </View>
+                </If>
+              </If>
+            </View>
+          }
+        >
+          <View testID="build-stress-popover" style={{ gap: SPACE[8] }}>
+            <Text style={{ ...TYPE.caption, fontWeight: FONT_WEIGHT.semibold }} class="text-foreground">
+              {t("build.stress.title")}
+            </Text>
+            <View style={{ gap: SPACE[4] }}>
+              <Text style={TYPE.caption} class="text-secondary-foreground">
+                {t("build.stress.generator")}
+              </Text>
+              <If
+                when={props.ctrl.availableGenerators().length > 0}
+                else={
+                  <Text style={TYPE.caption} class="text-muted-foreground">
+                    {t("build.stress.noGenerators")}
+                  </Text>
+                }
+              >
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: SPACE[4] }}>
+                  <Each of={props.ctrl.availableGenerators()} key={(g) => g}>
+                    {(g) => (
+                      <View
+                        testID={`stress-gen-${g()}`}
+                        onPress={() => stressGen.set(g())}
+                        class={`${stressGen() === g() ? "bg-accent border border-border" : "bg-muted hover:bg-accent/60"} ${FOCUS_RING}`}
+                        style={{ height: CONTROL.sm, paddingHorizontal: SPACE[8], borderRadius: RADIUS.sm, justifyContent: "center" }}
+                      >
+                        <Text style={{ ...TYPE.caption, fontFamily: MONO, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-foreground">
+                          {g()}
+                        </Text>
+                      </View>
+                    )}
+                  </Each>
+                </View>
+              </If>
+            </View>
+            <View style={{ gap: SPACE[4] }}>
+              <Text style={TYPE.caption} class="text-secondary-foreground">
+                {t("build.stress.args")}
+              </Text>
+              <Input
+                testID="stress-args-input"
+                value={stressArgs()}
+                placeholder={t("build.stress.argsPlaceholder")}
+                onChange={(e) => stressArgs.set(e.value)}
+                onSubmit={submitStress}
+                class="bg-muted border border-border text-foreground focus:ring-1 focus:ring-inset focus:ring-ring"
+                style={{ height: CONTROL.md, borderRadius: RADIUS.sm, paddingHorizontal: SPACE[8], ...TYPE.caption, fontFamily: MONO }}
+              />
+            </View>
+            <View style={{ gap: SPACE[4] }}>
+              <Text style={TYPE.caption} class="text-secondary-foreground">
+                {t("build.stress.solutions")}
+              </Text>
+              <If
+                when={props.ctrl.nonMainSolutions().length > 0}
+                else={
+                  <Text style={TYPE.caption} class="text-muted-foreground">
+                    {t("build.stress.noTargetSolutions")}
+                  </Text>
+                }
+              >
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: SPACE[4] }}>
+                  <View
+                    testID="stress-sol-all"
+                    onPress={() => stressSols.set([])}
+                    class={`${stressSols().length === 0 ? "bg-accent border border-border" : "bg-muted hover:bg-accent/60"} ${FOCUS_RING}`}
+                    style={{ height: CONTROL.sm, paddingHorizontal: SPACE[8], borderRadius: RADIUS.sm, justifyContent: "center" }}
+                  >
+                    <Text style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-foreground">
+                      {t("build.stress.allNonMain")}
+                    </Text>
+                  </View>
+                  <Each of={props.ctrl.nonMainSolutions()} key={(s) => s}>
+                    {(s) => (
+                      <View
+                        testID={`stress-sol-${s()}`}
+                        onPress={() => toggleStressSol(s())}
+                        class={`${stressSols().includes(s()) ? "bg-accent border border-border" : "bg-muted hover:bg-accent/60"} ${FOCUS_RING}`}
+                        style={{ height: CONTROL.sm, paddingHorizontal: SPACE[8], borderRadius: RADIUS.sm, justifyContent: "center" }}
+                      >
+                        <Text style={{ ...TYPE.caption, fontFamily: MONO, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-foreground">
+                          {s()}
+                        </Text>
+                      </View>
+                    )}
+                  </Each>
+                </View>
+              </If>
+            </View>
+            <View style={{ flexDirection: "row", gap: SPACE[8] }}>
+              <View style={{ flex: 1, gap: SPACE[4] }}>
+                <Text style={TYPE.caption} class="text-secondary-foreground">
+                  {t("build.stress.maxIter")}
+                </Text>
+                <Input
+                  testID="stress-max-iter-input"
+                  value={stressMaxIter()}
+                  onChange={(e) => stressMaxIter.set(e.value)}
+                  onSubmit={submitStress}
+                  class="bg-muted border border-border text-foreground focus:ring-1 focus:ring-inset focus:ring-ring"
+                  style={{ height: CONTROL.md, borderRadius: RADIUS.sm, paddingHorizontal: SPACE[8], ...TYPE.caption, fontVariant: ["tabular-nums"] }}
                 />
               </View>
-            </If>
-          </If>
-        </View>
+              <View style={{ flex: 1, gap: SPACE[4] }}>
+                <Text style={TYPE.caption} class="text-secondary-foreground">
+                  {t("build.stress.timeout")}
+                </Text>
+                <Input
+                  testID="stress-timeout-input"
+                  value={stressTimeout()}
+                  onChange={(e) => stressTimeout.set(e.value)}
+                  onSubmit={submitStress}
+                  class="bg-muted border border-border text-foreground focus:ring-1 focus:ring-inset focus:ring-ring"
+                  style={{ height: CONTROL.md, borderRadius: RADIUS.sm, paddingHorizontal: SPACE[8], ...TYPE.caption, fontVariant: ["tabular-nums"] }}
+                />
+              </View>
+            </View>
+            <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: SPACE[8] }}>
+              <Btn
+                testID="build-stress-start-btn"
+                variant="outline"
+                icon="play"
+                label={t("build.stress.start")}
+                disabled={!stressGen().trim() || props.ctrl.nonMainSolutions().length === 0}
+                onPress={submitStress}
+              />
+            </View>
+          </View>
+        </Popover>
       </View>
     </View>
   );
@@ -245,6 +437,7 @@ type TreeSelection =
   | { kind: "problemType" }
   | { kind: "results" }
   | { kind: "sanitizer" }
+  | { kind: "stress" }
   | { kind: "external" }
   | { kind: "testGroup"; groupId: string; testIndex: number }
   | { kind: "selfTests"; relPath?: string }
@@ -333,8 +526,10 @@ export function BuildConsole(props: {
   let lastLiveCellsJson = "";
   let matrixRef: ViewRef | undefined;
 
-  // Phase 3D: Isolated Sanitizer (UB Check) & External Trial Run state
+  // Phase 3D: Isolated Sanitizer (UB Check), Stress Testing & External Trial Run state
   const sanitizerReport = signal<SanitizerReportData | undefined>(undefined);
+  const stressReport = signal<StressResultData | undefined>(undefined);
+  const stressPopoverOpen = signal(false);
   const externalReport = signal<ExternalProblemReportData | undefined>(undefined);
   const externalMarkdown = signal<string | undefined>(undefined);
   const externalRunning = signal(false);
@@ -369,6 +564,8 @@ export function BuildConsole(props: {
         filterTests.set([]);
         onlyAnomalyRows.set(false);
         statusOpen.set(false);
+        stressPopoverOpen.set(false);
+        stressReport.set(undefined);
         dirtyUndoNotice.set(undefined);
         notice.set(undefined);
         finishedReport.set(undefined);
@@ -520,6 +717,23 @@ export function BuildConsole(props: {
                       text: t("toast.memoryIssues", { count: Math.max(1, san.findings?.length ?? 0) }),
                       action: { label: t("toast.view"), run: () => selection.set({ kind: "sanitizer" }) },
                     });
+                  }
+                }
+              }
+            } else if (next.mode === "stress") {
+              liveCells.set([]);
+              const sr = parseStressResult(next.reportJson);
+              if (sr) {
+                stressReport.set(sr);
+                if (!next.cancelled && !next.error) {
+                  if (sr.found_counterexample) {
+                    showToast({
+                      tone: "issues",
+                      text: t("toast.stressFound", { seed: sr.seed ?? sr.iterations_run }),
+                      action: { label: t("toast.view"), run: () => selection.set({ kind: "stress" }) },
+                    });
+                  } else {
+                    showToast({ tone: "success", text: t("toast.stressClean", { count: sr.iterations_run }) });
                   }
                 }
               }
@@ -823,6 +1037,36 @@ export function BuildConsole(props: {
     startPolling();
   }
 
+  function startStress(opts: StressLaunchOptions) {
+    if (props.readOnly || isRunningThis()) return;
+    if (compilerMissing()) {
+      stressPopoverOpen.set(false);
+      statusOpen.set(true);
+      return;
+    }
+    notice.set(undefined);
+    statusOpen.set(false);
+    stressPopoverOpen.set(false);
+    selection.set({ kind: "stress" });
+    const solsArg = opts.solutions.length > 0 ? opts.solutions : null;
+    const res = preview.startPackageStress(
+      props.problemId,
+      opts.generator,
+      opts.args,
+      solsArg,
+      opts.maxIter,
+      opts.timeoutSecs,
+    );
+    if (!res.ok) {
+      notice.set({ code: res.code, error: res.error, context: t("build.stress.title") });
+      return;
+    }
+    const next = preview.packageBuildStatus();
+    lastSeenSeq = next.seq - 1;
+    buildStatus.set(next);
+    startPolling();
+  }
+
   async function pickAndRunExternal() {
     if (externalRunning()) return;
     notice.set(undefined);
@@ -911,6 +1155,10 @@ export function BuildConsole(props: {
   }
 
   function closePopovers(): boolean {
+    if (stressPopoverOpen()) {
+      stressPopoverOpen.set(false);
+      return true;
+    }
     if (selectedCell()) {
       selectedCell.set(undefined);
       return true;
@@ -936,6 +1184,7 @@ export function BuildConsole(props: {
         hasPackage: hasPackage(),
         running: isRunningThis(),
         memoryCheck: buildStatus().mode === "sanitize",
+        stressCheck: buildStatus().mode === "stress",
         progress: { done: buildStatus().completed, total: buildStatus().total },
         compilerMissing: compilerMissing(),
         status: singleStatus(),
@@ -983,6 +1232,11 @@ export function BuildConsole(props: {
     runningExternal: () => externalRunning(),
     quickRunDone: () => quickRunDone.active(),
     startRun,
+    stressPopoverOpen: () => stressPopoverOpen(),
+    setStressPopoverOpen: (open: boolean) => stressPopoverOpen.set(open),
+    availableGenerators: () => (inspection()?.files?.generators ?? []).map(logicalSolutionName).filter(Boolean),
+    nonMainSolutions: () => solutionSpecs().filter((sp) => !sp.is_main).map((sp) => sp.name),
+    startStress,
     pickAndRunExternal: () => void pickAndRunExternal(),
     cancelRun,
   };
@@ -1486,7 +1740,7 @@ export function BuildConsole(props: {
           >
             {/* B25: 评测结果 at top; omit section header when it's a single-item section */}
             <View style={{ gap: SPACE[2] }}>
-              <If when={Boolean(sanitizerReport()) || testerSubs().length > 0 || externalRunning()}>
+              <If when={Boolean(sanitizerReport()) || Boolean(stressReport()) || (isRunningThis() && buildStatus().mode === "stress") || testerSubs().length > 0 || externalRunning()}>
                 <TreeSectionHeader label={t("build.tree.checkResults")} />
               </If>
               <TreeRow
@@ -1504,6 +1758,16 @@ export function BuildConsole(props: {
                   active={selection().kind === "sanitizer"}
                   statusDot={sanitizerReport()?.status === "failed" ? "fail" : undefined}
                   onPress={() => selection.set({ kind: "sanitizer" })}
+                />
+              </If>
+              <If when={Boolean(stressReport()) || (isRunningThis() && buildStatus().mode === "stress")}>
+                <TreeRow
+                  testID="tree-item-stress"
+                  icon="scale"
+                  label={t("build.tree.stressTest")}
+                  active={selection().kind === "stress"}
+                  statusDot={stressReport()?.found_counterexample ? "fail" : undefined}
+                  onPress={() => selection.set({ kind: "stress" })}
                 />
               </If>
               <If when={testerSubs().length > 0 || externalRunning()}>
@@ -4132,6 +4396,185 @@ export function BuildConsole(props: {
                         </View>
                       );
                     }}
+                  </If>
+                </Scroll>
+              </View>
+            </If>
+
+            {/* 对拍验证: live progress while running; clean summary or structured counterexample when done */}
+            <If when={selection().kind === "stress"}>
+              <View testID="build-stress-view" style={{ flex: 1, minHeight: 0 }}>
+                <View
+                  style={{ height: 46, paddingLeft: SPACE[20], paddingRight: SPACE[16], borderBottomWidth: 1, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: SPACE[8], flexShrink: 0 }}
+                  class="border-border"
+                >
+                  <Text style={TYPE.heading} class="text-foreground">
+                    {t("build.tree.stressTest")}
+                  </Text>
+                  <If when={!isRunningThis() && !props.readOnly}>
+                    <Btn
+                      testID="build-stress-run-again"
+                      label={t("build.stress.runAgain")}
+                      icon="scale"
+                      variant="ghost"
+                      onPress={() => stressPopoverOpen.set(true)}
+                    />
+                  </If>
+                </View>
+                <Scroll style={{ flex: 1 }} contentStyle={{ paddingTop: SPACE[16], paddingBottom: SPACE[24], paddingLeft: SPACE[20], paddingRight: SPACE[20], gap: SPACE[12] }}>
+                  <If
+                    when={isRunningThis() && buildStatus().mode === "stress"}
+                    else={
+                      <If when={stressReport()}>
+                        {(rep) => (
+                          <View style={{ gap: SPACE[12], maxWidth: 640 }}>
+                            <If
+                              when={rep().found_counterexample}
+                              else={
+                                <Text testID="build-stress-clean" style={{ fontSize: FONT_SIZE.body, fontVariant: ["tabular-nums"] }} class="text-secondary-foreground">
+                                  {t("build.stress.cleanSummary", { count: rep().iterations_run, ms: rep().elapsed_ms })}
+                                </Text>
+                              }
+                            >
+                              <View testID="build-stress-counterexample" style={{ gap: SPACE[12] }}>
+                                <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[12], flexWrap: "wrap" }}>
+                                  <Text style={{ fontSize: FONT_SIZE.body, fontWeight: FONT_WEIGHT.semibold }} class="text-destructive">
+                                    {rep().verdict ? verdictWords(rep().verdict!) : ""}
+                                  </Text>
+                                  <Text style={{ fontSize: FONT_SIZE.body, fontVariant: ["tabular-nums"] }} class="text-foreground">
+                                    {t("build.stress.foundSummary", { seed: rep().seed ?? rep().iterations_run })}
+                                  </Text>
+                                </View>
+                                <View style={{ gap: SPACE[6] }}>
+                                  <If when={!!rep().failing_solution}>
+                                    <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
+                                      <Text style={{ ...TYPE.caption, width: 96 }} class="text-secondary-foreground">
+                                        {t("build.stress.failingSolution")}
+                                      </Text>
+                                      <Text style={{ ...TYPE.caption, fontFamily: MONO }} class="text-foreground">
+                                        {rep().failing_solution ?? ""}
+                                      </Text>
+                                    </View>
+                                  </If>
+                                  <If when={rep().seed != null}>
+                                    <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
+                                      <Text style={{ ...TYPE.caption, width: 96 }} class="text-secondary-foreground">
+                                        {t("build.stress.seed")}
+                                      </Text>
+                                      <Text style={{ ...TYPE.caption, fontVariant: ["tabular-nums"] }} class="text-foreground">
+                                        {String(rep().seed)}
+                                      </Text>
+                                    </View>
+                                  </If>
+                                  <If when={!!rep().gen_cmd}>
+                                    <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
+                                      <Text style={{ ...TYPE.caption, width: 96 }} class="text-secondary-foreground">
+                                        {t("build.stress.genCmd")}
+                                      </Text>
+                                      <Text style={{ ...TYPE.caption, fontFamily: MONO, flexShrink: 1 }} class="text-foreground">
+                                        {rep().gen_cmd ?? ""}
+                                      </Text>
+                                    </View>
+                                  </If>
+                                  <If when={!!rep().saved_test_path}>
+                                    <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8] }}>
+                                      <Text style={{ ...TYPE.caption, width: 96 }} class="text-secondary-foreground">
+                                        {t("build.stress.savedTest")}
+                                      </Text>
+                                      <Text testID="build-stress-saved-path" style={{ ...TYPE.caption, fontFamily: MONO }} class="text-foreground">
+                                        {rep().saved_test_path ?? ""}
+                                      </Text>
+                                      <Btn
+                                        testID="build-stress-open-saved"
+                                        label={t("build.stress.openSavedTest")}
+                                        variant="ghost"
+                                        onPress={() => {
+                                          const p = rep().saved_test_path;
+                                          if (p) void preview.openPackageFile(props.problemId, p);
+                                        }}
+                                      />
+                                    </View>
+                                  </If>
+                                </View>
+                                <If when={!!rep().checker_message}>
+                                  <View style={{ gap: SPACE[4] }}>
+                                    <Text style={{ ...TYPE.caption, fontWeight: FONT_WEIGHT.semibold }} class="text-secondary-foreground">
+                                      {t("build.stress.checkerMessage")}
+                                    </Text>
+                                    <View style={{ padding: SPACE[8], borderRadius: RADIUS.sm }} class="bg-muted">
+                                      <Text style={{ fontSize: FONT_SIZE.caption, fontFamily: MONO, lineHeight: LINE_HEIGHT.body }} class="text-foreground">
+                                        {rep().checker_message ?? ""}
+                                      </Text>
+                                    </View>
+                                  </View>
+                                </If>
+                                <If when={!!rep().input_preview}>
+                                  <View style={{ gap: SPACE[4] }}>
+                                    <Text style={{ ...TYPE.caption, fontWeight: FONT_WEIGHT.semibold }} class="text-secondary-foreground">
+                                      {t("build.stress.inputPreview")}
+                                    </Text>
+                                    <View style={{ padding: SPACE[8], borderRadius: RADIUS.sm }} class="bg-muted">
+                                      <Text style={{ fontSize: FONT_SIZE.caption, fontFamily: MONO, lineHeight: LINE_HEIGHT.body }} class="text-foreground">
+                                        {rep().input_preview ?? ""}
+                                      </Text>
+                                    </View>
+                                  </View>
+                                </If>
+                                <If when={!!rep().std_output_preview}>
+                                  <View style={{ gap: SPACE[4] }}>
+                                    <Text style={{ ...TYPE.caption, fontWeight: FONT_WEIGHT.semibold }} class="text-secondary-foreground">
+                                      {t("build.stress.stdOutput")}
+                                    </Text>
+                                    <View style={{ padding: SPACE[8], borderRadius: RADIUS.sm }} class="bg-muted">
+                                      <Text style={{ fontSize: FONT_SIZE.caption, fontFamily: MONO, lineHeight: LINE_HEIGHT.body }} class="text-foreground">
+                                        {rep().std_output_preview ?? ""}
+                                      </Text>
+                                    </View>
+                                  </View>
+                                </If>
+                                <If when={!!rep().solution_output_preview}>
+                                  <View style={{ gap: SPACE[4] }}>
+                                    <Text style={{ ...TYPE.caption, fontWeight: FONT_WEIGHT.semibold }} class="text-secondary-foreground">
+                                      {t("build.stress.solOutput")}
+                                    </Text>
+                                    <View style={{ padding: SPACE[8], borderRadius: RADIUS.sm }} class="bg-muted">
+                                      <Text style={{ fontSize: FONT_SIZE.caption, fontFamily: MONO, lineHeight: LINE_HEIGHT.body }} class="text-foreground">
+                                        {rep().solution_output_preview ?? ""}
+                                      </Text>
+                                    </View>
+                                  </View>
+                                </If>
+                                <If when={(rep().transcript?.entries?.length ?? 0) > 0}>
+                                  <View style={{ gap: SPACE[4] }}>
+                                    <Text style={{ ...TYPE.caption, fontWeight: FONT_WEIGHT.semibold }} class="text-secondary-foreground">
+                                      {t("build.stress.transcript")}
+                                    </Text>
+                                    <View style={{ padding: SPACE[8], borderRadius: RADIUS.sm, gap: SPACE[2] }} class="bg-muted">
+                                      <Each of={rep().transcript?.entries ?? []} key="index">
+                                        {(entry) => (
+                                          <Text style={{ fontSize: FONT_SIZE.caption, fontFamily: MONO, lineHeight: LINE_HEIGHT.body }} class="text-foreground">
+                                            {`${entry().direction === "to_solution" ? "→" : "←"} ${entry().data}`}
+                                          </Text>
+                                        )}
+                                      </Each>
+                                    </View>
+                                  </View>
+                                </If>
+                              </View>
+                            </If>
+                          </View>
+                        )}
+                      </If>
+                    }
+                  >
+                    <View style={{ gap: SPACE[8], alignItems: "flex-start" }}>
+                      <Text testID="build-stress-progress" style={{ fontSize: FONT_SIZE.body, fontVariant: ["tabular-nums"] }} class="text-secondary-foreground">
+                        {buildStatus().total > 0
+                          ? t("status.stressingProgress", { done: Math.min(buildStatus().completed, buildStatus().total), total: buildStatus().total })
+                          : t("status.stressing")}
+                      </Text>
+                      <PageLoading active={true} style={{ minHeight: 120 }} />
+                    </View>
                   </If>
                 </Scroll>
               </View>

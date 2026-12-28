@@ -2,6 +2,7 @@ import { describe, expect, open, test } from "nsh/test";
 import { languagePref, systemLocale, t } from "./i18n";
 import { DEFAULT_ISSUES_TOAST_MS, currentToast, dismissToast, showErrorToast, showToast } from "./Toast";
 import { markForPackageStatus, problemStatusModel, problemTypeSummary, type ProblemStatusInput } from "./studio/statusLogic";
+import { parseStressResult } from "./studio/readinessLogic";
 
 function input(over: Partial<ProblemStatusInput> = {}): ProblemStatusInput {
   return {
@@ -85,6 +86,35 @@ describe("Problem status slot (authoring-ui-refactor §3, §6)", () => {
       "unchecked",
       "none",
     ]);
+  });
+
+  test("stress test status uses dedicated stressing labels and parses StressResult", () => {
+    zh();
+    expect(problemStatusModel(input({ running: true, stressCheck: true, progress: { done: 14, total: 100 } }), noop).label).toBe("对拍验证 14/100");
+    expect(problemStatusModel(input({ running: true, stressCheck: true }), noop).label).toBe("对拍验证中");
+
+    const parsed = parseStressResult(
+      JSON.stringify({
+        problem_id: "stress-p",
+        iterations_run: 5,
+        found_counterexample: true,
+        elapsed_ms: 120,
+        failing_solution: "wa",
+        verdict: "WA",
+        seed: 5,
+        saved_test_path: "tests/stress-5.in",
+        checker_message: "wrong output",
+      }),
+    );
+    expect(parsed).toMatchObject({
+      iterations_run: 5,
+      found_counterexample: true,
+      failing_solution: "wa",
+      verdict: "WA",
+      seed: 5,
+      saved_test_path: "tests/stress-5.in",
+    });
+    expect(parseStressResult("not json")).toBeUndefined();
   });
 });
 
