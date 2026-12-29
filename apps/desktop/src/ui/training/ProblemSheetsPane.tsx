@@ -39,7 +39,6 @@ import {
   type ProblemSheetSectionState,
   type ProblemSheetState,
   type SheetItemFilter,
-  type SheetSourceKind,
   type SkillNodeState,
   type ToggleSheetItemAcRequest,
   type TrainingProgression,
@@ -68,7 +67,7 @@ function sectionOffset(
 }
 const NEW_SHEET_MENU_ID = "__new_sheet__";
 
-function sourceBadgeLabel(source: SheetSourceKind): string {
+function sourceBadgeLabel(source: string): string {
   switch (source) {
     case "builtin":
       return t("training.sheets.sourceBuiltin");
@@ -76,6 +75,8 @@ function sourceBadgeLabel(source: SheetSourceKind): string {
       return t("training.sheets.sourcePlugin");
     case "workspace":
       return t("training.sheets.sourceWorkspace");
+    default:
+      return source;
   }
 }
 
@@ -175,7 +176,7 @@ export function ProblemSheetsPane(props: {
 
   const hasOptional = computed(() => {
     const sheet = activeSheet();
-    return !!sheet && sheet.required_items < sheet.total_items;
+    return !!sheet && sheet.requiredItems < sheet.totalItems;
   });
 
   const directoryGroups = computed(() => {
@@ -254,11 +255,11 @@ export function ProblemSheetsPane(props: {
   };
 
   const toggleAc = (item: ProblemSheetItemState) => {
-    if (item.solved_by_oj || props.readOnly) return;
+    if (item.solvedByOj || props.readOnly) return;
     props.onToggleItemAc({
       platform: item.platform ?? null,
-      problem_key: item.problem_key ?? null,
-      problem_id: item.problem_id ?? null,
+      problemKey: item.problemKey ?? null,
+      problemId: item.problemId ?? null,
       title: item.title,
       url: item.url ?? null,
       solved: !item.solved,
@@ -267,10 +268,10 @@ export function ProblemSheetsPane(props: {
 
   /** Skill chips only when they add information: a differently named node, or several nodes. */
   const sectionNodeChips = (sec: ProblemSheetSectionState): string[] => {
-    if (sec.skill_nodes.length !== 1) return sec.skill_nodes;
-    const node = nodeById().get(sec.skill_nodes[0]);
-    const nodeName = node ? resolveLocalized(node.name) : sec.skill_nodes[0];
-    return nodeName === resolveLocalized(sec.name) ? [] : sec.skill_nodes;
+    if (sec.skillNodes.length !== 1) return sec.skillNodes;
+    const node = nodeById().get(sec.skillNodes[0]);
+    const nodeName = node ? resolveLocalized(node.name) : sec.skillNodes[0];
+    return nodeName === resolveLocalized(sec.name) ? [] : sec.skillNodes;
   };
 
   const sheetMenuEntries = computed<MenuEntry[]>(() => {
@@ -326,12 +327,12 @@ export function ProblemSheetsPane(props: {
       secError.set(t("training.sheets.modalErrorRequired"));
       return;
     }
-    const skill_nodes = secNodes()
+    const skillNodes = secNodes()
       .split(",")
       .map((s) => s.trim())
       .filter(Boolean);
     secError.set("");
-    const ok = await props.onAddSection(sheet.id, { id, name, skill_nodes });
+    const ok = await props.onAddSection(sheet.id, { id, name, skillNodes });
     if (ok) {
       addSectionOpen.set(false);
       secId.set("");
@@ -364,14 +365,14 @@ export function ProblemSheetsPane(props: {
       mode === "external"
         ? {
             platform: itemPlatform().trim(),
-            problem_key: itemKey().trim(),
+            problemKey: itemKey().trim(),
             title: itemTitle().trim() || null,
             url: itemUrl().trim() || null,
             required: itemRequired(),
             note: itemNote().trim() || null,
           }
         : {
-            problem_id: itemLibraryId().trim(),
+            problemId: itemLibraryId().trim(),
             title: itemTitle().trim() || null,
             required: itemRequired(),
             note: itemNote().trim() || null,
@@ -528,7 +529,7 @@ export function ProblemSheetsPane(props: {
                                 style={[TYPE.caption, { fontVariant: ["tabular-nums"], flexShrink: 0 }]}
                                 class="text-muted-foreground"
                               >
-                                {`${sec().solved_items}/${sec().total_items}`}
+                                {`${sec().solvedItems}/${sec().totalItems}`}
                               </Text>
                             </View>
                           );
@@ -547,8 +548,8 @@ export function ProblemSheetsPane(props: {
           <If when={activeSheet()} else={<FilterEmpty message={t("training.sheets.emptyTitle")} />}>
             {(sheet) => {
               const totalPct = () =>
-                sheet().total_items > 0
-                  ? Math.min(100, Math.round((sheet().solved_items / sheet().total_items) * 100))
+                sheet().totalItems > 0
+                  ? Math.min(100, Math.round((sheet().solvedItems / sheet().totalItems) * 100))
                   : 0;
               return (
                 <Scroll
@@ -607,7 +608,7 @@ export function ProblemSheetsPane(props: {
                     <View testID="sheets-progress" style={{ gap: SPACE[6] }}>
                       <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[12] }}>
                         <Text style={[TYPE.caption, { fontVariant: ["tabular-nums"] }]} class="text-foreground">
-                          {`${sheet().solved_items} / ${sheet().total_items}`}
+                          {`${sheet().solvedItems} / ${sheet().totalItems}`}
                         </Text>
                       </View>
                       <View class="bg-muted" style={{ height: 4, borderRadius: RADIUS.full, overflow: "hidden" }}>
@@ -659,7 +660,7 @@ export function ProblemSheetsPane(props: {
                           const items = () => entry().items;
                           const collapsed = () => collapsedSections().has(sec().id);
                           const chips = () => sectionNodeChips(sec());
-                          const jumpNode = () => (sec().skill_nodes.length === 1 ? sec().skill_nodes[0] : undefined);
+                          const jumpNode = () => (sec().skillNodes.length === 1 ? sec().skillNodes[0] : undefined);
                           return (
                             <View
                               testID={`sheet-section-${sec().id}`}
@@ -696,7 +697,7 @@ export function ProblemSheetsPane(props: {
                                   </Each>
                                 </View>
                                 <Text style={[TYPE.caption, { fontVariant: ["tabular-nums"], flexShrink: 0 }]} class="text-muted-foreground">
-                                  {`${sec().solved_items} / ${sec().total_items}`}
+                                  {`${sec().solvedItems} / ${sec().totalItems}`}
                                 </Text>
                               </View>
 
@@ -709,7 +710,7 @@ export function ProblemSheetsPane(props: {
                                         item={item()}
                                         readOnly={props.readOnly}
                                         inPractice={(() => {
-                                          const ck = practiceCanonicalKey(item().platform, item().problem_key, item().problem_id);
+                                          const ck = practiceCanonicalKey(item().platform, item().problemKey, item().problemId);
                                           return Boolean(ck && props.inPracticeKeys?.has(ck));
                                         })()}
                                         onToggleAc={() => toggleAc(item())}
@@ -739,22 +740,22 @@ export function ProblemSheetsPane(props: {
                           <If when={attr().license}>
                             <Chip label={attr().license!} />
                           </If>
-                          <If when={attr().source_url}>
+                          <If when={attr().sourceUrl}>
                             <Btn
                               label={t("training.sheets.attributionSource")}
                               icon="link"
                               size="sm"
                               variant="ghost"
-                              onPress={() => openExternal(attr().source_url)}
+                              onPress={() => openExternal(attr().sourceUrl)}
                             />
                           </If>
-                          <If when={attr().homepage_url}>
+                          <If when={attr().homepageUrl}>
                             <Btn
                               label={t("training.sheets.attributionHomepage")}
                               icon="link"
                               size="sm"
                               variant="ghost"
-                              onPress={() => openExternal(attr().homepage_url)}
+                              onPress={() => openExternal(attr().homepageUrl)}
                             />
                           </If>
                         </View>

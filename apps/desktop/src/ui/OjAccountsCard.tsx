@@ -33,7 +33,6 @@ import {
 } from "./store";
 import { showErrorToast, showToast } from "./Toast";
 import {
-  parseJsonOpt,
   resolveHandlePlaceholder,
   type OjMetaSpec,
 } from "./training/difficulty";
@@ -277,7 +276,7 @@ export function launchOjWebLogin(
     onSandboxBlocked?: () => void;
   } = {},
 ): void {
-  const wl = parseJsonOpt<OjMetaSpec>(plugin.ojJson)?.web_login;
+  const wl = plugin.oj?.webLogin;
   if (!wl) return;
   const sandbox = checkWebViewSandbox();
   if (!sandbox.available) {
@@ -340,9 +339,7 @@ export function presentSyncReportToast(
       platformDisplayName(needsLoginPlat.platform, isEn()) ||
       platPlugin?.name ||
       needsLoginPlat.platform;
-    const hasWebLogin = Boolean(
-      platPlugin && parseJsonOpt<OjMetaSpec>(platPlugin.ojJson)?.web_login,
-    );
+    const hasWebLogin = Boolean(platPlugin?.oj?.webLogin);
     showToast({
       tone: "issues",
       text: t("oj.accounts.requiresLogin", { name: displayName }),
@@ -619,8 +616,8 @@ function OjAccountRow(props: {
   };
 
   const desc = () => pluginDescription(p());
-  const ojMeta = () => parseJsonOpt<OjMetaSpec>(p().ojJson);
-  const webLogin = () => ojMeta()?.web_login ?? null;
+  const ojMeta = () => p().oj ?? null;
+  const webLogin = () => ojMeta()?.webLogin ?? null;
   const manualCredsOpen = signal(false);
   const hasManualCred = () => p().credentials.some((c) => c.hasValue);
   const showWebLoginSubBar = () => isSettings() && Boolean(webLogin()) && !isPendingTrust(p());
@@ -961,8 +958,8 @@ function OjAccountRow(props: {
 
 function sourceToStubPlugin(src: OnboardingOjSourceLike): ExtendedPluginSummary {
   const ojSpec: OjMetaSpec = {};
-  if (src.handlePlaceholder) ojSpec.handle_placeholder = src.handlePlaceholder;
-  if (src.handlePlaceholderEn) ojSpec.handle_placeholder_en = src.handlePlaceholderEn;
+  if (src.handlePlaceholder) ojSpec.handlePlaceholder = src.handlePlaceholder;
+  if (src.handlePlaceholderEn) ojSpec.handlePlaceholderEn = src.handlePlaceholderEn;
   return {
     id: src.id,
     name: src.name,
@@ -975,7 +972,7 @@ function sourceToStubPlugin(src: OnboardingOjSourceLike): ExtendedPluginSummary 
     workspaceRead: false,
     credentials: [],
     handle: src.handle,
-    ojJson: Object.keys(ojSpec).length > 0 ? JSON.stringify(ojSpec) : null,
+    oj: Object.keys(ojSpec).length > 0 ? ojSpec : null,
     webLoggedIn: false,
   };
 }

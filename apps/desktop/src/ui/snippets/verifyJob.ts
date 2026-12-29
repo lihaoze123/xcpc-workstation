@@ -67,8 +67,8 @@ export function runSnippetVerifyJob(opts: {
       if (spaceEnabled("training")) {
         void fetchTrainingProgression().then((prog) => {
           const toasted =
-            spaceEnabled("training") && prog && prog.newly_unlocked.length > 0
-              ? showNewlyUnlockedAchievementsToast(prog.newly_unlocked, () => {
+            spaceEnabled("training") && prog && prog.newlyUnlocked.length > 0
+              ? showNewlyUnlockedAchievementsToast(prog.newlyUnlocked, () => {
                   openTrainingAchievements();
                 })
               : false;

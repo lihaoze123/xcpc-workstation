@@ -91,38 +91,38 @@ export const byActivity = (a: PracticeEntry, b: PracticeEntry) => b.activity - a
 export function practiceEntries(view: PracticeView | undefined, opts: { sheetOf?: (key: string) => string | undefined; isEn?: boolean } = {}): PracticeEntry[] {
   if (!view) return [];
   const isEn = opts.isEn ?? false;
-  const derived = view.derived_contests ?? {};
+  const derived = view.derivedContests ?? {};
   // A round's title: the imported / received name, else the VP's, else the synced or fallback one.
   const titles = new Map<string, string>();
-  for (const c of view.contest_groups ?? []) titles.set(c.key, c.title);
+  for (const c of view.contestGroups ?? []) titles.set(c.key, c.title);
   const out: PracticeEntry[] = [];
 
-  for (const g of view.vp_groups) {
+  for (const g of view.vpGroups) {
     for (const p of g.problems) {
       const d = derived[p.key];
-      const contestKey = d?.key ?? `board:${g.contest_id}`;
-      if (!titles.has(contestKey)) titles.set(contestKey, g.short_title || g.title);
-      const id = problemIdentity({ platform: p.platform, problemKey: p.problem_key, title: p.title, slug: p.key, isEn });
-      const prefix = (g.short_title || "").trim();
+      const contestKey = d?.key ?? `board:${g.contestId}`;
+      if (!titles.has(contestKey)) titles.set(contestKey, g.shortTitle || g.title);
+      const id = problemIdentity({ platform: p.platform, problemKey: p.problemKey, title: p.title, slug: p.key, isEn });
+      const prefix = (g.shortTitle || "").trim();
       out.push({
         key: p.key,
-        status: p.status,
+        status: p.status as PracticeStatus,
         title: id.isManual ? (p.title ?? null) : (id.title || null),
         url: p.url ?? null,
         platform: id.isManual ? null : (p.platform ?? null),
-        problemKey: id.isManual ? null : (p.problem_key ?? null),
+        problemKey: id.isManual ? null : (p.problemKey ?? null),
         difficulty: p.difficulty ?? null,
         libraryProblemId: null,
-        activity: g.updated_at,
+        activity: g.updatedAt,
         code: id.code || (prefix ? `${prefix} ${p.label}` : p.label),
         bareCode: id.bareCode || (prefix ? `${prefix} ${p.label}` : p.label),
         index: p.label,
         isManual: false,
         slug: id.slug,
         contest: { key: contestKey, title: "", platform: d?.platform ?? p.platform ?? "" },
-        vp: { contestId: g.contest_id, sessionId: g.session.id, label: p.label, manualBinding: p.manual_binding, bindingUrl: g.binding_url ?? null },
+        vp: { contestId: g.contestId, sessionId: g.session.id, label: p.label, manualBinding: p.manualBinding, bindingUrl: g.bindingUrl ?? null },
         upsolve: true,
-        openTarget: `vp:${g.contest_id}/${p.label}`,
+        openTarget: `vp:${g.contestId}/${p.label}`,
       });
     }
   }
@@ -131,37 +131,37 @@ export function practiceEntries(view: PracticeView | undefined, opts: { sheetOf?
     const platform = it.platform.trim().toLowerCase();
     const id = problemIdentity({
       platform: it.platform,
-      problemKey: it.problem_key,
+      problemKey: it.problemKey,
       title: it.title,
-      slug: it.problem_key || it.key,
+      slug: it.problemKey || it.key,
       isEn,
     });
     const d = contest ? undefined : derived[it.key];
-    const c = contest ?? (d ? { key: d.key, platform: d.platform, contestId: d.contest_id } : undefined);
+    const c = contest ?? (d ? { key: d.key, platform: d.platform, contestId: d.contestId } : undefined);
     if (d && !titles.has(d.key)) titles.set(d.key, d.title);
     const sheet = opts.sheetOf?.(it.key);
     out.push({
       key: it.key,
-      status: it.status,
+      status: it.status as PracticeStatus,
       title: id.title || null,
       url: it.url ?? null,
       platform: id.isManual ? null : platform,
-      problemKey: id.isManual ? null : it.problem_key,
+      problemKey: id.isManual ? null : it.problemKey,
       difficulty: it.difficulty ?? null,
-      libraryProblemId: it.library_problem_id ?? null,
-      activity: Math.max(it.updated_at, it.added_at),
+      libraryProblemId: it.libraryProblemId ?? null,
+      activity: Math.max(it.updatedAt, it.addedAt),
       code: id.code,
       bareCode: id.bareCode,
-      index: c ? indexInContest(it.problem_key, c.contestId) : id.bareCode,
+      index: c ? indexInContest(it.problemKey, c.contestId) : id.bareCode,
       isManual: id.isManual,
       slug: id.slug,
       contest: c ? { key: c.key, title: "", platform: c.platform } : undefined,
       sheet,
-      upsolve: Boolean(it.contest_id),
-      openTarget: it.url || `${it.platform}:${it.problem_key}`,
+      upsolve: Boolean(it.contestId),
+      openTarget: it.url || `${it.platform}:${it.problemKey}`,
     });
   };
-  for (const c of view.contest_groups ?? []) for (const it of c.problems) loose(it, { key: c.key, platform: c.platform, contestId: c.contest_id });
+  for (const c of view.contestGroups ?? []) for (const it of c.problems) loose(it, { key: c.key, platform: c.platform, contestId: c.contestId });
   for (const it of [...view.loose, ...view.done]) loose(it);
 
   for (const e of out) if (e.contest) e.contest.title = titles.get(e.contest.key) ?? e.contest.key;

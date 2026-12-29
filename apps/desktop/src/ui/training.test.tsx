@@ -1,4 +1,5 @@
 import { describe, expect, open, test } from "nsh/test";
+import type { ManualLogRequestJs } from "xcpc-workstation/native";
 import { en, resolveLocalized, zhCN } from "./i18n";
 import { resolveOverviewNextProblem } from "./training/OverviewTab";
 import { dedupeAndNormalizePracticeEntries } from "./training/PracticeTab";
@@ -93,9 +94,9 @@ describe("Training space helpers & drill-down state", () => {
     const endDate = new Date(2026, 10, 26); // 2026-11-26 (Thu)
     const grid = buildRollingHeatmapGrid(
       [
-        { date: "2025-12-15", ac_count: 2, submission_count: 4, top_difficulty: 3 },
-        { date: "2026-11-26", ac_count: 3, submission_count: 5, top_difficulty: 4 },
-        { date: "2020-01-01", ac_count: 9, submission_count: 9, top_difficulty: 5 },
+        { date: "2025-12-15", acCount: 2, submissionCount: 4, topDifficulty: 3 },
+        { date: "2026-11-26", acCount: 3, submissionCount: 5, topDifficulty: 4 },
+        { date: "2020-01-01", acCount: 9, submissionCount: 9, topDifficulty: 5 },
       ],
       endDate,
     );
@@ -125,7 +126,7 @@ describe("Training space helpers & drill-down state", () => {
 
     // Leap day coverage when rolling window crosses Feb 29
     const leapGrid = buildRollingHeatmapGrid(
-      [{ date: "2024-02-29", ac_count: 4, submission_count: 6 }],
+      [{ date: "2024-02-29", acCount: 4, submissionCount: 6 }],
       new Date(2024, 11, 31),
     );
     const leapDay = leapGrid.days.find((d) => d.date === "2024-02-29");
@@ -175,10 +176,10 @@ describe("Training space helpers & drill-down state", () => {
     // Contest grouping into Today / This Week / Later / Finished
     const now = Math.floor(new Date(2026, 10, 24, 12, 0, 0).getTime() / 1000);
     const contests: ContestCalendarItem[] = [
-      { platform: "codeforces", contest_id: "1", name: "Today Round", start_time: now + 3600, duration_sec: 7200, end_time: now + 10800, status: "upcoming", updated_at: "" },
-      { platform: "atcoder", contest_id: "2", name: "Week Round", start_time: now + 3 * 86_400, duration_sec: 6000, end_time: now + 3 * 86_400 + 6000, status: "upcoming", updated_at: "" },
-      { platform: "codeforces", contest_id: "3", name: "Later Round", start_time: now + 12 * 86_400, duration_sec: 7200, end_time: now + 12 * 86_400 + 7200, status: "upcoming", updated_at: "" },
-      { platform: "codeforces", contest_id: "4", name: "Old Round", start_time: now - 86_400, duration_sec: 7200, end_time: now - 79_200, status: "finished", updated_at: "" },
+      { platform: "codeforces", contestId: "1", name: "Today Round", startTime: now + 3600, durationSec: 7200, endTime: now + 10800, status: "upcoming", updatedAt: "" },
+      { platform: "atcoder", contestId: "2", name: "Week Round", startTime: now + 3 * 86_400, durationSec: 6000, endTime: now + 3 * 86_400 + 6000, status: "upcoming", updatedAt: "" },
+      { platform: "codeforces", contestId: "3", name: "Later Round", startTime: now + 12 * 86_400, durationSec: 7200, endTime: now + 12 * 86_400 + 7200, status: "upcoming", updatedAt: "" },
+      { platform: "codeforces", contestId: "4", name: "Old Round", startTime: now - 86_400, durationSec: 7200, endTime: now - 79_200, status: "finished", updatedAt: "" },
     ];
     const groups = groupContestsByTime(contests, now);
     expect(groups.map((g) => g.group)).toEqual(["today", "thisWeek", "later", "finished"]);
@@ -565,19 +566,19 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
         prereqs: [],
         tags: ["bit"],
         level: "proficient",
-        proven_level: "proficient",
-        manual_status: "auto",
-        self_assessed: false,
+        provenLevel: "proficient",
+        manualStatus: "auto",
+        selfAssessed: false,
         inferred: false,
-        recommended_next: false,
+        recommendedNext: false,
         proficiency: 100,
-        proficiency_source: "sheet",
+        proficiencySource: "sheet",
         solves: 14,
-        max_difficulty: 4,
-        bound_sections: [],
-        verified_snippets: [],
-        recent_problems: [],
-        next_level_gap: null,
+        maxDifficulty: 4,
+        boundSections: [],
+        verifiedSnippets: [],
+        recentProblems: [],
+        nextLevelGap: null,
       },
       {
         id: "segtree",
@@ -587,19 +588,19 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
         prereqs: ["bit"],
         tags: ["data structures"],
         level: "familiar",
-        proven_level: "familiar",
-        manual_status: "auto",
-        self_assessed: false,
+        provenLevel: "familiar",
+        manualStatus: "auto",
+        selfAssessed: false,
         inferred: false,
-        recommended_next: false,
+        recommendedNext: false,
         proficiency: 60,
-        proficiency_source: "tags",
+        proficiencySource: "tags",
         solves: 6,
-        max_difficulty: 4,
-        bound_sections: [],
-        verified_snippets: [],
-        recent_problems: [],
-        next_level_gap: null,
+        maxDifficulty: 4,
+        boundSections: [],
+        verifiedSnippets: [],
+        recentProblems: [],
+        nextLevelGap: null,
       },
       {
         id: "hjt",
@@ -609,19 +610,19 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
         prereqs: ["segtree"],
         tags: ["hjt"],
         level: "untouched",
-        proven_level: "untouched",
-        manual_status: "auto",
-        self_assessed: false,
+        provenLevel: "untouched",
+        manualStatus: "auto",
+        selfAssessed: false,
         inferred: false,
-        recommended_next: true,
+        recommendedNext: true,
         proficiency: 0,
-        proficiency_source: "none",
+        proficiencySource: "none",
         solves: 0,
-        max_difficulty: null,
-        bound_sections: [],
-        verified_snippets: [],
-        recent_problems: [],
-        next_level_gap: null,
+        maxDifficulty: null,
+        boundSections: [],
+        verifiedSnippets: [],
+        recentProblems: [],
+        nextLevelGap: null,
       },
       {
         id: "st",
@@ -631,19 +632,19 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
         prereqs: [],
         tags: ["st"],
         level: "untouched",
-        proven_level: "untouched",
-        manual_status: "auto",
-        self_assessed: false,
+        provenLevel: "untouched",
+        manualStatus: "auto",
+        selfAssessed: false,
         inferred: false,
-        recommended_next: false,
+        recommendedNext: false,
         proficiency: 0,
-        proficiency_source: "none",
+        proficiencySource: "none",
         solves: 0,
-        max_difficulty: null,
-        bound_sections: [],
-        verified_snippets: [],
-        recent_problems: [],
-        next_level_gap: null,
+        maxDifficulty: null,
+        boundSections: [],
+        verifiedSnippets: [],
+        recentProblems: [],
+        nextLevelGap: null,
       },
     ];
 
@@ -671,7 +672,7 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
       layer: Math.min(3, Math.floor(i / 5)),
       prereqs: i === 0 ? ["external-prereq"] : i >= 5 ? [`ds-${i - 5}`] : [],
       level: i < 5 ? "novice" : "untouched",
-      recommended_next: i === 5,
+      recommendedNext: i === 5,
     }));
     const denseLayout = layoutDomainDag(denseNodes);
     expect(denseLayout.nodes.length).toBe(18);
@@ -696,56 +697,56 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
 
     // Optimistic manual status update (self-assessed vs learning vs auto)
     const baseProg: TrainingProgression = {
-      active_preset_id: "builtin:xcpc-default",
-      active_preset_name: "Default",
-      available_presets: [],
-      tree_summary: {
-        total_nodes: 4,
-        lit_nodes: 2,
-        proficient_nodes: 1,
-        familiar_nodes: 1,
-        novice_nodes: 0,
-        learning_nodes: 0,
-        inferred_nodes: 0,
-        untouched_nodes: 2,
-        verified_snippets_total: 0,
+      activePresetId: "builtin:xcpc-default",
+      activePresetName: "Default",
+      availablePresets: [],
+      treeSummary: {
+        totalNodes: 4,
+        litNodes: 2,
+        proficientNodes: 1,
+        familiarNodes: 1,
+        noviceNodes: 0,
+        learningNodes: 0,
+        inferredNodes: 0,
+        untouchedNodes: 2,
+        verifiedSnippetsTotal: 0,
       },
       domains: [
         {
           id: "ds",
           name: "DS",
           order: 1,
-          total_nodes: 4,
-          lit_nodes: 2,
-          proficient_nodes: 1,
-          verified_snippets: 0,
-          has_recommended_next: true,
-          unique_solves: 20,
+          totalNodes: 4,
+          litNodes: 2,
+          proficientNodes: 1,
+          verifiedSnippets: 0,
+          hasRecommendedNext: true,
+          uniqueSolves: 20,
         },
       ],
       nodes,
-      recommended_next_ids: ["hjt"],
-      recommended_problems: [],
+      recommendedNextIds: ["hjt"],
+      recommendedProblems: [],
       sheets: [],
-      achievement_summary: {
-        total_count: 0,
-        unlocked_count: 0,
-        earned_tiers: 0,
-        total_tiers: 0,
-        unread_count: 0,
+      achievementSummary: {
+        totalCount: 0,
+        unlockedCount: 0,
+        earnedTiers: 0,
+        totalTiers: 0,
+        unreadCount: 0,
       },
       achievements: [],
-      newly_unlocked: [],
+      newlyUnlocked: [],
     };
     const asProficient = applyOptimisticSkillStatus(baseProg, "hjt", "proficient");
     const hjtP = asProficient.nodes.find((n) => n.id === "hjt")!;
     expect(hjtP.level).toBe("proficient");
-    expect(hjtP.self_assessed).toBe(true);
-    expect(asProficient.tree_summary.lit_nodes).toBe(3);
+    expect(hjtP.selfAssessed).toBe(true);
+    expect(asProficient.treeSummary.litNodes).toBe(3);
 
     const asLearning = applyOptimisticSkillStatus(asProficient, "hjt", "learning");
     expect(asLearning.nodes.find((n) => n.id === "hjt")!.level).toBe("learning");
-    expect(asLearning.tree_summary.learning_nodes).toBe(1);
+    expect(asLearning.treeSummary.learningNodes).toBe(1);
 
     // Sheet filtering & ID slug validation (Phase 8C)
     expect(isValidSheetSlug("my-dp-sheet")).toBe(true);
@@ -754,24 +755,24 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
       {
         id: "ds-bit",
         name: { zh: "树状数组", en: "Fenwick" },
-        skill_nodes: ["bit"],
+        skillNodes: ["bit"],
         items: [
-          { platform: "luogu", problem_key: "P3374", title: "树状数组 1", required: true, solved: false, solved_by_oj: false, has_editorial: false },
-          { platform: "luogu", problem_key: "P3368", title: "P3368 树状数组 2", required: false, solved: true, solved_by_oj: true, has_editorial: false },
+          { platform: "luogu", problemKey: "P3374", title: "树状数组 1", required: true, solved: false, solvedByOj: false, hasEditorial: false },
+          { platform: "luogu", problemKey: "P3368", title: "P3368 树状数组 2", required: false, solved: true, solvedByOj: true, hasEditorial: false },
         ],
-        total_items: 2,
-        solved_items: 1,
-        required_items: 1,
-        solved_required_items: 0,
-        optional_items: 1,
-        solved_optional_items: 1,
+        totalItems: 2,
+        solvedItems: 1,
+        requiredItems: 1,
+        solvedRequiredItems: 0,
+        optionalItems: 1,
+        solvedOptionalItems: 1,
         completed: false,
         proficiency: 25,
       },
     ];
-    expect(filterSheetSections(sampleSections, "unsolved", "", (lt) => resolveLocalized(lt, "zh-CN"))[0].items.map((i) => i.problem_key)).toEqual(["P3374"]);
-    expect(filterSheetSections(sampleSections, "required", "", (lt) => resolveLocalized(lt, "zh-CN"))[0].items.map((i) => i.problem_key)).toEqual(["P3374"]);
-    expect(filterSheetSections(sampleSections, "all", "P3368", (lt) => resolveLocalized(lt, "zh-CN"))[0].items.map((i) => i.problem_key)).toEqual(["P3368"]);
+    expect(filterSheetSections(sampleSections, "unsolved", "", (lt) => resolveLocalized(lt, "zh-CN"))[0].items.map((i) => i.problemKey)).toEqual(["P3374"]);
+    expect(filterSheetSections(sampleSections, "required", "", (lt) => resolveLocalized(lt, "zh-CN"))[0].items.map((i) => i.problemKey)).toEqual(["P3374"]);
+    expect(filterSheetSections(sampleSections, "all", "P3368", (lt) => resolveLocalized(lt, "zh-CN"))[0].items.map((i) => i.problemKey)).toEqual(["P3368"]);
 
     // Achievement filtering & toast formatting
     const achs: AchievementState[] = [
@@ -781,16 +782,16 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
         description: "",
         icon: "trophy",
         kind: "tiered",
-        hidden_hint: "",
+        hiddenHint: "",
         unit: "",
         tiers: [50, 200, 500, 1000],
-        display_tier: 2,
-        current_tier: 2,
-        max_tier: 4,
+        displayTier: 2,
+        currentTier: 2,
+        maxTier: 4,
         unlocked: true,
-        is_new: true,
-        current_value: 220,
-        tier_unlocks: [],
+        isNew: true,
+        currentValue: 220,
+        tierUnlocks: [],
       },
       {
         id: "streak",
@@ -798,16 +799,16 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
         description: "",
         icon: "flame",
         kind: "tiered",
-        hidden_hint: "",
+        hiddenHint: "",
         unit: "",
         tiers: [7, 14, 30, 100],
-        display_tier: 0,
-        current_tier: 0,
-        max_tier: 4,
+        displayTier: 0,
+        currentTier: 0,
+        maxTier: 4,
         unlocked: false,
-        is_new: false,
-        current_value: 3,
-        tier_unlocks: [],
+        isNew: false,
+        currentValue: 3,
+        tierUnlocks: [],
       },
       {
         id: "midnight-ac",
@@ -815,16 +816,16 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
         description: "",
         icon: "moon",
         kind: "hidden",
-        hidden_hint: "quiet hours",
+        hiddenHint: "quiet hours",
         unit: "",
         tiers: [1],
-        display_tier: 4,
-        current_tier: 0,
-        max_tier: 1,
+        displayTier: 4,
+        currentTier: 0,
+        maxTier: 1,
         unlocked: false,
-        is_new: false,
-        current_value: 0,
-        tier_unlocks: [],
+        isNew: false,
+        currentValue: 0,
+        tierUnlocks: [],
       },
     ];
     expect(filterAchievements(achs, "all").length).toBe(3);
@@ -834,7 +835,7 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
 
     expect(
       formatNewlyUnlockedToastText(
-        [{ id: "midnight-ac", title: { zh: "深夜微光", en: "Midnight Glow" }, tier: 1, display_tier: 4, kind: "hidden" }],
+        [{ id: "midnight-ac", title: { zh: "深夜微光", en: "Midnight Glow" }, tier: 1, displayTier: 4, kind: "hidden" }],
         (lt) => resolveLocalized(lt, "zh-CN"),
         {
           single: (title) => `解锁成就：${title}`,
@@ -845,8 +846,8 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
     expect(
       formatNewlyUnlockedToastText(
         [
-          { id: "a", title: "A", tier: 1, display_tier: 1, kind: "tiered" },
-          { id: "b", title: "B", tier: 1, display_tier: 1, kind: "tiered" },
+          { id: "a", title: "A", tier: 1, displayTier: 1, kind: "tiered" },
+          { id: "b", title: "B", tier: 1, displayTier: 1, kind: "tiered" },
         ],
         (lt) => resolveLocalized(lt, "en"),
         {
@@ -866,19 +867,19 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
       prereqs,
       tags: [],
       level: "untouched",
-      proven_level: "untouched",
-      manual_status: "auto",
-      self_assessed: false,
+      provenLevel: "untouched",
+      manualStatus: "auto",
+      selfAssessed: false,
       inferred: false,
-      recommended_next: false,
+      recommendedNext: false,
       proficiency: 0,
-      proficiency_source: "none",
+      proficiencySource: "none",
       solves: 0,
-      max_difficulty: null,
-      bound_sections: [],
-      verified_snippets: [],
-      recent_problems: [],
-      next_level_gap: null,
+      maxDifficulty: null,
+      boundSections: [],
+      verifiedSnippets: [],
+      recentProblems: [],
+      nextLevelGap: null,
     });
     // Declaration order deliberately crosses: a1->b2, a2->b1. Plus a long edge a1->c (layer 0 -> 2).
     const nodes = [
@@ -912,7 +913,7 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
 
   test("groupSheetSections groups by domain order, counts problems (solvedItems/totalItems), and stays flat without domains", () => {
     const sec = (id: string, nodes: string[], completed = false, solved = 1, total = 3) =>
-      ({ id, name: id, skill_nodes: nodes, completed, solved_items: solved, total_items: total }) as unknown as ProblemSheetSectionState;
+      ({ id, name: id, skillNodes: nodes, completed, solvedItems: solved, totalItems: total }) as unknown as ProblemSheetSectionState;
     const nodeById = new Map([
       ["n-dp", { domain: "dp" }],
       ["n-intro", { domain: "intro" }],
@@ -1038,28 +1039,28 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
 
   test("Phase 8E: native difficulty resolution never falls back to CF scale for other platforms", () => {
     const luoguMeta: OjPlatformMetadata = {
-      plugin_id: "luogu",
+      pluginId: "luogu",
       name: "洛谷",
       enabled: true,
       difficulty: {
         kind: "tiers",
         tiers: [
-          { value: 1, label: "入门", label_en: "Beginner", color: "#fe4c61", priority: 800 },
-          { value: 5, label: "提高+/省选-", label_en: "Medium+/Provincial-", color: "#3498db", priority: 2000 },
+          { value: 1, label: "入门", labelEn: "Beginner", color: "#fe4c61" },
+          { value: 5, label: "提高+/省选-", labelEn: "Medium+/Provincial-", color: "#3498db" },
         ],
       },
       oj: {
-        handle_placeholder: "输入 UID",
-        handle_placeholder_en: "Enter UID",
+        handlePlaceholder: "输入 UID",
+        handlePlaceholderEn: "Enter UID",
       },
     };
     const nowcoderMeta: OjPlatformMetadata = {
-      plugin_id: "nowcoder",
+      pluginId: "nowcoder",
       name: "牛客",
       enabled: true,
       difficulty: {
         kind: "tiers",
-        tiers: [{ value: 3, label: "3星", label_en: "3★", color: "#f59e0b", priority: 1700 }],
+        tiers: [{ value: 3, label: "3星", labelEn: "3★", color: "#f59e0b" }],
       },
       rating: {
         tiers: [
@@ -1100,12 +1101,12 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
       [
         {
           date: "2026-11-24",
-          ac_count: 2,
-          submission_count: 4,
-          top_problem_platform: "luogu",
-          top_problem_key: "P1001",
-          top_problem_title: "Blue Problem",
-          top_difficulty: 4,
+          acCount: 2,
+          submissionCount: 4,
+          topProblemPlatform: "luogu",
+          topProblemKey: "P1001",
+          topProblemTitle: "Blue Problem",
+          topDifficulty: 4,
         },
       ],
       new Date(2026, 10, 24),
@@ -1118,15 +1119,15 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
 
   test("Phase 8E UI: native tier rendering, no priority override modal, and Phase 8E-UI pure helpers", async () => {
     // Pure helpers: title dedup (B-6), 400-pt buckets (B-2), source difficulty (B-7), hidden tags (§5), domain batch & inferred source (A-7/A-8)
-    expect(formatSubmissionTitle({ problem_key: "165D", display_key: "CF 165D", problem_title: "CF 165D - Beard Graph" })).toEqual({
+    expect(formatSubmissionTitle({ problemKey: "165D", displayKey: "CF 165D", problemTitle: "CF 165D - Beard Graph" })).toEqual({
       key: "CF 165D",
       title: "Beard Graph",
     });
-    expect(formatSubmissionTitle({ problem_key: "CF 165D - Beard Graph", display_key: "CF 165D - Beard Graph", problem_title: "CF 165D - Beard Graph" })).toEqual({
+    expect(formatSubmissionTitle({ problemKey: "CF 165D - Beard Graph", displayKey: "CF 165D - Beard Graph", problemTitle: "CF 165D - Beard Graph" })).toEqual({
       key: "CF 165D",
       title: "Beard Graph",
     });
-    expect(formatSubmissionTitle({ problem_key: "1900A", display_key: "CF 1900A", problem_title: "A. Cover in Water" })).toEqual({
+    expect(formatSubmissionTitle({ problemKey: "1900A", displayKey: "CF 1900A", problemTitle: "A. Cover in Water" })).toEqual({
       key: "CF 1900A",
       title: "Cover in Water",
     });
@@ -1136,12 +1137,12 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
 
     const luoguMap = indexOjPlatformsMetadata([
       {
-        plugin_id: "luogu",
+        pluginId: "luogu",
         name: "洛谷",
         enabled: true,
         difficulty: {
           kind: "tiers",
-          tiers: [{ value: 1, label: "入门", label_en: "Beginner", color: "#fe4c61", priority: 800 }],
+          tiers: [{ value: 1, label: "入门", labelEn: "Beginner", color: "#fe4c61" }],
         },
       },
     ]);
@@ -1157,19 +1158,19 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
         prereqs: [],
         tags: [],
         level: "proficient",
-        proven_level: "untouched",
-        manual_status: "auto",
-        self_assessed: false,
+        provenLevel: "untouched",
+        manualStatus: "auto",
+        selfAssessed: false,
         inferred: true,
-        recommended_next: false,
+        recommendedNext: false,
         proficiency: 0,
-        proficiency_source: "none",
+        proficiencySource: "none",
         solves: 0,
-        max_difficulty: null,
-        bound_sections: [],
-        verified_snippets: [],
-        recent_problems: [],
-        next_level_gap: null,
+        maxDifficulty: null,
+        boundSections: [],
+        verifiedSnippets: [],
+        recentProblems: [],
+        nextLevelGap: null,
       },
       {
         id: "adv",
@@ -1179,61 +1180,61 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
         prereqs: ["base"],
         tags: [],
         level: "familiar",
-        proven_level: "familiar",
-        manual_status: "auto",
-        self_assessed: false,
+        provenLevel: "familiar",
+        manualStatus: "auto",
+        selfAssessed: false,
         inferred: false,
-        recommended_next: false,
+        recommendedNext: false,
         proficiency: 65,
-        proficiency_source: "tags",
+        proficiencySource: "tags",
         solves: 5,
-        max_difficulty: 4,
-        bound_sections: [],
-        verified_snippets: [],
-        recent_problems: [],
-        next_level_gap: null,
+        maxDifficulty: 4,
+        boundSections: [],
+        verifiedSnippets: [],
+        recentProblems: [],
+        nextLevelGap: null,
       },
     ];
     expect(findInferredSourceNode(sampleNodes, "base")?.id).toBe("adv");
     const domProg: TrainingProgression = {
-      active_preset_id: "p",
-      active_preset_name: "P",
-      available_presets: [],
-      tree_summary: {
-        total_nodes: 2,
-        lit_nodes: 2,
-        proficient_nodes: 1,
-        familiar_nodes: 1,
-        novice_nodes: 0,
-        learning_nodes: 0,
-        inferred_nodes: 1,
-        untouched_nodes: 0,
-        verified_snippets_total: 0,
+      activePresetId: "p",
+      activePresetName: "P",
+      availablePresets: [],
+      treeSummary: {
+        totalNodes: 2,
+        litNodes: 2,
+        proficientNodes: 1,
+        familiarNodes: 1,
+        noviceNodes: 0,
+        learningNodes: 0,
+        inferredNodes: 1,
+        untouchedNodes: 0,
+        verifiedSnippetsTotal: 0,
       },
       domains: [
         {
           id: "ds",
           name: "DS",
           order: 0,
-          total_nodes: 2,
-          lit_nodes: 2,
-          proficient_nodes: 1,
-          verified_snippets: 0,
-          has_recommended_next: false,
-          unique_solves: 5,
+          totalNodes: 2,
+          litNodes: 2,
+          proficientNodes: 1,
+          verifiedSnippets: 0,
+          hasRecommendedNext: false,
+          uniqueSolves: 5,
         },
       ],
       nodes: sampleNodes,
-      recommended_next_ids: [],
-      recommended_problems: [],
+      recommendedNextIds: [],
+      recommendedProblems: [],
       sheets: [],
-      achievement_summary: { total_count: 0, unlocked_count: 0, earned_tiers: 0, total_tiers: 0, unread_count: 0 },
+      achievementSummary: { totalCount: 0, unlockedCount: 0, earnedTiers: 0, totalTiers: 0, unreadCount: 0 },
       achievements: [],
-      newly_unlocked: [],
+      newlyUnlocked: [],
     };
     const domProficient = applyOptimisticDomainSkillStatus(domProg, "ds", "proficient");
-    expect(domProficient.tree_summary.proficient_nodes).toBe(2);
-    expect(domProficient.nodes.find((n) => n.id === "adv")?.manual_status).toBe("proficient");
+    expect(domProficient.treeSummary.proficientNodes).toBe(2);
+    expect(domProficient.nodes.find((n) => n.id === "adv")?.manualStatus).toBe("proficient");
 
     const app = await open("./training/testHarness.tsx", {
       width: 1120,
@@ -1313,15 +1314,15 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
 
   test("Phase 10.5 Wave 2: resolveOverviewNextProblem prioritizes running VP > recent group > loose > skill tree", () => {
     const prog = {
-      recommended_problems: [
+      recommendedProblems: [
         {
-          domain_id: "dp",
-          node_id: "knapsack",
-          node_name: { zh: "背包", en: "Knapsack" },
-          sheet_id: "s1",
-          section_id: "sec1",
+          domainId: "dp",
+          nodeId: "knapsack",
+          nodeName: { zh: "背包", en: "Knapsack" },
+          sheetId: "s1",
+          sectionId: "sec1",
           platform: "codeforces",
-          problem_key: "100A",
+          problemKey: "100A",
           title: "Skill Fallback",
           url: "https://codeforces.com/problemset/problem/100/A",
           required: true,
@@ -1336,17 +1337,17 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
 
     // 3. Loose unsolved queue beats skill tree
     const looseOnly: PracticeView = {
-      vp_groups: [],
-      contest_groups: [],
+      vpGroups: [],
+      contestGroups: [],
       loose: [
         {
           key: "codeforces:1999b",
           platform: "codeforces",
-          problem_key: "1999B",
+          problemKey: "1999B",
           title: "Loose Head",
           status: "todo",
-          added_at: 100,
-          updated_at: 100,
+          addedAt: 100,
+          updatedAt: 100,
         },
       ],
       done: [],
@@ -1358,24 +1359,24 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
     // 2. Most recently updated unfinished official contest / VP group beats loose
     const withGroups: PracticeView = {
       ...looseOnly,
-      contest_groups: [
+      contestGroups: [
         {
           key: "contest:codeforces:2000",
           platform: "codeforces",
-          contest_id: "2000",
+          contestId: "2000",
           title: "CF Round 966",
           done: 1,
           total: 2,
-          updated_at: 500,
+          updatedAt: 500,
           problems: [
             {
               key: "codeforces:2000d",
               platform: "codeforces",
-              problem_key: "2000D",
+              problemKey: "2000D",
               title: "Right Left Wrong",
               status: "todo",
-              added_at: 500,
-              updated_at: 500,
+              addedAt: 500,
+              updatedAt: 500,
             },
           ],
         },
@@ -1415,14 +1416,14 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
     expect(r2.problemKey).toBe("abc350_a");
     expect(r2.focusKey).toBe("atcoder:abc350_a");
 
-    const calls: string[] = [];
+    const calls: ManualLogRequestJs[] = [];
     let bumped = 0;
     let focused = "";
     await openProblemInPractice(
       { platform: "codeforces", problemId: "2025D", title: "Attribute Checks", url: "https://codeforces.com/problemset/problem/2025/D" },
       {
-        recordLog: (json) => {
-          calls.push(json);
+        recordLog: (req) => {
+          calls.push(req);
           return { ok: true };
         },
         bumpRevision: () => {
@@ -1434,36 +1435,36 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
       },
     );
     expect(calls.length).toBe(1);
-    const parsed = JSON.parse(calls[0]!) as Record<string, unknown>;
-    expect(parsed.status).toBe("todo");
-    expect(parsed.keep_existing).toBe(true);
-    expect(parsed.platform).toBe("codeforces");
-    expect(parsed.problem_key).toBe("2025D");
+    const req = calls[0]!;
+    expect(req.status).toBe("todo");
+    expect(req.keepExisting).toBe(true);
+    expect(req.platform).toBe("codeforces");
+    expect(req.problemKey).toBe("2025D");
     expect(bumped).toBe(1);
     expect(focused).toBe("codeforces:2025D");
   });
 
   test("Phase 10.5 Wave 2: collectInPracticeKeys gathers open loose, contest_groups, and bound vp_groups keys only", () => {
     const view: PracticeView = {
-      vp_groups: [
+      vpGroups: [
         {
-          contest_id: "c1",
+          contestId: "c1",
           title: "Contest 1",
           session: {
             id: "s1",
-            contest_id: "c1",
-            contest_title: "Contest 1",
-            team_name: "T",
-            started_at: 1,
-            ended_at: 2,
-            elapsed_seconds: 1,
-            apply_freeze: true,
-            rule_set: "icpc",
-            solved_count: 1,
-            penalty_minutes: 10,
+            contestId: "c1",
+            contestTitle: "Contest 1",
+            teamName: "T",
+            startedAt: 1,
+            endedAt: 2,
+            elapsedSeconds: 1,
+            applyFreeze: true,
+            ruleSet: "icpc",
+            solvedCount: 1,
+            penaltyMinutes: 10,
           },
           active: false,
-          duration_seconds: 18000,
+          durationSeconds: 18000,
           done: 1,
           total: 2,
           problems: [
@@ -1473,9 +1474,9 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
               index: 0,
               status: "ac",
               platform: "codeforces",
-              problem_key: "1999A",
-              manual_binding: false,
-              vp_status: "ac",
+              problemKey: "1999A",
+              manualBinding: false,
+              vpStatus: "ac",
             },
             {
               key: "board:c1/B",
@@ -1483,32 +1484,32 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
               index: 1,
               status: "todo",
               platform: "codeforces",
-              problem_key: "1999B",
-              manual_binding: false,
-              vp_status: "todo",
+              problemKey: "1999B",
+              manualBinding: false,
+              vpStatus: "todo",
             },
           ],
           removed: [],
-          updated_at: 2,
+          updatedAt: 2,
         },
       ],
-      contest_groups: [
+      contestGroups: [
         {
           key: "contest:atcoder:abc350",
           platform: "atcoder",
-          contest_id: "abc350",
+          contestId: "abc350",
           title: "ABC 350",
           done: 0,
           total: 1,
-          updated_at: 3,
+          updatedAt: 3,
           problems: [
             {
               key: "atcoder:abc350_d",
               platform: "atcoder",
-              problem_key: "abc350_d",
+              problemKey: "abc350_d",
               status: "attempted",
-              added_at: 3,
-              updated_at: 3,
+              addedAt: 3,
+              updatedAt: 3,
             },
           ],
         },
@@ -1517,10 +1518,10 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
         {
           key: "luogu:P1001",
           platform: "luogu",
-          problem_key: "P1001",
+          problemKey: "P1001",
           status: "todo",
-          added_at: 4,
-          updated_at: 4,
+          addedAt: 4,
+          updatedAt: 4,
         },
       ],
       done: [],

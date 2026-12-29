@@ -1,8 +1,37 @@
 // Types & helpers for the Phase 4B Training space.
+import type {
+  BindContestReportJs,
+  ContestBindingProblemJs,
+  ContestBindingViewJs,
+  ContestCalendarItemJs,
+  CorePlatformDisplayInfoJs,
+  DerivedContestJs,
+  DifficultyDistributionJs,
+  HeatmapCellJs,
+  ImportContestUpsolveResultJs,
+  PlatformAccountMetricJs,
+  PlatformRatingSeriesJs,
+  PracticeBoardProblemJs,
+  PracticeContestGroupJs,
+  PracticeCustomGroupJs,
+  PracticeLogItemJs,
+  PracticeViewJs,
+  PracticeVpGroupJs,
+  PracticeVpSessionJs,
+  RatingPointJs,
+  RecentContestProblemJs,
+  RecentOfficialContestJs,
+  SubmissionViewRowJs,
+  SubmissionsPageJs,
+  TagStatJs,
+  TrainingDashboardJs,
+  TrainingKpiJs,
+  TrainingProblemSourceJs,
+  WorkspaceBacklogItemJs,
+} from "xcpc-workstation/native";
 import { hexToOklch, oklchToHex } from "../oklch";
 import type { UiError } from "../store";
 import { activeThemePalette } from "../theme";
-import type { BoardMedal, VpSession } from "../info/types";
 
 /**
  * Discriminated async resource state for Training tabs.
@@ -18,149 +47,34 @@ export type TimeWindow = "30d" | "90d" | "year" | "all";
 export type TrainingTab = "overview" | "practice" | "skills" | "achievements";
 export type ManualLogStatus = "ac" | "attempted" | "todo";
 
-export interface ProblemSourceItem {
-  platform: string;
-  id: string;
-  url?: string | null;
-}
-
-export interface PlatformAccountMetric {
-  platform: string;
-  handle: string;
-  rating?: number | null;
-  max_rating?: number | null;
-  rank?: string | null;
-  solved_count: number;
-  submission_count: number;
-  updated_at?: string | null;
-}
-
-export interface TrainingKpi {
-  today_ac: number;
-  today_submissions: number;
-  week_ac: number;
-  week_submissions: number;
-  month_ac: number;
-  month_submissions: number;
-  window_ac: number;
-  window_submissions: number;
-  total_ac: number;
-  total_submissions: number;
-  streak_days: number;
-  longest_streak_days: number;
-  unsolved_attempted_count: number;
-  library_todo_count: number;
-  library_attempted_count: number;
-}
-
-export interface HeatmapCell {
-  date: string;
-  ac_count: number;
-  submission_count: number;
-  top_problem_platform?: string | null;
-  top_problem_key?: string | null;
-  top_problem_title?: string | null;
-  /** Self-rated difficulty (1..5) of the hardest problem solved that day. */
-  top_difficulty?: number | null;
-}
-
-export interface RatingPoint {
-  contest_id: string;
-  contest_name: string;
-  rating_before?: number | null;
-  rating_after: number;
-  delta?: number | null;
-  rank?: number | null;
-  at: number;
-}
-
-export interface PlatformRatingSeries {
-  platform: string;
-  points: RatingPoint[];
-}
-
-/** Solved problems per self-rated level (`levels[0]` = 很简单 .. `levels[4]` = 很难). */
-export interface DifficultyDistribution {
-  levels: number[];
-  unrated: number;
-}
-
-export interface TagStat {
-  tag: string;
-  ac_count: number;
-}
-
-export interface SubmissionViewRow {
-  platform: string;
-  submission_id: string;
-  handle: string;
-  contest_id?: string | null;
-  problem_index?: string | null;
-  problem_key: string;
-  /** `CF 165D` — Core's platform abbreviation + key. */
-  display_key?: string;
-  problem_title?: string | null;
-  problem_url?: string | null;
-  raw_rating?: number | null;
-  normalized_rating?: number | null;
-  /** Self-rated difficulty (1..5). */
-  difficulty?: number | null;
-  difficulty_label?: string | null;
-  difficulty_label_en?: string | null;
-  difficulty_color?: string | null;
-  tags: string[];
-  verdict: string;
-  language?: string | null;
-  submitted_at: number;
-  attempt_count: number;
-  solved: boolean;
-  library_problem_id?: string | null;
-}
-
-export interface WorkspaceBacklogItem {
-  problem_id: string;
-  title: string;
-  status: string;
-  difficulty?: number | null;
-  tags: string[];
-  sources?: ProblemSourceItem[];
-}
-
-export interface TrainingDashboardData {
-  window: TimeWindow;
-  last_synced_at?: string | null;
-  has_local_records?: boolean;
-  local_solved_count?: number;
-  accounts: PlatformAccountMetric[];
-  kpi: TrainingKpi;
-  available_years: number[];
-  heatmap_year: number;
-  heatmap: HeatmapCell[];
-  rating_series: PlatformRatingSeries[];
-  difficulty_distribution: DifficultyDistribution;
-  tag_distribution: TagStat[];
-  unsolved_problems: SubmissionViewRow[];
-  workspace_backlog: WorkspaceBacklogItem[];
-}
-
-export interface ContestCalendarItem {
-  platform: string;
-  contest_id: string;
-  name: string;
-  start_time: number;
-  duration_sec: number;
-  end_time: number;
-  status: "running" | "upcoming" | "finished" | string;
-  url?: string | null;
-  updated_at: string;
-}
-
-export interface SubmissionsPage {
-  total: number;
-  offset: number;
-  limit: number;
-  items: SubmissionViewRow[];
-}
+export type ProblemSourceItem = TrainingProblemSourceJs;
+export type PlatformAccountMetric = PlatformAccountMetricJs;
+export type TrainingKpi = TrainingKpiJs;
+export type HeatmapCell = HeatmapCellJs;
+export type RatingPoint = RatingPointJs;
+export type PlatformRatingSeries = PlatformRatingSeriesJs;
+export type DifficultyDistribution = DifficultyDistributionJs;
+export type TagStat = TagStatJs;
+export type SubmissionViewRow = SubmissionViewRowJs;
+export type WorkspaceBacklogItem = WorkspaceBacklogItemJs;
+export type TrainingDashboardData = TrainingDashboardJs;
+export type ContestCalendarItem = ContestCalendarItemJs;
+export type SubmissionsPage = SubmissionsPageJs;
+export type CorePlatformDisplayInfo = CorePlatformDisplayInfoJs;
+export type PracticeLogItem = PracticeLogItemJs;
+export type PracticeContestGroup = PracticeContestGroupJs;
+export type BindContestReport = BindContestReportJs;
+export type ContestBindingView = ContestBindingViewJs;
+export type ContestBindingProblem = ContestBindingProblemJs;
+export type RecentContestProblem = RecentContestProblemJs;
+export type RecentOfficialContest = RecentOfficialContestJs;
+export type ImportContestUpsolveResult = ImportContestUpsolveResultJs;
+export type PracticeBoardProblem = PracticeBoardProblemJs;
+export type PracticeVpSession = PracticeVpSessionJs;
+export type PracticeVpGroup = PracticeVpGroupJs;
+export type PracticeView = PracticeViewJs;
+export type DerivedContest = DerivedContestJs;
+export type PracticeCustomGroup = PracticeCustomGroupJs;
 
 export interface SubmissionsFilter {
   platform: string;
@@ -211,11 +125,11 @@ export function drilldownFromLevel(level: number): SubmissionsFilter {
  * repeats neither the key nor the contest letter (`D. Beard Graph` -> `Beard Graph`, P-1).
  */
 export function formatSubmissionTitle(
-  row: Pick<SubmissionViewRow, "problem_key" | "problem_title" | "display_key">,
+  row: Pick<SubmissionViewRow, "problemKey" | "problemTitle" | "displayKey">,
 ): { key: string; title: string } {
-  const rawKey = (row.problem_key ?? "").trim();
-  let key = (row.display_key ?? "").trim() || rawKey;
-  let title = (row.problem_title ?? "").trim();
+  const rawKey = (row.problemKey ?? "").trim();
+  let key = (row.displayKey ?? "").trim() || rawKey;
+  let title = (row.problemTitle ?? "").trim();
   // Manual records may carry `CF 165D - Beard Graph` as their key: split it into key and title.
   const joined = /^(.+?)\s+[-–—]\s+(.+)$/.exec(key);
   if (joined && (!title || title.toLowerCase().startsWith(joined[1].toLowerCase()))) {
@@ -244,34 +158,26 @@ export function drilldownFromTag(tag: string): SubmissionsFilter {
 
 const registeredPlatformNames = new Map<string, string>();
 
-export interface CorePlatformDisplayInfo {
-  id: string;
-  full_name: string;
-  full_name_en: string;
-  short_name: string;
-  short_name_en: string;
-}
-
 const corePlatformTable = new Map<string, CorePlatformDisplayInfo>();
 
 const DEFAULT_PLATFORM_TABLE: readonly CorePlatformDisplayInfo[] = [
-  { id: "luogu", full_name: "洛谷", full_name_en: "Luogu", short_name: "洛谷", short_name_en: "Luogu" },
-  { id: "codeforces", full_name: "Codeforces", full_name_en: "Codeforces", short_name: "CF", short_name_en: "CF" },
-  { id: "atcoder", full_name: "AtCoder", full_name_en: "AtCoder", short_name: "AtCoder", short_name_en: "AtCoder" },
-  { id: "qoj", full_name: "QOJ", full_name_en: "QOJ", short_name: "QOJ", short_name_en: "QOJ" },
-  { id: "nowcoder", full_name: "牛客", full_name_en: "NowCoder", short_name: "牛客", short_name_en: "NowCoder" },
-  { id: "vjudge", full_name: "VJudge", full_name_en: "VJudge", short_name: "VJudge", short_name_en: "VJudge" },
-  { id: "uoj", full_name: "UOJ", full_name_en: "UOJ", short_name: "UOJ", short_name_en: "UOJ" },
-  { id: "loj", full_name: "LibreOJ", full_name_en: "LibreOJ", short_name: "LOJ", short_name_en: "LOJ" },
-  { id: "hdu", full_name: "HDU", full_name_en: "HDU", short_name: "HDU", short_name_en: "HDU" },
-  { id: "poj", full_name: "POJ", full_name_en: "POJ", short_name: "POJ", short_name_en: "POJ" },
-  { id: "leetcode", full_name: "力扣", full_name_en: "LeetCode", short_name: "LC", short_name_en: "LC" },
-  { id: "acwing", full_name: "AcWing", full_name_en: "AcWing", short_name: "AcWing", short_name_en: "AcWing" },
-  { id: "pta", full_name: "PTA", full_name_en: "PTA", short_name: "PTA", short_name_en: "PTA" },
-  { id: "codechef", full_name: "CodeChef", full_name_en: "CodeChef", short_name: "CodeChef", short_name_en: "CodeChef" },
-  { id: "spoj", full_name: "SPOJ", full_name_en: "SPOJ", short_name: "SPOJ", short_name_en: "SPOJ" },
-  { id: "kattis", full_name: "Kattis", full_name_en: "Kattis", short_name: "Kattis", short_name_en: "Kattis" },
-  { id: "gym", full_name: "CF Gym", full_name_en: "CF Gym", short_name: "CF Gym", short_name_en: "CF Gym" },
+  { id: "luogu", fullName: "洛谷", fullNameEn: "Luogu", shortName: "洛谷", shortNameEn: "Luogu" },
+  { id: "codeforces", fullName: "Codeforces", fullNameEn: "Codeforces", shortName: "CF", shortNameEn: "CF" },
+  { id: "atcoder", fullName: "AtCoder", fullNameEn: "AtCoder", shortName: "AtCoder", shortNameEn: "AtCoder" },
+  { id: "qoj", fullName: "QOJ", fullNameEn: "QOJ", shortName: "QOJ", shortNameEn: "QOJ" },
+  { id: "nowcoder", fullName: "牛客", fullNameEn: "NowCoder", shortName: "牛客", shortNameEn: "NowCoder" },
+  { id: "vjudge", fullName: "VJudge", fullNameEn: "VJudge", shortName: "VJudge", shortNameEn: "VJudge" },
+  { id: "uoj", fullName: "UOJ", fullNameEn: "UOJ", shortName: "UOJ", shortNameEn: "UOJ" },
+  { id: "loj", fullName: "LibreOJ", fullNameEn: "LibreOJ", shortName: "LOJ", shortNameEn: "LOJ" },
+  { id: "hdu", fullName: "HDU", fullNameEn: "HDU", shortName: "HDU", shortNameEn: "HDU" },
+  { id: "poj", fullName: "POJ", fullNameEn: "POJ", shortName: "POJ", shortNameEn: "POJ" },
+  { id: "leetcode", fullName: "力扣", fullNameEn: "LeetCode", shortName: "LC", shortNameEn: "LC" },
+  { id: "acwing", fullName: "AcWing", fullNameEn: "AcWing", shortName: "AcWing", shortNameEn: "AcWing" },
+  { id: "pta", fullName: "PTA", fullNameEn: "PTA", shortName: "PTA", shortNameEn: "PTA" },
+  { id: "codechef", fullName: "CodeChef", fullNameEn: "CodeChef", shortName: "CodeChef", shortNameEn: "CodeChef" },
+  { id: "spoj", fullName: "SPOJ", fullNameEn: "SPOJ", shortName: "SPOJ", shortNameEn: "SPOJ" },
+  { id: "kattis", fullName: "Kattis", fullNameEn: "Kattis", shortName: "Kattis", shortNameEn: "Kattis" },
+  { id: "gym", fullName: "CF Gym", fullNameEn: "CF Gym", shortName: "CF Gym", shortNameEn: "CF Gym" },
 ];
 
 for (const entry of DEFAULT_PLATFORM_TABLE) {
@@ -317,12 +223,12 @@ function resolvePlatformEntry(platform: string): CorePlatformDisplayInfo | undef
  * so unknown/third-party OJ platforms render with their real casing instead of a naive capitalize fallback.
  */
 export function registerPlatformDisplayNames(
-  entries: readonly { id: string; name?: string | null; short_name?: string | null }[],
+  entries: readonly { id: string; name?: string | null; shortName?: string | null }[],
 ): void {
   for (const entry of entries) {
     const key = entry.id.trim().toLowerCase();
     if (!key) continue;
-    const label = (entry.short_name || entry.name || "").trim();
+    const label = (entry.shortName || entry.name || "").trim();
     if (label) {
       registeredPlatformNames.set(key, label);
     }
@@ -334,7 +240,7 @@ export function platformDisplayName(platform: string, isEn = false): string {
   const key = platform.trim().toLowerCase();
   if (key === "local") return isEn ? "Local" : "本地";
   const core = resolvePlatformEntry(platform);
-  if (core) return isEn ? core.full_name_en : core.full_name;
+  if (core) return isEn ? core.fullNameEn : core.fullName;
   const registered = registeredPlatformNames.get(key);
   if (registered) return registered;
   return platform ? platform.charAt(0).toUpperCase() + platform.slice(1) : "";
@@ -345,7 +251,7 @@ export function platformShortName(platform: string, isEn = false): string {
   const key = platform.trim().toLowerCase();
   if (!key || key === "local" || key === "manual" || key === "custom" || key === "board") return "";
   const core = resolvePlatformEntry(platform);
-  if (core) return isEn ? core.short_name_en : core.short_name;
+  if (core) return isEn ? core.shortNameEn : core.shortName;
   return platformDisplayName(platform, isEn);
 }
 
@@ -632,12 +538,12 @@ export function buildRollingHeatmapGrid(
       weekIndex,
       dayOfWeek,
       month: m,
-      acCount: cell?.ac_count ?? 0,
-      submissionCount: cell?.submission_count ?? 0,
-      topProblemPlatform: cell?.top_problem_platform ?? null,
-      topProblemKey: cell?.top_problem_key ?? null,
-      topProblemTitle: cell?.top_problem_title ?? null,
-      topDifficulty: cell?.top_difficulty ?? null,
+      acCount: cell?.acCount ?? 0,
+      submissionCount: cell?.submissionCount ?? 0,
+      topProblemPlatform: cell?.topProblemPlatform ?? null,
+      topProblemKey: cell?.topProblemKey ?? null,
+      topProblemTitle: cell?.topProblemTitle ?? null,
+      topDifficulty: cell?.topDifficulty ?? null,
     });
   }
 
@@ -785,9 +691,9 @@ export function groupContestsByTime(
       buckets.finished.push(c);
     } else if (c.status === "running") {
       buckets.running.push(c);
-    } else if (c.start_time < endOfToday) {
+    } else if (c.startTime < endOfToday) {
       buckets.today.push(c);
-    } else if (c.start_time < endOfWeek) {
+    } else if (c.startTime < endOfWeek) {
       buckets.thisWeek.push(c);
     } else {
       buckets.later.push(c);
@@ -812,148 +718,7 @@ export function formatSyncTimestamp(iso: string | null | undefined, neverText: s
 /** A problem's status in 做题 (`none` only before it enters). */
 export type PracticeStatus = "none" | "todo" | "attempted" | "ac";
 
-/** A problem added to 做题 by hand (or from 提交 / 题单 / 技能树 / 正式赛补题). */
-export interface PracticeLogItem {
-  key: string;
-  platform: string;
-  problem_key: string;
-  title?: string | null;
-  url?: string | null;
-  /** Self-rated difficulty (1..5), else the matching library problem's. */
-  difficulty?: number | null;
-  library_problem_id?: string | null;
-  status: PracticeStatus;
-  added_at: number;
-  updated_at: number;
-  contest_id?: string | null;
-  contest_name?: string | null;
-}
-
-/** One official OJ contest imported for upsolving (Phase 10.5 §2.2). */
-export interface PracticeContestGroup {
-  /** Stable group key: `contest:<platform>:<contest_id>`. */
-  key: string;
-  platform: string;
-  contest_id: string;
-  title: string;
-  done: number;
-  total: number;
-  problems: PracticeLogItem[];
-  updated_at: number;
-}
-
-/** Result returned by `trainingBindContest` (Phase 10.5 §1.4). */
-export interface BindContestReport {
-  matched: number;
-  total: number;
-  unmatched_labels: string[];
-  binding?: unknown;
-}
-
-/** One unsolved problem inside a recent official contest (Phase 10.5 §2.2). */
-export interface RecentContestProblem {
-  platform: string;
-  problem_key: string;
-  title?: string | null;
-  url?: string | null;
-  raw_rating?: number | null;
-  difficulty_label?: string | null;
-  difficulty_label_en?: string | null;
-  difficulty_color?: string | null;
-}
-
-/** One recent official OJ contest with unsolved problems (Phase 10.5 §2.2). */
-export interface RecentOfficialContest {
-  platform: string;
-  contest_id: string;
-  contest_name: string;
-  at: number;
-  date: string;
-  solved_count: number;
-  unsolved_count: number;
-  unsolved_problems: RecentContestProblem[];
-}
-
-/** Result returned by `trainingImportContestUpsolve` (Phase 10.5 §2.2). */
-export interface ImportContestUpsolveResult {
-  key: string;
-  platform: string;
-  contest_id: string;
-  contest_name: string;
-  imported: number;
-  skipped: number;
-}
-
-/** One problem of a VP'd contest. */
-export interface PracticeBoardProblem {
-  /** `board:<contest_id>/<label>`. */
-  key: string;
-  label: string;
-  index: number;
-  status: PracticeStatus;
-  solved_count?: number | null;
-  url?: string | null;
-  platform?: string | null;
-  problem_key?: string | null;
-  title?: string | null;
-  rating?: number | null;
-  difficulty_label?: string | null;
-  difficulty_label_en?: string | null;
-  difficulty_color?: string | null;
-  /** Self-rated difficulty (1..5). */
-  difficulty?: number | null;
-  manual_binding: boolean;
-  /** What the VP runs alone say (restoring a removed problem writes this back). */
-  vp_status: PracticeStatus;
-}
-
-/** One VP'd contest: all its VPs share the problems' status. */
-export interface PracticeVpGroup {
-  contest_id: string;
-  title: string;
-  short_title?: string | null;
-  session: VpSession;
-  active: boolean;
-  duration_seconds: number;
-  final_rank?: number | null;
-  final_medal?: BoardMedal | null;
-  done: number;
-  total: number;
-  binding_url?: string | null;
-  problems: PracticeBoardProblem[];
-  /** In-contest AC problems for unfinished VP groups (Phase 10.5 §2.1). */
-  in_contest_ac?: PracticeBoardProblem[];
-  /** Problems removed from this round: in neither `done` nor `total`. */
-  removed: PracticeBoardProblem[];
-  /** Unix seconds of the round's latest activity. */
-  updated_at: number;
-}
-
-export interface PracticeView {
-  vp_groups: PracticeVpGroup[];
-  contest_groups?: PracticeContestGroup[];
-  loose: PracticeLogItem[];
-  done: PracticeLogItem[];
-  /** A loose Codeforces / AtCoder problem's contest, by its key (Phase 11C 第五轮批 3). */
-  derived_contests?: Record<string, DerivedContest>;
-  /** The user's own groups, in sidebar order; keys are lowercase 做题 keys. */
-  custom_groups?: PracticeCustomGroup[];
-}
-
-export interface DerivedContest {
-  /** `contest:<platform>:<contest_id>`, the same key as an imported contest group. */
-  key: string;
-  platform: string;
-  contest_id: string;
-  title: string;
-}
-
-export interface PracticeCustomGroup {
-  name: string;
-  keys: string[];
-}
-
-export function isPracticeDone(status: PracticeStatus): boolean {
+export function isPracticeDone(status: string): boolean {
   return status === "ac";
 }
 
@@ -978,18 +743,18 @@ export function collectInPracticeKeys(view: PracticeView | undefined): ReadonlyS
   const addItem = (it: PracticeLogItem) => {
     if (isPracticeDone(it.status)) return;
     set.add(it.key.trim().toLowerCase());
-    const ck = practiceCanonicalKey(it.platform, it.problem_key, it.library_problem_id);
+    const ck = practiceCanonicalKey(it.platform, it.problemKey, it.libraryProblemId);
     if (ck) set.add(ck);
   };
   for (const it of view.loose) addItem(it);
-  for (const cg of view.contest_groups ?? []) {
+  for (const cg of view.contestGroups ?? []) {
     for (const it of cg.problems) addItem(it);
   }
-  for (const vp of view.vp_groups) {
+  for (const vp of view.vpGroups) {
     for (const p of vp.problems) {
       if (isPracticeDone(p.status)) continue;
       set.add(p.key.trim().toLowerCase());
-      const ck = practiceCanonicalKey(p.platform, p.problem_key);
+      const ck = practiceCanonicalKey(p.platform, p.problemKey);
       if (ck) set.add(ck);
     }
   }

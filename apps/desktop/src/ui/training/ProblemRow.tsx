@@ -14,20 +14,20 @@ import { formatPlatformProblemKey, stripProblemIdPrefix } from "./types";
 
 export interface ProblemRowItem {
   platform?: string | null;
-  problem_key?: string | null;
-  problem_id?: string | null;
+  problemKey?: string | null;
+  problemId?: string | null;
   title: string;
   url?: string | null;
   rating?: number | null;
-  difficulty_label?: string | null;
-  difficulty_label_en?: string | null;
-  difficulty_color?: string | null;
+  difficultyLabel?: string | null;
+  difficultyLabelEn?: string | null;
+  difficultyColor?: string | null;
   required: boolean;
   note?: LocalizedText | null;
   solved: boolean;
-  solved_by_oj?: boolean;
-  library_problem_id?: string | null;
-  has_editorial?: boolean;
+  solvedByOj?: boolean;
+  libraryProblemId?: string | null;
+  hasEditorial?: boolean;
 }
 
 /** Row heights (8D §5.1): 36 in lists, a compact 32 in the narrow inspector. */
@@ -49,7 +49,7 @@ export function ProblemRow(props: {
 }) {
   const focusWithin = signal(false);
   const item = () => props.item;
-  const rawKey = () => item().problem_key ?? item().problem_id ?? "";
+  const rawKey = () => item().problemKey ?? item().problemId ?? "";
   const keyLabel = () => {
     const k = rawKey();
     if (!k) return "";
@@ -57,15 +57,15 @@ export function ProblemRow(props: {
   };
   const displayTitle = () =>
     stripProblemIdPrefix(item().title, rawKey(), item().platform ?? undefined) || keyLabel();
-  const synced = () => item().solved && item().solved_by_oj === true;
+  const synced = () => item().solved && item().solvedByOj === true;
   const canToggle = () => !props.readOnly && !synced() && !!props.onToggleAc;
   const noteText = () => (props.dense ? "" : resolveLocalized(item().note));
   const canAdd = () => !item().solved && !props.inPractice && !!props.onAddToPractice && !props.readOnly;
   const showInPractice = () => !item().solved && Boolean(props.inPractice);
   const rowAction = (): (() => void) | undefined => {
     const it = item();
-    if (it.library_problem_id && props.onOpenLibrary) {
-      return () => props.onOpenLibrary?.(it.library_problem_id!);
+    if (it.libraryProblemId && props.onOpenLibrary) {
+      return () => props.onOpenLibrary?.(it.libraryProblemId!);
     }
     if (it.url && props.onOpenExternal) {
       return () => props.onOpenExternal?.(it.url!);
@@ -187,14 +187,14 @@ export function ProblemRow(props: {
         </View>
       </If>
 
-      <If when={item().rating != null || item().difficulty_label}>
+      <If when={item().rating != null || item().difficultyLabel}>
         <RatingBadge
           tone="oj"
           rating={item().rating}
           platform={item().platform}
-          label={item().difficulty_label}
-          labelEn={item().difficulty_label_en}
-          color={item().difficulty_color}
+          label={item().difficultyLabel}
+          labelEn={item().difficultyLabelEn}
+          color={item().difficultyColor}
         />
       </If>
 

@@ -25,7 +25,7 @@ import { t } from "./i18n";
 import { Btn } from "./kit";
 import { cachedPluginsOverview, preview } from "./store";
 import { CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, SPACE } from "./tokens";
-import { parseJsonOpt, type OjMetaSpec, type OjWebLoginSpec } from "./training/difficulty";
+import type { OjWebLoginSpec } from "./training/difficulty";
 import { platformDisplayName } from "./training/types";
 
 export interface OpenOjWebLoginOptions {
@@ -140,7 +140,7 @@ function normalizeOrigin(rawUrl: string): string | null {
 }
 
 export function effectiveWebLoginOrigin(webLogin: OjWebLoginSpec): string | null {
-  return normalizeOrigin(webLogin.origin || webLogin.login_url);
+  return normalizeOrigin(webLogin.origin || webLogin.loginUrl);
 }
 
 /**
@@ -393,8 +393,7 @@ export function OjWebFetchProxyHost() {
     if (ov) {
       for (const p of ov.plugins) {
         if (!p.enabled || !p.webLoggedIn) continue;
-        const oj = parseJsonOpt<OjMetaSpec>(p.ojJson);
-        const wl = oj?.web_login;
+        const wl = p.oj?.webLogin;
         if (!wl) continue;
         const origin = effectiveWebLoginOrigin(wl);
         if (origin) set.add(origin);
@@ -515,7 +514,7 @@ export function openOjWebLoginWindow(opts: OpenOjWebLoginOptions): boolean {
       statusText.set(t("oj.webLogin.reloading"));
       try {
         if (loadCount() === 0) {
-          wvRef?.load({ src: opts.webLogin.login_url });
+          wvRef?.load({ src: opts.webLogin.loginUrl });
         } else {
           wvRef?.reload();
         }
@@ -529,11 +528,11 @@ export function openOjWebLoginWindow(opts: OpenOjWebLoginOptions): boolean {
       finishing.set(true);
       statusText.set(t("oj.webLogin.saving"));
       let extractedHandle: string | null = null;
-      if (opts.webLogin.extract_handle_js && wvRef) {
+      if (opts.webLogin.extractHandleJs && wvRef) {
         try {
           const val = await evalBridge.evaluate(
             wvRef,
-            `(async () => { try { return await (${opts.webLogin.extract_handle_js}); } catch { return null; } })()`,
+            `(async () => { try { return await (${opts.webLogin.extractHandleJs}); } catch { return null; } })()`,
             6_000,
           );
           if (typeof val === "string" && val.trim().length > 0) {
@@ -554,11 +553,11 @@ export function openOjWebLoginWindow(opts: OpenOjWebLoginOptions): boolean {
     };
 
     const checkLoggedIn = async () => {
-      if (finishing() || !opts.webLogin.check_js || !wvRef || loadCount() === 0) return;
+      if (finishing() || !opts.webLogin.checkJs || !wvRef || loadCount() === 0) return;
       try {
         const val = await evalBridge.evaluate(
           wvRef,
-          `(async () => { try { return Boolean(await (${opts.webLogin.check_js})); } catch { return false; } })()`,
+          `(async () => { try { return Boolean(await (${opts.webLogin.checkJs})); } catch { return false; } })()`,
           5_000,
         );
         if (val === true) {
@@ -574,7 +573,7 @@ export function openOjWebLoginWindow(opts: OpenOjWebLoginOptions): boolean {
     });
 
     effect(() => {
-      if (!opts.webLogin.check_js) return;
+      if (!opts.webLogin.checkJs) return;
       const timer = setInterval(() => {
         void checkLoggedIn();
       }, 2000);
@@ -621,7 +620,7 @@ export function openOjWebLoginWindow(opts: OpenOjWebLoginOptions): boolean {
         </View>
         <View style={{ flex: 1, minHeight: CONTROL.lg, position: "relative" }}>
           <WebView
-            src={opts.webLogin.login_url}
+            src={opts.webLogin.loginUrl}
             allowOrigin={origin}
             style={{ flex: 1 }}
             ref={(node) => {

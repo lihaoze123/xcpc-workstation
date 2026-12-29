@@ -3,7 +3,7 @@
 
 import { cleanup, computed, effect, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
-import type { ProblemSummaryJs, ResolvedProblemUrlJs } from "xcpc-workstation/native";
+import type { ManualLogRequestJs, ManualLogResultJs, ProblemSummaryJs, ResolvedProblemUrlJs } from "xcpc-workstation/native";
 import { t } from "../i18n";
 import { Icon } from "../Icon";
 import { Btn, Chevron, Chip, DelayedSpinner, DifficultyText, FieldLabel, FOCUS_RING, IconBtn, Segmented, tip, TruncText } from "../kit";
@@ -22,11 +22,7 @@ export interface ManualLogModalProps {
   open: boolean;
   onClose: () => void;
   onSaved: () => void;
-  submitRecord?: (reqJson: string) => {
-    ok: boolean;
-    libraryProblemId?: string | null;
-    error?: string | null;
-  };
+  submitRecord?: (req: ManualLogRequestJs) => ManualLogResultJs;
   /** Test seam for real-time offline URL resolution (Phase 10.5 §2.3). */
   resolveProblemUrl?: (url: string) => Promise<ResolvedProblemUrlJs>;
 }
@@ -233,12 +229,12 @@ export function ManualLogModal(props: ManualLogModalProps) {
     const effectiveAt = formatDateToRfc3339(dateInput());
     const effectiveNote = noteInput().trim() || null;
 
-    const payload: Record<string, unknown> = {
+    const payload: ManualLogRequestJs = {
       status: status(),
     };
-    if (pid) payload.problem_id = pid;
+    if (pid) payload.problemId = pid;
     if (meta?.ok && meta.platform) payload.platform = meta.platform;
-    if (meta?.ok && meta.problemKey) payload.problem_key = meta.problemKey;
+    if (meta?.ok && meta.problemKey) payload.problemKey = meta.problemKey;
     if (effectiveTitle) payload.title = effectiveTitle;
     if (effectiveUrl) payload.url = effectiveUrl;
     if (difficulty() !== null) payload.difficulty = difficulty();
@@ -249,8 +245,8 @@ export function ManualLogModal(props: ManualLogModalProps) {
     saving.set(true);
     errorMsg.set("");
     try {
-      const submitFn = props.submitRecord ?? ((json: string) => preview.trainingLogRecord(json));
-      const res = submitFn(JSON.stringify(payload));
+      const submitFn = props.submitRecord ?? ((req: ManualLogRequestJs) => preview.trainingLogRecord(req));
+      const res = submitFn(payload);
       if (!res.ok) {
         errorMsg.set(res.error || t("training.manualLog.errorSaveFailed"));
         return;

@@ -157,44 +157,44 @@ const INITIAL_SOURCES: InfoSource[] = [
 
 function makeInitialPractice(): PracticeView {
   return {
-    vp_groups: [],
+    vpGroups: [],
     loose: [
       {
         key: "codeforces:1900a",
         platform: "codeforces",
-        problem_key: "1900A",
+        problemKey: "1900A",
         title: "Cover in Water",
         url: "https://codeforces.com/problemset/problem/1900/A",
         difficulty: 1,
         status: "todo",
-        added_at: 1764460800,
-        updated_at: 1764460800,
+        addedAt: 1764460800,
+        updatedAt: 1764460800,
       },
       {
         key: "luogu:p3374",
         platform: "luogu",
-        problem_key: "P3374",
+        problemKey: "P3374",
         title: "树状数组 1",
         url: "https://www.luogu.com.cn/problem/P3374",
         difficulty: 2,
         status: "todo",
-        added_at: 1764500000,
-        updated_at: 1764500000,
+        addedAt: 1764500000,
+        updatedAt: 1764500000,
       },
       {
         key: "atcoder:abc350_a",
         platform: "atcoder",
-        problem_key: "abc350_a",
+        problemKey: "abc350_a",
         title: "Past ABCs",
         url: "https://atcoder.jp/contests/abc350/tasks/abc350_a",
         difficulty: 1,
         status: "todo",
-        added_at: 1764400000,
-        updated_at: 1764400000,
+        addedAt: 1764400000,
+        updatedAt: 1764400000,
       },
     ],
     done: [],
-    custom_groups: [
+    customGroups: [
       {
         name: "DP专题",
         keys: ["codeforces:1900a", "luogu:p3374"],
@@ -278,8 +278,8 @@ p.infoRemoveSource = (id: unknown) => {
   sourcesList.set(sourcesList().filter((s) => s.id !== sid));
   return { ok: true, reportJson: "null", error: null, code: null };
 };
-p.trainingPractice = () => ({ ok: false, reportJson: null, error: null, code: null });
-p.trainingContestBindingAsync = async () => ({ ok: true, reportJson: "null", error: null, code: null });
+p.trainingPractice = () => ({ ok: false, view: null, error: null, code: null });
+p.trainingContestBindingAsync = async () => ({ ok: true, binding: null, error: null, code: null });
 
 void Promise.all([Storage.getItem("mode"), Storage.getItem("lang")]).then(([m, lang]) => {
   languagePref.set(lang === "en" ? "en" : "zh-CN");
@@ -379,17 +379,16 @@ function DeleteConfirmationHarness() {
                 done: cur.done.filter((item) => !clearedSet.has(item.key)),
               });
             }}
-            editGroups={(json) => {
-              const req = JSON.parse(json) as { op: string; name?: string };
+            editGroups={(req) => {
               if (req.op === "delete" && req.name) {
                 deletedGroups.set([...deletedGroups(), req.name]);
                 const cur = practiceData();
                 practiceData.set({
                   ...cur,
-                  custom_groups: (cur.custom_groups ?? []).filter((g) => g.name !== req.name),
+                  customGroups: (cur.customGroups ?? []).filter((g) => g.name !== req.name),
                 });
               }
-              return { ok: true, reportJson: "null", error: null, code: null };
+              return { ok: true, groups: [], error: null, code: null };
             }}
           />
         </If>

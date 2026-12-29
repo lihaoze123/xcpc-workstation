@@ -404,12 +404,12 @@ fn main() {
     // Append to 20,000-line training/logs.jsonl
     let mut log_append_times = Vec::new();
     for k in 0..5 {
-        let req = json!({
-            "problem_id": format!("p{:04}", k + 1),
-            "status": "ac",
-            "note": "stress bench append"
-        })
-        .to_string();
+        let req = xcpc_app::ManualLogRequestJs {
+            problem_id: Some(format!("p{:04}", k + 1)),
+            status: "ac".to_owned(),
+            note: Some("stress bench append".to_owned()),
+            ..Default::default()
+        };
         let t = Instant::now();
         let r = app.training_log_record(req);
         log_append_times.push(ms(t));

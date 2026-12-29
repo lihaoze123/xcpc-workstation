@@ -136,7 +136,7 @@ export function computeInspectorOcclusionPan(params: {
   return { scale: tr.scale, tx: Math.round(nextTx), ty: Math.round(nextTy) };
 }
 
-function levelDisplayLabel(level: MasteryLevel): string {
+function levelDisplayLabel(level: string): string {
   switch (level) {
     case "untouched":
       return t("training.progression.levelUntouched");
@@ -148,6 +148,8 @@ function levelDisplayLabel(level: MasteryLevel): string {
       return t("training.progression.levelFamiliar");
     case "proficient":
       return t("training.progression.levelProficient");
+    default:
+      return level;
   }
 }
 
@@ -176,14 +178,14 @@ export function nodeCardSurfaceStyle(node: SkillNodeState, selected: boolean): V
   } else if (node.level === "familiar" || node.level === "novice" || node.level === "learning") {
     borderWidth = 1;
     borderColor = token("input");
-  } else if (!node.recommended_next) {
+  } else if (!node.recommendedNext) {
     // Untouched: light muted surface, thin border, no shadow.
     borderColor = token("border");
     backgroundColor = colorScheme() === "dark" ? pal.untouchedBg : token("muted");
     boxShadow = "none";
   }
 
-  if (node.recommended_next && !selected) {
+  if (node.recommendedNext && !selected) {
     borderWidth = 1.5;
     borderColor = brand;
   }
@@ -217,9 +219,9 @@ function SkillNodeCard(props: {
   onHoverChange: (hovered: boolean) => void;
 }) {
   const n = () => props.node;
-  const quiet = () => n().level === "untouched" && !n().recommended_next;
+  const quiet = () => n().level === "untouched" && !n().recommendedNext;
   const proficient = () => n().level === "proficient";
-  const showRecBadge = () => n().recommended_next && !proficient();
+  const showRecBadge = () => n().recommendedNext && !proficient();
   const barPct = () => nodeTierBarPct(n());
 
   return (
@@ -393,7 +395,7 @@ export function SkillTreePane(props: {
   const domainRecommendations = computed<RecommendedProblem[]>(() => {
     const dom = activeDomain();
     if (!dom) return [];
-    return (props.progression?.recommended_problems ?? []).filter((r) => r.domain_id === dom.id);
+    return (props.progression?.recommendedProblems ?? []).filter((r) => r.domainId === dom.id);
   });
 
   const dagLayout = computed(() => layoutDomainDag(domainNodes()));
@@ -457,8 +459,8 @@ export function SkillTreePane(props: {
 
   const selectedBoundSections = computed(() => {
     const sel = selectedNode();
-    if (!sel || sel.bound_sections.length === 0) return [];
-    return resolveBoundSections(sheets(), sel.bound_sections);
+    if (!sel || sel.boundSections.length === 0) return [];
+    return resolveBoundSections(sheets(), sel.boundSections);
   });
 
   const hasWikiPacks = computed(() => {
@@ -557,13 +559,13 @@ export function SkillTreePane(props: {
   };
 
   const statusMenuEntries = (node: SkillNodeState): MenuEntry[] => [
-    { id: "learning", label: t("training.progression.markLearning"), checked: node.manual_status === "learning" },
-    { id: "proficient", label: t("training.progression.markProficient"), checked: node.manual_status === "proficient" },
-    { id: "auto", label: t("training.progression.markAuto"), checked: node.manual_status === "auto" },
+    { id: "learning", label: t("training.progression.markLearning"), checked: node.manualStatus === "learning" },
+    { id: "proficient", label: t("training.progression.markProficient"), checked: node.manualStatus === "proficient" },
+    { id: "auto", label: t("training.progression.markAuto"), checked: node.manualStatus === "auto" },
   ];
 
   const domainHasManualOverride = computed(() =>
-    domainNodes().some((n) => n.manual_status !== "auto"),
+    domainNodes().some((n) => n.manualStatus !== "auto"),
   );
 
   const domainMenuEntries = computed<MenuEntry[]>(() => {
@@ -610,11 +612,11 @@ export function SkillTreePane(props: {
 
   const nextGapText = (node: SkillNodeState): string | null => {
     if (node.inferred || node.level === "proficient") return null;
-    const gap = node.next_level_gap;
+    const gap = node.nextLevelGap;
     if (!gap) return null;
-    const level = levelDisplayLabel(gap.target_level);
-    if (gap.required_items_remaining > 0) {
-      return t("training.progression.nextGapRequired", { level, count: gap.required_items_remaining });
+    const level = levelDisplayLabel(gap.targetLevel);
+    if (gap.requiredItemsRemaining > 0) {
+      return t("training.progression.nextGapRequired", { level, count: gap.requiredItemsRemaining });
     }
     return null;
   };
@@ -631,7 +633,7 @@ export function SkillTreePane(props: {
       }
       return t("training.progression.inferredNote");
     }
-    if (node.manual_status !== "auto") {
+    if (node.manualStatus !== "auto") {
       return t("training.progression.sourceManual");
     }
     if (node.solves > 0) {
@@ -642,11 +644,11 @@ export function SkillTreePane(props: {
     return null;
   };
 
-  const summary = () => props.progression?.tree_summary;
+  const summary = () => props.progression?.treeSummary;
   const overallPct = () => {
     const s = summary();
-    if (!s || s.total_nodes <= 0) return 0;
-    return Math.min(100, Math.round((s.lit_nodes / s.total_nodes) * 100));
+    if (!s || s.totalNodes <= 0) return 0;
+    return Math.min(100, Math.round((s.litNodes / s.totalNodes) * 100));
   };
 
   const jumpToNode = (nodeId: string) => {
@@ -666,8 +668,8 @@ export function SkillTreePane(props: {
 
   const toggleItemAc = (item: {
     platform?: string | null;
-    problem_key?: string | null;
-    problem_id?: string | null;
+    problemKey?: string | null;
+    problemId?: string | null;
     title: string;
     url?: string | null;
     rating?: number | null;
@@ -676,8 +678,8 @@ export function SkillTreePane(props: {
     if (props.readOnly) return;
     props.onToggleSheetItemAc?.({
       platform: item.platform ?? null,
-      problem_key: item.problem_key ?? null,
-      problem_id: item.problem_id ?? null,
+      problemKey: item.problemKey ?? null,
+      problemId: item.problemId ?? null,
       title: item.title,
       url: item.url ?? null,
       solved: !item.solved,
@@ -772,7 +774,7 @@ export function SkillTreePane(props: {
                       testID={
                         sel().inferred
                           ? "skill-inspector-inferred"
-                          : sel().manual_status !== "auto"
+                          : sel().manualStatus !== "auto"
                             ? "skill-manual-note"
                             : "skill-inspector-source"
                       }
@@ -781,7 +783,7 @@ export function SkillTreePane(props: {
                     >
                       {srcText()}
                     </Text>
-                    <If when={sel().manual_status !== "auto" && !props.readOnly}>
+                    <If when={sel().manualStatus !== "auto" && !props.readOnly}>
                       <View
                         testID="skill-manual-undo"
                         onPress={() => props.onSetNodeStatus(sel().id, "auto")}
@@ -841,7 +843,7 @@ export function SkillTreePane(props: {
             </If>
 
             {/* 2. Sheet problems (main body) */}
-            <Each of={selectedBoundSections()} key={(b) => `${b.ref.sheet_id}:${b.ref.section_id}`}>
+            <Each of={selectedBoundSections()} key={(b) => `${b.ref.sheetId}:${b.ref.sectionId}`}>
               {(bound) => {
                 const bRef = () => bound().ref;
                 const items = () => bound().section?.items ?? [];
@@ -850,11 +852,11 @@ export function SkillTreePane(props: {
                     <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: SPACE[8] }}>
                       {sectionLabel(
                         selectedBoundSections().length > 1
-                          ? resolveLocalized(bRef().section_name) || bRef().section_id
+                          ? resolveLocalized(bRef().sectionName) || bRef().sectionId
                           : t("training.progression.boundSheetTitle"),
                       )}
                       <Text style={[TYPE.caption, { fontVariant: ["tabular-nums"] }]} class="text-muted-foreground">
-                        {`${bRef().solved_items} / ${bRef().total_items}`}
+                        {`${bRef().solvedItems} / ${bRef().totalItems}`}
                       </Text>
                     </View>
                     <View>
@@ -866,7 +868,7 @@ export function SkillTreePane(props: {
                             item={item()}
                             readOnly={props.readOnly || !props.onToggleSheetItemAc}
                             inPractice={(() => {
-                              const ck = practiceCanonicalKey(item().platform, item().problem_key, item().problem_id);
+                              const ck = practiceCanonicalKey(item().platform, item().problemKey, item().problemId);
                               return Boolean(ck && props.inPracticeKeys?.has(ck));
                             })()}
                             onToggleAc={() => toggleItemAc(item())}
@@ -880,12 +882,12 @@ export function SkillTreePane(props: {
                     <If when={props.onOpenSheetSection}>
                       <View style={{ alignItems: "flex-start" }}>
                         <Btn
-                          testID={`skill-open-sheet-section-${bRef().section_id}`}
+                          testID={`skill-open-sheet-section-${bRef().sectionId}`}
                           label={t("training.progression.openSheetSection")}
                           icon="arrowRight"
                           size="sm"
                           variant="ghost"
-                          onPress={() => props.onOpenSheetSection?.(bRef().sheet_id, bRef().section_id)}
+                          onPress={() => props.onOpenSheetSection?.(bRef().sheetId, bRef().sectionId)}
                         />
                       </View>
                     </If>
@@ -916,11 +918,11 @@ export function SkillTreePane(props: {
             </If>
 
             {/* Verified snippets backing this skill (links into the snippet library) */}
-            <If when={sel().verified_snippets.length > 0}>
+            <If when={sel().verifiedSnippets.length > 0}>
               <View style={{ gap: SPACE[8] }}>
                 {sectionLabel(t("training.progression.snippetsTitle"))}
                 <View>
-                  <Each of={sel().verified_snippets} key={(sn) => sn.slug}>
+                  <Each of={sel().verifiedSnippets} key={(sn) => sn.slug}>
                     {(snip) => (
                       <View
                         testID={`skill-snippet-card-${snip().slug}`}
@@ -1115,14 +1117,14 @@ export function SkillTreePane(props: {
             </If>
 
             {/* 4. Recent solves (≤ 3) */}
-            <If when={sel().recent_problems.length > 0}>
+            <If when={sel().recentProblems.length > 0}>
               <View style={{ gap: SPACE[8] }}>
                 {sectionLabel(t("training.progression.recentProblemsTitle"))}
                 <View>
-                  <Each of={sel().recent_problems.slice(0, MAX_RECENT_SHOWN)} key={(p) => `${p.platform}:${p.problem_key}`}>
+                  <Each of={sel().recentProblems.slice(0, MAX_RECENT_SHOWN)} key={(p) => `${p.platform}:${p.problemKey}`}>
                     {(prob) => (
                       <View
-                        testID={`skill-recent-problem-${prob().problem_key}`}
+                        testID={`skill-recent-problem-${prob().problemKey}`}
                         onPress={prob().url ? () => openExternal(prob().url) : undefined}
                         class={`hover:bg-muted ${FOCUS_RING}`}
                         style={{
@@ -1140,16 +1142,16 @@ export function SkillTreePane(props: {
                           style={[TYPE.caption, { flex: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }]}
                           class="text-foreground"
                         >
-                          {prob().title || prob().problem_key}
+                          {prob().title || prob().problemKey}
                         </TruncText>
-                        <If when={prob().rating != null || prob().difficulty_label}>
+                        <If when={prob().rating != null || prob().difficultyLabel}>
                           <RatingBadge
                             tone="oj"
                             rating={prob().rating}
                             platform={prob().platform}
-                            label={prob().difficulty_label}
-                            labelEn={prob().difficulty_label_en}
-                            color={prob().difficulty_color}
+                            label={prob().difficultyLabel}
+                            labelEn={prob().difficultyLabelEn}
+                            color={prob().difficultyColor}
                           />
                         </If>
                       </View>
@@ -1228,7 +1230,7 @@ export function SkillTreePane(props: {
                   style={[TYPE.caption, { fontWeight: FONT_WEIGHT.semibold, fontVariant: ["tabular-nums"], flexShrink: 0 }]}
                   class="text-foreground"
                 >
-                  {`${summary()?.lit_nodes ?? 0} / ${summary()?.total_nodes ?? 0}`}
+                  {`${summary()?.litNodes ?? 0} / ${summary()?.totalNodes ?? 0}`}
                 </Text>
               </View>
               <View class="bg-muted" style={{ height: 4, borderRadius: RADIUS.full, overflow: "hidden" }}>
@@ -1276,7 +1278,7 @@ export function SkillTreePane(props: {
                         style={[TYPE.caption, { fontVariant: ["tabular-nums"], flexShrink: 0 }]}
                         class="text-muted-foreground"
                       >
-                        {`${dom().lit_nodes}/${dom().total_nodes}`}
+                        {`${dom().litNodes}/${dom().totalNodes}`}
                       </Text>
                     </View>
                   );
@@ -1341,11 +1343,11 @@ export function SkillTreePane(props: {
                   <View style={{ gap: SPACE[2] }}>
                     <Each
                       of={domainRecommendations().slice(0, 3)}
-                      key={(r) => `${r.sheet_id}:${r.section_id}:${sheetItemKey(r)}`}
+                      key={(r) => `${r.sheetId}:${r.sectionId}:${sheetItemKey(r)}`}
                     >
                       {(rec) => (
                         <View
-                          testID={`skill-rec-problem-${rec().problem_key ?? rec().problem_id ?? rec().title}`}
+                          testID={`skill-rec-problem-${rec().problemKey ?? rec().problemId ?? rec().title}`}
                           class="group hover:bg-muted"
                           style={{
                             height: CONTROL.md,
@@ -1362,8 +1364,8 @@ export function SkillTreePane(props: {
                             onPress={() =>
                               void openProblemInPractice({
                                 platform: rec().platform ?? undefined,
-                                problemId: rec().problem_key ?? undefined,
-                                slug: rec().problem_id ?? undefined,
+                                problemId: rec().problemKey ?? undefined,
+                                slug: rec().problemId ?? undefined,
                                 title: rec().title,
                                 url: rec().url ?? undefined,
                               })
@@ -1381,7 +1383,7 @@ export function SkillTreePane(props: {
                           <If when={Boolean(rec().url)}>
                             <View class="opacity-0 group-hover:opacity-100" style={{ flexShrink: 0 }}>
                               <IconBtn
-                                testID={`skill-rec-open-oj-${rec().problem_key ?? rec().problem_id ?? rec().title}`}
+                                testID={`skill-rec-open-oj-${rec().problemKey ?? rec().problemId ?? rec().title}`}
                                 icon="externalLink"
                                 size="sm"
                                 tone="muted-foreground"

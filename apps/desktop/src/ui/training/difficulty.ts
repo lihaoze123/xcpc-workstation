@@ -1,60 +1,27 @@
-// Pure TypeScript types & helpers for declarative OJ native difficulty and rating scales
-// (Phase 8E), with OKLCH-tuned native colors for graphics (Phase 8F-Refine G-1). Free of `nsh` runtime imports for headless tests.
+// Types & helpers for declarative OJ native difficulty and rating scales
+// (Phase 8E), with OKLCH-tuned native colors for graphics (Phase 8F-Refine G-1).
 
+import {
+  Preview,
+  type DifficultySpecJs,
+  type DifficultyTierSpecJs,
+  type OjMetaSpecJs,
+  type OjPlatformMetadataJs,
+  type OjWebLoginSpecJs,
+  type RatingSpecJs,
+  type RatingTierSpecJs,
+} from "xcpc-workstation/native";
 import { ratingTier } from "../logic";
 import { readableGraphicColor } from "../oklch";
 
 export type DifficultyKind = "rating" | "tiers";
-
-export interface DifficultyTierSpec {
-  min?: number | null;
-  value?: number | null;
-  label: string;
-  label_en?: string | null;
-  color: string;
-  priority?: number | null;
-}
-
-export interface DifficultySpec {
-  kind: DifficultyKind;
-  tiers: DifficultyTierSpec[];
-}
-
-export interface RatingTierSpec {
-  min: number;
-  label: string;
-  label_en?: string | null;
-  color: string;
-}
-
-export interface RatingSpec {
-  tiers: RatingTierSpec[];
-}
-
-export interface OjWebLoginSpec {
-  login_url: string;
-  origin?: string | null;
-  check_js?: string | null;
-  extract_handle_js?: string | null;
-}
-
-export interface OjMetaSpec {
-  short_name?: string | null;
-  handle_placeholder?: string | null;
-  handle_placeholder_en?: string | null;
-  slug_prefix?: string | null;
-  web_login?: OjWebLoginSpec | null;
-}
-
-export interface OjPlatformMetadata {
-  plugin_id: string;
-  name: string;
-  enabled: boolean;
-  pending_trust?: boolean;
-  difficulty?: DifficultySpec | null;
-  rating?: RatingSpec | null;
-  oj?: OjMetaSpec | null;
-}
+export type DifficultyTierSpec = DifficultyTierSpecJs;
+export type DifficultySpec = DifficultySpecJs;
+export type RatingTierSpec = RatingTierSpecJs;
+export type RatingSpec = RatingSpecJs;
+export type OjWebLoginSpec = OjWebLoginSpecJs;
+export type OjMetaSpec = OjMetaSpecJs;
+export type OjPlatformMetadata = OjPlatformMetadataJs;
 
 export interface ResolvedDifficultyBadge {
   text: string;
@@ -63,73 +30,33 @@ export interface ResolvedDifficultyBadge {
   isNativeColor: boolean;
 }
 
-/** Parses the JSON returned by `preview.ojPlatformsMetadata().reportJson`. */
-export function parseOjPlatformsMetadata(json: string | null | undefined): OjPlatformMetadata[] {
-  if (!json) return [];
-  try {
-    const parsed = JSON.parse(json) as { platforms?: unknown };
-    if (!parsed || !Array.isArray(parsed.platforms)) return [];
-    return parsed.platforms.filter(
-      (item): item is OjPlatformMetadata =>
-        !!item && typeof item === "object" && typeof (item as { plugin_id?: unknown }).plugin_id === "string",
-    );
-  } catch {
-    return [];
-  }
-}
-
-/** Builds a lowercase `plugin_id -> OjPlatformMetadata` lookup map. */
+/** Builds a lowercase `pluginId -> OjPlatformMetadata` lookup map. */
 export function indexOjPlatformsMetadata(list: readonly OjPlatformMetadata[]): Map<string, OjPlatformMetadata> {
   const map = new Map<string, OjPlatformMetadata>();
   for (const item of list) {
-    map.set(item.plugin_id.trim().toLowerCase(), item);
+    map.set(item.pluginId.trim().toLowerCase(), item);
   }
   return map;
 }
 
-/** Parses an optional JSON string from `PluginSummaryJs` (`difficultyJson` / `ratingJson` / `ojJson`). */
-export function parseJsonOpt<T>(raw: string | null | undefined): T | null {
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw) as T;
-  } catch {
-    return null;
-  }
-}
-
-/** Matches a problem's native `raw_rating` against a platform's `[difficulty]` spec. */
+/** Matches a problem's native `rawRating` against a platform's `[difficulty]` spec via Rust Core. */
 export function matchDifficultyTier(spec: DifficultySpec | null | undefined, rawRating: number): DifficultyTierSpec | null {
   if (!spec || !Array.isArray(spec.tiers) || spec.tiers.length === 0) return null;
-  if (spec.kind === "tiers") {
-    return spec.tiers.find((t) => t.value != null && t.value === rawRating) ?? null;
-  }
-  let matched = spec.tiers[0];
-  for (const tier of spec.tiers) {
-    if (tier.min != null && rawRating >= tier.min) {
-      matched = tier;
-    }
-  }
-  return matched;
+  return Preview.matchDifficultyTier(spec, Math.trunc(rawRating)) ?? null;
 }
 
-/** Matches an account/contest numeric `rating` against a platform's `[rating]` spec. */
+/** Matches an account/contest numeric `rating` against a platform's `[rating]` spec via Rust Core. */
 export function matchRatingTier(spec: RatingSpec | null | undefined, rating: number): RatingTierSpec | null {
   if (!spec || !Array.isArray(spec.tiers) || spec.tiers.length === 0) return null;
-  let matched = spec.tiers[0];
-  for (const tier of spec.tiers) {
-    if (rating >= tier.min) {
-      matched = tier;
-    }
-  }
-  return matched;
+  return Preview.matchRatingTier(spec, Math.trunc(rating)) ?? null;
 }
 
-/** Picks the localized tier label (`label_en` in English when provided, else `label`). */
+/** Picks the localized tier label (`labelEn` in English when provided, else `label`). */
 export function localizedTierLabel(
-  tier: { label: string; label_en?: string | null },
+  tier: { label: string; labelEn?: string | null },
   isEn: boolean,
 ): string {
-  if (isEn && tier.label_en && tier.label_en.trim() !== "") return tier.label_en;
+  if (isEn && tier.labelEn && tier.labelEn.trim() !== "") return tier.labelEn;
   return tier.label;
 }
 
@@ -244,12 +171,12 @@ export function resolveSourceDifficulty(params: {
   }
   const platKey = params.platform?.trim().toLowerCase() ?? "";
   const spec = platKey ? params.metadataByPlatform?.get(platKey)?.difficulty ?? null : null;
-  if (spec && spec.tiers.length > 0) {
+  if (spec && spec.tiers && spec.tiers.length > 0) {
     const lower = raw.toLowerCase();
     const matched = spec.tiers.find(
       (t) =>
         t.label.trim().toLowerCase() === lower ||
-        (t.label_en != null && t.label_en.trim().toLowerCase() === lower),
+        (t.labelEn != null && t.labelEn.trim().toLowerCase() === lower),
     );
     if (matched) {
       return {
@@ -291,7 +218,7 @@ export function buildPlatformRatingBands(
   spec: RatingSpec | null | undefined,
   dark: boolean,
 ): { min: number; max: number; color: string }[] {
-  if (!spec || spec.tiers.length === 0) return [];
+  if (!spec || !spec.tiers || spec.tiers.length === 0) return [];
   const sorted = [...spec.tiers].sort((a, b) => a.min - b.min);
   return sorted.map((tier, idx) => ({
     min: idx === 0 ? Number.NEGATIVE_INFINITY : tier.min,
@@ -308,7 +235,7 @@ export function resolveHandlePlaceholder(
 ): string {
   if (!oj) return fallback;
   if (isEn) {
-    return oj.handle_placeholder_en?.trim() || oj.handle_placeholder?.trim() || fallback;
+    return oj.handlePlaceholderEn?.trim() || oj.handlePlaceholder?.trim() || fallback;
   }
-  return oj.handle_placeholder?.trim() || oj.handle_placeholder_en?.trim() || fallback;
+  return oj.handlePlaceholder?.trim() || oj.handlePlaceholderEn?.trim() || fallback;
 }

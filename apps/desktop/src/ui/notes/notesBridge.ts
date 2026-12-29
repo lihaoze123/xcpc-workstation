@@ -3,7 +3,7 @@
 // `setNotesBridgeOverride` lets headless tests stand in for the native host.
 
 import { computed } from "nsh";
-import type { ActionResult, DialogLabelsJs, JsonReportResultJs } from "xcpc-workstation/native";
+import type { ActionResult, DialogLabelsJs, JsonReportResultJs, TrainingPracticeResultJs } from "xcpc-workstation/native";
 import { parseInfoReport } from "../info/infoLogic";
 import type { FeedRenderDoc } from "../info/types";
 import { notesEnabled, preview, revision } from "../store";
@@ -24,7 +24,7 @@ export interface NotesBridgeHost {
   pickAndImportNoteAsset?: (labels?: DialogLabelsJs | null) => Promise<JsonReportResultJs>;
   notesRenderMarkdown?: (text: string) => JsonReportResultJs;
   notesReadAsset?: (rel: string) => JsonReportResultJs;
-  trainingPractice?: () => JsonReportResultJs;
+  trainingPractice?: () => TrainingPracticeResultJs;
   writeSnippetFile?: (slug: string, fileName: string, content: string) => ActionResult;
 }
 
@@ -192,7 +192,8 @@ export function notesTrainingPractice(): PracticeView | null {
   const fn = host().trainingPractice;
   if (typeof fn !== "function") return null;
   try {
-    return parseInfoReport<PracticeView | null>(fn.call(host()), null);
+    const res = fn.call(host());
+    return res.ok ? (res.view ?? null) : null;
   } catch {
     return null;
   }

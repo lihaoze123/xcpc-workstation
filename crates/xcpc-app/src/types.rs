@@ -2229,15 +2229,15 @@ pub struct PluginSummaryJs {
     pub handle: Option<String>,
     #[cfg_attr(feature = "nsh", prop(skip_none))]
     pub last_error: Option<String>,
-    /// JSON-serialized `[difficulty]` spec from `manifest.toml` (when declared).
+    /// Native `[difficulty]` spec from `manifest.toml` (when declared).
     #[cfg_attr(feature = "nsh", prop(skip_none))]
-    pub difficulty_json: Option<String>,
-    /// JSON-serialized effective `[rating]` spec (explicit `[rating]` or projected from `[difficulty]`).
+    pub difficulty: Option<crate::training_types::DifficultySpecJs>,
+    /// Effective `[rating]` spec (explicit `[rating]` or projected from `[difficulty]`).
     #[cfg_attr(feature = "nsh", prop(skip_none))]
-    pub rating_json: Option<String>,
-    /// JSON-serialized `[oj]` metadata (`handle_placeholder`, `handle_placeholder_en`, `slug_prefix`).
+    pub rating: Option<crate::training_types::RatingSpecJs>,
+    /// Native `[oj]` metadata (`short_name`, `handle_placeholder`, `handle_placeholder_en`, `slug_prefix`, `web_login`).
     #[cfg_attr(feature = "nsh", prop(skip_none))]
-    pub oj_json: Option<String>,
+    pub oj: Option<crate::training_types::OjMetaSpecJs>,
     pub web_logged_in: bool,
 }
 

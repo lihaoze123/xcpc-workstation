@@ -599,22 +599,22 @@ fn static_ui_metadata_no_muted_guardrail() {
         (
             "src/ui/training/PracticeDetailPane.tsx",
             "submission time",
-            "formatRelUnix(s().submitted_at",
+            "formatRelUnix(s().submittedAt",
         ),
         (
             "src/ui/info/ScheduleView.tsx",
             "schedule timestamp",
-            "formatScheduleDateTime(item().start_time",
+            "formatScheduleDateTime(item().startTime",
         ),
         (
             "src/ui/info/ScheduleView.tsx",
             "schedule duration",
-            "formatDuration(item().duration_sec",
+            "formatDuration(item().durationSec",
         ),
         (
             "src/ui/info/ScheduleView.tsx",
             "schedule countdown",
-            "formatScheduleCountdown(item().start_time",
+            "formatScheduleCountdown(item().startTime",
         ),
         ("src/ui/info/FeedView.tsx", "feed source", "{sourceLabel()}"),
         ("src/ui/info/FeedView.tsx", "feed timestamp", "{ts()}"),

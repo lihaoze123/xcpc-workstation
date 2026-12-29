@@ -5,35 +5,10 @@ import { languagePref } from "../i18n";
 import {
   bindContestToastNotice,
   executeBindTarget,
-  parseBindContestReport,
   type BindToastNotice,
 } from "./BindUrlModal";
 
 describe("BindUrlModal helpers", () => {
-  test("parseBindContestReport parses valid payloads and rejects malformed input", () => {
-    expect(parseBindContestReport(null)).toBeNull();
-    expect(parseBindContestReport("not-json")).toBeNull();
-    expect(parseBindContestReport(JSON.stringify({ foo: 1 }))).toBeNull();
-
-    const parsed = parseBindContestReport(
-      JSON.stringify({
-        matched: 11,
-        total: 13,
-        unmatched_labels: ["L", "M"],
-        binding: {
-          url: "https://codeforces.com/gym/105500",
-          problems: {
-            A: { url: "https://codeforces.com/gym/105500/problem/A", platform: "codeforces", id: "105500A" },
-          },
-        },
-      }),
-    );
-    expect(parsed?.matched).toBe(11);
-    expect(parsed?.total).toBe(13);
-    expect(parsed?.unmatched_labels).toEqual(["L", "M"]);
-    expect(parsed?.binding?.url).toBe("https://codeforces.com/gym/105500");
-  });
-
   test("bindContestToastNotice handles full match, partial match, and unbind in zh-CN and en", () => {
     const prev = languagePref();
     try {
@@ -46,7 +21,7 @@ describe("BindUrlModal helpers", () => {
         bindContestToastNotice("https://qoj.ac/contest/1800", {
           matched: 13,
           total: 13,
-          unmatched_labels: [],
+          unmatchedLabels: [],
         }),
       ).toEqual({
         tone: "success",
@@ -56,7 +31,7 @@ describe("BindUrlModal helpers", () => {
         bindContestToastNotice("https://qoj.ac/contest/1800", {
           matched: 10,
           total: 13,
-          unmatched_labels: ["K", "L", "M"],
+          unmatchedLabels: ["K", "L", "M"],
         }),
       ).toEqual({
         tone: "info",
@@ -72,7 +47,7 @@ describe("BindUrlModal helpers", () => {
         bindContestToastNotice("https://qoj.ac/contest/1800", {
           matched: 12,
           total: 12,
-          unmatched_labels: [],
+          unmatchedLabels: [],
         }),
       ).toEqual({
         tone: "success",
@@ -97,7 +72,7 @@ describe("BindUrlModal helpers", () => {
           expect(url).toBe("https://codeforces.com/gym/105500");
           return {
             ok: true,
-            reportJson: JSON.stringify({ matched: 12, total: 12, unmatched_labels: [] }),
+            report: { matched: 12, total: 12, unmatchedLabels: [] },
           };
         },
         notify: (n) => notices.push(n),
@@ -119,7 +94,7 @@ describe("BindUrlModal helpers", () => {
       {
         bindContest: (_cid, url) => {
           expect(url).toBe("");
-          return { ok: true, reportJson: JSON.stringify({ matched: 0, total: 0, unmatched_labels: [] }) };
+          return { ok: true, report: { matched: 0, total: 0, unmatchedLabels: [] } };
         },
         notify: (n) => notices.push(n),
         onRefresh: () => {
@@ -161,17 +136,17 @@ describe("BindUrlModal helpers", () => {
       {
         bindContest: () => ({
           ok: true,
-          reportJson: JSON.stringify({
+          report: {
             matched: 10,
             total: 13,
-            unmatched_labels: ["K", "L", "M"],
+            unmatchedLabels: ["K", "L", "M"],
             binding: {
               url: "https://qoj.ac/contest/1800",
               problems: {
                 A: { url: "https://qoj.ac/contest/1800/problem/9001", platform: "qoj", id: "9001" },
               },
             },
-          }),
+          },
         }),
         notify: (n) => notices.push(n),
         onRefresh: () => {
@@ -180,7 +155,7 @@ describe("BindUrlModal helpers", () => {
       },
     );
     expect(partialRes.ok).toBe(true);
-    expect(partialRes.report?.binding?.problems.A?.url).toBe("https://qoj.ac/contest/1800/problem/9001");
+    expect(partialRes.report?.binding?.problems?.A?.url).toBe("https://qoj.ac/contest/1800/problem/9001");
     expect(notices.length).toBe(1);
     expect(notices[0]?.tone).toBe("info");
     expect(refreshes).toBe(1);

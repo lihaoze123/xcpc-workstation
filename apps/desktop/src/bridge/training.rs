@@ -3,7 +3,9 @@
 use nsh_core::file_dialog::OpenDialog;
 use nsh_core::prelude::*;
 use xcpc_app::{
-    DialogLabelsJs, JsonReportResultJs, ResolvedProblemUrlJs, SyncReportJs, WebFetchRequestJs,
+    DialogLabelsJs, JsonReportResultJs, ResolvedProblemUrlJs, SyncReportJs,
+    TrainingContestBindingResultJs, TrainingDashboardResultJs, TrainingPracticeResultJs,
+    TrainingProgressionResultJs, WebFetchRequestJs,
 };
 
 use crate::Preview;
@@ -77,42 +79,36 @@ pub(crate) async fn training_dashboard_async(
     window: Option<String>,
     heatmap_year: Option<i32>,
     tag_min_difficulty: Option<u32>,
-) -> JsonReportResultJs {
+) -> TrainingDashboardResultJs {
     if this.is_disposed() {
-        return JsonReportResultJs {
-            ok: false,
-            error: Some("Preview disposed".to_owned()),
-            ..Default::default()
-        };
+        return TrainingDashboardResultJs::err("disposed", "Preview disposed");
     }
     let state = this.with(|p| p.app.state.clone());
     blocking(move || state.training_dashboard(window, heatmap_year, tag_min_difficulty))
         .await
-        .unwrap_or_else(|e| JsonReportResultJs {
-            ok: false,
-            error: Some(format!("training_dashboard_async task failed: {e}")),
-            ..Default::default()
+        .unwrap_or_else(|e| {
+            TrainingDashboardResultJs::err(
+                "task_failed",
+                format!("training_dashboard_async task failed: {e}"),
+            )
         })
 }
 
 pub(crate) async fn training_progression_async(
     this: Instance<Preview>,
     preset: Option<String>,
-) -> JsonReportResultJs {
+) -> TrainingProgressionResultJs {
     if this.is_disposed() {
-        return JsonReportResultJs {
-            ok: false,
-            error: Some("Preview disposed".to_owned()),
-            ..Default::default()
-        };
+        return TrainingProgressionResultJs::err("disposed", "Preview disposed");
     }
     let state = this.with(|p| p.app.state.clone());
     blocking(move || state.training_progression(preset))
         .await
-        .unwrap_or_else(|e| JsonReportResultJs {
-            ok: false,
-            error: Some(format!("training_progression_async task failed: {e}")),
-            ..Default::default()
+        .unwrap_or_else(|e| {
+            TrainingProgressionResultJs::err(
+                "task_failed",
+                format!("training_progression_async task failed: {e}"),
+            )
         })
 }
 
@@ -224,41 +220,35 @@ pub(crate) async fn pick_and_import_note_asset(
     }
 }
 
-pub(crate) async fn training_practice_async(this: Instance<Preview>) -> JsonReportResultJs {
+pub(crate) async fn training_practice_async(this: Instance<Preview>) -> TrainingPracticeResultJs {
     if this.is_disposed() {
-        return JsonReportResultJs {
-            ok: false,
-            error: Some("Preview disposed".to_owned()),
-            ..Default::default()
-        };
+        return TrainingPracticeResultJs::err("disposed", "Preview disposed");
     }
     let state = this.with(|p| p.app.state.clone());
     blocking(move || state.training_practice())
         .await
-        .unwrap_or_else(|e| JsonReportResultJs {
-            ok: false,
-            error: Some(format!("training_practice_async task failed: {e}")),
-            ..Default::default()
+        .unwrap_or_else(|e| {
+            TrainingPracticeResultJs::err(
+                "task_failed",
+                format!("training_practice_async task failed: {e}"),
+            )
         })
 }
 
 pub(crate) async fn training_contest_binding_async(
     this: Instance<Preview>,
     contest_id: String,
-) -> JsonReportResultJs {
+) -> TrainingContestBindingResultJs {
     if this.is_disposed() {
-        return JsonReportResultJs {
-            ok: false,
-            error: Some("Preview disposed".to_owned()),
-            ..Default::default()
-        };
+        return TrainingContestBindingResultJs::err("disposed", "Preview disposed");
     }
     let state = this.with(|p| p.app.state.clone());
     blocking(move || state.training_contest_binding(&contest_id))
         .await
-        .unwrap_or_else(|e| JsonReportResultJs {
-            ok: false,
-            error: Some(format!("training_contest_binding_async task failed: {e}")),
-            ..Default::default()
+        .unwrap_or_else(|e| {
+            TrainingContestBindingResultJs::err(
+                "task_failed",
+                format!("training_contest_binding_async task failed: {e}"),
+            )
         })
 }

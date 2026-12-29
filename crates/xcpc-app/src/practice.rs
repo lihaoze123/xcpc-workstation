@@ -27,9 +27,16 @@ use xcpc_sync::{
     practice_log_items_with_snapshot, resolve_problem_url_offline, unix_secs_to_rfc3339_utc,
 };
 
-use crate::info::{err_json, info_err_code, ok_json};
+use crate::info::info_err_code;
 use crate::state::State;
-use crate::types::{ActionResult, JsonReportResultJs};
+use crate::training_types::{
+    BindContestReportJs, BindContestResultJs, BindProblemResultJs, ContestBindingJs,
+    ContestBindingViewJs, ImportContestUpsolveDataJs, ImportContestUpsolveResultJs,
+    PracticeCustomGroupJs, PracticeGroupsEditJs, PracticeGroupsResultJs, PracticeViewJs,
+    RecentOfficialContestJs, RecentOfficialContestsResultJs, TrainingContestBindingResultJs,
+    TrainingPracticeResultJs,
+};
+use crate::types::ActionResult;
 
 /// Everything 训练 → 做题 shows.
 #[derive(Debug, Clone, Serialize)]
@@ -1353,9 +1360,9 @@ pub fn set_practice_status(
 }
 
 impl State {
-    fn practice_workspace(&self) -> Result<Workspace, JsonReportResultJs> {
+    fn practice_workspace(&self) -> Result<Workspace, (String, String)> {
         let ws = self.session.core.lock().unwrap().workspace.clone();
-        ws.ok_or_else(|| err_json("no_workspace", "no workspace is open"))
+        ws.ok_or_else(|| ("no_workspace".to_owned(), "no workspace is open".to_owned()))
     }
 
     /// Records the finished VP's AC problems into the open workspace. Background behaviour:
@@ -1375,75 +1382,105 @@ impl State {
     }
 
     /// 训练 → 做题: VP groups, official contest upsolve groups, and loose problems.
-    pub fn training_practice(&self) -> JsonReportResultJs {
+    pub fn training_practice(&self) -> TrainingPracticeResultJs {
         let ws = match self.practice_workspace() {
             Ok(ws) => ws,
-            Err(e) => return e,
+            Err((code, msg)) => return TrainingPracticeResultJs::err(code, msg),
         };
         let (dir, svc) = match self.open_info_service() {
             Ok(pair) => pair,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return TrainingPracticeResultJs::err(code, msg),
         };
         let db = match SyncDb::open(&dir) {
             Ok(db) => db,
-            Err(e) => return err_json("sync", e.to_string()),
+            Err(e) => return TrainingPracticeResultJs::err("sync", e.to_string()),
         };
         let resolver = DifficultyResolver::from_data_dir(&dir);
         match practice_view_with_resolver(&svc, &ws, &db, &resolver) {
-            Ok(view) => ok_json(&view),
-            Err((code, msg)) => err_json(code, msg),
+            Ok(view) => TrainingPracticeResultJs::ok(PracticeViewJs::from(view)),
+            Err((code, msg)) => TrainingPracticeResultJs::err(code, msg),
         }
     }
 
     /// Scoped binding lookup for a single board contest (used by board and VP views).
-    pub fn training_contest_binding(&self, contest_id: &str) -> JsonReportResultJs {
+    pub fn training_contest_binding(&self, contest_id: &str) -> TrainingContestBindingResultJs {
         let ws = match self.practice_workspace() {
             Ok(ws) => ws,
-            Err(e) => return e,
+            Err((code, msg)) => return TrainingContestBindingResultJs::err(code, msg),
         };
         let (dir, svc) = match self.open_info_service() {
             Ok(pair) => pair,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return TrainingContestBindingResultJs::err(code, msg),
         };
         let db = match SyncDb::open(&dir) {
             Ok(db) => db,
-            Err(e) => return err_json("sync", e.to_string()),
+            Err(e) => return TrainingContestBindingResultJs::err("sync", e.to_string()),
         };
         match contest_binding_view(&svc, &ws, &db, contest_id) {
-            Ok(view) => ok_json(&view),
-            Err((code, msg)) => err_json(code, msg),
+            Ok(view) => TrainingContestBindingResultJs::ok(view.map(ContestBindingViewJs::from)),
+            Err((code, msg)) => TrainingContestBindingResultJs::err(code, msg),
         }
     }
 
-    /// Changes the custom 做题 groups and returns them (`{ groups }`):
-    /// - `{ "op": "create", "name" }` adds an empty group at the end;
-    /// - `{ "op": "rename", "name", "to" }`;
-    /// - `{ "op": "delete", "name" }` drops the group, never its problems;
-    /// - `{ "op": "move", "keys": [...], "name"? }` takes the problems out of every group and,
+    /// Changes the custom 做题 groups and returns them:
+    /// - `{ op: "create", name }` adds an empty group at the end;
+    /// - `{ op: "rename", name, to }`;
+    /// - `{ op: "delete", name }` drops the group, never its problems;
+    /// - `{ op: "move", keys, name? }` takes the problems out of every group and,
     ///   with `name`, puts them into that one.
-    pub fn training_practice_groups_edit(&self, req_json: &str) -> JsonReportResultJs {
+    pub fn training_practice_groups_edit(
+        &self,
+        req: PracticeGroupsEditJs,
+    ) -> PracticeGroupsResultJs {
         let ws = match self.practice_workspace() {
             Ok(ws) => ws,
-            Err(e) => return e,
+            Err((code, msg)) => return PracticeGroupsResultJs::err(code, msg),
         };
-        let req: PracticeGroupsEdit = match serde_json::from_str(req_json) {
-            Ok(r) => r,
-            Err(e) => return err_json("invalid_request", e.to_string()),
+        let core_req = match req.op.trim() {
+            "create" => PracticeGroupsEdit::Create {
+                name: req.name.unwrap_or_default(),
+            },
+            "rename" => PracticeGroupsEdit::Rename {
+                name: req.name.unwrap_or_default(),
+                to: req.to.unwrap_or_default(),
+            },
+            "delete" => PracticeGroupsEdit::Delete {
+                name: req.name.unwrap_or_default(),
+            },
+            "move" => PracticeGroupsEdit::Move {
+                keys: req.keys,
+                name: req.name,
+            },
+            other => {
+                return PracticeGroupsResultJs::err(
+                    "invalid_request",
+                    format!("unknown practice groups edit op: {other}"),
+                );
+            }
         };
-        let groups = match ws.update_practice_groups(|groups| apply_groups_edit(groups, req)) {
+        let groups = match ws.update_practice_groups(|groups| apply_groups_edit(groups, core_req)) {
             Ok(Ok((g, ()))) => g,
-            Ok(Err((code, msg))) => return err_json(code, msg),
-            Err(e) => return err_json(e.code(), e.to_string()),
+            Ok(Err((code, msg))) => return PracticeGroupsResultJs::err(code, msg),
+            Err(e) => return PracticeGroupsResultJs::err(e.code(), e.to_string()),
         };
         self.session.revision.fetch_add(1, Ordering::AcqRel);
-        ok_json(&groups)
+        PracticeGroupsResultJs {
+            ok: true,
+            groups: groups
+                .groups
+                .into_iter()
+                .map(PracticeCustomGroupJs::from)
+                .collect(),
+            error: None,
+            code: None,
+        }
     }
 
     /// Sets a 做题 problem's status (`todo` / `attempted` / `ac` / `clear`).
     pub fn training_practice_set_status(&self, key: &str, status: &str) -> ActionResult {
         let ws = match self.practice_workspace() {
             Ok(ws) => ws,
-            Err(_) => return ActionResult::err("no_workspace", "no workspace is open"),
+            Err((code, msg)) => return ActionResult::err(code, msg),
         };
         let Some(status) = TrainingLogStatus::parse(status) else {
             return ActionResult::err("invalid", format!("invalid status: {status}"));
@@ -1466,23 +1503,28 @@ impl State {
     }
 
     /// Binds a VP'd contest to an OJ contest URL (empty URL unbinds), returning
-    /// `{ matched, total, unmatched_labels, binding? }`.
-    pub fn training_bind_contest(&self, contest_id: &str, url: &str) -> JsonReportResultJs {
+    /// `{ matched, total, unmatchedLabels, binding? }`.
+    pub fn training_bind_contest(&self, contest_id: &str, url: &str) -> BindContestResultJs {
         let ws = match self.practice_workspace() {
             Ok(ws) => ws,
-            Err(e) => return e,
+            Err((code, msg)) => return BindContestResultJs::err(code, msg),
         };
         let (dir, svc) = match self.open_info_service() {
             Ok(pair) => pair,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return BindContestResultJs::err(code, msg),
         };
         let pm = PluginManager::new(&dir);
         match bind_contest_with_report(&svc, &ws, &pm, &dir, contest_id, url) {
             Ok((_, report)) => {
                 self.session.revision.fetch_add(1, Ordering::AcqRel);
-                ok_json(&report)
+                BindContestResultJs {
+                    ok: true,
+                    report: Some(BindContestReportJs::from(report)),
+                    error: None,
+                    code: None,
+                }
             }
-            Err((code, msg)) => err_json(code, msg),
+            Err((code, msg)) => BindContestResultJs::err(code, msg),
         }
     }
 
@@ -1492,22 +1534,30 @@ impl State {
         contest_id: &str,
         label: &str,
         url: &str,
-    ) -> JsonReportResultJs {
+    ) -> BindProblemResultJs {
         let ws = match self.practice_workspace() {
             Ok(ws) => ws,
-            Err(e) => return e,
+            Err((code, msg)) => return BindProblemResultJs::err(code, msg),
         };
         let dir = match self.effective_data_dir() {
             Ok(d) => d,
-            Err(e) => return err_json("data_dir", e),
+            Err(e) => return BindProblemResultJs::err("data_dir", e),
         };
         let pm = PluginManager::new(&dir);
         match bind_problem(&ws, &pm, &dir, contest_id, label, url) {
             Ok(bindings) => {
                 self.session.revision.fetch_add(1, Ordering::AcqRel);
-                ok_json(&bindings.contests.get(contest_id))
+                BindProblemResultJs {
+                    ok: true,
+                    binding: bindings
+                        .contests
+                        .get(contest_id)
+                        .map(ContestBindingJs::from),
+                    error: None,
+                    code: None,
+                }
             }
-            Err((code, msg)) => err_json(code, msg),
+            Err((code, msg)) => BindProblemResultJs::err(code, msg),
         }
     }
 
@@ -1518,18 +1568,18 @@ impl State {
         platform: &str,
         contest_id: &str,
         contest_name: Option<&str>,
-    ) -> JsonReportResultJs {
+    ) -> ImportContestUpsolveResultJs {
         let ws = match self.practice_workspace() {
             Ok(ws) => ws,
-            Err(e) => return e,
+            Err((code, msg)) => return ImportContestUpsolveResultJs::err(code, msg),
         };
         let dir = match self.effective_data_dir() {
             Ok(d) => d,
-            Err(e) => return err_json("data_dir", e),
+            Err(e) => return ImportContestUpsolveResultJs::err("data_dir", e),
         };
         let db = match SyncDb::open(&dir) {
             Ok(db) => db,
-            Err(e) => return err_json("sync", e.to_string()),
+            Err(e) => return ImportContestUpsolveResultJs::err("sync", e.to_string()),
         };
         let resolver = DifficultyResolver::from_data_dir(&dir);
         match import_official_contest_upsolve(
@@ -1544,9 +1594,44 @@ impl State {
                 if res.imported > 0 {
                     self.session.revision.fetch_add(1, Ordering::AcqRel);
                 }
-                ok_json(&res)
+                ImportContestUpsolveResultJs {
+                    ok: true,
+                    result: Some(ImportContestUpsolveDataJs::from(res)),
+                    error: None,
+                    code: None,
+                }
             }
-            Err((code, msg)) => err_json(code, msg),
+            Err((code, msg)) => ImportContestUpsolveResultJs::err(code, msg),
+        }
+    }
+
+    /// Lists recent official OJ contests with per-problem upsolve status.
+    pub fn training_recent_official_contests(
+        &self,
+        limit: Option<u32>,
+    ) -> RecentOfficialContestsResultJs {
+        let dir = match self.effective_data_dir() {
+            Ok(d) => d,
+            Err(e) => return RecentOfficialContestsResultJs::err("data_dir", e),
+        };
+        let db = match SyncDb::open(&dir) {
+            Ok(db) => db,
+            Err(e) => return RecentOfficialContestsResultJs::err("sync", e.to_string()),
+        };
+        let ws = self.session.core.lock().unwrap().workspace.clone();
+        let resolver = DifficultyResolver::from_data_dir(&dir);
+        match list_recent_official_contests(&db, ws.as_ref(), &resolver, limit.map(|n| n as usize))
+        {
+            Ok(contests) => RecentOfficialContestsResultJs {
+                ok: true,
+                contests: contests
+                    .into_iter()
+                    .map(RecentOfficialContestJs::from)
+                    .collect(),
+                error: None,
+                code: None,
+            },
+            Err(e) => RecentOfficialContestsResultJs::err("sync", e.to_string()),
         }
     }
 }
@@ -2482,11 +2567,11 @@ mod tests {
                     info.error
                 );
                 barrier.wait();
-                let req = serde_json::json!({
-                    "op": "create",
-                    "name": format!("ConcurrentGroup-{i}")
+                let res = app.training_practice_groups_edit(PracticeGroupsEditJs {
+                    op: "create".to_owned(),
+                    name: Some(format!("ConcurrentGroup-{i}")),
+                    ..Default::default()
                 });
-                let res = app.training_practice_groups_edit(req.to_string());
                 assert!(res.ok, "create group {i} failed: {:?}", res.error);
             }));
         }

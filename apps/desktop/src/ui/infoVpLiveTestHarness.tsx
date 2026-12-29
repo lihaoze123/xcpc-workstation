@@ -75,8 +75,8 @@ p.infoComputeVpStandingsAsync = async () => {
   standingsCalls.set(standingsCalls() + 1);
   return { ok: true, reportJson: JSON.stringify({ ...liveStandings }), error: null, code: null };
 };
-p.trainingPractice = () => ({ ok: false, reportJson: null, error: null, code: null });
-p.trainingContestBindingAsync = async () => ({ ok: true, reportJson: "null", error: null, code: null });
+p.trainingPractice = () => ({ ok: false, view: null, error: null, code: null });
+p.trainingContestBindingAsync = async () => ({ ok: true, binding: null, error: null, code: null });
 p.infoUpdateVpElapsed = () => ({ ok: true, reportJson: JSON.stringify({ ...liveSession }), error: null, code: null });
 
 function InfoVpLiveTestHarness() {

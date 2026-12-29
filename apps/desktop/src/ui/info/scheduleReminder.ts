@@ -49,8 +49,8 @@ interface ArmedEntry {
 
 const armedEntries = new Map<string, ArmedEntry>();
 
-export function scheduleContestKey(contest: Pick<ContestCalendarItem, "platform" | "contest_id">): string {
-  return `${contest.platform}:${contest.contest_id}`;
+export function scheduleContestKey(contest: Pick<ContestCalendarItem, "platform" | "contestId">): string {
+  return `${contest.platform}:${contest.contestId}`;
 }
 
 async function deliverContestNotification(contest: ContestCalendarItem, leadMinutes: number): Promise<void> {
@@ -77,9 +77,9 @@ function scheduleEntryTimer(key: string, entry: ArmedEntry): void {
     entry.timer = undefined;
   }
   const lead = scheduleReminderMinutes();
-  const fireAtMs = (entry.contest.start_time - lead * 60) * 1000;
+  const fireAtMs = (entry.contest.startTime - lead * 60) * 1000;
   const nowMs = Date.now();
-  const contestStartMs = entry.contest.start_time * 1000;
+  const contestStartMs = entry.contest.startTime * 1000;
 
   if (nowMs >= contestStartMs) {
     disarmScheduleReminder(key);

@@ -47,7 +47,7 @@ import {
   vpRemainingSeconds,
 } from "./infoLogic";
 import { isPodiumMedal, medalAccentStyle, medalLabel, StandingsTable, type PinnedRowConfig } from "./StandingsTable";
-import type { BoardRunStatus, BoardStandings, ContestBindingView, VpFinishSummary, VpRun, VpSession } from "./types";
+import type { BoardRunStatus, BoardStandings, VpFinishSummary, VpRun, VpSession } from "./types";
 
 const SPEEDS = [1, 2, 5, 10] as const;
 const PROGRESS_H = 3;
@@ -143,17 +143,15 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
       .trainingContestBindingAsync(contestId)
       .then((res) => {
         if (seq !== bindingRequestSeq) return;
-        if (res.ok && res.reportJson) {
-          const view = JSON.parse(res.reportJson) as ContestBindingView | null;
-          if (view) {
-            const map: Record<string, string> = {};
-            for (const p of view.problems) {
-              if (p.label && p.url) map[p.label] = p.url;
-            }
-            problemUrls.set(map);
-            boundContestUrl.set(view.binding_url?.trim() ?? "");
-            return;
+        if (res.ok && res.binding) {
+          const view = res.binding;
+          const map: Record<string, string> = {};
+          for (const p of view.problems) {
+            if (p.label && p.url) map[p.label] = p.url;
           }
+          problemUrls.set(map);
+          boundContestUrl.set(view.bindingUrl?.trim() ?? "");
+          return;
         }
         if (immediateReport === undefined) {
           problemUrls.set({});

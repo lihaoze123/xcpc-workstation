@@ -33,7 +33,7 @@ function AchievementCard(props: {
   const a = () => props.item;
   const hiddenLocked = () => a().kind === "hidden" && !a().unlocked;
   const badgeTier = () =>
-    a().unlocked ? (a().kind === "tiered" ? a().current_tier : a().display_tier) : 0;
+    a().unlocked ? (a().kind === "tiered" ? a().currentTier : a().displayTier) : 0;
 
   const titleText = () =>
     hiddenLocked()
@@ -42,7 +42,7 @@ function AchievementCard(props: {
 
   const descText = () =>
     hiddenLocked()
-      ? resolveLocalized(a().hidden_hint)
+      ? resolveLocalized(a().hiddenHint)
       : resolveLocalized(a().description);
 
   const unitText = () => resolveLocalized(a().unit);
@@ -51,22 +51,22 @@ function AchievementCard(props: {
   const continuousPct = () => {
     const cur = a();
     const tiers = cur.tiers.length > 0 ? cur.tiers : [1];
-    if (cur.current_tier >= tiers.length) return 100;
-    const prevThreshold = cur.current_tier > 0 ? tiers[cur.current_tier - 1] : 0;
-    const nextThreshold = tiers[cur.current_tier] ?? tiers[tiers.length - 1];
+    if (cur.currentTier >= tiers.length) return 100;
+    const prevThreshold = cur.currentTier > 0 ? tiers[cur.currentTier - 1] : 0;
+    const nextThreshold = tiers[cur.currentTier] ?? tiers[tiers.length - 1];
     const span = Math.max(1, nextThreshold - prevThreshold);
-    const frac = Math.min(1, Math.max(0, (cur.current_value - prevThreshold) / span));
-    return Math.round(((cur.current_tier + frac) / tiers.length) * 100);
+    const frac = Math.min(1, Math.max(0, (cur.currentValue - prevThreshold) / span));
+    return Math.round(((cur.currentTier + frac) / tiers.length) * 100);
   };
 
   const tierStepLabel = () => {
     const cur = a();
     if (cur.kind !== "tiered") return "";
     const tiers = cur.tiers.length > 0 ? cur.tiers : [1];
-    if (cur.current_tier >= tiers.length) return romanTier(tiers.length);
-    const nextRoman = romanTier(cur.current_tier + 1);
-    if (cur.current_tier === 0) return nextRoman;
-    return `${romanTier(cur.current_tier)} → ${nextRoman}`;
+    if (cur.currentTier >= tiers.length) return romanTier(tiers.length);
+    const nextRoman = romanTier(cur.currentTier + 1);
+    if (cur.currentTier === 0) return nextRoman;
+    return `${romanTier(cur.currentTier)} → ${nextRoman}`;
   };
 
   const formatUnit = (rawUnit: string, count: number): string => {
@@ -80,15 +80,15 @@ function AchievementCard(props: {
   const progressLabel = () => {
     const cur = a();
     const rawUnit = unitText();
-    if (cur.next_threshold != null) {
-      const unit = formatUnit(rawUnit, cur.next_threshold);
+    if (cur.nextThreshold != null) {
+      const unit = formatUnit(rawUnit, cur.nextThreshold);
       const suffix = unit ? ` ${unit}` : "";
-      return `${cur.current_value} / ${cur.next_threshold}${suffix}`;
+      return `${cur.currentValue} / ${cur.nextThreshold}${suffix}`;
     }
     if (cur.unlocked) {
       return cur.kind === "tiered"
         ? t("training.progression.achievementCompleted")
-        : cur.trigger_label || "";
+        : cur.triggerLabel || "";
     }
     return "";
   };
@@ -127,7 +127,7 @@ function AchievementCard(props: {
             >
               {titleText()}
             </TruncText>
-            <If when={a().is_new}>
+            <If when={a().isNew}>
               <View
                 testID={`achievement-new-badge-${a().id}`}
                 class="bg-muted"
@@ -201,12 +201,12 @@ function AchievementCard(props: {
           >
             {progressLabel()}
           </TruncText>
-          <If when={a().unlocked && a().unlocked_date}>
+          <If when={a().unlocked && a().unlockedDate}>
             <Text
               style={[TYPE.caption, { fontVariant: ["tabular-nums"], flexShrink: 0 }]}
               class="text-muted-foreground"
             >
-              {a().unlocked_date!}
+              {a().unlockedDate!}
             </Text>
           </If>
         </View>
@@ -230,7 +230,7 @@ export function AchievementsPane(props: {
     const isActive = props.active;
     const prog = props.progression;
     if (!isActive || !prog) return;
-    const newIds = prog.achievements.filter((a) => a.is_new).map((a) => a.id);
+    const newIds = prog.achievements.filter((a) => a.isNew).map((a) => a.id);
     if (newIds.length === 0) return;
 
     const sig = newIds.join(",");
@@ -263,7 +263,7 @@ export function AchievementsPane(props: {
     filterAchievements(props.progression?.achievements ?? [], filter()),
   );
 
-  const summary = () => props.progression?.achievement_summary;
+  const summary = () => props.progression?.achievementSummary;
 
   return (
     <If
@@ -293,8 +293,8 @@ export function AchievementsPane(props: {
             class="text-foreground"
           >
             {t("training.progression.achievementsUnlocked", {
-              unlocked: summary()?.unlocked_count ?? 0,
-              total: summary()?.total_count ?? 0,
+              unlocked: summary()?.unlockedCount ?? 0,
+              total: summary()?.totalCount ?? 0,
             })}
           </Text>
 

@@ -2,6 +2,28 @@
 // (Skill Tree Blueprint DAG + Problem Sheets + 0-100 Proficiency + Milestone Achievements).
 // Free of `nsh` runtime imports so unit tests can exercise all logic headlessly.
 
+import type {
+  AchievementStateJs,
+  AchievementSummaryJs,
+  AchievementTierUnlockJs,
+  BoundSheetSectionRefJs,
+  ConfigFileIssueJs,
+  MatchedProblemRefJs,
+  MatchedSnippetRefJs,
+  NewlyUnlockedAchievementJs,
+  NextLevelGapJs,
+  ProblemSheetItemStateJs,
+  ProblemSheetSectionStateJs,
+  ProblemSheetStateJs,
+  ProgressionPresetOptionJs,
+  RecommendedProblemJs,
+  SheetAttributionJs,
+  SkillDomainStateJs,
+  SkillNodeStateJs,
+  SkillTreeSummaryJs,
+  ToggleSheetItemAcRequestJs,
+  TrainingProgressionJs,
+} from "xcpc-workstation/native";
 import type { LocalizedText } from "../i18n";
 import { DEFAULT_SUBMISSIONS_FILTER, type SubmissionsFilter } from "./types";
 
@@ -13,266 +35,28 @@ export type AchievementKind = "tiered" | "highlight" | "hidden";
 export type ProgressionSubTab = "skills" | "sheets" | "achievements";
 export type AchievementFilter = "all" | "unlocked" | "in_progress" | "easter_egg";
 export type SheetItemFilter = "all" | "unsolved" | "solved" | "required";
-
-export interface ProgressionPresetOption {
-  id: string;
-  name: LocalizedText;
-}
-
-export interface SkillTreeSummary {
-  total_nodes: number;
-  lit_nodes: number;
-  proficient_nodes: number;
-  familiar_nodes: number;
-  novice_nodes: number;
-  learning_nodes: number;
-  inferred_nodes: number;
-  untouched_nodes: number;
-  verified_snippets_total: number;
-}
-
-export interface SkillDomainState {
-  id: string;
-  name: LocalizedText;
-  order: number;
-  total_nodes: number;
-  lit_nodes: number;
-  proficient_nodes: number;
-  verified_snippets: number;
-  has_recommended_next: boolean;
-  unique_solves: number;
-}
-
-export interface MatchedProblemRef {
-  platform: string;
-  problem_key: string;
-  title?: string | null;
-  url?: string | null;
-  rating?: number | null;
-  /** Self-rated difficulty (1..5). */
-  difficulty?: number | null;
-  difficulty_label?: string | null;
-  difficulty_label_en?: string | null;
-  difficulty_color?: string | null;
-  solved_at: number;
-  solved_date: string;
-  library_problem_id?: string | null;
-  has_editorial: boolean;
-}
-
-export interface MatchedSnippetRef {
-  slug: string;
-  title: string;
-  verified_at: number;
-}
-
-export interface NextLevelGap {
-  target_level: MasteryLevel;
-  proficiency_needed: number;
-  required_items_remaining: number;
-}
-
-export interface SheetAttribution {
-  author: string;
-  license?: string | null;
-  source_url?: string | null;
-  homepage_url?: string | null;
-  notice?: LocalizedText | null;
-}
-
-export interface ProblemSheetItemState {
-  platform?: string | null;
-  problem_key?: string | null;
-  problem_id?: string | null;
-  title: string;
-  url?: string | null;
-  rating?: number | null;
-  difficulty_label?: string | null;
-  difficulty_label_en?: string | null;
-  difficulty_color?: string | null;
-  required: boolean;
-  note?: LocalizedText | null;
-  solved: boolean;
-  solved_by_oj: boolean;
-  solved_at?: number | null;
-  solved_date?: string | null;
-  library_problem_id?: string | null;
-  has_editorial: boolean;
-}
-
-export interface ProblemSheetSectionState {
-  id: string;
-  name: LocalizedText;
-  description?: LocalizedText | null;
-  skill_nodes: string[];
-  items: ProblemSheetItemState[];
-  total_items: number;
-  solved_items: number;
-  required_items: number;
-  solved_required_items: number;
-  optional_items: number;
-  solved_optional_items: number;
-  completed: boolean;
-  proficiency: number;
-}
-
-export interface ProblemSheetState {
-  id: string;
-  name: LocalizedText;
-  description?: LocalizedText | null;
-  source: SheetSourceKind;
-  plugin_id?: string | null;
-  editable: boolean;
-  attribution?: SheetAttribution | null;
-  sections: ProblemSheetSectionState[];
-  total_sections: number;
-  completed_sections: number;
-  total_items: number;
-  solved_items: number;
-  required_items: number;
-  solved_required_items: number;
-  completed: boolean;
-}
-
-export interface BoundSheetSectionRef {
-  sheet_id: string;
-  sheet_name: LocalizedText;
-  section_id: string;
-  section_name: LocalizedText;
-  total_items: number;
-  solved_items: number;
-  required_items: number;
-  solved_required_items: number;
-}
-
 export type RecommendationReason = "in_progress" | "ready";
 
-export interface RecommendedProblem {
-  domain_id: string;
-  sheet_id: string;
-  sheet_name: LocalizedText;
-  section_id: string;
-  section_name: LocalizedText;
-  node_id: string;
-  node_name: LocalizedText;
-  platform?: string | null;
-  problem_key?: string | null;
-  problem_id?: string | null;
-  title: string;
-  url?: string | null;
-  required: boolean;
-  note?: LocalizedText | null;
-  reason: RecommendationReason;
-  proficiency: number;
-}
-
-export interface ToggleSheetItemAcRequest {
-  platform?: string | null;
-  problem_key?: string | null;
-  problem_id?: string | null;
-  title?: string | null;
-  url?: string | null;
-  solved: boolean;
-}
-
-export interface SkillNodeState {
-  id: string;
-  domain: string;
-  name: LocalizedText;
-  /** Left-to-right canvas layer (longest in-domain prerequisite chain), derived by Core. */
-  layer: number;
-  prereqs: string[];
-  tags: string[];
-  level: MasteryLevel;
-  proven_level: MasteryLevel;
-  manual_status: SkillManualStatus;
-  self_assessed: boolean;
-  /** Untouched, but a downstream skill is already familiar+ (display only). */
-  inferred: boolean;
-  recommended_next: boolean;
-  proficiency: number;
-  proficiency_source: ProficiencySource;
-  solves: number;
-  max_difficulty?: number | null;
-  bound_sections: BoundSheetSectionRef[];
-  verified_snippets: MatchedSnippetRef[];
-  recent_problems: MatchedProblemRef[];
-  next_level_gap?: NextLevelGap | null;
-}
-
-export interface AchievementTierUnlock {
-  tier: number;
-  threshold: number;
-  unlocked_at: number;
-  unlocked_date: string;
-  trigger_label?: string | null;
-}
-
-export interface AchievementState {
-  id: string;
-  title: LocalizedText;
-  description: LocalizedText;
-  icon: string;
-  kind: AchievementKind;
-  hidden_hint: LocalizedText;
-  unit: LocalizedText;
-  tiers: number[];
-  display_tier: number;
-  current_tier: number;
-  max_tier: number;
-  unlocked: boolean;
-  is_new: boolean;
-  current_value: number;
-  next_threshold?: number | null;
-  unlocked_at?: number | null;
-  unlocked_date?: string | null;
-  trigger_label?: string | null;
-  tier_unlocks: AchievementTierUnlock[];
-}
-
-export interface NewlyUnlockedAchievement {
-  id: string;
-  title: LocalizedText;
-  tier: number;
-  display_tier: number;
-  kind: AchievementKind;
-  trigger_label?: string | null;
-}
-
-export interface AchievementSummary {
-  total_count: number;
-  unlocked_count: number;
-  earned_tiers: number;
-  total_tiers: number;
-  unread_count: number;
-  latest_unlocked_id?: string | null;
-}
-
-export interface TrainingProgression {
-  active_preset_id: string;
-  active_preset_name: LocalizedText;
-  available_presets: ProgressionPresetOption[];
-  fallback_notice?: LocalizedText | null;
-  tree_summary: SkillTreeSummary;
-  domains: SkillDomainState[];
-  nodes: SkillNodeState[];
-  recommended_next_ids: string[];
-  recommended_problems: RecommendedProblem[];
-  sheets: ProblemSheetState[];
-  achievement_summary: AchievementSummary;
-  achievements: AchievementState[];
-  newly_unlocked: NewlyUnlockedAchievement[];
-  /** Optional config files that were ignored (e.g. a broken `training/skill-states.toml`). */
-  warnings?: ConfigFileIssue[];
-}
-
-/** A user-editable config file problem reported by Core (`invalid_config`). */
-export interface ConfigFileIssue {
-  file: string;
-  line?: number | null;
-  column?: number | null;
-  message: string;
-}
+export type ProgressionPresetOption = ProgressionPresetOptionJs;
+export type SkillTreeSummary = SkillTreeSummaryJs;
+export type SkillDomainState = SkillDomainStateJs;
+export type MatchedProblemRef = MatchedProblemRefJs;
+export type MatchedSnippetRef = MatchedSnippetRefJs;
+export type NextLevelGap = NextLevelGapJs;
+export type SheetAttribution = SheetAttributionJs;
+export type ProblemSheetItemState = ProblemSheetItemStateJs;
+export type ProblemSheetSectionState = ProblemSheetSectionStateJs;
+export type ProblemSheetState = ProblemSheetStateJs;
+export type BoundSheetSectionRef = BoundSheetSectionRefJs;
+export type RecommendedProblem = RecommendedProblemJs;
+export type ToggleSheetItemAcRequest = ToggleSheetItemAcRequestJs;
+export type SkillNodeState = SkillNodeStateJs;
+export type AchievementTierUnlock = AchievementTierUnlockJs;
+export type AchievementState = AchievementStateJs;
+export type NewlyUnlockedAchievement = NewlyUnlockedAchievementJs;
+export type AchievementSummary = AchievementSummaryJs;
+export type TrainingProgression = TrainingProgressionJs;
+export type ConfigFileIssue = ConfigFileIssueJs;
 
 // ── Blueprint DAG Layout (8D §3.1: auto layering, barycenter ordering, routed long edges) ──
 
@@ -322,7 +106,7 @@ export interface DomainDagLayout {
   columnCount: number;
 }
 
-export function isLitLevel(level: MasteryLevel): boolean {
+export function isLitLevel(level: string): boolean {
   return level === "novice" || level === "familiar" || level === "proficient";
 }
 
@@ -515,7 +299,7 @@ export function layoutDomainDag(domainNodes: readonly SkillNodeState[]): DomainD
     const fromKnown = isKnownNode(chain.from);
     let kind: DagEdgeKind = "unlit";
     if (fromKnown && isKnownNode(chain.to)) kind = "lit";
-    else if (fromKnown && chain.to.recommended_next) kind = "recommended";
+    else if (fromKnown && chain.to.recommendedNext) kind = "recommended";
     return { key: chain.key, fromId: chain.from.id, toId: chain.to.id, points, kind };
   });
 
@@ -698,8 +482,8 @@ export function filterSheetSections(
       if (q.length > 0 && !secNameMatch) {
         const hay = [
           item.title,
-          item.problem_key ?? "",
-          item.problem_id ?? "",
+          item.problemKey ?? "",
+          item.problemId ?? "",
           item.platform ?? "",
           resolveText(item.note),
         ]
@@ -740,7 +524,7 @@ export function groupSheetSections(
   resolveText: (text: LocalizedText | null | undefined) => string,
 ): SheetSectionGroup[] {
   const domainOf = (sec: ProblemSheetSectionState) => {
-    for (const nid of sec.skill_nodes) {
+    for (const nid of sec.skillNodes) {
       const d = nodeById.get(nid)?.domain;
       if (d && domains.some((dom) => dom.id === d)) return d;
     }
@@ -751,8 +535,8 @@ export function groupSheetSections(
     name,
     sections: secs,
     completed: secs.filter((s) => s.completed).length,
-    solvedItems: secs.reduce((sum, s) => sum + s.solved_items, 0),
-    totalItems: secs.reduce((sum, s) => sum + s.total_items, 0),
+    solvedItems: secs.reduce((sum, s) => sum + s.solvedItems, 0),
+    totalItems: secs.reduce((sum, s) => sum + s.totalItems, 0),
   });
   if (!sections.some((sec) => domainOf(sec) !== undefined)) {
     return sections.length > 0 ? [make("", "", [...sections])] : [];
@@ -783,8 +567,8 @@ export function resolveBoundSections(
   boundRefs: readonly BoundSheetSectionRef[],
 ): ResolvedBoundSection[] {
   return boundRefs.map((ref) => {
-    const sheet = sheets.find((s) => s.id === ref.sheet_id);
-    const section = sheet?.sections.find((sec) => sec.id === ref.section_id);
+    const sheet = sheets.find((s) => s.id === ref.sheetId);
+    const section = sheet?.sections.find((sec) => sec.id === ref.sectionId);
     return { ref, section };
   });
 }
@@ -792,12 +576,12 @@ export function resolveBoundSections(
 /** Stable identity key for a sheet item row. */
 export function sheetItemKey(item: {
   platform?: string | null;
-  problem_key?: string | null;
-  problem_id?: string | null;
+  problemKey?: string | null;
+  problemId?: string | null;
   title: string;
 }): string {
-  if (item.problem_id) return `lib:${item.problem_id}`;
-  if (item.platform && item.problem_key) return `${item.platform.toLowerCase()}:${item.problem_key}`;
+  if (item.problemId) return `lib:${item.problemId}`;
+  if (item.platform && item.problemKey) return `${item.platform.toLowerCase()}:${item.problemKey}`;
   return `title:${item.title}`;
 }
 
@@ -882,9 +666,9 @@ function recomputeProgressionCounts(
     const dn = nextNodes.filter((n) => n.domain === d.id);
     return {
       ...d,
-      lit_nodes: dn.filter((n) => isLitLevel(n.level)).length,
-      proficient_nodes: dn.filter((n) => n.level === "proficient").length,
-      has_recommended_next: dn.some((n) => n.recommended_next),
+      litNodes: dn.filter((n) => isLitLevel(n.level)).length,
+      proficientNodes: dn.filter((n) => n.level === "proficient").length,
+      hasRecommendedNext: dn.some((n) => n.recommendedNext),
     };
   });
 
@@ -892,15 +676,15 @@ function recomputeProgressionCounts(
     ...prog,
     nodes: nextNodes,
     domains: nextDomains,
-    tree_summary: {
-      ...prog.tree_summary,
-      lit_nodes: lit,
-      proficient_nodes: proficient,
-      familiar_nodes: familiar,
-      novice_nodes: novice,
-      learning_nodes: learning,
-      inferred_nodes: inferred,
-      untouched_nodes: untouched,
+    treeSummary: {
+      ...prog.treeSummary,
+      litNodes: lit,
+      proficientNodes: proficient,
+      familiarNodes: familiar,
+      noviceNodes: novice,
+      learningNodes: learning,
+      inferredNodes: inferred,
+      untouchedNodes: untouched,
     },
   };
 }
@@ -916,7 +700,7 @@ export function applyOptimisticSkillStatus(
 ): TrainingProgression {
   const nextNodes = prog.nodes.map((n) => {
     if (n.id !== nodeId) return n;
-    let level: MasteryLevel = n.proven_level;
+    let level: string = n.provenLevel;
     let selfAssessed = false;
     let inferred = n.inferred;
     if (status === "learning") {
@@ -924,16 +708,16 @@ export function applyOptimisticSkillStatus(
       inferred = false;
     } else if (status === "proficient") {
       level = "proficient";
-      selfAssessed = n.proven_level !== "proficient";
+      selfAssessed = n.provenLevel !== "proficient";
       inferred = false;
     }
     return {
       ...n,
-      manual_status: status,
+      manualStatus: status,
       level,
-      self_assessed: selfAssessed,
+      selfAssessed,
       inferred,
-      recommended_next: level === "untouched" ? n.recommended_next : false,
+      recommendedNext: level === "untouched" ? n.recommendedNext : false,
     };
   });
 
@@ -954,28 +738,28 @@ export function applyOptimisticDomainSkillStatus(
       if (n.level === "proficient") return n;
       return {
         ...n,
-        manual_status: "proficient" as const,
-        level: "proficient" as const,
-        self_assessed: n.proven_level !== "proficient",
+        manualStatus: "proficient",
+        level: "proficient",
+        selfAssessed: n.provenLevel !== "proficient",
         inferred: false,
-        recommended_next: false,
+        recommendedNext: false,
       };
     }
     if (status === "auto") {
       return {
         ...n,
-        manual_status: "auto" as const,
-        level: n.proven_level,
-        self_assessed: false,
+        manualStatus: "auto",
+        level: n.provenLevel,
+        selfAssessed: false,
       };
     }
     return {
       ...n,
-      manual_status: status,
-      level: "learning" as const,
-      self_assessed: false,
+      manualStatus: status,
+      level: "learning",
+      selfAssessed: false,
       inferred: false,
-      recommended_next: false,
+      recommendedNext: false,
     };
   });
   return recomputeProgressionCounts(prog, nextNodes);
@@ -1004,7 +788,7 @@ export function findInferredSourceNode(
     for (const child of childrenMap.get(cur) ?? []) {
       if (visited.has(child.id)) continue;
       visited.add(child.id);
-      if (child.proven_level === "familiar" || child.proven_level === "proficient") {
+      if (child.provenLevel === "familiar" || child.provenLevel === "proficient") {
         return child;
       }
       queue.push(child.id);

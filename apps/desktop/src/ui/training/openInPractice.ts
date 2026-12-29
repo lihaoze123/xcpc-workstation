@@ -2,6 +2,7 @@
 // and navigates to Training → Practice with that problem selected, without opening
 // the practice mini-window.
 
+import type { ManualLogRequestJs, ManualLogResultJs } from "xcpc-workstation/native";
 import { t } from "../i18n";
 import { bumpPracticeRevision, focusPracticeProblem, preview } from "../store";
 import { showErrorToast } from "../Toast";
@@ -15,7 +16,7 @@ export interface OpenInPracticeTarget {
 }
 
 export interface OpenInPracticeDeps {
-  recordLog?: (reqJson: string) => { ok: boolean; error?: string | null };
+  recordLog?: (req: ManualLogRequestJs) => ManualLogResultJs;
   bumpRevision?: () => void;
   focus?: (problemKey: string) => void;
 }
@@ -69,17 +70,17 @@ export async function openProblemInPractice(
   deps?: OpenInPracticeDeps,
 ): Promise<void> {
   const resolved = resolveOpenInPracticeTarget(target);
-  const payload: Record<string, unknown> = { status: "todo", keep_existing: true };
+  const payload: ManualLogRequestJs = { status: "todo", keepExisting: true };
   if (resolved.url) payload.url = resolved.url;
   if (resolved.platform) payload.platform = resolved.platform;
-  if (resolved.problemKey) payload.problem_key = resolved.problemKey;
+  if (resolved.problemKey) payload.problemKey = resolved.problemKey;
   if (resolved.title) payload.title = resolved.title;
 
   const hasLogFields = Boolean(resolved.url || (resolved.platform && resolved.problemKey) || resolved.title);
   if (hasLogFields) {
     try {
-      const record = deps?.recordLog ?? ((json: string) => preview.trainingLogRecord(json));
-      const res = record(JSON.stringify(payload));
+      const record = deps?.recordLog ?? ((req: ManualLogRequestJs) => preview.trainingLogRecord(req));
+      const res = record(payload);
       if (!res.ok && res.error) {
         showErrorToast(res, { fallbackKey: "training.practice.saveFailed" });
       }

@@ -19,7 +19,7 @@ import {
 import type { Book, LibraryGroupBy, NavOpts, Space, TopSpace } from "./logic";
 import { isPracticeGroupBy, type PracticeGroupBy } from "./training/practiceGroups";
 import { clampRatio, isLibraryGroupBy, isPinnedSpace, orderedTopSpaces, spaceVisible, visibleSpaces } from "./logic";
-import { parseOjPlatformsMetadata, type OjPlatformMetadata } from "./training/difficulty";
+import type { OjPlatformMetadata } from "./training/difficulty";
 import type { TrainingTab } from "./training/types";
 import { ojPlatformsMetadata, ojPlatformsMetadataMap, setOjPlatformsMetadata } from "./training/difficultyState";
 import type { ExtCategory, ExtFilter } from "./extensionCategories";
@@ -678,10 +678,9 @@ export function refreshOjPlatformsMetadata(): OjPlatformMetadata[] {
   try {
     if (typeof preview.ojPlatformsMetadata === "function") {
       const res = preview.ojPlatformsMetadata();
-      if (res.ok && res.reportJson) {
-        const list = parseOjPlatformsMetadata(res.reportJson);
-        setOjPlatformsMetadata(list);
-        return list;
+      if (res.ok && res.platforms) {
+        setOjPlatformsMetadata(res.platforms);
+        return res.platforms;
       }
     }
   } catch {
