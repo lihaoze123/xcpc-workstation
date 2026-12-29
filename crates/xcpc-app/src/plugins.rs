@@ -1116,8 +1116,10 @@ impl State {
     pub(crate) fn compute_current_progression(
         &self,
         preset: Option<String>,
-    ) -> Result<xcpc_sync::TrainingProgression, Box<crate::training_types::TrainingProgressionResultJs>>
-    {
+    ) -> Result<
+        xcpc_sync::TrainingProgression,
+        Box<crate::training_types::TrainingProgressionResultJs>,
+    > {
         use crate::training_types::TrainingProgressionResultJs;
         let dir = self
             .effective_data_dir()
