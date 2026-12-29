@@ -19,3 +19,5 @@ pub mod skills;
 pub mod client;
 #[cfg(feature = "client")]
 pub mod desktop_runtime;
+#[cfg(feature = "client")]
+pub use desktop_runtime::DesktopAgentHandle;

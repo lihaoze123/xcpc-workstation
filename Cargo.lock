@@ -7192,7 +7192,6 @@ dependencies = [
 name = "xcpc-desktop"
 version = "0.13.0-rc.4"
 dependencies = [
- "base64 0.22.1",
  "nsh-base",
  "nsh-core",
  "nsh-gpu",
@@ -7205,7 +7204,6 @@ dependencies = [
  "xcpc-app",
  "xcpc-domain",
  "xcpc-engine",
- "xcpc-storage",
  "xcpc-trace",
 ]
 

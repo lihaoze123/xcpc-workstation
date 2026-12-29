@@ -9,6 +9,7 @@ pub mod cache;
 pub mod cli_install;
 pub mod clipboard;
 pub mod companion;
+pub mod file_transfer;
 #[cfg(feature = "vello-preview")]
 pub mod gpu_docs;
 pub mod info;
@@ -123,6 +124,31 @@ impl AppController {
             }
         }
         load_ui_fonts_from(&dirs)
+    }
+
+    /// Returns cached `@font-face` CSS rules embedding the host's bundled Inter and
+    /// JetBrains Mono WOFF2 fonts as `data:font/woff2;base64,...` URIs so sandboxed
+    /// WebView2/WebKitGTK plugins share the exact same typography as the native shell.
+    pub fn webview_font_css(fallback_font_dir: Option<&Path>) -> String {
+        static FONT_CSS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        FONT_CSS
+            .get_or_init(|| {
+                let mut dirs: Vec<PathBuf> = Vec::new();
+                if let Ok(exe) = std::env::current_exe()
+                    && let Some(dir) = exe.parent()
+                {
+                    dirs.push(dir.join("nsh/assets/src/ui/fonts"));
+                    // macOS .app bundle: Contents/MacOS/<exe> -> Contents/Resources/nsh/assets/...
+                    if let Some(contents) = dir.parent() {
+                        dirs.push(contents.join("Resources/nsh/assets/src/ui/fonts"));
+                    }
+                }
+                if let Some(fallback) = fallback_font_dir {
+                    dirs.push(fallback.to_path_buf());
+                }
+                load_webview_font_css(&dirs)
+            })
+            .clone()
     }
 
     /// Returns build and runtime diagnostic info for the About view.
@@ -2659,6 +2685,47 @@ impl AppController {
         Self::switch_with_token(&self.state, &self.generation, ws, token)
     }
 
+    /// Probes whether `dir` belongs to an existing XCPC workspace (`workspace.toml`).
+    pub fn probe_workspace_folder(dir: &Path) -> PickedFolder {
+        let path = dir.display().to_string();
+        match Workspace::discover(dir, false) {
+            Ok(ws) => PickedFolder {
+                cancelled: false,
+                path,
+                workspace_root: Some(ws.root().display().to_string()),
+                is_workspace: true,
+                error: None,
+            },
+            Err(_) => PickedFolder {
+                cancelled: false,
+                path,
+                workspace_root: None,
+                is_workspace: false,
+                error: None,
+            },
+        }
+    }
+
+    /// Discovers the workspace containing `dir` and switches to it under `token`, or returns
+    /// an error preserving the current workspace state when `dir` is not inside a workspace.
+    pub fn discover_and_switch_workspace_with_token(
+        state: &State,
+        generation: &AtomicU64,
+        dir: &Path,
+        token: u64,
+    ) -> WorkspaceInfo {
+        match Workspace::discover(dir, false) {
+            Ok(ws) => Self::switch_with_token(state, generation, ws, token),
+            Err(_) => WorkspaceInfo {
+                error: Some(format!(
+                    "{} 不在工作区里（没有 workspace.toml）",
+                    dir.display()
+                )),
+                ..state.info()
+            },
+        }
+    }
+
     /// Token-guarded variant of [`Self::switch`] for worker-thread offloading.
     pub fn switch_with_token(
         state: &State,
@@ -2716,6 +2783,36 @@ pub fn load_ui_fonts_from(dirs: &[PathBuf]) -> Vec<Vec<u8>> {
         .filter_map(|p| std::fs::read(p).ok())
         .filter(|b| !b.is_empty())
         .collect()
+}
+
+/// Builds `@font-face` CSS rules embedding bundled Inter and JetBrains Mono WOFF2 fonts
+/// found under `dirs` as `data:font/woff2;base64,...` URIs.
+pub fn load_webview_font_css(dirs: &[PathBuf]) -> String {
+    use base64::Engine as _;
+
+    let read_font = |name: &str| -> Option<String> {
+        dirs.iter()
+            .map(|dir| dir.join(name))
+            .find_map(|p| std::fs::read(p).ok())
+            .map(|bytes| base64::engine::general_purpose::STANDARD.encode(bytes))
+    };
+    let mut rules = Vec::new();
+    if let Some(inter) = read_font("InterVariable.woff2") {
+        rules.push(format!(
+            "@font-face{{font-family:'Inter';font-style:normal;font-weight:100 900;font-display:swap;src:url('data:font/woff2;base64,{inter}') format('woff2');}}"
+        ));
+    }
+    if let Some(mono_reg) = read_font("JetBrainsMono-Regular.woff2") {
+        rules.push(format!(
+            "@font-face{{font-family:'JetBrains Mono';font-style:normal;font-weight:400;font-display:swap;src:url('data:font/woff2;base64,{mono_reg}') format('woff2');}}"
+        ));
+    }
+    if let Some(mono_sb) = read_font("JetBrainsMono-SemiBold.woff2") {
+        rules.push(format!(
+            "@font-face{{font-family:'JetBrains Mono';font-style:normal;font-weight:600;font-display:swap;src:url('data:font/woff2;base64,{mono_sb}') format('woff2');}}"
+        ));
+    }
+    rules.join("\n")
 }
 
 fn scan_ui_fonts_dir(
