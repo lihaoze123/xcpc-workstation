@@ -177,6 +177,26 @@ pub fn contest_sessions(ws: &Workspace, link: Option<&str>) -> HashSet<String> {
     }
 }
 
+/// Lists workspace notes filtered by optional `tag` and `link`, preserving pinned-first +
+/// newest-first order.
+pub fn list_notes(
+    ws: &Workspace,
+    tag: Option<&str>,
+    link: Option<&str>,
+) -> Result<Vec<Note>, xcpc_storage::Error> {
+    let index = ws.notes_index()?;
+    let sessions = contest_sessions(ws, link);
+    Ok(select_notes(&index, "", tag, link, &sessions)
+        .into_iter()
+        .cloned()
+        .collect())
+}
+
+/// Reads a single workspace note by ID.
+pub fn read_note(ws: &Workspace, id: &str) -> Result<Note, xcpc_storage::Error> {
+    ws.read_note(id)
+}
+
 /// The notes (pinned first, then newest first) matching `query` (multi-word AND across body,
 /// `#tag`s, and linked objects), carrying `tag`, and linking `link` (`<kind>:<target>`,
 /// `contest:<id>` with its VP `sessions`, a `<kind>:` prefix, or a bare target).

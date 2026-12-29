@@ -7315,7 +7315,6 @@ name = "xcpc-mcp"
 version = "0.13.0-rc.4"
 dependencies = [
  "anyhow",
- "base64 0.22.1",
  "clap",
  "rusqlite",
  "serde",
@@ -7328,7 +7327,6 @@ dependencies = [
  "xcpc-engine",
  "xcpc-info",
  "xcpc-judge",
- "xcpc-packages",
  "xcpc-plugin",
  "xcpc-storage",
  "xcpc-sync",

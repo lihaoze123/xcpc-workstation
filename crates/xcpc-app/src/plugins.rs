@@ -3000,6 +3000,238 @@ pub fn sync_workspace_plugins(
     })
 }
 
+/// Outcome of [`init_plugin_scaffold`].
+pub struct PluginScaffoldOutcome {
+    pub use_vite: bool,
+    pub files: Vec<&'static str>,
+}
+
+/// Scaffolds a new plugin project in `dir` (choosing Vite or plain template as appropriate).
+pub fn init_plugin_scaffold(
+    dir: &Path,
+    kind: xcpc_plugin::ScaffoldKind,
+    vite: bool,
+) -> xcpc_plugin::Result<PluginScaffoldOutcome> {
+    let is_declarative = matches!(
+        kind,
+        xcpc_plugin::ScaffoldKind::Template
+            | xcpc_plugin::ScaffoldKind::TrainingPack
+            | xcpc_plugin::ScaffoldKind::KnowledgePack
+    );
+    let use_vite = vite && !is_declarative;
+    let files: Vec<&'static str> = if use_vite {
+        xcpc_plugin::init_plugin_scaffold_vite(dir, kind)?;
+        match kind {
+            xcpc_plugin::ScaffoldKind::Oj | xcpc_plugin::ScaffoldKind::InfoSource => {
+                vec![
+                    "package.json",
+                    "vite.config.ts",
+                    "tsconfig.json",
+                    ".gitignore",
+                    "manifest.toml",
+                    "src/index.ts",
+                ]
+            }
+            xcpc_plugin::ScaffoldKind::Tool => vec![
+                "package.json",
+                "vite.config.ts",
+                "tsconfig.json",
+                ".gitignore",
+                "manifest.toml",
+                "index.html",
+                "src/index.ts",
+                "src/main.ts",
+                "src/style.css",
+            ],
+            xcpc_plugin::ScaffoldKind::Template
+            | xcpc_plugin::ScaffoldKind::TrainingPack
+            | xcpc_plugin::ScaffoldKind::KnowledgePack => unreachable!(),
+        }
+    } else {
+        xcpc_plugin::init_plugin_scaffold(dir, kind)?;
+        match kind {
+            xcpc_plugin::ScaffoldKind::Oj => vec!["manifest.toml", "index.js"],
+            xcpc_plugin::ScaffoldKind::Tool => vec!["manifest.toml", "index.js", "ui.html"],
+            xcpc_plugin::ScaffoldKind::Template => {
+                vec!["manifest.toml", "templates/sample.typ", "assets/badge.svg"]
+            }
+            xcpc_plugin::ScaffoldKind::TrainingPack => vec![
+                "manifest.toml",
+                "trees/starter.toml",
+                "achievements/starter.toml",
+            ],
+            xcpc_plugin::ScaffoldKind::InfoSource => {
+                vec!["manifest.toml", "nav/starter.toml", "README.md"]
+            }
+            xcpc_plugin::ScaffoldKind::KnowledgePack => vec![
+                "manifest.toml",
+                "pack/pack.toml",
+                "pack/LICENSE",
+                "pack/docs/index.md",
+            ],
+        }
+    };
+    Ok(PluginScaffoldOutcome { use_vite, files })
+}
+
+/// Validates a local plugin directory's manifest, entry script, and exports.
+pub fn check_plugin_dir(dir: &Path) -> xcpc_plugin::PluginCheckReport {
+    xcpc_plugin::check_plugin_dir(dir)
+}
+
+/// Packages a local plugin directory into a `.xcpc-plugin.zip` archive.
+pub fn pack_plugin_dir(
+    dir: &Path,
+    output: Option<&Path>,
+) -> xcpc_plugin::Result<xcpc_plugin::PluginPackReport> {
+    xcpc_plugin::pack_plugin_dir(dir, output)
+}
+
+/// Tests a local plugin directory by executing a single action in the QuickJS sandbox.
+pub fn test_plugin_dir(
+    dir: &Path,
+    action: Option<&str>,
+    args: Option<&str>,
+    workspace: Option<Workspace>,
+    read_only: bool,
+) -> xcpc_plugin::Result<xcpc_plugin::PluginTestReport> {
+    let manifest = xcpc_plugin::PluginManifest::from_file(&dir.join("manifest.toml"))?;
+    let (resolved_action, resolved_args) = match action {
+        Some(a) => (a.to_owned(), args.unwrap_or_default().to_owned()),
+        None => {
+            let is_tool_only = manifest.has_capability(xcpc_plugin::PluginCapability::Tool)
+                && !manifest.has_capability(xcpc_plugin::PluginCapability::OjSource);
+            if is_tool_only {
+                let first_tool = manifest
+                    .tools
+                    .first()
+                    .map(|t| t.id.as_str())
+                    .unwrap_or("hello");
+                let default_args = serde_json::to_string(&serde_json::json!([first_tool, {}]))
+                    .expect("serializable");
+                (
+                    "runTool".to_owned(),
+                    args.map(str::to_owned).unwrap_or(default_args),
+                )
+            } else {
+                (
+                    "verify".to_owned(),
+                    args.map(str::to_owned)
+                        .unwrap_or_else(|| r#"{"handle":"test"}"#.to_owned()),
+                )
+            }
+        }
+    };
+    let ws_bridge = workspace.map(|ws| Arc::new(xcpc_plugin::StorageWorkspaceBridge::new(ws)));
+    let ws_reader: Option<Arc<dyn xcpc_plugin::WorkspaceReader>> = ws_bridge
+        .as_ref()
+        .map(|b| Arc::clone(b) as Arc<dyn xcpc_plugin::WorkspaceReader>);
+    let ws_writer: Option<Arc<dyn xcpc_plugin::WorkspaceWriter>> = if read_only {
+        None
+    } else {
+        ws_bridge
+            .as_ref()
+            .map(|b| Arc::clone(b) as Arc<dyn xcpc_plugin::WorkspaceWriter>)
+    };
+    xcpc_plugin::test_plugin_dir_with_writer(
+        dir,
+        &resolved_action,
+        &resolved_args,
+        Arc::new(UreqHttpClient::new()),
+        Arc::new(xcpc_plugin::SystemKeyringStore::new()),
+        ws_reader,
+        ws_writer,
+    )
+}
+
+/// Lists all enabled tool plugins and their declared tools.
+pub fn list_tools(data_dir: &Path) -> Vec<xcpc_plugin::PluginToolGroup> {
+    PluginManager::new(data_dir).list_tools()
+}
+
+/// Checks whether a tool plugin declares workspace read or write permissions.
+pub fn plugin_workspace_permissions(data_dir: &Path, plugin_id: &str) -> (bool, bool) {
+    let pm = PluginManager::new(data_dir);
+    pm.load_plugin(plugin_id)
+        .map(|p| {
+            (
+                p.info.manifest.permissions.workspace_read,
+                p.info.manifest.permissions.workspace_write,
+            )
+        })
+        .unwrap_or((false, false))
+}
+
+/// Runs a tool plugin action with optional workspace read/write bridge.
+pub fn run_tool(
+    data_dir: &Path,
+    plugin_id: &str,
+    tool_id: &str,
+    input: serde_json::Value,
+    workspace: Option<Workspace>,
+    needs_read: bool,
+    needs_write: bool,
+) -> xcpc_plugin::Result<xcpc_plugin::ToolExecutionResult> {
+    let pm = PluginManager::new(data_dir);
+    let bridge = workspace.map(|ws| Arc::new(xcpc_plugin::StorageWorkspaceBridge::new(ws)));
+    let ws_reader: Option<Arc<dyn xcpc_plugin::WorkspaceReader>> = if needs_read {
+        bridge
+            .as_ref()
+            .map(|b| Arc::clone(b) as Arc<dyn xcpc_plugin::WorkspaceReader>)
+    } else {
+        None
+    };
+    let ws_writer: Option<Arc<dyn xcpc_plugin::WorkspaceWriter>> = if needs_write {
+        bridge
+            .as_ref()
+            .map(|b| Arc::clone(b) as Arc<dyn xcpc_plugin::WorkspaceWriter>)
+    } else {
+        None
+    };
+    pm.run_tool_with_writer(plugin_id, tool_id, input, ws_reader, ws_writer)
+}
+
+/// Reads input files, executes a plugin importer, and applies the resulting draft into `ws`.
+pub fn run_plugin_importer(
+    ws: &Workspace,
+    data_dir: &Path,
+    plugin_id: &str,
+    importer_id: &str,
+    files: &[PathBuf],
+) -> anyhow::Result<xcpc_plugin::ImportAppliedReport> {
+    use anyhow::Context as _;
+    let mut file_inputs = Vec::with_capacity(files.len());
+    for path in files {
+        let bytes = std::fs::read(path)
+            .with_context(|| format!("reading import file {}", path.display()))?;
+        let name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .map(str::to_owned)
+            .unwrap_or_else(|| path.display().to_string());
+        let content_base64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        let text = String::from_utf8(bytes).ok();
+        file_inputs.push(xcpc_plugin::ImportFileInput {
+            name,
+            content_base64,
+            text,
+        });
+    }
+    let pm = PluginManager::new(data_dir);
+    let draft = pm.run_importer(plugin_id, importer_id, &file_inputs)?;
+    let report = xcpc_plugin::apply_import_draft(ws, &draft)?;
+    Ok(report)
+}
+
+/// Writes plugin exporter output files safely to `out_dir`.
+pub fn write_plugin_export_output(
+    ws: &Workspace,
+    output: &xcpc_plugin::ExportOutput,
+    out_dir: &Path,
+) -> xcpc_plugin::Result<Vec<PathBuf>> {
+    xcpc_plugin::write_export_output(ws, output, out_dir)
+}
+
 // ---- Phase 4D: Synchronous Plugin KV Bridge & `notify` Hot Reload Watcher --------------
 
 impl State {

@@ -43,7 +43,7 @@ WEBSITE_DOCS_DIRS = (
 )
 
 SDK_PACKAGE_JSON = "packages/plugin-sdk/package.json"
-CLI_SOURCE_PATH = "crates/xcpc-mcp/src/main.rs"
+CLI_SOURCE_PATH = "crates/xcpc-mcp/src/plugin_cli.rs"
 
 IGNORED_LINK_SCHEMES = (
     "http://",

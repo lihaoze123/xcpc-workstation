@@ -94,4 +94,60 @@ pub enum SyncError {
     ProgressionValidation(#[from] xcpc_domain::ProgressionValidationError),
 }
 
+impl SyncError {
+    /// Machine-readable error code shared across CLI and desktop.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Plugin(p) => p.code(),
+            Self::Storage(s) => s.code(),
+            Self::PlatformNotFound(_) => "platform_not_found",
+            Self::InvalidDataDir(_) => "invalid_data_dir",
+            Self::InvalidInput(_) => "invalid_input",
+            Self::Io(_) => "io",
+            Self::Json(_) => "json",
+            Self::Sqlite(_) => "sqlite",
+            Self::ProgressionValidation(_) => "invalid_progression",
+            Self::ConfigFile(_) => "invalid_config",
+        }
+    }
+
+    /// Concise error message preserving underlying error text without redundant prefixes.
+    pub fn detail_message(&self) -> String {
+        match self {
+            Self::Plugin(p) => p.to_string(),
+            Self::Storage(s) => s.to_string(),
+            Self::PlatformNotFound(msg) => format!("platform not found or disabled: {msg}"),
+            Self::InvalidDataDir(msg) => format!("invalid data directory: {msg}"),
+            Self::InvalidInput(msg) => msg.clone(),
+            Self::Io(err) => err.to_string(),
+            Self::Json(err) => err.to_string(),
+            Self::Sqlite(err) => err.to_string(),
+            Self::ProgressionValidation(err) => err.to_string(),
+            Self::ConfigFile(issue) => issue.to_string(),
+        }
+    }
+
+    /// Optional localized user-facing error message shared across CLI and desktop.
+    pub fn human_message(&self) -> Option<String> {
+        match self {
+            Self::Storage(s) => Some(s.human_message()),
+            Self::PlatformNotFound(msg) => Some(format!("找不到或未启用平台「{msg}」。")),
+            Self::InvalidDataDir(msg) => Some(format!("无法定位全局数据目录：{msg}")),
+            Self::ConfigFile(issue) => Some(match issue.line {
+                Some(line) => format!(
+                    "配置文件 {} 第 {line} 行有误：{}",
+                    issue.file, issue.message
+                ),
+                None => format!("配置文件 {} 有误：{}", issue.file, issue.message),
+            }),
+            Self::Plugin(_)
+            | Self::InvalidInput(_)
+            | Self::Io(_)
+            | Self::Json(_)
+            | Self::Sqlite(_)
+            | Self::ProgressionValidation(_) => None,
+        }
+    }
+}
+
 pub type Result<T> = std::result::Result<T, SyncError>;

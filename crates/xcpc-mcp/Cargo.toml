@@ -15,7 +15,6 @@ xcpc-storage.workspace = true
 xcpc-convert.workspace = true
 xcpc-engine = { workspace = true, features = ["bundled-fonts"] }
 xcpc-judge.workspace = true
-xcpc-packages.workspace = true
 xcpc-plugin.workspace = true
 xcpc-sync.workspace = true
 xcpc-info.workspace = true
@@ -25,7 +24,6 @@ anyhow.workspace = true
 clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-base64.workspace = true
 
 [dev-dependencies]
 rusqlite.workspace = true
