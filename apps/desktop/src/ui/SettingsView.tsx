@@ -740,14 +740,9 @@ function LayoutPane(props: { active: boolean }) {
       err.set(errorOf(res, t("ctx.ejectPluginTemplate")));
       return;
     }
-    try {
-      const parsed = res.reportJson ? (JSON.parse(res.reportJson) as { name?: string }) : {};
-      if (parsed.name) {
-        apply(preview.updateWorkspaceEditorialTemplate(parsed.name, false, null), t("ctx.switchDefaultTemplate"));
-      } else {
-        refresh();
-      }
-    } catch {
+    if (res.name) {
+      apply(preview.updateWorkspaceEditorialTemplate(res.name, false, null), t("ctx.switchDefaultTemplate"));
+    } else {
       refresh();
     }
   };
@@ -771,14 +766,9 @@ function LayoutPane(props: { active: boolean }) {
       err.set(errorOf(res, t("ctx.ejectPluginTemplate")));
       return;
     }
-    try {
-      const parsed = res.reportJson ? (JSON.parse(res.reportJson) as { name?: string }) : {};
-      if (parsed.name) {
-        apply(preview.updateWorkspaceTemplate(parsed.name, false, null), t("ctx.switchDefaultTemplate"));
-      } else {
-        refresh();
-      }
-    } catch {
+    if (res.name) {
+      apply(preview.updateWorkspaceTemplate(res.name, false, null), t("ctx.switchDefaultTemplate"));
+    } else {
       refresh();
     }
   };

@@ -2,7 +2,6 @@ import { describe, expect, test } from "nsh/test";
 import { orderedTopSpaces, shortcutForSpace, visibleSpaces } from "./logic";
 import {
   collectMissingDeps,
-  encodeStringPatch,
   encodeTrdOptionPatch,
   extractCodeBlockFromMarkdown,
   fillMissingDepsInChapters,
@@ -56,40 +55,40 @@ describe("Phase 5 Snippet & TRD pure logic", () => {
       slug: "modint",
       title: "ModInt",
       tags: ["math"],
-      has_code: true,
-      has_notes: true,
-      verify_count: 1,
+      hasCode: true,
+      hasNotes: true,
+      verifyCount: 1,
       deps: [],
-      code_lines: 42,
+      codeLines: 42,
       status: "passed",
-      reverse_deps: ["ntt"],
-      related_problems: [],
+      reverseDeps: ["ntt"],
+      relatedProblems: [],
     },
     {
       slug: "ntt",
       title: "快速数论变换",
       tags: ["math", "poly"],
-      has_code: true,
-      has_notes: true,
-      verify_count: 1,
+      hasCode: true,
+      hasNotes: true,
+      verifyCount: 1,
       deps: ["modint"],
-      code_lines: 65,
+      codeLines: 65,
       status: "stale",
-      reverse_deps: [],
-      related_problems: ["poly-mul"],
+      reverseDeps: [],
+      relatedProblems: ["poly-mul"],
     },
     {
       slug: "nt-facts",
       title: "数论结论表",
       tags: ["math"],
-      has_code: false,
-      has_notes: true,
-      verify_count: 0,
+      hasCode: false,
+      hasNotes: true,
+      verifyCount: 0,
       deps: [],
-      code_lines: 0,
+      codeLines: 0,
       status: "unverified",
-      reverse_deps: [],
-      related_problems: [],
+      reverseDeps: [],
+      relatedProblems: [],
     },
   ];
 
@@ -100,14 +99,14 @@ describe("Phase 5 Snippet & TRD pure logic", () => {
         slug: "plain",
         title: "Plain Template",
         tags: [],
-        has_code: true,
-        has_notes: true,
-        verify_count: 0,
+        hasCode: true,
+        hasNotes: true,
+        verifyCount: 0,
         deps: [],
-        code_lines: 10,
+        codeLines: 10,
         status: "unverified",
-        reverse_deps: [],
-        related_problems: [],
+        reverseDeps: [],
+        relatedProblems: [],
       },
     ];
     expect(filterSnippets(withTagless, { statusFilter: "passed" }).map((s) => s.slug)).toEqual(["modint"]);
@@ -130,15 +129,12 @@ describe("Phase 5 Snippet & TRD pure logic", () => {
     expect(resolveSnippetPreviewTemplate("other", trds, "trd-compact")).toBe("trd-compact");
   });
 
-  test("encodes canonical serde Patch<T> values for TRD and Snippet metadata updates", () => {
-    expect(encodeStringPatch("Team A")).toEqual({ Set: "Team A" });
-    expect(encodeStringPatch("   ")).toBe("Clear");
-    expect(encodeStringPatch(null)).toBe("Clear");
+  test("encodes namespaced template option patches for TRD metadata updates", () => {
     expect(encodeTrdOptionPatch("trd-compact", "font-size", "8pt")).toEqual({
-      "trd-compact": { "font-size": { Set: "8pt" } },
+      "trd-compact": { "font-size": "8pt" },
     });
     expect(encodeTrdOptionPatch("trd-compact", "font-size", null)).toEqual({
-      "trd-compact": { "font-size": "Clear" },
+      "trd-compact": { "font-size": null },
     });
   });
 
@@ -151,7 +147,7 @@ describe("Phase 5 Snippet & TRD pure logic", () => {
         severity: "error",
         kind: "missing_dependency",
         snippet: "ntt",
-        missing_deps: ["modint"],
+        missingDeps: ["modint"],
         message: "ntt requires modint",
       },
     ];
@@ -162,8 +158,8 @@ describe("Phase 5 Snippet & TRD pure logic", () => {
 
   test("partitions active and archived TRDs cleanly", () => {
     const trds: TrdSummaryItem[] = [
-      { id: "icpc-2026", name: "ICPC 2026", frozen: false, archived: false, chapter_count: 2, item_count: 5 },
-      { id: "old-2024", name: "ICPC 2024", frozen: true, archived: true, chapter_count: 1, item_count: 2 },
+      { id: "icpc-2026", name: "ICPC 2026", frozen: false, archived: false, chapterCount: 2, itemCount: 5, chapters: [] },
+      { id: "old-2024", name: "ICPC 2024", frozen: true, archived: true, chapterCount: 1, itemCount: 2, chapters: [] },
     ];
     const parts = partitionTrds(trds);
     expect(parts.active.map((x) => x.id)).toEqual(["icpc-2026"]);
@@ -172,8 +168,8 @@ describe("Phase 5 Snippet & TRD pure logic", () => {
 
   test("builds TRD header switcher dropdown entries with active, archived, and new action (S6)", () => {
     const trds: TrdSummaryItem[] = [
-      { id: "icpc-2026", name: "icpc-2026", frozen: false, archived: false, chapter_count: 1, item_count: 2 },
-      { id: "old-2024", name: "old-2024", frozen: true, archived: true, chapter_count: 1, item_count: 1 },
+      { id: "icpc-2026", name: "icpc-2026", frozen: false, archived: false, chapterCount: 1, itemCount: 2, chapters: [] },
+      { id: "old-2024", name: "old-2024", frozen: true, archived: true, chapterCount: 1, itemCount: 1, chapters: [] },
     ];
     const entries = buildTrdSwitcherEntries(trds, "icpc-2026", false, {
       archived: "已归档",

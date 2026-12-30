@@ -19,8 +19,17 @@ use xcpc_judge::{
     verify_snippet, verify_snippet_cascade,
 };
 
+use crate::render_doc_types::FeedRenderDocJs;
+use crate::snippets_types::{
+    BundleResultJs, BundleSnippetResultJs, FreezeTrdResultJs, SnippetDetailJs,
+    SnippetDetailPayloadJs, SnippetDetailResultJs, SnippetListPayloadJs, SnippetListResultJs,
+    SnippetMetaJs, SnippetMetaPatchJs, SnippetSummaryItemJs, SnippetVerifyJobResultJs,
+    SnippetVerifyJobStateJs, SnippetVerifyReportJs, TrdChapterJs, TrdDetailJs, TrdDetailPayloadJs,
+    TrdDetailResultJs, TrdFreezePayloadJs, TrdListResultJs, TrdMetaPatchJs, TrdPreflightIssueJs,
+    TrdSummaryItemJs, TrdUnfreezeDiffJs, TrdUnfreezeDiffResultJs,
+};
 use crate::state::State;
-use crate::types::{ActionResult, JsonReportResultJs, PdfFreshnessJs, WorkspaceFile};
+use crate::types::{ActionResult, PdfFreshnessJs, WorkspaceFile};
 
 /// Background snippet verification runner state polled/observed by the UI.
 #[derive(Default)]
@@ -43,36 +52,6 @@ fn format_judge_verify_error(err: JudgeError) -> (Option<String>, String) {
             "未找到可用的 C++ 编译器，请先在设置中配置工具链".to_owned(),
         ),
         other => (None, other.to_string()),
-    }
-}
-
-fn ok_json(val: &serde_json::Value) -> JsonReportResultJs {
-    JsonReportResultJs {
-        ok: true,
-        report_json: Some(val.to_string()),
-        markdown: None,
-        error: None,
-        code: None,
-    }
-}
-
-fn err_json(code: impl Into<String>, message: impl Into<String>) -> JsonReportResultJs {
-    JsonReportResultJs {
-        ok: false,
-        report_json: None,
-        markdown: None,
-        error: Some(message.into()),
-        code: Some(code.into()),
-    }
-}
-
-fn err_json_storage(err: xcpc_storage::Error) -> JsonReportResultJs {
-    JsonReportResultJs {
-        ok: false,
-        report_json: None,
-        markdown: None,
-        error: Some(err.human_message()),
-        code: Some(err.code().to_owned()),
     }
 }
 
@@ -118,14 +97,14 @@ impl State {
 
     // ---- Snippets ----------------------------------------------------------------------
 
-    pub fn list_snippets_json(&self) -> JsonReportResultJs {
+    pub fn list_snippets(&self) -> SnippetListResultJs {
         let ws = self.session.core.lock().unwrap().workspace.clone();
         let Some(ws) = ws else {
-            return err_json("no_workspace", "no workspace open");
+            return SnippetListResultJs::err("no_workspace", "no workspace open");
         };
         let summaries = match ws.list_snippet_summaries() {
             Ok(list) => list,
-            Err(e) => return err_json_storage(e),
+            Err(e) => return SnippetListResultJs::err(e.code(), e.human_message()),
         };
         let cxx_override = self.cxx_override();
         let statuses =
@@ -140,47 +119,38 @@ impl State {
             }
             let status = statuses.get(&s.slug).copied().unwrap_or_default();
             let refs = reverse_refs.get(&s.slug).cloned().unwrap_or_default();
-            let mut val = serde_json::to_value(&s).unwrap_or_else(|_| serde_json::json!({}));
-            if let Some(obj) = val.as_object_mut() {
-                obj.insert("status".into(), serde_json::json!(status.as_str()));
-                obj.insert("reverse_deps".into(), serde_json::json!(refs.reverse_deps));
-                obj.insert(
-                    "related_problems".into(),
-                    serde_json::json!(refs.related_problems),
-                );
-            }
-            items.push(val);
+            items.push(SnippetSummaryItemJs::from_core(s, status, refs));
         }
 
         let tags_vec: Vec<String> = tags.into_iter().collect();
-        ok_json(&serde_json::json!({
-            "snippets": items,
-            "tags": tags_vec,
-        }))
+        SnippetListResultJs::ok(SnippetListPayloadJs {
+            snippets: items,
+            tags: tags_vec,
+        })
     }
 
-    pub fn load_snippet_json(&self, slug: &str) -> JsonReportResultJs {
+    pub fn load_snippet(&self, slug: &str) -> SnippetDetailResultJs {
         let ws = self.session.core.lock().unwrap().workspace.clone();
         let Some(ws) = ws else {
-            return err_json("no_workspace", "no workspace open");
+            return SnippetDetailResultJs::err("no_workspace", "no workspace open");
         };
         let detail = match ws.load_snippet(slug) {
             Ok(d) => d,
-            Err(e) => return err_json_storage(e),
+            Err(e) => return SnippetDetailResultJs::err(e.code(), e.human_message()),
         };
         let cxx_override = self.cxx_override();
         let status = snippet_verify_status_with_cxx(&ws, slug, cxx_override.as_deref());
-        let report = load_snippet_verify_report(&ws, slug);
+        let report = load_snippet_verify_report(&ws, slug).map(SnippetVerifyReportJs::from);
         let notes_render = detail
             .notes
             .as_ref()
-            .map(|n| xcpc_info::render_note_markdown(&n.text));
-        ok_json(&serde_json::json!({
-            "detail": detail,
-            "status": status.as_str(),
-            "report": report,
-            "notes_render": notes_render,
-        }))
+            .map(|n| FeedRenderDocJs::from(xcpc_info::render_note_markdown(&n.text)));
+        SnippetDetailResultJs::ok(SnippetDetailPayloadJs {
+            detail: SnippetDetailJs::from(detail),
+            status: status.as_str().to_owned(),
+            report,
+            notes_render,
+        })
     }
 
     fn spawn_sync_snippets_header(&self, ws: xcpc_storage::Workspace) {
@@ -214,7 +184,7 @@ impl State {
     pub fn create_snippet(
         &self,
         slug: &str,
-        meta_json: &str,
+        meta: SnippetMetaJs,
         code: Option<&str>,
         notes: Option<&str>,
     ) -> ActionResult {
@@ -222,12 +192,7 @@ impl State {
         let Some(ws) = ws else {
             return ActionResult::err("no_workspace", "no workspace open");
         };
-        let meta: SnippetMeta = match serde_json::from_str(meta_json) {
-            Ok(m) => m,
-            Err(e) => {
-                return ActionResult::err("invalid", format!("invalid snippet metadata: {e}"));
-            }
-        };
+        let meta = SnippetMeta::from(meta);
         let effective_slug = if slug.trim().is_empty() {
             let existing: std::collections::HashSet<String> = ws
                 .list_snippets()
@@ -251,15 +216,12 @@ impl State {
         }
     }
 
-    pub fn update_snippet_meta(&self, slug: &str, patch_json: &str) -> ActionResult {
+    pub fn update_snippet_meta(&self, slug: &str, patch: SnippetMetaPatchJs) -> ActionResult {
         let ws = self.session.core.lock().unwrap().workspace.clone();
         let Some(ws) = ws else {
             return ActionResult::err("no_workspace", "no workspace open");
         };
-        let patch: SnippetMetaPatch = match serde_json::from_str(patch_json) {
-            Ok(p) => p,
-            Err(e) => return ActionResult::err("invalid", format!("invalid snippet patch: {e}")),
-        };
+        let patch = SnippetMetaPatch::from(patch);
         match ws.update_snippet_meta(slug, &patch) {
             Ok(_) => {
                 self.invalidate_cache();
@@ -373,27 +335,32 @@ impl State {
         ActionResult::ok()
     }
 
-    pub fn snippet_verify_status_json(&self) -> JsonReportResultJs {
+    pub fn snippet_verify_status(&self) -> SnippetVerifyJobResultJs {
         let guard = self.jobs.snippet_verify.lock().unwrap();
-        ok_json(&serde_json::json!({
-            "seq": guard.seq,
-            "running": guard.running,
-            "mode": guard.mode,
-            "target": guard.target,
-            "completed": guard.completed,
-            "total": guard.total,
-            "reports": guard.reports,
-            "error": guard.error,
-            "errorCode": guard.error_code,
-        }))
+        SnippetVerifyJobResultJs::ok(SnippetVerifyJobStateJs {
+            seq: guard.seq,
+            running: guard.running,
+            mode: guard.mode.clone(),
+            target: guard.target.clone(),
+            completed: guard.completed,
+            total: guard.total,
+            reports: guard
+                .reports
+                .iter()
+                .cloned()
+                .map(SnippetVerifyReportJs::from)
+                .collect(),
+            error: guard.error.clone(),
+            error_code: guard.error_code.clone(),
+        })
     }
 
     // ---- Bundler -----------------------------------------------------------------------
 
-    pub fn bundle_snippet_json(&self, slug: &str, compact: bool) -> JsonReportResultJs {
+    pub fn bundle_snippet(&self, slug: &str, compact: bool) -> BundleSnippetResultJs {
         let ws = self.session.core.lock().unwrap().workspace.clone();
         let Some(ws) = ws else {
-            return err_json("no_workspace", "no workspace open");
+            return BundleSnippetResultJs::err("no_workspace", "no workspace open");
         };
         let opts = BundleOptions {
             include_dirs: Vec::new(),
@@ -401,20 +368,20 @@ impl State {
             include_boundary_comments: !compact,
         };
         match ws.bundle_snippet(slug, &opts) {
-            Ok(res) => ok_json(&serde_json::to_value(&res).unwrap_or_default()),
-            Err(e) => err_json_storage(e),
+            Ok(res) => BundleSnippetResultJs::ok(BundleResultJs::from(res)),
+            Err(e) => BundleSnippetResultJs::err(e.code(), e.human_message()),
         }
     }
 
-    pub fn bundle_local_file_json(
+    pub fn bundle_local_file(
         &self,
         path: &str,
         include_dirs: Vec<String>,
         compact: bool,
-    ) -> JsonReportResultJs {
+    ) -> BundleSnippetResultJs {
         let ws = self.session.core.lock().unwrap().workspace.clone();
         let Some(ws) = ws else {
-            return err_json("no_workspace", "no workspace open");
+            return BundleSnippetResultJs::err("no_workspace", "no workspace open");
         };
         let opts = BundleOptions {
             include_dirs,
@@ -422,53 +389,58 @@ impl State {
             include_boundary_comments: !compact,
         };
         match ws.bundle_local_file(std::path::Path::new(path), &opts) {
-            Ok(res) => ok_json(&serde_json::to_value(&res).unwrap_or_default()),
-            Err(e) => err_json_storage(e),
+            Ok(res) => BundleSnippetResultJs::ok(BundleResultJs::from(res)),
+            Err(e) => BundleSnippetResultJs::err(e.code(), e.human_message()),
         }
     }
 
     // ---- TRDs --------------------------------------------------------------------------
 
-    pub fn list_trds_json(&self) -> JsonReportResultJs {
+    pub fn list_trds(&self) -> TrdListResultJs {
         let ws = self.session.core.lock().unwrap().workspace.clone();
         let Some(ws) = ws else {
-            return err_json("no_workspace", "no workspace open");
+            return TrdListResultJs::err("no_workspace", "no workspace open");
         };
         let ids = match ws.list_trds() {
             Ok(list) => list,
-            Err(e) => return err_json_storage(e),
+            Err(e) => return TrdListResultJs::err(e.code(), e.human_message()),
         };
         let mut items = Vec::with_capacity(ids.len());
         for id in ids {
             let trd = match ws.load_trd(&id) {
                 Ok(t) => t,
-                Err(e) => return err_json_storage(e),
+                Err(e) => return TrdListResultJs::err(e.code(), e.human_message()),
             };
             let item_count: usize = trd.meta.chapters.iter().map(|c| c.items.len()).sum();
-            items.push(serde_json::json!({
-                "id": trd.id,
-                "name": trd.meta.name,
-                "author": trd.meta.author,
-                "date": trd.meta.date,
-                "template": trd.meta.template,
-                "frozen": trd.meta.frozen,
-                "archived": trd.meta.archived,
-                "chapter_count": trd.meta.chapters.len(),
-                "item_count": item_count,
-                "chapters": trd.meta.chapters,
-            }));
+            items.push(TrdSummaryItemJs {
+                id: trd.id,
+                name: trd.meta.name,
+                author: trd.meta.author,
+                date: trd.meta.date,
+                template: trd.meta.template,
+                frozen: trd.meta.frozen,
+                archived: trd.meta.archived,
+                chapter_count: u32::try_from(trd.meta.chapters.len()).unwrap_or(u32::MAX),
+                item_count: u32::try_from(item_count).unwrap_or(u32::MAX),
+                chapters: trd
+                    .meta
+                    .chapters
+                    .into_iter()
+                    .map(TrdChapterJs::from)
+                    .collect(),
+            });
         }
-        ok_json(&serde_json::json!({ "trds": items }))
+        TrdListResultJs::ok(items)
     }
 
-    pub fn load_trd_json(&self, id: &str) -> JsonReportResultJs {
+    pub fn load_trd(&self, id: &str) -> TrdDetailResultJs {
         let ws = self.session.core.lock().unwrap().workspace.clone();
         let Some(ws) = ws else {
-            return err_json("no_workspace", "no workspace open");
+            return TrdDetailResultJs::err("no_workspace", "no workspace open");
         };
         let detail = match ws.load_trd(id) {
             Ok(d) => d,
-            Err(e) => return err_json_storage(e),
+            Err(e) => return TrdDetailResultJs::err(e.code(), e.human_message()),
         };
         let statuses = if detail.meta.frozen {
             std::collections::BTreeMap::new()
@@ -476,42 +448,45 @@ impl State {
             let cxx_override = self.cxx_override();
             all_snippet_verify_statuses_with_cxx(&ws, cxx_override.as_deref()).unwrap_or_default()
         };
-        let preflight = ws.preflight_trd(id, &statuses).unwrap_or_default();
-        let local_template = if detail.has_local_template {
+        let preflight = ws
+            .preflight_trd(id, &statuses)
+            .unwrap_or_default()
+            .into_iter()
+            .map(TrdPreflightIssueJs::from)
+            .collect();
+        let local_template_json = if detail.has_local_template {
             let rel = format!("trds/{id}/template.typ");
             self.inspect_local_template_cached(&ws, &rel, |engine| {
                 publish::inspect_trd_template(&ws, engine, id)
             })
+            .and_then(|tpl| serde_json::to_string(&tpl).ok())
         } else {
             None
         };
-        ok_json(&serde_json::json!({
-            "detail": detail,
-            "preflight": preflight,
-            "localTemplate": local_template,
-        }))
+        TrdDetailResultJs::ok(TrdDetailPayloadJs {
+            detail: TrdDetailJs::from(detail),
+            preflight,
+            local_template_json,
+        })
     }
 
     pub fn compose_trd(
         &self,
         id: &str,
-        chapters_json: &str,
-        meta_patch_json: Option<&str>,
+        chapters: Vec<TrdChapterJs>,
+        meta_patch: Option<TrdMetaPatchJs>,
     ) -> ActionResult {
         let ws = self.session.core.lock().unwrap().workspace.clone();
         let Some(ws) = ws else {
             return ActionResult::err("no_workspace", "no workspace open");
         };
-        let chapters: Vec<TrdChapter> = match serde_json::from_str(chapters_json) {
-            Ok(c) => c,
-            Err(e) => return ActionResult::err("invalid", format!("invalid chapters: {e}")),
-        };
-        let patch: Option<TrdMetaPatch> = match meta_patch_json {
-            Some(raw) if !raw.trim().is_empty() => match serde_json::from_str(raw) {
+        let chapters: Vec<TrdChapter> = chapters.into_iter().map(TrdChapter::from).collect();
+        let patch: Option<TrdMetaPatch> = match meta_patch {
+            Some(p) => match p.into_core() {
                 Ok(p) => Some(p),
                 Err(e) => return ActionResult::err("invalid", format!("invalid trd patch: {e}")),
             },
-            _ => None,
+            None => None,
         };
         match ws.compose_trd(id, &chapters, patch.as_ref()) {
             Ok(_) => {
@@ -522,12 +497,12 @@ impl State {
         }
     }
 
-    pub fn update_trd_meta(&self, id: &str, patch_json: &str) -> ActionResult {
+    pub fn update_trd_meta(&self, id: &str, patch: TrdMetaPatchJs) -> ActionResult {
         let ws = self.session.core.lock().unwrap().workspace.clone();
         let Some(ws) = ws else {
             return ActionResult::err("no_workspace", "no workspace open");
         };
-        let patch: TrdMetaPatch = match serde_json::from_str(patch_json) {
+        let patch = match patch.into_core() {
             Ok(p) => p,
             Err(e) => return ActionResult::err("invalid", format!("invalid trd patch: {e}")),
         };
@@ -641,10 +616,10 @@ impl State {
         }
     }
 
-    pub fn freeze_trd(&self, id: &str, strict: bool) -> JsonReportResultJs {
+    pub fn freeze_trd(&self, id: &str, strict: bool) -> FreezeTrdResultJs {
         let ws = self.session.core.lock().unwrap().workspace.clone();
         let Some(ws) = ws else {
-            return err_json("no_workspace", "no workspace open");
+            return FreezeTrdResultJs::err("no_workspace", "no workspace open");
         };
         let cxx_override = self.cxx_override();
         let statuses =
@@ -657,7 +632,7 @@ impl State {
         match prepared.and_then(|p| publish::commit_freeze_trd(&ws, p, &statuses)) {
             Ok((Some(res), _report)) => {
                 self.invalidate_cache();
-                ok_json(&serde_json::to_value(&res).unwrap_or_default())
+                FreezeTrdResultJs::ok(TrdFreezePayloadJs::from(res))
             }
             Ok((None, report)) => {
                 let err = report
@@ -666,20 +641,20 @@ impl State {
                     .find(|d| d.is_error())
                     .map(|d| d.message.clone())
                     .unwrap_or_else(|| "定稿失败".into());
-                err_json("compile_error", err)
+                FreezeTrdResultJs::err("compile_error", err)
             }
-            Err(e) => err_json_storage(e),
+            Err(e) => FreezeTrdResultJs::err(e.code(), e.human_message()),
         }
     }
 
-    pub fn diff_trd_for_unfreeze_json(&self, id: &str) -> JsonReportResultJs {
+    pub fn diff_trd_for_unfreeze(&self, id: &str) -> TrdUnfreezeDiffResultJs {
         let ws = self.session.core.lock().unwrap().workspace.clone();
         let Some(ws) = ws else {
-            return err_json("no_workspace", "no workspace open");
+            return TrdUnfreezeDiffResultJs::err("no_workspace", "no workspace open");
         };
         match ws.diff_trd_for_unfreeze(id) {
-            Ok(diff) => ok_json(&serde_json::to_value(&diff).unwrap_or_default()),
-            Err(e) => err_json_storage(e),
+            Ok(diff) => TrdUnfreezeDiffResultJs::ok(TrdUnfreezeDiffJs::from(diff)),
+            Err(e) => TrdUnfreezeDiffResultJs::err(e.code(), e.human_message()),
         }
     }
 

@@ -18,7 +18,7 @@ import {
 } from "./store";
 import { HeadlessToolRunner } from "./tools/HeadlessToolRunner";
 import { PluginWebView } from "./tools/PluginWebView";
-import { parseJsonReport, type PluginToolGroup } from "./tools/types";
+import type { PluginToolGroup } from "./tools/types";
 import { FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE, TYPE } from "./tokens";
 
 function consumeInitialPayload(): unknown {
@@ -36,7 +36,8 @@ function consumeInitialPayload(): unknown {
 export function ToolsView(props: { active?: boolean }) {
   const toolGroups = computed<PluginToolGroup[]>(() => {
     void pluginsRevision();
-    return parseJsonReport<PluginToolGroup[]>(preview.pluginListTools(), []);
+    const res = preview.pluginListTools();
+    return res.ok ? (res.groups ?? []) : [];
   });
 
   const selectedPluginId = signal<string>("");
@@ -66,7 +67,7 @@ export function ToolsView(props: { active?: boolean }) {
   effect(() => {
     const groups = toolGroups();
     const requested = activeToolPluginId();
-    if (requested && groups.some((g) => g.plugin_id === requested)) {
+    if (requested && groups.some((g) => g.pluginId === requested)) {
       batch(() => {
         selectedPluginId.set(requested);
         activeToolPluginId.set(undefined);
@@ -81,23 +82,23 @@ export function ToolsView(props: { active?: boolean }) {
     }
 
     const cur = selectedPluginId();
-    if (!cur || !groups.some((g) => g.plugin_id === cur)) {
+    if (!cur || !groups.some((g) => g.pluginId === cur)) {
       const first = groups[0];
-      selectedPluginId.set(first?.plugin_id ?? "");
+      selectedPluginId.set(first?.pluginId ?? "");
     }
   });
 
   const activeGroup = computed<PluginToolGroup | undefined>(() =>
-    toolGroups().find((g) => g.plugin_id === selectedPluginId()),
+    toolGroups().find((g) => g.pluginId === selectedPluginId()),
   );
 
   const graphEditorEnabled = computed(() =>
-    toolGroups().some((g) => g.plugin_id === "graph-editor" && g.has_ui),
+    toolGroups().some((g) => g.pluginId === "graph-editor" && g.hasUi),
   );
 
   const selectPlugin = (group: PluginToolGroup) => {
     batch(() => {
-      selectedPluginId.set(group.plugin_id);
+      selectedPluginId.set(group.pluginId);
       activeToolId.set(undefined);
       activeToolPayload.set(undefined);
     });
@@ -136,12 +137,12 @@ export function ToolsView(props: { active?: boolean }) {
           }
           sidebar={
             <Scroll style={{ flex: 1 }} contentStyle={{ padding: SPACE[8], gap: SPACE[4] }}>
-              <Each of={toolGroups()} key={(g) => g.plugin_id}>
+              <Each of={toolGroups()} key={(g) => g.pluginId}>
                 {(group) => {
-                  const isSelected = () => selectedPluginId() === group().plugin_id;
+                  const isSelected = () => selectedPluginId() === group().pluginId;
                   return (
                     <View
-                      testID={`tool-item-${group().plugin_id}`}
+                      testID={`tool-item-${group().pluginId}`}
                       onPress={() => selectPlugin(group())}
                       class={
                         isSelected()
@@ -168,9 +169,9 @@ export function ToolsView(props: { active?: boolean }) {
                           }}
                           class={isSelected() ? "text-foreground" : "text-secondary-foreground"}
                         >
-                          {group().plugin_name}
+                          {group().pluginName}
                         </TruncText>
-                        <If when={Boolean(group().is_linked)}>
+                        <If when={Boolean(group().isLinked)}>
                           <View
                             class="bg-muted border border-border"
                             style={{ paddingLeft: SPACE[4], paddingRight: SPACE[4], borderRadius: RADIUS.xs, flexShrink: 0 }}
@@ -181,12 +182,12 @@ export function ToolsView(props: { active?: boolean }) {
                           </View>
                         </If>
                       </View>
-                      <If when={Boolean(group().plugin_description)}>
+                      <If when={Boolean(group().pluginDescription)}>
                         <TruncText
                           style={{ fontSize: FONT_SIZE.micro, lineHeight: LINE_HEIGHT.caption, numberOfLines: 2, textOverflow: "ellipsis" }}
                           class="text-muted-foreground"
                         >
-                          {group().plugin_description}
+                          {group().pluginDescription}
                         </TruncText>
                       </If>
                     </View>
@@ -211,16 +212,16 @@ export function ToolsView(props: { active?: boolean }) {
                       style={{ ...TYPE.strong, numberOfLines: 1, textOverflow: "ellipsis" }}
                       class="text-foreground"
                     >
-                      {group().plugin_name}
+                      {group().pluginName}
                     </TruncText>
                   </Toolbar>
 
                   {/* Render interactive UI (`ui.html`) if available, otherwise headless (`index.js`) runner */}
                   <View style={{ flex: 1, minWidth: 0, minHeight: 0, flexDirection: "column" }}>
                     <If
-                      when={group().has_ui}
+                      when={group().hasUi}
                       else={
-                        <Each of={[group()]} key={(g) => g.plugin_id}>
+                        <Each of={[group()]} key={(g) => g.pluginId}>
                           {(g) => (
                             <HeadlessToolRunner
                               group={g()}
@@ -233,10 +234,10 @@ export function ToolsView(props: { active?: boolean }) {
                       }
                     >
                       <If when={webviewAlive()}>
-                        <Each of={[group()]} key={(g) => g.plugin_id}>
+                        <Each of={[group()]} key={(g) => g.pluginId}>
                           {(g) => (
                             <PluginWebView
-                              pluginId={g().plugin_id}
+                              pluginId={g().pluginId}
                               getInitialPayload={consumeInitialPayload}
                             />
                           )}

@@ -8,9 +8,16 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use base64::Engine as _;
-use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
-use xcpc_app::JsonReportResultJs;
+use xcpc_app::{
+    AiActiveViewContextJs, AiBlobRefJs, AiCompactSessionRequestJs, AiCompactSessionResultJs,
+    AiConfigJs, AiConnectionTestResultJs, AiDeleteSessionResultJs, AiDesktopEventJs,
+    AiFetchModelsResultJs, AiFileListResultJs, AiLoadedSessionPayloadJs, AiLoadedSessionResultJs,
+    AiProbeRequestJs, AiSessionEventJs, AiSessionListResultJs, AiSessionRecordJs,
+    AiSessionSummaryJs, AiSessionSummaryResultJs, AiSetApiKeyResultJs, AiSettingsResultJs,
+    AiSkillListResultJs, AiSkillSummaryJs, AiStartTurnRequestJs, AiStartTurnResultJs,
+    AiStoredToolCallJs,
+};
 use xcpc_engine::FontOptions;
 use xcpc_storage::Workspace;
 
@@ -25,124 +32,153 @@ use crate::credentials::{AiCredentialStore, KeyringBackend};
 use crate::dispatcher::{ToolDispatcher, tool_group_index};
 use crate::primitives::{AgentMode, SandboxConfig};
 use crate::session::{
-    ActiveViewContext, BlobRef, SessionEvent, SessionRecord, SessionStore, StoredToolCall,
-    effective_events, new_message_id,
+    ActiveViewContext, BlobRef, SessionEvent, SessionRecord, SessionStore, SessionSummary,
+    StoredToolCall, effective_events, new_message_id,
 };
 use crate::skills::{
-    SkillRegistry, SystemPromptOptions, build_system_prompt, load_workspace_agents_md,
+    SkillRegistry, SkillTier, SystemPromptOptions, build_system_prompt, load_workspace_agents_md,
 };
 
 const MAX_TOOL_OUTPUT_PERSIST_CHARS: usize = 16_000;
 
-/// Incoming image attachment from the desktop composer (base64 encoded).
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct IncomingImage {
-    pub mime_type: String,
-    pub data_base64: String,
+fn session_summary_to_js(s: SessionSummary) -> AiSessionSummaryJs {
+    AiSessionSummaryJs {
+        session_id: s.session_id,
+        bucket_id: s.bucket_id,
+        title: s.title,
+        created_at: s.created_at,
+        updated_at: s.updated_at,
+        message_count: u32::try_from(s.message_count).unwrap_or(u32::MAX),
+        provider_id: s.provider_id,
+        model_id: s.model_id,
+    }
 }
 
-/// Request payload for starting, continuing, or editing-and-resending a turn.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct StartTurnRequest {
-    pub session_id: String,
-    #[serde(default)]
-    pub user_text: Option<String>,
-    #[serde(default)]
-    pub images: Vec<IncomingImage>,
-    /// When set, truncates the session from this user message ID and replaces it with `user_text`.
-    #[serde(default)]
-    pub edit_message_id: Option<String>,
-    /// `"ask"` or `"agent"`.
-    #[serde(default)]
-    pub mode: Option<String>,
-    #[serde(default)]
-    pub provider_id: Option<String>,
-    #[serde(default)]
-    pub model_id: Option<String>,
-    #[serde(default)]
-    pub reasoning_effort: Option<String>,
-    /// Silent snapshot of the object currently focused in the left main window.
-    #[serde(default)]
-    pub active_view: Option<ActiveViewContext>,
+fn blob_ref_to_js(b: BlobRef) -> AiBlobRefJs {
+    AiBlobRefJs {
+        sha256: b.sha256,
+        ext: b.ext,
+        mime: b.mime,
+        rel_path: b.rel_path,
+    }
 }
 
-/// Request payload for `/compact` session summarization.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CompactSessionRequest {
-    pub session_id: String,
-    #[serde(default)]
-    pub provider_id: Option<String>,
-    #[serde(default)]
-    pub model_id: Option<String>,
+fn active_view_to_js(v: ActiveViewContext) -> AiActiveViewContextJs {
+    AiActiveViewContextJs {
+        kind: v.kind,
+        id: v.id,
+        path: v.path,
+        title: v.title,
+        problem_code: v.problem_code,
+    }
 }
 
-/// Loaded session plus resolved `data:<mime>;base64,...` URIs for all referenced image blobs.
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LoadedSessionPayload {
-    pub record: SessionRecord,
-    pub blobs: BTreeMap<String, String>,
+fn active_view_from_js(v: AiActiveViewContextJs) -> ActiveViewContext {
+    ActiveViewContext {
+        kind: v.kind,
+        id: v.id,
+        path: v.path,
+        title: v.title,
+        problem_code: v.problem_code,
+    }
 }
 
-/// Event emitted over the async stream to the desktop UI.
-#[derive(Debug, Clone, Serialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum DesktopAgentEvent {
-    ThinkingDelta {
-        session_id: String,
-        delta: String,
-    },
-    TextDelta {
-        session_id: String,
-        delta: String,
-    },
-    ToolCallStart {
-        session_id: String,
-        id: String,
-        name: String,
-    },
-    ToolCallArgsDelta {
-        session_id: String,
-        id: String,
-        delta: String,
-    },
-    ToolExecStart {
-        session_id: String,
-        id: String,
-        name: String,
-        args_json: String,
-    },
-    ToolExecFinish {
-        session_id: String,
-        id: String,
-        name: String,
-        ok: bool,
-        output_text: String,
-        duration_ms: u64,
-        image_data_uri: Option<String>,
-    },
-    Usage {
-        session_id: String,
-        input_tokens: u64,
-        output_tokens: u64,
-    },
-    TurnComplete {
-        session_id: String,
-        steps_executed: usize,
-        paused_at_step_limit: bool,
-        cancelled: bool,
-        duration_ms: u64,
-        input_tokens: u64,
-        output_tokens: u64,
-    },
-    Error {
-        session_id: String,
-        code: String,
-        message: String,
-    },
+fn session_event_to_js(ev: SessionEvent) -> AiSessionEventJs {
+    match ev {
+        SessionEvent::Header {
+            session_id,
+            bucket_id,
+            title,
+            created_at,
+            provider_id,
+            model_id,
+        } => AiSessionEventJs::Header {
+            session_id,
+            bucket_id,
+            title,
+            created_at,
+            provider_id,
+            model_id,
+        },
+        SessionEvent::UserMessage {
+            id,
+            text,
+            images,
+            view_context,
+            created_at,
+        } => AiSessionEventJs::UserMessage {
+            id,
+            text,
+            images: images.into_iter().map(blob_ref_to_js).collect(),
+            view_context: view_context.map(active_view_to_js),
+            created_at,
+        },
+        SessionEvent::AssistantMessage {
+            id,
+            text,
+            thinking,
+            encrypted_content,
+            tool_calls,
+            created_at,
+        } => AiSessionEventJs::AssistantMessage {
+            id,
+            text,
+            thinking,
+            encrypted_content,
+            tool_calls: tool_calls
+                .into_iter()
+                .map(|tc| AiStoredToolCallJs {
+                    id: tc.id,
+                    name: tc.name,
+                    arguments_json: tc.arguments_json,
+                })
+                .collect(),
+            created_at,
+        },
+        SessionEvent::ToolResult {
+            tool_call_id,
+            name,
+            output,
+            blob,
+            duration_ms,
+            is_error,
+            created_at,
+        } => AiSessionEventJs::ToolResult {
+            tool_call_id,
+            name,
+            output,
+            blob: blob.map(blob_ref_to_js),
+            duration_ms: duration_ms as f64,
+            is_error,
+            created_at,
+        },
+        SessionEvent::Usage {
+            input_tokens,
+            output_tokens,
+            duration_ms,
+            created_at,
+        } => AiSessionEventJs::Usage {
+            input_tokens: input_tokens as f64,
+            output_tokens: output_tokens as f64,
+            duration_ms: duration_ms as f64,
+            created_at,
+        },
+        SessionEvent::CompactCheckpoint {
+            summary,
+            created_at,
+        } => AiSessionEventJs::CompactCheckpoint {
+            summary,
+            created_at,
+        },
+    }
+}
+
+fn skill_tier_str(tier: SkillTier) -> &'static str {
+    match tier {
+        SkillTier::Workspace => "workspace",
+        SkillTier::UserGlobal => "user-global",
+        SkillTier::Builtin => "builtin",
+    }
 }
 
 struct SharedKeyringBackend(Arc<dyn KeyringBackend>);
@@ -195,7 +231,7 @@ impl Drop for ActiveTurnReservation<'_> {
     }
 }
 
-type SharedEventReceiver = Arc<tokio::sync::Mutex<mpsc::UnboundedReceiver<String>>>;
+type SharedEventReceiver = Arc<tokio::sync::Mutex<mpsc::UnboundedReceiver<AiDesktopEventJs>>>;
 
 struct PreparedTurn {
     client_cfg: ClientConfig,
@@ -270,13 +306,13 @@ impl DesktopAgentHandle {
     }
 
     /// Loads `<dataDir>/ai/ai.toml` and per-provider credential status (no raw keys returned).
-    pub fn get_settings(data_dir: Option<&Path>) -> JsonReportResultJs {
+    pub fn get_settings(data_dir: Option<&Path>) -> AiSettingsResultJs {
         crate::settings_api::get_settings(data_dir)
     }
 
     /// Validates and atomically persists `<dataDir>/ai/ai.toml`.
-    pub fn save_settings(data_dir: Option<&Path>, config_json: &str) -> JsonReportResultJs {
-        crate::settings_api::save_settings(data_dir, config_json)
+    pub fn save_settings(data_dir: Option<&Path>, config: AiConfigJs) -> AiSettingsResultJs {
+        crate::settings_api::save_settings(data_dir, config)
     }
 
     /// Stores (or clears, when empty) a provider's API key.
@@ -284,24 +320,24 @@ impl DesktopAgentHandle {
         data_dir: Option<&Path>,
         provider_id: &str,
         api_key: &str,
-    ) -> JsonReportResultJs {
+    ) -> AiSetApiKeyResultJs {
         crate::settings_api::set_provider_api_key(data_dir, provider_id, api_key)
     }
 
     /// Probes connectivity to `{base_url}/models` asynchronously.
     pub async fn test_provider_connection(
         data_dir: Option<PathBuf>,
-        req_json: String,
-    ) -> JsonReportResultJs {
-        crate::settings_api::test_provider_connection(data_dir, req_json).await
+        req: AiProbeRequestJs,
+    ) -> AiConnectionTestResultJs {
+        crate::settings_api::test_provider_connection(data_dir, req).await
     }
 
     /// Fetches `{base_url}/models` asynchronously with vision capability heuristics.
     pub async fn fetch_provider_models(
         data_dir: Option<PathBuf>,
-        req_json: String,
-    ) -> JsonReportResultJs {
-        crate::settings_api::fetch_provider_models(data_dir, req_json).await
+        req: AiProbeRequestJs,
+    ) -> AiFetchModelsResultJs {
+        crate::settings_api::fetch_provider_models(data_dir, req).await
     }
 
     /// Ensures `<dataDir>/ai/ai.toml` exists on disk and returns its path.
@@ -313,7 +349,7 @@ impl DesktopAgentHandle {
         &self,
         data_dir: Option<&Path>,
         workspace_root: Option<&Path>,
-    ) -> JsonReportResultJs {
+    ) -> AiSessionListResultJs {
         self.runtime().list_sessions(data_dir, workspace_root)
     }
 
@@ -323,7 +359,7 @@ impl DesktopAgentHandle {
         workspace_root: Option<&Path>,
         provider_id: Option<&str>,
         model_id: Option<&str>,
-    ) -> JsonReportResultJs {
+    ) -> AiSessionSummaryResultJs {
         self.runtime()
             .create_session(data_dir, workspace_root, provider_id, model_id)
     }
@@ -333,7 +369,7 @@ impl DesktopAgentHandle {
         data_dir: Option<&Path>,
         workspace_root: Option<&Path>,
         session_id: &str,
-    ) -> JsonReportResultJs {
+    ) -> AiLoadedSessionResultJs {
         self.runtime()
             .load_session(data_dir, workspace_root, session_id)
     }
@@ -343,7 +379,7 @@ impl DesktopAgentHandle {
         data_dir: Option<&Path>,
         workspace_root: Option<&Path>,
         session_id: &str,
-    ) -> JsonReportResultJs {
+    ) -> AiDeleteSessionResultJs {
         self.runtime()
             .delete_session(data_dir, workspace_root, session_id)
     }
@@ -352,7 +388,7 @@ impl DesktopAgentHandle {
         &self,
         data_dir: Option<&Path>,
         workspace_root: Option<&Path>,
-    ) -> JsonReportResultJs {
+    ) -> AiSkillListResultJs {
         self.runtime().list_skills(data_dir, workspace_root)
     }
 
@@ -362,7 +398,7 @@ impl DesktopAgentHandle {
         practice_root: Option<&Path>,
         query: &str,
         limit: usize,
-    ) -> JsonReportResultJs {
+    ) -> AiFileListResultJs {
         self.runtime()
             .list_workspace_files(workspace_root, practice_root, query, limit)
     }
@@ -373,26 +409,26 @@ impl DesktopAgentHandle {
         workspace_root: Option<PathBuf>,
         practice_root: Option<PathBuf>,
         fonts: FontOptions,
-        req_json: String,
-    ) -> JsonReportResultJs {
+        req: AiStartTurnRequestJs,
+    ) -> AiStartTurnResultJs {
         self.runtime()
-            .start_turn(data_dir, workspace_root, practice_root, fonts, req_json)
+            .start_turn(data_dir, workspace_root, practice_root, fonts, req)
             .await
     }
 
-    pub async fn next_event_json(&self) -> Option<String> {
+    pub async fn next_event(&self) -> Option<AiDesktopEventJs> {
         let rt = self.initialized_runtime()?;
-        rt.next_event_json().await
+        rt.next_event().await
     }
 
     pub async fn compact_session(
         &self,
         data_dir: Option<PathBuf>,
         workspace_root: Option<PathBuf>,
-        req_json: String,
-    ) -> JsonReportResultJs {
+        req: AiCompactSessionRequestJs,
+    ) -> AiCompactSessionResultJs {
         self.runtime()
-            .compact_session(data_dir, workspace_root, req_json)
+            .compact_session(data_dir, workspace_root, req)
             .await
     }
 }
@@ -468,9 +504,9 @@ impl DesktopAgentRuntime {
         }
     }
 
-    /// Awaits the next JSON-encoded [`DesktopAgentEvent`] from the active turn, or `None`
+    /// Awaits the next [`AiDesktopEventJs`] from the active turn, or `None`
     /// when the turn finishes and the channel closes.
-    pub async fn next_event_json(&self) -> Option<String> {
+    pub async fn next_event(&self) -> Option<AiDesktopEventJs> {
         let rx = {
             let guard = self.events_rx.lock().unwrap_or_else(|p| p.into_inner());
             guard.as_ref().map(Arc::clone)?
@@ -492,14 +528,16 @@ impl DesktopAgentRuntime {
         &self,
         data_dir: Option<&Path>,
         workspace_root: Option<&Path>,
-    ) -> JsonReportResultJs {
+    ) -> AiSessionListResultJs {
         let Some(dir) = data_dir else {
-            return JsonReportResultJs::err("io", "application data directory unavailable");
+            return AiSessionListResultJs::err("io", "application data directory unavailable");
         };
         let store = SessionStore::new(dir);
         match store.list_sessions(workspace_root) {
-            Ok(list) => ok_json(&list),
-            Err(e) => JsonReportResultJs::err("io", format!("读取会话列表失败：{e}")),
+            Ok(list) => {
+                AiSessionListResultJs::ok(list.into_iter().map(session_summary_to_js).collect())
+            }
+            Err(e) => AiSessionListResultJs::err("io", format!("读取会话列表失败：{e}")),
         }
     }
 
@@ -509,14 +547,23 @@ impl DesktopAgentRuntime {
         workspace_root: Option<&Path>,
         provider_id: Option<&str>,
         model_id: Option<&str>,
-    ) -> JsonReportResultJs {
+    ) -> AiSessionSummaryResultJs {
         let Some(dir) = data_dir else {
-            return JsonReportResultJs::err("io", "application data directory unavailable");
+            return AiSessionSummaryResultJs::err("io", "application data directory unavailable");
         };
         let store = SessionStore::new(dir);
         match store.create_session(workspace_root, provider_id, model_id) {
-            Ok(summary) => ok_json(&summary),
-            Err(e) => JsonReportResultJs::err("io", format!("创建会话失败：{e}")),
+            Ok(header) => AiSessionSummaryResultJs::ok(AiSessionSummaryJs {
+                session_id: header.session_id,
+                bucket_id: header.bucket_id,
+                title: header.title,
+                updated_at: header.created_at.clone(),
+                created_at: header.created_at,
+                message_count: 0,
+                provider_id: header.provider_id,
+                model_id: header.model_id,
+            }),
+            Err(e) => AiSessionSummaryResultJs::err("io", format!("创建会话失败：{e}")),
         }
     }
 
@@ -525,21 +572,27 @@ impl DesktopAgentRuntime {
         data_dir: Option<&Path>,
         workspace_root: Option<&Path>,
         session_id: &str,
-    ) -> JsonReportResultJs {
+    ) -> AiLoadedSessionResultJs {
         let Some(dir) = data_dir else {
-            return JsonReportResultJs::err("io", "application data directory unavailable");
+            return AiLoadedSessionResultJs::err("io", "application data directory unavailable");
         };
         let store = SessionStore::new(dir);
         let bucket = match store.ensure_bucket(workspace_root) {
             Ok(b) => b,
-            Err(e) => return JsonReportResultJs::err("io", format!("定位会话目录失败：{e}")),
+            Err(e) => return AiLoadedSessionResultJs::err("io", format!("定位会话目录失败：{e}")),
         };
         let record = match store.load_session(&bucket, session_id) {
             Ok(r) => r,
-            Err(e) => return JsonReportResultJs::err("io", format!("读取会话失败：{e}")),
+            Err(e) => return AiLoadedSessionResultJs::err("io", format!("读取会话失败：{e}")),
         };
         let blobs = collect_session_blobs(&store, &bucket, &record);
-        ok_json(&LoadedSessionPayload { record, blobs })
+        AiLoadedSessionResultJs::ok(AiLoadedSessionPayloadJs {
+            record: AiSessionRecordJs {
+                summary: session_summary_to_js(record.summary),
+                events: record.events.into_iter().map(session_event_to_js).collect(),
+            },
+            blobs,
+        })
     }
 
     pub fn delete_session(
@@ -547,18 +600,18 @@ impl DesktopAgentRuntime {
         data_dir: Option<&Path>,
         workspace_root: Option<&Path>,
         session_id: &str,
-    ) -> JsonReportResultJs {
+    ) -> AiDeleteSessionResultJs {
         let Some(dir) = data_dir else {
-            return JsonReportResultJs::err("io", "application data directory unavailable");
+            return AiDeleteSessionResultJs::err("io", "application data directory unavailable");
         };
         let store = SessionStore::new(dir);
         let bucket = match store.ensure_bucket(workspace_root) {
             Ok(b) => b,
-            Err(e) => return JsonReportResultJs::err("io", format!("定位会话目录失败：{e}")),
+            Err(e) => return AiDeleteSessionResultJs::err("io", format!("定位会话目录失败：{e}")),
         };
         match store.delete_session(&bucket, session_id) {
-            Ok(()) => ok_json(&serde_json::json!({ "deleted": true })),
-            Err(e) => JsonReportResultJs::err("io", format!("删除会话失败：{e}")),
+            Ok(()) => AiDeleteSessionResultJs::ok(),
+            Err(e) => AiDeleteSessionResultJs::err("io", format!("删除会话失败：{e}")),
         }
     }
 
@@ -566,9 +619,18 @@ impl DesktopAgentRuntime {
         &self,
         data_dir: Option<&Path>,
         workspace_root: Option<&Path>,
-    ) -> JsonReportResultJs {
+    ) -> AiSkillListResultJs {
         let registry = SkillRegistry::discover(workspace_root, data_dir);
-        ok_json(&registry.list())
+        let skills = registry
+            .list()
+            .into_iter()
+            .map(|s| AiSkillSummaryJs {
+                name: s.name,
+                description: s.description,
+                tier: skill_tier_str(s.tier).to_owned(),
+            })
+            .collect();
+        AiSkillListResultJs::ok(skills)
     }
 
     pub fn list_workspace_files(
@@ -577,7 +639,7 @@ impl DesktopAgentRuntime {
         practice_root: Option<&Path>,
         query: &str,
         limit: usize,
-    ) -> JsonReportResultJs {
+    ) -> AiFileListResultJs {
         let q = query.trim().to_lowercase();
         let cap = limit.clamp(1, 50);
         let mut candidates: Vec<(String, std::time::SystemTime)> = Vec::new();
@@ -592,7 +654,7 @@ impl DesktopAgentRuntime {
         candidates.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         candidates.truncate(cap);
         let results: Vec<String> = candidates.into_iter().map(|(path, _)| path).collect();
-        ok_json(&results)
+        AiFileListResultJs::ok(results)
     }
 
     /// Starts an asynchronous streaming turn on the tokio runtime and sets up the event channel.
@@ -603,17 +665,13 @@ impl DesktopAgentRuntime {
         workspace_root: Option<PathBuf>,
         practice_root: Option<PathBuf>,
         fonts: FontOptions,
-        req_json: String,
-    ) -> JsonReportResultJs {
+        req: AiStartTurnRequestJs,
+    ) -> AiStartTurnResultJs {
         let Some((turn_id, cancel, mut reservation)) = self.reserve_active_turn() else {
-            return JsonReportResultJs::err("busy", "当前已有正在执行的 AI 回合");
+            return AiStartTurnResultJs::err("busy", "当前已有正在执行的 AI 回合");
         };
         let Some(dir) = data_dir else {
-            return JsonReportResultJs::err("io", "application data directory unavailable");
-        };
-        let req: StartTurnRequest = match serde_json::from_str(&req_json) {
-            Ok(r) => r,
-            Err(e) => return JsonReportResultJs::err("invalid_input", format!("无效请求：{e}")),
+            return AiStartTurnResultJs::err("io", "application data directory unavailable");
         };
         let session_id = req.session_id.clone();
 
@@ -634,12 +692,12 @@ impl DesktopAgentRuntime {
             Ok(Ok(p)) => p,
             Ok(Err(err_res)) => return err_res,
             Err(e) => {
-                return JsonReportResultJs::err("io", format!("准备 AI 回合失败：{e}"));
+                return AiStartTurnResultJs::err("io", format!("准备 AI 回合失败：{e}"));
             }
         };
 
         if cancel.is_cancelled() {
-            return JsonReportResultJs::err("cancelled", "AI 回合已取消");
+            return AiStartTurnResultJs::err("cancelled", "AI 回合已取消");
         }
 
         let PreparedTurn {
@@ -651,7 +709,7 @@ impl DesktopAgentRuntime {
             executor,
         } = prepared;
 
-        let (tx, rx) = mpsc::unbounded_channel::<String>();
+        let (tx, rx) = mpsc::unbounded_channel::<AiDesktopEventJs>();
         let rx_arc: SharedEventReceiver = Arc::new(tokio::sync::Mutex::new(rx));
         {
             let mut rx_slot = self.events_rx.lock().unwrap_or_else(|p| p.into_inner());
@@ -675,10 +733,8 @@ impl DesktopAgentRuntime {
             let res = runtime
                 .runner
                 .run_turn(turn_req, executor, cancel_bg, move |ev| {
-                    if let Some(desktop_ev) = map_stream_event(&sid_cb, ev)
-                        && let Ok(line) = serde_json::to_string(&desktop_ev)
-                    {
-                        let _ = tx_cb.send(line);
+                    if let Some(desktop_ev) = map_stream_event(&sid_cb, ev) {
+                        let _ = tx_cb.send(desktop_ev);
                     }
                 })
                 .await;
@@ -719,28 +775,25 @@ impl DesktopAgentRuntime {
                         }
                     })
                     .await;
-                    let done = DesktopAgentEvent::TurnComplete {
+                    let done = AiDesktopEventJs::TurnComplete {
                         session_id: session_id_bg,
-                        steps_executed: turn_result.steps_executed,
+                        steps_executed: u32::try_from(turn_result.steps_executed)
+                            .unwrap_or(u32::MAX),
                         paused_at_step_limit: turn_result.paused_at_step_limit,
                         cancelled: turn_result.cancelled,
-                        duration_ms,
-                        input_tokens,
-                        output_tokens,
+                        duration_ms: duration_ms as f64,
+                        input_tokens: input_tokens as f64,
+                        output_tokens: output_tokens as f64,
                     };
-                    if let Ok(line) = serde_json::to_string(&done) {
-                        let _ = tx.send(line);
-                    }
+                    let _ = tx.send(done);
                 }
                 Err(e) => {
-                    let err_ev = DesktopAgentEvent::Error {
+                    let err_ev = AiDesktopEventJs::Error {
                         session_id: session_id_bg,
                         code: e.error_code().to_owned(),
                         message: e.to_string(),
                     };
-                    if let Ok(line) = serde_json::to_string(&err_ev) {
-                        let _ = tx.send(line);
-                    }
+                    let _ = tx.send(err_ev);
                 }
             }
         });
@@ -771,11 +824,11 @@ impl DesktopAgentRuntime {
             {
                 *rx_slot = None;
             }
-            return JsonReportResultJs::err("cancelled", "AI 回合已取消");
+            return AiStartTurnResultJs::err("cancelled", "AI 回合已取消");
         }
 
         reservation.disarm();
-        ok_json(&serde_json::json!({ "started": true, "sessionId": session_id }))
+        AiStartTurnResultJs::ok(session_id)
     }
 
     /// Summarizes prior conversation via the active model and appends a `CompactCheckpoint`.
@@ -783,17 +836,16 @@ impl DesktopAgentRuntime {
         &self,
         data_dir: Option<PathBuf>,
         workspace_root: Option<PathBuf>,
-        req_json: String,
-    ) -> JsonReportResultJs {
+        req: AiCompactSessionRequestJs,
+    ) -> AiCompactSessionResultJs {
         if self.is_turn_active() {
-            return JsonReportResultJs::err("busy", "请先等待当前回合完成或停止后再压缩上下文");
+            return AiCompactSessionResultJs::err(
+                "busy",
+                "请先等待当前回合完成或停止后再压缩上下文",
+            );
         }
         let Some(dir) = data_dir else {
-            return JsonReportResultJs::err("io", "application data directory unavailable");
-        };
-        let req: CompactSessionRequest = match serde_json::from_str(&req_json) {
-            Ok(r) => r,
-            Err(e) => return JsonReportResultJs::err("invalid_input", format!("无效请求：{e}")),
+            return AiCompactSessionResultJs::err("io", "application data directory unavailable");
         };
         let session_id = req.session_id.clone();
 
@@ -807,7 +859,7 @@ impl DesktopAgentRuntime {
             Ok(Ok(p)) => p,
             Ok(Err(err_res)) => return err_res,
             Err(e) => {
-                return JsonReportResultJs::err("io", format!("准备压缩会话失败：{e}"));
+                return AiCompactSessionResultJs::err("io", format!("准备压缩会话失败：{e}"));
             }
         };
 
@@ -833,18 +885,21 @@ impl DesktopAgentRuntime {
                 {
                     Ok(Ok(())) => {}
                     Ok(Err(e)) => {
-                        return JsonReportResultJs::err("io", format!("写入压缩检查点失败：{e}"));
+                        return AiCompactSessionResultJs::err(
+                            "io",
+                            format!("写入压缩检查点失败：{e}"),
+                        );
                     }
                     Err(e) => {
-                        return JsonReportResultJs::err("io", format!("写入压缩检查点失败：{e}"));
+                        return AiCompactSessionResultJs::err(
+                            "io",
+                            format!("写入压缩检查点失败：{e}"),
+                        );
                     }
                 }
-                ok_json(&serde_json::json!({
-                    "summary": summary,
-                    "createdAt": created_at,
-                }))
+                AiCompactSessionResultJs::ok(summary, created_at)
             }
-            Err(e) => JsonReportResultJs::err(e.error_code(), e.to_string()),
+            Err(e) => AiCompactSessionResultJs::err(e.error_code(), e.to_string()),
         }
     }
 }
@@ -854,11 +909,11 @@ fn prepare_start_turn(
     workspace_root: Option<PathBuf>,
     practice_root: Option<PathBuf>,
     fonts: FontOptions,
-    req: StartTurnRequest,
+    req: AiStartTurnRequestJs,
     keyring_backend: Option<Arc<dyn KeyringBackend>>,
-) -> Result<PreparedTurn, JsonReportResultJs> {
+) -> Result<PreparedTurn, AiStartTurnResultJs> {
     let ai_cfg = load_ai_config(dir)
-        .map_err(|e| JsonReportResultJs::err("config", format!("读取 ai.toml 失败：{e}")))?;
+        .map_err(|e| AiStartTurnResultJs::err("config", format!("读取 ai.toml 失败：{e}")))?;
     let (client_cfg, vision_enabled, max_tool_steps) = resolve_client_config(
         dir,
         &ai_cfg,
@@ -867,12 +922,12 @@ fn prepare_start_turn(
         req.reasoning_effort.as_deref(),
         keyring_backend,
     )
-    .map_err(|msg| JsonReportResultJs::err("config", msg))?;
+    .map_err(|msg| AiStartTurnResultJs::err("config", msg))?;
 
     let store = SessionStore::new(dir);
     let bucket = store
         .ensure_bucket(workspace_root.as_deref())
-        .map_err(|e| JsonReportResultJs::err("io", format!("初始化会话目录失败：{e}")))?;
+        .map_err(|e| AiStartTurnResultJs::err("io", format!("初始化会话目录失败：{e}")))?;
 
     // Store attached images as content-hashed blobs.
     let mut blob_refs: Vec<BlobRef> = Vec::new();
@@ -885,7 +940,10 @@ fn prepare_start_turn(
         }
     }
 
-    let view_context = req.active_view.and_then(ActiveViewContext::normalized);
+    let view_context = req
+        .active_view
+        .map(active_view_from_js)
+        .and_then(ActiveViewContext::normalized);
 
     // Persist user message (or truncate-and-edit).
     if let Some(edit_id) = req.edit_message_id.as_deref() {
@@ -899,7 +957,7 @@ fn prepare_start_turn(
                 blob_refs,
                 view_context,
             )
-            .map_err(|e| JsonReportResultJs::err("io", format!("编辑历史消息失败：{e}")))?;
+            .map_err(|e| AiStartTurnResultJs::err("io", format!("编辑历史消息失败：{e}")))?;
     } else if let Some(text) = req.user_text.as_deref()
         && (!text.trim().is_empty() || !blob_refs.is_empty())
     {
@@ -912,13 +970,13 @@ fn prepare_start_turn(
         };
         store
             .append_event(&bucket, &req.session_id, &ev)
-            .map_err(|e| JsonReportResultJs::err("io", format!("写入用户消息失败：{e}")))?;
+            .map_err(|e| AiStartTurnResultJs::err("io", format!("写入用户消息失败：{e}")))?;
     }
 
     // Load effective session history and convert to wire messages.
     let record = store
         .load_session(&bucket, &req.session_id)
-        .map_err(|e| JsonReportResultJs::err("io", format!("读取会话失败：{e}")))?;
+        .map_err(|e| AiStartTurnResultJs::err("io", format!("读取会话失败：{e}")))?;
     let history = session_to_messages(&store, &bucket, &record, vision_enabled);
 
     let mode = match req.mode.as_deref() {
@@ -986,11 +1044,11 @@ fn prepare_start_turn(
 fn prepare_compact_session(
     dir: &Path,
     workspace_root: Option<&Path>,
-    req: &CompactSessionRequest,
+    req: &AiCompactSessionRequestJs,
     keyring_backend: Option<Arc<dyn KeyringBackend>>,
-) -> Result<PreparedCompact, JsonReportResultJs> {
+) -> Result<PreparedCompact, AiCompactSessionResultJs> {
     let ai_cfg = load_ai_config(dir)
-        .map_err(|e| JsonReportResultJs::err("config", format!("读取 ai.toml 失败：{e}")))?;
+        .map_err(|e| AiCompactSessionResultJs::err("config", format!("读取 ai.toml 失败：{e}")))?;
     let (client_cfg, vision_enabled, _) = resolve_client_config(
         dir,
         &ai_cfg,
@@ -999,18 +1057,18 @@ fn prepare_compact_session(
         None,
         keyring_backend,
     )
-    .map_err(|msg| JsonReportResultJs::err("config", msg))?;
+    .map_err(|msg| AiCompactSessionResultJs::err("config", msg))?;
 
     let store = SessionStore::new(dir);
     let bucket = store
         .ensure_bucket(workspace_root)
-        .map_err(|e| JsonReportResultJs::err("io", format!("定位会话目录失败：{e}")))?;
+        .map_err(|e| AiCompactSessionResultJs::err("io", format!("定位会话目录失败：{e}")))?;
     let record = store
         .load_session(&bucket, &req.session_id)
-        .map_err(|e| JsonReportResultJs::err("io", format!("读取会话失败：{e}")))?;
+        .map_err(|e| AiCompactSessionResultJs::err("io", format!("读取会话失败：{e}")))?;
     let history = session_to_messages(&store, &bucket, &record, vision_enabled);
     if history.is_empty() {
-        return Err(JsonReportResultJs::err(
+        return Err(AiCompactSessionResultJs::err(
             "invalid_input",
             "当前会话暂无可压缩的历史消息",
         ));
@@ -1021,13 +1079,6 @@ fn prepare_compact_session(
         bucket,
         history,
     })
-}
-
-fn ok_json<T: Serialize>(value: &T) -> JsonReportResultJs {
-    match serde_json::to_string(value) {
-        Ok(json) => JsonReportResultJs::ok(Some(json), None),
-        Err(e) => JsonReportResultJs::err("io", format!("序列化失败：{e}")),
-    }
 }
 
 fn resolve_client_config(
@@ -1317,24 +1368,24 @@ fn truncate_chars(s: &str, max_chars: usize) -> String {
     out
 }
 
-fn map_stream_event(session_id: &str, ev: AgentStreamEvent) -> Option<DesktopAgentEvent> {
+fn map_stream_event(session_id: &str, ev: AgentStreamEvent) -> Option<AiDesktopEventJs> {
     let sid = session_id.to_owned();
     match ev {
-        AgentStreamEvent::ThinkingDelta { text } => Some(DesktopAgentEvent::ThinkingDelta {
+        AgentStreamEvent::ThinkingDelta { text } => Some(AiDesktopEventJs::ThinkingDelta {
             session_id: sid,
             delta: text,
         }),
-        AgentStreamEvent::TextDelta { text } => Some(DesktopAgentEvent::TextDelta {
+        AgentStreamEvent::TextDelta { text } => Some(AiDesktopEventJs::TextDelta {
             session_id: sid,
             delta: text,
         }),
-        AgentStreamEvent::ToolCallStart { id, name } => Some(DesktopAgentEvent::ToolCallStart {
+        AgentStreamEvent::ToolCallStart { id, name } => Some(AiDesktopEventJs::ToolCallStart {
             session_id: sid,
             id,
             name,
         }),
         AgentStreamEvent::ToolCallArgsDelta { id, delta } => {
-            Some(DesktopAgentEvent::ToolCallArgsDelta {
+            Some(AiDesktopEventJs::ToolCallArgsDelta {
                 session_id: sid,
                 id,
                 delta,
@@ -1344,7 +1395,7 @@ fn map_stream_event(session_id: &str, ev: AgentStreamEvent) -> Option<DesktopAge
             id,
             name,
             arguments,
-        } => Some(DesktopAgentEvent::ToolExecStart {
+        } => Some(AiDesktopEventJs::ToolExecStart {
             session_id: sid,
             id,
             name,
@@ -1362,22 +1413,22 @@ fn map_stream_event(session_id: &str, ev: AgentStreamEvent) -> Option<DesktopAge
                 .into_iter()
                 .next()
                 .map(|img| format!("data:{};base64,{}", img.mime_type, img.data_base64));
-            Some(DesktopAgentEvent::ToolExecFinish {
+            Some(AiDesktopEventJs::ToolExecFinish {
                 session_id: sid,
                 id,
                 name,
                 ok,
                 output_text,
-                duration_ms,
+                duration_ms: duration_ms as f64,
                 image_data_uri,
             })
         }
-        AgentStreamEvent::Usage { usage } => Some(DesktopAgentEvent::Usage {
+        AgentStreamEvent::Usage { usage } => Some(AiDesktopEventJs::Usage {
             session_id: sid,
-            input_tokens: usage.input_tokens,
-            output_tokens: usage.output_tokens,
+            input_tokens: usage.input_tokens as f64,
+            output_tokens: usage.output_tokens as f64,
         }),
-        AgentStreamEvent::Error { message } => Some(DesktopAgentEvent::Error {
+        AgentStreamEvent::Error { message } => Some(AiDesktopEventJs::Error {
             session_id: sid,
             code: "unknown".to_owned(),
             message,
@@ -1633,35 +1684,37 @@ mod tests {
         let runtime = DesktopAgentRuntime::new();
         let res = runtime.list_workspace_files(Some(dir.path()), None, "", 20);
         assert!(res.ok);
-        let files: Vec<String> = serde_json::from_str(res.report_json.as_deref().unwrap()).unwrap();
-        assert_eq!(files, vec!["problems/a/statement.md", "older.cpp"]);
+        assert_eq!(res.files, vec!["problems/a/statement.md", "older.cpp"]);
     }
 
     #[test]
-    fn start_turn_request_deserializes_optional_active_view() {
-        let with_view: StartTurnRequest = serde_json::from_str(
-            r#"{
-                "sessionId": "s-1",
-                "userText": "检查一下这道题",
-                "mode": "agent",
-                "activeView": {
-                    "kind": "studio:contest",
-                    "id": "round-1",
-                    "path": "contests/round-1/",
-                    "title": "Round 1",
-                    "problemCode": "C"
-                }
-            }"#,
-        )
-        .unwrap();
-        let ctx = with_view.active_view.unwrap().normalized().unwrap();
+    fn start_turn_request_normalizes_optional_active_view() {
+        let with_view = AiStartTurnRequestJs {
+            session_id: "s-1".into(),
+            user_text: Some("检查一下这道题".into()),
+            mode: Some("agent".into()),
+            active_view: Some(AiActiveViewContextJs {
+                kind: "studio:contest".into(),
+                id: Some("round-1".into()),
+                path: Some("contests/round-1/".into()),
+                title: Some("Round 1".into()),
+                problem_code: Some("C".into()),
+            }),
+            ..Default::default()
+        };
+        let ctx = active_view_from_js(with_view.active_view.unwrap())
+            .normalized()
+            .unwrap();
         assert_eq!(ctx.kind, "studio:contest");
         assert_eq!(ctx.id.as_deref(), Some("round-1"));
         assert_eq!(ctx.path.as_deref(), Some("contests/round-1/"));
         assert_eq!(ctx.problem_code.as_deref(), Some("C"));
 
-        let without_view: StartTurnRequest =
-            serde_json::from_str(r#"{"sessionId": "s-1", "userText": "hello"}"#).unwrap();
+        let without_view = AiStartTurnRequestJs {
+            session_id: "s-1".into(),
+            user_text: Some("hello".into()),
+            ..Default::default()
+        };
         assert!(without_view.active_view.is_none());
     }
 
@@ -2020,10 +2073,12 @@ mod tests {
             // 1. Baseline: running synchronous startup/compact/probe work directly on the single
             // Tokio worker thread stalls the 5ms interval monitor by >= 100ms.
             let (_, baseline_start_lag) = measure_max_tick_lag(async {
-                let req: StartTurnRequest = serde_json::from_str(&format!(
-                    r#"{{"sessionId":"{session_id}","userText":"baseline turn","mode":"agent"}}"#
-                ))
-                .unwrap();
+                let req = AiStartTurnRequestJs {
+                    session_id: session_id.clone(),
+                    user_text: Some("baseline turn".into()),
+                    mode: Some("agent".into()),
+                    ..Default::default()
+                };
                 let res = prepare_start_turn(
                     data_dir.path(),
                     Some(ws_dir.path().to_path_buf()),
@@ -2037,7 +2092,7 @@ mod tests {
             .await;
 
             let (_, baseline_compact_lag) = measure_max_tick_lag(async {
-                let req = CompactSessionRequest {
+                let req = AiCompactSessionRequestJs {
                     session_id: session_id.clone(),
                     provider_id: None,
                     model_id: None,
@@ -2052,18 +2107,16 @@ mod tests {
             })
             .await;
 
-            let probe_req_json = serde_json::json!({
-                "providerId": "mock",
-                "protocol": "chat_completions",
-                "baseUrl": base_url,
-            })
-            .to_string();
+            let probe_req = AiProbeRequestJs {
+                provider_id: "mock".into(),
+                protocol: "chat-completions".into(),
+                base_url: base_url.clone(),
+                ..Default::default()
+            };
             let (_, baseline_probe_lag) = measure_max_tick_lag(async {
-                let req: crate::settings_api::AiProbeRequest =
-                    serde_json::from_str(&probe_req_json).unwrap();
                 let cfg = crate::settings_api::build_probe_client_config_for_test(
                     Some(data_dir.path()),
-                    &req,
+                    &probe_req,
                     Some(Arc::clone(&slow_keyring)),
                 );
                 assert!(cfg.is_ok());
@@ -2099,16 +2152,18 @@ mod tests {
                         Some(ws_dir.path().to_path_buf()),
                         None,
                         FontOptions::default(),
-                        format!(
-                            r#"{{"sessionId":"{session_id}","userText":"async turn","mode":"agent"}}"#
-                        ),
+                        AiStartTurnRequestJs {
+                            session_id: session_id.clone(),
+                            user_text: Some("async turn".into()),
+                            mode: Some("agent".into()),
+                            ..Default::default()
+                        },
                     )
                     .await;
                 assert!(res.ok, "{:?}", res.error);
                 let mut saw_complete = false;
-                while let Some(ev_json) = runtime.next_event_json().await {
-                    let v: serde_json::Value = serde_json::from_str(&ev_json).unwrap();
-                    if v["type"] == "turn_complete" {
+                while let Some(ev) = runtime.next_event().await {
+                    if matches!(ev, AiDesktopEventJs::TurnComplete { .. }) {
                         saw_complete = true;
                         break;
                     }
@@ -2138,7 +2193,11 @@ mod tests {
                     .compact_session(
                         Some(data_dir.path().to_path_buf()),
                         Some(ws_dir.path().to_path_buf()),
-                        format!(r#"{{"sessionId":"{session_id}"}}"#),
+                        AiCompactSessionRequestJs {
+                            session_id: session_id.clone(),
+                            provider_id: None,
+                            model_id: None,
+                        },
                     )
                     .await
             })
@@ -2153,7 +2212,7 @@ mod tests {
             let (conn_res, post_conn_lag) = measure_max_tick_lag(async {
                 crate::settings_api::test_provider_connection_with_keyring(
                     Some(data_dir.path().to_path_buf()),
-                    probe_req_json.clone(),
+                    probe_req.clone(),
                     Some(Arc::clone(&slow_keyring)),
                 )
                 .await
@@ -2164,7 +2223,7 @@ mod tests {
             let (models_res, post_models_lag) = measure_max_tick_lag(async {
                 crate::settings_api::fetch_provider_models_with_keyring(
                     Some(data_dir.path().to_path_buf()),
-                    probe_req_json,
+                    probe_req,
                     Some(Arc::clone(&slow_keyring)),
                 )
                 .await
@@ -2210,7 +2269,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn start_turn_swaps_receiver_without_waiting_for_pending_next_event_json() {
+    async fn start_turn_swaps_receiver_without_waiting_for_pending_next_event() {
         use std::time::Duration;
 
         let data_dir = tempfile::tempdir().unwrap();
@@ -2226,15 +2285,15 @@ mod tests {
         });
         let runtime = Arc::new(DesktopAgentRuntime::with_keyring_backend(fast_keyring));
 
-        // Install an open prior channel and hold a pending next_event_json() read on it.
-        let (old_tx, old_rx) = mpsc::unbounded_channel::<String>();
+        // Install an open prior channel and hold a pending next_event() read on it.
+        let (old_tx, old_rx) = mpsc::unbounded_channel::<AiDesktopEventJs>();
         {
             let mut slot = runtime.events_rx.lock().unwrap();
             *slot = Some(Arc::new(tokio::sync::Mutex::new(old_rx)));
         }
 
         let rt_reader = Arc::clone(&runtime);
-        let old_reader = tokio::spawn(async move { rt_reader.next_event_json().await });
+        let old_reader = tokio::spawn(async move { rt_reader.next_event().await });
         // Yield so old_reader acquires the inner receiver lock and suspends at recv().await.
         tokio::time::sleep(Duration::from_millis(15)).await;
 
@@ -2246,11 +2305,16 @@ mod tests {
                 Some(ws_dir.path().to_path_buf()),
                 None,
                 FontOptions::default(),
-                format!(r#"{{"sessionId":"{session_id}","userText":"new turn","mode":"agent"}}"#),
+                AiStartTurnRequestJs {
+                    session_id: session_id.clone(),
+                    user_text: Some("new turn".into()),
+                    mode: Some("agent".into()),
+                    ..Default::default()
+                },
             ),
         )
         .await
-        .expect("start_turn must not block on pending next_event_json");
+        .expect("start_turn must not block on pending next_event");
         assert!(start_res.ok, "{:?}", start_res.error);
 
         // Close the old channel so old_reader wakes up with None; it must NOT clear the new slot.
@@ -2259,13 +2323,11 @@ mod tests {
 
         // The new turn's receiver must remain installed and deliver events through TurnComplete.
         let mut saw_complete = false;
-        while let Some(line) =
-            tokio::time::timeout(Duration::from_secs(2), runtime.next_event_json())
-                .await
-                .expect("new receiver should deliver events")
+        while let Some(ev) = tokio::time::timeout(Duration::from_secs(2), runtime.next_event())
+            .await
+            .expect("new receiver should deliver events")
         {
-            let v: serde_json::Value = serde_json::from_str(&line).unwrap();
-            if v["type"] == "turn_complete" {
+            if matches!(ev, AiDesktopEventJs::TurnComplete { .. }) {
                 saw_complete = true;
                 break;
             }
@@ -2311,7 +2373,12 @@ mod tests {
                 Some(w1),
                 None,
                 FontOptions::default(),
-                r#"{"sessionId":"missing-session","userText":"hi","mode":"agent"}"#.to_owned(),
+                AiStartTurnRequestJs {
+                    session_id: "missing-session".into(),
+                    user_text: Some("hi".into()),
+                    mode: Some("agent".into()),
+                    ..Default::default()
+                },
             )
             .await
         });
@@ -2329,7 +2396,12 @@ mod tests {
                 Some(ws_dir.path().to_path_buf()),
                 None,
                 FontOptions::default(),
-                format!(r#"{{"sessionId":"{session_id}","userText":"second","mode":"agent"}}"#),
+                AiStartTurnRequestJs {
+                    session_id: session_id.clone(),
+                    user_text: Some("second".into()),
+                    mode: Some("agent".into()),
+                    ..Default::default()
+                },
             )
             .await;
         assert!(!second_res.ok);
@@ -2362,7 +2434,12 @@ mod tests {
                 Some(w2),
                 None,
                 FontOptions::default(),
-                format!(r#"{{"sessionId":"{sid2}","userText":"will cancel","mode":"agent"}}"#),
+                AiStartTurnRequestJs {
+                    session_id: sid2,
+                    user_text: Some("will cancel".into()),
+                    mode: Some("agent".into()),
+                    ..Default::default()
+                },
             )
             .await
         });
@@ -2392,13 +2469,16 @@ mod tests {
                 Some(ws_dir.path().to_path_buf()),
                 None,
                 FontOptions::default(),
-                format!(
-                    r#"{{"sessionId":"{session_id}","userText":"after recovery","mode":"agent"}}"#
-                ),
+                AiStartTurnRequestJs {
+                    session_id,
+                    user_text: Some("after recovery".into()),
+                    mode: Some("agent".into()),
+                    ..Default::default()
+                },
             )
             .await;
         assert!(ok_res.ok, "{:?}", ok_res.error);
-        while runtime3.next_event_json().await.is_some() {}
+        while runtime3.next_event().await.is_some() {}
 
         server_handle.abort();
     }

@@ -1,6 +1,22 @@
 // Shared TypeScript types, pure helpers, and native bridge for Phase 12B AI settings.
 
-import type { ActionResult, JsonReportResultJs } from "xcpc-workstation/native";
+import type {
+  ActionResult,
+  AiConfigJs,
+  AiConnectionTestResponseJs,
+  AiConnectionTestResultJs,
+  AiFetchedModelJs,
+  AiFetchModelsResultJs,
+  AiModelConfigJs,
+  AiProbeRequestJs,
+  AiProviderConfigJs,
+  AiProviderCredentialStatusJs,
+  AiProviderPresetJs,
+  AiSetApiKeyResponseJs,
+  AiSetApiKeyResultJs,
+  AiSettingsResultJs,
+  AiSettingsSnapshotJs,
+} from "xcpc-workstation/native";
 
 export type AiWireProtocol = "chat-completions" | "responses";
 
@@ -14,107 +30,33 @@ export const REASONING_EFFORTS: readonly AiReasoningEffort[] = [
   "high",
 ];
 
-export interface AiModelConfig {
-  id: string;
-  name: string;
-  vision: boolean;
-  reasoning_effort?: AiReasoningEffort;
-}
-
-export interface AiProviderConfig {
-  id: string;
-  name: string;
-  protocol: AiWireProtocol;
-  base_url: string;
-  api_key_env?: string;
-  headers?: Record<string, string>;
-  temperature?: number;
-  models: AiModelConfig[];
-}
-
-export interface AiConfig {
-  default_provider?: string;
-  default_model?: string;
-  max_tool_steps: number;
-  proxy?: string;
-  providers: AiProviderConfig[];
-}
-
-export interface ProviderCredentialStatus {
-  hasApiKey: boolean;
-  source: "env" | "keyring" | "fallback_file" | "none";
-}
-
-export interface ProviderPreset {
-  id: string;
-  name: string;
-  protocol: AiWireProtocol;
-  base_url: string;
-  requires_api_key: boolean;
-}
-
-export interface AiSettingsSnapshot {
-  config: AiConfig;
-  configPath: string;
-  credentials: Record<string, ProviderCredentialStatus>;
-  fallbackCredentialsPath: string;
-  usingFallbackCredentials: boolean;
-  presets: ProviderPreset[];
-}
-
-export interface AiSetApiKeyResponse {
-  providerId: string;
-  hasApiKey: boolean;
-  backend: "keyring" | "fallback_file" | "none";
-  fallbackPath?: string;
-}
-
-export interface AiProbeRequest {
-  providerId: string;
-  protocol: AiWireProtocol;
-  baseUrl: string;
-  apiKeyOverride?: string;
-  apiKeyEnv?: string;
-  proxy?: string;
-  headers?: Record<string, string>;
-}
-
-export interface AiConnectionTestResponse {
-  ok: boolean;
-  status?: number;
-  latencyMs: number;
-  modelCount?: number;
-  errorCode?: string;
-  error?: string;
-}
-
-export interface AiFetchedModel {
-  id: string;
-  name: string;
-  ownedBy?: string;
-  vision: boolean;
-}
-
-export interface AiFetchModelsResponse {
-  models: AiFetchedModel[];
-}
+export type AiModelConfig = AiModelConfigJs;
+export type AiProviderConfig = AiProviderConfigJs;
+export type AiConfig = AiConfigJs;
+export type ProviderCredentialStatus = AiProviderCredentialStatusJs;
+export type ProviderPreset = AiProviderPresetJs;
+export type AiSettingsSnapshot = AiSettingsSnapshotJs;
+export type AiSetApiKeyResponse = AiSetApiKeyResponseJs;
+export type AiProbeRequest = AiProbeRequestJs;
+export type AiConnectionTestResponse = AiConnectionTestResponseJs;
+export type AiFetchedModel = AiFetchedModelJs;
 
 export interface AiSettingsBridge {
-  getSettings(): Promise<JsonReportResultJs>;
-  saveConfig(configJson: string): Promise<JsonReportResultJs>;
-  setApiKey(providerId: string, apiKey: string): Promise<JsonReportResultJs>;
-  testConnection(reqJson: string): Promise<JsonReportResultJs>;
-  fetchModels(reqJson: string): Promise<JsonReportResultJs>;
+  getSettings(): Promise<AiSettingsResultJs>;
+  saveConfig(config: AiConfigJs): Promise<AiSettingsResultJs>;
+  setApiKey(providerId: string, apiKey: string): Promise<AiSetApiKeyResultJs>;
+  testConnection(req: AiProbeRequestJs): Promise<AiConnectionTestResultJs>;
+  fetchModels(req: AiProbeRequestJs): Promise<AiFetchModelsResultJs>;
   openConfigFile(): Promise<ActionResult>;
 }
 
 export const FALLBACK_PRESETS: readonly ProviderPreset[] = [
-  { id: "openai", name: "OpenAI", protocol: "responses", base_url: "https://api.openai.com/v1", requires_api_key: true },
-  { id: "deepseek", name: "DeepSeek", protocol: "chat-completions", base_url: "https://api.deepseek.com/v1", requires_api_key: true },
-  { id: "openrouter", name: "OpenRouter", protocol: "chat-completions", base_url: "https://openrouter.ai/api/v1", requires_api_key: true },
-  { id: "siliconflow", name: "SiliconFlow", protocol: "chat-completions", base_url: "https://api.siliconflow.cn/v1", requires_api_key: true },
-  { id: "ollama", name: "Ollama", protocol: "chat-completions", base_url: "http://127.0.0.1:11434/v1", requires_api_key: false },
-  { id: "custom", name: "Custom", protocol: "chat-completions", base_url: "", requires_api_key: true },
+  { id: "openai", name: "OpenAI", protocol: "responses", baseUrl: "https://api.openai.com/v1", requiresApiKey: true },
+  { id: "deepseek", name: "DeepSeek", protocol: "chat-completions", baseUrl: "https://api.deepseek.com/v1", requiresApiKey: true },
+  { id: "openrouter", name: "OpenRouter", protocol: "chat-completions", baseUrl: "https://openrouter.ai/api/v1", requiresApiKey: true },
+  { id: "siliconflow", name: "SiliconFlow", protocol: "chat-completions", baseUrl: "https://api.siliconflow.cn/v1", requiresApiKey: true },
+  { id: "ollama", name: "Ollama", protocol: "chat-completions", baseUrl: "http://127.0.0.1:11434/v1", requiresApiKey: false },
+  { id: "custom", name: "Custom", protocol: "chat-completions", baseUrl: "", requiresApiKey: true },
 ];
 
 /** Heuristic matching `xcpc_agent::config::infer_vision_support` for instant UI pre-fill. */
@@ -170,7 +112,7 @@ export function createProviderFromPreset(
     id,
     name,
     protocol: preset.protocol,
-    base_url: preset.base_url,
+    baseUrl: preset.baseUrl,
     models: [],
   };
 }
@@ -186,9 +128,9 @@ export interface FlattenedModelOption {
 /** Normalizes a deserialized `AiConfig` so `providers` and each `provider.models` are always arrays. */
 export function normalizeAiConfig(raw: Partial<AiConfig> | undefined): AiConfig {
   return {
-    default_provider: raw?.default_provider,
-    default_model: raw?.default_model,
-    max_tool_steps: raw?.max_tool_steps && raw.max_tool_steps > 0 ? raw.max_tool_steps : 25,
+    defaultProvider: raw?.defaultProvider,
+    defaultModel: raw?.defaultModel,
+    maxToolSteps: raw?.maxToolSteps && raw.maxToolSteps > 0 ? raw.maxToolSteps : 25,
     proxy: raw?.proxy,
     providers: Array.isArray(raw?.providers)
       ? raw.providers.map((p) => ({
@@ -233,23 +175,8 @@ export function mergeFetchedModels(
       id,
       name: item.name.trim() || id,
       vision: item.vision,
-      reasoning_effort: "default",
+      reasoningEffort: "default",
     });
   }
   return next;
-}
-
-/** Safely parses `JsonReportResultJs.reportJson`. */
-export function parseAiReport<T>(res: JsonReportResultJs): { ok: true; data: T } | { ok: false; error: string } {
-  if (!res.ok) {
-    return { ok: false, error: res.error || res.code || "操作失败" };
-  }
-  if (!res.reportJson) {
-    return { ok: false, error: "empty response" };
-  }
-  try {
-    return { ok: true, data: JSON.parse(res.reportJson) as T };
-  } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : String(e) };
-  }
 }

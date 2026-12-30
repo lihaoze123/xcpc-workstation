@@ -1892,17 +1892,20 @@ impl State {
         self.invalidate_cache();
     }
 
-    pub fn plugin_list_tools(&self) -> JsonReportResultJs {
+    pub fn plugin_list_tools(&self) -> crate::plugin_tools_types::PluginToolsListResultJs {
         let dir = match self.effective_data_dir() {
             Ok(d) => d,
-            Err(err) => return JsonReportResultJs::err("data_dir", err),
+            Err(err) => {
+                return crate::plugin_tools_types::PluginToolsListResultJs::err("data_dir", err);
+            }
         };
         let pm = PluginManager::new(&dir);
-        let tools = pm.list_tools();
-        match serde_json::to_string(&tools) {
-            Ok(json) => JsonReportResultJs::ok(Some(json), None),
-            Err(err) => JsonReportResultJs::err("serialize", err.to_string()),
-        }
+        let tools = pm
+            .list_tools()
+            .into_iter()
+            .map(crate::plugin_tools_types::PluginToolGroupJs::from)
+            .collect();
+        crate::plugin_tools_types::PluginToolsListResultJs::ok(tools)
     }
 
     pub fn plugin_run_tool(
@@ -2443,10 +2446,15 @@ impl State {
         }
     }
 
-    pub fn plugin_list_commands(&self, context: Option<String>) -> JsonReportResultJs {
+    pub fn plugin_list_commands(
+        &self,
+        context: Option<String>,
+    ) -> crate::plugin_tools_types::PluginCommandsListResultJs {
         let dir = match self.effective_data_dir() {
             Ok(d) => d,
-            Err(err) => return JsonReportResultJs::err("data_dir", err),
+            Err(err) => {
+                return crate::plugin_tools_types::PluginCommandsListResultJs::err("data_dir", err);
+            }
         };
         let parsed_ctx = match context.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             None => None,
@@ -2454,18 +2462,19 @@ impl State {
             Some("problem") => Some(CommandContext::Problem),
             Some("contest") => Some(CommandContext::Contest),
             Some(other) => {
-                return JsonReportResultJs::err(
+                return crate::plugin_tools_types::PluginCommandsListResultJs::err(
                     "invalid",
                     format!("unknown command context '{other}'"),
                 );
             }
         };
         let pm = PluginManager::new(&dir);
-        let commands = pm.list_commands(parsed_ctx);
-        match serde_json::to_string(&commands) {
-            Ok(json) => JsonReportResultJs::ok(Some(json), None),
-            Err(err) => JsonReportResultJs::err("serialize", err.to_string()),
-        }
+        let commands = pm
+            .list_commands(parsed_ctx)
+            .into_iter()
+            .map(crate::plugin_tools_types::RegisteredPluginCommandJs::from)
+            .collect();
+        crate::plugin_tools_types::PluginCommandsListResultJs::ok(commands)
     }
 
     pub fn plugin_run_command(
@@ -2504,17 +2513,22 @@ impl State {
         }
     }
 
-    pub fn plugin_list_importers(&self) -> JsonReportResultJs {
+    pub fn plugin_list_importers(&self) -> crate::plugin_tools_types::PluginImportersListResultJs {
         let dir = match self.effective_data_dir() {
             Ok(d) => d,
-            Err(err) => return JsonReportResultJs::err("data_dir", err),
+            Err(err) => {
+                return crate::plugin_tools_types::PluginImportersListResultJs::err(
+                    "data_dir", err,
+                );
+            }
         };
         let pm = PluginManager::new(&dir);
-        let list = pm.list_importers();
-        match serde_json::to_string(&list) {
-            Ok(json) => JsonReportResultJs::ok(Some(json), None),
-            Err(err) => JsonReportResultJs::err("serialize", err.to_string()),
-        }
+        let list = pm
+            .list_importers()
+            .into_iter()
+            .map(crate::plugin_tools_types::RegisteredImporterJs::from)
+            .collect();
+        crate::plugin_tools_types::PluginImportersListResultJs::ok(list)
     }
 
     pub fn plugin_importer_extensions(&self, plugin_id: &str, importer_id: &str) -> Vec<String> {
@@ -2604,17 +2618,22 @@ impl State {
         }
     }
 
-    pub fn plugin_list_exporters(&self) -> JsonReportResultJs {
+    pub fn plugin_list_exporters(&self) -> crate::plugin_tools_types::PluginExportersListResultJs {
         let dir = match self.effective_data_dir() {
             Ok(d) => d,
-            Err(err) => return JsonReportResultJs::err("data_dir", err),
+            Err(err) => {
+                return crate::plugin_tools_types::PluginExportersListResultJs::err(
+                    "data_dir", err,
+                );
+            }
         };
         let pm = PluginManager::new(&dir);
-        let list = pm.list_exporters();
-        match serde_json::to_string(&list) {
-            Ok(json) => JsonReportResultJs::ok(Some(json), None),
-            Err(err) => JsonReportResultJs::err("serialize", err.to_string()),
-        }
+        let list = pm
+            .list_exporters()
+            .into_iter()
+            .map(crate::plugin_tools_types::RegisteredExporterJs::from)
+            .collect();
+        crate::plugin_tools_types::PluginExportersListResultJs::ok(list)
     }
 
     pub fn plugin_run_exporter(

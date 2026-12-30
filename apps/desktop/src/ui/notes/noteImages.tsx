@@ -2,9 +2,9 @@
 // and fullscreen split-pane live preview.
 
 import { colorScheme, computed, Image, openUrl, View, type JSX } from "nsh";
-import { TextView, type TextViewImage } from "nsh/base";
+import { TextView, type TextViewDocument, type TextViewImage } from "nsh/base";
+import type { FeedRenderDocJs } from "xcpc-workstation/native";
 import { isSafeExternalUrl } from "../info/infoLogic";
-import type { FeedRenderDoc } from "../info/types";
 import { READER_TEXT_CLASSES, READER_TEXT_STYLES } from "../markdown";
 import { MissingImage, naturalSize } from "../info/WikiReader";
 import { RADIUS, SPACE } from "../tokens";
@@ -62,12 +62,12 @@ export function renderNoteImage(image: TextViewImage, maxWidth = DEFAULT_MAX_W):
  *   canvases receive non-zero layout frames.
  */
 export function NoteMarkdownView(props: {
-  doc: () => FeedRenderDoc;
+  doc: () => FeedRenderDocJs;
   maxWidth?: number;
   renderKey?: () => string;
 }) {
-  const blocks = computed(() => props.doc().blocks);
-  const footnotes = computed(() => props.doc().footnotes ?? []);
+  const blocks = computed(() => props.doc().blocks as TextViewDocument["blocks"]);
+  const footnotes = computed(() => (props.doc().footnotes ?? []) as NonNullable<TextViewDocument["footnotes"]>);
   const keyList = computed(() => [props.renderKey ? props.renderKey() : colorScheme()]);
 
   return (

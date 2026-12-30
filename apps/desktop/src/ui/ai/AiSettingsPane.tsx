@@ -32,15 +32,12 @@ import {
   inferVisionSupport,
   mergeFetchedModels,
   normalizeAiConfig,
-  parseAiReport,
   type AiConfig,
   type AiConnectionTestResponse,
   type AiFetchedModel,
-  type AiFetchModelsResponse,
   type AiModelConfig,
   type AiProbeRequest,
   type AiProviderConfig,
-  type AiSetApiKeyResponse,
   type AiSettingsBridge,
   type AiSettingsSnapshot,
   type ProviderCredentialStatus,
@@ -52,10 +49,10 @@ const INPUT_CLASS =
 
 const DEFAULT_BRIDGE: AiSettingsBridge = {
   getSettings: () => preview.aiGetSettingsAsync(),
-  saveConfig: (json) => preview.aiSaveConfigAsync(json),
+  saveConfig: (cfg) => preview.aiSaveConfigAsync(cfg),
   setApiKey: (providerId, apiKey) => preview.aiSetApiKeyAsync(providerId, apiKey),
-  testConnection: (reqJson) => preview.aiTestConnectionAsync(reqJson),
-  fetchModels: (reqJson) => preview.aiFetchModelsAsync(reqJson),
+  testConnection: (req) => preview.aiTestConnectionAsync(req),
+  fetchModels: (req) => preview.aiFetchModelsAsync(req),
   openConfigFile: () => preview.openAiConfigFile(),
 };
 
@@ -167,16 +164,15 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
     loadError.set(undefined);
     try {
       const res = await bridge.getSettings();
-      const parsed = parseAiReport<AiSettingsSnapshot>(res);
-      if (!parsed.ok) {
-        loadError.set(parsed.error);
+      if (!res.ok || !res.snapshot) {
+        loadError.set(res.error || res.code || "操作失败");
         return;
       }
       const normalized: AiSettingsSnapshot = {
-        ...parsed.data,
-        config: normalizeAiConfig(parsed.data.config),
-        credentials: parsed.data.credentials ?? {},
-        presets: Array.isArray(parsed.data.presets) ? parsed.data.presets : [],
+        ...res.snapshot,
+        config: normalizeAiConfig(res.snapshot.config),
+        credentials: res.snapshot.credentials ?? {},
+        presets: Array.isArray(res.snapshot.presets) ? res.snapshot.presets : [],
       };
       snapshot.set(normalized);
       proxyDraft.set(normalized.config.proxy ?? "");
@@ -202,7 +198,7 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
   const config = computed<AiConfig>(() => {
     return (
       snapshot()?.config ?? {
-        max_tool_steps: 25,
+        maxToolSteps: 25,
         providers: [],
       }
     );
@@ -217,11 +213,11 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
 
   const activeDefaultLabel = computed(() => {
     const cfg = config();
-    if (!cfg.default_provider || !cfg.default_model) return t("settings.ai.defaultModelNone");
+    if (!cfg.defaultProvider || !cfg.defaultModel) return t("settings.ai.defaultModelNone");
     const found = allModels().find(
-      (m) => m.providerId === cfg.default_provider && m.modelId === cfg.default_model,
+      (m) => m.providerId === cfg.defaultProvider && m.modelId === cfg.defaultModel,
     );
-    return found ? `${found.modelName} (${found.providerName})` : cfg.default_model;
+    return found ? `${found.modelName} (${found.providerName})` : cfg.defaultModel;
   });
 
   async function persistConfig(next: AiConfig) {
@@ -230,18 +226,17 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
       snapshot.set({ ...prev, config: next });
     }
     try {
-      const res = await bridge.saveConfig(JSON.stringify(next));
-      const parsed = parseAiReport<AiSettingsSnapshot>(res);
-      if (!parsed.ok) {
+      const res = await bridge.saveConfig(next);
+      if (!res.ok || !res.snapshot) {
         if (prev) snapshot.set(prev);
-        showErrorToast(parsed);
+        showErrorToast(res);
         return;
       }
       const normalized: AiSettingsSnapshot = {
-        ...parsed.data,
-        config: normalizeAiConfig(parsed.data.config),
-        credentials: parsed.data.credentials ?? {},
-        presets: Array.isArray(parsed.data.presets) ? parsed.data.presets : [],
+        ...res.snapshot,
+        config: normalizeAiConfig(res.snapshot.config),
+        credentials: res.snapshot.credentials ?? {},
+        presets: Array.isArray(res.snapshot.presets) ? res.snapshot.presets : [],
       };
       snapshot.set(normalized);
       proxyDraft.set(normalized.config.proxy ?? "");
@@ -271,14 +266,15 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
     const preset = presets().find((p) => p.id === presetId);
     if (!preset) return;
     mutateConfig((cfg) => {
+      const currentProviders = cfg.providers ?? [];
       const created = createProviderFromPreset(
         preset,
-        cfg.providers,
+        currentProviders,
         preset.id === "custom" ? t("settings.ai.preset.custom") : undefined,
       );
       return {
         ...cfg,
-        providers: [...cfg.providers, created],
+        providers: [...currentProviders, created],
       };
     });
   }
@@ -286,18 +282,18 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
   function updateProvider(providerId: string, patch: Partial<AiProviderConfig>) {
     mutateConfig((cfg) => ({
       ...cfg,
-      providers: cfg.providers.map((p) => (p.id === providerId ? { ...p, ...patch } : p)),
+      providers: (cfg.providers ?? []).map((p) => (p.id === providerId ? { ...p, ...patch } : p)),
     }));
   }
 
   function removeProvider(providerId: string) {
     mutateConfig((cfg) => {
-      const providers = cfg.providers.filter((p) => p.id !== providerId);
-      const clearedDefault = cfg.default_provider === providerId;
+      const providers = (cfg.providers ?? []).filter((p) => p.id !== providerId);
+      const clearedDefault = cfg.defaultProvider === providerId;
       return {
         ...cfg,
-        default_provider: clearedDefault ? undefined : cfg.default_provider,
-        default_model: clearedDefault ? undefined : cfg.default_model,
+        defaultProvider: clearedDefault ? undefined : cfg.defaultProvider,
+        defaultModel: clearedDefault ? undefined : cfg.defaultModel,
         providers,
       };
     });
@@ -309,9 +305,8 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
     keyErrors.set({ ...keyErrors(), [providerId]: "" });
     try {
       const res = await bridge.setApiKey(providerId, trimmed);
-      const parsed = parseAiReport<AiSetApiKeyResponse>(res);
-      if (!parsed.ok) {
-        keyErrors.set({ ...keyErrors(), [providerId]: parsed.error });
+      if (!res.ok || !res.data) {
+        keyErrors.set({ ...keyErrors(), [providerId]: res.error || res.code || "操作失败" });
         return;
       }
       keyDrafts.set({ ...keyDrafts(), [providerId]: "" });
@@ -320,15 +315,15 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
         const nextCreds = {
           ...prev.credentials,
           [providerId]: {
-            hasApiKey: parsed.data.hasApiKey,
-            source: parsed.data.backend,
+            hasApiKey: res.data.hasApiKey,
+            source: res.data.backend,
           },
         };
         snapshot.set({
           ...prev,
           credentials: nextCreds,
           usingFallbackCredentials:
-            prev.usingFallbackCredentials || parsed.data.backend === "fallback_file",
+            prev.usingFallbackCredentials || res.data.backend === "fallback_file",
         });
       }
       // Auto-commit on blur is silent on success (B2); updated placeholder is the confirmation.
@@ -345,9 +340,8 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
     keyErrors.set({ ...keyErrors(), [providerId]: "" });
     try {
       const res = await bridge.setApiKey(providerId, "");
-      const parsed = parseAiReport<AiSetApiKeyResponse>(res);
-      if (!parsed.ok) {
-        keyErrors.set({ ...keyErrors(), [providerId]: parsed.error });
+      if (!res.ok) {
+        keyErrors.set({ ...keyErrors(), [providerId]: res.error || res.code || "操作失败" });
         return;
       }
       keyDrafts.set({ ...keyDrafts(), [providerId]: "" });
@@ -355,7 +349,7 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
       if (prev) {
         const nextCreds = {
           ...prev.credentials,
-          [providerId]: { hasApiKey: false, source: "none" as const },
+          [providerId]: { hasApiKey: false, source: "none" },
         };
         const stillFallback = Object.values(nextCreds).some((c) => c.source === "fallback_file");
         snapshot.set({
@@ -378,9 +372,9 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
     return {
       providerId: provider.id,
       protocol: provider.protocol,
-      baseUrl: provider.base_url,
+      baseUrl: provider.baseUrl,
       apiKeyOverride: draftKey || undefined,
-      apiKeyEnv: provider.api_key_env,
+      apiKeyEnv: provider.apiKeyEnv,
       proxy: proxyDraft().trim() || config().proxy,
       headers: provider.headers,
     };
@@ -389,18 +383,17 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
   async function runConnectionTest(provider: AiProviderConfig) {
     probeStates.set({ ...probeStates(), [provider.id]: { busy: true } });
     try {
-      const res = await bridge.testConnection(JSON.stringify(buildProbeRequest(provider)));
-      const parsed = parseAiReport<AiConnectionTestResponse>(res);
-      if (!parsed.ok) {
+      const res = await bridge.testConnection(buildProbeRequest(provider));
+      if (!res.ok || !res.data) {
         probeStates.set({
           ...probeStates(),
-          [provider.id]: { busy: false, error: parsed.error },
+          [provider.id]: { busy: false, error: res.error || res.code || "操作失败" },
         });
         return;
       }
       probeStates.set({
         ...probeStates(),
-        [provider.id]: { busy: false, result: parsed.data },
+        [provider.id]: { busy: false, result: res.data },
       });
     } catch (e) {
       probeStates.set({
@@ -413,10 +406,9 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
   async function runFetchModels(provider: AiProviderConfig) {
     fetchingProviderId.set(provider.id);
     try {
-      const res = await bridge.fetchModels(JSON.stringify(buildProbeRequest(provider)));
-      const parsed = parseAiReport<AiFetchModelsResponse>(res);
-      if (!parsed.ok) {
-        showErrorToast(parsed);
+      const res = await bridge.fetchModels(buildProbeRequest(provider));
+      if (!res.ok) {
+        showErrorToast(res);
         return;
       }
       fetchFilter.set("");
@@ -424,8 +416,8 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
       fetchModal.set({
         providerId: provider.id,
         providerName: provider.name || provider.id,
-        models: parsed.data.models,
-        existingIds: new Set(provider.models.map((m) => m.id)),
+        models: res.models ?? [],
+        existingIds: new Set((provider.models ?? []).map((m) => m.id)),
       });
     } catch (e) {
       showErrorToast(e);
@@ -437,7 +429,7 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
   function addManualModel(provider: AiProviderConfig) {
     const raw = (manualModelDrafts()[provider.id] ?? "").trim();
     if (!raw) return;
-    if (provider.models.some((m) => m.id === raw)) {
+    if ((provider.models ?? []).some((m) => m.id === raw)) {
       manualModelDrafts.set({ ...manualModelDrafts(), [provider.id]: "" });
       return;
     }
@@ -445,18 +437,18 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
       id: raw,
       name: raw,
       vision: inferVisionSupport(raw),
-      reasoning_effort: "default",
+      reasoningEffort: "default",
     };
     manualModelDrafts.set({ ...manualModelDrafts(), [provider.id]: "" });
     mutateConfig((cfg) => {
-      const nextProviders = cfg.providers.map((p) =>
-        p.id === provider.id ? { ...p, models: [...p.models, nextModel] } : p,
+      const nextProviders = (cfg.providers ?? []).map((p) =>
+        p.id === provider.id ? { ...p, models: [...(p.models ?? []), nextModel] } : p,
       );
-      const shouldSetDefault = !cfg.default_provider || !cfg.default_model;
+      const shouldSetDefault = !cfg.defaultProvider || !cfg.defaultModel;
       return {
         ...cfg,
-        default_provider: shouldSetDefault ? provider.id : cfg.default_provider,
-        default_model: shouldSetDefault ? nextModel.id : cfg.default_model,
+        defaultProvider: shouldSetDefault ? provider.id : cfg.defaultProvider,
+        defaultModel: shouldSetDefault ? nextModel.id : cfg.defaultModel,
         providers: nextProviders,
       };
     });
@@ -465,11 +457,11 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
   function updateModel(providerId: string, modelId: string, patch: Partial<AiModelConfig>) {
     mutateConfig((cfg) => ({
       ...cfg,
-      providers: cfg.providers.map((p) =>
+      providers: (cfg.providers ?? []).map((p) =>
         p.id === providerId
           ? {
               ...p,
-              models: p.models.map((m) => (m.id === modelId ? { ...m, ...patch } : m)),
+              models: (p.models ?? []).map((m) => (m.id === modelId ? { ...m, ...patch } : m)),
             }
           : p,
       ),
@@ -479,14 +471,14 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
   function removeModel(providerId: string, modelId: string) {
     mutateConfig((cfg) => {
       const clearedDefault =
-        cfg.default_provider === providerId && cfg.default_model === modelId;
+        cfg.defaultProvider === providerId && cfg.defaultModel === modelId;
       return {
         ...cfg,
-        default_provider: clearedDefault ? undefined : cfg.default_provider,
-        default_model: clearedDefault ? undefined : cfg.default_model,
-        providers: cfg.providers.map((p) =>
+        defaultProvider: clearedDefault ? undefined : cfg.defaultProvider,
+        defaultModel: clearedDefault ? undefined : cfg.defaultModel,
+        providers: (cfg.providers ?? []).map((p) =>
           p.id === providerId
-            ? { ...p, models: p.models.filter((m) => m.id !== modelId) }
+            ? { ...p, models: (p.models ?? []).filter((m) => m.id !== modelId) }
             : p,
         ),
       };
@@ -502,16 +494,16 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
       return;
     }
     mutateConfig((cfg) => {
-      const nextProviders = cfg.providers.map((p) =>
+      const nextProviders = (cfg.providers ?? []).map((p) =>
         p.id === modal.providerId
-          ? { ...p, models: mergeFetchedModels(p.models, picked) }
+          ? { ...p, models: mergeFetchedModels(p.models ?? [], picked) }
           : p,
       );
-      const shouldSetDefault = !cfg.default_provider || !cfg.default_model;
+      const shouldSetDefault = !cfg.defaultProvider || !cfg.defaultModel;
       return {
         ...cfg,
-        default_provider: shouldSetDefault ? modal.providerId : cfg.default_provider,
-        default_model: shouldSetDefault ? picked[0]!.id : cfg.default_model,
+        defaultProvider: shouldSetDefault ? modal.providerId : cfg.defaultProvider,
+        defaultModel: shouldSetDefault ? picked[0]!.id : cfg.defaultModel,
         providers: nextProviders,
       };
     });
@@ -531,7 +523,7 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
       {
         id: "__none__",
         label: t("settings.ai.defaultModelNone"),
-        checked: !config().default_provider || !config().default_model,
+        checked: !config().defaultProvider || !config().defaultModel,
       },
     ];
     for (const m of items) {
@@ -539,7 +531,7 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
         id: m.key,
         label: `${m.modelName} (${m.providerName})`,
         checked:
-          config().default_provider === m.providerId && config().default_model === m.modelId,
+          config().defaultProvider === m.providerId && config().defaultModel === m.modelId,
       });
     }
     return entries;
@@ -549,8 +541,8 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
     if (id === "__none__") {
       mutateConfig((cfg) => ({
         ...cfg,
-        default_provider: undefined,
-        default_model: undefined,
+        defaultProvider: undefined,
+        defaultModel: undefined,
       }));
       return;
     }
@@ -558,8 +550,8 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
     if (!found) return;
     mutateConfig((cfg) => ({
       ...cfg,
-      default_provider: found.providerId,
-      default_model: found.modelId,
+      defaultProvider: found.providerId,
+      defaultModel: found.modelId,
     }));
   }
 
@@ -727,7 +719,7 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
               />
             }
           >
-            <If when={config().providers.length === 0}>
+            <If when={(config().providers ?? []).length === 0}>
               <View style={{ paddingTop: SPACE[8], paddingBottom: SPACE[8] }}>
                 <Text
                   testID="ai-providers-empty"
@@ -739,14 +731,14 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
               </View>
             </If>
 
-            <Each of={config().providers} key={(p) => p.id}>
+            <Each of={config().providers ?? []} key={(p) => p.id}>
               {(providerSignal, idx) => {
                 const p = () => providerSignal();
                 const pid = p().id;
-                const isLast = () => idx() === config().providers.length - 1;
+                const isLast = () => idx() === (config().providers ?? []).length - 1;
                 const editingName = signal(false);
-                const providerName = computed(() => p().name);
-                const providerBaseUrl = computed(() => p().base_url);
+                const providerName = computed(() => p().name ?? "");
+                const providerBaseUrl = computed(() => p().baseUrl);
                 const nameDraft = linkedSignal(() => providerName());
                 const baseUrlDraft = linkedSignal(() => providerBaseUrl());
 
@@ -759,18 +751,18 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
                   editingName.set(false);
                   const trimmed = nameDraft().trim();
                   if (!trimmed) {
-                    nameDraft.set(p().name);
+                    nameDraft.set(p().name ?? "");
                     return;
                   }
                   if (trimmed !== nameDraft()) nameDraft.set(trimmed);
-                  if (trimmed === p().name) return;
+                  if (trimmed === (p().name ?? "")) return;
                   updateProvider(pid, { name: trimmed });
                 };
                 const commitBaseUrl = () => {
                   const trimmed = baseUrlDraft().trim().replace(/\/+$/, "");
                   if (trimmed !== baseUrlDraft()) baseUrlDraft.set(trimmed);
-                  if (trimmed === p().base_url) return;
-                  updateProvider(pid, { base_url: trimmed });
+                  if (trimmed === p().baseUrl) return;
+                  updateProvider(pid, { baseUrl: trimmed });
                 };
 
                 const probeFailureText = () => {
@@ -805,7 +797,7 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
                         <View
                           testID={`ai-provider-name-display-${pid}`}
                           onPress={() => {
-                            nameDraft.set(p().name);
+                            nameDraft.set(p().name ?? "");
                             editingName.set(true);
                           }}
                           class={`hover:bg-muted ${FOCUS_RING}`}
@@ -863,7 +855,7 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
                             kind: "provider",
                             providerId: pid,
                             name: p().name || pid,
-                            isDefault: config().default_provider === pid,
+                            isDefault: config().defaultProvider === pid,
                           })
                         }
                       />
@@ -1018,7 +1010,7 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
                               }}
                               class="text-secondary-foreground"
                             >
-                              {probe()?.result?.modelCount !== undefined
+                              {probe()?.result?.modelCount != null
                                 ? t("settings.ai.testOkModels", {
                                     count: probe()!.result!.modelCount!,
                                   })
@@ -1108,7 +1100,7 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
                         </View>
                       </View>
 
-                      <If when={p().models.length === 0}>
+                      <If when={(p().models ?? []).length === 0}>
                         <View style={{ flexDirection: "row", gap: SPACE[12] }}>
                           <View style={{ width: 72 }} />
                           <Text
@@ -1125,11 +1117,11 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
                         </View>
                       </If>
 
-                      <If when={p().models.length > 0}>
+                      <If when={(p().models ?? []).length > 0}>
                         <View style={{ flexDirection: "row", gap: SPACE[12] }}>
                           <View style={{ width: 72 }} />
                           <View style={{ flex: 1, minWidth: 0, gap: SPACE[4] }}>
-                          <Each of={p().models} key={(m) => m.id}>
+                          <Each of={p().models ?? []} key={(m) => m.id}>
                             {(modelSignal) => {
                               const m = () => modelSignal();
                               const mid = m().id;
@@ -1177,7 +1169,7 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
                                     </Text>
                                     <Switch
                                       testID={`ai-model-vision-${pid}-${mid}`}
-                                      checked={m().vision}
+                                      checked={Boolean(m().vision)}
                                       onChange={(e) =>
                                         updateModel(pid, mid, { vision: e.checked })
                                       }
@@ -1197,8 +1189,8 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
                                         modelId: mid,
                                         name: mid,
                                         isDefault:
-                                          config().default_provider === pid &&
-                                          config().default_model === mid,
+                                          config().defaultProvider === pid &&
+                                          config().defaultModel === mid,
                                       })
                                     }
                                   />

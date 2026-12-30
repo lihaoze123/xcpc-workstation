@@ -28,8 +28,7 @@ import { Icon } from "../Icon";
 import { Btn, FOCUS_RING, IconBtn, SearchInput, tip, TruncText } from "../kit";
 import { EmptyState, FilterEmpty, SidebarToggle, WithSidebar } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
-import { parseJsonPayload } from "../snippets/snippetLogic";
-import type { SnippetListPayload, SnippetSummaryItem } from "../snippets/types";
+import type { SnippetSummaryItem } from "../snippets/types";
 import {
   bumpInfoRevision,
   bumpSnippetsRevision,
@@ -571,8 +570,8 @@ export function WikiView(props: { active: boolean }) {
   function loadWorkspaceContext() {
     if (!info().root) return;
     if (spaceEnabled("snippets")) {
-      const parsed = parseJsonPayload<SnippetListPayload>(preview.listSnippetsJson());
-      workspaceSnippets.set(parsed?.snippets ?? []);
+      const res = preview.listSnippets();
+      workspaceSnippets.set(res.ok ? (res.data?.snippets ?? []) : []);
     }
     if (spaceEnabled("training")) {
       void fetchTrainingProgression().then((res) => {

@@ -194,21 +194,21 @@ export function NoteFullscreenView(props: {
       title: t("notes.composer.insertAsset"),
     });
     if (res.cancelled) return;
-    if (!res.ok || (!res.markdown && !res.rel_path)) {
+    if (!res.ok || (!res.markdown && !res.relPath)) {
       showErrorToast(res, { fallbackKey: "notes.asset.importFailed" });
       return;
     }
     if (richRef) {
-      if (res.is_image && res.rel_path) {
-        richRef.insertImage(res.rel_path, res.file_name ?? "");
+      if (res.isImage && res.relPath) {
+        richRef.insertImage(res.relPath, res.fileName ?? "");
       } else {
         const session = richRef.session();
-        if (session && res.rel_path) {
+        if (session && res.relPath) {
           session.run(
             insertContent({
               type: "text",
-              text: res.file_name ?? res.rel_path,
-              marks: [{ type: "link", attrs: { href: res.rel_path } }],
+              text: res.fileName ?? res.relPath,
+              marks: [{ type: "link", attrs: { href: res.relPath } }],
             }),
           );
           session.focus();

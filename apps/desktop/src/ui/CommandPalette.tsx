@@ -17,7 +17,6 @@ import { openDiagnosticsWindow } from "./o11y/windowManager";
 import { shortcutsOpen } from "./ShortcutsModal";
 import { modalBackdrop, modalShadow } from "./theme";
 import { showErrorToast, showToast } from "./Toast";
-import { parseJsonPayload } from "./snippets/snippetLogic";
 import type { SnippetListPayload, TrdSummaryItem } from "./snippets/types";
 import { runSnippetVerifyJob } from "./snippets/verifyJob";
 import { wikiListPacks, wikiResolveSkill, wikiSearch } from "./info/wikiBridge";
@@ -89,10 +88,8 @@ function getCachedPluginCommands(rev: number, cmdContext: string): RegisteredPlu
   }
   const hit = cachedPluginCmdsByContext.get(cmdContext);
   if (hit) return hit;
-  const parsed = parseJsonReport<RegisteredPluginCommand[]>(
-    typeof preview.pluginListCommands === "function" ? preview.pluginListCommands(cmdContext) : undefined,
-    [],
-  );
+  const res = typeof preview.pluginListCommands === "function" ? preview.pluginListCommands(cmdContext) : undefined;
+  const parsed = res?.ok ? (res.commands ?? []) : [];
   cachedPluginCmdsByContext.set(cmdContext, parsed);
   return parsed;
 }
@@ -106,8 +103,10 @@ let cachedSnippetCatalogValue: { snips: SnippetListPayload["snippets"]; trds: Tr
 function getCachedSnippetCatalog(snipRev: number, wsVer: number) {
   const key = `${snipRev}:${wsVer}`;
   if (key === cachedSnippetCatalogKey) return cachedSnippetCatalogValue;
-  const snips = parseJsonPayload<SnippetListPayload>(preview.listSnippetsJson())?.snippets ?? [];
-  const trds = parseJsonPayload<{ trds: TrdSummaryItem[] }>(preview.listTrdsJson())?.trds ?? [];
+  const snipsRes = preview.listSnippets();
+  const trdsRes = preview.listTrds();
+  const snips = snipsRes.ok ? (snipsRes.data?.snippets ?? []) : [];
+  const trds = trdsRes.ok ? (trdsRes.trds ?? []) : [];
   cachedSnippetCatalogKey = key;
   cachedSnippetCatalogValue = { snips, trds };
   return cachedSnippetCatalogValue;
@@ -333,11 +332,11 @@ function actions(): Action[] {
   const cmdContext = target?.target === "problem" ? "problem" : target?.target === "contest" ? "contest" : "global";
   const pluginCmds = getCachedPluginCommands(rev, cmdContext);
   const pluginActions: Action[] = pluginCmds.map((reg) => ({
-    id: `a:plugin:${reg.plugin_id}:${reg.command.id}`,
+    id: `a:plugin:${reg.pluginId}:${reg.command.id}`,
     category: "context",
     icon: "sparkles",
     label: reg.command.title,
-    keywords: [reg.plugin_id, reg.plugin_name, reg.command.id, "plugin", "tool", "插件", "工具"],
+    keywords: [reg.pluginId, reg.pluginName, reg.command.id, "plugin", "tool", "插件", "工具"],
     contextWhen: () => inStudio || inTools,
     run: () => {
       const ctxPayload: Record<string, unknown> = { context: cmdContext };
@@ -345,7 +344,7 @@ function actions(): Action[] {
       else if (target?.target === "contest") ctxPayload.contest_id = target.id;
       else if (selectedProblem()) ctxPayload.problem_id = selectedProblem();
       void preview
-        .pluginRunCommand(reg.plugin_id, reg.command.id, JSON.stringify(ctxPayload))
+        .pluginRunCommand(reg.pluginId, reg.command.id, JSON.stringify(ctxPayload))
         .then((res) => {
           if (!res.ok) {
             showErrorToast(res, { fallbackKey: "tools.commandFailed", plugin: true });
@@ -574,7 +573,7 @@ function PaletteBody(props: { anchored: boolean; width: number }) {
           slug: s.slug,
           label: s.title,
           group: t("snippets.tab.library"),
-          hasCode: s.has_code,
+          hasCode: s.hasCode,
         });
       }
     }
@@ -741,8 +740,8 @@ function PaletteBody(props: { anchored: boolean; width: number }) {
     const seq = ++noteReqSeq;
     const req: NotesListRequest = {
       limit: q ? 6 : 3,
-      include_render: false,
-      include_tags: false,
+      includeRender: false,
+      includeTags: false,
       ...(q ? { query: q } : {}),
     };
     const runFetch = () => {

@@ -6,96 +6,125 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
-use xcpc_app::JsonReportResultJs;
+use xcpc_app::{
+    AiConfigJs, AiModelConfigJs, AiProviderConfigJs, AiProviderCredentialStatusJs,
+    AiProviderPresetJs, AiSetApiKeyResponseJs, AiSetApiKeyResultJs, AiSettingsResultJs,
+    AiSettingsSnapshotJs,
+};
+#[cfg(feature = "client")]
+use xcpc_app::{
+    AiConnectionTestResponseJs, AiConnectionTestResultJs, AiFetchModelsResultJs, AiFetchedModelJs,
+    AiProbeRequestJs,
+};
 
 #[cfg(feature = "client")]
 use crate::config::infer_vision_support;
 use crate::config::{
-    AiConfig, DEFAULT_MAX_TOOL_STEPS, ProviderPreset, ai_config_path, ensure_ai_config_file,
-    load_ai_config, provider_presets, save_ai_config,
+    AiConfig, DEFAULT_MAX_TOOL_STEPS, ModelConfig, ProviderConfig, ProviderPreset, ReasoningEffort,
+    WireProtocol, ai_config_path, ensure_ai_config_file, load_ai_config, provider_presets,
+    save_ai_config,
 };
 use crate::credentials::{
     AiCredentialStore, CredentialBackend, CredentialSource, fallback_credentials_path,
 };
 
-/// Per-provider credential status returned to the Settings UI (never contains raw keys).
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ProviderCredentialStatus {
-    pub has_api_key: bool,
-    /// `"env"` | `"keyring"` | `"fallback_file"` | `"none"`.
-    pub source: String,
+fn parse_wire_protocol(raw: &str) -> WireProtocol {
+    match raw.trim() {
+        "responses" => WireProtocol::Responses,
+        _ => WireProtocol::ChatCompletions,
+    }
 }
 
-/// Snapshot returned by [`get_settings`] and [`save_settings`].
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AiSettingsSnapshot {
-    pub config: AiConfig,
-    pub config_path: String,
-    pub credentials: BTreeMap<String, ProviderCredentialStatus>,
-    pub fallback_credentials_path: String,
-    pub using_fallback_credentials: bool,
-    pub presets: Vec<ProviderPreset>,
+fn parse_reasoning_effort(raw: Option<&str>) -> ReasoningEffort {
+    match raw.map(str::trim) {
+        Some("none") => ReasoningEffort::None,
+        Some("low") => ReasoningEffort::Low,
+        Some("medium") => ReasoningEffort::Medium,
+        Some("high") => ReasoningEffort::High,
+        _ => ReasoningEffort::Default,
+    }
 }
 
-/// Result returned after saving or clearing a provider API key.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AiSetApiKeyResponse {
-    pub provider_id: String,
-    pub has_api_key: bool,
-    /// `"keyring"` | `"fallback_file"` | `"none"`.
-    pub backend: String,
-    pub fallback_path: Option<String>,
+fn model_to_js(m: ModelConfig) -> AiModelConfigJs {
+    let reasoning_effort = match m.reasoning_effort {
+        ReasoningEffort::Default => None,
+        other => Some(other.as_str().to_owned()),
+    };
+    AiModelConfigJs {
+        id: m.id,
+        name: m.name,
+        vision: m.vision,
+        reasoning_effort,
+    }
 }
 
-/// Request payload for testing a provider connection or listing its models.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AiProbeRequest {
-    pub provider_id: String,
-    pub protocol: String,
-    pub base_url: String,
-    #[serde(default)]
-    pub api_key_override: Option<String>,
-    #[serde(default)]
-    pub api_key_env: Option<String>,
-    #[serde(default)]
-    pub proxy: Option<String>,
-    #[serde(default)]
-    pub headers: BTreeMap<String, String>,
+fn model_from_js(m: AiModelConfigJs) -> ModelConfig {
+    ModelConfig {
+        id: m.id,
+        name: m.name,
+        vision: m.vision,
+        reasoning_effort: parse_reasoning_effort(m.reasoning_effort.as_deref()),
+    }
 }
 
-/// Model entry enriched with vision heuristic for the desktop picker modal.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AiFetchedModel {
-    pub id: String,
-    pub name: String,
-    pub owned_by: Option<String>,
-    pub vision: bool,
+fn provider_to_js(p: ProviderConfig) -> AiProviderConfigJs {
+    AiProviderConfigJs {
+        id: p.id,
+        name: p.name,
+        protocol: p.protocol.as_str().to_owned(),
+        base_url: p.base_url,
+        api_key_env: p.api_key_env,
+        headers: if p.headers.is_empty() {
+            None
+        } else {
+            Some(p.headers)
+        },
+        temperature: p.temperature.map(f64::from),
+        models: p.models.into_iter().map(model_to_js).collect(),
+    }
 }
 
-/// Response payload for [`test_provider_connection`].
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AiConnectionTestResponse {
-    pub ok: bool,
-    pub status: Option<u16>,
-    pub latency_ms: u64,
-    pub model_count: Option<usize>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error_code: Option<String>,
-    pub error: Option<String>,
+fn provider_from_js(p: AiProviderConfigJs) -> ProviderConfig {
+    ProviderConfig {
+        id: p.id,
+        name: p.name,
+        protocol: parse_wire_protocol(&p.protocol),
+        base_url: p.base_url,
+        api_key_env: p.api_key_env,
+        headers: p.headers.unwrap_or_default(),
+        temperature: p.temperature.map(|t| t as f32),
+        models: p.models.into_iter().map(model_from_js).collect(),
+    }
 }
 
-/// Response payload for [`fetch_provider_models`].
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AiFetchModelsResponse {
-    pub models: Vec<AiFetchedModel>,
+fn config_to_js(c: AiConfig) -> AiConfigJs {
+    AiConfigJs {
+        default_provider: c.default_provider,
+        default_model: c.default_model,
+        max_tool_steps: u32::try_from(c.max_tool_steps).unwrap_or(u32::MAX),
+        proxy: c.proxy,
+        providers: c.providers.into_iter().map(provider_to_js).collect(),
+    }
+}
+
+fn config_from_js(c: AiConfigJs) -> AiConfig {
+    AiConfig {
+        default_provider: c.default_provider,
+        default_model: c.default_model,
+        max_tool_steps: c.max_tool_steps as usize,
+        proxy: c.proxy,
+        providers: c.providers.into_iter().map(provider_from_js).collect(),
+    }
+}
+
+fn preset_to_js(p: ProviderPreset) -> AiProviderPresetJs {
+    AiProviderPresetJs {
+        id: p.id.to_owned(),
+        name: p.name.to_owned(),
+        protocol: p.protocol.as_str().to_owned(),
+        base_url: p.base_url.to_owned(),
+        requires_api_key: p.requires_api_key,
+    }
 }
 
 fn require_data_dir(data_dir: Option<&Path>) -> Result<&Path, String> {
@@ -111,7 +140,7 @@ fn source_label(source: &CredentialSource) -> &'static str {
     }
 }
 
-fn build_settings_snapshot(data_dir: &Path, config: AiConfig) -> AiSettingsSnapshot {
+fn build_settings_snapshot(data_dir: &Path, config: AiConfig) -> AiSettingsSnapshotJs {
     let store = AiCredentialStore::new(data_dir);
     let mut credentials = BTreeMap::new();
     let mut using_fallback = false;
@@ -123,12 +152,12 @@ fn build_settings_snapshot(data_dir: &Path, config: AiConfig) -> AiSettingsSnaps
                 if cred.source == CredentialSource::FallbackFile {
                     using_fallback = true;
                 }
-                ProviderCredentialStatus {
+                AiProviderCredentialStatusJs {
                     has_api_key: cred.api_key.is_some(),
                     source: source_label(&cred.source).to_owned(),
                 }
             }
-            Err(_) => ProviderCredentialStatus {
+            Err(_) => AiProviderCredentialStatusJs {
                 has_api_key: false,
                 source: "none".to_owned(),
             },
@@ -136,43 +165,36 @@ fn build_settings_snapshot(data_dir: &Path, config: AiConfig) -> AiSettingsSnaps
         credentials.insert(provider.id.clone(), status);
     }
 
-    AiSettingsSnapshot {
-        config,
+    AiSettingsSnapshotJs {
+        config: config_to_js(config),
         config_path: ai_config_path(data_dir).display().to_string(),
         credentials,
         fallback_credentials_path: fallback_credentials_path(data_dir).display().to_string(),
         using_fallback_credentials: using_fallback,
-        presets: provider_presets(),
+        presets: provider_presets().into_iter().map(preset_to_js).collect(),
     }
 }
 
 /// Loads `<dataDir>/ai/ai.toml` and per-provider credential status (no raw keys returned).
-pub fn get_settings(data_dir: Option<&Path>) -> JsonReportResultJs {
+pub fn get_settings(data_dir: Option<&Path>) -> AiSettingsResultJs {
     let dir = match require_data_dir(data_dir) {
         Ok(d) => d,
-        Err(e) => return JsonReportResultJs::err("io", e),
+        Err(e) => return AiSettingsResultJs::err("io", e),
     };
     let config = match load_ai_config(dir) {
         Ok(cfg) => cfg,
-        Err(e) => return JsonReportResultJs::err("config", format!("读取 ai.toml 失败：{e}")),
+        Err(e) => return AiSettingsResultJs::err("config", format!("读取 ai.toml 失败：{e}")),
     };
-    let snapshot = build_settings_snapshot(dir, config);
-    match serde_json::to_string(&snapshot) {
-        Ok(json) => JsonReportResultJs::ok(Some(json), None),
-        Err(e) => JsonReportResultJs::err("io", format!("序列化 AI 配置失败：{e}")),
-    }
+    AiSettingsResultJs::ok(build_settings_snapshot(dir, config))
 }
 
 /// Validates and atomically persists `<dataDir>/ai/ai.toml` via `toml_edit`.
-pub fn save_settings(data_dir: Option<&Path>, config_json: &str) -> JsonReportResultJs {
+pub fn save_settings(data_dir: Option<&Path>, config_js: AiConfigJs) -> AiSettingsResultJs {
     let dir = match require_data_dir(data_dir) {
         Ok(d) => d,
-        Err(e) => return JsonReportResultJs::err("io", e),
+        Err(e) => return AiSettingsResultJs::err("io", e),
     };
-    let mut config: AiConfig = match serde_json::from_str(config_json) {
-        Ok(cfg) => cfg,
-        Err(e) => return JsonReportResultJs::err("invalid_input", format!("无效的 AI 配置：{e}")),
-    };
+    let mut config = config_from_js(config_js);
     if config.max_tool_steps == 0 {
         config.max_tool_steps = DEFAULT_MAX_TOOL_STEPS;
     } else {
@@ -202,13 +224,9 @@ pub fn save_settings(data_dir: Option<&Path>, config_json: &str) -> JsonReportRe
     }
 
     if let Err(e) = save_ai_config(dir, &config) {
-        return JsonReportResultJs::err("io", format!("保存 ai.toml 失败：{e}"));
+        return AiSettingsResultJs::err("io", format!("保存 ai.toml 失败：{e}"));
     }
-    let snapshot = build_settings_snapshot(dir, config);
-    match serde_json::to_string(&snapshot) {
-        Ok(json) => JsonReportResultJs::ok(Some(json), None),
-        Err(e) => JsonReportResultJs::err("io", format!("序列化 AI 配置失败：{e}")),
-    }
+    AiSettingsResultJs::ok(build_settings_snapshot(dir, config))
 }
 
 /// Stores (or clears, when empty) a provider's API key via OS keyring with `0600` file fallback.
@@ -216,22 +234,22 @@ pub fn set_provider_api_key(
     data_dir: Option<&Path>,
     provider_id: &str,
     api_key: &str,
-) -> JsonReportResultJs {
+) -> AiSetApiKeyResultJs {
     let dir = match require_data_dir(data_dir) {
         Ok(d) => d,
-        Err(e) => return JsonReportResultJs::err("io", e),
+        Err(e) => return AiSetApiKeyResultJs::err("io", e),
     };
     let pid = provider_id.trim();
     if pid.is_empty() {
-        return JsonReportResultJs::err("invalid_input", "服务商 ID 不能为空");
+        return AiSetApiKeyResultJs::err("invalid_input", "服务商 ID 不能为空");
     }
     let store = AiCredentialStore::new(dir);
     let trimmed = api_key.trim();
     let resp = if trimmed.is_empty() {
         if let Err(e) = store.delete_api_key(pid) {
-            return JsonReportResultJs::err("io", format!("清除 API Key 失败：{e}"));
+            return AiSetApiKeyResultJs::err("io", format!("清除 API Key 失败：{e}"));
         }
-        AiSetApiKeyResponse {
+        AiSetApiKeyResponseJs {
             provider_id: pid.to_owned(),
             has_api_key: false,
             backend: "none".to_owned(),
@@ -239,25 +257,22 @@ pub fn set_provider_api_key(
         }
     } else {
         match store.set_api_key(pid, trimmed) {
-            Ok(CredentialBackend::Keyring) => AiSetApiKeyResponse {
+            Ok(CredentialBackend::Keyring) => AiSetApiKeyResponseJs {
                 provider_id: pid.to_owned(),
                 has_api_key: true,
                 backend: "keyring".to_owned(),
                 fallback_path: None,
             },
-            Ok(CredentialBackend::FallbackFile) => AiSetApiKeyResponse {
+            Ok(CredentialBackend::FallbackFile) => AiSetApiKeyResponseJs {
                 provider_id: pid.to_owned(),
                 has_api_key: true,
                 backend: "fallback_file".to_owned(),
                 fallback_path: Some(store.fallback_path().display().to_string()),
             },
-            Err(e) => return JsonReportResultJs::err("io", format!("保存 API Key 失败：{e}")),
+            Err(e) => return AiSetApiKeyResultJs::err("io", format!("保存 API Key 失败：{e}")),
         }
     };
-    match serde_json::to_string(&resp) {
-        Ok(json) => JsonReportResultJs::ok(Some(json), None),
-        Err(e) => JsonReportResultJs::err("io", format!("序列化响应失败：{e}")),
-    }
+    AiSetApiKeyResultJs::ok(resp)
 }
 
 /// Ensures `<dataDir>/ai/ai.toml` exists on disk and returns its path for opening in editor/FM.
@@ -287,7 +302,7 @@ impl crate::credentials::KeyringBackend for SharedKeyringBackend {
 #[cfg(feature = "client")]
 fn build_probe_client_config(
     data_dir: Option<&Path>,
-    req: &AiProbeRequest,
+    req: &AiProbeRequestJs,
     keyring_backend: Option<std::sync::Arc<dyn crate::credentials::KeyringBackend>>,
 ) -> Result<crate::client::ClientConfig, String> {
     let protocol = match req.protocol.trim() {
@@ -332,71 +347,61 @@ fn build_probe_client_config(
         cfg.proxy = saved.proxy;
     }
 
-    cfg.headers = req.headers.clone();
+    cfg.headers = req.headers.clone().unwrap_or_default();
     Ok(cfg)
 }
 
 #[cfg(feature = "client")]
 pub(crate) async fn test_provider_connection_with_keyring(
     data_dir: Option<PathBuf>,
-    req_json: String,
+    req: AiProbeRequestJs,
     keyring_backend: Option<std::sync::Arc<dyn crate::credentials::KeyringBackend>>,
-) -> JsonReportResultJs {
-    let req: AiProbeRequest = match serde_json::from_str(&req_json) {
-        Ok(r) => r,
-        Err(e) => return JsonReportResultJs::err("invalid_input", format!("无效的探测参数：{e}")),
-    };
+) -> AiConnectionTestResultJs {
     let cfg = match tokio::task::spawn_blocking(move || {
         build_probe_client_config(data_dir.as_deref(), &req, keyring_backend)
     })
     .await
     {
         Ok(Ok(c)) => c,
-        Ok(Err(e)) => return JsonReportResultJs::err("config", e),
-        Err(e) => return JsonReportResultJs::err("io", format!("准备探测配置失败：{e}")),
+        Ok(Err(e)) => return AiConnectionTestResultJs::err("config", e),
+        Err(e) => return AiConnectionTestResultJs::err("io", format!("准备探测配置失败：{e}")),
     };
     let res = crate::client::test_connection(&cfg, None).await;
-    let payload = AiConnectionTestResponse {
+    AiConnectionTestResultJs::ok(AiConnectionTestResponseJs {
         ok: res.ok,
-        status: res.status,
-        latency_ms: res.latency_ms,
-        model_count: res.model_count,
+        status: res.status.map(u32::from),
+        latency_ms: res.latency_ms as f64,
+        model_count: res
+            .model_count
+            .map(|c| u32::try_from(c).unwrap_or(u32::MAX)),
         error_code: res.error_code,
         error: res.error,
-    };
-    match serde_json::to_string(&payload) {
-        Ok(json) => JsonReportResultJs::ok(Some(json), None),
-        Err(e) => JsonReportResultJs::err("io", format!("序列化探测结果失败：{e}")),
-    }
+    })
 }
 
 /// Probes connectivity to `{base_url}/models` asynchronously and returns latency + status.
 #[cfg(feature = "client")]
 pub async fn test_provider_connection(
     data_dir: Option<PathBuf>,
-    req_json: String,
-) -> JsonReportResultJs {
-    test_provider_connection_with_keyring(data_dir, req_json, None).await
+    req: AiProbeRequestJs,
+) -> AiConnectionTestResultJs {
+    test_provider_connection_with_keyring(data_dir, req, None).await
 }
 
 #[cfg(feature = "client")]
 pub(crate) async fn fetch_provider_models_with_keyring(
     data_dir: Option<PathBuf>,
-    req_json: String,
+    req: AiProbeRequestJs,
     keyring_backend: Option<std::sync::Arc<dyn crate::credentials::KeyringBackend>>,
-) -> JsonReportResultJs {
-    let req: AiProbeRequest = match serde_json::from_str(&req_json) {
-        Ok(r) => r,
-        Err(e) => return JsonReportResultJs::err("invalid_input", format!("无效的请求参数：{e}")),
-    };
+) -> AiFetchModelsResultJs {
     let cfg = match tokio::task::spawn_blocking(move || {
         build_probe_client_config(data_dir.as_deref(), &req, keyring_backend)
     })
     .await
     {
         Ok(Ok(c)) => c,
-        Ok(Err(e)) => return JsonReportResultJs::err("config", e),
-        Err(e) => return JsonReportResultJs::err("io", format!("准备探测配置失败：{e}")),
+        Ok(Err(e)) => return AiFetchModelsResultJs::err("config", e),
+        Err(e) => return AiFetchModelsResultJs::err("io", format!("准备探测配置失败：{e}")),
     };
     match crate::client::fetch_models(&cfg, None).await {
         Ok(list) => {
@@ -404,7 +409,7 @@ pub(crate) async fn fetch_provider_models_with_keyring(
                 .into_iter()
                 .map(|m| {
                     let vision = infer_vision_support(&m.id);
-                    AiFetchedModel {
+                    AiFetchedModelJs {
                         name: m.id.clone(),
                         id: m.id,
                         owned_by: m.owned_by,
@@ -412,13 +417,9 @@ pub(crate) async fn fetch_provider_models_with_keyring(
                     }
                 })
                 .collect();
-            let payload = AiFetchModelsResponse { models };
-            match serde_json::to_string(&payload) {
-                Ok(json) => JsonReportResultJs::ok(Some(json), None),
-                Err(e) => JsonReportResultJs::err("io", format!("序列化模型列表失败：{e}")),
-            }
+            AiFetchModelsResultJs::ok(models)
         }
-        Err(e) => JsonReportResultJs::err(e.error_code(), e.to_string()),
+        Err(e) => AiFetchModelsResultJs::err(e.error_code(), e.to_string()),
     }
 }
 
@@ -426,15 +427,15 @@ pub(crate) async fn fetch_provider_models_with_keyring(
 #[cfg(feature = "client")]
 pub async fn fetch_provider_models(
     data_dir: Option<PathBuf>,
-    req_json: String,
-) -> JsonReportResultJs {
-    fetch_provider_models_with_keyring(data_dir, req_json, None).await
+    req: AiProbeRequestJs,
+) -> AiFetchModelsResultJs {
+    fetch_provider_models_with_keyring(data_dir, req, None).await
 }
 
 #[cfg(all(test, feature = "client"))]
 pub(crate) fn build_probe_client_config_for_test(
     data_dir: Option<&Path>,
-    req: &AiProbeRequest,
+    req: &AiProbeRequestJs,
     keyring_backend: Option<std::sync::Arc<dyn crate::credentials::KeyringBackend>>,
 ) -> Result<crate::client::ClientConfig, String> {
     build_probe_client_config(data_dir, req, keyring_backend)
@@ -443,49 +444,41 @@ pub(crate) fn build_probe_client_config_for_test(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{ModelConfig, ProviderConfig, ReasoningEffort, WireProtocol};
 
     #[test]
     fn settings_round_trip_and_sanitization() {
         let dir = tempfile::tempdir().unwrap();
         let initial = get_settings(Some(dir.path()));
         assert!(initial.ok);
-        let raw_val: serde_json::Value =
-            serde_json::from_str(initial.report_json.as_deref().unwrap()).unwrap();
-        assert!(
-            raw_val["config"]["providers"].is_array(),
-            "empty providers must serialize as [] for JS consumers"
-        );
-        let snap: AiSettingsSnapshot =
-            serde_json::from_str(initial.report_json.as_deref().unwrap()).unwrap();
-        assert_eq!(snap.config.max_tool_steps, DEFAULT_MAX_TOOL_STEPS);
+        let snap = initial.snapshot.unwrap();
+        assert!(snap.config.providers.is_empty());
+        assert_eq!(snap.config.max_tool_steps as usize, DEFAULT_MAX_TOOL_STEPS);
         assert_eq!(snap.presets.len(), 6);
 
-        let cfg = AiConfig {
+        let cfg = AiConfigJs {
             default_provider: Some("deepseek".into()),
             default_model: Some("deepseek-chat".into()),
             max_tool_steps: 30,
             proxy: Some("  http://127.0.0.1:7890  ".into()),
-            providers: vec![ProviderConfig {
+            providers: vec![AiProviderConfigJs {
                 id: " deepseek ".into(),
                 name: " DeepSeek ".into(),
-                protocol: WireProtocol::ChatCompletions,
+                protocol: "chat-completions".into(),
                 base_url: "https://api.deepseek.com/v1/".into(),
                 api_key_env: None,
-                headers: BTreeMap::new(),
+                headers: None,
                 temperature: None,
-                models: vec![ModelConfig {
+                models: vec![AiModelConfigJs {
                     id: "deepseek-chat".into(),
                     name: String::new(),
                     vision: false,
-                    reasoning_effort: ReasoningEffort::Default,
+                    reasoning_effort: None,
                 }],
             }],
         };
-        let saved = save_settings(Some(dir.path()), &serde_json::to_string(&cfg).unwrap());
+        let saved = save_settings(Some(dir.path()), cfg);
         assert!(saved.ok, "{:?}", saved.error);
-        let saved_snap: AiSettingsSnapshot =
-            serde_json::from_str(saved.report_json.as_deref().unwrap()).unwrap();
+        let saved_snap = saved.snapshot.unwrap();
         assert_eq!(
             saved_snap.config.proxy.as_deref(),
             Some("http://127.0.0.1:7890")

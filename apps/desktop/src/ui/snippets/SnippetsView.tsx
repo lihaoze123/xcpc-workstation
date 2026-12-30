@@ -3,7 +3,7 @@
 // list (standard `Sidebar`, 「+ 新建模板册」 in its bottom row) with a collapsible Archived section.
 
 import { Clipboard, colorScheme, computed, effect, keymap, openUrl, Scroll, signal, Text, View } from "nsh";
-import { Editor, Popover, ResizablePanel, ResizablePanelGroup, TextView } from "nsh/base";
+import { Editor, Popover, ResizablePanel, ResizablePanelGroup, TextView, type TextViewDocument } from "nsh/base";
 import { Menu as DesktopMenu } from "nsh/desktop";
 import type { PreviewRequest } from "xcpc-workstation/native";
 import { Icon } from "../Icon";
@@ -54,7 +54,6 @@ import {
 import { editorFontSize, editorLineHeight, MONO, monoFont, popoverShadow, token } from "../theme";
 import {
   filterSnippets,
-  parseJsonPayload,
   partitionTrds,
   resolveSnippetPreviewTemplate,
   snippetMark,
@@ -62,7 +61,6 @@ import {
 } from "./snippetLogic";
 import type {
   SnippetDetailPayload,
-  SnippetListPayload,
   SnippetSummaryItem,
   TrdDetailPayload,
   TrdSummaryItem,
@@ -96,14 +94,14 @@ export function SnippetsView(props: { active: boolean }) {
 
   function loadLists() {
     if (!info().root) return;
-    const snips = parseJsonPayload<SnippetListPayload>(preview.listSnippetsJson());
-    if (snips) {
-      snippetList.set(snips.snippets ?? []);
-      allTags.set(snips.tags ?? []);
+    const snipsRes = preview.listSnippets();
+    if (snipsRes.ok && snipsRes.data) {
+      snippetList.set(snipsRes.data.snippets ?? []);
+      allTags.set(snipsRes.data.tags ?? []);
     }
-    const trds = parseJsonPayload<{ trds: TrdSummaryItem[] }>(preview.listTrdsJson());
-    if (trds) {
-      trdList.set(trds.trds ?? []);
+    const trdsRes = preview.listTrds();
+    if (trdsRes.ok) {
+      trdList.set(trdsRes.trds ?? []);
     }
   }
 
@@ -428,7 +426,7 @@ export function SnippetsView(props: { active: boolean }) {
                     <Each of={filteredSnippets()} key={(s) => s.slug}>
                       {(s) => {
                         const selected = () => s().slug === selectedSnippetSlug();
-                          const isFailed = () => s().has_code && s().status === "failed";
+                          const isFailed = () => s().hasCode && s().status === "failed";
                           return (
                             <View
                               testID={`snippet-row-${s().slug}`}
@@ -448,12 +446,11 @@ export function SnippetsView(props: { active: boolean }) {
                                     },
                                     {
                                       label: t("snippets.action.copySingleFile"),
-                                      disabled: !cur.has_code,
+                                      disabled: !cur.hasCode,
                                       onSelect: () => {
-                                        const res = preview.bundleSnippetJson(cur.slug, false);
-                                        const parsed = parseJsonPayload<{ code: string }>(res);
-                                        if (parsed?.code) {
-                                          void Clipboard.writeText(parsed.code);
+                                        const res = preview.bundleSnippet(cur.slug, false);
+                                        if (res.ok && res.bundle?.code) {
+                                          void Clipboard.writeText(res.bundle.code);
                                         } else if (res.error) {
                                           showErrorToast(res);
                                         }
@@ -461,7 +458,7 @@ export function SnippetsView(props: { active: boolean }) {
                                     },
                                     {
                                       label: t("snippets.action.verify"),
-                                      disabled: ro || !cur.has_code,
+                                      disabled: ro || !cur.hasCode,
                                       onSelect: () => {
                                         runSnippetVerifyJob({
                                           mode: "single",
@@ -519,7 +516,7 @@ export function SnippetsView(props: { active: boolean }) {
                             </View>
                             <If when={isFailed()}>
                               <StatusMark
-                                kind={snippetMark(s().status, s().has_code)}
+                                kind={snippetMark(s().status, s().hasCode)}
                                 tooltip={tip(t("snippets.status.failed"))}
                               />
                             </If>
@@ -630,9 +627,10 @@ function SnippetDetailPane(props: {
   let canvasCtrl: CanvasController | undefined;
 
   function load(s: string) {
-    const parsed = parseJsonPayload<SnippetDetailPayload>(preview.loadSnippetJson(s));
-    payload.set(parsed);
-    const trds = parseJsonPayload<{ trds: TrdSummaryItem[] }>(preview.listTrdsJson())?.trds ?? [];
+    const res = preview.loadSnippet(s);
+    payload.set(res.ok ? (res.data ?? undefined) : undefined);
+    const trdsRes = preview.listTrds();
+    const trds = trdsRes.ok ? (trdsRes.trds ?? []) : [];
     previewTemplate.set(resolveSnippetPreviewTemplate(s, trds, "trd-compact"));
   }
 
@@ -653,10 +651,9 @@ function SnippetDetailPane(props: {
   });
 
   function copyBundled() {
-    const res = preview.bundleSnippetJson(props.slug, false);
-    const parsed = parseJsonPayload<{ code: string }>(res);
-    if (parsed?.code) {
-      void Clipboard.writeText(parsed.code);
+    const res = preview.bundleSnippet(props.slug, false);
+    if (res.ok && res.bundle?.code) {
+      void Clipboard.writeText(res.bundle.code);
       copiedFlag.trigger();
     } else if (res.error) {
       showErrorToast(res);
@@ -679,15 +676,14 @@ function SnippetDetailPane(props: {
   const detail = () => payload()?.detail;
   const hasCode = () => Boolean(detail()?.code);
   const hasNotes = () => Boolean(detail()?.notes?.text?.trim());
-  const totalHash = () => detail()?.printed_code?.total_hash?.trim() || "";
   const mark = computed(() => {
     const p = payload();
     return p ? snippetMark(p.status, Boolean(p.detail.code)) : "none";
   });
 
-  const deps = () => detail()?.reverse_refs?.deps ?? [];
-  const reverseDeps = () => detail()?.reverse_refs?.reverse_deps ?? [];
-  const relatedProblems = () => detail()?.reverse_refs?.related_problems ?? [];
+  const deps = () => detail()?.reverseRefs?.deps ?? [];
+  const reverseDeps = () => detail()?.reverseRefs?.reverseDeps ?? [];
+  const relatedProblems = () => detail()?.reverseRefs?.relatedProblems ?? [];
   const hasRelations = () => deps().length > 0 || reverseDeps().length > 0 || relatedProblems().length > 0;
 
   const linkedWikiTarget = computed<{ docUid?: string; packId?: string; relPath?: string; anchor?: string } | null>(() => {
@@ -721,9 +717,9 @@ function SnippetDetailPane(props: {
   const { hasActivated: notesActivated, scheme: notesScheme } = useActiveTextViewScheme(
     () => props.active && detailTab() === "notes",
   );
-  const notesRender = computed(() => payload()?.notes_render ?? null);
-  const noteBlocks = computed(() => notesRender()?.blocks ?? []);
-  const noteFootnotes = computed(() => notesRender()?.footnotes ?? []);
+  const notesRender = computed(() => payload()?.notesRender ?? null);
+  const noteBlocks = computed(() => (notesRender()?.blocks ?? []) as TextViewDocument["blocks"]);
+  const noteFootnotes = computed(() => (notesRender()?.footnotes ?? []) as NonNullable<TextViewDocument["footnotes"]>);
 
   const moreEntries = computed((): MenuEntry[] => [
     { id: "reveal", label: t("common.revealInFolder"), icon: "folderOpen" },
@@ -758,14 +754,14 @@ function SnippetDetailPane(props: {
           second={
             detail() &&
             ((detail()!.meta.tags ?? []).length > 0 ||
-              detail()!.meta.time_complexity ||
-              detail()!.meta.space_complexity) ? (
+              detail()!.meta.timeComplexity ||
+              detail()!.meta.spaceComplexity) ? (
               <>
-                <If when={!!detail()!.meta.time_complexity}>
-                  <Chip label={detail()!.meta.time_complexity!} />
+                <If when={!!detail()!.meta.timeComplexity}>
+                  <Chip label={detail()!.meta.timeComplexity!} />
                 </If>
-                <If when={!!detail()!.meta.space_complexity}>
-                  <Chip label={detail()!.meta.space_complexity!} />
+                <If when={!!detail()!.meta.spaceComplexity}>
+                  <Chip label={detail()!.meta.spaceComplexity!} />
                 </If>
                 <Each of={detail()!.meta.tags ?? []} key={(tg) => tg}>
                   {(tg) => <Chip label={tg()} />}
@@ -823,14 +819,14 @@ function SnippetDetailPane(props: {
                       slug: props.slug,
                       title: detail()!.meta.title,
                       tags: detail()!.meta.tags ?? [],
-                      has_code: hasCode(),
-                      has_notes: Boolean(detail()!.notes),
-                      verify_count: (detail()!.meta.verify ?? []).length,
+                      hasCode: hasCode(),
+                      hasNotes: Boolean(detail()!.notes),
+                      verifyCount: (detail()!.meta.verify ?? []).length,
                       deps: deps(),
-                      code_lines: 0,
+                      codeLines: 0,
                       status: payload()!.status,
-                      reverse_deps: reverseDeps(),
-                      related_problems: relatedProblems(),
+                      reverseDeps: reverseDeps(),
+                      relatedProblems: relatedProblems(),
                     });
                   }
                 }}
@@ -1127,7 +1123,8 @@ function TrdDetailPane(props: {
     void snippetsRevision();
     const changed = id !== lastTrdId;
     lastTrdId = id;
-    payload.set(parseJsonPayload<TrdDetailPayload>(preview.loadTrdJson(id)));
+    const trdRes = preview.loadTrd(id);
+    payload.set(trdRes.ok ? (trdRes.data ?? undefined) : undefined);
     if (!changed) {
       canvasCtrl?.compile();
     }
@@ -1136,7 +1133,7 @@ function TrdDetailPane(props: {
   const detail = () => payload()?.detail;
   const frozen = () => Boolean(detail()?.meta.frozen);
   const archived = () => Boolean(detail()?.meta.archived);
-  const chapters = () => detail()?.meta.chapter ?? [];
+  const chapters = () => detail()?.meta.chapters ?? [];
   const itemCount = () => chapters().reduce((acc, c) => acc + (c.items ?? []).length, 0);
   const chapterSummary = () =>
     t("snippets.trd.chapterCount", {
@@ -1276,8 +1273,9 @@ function TrdDetailPane(props: {
                     template: detail()!.meta.template,
                     frozen: frozen(),
                     archived: archived(),
-                    chapter_count: chapters().length,
-                    item_count: itemCount(),
+                    chapterCount: chapters().length,
+                    itemCount: itemCount(),
+                    chapters: chapters(),
                   });
                 }
               }}
@@ -1369,7 +1367,7 @@ function TrdDetailPane(props: {
                                   </>
                                 }
                               >
-                                <Icon name={meta()!.has_code ? "code" : "sigma"} size="sm" tone="muted-foreground" />
+                                <Icon name={meta()!.hasCode ? "code" : "sigma"} size="sm" tone="muted-foreground" />
                                 <TruncText
                                   style={{ fontSize: FONT_SIZE.caption, flex: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }}
                                   class="text-secondary-foreground"

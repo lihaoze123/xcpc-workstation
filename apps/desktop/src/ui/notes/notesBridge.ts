@@ -3,27 +3,39 @@
 // `setNotesBridgeOverride` lets headless tests stand in for the native host.
 
 import { computed } from "nsh";
-import type { ActionResult, DialogLabelsJs, JsonReportResultJs, TrainingPracticeResultJs } from "xcpc-workstation/native";
-import { parseInfoReport } from "../info/infoLogic";
-import type { FeedRenderDoc } from "../info/types";
+import type {
+  ActionResult,
+  DialogLabelsJs,
+  FeedRenderDocJs,
+  NoteAssetImportResultJs,
+  NoteLinkCandidatesResultJs,
+  NoteLinkCountsResultJs,
+  NoteMutationResultJs,
+  NoteWriteRequestJs,
+  NotesListRequestJs,
+  NotesListResultJs,
+  RenderDocResultJs,
+  TrainingPracticeResultJs,
+  WorkspaceAssetResultJs,
+} from "xcpc-workstation/native";
 import { notesEnabled, preview, revision } from "../store";
 import type { PracticeView } from "../training/types";
-import type { NoteAssetImportResult, NoteLinkCandidates, NoteLinkKind, NoteLinks, NoteView, NotesListResult } from "./types";
+import type { NoteAssetImportResult, NoteLinkCandidates, NoteLinks, NoteView, NotesListResult } from "./types";
 
 export interface NotesBridgeHost {
-  notesList?: (reqJson: string) => JsonReportResultJs;
-  notesListAsync?: (reqJson: string) => Promise<JsonReportResultJs>;
-  notesWrite?: (reqJson: string) => JsonReportResultJs;
-  notesSetPinned?: (id: string, pinned: boolean) => JsonReportResultJs;
+  notesList?: (req?: NotesListRequestJs | null) => NotesListResultJs;
+  notesListAsync?: (req?: NotesListRequestJs | null) => Promise<NotesListResultJs>;
+  notesWrite?: (req: NoteWriteRequestJs) => NoteMutationResultJs;
+  notesSetPinned?: (id: string, pinned: boolean) => NoteMutationResultJs;
   notesDelete?: (id: string) => ActionResult;
-  notesLinkCounts?: () => JsonReportResultJs;
-  notesLinkCandidates?: (query: string) => JsonReportResultJs;
-  notesLinkCandidatesAsync?: (query: string) => Promise<JsonReportResultJs>;
+  notesLinkCounts?: () => NoteLinkCountsResultJs;
+  notesLinkCandidates?: (query: string) => NoteLinkCandidatesResultJs;
+  notesLinkCandidatesAsync?: (query: string) => Promise<NoteLinkCandidatesResultJs>;
   notesImportImage?: (ext: string, bytes: Uint8Array) => string;
-  notesImportAssetFile?: (sourcePath: string) => JsonReportResultJs;
-  pickAndImportNoteAsset?: (labels?: DialogLabelsJs | null) => Promise<JsonReportResultJs>;
-  notesRenderMarkdown?: (text: string) => JsonReportResultJs;
-  notesReadAsset?: (rel: string) => JsonReportResultJs;
+  notesImportAssetFile?: (sourcePath: string) => NoteAssetImportResultJs;
+  pickAndImportNoteAsset?: (labels?: DialogLabelsJs | null) => Promise<NoteAssetImportResultJs>;
+  notesRenderMarkdown?: (text: string) => RenderDocResultJs;
+  notesReadAsset?: (rel: string) => WorkspaceAssetResultJs;
   trainingPractice?: () => TrainingPracticeResultJs;
   writeSnippetFile?: (slug: string, fileName: string, content: string) => ActionResult;
 }
@@ -40,27 +52,16 @@ function host(): NotesBridgeHost {
 }
 
 const EMPTY_LIST: NotesListResult = { notes: [], total: 0, all: 0, pinned: 0, tags: [], labels: {} };
-const EMPTY_DOC: FeedRenderDoc = { blocks: [] };
+const EMPTY_DOC: FeedRenderDocJs = { blocks: [] };
 
-export interface NotesListRequest {
-  query?: string;
-  tag?: string;
-  link?: string;
-  link_kind?: NoteLinkKind;
-  pinned?: boolean;
-  id?: string;
-  offset?: number;
-  limit?: number;
-  include_render?: boolean;
-  include_tags?: boolean;
-  include_kind_counts?: boolean;
-}
+export type NotesListRequest = NotesListRequestJs;
 
 export function notesList(req: NotesListRequest): NotesListResult {
   const fn = host().notesList;
   if (typeof fn !== "function") return EMPTY_LIST;
   try {
-    return parseInfoReport<NotesListResult>(fn.call(host(), JSON.stringify(req)), EMPTY_LIST);
+    const res = fn.call(host(), req);
+    return res.ok && res.data ? res.data : EMPTY_LIST;
   } catch {
     return EMPTY_LIST;
   }
@@ -70,8 +71,8 @@ export async function notesListAsync(req: NotesListRequest): Promise<NotesListRe
   const h = host();
   if (typeof h.notesListAsync === "function") {
     try {
-      const res = await h.notesListAsync(JSON.stringify(req));
-      return parseInfoReport<NotesListResult>(res, EMPTY_LIST);
+      const res = await h.notesListAsync(req);
+      return res.ok && res.data ? res.data : EMPTY_LIST;
     } catch {
       return EMPTY_LIST;
     }
@@ -86,15 +87,15 @@ export function notesWrite(req: { id?: string; body: string; links?: NoteLinks; 
 } {
   const fn = host().notesWrite;
   if (typeof fn !== "function") return { ok: false, error: "unavailable" };
-  const res = fn.call(host(), JSON.stringify(req));
-  return { ok: res.ok, note: parseInfoReport<NoteView | undefined>(res, undefined), error: res.error };
+  const res = fn.call(host(), req);
+  return { ok: res.ok, note: res.ok ? (res.note ?? undefined) : undefined, error: res.error };
 }
 
 export function notesSetPinned(id: string, pinned: boolean): { ok: boolean; note?: NoteView; error?: string | null } {
   const fn = host().notesSetPinned;
   if (typeof fn !== "function") return { ok: false, error: "unavailable" };
   const res = fn.call(host(), id, pinned);
-  return { ok: res.ok, note: parseInfoReport<NoteView | undefined>(res, undefined), error: res.error };
+  return { ok: res.ok, note: res.ok ? (res.note ?? undefined) : undefined, error: res.error };
 }
 
 export function notesDelete(id: string): ActionResult {
@@ -107,7 +108,8 @@ export function notesLinkCandidates(query: string): NoteLinkCandidates {
   const fn = host().notesLinkCandidates;
   if (typeof fn !== "function") return { groups: [] };
   try {
-    return parseInfoReport<NoteLinkCandidates>(fn.call(host(), query), { groups: [] });
+    const res = fn.call(host(), query);
+    return res.ok ? { groups: res.groups ?? [] } : { groups: [] };
   } catch {
     return { groups: [] };
   }
@@ -118,7 +120,7 @@ export async function notesLinkCandidatesAsync(query: string): Promise<NoteLinkC
   if (typeof h.notesLinkCandidatesAsync === "function") {
     try {
       const res = await h.notesLinkCandidatesAsync(query);
-      return parseInfoReport<NoteLinkCandidates>(res, { groups: [] });
+      return res.ok ? { groups: res.groups ?? [] } : { groups: [] };
     } catch {
       return { groups: [] };
     }
@@ -137,19 +139,12 @@ export function notesImportImage(ext: string, bytes: Uint8Array): { rel?: string
   }
 }
 
-function parseAssetResult(res: JsonReportResultJs): NoteAssetImportResult {
-  if (!res.ok) return { ok: false, error: res.error };
-  const payload = parseInfoReport<Omit<NoteAssetImportResult, "ok" | "error"> | null>(res, null);
-  if (!payload) return { ok: false, error: res.error ?? "invalid_response" };
-  return { ok: true, ...payload };
-}
-
 /** Imports a local image or attachment file by path into `notes/assets/`. */
 export function notesImportAssetFile(sourcePath: string): NoteAssetImportResult {
   const fn = host().notesImportAssetFile;
   if (typeof fn !== "function") return { ok: false, error: "unavailable" };
   try {
-    return parseAssetResult(fn.call(host(), sourcePath));
+    return fn.call(host(), sourcePath);
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
@@ -160,20 +155,20 @@ export async function pickAndImportNoteAsset(labels?: DialogLabelsJs | null): Pr
   const fn = host().pickAndImportNoteAsset;
   if (typeof fn !== "function") return { ok: false, error: "unavailable" };
   try {
-    const res = await fn.call(host(), labels ?? null);
-    return parseAssetResult(res);
+    return await fn.call(host(), labels ?? null);
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
 }
 
 /** Renders arbitrary Markdown (with KaTeX and syntax highlighting) for live split-pane preview. */
-export function notesRenderMarkdown(text: string): FeedRenderDoc {
+export function notesRenderMarkdown(text: string): FeedRenderDocJs {
   if (!text.trim()) return EMPTY_DOC;
   const fn = host().notesRenderMarkdown;
   if (typeof fn !== "function") return EMPTY_DOC;
   try {
-    return parseInfoReport<FeedRenderDoc>(fn.call(host(), text), EMPTY_DOC);
+    const res = fn.call(host(), text);
+    return res.ok && res.doc ? res.doc : EMPTY_DOC;
   } catch {
     return EMPTY_DOC;
   }
@@ -183,8 +178,9 @@ export function notesRenderMarkdown(text: string): FeedRenderDoc {
 export function notesReadAsset(rel: string): string | null {
   const fn = host().notesReadAsset;
   if (typeof fn !== "function") return null;
-  const payload = parseInfoReport<{ mime_type: string; base64: string } | null>(fn.call(host(), rel), null);
-  return payload ? `data:${payload.mime_type};base64,${payload.base64}` : null;
+  const res = fn.call(host(), rel);
+  const payload = res.ok ? res.asset : undefined;
+  return payload ? `data:${payload.mimeType};base64,${payload.base64}` : null;
 }
 
 /** Loads the current 做题 practice list to verify whether a loose problem is in the queue. */
@@ -213,7 +209,8 @@ export const noteLinkCounts = computed<Record<string, number>>(() => {
   const fn = host().notesLinkCounts;
   if (typeof fn !== "function") return {};
   try {
-    return parseInfoReport<Record<string, number>>(fn.call(host()), {});
+    const res = fn.call(host());
+    return res.ok ? (res.counts ?? {}) : {};
   } catch {
     return {};
   }

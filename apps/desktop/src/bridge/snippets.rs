@@ -1,7 +1,7 @@
 //! Algorithm snippets and Living TRD async bridge handlers.
 
 use nsh_core::prelude::*;
-use xcpc_app::{JsonReportResultJs, WorkspaceFile};
+use xcpc_app::{FreezeTrdResultJs, WorkspaceFile};
 
 use crate::Preview;
 
@@ -25,12 +25,12 @@ pub(crate) async fn freeze_trd(
     this: Instance<Preview>,
     id: String,
     strict: bool,
-) -> JsonReportResultJs {
+) -> FreezeTrdResultJs {
     if this.is_disposed() {
-        return JsonReportResultJs::err("disposed", "preview disposed");
+        return FreezeTrdResultJs::err("disposed", "preview disposed");
     }
     let state = this.with(|p| p.app.state.clone());
     blocking(move || state.freeze_trd(&id, strict))
         .await
-        .unwrap_or_else(|e| JsonReportResultJs::err("task", format!("freeze trd failed: {e}")))
+        .unwrap_or_else(|e| FreezeTrdResultJs::err("task", format!("freeze trd failed: {e}")))
 }

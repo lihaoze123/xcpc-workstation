@@ -1,32 +1,21 @@
 // Shared TypeScript contracts and pure helpers for Phase 4C Toolbox, Plugin SDK,
 // Commands, Importers, and Exporters (mirroring `crates/xcpc-plugin`).
 
-export interface ToolInputSpec {
-  name: string;
-  label: string;
-  kind: string;
-  default?: unknown;
-  options?: string[];
-  required?: boolean;
-}
+import type {
+  CommandSpecJs,
+  ExporterSpecJs,
+  ImporterSpecJs,
+  PluginToolGroupJs,
+  RegisteredExporterJs,
+  RegisteredImporterJs,
+  RegisteredPluginCommandJs,
+  ToolInputSpecJs,
+  ToolSpecJs,
+} from "xcpc-workstation/native";
 
-export interface ToolSpec {
-  id: string;
-  name: string;
-  description?: string | null;
-  inputs: ToolInputSpec[];
-}
-
-export interface PluginToolGroup {
-  plugin_id: string;
-  plugin_name: string;
-  plugin_description: string;
-  has_ui: boolean;
-  ui_entry?: string | null;
-  tools: ToolSpec[];
-  is_builtin: boolean;
-  is_linked?: boolean;
-}
+export type ToolInputSpec = ToolInputSpecJs;
+export type ToolSpec = ToolSpecJs;
+export type PluginToolGroup = PluginToolGroupJs;
 
 export interface GraphNode {
   id: string;
@@ -93,17 +82,8 @@ export interface ToolExecutionResult {
   summary?: string | null;
 }
 
-export interface CommandSpec {
-  id: string;
-  title: string;
-  context: "global" | "problem" | "contest";
-}
-
-export interface RegisteredPluginCommand {
-  plugin_id: string;
-  plugin_name: string;
-  command: CommandSpec;
-}
+export type CommandSpec = CommandSpecJs;
+export type RegisteredPluginCommand = RegisteredPluginCommandJs;
 
 export type PluginCommandAction =
   | { type: "message"; text: string }
@@ -116,17 +96,8 @@ export type PluginCommandAction =
   | { type: "tool_result"; result: ToolExecutionResult }
   | { type: "none" };
 
-export interface ImporterSpec {
-  id: string;
-  name: string;
-  extensions: string[];
-}
-
-export interface RegisteredImporter {
-  plugin_id: string;
-  plugin_name: string;
-  importer: ImporterSpec;
-}
+export type ImporterSpec = ImporterSpecJs;
+export type RegisteredImporter = RegisteredImporterJs;
 
 export interface ImportAppliedReport {
   kind: string;
@@ -134,17 +105,8 @@ export interface ImportAppliedReport {
   skipped_ids: string[];
 }
 
-export interface ExporterSpec {
-  id: string;
-  name: string;
-  extension: string;
-}
-
-export interface RegisteredExporter {
-  plugin_id: string;
-  plugin_name: string;
-  exporter: ExporterSpec;
-}
+export type ExporterSpec = ExporterSpecJs;
+export type RegisteredExporter = RegisteredExporterJs;
 
 export interface PluginExportReport {
   summary?: string | null;

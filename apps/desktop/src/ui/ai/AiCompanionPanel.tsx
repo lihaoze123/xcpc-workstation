@@ -73,7 +73,6 @@ import {
   type AiCompanionBridge,
   type AssistantStep,
   type DesktopAgentEvent,
-  type LoadedSessionPayload,
   type PendingImage,
   type SessionSummary,
   type SkillSummary,
@@ -84,11 +83,9 @@ import {
 import {
   flattenAvailableModels,
   normalizeAiConfig,
-  parseAiReport,
   REASONING_EFFORTS,
   type AiConfig,
   type AiReasoningEffort,
-  type AiSettingsSnapshot,
 } from "./types";
 
 const DEFAULT_COMPANION_BRIDGE: AiCompanionBridge = {
@@ -99,10 +96,10 @@ const DEFAULT_COMPANION_BRIDGE: AiCompanionBridge = {
   deleteSession: (sid) => preview.aiDeleteSessionAsync(sid),
   listSkills: () => preview.aiListSkillsAsync(),
   listFiles: (q) => preview.aiListFilesAsync(q),
-  startTurn: (reqJson) => preview.aiStartTurnAsync(reqJson),
+  startTurn: (req) => preview.aiStartTurnAsync(req),
   nextEvent: () => preview.aiNextEventAsync(),
   cancelTurn: () => preview.aiCancelTurn(),
-  compactSession: (reqJson) => preview.aiCompactSessionAsync(reqJson),
+  compactSession: (req) => preview.aiCompactSessionAsync(req),
   pickImage: () => preview.aiPickImageAsync({ title: t("ai.panel.attachImage") }),
   flushEditors: () => {
     flushAllBeforeQuit();
@@ -961,18 +958,21 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
   const activeModelConfig = computed(() => {
     const cfg = aiConfig();
     if (!cfg) return undefined;
-    const pid = selectedProviderId() ?? cfg.default_provider;
-    const mid = selectedModelId() ?? cfg.default_model;
-    const p = cfg.providers.find((x) => x.id === pid) ?? cfg.providers[0];
+    const pid = selectedProviderId() ?? cfg.defaultProvider;
+    const mid = selectedModelId() ?? cfg.defaultModel;
+    const providers = cfg.providers ?? [];
+    const p = providers.find((x) => x.id === pid) ?? providers[0];
     if (!p) return undefined;
-    return p.models.find((m) => m.id === mid) ?? p.models[0];
+    const models = p.models ?? [];
+    return models.find((m) => m.id === mid) ?? models[0];
   });
 
   const activeProviderConfig = computed(() => {
     const cfg = aiConfig();
     if (!cfg) return undefined;
-    const pid = selectedProviderId() ?? cfg.default_provider;
-    return cfg.providers.find((x) => x.id === pid) ?? cfg.providers[0];
+    const pid = selectedProviderId() ?? cfg.defaultProvider;
+    const providers = cfg.providers ?? [];
+    return providers.find((x) => x.id === pid) ?? providers[0];
   });
 
   const activeModelLabel = computed(() => {
@@ -1055,33 +1055,31 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
         bridge.listSkills(),
       ]);
 
-      const cfgParsed = parseAiReport<AiSettingsSnapshot>(cfgRes);
-      if (cfgParsed.ok) {
-        const cfg = normalizeAiConfig(cfgParsed.data.config);
+      if (cfgRes.ok && cfgRes.snapshot) {
+        const cfg = normalizeAiConfig(cfgRes.snapshot.config);
         aiConfig.set(cfg);
-        if (!selectedProviderId() && cfg.default_provider) {
-          selectedProviderId.set(cfg.default_provider);
+        if (!selectedProviderId() && cfg.defaultProvider) {
+          selectedProviderId.set(cfg.defaultProvider);
         }
-        if (!selectedModelId() && cfg.default_model) {
-          selectedModelId.set(cfg.default_model);
+        if (!selectedModelId() && cfg.defaultModel) {
+          selectedModelId.set(cfg.defaultModel);
         }
         const m = activeModelConfig();
-        if (m?.reasoning_effort && selectedReasoning() === "default") {
-          selectedReasoning.set(m.reasoning_effort);
+        if (m?.reasoningEffort && selectedReasoning() === "default") {
+          selectedReasoning.set(m.reasoningEffort as AiReasoningEffort);
         }
       }
 
-      const skillParsed = parseAiReport<SkillSummary[]>(skillRes);
-      if (skillParsed.ok) {
-        skills.set(skillParsed.data);
+      if (skillRes.ok) {
+        skills.set(skillRes.skills ?? []);
       }
 
-      const sessParsed = parseAiReport<SessionSummary[]>(sessRes);
-      if (sessParsed.ok) {
-        sessions.set(sessParsed.data);
+      if (sessRes.ok) {
+        const list = sessRes.sessions ?? [];
+        sessions.set(list);
         if (switchToLatest) {
-          if (sessParsed.data.length > 0) {
-            await selectSession(sessParsed.data[0]!.session_id);
+          if (list.length > 0) {
+            await selectSession(list[0]!.sessionId);
           } else {
             activeSessionId.set(undefined);
             timeline.set([]);
@@ -1099,13 +1097,12 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
       stopActiveTurn();
     }
     const res = await bridge.loadSession(sessionId);
-    const parsed = parseAiReport<LoadedSessionPayload>(res);
-    if (!parsed.ok) {
-      showErrorToast(parsed);
+    if (!res.ok || !res.data) {
+      showErrorToast(res);
       return;
     }
-    activeSessionId.set(parsed.data.record.summary.session_id);
-    timeline.set(buildDisplayTimeline(parsed.data.record.events, parsed.data.blobs));
+    activeSessionId.set(res.data.record.summary.sessionId);
+    timeline.set(buildDisplayTimeline(res.data.record.events, res.data.blobs));
     pausedAtStepLimit.set(false);
     editingUserMsgId.set(undefined);
     historyOpen.set(false);
@@ -1219,8 +1216,7 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
     const q = tok.query;
     queueMicrotask(() => {
       void bridge.listFiles(q).then((res) => {
-        const parsed = parseAiReport<string[]>(res);
-        if (parsed.ok) atFiles.set(parsed.data);
+        if (res.ok) atFiles.set(res.files ?? []);
       });
     });
   });
@@ -1231,13 +1227,12 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
     const p = activeProviderConfig();
     const m = activeModelConfig();
     const res = await bridge.createSession(p?.id, m?.id);
-    const parsed = parseAiReport<SessionSummary>(res);
-    if (!parsed.ok) {
-      showErrorToast(parsed);
+    if (!res.ok || !res.session) {
+      showErrorToast(res);
       return undefined;
     }
-    activeSessionId.set(parsed.data.session_id);
-    return parsed.data.session_id;
+    activeSessionId.set(res.session.sessionId);
+    return res.session.sessionId;
   }
 
   function flushPendingDeltas() {
@@ -1252,7 +1247,7 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
     if (pendingThinking) {
       list = applyStreamEventToTimeline(
         list,
-        { type: "thinking_delta", session_id: sid, delta: pendingThinking },
+        { type: "thinking_delta", sessionId: sid, delta: pendingThinking },
         activeTurnIdSeed,
       ).timeline;
       pendingThinking = "";
@@ -1260,7 +1255,7 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
     if (pendingText) {
       list = applyStreamEventToTimeline(
         list,
-        { type: "text_delta", session_id: sid, delta: pendingText },
+        { type: "text_delta", sessionId: sid, delta: pendingText },
         activeTurnIdSeed,
       ).timeline;
       pendingText = "";
@@ -1269,7 +1264,7 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
       for (const [id, delta] of pendingArgs) {
         list = applyStreamEventToTimeline(
           list,
-          { type: "tool_call_args_delta", session_id: sid, id, delta },
+          { type: "tool_call_args_delta", sessionId: sid, id, delta },
           activeTurnIdSeed,
         ).timeline;
       }
@@ -1341,7 +1336,7 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
       if (res.stepsExecuted && res.stepsExecuted > 0) {
         pausedStepCount.set(res.stepsExecuted);
       } else {
-        pausedStepCount.set(aiConfig()?.max_tool_steps ?? 25);
+        pausedStepCount.set(aiConfig()?.maxToolSteps ?? 25);
       }
     }
     if (!userScrolledUp()) {
@@ -1353,17 +1348,12 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
     aiRunning.set(true);
     try {
       while (true) {
-        const line = await bridge.nextEvent();
+        const ev = await bridge.nextEvent();
         if (gen !== turnGen) break;
-        if (line === null) break;
-        try {
-          const ev = JSON.parse(line) as DesktopAgentEvent;
-          applyStreamEvent(ev);
-          if (ev.type === "turn_complete" || ev.type === "error") {
-            break;
-          }
-        } catch {
-          // Ignore malformed event line.
+        if (ev === null) break;
+        applyStreamEvent(ev);
+        if (ev.type === "turn_complete" || ev.type === "error") {
+          break;
         }
       }
     } finally {
@@ -1381,22 +1371,19 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
     compacting.set(true);
     queueMicrotask(() => scrollToBottom(false));
     try {
-      const res = await bridge.compactSession(
-        JSON.stringify({
-          sessionId: sid,
-          providerId: activeProviderConfig()?.id,
-          modelId: activeModelConfig()?.id,
-        }),
-      );
-      const parsed = parseAiReport<{ summary: string }>(res);
-      if (!parsed.ok) {
+      const res = await bridge.compactSession({
+        sessionId: sid,
+        providerId: activeProviderConfig()?.id,
+        modelId: activeModelConfig()?.id,
+      });
+      if (!res.ok || !res.summary) {
         timeline.set([
           ...timeline(),
           {
             kind: "error",
             id: `err-${Date.now()}`,
             code: res.code ?? undefined,
-            message: parsed.error,
+            message: res.error || res.code || "操作失败",
           },
         ]);
         return;
@@ -1404,7 +1391,7 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
       // Only leave the compact divider in the stream, no duplicate Toast (A6).
       timeline.set([
         ...timeline(),
-        { kind: "compact", id: `compact-${Date.now()}`, summary: parsed.data.summary },
+        { kind: "compact", id: `compact-${Date.now()}`, summary: res.summary },
       ]);
       queueMicrotask(() => scrollToBottom(false));
     } finally {
@@ -1467,7 +1454,7 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
       ...(activeView ? { activeView } : {}),
     };
 
-    const res = await bridge.startTurn(JSON.stringify(payload));
+    const res = await bridge.startTurn(payload);
     if (!res.ok) {
       timeline.set([
         ...timeline(),
@@ -1598,23 +1585,17 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
   async function pickAttachment() {
     if (!visionEnabled()) return;
     const res = await bridge.pickImage();
-    const parsed = parseAiReport<{
-      cancelled: boolean;
-      name?: string;
-      mimeType?: string;
-      dataBase64?: string;
-    }>(res);
-    if (!parsed.ok) {
-      showErrorToast(parsed);
+    if (!res.ok) {
+      showErrorToast(res);
       return;
     }
-    if (parsed.data.cancelled || !parsed.data.dataBase64 || !parsed.data.mimeType) return;
+    if (res.cancelled || !res.dataBase64 || !res.mimeType) return;
     const item: PendingImage = {
       id: `img-${Date.now()}`,
-      name: parsed.data.name ?? "image.png",
-      mimeType: parsed.data.mimeType,
-      dataBase64: parsed.data.dataBase64,
-      dataUri: `data:${parsed.data.mimeType};base64,${parsed.data.dataBase64}`,
+      name: res.name ?? "image.png",
+      mimeType: res.mimeType,
+      dataBase64: res.dataBase64,
+      dataUri: `data:${res.mimeType};base64,${res.dataBase64}`,
     };
     pendingImages.set([...pendingImages(), item]);
   }
@@ -1807,13 +1788,13 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
                 <If when={sessions().length > 0}>
                   <Scroll smoothWheel style={{ maxHeight: 300 }}>
                     <View style={{ gap: SPACE[2] }}>
-                      <Each of={sessions()} key={(s) => s.session_id}>
+                      <Each of={sessions()} key={(s) => s.sessionId}>
                         {(s) => {
-                          const active = () => s().session_id === activeSessionId();
-                          const armed = () => confirmDeleteId() === s().session_id;
+                          const active = () => s().sessionId === activeSessionId();
+                          const armed = () => confirmDeleteId() === s().sessionId;
                           return (
                             <View
-                              testID={`ai-history-row-${s().session_id}`}
+                              testID={`ai-history-row-${s().sessionId}`}
                               class={active() ? "bg-accent" : "hover:bg-muted"}
                               style={{
                                 height: CONTROL.md,
@@ -1826,7 +1807,7 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
                               }}
                             >
                               <View
-                                onPress={() => void selectSession(s().session_id)}
+                                onPress={() => void selectSession(s().sessionId)}
                                 style={{
                                   flex: 1,
                                   minWidth: 0,
@@ -1866,7 +1847,7 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
                                   class="text-muted-foreground"
                                 >
                                   {(() => {
-                                    const ms = Date.parse(s().updated_at);
+                                    const ms = Date.parse(s().updatedAt);
                                     return Number.isFinite(ms)
                                       ? formatRelativeTime(Math.floor(ms / 1000), locale())
                                       : "";
@@ -1874,8 +1855,8 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
                                 </Text>
                               </View>
                               <View
-                                testID={`ai-history-delete-${s().session_id}`}
-                                onPress={() => void deleteHistorySession(s().session_id)}
+                                testID={`ai-history-delete-${s().sessionId}`}
+                                onPress={() => void deleteHistorySession(s().sessionId)}
                                 class={`hover:bg-destructive/15 ${FOCUS_RING}`}
                                 style={{
                                   height: CONTROL.sm,
@@ -2493,8 +2474,8 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
                         selectedProviderId.set(found.providerId);
                         selectedModelId.set(found.modelId);
                         const m = activeModelConfig();
-                        if (m?.reasoning_effort && m.reasoning_effort !== "default") {
-                          selectedReasoning.set(m.reasoning_effort);
+                        if (m?.reasoningEffort && m.reasoningEffort !== "default") {
+                          selectedReasoning.set(m.reasoningEffort as AiReasoningEffort);
                         }
                       }
                     }}

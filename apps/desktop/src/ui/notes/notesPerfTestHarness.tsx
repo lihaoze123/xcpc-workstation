@@ -46,16 +46,17 @@ let syncCalls = 0;
 const asyncRequests: NotesListRequest[] = [];
 const logTick = signal(0);
 
-const ok = (value: unknown) => ({ ok: true, reportJson: JSON.stringify(value) });
-
 setNotesBridgeOverride({
   notesList: () => {
     syncCalls += 1;
     queueMicrotask(() => logTick.set(untracked(logTick) + 1));
-    return ok({ notes: [], total: 0, all: ALL_NOTES.length, pinned: 1, tags: [], labels: {} });
+    return {
+      ok: true,
+      data: { notes: [], total: 0, all: ALL_NOTES.length, pinned: 1, tags: [], labels: {} },
+    };
   },
-  notesListAsync: async (reqJson) => {
-    const req = JSON.parse(reqJson) as NotesListRequest;
+  notesListAsync: async (reqArg) => {
+    const req = reqArg ?? {};
     asyncRequests.push(req);
     queueMicrotask(() => logTick.set(untracked(logTick) + 1));
 
@@ -66,10 +67,11 @@ setNotesBridgeOverride({
     if (req.tag) {
       matched = matched.filter((n) => n.tags.includes(req.tag!));
     }
-    if (req.link_kind) {
-      matched = matched.filter((n) => (n.links[req.link_kind!]?.length ?? 0) > 0);
+    if (req.linkKind) {
+      const kind = req.linkKind as NoteLinkKind;
+      matched = matched.filter((n) => (n.links[kind]?.length ?? 0) > 0);
     }
-    if (req.pinned !== undefined) {
+    if (req.pinned !== undefined && req.pinned !== null) {
       matched = matched.filter((n) => Boolean(n.pinned) === req.pinned);
     }
     const total = matched.length;
@@ -77,18 +79,21 @@ setNotesBridgeOverride({
     const limit = req.limit ?? matched.length;
     const page = matched.slice(offset, offset + limit);
 
-    return ok({
-      notes: page,
-      total,
-      all: ALL_NOTES.length,
-      pinned: 1,
-      tags: req.include_tags === false ? [] : [{ tag: "tag0", count: 22 }],
-      labels: {},
-      ...(req.include_kind_counts ? { kind_counts: KIND_COUNTS } : {}),
-    });
+    return {
+      ok: true,
+      data: {
+        notes: page,
+        total,
+        all: ALL_NOTES.length,
+        pinned: 1,
+        tags: req.includeTags === false ? [] : [{ tag: "tag0", count: 22 }],
+        labels: {},
+        ...(req.includeKindCounts ? { kindCounts: KIND_COUNTS } : {}),
+      },
+    };
   },
-  notesLinkCounts: () => ok({}),
-  notesLinkCandidates: () => ok({ groups: [] }),
+  notesLinkCounts: () => ({ ok: true, counts: {} }),
+  notesLinkCandidates: () => ({ ok: true, groups: [] }),
 });
 
 export default function NotesPerfHarness() {

@@ -32,7 +32,7 @@ describe("Phase 12B AI settings pure helpers", () => {
 
   test("mergeFetchedModels deduplicates and preserves existing entries", () => {
     const existing = [
-      { id: "deepseek-chat", name: "My V3", vision: true, reasoning_effort: "low" as const },
+      { id: "deepseek-chat", name: "My V3", vision: true, reasoningEffort: "low" as const },
     ];
     const merged = mergeFetchedModels(existing, [
       { id: "deepseek-chat", name: "deepseek-chat", vision: false },
@@ -49,7 +49,7 @@ describe("Phase 12B AI settings pure helpers", () => {
         id: "deepseek",
         name: "DeepSeek",
         protocol: "chat-completions",
-        base_url: "https://api.deepseek.com/v1",
+        baseUrl: "https://api.deepseek.com/v1",
         models: merged,
       },
     ]);

@@ -2,18 +2,17 @@
 
 import { mount, signal, Text, View } from "nsh";
 import { languagePref } from "../i18n";
-import type { FeedRenderDoc } from "../info/types";
 import { info } from "../store";
 import { SPACE } from "../tokens";
 import { NoteMarkdownView } from "./noteImages";
 import { setNotesBridgeOverride } from "./notesBridge";
 import { NotesView } from "./NotesView";
-import type { NoteView } from "./types";
+import type { NoteRenderDoc, NoteView } from "./types";
 
 languagePref.set("zh-CN");
 info.set({ ...info(), root: "/tmp/ws", readOnly: false });
 
-const DOC: FeedRenderDoc = {
+const DOC: NoteRenderDoc = {
   blocks: [
     {
       type: "paragraph",
@@ -53,20 +52,20 @@ const MATH_NOTE: NoteView = {
   render: DOC,
 };
 
-const ok = (value: unknown) => ({ ok: true, reportJson: JSON.stringify(value) });
-
 setNotesBridgeOverride({
-  notesList: () =>
-    ok({
+  notesList: () => ({
+    ok: true,
+    data: {
       notes: [MATH_NOTE],
       total: 1,
       all: 1,
       pinned: 0,
       tags: [{ tag: "dp", count: 1 }],
       labels: { "problems:codeforces:2025D": { label: "CF 2025D" } },
-    }),
-  notesLinkCounts: () => ok({}),
-  notesLinkCandidates: () => ok({ groups: [] }),
+    },
+  }),
+  notesLinkCounts: () => ({ ok: true, counts: {} }),
+  notesLinkCandidates: () => ({ ok: true, groups: [] }),
 });
 
 export default function NoteMathHarness() {

@@ -18,7 +18,7 @@ import {
   selectedTrdId,
 } from "../store";
 import { MONO } from "../theme";
-import { encodeStringPatch, suggestSnippetSlug } from "./snippetLogic";
+import { suggestSnippetSlug } from "./snippetLogic";
 
 import { CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE } from "../tokens";
 export function NewSnippetModal() {
@@ -76,16 +76,16 @@ export function NewSnippetModal() {
     const meta = {
       title: cleanTitle,
       tags: [],
-      time_complexity: null,
-      space_complexity: null,
-      source_problem: sourceProblem().trim() || null,
+      timeComplexity: null,
+      spaceComplexity: null,
+      sourceProblem: sourceProblem().trim() || null,
       verify: [],
     };
     const code = formulaOnly()
       ? null
       : (seedCode() ?? "#pragma once\n#include <bits/stdc++.h>\nusing namespace std;\n");
     const notes = formulaOnly() ? "" : "";
-    const res = preview.createSnippet(cleanSlug, JSON.stringify(meta), code, notes);
+    const res = preview.createSnippet(cleanSlug, meta, code, notes);
     if (!res.ok) {
       error.set(res.error ?? t("snippets.error.createFailed"));
       return;
@@ -250,10 +250,10 @@ export function NewTrdModal() {
     }
     const patch = {
       name: cleanName,
-      author: encodeStringPatch(author()),
-      template: encodeStringPatch("trd-compact"),
+      author: author().trim() || null,
+      template: "trd-compact",
     };
-    const res = preview.composeTrd(cleanId, JSON.stringify([]), JSON.stringify(patch));
+    const res = preview.composeTrd(cleanId, [], patch);
     if (!res.ok) {
       error.set(res.error ?? t("snippets.error.createFailed"));
       return;

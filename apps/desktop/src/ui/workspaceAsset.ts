@@ -4,8 +4,7 @@
 // and carry exact pixel dimensions for PNG / SVG / JPEG / WebP / GIF.
 
 import { untracked } from "nsh";
-import type { JsonReportResultJs } from "xcpc-workstation/native";
-import { parseInfoReport } from "./info/infoLogic";
+import type { WorkspaceAssetResultJs } from "xcpc-workstation/native";
 import { info, preview } from "./store";
 
 export interface ResolvedImageAsset {
@@ -15,14 +14,7 @@ export interface ResolvedImageAsset {
 }
 
 export interface WorkspaceAssetHost {
-  readWorkspaceAsset?: (relPath: string) => JsonReportResultJs;
-}
-
-interface WorkspaceAssetPayload {
-  mime_type?: string;
-  base64?: string;
-  width?: number | null;
-  height?: number | null;
+  readWorkspaceAsset?: (relPath: string) => WorkspaceAssetResultJs;
 }
 
 const MAX_CACHE_ENTRIES = 128;
@@ -103,10 +95,11 @@ export function readWorkspaceAsset(relPath: string, cacheEpoch?: number | string
 
   let asset: ResolvedImageAsset | null = null;
   try {
-    const payload = parseInfoReport<WorkspaceAssetPayload | null>(fn.call(getHost(), rel), null);
-    if (payload && typeof payload.mime_type === "string" && typeof payload.base64 === "string" && payload.base64.length > 0) {
+    const res = fn.call(getHost(), rel);
+    const payload = res?.ok ? res.asset : undefined;
+    if (payload && typeof payload.mimeType === "string" && typeof payload.base64 === "string" && payload.base64.length > 0) {
       asset = {
-        uri: `data:${payload.mime_type};base64,${payload.base64}`,
+        uri: `data:${payload.mimeType};base64,${payload.base64}`,
         width: typeof payload.width === "number" && payload.width > 0 ? payload.width : undefined,
         height: typeof payload.height === "number" && payload.height > 0 ? payload.height : undefined,
       };

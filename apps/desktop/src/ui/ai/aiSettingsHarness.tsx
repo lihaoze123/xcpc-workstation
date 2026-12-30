@@ -17,21 +17,21 @@ languagePref.set("zh-CN");
 function initialSnapshot(): AiSettingsSnapshot {
   return {
     config: {
-      default_provider: "deepseek",
-      default_model: "deepseek-chat",
-      max_tool_steps: 25,
+      defaultProvider: "deepseek",
+      defaultModel: "deepseek-chat",
+      maxToolSteps: 25,
       providers: [
         {
           id: "deepseek",
           name: "DeepSeek",
           protocol: "chat-completions",
-          base_url: "https://api.deepseek.com/v1",
+          baseUrl: "https://api.deepseek.com/v1",
           models: [
             {
               id: "deepseek-chat",
               name: "DeepSeek V3",
               vision: false,
-              reasoning_effort: "default",
+              reasoningEffort: "default",
             },
           ],
         },
@@ -58,54 +58,55 @@ export default function AiSettingsHarness() {
   const bridge: AiSettingsBridge = {
     async getSettings() {
       getSettingsCount.set(getSettingsCount() + 1);
-      return { ok: true, reportJson: JSON.stringify(state()) };
+      return { ok: true, snapshot: state() };
     },
-    async saveConfig(configJson: string) {
+    async saveConfig(config: AiConfig) {
       saveConfigCount.set(saveConfigCount() + 1);
-      const parsed = JSON.parse(configJson) as AiConfig;
+      const parsed: AiConfig = {
+        ...config,
+        providers: [...(config.providers ?? [])],
+      };
       const override = nextSaveUrlOverride();
       if (override) {
         nextSaveUrlOverride.set(undefined);
-        parsed.providers = parsed.providers.map((p) =>
-          p.id === override.providerId ? { ...p, base_url: override.baseUrl } : p,
+        parsed.providers = (parsed.providers ?? []).map((p) =>
+          p.id === override.providerId ? { ...p, baseUrl: override.baseUrl } : p,
         );
       }
       const next: AiSettingsSnapshot = { ...state(), config: parsed };
       state.set(next);
-      return { ok: true, reportJson: JSON.stringify(next) };
+      return { ok: true, snapshot: next };
     },
     async setApiKey(providerId: string, apiKey: string) {
       const hasApiKey = apiKey.trim().length > 0;
       return {
         ok: true,
-        reportJson: JSON.stringify({
+        data: {
           providerId,
           hasApiKey,
           backend: hasApiKey ? "keyring" : "none",
-        }),
+        },
       };
     },
     async testConnection() {
       return {
         ok: true,
-        reportJson: JSON.stringify({
+        data: {
           ok: true,
           status: 200,
           latencyMs: 42,
           modelCount: 2,
-        }),
+        },
       };
     },
     async fetchModels() {
       return {
         ok: true,
-        reportJson: JSON.stringify({
-          models: [
-            { id: "deepseek-chat", name: "deepseek-chat", vision: false },
-            { id: "deepseek-reasoner", name: "deepseek-reasoner", vision: false },
-            { id: "gpt-5", name: "gpt-5", vision: true },
-          ],
-        }),
+        models: [
+          { id: "deepseek-chat", name: "deepseek-chat", vision: false },
+          { id: "deepseek-reasoner", name: "deepseek-reasoner", vision: false },
+          { id: "gpt-5", name: "gpt-5", vision: true },
+        ],
       };
     },
     async openConfigFile() {
@@ -139,8 +140,8 @@ export default function AiSettingsHarness() {
         </View>
       </View>
       <Text testID="harness-provider-urls" style={{ fontSize: FONT_SIZE.micro }}>
-        {state()
-          .config.providers.map((p) => `${p.id}=${p.base_url}`)
+        {(state().config.providers ?? [])
+          .map((p) => `${p.id}=${p.baseUrl}`)
           .join("|")}
       </Text>
       <Scroll style={{ flex: 1 }}>

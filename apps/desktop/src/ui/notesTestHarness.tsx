@@ -34,34 +34,26 @@ let seq = 0;
 const writes: string[] = [];
 
 const labels = {
-  "problems:board:c1/F": { label: "沈阳站 F", contest_id: "c1" },
+  "problems:board:c1/F": { label: "沈阳站 F", contestId: "c1" },
   "wikis:doc-seg": { label: "线段树" },
-  "contest:c1": { label: "沈阳站", contest_id: "c1", session_id: "vp-1" },
+  "contest:c1": { label: "沈阳站", contestId: "c1", sessionId: "vp-1" },
 };
 
-const ok = (value: unknown) => ({ ok: true, reportJson: JSON.stringify(value) });
-
 setNotesBridgeOverride({
-  notesList: (reqJson) => {
-    const req = JSON.parse(reqJson) as {
-      query?: string;
-      tag?: string;
-      link?: string;
-      link_kind?: NoteLinkKind;
-      pinned?: boolean;
-      limit?: number;
-    };
+  notesList: (reqArg) => {
+    const req = reqArg ?? {};
     const terms = (req.query ?? "")
       .trim()
       .toLowerCase()
       .split(/\s+/)
       .filter(Boolean);
+    const linkKind = req.linkKind as NoteLinkKind | undefined;
     const notes = store
       .filter(
         (n) =>
           (!req.tag || n.tags.includes(req.tag)) &&
           (!req.pinned || Boolean(n.pinned)) &&
-          (!req.link_kind || (n.links[req.link_kind]?.length ?? 0) > 0) &&
+          (!linkKind || (n.links[linkKind]?.length ?? 0) > 0) &&
           (terms.length === 0 || terms.every((term) => n.body.toLowerCase().includes(term))) &&
           (!req.link ||
             (req.link === "contest:c1"
@@ -75,46 +67,53 @@ setNotesBridgeOverride({
       if (n.pinned) pinnedCount++;
       for (const t of n.tags) counts.set(t, (counts.get(t) ?? 0) + 1);
     }
-    return ok({
-      notes,
-      total: notes.length,
-      all: store.length,
-      pinned: pinnedCount,
-      tags: [...counts].map(([tag, count]) => ({ tag, count })),
-      labels,
-    });
+    return {
+      ok: true,
+      data: {
+        notes,
+        total: notes.length,
+        all: store.length,
+        pinned: pinnedCount,
+        tags: [...counts].map(([tag, count]) => ({ tag, count })),
+        labels,
+      },
+    };
   },
-  notesWrite: (reqJson) => {
-    writes.push(reqJson);
-    const req = JSON.parse(reqJson) as { id?: string; body: string; links?: NoteLinks; pinned?: boolean };
+  notesWrite: (req) => {
+    writes.push(JSON.stringify(req));
     const existing = req.id ? store.find((x) => x.id === req.id) : undefined;
     const n = note(req.id ?? `new-${++seq}`, req.body, existing?.tags ?? [], req.links ?? {}, req.pinned ?? existing?.pinned ?? false);
     store = [n, ...store.filter((x) => x.id !== n.id)];
-    return ok(n);
+    return { ok: true, note: n };
   },
   notesSetPinned: (id, pinned) => {
     const target = store.find((n) => n.id === id);
     if (!target) return { ok: false, error: "not found" };
     const updated = { ...target, pinned };
     store = store.map((n) => (n.id === id ? updated : n));
-    return ok(updated);
+    return { ok: true, note: updated };
   },
   notesDelete: (id) => {
     store = store.filter((n) => n.id !== id);
     return { ok: true } as ActionResult;
   },
-  notesRenderMarkdown: (text) =>
-    ok({ blocks: [{ type: "paragraph", content: [{ type: "text", text }] }] }),
-  pickAndImportNoteAsset: async () =>
-    ok({
-      rel_path: "assets/diagram.png",
-      file_name: "diagram.png",
-      is_image: true,
-      size: 1024,
-      markdown: "![diagram.png](assets/diagram.png)",
-    }),
-  notesLinkCounts: () => ok({ "contest:c1": 1, "problems:board:c1/F": 1 }),
-  notesLinkCandidates: () => ok({ groups: [{ kind: "skills", items: [{ target: "dp.knapsack", label: { zh: "背包", en: "Knapsack" } }] }] }),
+  notesRenderMarkdown: (text) => ({
+    ok: true,
+    doc: { blocks: [{ type: "paragraph", content: [{ type: "text", text }] }] },
+  }),
+  pickAndImportNoteAsset: async () => ({
+    ok: true,
+    relPath: "assets/diagram.png",
+    fileName: "diagram.png",
+    isImage: true,
+    size: 1024,
+    markdown: "![diagram.png](assets/diagram.png)",
+  }),
+  notesLinkCounts: () => ({ ok: true, counts: { "contest:c1": 1, "problems:board:c1/F": 1 } }),
+  notesLinkCandidates: () => ({
+    ok: true,
+    groups: [{ kind: "skills", items: [{ target: "dp.knapsack", label: { zh: "背包", en: "Knapsack" } }] }],
+  }),
 });
 
 export default function NotesHarness() {

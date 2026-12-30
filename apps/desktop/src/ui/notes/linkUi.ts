@@ -33,8 +33,8 @@ export function resolveProblemJump(
   label: NoteLinkLabel | undefined,
 ): { kind: "contest"; contestId: string } | { kind: "practice" } | { kind: "url"; url: string } | { kind: "none" } {
   const trainingVisible = !spaceHidden("training");
-  if (trainingVisible && label?.contest_id) {
-    return { kind: "contest", contestId: label.contest_id };
+  if (trainingVisible && label?.contestId) {
+    return { kind: "contest", contestId: label.contestId };
   }
 
   if (trainingVisible) {

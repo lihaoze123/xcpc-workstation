@@ -25,7 +25,7 @@ export function filterSnippets(
 
   return list.filter((s) => {
     if (sf !== "all") {
-      if (!s.has_code || s.status !== sf) return false;
+      if (!s.hasCode || s.status !== sf) return false;
     }
     const tags = s.tags ?? [];
     if (tag && !tags.includes(tag)) return false;
@@ -59,7 +59,7 @@ export function collectMissingDeps(issues: readonly TrdPreflightIssue[]): string
   const out: string[] = [];
   for (const issue of issues) {
     if (issue.kind !== "missing_dependency") continue;
-    for (const dep of issue.missing_deps) {
+    for (const dep of issue.missingDeps) {
       if (dep && !seen.has(dep)) {
         seen.add(dep);
         out.push(dep);
@@ -77,7 +77,7 @@ export function fillMissingDepsInChapters(
   chapters: readonly TrdChapter[],
   issues: readonly TrdPreflightIssue[],
 ): TrdChapter[] {
-  const missingIssues = issues.filter((i) => i.kind === "missing_dependency" && i.missing_deps.length > 0);
+  const missingIssues = issues.filter((i) => i.kind === "missing_dependency" && i.missingDeps.length > 0);
   if (missingIssues.length === 0) return chapters.map((c) => ({ title: c.title, items: [...c.items] }));
 
   const present = new Set<string>();
@@ -87,7 +87,7 @@ export function fillMissingDepsInChapters(
 
   const next = chapters.map((c) => ({ title: c.title, items: [...c.items] }));
   for (const issue of missingIssues) {
-    const toInsert = issue.missing_deps.filter((d) => d && !present.has(d));
+    const toInsert = issue.missingDeps.filter((d) => d && !present.has(d));
     if (toInsert.length === 0) continue;
 
     let placed = false;
@@ -145,21 +145,15 @@ export function resolveSnippetPreviewTemplate(
   return defaultTemplate;
 }
 
-/** Encodes an optional string value into serde's canonical `Patch<String>` JSON representation. */
-export function encodeStringPatch(value: string | null | undefined): "Clear" | { Set: string } {
-  const trimmed = (value ?? "").trim();
-  return trimmed ? { Set: trimmed } : "Clear";
-}
-
-/** Encodes a single template option update into serde's canonical `TemplateOptionsPatch` JSON map. */
+/** Encodes a single template option update into the namespaced `{ [tpl]: { [key]: value | null } }` map. */
 export function encodeTrdOptionPatch(
   templateId: string,
   key: string,
   value: unknown,
-): Record<string, Record<string, "Clear" | { Set: unknown }>> {
+): Record<string, Record<string, unknown>> {
   return {
     [templateId]: {
-      [key]: value === null || value === undefined ? "Clear" : { Set: value },
+      [key]: value === undefined ? null : value,
     },
   };
 }
@@ -177,7 +171,7 @@ export function suggestSnippetSlug(input: string): string {
 
 /** Returns badge visual tokens for a snippet verification status (or pure formula card). */
 export function snippetStatusStyle(
-  status: SnippetVerifyStatus,
+  status: string,
   hasCode: boolean,
   dark = false,
 ): { bg: string; fg: string; labelKey: string } {
@@ -207,18 +201,8 @@ export function snippetStatusStyle(
 }
 
 /** The list / title status mark (D8): show red signal ONLY when verification failed; hide passed/unverified. */
-export function snippetMark(status: SnippetVerifyStatus, hasCode: boolean): "issues" | "none" {
+export function snippetMark(status: string, hasCode: boolean): "issues" | "none" {
   if (!hasCode) return "none";
   if (status === "failed") return "issues";
   return "none";
-}
-
-/** Helper to safely parse a `JsonReportResultJs` payload. */
-export function parseJsonPayload<T>(res: { ok: boolean; reportJson?: string | null } | undefined): T | undefined {
-  if (!res || !res.ok || !res.reportJson) return undefined;
-  try {
-    return JSON.parse(res.reportJson) as T;
-  } catch {
-    return undefined;
-  }
 }

@@ -14,8 +14,9 @@ use super::{LocalTemplateCacheEntry, State, TemplatesCache};
 use crate::cache::{CachedCompile, CachedSnapshot, CancelToken};
 use crate::snapshot;
 use crate::types::{
-    ActionResult, ColdStartSnapshotJs, JsonReportResultJs, PreviewDiagnostic, PreviewRequest,
-    PreviewResult, PreviewStart, PreviewView, extract_report, parse_namespaced_options_json,
+    ActionResult, ColdStartSnapshotJs, EjectPluginTemplateResultJs, PreviewDiagnostic,
+    PreviewRequest, PreviewResult, PreviewStart, PreviewView, extract_report,
+    parse_namespaced_options_json,
 };
 
 /// Compacts the process heap and, when `trim_ws` is true (genuine idle after leaving Studio),
@@ -533,10 +534,10 @@ impl State {
         plugin_id: &str,
         template_id: &str,
         target_name: Option<&str>,
-    ) -> JsonReportResultJs {
+    ) -> EjectPluginTemplateResultJs {
         let ws = self.session.core.lock().unwrap().workspace.clone();
         let Some(ws) = ws else {
-            return JsonReportResultJs::err("no_workspace", "no workspace open");
+            return EjectPluginTemplateResultJs::err("no_workspace", "no workspace open");
         };
         let engine = self.render.math_engine.lock().unwrap();
         match publish::eject_plugin_template(&ws, &engine, plugin_id, template_id, target_name) {
@@ -549,12 +550,9 @@ impl State {
                     *cache = None;
                 }
                 self.invalidate_cache();
-                JsonReportResultJs::ok(
-                    Some(serde_json::json!({ "name": name, "path": path }).to_string()),
-                    None,
-                )
+                EjectPluginTemplateResultJs::ok(name, path)
             }
-            Err(e) => JsonReportResultJs::err(e.code(), e.to_string()),
+            Err(e) => EjectPluginTemplateResultJs::err(e.code(), e.to_string()),
         }
     }
 

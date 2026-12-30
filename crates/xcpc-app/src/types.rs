@@ -2573,6 +2573,88 @@ pub struct PluginPickFilesResultJs {
     pub error: Option<String>,
 }
 
+/// Base64-encoded workspace or note image asset with optional natural dimensions.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::JsObject))]
+pub struct WorkspaceAssetJs {
+    pub mime_type: String,
+    pub base64: String,
+    #[cfg_attr(feature = "nsh", prop(skip_none))]
+    pub width: Option<u32>,
+    #[cfg_attr(feature = "nsh", prop(skip_none))]
+    pub height: Option<u32>,
+}
+
+/// Result of `read_workspace_asset` and `notes_read_asset`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::JsObject))]
+pub struct WorkspaceAssetResultJs {
+    pub ok: bool,
+    #[cfg_attr(feature = "nsh", prop(skip_none))]
+    pub asset: Option<WorkspaceAssetJs>,
+    #[cfg_attr(feature = "nsh", prop(skip_none))]
+    pub error: Option<String>,
+    #[cfg_attr(feature = "nsh", prop(skip_none))]
+    pub code: Option<String>,
+}
+
+impl WorkspaceAssetResultJs {
+    pub fn ok(asset: WorkspaceAssetJs) -> Self {
+        Self {
+            ok: true,
+            asset: Some(asset),
+            error: None,
+            code: None,
+        }
+    }
+
+    pub fn err(code: impl Into<String>, error: impl Into<String>) -> Self {
+        Self {
+            ok: false,
+            asset: None,
+            error: Some(error.into()),
+            code: Some(code.into()),
+        }
+    }
+}
+
+/// Result of `eject_plugin_template`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::JsObject))]
+pub struct EjectPluginTemplateResultJs {
+    pub ok: bool,
+    #[cfg_attr(feature = "nsh", prop(skip_none))]
+    pub name: Option<String>,
+    #[cfg_attr(feature = "nsh", prop(skip_none))]
+    pub path: Option<String>,
+    #[cfg_attr(feature = "nsh", prop(skip_none))]
+    pub error: Option<String>,
+    #[cfg_attr(feature = "nsh", prop(skip_none))]
+    pub code: Option<String>,
+}
+
+impl EjectPluginTemplateResultJs {
+    pub fn ok(name: String, path: String) -> Self {
+        Self {
+            ok: true,
+            name: Some(name),
+            path: Some(path),
+            error: None,
+            code: None,
+        }
+    }
+
+    pub fn err(code: impl Into<String>, error: impl Into<String>) -> Self {
+        Self {
+            ok: false,
+            name: None,
+            path: None,
+            error: Some(error.into()),
+            code: Some(code.into()),
+        }
+    }
+}
+
 /// Parses a JS difficulty level (`1..=5`); anything else is `None`.
 pub fn difficulty_from_js(v: Option<u32>) -> Option<xcpc_domain::Difficulty> {
     v.and_then(|v| xcpc_domain::Difficulty::from_level(i64::from(v)))

@@ -3990,13 +3990,10 @@ context = "global"
         "list tools error: {:?}",
         listed_before.error
     );
-    let groups_before: serde_json::Value =
-        serde_json::from_str(&listed_before.report_json.unwrap()).unwrap();
-    let ids_before: HashSet<&str> = groups_before
-        .as_array()
-        .unwrap()
+    let ids_before: HashSet<&str> = listed_before
+        .groups
         .iter()
-        .filter_map(|g| g["plugin_id"].as_str())
+        .map(|g| g.plugin_id.as_str())
         .collect();
     assert!(
         ids_before.contains("demo-headless"),
@@ -4021,9 +4018,7 @@ context = "global"
     assert!(preview.trust_plugin("demo-web-ui".into()).ok);
     let listed = preview.plugin_list_tools();
     assert!(listed.ok, "list tools error: {:?}", listed.error);
-    let groups: serde_json::Value = serde_json::from_str(&listed.report_json.unwrap()).unwrap();
-    let arr = groups.as_array().unwrap();
-    let ids: HashSet<&str> = arr.iter().filter_map(|g| g["plugin_id"].as_str()).collect();
+    let ids: HashSet<&str> = listed.groups.iter().map(|g| g.plugin_id.as_str()).collect();
     assert!(
         ids.contains("demo-headless"),
         "missing demo-headless: {ids:?}"
@@ -4089,23 +4084,18 @@ context = "global"
     // 6. plugin_list_commands lists installed commands and respects disabling.
     let cmds = preview.plugin_list_commands(Some("global".into()));
     assert!(cmds.ok, "list commands error: {:?}", cmds.error);
-    let cmds_json: serde_json::Value = serde_json::from_str(&cmds.report_json.unwrap()).unwrap();
-    let cmd_arr = cmds_json.as_array().unwrap();
-    assert!(cmd_arr.iter().any(|c| c["plugin_id"] == "demo-headless"));
-    assert!(cmd_arr.iter().any(|c| c["plugin_id"] == "demo-web-ui"));
+    assert!(cmds.commands.iter().any(|c| c.plugin_id == "demo-headless"));
+    assert!(cmds.commands.iter().any(|c| c.plugin_id == "demo-web-ui"));
 
     // Disabling demo-web-ui removes it from both list_tools and list_commands.
     let dis = preview.set_plugin_enabled("demo-web-ui".into(), false);
     assert!(dis.ok);
     let listed_after = preview.plugin_list_tools();
-    let groups_after: serde_json::Value =
-        serde_json::from_str(&listed_after.report_json.unwrap()).unwrap();
     assert!(
-        !groups_after
-            .as_array()
-            .unwrap()
+        !listed_after
+            .groups
             .iter()
-            .any(|g| g["plugin_id"] == "demo-web-ui")
+            .any(|g| g.plugin_id == "demo-web-ui")
     );
 }
 
@@ -5415,50 +5405,60 @@ fn workspace_vp_lifecycle_read_only_and_legacy_migration() {
 
     // Notes linked to workspace JSON VP sessions resolve labels, contest filters, link counts,
     // and `@` link picker candidates.
-    let saved_note = report(
-        &app.notes_write(
-            serde_json::json!({
-                "body": "Post-VP review note",
-                "links": { "vps": [new_id] },
-            })
-            .to_string(),
-        ),
-    );
-    let note_id = saved_note["id"].as_str().unwrap().to_owned();
+    let saved_note = app.notes_write(crate::NoteWriteRequestJs {
+        body: "Post-VP review note".to_owned(),
+        links: Some(crate::NoteLinksJs {
+            vps: vec![new_id.clone()],
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    assert!(saved_note.ok, "notes_write error: {:?}", saved_note.error);
+    let note_id = saved_note.note.expect("saved note").id;
 
-    let by_contest = report(
-        &app.notes_list(serde_json::json!({ "link": format!("contest:{contest_id}") }).to_string()),
-    );
-    let matched_notes = by_contest["notes"].as_array().unwrap();
-    assert_eq!(matched_notes.len(), 1);
-    assert_eq!(matched_notes[0]["id"], note_id);
+    let by_contest = app.notes_list(Some(crate::NotesListRequestJs {
+        link: Some(format!("contest:{contest_id}")),
+        ..Default::default()
+    }));
+    assert!(by_contest.ok, "notes_list error: {:?}", by_contest.error);
+    let by_contest_data = by_contest.data.expect("notes_list data");
+    assert_eq!(by_contest_data.notes.len(), 1);
+    assert_eq!(by_contest_data.notes[0].id, note_id);
     assert_eq!(
-        by_contest["labels"][format!("vps:{new_id}")]["contest_id"],
-        contest_id
+        by_contest_data
+            .labels
+            .get(&format!("vps:{new_id}"))
+            .and_then(|l| l.contest_id.as_deref()),
+        Some(contest_id.as_str())
     );
     assert_eq!(
-        by_contest["labels"][format!("contest:{contest_id}")]["session_id"],
-        new_id
+        by_contest_data
+            .labels
+            .get(&format!("contest:{contest_id}"))
+            .and_then(|l| l.session_id.as_deref()),
+        Some(new_id.as_str())
     );
 
-    let counts = report(&app.notes_link_counts());
-    assert_eq!(counts[format!("contest:{contest_id}")], 1);
-    assert_eq!(counts[format!("vps:{new_id}")], 1);
+    let counts = app.notes_link_counts();
+    assert!(counts.ok, "notes_link_counts error: {:?}", counts.error);
+    assert_eq!(
+        counts.counts.get(&format!("contest:{contest_id}")),
+        Some(&1)
+    );
+    assert_eq!(counts.counts.get(&format!("vps:{new_id}")), Some(&1));
 
-    let candidates = report(&app.notes_link_candidates("".to_owned()));
-    let vp_group = candidates["groups"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|g| g["kind"] == "vps")
-        .expect("vps group present");
+    let candidates = app.notes_link_candidates("".to_owned());
     assert!(
-        vp_group["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|item| item["target"] == new_id)
+        candidates.ok,
+        "notes_link_candidates error: {:?}",
+        candidates.error
     );
+    let vp_group = candidates
+        .groups
+        .iter()
+        .find(|g| g.kind == "vps")
+        .expect("vps group present");
+    assert!(vp_group.items.iter().any(|item| item.target == new_id));
 
     let run = report(
         &app.info_add_vp_run(
@@ -5668,21 +5668,25 @@ fn read_workspace_asset_loads_images_with_dimensions_and_enforces_sandbox_and_si
     );
 
     // PNG loads with accurate dimensions and base64 payload (also tolerates ./ and backslashes).
-    let png_res = report(&app.read_workspace_asset("./problems\\a\\assets\\example.png".into()));
-    assert_eq!(png_res["mime_type"], "image/png");
-    assert_eq!(png_res["width"], 3);
-    assert_eq!(png_res["height"], 2);
+    let png_res = app.read_workspace_asset("./problems\\a\\assets\\example.png".into());
+    assert!(png_res.ok, "png asset error: {:?}", png_res.error);
+    let png_asset = png_res.asset.expect("png asset");
+    assert_eq!(png_asset.mime_type, "image/png");
+    assert_eq!(png_asset.width, Some(3));
+    assert_eq!(png_asset.height, Some(2));
     use base64::Engine as _;
     let decoded = base64::engine::general_purpose::STANDARD
-        .decode(png_res["base64"].as_str().unwrap())
+        .decode(&png_asset.base64)
         .unwrap();
     assert_eq!(decoded, png_bytes);
 
     // SVG loads with accurate dimensions and image/svg+xml MIME type.
-    let svg_res = report(&app.read_workspace_asset("problems/a/assets/diagram.svg".into()));
-    assert_eq!(svg_res["mime_type"], "image/svg+xml");
-    assert_eq!(svg_res["width"], 320);
-    assert_eq!(svg_res["height"], 180);
+    let svg_res = app.read_workspace_asset("problems/a/assets/diagram.svg".into());
+    assert!(svg_res.ok, "svg asset error: {:?}", svg_res.error);
+    let svg_asset = svg_res.asset.expect("svg asset");
+    assert_eq!(svg_asset.mime_type, "image/svg+xml");
+    assert_eq!(svg_asset.width, Some(320));
+    assert_eq!(svg_asset.height, Some(180));
 
     // Missing file returns not_found.
     let missing = app.read_workspace_asset("problems/a/assets/missing.png".into());
@@ -6195,20 +6199,24 @@ fn desktop_snippet_status_and_strict_trd_freeze_use_cxx_override() {
     assert_eq!(verified.status, xcpc_domain::SnippetVerifyStatus::Passed);
 
     // All Desktop status readers must report Passed and zero preflight warnings.
-    let list = report(&state.list_snippets_json());
-    let snip_entry = list["snippets"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|s| s["slug"] == "add-one")
+    let list = state.list_snippets();
+    assert!(list.ok, "list_snippets error: {:?}", list.error);
+    let snip_entry = list
+        .data
+        .expect("list_snippets data")
+        .snippets
+        .into_iter()
+        .find(|s| s.slug == "add-one")
         .expect("add-one in list");
-    assert_eq!(snip_entry["status"], "passed");
+    assert_eq!(snip_entry.status, "passed");
 
-    let detail = report(&state.load_snippet_json("add-one"));
-    assert_eq!(detail["status"], "passed");
+    let detail = state.load_snippet("add-one");
+    assert!(detail.ok, "load_snippet error: {:?}", detail.error);
+    assert_eq!(detail.data.expect("load_snippet data").status, "passed");
 
-    let trd_detail = report(&state.load_trd_json("custom-trd"));
-    assert_eq!(trd_detail["preflight"].as_array().unwrap().len(), 0);
+    let trd_detail = state.load_trd("custom-trd");
+    assert!(trd_detail.ok, "load_trd error: {:?}", trd_detail.error);
+    assert_eq!(trd_detail.data.expect("load_trd data").preflight.len(), 0);
 
     // Strict freeze must succeed with the matching cxx_override.
     let frozen = state.freeze_trd("custom-trd", true);
@@ -6224,8 +6232,13 @@ fn desktop_snippet_status_and_strict_trd_freeze_use_cxx_override() {
     let switched = state.set_cxx_override(Some(compiler_a.path.clone()));
     assert!(switched.error.is_none());
 
-    let stale_detail = report(&state.load_snippet_json("add-one"));
-    assert_eq!(stale_detail["status"], "stale");
+    let stale_detail = state.load_snippet("add-one");
+    assert!(
+        stale_detail.ok,
+        "stale load_snippet error: {:?}",
+        stale_detail.error
+    );
+    assert_eq!(stale_detail.data.expect("stale data").status, "stale");
 
     let blocked = state.freeze_trd("custom-trd", true);
     assert!(

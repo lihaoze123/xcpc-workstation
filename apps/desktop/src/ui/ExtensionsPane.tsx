@@ -52,7 +52,7 @@ import {
 } from "./store";
 import { MONO } from "./theme";
 import { showErrorToast, showToast } from "./Toast";
-import { parseJsonReport, type PluginToolGroup } from "./tools/types";
+import type { PluginToolGroup } from "./tools/types";
 import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE, TYPE } from "./tokens";
 import {
   formatMissingExtensionsSummary,
@@ -216,7 +216,8 @@ export function ExtensionsPane() {
 
   const toolPluginIds = computed<Set<string>>(() => {
     void pluginsRevision();
-    return new Set(parseJsonReport<PluginToolGroup[]>(preview.pluginListTools(), []).map((g) => g.plugin_id));
+    const res = preview.pluginListTools();
+    return new Set((res.ok ? (res.groups ?? []) : []).map((g) => g.pluginId));
   });
 
   const reloadInstalled = () => {

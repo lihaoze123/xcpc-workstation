@@ -87,8 +87,9 @@ describe("Phase 4C/4D Pure Tools space & WebView Plugin Bridge", () => {
   });
 
   test("main repository ships zero built-in tool plugins (pure plugin container)", () => {
-    const groups = parseJsonReport<PluginToolGroup[]>(preview.pluginListTools(), []);
-    expect(groups.filter((g) => g.is_builtin).length).toBe(0);
+    const res = preview.pluginListTools();
+    const groups = res.ok ? (res.groups ?? []) : [];
+    expect(groups.filter((g) => g.isBuiltin).length).toBe(0);
   });
 
   test("PluginWebView injects strict CSP, theme CSS vars, and window.xcpc bridge safely", () => {

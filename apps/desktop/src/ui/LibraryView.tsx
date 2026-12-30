@@ -654,10 +654,8 @@ export function LibraryView(props: { active: boolean }) {
 
   const pluginImporters = computed<RegisteredImporter[]>(() => {
     void pluginsRevision();
-    return parseJsonReport<RegisteredImporter[]>(
-      typeof preview.pluginListImporters === "function" ? preview.pluginListImporters() : undefined,
-      [],
-    );
+    const res = typeof preview.pluginListImporters === "function" ? preview.pluginListImporters() : undefined;
+    return res?.ok ? (res.importers ?? []) : [];
   });
 
   const onSelectImporter = (key: string) => {
@@ -706,9 +704,9 @@ export function LibraryView(props: { active: boolean }) {
       list.push({ separator: true, id: "sep-importers" });
       for (const imp of importers) {
         list.push({
-          id: `imp:${imp.plugin_id}:${imp.importer.id}`,
+          id: `imp:${imp.pluginId}:${imp.importer.id}`,
           label: imp.importer.name,
-          note: imp.plugin_name,
+          note: imp.pluginName,
           icon: "sparkles",
           disabled: ro,
         });
@@ -748,9 +746,9 @@ export function LibraryView(props: { active: boolean }) {
       list.push({ separator: true, id: "sep-importers" });
       for (const imp of importers) {
         list.push({
-          id: `imp:${imp.plugin_id}:${imp.importer.id}`,
+          id: `imp:${imp.pluginId}:${imp.importer.id}`,
           label: imp.importer.name,
-          note: imp.plugin_name,
+          note: imp.pluginName,
           icon: "sparkles",
           disabled: ro,
         });
