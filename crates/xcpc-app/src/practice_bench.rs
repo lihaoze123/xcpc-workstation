@@ -508,31 +508,32 @@ fn has_pathext_extension(program: &str, pathext: &[String]) -> bool {
 
 #[cfg_attr(not(windows), allow(dead_code))]
 fn find_file_in_dir(dir: &Path, filename: &str) -> Option<PathBuf> {
-    let direct = dir.join(filename);
-    if direct.is_file() {
-        return Some(direct);
-    }
-    #[cfg(not(windows))]
-    {
-        let lower = filename.to_ascii_lowercase();
-        let lower_path = dir.join(&lower);
-        if lower_path.is_file() {
-            return Some(lower_path);
-        }
-        if let Ok(entries) = std::fs::read_dir(dir) {
+    match std::fs::read_dir(dir) {
+        Ok(entries) => {
+            let mut case_insensitive_match = None;
             for entry in entries.flatten() {
-                if entry
-                    .file_name()
-                    .to_string_lossy()
-                    .eq_ignore_ascii_case(filename)
-                    && entry.path().is_file()
+                let entry_name = entry.file_name();
+                if entry_name == OsStr::new(filename) {
+                    let path = entry.path();
+                    if path.is_file() {
+                        return Some(path);
+                    }
+                } else if case_insensitive_match.is_none()
+                    && entry_name.to_string_lossy().eq_ignore_ascii_case(filename)
                 {
-                    return Some(entry.path());
+                    let path = entry.path();
+                    if path.is_file() {
+                        case_insensitive_match = Some(path);
+                    }
                 }
             }
+            case_insensitive_match
+        }
+        Err(_) => {
+            let direct = dir.join(filename);
+            direct.is_file().then_some(direct)
         }
     }
-    None
 }
 
 /// When VS Code or Cursor resolves to `<install>/bin/code.cmd` or `<install>/bin/cursor.cmd`,
@@ -2112,6 +2113,43 @@ mod tests {
         assert!(!preset_needs_console("cursor"));
         assert!(!preset_needs_console("clion"));
         assert!(!preset_needs_console("custom"));
+    }
+
+    #[test]
+    fn find_file_in_dir_preserves_on_disk_casing_on_case_mismatch() {
+        let tmp = tempfile::tempdir().unwrap();
+        let nvim_exe = tmp.path().join("nvim.exe");
+        let code_exe = tmp.path().join("Code.exe");
+        std::fs::write(&nvim_exe, b"exe").unwrap();
+        std::fs::write(&code_exe, b"exe").unwrap();
+        std::fs::create_dir(tmp.path().join("dir.exe")).unwrap();
+
+        assert_eq!(
+            find_file_in_dir(tmp.path(), "nvim.exe"),
+            Some(nvim_exe.clone())
+        );
+        assert_eq!(
+            find_file_in_dir(tmp.path(), "nvim.EXE"),
+            Some(nvim_exe.clone())
+        );
+        assert_eq!(find_file_in_dir(tmp.path(), "NVIM.EXE"), Some(nvim_exe));
+
+        assert_eq!(
+            find_file_in_dir(tmp.path(), "Code.exe"),
+            Some(code_exe.clone())
+        );
+        assert_eq!(
+            find_file_in_dir(tmp.path(), "code.exe"),
+            Some(code_exe.clone())
+        );
+        assert_eq!(
+            find_file_in_dir(tmp.path(), "CODE.EXE"),
+            Some(code_exe.clone())
+        );
+        assert_eq!(find_file_in_dir(tmp.path(), "cOdE.ExE"), Some(code_exe));
+
+        assert_eq!(find_file_in_dir(tmp.path(), "DIR.EXE"), None);
+        assert_eq!(find_file_in_dir(tmp.path(), "missing.exe"), None);
     }
 
     #[test]
