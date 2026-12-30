@@ -927,10 +927,8 @@ export function StudioView(props: { active: boolean }) {
 
   const pluginExporters = computed<RegisteredExporter[]>(() => {
     void pluginsRevision();
-    return parseJsonReport<RegisteredExporter[]>(
-      typeof preview.pluginListExporters === "function" ? preview.pluginListExporters() : undefined,
-      [],
-    );
+    const res = typeof preview.pluginListExporters === "function" ? preview.pluginListExporters() : undefined;
+    return res?.ok ? (res.exporters ?? []) : [];
   });
 
   async function exportViaPlugin(pluginId: string, exporterId: string) {

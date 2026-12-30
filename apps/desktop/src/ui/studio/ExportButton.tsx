@@ -118,9 +118,9 @@ export function ExportButton(props: {
       list.push({ separator: true, id: "sep-plugin-exporters" });
       for (const exp of props.pluginExporters) {
         list.push({
-          id: `plugin-exp:${exp.plugin_id}:${exp.exporter.id}`,
+          id: `plugin-exp:${exp.pluginId}:${exp.exporter.id}`,
           label: exp.exporter.name,
-          note: exp.plugin_name,
+          note: exp.pluginName,
           icon: "sparkles",
         });
       }

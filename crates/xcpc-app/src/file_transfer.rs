@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
 
+use crate::ai_types::AiPickImageResultJs;
 use crate::state::State;
 use crate::types::{JsonReportResultJs, PluginPickedFileJs};
 
@@ -36,18 +37,18 @@ pub fn sniff_image_mime(path: &Path) -> &'static str {
 }
 
 /// Reads an image file (capped at 5 MiB), sniffs its MIME type, base64-encodes it, and
-/// returns the JSON payload expected by the AI composer attachment flow.
-pub fn read_image_attachment(path: &Path) -> JsonReportResultJs {
+/// returns the typed payload expected by the AI composer attachment flow.
+pub fn read_image_attachment(path: &Path) -> AiPickImageResultJs {
     let meta = match std::fs::metadata(path) {
         Ok(m) => m,
-        Err(e) => return JsonReportResultJs::err("io", format!("读取图片失败：{e}")),
+        Err(e) => return AiPickImageResultJs::err("io", format!("读取图片失败：{e}")),
     };
     if meta.len() > MAX_IMAGE_ATTACH_BYTES {
-        return JsonReportResultJs::err("too_large", "图片超过 5 MiB 上限");
+        return AiPickImageResultJs::err("too_large", "图片超过 5 MiB 上限");
     }
     let bytes = match std::fs::read(path) {
         Ok(b) => b,
-        Err(e) => return JsonReportResultJs::err("io", format!("读取图片失败：{e}")),
+        Err(e) => return AiPickImageResultJs::err("io", format!("读取图片失败：{e}")),
     };
     let mime = sniff_image_mime(path);
     let name = path
@@ -56,18 +57,7 @@ pub fn read_image_attachment(path: &Path) -> JsonReportResultJs {
         .unwrap_or("image.png")
         .to_owned();
     let data_base64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
-    JsonReportResultJs::ok(
-        Some(
-            serde_json::json!({
-                "cancelled": false,
-                "name": name,
-                "mimeType": mime,
-                "dataBase64": data_base64,
-            })
-            .to_string(),
-        ),
-        None,
-    )
+    AiPickImageResultJs::ok(name, mime.to_owned(), data_base64)
 }
 
 /// Decodes a standard base64 payload for `plugin_save_binary_dialog` and enforces the 50 MiB cap.
@@ -218,14 +208,16 @@ mod tests {
 
         let res = read_image_attachment(&small);
         assert!(res.ok, "{:?}", res.error);
-        let val: serde_json::Value =
-            serde_json::from_str(res.report_json.as_deref().unwrap()).unwrap();
-        assert_eq!(val["cancelled"], false);
-        assert_eq!(val["name"], "sample.jpg");
-        assert_eq!(val["mimeType"], "image/jpeg");
+        assert!(!res.cancelled);
+        assert_eq!(res.name.as_deref(), Some("sample.jpg"));
+        assert_eq!(res.mime_type.as_deref(), Some("image/jpeg"));
         assert_eq!(
-            val["dataBase64"],
-            base64::engine::general_purpose::STANDARD.encode(b"\xff\xd8\xff\xe0test")
+            res.data_base64.as_deref(),
+            Some(
+                base64::engine::general_purpose::STANDARD
+                    .encode(b"\xff\xd8\xff\xe0test")
+                    .as_str()
+            )
         );
 
         let large = dir.path().join("huge.png");

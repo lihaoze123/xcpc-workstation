@@ -1,72 +1,36 @@
 // 笔记 (Phase 10 §4): what Core's notes calls return.
 
-import type { FeedRenderDoc } from "../info/types";
+import type {
+  FeedRenderDocJs,
+  NoteAssetImportResultJs,
+  NoteLinkCandidateGroupJs,
+  NoteLinkCandidateJs,
+  NoteLinkLabelJs,
+  NoteLinksJs,
+  NoteViewJs,
+  NotesListPayloadJs,
+} from "xcpc-workstation/native";
 
 export type NoteLinkKind = "problems" | "vps" | "wikis" | "skills" | "snippets";
 
 export const NOTE_LINK_KINDS: readonly NoteLinkKind[] = ["problems", "vps", "wikis", "skills", "snippets"];
 
-export type NoteLinks = Partial<Record<NoteLinkKind, string[]>>;
-
-export interface NoteView {
-  id: string;
-  created: string;
-  updated: string;
-  links: NoteLinks;
-  tags: string[];
-  pinned?: boolean;
-  body: string;
-  render?: FeedRenderDoc;
-}
+export type NoteLinks = NoteLinksJs;
+export type NoteRenderDoc = FeedRenderDocJs;
+export type NoteView = NoteViewJs;
 
 /** A string, or a `{ zh, en }` map (skills). */
 export type NoteLabelText = string | Record<string, string>;
 
-export interface NoteLinkLabel {
-  label: NoteLabelText;
-  sub?: string;
-  url?: string;
-  contest_id?: string;
-  /** A VP round's latest VP. */
-  session_id?: string;
-  missing?: boolean;
-}
-
-export interface NotesListResult {
-  notes: NoteView[];
-  /** Notes matching the filters (before `limit`). */
-  total: number;
-  /** Notes in the workspace. */
-  all: number;
-  /** Total pinned notes in the workspace. */
-  pinned?: number;
-  tags: { tag: string; count: number }[];
-  /** `<kind>:<target>` (and the context link) → what its chip shows. */
-  labels: Record<string, NoteLinkLabel>;
-  /** Per-link-kind note counts across the workspace (returned when `include_kind_counts: true`). */
-  kind_counts?: Partial<Record<NoteLinkKind, number>>;
-}
-
-export interface NoteAssetImportResult {
-  ok: boolean;
-  cancelled?: boolean;
-  rel_path?: string;
-  file_name?: string;
-  is_image?: boolean;
-  size?: number;
-  markdown?: string;
-  error?: string | null;
-}
-
-export interface NoteLinkCandidate {
-  target: string;
-  label: NoteLabelText;
-  sub?: string | null;
-}
+export type NoteLinkLabel = NoteLinkLabelJs;
+export type NotesListResult = NotesListPayloadJs;
+export type NoteAssetImportResult = NoteAssetImportResultJs;
+export type NoteLinkCandidate = NoteLinkCandidateJs;
+export type NoteLinkCandidateGroup = NoteLinkCandidateGroupJs;
 
 export interface NoteLinkCandidates {
   /** At most a few per kind; `more`: how many others match. */
-  groups: { kind: NoteLinkKind; items: NoteLinkCandidate[]; more?: number }[];
+  groups: NoteLinkCandidateGroup[];
 }
 
 /** One link of a note being written, with what its chip shows. */

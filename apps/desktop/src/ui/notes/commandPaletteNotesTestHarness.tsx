@@ -1,7 +1,7 @@
 // Headless harness verifying CommandPalette debounced notesListAsync projections and stale-response dropping.
 
 import { mount, signal, Text, untracked, View } from "nsh";
-import type { JsonReportResultJs } from "xcpc-workstation/native";
+import type { NotesListResultJs } from "xcpc-workstation/native";
 import { CommandPalette } from "../CommandPalette";
 import { languagePref } from "../i18n";
 import { info, paletteOpen } from "../store";
@@ -17,11 +17,11 @@ let syncCalls = 0;
 const asyncRequests: NotesListRequest[] = [];
 const pending: Array<{
   req: NotesListRequest;
-  resolve: (res: JsonReportResultJs) => void;
+  resolve: (res: NotesListResultJs) => void;
 }> = [];
 const logTick = signal(0);
 
-function makeRes(noteId: string, body: string): JsonReportResultJs {
+function makeRes(noteId: string, body: string): NotesListResultJs {
   const note: NoteView = {
     id: noteId,
     created: "2026-12-04T14:30:00+08:00",
@@ -33,14 +33,14 @@ function makeRes(noteId: string, body: string): JsonReportResultJs {
   };
   return {
     ok: true,
-    reportJson: JSON.stringify({
+    data: {
       notes: [note],
       total: 1,
       all: 1,
       pinned: 0,
       tags: [],
       labels: {},
-    }),
+    },
   };
 }
 
@@ -50,10 +50,10 @@ setNotesBridgeOverride({
     queueMicrotask(() => logTick.set(untracked(logTick) + 1));
     return makeRes("sync-note", "SYNC_SHOULD_NOT_RUN");
   },
-  notesListAsync: (reqJson) => {
-    const req = JSON.parse(reqJson) as NotesListRequest;
+  notesListAsync: (reqArg) => {
+    const req = reqArg ?? {};
     asyncRequests.push(req);
-    return new Promise<JsonReportResultJs>((resolve) => {
+    return new Promise<NotesListResultJs>((resolve) => {
       pending.push({ req, resolve });
       queueMicrotask(() => logTick.set(untracked(logTick) + 1));
     });

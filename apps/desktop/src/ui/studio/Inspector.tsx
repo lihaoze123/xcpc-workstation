@@ -904,14 +904,9 @@ function ContestLayoutTab(props: {
       props.done(res);
       return;
     }
-    try {
-      const parsed = res.reportJson ? (JSON.parse(res.reportJson) as { name?: string }) : {};
-      if (parsed.name) {
-        meta({ editorialTemplate: parsed.name });
-      } else {
-        refresh();
-      }
-    } catch {
+    if (res.name) {
+      meta({ editorialTemplate: res.name });
+    } else {
       refresh();
     }
   };
@@ -924,14 +919,9 @@ function ContestLayoutTab(props: {
       props.done(res);
       return;
     }
-    try {
-      const parsed = res.reportJson ? (JSON.parse(res.reportJson) as { name?: string }) : {};
-      if (parsed.name) {
-        meta({ template: parsed.name === props.catalog.default ? null : parsed.name });
-      } else {
-        refresh();
-      }
-    } catch {
+    if (res.name) {
+      meta({ template: res.name === props.catalog.default ? null : res.name });
+    } else {
       refresh();
     }
   };

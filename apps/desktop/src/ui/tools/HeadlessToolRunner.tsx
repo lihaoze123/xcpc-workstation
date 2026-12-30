@@ -202,7 +202,7 @@ export function HeadlessToolRunner(props: {
     try {
       const coerced = coerceToolInputs(tool, values);
       const res = await preview.pluginRunTool(
-        props.group.plugin_id,
+        props.group.pluginId,
         tool.id,
         JSON.stringify(coerced),
       );

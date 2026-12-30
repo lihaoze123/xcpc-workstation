@@ -14,8 +14,8 @@ use super::{PackageBuildSlot, State, WatchSession};
 use crate::prefs::{mcp_config_snippet, now_epoch_secs};
 use crate::types::{
     ActionResult, AppPrefsJs, AssetReferenceJs, CleanUnusedAssetsResultJs, FuzzyHitJs,
-    JsonReportResultJs, ProblemAssetJs, SaveResult, WatchEventJs, WorkspaceContest, WorkspaceFile,
-    WorkspaceInfo, WorkspaceItem, WorkspaceProblem,
+    ProblemAssetJs, SaveResult, WatchEventJs, WorkspaceAssetJs, WorkspaceAssetResultJs,
+    WorkspaceContest, WorkspaceFile, WorkspaceInfo, WorkspaceItem, WorkspaceProblem,
 };
 
 impl State {
@@ -860,39 +860,39 @@ impl State {
     /// Reads an image/asset inside the active workspace as base64 with MIME type and
     /// optional pixel `(width, height)`. Strictly confines `rel_path` to the workspace
     /// root (rejecting `..`, absolute paths, and escaping symlinks) and enforces a 16 MiB cap.
-    pub fn read_workspace_asset(&self, rel_path: &str) -> JsonReportResultJs {
+    pub fn read_workspace_asset(&self, rel_path: &str) -> WorkspaceAssetResultJs {
         const MAX_WORKSPACE_ASSET_BYTES: u64 = 16 * 1024 * 1024;
         let ws = {
             let core = self.session.core.lock().unwrap();
             match core.workspace.clone() {
                 Some(ws) => ws,
-                None => return crate::info::err_json("no_workspace", "no workspace open"),
+                None => return WorkspaceAssetResultJs::err("no_workspace", "no workspace open"),
             }
         };
         let normalized = rel_path.trim().replace('\\', "/");
         let rel = normalized.trim_start_matches("./");
         if rel.is_empty() || rel.starts_with('/') {
-            return crate::info::err_json(
+            return WorkspaceAssetResultJs::err(
                 "invalid",
                 format!("invalid workspace asset path: {rel_path}"),
             );
         }
         let abs = match ws.resolve(rel) {
             Ok(p) => p,
-            Err(e) => return crate::info::err_json(e.code(), e.to_string()),
+            Err(e) => return WorkspaceAssetResultJs::err(e.code(), e.to_string()),
         };
         let meta = match std::fs::metadata(&abs) {
             Ok(m) => m,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return crate::info::err_json("not_found", format!("asset not found: {rel}"));
+                return WorkspaceAssetResultJs::err("not_found", format!("asset not found: {rel}"));
             }
-            Err(e) => return crate::info::err_json("io", e.to_string()),
+            Err(e) => return WorkspaceAssetResultJs::err("io", e.to_string()),
         };
         if !meta.is_file() {
-            return crate::info::err_json("invalid", format!("asset is not a file: {rel}"));
+            return WorkspaceAssetResultJs::err("invalid", format!("asset is not a file: {rel}"));
         }
         if meta.len() > MAX_WORKSPACE_ASSET_BYTES {
-            return crate::info::err_json(
+            return WorkspaceAssetResultJs::err(
                 "too_large",
                 format!(
                     "asset exceeds {} MiB limit",
@@ -903,12 +903,12 @@ impl State {
         let bytes = match std::fs::read(&abs) {
             Ok(b) => b,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return crate::info::err_json("not_found", format!("asset not found: {rel}"));
+                return WorkspaceAssetResultJs::err("not_found", format!("asset not found: {rel}"));
             }
-            Err(e) => return crate::info::err_json("io", e.to_string()),
+            Err(e) => return WorkspaceAssetResultJs::err("io", e.to_string()),
         };
         if bytes.len() as u64 > MAX_WORKSPACE_ASSET_BYTES {
-            return crate::info::err_json(
+            return WorkspaceAssetResultJs::err(
                 "too_large",
                 format!(
                     "asset exceeds {} MiB limit",
@@ -935,12 +935,12 @@ impl State {
         let dims = xcpc_storage::read_image_dimensions(&abs);
         use base64::Engine as _;
         let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
-        crate::info::ok_json(&serde_json::json!({
-            "mime_type": mime_type,
-            "base64": encoded,
-            "width": dims.map(|(w, _)| w),
-            "height": dims.map(|(_, h)| h),
-        }))
+        WorkspaceAssetResultJs::ok(WorkspaceAssetJs {
+            mime_type: mime_type.to_owned(),
+            base64: encoded,
+            width: dims.map(|(w, _)| w),
+            height: dims.map(|(_, h)| h),
+        })
     }
 
     /// Atomically renames `assets/<old_name>` to `assets/<new_name>` inside the target

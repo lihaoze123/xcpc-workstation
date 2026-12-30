@@ -1,101 +1,38 @@
 // Types, pure timeline/formatting helpers, and DI bridge for the Phase 12C AI Companion Panel.
 
-import type { JsonReportResultJs } from "xcpc-workstation/native";
+import type {
+  AiBlobRefJs,
+  AiCompactSessionRequestJs,
+  AiCompactSessionResultJs,
+  AiDeleteSessionResultJs,
+  AiDesktopEventJs,
+  AiFileListResultJs,
+  AiLoadedSessionPayloadJs,
+  AiLoadedSessionResultJs,
+  AiPickImageResultJs,
+  AiSessionEventJs,
+  AiSessionListResultJs,
+  AiSessionRecordJs,
+  AiSessionSummaryJs,
+  AiSessionSummaryResultJs,
+  AiSettingsResultJs,
+  AiSkillListResultJs,
+  AiSkillSummaryJs,
+  AiStartTurnRequestJs,
+  AiStartTurnResultJs,
+  AiStoredToolCallJs,
+} from "xcpc-workstation/native";
 import type { MessageKey } from "../i18n";
-import type { AiExecutionMode } from "../store";
 import type { ActiveViewSnapshot } from "./activeView";
-import type { AiModelConfig, AiReasoningEffort } from "./types";
+import type { AiModelConfig } from "./types";
 
-export interface SessionSummary {
-  session_id: string;
-  bucket_id: string;
-  title: string;
-  created_at: string;
-  updated_at: string;
-  message_count: number;
-  provider_id?: string;
-  model_id?: string;
-}
-
-export interface BlobRef {
-  sha256: string;
-  ext: string;
-  mime: string;
-  rel_path: string;
-}
-
-export interface StoredToolCall {
-  id: string;
-  name: string;
-  arguments_json: string;
-  extra_content?: unknown;
-}
-
-export type SessionEvent =
-  | {
-      type: "header";
-      session_id: string;
-      bucket_id: string;
-      title: string;
-      created_at: string;
-      provider_id?: string;
-      model_id?: string;
-    }
-  | {
-      type: "user_message";
-      id: string;
-      text: string;
-      images?: BlobRef[];
-      view_context?: ActiveViewSnapshot;
-      created_at: string;
-    }
-  | {
-      type: "assistant_message";
-      id: string;
-      text: string;
-      thinking?: string;
-      encrypted_content?: string;
-      tool_calls?: StoredToolCall[];
-      created_at: string;
-    }
-  | {
-      type: "tool_result";
-      tool_call_id: string;
-      name: string;
-      output: string;
-      blob?: BlobRef;
-      duration_ms: number;
-      is_error: boolean;
-      created_at: string;
-    }
-  | {
-      type: "usage";
-      input_tokens: number;
-      output_tokens: number;
-      duration_ms: number;
-      created_at: string;
-    }
-  | {
-      type: "compact_checkpoint";
-      summary: string;
-      created_at: string;
-    };
-
-export interface SessionRecord {
-  summary: SessionSummary;
-  events: SessionEvent[];
-}
-
-export interface LoadedSessionPayload {
-  record: SessionRecord;
-  blobs: Record<string, string>;
-}
-
-export interface SkillSummary {
-  name: string;
-  description: string;
-  tier: string;
-}
+export type SessionSummary = AiSessionSummaryJs;
+export type BlobRef = AiBlobRefJs;
+export type StoredToolCall = AiStoredToolCallJs;
+export type SessionEvent = AiSessionEventJs;
+export type SessionRecord = AiSessionRecordJs;
+export type LoadedSessionPayload = AiLoadedSessionPayloadJs;
+export type SkillSummary = AiSkillSummaryJs;
 
 export interface PendingImage {
   id: string;
@@ -105,34 +42,7 @@ export interface PendingImage {
   dataUri: string;
 }
 
-export type DesktopAgentEvent =
-  | { type: "thinking_delta"; session_id: string; delta: string }
-  | { type: "text_delta"; session_id: string; delta: string }
-  | { type: "tool_call_start"; session_id: string; id: string; name: string }
-  | { type: "tool_call_args_delta"; session_id: string; id: string; delta: string }
-  | { type: "tool_exec_start"; session_id: string; id: string; name: string; args_json: string }
-  | {
-      type: "tool_exec_finish";
-      session_id: string;
-      id: string;
-      name: string;
-      ok: boolean;
-      output_text: string;
-      duration_ms: number;
-      image_data_uri?: string | null;
-    }
-  | { type: "usage"; session_id: string; input_tokens: number; output_tokens: number }
-  | {
-      type: "turn_complete";
-      session_id: string;
-      steps_executed: number;
-      paused_at_step_limit: boolean;
-      cancelled: boolean;
-      duration_ms: number;
-      input_tokens: number;
-      output_tokens: number;
-    }
-  | { type: "error"; session_id: string; code?: string; message: string };
+export type DesktopAgentEvent = AiDesktopEventJs;
 
 export interface ToolCardItem {
   id: string;
@@ -182,34 +92,24 @@ export type TimelineEntry =
     };
 
 export interface AiCompanionBridge {
-  getSettings(): Promise<JsonReportResultJs>;
-  listSessions(): Promise<JsonReportResultJs>;
-  createSession(providerId?: string, modelId?: string): Promise<JsonReportResultJs>;
-  loadSession(sessionId: string): Promise<JsonReportResultJs>;
-  deleteSession(sessionId: string): Promise<JsonReportResultJs>;
-  listSkills(): Promise<JsonReportResultJs>;
-  listFiles(query: string): Promise<JsonReportResultJs>;
-  startTurn(reqJson: string): Promise<JsonReportResultJs>;
-  nextEvent(): Promise<string | null>;
+  getSettings(): Promise<AiSettingsResultJs>;
+  listSessions(): Promise<AiSessionListResultJs>;
+  createSession(providerId?: string, modelId?: string): Promise<AiSessionSummaryResultJs>;
+  loadSession(sessionId: string): Promise<AiLoadedSessionResultJs>;
+  deleteSession(sessionId: string): Promise<AiDeleteSessionResultJs>;
+  listSkills(): Promise<AiSkillListResultJs>;
+  listFiles(query: string): Promise<AiFileListResultJs>;
+  startTurn(req: AiStartTurnRequestJs): Promise<AiStartTurnResultJs>;
+  nextEvent(): Promise<AiDesktopEventJs | null>;
   cancelTurn(): void;
-  compactSession(reqJson: string): Promise<JsonReportResultJs>;
-  pickImage(): Promise<JsonReportResultJs>;
+  compactSession(req: AiCompactSessionRequestJs): Promise<AiCompactSessionResultJs>;
+  pickImage(): Promise<AiPickImageResultJs>;
   flushEditors?(): void;
   openAiSettings?(): void;
   getActiveView?(): ActiveViewSnapshot | undefined;
 }
 
-export interface StartTurnPayload {
-  sessionId: string;
-  userText?: string;
-  images?: { mimeType: string; dataBase64: string }[];
-  editMessageId?: string;
-  mode: AiExecutionMode;
-  providerId?: string;
-  modelId?: string;
-  reasoningEffort?: AiReasoningEffort;
-  activeView?: ActiveViewSnapshot;
-}
+export type StartTurnPayload = AiStartTurnRequestJs;
 
 /** Formats token count compactly (`842`, `1.2k`, `12.5k`). */
 export function formatTokenCount(n: number): string {
@@ -257,7 +157,7 @@ export function splitRelativePath(relPath: string): { dir: string; file: string 
 /** Heuristic: whether a model supports explicit reasoning effort levels (Phase 12 UX B4 / D5). */
 export function modelSupportsReasoning(model: AiModelConfig | undefined): boolean {
   if (!model) return false;
-  if (model.reasoning_effort && model.reasoning_effort !== "default") return true;
+  if (model.reasoningEffort && model.reasoningEffort !== "default") return true;
   const id = model.id.toLowerCase();
   return (
     /\b(o1|o3|o4)\b/.test(id) ||
@@ -421,14 +321,14 @@ export function applyStreamEventToTimeline(
       const found = findToolInTurn(turn, ev.id);
       if (found) {
         const cur = found.step.tools[found.index]!;
-        found.step.tools[found.index] = { ...cur, argsJson: ev.args_json, status: "running" };
+        found.step.tools[found.index] = { ...cur, argsJson: ev.argsJson, status: "running" };
       } else {
         const step = ensureCurrentStep(turn, false);
         step.thinkingActive = false;
         step.tools.push({
           id: ev.id,
           name: ev.name,
-          argsJson: ev.args_json,
+          argsJson: ev.argsJson,
           status: "running",
           outputText: "",
           durationMs: 0,
@@ -444,17 +344,17 @@ export function applyStreamEventToTimeline(
         found.step.tools[found.index] = {
           ...cur,
           status: ev.ok ? "ok" : "error",
-          outputText: ev.output_text,
-          durationMs: ev.duration_ms,
-          imageDataUri: ev.image_data_uri ?? cur.imageDataUri,
+          outputText: ev.outputText,
+          durationMs: ev.durationMs,
+          imageDataUri: ev.imageDataUri ?? cur.imageDataUri,
         };
       }
       return { timeline: list };
     }
     case "usage": {
       const turn = ensureStreamingTurn(list, idSeed);
-      turn.inputTokens = (turn.inputTokens ?? 0) + ev.input_tokens;
-      turn.outputTokens = (turn.outputTokens ?? 0) + ev.output_tokens;
+      turn.inputTokens = (turn.inputTokens ?? 0) + ev.inputTokens;
+      turn.outputTokens = (turn.outputTokens ?? 0) + ev.outputTokens;
       return { timeline: list };
     }
     case "turn_complete": {
@@ -463,15 +363,15 @@ export function applyStreamEventToTimeline(
         const cloned = cloneAssistantEntry(last);
         cloned.streaming = false;
         for (const s of cloned.steps) s.thinkingActive = false;
-        cloned.durationMs = ev.duration_ms;
-        cloned.inputTokens = ev.input_tokens || cloned.inputTokens;
-        cloned.outputTokens = ev.output_tokens || cloned.outputTokens;
+        cloned.durationMs = ev.durationMs;
+        cloned.inputTokens = ev.inputTokens || cloned.inputTokens;
+        cloned.outputTokens = ev.outputTokens || cloned.outputTokens;
         list[list.length - 1] = cloned;
       }
       return {
         timeline: list,
-        pausedAtStepLimit: ev.paused_at_step_limit,
-        stepsExecuted: ev.steps_executed,
+        pausedAtStepLimit: ev.pausedAtStepLimit,
+        stepsExecuted: ev.stepsExecuted,
       };
     }
     case "error": {
@@ -526,11 +426,11 @@ export function buildDisplayTimeline(
         break;
       }
       case "assistant_message": {
-        const tools: ToolCardItem[] = (ev.tool_calls ?? []).map((tc) => {
+        const tools: ToolCardItem[] = (ev.toolCalls ?? []).map((tc) => {
           const item: ToolCardItem = {
             id: tc.id,
             name: tc.name,
-            argsJson: tc.arguments_json,
+            argsJson: tc.argumentsJson,
             status: "ok",
             outputText: "",
             durationMs: 0,
@@ -559,21 +459,21 @@ export function buildDisplayTimeline(
         break;
       }
       case "tool_result": {
-        const existing = toolIndex.get(ev.tool_call_id);
+        const existing = toolIndex.get(ev.toolCallId);
         const imageDataUri = ev.blob ? blobs[ev.blob.sha256] : undefined;
         if (existing) {
-          existing.status = ev.is_error ? "error" : "ok";
+          existing.status = ev.isError ? "error" : "ok";
           existing.outputText = ev.output;
-          existing.durationMs = ev.duration_ms;
+          existing.durationMs = ev.durationMs;
           if (imageDataUri) existing.imageDataUri = imageDataUri;
         } else {
           const fallback: ToolCardItem = {
-            id: ev.tool_call_id,
+            id: ev.toolCallId,
             name: ev.name,
             argsJson: "",
-            status: ev.is_error ? "error" : "ok",
+            status: ev.isError ? "error" : "ok",
             outputText: ev.output,
-            durationMs: ev.duration_ms,
+            durationMs: ev.durationMs,
             imageDataUri,
           };
           const prev = out[out.length - 1];
@@ -602,9 +502,9 @@ export function buildDisplayTimeline(
         for (let j = out.length - 1; j >= 0; j -= 1) {
           const entry = out[j]!;
           if (entry.kind === "assistant") {
-            entry.inputTokens = ev.input_tokens;
-            entry.outputTokens = ev.output_tokens;
-            entry.durationMs = ev.duration_ms;
+            entry.inputTokens = ev.inputTokens;
+            entry.outputTokens = ev.outputTokens;
+            entry.durationMs = ev.durationMs;
             break;
           }
         }

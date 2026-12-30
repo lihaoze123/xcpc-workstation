@@ -23,69 +23,96 @@ pub use crate::page_image::{PageImage, PageImageProps};
 pub use crate::types::{CliStatusJs, WebviewSandboxStatusJs};
 pub use xcpc_app::{
     AboutInfoJs, AchievementStateJs, AchievementSummaryJs, AchievementTierUnlockJs, ActionResult,
-    AddedTestResultJs, AdoptSolutionResultJs, AggregatedRepoPluginJs, AppPrefsJs, AssetReferenceJs,
+    AddedTestResultJs, AdoptSolutionResultJs, AggregatedRepoPluginJs, AiActiveViewContextJs,
+    AiBlobRefJs, AiCompactSessionRequestJs, AiCompactSessionResultJs, AiConfigJs,
+    AiConnectionTestResponseJs, AiConnectionTestResultJs, AiDeleteSessionResultJs,
+    AiDesktopEventJs, AiFetchModelsResultJs, AiFetchedModelJs, AiFileListResultJs,
+    AiIncomingImageJs, AiLoadedSessionPayloadJs, AiLoadedSessionResultJs, AiModelConfigJs,
+    AiPickImageResultJs, AiProbeRequestJs, AiProviderConfigJs, AiProviderCredentialStatusJs,
+    AiProviderPresetJs, AiSessionEventJs, AiSessionListResultJs, AiSessionRecordJs,
+    AiSessionSummaryJs, AiSessionSummaryResultJs, AiSetApiKeyResponseJs, AiSetApiKeyResultJs,
+    AiSettingsResultJs, AiSettingsSnapshotJs, AiSkillListResultJs, AiSkillSummaryJs,
+    AiStartTurnRequestJs, AiStartTurnResultJs, AiStoredToolCallJs, AppPrefsJs, AssetReferenceJs,
     AuditPolicyResultJs, AuditRiskFlagJs, BatchDeleteItemJs, BatchDeleteResultJs,
     BatchExportRequestJs, BatchItemResultJs, BatchMutationResultJs, BatchStartResultJs,
     BatchTaskEventJs, BatchTaskItemJs, BatchTaskSnapshotJs, BenchDetailJs, BenchDetailResultJs,
     BenchSampleJs, BenchSiblingJs, BenchSourceJs, BindContestReportJs, BindContestResultJs,
-    BindProblemResultJs, BoundProblemJs, BoundSheetSectionRefJs, CleanUnusedAssetsResultJs,
-    ColdStartSnapshotJs, CompanionEventJs, CompanionPortStatusJs, CompanionProblemJs,
-    CompanionStatusJs, CompileDefaultsJs, CompileDefaultsResultJs, CompileDiagnosticJs,
-    CompileFailureJs, ConfigFileIssueJs, ContestAuditReportJs, ContestAuditResultJs,
-    ContestAuditSummaryJs, ContestBindingJs, ContestBindingProblemJs, ContestBindingViewJs,
-    ContestCalendarItemJs, ContestDetailJs, ContestItemDetailJs, ContestMetaPatchJs,
-    ContestProblemRefJs, ContestStatsJs, CorePlatformDisplayInfoJs, CreateProblemFromUrlResultJs,
-    CreateWorkspaceSheetRequestJs, DerivedContestJs, DetectedCompilerJs, DialogLabelsJs,
-    DifficultyDistributionJs, DifficultySpecJs, DifficultyTierSpecJs, EditorFileReportJs,
-    EditorSetupReportJs, EditorSetupResultJs, EnvCheckItemJs, EnvDoctorReportJs, EnvDoctorResultJs,
-    ExportBookStatusJs, ExportOjResultJs, ExportPluginResultJs, ExternalContestReportJs,
-    ExternalContestReportResultJs, ExternalFirstFailureJs, ExternalProblemReportJs,
-    ExternalProblemReportResultJs, ExternalSubmissionResultJs, FreezeResultJs, FuzzyHitJs,
-    GroupSummaryJs, HeatmapCellJs, ImportContestUpsolveDataJs, ImportContestUpsolveResultJs,
+    BindProblemResultJs, BoundProblemJs, BoundSheetSectionRefJs, BundleResultJs,
+    BundleSnippetResultJs, CleanUnusedAssetsResultJs, CodeHashBlockJs, ColdStartSnapshotJs,
+    CommandSpecJs, CompanionEventJs, CompanionPortStatusJs, CompanionProblemJs, CompanionStatusJs,
+    CompileDefaultsJs, CompileDefaultsResultJs, CompileDiagnosticJs, CompileFailureJs,
+    ConfigFileIssueJs, ContestAuditReportJs, ContestAuditResultJs, ContestAuditSummaryJs,
+    ContestBindingJs, ContestBindingProblemJs, ContestBindingViewJs, ContestCalendarItemJs,
+    ContestDetailJs, ContestItemDetailJs, ContestMetaPatchJs, ContestProblemRefJs, ContestStatsJs,
+    CorePlatformDisplayInfoJs, CreateProblemFromUrlResultJs, CreateWorkspaceSheetRequestJs,
+    DerivedContestJs, DetectedCompilerJs, DialogLabelsJs, DifficultyDistributionJs,
+    DifficultySpecJs, DifficultyTierSpecJs, EditorFileReportJs, EditorSetupReportJs,
+    EditorSetupResultJs, EjectPluginTemplateResultJs, EnvCheckItemJs, EnvDoctorReportJs,
+    EnvDoctorResultJs, ExportBookStatusJs, ExportOjResultJs, ExportPluginResultJs, ExporterSpecJs,
+    ExternalContestReportJs, ExternalContestReportResultJs, ExternalFirstFailureJs,
+    ExternalProblemReportJs, ExternalProblemReportResultJs, ExternalSubmissionResultJs,
+    FeedRenderDocJs, FreezeResultJs, FreezeTrdResultJs, FuzzyHitJs, GroupSummaryJs, HeatmapCellJs,
+    ImportContestUpsolveDataJs, ImportContestUpsolveResultJs, ImporterSpecJs,
     InstallPluginResultJs, JsonReportResultJs, LimitsJs, LocalPracticeEntryJs, LocalPracticeListJs,
     LocalPracticeListResultJs, LocalizedTextJs, ManualLogRequestJs, ManualLogResultJs,
     MarkdownSpanJs, MatchedProblemRefJs, MatchedSnippetRefJs, NewlyUnlockedAchievementJs,
-    NextLevelGapJs, NormalizeDirtyResultJs, OfficialRepoMirrorConfigJs, OfficialRepoMirrorResultJs,
-    OjMetaSpecJs, OjPlatformMetadataJs, OjPlatformsMetadataResultJs, OjWebLoginSpecJs,
-    OverridePatchJs, PackageBuildStatusJs, PackageCreateResultJs, PackageFileContentJs,
-    PackageInitResultJs, PackageInspectionResultJs, PackageWarningJs, PchBuildActionResultJs,
-    PchBuildResultJs, PchCleanActionResultJs, PchCleanResultJs, PchMetaJs, PdfFreshnessJs,
-    PickedFolder, PickedPathsJs, PlatformAccountMetricJs, PlatformDisplayTableResultJs,
-    PlatformRatingSeriesJs, PlatformSyncReportJs, PluginCredentialFieldJs, PluginKvResultJs,
-    PluginPickFileResultJs, PluginPickFilesResultJs, PluginPickedFileJs, PluginRenderPngResultJs,
-    PluginRepoCatalogJs, PluginRepoConfigJs, PluginSummaryJs, PluginUiHtmlJs, PluginWatchEventJs,
-    PluginWorkspaceResultJs, PluginsOverviewJs, PolygonImportResultJs, PracticeBoardProblemJs,
-    PracticeBundleDataJs, PracticeBundleResultJs, PracticeCaseResultJs, PracticeConfigJs,
-    PracticeContestGroupJs, PracticeCounterexampleJs, PracticeCustomGroupJs, PracticeDiffLineJs,
-    PracticeGroupsEditJs, PracticeGroupsResultJs, PracticeLogItemJs, PracticeMarkResultJs,
-    PracticeMetaJs, PracticeMetaPatchJs, PracticeMetaResultJs, PracticeNewDataJs,
-    PracticeNewResultJs, PracticeOpenEditorResultJs, PracticeOpenRequestJs,
+    NextLevelGapJs, NormalizeDirtyResultJs, NoteAssetImportResultJs, NoteLinkCandidateGroupJs,
+    NoteLinkCandidateJs, NoteLinkCandidatesResultJs, NoteLinkCountsResultJs, NoteLinkLabelJs,
+    NoteLinksJs, NoteMutationResultJs, NoteTagCountJs, NoteViewJs, NoteWriteRequestJs,
+    NotesListPayloadJs, NotesListRequestJs, NotesListResultJs, OfficialRepoMirrorConfigJs,
+    OfficialRepoMirrorResultJs, OjMetaSpecJs, OjPlatformMetadataJs, OjPlatformsMetadataResultJs,
+    OjWebLoginSpecJs, OverridePatchJs, PackageBuildStatusJs, PackageCreateResultJs,
+    PackageFileContentJs, PackageInitResultJs, PackageInspectionResultJs, PackageWarningJs,
+    PchBuildActionResultJs, PchBuildResultJs, PchCleanActionResultJs, PchCleanResultJs, PchMetaJs,
+    PdfFreshnessJs, PickedFolder, PickedPathsJs, PlatformAccountMetricJs,
+    PlatformDisplayTableResultJs, PlatformRatingSeriesJs, PlatformSyncReportJs,
+    PluginCommandsListResultJs, PluginCredentialFieldJs, PluginExportersListResultJs,
+    PluginImportersListResultJs, PluginKvResultJs, PluginPickFileResultJs, PluginPickFilesResultJs,
+    PluginPickedFileJs, PluginRenderPngResultJs, PluginRepoCatalogJs, PluginRepoConfigJs,
+    PluginSummaryJs, PluginToolGroupJs, PluginToolsListResultJs, PluginUiHtmlJs,
+    PluginWatchEventJs, PluginWorkspaceResultJs, PluginsOverviewJs, PolygonImportResultJs,
+    PracticeBoardProblemJs, PracticeBundleDataJs, PracticeBundleResultJs, PracticeCaseResultJs,
+    PracticeConfigJs, PracticeContestGroupJs, PracticeCounterexampleJs, PracticeCustomGroupJs,
+    PracticeDiffLineJs, PracticeGroupsEditJs, PracticeGroupsResultJs, PracticeLogItemJs,
+    PracticeMarkResultJs, PracticeMetaJs, PracticeMetaPatchJs, PracticeMetaResultJs,
+    PracticeNewDataJs, PracticeNewResultJs, PracticeOpenEditorResultJs, PracticeOpenRequestJs,
     PracticePathPreviewEntryJs, PracticePathPreviewReportJs, PracticePathPreviewRequestJs,
     PracticePathPreviewResultJs, PracticeRunReportJs, PracticeRunResultJs,
     PracticeSettingsResultJs, PracticeSettingsViewJs, PracticeSourceFilePreviewJs,
     PracticeSourcePreviewJs, PracticeSourcePreviewResultJs, PracticeStressOptionsJs,
     PracticeStressReportJs, PracticeStressResultJs, PracticeViewJs, PracticeVpGroupJs,
     PracticeVpSessionJs, PreviewDiagnostic, PreviewLayer, PreviewPage, PreviewRequest,
-    PreviewResult, PreviewStart, PreviewView, ProblemAssetJs, ProblemAuditRowJs, ProblemDetailJs,
-    ProblemMetaPatchJs, ProblemSearchQuery, ProblemSheetItemInputJs, ProblemSheetItemStateJs,
-    ProblemSheetSectionInputJs, ProblemSheetSectionStateJs, ProblemSheetStateJs, ProblemSourceJs,
-    ProblemSummaryJs, ProgressionPresetOptionJs, RatingPointJs, RatingSpecJs, RatingTierSpecJs,
+    PreviewResult, PreviewStart, PreviewView, PrintedSnippetCodeJs, ProblemAssetJs,
+    ProblemAuditRowJs, ProblemDetailJs, ProblemMetaPatchJs, ProblemSearchQuery,
+    ProblemSheetItemInputJs, ProblemSheetItemStateJs, ProblemSheetSectionInputJs,
+    ProblemSheetSectionStateJs, ProblemSheetStateJs, ProblemSourceJs, ProblemSummaryJs,
+    ProgressionPresetOptionJs, RatingPointJs, RatingSpecJs, RatingTierSpecJs,
     RecentContestProblemJs, RecentOfficialContestJs, RecentOfficialContestsResultJs,
-    RecommendedProblemJs, RepoCatalogResultJs, RepoFetchErrorJs, RepoPluginEntryJs,
+    RecommendedProblemJs, RegisteredExporterJs, RegisteredImporterJs, RegisteredPluginCommandJs,
+    RenderBlockJs, RenderCellJs, RenderDocResultJs, RenderFootnoteJs, RenderInlineJs,
+    RenderListItemJs, RepoCatalogResultJs, RepoFetchErrorJs, RepoPluginEntryJs,
     RepoPluginPermissionJs, ResolvedProblemUrlJs, SamplePairJs, SanitizerFindingJs,
     SanitizerReportJs, SanitizerReportResultJs, SanitizerTargetResultJs, SavePackageFileResultJs,
     SaveReportResultJs, SaveResult, SheetAttributionJs, SkillDomainStateJs, SkillNodeStateJs,
-    SkillTreeSummaryJs, SubmissionViewRowJs, SubmissionsPageJs, SyncReportJs, TagCountJs,
-    TagStatJs, TestCasePreviewJs, ThemeColorEntryJs, ThemeOverridesJs, ToggleSheetItemAcRequestJs,
-    ToolchainStatusJs, TraceExportResultJs, TraceStatusJs, TrainingContestBindingResultJs,
-    TrainingContestsResultJs, TrainingDashboardJs, TrainingDashboardResultJs, TrainingKpiJs,
-    TrainingPracticeResultJs, TrainingProblemSourceJs, TrainingProgressionJs,
-    TrainingProgressionResultJs, TrainingSubmissionsQueryJs, TrainingSubmissionsResultJs,
+    SkillTreeSummaryJs, SnippetDetailJs, SnippetDetailPayloadJs, SnippetDetailResultJs,
+    SnippetListPayloadJs, SnippetListResultJs, SnippetMetaJs, SnippetMetaPatchJs,
+    SnippetReverseRefsJs, SnippetSummaryItemJs, SnippetTextFileJs, SnippetVerifyCaseResultJs,
+    SnippetVerifyJobResultJs, SnippetVerifyJobStateJs, SnippetVerifyReportJs, SnippetVerifySpecJs,
+    SubmissionViewRowJs, SubmissionsPageJs, SyncReportJs, TagCountJs, TagStatJs, TestCasePreviewJs,
+    ThemeColorEntryJs, ThemeOverridesJs, ToggleSheetItemAcRequestJs, ToolInputDefaultJs,
+    ToolInputSpecJs, ToolSpecJs, ToolchainStatusJs, TraceExportResultJs, TraceStatusJs,
+    TrainingContestBindingResultJs, TrainingContestsResultJs, TrainingDashboardJs,
+    TrainingDashboardResultJs, TrainingKpiJs, TrainingPracticeResultJs, TrainingProblemSourceJs,
+    TrainingProgressionJs, TrainingProgressionResultJs, TrainingSubmissionsQueryJs,
+    TrainingSubmissionsResultJs, TrdChapterJs, TrdDetailJs, TrdDetailPayloadJs, TrdDetailResultJs,
+    TrdFreezePayloadJs, TrdListResultJs, TrdMetaJs, TrdMetaPatchJs, TrdPreflightIssueJs,
+    TrdSummaryItemJs, TrdUnfreezeDiffJs, TrdUnfreezeDiffResultJs, TrdUnfreezeSnippetDiffJs,
     UnfreezeDiffResultJs, UnfreezeProblemDiffJs, UnmatchedExternalFileJs, VerifyPluginResultJs,
-    WatchEventJs, WebFetchRequestJs, WorkspaceBacklogItemJs, WorkspaceContest,
-    WorkspaceExtensionPluginJs, WorkspaceExtensionRepoJs, WorkspaceFacets, WorkspaceFile,
-    WorkspaceInfo, WorkspaceItem, WorkspaceMissingExtensionsJs, WorkspaceMissingExtensionsResultJs,
-    WorkspaceProblem, WorkspaceProfileResultJs, WorkspaceProfileStatusJs,
+    WatchEventJs, WebFetchRequestJs, WorkspaceAssetJs, WorkspaceAssetResultJs,
+    WorkspaceBacklogItemJs, WorkspaceContest, WorkspaceExtensionPluginJs, WorkspaceExtensionRepoJs,
+    WorkspaceFacets, WorkspaceFile, WorkspaceInfo, WorkspaceItem, WorkspaceMissingExtensionsJs,
+    WorkspaceMissingExtensionsResultJs, WorkspaceProblem, WorkspaceProfileResultJs,
+    WorkspaceProfileStatusJs,
 };
 
 /// The crate's UI set (`nsh.json` `"rust"`).
@@ -461,16 +488,16 @@ impl Preview {
     // ---- Phase 12B: Built-in AI assistant settings, credentials & provider probes ------
 
     /// Loads `<dataDir>/ai/ai.toml` and per-provider credential status off the UI thread.
-    pub async fn ai_get_settings_async(this: Instance<Self>) -> JsonReportResultJs {
+    pub async fn ai_get_settings_async(this: Instance<Self>) -> AiSettingsResultJs {
         bridge::ai::ai_get_settings_async(this).await
     }
 
     /// Validates and atomically persists `<dataDir>/ai/ai.toml` off the UI thread.
     pub async fn ai_save_config_async(
         this: Instance<Self>,
-        config_json: String,
-    ) -> JsonReportResultJs {
-        bridge::ai::ai_save_config_async(this, config_json).await
+        config: AiConfigJs,
+    ) -> AiSettingsResultJs {
+        bridge::ai::ai_save_config_async(this, config).await
     }
 
     /// Saves or clears a provider API key via OS keyring (with `0600` file fallback) off the UI thread.
@@ -478,24 +505,24 @@ impl Preview {
         this: Instance<Self>,
         provider_id: String,
         api_key: String,
-    ) -> JsonReportResultJs {
+    ) -> AiSetApiKeyResultJs {
         bridge::ai::ai_set_api_key_async(this, provider_id, api_key).await
     }
 
     /// Tests connectivity to `{base_url}/models` asynchronously and returns latency + status.
     pub async fn ai_test_connection_async(
         this: Instance<Self>,
-        req_json: String,
-    ) -> JsonReportResultJs {
-        bridge::ai::ai_test_connection_async(this, req_json).await
+        req: AiProbeRequestJs,
+    ) -> AiConnectionTestResultJs {
+        bridge::ai::ai_test_connection_async(this, req).await
     }
 
     /// Fetches `{base_url}/models` asynchronously with vision capability heuristics.
     pub async fn ai_fetch_models_async(
         this: Instance<Self>,
-        req_json: String,
-    ) -> JsonReportResultJs {
-        bridge::ai::ai_fetch_models_async(this, req_json).await
+        req: AiProbeRequestJs,
+    ) -> AiFetchModelsResultJs {
+        bridge::ai::ai_fetch_models_async(this, req).await
     }
 
     /// Ensures `<dataDir>/ai/ai.toml` exists and reveals it in the system file manager.
@@ -506,7 +533,7 @@ impl Preview {
     // ---- Phase 12C: Built-in AI companion sessions, streaming turns & attachments ------
 
     /// Lists AI sessions for the current workspace bucket (or `_global` when no workspace).
-    pub async fn ai_list_sessions_async(this: Instance<Self>) -> JsonReportResultJs {
+    pub async fn ai_list_sessions_async(this: Instance<Self>) -> AiSessionListResultJs {
         bridge::ai::ai_list_sessions_async(this).await
     }
 
@@ -515,7 +542,7 @@ impl Preview {
         this: Instance<Self>,
         provider_id: Option<String>,
         model_id: Option<String>,
-    ) -> JsonReportResultJs {
+    ) -> AiSessionSummaryResultJs {
         bridge::ai::ai_create_session_async(this, provider_id, model_id).await
     }
 
@@ -523,7 +550,7 @@ impl Preview {
     pub async fn ai_load_session_async(
         this: Instance<Self>,
         session_id: String,
-    ) -> JsonReportResultJs {
+    ) -> AiLoadedSessionResultJs {
         bridge::ai::ai_load_session_async(this, session_id).await
     }
 
@@ -531,27 +558,30 @@ impl Preview {
     pub async fn ai_delete_session_async(
         this: Instance<Self>,
         session_id: String,
-    ) -> JsonReportResultJs {
+    ) -> AiDeleteSessionResultJs {
         bridge::ai::ai_delete_session_async(this, session_id).await
     }
 
     /// Lists available skills (workspace > user global > built-in) for the `/` menu.
-    pub async fn ai_list_skills_async(this: Instance<Self>) -> JsonReportResultJs {
+    pub async fn ai_list_skills_async(this: Instance<Self>) -> AiSkillListResultJs {
         bridge::ai::ai_list_skills_async(this).await
     }
 
     /// Lists matching relative file paths in the workspace and practice root for `@` completion.
-    pub async fn ai_list_files_async(this: Instance<Self>, query: String) -> JsonReportResultJs {
+    pub async fn ai_list_files_async(this: Instance<Self>, query: String) -> AiFileListResultJs {
         bridge::ai::ai_list_files_async(this, query).await
     }
 
     /// Starts (or continues / edits-and-resends) an asynchronous streaming AI turn.
-    pub async fn ai_start_turn_async(this: Instance<Self>, req_json: String) -> JsonReportResultJs {
-        bridge::ai::ai_start_turn_async(this, req_json).await
+    pub async fn ai_start_turn_async(
+        this: Instance<Self>,
+        req: AiStartTurnRequestJs,
+    ) -> AiStartTurnResultJs {
+        bridge::ai::ai_start_turn_async(this, req).await
     }
 
-    /// Awaits the next JSON-encoded streaming event from the active AI turn (`null` when done).
-    pub async fn ai_next_event_async(this: Instance<Self>) -> Option<String> {
+    /// Awaits the next streaming event from the active AI turn (`null` when done).
+    pub async fn ai_next_event_async(this: Instance<Self>) -> Option<AiDesktopEventJs> {
         bridge::ai::ai_next_event_async(this).await
     }
 
@@ -563,16 +593,16 @@ impl Preview {
     /// Compacts the current session history via the active model and appends a checkpoint.
     pub async fn ai_compact_session_async(
         this: Instance<Self>,
-        req_json: String,
-    ) -> JsonReportResultJs {
-        bridge::ai::ai_compact_session_async(this, req_json).await
+        req: AiCompactSessionRequestJs,
+    ) -> AiCompactSessionResultJs {
+        bridge::ai::ai_compact_session_async(this, req).await
     }
 
     /// Opens a native image picker (PNG/JPEG/WebP, max 5 MiB) for multimodal composer attachments.
     pub async fn ai_pick_image_async(
         this: Instance<Self>,
         labels: Option<DialogLabelsJs>,
-    ) -> JsonReportResultJs {
+    ) -> AiPickImageResultJs {
         bridge::ai::ai_pick_image_async(this, labels).await
     }
 
@@ -835,9 +865,9 @@ impl Preview {
             .set_asset_width(target, id, label, asset_name, width_pct, doc_path)
     }
 
-    /// Reads an image/asset inside the active workspace as `{ mime_type, base64, width?, height? }`
+    /// Reads an image/asset inside the active workspace as `{ mimeType, base64, width?, height? }`
     /// so `<Image>` renders local files safely as `data:` URIs under NSH's capability sandbox.
-    pub fn read_workspace_asset(&self, rel_path: String) -> JsonReportResultJs {
+    pub fn read_workspace_asset(&self, rel_path: String) -> WorkspaceAssetResultJs {
         self.app.read_workspace_asset(rel_path)
     }
 
@@ -961,7 +991,7 @@ impl Preview {
         plugin_id: String,
         template_id: String,
         target_name: Option<String>,
-    ) -> JsonReportResultJs {
+    ) -> EjectPluginTemplateResultJs {
         self.app
             .eject_plugin_template(plugin_id, template_id, target_name)
     }
@@ -1936,23 +1966,26 @@ impl Preview {
         self.app.training_log_record(req)
     }
 
-    /// 笔记: the timeline (`{ query?, tag?, link?, limit? }` as JSON), tag counts and link names.
-    pub fn notes_list(&self, req_json: String) -> JsonReportResultJs {
-        self.app.notes_list(req_json)
+    /// 笔记: the timeline (`{ query?, tag?, link?, limit? }`), tag counts and link names.
+    pub fn notes_list(&self, req: Option<NotesListRequestJs>) -> NotesListResultJs {
+        self.app.notes_list(req)
     }
 
     /// 笔记: async variant of `notes_list` so inspector panes never block the UI thread.
-    pub async fn notes_list_async(this: Instance<Self>, req_json: String) -> JsonReportResultJs {
-        bridge::training::notes_list_async(this, req_json).await
+    pub async fn notes_list_async(
+        this: Instance<Self>,
+        req: Option<NotesListRequestJs>,
+    ) -> NotesListResultJs {
+        bridge::training::notes_list_async(this, req).await
     }
 
-    /// 笔记: creates or rewrites a note (`{ id?, body, links?, pinned? }` as JSON).
-    pub fn notes_write(&self, req_json: String) -> JsonReportResultJs {
-        self.app.notes_write(req_json)
+    /// 笔记: creates or rewrites a note (`{ id?, body, links?, pinned? }`).
+    pub fn notes_write(&self, req: NoteWriteRequestJs) -> NoteMutationResultJs {
+        self.app.notes_write(req)
     }
 
     /// 笔记: pins or unpins a note.
-    pub fn notes_set_pinned(&self, id: String, pinned: bool) -> JsonReportResultJs {
+    pub fn notes_set_pinned(&self, id: String, pinned: bool) -> NoteMutationResultJs {
         self.app.notes_set_pinned(id, pinned)
     }
 
@@ -1962,12 +1995,12 @@ impl Preview {
     }
 
     /// 笔记: how many notes link each object (`{ "<kind>:<target>": n, "contest:<id>": n }`).
-    pub fn notes_link_counts(&self) -> JsonReportResultJs {
+    pub fn notes_link_counts(&self) -> NoteLinkCountsResultJs {
         self.app.notes_link_counts()
     }
 
     /// 笔记: the `@` picker's candidates for `query`, grouped by kind.
-    pub fn notes_link_candidates(&self, query: String) -> JsonReportResultJs {
+    pub fn notes_link_candidates(&self, query: String) -> NoteLinkCandidatesResultJs {
         self.app.notes_link_candidates(query)
     }
 
@@ -1975,7 +2008,7 @@ impl Preview {
     pub async fn notes_link_candidates_async(
         this: Instance<Self>,
         query: String,
-    ) -> JsonReportResultJs {
+    ) -> NoteLinkCandidatesResultJs {
         bridge::training::notes_link_candidates_async(this, query).await
     }
 
@@ -1987,7 +2020,7 @@ impl Preview {
     }
 
     /// 笔记: imports a local image or attachment into `notes/assets/`.
-    pub fn notes_import_asset_file(&self, source_path: String) -> JsonReportResultJs {
+    pub fn notes_import_asset_file(&self, source_path: String) -> NoteAssetImportResultJs {
         self.app.notes_import_asset_file(source_path)
     }
 
@@ -1995,17 +2028,17 @@ impl Preview {
     pub async fn pick_and_import_note_asset(
         this: Instance<Self>,
         labels: Option<DialogLabelsJs>,
-    ) -> JsonReportResultJs {
+    ) -> NoteAssetImportResultJs {
         bridge::training::pick_and_import_note_asset(this, labels).await
     }
 
     /// 笔记: renders arbitrary markdown (with KaTeX) for live split-pane preview.
-    pub fn notes_render_markdown(&self, text: String) -> JsonReportResultJs {
+    pub fn notes_render_markdown(&self, text: String) -> RenderDocResultJs {
         self.app.notes_render_markdown(text)
     }
 
     /// 笔记: an image a note shows (`assets/<name>`), as base64.
-    pub fn notes_read_asset(&self, rel: String) -> JsonReportResultJs {
+    pub fn notes_read_asset(&self, rel: String) -> WorkspaceAssetResultJs {
         self.app.notes_read_asset(rel)
     }
 
@@ -2253,8 +2286,8 @@ impl Preview {
 
     // ---- Phase 4C: Toolbox, Plugin UI SDK, Commands & Importer/Exporter ----------------
 
-    /// Lists all enabled `tool` plugins and their declared headless tools as JSON.
-    pub fn plugin_list_tools(&self) -> JsonReportResultJs {
+    /// Lists all enabled `tool` plugins and their declared headless tools.
+    pub fn plugin_list_tools(&self) -> PluginToolsListResultJs {
         self.app.plugin_list_tools()
     }
 
@@ -2355,7 +2388,7 @@ impl Preview {
     }
 
     /// Lists commands registered by enabled plugins matching `context` (`"global" | "problem" | "contest"`).
-    pub fn plugin_list_commands(&self, context: Option<String>) -> JsonReportResultJs {
+    pub fn plugin_list_commands(&self, context: Option<String>) -> PluginCommandsListResultJs {
         self.app.plugin_list_commands(context)
     }
 
@@ -2421,8 +2454,8 @@ impl Preview {
         bridge::plugins::plugin_run_command(this, plugin_id, command_id, context_payload_json).await
     }
 
-    /// Lists all importers declared by enabled plugins as JSON.
-    pub fn plugin_list_importers(&self) -> JsonReportResultJs {
+    /// Lists all importers declared by enabled plugins.
+    pub fn plugin_list_importers(&self) -> PluginImportersListResultJs {
         self.app.plugin_list_importers()
     }
 
@@ -2436,8 +2469,8 @@ impl Preview {
         bridge::plugins::plugin_run_importer(this, plugin_id, importer_id, labels).await
     }
 
-    /// Lists all exporters declared by enabled plugins as JSON.
-    pub fn plugin_list_exporters(&self) -> JsonReportResultJs {
+    /// Lists all exporters declared by enabled plugins.
+    pub fn plugin_list_exporters(&self) -> PluginExportersListResultJs {
         self.app.plugin_list_exporters()
     }
 
@@ -2455,24 +2488,24 @@ impl Preview {
     // ---- Phase 5: Algorithm Snippets, Bundler & Living TRDs ----------------------------
 
     /// Lists all workspace snippets with verification status, reverse dependencies, and tags.
-    pub fn list_snippets_json(&self) -> JsonReportResultJs {
-        self.app.list_snippets_json()
+    pub fn list_snippets(&self) -> SnippetListResultJs {
+        self.app.list_snippets()
     }
 
     /// Loads one snippet's full detail, verification status, and last cached report.
-    pub fn load_snippet_json(&self, slug: String) -> JsonReportResultJs {
-        self.app.load_snippet_json(slug)
+    pub fn load_snippet(&self, slug: String) -> SnippetDetailResultJs {
+        self.app.load_snippet(slug)
     }
 
     /// Creates a new snippet under `snippets/<slug>/`.
     pub fn create_snippet(
         &self,
         slug: String,
-        meta_json: String,
+        meta: SnippetMetaJs,
         code: Option<String>,
         notes: Option<String>,
     ) -> ActionResult {
-        self.app.create_snippet(slug, meta_json, code, notes)
+        self.app.create_snippet(slug, meta, code, notes)
     }
 
     /// Suggests a unique ASCII slug for a `"snippet"` or `"problem"` title (Chinese -> pinyin).
@@ -2486,8 +2519,8 @@ impl Preview {
     }
 
     /// Partially updates `snippets/<slug>/snippet.toml` via `toml_edit`.
-    pub fn update_snippet_meta(&self, slug: String, patch_json: String) -> ActionResult {
-        self.app.update_snippet_meta(slug, patch_json)
+    pub fn update_snippet_meta(&self, slug: String, patch: SnippetMetaPatchJs) -> ActionResult {
+        self.app.update_snippet_meta(slug, patch)
     }
 
     /// Atomically writes a single file inside `snippets/<slug>/` (`code.hpp`, `notes.md`,
@@ -2516,9 +2549,9 @@ impl Preview {
         self.app.start_snippet_verify(mode, slug, force)
     }
 
-    /// Returns the current background snippet verification status and reports as JSON.
-    pub fn snippet_verify_status_json(&self) -> JsonReportResultJs {
-        self.app.snippet_verify_status_json()
+    /// Returns the current background snippet verification status and reports.
+    pub fn snippet_verify_status(&self) -> SnippetVerifyJobResultJs {
+        self.app.snippet_verify_status()
     }
 
     /// Persists Library Checker mirror URL and local repository path in `prefs.json`.
@@ -2532,33 +2565,33 @@ impl Preview {
     }
 
     /// Expands a workspace snippet and all its transitive local `#include`s into one C++ file.
-    pub fn bundle_snippet_json(&self, slug: String, compact: bool) -> JsonReportResultJs {
-        self.app.bundle_snippet_json(slug, compact)
+    pub fn bundle_snippet(&self, slug: String, compact: bool) -> BundleSnippetResultJs {
+        self.app.bundle_snippet(slug, compact)
     }
 
-    /// Lists all workspace TRD summaries as JSON.
-    pub fn list_trds_json(&self) -> JsonReportResultJs {
-        self.app.list_trds_json()
+    /// Lists all workspace TRD summaries.
+    pub fn list_trds(&self) -> TrdListResultJs {
+        self.app.list_trds()
     }
 
-    /// Loads one TRD's detail, preflight issues, and local template schema as JSON.
-    pub fn load_trd_json(&self, id: String) -> JsonReportResultJs {
-        self.app.load_trd_json(id)
+    /// Loads one TRD's detail, preflight issues, and local template schema.
+    pub fn load_trd(&self, id: String) -> TrdDetailResultJs {
+        self.app.load_trd(id)
     }
 
     /// Creates or replaces a TRD's chapters and optional metadata patch.
     pub fn compose_trd(
         &self,
         id: String,
-        chapters_json: String,
-        meta_patch_json: Option<String>,
+        chapters: Vec<TrdChapterJs>,
+        meta_patch: Option<TrdMetaPatchJs>,
     ) -> ActionResult {
-        self.app.compose_trd(id, chapters_json, meta_patch_json)
+        self.app.compose_trd(id, chapters, meta_patch)
     }
 
     /// Partially updates `trds/<id>/trd.toml` metadata via `toml_edit`.
-    pub fn update_trd_meta(&self, id: String, patch_json: String) -> ActionResult {
-        self.app.update_trd_meta(id, patch_json)
+    pub fn update_trd_meta(&self, id: String, patch: TrdMetaPatchJs) -> ActionResult {
+        self.app.update_trd_meta(id, patch)
     }
 
     /// Deletes an unfrozen, unarchived TRD directory.
@@ -2582,13 +2615,13 @@ impl Preview {
     }
 
     /// Freezes (finalizes) a TRD snapshot with its compiled PDF off the UI thread.
-    pub async fn freeze_trd(this: Instance<Self>, id: String, strict: bool) -> JsonReportResultJs {
+    pub async fn freeze_trd(this: Instance<Self>, id: String, strict: bool) -> FreezeTrdResultJs {
         bridge::snippets::freeze_trd(this, id, strict).await
     }
 
     /// Computes the diff between a frozen TRD's snapshot and live workspace snippets.
-    pub fn diff_trd_for_unfreeze_json(&self, id: String) -> JsonReportResultJs {
-        self.app.diff_trd_for_unfreeze_json(id)
+    pub fn diff_trd_for_unfreeze(&self, id: String) -> TrdUnfreezeDiffResultJs {
+        self.app.diff_trd_for_unfreeze(id)
     }
 
     /// Unfreezes (reopens) a frozen TRD for live editing.

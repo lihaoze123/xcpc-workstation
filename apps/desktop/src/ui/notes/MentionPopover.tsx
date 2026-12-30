@@ -107,7 +107,7 @@ export function MentionPopover(props: {
     const item = untracked(flat)[index];
     if (item) {
       lookup.dispose();
-      props.onSelect({ kind: item.kind, target: item.target, label: item.label });
+      props.onSelect({ kind: item.kind as NoteLinkKind, target: item.target, label: item.label });
     } else {
       lookup.flush();
     }
@@ -205,7 +205,7 @@ export function MentionPopover(props: {
                 <View style={{ gap: SPACE[2] }}>
                   <View style={{ flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", paddingHorizontal: SPACE[8], paddingTop: SPACE[6], paddingBottom: SPACE[4] }}>
                     <Text style={{ fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.semibold, lineHeight: LINE_HEIGHT.micro }} class="text-muted-foreground">
-                      {query().trim() ? t(KIND_LABEL[g().kind]) : t("notes.mention.recent", { kind: t(KIND_LABEL[g().kind]) })}
+                      {query().trim() ? t(KIND_LABEL[g().kind as NoteLinkKind]) : t("notes.mention.recent", { kind: t(KIND_LABEL[g().kind as NoteLinkKind]) })}
                     </Text>
                     <If when={(g().more ?? 0) > 0}>
                       <Text style={{ fontSize: FONT_SIZE.micro, lineHeight: LINE_HEIGHT.micro, fontVariant: ["tabular-nums"] }} class="text-muted-foreground">
@@ -217,7 +217,7 @@ export function MentionPopover(props: {
                     {(it, ii) => {
                       const index = () => (starts()[gi()] ?? 0) + ii();
                       const active = () => activeIndex() === index();
-                      const palette = () => tintPalette(KIND_TINT[g().kind], dark());
+                      const palette = () => tintPalette(KIND_TINT[g().kind as NoteLinkKind], dark());
                       return (
                         <View
                           testID={`mention-item-${g().kind}-${it().target}`}
@@ -227,7 +227,7 @@ export function MentionPopover(props: {
                           style={{ height: ROW_H, paddingLeft: SPACE[8], paddingRight: SPACE[12], borderRadius: inner(RADIUS.lg, SPACE[6]), flexDirection: "row", alignItems: "center", gap: SPACE[8], ...colorTransition() }}
                         >
                           <View style={{ width: CONTROL.sm, height: CONTROL.sm, borderRadius: RADIUS.sm, backgroundColor: palette().bg, alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-                            <Icon name={LINK_ICON[g().kind]} size="sm" color={palette().fg} />
+                            <Icon name={LINK_ICON[g().kind as NoteLinkKind]} size="sm" color={palette().fg} />
                           </View>
                           <TruncText
                             style={{ flex: 1, minWidth: 0, fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption, numberOfLines: 1, textOverflow: "ellipsis" }}

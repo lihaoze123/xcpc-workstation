@@ -12,11 +12,11 @@ import type { PluginToolGroup } from "./types";
 languagePref.set("zh-CN");
 
 const BOOL_DEMO_GROUP: PluginToolGroup = {
-  plugin_id: "graph-editor",
-  plugin_name: "图论测试表单",
-  plugin_description: "",
-  has_ui: false,
-  is_builtin: true,
+  pluginId: "graph-editor",
+  pluginName: "图论测试表单",
+  pluginDescription: "",
+  hasUi: false,
+  isBuiltin: true,
   tools: [
     {
       id: "parse-graph",
@@ -31,11 +31,11 @@ const BOOL_DEMO_GROUP: PluginToolGroup = {
 };
 
 const WATCH_DEMO_GROUP: PluginToolGroup = {
-  plugin_id: "complexity-mem",
-  plugin_name: "复杂度估算",
-  plugin_description: "",
-  has_ui: false,
-  is_builtin: false,
+  pluginId: "complexity-mem",
+  pluginName: "复杂度估算",
+  pluginDescription: "",
+  hasUi: false,
+  isBuiltin: false,
   tools: [
     {
       id: "estimate",

@@ -4,7 +4,7 @@
 
 import { cleanup, Clipboard, colorScheme, computed, effect, keymap, Scroll, signal, Text, untracked, View } from "nsh";
 import { Editor, Input, ResizablePanel, ResizablePanelGroup } from "nsh/base";
-import type { PreviewRequest } from "xcpc-workstation/native";
+import type { PreviewRequest, SnippetMetaPatchJs } from "xcpc-workstation/native";
 import { RichMarkdownEditor, SourceModeToggle, type RichMarkdownEditorRef } from "../editor";
 import { Icon } from "../Icon";
 import { t, type MessageKey } from "../i18n";
@@ -33,12 +33,10 @@ import {
 } from "../store";
 import { editorFontSize, editorLineHeight, editorSourceMode, MONO, monoFont } from "../theme";
 import {
-  encodeStringPatch,
-  parseJsonPayload,
   resolveSnippetPreviewTemplate,
   snippetStatusStyle,
 } from "./snippetLogic";
-import type { SnippetDetailPayload, SnippetVerifySpec, TrdSummaryItem } from "./types";
+import type { SnippetDetailPayload, SnippetVerifySpec } from "./types";
 import { runSnippetVerifyJob } from "./verifyJob";
 import { wikiResolveSkill } from "../info/wikiBridge";
 import { extractWikiRefsFromText } from "../info/wikiLogic";
@@ -81,21 +79,22 @@ export function SnippetStudio(props: { active: boolean }) {
   const copiedFlag = createTransientFlag(1500);
 
   function resolveTemplateFor(targetSlug: string) {
-    const trds = parseJsonPayload<{ trds: TrdSummaryItem[] }>(preview.listTrdsJson())?.trds ?? [];
+    const trdsRes = preview.listTrds();
+    const trds = trdsRes.ok ? (trdsRes.trds ?? []) : [];
     previewTemplate.set(resolveSnippetPreviewTemplate(targetSlug, trds, "trd-compact"));
   }
 
   function loadDetail(targetSlug: string, resetTab = false) {
     if (!targetSlug) return;
     loadedWorkspaceVersion = untracked(workspaceVersion);
-    const res = preview.loadSnippetJson(targetSlug);
-    const parsed = parseJsonPayload<SnippetDetailPayload>(res);
+    const res = preview.loadSnippet(targetSlug);
+    const parsed = res.ok ? (res.data ?? undefined) : undefined;
     if (!parsed) return;
     payload.set(parsed);
     metaTitle.set(parsed.detail.meta.title ?? "");
     metaDesc.set(parsed.detail.meta.description ?? "");
-    metaTime.set(parsed.detail.meta.time_complexity ?? "");
-    metaSpace.set(parsed.detail.meta.space_complexity ?? "");
+    metaTime.set(parsed.detail.meta.timeComplexity ?? "");
+    metaSpace.set(parsed.detail.meta.spaceComplexity ?? "");
     metaTags.set((parsed.detail.meta.tags ?? []).join(", "));
     if (!dirtyCode()) codeText.set(parsed.detail.code?.text ?? "");
     if (!dirtyNotes()) {
@@ -120,17 +119,17 @@ export function SnippetStudio(props: { active: boolean }) {
       .split(/[,，]/)
       .map((x) => x.trim())
       .filter(Boolean);
-    const patch: Record<string, unknown> = {
+    const patch: SnippetMetaPatchJs = {
       title: metaTitle().trim() || payload()?.detail.meta.title || s,
       tags: tagList,
-      time_complexity: encodeStringPatch(metaTime()),
-      space_complexity: encodeStringPatch(metaSpace()),
-      description: encodeStringPatch(metaDesc()),
+      timeComplexity: metaTime().trim() || null,
+      spaceComplexity: metaSpace().trim() || null,
+      description: metaDesc().trim() || null,
     };
     if (extra?.verify !== undefined) {
       patch.verify = extra.verify;
     }
-    const res = preview.updateSnippetMeta(s, JSON.stringify(patch));
+    const res = preview.updateSnippetMeta(s, patch);
     if (!res.ok) {
       showErrorToast(res, { fallbackKey: "snippets.error.updateFailed" });
       return;
@@ -279,10 +278,9 @@ export function SnippetStudio(props: { active: boolean }) {
     const s = slug();
     if (!s) return;
     flushSave(s);
-    const res = preview.bundleSnippetJson(s, false);
-    const parsed = parseJsonPayload<{ code: string }>(res);
-    if (parsed?.code) {
-      void Clipboard.writeText(parsed.code);
+    const res = preview.bundleSnippet(s, false);
+    if (res.ok && res.bundle?.code) {
+      void Clipboard.writeText(res.bundle.code);
       copiedFlag.trigger();
     } else if (res.error) {
       showErrorToast(res);
@@ -617,7 +615,7 @@ export function SnippetStudio(props: { active: boolean }) {
                                       </Text>
                                       <If when={!isUnavail()}>
                                         <Text style={{ fontSize: FONT_SIZE.caption, fontVariant: ["tabular-nums"] }} class="text-muted-foreground">
-                                          {`${r()!.passed_cases}/${r()!.total_cases}`}
+                                          {`${r()!.passedCases}/${r()!.totalCases}`}
                                         </Text>
                                       </If>
                                     </View>
@@ -630,9 +628,9 @@ export function SnippetStudio(props: { active: boolean }) {
                                   </Text>
                                 </If>
 
-                                <If when={!!r()?.compile_stderr}>
+                                <If when={!!r()?.compileStderr}>
                                   <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption, fontFamily: MONO }} class="text-destructive">
-                                    {r()!.compile_stderr!}
+                                    {r()!.compileStderr!}
                                   </Text>
                                 </If>
 

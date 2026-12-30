@@ -3,9 +3,10 @@
 use nsh_core::file_dialog::OpenDialog;
 use nsh_core::prelude::*;
 use xcpc_app::{
-    DialogLabelsJs, JsonReportResultJs, ResolvedProblemUrlJs, SyncReportJs,
-    TrainingContestBindingResultJs, TrainingDashboardResultJs, TrainingPracticeResultJs,
-    TrainingProgressionResultJs, WebFetchRequestJs,
+    DialogLabelsJs, NoteAssetImportResultJs, NoteLinkCandidatesResultJs, NotesListRequestJs,
+    NotesListResultJs, ResolvedProblemUrlJs, SyncReportJs, TrainingContestBindingResultJs,
+    TrainingDashboardResultJs, TrainingPracticeResultJs, TrainingProgressionResultJs,
+    WebFetchRequestJs,
 };
 
 use crate::Preview;
@@ -114,58 +115,43 @@ pub(crate) async fn training_progression_async(
 
 pub(crate) async fn notes_list_async(
     this: Instance<Preview>,
-    req_json: String,
-) -> JsonReportResultJs {
+    req: Option<NotesListRequestJs>,
+) -> NotesListResultJs {
     if this.is_disposed() {
-        return JsonReportResultJs {
-            ok: false,
-            error: Some("Preview disposed".to_owned()),
-            ..Default::default()
-        };
+        return NotesListResultJs::err("disposed", "Preview disposed");
     }
     let state = this.with(|p| p.app.state.clone());
-    blocking(move || state.notes_list(&req_json))
+    blocking(move || state.notes_list(req.unwrap_or_default()))
         .await
-        .unwrap_or_else(|e| JsonReportResultJs {
-            ok: false,
-            error: Some(format!("notes_list_async task failed: {e}")),
-            ..Default::default()
+        .unwrap_or_else(|e| {
+            NotesListResultJs::err("task_failed", format!("notes_list_async task failed: {e}"))
         })
 }
 
 pub(crate) async fn notes_link_candidates_async(
     this: Instance<Preview>,
     query: String,
-) -> JsonReportResultJs {
+) -> NoteLinkCandidatesResultJs {
     if this.is_disposed() {
-        return JsonReportResultJs {
-            ok: false,
-            error: Some("Preview disposed".to_owned()),
-            ..Default::default()
-        };
+        return NoteLinkCandidatesResultJs::err("disposed", "Preview disposed");
     }
     let state = this.with(|p| p.app.state.clone());
     blocking(move || state.notes_link_candidates(&query))
         .await
-        .unwrap_or_else(|e| JsonReportResultJs {
-            ok: false,
-            error: Some(format!("notes_link_candidates_async task failed: {e}")),
-            ..Default::default()
+        .unwrap_or_else(|e| {
+            NoteLinkCandidatesResultJs::err(
+                "task_failed",
+                format!("notes_link_candidates_async task failed: {e}"),
+            )
         })
 }
 
 pub(crate) async fn pick_and_import_note_asset(
     this: Instance<Preview>,
     labels: Option<DialogLabelsJs>,
-) -> JsonReportResultJs {
+) -> NoteAssetImportResultJs {
     if this.is_disposed() {
-        return JsonReportResultJs {
-            ok: false,
-            report_json: None,
-            markdown: None,
-            error: Some("disposed".into()),
-            code: Some("disposed".into()),
-        };
+        return NoteAssetImportResultJs::err("disposed", "disposed");
     }
     let start = this.with(|p| p.app.state.workspace_root());
     let title = label_or(
@@ -183,40 +169,16 @@ pub(crate) async fn pick_and_import_note_asset(
     match pick_paths(dialog).await {
         Ok(Some(paths)) => {
             let Some(path) = paths.into_iter().next() else {
-                return JsonReportResultJs {
-                    ok: true,
-                    report_json: Some(r#"{"cancelled":true}"#.into()),
-                    markdown: None,
-                    error: None,
-                    code: None,
-                };
+                return NoteAssetImportResultJs::cancelled();
             };
             let src = path.to_string_lossy().into_owned();
             if this.is_disposed() {
-                return JsonReportResultJs {
-                    ok: false,
-                    report_json: None,
-                    markdown: None,
-                    error: Some("disposed".into()),
-                    code: Some("disposed".into()),
-                };
+                return NoteAssetImportResultJs::err("disposed", "disposed");
             }
             this.with(|p| p.app.notes_import_asset_file(src))
         }
-        Ok(None) => JsonReportResultJs {
-            ok: true,
-            report_json: Some(r#"{"cancelled":true}"#.into()),
-            markdown: None,
-            error: None,
-            code: None,
-        },
-        Err(e) => JsonReportResultJs {
-            ok: false,
-            report_json: None,
-            markdown: None,
-            error: Some(e),
-            code: Some("dialog".into()),
-        },
+        Ok(None) => NoteAssetImportResultJs::cancelled(),
+        Err(e) => NoteAssetImportResultJs::err("dialog", e),
     }
 }
 

@@ -5,6 +5,7 @@
 //! overrides, and canonical DTOs. Zero default dependency on `nsh-core` (enabled only via
 //! the optional `nsh` feature for desktop bindings), `nsh-base`, GTK, or QuickJS.
 
+pub mod ai_types;
 pub mod cache;
 pub mod cli_install;
 pub mod clipboard;
@@ -16,15 +17,19 @@ pub mod gpu_docs;
 pub mod info;
 pub mod library;
 pub mod notes;
+pub mod notes_types;
 pub mod packages;
+pub mod plugin_tools_types;
 pub mod plugins;
 pub mod practice;
 pub mod practice_bench;
 pub mod practice_types;
 pub mod prefs;
 pub mod publish;
+pub mod render_doc_types;
 pub mod snapshot;
 mod snippets;
+pub mod snippets_types;
 pub mod state;
 pub mod sync;
 pub mod theme_config;
@@ -42,9 +47,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use xcpc_storage::Workspace;
 
+pub use crate::ai_types::*;
 pub use crate::cache::{CancelToken, LayerKind, PIXELS, PixelCache, RgbaPixels};
 pub use crate::env_settings_types::*;
+pub use crate::notes_types::*;
+pub use crate::plugin_tools_types::*;
 pub use crate::practice_types::*;
+pub use crate::render_doc_types::*;
+pub use crate::snippets_types::*;
 pub use crate::state::{State, WatchSession};
 pub use crate::theme_config::{
     ALLOWED_THEME_PRESETS, STARTER_THEME_TOML, ThemeColorEntryJs, ThemeOverridesJs,
@@ -879,8 +889,8 @@ impl AppController {
         )
     }
 
-    /// Reads an image/asset inside the active workspace as `{ mime_type, base64, width?, height? }`.
-    pub fn read_workspace_asset(&self, rel_path: String) -> JsonReportResultJs {
+    /// Reads an image/asset inside the active workspace as `{ mimeType, base64, width?, height? }`.
+    pub fn read_workspace_asset(&self, rel_path: String) -> WorkspaceAssetResultJs {
         self.state.read_workspace_asset(&rel_path)
     }
 
@@ -998,7 +1008,7 @@ impl AppController {
         plugin_id: String,
         template_id: String,
         target_name: Option<String>,
-    ) -> JsonReportResultJs {
+    ) -> EjectPluginTemplateResultJs {
         self.state
             .eject_plugin_template(&plugin_id, &template_id, target_name.as_deref())
     }
@@ -1802,22 +1812,22 @@ impl AppController {
     }
 
     /// 笔记: the timeline (`{ query?, tag?, link?, limit? }`), tag counts and link names.
-    pub fn notes_list(&self, req_json: String) -> JsonReportResultJs {
-        self.state.notes_list(&req_json)
+    pub fn notes_list(&self, req: Option<NotesListRequestJs>) -> NotesListResultJs {
+        self.state.notes_list(req.unwrap_or_default())
     }
 
     /// 笔记: one note.
-    pub fn notes_read(&self, id: String) -> JsonReportResultJs {
+    pub fn notes_read(&self, id: String) -> NoteMutationResultJs {
         self.state.notes_read(&id)
     }
 
     /// 笔记: creates or rewrites a note (`{ id?, body, links?, pinned? }`).
-    pub fn notes_write(&self, req_json: String) -> JsonReportResultJs {
-        self.state.notes_write(&req_json)
+    pub fn notes_write(&self, req: NoteWriteRequestJs) -> NoteMutationResultJs {
+        self.state.notes_write(req)
     }
 
     /// 笔记: pins or unpins a note.
-    pub fn notes_set_pinned(&self, id: String, pinned: bool) -> JsonReportResultJs {
+    pub fn notes_set_pinned(&self, id: String, pinned: bool) -> NoteMutationResultJs {
         self.state.notes_set_pinned(&id, pinned)
     }
 
@@ -1827,12 +1837,12 @@ impl AppController {
     }
 
     /// 笔记: how many notes link each object.
-    pub fn notes_link_counts(&self) -> JsonReportResultJs {
+    pub fn notes_link_counts(&self) -> NoteLinkCountsResultJs {
         self.state.notes_link_counts()
     }
 
     /// 笔记: the `@` picker's candidates for `query`.
-    pub fn notes_link_candidates(&self, query: String) -> JsonReportResultJs {
+    pub fn notes_link_candidates(&self, query: String) -> NoteLinkCandidatesResultJs {
         self.state.notes_link_candidates(&query)
     }
 
@@ -1842,33 +1852,18 @@ impl AppController {
     }
 
     /// 笔记: imports a local image or attachment into `notes/assets/`.
-    pub fn notes_import_asset_file(&self, source_path: String) -> JsonReportResultJs {
+    pub fn notes_import_asset_file(&self, source_path: String) -> NoteAssetImportResultJs {
         self.state.notes_import_asset_file(&source_path)
     }
 
     /// 笔记: renders arbitrary markdown (with KaTeX) for live split-pane preview.
-    pub fn notes_render_markdown(&self, text: String) -> JsonReportResultJs {
+    pub fn notes_render_markdown(&self, text: String) -> RenderDocResultJs {
         let doc = xcpc_info::render_note_markdown(&text);
-        match serde_json::to_string(&doc) {
-            Ok(json) => JsonReportResultJs {
-                ok: true,
-                report_json: Some(json),
-                markdown: None,
-                error: None,
-                code: None,
-            },
-            Err(e) => JsonReportResultJs {
-                ok: false,
-                report_json: None,
-                markdown: None,
-                error: Some(e.to_string()),
-                code: Some("serialize".into()),
-            },
-        }
+        RenderDocResultJs::ok(FeedRenderDocJs::from(doc))
     }
 
     /// 笔记: an image a note shows, as base64.
-    pub fn notes_read_asset(&self, rel: String) -> JsonReportResultJs {
+    pub fn notes_read_asset(&self, rel: String) -> WorkspaceAssetResultJs {
         self.state.notes_read_asset(&rel)
     }
 
@@ -2062,8 +2057,8 @@ impl AppController {
 
     // ---- Phase 4C: Toolbox, Plugin UI SDK, Commands & Importer/Exporter ----------------
 
-    /// Lists all enabled `tool` plugins and their declared headless tools as JSON.
-    pub fn plugin_list_tools(&self) -> JsonReportResultJs {
+    /// Lists all enabled `tool` plugins and their declared headless tools.
+    pub fn plugin_list_tools(&self) -> PluginToolsListResultJs {
         self.state.plugin_list_tools()
     }
 
@@ -2121,7 +2116,7 @@ impl AppController {
     }
 
     /// Lists commands registered by enabled plugins matching `context` (`"global" | "problem" | "contest"`).
-    pub fn plugin_list_commands(&self, context: Option<String>) -> JsonReportResultJs {
+    pub fn plugin_list_commands(&self, context: Option<String>) -> PluginCommandsListResultJs {
         self.state.plugin_list_commands(context)
     }
 
@@ -2151,38 +2146,38 @@ impl AppController {
         self.state.uninstall_plugin(&id)
     }
 
-    /// Lists all importers declared by enabled plugins as JSON.
-    pub fn plugin_list_importers(&self) -> JsonReportResultJs {
+    /// Lists all importers declared by enabled plugins.
+    pub fn plugin_list_importers(&self) -> PluginImportersListResultJs {
         self.state.plugin_list_importers()
     }
 
-    /// Lists all exporters declared by enabled plugins as JSON.
-    pub fn plugin_list_exporters(&self) -> JsonReportResultJs {
+    /// Lists all exporters declared by enabled plugins.
+    pub fn plugin_list_exporters(&self) -> PluginExportersListResultJs {
         self.state.plugin_list_exporters()
     }
 
     // ---- Phase 5: Algorithm Snippets, Bundler & Living TRDs ----------------------------
 
     /// Lists all workspace snippets with verification status, reverse dependencies, and tags.
-    pub fn list_snippets_json(&self) -> JsonReportResultJs {
-        self.state.list_snippets_json()
+    pub fn list_snippets(&self) -> SnippetListResultJs {
+        self.state.list_snippets()
     }
 
     /// Loads one snippet's full detail, verification status, and last cached report.
-    pub fn load_snippet_json(&self, slug: String) -> JsonReportResultJs {
-        self.state.load_snippet_json(&slug)
+    pub fn load_snippet(&self, slug: String) -> SnippetDetailResultJs {
+        self.state.load_snippet(&slug)
     }
 
     /// Creates a new snippet under `snippets/<slug>/` (auto-generates slug from title when empty).
     pub fn create_snippet(
         &self,
         slug: String,
-        meta_json: String,
+        meta: SnippetMetaJs,
         code: Option<String>,
         notes: Option<String>,
     ) -> ActionResult {
         self.state
-            .create_snippet(&slug, &meta_json, code.as_deref(), notes.as_deref())
+            .create_snippet(&slug, meta, code.as_deref(), notes.as_deref())
     }
 
     /// Suggests a unique ASCII slug for a `"snippet"` or `"problem"` title (Chinese -> pinyin).
@@ -2200,8 +2195,8 @@ impl AppController {
     }
 
     /// Partially updates `snippets/<slug>/snippet.toml` via `toml_edit`.
-    pub fn update_snippet_meta(&self, slug: String, patch_json: String) -> ActionResult {
-        self.state.update_snippet_meta(&slug, &patch_json)
+    pub fn update_snippet_meta(&self, slug: String, patch: SnippetMetaPatchJs) -> ActionResult {
+        self.state.update_snippet_meta(&slug, patch)
     }
 
     /// Atomically writes a single file inside `snippets/<slug>/` (`code.hpp`, `notes.md`,
@@ -2230,9 +2225,9 @@ impl AppController {
         self.state.start_snippet_verify(&mode, slug, force)
     }
 
-    /// Returns the current background snippet verification status and reports as JSON.
-    pub fn snippet_verify_status_json(&self) -> JsonReportResultJs {
-        self.state.snippet_verify_status_json()
+    /// Returns the current background snippet verification status and reports.
+    pub fn snippet_verify_status(&self) -> SnippetVerifyJobResultJs {
+        self.state.snippet_verify_status()
     }
 
     /// Persists Library Checker mirror URL and local repository path in `prefs.json`.
@@ -2246,45 +2241,43 @@ impl AppController {
     }
 
     /// Expands a workspace snippet and all its transitive local `#include`s into one C++ file.
-    pub fn bundle_snippet_json(&self, slug: String, compact: bool) -> JsonReportResultJs {
-        self.state.bundle_snippet_json(&slug, compact)
+    pub fn bundle_snippet(&self, slug: String, compact: bool) -> BundleSnippetResultJs {
+        self.state.bundle_snippet(&slug, compact)
     }
 
     /// Expands a local C++ file on disk with optional `-I` include directories.
-    pub fn bundle_local_file_json(
+    pub fn bundle_local_file(
         &self,
         path: String,
         include_dirs: Vec<String>,
         compact: bool,
-    ) -> JsonReportResultJs {
-        self.state
-            .bundle_local_file_json(&path, include_dirs, compact)
+    ) -> BundleSnippetResultJs {
+        self.state.bundle_local_file(&path, include_dirs, compact)
     }
 
-    /// Lists all workspace TRD summaries as JSON.
-    pub fn list_trds_json(&self) -> JsonReportResultJs {
-        self.state.list_trds_json()
+    /// Lists all workspace TRD summaries.
+    pub fn list_trds(&self) -> TrdListResultJs {
+        self.state.list_trds()
     }
 
-    /// Loads one TRD's detail, preflight issues, and local template schema as JSON.
-    pub fn load_trd_json(&self, id: String) -> JsonReportResultJs {
-        self.state.load_trd_json(&id)
+    /// Loads one TRD's detail, preflight issues, and local template schema.
+    pub fn load_trd(&self, id: String) -> TrdDetailResultJs {
+        self.state.load_trd(&id)
     }
 
     /// Creates or replaces a TRD's chapters and optional metadata patch.
     pub fn compose_trd(
         &self,
         id: String,
-        chapters_json: String,
-        meta_patch_json: Option<String>,
+        chapters: Vec<TrdChapterJs>,
+        meta_patch: Option<TrdMetaPatchJs>,
     ) -> ActionResult {
-        self.state
-            .compose_trd(&id, &chapters_json, meta_patch_json.as_deref())
+        self.state.compose_trd(&id, chapters, meta_patch)
     }
 
     /// Partially updates `trds/<id>/trd.toml` metadata via `toml_edit`.
-    pub fn update_trd_meta(&self, id: String, patch_json: String) -> ActionResult {
-        self.state.update_trd_meta(&id, &patch_json)
+    pub fn update_trd_meta(&self, id: String, patch: TrdMetaPatchJs) -> ActionResult {
+        self.state.update_trd_meta(&id, patch)
     }
 
     /// Deletes an unfrozen, unarchived TRD directory.
@@ -2303,8 +2296,8 @@ impl AppController {
     }
 
     /// Computes the diff between a frozen TRD's snapshot and live workspace snippets.
-    pub fn diff_trd_for_unfreeze_json(&self, id: String) -> JsonReportResultJs {
-        self.state.diff_trd_for_unfreeze_json(&id)
+    pub fn diff_trd_for_unfreeze(&self, id: String) -> TrdUnfreezeDiffResultJs {
+        self.state.diff_trd_for_unfreeze(&id)
     }
 
     /// Unfreezes (reopens) a frozen TRD for live editing.

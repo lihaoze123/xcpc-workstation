@@ -27,13 +27,11 @@ import {
   revision,
   snippetsRevision,
 } from "../store";
-import { parsePluginTemplateRef, type TemplateOptionMap } from "../templates";
+import { parsePluginTemplateRef, type TemplateInfo, type TemplateOptionMap, type TemplateOptionsByTemplate } from "../templates";
 import {
   collectMissingDeps,
-  encodeStringPatch,
   encodeTrdOptionPatch,
   fillMissingDepsInChapters,
-  parseJsonPayload,
 } from "./snippetLogic";
 import type {
   SnippetListPayload,
@@ -71,15 +69,15 @@ export function TrdStudio(props: { active: boolean }) {
   let catalogRoot = "";
   function loadAll(id: string) {
     if (!id) return;
-    const trdRes = parseJsonPayload<TrdDetailPayload>(preview.loadTrdJson(id));
-    if (trdRes) {
-      payload.set(trdRes);
-      metaName.set(trdRes.detail.meta.name);
-      metaAuthor.set(trdRes.detail.meta.author ?? "");
-      metaDate.set(trdRes.detail.meta.date ?? "");
+    const trdRes = preview.loadTrd(id);
+    if (trdRes.ok && trdRes.data) {
+      payload.set(trdRes.data);
+      metaName.set(trdRes.data.detail.meta.name);
+      metaAuthor.set(trdRes.data.detail.meta.author ?? "");
+      metaDate.set(trdRes.data.detail.meta.date ?? "");
     }
-    const snipRes = parseJsonPayload<SnippetListPayload>(preview.listSnippetsJson());
-    if (snipRes) allSnippets.set(snipRes.snippets ?? []);
+    const snipRes = preview.listSnippets();
+    if (snipRes.ok && snipRes.data) allSnippets.set(snipRes.data.snippets ?? []);
     const root = info().root;
     if (catalog().templates.length === 0 || catalogRoot !== root) {
       try {
@@ -111,7 +109,7 @@ export function TrdStudio(props: { active: boolean }) {
   const frozen = () => Boolean(detail()?.meta.frozen);
   const archived = () => Boolean(detail()?.meta.archived);
   const locked = () => info().readOnly || frozen() || archived();
-  const chapters = () => detail()?.meta.chapter ?? [];
+  const chapters = () => detail()?.meta.chapters ?? [];
   const preflight = () => payload()?.preflight ?? [];
   const missingDeps = computed(() => collectMissingDeps(preflight()));
   const blockingErrors = computed(() => preflight().filter((i) => i.severity === "error"));
@@ -129,7 +127,7 @@ export function TrdStudio(props: { active: boolean }) {
   function saveChapters(next: TrdChapter[]) {
     const id = trdId();
     if (!id || locked()) return;
-    const res = preview.composeTrd(id, JSON.stringify(next), null);
+    const res = preview.composeTrd(id, next, null);
     if (!res.ok) {
       showErrorToast(res, { fallbackKey: "snippets.error.updateFailed" });
       return;
@@ -201,12 +199,11 @@ export function TrdStudio(props: { active: boolean }) {
   function saveMetaInfo() {
     const id = trdId();
     if (!id || locked()) return;
-    const patch = {
+    const res = preview.updateTrdMeta(id, {
       name: metaName().trim() || detail()?.meta.name,
-      author: encodeStringPatch(metaAuthor()),
-      date: encodeStringPatch(metaDate()),
-    };
-    const res = preview.updateTrdMeta(id, JSON.stringify(patch));
+      author: metaAuthor().trim() || null,
+      date: metaDate().trim() || null,
+    });
     if (!res.ok) {
       showErrorToast(res, { fallbackKey: "snippets.error.updateFailed" });
       return;
@@ -217,7 +214,7 @@ export function TrdStudio(props: { active: boolean }) {
   function changeTemplate(tplId: string) {
     const id = trdId();
     if (!id || locked()) return;
-    const res = preview.updateTrdMeta(id, JSON.stringify({ template: encodeStringPatch(tplId) }));
+    const res = preview.updateTrdMeta(id, { template: tplId.trim() || null });
     if (!res.ok) {
       showErrorToast(res, { fallbackKey: "snippets.error.updateFailed" });
       return;
@@ -228,10 +225,9 @@ export function TrdStudio(props: { active: boolean }) {
   function updateTemplateOption(tplId: string, key: string, value: unknown) {
     const id = trdId();
     if (!id || locked()) return;
-    const patchJson = JSON.stringify({
-      template_options: encodeTrdOptionPatch(tplId, key, value),
+    const res = preview.updateTrdMeta(id, {
+      templateOptionsJson: JSON.stringify(encodeTrdOptionPatch(tplId, key, value)),
     });
-    const res = preview.updateTrdMeta(id, patchJson);
     if (!res.ok) {
       showErrorToast(res, { fallbackKey: "snippets.error.updateFailed" });
       return;
@@ -278,8 +274,8 @@ export function TrdStudio(props: { active: boolean }) {
   function openReopenModal() {
     const id = trdId();
     if (!id) return;
-    const diff = parseJsonPayload<TrdUnfreezeDiff>(preview.diffTrdForUnfreezeJson(id));
-    reopenDiff.set(diff);
+    const res = preview.diffTrdForUnfreeze(id);
+    reopenDiff.set(res.ok ? (res.diff ?? undefined) : undefined);
     reopenOpen.set(true);
   }
 
@@ -319,12 +315,25 @@ export function TrdStudio(props: { active: boolean }) {
 
   const effectiveTemplateId = () => detail()?.meta.template || catalog().default || "trd-compact";
   const activeTemplate = computed(() => {
-    if (payload()?.localTemplate) return payload()!.localTemplate!;
+    const localJson = payload()?.localTemplateJson;
+    if (localJson) {
+      try {
+        return JSON.parse(localJson) as TemplateInfo;
+      } catch {
+        // Fall through to catalog template.
+      }
+    }
     return catalog().templates.find((tpl) => tpl.id === effectiveTemplateId());
   });
   const overrideOptions = computed<TemplateOptionMap>(() => {
-    const map = detail()?.meta["template-options"] ?? {};
-    return map[effectiveTemplateId()] ?? {};
+    const raw = detail()?.meta.templateOptionsJson;
+    if (!raw) return {};
+    try {
+      const map = JSON.parse(raw) as TemplateOptionsByTemplate;
+      return map[effectiveTemplateId()] ?? {};
+    } catch {
+      return {};
+    }
   });
 
   const exportMenuEntries = computed((): MenuEntry[] => {
@@ -495,7 +504,7 @@ export function TrdStudio(props: { active: boolean }) {
                   const used = allIncludedSlugs();
                   return allSnippets()
                     .filter((s) => !used.has(s.slug))
-                    .map((s) => ({ id: s.slug, label: s.title, icon: s.has_code ? "code" : "sigma" }));
+                    .map((s) => ({ id: s.slug, label: s.title, icon: s.hasCode ? "code" : "sigma" }));
                 });
                 const chapterMenuEntries = computed((): MenuEntry[] => [
                   {
@@ -604,7 +613,7 @@ export function TrdStudio(props: { active: boolean }) {
                               class="hover:bg-muted"
                             >
                               <Icon
-                                name={isMissing() ? "circleAlert" : meta()?.has_code === false ? "sigma" : "code"}
+                                name={isMissing() ? "circleAlert" : meta()?.hasCode === false ? "sigma" : "code"}
                                 size="sm"
                                 tone={isMissing() ? "destructive" : "muted-foreground"}
                               />
@@ -826,14 +835,9 @@ export function TrdStudio(props: { active: boolean }) {
                           showErrorToast(res, { context: t("ctx.ejectPluginTemplate"), plugin: true });
                           return;
                         }
-                        try {
-                          const parsed = res.reportJson ? (JSON.parse(res.reportJson) as { name?: string }) : {};
-                          if (parsed.name) {
-                            changeTemplate(parsed.name);
-                          } else {
-                            bumpSnippetsRevision();
-                          }
-                        } catch {
+                        if (res.name) {
+                          changeTemplate(res.name);
+                        } else {
                           bumpSnippetsRevision();
                         }
                       }}
@@ -993,7 +997,7 @@ export function TrdStudio(props: { active: boolean }) {
           </View>
 
           <If
-            when={Boolean(reopenDiff()?.has_changes)}
+            when={Boolean(reopenDiff()?.hasChanges)}
             else={
               <Text style={{ fontSize: FONT_SIZE.body, lineHeight: LINE_HEIGHT.body }} class="text-secondary-foreground">
                 {t("snippets.trd.reopenNoDiff")}
@@ -1012,7 +1016,7 @@ export function TrdStudio(props: { active: boolean }) {
                         {d().slug}
                       </Text>
                       <Text style={{ fontSize: FONT_SIZE.caption }} class="text-muted-foreground">
-                        {(d().changed_files ?? []).join("  ")}
+                        {(d().changedFiles ?? []).join("  ")}
                       </Text>
                     </View>
                   )}

@@ -49,7 +49,7 @@ async function seedWorkspaces() {
   preview.createProblem("p1", "Problem A");
   const p1A = preview.read("problems/p1/statement.md");
   preview.save("problems/p1/statement.md", "# WS-A statement", p1A.hash);
-  preview.createSnippet("seg-tree", JSON.stringify({ title: "SegTree A" }), "// wsA-snippet", "wsA notes");
+  preview.createSnippet("seg-tree", { title: "SegTree A" }, "// wsA-snippet", "wsA notes");
 
   const resB = await preview.initWorkspace(wsBDir, null);
   wsBDir = resB.root || wsBDir;
@@ -57,7 +57,7 @@ async function seedWorkspaces() {
   preview.createProblem("p1", "Problem B");
   const p1B = preview.read("problems/p1/statement.md");
   preview.save("problems/p1/statement.md", "# WS-B statement", p1B.hash);
-  preview.createSnippet("seg-tree", JSON.stringify({ title: "SegTree B" }), "// wsB-snippet", "wsB notes");
+  preview.createSnippet("seg-tree", { title: "SegTree B" }, "// wsB-snippet", "wsB notes");
 
   // Start on Workspace A.
   await openRecent(wsADir);
@@ -97,14 +97,14 @@ let noteHandbacks = 0;
 setNotesBridgeOverride({
   notesWrite: () => {
     noteWrites += 1;
-    return { ok: true, reportJson: JSON.stringify({ id: "n1", created: "", updated: "", links: {}, tags: [], pinned: false, body: "" }) };
+    return { ok: true, note: { id: "n1", created: "", updated: "", links: {}, tags: [], pinned: false, body: "" } };
   },
-  notesList: () => ({ ok: true, reportJson: JSON.stringify({ notes: [], total: 0, all: 0, pinned: 0, tags: [], labels: {} }) }),
-  notesSetPinned: () => ({ ok: true, reportJson: "{}" }),
+  notesList: () => ({ ok: true, data: { notes: [], total: 0, all: 0, pinned: 0, tags: [], labels: {} } }),
+  notesSetPinned: () => ({ ok: true }),
   notesDelete: () => ({ ok: true }) as ActionResult,
-  notesRenderMarkdown: () => ({ ok: true, reportJson: JSON.stringify({ blocks: [] }) }),
-  notesLinkCounts: () => ({ ok: true, reportJson: "{}" }),
-  notesLinkCandidates: () => ({ ok: true, reportJson: JSON.stringify({ groups: [] }) }),
+  notesRenderMarkdown: () => ({ ok: true, doc: { blocks: [] } }),
+  notesLinkCounts: () => ({ ok: true, counts: {} }),
+  notesLinkCandidates: () => ({ ok: true, groups: [] }),
 });
 
 export default function WorkspaceTransitionHarness() {
@@ -277,11 +277,11 @@ export default function WorkspaceTransitionHarness() {
           testID="snippet-verify-disks"
           onPress={async () => {
             const resA = await preview.openWorkspace(wsADir, false);
-            const jsonA = preview.loadSnippetJson("seg-tree");
+            const snipA = preview.loadSnippet("seg-tree");
             const resB = await preview.openWorkspace(wsBDir, false);
-            const jsonB = preview.loadSnippetJson("seg-tree");
-            const codeA = JSON.parse(jsonA.reportJson ?? "{}")?.detail?.code?.text ?? "";
-            const codeB = JSON.parse(jsonB.reportJson ?? "{}")?.detail?.code?.text ?? "";
+            const snipB = preview.loadSnippet("seg-tree");
+            const codeA = snipA.ok ? (snipA.data?.detail.code?.text ?? "") : "";
+            const codeB = snipB.ok ? (snipB.data?.detail.code?.text ?? "") : "";
             snippetDiskCheck.set(`snippet-check:A=${codeA}|B=${codeB}|roots=${Boolean(resA.root && resB.root)}`);
           }}
         >

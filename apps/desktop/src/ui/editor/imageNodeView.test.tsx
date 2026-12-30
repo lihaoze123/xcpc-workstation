@@ -78,9 +78,12 @@ describe("workspaceAsset path resolution & bridge caching", () => {
       readWorkspaceAsset(relPath: string) {
         calls += 1;
         if (relPath === "problems/a/assets/example.png") {
-          return okReport({ mime_type: "image/png", base64: "iVBORw0KGgo=", width: 800, height: 400 });
+          return {
+            ok: true,
+            asset: { mimeType: "image/png", base64: "iVBORw0KGgo=", width: 800, height: 400 },
+          };
         }
-        return errReport("not_found", `missing: ${relPath}`);
+        return { ok: false, code: "not_found", error: `missing: ${relPath}` };
       },
     });
     try {

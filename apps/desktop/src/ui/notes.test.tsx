@@ -96,9 +96,7 @@ describe("笔记 link helpers", () => {
     setNotesBridgeOverride({
       notesLinkCandidates: (query) => ({
         ok: true,
-        reportJson: JSON.stringify({
-          groups: [{ kind: "snippets", items: [{ target: `snip-${query}`, label: `Snippet ${query}` }] }],
-        }),
+        groups: [{ kind: "snippets", items: [{ target: `snip-${query}`, label: `Snippet ${query}` }] }],
       }),
     });
     const res = await notesLinkCandidatesAsync("dp");
@@ -336,8 +334,8 @@ describe("笔记 space", () => {
         id?: string;
         offset?: number;
         limit?: number;
-        include_tags?: boolean;
-        include_kind_counts?: boolean;
+        includeTags?: boolean;
+        includeKindCounts?: boolean;
       }>;
     };
     const readStats = (): PerfStats => {
@@ -345,14 +343,14 @@ describe("笔记 space", () => {
       return JSON.parse(raw) as PerfStats;
     };
 
-    // Initial load: exactly 1 async call with kind_counts batched, 0 sync calls.
+    // Initial load: exactly 1 async call with kindCounts batched, 0 sync calls.
     const initial = readStats();
     expect(initial.syncCalls).toBe(0);
     expect(initial.asyncCount).toBe(1);
     expect(initial.requests[0]).toMatchObject({
       offset: 0,
       limit: 30,
-      include_kind_counts: true,
+      includeKindCounts: true,
     });
     expect(app.count("id:note-card-note-000")).toBe(1);
     expect(app.count("id:note-card-note-029")).toBe(1);
@@ -367,7 +365,7 @@ describe("笔记 space", () => {
     expect(afterRev.requests[1]).toMatchObject({
       offset: 0,
       limit: 30,
-      include_kind_counts: true,
+      includeKindCounts: true,
     });
 
     // Scroll to bottom: requests offset: 30, limit: 30 (not limit: 60) and appends page 2.
@@ -380,8 +378,8 @@ describe("笔记 space", () => {
     expect(page2Req).toMatchObject({
       offset: 30,
       limit: 30,
-      include_tags: false,
-      include_kind_counts: false,
+      includeTags: false,
+      includeKindCounts: false,
     });
     expect(afterScroll.requests.some((r) => r.limit === 60)).toBe(false);
     expect(app.count("id:note-card-note-000")).toBe(1);
@@ -397,13 +395,13 @@ describe("笔记 space", () => {
     expect(lookupReq).toMatchObject({
       id: "note-060",
       limit: 1,
-      include_tags: false,
-      include_kind_counts: false,
+      includeTags: false,
+      includeKindCounts: false,
     });
     expect(afterLookup.requests.some((r) => r.limit === 200)).toBe(false);
   });
 
-  test("CommandPalette queries notesListAsync with include_render: false, include_tags: false, and drops stale responses", async () => {
+  test("CommandPalette queries notesListAsync with includeRender: false, includeTags: false, and drops stale responses", async () => {
     const app = await open("./notes/commandPaletteNotesTestHarness.tsx", { width: 1100, height: 760, platform: "linux" });
 
     type CpStats = {
@@ -412,8 +410,8 @@ describe("笔记 space", () => {
       requests: Array<{
         query?: string;
         limit?: number;
-        include_render?: boolean;
-        include_tags?: boolean;
+        includeRender?: boolean;
+        includeTags?: boolean;
       }>;
     };
     const readStats = (): CpStats => {
@@ -427,8 +425,8 @@ describe("笔记 space", () => {
     expect(initStats.syncCalls).toBe(0);
     expect(initStats.requests[0]).toMatchObject({
       limit: 3,
-      include_render: false,
-      include_tags: false,
+      includeRender: false,
+      includeTags: false,
     });
     await app.press("id:cp-resolve-initial");
     await app.waitUntil(() => app.texts().some((s) => s.includes("Initial Recent Note")));
@@ -439,8 +437,8 @@ describe("笔记 space", () => {
     expect(readStats().requests[1]).toMatchObject({
       query: "alpha",
       limit: 6,
-      include_render: false,
-      include_tags: false,
+      includeRender: false,
+      includeTags: false,
     });
 
     // Second debounced query: "alphabeta" while first request is still pending.
@@ -449,8 +447,8 @@ describe("笔记 space", () => {
     expect(readStats().requests[2]).toMatchObject({
       query: "alphabeta",
       limit: 6,
-      include_render: false,
-      include_tags: false,
+      includeRender: false,
+      includeTags: false,
     });
 
     // Resolve the NEWER request first, then resolve the OLDER (stale) request.

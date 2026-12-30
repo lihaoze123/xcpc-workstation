@@ -10,110 +10,21 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::Ordering;
 
 use base64::Engine as _;
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
-use xcpc_info::{FeedRenderDoc, InfoService, WikiSearchQuery, render_note_markdown};
+use xcpc_info::{InfoService, WikiSearchQuery, render_note_markdown};
 use xcpc_storage::{Note, NoteAssetImport, NoteLinks, NotesIndex, Workspace, is_link_kind_alias};
 use xcpc_sync::SyncDb;
 
-use crate::info::{err_json, ok_json};
+use crate::notes_types::{
+    NoteAssetImportResultJs, NoteLinkCandidateGroupJs, NoteLinkCandidateJs,
+    NoteLinkCandidatesResultJs, NoteLinkCountsResultJs, NoteLinkLabelJs, NoteMutationResultJs,
+    NoteTagCountJs, NoteViewJs, NoteWriteRequestJs, NotesListPayloadJs, NotesListRequestJs,
+    NotesListResultJs,
+};
 use crate::practice::practice_view;
+use crate::render_doc_types::FeedRenderDocJs;
 use crate::state::{State, normalize_image_ext, paste_timestamp_stem};
-use crate::types::{ActionResult, JsonReportResultJs};
-
-/// One note as the timeline shows it.
-#[derive(Debug, Clone, Serialize)]
-pub struct NoteView {
-    #[serde(flatten)]
-    pub note: Note,
-    /// The body as `TextView` blocks (omitted when `include_render` is `false`).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub render: Option<FeedRenderDoc>,
-}
-
-/// What a link chip shows and where it leads.
-#[derive(Debug, Clone, Default, Serialize)]
-pub struct LinkLabel {
-    /// A string, or a `{ zh, en }` map for skills.
-    pub label: Value,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub sub: Option<String>,
-    /// Web page of an OJ problem.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub url: Option<String>,
-    /// The board contest of a VP or of a VP problem.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub contest_id: Option<String>,
-    /// A VP round's latest VP (what a note written in its context links).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub session_id: Option<String>,
-    /// The object is gone (a deleted VP, an unmounted wiki page, ...): the chip still shows.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub missing: bool,
-}
-
-fn default_true() -> bool {
-    true
-}
-
-#[derive(Debug, Deserialize)]
-struct ListRequest {
-    #[serde(default)]
-    query: Option<String>,
-    #[serde(default)]
-    tag: Option<String>,
-    /// A `<kind>:<target>` key or `contest:<board_contest_id>`; a bare target matches any kind.
-    #[serde(default)]
-    link: Option<String>,
-    /// Optional link kind prefix (`problem`, `contest`, `vp`, `wiki`, `skill`, `snippets`, `board`).
-    #[serde(default)]
-    link_kind: Option<String>,
-    /// Optional pinned filter (`true` = only pinned, `false` = only unpinned).
-    #[serde(default)]
-    pinned: Option<bool>,
-    /// Optional exact note id filter.
-    #[serde(default)]
-    id: Option<String>,
-    #[serde(default)]
-    offset: usize,
-    #[serde(default)]
-    limit: Option<usize>,
-    #[serde(default = "default_true")]
-    include_render: bool,
-    #[serde(default = "default_true")]
-    include_tags: bool,
-    #[serde(default)]
-    include_kind_counts: bool,
-}
-
-impl Default for ListRequest {
-    fn default() -> Self {
-        Self {
-            query: None,
-            tag: None,
-            link: None,
-            link_kind: None,
-            pinned: None,
-            id: None,
-            offset: 0,
-            limit: None,
-            include_render: true,
-            include_tags: true,
-            include_kind_counts: false,
-        }
-    }
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct WriteRequest {
-    #[serde(default)]
-    id: Option<String>,
-    body: String,
-    #[serde(default)]
-    links: Option<NoteLinks>,
-    #[serde(default)]
-    pinned: Option<bool>,
-}
+use crate::training_types::LocalizedTextJs;
+use crate::types::{ActionResult, WorkspaceAssetJs, WorkspaceAssetResultJs};
 
 /// Filter criteria for [`select_notes_filtered`].
 #[derive(Debug, Default, Clone, Copy)]
@@ -253,19 +164,19 @@ thread_local! {
     static NOTE_RENDER_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-fn note_view(note: Note) -> NoteView {
+fn note_view(note: Note) -> NoteViewJs {
     note_view_with_render(note, true)
 }
 
-fn note_view_with_render(note: Note, include_render: bool) -> NoteView {
+fn note_view_with_render(note: Note, include_render: bool) -> NoteViewJs {
     let render = if include_render {
         #[cfg(test)]
         NOTE_RENDER_COUNT.with(|c| c.set(c.get() + 1));
-        Some(render_note_markdown(&note.body))
+        Some(FeedRenderDocJs::from(render_note_markdown(&note.body)))
     } else {
         None
     };
-    NoteView { note, render }
+    NoteViewJs::from_note(note, render)
 }
 
 fn mime_for(name: &str) -> &'static str {
@@ -288,14 +199,10 @@ fn lower_contains(hay: &str, needle_lower: &str) -> bool {
     needle_lower.is_empty() || hay.to_lowercase().contains(needle_lower)
 }
 
-fn localized_strings(v: &Value) -> Vec<String> {
+fn localized_strings(v: &LocalizedTextJs) -> Vec<&str> {
     match v {
-        Value::String(s) => vec![s.clone()],
-        Value::Object(m) => m
-            .values()
-            .filter_map(|v| v.as_str().map(str::to_owned))
-            .collect(),
-        _ => Vec::new(),
+        LocalizedTextJs::Plain(s) => vec![s.as_str()],
+        LocalizedTextJs::Map(m) => m.values().map(String::as_str).collect(),
     }
 }
 
@@ -305,7 +212,7 @@ struct Names<'a> {
     ws: &'a Workspace,
     svc: Option<Option<InfoService>>,
     practice: Option<Option<crate::practice::PracticeView>>,
-    skills: Option<Vec<(String, Value)>>,
+    skills: Option<Vec<(String, LocalizedTextJs)>>,
 }
 
 impl<'a> Names<'a> {
@@ -344,7 +251,7 @@ impl<'a> Names<'a> {
         self.practice.as_ref().and_then(Option::as_ref)
     }
 
-    fn skills(&mut self) -> &[(String, Value)] {
+    fn skills(&mut self) -> &[(String, LocalizedTextJs)] {
         if self.skills.is_none() {
             let nodes = self
                 .state
@@ -352,7 +259,7 @@ impl<'a> Names<'a> {
                 .map(|nodes| {
                     nodes
                         .into_iter()
-                        .map(|(id, name)| (id, serde_json::to_value(name).unwrap_or(Value::Null)))
+                        .map(|(id, name)| (id, LocalizedTextJs::from(name)))
                         .collect()
                 })
                 .unwrap_or_default();
@@ -366,9 +273,9 @@ impl<'a> Names<'a> {
         Some(meta.short_title.unwrap_or(meta.title))
     }
 
-    fn label(&mut self, kind: &str, target: &str) -> LinkLabel {
-        let missing = |label: &str| LinkLabel {
-            label: Value::String(label.to_owned()),
+    fn label(&mut self, kind: &str, target: &str) -> NoteLinkLabelJs {
+        let missing = |label: &str| NoteLinkLabelJs {
+            label: LocalizedTextJs::Plain(label.to_owned()),
             missing: true,
             ..Default::default()
         };
@@ -377,8 +284,8 @@ impl<'a> Names<'a> {
                 if let Some(cid) = board_contest(target) {
                     let letter = target.rsplit('/').next().unwrap_or(target);
                     return match self.contest_title(cid) {
-                        Some(title) => LinkLabel {
-                            label: Value::String(format!("{title} {letter}")),
+                        Some(title) => NoteLinkLabelJs {
+                            label: LocalizedTextJs::Plain(format!("{title} {letter}")),
                             contest_id: Some(cid.to_owned()),
                             ..Default::default()
                         },
@@ -393,8 +300,8 @@ impl<'a> Names<'a> {
                         .cloned()
                 });
                 match item {
-                    Some(item) => LinkLabel {
-                        label: Value::String(
+                    Some(item) => NoteLinkLabelJs {
+                        label: LocalizedTextJs::Plain(
                             item.title
                                 .clone()
                                 .unwrap_or_else(|| item.problem_key.clone()),
@@ -403,8 +310,8 @@ impl<'a> Names<'a> {
                         url: item.url.clone(),
                         ..Default::default()
                     },
-                    None => LinkLabel {
-                        label: Value::String(target.to_owned()),
+                    None => NoteLinkLabelJs {
+                        label: LocalizedTextJs::Plain(target.to_owned()),
                         ..Default::default()
                     },
                 }
@@ -414,8 +321,8 @@ impl<'a> Names<'a> {
                     .ok()
                     .flatten();
                 match session {
-                    Some(s) => LinkLabel {
-                        label: Value::String(
+                    Some(s) => NoteLinkLabelJs {
+                        label: LocalizedTextJs::Plain(
                             self.contest_title(&s.contest_id)
                                 .unwrap_or_else(|| s.contest_title.clone()),
                         ),
@@ -429,22 +336,22 @@ impl<'a> Names<'a> {
                 }
             }
             "wikis" => match self.svc().and_then(|s| s.wiki_get_toc(target).ok()) {
-                Some(toc) => LinkLabel {
-                    label: Value::String(toc.title),
+                Some(toc) => NoteLinkLabelJs {
+                    label: LocalizedTextJs::Plain(toc.title),
                     ..Default::default()
                 },
                 None => missing(target),
             },
             "skills" => match self.skills().iter().find(|(id, _)| id == target) {
-                Some((_, name)) => LinkLabel {
+                Some((_, name)) => NoteLinkLabelJs {
                     label: name.clone(),
                     ..Default::default()
                 },
                 None => missing(target),
             },
             "snippets" => match self.ws.load_snippet_meta(target) {
-                Ok(meta) => LinkLabel {
-                    label: Value::String(meta.title),
+                Ok(meta) => NoteLinkLabelJs {
+                    label: LocalizedTextJs::Plain(meta.title),
                     ..Default::default()
                 },
                 Err(_) => missing(target),
@@ -474,23 +381,21 @@ impl State {
     /// The timeline: notes matching `query` / `tag` / `link`, newest first (paginated via
     /// `offset` and `limit`), with optional tag counts, kind counts, rendered Markdown ASTs,
     /// and the names of the objects the shown notes link.
-    pub fn notes_list(&self, req_json: &str) -> JsonReportResultJs {
-        let req: ListRequest = if req_json.trim().is_empty() {
-            ListRequest::default()
-        } else {
-            match serde_json::from_str(req_json) {
-                Ok(r) => r,
-                Err(e) => return err_json("invalid_arguments", e.to_string()),
-            }
-        };
+    pub fn notes_list(&self, req: NotesListRequestJs) -> NotesListResultJs {
         let ws = match self.notes_workspace() {
             Ok(ws) => ws,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return NotesListResultJs::err(code, msg),
         };
         let index = match ws.notes_index_shared() {
             Ok(i) => i,
-            Err(e) => return err_json(e.code(), e.to_string()),
+            Err(e) => return NotesListResultJs::err(e.code(), e.to_string()),
         };
+        let include_render = req.include_render.unwrap_or(true);
+        let include_tags = req.include_tags.unwrap_or(true);
+        let include_kind_counts = req.include_kind_counts.unwrap_or(false);
+        let offset = req.offset.unwrap_or(0) as usize;
+        let limit = req.limit.map(|v| v as usize);
+
         let mut names = Names::new(self, &ws);
         let sessions = contest_sessions(&ws, req.link.as_deref());
         let mut matched = select_notes_filtered(
@@ -510,12 +415,12 @@ impl State {
         let total = matched.len();
         let shown: Vec<Note> = matched
             .into_iter()
-            .skip(req.offset)
-            .take(req.limit.unwrap_or(usize::MAX))
+            .skip(offset)
+            .take(limit.unwrap_or(usize::MAX))
             .cloned()
             .collect();
 
-        let mut labels: BTreeMap<String, LinkLabel> = BTreeMap::new();
+        let mut labels: BTreeMap<String, NoteLinkLabelJs> = BTreeMap::new();
         for note in &shown {
             for (kind, target) in note.links.iter() {
                 let key = link_key(kind, target);
@@ -531,104 +436,108 @@ impl State {
                     let session_id = crate::vp_store::list_vp_sessions(&ws, Some(cid), Some(1))
                         .ok()
                         .and_then(|v| v.into_iter().next().map(|s| s.id));
-                    LinkLabel {
-                        label: Value::String(title),
+                    NoteLinkLabelJs {
+                        label: LocalizedTextJs::Plain(title),
                         contest_id: Some(cid.to_owned()),
                         session_id,
                         ..Default::default()
                     }
                 }
                 Some((kind, target)) => names.label(kind, target),
-                None => LinkLabel {
-                    label: Value::String(link.to_owned()),
+                None => NoteLinkLabelJs {
+                    label: LocalizedTextJs::Plain(link.to_owned()),
                     ..Default::default()
                 },
             };
             labels.insert(link.to_owned(), label);
         }
 
-        let tags: Vec<Value> = if req.include_tags {
+        let tags: Vec<NoteTagCountJs> = if include_tags {
             index
                 .tag_counts()
                 .into_iter()
-                .map(|(tag, count)| json!({ "tag": tag, "count": count }))
+                .map(|(tag, count)| NoteTagCountJs {
+                    tag,
+                    count: u32::try_from(count).unwrap_or(u32::MAX),
+                })
                 .collect()
         } else {
             Vec::new()
         };
-        let notes: Vec<NoteView> = shown
+        let notes: Vec<NoteViewJs> = shown
             .into_iter()
-            .map(|n| note_view_with_render(n, req.include_render))
+            .map(|n| note_view_with_render(n, include_render))
             .collect();
 
-        let mut payload = serde_json::Map::new();
-        payload.insert("notes".to_owned(), json!(notes));
-        payload.insert("total".to_owned(), json!(total));
-        payload.insert("all".to_owned(), json!(index.notes.len()));
-        payload.insert("pinned".to_owned(), json!(index.pinned_count()));
-        payload.insert("tags".to_owned(), json!(tags));
-        payload.insert("labels".to_owned(), json!(labels));
-        if req.include_kind_counts {
-            let mut kind_counts: BTreeMap<&'static str, usize> = xcpc_storage::NOTE_LINK_KINDS
+        let kind_counts = if include_kind_counts {
+            let mut kc: BTreeMap<String, u32> = xcpc_storage::NOTE_LINK_KINDS
                 .into_iter()
-                .map(|k| (k, 0))
+                .map(|k| (k.to_owned(), 0))
                 .collect();
             for note in &index.notes {
                 for kind in xcpc_storage::NOTE_LINK_KINDS {
                     if note.matches_link_kind(kind) {
-                        *kind_counts.entry(kind).or_default() += 1;
+                        *kc.entry(kind.to_owned()).or_default() += 1;
                     }
                 }
             }
-            payload.insert("kind_counts".to_owned(), json!(kind_counts));
-        }
-        ok_json(&Value::Object(payload))
+            Some(kc)
+        } else {
+            None
+        };
+
+        NotesListResultJs::ok(NotesListPayloadJs {
+            notes,
+            total: u32::try_from(total).unwrap_or(u32::MAX),
+            all: u32::try_from(index.notes.len()).unwrap_or(u32::MAX),
+            pinned: u32::try_from(index.pinned_count()).unwrap_or(u32::MAX),
+            tags,
+            labels,
+            kind_counts,
+        })
     }
 
-    /// One note (CLI `notes show`, MCP `read_note`).
-    pub fn notes_read(&self, id: &str) -> JsonReportResultJs {
+    /// One note.
+    pub fn notes_read(&self, id: &str) -> NoteMutationResultJs {
         let ws = match self.notes_workspace() {
             Ok(ws) => ws,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return NoteMutationResultJs::err(code, msg),
         };
         match ws.read_note(id) {
-            Ok(note) => ok_json(&note),
-            Err(e) => err_json(e.code(), e.to_string()),
+            Ok(note) => NoteMutationResultJs::ok(note_view_with_render(note, false)),
+            Err(e) => NoteMutationResultJs::err(e.code(), e.to_string()),
         }
     }
 
     /// Creates (`id` absent) or rewrites a note: `{ id?, body, links?, pinned? }`.
-    pub fn notes_write(&self, req_json: &str) -> JsonReportResultJs {
-        let req: WriteRequest = match serde_json::from_str(req_json) {
-            Ok(r) => r,
-            Err(e) => return err_json("invalid_arguments", e.to_string()),
-        };
+    pub fn notes_write(&self, req: NoteWriteRequestJs) -> NoteMutationResultJs {
         let ws = match self.notes_workspace() {
             Ok(ws) => ws,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return NoteMutationResultJs::err(code, msg),
         };
         let id = req.id.as_deref().map(str::trim).filter(|s| !s.is_empty());
-        match ws.write_note_with_pinned(id, &req.body, req.links.as_ref(), req.pinned) {
+        let links: Option<NoteLinks> = req.links.map(NoteLinks::from);
+        match ws.write_note_with_pinned(id, &req.body, links.as_ref(), req.pinned) {
             Ok(note) => {
                 self.session.revision.fetch_add(1, Ordering::AcqRel);
-                ok_json(&note_view(note))
+                NoteMutationResultJs::ok(note_view(note))
             }
-            Err(e) => err_json(e.code(), e.to_string()),
+            Err(e) => NoteMutationResultJs::err(e.code(), e.to_string()),
         }
     }
 
     /// Pins or unpins an existing note (`pinned: true` in frontmatter, omitted when `false`).
-    pub fn notes_set_pinned(&self, id: &str, pinned: bool) -> JsonReportResultJs {
+    pub fn notes_set_pinned(&self, id: &str, pinned: bool) -> NoteMutationResultJs {
         let ws = match self.notes_workspace() {
             Ok(ws) => ws,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return NoteMutationResultJs::err(code, msg),
         };
         match ws.set_note_pinned(id.trim(), pinned) {
             Ok(note) => {
                 self.session.revision.fetch_add(1, Ordering::AcqRel);
-                ok_json(&note_view(note))
+                NoteMutationResultJs::ok(note_view(note))
             }
-            Err(e) => err_json(e.code(), e.to_string()),
+            Err(e) => NoteMutationResultJs::err(e.code(), e.to_string()),
         }
     }
 
@@ -648,16 +557,16 @@ impl State {
     }
 
     /// How many notes link each object: `{ "<kind>:<target>": n, "contest:<id>": n }`.
-    pub fn notes_link_counts(&self) -> JsonReportResultJs {
+    pub fn notes_link_counts(&self) -> NoteLinkCountsResultJs {
         let ws = match self.notes_workspace() {
             Ok(ws) => ws,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return NoteLinkCountsResultJs::err(code, msg),
         };
         let index = match ws.notes_index_shared() {
             Ok(i) => i,
-            Err(e) => return err_json(e.code(), e.to_string()),
+            Err(e) => return NoteLinkCountsResultJs::err(e.code(), e.to_string()),
         };
-        ok_json(&link_counts(&index, &Self::vp_sessions_by_contest(&ws)))
+        NoteLinkCountsResultJs::ok(link_counts(&index, &Self::vp_sessions_by_contest(&ws)))
     }
 
     /// Saves a pasted image under `notes/assets/` and returns the body's path for it.
@@ -676,15 +585,15 @@ impl State {
     }
 
     /// Atomically copies a local image or attachment file into `notes/assets/` and returns
-    /// `{ rel_path, file_name, is_image, size, markdown }` for the note editor's `+` button.
-    pub fn notes_import_asset_file(&self, source_path: &str) -> JsonReportResultJs {
+    /// `{ relPath, fileName, isImage, size, markdown }` for the note editor's `+` button.
+    pub fn notes_import_asset_file(&self, source_path: &str) -> NoteAssetImportResultJs {
         let ws = match self.notes_workspace() {
             Ok(ws) => ws,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return NoteAssetImportResultJs::err(code, msg),
         };
         let src = source_path.trim();
         if src.is_empty() {
-            return err_json("invalid_arguments", "source path is empty");
+            return NoteAssetImportResultJs::err("invalid_arguments", "source path is empty");
         }
         match ws.import_note_asset_file(src) {
             Ok(imported) => {
@@ -694,15 +603,19 @@ impl State {
                 } else {
                     format!("[{}]({})", imported.file_name, imported.rel_path)
                 };
-                ok_json(&json!({
-                    "rel_path": imported.rel_path,
-                    "file_name": imported.file_name,
-                    "is_image": imported.is_image,
-                    "size": imported.size,
-                    "markdown": markdown,
-                }))
+                NoteAssetImportResultJs {
+                    ok: true,
+                    cancelled: false,
+                    rel_path: Some(imported.rel_path),
+                    file_name: Some(imported.file_name),
+                    is_image: Some(imported.is_image),
+                    size: Some(imported.size as f64),
+                    markdown: Some(markdown),
+                    error: None,
+                    code: None,
+                }
             }
-            Err(e) => err_json(e.code(), e.to_string()),
+            Err(e) => NoteAssetImportResultJs::err(e.code(), e.to_string()),
         }
     }
 
@@ -721,48 +634,59 @@ impl State {
     }
 
     /// An image a note shows (`assets/<name>`), as base64.
-    pub fn notes_read_asset(&self, rel: &str) -> JsonReportResultJs {
+    pub fn notes_read_asset(&self, rel: &str) -> WorkspaceAssetResultJs {
         let ws = match self.notes_workspace() {
             Ok(ws) => ws,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return WorkspaceAssetResultJs::err(code, msg),
         };
         let name = rel.trim().trim_start_matches("./");
         let Some(file) = name.strip_prefix("assets/") else {
-            return err_json("invalid", format!("not a note image: {rel}"));
+            return WorkspaceAssetResultJs::err("invalid", format!("not a note image: {rel}"));
         };
         if file.is_empty() || file.starts_with('.') || file.contains(['/', '\\']) {
-            return err_json("invalid", format!("not a note image: {rel}"));
+            return WorkspaceAssetResultJs::err("invalid", format!("not a note image: {rel}"));
         }
         match ws.read_bytes(&format!("{}/{file}", xcpc_storage::NOTES_ASSETS_DIR)) {
-            Ok(bytes) => ok_json(&json!({
-                "mime_type": mime_for(file),
-                "base64": base64::engine::general_purpose::STANDARD.encode(bytes),
-            })),
-            Err(e) => err_json(e.code(), e.to_string()),
+            Ok(bytes) => WorkspaceAssetResultJs::ok(WorkspaceAssetJs {
+                mime_type: mime_for(file).to_owned(),
+                base64: base64::engine::general_purpose::STANDARD.encode(bytes),
+                width: None,
+                height: None,
+            }),
+            Err(e) => WorkspaceAssetResultJs::err(e.code(), e.to_string()),
         }
     }
 
     /// The `@` picker. With `query`: every kind searched (problems in 做题, VPs, wiki pages,
     /// skills, snippets), at most 8 per kind with how many more match. Without: a few recent
     /// objects only (open problems in 做题, the latest VP rounds).
-    pub fn notes_link_candidates(&self, query: &str) -> JsonReportResultJs {
+    pub fn notes_link_candidates(&self, query: &str) -> NoteLinkCandidatesResultJs {
         let ws = match self.notes_workspace() {
             Ok(ws) => ws,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return NoteLinkCandidatesResultJs::err(code, msg),
         };
         let q = query.trim().to_lowercase();
         let browsing = q.is_empty();
         let limit = if browsing { 3 } else { 8 };
         let mut names = Names::new(self, &ws);
-        let item = |target: &str, label: Value, sub: Option<String>| json!({ "target": target, "label": label, "sub": sub });
-        let mut groups: Vec<Value> = Vec::new();
-        let mut push = |kind: &str, mut items: Vec<Value>| {
+        let item =
+            |target: &str, label: LocalizedTextJs, sub: Option<String>| NoteLinkCandidateJs {
+                target: target.to_owned(),
+                label,
+                sub,
+            };
+        let mut groups: Vec<NoteLinkCandidateGroupJs> = Vec::new();
+        let mut push = |kind: &str, mut items: Vec<NoteLinkCandidateJs>| {
             if items.is_empty() {
                 return;
             }
             let more = items.len().saturating_sub(limit);
             items.truncate(limit);
-            groups.push(json!({ "kind": kind, "items": items, "more": more }));
+            groups.push(NoteLinkCandidateGroupJs {
+                kind: kind.to_owned(),
+                items,
+                more: u32::try_from(more).unwrap_or(u32::MAX),
+            });
         };
 
         // Problems in 做题: VP problems, then loose ones; browsing shows only open ones.
@@ -776,7 +700,7 @@ impl State {
                     }
                     let label = format!("{title} {}", p.label);
                     if lower_contains(&label, &q) {
-                        problems.push(item(&p.key, Value::String(label), None));
+                        problems.push(item(&p.key, LocalizedTextJs::Plain(label), None));
                     }
                 }
             }
@@ -784,7 +708,11 @@ impl State {
             for i in view.loose.iter().chain(done) {
                 let label = i.title.clone().unwrap_or_else(|| i.problem_key.clone());
                 if lower_contains(&label, &q) || lower_contains(&i.key, &q) {
-                    problems.push(item(&i.key, Value::String(label), Some(i.platform.clone())));
+                    problems.push(item(
+                        &i.key,
+                        LocalizedTextJs::Plain(label),
+                        Some(i.platform.clone()),
+                    ));
                 }
             }
         }
@@ -803,14 +731,14 @@ impl State {
                     .unwrap_or_else(|| s.contest_title.clone());
                 if lower_contains(&title, &q) {
                     let date = xcpc_sync::unix_secs_to_rfc3339_utc(s.started_at)[..10].to_owned();
-                    vps.push(item(&s.id, Value::String(title), Some(date)));
+                    vps.push(item(&s.id, LocalizedTextJs::Plain(title), Some(date)));
                 }
             }
         }
         push("vps", vps);
 
         if browsing {
-            return ok_json(&json!({ "groups": groups }));
+            return NoteLinkCandidatesResultJs::ok(groups);
         }
 
         // Wiki pages.
@@ -825,14 +753,18 @@ impl State {
             let mut seen = HashSet::new();
             for h in hits {
                 if seen.insert(h.doc_uid.clone()) {
-                    wikis.push(item(&h.doc_uid, Value::String(h.title), Some(h.pack_name)));
+                    wikis.push(item(
+                        &h.doc_uid,
+                        LocalizedTextJs::Plain(h.title),
+                        Some(h.pack_name),
+                    ));
                 }
             }
         }
         push("wikis", wikis);
 
         // Skills.
-        let skills: Vec<Value> = names
+        let skills: Vec<NoteLinkCandidateJs> = names
             .skills()
             .iter()
             .filter(|(id, name)| {
@@ -852,12 +784,12 @@ impl State {
                 continue;
             };
             if lower_contains(&meta.title, &q) || lower_contains(&slug, &q) {
-                snippets.push(item(&slug, Value::String(meta.title), None));
+                snippets.push(item(&slug, LocalizedTextJs::Plain(meta.title), None));
             }
         }
         push("snippets", snippets);
 
-        ok_json(&json!({ "groups": groups }))
+        NoteLinkCandidatesResultJs::ok(groups)
     }
 }
 
@@ -1023,9 +955,9 @@ mod tests {
         (dir, state, ws)
     }
 
-    fn parse_list_payload(res: JsonReportResultJs) -> Value {
+    fn unwrap_list_payload(res: NotesListResultJs) -> NotesListPayloadJs {
         assert!(res.ok, "notes_list failed: {:?}", res.error);
-        serde_json::from_str(res.report_json.as_deref().unwrap()).unwrap()
+        res.data.unwrap()
     }
 
     #[test]
@@ -1059,55 +991,55 @@ mod tests {
         assert_eq!(expected_ids, vec!["n1", "n5", "n4", "n3", "n2"]);
 
         // Page 1: offset 0, limit 2.
-        let page1 = parse_list_payload(state.notes_list(r#"{"offset":0,"limit":2}"#));
-        assert_eq!(page1["total"], 5);
-        assert_eq!(page1["all"], 5);
-        assert_eq!(page1["pinned"], 1);
-        let p1_ids: Vec<&str> = page1["notes"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|n| n["id"].as_str().unwrap())
-            .collect();
+        let page1 = unwrap_list_payload(state.notes_list(NotesListRequestJs {
+            offset: Some(0),
+            limit: Some(2),
+            ..Default::default()
+        }));
+        assert_eq!(page1.total, 5);
+        assert_eq!(page1.all, 5);
+        assert_eq!(page1.pinned, 1);
+        let p1_ids: Vec<&str> = page1.notes.iter().map(|n| n.id.as_str()).collect();
         assert_eq!(p1_ids, vec!["n1", "n5"]);
-        assert!(page1["notes"][0].get("render").is_some());
-        assert!(!page1["tags"].as_array().unwrap().is_empty());
+        assert!(page1.notes[0].render.is_some());
+        assert!(!page1.tags.is_empty());
 
         // Page 2: offset 2, limit 2.
-        let page2 = parse_list_payload(state.notes_list(r#"{"offset":2,"limit":2}"#));
-        assert_eq!(page2["total"], 5);
-        let p2_ids: Vec<&str> = page2["notes"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|n| n["id"].as_str().unwrap())
-            .collect();
+        let page2 = unwrap_list_payload(state.notes_list(NotesListRequestJs {
+            offset: Some(2),
+            limit: Some(2),
+            ..Default::default()
+        }));
+        assert_eq!(page2.total, 5);
+        let p2_ids: Vec<&str> = page2.notes.iter().map(|n| n.id.as_str()).collect();
         assert_eq!(p2_ids, vec!["n4", "n3"]);
 
         // Page 3: offset 4, limit 2 -> 1 remaining note.
-        let page3 = parse_list_payload(state.notes_list(r#"{"offset":4,"limit":2}"#));
-        assert_eq!(page3["total"], 5);
-        let p3_ids: Vec<&str> = page3["notes"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|n| n["id"].as_str().unwrap())
-            .collect();
+        let page3 = unwrap_list_payload(state.notes_list(NotesListRequestJs {
+            offset: Some(4),
+            limit: Some(2),
+            ..Default::default()
+        }));
+        assert_eq!(page3.total, 5);
+        let p3_ids: Vec<&str> = page3.notes.iter().map(|n| n.id.as_str()).collect();
         assert_eq!(p3_ids, vec!["n2"]);
 
         // Exact `id` lookup with `include_tags: false` and `include_render: false`.
         NOTE_RENDER_COUNT.with(|c| c.set(0));
-        let single = parse_list_payload(
-            state
-                .notes_list(r#"{"id":"n3","limit":1,"include_tags":false,"include_render":false}"#),
-        );
-        assert_eq!(single["total"], 1);
-        assert_eq!(single["all"], 5);
-        assert_eq!(single["pinned"], 1);
-        assert_eq!(single["notes"].as_array().unwrap().len(), 1);
-        assert_eq!(single["notes"][0]["id"], "n3");
-        assert!(single["notes"][0].get("render").is_none());
-        assert!(single["tags"].as_array().unwrap().is_empty());
+        let single = unwrap_list_payload(state.notes_list(NotesListRequestJs {
+            id: Some("n3".into()),
+            limit: Some(1),
+            include_tags: Some(false),
+            include_render: Some(false),
+            ..Default::default()
+        }));
+        assert_eq!(single.total, 1);
+        assert_eq!(single.all, 5);
+        assert_eq!(single.pinned, 1);
+        assert_eq!(single.notes.len(), 1);
+        assert_eq!(single.notes[0].id, "n3");
+        assert!(single.notes[0].render.is_none());
+        assert!(single.tags.is_empty());
         assert_eq!(NOTE_RENDER_COUNT.with(|c| c.get()), 0);
     }
 
@@ -1166,8 +1098,11 @@ mod tests {
         // 2. `limit: 0` with `include_kind_counts: true` opens 0 SQLite databases and renders 0 notes.
         crate::info::INFO_SERVICE_OPEN_COUNT.with(|c| c.set(0));
         NOTE_RENDER_COUNT.with(|c| c.set(0));
-        let counts_payload =
-            parse_list_payload(state.notes_list(r#"{"limit":0,"include_kind_counts":true}"#));
+        let counts_payload = unwrap_list_payload(state.notes_list(NotesListRequestJs {
+            limit: Some(0),
+            include_kind_counts: Some(true),
+            ..Default::default()
+        }));
         assert_eq!(
             crate::info::INFO_SERVICE_OPEN_COUNT.with(|c| c.get()),
             0,
@@ -1176,16 +1111,14 @@ mod tests {
         assert_eq!(NOTE_RENDER_COUNT.with(|c| c.get()), 0);
 
         // Verify `kind_counts` matches 5 separate `link_kind` queries exactly.
-        let kc = counts_payload["kind_counts"].as_object().unwrap();
+        let kc = counts_payload.kind_counts.as_ref().unwrap();
         for kind in xcpc_storage::NOTE_LINK_KINDS {
-            let separate = parse_list_payload(
-                state.notes_list(&format!(r#"{{"link_kind":"{kind}","limit":0}}"#)),
-            );
-            assert_eq!(
-                kc[kind].as_u64().unwrap(),
-                separate["total"].as_u64().unwrap(),
-                "kind_counts mismatch for {kind}"
-            );
+            let separate = unwrap_list_payload(state.notes_list(NotesListRequestJs {
+                link_kind: Some(kind.to_owned()),
+                limit: Some(0),
+                ..Default::default()
+            }));
+            assert_eq!(kc[kind], separate.total, "kind_counts mismatch for {kind}");
         }
         assert_eq!(
             crate::info::INFO_SERVICE_OPEN_COUNT.with(|c| c.get()),
@@ -1197,12 +1130,16 @@ mod tests {
         // Note `note-0001` has no links (1 is not divisible by 3, 5, 7, 11, or 13).
         crate::info::INFO_SERVICE_OPEN_COUNT.with(|c| c.set(0));
         NOTE_RENDER_COUNT.with(|c| c.set(0));
-        let linkless = parse_list_payload(state.notes_list(
-            r#"{"id":"note-0001","limit":1,"include_render":false,"include_tags":false}"#,
-        ));
-        assert_eq!(linkless["notes"].as_array().unwrap().len(), 1);
-        assert!(linkless["notes"][0].get("render").is_none());
-        assert!(linkless["tags"].as_array().unwrap().is_empty());
+        let linkless = unwrap_list_payload(state.notes_list(NotesListRequestJs {
+            id: Some("note-0001".into()),
+            limit: Some(1),
+            include_render: Some(false),
+            include_tags: Some(false),
+            ..Default::default()
+        }));
+        assert_eq!(linkless.notes.len(), 1);
+        assert!(linkless.notes[0].render.is_none());
+        assert!(linkless.tags.is_empty());
         assert_eq!(
             crate::info::INFO_SERVICE_OPEN_COUNT.with(|c| c.get()),
             0,
@@ -1216,11 +1153,14 @@ mod tests {
 
         // 4. Paginated query with `offset: 30, limit: 30` renders exactly 30 notes (not 60).
         NOTE_RENDER_COUNT.with(|c| c.set(0));
-        let page2 = parse_list_payload(
-            state.notes_list(r#"{"offset":30,"limit":30,"include_tags":false}"#),
-        );
-        assert_eq!(page2["notes"].as_array().unwrap().len(), 30);
-        assert_eq!(page2["total"], 300);
+        let page2 = unwrap_list_payload(state.notes_list(NotesListRequestJs {
+            offset: Some(30),
+            limit: Some(30),
+            include_tags: Some(false),
+            ..Default::default()
+        }));
+        assert_eq!(page2.notes.len(), 30);
+        assert_eq!(page2.total, 300);
         assert_eq!(NOTE_RENDER_COUNT.with(|c| c.get()), 30);
     }
 
@@ -1270,17 +1210,15 @@ mod tests {
         // Query snippets: both meta-only (without code.hpp) and full-snip match.
         let res = state.notes_link_candidates("tree");
         assert!(res.ok, "notes_link_candidates failed: {:?}", res.error);
-        let report: Value = serde_json::from_str(res.report_json.as_deref().unwrap()).unwrap();
-        let groups = report["groups"].as_array().unwrap();
-        let snippet_group = groups
+        let snippet_group = res
+            .groups
             .iter()
-            .find(|g| g["kind"] == "snippets")
+            .find(|g| g.kind == "snippets")
             .expect("expected snippets group");
-        let snippet_targets: Vec<&str> = snippet_group["items"]
-            .as_array()
-            .unwrap()
+        let snippet_targets: Vec<&str> = snippet_group
+            .items
             .iter()
-            .map(|it| it["target"].as_str().unwrap())
+            .map(|it| it.target.as_str())
             .collect();
         assert!(snippet_targets.contains(&"meta-only"));
         assert!(snippet_targets.contains(&"full-snip"));
@@ -1288,17 +1226,13 @@ mod tests {
         // Query skills: matches built-in default skill tree without requiring SyncDb data.
         let skill_res = state.notes_link_candidates("dp");
         assert!(skill_res.ok);
-        let skill_report: Value =
-            serde_json::from_str(skill_res.report_json.as_deref().unwrap()).unwrap();
-        let skill_group = skill_report["groups"]
-            .as_array()
-            .unwrap()
+        let skill_group = skill_res
+            .groups
             .iter()
-            .find(|g| g["kind"] == "skills")
+            .find(|g| g.kind == "skills")
             .expect("expected skills group");
-        let skill_items = skill_group["items"].as_array().unwrap();
-        assert!(!skill_items.is_empty());
-        let first_skill_id = skill_items[0]["target"].as_str().unwrap().to_owned();
+        assert!(!skill_group.items.is_empty());
+        let first_skill_id = skill_group.items[0].target.clone();
 
         // Exact parity with compute_current_progression node ids and names.
         let ws = state.notes_workspace().unwrap();
@@ -1312,27 +1246,24 @@ mod tests {
         assert_eq!(lightweight_skills, full_skills);
 
         // Names::label resolves both meta-only snippet and skill via notes_list.
-        let write_res = state.notes_write(
-            &json!({
-                "body": "Testing lightweight labels",
-                "links": {
-                    "snippets": ["meta-only"],
-                    "skills": [first_skill_id],
-                }
-            })
-            .to_string(),
-        );
+        let write_res = state.notes_write(NoteWriteRequestJs {
+            id: None,
+            body: "Testing lightweight labels".into(),
+            links: Some(crate::notes_types::NoteLinksJs {
+                snippets: vec!["meta-only".into()],
+                skills: vec![first_skill_id.clone()],
+                ..Default::default()
+            }),
+            pinned: None,
+        });
         assert!(write_res.ok, "notes_write failed: {:?}", write_res.error);
-        let list_res = state.notes_list("{}");
-        assert!(list_res.ok, "notes_list failed: {:?}", list_res.error);
-        let list_report: Value =
-            serde_json::from_str(list_res.report_json.as_deref().unwrap()).unwrap();
+        let list_res = unwrap_list_payload(state.notes_list(NotesListRequestJs::default()));
         assert_eq!(
-            list_report["labels"]["snippets:meta-only"]["label"],
-            Value::String("Segment Tree Meta Only".to_owned())
+            list_res.labels["snippets:meta-only"].label,
+            LocalizedTextJs::Plain("Segment Tree Meta Only".to_owned())
         );
         assert!(
-            list_report["labels"][format!("skills:{first_skill_id}")]["missing"].is_null(),
+            !list_res.labels[&format!("skills:{first_skill_id}")].missing,
             "expected skill label to resolve cleanly"
         );
 
@@ -1356,10 +1287,8 @@ mod tests {
         let state = crate::state::State::new_with_sources(Some(data_dir), Some(&ws_dir), &ws_dir);
         let res = state.notes_link_candidates("dp");
         assert!(res.ok, "notes_link_candidates failed: {:?}", res.error);
-        let report: Value = serde_json::from_str(res.report_json.as_deref().unwrap()).unwrap();
-        let groups = report["groups"].as_array().unwrap();
         assert!(
-            !groups.iter().any(|g| g["kind"] == "skills"),
+            !res.groups.iter().any(|g| g.kind == "skills"),
             "invalid progression.toml should fall back to empty skill list"
         );
 

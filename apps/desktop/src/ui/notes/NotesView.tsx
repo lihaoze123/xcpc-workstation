@@ -40,7 +40,6 @@ import { MentionPopover } from "./MentionPopover";
 import { NoteFullscreenView } from "./NoteFullscreenView";
 import { NoteMarkdownView, resolveNoteImageSrc } from "./noteImages";
 import { NoteInsertMenu, type NoteInsertAction } from "./NoteInsertMenu";
-import type { FeedRenderDoc } from "../info/types";
 import {
   notesDelete,
   notesImportImage,
@@ -62,6 +61,7 @@ import {
   type DraftLink,
   type NoteLinkKind,
   type NoteLinkLabel,
+  type NoteRenderDoc,
   type NotesListResult,
   type NoteView,
 } from "./types";
@@ -77,7 +77,7 @@ const FOLD_H = 360;
 const PAGE = 30;
 const SAVE_DELAY_MS = 800;
 const SEARCH_DEBOUNCE_MS = 150;
-const EMPTY_DOC: FeedRenderDoc = { blocks: [] };
+const EMPTY_DOC: NoteRenderDoc = { blocks: [] };
 const EMPTY_KIND_COUNTS: Record<NoteLinkKind, number> = {
   problems: 0,
   vps: 0,
@@ -92,7 +92,7 @@ const EMPTY_DATA: NotesListResult = {
   pinned: 0,
   tags: [],
   labels: {},
-  kind_counts: EMPTY_KIND_COUNTS,
+  kindCounts: EMPTY_KIND_COUNTS,
 };
 
 function unixOf(iso: string): number {
@@ -278,21 +278,21 @@ function NoteComposer(props: {
       title: t("notes.composer.insertAsset"),
     });
     if (res.cancelled) return;
-    if (!res.ok || (!res.markdown && !res.rel_path)) {
+    if (!res.ok || (!res.markdown && !res.relPath)) {
       showErrorToast(res, { fallbackKey: "notes.asset.importFailed" });
       return;
     }
     if (editorRef) {
-      if (res.is_image && res.rel_path) {
-        editorRef.insertImage(res.rel_path, res.file_name ?? "");
+      if (res.isImage && res.relPath) {
+        editorRef.insertImage(res.relPath, res.fileName ?? "");
       } else {
         const session = editorRef.session();
-        if (session && res.rel_path) {
+        if (session && res.relPath) {
           session.run(
             insertContent({
               type: "text",
-              text: res.file_name ?? res.rel_path,
-              marks: [{ type: "link", attrs: { href: res.rel_path } }],
+              text: res.fileName ?? res.relPath,
+              marks: [{ type: "link", attrs: { href: res.relPath } }],
             }),
           );
           session.focus();
@@ -768,11 +768,11 @@ export function NotesView(props: { active: boolean }) {
       query: debouncedQuery() || undefined,
       tag: tag(),
       link: context(),
-      link_kind: linkKind(),
+      linkKind: linkKind(),
       pinned: pinnedOnly() ? true : undefined,
       offset: 0,
       limit: PAGE,
-      include_kind_counts: true,
+      includeKindCounts: true,
     };
     const seq = ++fetchSeq;
     loadingMore = false;
@@ -792,12 +792,12 @@ export function NotesView(props: { active: boolean }) {
       query: untracked(debouncedQuery) || undefined,
       tag: untracked(tag),
       link: untracked(context),
-      link_kind: untracked(linkKind),
+      linkKind: untracked(linkKind),
       pinned: untracked(pinnedOnly) ? true : undefined,
       offset: cur.notes.length,
       limit: PAGE,
-      include_tags: false,
-      include_kind_counts: false,
+      includeTags: false,
+      includeKindCounts: false,
     };
     void notesListAsync(req)
       .then((res) => {
@@ -823,7 +823,7 @@ export function NotesView(props: { active: boolean }) {
 
   // Per-category counts across the workspace (B12: shown on every category, muted when 0).
   const kindCounts = computed<Record<NoteLinkKind, number>>(() => {
-    const kc = data().kind_counts;
+    const kc = data().kindCounts;
     return {
       problems: kc?.problems ?? 0,
       vps: kc?.vps ?? 0,
@@ -872,8 +872,8 @@ export function NotesView(props: { active: boolean }) {
       void notesListAsync({
         id: req.id,
         limit: 1,
-        include_tags: false,
-        include_kind_counts: false,
+        includeTags: false,
+        includeKindCounts: false,
       }).then((res) => {
         if (openSeq !== openNoteSeq) return;
         const target = res.notes.find((n) => n.id === req.id);
@@ -925,9 +925,9 @@ export function NotesView(props: { active: boolean }) {
           void notesListAsync({
             id: pending.noteId,
             limit: 1,
-            include_render: false,
-            include_tags: false,
-            include_kind_counts: false,
+            includeRender: false,
+            includeTags: false,
+            includeKindCounts: false,
           }).then((res) => {
             linkSnippetToNote(res.notes.find((n) => n.id === pending.noteId));
           });
@@ -952,7 +952,7 @@ export function NotesView(props: { active: boolean }) {
     const link = context();
     if (!link) return [];
     const label = contextLabel();
-    const draft = contextDraftLink(link, label?.label ?? link, label?.session_id);
+    const draft = contextDraftLink(link, label?.label ?? link, label?.sessionId ?? undefined);
     return draft ? [draft] : [];
   });
 

@@ -1,10 +1,9 @@
 // Shared snippet verification runner & poller (used by SnippetsView, SnippetStudio, and CommandPalette).
 
 import { t } from "../i18n";
-import { bumpSnippetsRevision, goSettings, info, openTrainingAchievements, preview, spaceEnabled } from "../store";
+import { bumpSnippetsRevision, goSettings, openTrainingAchievements, preview, spaceEnabled } from "../store";
 import { showErrorToast, showToast } from "../Toast";
 import { fetchTrainingProgression, showNewlyUnlockedAchievementsToast } from "../training/progressionBridge";
-import { parseJsonPayload } from "./snippetLogic";
 import type { SnippetVerifyJobState } from "./types";
 
 let activePollTimer: ReturnType<typeof setInterval> | undefined;
@@ -31,7 +30,8 @@ export function runSnippetVerifyJob(opts: {
   opts.onStart?.();
   cancelSnippetVerifyPoll();
   activePollTimer = setInterval(() => {
-    const st = parseJsonPayload<SnippetVerifyJobState>(preview.snippetVerifyStatusJson());
+    const statusRes = preview.snippetVerifyStatus();
+    const st = statusRes.ok ? (statusRes.state ?? undefined) : undefined;
     if (!st || st.running) return;
     cancelSnippetVerifyPoll();
     bumpSnippetsRevision();
