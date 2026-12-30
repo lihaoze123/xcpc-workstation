@@ -5,12 +5,12 @@ import "../theme";
 import { mount, signal, View } from "nsh";
 import type {
   ActionResult,
-  JsonReportResultJs,
   PackageBuildStatusJs,
   PackageCreateResultJs,
   PackageFileContentJs,
   PackageInitResultJs,
   PackageInspectionResultJs,
+  SanitizerReportResultJs,
   SavePackageFileResultJs,
 } from "xcpc-workstation/native";
 import { languagePref, systemLocale } from "../i18n";
@@ -155,7 +155,7 @@ p.packageBuildStatus = (): PackageBuildStatusJs => ({
   completed: 0,
   total: 0,
 });
-p.loadSanitizerReport = (): JsonReportResultJs => ({ ok: false });
+p.loadSanitizerReport = (): SanitizerReportResultJs => ({ ok: false });
 p.enableGraderMode = (): PackageInitResultJs => {
   vstate.grader = "grader/grader.cpp";
   if (!vstate.headers.includes("grader/guess.h")) {

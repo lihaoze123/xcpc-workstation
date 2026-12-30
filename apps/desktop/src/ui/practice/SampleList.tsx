@@ -60,10 +60,10 @@ export function splitLines(s: string | null | undefined): string[] {
 
 /** The 0-based first line where `actual` differs from `expected` (whitespace-insensitive per line). */
 export function firstDiffLine(result: CaseResult, expected: string[], actual: string[]): { expected: number; actual: number } | undefined {
-  const d = (result.diff ?? []).find((x) => x.kind !== "equal");
+  const d = result.diff.find((x) => x.kind !== "equal");
   if (d) {
-    const e = d.expected_line ?? d.actual_line ?? 1;
-    const a = d.actual_line ?? d.expected_line ?? 1;
+    const e = d.expectedLine ?? d.actualLine ?? 1;
+    const a = d.actualLine ?? d.expectedLine ?? 1;
     return { expected: Math.max(0, e - 1), actual: Math.max(0, a - 1) };
   }
   const norm = (x: string | undefined) => (x ?? "").trim().split(/\s+/).join(" ");
@@ -294,8 +294,8 @@ function ResultSlot(props: { result?: CaseResult; testID: string }) {
   const stats = () => {
     const r = props.result;
     if (!r) return "";
-    const mem = formatMemoryMb(r.peak_memory_kib);
-    return mem ? `${r.cpu_time_ms}ms  ${mem}` : `${r.cpu_time_ms}ms`;
+    const mem = formatMemoryMb(r.peakMemoryKib);
+    return mem ? `${r.cpuTimeMs}ms  ${mem}` : `${r.cpuTimeMs}ms`;
   };
   return (
     <View testID={`${props.testID}-mark`} style={{ width: SLOT_W, flexShrink: 0, flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: SPACE[4] }}>
@@ -451,7 +451,7 @@ export function SampleList(props: { onBeforeLayoutChange?: () => void } = {}) {
   const defaultOpen = (name: string) => {
     const rep = benchReport();
     if (!rep) return true;
-    if (rep.compile_error) return false;
+    if (rep.compileError) return false;
     const r = caseFor(rep, name);
     return !r || verdictTone(r.verdict) !== "ok";
   };

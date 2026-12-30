@@ -5,8 +5,11 @@ use std::path::PathBuf;
 use nsh_core::file_dialog::{FileFilter, OpenDialog, SaveDialog};
 use nsh_core::prelude::*;
 use xcpc_app::{
-    ActionResult, DialogLabelsJs, ExportOjResultJs, JsonReportResultJs, PackageInspectionResultJs,
-    PickedFolder, PickedPathsJs, PolygonImportResultJs, SaveReportResultJs, ToolchainStatusJs,
+    ActionResult, ContestAuditResultJs, DialogLabelsJs, EditorSetupResultJs, EnvDoctorResultJs,
+    ExportOjResultJs, ExternalContestReportResultJs, ExternalProblemReportResultJs,
+    PackageInspectionResultJs, PchBuildActionResultJs, PchCleanActionResultJs, PickedFolder,
+    PickedPathsJs, PolygonImportResultJs, SanitizerReportResultJs, SaveReportResultJs,
+    ToolchainStatusJs,
 };
 
 use crate::Preview;
@@ -26,44 +29,44 @@ pub(crate) async fn env_doctor_async(
     this: Instance<Preview>,
     target_dir: Option<String>,
     companion_port: Option<u32>,
-) -> JsonReportResultJs {
+) -> EnvDoctorResultJs {
     if this.is_disposed() {
-        return JsonReportResultJs::err("disposed", "preview disposed");
+        return EnvDoctorResultJs::err("disposed", "preview disposed");
     }
     let state = this.with(|p| p.app.state.clone());
     let port = companion_port.and_then(|p| u16::try_from(p).ok());
     blocking(move || state.env_doctor(target_dir, port))
         .await
-        .unwrap_or_else(|e| JsonReportResultJs::err("io", format!("env doctor task failed: {e}")))
+        .unwrap_or_else(|e| EnvDoctorResultJs::err("io", format!("env doctor task failed: {e}")))
 }
 
 pub(crate) async fn env_pch_build_async(
     this: Instance<Preview>,
     force: bool,
-) -> JsonReportResultJs {
+) -> PchBuildActionResultJs {
     if this.is_disposed() {
-        return JsonReportResultJs::err("disposed", "preview disposed");
+        return PchBuildActionResultJs::err("disposed", "preview disposed");
     }
     let state = this.with(|p| p.app.state.clone());
     blocking(move || state.env_pch_build(force))
         .await
         .unwrap_or_else(|e| {
-            JsonReportResultJs::err("io", format!("env pch build task failed: {e}"))
+            PchBuildActionResultJs::err("io", format!("env pch build task failed: {e}"))
         })
 }
 
 pub(crate) async fn env_pch_clean_async(
     this: Instance<Preview>,
     fingerprint: Option<String>,
-) -> JsonReportResultJs {
+) -> PchCleanActionResultJs {
     if this.is_disposed() {
-        return JsonReportResultJs::err("disposed", "preview disposed");
+        return PchCleanActionResultJs::err("disposed", "preview disposed");
     }
     let state = this.with(|p| p.app.state.clone());
     blocking(move || state.env_pch_clean(fingerprint))
         .await
         .unwrap_or_else(|e| {
-            JsonReportResultJs::err("io", format!("env pch clean task failed: {e}"))
+            PchCleanActionResultJs::err("io", format!("env pch clean task failed: {e}"))
         })
 }
 
@@ -71,14 +74,14 @@ pub(crate) async fn env_setup_async(
     this: Instance<Preview>,
     target_dir: Option<String>,
     editor: Option<String>,
-) -> JsonReportResultJs {
+) -> EditorSetupResultJs {
     if this.is_disposed() {
-        return JsonReportResultJs::err("disposed", "preview disposed");
+        return EditorSetupResultJs::err("disposed", "preview disposed");
     }
     let state = this.with(|p| p.app.state.clone());
     blocking(move || state.env_setup(target_dir, editor))
         .await
-        .unwrap_or_else(|e| JsonReportResultJs::err("io", format!("env setup task failed: {e}")))
+        .unwrap_or_else(|e| EditorSetupResultJs::err("io", format!("env setup task failed: {e}")))
 }
 
 pub(crate) async fn inspect_package_async(
@@ -322,14 +325,16 @@ pub(crate) async fn sanitize_problem(
     slug: String,
     tests: Option<Vec<String>>,
     solutions: Option<Vec<String>>,
-) -> JsonReportResultJs {
+) -> SanitizerReportResultJs {
     if this.is_disposed() {
-        return JsonReportResultJs::err("disposed", "preview disposed");
+        return SanitizerReportResultJs::err("disposed", "preview disposed");
     }
     let state = this.with(|p| p.app.state.clone());
     blocking(move || state.sanitize_problem(&slug, tests, solutions))
         .await
-        .unwrap_or_else(|e| JsonReportResultJs::err("io", format!("sanitizer task failed: {e}")))
+        .unwrap_or_else(|e| {
+            SanitizerReportResultJs::err("io", format!("sanitizer task failed: {e}"))
+        })
 }
 
 pub(crate) async fn pick_cpp_files(
@@ -423,15 +428,17 @@ pub(crate) async fn run_external_problem_solutions(
     slug: String,
     files: Vec<String>,
     auto_build: bool,
-) -> JsonReportResultJs {
+) -> ExternalProblemReportResultJs {
     if this.is_disposed() {
-        return JsonReportResultJs::err("disposed", "preview disposed");
+        return ExternalProblemReportResultJs::err("disposed", "preview disposed");
     }
     let state = this.with(|p| p.app.state.clone());
     let file_paths: Vec<PathBuf> = files.into_iter().map(PathBuf::from).collect();
     blocking(move || state.run_external_problem_solutions(&slug, &file_paths, auto_build))
         .await
-        .unwrap_or_else(|e| JsonReportResultJs::err("io", format!("external run task failed: {e}")))
+        .unwrap_or_else(|e| {
+            ExternalProblemReportResultJs::err("io", format!("external run task failed: {e}"))
+        })
 }
 
 pub(crate) async fn run_external_contest_solutions(
@@ -439,31 +446,34 @@ pub(crate) async fn run_external_contest_solutions(
     contest_id: String,
     dir: String,
     auto_build: bool,
-) -> JsonReportResultJs {
+) -> ExternalContestReportResultJs {
     if this.is_disposed() {
-        return JsonReportResultJs::err("disposed", "preview disposed");
+        return ExternalContestReportResultJs::err("disposed", "preview disposed");
     }
     let state = this.with(|p| p.app.state.clone());
     let dir_path = PathBuf::from(dir);
     blocking(move || state.run_external_contest_solutions(&contest_id, &dir_path, auto_build))
         .await
         .unwrap_or_else(|e| {
-            JsonReportResultJs::err("io", format!("external contest run task failed: {e}"))
+            ExternalContestReportResultJs::err(
+                "io",
+                format!("external contest run task failed: {e}"),
+            )
         })
 }
 
 pub(crate) async fn audit_contest(
     this: Instance<Preview>,
     contest_id: String,
-) -> JsonReportResultJs {
+) -> ContestAuditResultJs {
     if this.is_disposed() {
-        return JsonReportResultJs::err("disposed", "preview disposed");
+        return ContestAuditResultJs::err("disposed", "preview disposed");
     }
     let state = this.with(|p| p.app.state.clone());
     blocking(move || state.audit_contest(&contest_id))
         .await
         .unwrap_or_else(|e| {
-            JsonReportResultJs::err("io", format!("contest audit task failed: {e}"))
+            ContestAuditResultJs::err("io", format!("contest audit task failed: {e}"))
         })
 }
 

@@ -273,13 +273,13 @@ export function collectActiveView(): ActiveViewSnapshot | undefined {
     const practice: PracticeViewHint | undefined = sel?.key
       ? {
           key: sel.key,
-          relPath: benchMatchesSel ? detail?.rel_path : undefined,
+          relPath: benchMatchesSel ? detail?.relPath : undefined,
           title: sel.title ?? (benchMatchesSel ? detail?.meta?.title : undefined),
         }
       : bKey
         ? {
             key: bKey,
-            relPath: detail?.rel_path,
+            relPath: detail?.relPath,
             title: detail?.meta?.title,
           }
         : undefined;

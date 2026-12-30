@@ -100,7 +100,7 @@ export function WorkspaceMissingExtensionsModal() {
   });
 
   const pluginPlans = computed<ResolvedMissingPluginPlan[]>(() =>
-    resolveMissingPluginPlans(diff().missing_plugins, combinedCatalog()),
+    resolveMissingPluginPlans(diff().missingPlugins, combinedCatalog()),
   );
 
   const mergedPermissions = computed(() =>
@@ -121,7 +121,7 @@ export function WorkspaceMissingExtensionsModal() {
   const canInstall = computed(() => {
     const d = diff();
     if (!hasMissingExtensions(d)) return false;
-    if (d.missing_repos.length > 0) return true;
+    if (d.missingRepos.length > 0) return true;
     return pluginPlans().some((p) => Boolean(p.catalog));
   });
 
@@ -137,7 +137,7 @@ export function WorkspaceMissingExtensionsModal() {
       const extra: CatalogEntryItem[] = [];
       const errors: string[] = [];
       if (typeof preview.fetchPluginRepoCatalog === "function") {
-        for (const repo of latestDiff.missing_repos) {
+        for (const repo of latestDiff.missingRepos) {
           try {
             const res = await preview.fetchPluginRepoCatalog(repo.url);
             if (!res?.ok) {
@@ -179,14 +179,14 @@ export function WorkspaceMissingExtensionsModal() {
     if (installing() || loadingIndex()) return;
     installing.set(true);
     const currentDiff = diff();
-    const desiredMap = new Map<string, boolean>(currentDiff.missing_plugins.map((p) => [p.id, p.enabled]));
+    const desiredMap = new Map<string, boolean>(currentDiff.missingPlugins.map((p) => [p.id, p.enabled]));
     let addedRepos = 0;
     let installedCount = 0;
     let failedCount = 0;
     const changedIds: string[] = [];
 
     try {
-      for (const repo of currentDiff.missing_repos) {
+      for (const repo of currentDiff.missingRepos) {
         const res = preview.addPluginRepo(repo.url);
         if (res.ok) {
           addedRepos += 1;
@@ -199,7 +199,7 @@ export function WorkspaceMissingExtensionsModal() {
         await loadCatalog();
       }
 
-      const plans = resolveMissingPluginPlans(currentDiff.missing_plugins, combinedCatalog());
+      const plans = resolveMissingPluginPlans(currentDiff.missingPlugins, combinedCatalog());
       for (const plan of plans) {
         if (!plan.catalog) {
           failedCount += 1;
@@ -336,7 +336,7 @@ export function WorkspaceMissingExtensionsModal() {
             >
               <Scroll style={{ maxHeight: 340 }}>
                 <View style={{ gap: SPACE[16] }}>
-                  <If when={diff().missing_repos.length > 0}>
+                  <If when={diff().missingRepos.length > 0}>
                     <View testID="workspace-missing-repos-section" style={{ gap: SPACE[8] }}>
                       <Text
                         style={{ fontSize: FONT_SIZE.caption, fontWeight: FONT_WEIGHT.semibold }}
@@ -345,7 +345,7 @@ export function WorkspaceMissingExtensionsModal() {
                         {t("ext.missing.reposHeading")}
                       </Text>
                       <View style={{ gap: SPACE[6] }}>
-                        <Each of={diff().missing_repos} key={(r) => r.url}>
+                        <Each of={diff().missingRepos} key={(r) => r.url}>
                           {(repo) => (
                             <View
                               class="bg-muted/50"

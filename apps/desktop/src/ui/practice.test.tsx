@@ -45,13 +45,33 @@ describe("Phase 11C practice workbench helpers", () => {
     expect(formatLimits(1500, 256)).toBe("1500 ms  256 MB");
     expect(firstCompileError("main.cpp: In function 'int main()':\nmain.cpp:12:5: error: expected ';' before '}' token\n")).toBe("第 12 行  expected ';' before '}' token");
     expect(firstCompileError("ld: something odd\n")).toBe("ld: something odd");
-    const base = { ok: true, verdict: "AC", sanitize: false, total_cases: 2, passed_cases: 2, max_cpu_time_ms: 12, max_memory_kib: 3072, cases: [] };
+    const mockCompiler = { name: "g++", kind: "gpp", path: "/usr/bin/g++", version: "g++ 13.2.0", supportsSanitizer: true };
+    const base = {
+      sourceFile: "main.cpp",
+      compiler: mockCompiler,
+      std: "c++20",
+      defineLocal: true,
+      sanitize: false,
+      checker: "wcmp",
+      ok: true,
+      verdict: "AC",
+      compileCacheHit: false,
+      pchHit: false,
+      compileTimeMs: 10,
+      compileStderr: "",
+      totalCases: 2,
+      passedCases: 2,
+      maxCpuTimeMs: 12,
+      maxMemoryKib: 3072,
+      cases: [] as CaseResult[],
+    };
     expect(headline({ busy: false, done: 0, total: 3, runError: false })).toBe("未运行");
     expect(headline({ busy: false, done: 0, total: 0, runError: false })).toBe("还没有样例");
     expect(headline({ busy: true, done: 1, total: 3, runError: false })).toBe("评测中 1/3");
     expect(headline({ busy: false, done: 0, total: 3, runError: true })).toBe("无法评测");
     expect(headline({ busy: false, done: 0, total: 2, runError: false, report: base })).toBe("全部通过");
-    const ce = { ...base, ok: false, verdict: "CE", compile_error: { stderr: "x" } };
+    const makeCe = (stderr: string) => ({ target: "solution", sourcePath: "main.cpp", stderr, diagnostics: [] });
+    const ce = { ...base, ok: false, verdict: "CE", compileError: makeCe("x") };
     expect(headline({ busy: false, done: 0, total: 2, runError: false, report: ce })).toBe("编译错误");
     // §5.6 R3: the ring's states.
     expect(verdictState({ busy: false, runError: false })).toBe("idle");
@@ -64,10 +84,10 @@ describe("Phase 11C practice workbench helpers", () => {
     expect(summaryParts(undefined, 3, false)).toEqual(["3 个样例", `${keyLabel("mod+enter")} 评测`]);
     expect(summaryParts(undefined, 0, false)).toEqual([]);
     expect(summaryParts(base, 2, false)).toEqual(["最慢 12ms", "峰值 3.0MB"]);
-    const wa: CaseResult = { index: 2, name: "02", verdict: "WA", cpu_time_ms: 1, wall_time_ms: 1, peak_memory_kib: 1, input: "", expected: "1\n2\n3\n", stdout: "1\n5\n3\n", stderr: "", checker_message: "", diff: [] };
+    const wa: CaseResult = { index: 2, name: "02", verdict: "WA", cpuTimeMs: 1, wallTimeMs: 1, peakMemoryKib: 1, input: "", expected: "1\n2\n3\n", stdout: "1\n5\n3\n", stderr: "", checkerMessage: "", diff: [] };
     expect(summaryParts({ ...base, ok: false, verdict: "WA", cases: [wa] }, 2, false)).toEqual(["样例 2 答案错误"]);
     expect(firstDiffLine(wa, splitLines(wa.expected), splitLines(wa.stdout))).toEqual({ expected: 1, actual: 1 });
-    expect(firstDiffLine({ ...wa, diff: [{ kind: "changed", expected_line: 3, actual_line: 3 }] }, [], [])).toEqual({ expected: 2, actual: 2 });
+    expect(firstDiffLine({ ...wa, diff: [{ kind: "changed", expectedLine: 3, actualLine: 3, expected: "", actual: "" }] }, [], [])).toEqual({ expected: 2, actual: 2 });
 
     // The capsule's one line: a failed sample is named at once; details stay muted.
     expect(capsuleLine({ busy: false, done: 0, total: 3, runError: false })).toEqual({ main: "未运行", sub: "3 个样例" });
@@ -75,14 +95,14 @@ describe("Phase 11C practice workbench helpers", () => {
     expect(capsuleLine({ busy: true, done: 1, total: 3, runError: false, report: base })).toEqual({ main: "评测中 1/3" });
     expect(capsuleLine({ busy: false, done: 0, total: 2, runError: false, report: base })).toEqual({ main: "全部通过", sub: "最慢 12ms" });
     expect(capsuleLine({ busy: false, done: 0, total: 2, runError: false, report: { ...base, ok: false, verdict: "WA", cases: [wa] } })).toEqual({ main: "样例 2 答案错误" });
-    expect(capsuleLine({ busy: false, done: 0, total: 2, runError: false, report: { ...ce, compile_error: { stderr: "main.cpp:12:5: error: expected ';'\n" } } })).toEqual({
+    expect(capsuleLine({ busy: false, done: 0, total: 2, runError: false, report: { ...ce, compileError: makeCe("main.cpp:12:5: error: expected ';'\n") } })).toEqual({
       main: "编译错误",
       sub: "第 12 行  expected ';'",
     });
     expect(capsuleLine({ busy: false, done: 0, total: 2, runError: true, errorText: "找不到编译器" })).toEqual({ main: "无法评测", sub: "找不到编译器", error: true });
 
     // Compile-only run (0 samples, ok): clear completion state in ResultArea and CapsuleRow.
-    const compileOnly = { ok: true, verdict: "NO_EXPECTED", sanitize: false, total_cases: 0, passed_cases: 0, max_cpu_time_ms: 0, max_memory_kib: 0, cases: [] };
+    const compileOnly = { ...base, ok: true, verdict: "NO_EXPECTED", totalCases: 0, passedCases: 0, maxCpuTimeMs: 0, maxMemoryKib: 0, cases: [] };
     expect(verdictState({ busy: false, runError: false, report: compileOnly })).toBe("ok");
     expect(headline({ busy: false, done: 0, total: 0, runError: false, report: compileOnly })).toBe("编译通过");
     expect(summaryParts(compileOnly, 0, false)).toEqual(["无样例"]);
@@ -102,34 +122,36 @@ describe("Phase 11C practice workbench helpers", () => {
       brute: "stress/brute.cpp",
       generator: "stress/gen.cpp",
       checker: "wcmp",
-      compiler: "g++",
-      found_counterexample: false,
-      timed_out: false,
-      iterations_run: 100,
-      max_iterations: 100,
-      elapsed_ms: 420,
+      compiler: mockCompiler,
+      foundCounterexample: false,
+      timedOut: false,
+      iterationsRun: 100,
+      maxIterations: 100,
+      elapsedMs: 420,
+      solutionPchHit: false,
+      solutionCacheHit: false,
     };
     const stressHack = {
       ...stressPass,
-      found_counterexample: true,
-      iterations_run: 7,
+      foundCounterexample: true,
+      iterationsRun: 7,
       counterexample: {
         seed: 7,
         verdict: "WA",
-        cpu_time_ms: 5,
-        peak_memory_kib: 1024,
+        cpuTimeMs: 5,
+        peakMemoryKib: 1024,
         input: "3 4\n",
-        solution_stdout: "8\n",
-        solution_stderr: "",
-        brute_stdout: "7\n",
-        checker_message: "wrong answer",
+        solutionStdout: "8\n",
+        solutionStderr: "",
+        bruteStdout: "7\n",
+        checkerMessage: "wrong answer",
         diff: [],
       },
     };
     expect(verdictState({ busy: true, runError: false })).toBe("running");
     expect(verdictState({ busy: false, runError: false, stressReport: stressPass })).toBe("ok");
     expect(verdictState({ busy: false, runError: false, stressReport: stressHack })).toBe("bad");
-    expect(verdictState({ busy: false, runError: false, stressReport: { ...stressPass, compile_error: { stderr: "err" } } })).toBe("ce");
+    expect(verdictState({ busy: false, runError: false, stressReport: { ...stressPass, compileError: makeCe("err") } })).toBe("ce");
     expect(headline({ busy: true, busyMode: "stress", done: 12, total: 100, runError: false })).toBe("对拍中 12/100");
     expect(headline({ busy: false, done: 0, total: 2, runError: false, stressReport: stressPass })).toBe("对拍通过 100 组");
     expect(headline({ busy: false, done: 0, total: 2, runError: false, stressReport: stressHack })).toBe("第 7 组发现反例");

@@ -12,6 +12,7 @@ import type {
   ManualLogRequestJs,
   PracticeGroupsEditJs,
   PracticeGroupsResultJs,
+  PracticeNewResultJs,
   PracticeVpSessionJs,
   ResolvedProblemUrlJs,
   TrainingDashboardResultJs,
@@ -58,7 +59,7 @@ import { NewProblemModal } from "./training/NewProblemModal";
 import type { OnboardingOjSource } from "./training/OnboardingEmptyState";
 import { OverviewTab } from "./training/OverviewTab";
 import { addToPractice, PracticeTab, type BenchOpenRequest, type PracticeFilter } from "./training/PracticeTab";
-import { benchDifficulties, benchStatuses, openInEditor, parseRes, type BenchDetail } from "./practice/benchStore";
+import { benchDifficulties, benchStatuses, openInEditor } from "./practice/benchStore";
 import { companionStatus, practiceSettings, setCompanionEnabled } from "./practice/companionStore";
 import { practiceLocalRevision } from "./practice/companionStore";
 import { openProblem } from "./practice/miniWindow";
@@ -140,7 +141,7 @@ export interface TrainingViewProps {
     error?: string | null;
   };
   /** Test seam for 「添加题目」 (`practiceNew`). */
-  practiceNew?: (input: string) => { ok: boolean; reportJson?: string | null; error?: string | null; code?: string | null };
+  practiceNew?: (input: string) => PracticeNewResultJs;
   fetchDashboard?: (
     window: TimeWindow,
     year: number | null,
@@ -794,13 +795,13 @@ export function TrainingView(props: TrainingViewProps) {
   effect(() => benchDifficulties.set(practiceDifficultyByKey()));
   /** Opens (creating on first use) the row's practice folder; its directory or nothing. */
   const ensureFolder = (req: BenchOpenRequest): string | undefined => {
-    const res = parseRes<BenchDetail>(preview.practiceOpen(JSON.stringify({ target: req.target, title: req.title, url: req.url })));
-    if (!res.ok) {
+    const res = preview.practiceOpen({ target: req.target, title: req.title ?? null, url: req.url ?? null });
+    if (!res.ok || !res.detail) {
       showErrorToast(res);
       return undefined;
     }
     practiceLocalRevision.set(practiceLocalRevision() + 1);
-    return res.data.dir;
+    return res.detail.dir;
   };
   const openRow = (req: BenchOpenRequest) => {
     const dir = ensureFolder(req);
@@ -1324,7 +1325,7 @@ export function TrainingView(props: TrainingViewProps) {
         onCreated={(made) => {
           reloadTick.set(reloadTick() + 1);
           practiceLocalRevision.set(practiceLocalRevision() + 1);
-          openProblem(made.dir, { key: made.log_key, upsolve: false });
+          openProblem(made.dir, { key: made.logKey, upsolve: false });
         }}
       />
 

@@ -72,7 +72,7 @@ export function ContestCheckBar(props: {
   // Count shown on `[● 检查 N]`: number of problems with issues, or number unchecked when no issues.
   const badgeCount = computed(() => {
     if (compilerMissing() || (notice() ?? state()?.error)) return 0;
-    const rows = (state()?.report?.problems ?? []).filter((r) => r.verification_status !== "statement_only");
+    const rows = (state()?.report?.problems ?? []).filter((r) => r.verificationStatus !== "statement_only");
     let issues = 0;
     let unchecked = 0;
     for (const r of rows) {

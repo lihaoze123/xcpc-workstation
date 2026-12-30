@@ -225,14 +225,14 @@ export function verdictState(state: { busy: boolean; runError: boolean; report?:
   if (state.runError) return "blocked";
   const sr = state.stressReport;
   if (sr) {
-    if (sr.compile_error) return "ce";
-    return sr.found_counterexample ? "bad" : "ok";
+    if (sr.compileError) return "ce";
+    return sr.foundCounterexample ? "bad" : "ok";
   }
   const r = state.report;
   if (!r) return "idle";
-  if (r.compile_error) return "ce";
+  if (r.compileError) return "ce";
   if (r.ok) {
-    if (r.total_cases === 0) return "ok";
+    if (r.totalCases === 0) return "ok";
     return r.verdict === "NO_EXPECTED" ? "idle" : "ok";
   }
   return "bad";
@@ -267,19 +267,19 @@ export function headline(state: {
   if (state.runError) return t("bench.cannotJudge");
   const sr = state.stressReport;
   if (sr) {
-    if (sr.compile_error) return t("bench.compileError");
-    if (sr.found_counterexample && sr.counterexample) return t("bench.stress.foundSeed", { seed: sr.counterexample.seed });
-    if (sr.timed_out) return t("bench.stress.timedOut", { count: sr.iterations_run });
-    return t("bench.stress.passed", { count: sr.iterations_run });
+    if (sr.compileError) return t("bench.compileError");
+    if (sr.foundCounterexample && sr.counterexample) return t("bench.stress.foundSeed", { seed: sr.counterexample.seed });
+    if (sr.timedOut) return t("bench.stress.timedOut", { count: sr.iterationsRun });
+    return t("bench.stress.passed", { count: sr.iterationsRun });
   }
   const r = state.report;
   if (!r) return state.total === 0 ? t("bench.noSamples") : t("bench.notRun");
-  if (r.compile_error) return t("bench.compileError");
+  if (r.compileError) return t("bench.compileError");
   if (r.ok) {
-    if (r.total_cases === 0) return t("bench.compiledOk");
+    if (r.totalCases === 0) return t("bench.compiledOk");
     return r.verdict === "NO_EXPECTED" ? t("bench.ranDone") : t("bench.allPassed");
   }
-  return t("bench.passed", { passed: r.passed_cases, total: r.total_cases });
+  return t("bench.passed", { passed: r.passedCases, total: r.totalCases });
 }
 
 /**
@@ -305,16 +305,16 @@ export function capsuleLine(state: {
   if (state.errorText) return { main, sub: state.errorText, error: true };
   const sr = state.stressReport;
   if (sr) {
-    if (sr.compile_error) return { main, sub: firstCompileError(sr.compile_error.stderr || sr.compile_error.message || "") || undefined };
-    if (sr.found_counterexample && sr.counterexample) return { main, sub: verdictShort(sr.counterexample.verdict) || undefined };
-    return { main, sub: `${sr.elapsed_ms}ms` };
+    if (sr.compileError) return { main, sub: firstCompileError(sr.compileError.stderr || "") || undefined };
+    if (sr.foundCounterexample && sr.counterexample) return { main, sub: verdictShort(sr.counterexample.verdict) || undefined };
+    return { main, sub: `${sr.elapsedMs}ms` };
   }
   const r = state.report;
   if (!r) return state.total > 0 ? { main, sub: t("bench.sampleCount", { count: state.total }) } : { main };
-  if (r.compile_error) return { main, sub: firstCompileError(r.compile_error.stderr || r.compile_stderr || r.compile_error.message || "") || undefined };
+  if (r.compileError) return { main, sub: firstCompileError(r.compileError.stderr || r.compileStderr || "") || undefined };
   if (r.ok) {
-    if (r.total_cases === 0) return { main, sub: t("bench.compileOnlySummary") };
-    return { main, sub: r.verdict === "NO_EXPECTED" ? undefined : t("bench.slowest", { time: `${r.max_cpu_time_ms}ms` }) };
+    if (r.totalCases === 0) return { main, sub: t("bench.compileOnlySummary") };
+    return { main, sub: r.verdict === "NO_EXPECTED" ? undefined : t("bench.slowest", { time: `${r.maxCpuTimeMs}ms` }) };
   }
   return { main: summaryParts(r, state.total, false)[0] || main };
 }
@@ -341,25 +341,25 @@ export function firstCompileError(stderr: string): string {
 export function summaryParts(report: RunReport | undefined, sampleCount: number, busy: boolean, stressReport?: PracticeStressReport): string[] {
   if (busy) return sampleCount > 0 ? [t("bench.sampleCount", { count: sampleCount })] : [];
   if (stressReport) {
-    if (stressReport.compile_error) {
-      return [firstCompileError(stressReport.compile_error.stderr || stressReport.compile_error.message || "")];
+    if (stressReport.compileError) {
+      return [firstCompileError(stressReport.compileError.stderr || "")];
     }
-    if (stressReport.found_counterexample && stressReport.counterexample) {
+    if (stressReport.foundCounterexample && stressReport.counterexample) {
       const ce = stressReport.counterexample;
       const v = verdictShort(ce.verdict);
-      return [v, `${ce.cpu_time_ms}ms`].filter(Boolean);
+      return [v, `${ce.cpuTimeMs}ms`].filter(Boolean);
     }
-    return [`${stressReport.elapsed_ms}ms`];
+    return [`${stressReport.elapsedMs}ms`];
   }
   if (!report) {
     if (sampleCount === 0) return [];
     return [t("bench.sampleCount", { count: sampleCount }), t("bench.idleRunHint", { keys: keyLabel("mod+enter") })];
   }
-  if (report.compile_error) return [firstCompileError(report.compile_error.stderr || report.compile_stderr || report.compile_error.message || "")];
+  if (report.compileError) return [firstCompileError(report.compileError.stderr || report.compileStderr || "")];
   if (report.ok) {
-    if (report.total_cases === 0) return [t("bench.compileOnlySummary")];
-    const mem = formatMemoryMb(report.max_memory_kib);
-    return [t("bench.slowest", { time: `${report.max_cpu_time_ms}ms` }), ...(mem ? [t("bench.peak", { mem })] : [])];
+    if (report.totalCases === 0) return [t("bench.compileOnlySummary")];
+    const mem = formatMemoryMb(report.maxMemoryKib);
+    return [t("bench.slowest", { time: `${report.maxCpuTimeMs}ms` }), ...(mem ? [t("bench.peak", { mem })] : [])];
   }
   const fail = report.cases.find((c) => verdictTone(c.verdict) === "bad" || verdictTone(c.verdict) === "warn");
   return fail ? [`${t("bench.sampleLabel", { n: sampleLabel(fail.name) })} ${verdictShort(fail.verdict)}`] : [];
@@ -393,7 +393,7 @@ function StopwatchPill() {
 function metaIdentity() {
   const m = benchDetail()?.meta;
   if (!m) return undefined;
-  const rawId = m.problem_key.includes(":") ? m.problem_key.slice(m.problem_key.indexOf(":") + 1) : m.problem_key;
+  const rawId = m.problemKey.includes(":") ? m.problemKey.slice(m.problemKey.indexOf(":") + 1) : m.problemKey;
   if (m.platform === "vp") {
     const code = t("bench.sourceVp", { id: rawId });
     const title = (m.title ?? "").trim();
@@ -407,7 +407,7 @@ function metaIdentity() {
   }
   return problemIdentity({
     platform: m.platform,
-    problemKey: m.problem_key,
+    problemKey: m.problemKey,
     title: m.title,
     slug: rawId,
     isEn: isEn(),
@@ -423,7 +423,7 @@ export function formatLimits(timeLimitMs: number, memoryLimitMb: number): string
 function limitsLabel(): string {
   const m = benchDetail()?.meta;
   if (!m) return "";
-  return formatLimits(m.time_limit_ms ?? 0, m.memory_limit_mb ?? 0);
+  return formatLimits(m.timeLimitMs ?? 0, m.memoryLimitMb ?? 0);
 }
 
 /** The title bar's one line (M6 / D2 / V2): problem ID secondary mono, title primary and semibold, limits secondary. */
@@ -467,8 +467,8 @@ function LimitsEditor() {
   const invalid = signal(false);
   const reset = () => {
     const m = benchDetail()?.meta;
-    tl.set(String((m?.time_limit_ms ?? 2000) / 1000));
-    ml.set(String(m?.memory_limit_mb ?? 256));
+    tl.set(String((m?.timeLimitMs ?? 2000) / 1000));
+    ml.set(String(m?.memoryLimitMb ?? 256));
     invalid.set(false);
   };
   const save = () => {
@@ -549,7 +549,7 @@ function stepProblem(delta: number) {
 /** The contest's problems between the title bar and the panel (M6); only for contests. */
 function ProblemStrip() {
   const mark = (sib: BenchSibling): "ok" | "attempted" | undefined => {
-    const s = benchStatuses().get(sib.log_key.toLowerCase());
+    const s = benchStatuses().get(sib.logKey.toLowerCase());
     return s === "ac" ? "ok" : s === "attempted" ? "attempted" : undefined;
   };
   return (
@@ -728,7 +728,7 @@ export function countCompileWarnings(stderr: string): number {
 /** Compact collapsible compiler warnings under the result area on passing builds. */
 function CompileWarningsArea(props: { onBeforeLayoutChange?: () => void }) {
   const open = signal(false);
-  const rawText = () => benchReport()?.compile_stderr ?? "";
+  const rawText = () => benchReport()?.compileStderr ?? "";
   const displayText = () => relativizeCompilePaths(rawText(), benchDetail()?.dir);
   const warningCount = () => countCompileWarnings(rawText());
   return (
@@ -761,9 +761,9 @@ function CompileWarningsArea(props: { onBeforeLayoutChange?: () => void }) {
 function CompileErrorArea(props: { onBeforeLayoutChange?: () => void }) {
   const rawText = () => {
     const sr = benchStressReport();
-    if (sr?.compile_error) return sr.compile_error.stderr || sr.compile_error.message || "";
+    if (sr?.compileError) return sr.compileError.stderr || "";
     const r = benchReport();
-    return r?.compile_error?.stderr || r?.compile_stderr || r?.compile_error?.message || "";
+    return r?.compileError?.stderr || r?.compileStderr || "";
   };
   const displayText = () => relativizeCompilePaths(rawText(), benchDetail()?.dir);
   return (
@@ -781,8 +781,8 @@ function StressSetupArea() {
   const missingFiles = () => {
     const d = benchDetail();
     const list: string[] = [];
-    if (!d?.has_brute) list.push("stress/brute.cpp");
-    if (!d?.has_gen) list.push("stress/gen.cpp");
+    if (!d?.hasBrute) list.push("stress/brute.cpp");
+    if (!d?.hasGen) list.push("stress/gen.cpp");
     return list.join(", ");
   };
   return (
@@ -806,15 +806,15 @@ function StressSetupArea() {
 /** Counterexample diff and on-demand sample save panel shown inside the 360pt mini-window. */
 function StressCounterexampleArea(props: { onBeforeLayoutChange?: () => void }) {
   const ce = () => benchStressReport()?.counterexample;
-  const expected = computed(() => splitLines(ce()?.brute_stdout));
+  const expected = computed(() => splitLines(ce()?.bruteStdout));
   const runtime = () => {
     const c = ce();
-    return Boolean(c && ["RE", "TLE", "MLE"].includes(c.verdict) && (c.solution_stderr ?? "").trim().length > 0);
+    return Boolean(c && ["RE", "TLE", "MLE"].includes(c.verdict) && c.solutionStderr.trim().length > 0);
   };
   const actualText = () => {
     const c = ce();
     if (!c) return "";
-    return runtime() ? (c.solution_stderr ?? "") : c.solution_stdout;
+    return runtime() ? c.solutionStderr : c.solutionStdout;
   };
   const actual = computed(() => splitLines(actualText()));
   const diff = computed(() => {
@@ -825,12 +825,14 @@ function StressCounterexampleArea(props: { onBeforeLayoutChange?: () => void }) 
         index: 0,
         name: "stress",
         verdict: c.verdict,
-        cpu_time_ms: c.cpu_time_ms,
-        wall_time_ms: c.cpu_time_ms,
-        peak_memory_kib: c.peak_memory_kib,
+        cpuTimeMs: c.cpuTimeMs,
+        wallTimeMs: c.cpuTimeMs,
+        peakMemoryKib: c.peakMemoryKib,
         input: c.input,
-        expected: c.brute_stdout,
-        stdout: c.solution_stdout,
+        expected: c.bruteStdout,
+        stdout: c.solutionStdout,
+        stderr: c.solutionStderr,
+        checkerMessage: c.checkerMessage,
         diff: c.diff,
       },
       expected(),
@@ -862,9 +864,9 @@ function StressCounterexampleArea(props: { onBeforeLayoutChange?: () => void }) 
               <IconBtn testID="bench-stress-dismiss" icon="x" size="sm" tone="muted-foreground" tooltip={tip(t("bench.stress.dismiss"))} onPress={dismissStressResult} />
             </View>
           </View>
-          <If when={(c().checker_message ?? "").trim().length > 0}>
+          <If when={c().checkerMessage.trim().length > 0}>
             <Text style={{ ...TYPE.caption }} class="text-secondary-foreground">
-              {c().checker_message ?? ""}
+              {c().checkerMessage}
             </Text>
           </If>
           <View class="group">
@@ -875,7 +877,7 @@ function StressCounterexampleArea(props: { onBeforeLayoutChange?: () => void }) 
           </View>
           <View testID="bench-stress-compare" class="bg-muted" style={{ flexDirection: "row", borderRadius: RADIUS.sm, overflow: "hidden" }}>
             <View class="group border-r border-border" style={{ flex: 1, minWidth: 0, paddingHorizontal: SPACE[8], paddingBottom: SPACE[6] }}>
-              <BlockLabel label={t("bench.stress.bruteExpected")} text={c().brute_stdout} testID="bench-stress-expected" />
+              <BlockLabel label={t("bench.stress.bruteExpected")} text={c().bruteStdout} testID="bench-stress-expected" />
               <CodeLines lines={expected()} highlight={diff()?.expected} testID="bench-stress-expected" onBeforeLayoutChange={props.onBeforeLayoutChange} />
             </View>
             <View class="group" style={{ flex: 1, minWidth: 0, paddingHorizontal: SPACE[8], paddingBottom: SPACE[6] }}>
@@ -1224,10 +1226,10 @@ function CompileFlagsModal() {
 
   const syncFromMeta = () => {
     const m = benchDetail()?.meta;
-    stdChoice.set(m?.cpp_std ?? "inherit");
-    localChoice.set(m?.define_local === true ? "on" : m?.define_local === false ? "off" : "inherit");
-    pchChoice.set(m?.use_pch === true ? "on" : m?.use_pch === false ? "off" : "inherit");
-    flagsDraft.set(m?.extra_flags ? m.extra_flags.join(" ") : "");
+    stdChoice.set(m?.cppStd ?? "inherit");
+    localChoice.set(m?.defineLocal === true ? "on" : m?.defineLocal === false ? "off" : "inherit");
+    pchChoice.set(m?.usePch === true ? "on" : m?.usePch === false ? "off" : "inherit");
+    flagsDraft.set(m?.extraFlags ? m.extraFlags.join(" ") : "");
     invalid.set(false);
   };
 
@@ -1240,10 +1242,10 @@ function CompileFlagsModal() {
   const hasAnyOverride = () => {
     const m = benchDetail()?.meta;
     return Boolean(
-      m?.cpp_std != null ||
-      m?.define_local != null ||
-      m?.use_pch != null ||
-      m?.extra_flags != null,
+      m?.cppStd != null ||
+      m?.defineLocal != null ||
+      m?.usePch != null ||
+      m?.extraFlags != null,
     );
   };
 
@@ -1263,10 +1265,10 @@ function CompileFlagsModal() {
   const save = () => {
     const trimmedFlags = flagsDraft().trim();
     const res = setCompileOverrides({
-      cpp_std: stdChoice() === "inherit" ? null : stdChoice(),
-      define_local: localChoice() === "inherit" ? null : localChoice() === "on",
-      use_pch: pchChoice() === "inherit" ? null : pchChoice() === "on",
-      extra_flags_raw: trimmedFlags.length === 0 ? null : trimmedFlags,
+      cppStd: stdChoice() === "inherit" ? null : stdChoice(),
+      defineLocal: localChoice() === "inherit" ? null : localChoice() === "on",
+      usePch: pchChoice() === "inherit" ? null : pchChoice() === "on",
+      extraFlagsRaw: trimmedFlags.length === 0 ? null : trimmedFlags,
     });
     if (!res.ok) {
       invalid.set(true);
@@ -1397,7 +1399,7 @@ function BundledCodeModal() {
             </If>
           </View>
         </If>
-        <If when={benchBundlePreview()?.all_snippets}>
+        <If when={benchBundlePreview()?.allSnippets}>
           <Text testID="bench-bundled-all-note" style={{ ...TYPE.caption }} class="text-secondary-foreground">
             {t("bench.bundledAllNote")}
           </Text>
@@ -1546,16 +1548,16 @@ export function BenchMiniContent() {
             >
               <ResultArea />
               <Scroll smoothWheel testID="bench-scroll" style={{ flexShrink: 1, minHeight: 0 }}>
-                <If when={(benchStressReport()?.compile_error || benchReport()?.compile_error) && !benchBusy() && !benchError()?.run}>
+                <If when={(benchStressReport()?.compileError || benchReport()?.compileError) && !benchBusy() && !benchError()?.run}>
                   <CompileErrorArea onBeforeLayoutChange={animatePanel} />
                 </If>
-                <If when={!benchStressReport() && !benchReport()?.compile_error && !benchBusy() && !benchError()?.run && (benchReport()?.compile_stderr ?? "").trim().length > 0}>
+                <If when={!benchStressReport() && !benchReport()?.compileError && !benchBusy() && !benchError()?.run && (benchReport()?.compileStderr ?? "").trim().length > 0}>
                   <CompileWarningsArea onBeforeLayoutChange={animatePanel} />
                 </If>
                 <If when={benchStressSetupOpen() && !benchBusy()}>
                   <StressSetupArea />
                 </If>
-                <If when={benchStressReport()?.found_counterexample && !benchBusy() && !benchError()?.run}>
+                <If when={benchStressReport()?.foundCounterexample && !benchBusy() && !benchError()?.run}>
                   <StressCounterexampleArea onBeforeLayoutChange={animatePanel} />
                 </If>
                 <SampleList onBeforeLayoutChange={animatePanel} />

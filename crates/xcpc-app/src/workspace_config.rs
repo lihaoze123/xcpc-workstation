@@ -22,10 +22,13 @@ use xcpc_storage::{
 };
 use xcpc_sync::SyncConfig;
 
-use crate::info::{err_json, ok_json};
+use crate::env_settings_types::{
+    WorkspaceMissingExtensionsJs, WorkspaceMissingExtensionsResultJs, WorkspaceProfileResultJs,
+    WorkspaceProfileStatusJs,
+};
 use crate::state::State;
 use crate::theme_config;
-use crate::types::{AppPrefsJs, JsonReportResultJs};
+use crate::types::AppPrefsJs;
 
 /// Built-in plugin IDs that are always bundled and excluded from `.xcpc/profile.toml`
 /// `[extensions].plugins` and missing-extension checks.
@@ -600,29 +603,31 @@ impl State {
     }
 
     /// Status of workspace portable config (`.xcpc/`) for the currently open workspace.
-    pub fn workspace_profile_status(&self) -> JsonReportResultJs {
+    pub fn workspace_profile_status(&self) -> WorkspaceProfileResultJs {
         let (active, ws) = {
             let core = self.session.core.lock().unwrap();
             (core.workspace_profile_active, core.workspace.clone())
         };
         let Some(ws) = ws else {
-            return ok_json(&WorkspaceProfileStatus {
-                active: false,
-                has_profile_file: false,
-                has_info_file: false,
-                has_theme_file: false,
-                gitignore_ignores_xcpc: false,
-                read_only: false,
-            });
+            return WorkspaceProfileResultJs::ok(WorkspaceProfileStatusJs::from(
+                WorkspaceProfileStatus {
+                    active: false,
+                    has_profile_file: false,
+                    has_info_file: false,
+                    has_theme_file: false,
+                    gitignore_ignores_xcpc: false,
+                    read_only: false,
+                },
+            ));
         };
-        ok_json(&WorkspaceProfileStatus {
+        WorkspaceProfileResultJs::ok(WorkspaceProfileStatusJs::from(WorkspaceProfileStatus {
             active,
             has_profile_file: ws.root().join(WORKSPACE_PROFILE_REL_PATH).is_file(),
             has_info_file: ws.root().join(WORKSPACE_INFO_REL_PATH).is_file(),
             has_theme_file: ws.root().join(WORKSPACE_THEME_REL_PATH).is_file(),
             gitignore_ignores_xcpc: gitignore_ignores_whole_xcpc(ws.root()),
             read_only: ws.is_read_only(),
-        })
+        }))
     }
 
     /// Enables or disables saving personal config into the active workspace's `.xcpc/` directory.
@@ -630,20 +635,23 @@ impl State {
     /// - Enabling snapshots current non-sensitive global config into `.xcpc/profile.toml` (and
     ///   `.xcpc/info.toml` if any custom sources/nav exist) and activates write-back.
     /// - Disabling stops write-back without deleting existing `.xcpc/*` files.
-    pub fn set_workspace_profile_enabled(&self, enabled: bool) -> JsonReportResultJs {
+    pub fn set_workspace_profile_enabled(&self, enabled: bool) -> WorkspaceProfileResultJs {
         let ws = {
             let core = self.session.core.lock().unwrap();
             core.workspace.clone()
         };
         let Some(ws) = ws else {
-            return err_json("no_workspace", "请先打开工作区。");
+            return WorkspaceProfileResultJs::err("no_workspace", "请先打开工作区。");
         };
         if !enabled {
             self.session.core.lock().unwrap().workspace_profile_active = false;
             return self.workspace_profile_status();
         }
         if ws.is_read_only() {
-            return err_json("read_only", "工作区以只读方式打开，无法写入 .xcpc/ 配置。");
+            return WorkspaceProfileResultJs::err(
+                "read_only",
+                "工作区以只读方式打开，无法写入 .xcpc/ 配置。",
+            );
         }
 
         let (prefs, practice) = {
@@ -667,7 +675,7 @@ impl State {
             extensions,
         };
         if let Err(e) = ws.write_workspace_profile(&profile) {
-            return err_json(e.code(), e.to_string());
+            return WorkspaceProfileResultJs::err(e.code(), e.to_string());
         }
 
         if let Some(ref data_dir) = self.data_dir
@@ -682,20 +690,22 @@ impl State {
 
     /// Returns missing repos and external plugins declared in `.xcpc/profile.toml` compared
     /// to the local machine's installed extensions (ignoring built-ins).
-    pub fn workspace_missing_extensions(&self) -> JsonReportResultJs {
+    pub fn workspace_missing_extensions(&self) -> WorkspaceMissingExtensionsResultJs {
         let (active, ws) = {
             let core = self.session.core.lock().unwrap();
             (core.workspace_profile_active, core.workspace.clone())
         };
         let (Some(ws), Some(data_dir)) = (ws, self.data_dir.as_deref()) else {
-            return ok_json(&WorkspaceMissingExtensions::default());
+            return WorkspaceMissingExtensionsResultJs::ok(WorkspaceMissingExtensionsJs::default());
         };
         if !active {
-            return ok_json(&WorkspaceMissingExtensions::default());
+            return WorkspaceMissingExtensionsResultJs::ok(WorkspaceMissingExtensionsJs::default());
         }
         match compute_missing_extensions(&ws, data_dir) {
-            Ok(diff) => ok_json(&diff),
-            Err(e) => err_json("invalid_profile", e),
+            Ok(diff) => {
+                WorkspaceMissingExtensionsResultJs::ok(WorkspaceMissingExtensionsJs::from(diff))
+            }
+            Err(e) => WorkspaceMissingExtensionsResultJs::err("invalid_profile", e),
         }
     }
 

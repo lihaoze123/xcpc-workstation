@@ -3,18 +3,21 @@
 use std::sync::Arc;
 
 use nsh_core::prelude::*;
-use xcpc_app::JsonReportResultJs;
+use xcpc_app::{
+    CompanionEventJs, PracticeBundleResultJs, PracticeRunResultJs, PracticeStressOptionsJs,
+    PracticeStressResultJs,
+};
 
 use crate::Preview;
 
-pub(crate) async fn next_companion_event(this: Instance<Preview>) -> Option<String> {
+pub(crate) async fn next_companion_event(this: Instance<Preview>) -> Option<CompanionEventJs> {
     if this.is_disposed() {
         return None;
     }
     let weak = this.with(|p| Arc::downgrade(&p.app.state));
     blocking(move || {
         let state = weak.upgrade()?;
-        state.companion_next_event_json(std::time::Duration::from_secs(25))
+        state.companion_next_event(std::time::Duration::from_secs(25))
     })
     .await
     .ok()
@@ -24,42 +27,42 @@ pub(crate) async fn next_companion_event(this: Instance<Preview>) -> Option<Stri
 pub(crate) async fn practice_stress_async(
     this: Instance<Preview>,
     dir: String,
-    opts_json: Option<String>,
-) -> JsonReportResultJs {
+    opts: Option<PracticeStressOptionsJs>,
+) -> PracticeStressResultJs {
     if this.is_disposed() {
-        return JsonReportResultJs::err("disposed", "preview disposed");
+        return PracticeStressResultJs::err("disposed", "preview disposed");
     }
     let state = this.with(|p| p.app.state.clone());
-    blocking(move || state.practice_stress(&dir, opts_json.as_deref()))
+    blocking(move || state.practice_stress(&dir, opts))
         .await
-        .unwrap_or_else(|e| JsonReportResultJs::err("io", format!("stress task failed: {e}")))
+        .unwrap_or_else(|e| PracticeStressResultJs::err("io", format!("stress task failed: {e}")))
 }
 
 pub(crate) async fn practice_bundle_async(
     this: Instance<Preview>,
     dir: String,
-) -> JsonReportResultJs {
+) -> PracticeBundleResultJs {
     if this.is_disposed() {
-        return JsonReportResultJs::err("disposed", "preview disposed");
+        return PracticeBundleResultJs::err("disposed", "preview disposed");
     }
     let state = this.with(|p| p.app.state.clone());
     blocking(move || state.practice_bundle(&dir))
         .await
-        .unwrap_or_else(|e| JsonReportResultJs::err("io", format!("bundle task failed: {e}")))
+        .unwrap_or_else(|e| PracticeBundleResultJs::err("io", format!("bundle task failed: {e}")))
 }
 
 pub(crate) async fn practice_run_async(
     this: Instance<Preview>,
     dir: String,
     sanitize: bool,
-) -> JsonReportResultJs {
+) -> PracticeRunResultJs {
     if this.is_disposed() {
-        return JsonReportResultJs::err("disposed", "preview disposed");
+        return PracticeRunResultJs::err("disposed", "preview disposed");
     }
     let state = this.with(|p| p.app.state.clone());
     blocking(move || state.practice_run(&dir, sanitize))
         .await
-        .unwrap_or_else(|e| JsonReportResultJs::err("io", format!("run task failed: {e}")))
+        .unwrap_or_else(|e| PracticeRunResultJs::err("io", format!("run task failed: {e}")))
 }
 
 pub(crate) async fn practice_wait_source_change(

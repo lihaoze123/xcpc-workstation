@@ -657,19 +657,19 @@ export function PracticeTab(props: {
   const filteredAll = computed(() => filterEntries(all(), filter()));
 
   // S5: shared companion receiver state with Settings → Practice (silent in-place toggle).
-  const companionEnabled = computed(() => Boolean(practiceSettings()?.config.companion_enabled));
+  const companionEnabled = computed(() => Boolean(practiceSettings()?.config.companionEnabled));
   const companionConflictPorts = computed(() =>
     companionStatus().ports.filter((p) => !p.ok).map((p) => p.port),
   );
   const companionActivePorts = computed(() => {
     const st = companionStatus();
     if (st.ports.length > 0) return st.ports.map((p) => p.port);
-    return practiceSettings()?.config.companion_ports ?? [10043];
+    return practiceSettings()?.config.companionPorts ?? [10043];
   });
   const toggleCompanionSilent = (nextEnabled: boolean) => {
     const cur = untracked(practiceSettings) ?? loadPracticeSettings();
     if (!cur) return;
-    savePracticeConfig({ ...cur.config, companion_enabled: nextEnabled });
+    savePracticeConfig({ ...cur.config, companionEnabled: nextEnabled });
   };
   const companionTooltip = computed(() => {
     if (!companionEnabled()) return t("training.practice.companion.off");

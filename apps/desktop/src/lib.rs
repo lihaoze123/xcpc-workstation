@@ -24,47 +24,68 @@ pub use crate::types::{CliStatusJs, WebviewSandboxStatusJs};
 pub use xcpc_app::{
     AboutInfoJs, AchievementStateJs, AchievementSummaryJs, AchievementTierUnlockJs, ActionResult,
     AddedTestResultJs, AdoptSolutionResultJs, AggregatedRepoPluginJs, AppPrefsJs, AssetReferenceJs,
-    BatchDeleteItemJs, BatchDeleteResultJs, BatchExportRequestJs, BatchItemResultJs,
-    BatchMutationResultJs, BatchStartResultJs, BatchTaskEventJs, BatchTaskItemJs,
-    BatchTaskSnapshotJs, BindContestReportJs, BindContestResultJs, BindProblemResultJs,
-    BoundProblemJs, BoundSheetSectionRefJs, CleanUnusedAssetsResultJs, ColdStartSnapshotJs,
-    ConfigFileIssueJs, ContestBindingJs, ContestBindingProblemJs, ContestBindingViewJs,
+    AuditPolicyResultJs, AuditRiskFlagJs, BatchDeleteItemJs, BatchDeleteResultJs,
+    BatchExportRequestJs, BatchItemResultJs, BatchMutationResultJs, BatchStartResultJs,
+    BatchTaskEventJs, BatchTaskItemJs, BatchTaskSnapshotJs, BenchDetailJs, BenchDetailResultJs,
+    BenchSampleJs, BenchSiblingJs, BenchSourceJs, BindContestReportJs, BindContestResultJs,
+    BindProblemResultJs, BoundProblemJs, BoundSheetSectionRefJs, CleanUnusedAssetsResultJs,
+    ColdStartSnapshotJs, CompanionEventJs, CompanionPortStatusJs, CompanionProblemJs,
+    CompanionStatusJs, CompileDefaultsJs, CompileDefaultsResultJs, CompileDiagnosticJs,
+    CompileFailureJs, ConfigFileIssueJs, ContestAuditReportJs, ContestAuditResultJs,
+    ContestAuditSummaryJs, ContestBindingJs, ContestBindingProblemJs, ContestBindingViewJs,
     ContestCalendarItemJs, ContestDetailJs, ContestItemDetailJs, ContestMetaPatchJs,
-    ContestStatsJs, CorePlatformDisplayInfoJs, CreateProblemFromUrlResultJs,
+    ContestProblemRefJs, ContestStatsJs, CorePlatformDisplayInfoJs, CreateProblemFromUrlResultJs,
     CreateWorkspaceSheetRequestJs, DerivedContestJs, DetectedCompilerJs, DialogLabelsJs,
-    DifficultyDistributionJs, DifficultySpecJs, DifficultyTierSpecJs, ExportBookStatusJs,
-    ExportOjResultJs, ExportPluginResultJs, FreezeResultJs, FuzzyHitJs, GroupSummaryJs,
-    HeatmapCellJs, ImportContestUpsolveDataJs, ImportContestUpsolveResultJs, InstallPluginResultJs,
-    JsonReportResultJs, LimitsJs, LocalizedTextJs, ManualLogRequestJs, ManualLogResultJs,
+    DifficultyDistributionJs, DifficultySpecJs, DifficultyTierSpecJs, EditorFileReportJs,
+    EditorSetupReportJs, EditorSetupResultJs, EnvCheckItemJs, EnvDoctorReportJs, EnvDoctorResultJs,
+    ExportBookStatusJs, ExportOjResultJs, ExportPluginResultJs, ExternalContestReportJs,
+    ExternalContestReportResultJs, ExternalFirstFailureJs, ExternalProblemReportJs,
+    ExternalProblemReportResultJs, ExternalSubmissionResultJs, FreezeResultJs, FuzzyHitJs,
+    GroupSummaryJs, HeatmapCellJs, ImportContestUpsolveDataJs, ImportContestUpsolveResultJs,
+    InstallPluginResultJs, JsonReportResultJs, LimitsJs, LocalPracticeEntryJs, LocalPracticeListJs,
+    LocalPracticeListResultJs, LocalizedTextJs, ManualLogRequestJs, ManualLogResultJs,
     MarkdownSpanJs, MatchedProblemRefJs, MatchedSnippetRefJs, NewlyUnlockedAchievementJs,
-    NextLevelGapJs, NormalizeDirtyResultJs, OjMetaSpecJs, OjPlatformMetadataJs,
-    OjPlatformsMetadataResultJs, OjWebLoginSpecJs, OverridePatchJs, PackageBuildStatusJs,
-    PackageCreateResultJs, PackageFileContentJs, PackageInitResultJs, PackageInspectionResultJs,
-    PackageWarningJs, PdfFreshnessJs, PickedFolder, PickedPathsJs, PlatformAccountMetricJs,
-    PlatformDisplayTableResultJs, PlatformRatingSeriesJs, PlatformSyncReportJs,
-    PluginCredentialFieldJs, PluginKvResultJs, PluginPickFileResultJs, PluginPickFilesResultJs,
-    PluginPickedFileJs, PluginRenderPngResultJs, PluginRepoCatalogJs, PluginRepoConfigJs,
-    PluginSummaryJs, PluginUiHtmlJs, PluginWatchEventJs, PluginWorkspaceResultJs,
-    PluginsOverviewJs, PolygonImportResultJs, PracticeBoardProblemJs, PracticeContestGroupJs,
-    PracticeCustomGroupJs, PracticeGroupsEditJs, PracticeGroupsResultJs, PracticeLogItemJs,
-    PracticeViewJs, PracticeVpGroupJs, PracticeVpSessionJs, PreviewDiagnostic, PreviewLayer,
-    PreviewPage, PreviewRequest, PreviewResult, PreviewStart, PreviewView, ProblemAssetJs,
-    ProblemDetailJs, ProblemMetaPatchJs, ProblemSearchQuery, ProblemSheetItemInputJs,
-    ProblemSheetItemStateJs, ProblemSheetSectionInputJs, ProblemSheetSectionStateJs,
-    ProblemSheetStateJs, ProblemSourceJs, ProblemSummaryJs, ProgressionPresetOptionJs,
-    RatingPointJs, RatingSpecJs, RatingTierSpecJs, RecentContestProblemJs, RecentOfficialContestJs,
-    RecentOfficialContestsResultJs, RecommendedProblemJs, RepoCatalogResultJs, RepoFetchErrorJs,
-    RepoPluginEntryJs, RepoPluginPermissionJs, ResolvedProblemUrlJs, SamplePairJs,
-    SavePackageFileResultJs, SaveReportResultJs, SaveResult, SheetAttributionJs,
-    SkillDomainStateJs, SkillNodeStateJs, SkillTreeSummaryJs, SubmissionViewRowJs,
-    SubmissionsPageJs, SyncReportJs, TagCountJs, TagStatJs, TestCasePreviewJs, ThemeColorEntryJs,
-    ThemeOverridesJs, ToggleSheetItemAcRequestJs, ToolchainStatusJs, TraceExportResultJs,
-    TraceStatusJs, TrainingContestBindingResultJs, TrainingContestsResultJs, TrainingDashboardJs,
-    TrainingDashboardResultJs, TrainingKpiJs, TrainingPracticeResultJs, TrainingProblemSourceJs,
-    TrainingProgressionJs, TrainingProgressionResultJs, TrainingSubmissionsQueryJs,
-    TrainingSubmissionsResultJs, UnfreezeDiffResultJs, UnfreezeProblemDiffJs, VerifyPluginResultJs,
-    WatchEventJs, WebFetchRequestJs, WorkspaceBacklogItemJs, WorkspaceContest, WorkspaceFacets,
-    WorkspaceFile, WorkspaceInfo, WorkspaceItem, WorkspaceProblem,
+    NextLevelGapJs, NormalizeDirtyResultJs, OfficialRepoMirrorConfigJs, OfficialRepoMirrorResultJs,
+    OjMetaSpecJs, OjPlatformMetadataJs, OjPlatformsMetadataResultJs, OjWebLoginSpecJs,
+    OverridePatchJs, PackageBuildStatusJs, PackageCreateResultJs, PackageFileContentJs,
+    PackageInitResultJs, PackageInspectionResultJs, PackageWarningJs, PchBuildActionResultJs,
+    PchBuildResultJs, PchCleanActionResultJs, PchCleanResultJs, PchMetaJs, PdfFreshnessJs,
+    PickedFolder, PickedPathsJs, PlatformAccountMetricJs, PlatformDisplayTableResultJs,
+    PlatformRatingSeriesJs, PlatformSyncReportJs, PluginCredentialFieldJs, PluginKvResultJs,
+    PluginPickFileResultJs, PluginPickFilesResultJs, PluginPickedFileJs, PluginRenderPngResultJs,
+    PluginRepoCatalogJs, PluginRepoConfigJs, PluginSummaryJs, PluginUiHtmlJs, PluginWatchEventJs,
+    PluginWorkspaceResultJs, PluginsOverviewJs, PolygonImportResultJs, PracticeBoardProblemJs,
+    PracticeBundleDataJs, PracticeBundleResultJs, PracticeCaseResultJs, PracticeConfigJs,
+    PracticeContestGroupJs, PracticeCounterexampleJs, PracticeCustomGroupJs, PracticeDiffLineJs,
+    PracticeGroupsEditJs, PracticeGroupsResultJs, PracticeLogItemJs, PracticeMarkResultJs,
+    PracticeMetaJs, PracticeMetaPatchJs, PracticeMetaResultJs, PracticeNewDataJs,
+    PracticeNewResultJs, PracticeOpenEditorResultJs, PracticeOpenRequestJs,
+    PracticePathPreviewEntryJs, PracticePathPreviewReportJs, PracticePathPreviewRequestJs,
+    PracticePathPreviewResultJs, PracticeRunReportJs, PracticeRunResultJs,
+    PracticeSettingsResultJs, PracticeSettingsViewJs, PracticeSourceFilePreviewJs,
+    PracticeSourcePreviewJs, PracticeSourcePreviewResultJs, PracticeStressOptionsJs,
+    PracticeStressReportJs, PracticeStressResultJs, PracticeViewJs, PracticeVpGroupJs,
+    PracticeVpSessionJs, PreviewDiagnostic, PreviewLayer, PreviewPage, PreviewRequest,
+    PreviewResult, PreviewStart, PreviewView, ProblemAssetJs, ProblemAuditRowJs, ProblemDetailJs,
+    ProblemMetaPatchJs, ProblemSearchQuery, ProblemSheetItemInputJs, ProblemSheetItemStateJs,
+    ProblemSheetSectionInputJs, ProblemSheetSectionStateJs, ProblemSheetStateJs, ProblemSourceJs,
+    ProblemSummaryJs, ProgressionPresetOptionJs, RatingPointJs, RatingSpecJs, RatingTierSpecJs,
+    RecentContestProblemJs, RecentOfficialContestJs, RecentOfficialContestsResultJs,
+    RecommendedProblemJs, RepoCatalogResultJs, RepoFetchErrorJs, RepoPluginEntryJs,
+    RepoPluginPermissionJs, ResolvedProblemUrlJs, SamplePairJs, SanitizerFindingJs,
+    SanitizerReportJs, SanitizerReportResultJs, SanitizerTargetResultJs, SavePackageFileResultJs,
+    SaveReportResultJs, SaveResult, SheetAttributionJs, SkillDomainStateJs, SkillNodeStateJs,
+    SkillTreeSummaryJs, SubmissionViewRowJs, SubmissionsPageJs, SyncReportJs, TagCountJs,
+    TagStatJs, TestCasePreviewJs, ThemeColorEntryJs, ThemeOverridesJs, ToggleSheetItemAcRequestJs,
+    ToolchainStatusJs, TraceExportResultJs, TraceStatusJs, TrainingContestBindingResultJs,
+    TrainingContestsResultJs, TrainingDashboardJs, TrainingDashboardResultJs, TrainingKpiJs,
+    TrainingPracticeResultJs, TrainingProblemSourceJs, TrainingProgressionJs,
+    TrainingProgressionResultJs, TrainingSubmissionsQueryJs, TrainingSubmissionsResultJs,
+    UnfreezeDiffResultJs, UnfreezeProblemDiffJs, UnmatchedExternalFileJs, VerifyPluginResultJs,
+    WatchEventJs, WebFetchRequestJs, WorkspaceBacklogItemJs, WorkspaceContest,
+    WorkspaceExtensionPluginJs, WorkspaceExtensionRepoJs, WorkspaceFacets, WorkspaceFile,
+    WorkspaceInfo, WorkspaceItem, WorkspaceMissingExtensionsJs, WorkspaceMissingExtensionsResultJs,
+    WorkspaceProblem, WorkspaceProfileResultJs, WorkspaceProfileStatusJs,
 };
 
 /// The crate's UI set (`nsh.json` `"rust"`).
@@ -315,17 +336,17 @@ impl Preview {
     }
 
     /// Status of workspace portable personal config (`.xcpc/`) for the active workspace.
-    pub fn workspace_profile_status(&self) -> JsonReportResultJs {
+    pub fn workspace_profile_status(&self) -> WorkspaceProfileResultJs {
         self.app.workspace_profile_status()
     }
 
     /// Enables or disables saving portable personal config in the active workspace's `.xcpc/`.
-    pub fn set_workspace_profile_enabled(&self, enabled: bool) -> JsonReportResultJs {
+    pub fn set_workspace_profile_enabled(&self, enabled: bool) -> WorkspaceProfileResultJs {
         self.app.set_workspace_profile_enabled(enabled)
     }
 
     /// Compares `.xcpc/profile.toml`'s `[extensions]` against locally installed extensions.
-    pub fn workspace_missing_extensions(&self) -> JsonReportResultJs {
+    pub fn workspace_missing_extensions(&self) -> WorkspaceMissingExtensionsResultJs {
         self.app.workspace_missing_extensions()
     }
 
@@ -1069,7 +1090,7 @@ impl Preview {
         default_cpp_std: Option<String>,
         define_local: bool,
         extra_flags_raw: String,
-    ) -> JsonReportResultJs {
+    ) -> CompileDefaultsResultJs {
         self.app
             .set_compile_defaults(default_cpp_std, define_local, extra_flags_raw)
     }
@@ -1081,12 +1102,12 @@ impl Preview {
         this: Instance<Self>,
         target_dir: Option<String>,
         companion_port: Option<u32>,
-    ) -> JsonReportResultJs {
+    ) -> EnvDoctorResultJs {
         bridge::polygon::env_doctor_async(this, target_dir, companion_port).await
     }
 
     /// Builds (or rebuilds when `force` is true) the active compiler's PCH off the UI thread.
-    pub async fn env_pch_build_async(this: Instance<Self>, force: bool) -> JsonReportResultJs {
+    pub async fn env_pch_build_async(this: Instance<Self>, force: bool) -> PchBuildActionResultJs {
         bridge::polygon::env_pch_build_async(this, force).await
     }
 
@@ -1094,7 +1115,7 @@ impl Preview {
     pub async fn env_pch_clean_async(
         this: Instance<Self>,
         fingerprint: Option<String>,
-    ) -> JsonReportResultJs {
+    ) -> PchCleanActionResultJs {
         bridge::polygon::env_pch_clean_async(this, fingerprint).await
     }
 
@@ -1103,7 +1124,7 @@ impl Preview {
         this: Instance<Self>,
         target_dir: Option<String>,
         editor: Option<String>,
-    ) -> JsonReportResultJs {
+    ) -> EditorSetupResultJs {
         bridge::polygon::env_setup_async(this, target_dir, editor).await
     }
 
@@ -1487,18 +1508,18 @@ impl Preview {
     // ---- Phase 3D: Sanitizer, external trial run, adopt & contest readiness audit ------
 
     /// Loads the latest isolated sanitizer report (`build/problems/<slug>/sanitizer-report.json`),
-    /// returning `ok: true, reportJson: null` when no sanitizer run has been recorded yet.
-    pub fn load_sanitizer_report(&self, slug: String) -> JsonReportResultJs {
+    /// returning `ok: true, report: null` when no sanitizer run has been recorded yet.
+    pub fn load_sanitizer_report(&self, slug: String) -> SanitizerReportResultJs {
         self.app.load_sanitizer_report(slug)
     }
 
-    /// Runs ASan/UBSan check on `slug` off the UI thread and returns the serialized `SanitizerReport`.
+    /// Runs ASan/UBSan check on `slug` off the UI thread and returns the typed `SanitizerReportJs`.
     pub async fn sanitize_problem(
         this: Instance<Self>,
         slug: String,
         tests: Option<Vec<String>>,
         solutions: Option<Vec<String>>,
-    ) -> JsonReportResultJs {
+    ) -> SanitizerReportResultJs {
         bridge::polygon::sanitize_problem(this, slug, tests, solutions).await
     }
 
@@ -1519,24 +1540,24 @@ impl Preview {
     }
 
     /// Zero-pollution trial run of external `.cpp` files against `slug` off the UI thread.
-    /// Returns serialized `ExternalProblemReport` in `reportJson` and Markdown in `markdown`.
+    /// Returns typed `ExternalProblemReportJs` in `report` and Markdown in `markdown`.
     pub async fn run_external_problem_solutions(
         this: Instance<Self>,
         slug: String,
         files: Vec<String>,
         auto_build: bool,
-    ) -> JsonReportResultJs {
+    ) -> ExternalProblemReportResultJs {
         bridge::polygon::run_external_problem_solutions(this, slug, files, auto_build).await
     }
 
     /// Zero-pollution trial run of a single-directory or multi-tester directory against `contestId`
-    /// off the UI thread. Returns serialized `ExternalContestReport` + rendered Markdown.
+    /// off the UI thread. Returns typed `ExternalContestReportJs` + rendered Markdown.
     pub async fn run_external_contest_solutions(
         this: Instance<Self>,
         contest_id: String,
         dir: String,
         auto_build: bool,
-    ) -> JsonReportResultJs {
+    ) -> ExternalContestReportResultJs {
         bridge::polygon::run_external_contest_solutions(this, contest_id, dir, auto_build).await
     }
 
@@ -1556,9 +1577,9 @@ impl Preview {
     }
 
     /// Performs a read-only contest readiness audit across all problems in `contestId` off the
-    /// UI thread (populating `xcpc-lint` counts per problem), returning serialized
-    /// `ContestAuditReport` + rendered Markdown.
-    pub async fn audit_contest(this: Instance<Self>, contest_id: String) -> JsonReportResultJs {
+    /// UI thread (populating `xcpc-lint` counts per problem), returning typed
+    /// `ContestAuditReportJs` + rendered Markdown.
+    pub async fn audit_contest(this: Instance<Self>, contest_id: String) -> ContestAuditResultJs {
         bridge::polygon::audit_contest(this, contest_id).await
     }
 
@@ -1684,7 +1705,7 @@ impl Preview {
     }
 
     /// Returns the official plugin repository mirror configuration and effective mirror URL.
-    pub fn get_official_plugin_repo_mirror(&self) -> JsonReportResultJs {
+    pub fn get_official_plugin_repo_mirror(&self) -> OfficialRepoMirrorResultJs {
         self.app.get_official_plugin_repo_mirror()
     }
 
@@ -1693,7 +1714,7 @@ impl Preview {
         &self,
         mirror_url: Option<String>,
         prefer_mirror: bool,
-    ) -> JsonReportResultJs {
+    ) -> OfficialRepoMirrorResultJs {
         self.app
             .set_official_plugin_repo_mirror(mirror_url, prefer_mirror)
     }
@@ -2037,56 +2058,56 @@ impl Preview {
     // ---- Phase 11C: practice workbench & Competitive Companion receiver ---------------
 
     /// 设置 → 做题: `{ config, root }`.
-    pub fn practice_settings(&self) -> JsonReportResultJs {
+    pub fn practice_settings(&self) -> PracticeSettingsResultJs {
         self.app.practice_settings()
     }
 
-    /// Saves the practice settings (`PracticeConfig` JSON) and re-syncs the receiver.
-    pub fn set_practice_settings(&self, json: String) -> JsonReportResultJs {
-        self.app.set_practice_settings(json)
+    /// Saves the practice settings (`PracticeConfigJs`) and re-syncs the receiver.
+    pub fn set_practice_settings(&self, config: PracticeConfigJs) -> PracticeSettingsResultJs {
+        self.app.set_practice_settings(config)
     }
 
     /// Starts / stops the receiver to match the settings; `{ running, ports }`.
-    pub fn companion_sync(&self) -> JsonReportResultJs {
-        match serde_json::to_string(&self.app.companion_sync()) {
-            Ok(json) => xcpc_app::JsonReportResultJs::ok(Some(json), None),
-            Err(e) => JsonReportResultJs::err("internal", e.to_string()),
-        }
+    pub fn companion_sync(&self) -> CompanionStatusJs {
+        self.app.companion_sync()
     }
 
-    /// Long-polls the receiver's next event (JSON), or `null` after ~25 s of quiet.
-    pub async fn next_companion_event(this: Instance<Self>) -> Option<String> {
+    /// Long-polls the receiver's next event, or `null` after ~25 s of quiet.
+    pub async fn next_companion_event(this: Instance<Self>) -> Option<CompanionEventJs> {
         bridge::practice::next_companion_event(this).await
     }
 
     /// 训练 → 做题 → 本地: `{ root, problems }`.
-    pub fn practice_local_list(&self) -> JsonReportResultJs {
+    pub fn practice_local_list(&self) -> LocalPracticeListResultJs {
         self.app.practice_local_list()
     }
 
     /// Opens (creating on first use) a practice directory: `{ target, title?, url? }`.
-    pub fn practice_open(&self, req_json: String) -> JsonReportResultJs {
-        self.app.practice_open(req_json)
+    pub fn practice_open(&self, req: PracticeOpenRequestJs) -> BenchDetailResultJs {
+        self.app.practice_open(req)
     }
 
     /// The workbench's detail for one directory.
-    pub fn practice_detail(&self, dir: String) -> JsonReportResultJs {
+    pub fn practice_detail(&self, dir: String) -> BenchDetailResultJs {
         self.app.practice_detail(dir)
     }
 
     /// Read-only source preview (capped at 128 KiB) for a practice problem directory.
-    pub fn practice_read_source(&self, dir: String) -> JsonReportResultJs {
+    pub fn practice_read_source(&self, dir: String) -> PracticeSourcePreviewResultJs {
         self.app.practice_read_source(dir)
     }
 
-    /// 「添加题目」: a problem link or a title → `{ dir, log_key }` (folder made, recorded as 待做).
-    pub fn practice_new(&self, input: String) -> JsonReportResultJs {
+    /// 「添加题目」: a problem link or a title → `{ dir, logKey }` (folder made, recorded as 待做).
+    pub fn practice_new(&self, input: String) -> PracticeNewResultJs {
         self.app.practice_new(input)
     }
 
     /// Previews contest / single / VP path templates, source filename, and platform aliases.
-    pub fn practice_path_preview(&self, req_json: String) -> JsonReportResultJs {
-        self.app.practice_path_preview(req_json)
+    pub fn practice_path_preview(
+        &self,
+        req: PracticePathPreviewRequestJs,
+    ) -> PracticePathPreviewResultJs {
+        self.app.practice_path_preview(req)
     }
 
     /// Writes a sample (`name` null → next `NN`); returns the refreshed detail.
@@ -2096,18 +2117,22 @@ impl Preview {
         name: Option<String>,
         input: String,
         expected: String,
-    ) -> JsonReportResultJs {
+    ) -> BenchDetailResultJs {
         self.app.practice_save_sample(dir, name, input, expected)
     }
 
     /// Deletes a sample; returns the refreshed detail.
-    pub fn practice_delete_sample(&self, dir: String, name: String) -> JsonReportResultJs {
+    pub fn practice_delete_sample(&self, dir: String, name: String) -> BenchDetailResultJs {
         self.app.practice_delete_sample(dir, name)
     }
 
-    /// Patches `meta.toml` (`checker`, limits, `elapsed_seconds`).
-    pub fn practice_update_meta(&self, dir: String, patch_json: String) -> JsonReportResultJs {
-        self.app.practice_update_meta(dir, patch_json)
+    /// Patches `meta.toml` (`checker`, limits, `elapsedSeconds`).
+    pub fn practice_update_meta(
+        &self,
+        dir: String,
+        patch: PracticeMetaPatchJs,
+    ) -> PracticeMetaResultJs {
+        self.app.practice_update_meta(dir, patch)
     }
 
     /// `main.cpp`'s modification stamp (`""` when missing).
@@ -2126,7 +2151,7 @@ impl Preview {
     }
 
     /// Atomically scaffolds missing `stress/brute.cpp` and `stress/gen.cpp` starter files.
-    pub fn practice_stress_init(&self, dir: String) -> JsonReportResultJs {
+    pub fn practice_stress_init(&self, dir: String) -> BenchDetailResultJs {
         self.app.practice_stress_init(dir)
     }
 
@@ -2136,7 +2161,7 @@ impl Preview {
         dir: String,
         input: String,
         expected: String,
-    ) -> JsonReportResultJs {
+    ) -> BenchDetailResultJs {
         self.app.practice_save_stress_sample(dir, input, expected)
     }
 
@@ -2144,34 +2169,41 @@ impl Preview {
     pub async fn practice_stress_async(
         this: Instance<Self>,
         dir: String,
-        opts_json: Option<String>,
-    ) -> JsonReportResultJs {
-        bridge::practice::practice_stress_async(this, dir, opts_json).await
+        opts: Option<PracticeStressOptionsJs>,
+    ) -> PracticeStressResultJs {
+        bridge::practice::practice_stress_async(this, dir, opts).await
     }
 
     /// 复制代码 off the UI thread: `main.cpp` as one file, expanding the snippets it uses and
-    /// compiling once to make sure (`{ code, all_snippets, snippets }`).
-    pub async fn practice_bundle_async(this: Instance<Self>, dir: String) -> JsonReportResultJs {
+    /// compiling once to make sure (`{ code, allSnippets, snippets }`).
+    pub async fn practice_bundle_async(
+        this: Instance<Self>,
+        dir: String,
+    ) -> PracticeBundleResultJs {
         bridge::practice::practice_bundle_async(this, dir).await
     }
 
     /// Opens `main.cpp` (or `file`) in the configured external editor.
-    pub fn practice_open_editor(&self, dir: String, file: Option<String>) -> JsonReportResultJs {
+    pub fn practice_open_editor(
+        &self,
+        dir: String,
+        file: Option<String>,
+    ) -> PracticeOpenEditorResultJs {
         self.app.practice_open_editor(dir, file)
     }
 
     /// Records the problem status (`todo` / `attempted` / `ac`) in 做题.
-    pub fn practice_mark(&self, dir: String, status: String) -> JsonReportResultJs {
+    pub fn practice_mark(&self, dir: String, status: String) -> PracticeMarkResultJs {
         self.app.practice_mark(dir, status)
     }
 
     /// Opens the `main.cpp` template file in the editor (creating it from the current one).
-    pub fn practice_template_edit(&self) -> JsonReportResultJs {
+    pub fn practice_template_edit(&self) -> PracticeOpenEditorResultJs {
         self.app.practice_template_edit()
     }
 
     /// Goes back to the built-in `main.cpp` template; returns the refreshed settings.
-    pub fn practice_template_reset(&self) -> JsonReportResultJs {
+    pub fn practice_template_reset(&self) -> PracticeSettingsResultJs {
         self.app.practice_template_reset()
     }
 
@@ -2180,7 +2212,7 @@ impl Preview {
         this: Instance<Self>,
         dir: String,
         sanitize: bool,
-    ) -> JsonReportResultJs {
+    ) -> PracticeRunResultJs {
         bridge::practice::practice_run_async(this, dir, sanitize).await
     }
 

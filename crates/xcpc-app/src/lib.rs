@@ -9,6 +9,7 @@ pub mod cache;
 pub mod cli_install;
 pub mod clipboard;
 pub mod companion;
+pub mod env_settings_types;
 pub mod file_transfer;
 #[cfg(feature = "vello-preview")]
 pub mod gpu_docs;
@@ -19,6 +20,7 @@ pub mod packages;
 pub mod plugins;
 pub mod practice;
 pub mod practice_bench;
+pub mod practice_types;
 pub mod prefs;
 pub mod publish;
 pub mod snapshot;
@@ -41,6 +43,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use xcpc_storage::Workspace;
 
 pub use crate::cache::{CancelToken, LayerKind, PIXELS, PixelCache, RgbaPixels};
+pub use crate::env_settings_types::*;
+pub use crate::practice_types::*;
 pub use crate::state::{State, WatchSession};
 pub use crate::theme_config::{
     ALLOWED_THEME_PRESETS, STARTER_THEME_TOML, ThemeColorEntryJs, ThemeOverridesJs,
@@ -617,17 +621,17 @@ impl AppController {
     }
 
     /// Reports portable workspace config (`.xcpc/`) status for the active workspace.
-    pub fn workspace_profile_status(&self) -> JsonReportResultJs {
+    pub fn workspace_profile_status(&self) -> WorkspaceProfileResultJs {
         self.state.workspace_profile_status()
     }
 
     /// Enables or disables saving personal config into the active workspace's `.xcpc/` directory.
-    pub fn set_workspace_profile_enabled(&self, enabled: bool) -> JsonReportResultJs {
+    pub fn set_workspace_profile_enabled(&self, enabled: bool) -> WorkspaceProfileResultJs {
         self.state.set_workspace_profile_enabled(enabled)
     }
 
     /// Reports missing plugin repos and external plugins declared in `.xcpc/profile.toml`.
-    pub fn workspace_missing_extensions(&self) -> JsonReportResultJs {
+    pub fn workspace_missing_extensions(&self) -> WorkspaceMissingExtensionsResultJs {
         self.state.workspace_missing_extensions()
     }
 
@@ -1073,7 +1077,7 @@ impl AppController {
         default_cpp_std: Option<String>,
         define_local: bool,
         extra_flags_raw: String,
-    ) -> JsonReportResultJs {
+    ) -> CompileDefaultsResultJs {
         self.state
             .set_compile_defaults(default_cpp_std, define_local, extra_flags_raw)
     }
@@ -1086,17 +1090,17 @@ impl AppController {
         &self,
         target_dir: Option<String>,
         companion_port: Option<u16>,
-    ) -> JsonReportResultJs {
+    ) -> EnvDoctorResultJs {
         self.state.env_doctor(target_dir, companion_port)
     }
 
     /// Builds (or returns cached) `bits/stdc++.h.gch` for the active compiler.
-    pub fn env_pch_build(&self, force: bool) -> JsonReportResultJs {
+    pub fn env_pch_build(&self, force: bool) -> PchBuildActionResultJs {
         self.state.env_pch_build(force)
     }
 
     /// Removes one PCH cache entry (when `fingerprint` is provided) or all cached PCH entries.
-    pub fn env_pch_clean(&self, fingerprint: Option<String>) -> JsonReportResultJs {
+    pub fn env_pch_clean(&self, fingerprint: Option<String>) -> PchCleanActionResultJs {
         self.state.env_pch_clean(fingerprint)
     }
 
@@ -1106,7 +1110,7 @@ impl AppController {
         &self,
         target_dir: Option<String>,
         editor: Option<String>,
-    ) -> JsonReportResultJs {
+    ) -> EditorSetupResultJs {
         self.state.env_setup(target_dir, editor)
     }
 
@@ -1503,8 +1507,8 @@ impl AppController {
     // ---- Phase 3D: Sanitizer, external trial run, adopt & contest readiness audit ------
 
     /// Loads the latest isolated sanitizer report (`build/problems/<slug>/sanitizer-report.json`),
-    /// returning `ok: true, reportJson: null` when no sanitizer run has been recorded yet.
-    pub fn load_sanitizer_report(&self, slug: String) -> JsonReportResultJs {
+    /// returning `ok: true, report: undefined` when no sanitizer run has been recorded yet.
+    pub fn load_sanitizer_report(&self, slug: String) -> SanitizerReportResultJs {
         self.state.load_sanitizer_report(&slug)
     }
 
@@ -1600,7 +1604,7 @@ impl AppController {
         self.state.restore_official_plugin_repo()
     }
 
-    pub fn get_official_plugin_repo_mirror(&self) -> JsonReportResultJs {
+    pub fn get_official_plugin_repo_mirror(&self) -> OfficialRepoMirrorResultJs {
         self.state.get_official_plugin_repo_mirror()
     }
 
@@ -1608,7 +1612,7 @@ impl AppController {
         &self,
         mirror_url: Option<String>,
         prefer_mirror: bool,
-    ) -> JsonReportResultJs {
+    ) -> OfficialRepoMirrorResultJs {
         self.state
             .set_official_plugin_repo_mirror(mirror_url, prefer_mirror)
     }
@@ -1898,13 +1902,13 @@ impl AppController {
     // ---- Phase 11C: practice workbench & Competitive Companion receiver ------------------
 
     /// 设置 → 做题: the practice settings and the effective root.
-    pub fn practice_settings(&self) -> JsonReportResultJs {
+    pub fn practice_settings(&self) -> PracticeSettingsResultJs {
         self.state.practice_settings()
     }
 
     /// Saves the practice settings and starts / stops the receiver to match.
-    pub fn set_practice_settings(&self, json: String) -> JsonReportResultJs {
-        let res = self.state.set_practice_settings(&json);
+    pub fn set_practice_settings(&self, config: PracticeConfigJs) -> PracticeSettingsResultJs {
+        let res = self.state.set_practice_settings(config);
         if res.ok {
             self.state.companion_sync();
         }
@@ -1912,28 +1916,31 @@ impl AppController {
     }
 
     /// The receiver's status after matching it to the saved settings.
-    pub fn companion_sync(&self) -> crate::companion::CompanionStatus {
-        self.state.companion_sync()
+    pub fn companion_sync(&self) -> CompanionStatusJs {
+        CompanionStatusJs::from(self.state.companion_sync())
     }
 
-    pub fn practice_local_list(&self) -> JsonReportResultJs {
+    pub fn practice_local_list(&self) -> LocalPracticeListResultJs {
         self.state.practice_local_list()
     }
 
-    pub fn practice_open(&self, req_json: String) -> JsonReportResultJs {
-        self.state.practice_open(&req_json)
+    pub fn practice_open(&self, req: PracticeOpenRequestJs) -> BenchDetailResultJs {
+        self.state.practice_open(req)
     }
 
-    pub fn practice_detail(&self, dir: String) -> JsonReportResultJs {
+    pub fn practice_detail(&self, dir: String) -> BenchDetailResultJs {
         self.state.practice_detail(&dir)
     }
 
-    pub fn practice_new(&self, input: String) -> JsonReportResultJs {
+    pub fn practice_new(&self, input: String) -> PracticeNewResultJs {
         self.state.practice_new(&input)
     }
 
-    pub fn practice_path_preview(&self, req_json: String) -> JsonReportResultJs {
-        self.state.practice_path_preview(&req_json)
+    pub fn practice_path_preview(
+        &self,
+        req: PracticePathPreviewRequestJs,
+    ) -> PracticePathPreviewResultJs {
+        self.state.practice_path_preview(req)
     }
 
     pub fn practice_save_sample(
@@ -1942,17 +1949,21 @@ impl AppController {
         name: Option<String>,
         input: String,
         expected: String,
-    ) -> JsonReportResultJs {
+    ) -> BenchDetailResultJs {
         self.state
             .practice_save_sample(&dir, name.as_deref(), &input, &expected)
     }
 
-    pub fn practice_delete_sample(&self, dir: String, name: String) -> JsonReportResultJs {
+    pub fn practice_delete_sample(&self, dir: String, name: String) -> BenchDetailResultJs {
         self.state.practice_delete_sample(&dir, &name)
     }
 
-    pub fn practice_update_meta(&self, dir: String, patch_json: String) -> JsonReportResultJs {
-        self.state.practice_update_meta(&dir, &patch_json)
+    pub fn practice_update_meta(
+        &self,
+        dir: String,
+        patch: PracticeMetaPatchJs,
+    ) -> PracticeMetaResultJs {
+        self.state.practice_update_meta(&dir, patch)
     }
 
     pub fn practice_source_stamp(&self, dir: String) -> String {
@@ -1967,7 +1978,7 @@ impl AppController {
         self.state.practice_run_progress()
     }
 
-    pub fn practice_stress_init(&self, dir: String) -> JsonReportResultJs {
+    pub fn practice_stress_init(&self, dir: String) -> BenchDetailResultJs {
         self.state.practice_stress_init(&dir)
     }
 
@@ -1976,35 +1987,39 @@ impl AppController {
         dir: String,
         input: String,
         expected: String,
-    ) -> JsonReportResultJs {
+    ) -> BenchDetailResultJs {
         self.state
             .practice_save_stress_sample(&dir, &input, &expected)
     }
 
-    pub fn practice_bundle(&self, dir: String) -> JsonReportResultJs {
+    pub fn practice_bundle(&self, dir: String) -> PracticeBundleResultJs {
         self.state.practice_bundle(&dir)
     }
 
-    pub fn practice_open_editor(&self, dir: String, file: Option<String>) -> JsonReportResultJs {
+    pub fn practice_open_editor(
+        &self,
+        dir: String,
+        file: Option<String>,
+    ) -> PracticeOpenEditorResultJs {
         self.state.practice_open_editor(&dir, file.as_deref())
     }
 
-    pub fn practice_mark(&self, dir: String, status: String) -> JsonReportResultJs {
+    pub fn practice_mark(&self, dir: String, status: String) -> PracticeMarkResultJs {
         self.state.practice_mark(&dir, &status)
     }
 
     /// Opens the `main.cpp` template file in the editor (creating it from the current one).
-    pub fn practice_template_edit(&self) -> JsonReportResultJs {
+    pub fn practice_template_edit(&self) -> PracticeOpenEditorResultJs {
         self.state.practice_template_edit()
     }
 
     /// Goes back to the built-in `main.cpp` template.
-    pub fn practice_template_reset(&self) -> JsonReportResultJs {
+    pub fn practice_template_reset(&self) -> PracticeSettingsResultJs {
         self.state.practice_template_reset()
     }
 
     /// Reads the practice problem's source file for read-only inline preview (128 KiB cap, spec §4.1).
-    pub fn practice_read_source(&self, dir: String) -> JsonReportResultJs {
+    pub fn practice_read_source(&self, dir: String) -> PracticeSourcePreviewResultJs {
         self.state.practice_read_source(&dir)
     }
 

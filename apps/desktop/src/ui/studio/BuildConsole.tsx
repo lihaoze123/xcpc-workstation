@@ -10,8 +10,11 @@ import { batch, cleanup, computed, effect, Scroll, signal, Text, untracked, View
 import { Input, Popover } from "nsh/base";
 import { Menu as DesktopMenu } from "nsh/desktop";
 import type {
+  ExternalProblemReportJs,
+  ExternalSubmissionResultJs,
   PackageBuildStatusJs,
   PackageInspectionResultJs,
+  SanitizerReportJs,
   TestCasePreviewJs,
 } from "xcpc-workstation/native";
 import { ErrorDisplay } from "../ErrorDisplay";
@@ -77,12 +80,7 @@ import {
 } from "./buildLogic";
 import {
   inferAdoptExpect,
-  parseExternalProblemReport,
-  parseSanitizerReport,
   parseStressResult,
-  type ExternalProblemReportData,
-  type ExternalSubmissionResultData,
-  type SanitizerReportData,
   type StressResultData,
 } from "./readinessLogic";
 import {
@@ -527,27 +525,30 @@ export function BuildConsole(props: {
   let matrixRef: ViewRef | undefined;
 
   // Phase 3D: Isolated Sanitizer (UB Check), Stress Testing & External Trial Run state
-  const sanitizerReport = signal<SanitizerReportData | undefined>(undefined);
+  const sanitizerReport = signal<SanitizerReportJs | undefined>(undefined);
   const stressReport = signal<StressResultData | undefined>(undefined);
   const stressPopoverOpen = signal(false);
-  const externalReport = signal<ExternalProblemReportData | undefined>(undefined);
+  const externalReport = signal<ExternalProblemReportJs | undefined>(undefined);
   const externalMarkdown = signal<string | undefined>(undefined);
   const externalRunning = signal(false);
   const externalExported = createTransientFlag(1600);
   const adoptedExternalPaths = signal<Record<string, boolean>>({});
 
   /** This problem's own trial runs plus the contest's tester code (session only, §4.1). */
-  const testerSubs = computed<ExternalSubmissionResultData[]>(() => [
+  const testerSubs = computed<ExternalSubmissionResultJs[]>(() => [
     ...(externalReport()?.submissions ?? []),
     ...(props.contestId ? (testerResults().get(props.problemId) ?? []) : []),
   ]);
   const showTesterColumn = computed(() => testerSubs().some((sub) => !!sub.tester));
 
-  function refreshSanitizerReport(slug: string) {
+  function refreshSanitizerReport(slug: string): SanitizerReportJs | undefined {
     const res = preview.loadSanitizerReport(slug);
     if (res.ok) {
-      sanitizerReport.set(parseSanitizerReport(res.reportJson));
+      const report = res.report ?? undefined;
+      sanitizerReport.set(report);
+      return report;
     }
+    return undefined;
   }
 
   // Reset per-problem state when switching problems
@@ -705,19 +706,16 @@ export function BuildConsole(props: {
           if (next.reportJson && next.slug === untracked(() => props.problemId)) {
             if (next.mode === "sanitize") {
               liveCells.set([]);
-              const san = parseSanitizerReport(next.reportJson);
-              if (san) {
-                sanitizerReport.set(san);
-                if (!next.cancelled && !next.error) {
-                  if (san.status === "passed") {
-                    showToast({ tone: "success", text: t("toast.memoryClean") });
-                  } else if (san.status === "failed") {
-                    showToast({
-                      tone: "issues",
-                      text: t("toast.memoryIssues", { count: Math.max(1, san.findings?.length ?? 0) }),
-                      action: { label: t("toast.view"), run: () => selection.set({ kind: "sanitizer" }) },
-                    });
-                  }
+              const san = refreshSanitizerReport(untracked(() => props.problemId));
+              if (san && !next.cancelled && !next.error) {
+                if (san.status === "passed") {
+                  showToast({ tone: "success", text: t("toast.memoryClean") });
+                } else if (san.status === "failed") {
+                  showToast({
+                    tone: "issues",
+                    text: t("toast.memoryIssues", { count: Math.max(1, san.findings.length) }),
+                    action: { label: t("toast.view"), run: () => selection.set({ kind: "sanitizer" }) },
+                  });
                 }
               }
             } else if (next.mode === "stress") {
@@ -1092,7 +1090,7 @@ export function BuildConsole(props: {
       notice.set({ code: res.code, error: res.error, context: t("build.external.button") });
       return;
     }
-    const parsed = parseExternalProblemReport(res.reportJson);
+    const parsed = res.report ?? undefined;
     externalReport.set(parsed);
     externalMarkdown.set(res.markdown ?? undefined);
     const subs = parsed?.submissions ?? [];
@@ -1126,11 +1124,11 @@ export function BuildConsole(props: {
     externalExported.trigger();
   }
 
-  function adoptExternal(sub: ExternalSubmissionResultData) {
+  function adoptExternal(sub: ExternalSubmissionResultJs) {
     if (props.readOnly) return;
     const res = preview.adoptExternalSolution(
       props.problemId,
-      sub.file_path,
+      sub.filePath,
       null,
       inferAdoptExpect(sub.verdict),
       null,
@@ -1140,7 +1138,7 @@ export function BuildConsole(props: {
       notice.set({ code: res.code, error: res.error, context: t("build.external.adopt") });
       return;
     }
-    adoptedExternalPaths.set({ ...adoptedExternalPaths(), [sub.file_path]: true });
+    adoptedExternalPaths.set({ ...adoptedExternalPaths(), [sub.filePath]: true });
     props.onRefreshPackage();
   }
 
@@ -4339,17 +4337,17 @@ export function BuildConsole(props: {
                       const mainName = () => solutionSpecs().find((sp) => sp.is_main)?.name;
                       return (
                         <View style={{ gap: SPACE[12], maxWidth: 640 }}>
-                          <If when={rep().status === "passed" && (rep().findings?.length ?? 0) === 0}>
+                          <If when={rep().status === "passed" && rep().findings.length === 0}>
                             <Text testID="sanitizer-clean" style={{ fontSize: FONT_SIZE.body }} class="text-secondary-foreground">
                               {t("build.sanitize.noFindings")}
                             </Text>
                           </If>
                           <If when={rep().status === "unsupported"}>
                             <Text style={{ fontSize: FONT_SIZE.body, lineHeight: LINE_HEIGHT.body }} class="text-secondary-foreground">
-                              {rep().unsupported_reason || t("build.sanitize.unsupported")}
+                              {rep().unsupportedReason || t("build.sanitize.unsupported")}
                             </Text>
                           </If>
-                          <Each of={rep().compile_failures ?? []} key={(cf) => `${cf.target}:${cf.source}`}>
+                          <Each of={rep().compileFailures} key={(cf) => `${cf.target}:${cf.sourcePath}`}>
                             {(cf) => (
                               <View style={{ gap: SPACE[6] }}>
                                 <Text style={{ fontSize: FONT_SIZE.body, fontWeight: FONT_WEIGHT.semibold }} class="text-destructive">
@@ -4363,25 +4361,25 @@ export function BuildConsole(props: {
                               </View>
                             )}
                           </Each>
-                          <Each of={rep().findings ?? []} key={(f, i) => `${f.target}:${f.test_index ?? i}:${f.summary}`}>
+                          <Each of={rep().findings} key={(f, i) => `${f.target}:${f.testIndex ?? i}:${f.summary}`}>
                             {(f) => (
                               <View style={{ gap: SPACE[6], paddingBottom: SPACE[4] }}>
                                 <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8], flexWrap: "wrap" }}>
                                   <Text style={{ fontSize: FONT_SIZE.body, fontWeight: FONT_WEIGHT.semibold }} class="text-foreground">
                                     {sanitizerTargetName(f().target, mainName())}
                                   </Text>
-                                  <If when={!!f().test_name}>
+                                  <If when={!!f().testName}>
                                     <Text style={{ fontSize: FONT_SIZE.caption }} class="text-secondary-foreground">
-                                      {f().test_name!}
+                                      {f().testName!}
                                     </Text>
                                   </If>
                                 </View>
                                 <Text style={{ fontSize: FONT_SIZE.body, lineHeight: LINE_HEIGHT.body }} class="text-destructive">
                                   {f().summary}
                                 </Text>
-                                <If when={(f().stack_summary?.length ?? 0) > 0}>
+                                <If when={f().stackSummary.length > 0}>
                                   <View style={{ padding: SPACE[8], borderRadius: RADIUS.sm, gap: SPACE[2] }} class="bg-muted">
-                                    <Each of={f().stack_summary ?? []} key="index">
+                                    <Each of={f().stackSummary} key="index">
                                       {(line) => (
                                         <Text style={{ fontSize: FONT_SIZE.caption, fontFamily: MONO, lineHeight: LINE_HEIGHT.body }} class="text-secondary-foreground">
                                           {line()}
@@ -4624,14 +4622,14 @@ export function BuildConsole(props: {
                       <Text style={{ width: 112, fontSize: FONT_SIZE.caption }} class="text-secondary-foreground">{t("build.external.colRatio")}</Text>
                       <View style={{ width: 28 }} />
                     </View>
-                    <Each of={testerSubs()} key={(s) => `${s.tester ?? ""}:${s.file_path}`}>
+                    <Each of={testerSubs()} key={(s) => `${s.tester ?? ""}:${s.filePath}`}>
                       {(sub, idx) => {
-                        const adopted = () => !!adoptedExternalPaths()[sub().file_path];
+                        const adopted = () => !!adoptedExternalPaths()[sub().filePath];
                         const failText = () => {
-                          if (sub().compile_error) return t("build.sanitize.compileFailed");
-                          const ff = sub().first_failure;
+                          if (sub().compileError) return t("build.sanitize.compileFailed");
+                          const ff = sub().firstFailure;
                           if (!ff) return undefined;
-                          return `${ff.test_name}：${verdictWords(ff.verdict)}${ff.message ? `　${ff.message}` : ""}`;
+                          return `${ff.testName}：${verdictWords(ff.verdict)}${ff.message ? `　${ff.message}` : ""}`;
                         };
                         return (
                           <View
@@ -4644,23 +4642,23 @@ export function BuildConsole(props: {
                               </TruncText>
                             </If>
                             <TruncText style={{ flex: 1, minWidth: 0, fontSize: FONT_SIZE.body, fontFamily: MONO, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-foreground">
-                              {sub().file_name}
+                              {sub().fileName}
                             </TruncText>
                             <Text
                               tooltip={failText() ? tip(failText()!) : undefined}
                               style={{ width: 64, fontSize: FONT_SIZE.body, fontVariant: ["tabular-nums"] }}
                               class={sub().verdict === "AC" ? "text-foreground" : "text-secondary-foreground"}
                             >
-                              {sub().compile_error ? "CE" : sub().verdict}
+                              {sub().compileError ? "CE" : sub().verdict}
                             </Text>
                             <Text style={{ width: 72, fontSize: FONT_SIZE.body, fontVariant: ["tabular-nums"], textAlign: "right" }} class="text-secondary-foreground">
-                              {sub().max_score != null ? `${sub().total_score ?? 0} / ${sub().max_score}` : `${sub().passed_tests} / ${sub().total_tests}`}
+                              {sub().maxScore != null ? `${sub().totalScore ?? 0} / ${sub().maxScore}` : `${sub().passedTests} / ${sub().totalTests}`}
                             </Text>
                             <Text style={{ width: 80, fontSize: FONT_SIZE.body, fontVariant: ["tabular-nums"], textAlign: "right" }} class="text-secondary-foreground">
-                              {`${sub().max_time_ms} ms`}
+                              {`${sub().maxTimeMs} ms`}
                             </Text>
                             <Text style={{ width: 112, fontSize: FONT_SIZE.body }} class="text-secondary-foreground">
-                              {stdRatioWords(sub().ratio_vs_std)}
+                              {stdRatioWords(sub().ratioVsStd)}
                             </Text>
                             <View style={{ width: 28, alignItems: "flex-end" }} class={adopted() ? "" : "opacity-0 group-hover:opacity-100"}>
                               <IconBtn

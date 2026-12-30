@@ -5,7 +5,7 @@
 // + 下方提交记录、笔记时间线与来源。
 
 import { Clipboard, computed, effect, Scroll, signal, Text, View, type JSX } from "nsh";
-import { Preview } from "xcpc-workstation/native";
+import { Preview, type LocalPracticeEntryJs, type PracticeSourcePreviewJs } from "xcpc-workstation/native";
 import { t } from "../i18n";
 import { Icon } from "../Icon";
 import { Btn, Chevron, createTransientFlag, DifficultyDot, FOCUS_RING, IconBtn, tip, TruncText } from "../kit";
@@ -19,7 +19,6 @@ import { practiceLocalRevision } from "../practice/companionStore";
 import { notesEnabled, openNewSnippetModal, openNotes, preview, revision, spaceEnabled } from "../store";
 import { MONO } from "../theme";
 import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, ROW, SPACE, TYPE } from "../tokens";
-import type { PracticeSourcePreview } from "../workspaceProfile";
 import { isEn } from "./locale";
 import type { PracticeEntry } from "./practiceGroups";
 import { problemIdentity } from "./problemIdentity";
@@ -85,17 +84,7 @@ export interface PracticeDetailPaneProps {
   onOpenLibrary?: (problemId: string) => void;
   fetchSubmissions?: (platform: string, problemKey: string) => SubmissionViewRow[];
   /** Test seam for reading local source preview (`practiceReadSource`). */
-  readLocalSource?: (dir: string) => PracticeSourcePreview | null;
-}
-
-interface LocalPracticeSummary {
-  dir: string;
-  log_key: string;
-  sample_count?: number;
-  meta?: {
-    time_limit_ms?: number | null;
-    memory_limit_mb?: number | null;
-  };
+  readLocalSource?: (dir: string) => PracticeSourcePreviewJs | null;
 }
 
 function formatTimeLimit(ms: number | null | undefined): string {
@@ -150,16 +139,15 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
     });
   });
 
-  const localByKey = computed<Map<string, LocalPracticeSummary>>(() => {
+  const localByKey = computed<Map<string, LocalPracticeEntryJs>>(() => {
     revision();
     practiceLocalRevision();
-    const map = new Map<string, LocalPracticeSummary>();
+    const map = new Map<string, LocalPracticeEntryJs>();
     try {
       const res = preview.practiceLocalList?.();
-      if (!res || !res.ok || !res.reportJson) return map;
-      const parsed = JSON.parse(res.reportJson) as { problems?: LocalPracticeSummary[] };
-      for (const item of parsed.problems ?? []) {
-        if (item.log_key) map.set(item.log_key.trim().toLowerCase(), item);
+      if (!res || !res.ok || !res.list) return map;
+      for (const item of res.list.problems) {
+        if (item.logKey) map.set(item.logKey.trim().toLowerCase(), item);
       }
     } catch {
       // Ignore in headless tests without a native bridge.
@@ -167,7 +155,7 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
     return map;
   });
 
-  const localEntry = computed<LocalPracticeSummary | undefined>(() => {
+  const localEntry = computed<LocalPracticeEntryJs | undefined>(() => {
     const e = entry();
     if (!e) return undefined;
     return localByKey().get(e.key.trim().toLowerCase());
@@ -181,7 +169,7 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
     codeExpanded.set(false);
   });
 
-  const localSource = computed<PracticeSourcePreview | null>(() => {
+  const localSource = computed<PracticeSourcePreviewJs | null>(() => {
     revision();
     practiceLocalRevision();
     const dir = localEntry()?.dir;
@@ -192,19 +180,12 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
         return custom && custom.exists && custom.code.trim().length > 0 ? custom : null;
       }
       const res = preview.practiceReadSource?.(dir);
-      if (!res || !res.ok || !res.reportJson) return null;
-      const parsed = JSON.parse(res.reportJson) as Partial<PracticeSourcePreview>;
-      if (!parsed.exists || typeof parsed.code !== "string" || parsed.code.trim().length === 0) {
+      if (!res || !res.ok || !res.preview) return null;
+      const p = res.preview;
+      if (!p.exists || p.code.trim().length === 0) {
         return null;
       }
-      const lines = parsed.code.replace(/\r\n/g, "\n").split("\n");
-      return {
-        exists: true,
-        file_name: parsed.file_name || "main.cpp",
-        code: parsed.code,
-        total_lines: typeof parsed.total_lines === "number" && parsed.total_lines > 0 ? parsed.total_lines : lines.length,
-        truncated: Boolean(parsed.truncated),
-      };
+      return p;
     } catch {
       return null;
     }
@@ -255,10 +236,10 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
 
   const limitsLabel = computed(() => {
     const meta = localEntry()?.meta;
-    return formatLimits(meta?.time_limit_ms, meta?.memory_limit_mb);
+    return formatLimits(meta?.timeLimitMs, meta?.memoryLimitMb);
   });
 
-  const sampleCount = computed(() => localEntry()?.sample_count ?? 0);
+  const sampleCount = computed(() => localEntry()?.sampleCount ?? 0);
 
   const submissions = computed<SubmissionViewRow[]>(() => {
     revision();
@@ -832,7 +813,7 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
                               }}
                               class="text-muted-foreground"
                             >
-                              {src().file_name}
+                              {src().fileName}
                             </Text>
                           </View>
                           <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[4], flexShrink: 0 }}>
@@ -931,7 +912,7 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
                               >
                                 {codeExpanded()
                                   ? t("training.practice.detail.collapseCode")
-                                  : t("training.practice.detail.expandCode", { count: src().total_lines })}
+                                  : t("training.practice.detail.expandCode", { count: src().totalLines })}
                               </Text>
                             </View>
                             <If when={props.onOpenInEditor}>

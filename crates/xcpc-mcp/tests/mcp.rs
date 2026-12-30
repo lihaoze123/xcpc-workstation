@@ -2816,19 +2816,57 @@ fn mcp_contest_audit_policy_flags_and_validation() {
     let app_state = xcpc_app::State::new_with_sources(None, Some(dir.path()), dir.path());
     let desktop_res = app_state.audit_contest("c-err");
     assert!(desktop_res.ok, "{:?}", desktop_res.error);
-    let desktop_j: serde_json::Value =
-        serde_json::from_str(desktop_res.report_json.as_deref().unwrap()).unwrap();
+    let desktop_report = desktop_res.report.unwrap();
+    let mcp_summary = &res_default["structuredContent"]["summary"];
     assert_eq!(
-        res_default["structuredContent"]["summary"],
-        desktop_j["summary"]
+        mcp_summary["total_problems"],
+        desktop_report.summary.total_problems
     );
     assert_eq!(
-        res_default["structuredContent"]["risk_flags"],
-        desktop_j["risk_flags"]
+        mcp_summary["fresh_count"],
+        desktop_report.summary.fresh_count
     );
     assert_eq!(
-        res_default["structuredContent"]["policy_result"],
-        desktop_j["policy_result"]
+        mcp_summary["stale_count"],
+        desktop_report.summary.stale_count
+    );
+    assert_eq!(
+        mcp_summary["failed_count"],
+        desktop_report.summary.failed_count
+    );
+    assert_eq!(
+        mcp_summary["unbuilt_count"],
+        desktop_report.summary.unbuilt_count
+    );
+    assert_eq!(
+        mcp_summary["error_risk_count"],
+        desktop_report.summary.error_risk_count
+    );
+    assert_eq!(
+        mcp_summary["warning_risk_count"],
+        desktop_report.summary.warning_risk_count
+    );
+    assert_eq!(
+        mcp_summary["ready_for_freeze"],
+        desktop_report.summary.ready_for_freeze
+    );
+    let mcp_flags = res_default["structuredContent"]["risk_flags"]
+        .as_array()
+        .unwrap();
+    assert_eq!(mcp_flags.len(), desktop_report.risk_flags.len());
+    for (mf, df) in mcp_flags.iter().zip(&desktop_report.risk_flags) {
+        assert_eq!(mf["code"], df.code);
+        assert_eq!(mf["level"], df.level);
+        assert_eq!(mf["problem_id"].as_str(), df.problem_id.as_deref());
+        assert_eq!(mf["problem_label"].as_str(), df.problem_label.as_deref());
+        assert_eq!(mf["message"], df.message);
+    }
+    let mcp_policy = &res_default["structuredContent"]["policy_result"];
+    assert_eq!(mcp_policy["fail_on"], desktop_report.policy_result.fail_on);
+    assert_eq!(mcp_policy["passed"], desktop_report.policy_result.passed);
+    assert_eq!(
+        mcp_policy["violations"],
+        json!(desktop_report.policy_result.violations)
     );
 }
 
